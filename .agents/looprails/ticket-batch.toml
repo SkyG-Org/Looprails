@@ -165,17 +165,9 @@ description = "Groups all ready tickets into a single wave for approval."
 needs = ["schedule"]
 when = '{{ steps.schedule.outputs.answer == "One parallel wave" }}'
 run = [
-  """jq -n --args '{tickets: ($ARGS.positional | map(tonumber)), waves: [$ARGS.positional | map(tonumber)], summary: ("One parallel wave without overlap checks: #" + ($ARGS.positional | join(", #")))}' -- {{ inputs.tickets }} > "$LOOPRAIL_OUTPUTS" """
+  """jq -n --args '{waves: [$ARGS.positional | map(tonumber)], summary: ("One parallel wave without overlap checks: #" + ($ARGS.positional | join(", #")))}' -- {{ inputs.tickets }} > "$LOOPRAIL_OUTPUTS" """
 ]
 outputs = {
-  tickets = {
-    description = "All ready issue numbers.",
-    schema = {
-      type = "array",
-      minItems = 1,
-      items = { type = "integer", minimum = 1 }
-    }
-  },
   waves = {
     description = "The one wave, holding every ready issue number.",
     schema = {
@@ -367,7 +359,7 @@ when = "{{ steps.approve.outputs.answer }}"
 description = "Gives how many tickets are left open and the report's path, and passes when every ticket has landed on main, its issue closed; fails the run otherwise, after the landed ones were set to Done."
 needs = ["update-tickets"]
 run = [
-  '''jq '{open: .open_left[0], report: .report[0]}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
+  '''jq 'if (.open_left | length) == 0 or (.report | length) == 0 then error("ticket-waves gave no count of open tickets or no report, so the batch did not finish.") else {open: .open_left[0], report: .report[0]} end' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
   "jq -e '.open_left == [0]' \"$LOOPRAIL_STATE\" > /dev/null",
 ]
 accept_exit = [0]
