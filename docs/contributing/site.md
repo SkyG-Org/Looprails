@@ -16,7 +16,7 @@ One Go program, `looprail/sitegen`, builds the four pages of the site from `site
 | `og.png` | The picture of every page's link preview, 1200 × 630 px, its `og:image` and X's `twitter:image` | `assets/og.png`, copied as it is |
 | `looprail-<major>.schema.json` | The file format's JSON Schema | `looprail/looprail.schema.json`, named after the last part of its `$id` |
 
-- The site's address is `https://looprails.skyg.ca`, the address of the schema's `$id` in `looprail/internal/docgen/specdoc/spec.go`, so an editor can fetch the schema. Moving the site changes that `$id`, and the text of Home's install command a test holds to it.
+- The site's address is `https://looprails.io`, the address of the schema's `$id` in `looprail/internal/docgen/specdoc/spec.go`, so an editor can fetch the schema. Moving the site changes that `$id`, and the text of Home's install command a test holds to it.
 - Pages serves the same files, so the schema is also at `https://skyg-org.github.io/LoopRail/looprail-<major>.schema.json`. That is `SchemaURL` in `looprail/internal/install/tombi.go`, which `looprail install` writes into a project's `tombi.toml`. Moving Pages changes it, and `release_test.go` holds its file name to the `$id`'s.
 - The downloads are not on the site. They are the files of the latest GitHub release, at `https://github.com/SkyG-Org/LoopRail/releases/latest/download/`, which is `base` in `install.sh`. Home and Docs link each one, `SHA256SUMS` and [the releases page](https://github.com/SkyG-Org/LoopRail/releases).
 - Home's install command names the host the page was served from, and the site's address when the page is opened from disk.
@@ -115,7 +115,7 @@ The proposals, migrations and changelog keep pi as history, and the page shows i
 - The deploy job alone may write to Pages, in the `github-pages` environment, which must allow the tag pattern `looprail-*`. One deploy runs at a time, and one in progress is never cancelled.
 - The release looprail publishes with a person's `gh`, so the release event starts the workflow. A release a `GITHUB_TOKEN` published would start none.
 
-Pages serves the site at `https://skyg-org.github.io/LoopRail/`, with no custom domain. Caddy serves `https://looprails.skyg.ca`: it keeps the telemetry collector at `/t/v1` and proxies everything else to Pages.
+Pages serves the site at `https://skyg-org.github.io/LoopRail/`, with no custom domain. Caddy serves `https://looprails.io`: it keeps the telemetry collector at `/t/v1` and proxies everything else to Pages.
 
 To build the site a release deployed:
 

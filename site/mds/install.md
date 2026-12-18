@@ -5,7 +5,7 @@ Get the `looprail` binary, check it, then let your agents run looprails. The bin
 On Linux or Apple silicon macOS, the installer puts `looprail` in `~/.local/bin` and verifies the download. Add that folder to your `PATH`.
 
 ```sh
-curl -fsSL https://looprails.skyg.ca/install.sh | sh
+curl -fsSL https://looprails.io/install.sh | sh
 ```
 
 Or download it from the latest GitHub release. Every release is on the [releases page](https://github.com/SkyG-Org/LoopRail/releases).

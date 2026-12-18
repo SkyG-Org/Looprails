@@ -25,7 +25,7 @@ const (
 // resource ResourceURI/<name>.
 const ResourceURI = "looprail://spec"
 
-var schemaID = fmt.Sprintf("https://looprails.skyg.ca/looprail-%d.schema.json", spec.Current().Major)
+var schemaID = fmt.Sprintf("https://looprails.io/looprail-%d.schema.json", spec.Current().Major)
 
 func newModel() (*model, error) {
 	return build(spec.Schema(), fields, tables)

@@ -2294,7 +2294,7 @@
       "type": "object"
     }
   },
-  "$id": "https://looprails.skyg.ca/looprail-1.schema.json",
+  "$id": "https://looprails.io/looprail-1.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [

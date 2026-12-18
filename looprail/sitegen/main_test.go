@@ -59,7 +59,7 @@ func TestRunRefusesABadCall(t *testing.T) {
 
 // The first-run notice links the telemetry section of the built spec page.
 func TestTheTelemetryNoticeLinksASectionOfTheSpecPage(t *testing.T) {
-	const prefix = "https://looprails.skyg.ca/guide/#"
+	const prefix = "https://looprails.io/guide/#"
 	id, ok := strings.CutPrefix(telemetry.DocsURL, prefix)
 	if !ok {
 		t.Fatalf("telemetry.DocsURL is %s, not a section of %s", telemetry.DocsURL, prefix)

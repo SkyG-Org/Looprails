@@ -33,12 +33,12 @@ const (
 // The collector. The key and the website ID are public by design: they ship
 // in every binary and only keep scanners off the endpoint.
 const (
-	Endpoint  = "https://looprails.skyg.ca/t/v1"
+	Endpoint  = "https://looprails.io/t/v1"
 	KeyHeader = "X-Looprail-Telemetry"
 	Key       = "70c685d238cc9ec7229e557a8de7b0d25527b1a402805251"
 	Website   = "2029b811-1b84-40f0-8bb9-dd904f2407a9"
 	Hostname  = "looprail"
-	DocsURL   = "https://looprails.skyg.ca/guide/#telemetry"
+	DocsURL   = "https://looprails.io/guide/#telemetry"
 )
 
 const (
