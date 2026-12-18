@@ -34,7 +34,7 @@ Run `looprail-dev --help` for the list of commands, and `looprail-dev <command> 
 - A change to the scripts in the main checkout, pulled or edited, committed or not, takes effect on the next call.
 - A worktree runs main's scripts too, which match main's looprail files, and its own edits do not change the checks that judge it. To try a branch's scripts, set `LOOPRAIL_DEV_SRC=<worktree>/nix/dev/looprail-dev`. A folder with no `main.nu` fails the call.
 - `LOOPRAIL_DEV_SRC=store` runs the build from when the shell was entered. So does a call in a checkout whose main checkout has no `nix/dev/looprail-dev/main.nu`, such as another repo, or outside any checkout.
-- Adding a tool to the dev shell still needs `nix develop` re-entered, or `direnv reload`. The Python checks call `ruff`, `ty`, `python3` and `python3.11`, and when the shell was entered before `shell.nix` added them they build that same set from the flake on each call, caching nothing outside the Nix store.
+- Adding a tool to the dev shell still needs `nix develop` re-entered, or `direnv reload`. The Python checks and fixers call `ruff`, `ty`, `python3` and `python3.11` from the PATH, and fail when one is missing, saying to run inside `nix develop`.
 
 ## Where code goes
 
@@ -44,6 +44,7 @@ Run `looprail-dev --help` for the list of commands, and `looprail-dev <command> 
 - `looprail/internal/agent/`: the agent harnesses and sessions.
 - `looprail/internal/run/`: running a looprail, which `internal/runner` starts.
 - `looprail/internal/front/`: the front ends, which follow a run through `--std`, as [Front-end parity](parity.md) says.
+- `looprail/internal/harnessauth` and `internal/procpty`: signing in to agent harnesses, and the pseudo-terminal a terminal sign-in runs in. They import nothing under `internal/run/` or `internal/front/`, as [The layer map](structure.md#the-layer-map) says.
 - `looprail/lrp`: the LRPs and the migration guides, as [Proposals in the code](#proposals-in-the-code) says.
 - `looprail/sitegen/`: the site generator, which [The website](site.md) covers.
 - `looprail/bgtask` and `looprail/lrinfo`: outside `internal/`, because another repo imports them.

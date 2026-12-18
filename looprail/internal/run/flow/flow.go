@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/harnessauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/engine"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/kinds"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/logs"
@@ -201,6 +202,9 @@ type Config struct {
 	// folder beside the runs folder.
 	AuthDir string
 
+	// harnesses are the parent run's checks and sign-ins of agent
+	// harnesses, which a looprail step's run shares. Nil makes them.
+	harnesses *harnessauth.Session
 	// redirect is the address the browser comes back to after a sign-in,
 	// mcpauth.DefaultRedirect when empty. Only tests set it.
 	redirect string
@@ -384,11 +388,16 @@ func Run(ctx context.Context, cfg Config) (int, error) {
 		f.UseScripts(resume.Scripts)
 	}
 	// A script file the file could not read as it loaded to continue the
-	// run fails it now, unless the checkpoint holds its text.
-	if err := f.UnreadScripts(); err != nil {
+	// run fails it now, unless the checkpoint holds its text, as does a
+	// builtin runtime's problem with the text the run keeps.
+	if err := f.ContinuedScripts(); err != nil {
 		return setup("%s is not valid:\n%w", f.Path, err)
 	}
 	grants, err := signIn(ctx, cfg, inputs)
+	if err != nil {
+		return 2, err
+	}
+	harnesses, err := harnessSignIn(ctx, cfg)
 	if err != nil {
 		return 2, err
 	}
@@ -484,7 +493,7 @@ func Run(ctx context.Context, cfg Config) (int, error) {
 	runners[spec.KindLooprail] = &runBlock{
 		slots: slots, kinds: cfg.KindSlots, gate: cfg.Gate, tally: tally, runners: cfg.runners,
 		rec: rec, cont: resume != nil, front: cfg.Front, output: cfg.Output, track: track, operator: op,
-		gone: cfg.Gone, nobody: none, noSignIn: cfg.NoSignIn, authDir: cfg.AuthDir, redirect: cfg.redirect,
+		gone: cfg.Gone, nobody: none, noSignIn: cfg.NoSignIn, authDir: cfg.AuthDir, redirect: cfg.redirect, harnesses: harnesses,
 	}
 	ended := &last{}
 	obs := observers{rec, cfg.Front, ended}
@@ -521,6 +530,7 @@ func Run(ctx context.Context, cfg Config) (int, error) {
 	if grants != nil {
 		e.MCPAuth = grants
 	}
+	e.HarnessAuth = harnessAuth{s: harnesses}
 	if op != nil {
 		e.Operator = op
 	}
