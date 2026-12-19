@@ -1,0 +1,33 @@
+[metadata]
+spec_version = "1.2.7"
+name = "checks"
+description = "Counts the files of a folder, then runs a check that fails the first time, as a flaky one does, so a person is asked."
+
+[inputs.static]
+dir = { description = "The folder to check.", schema = { type = "string" } }
+
+[[step.count]]
+kind = "shell"
+description = "Counts the files in the folder."
+run = [
+  "D={{ inputs.dir }}; echo files=$(find \"$D\" -maxdepth 1 -type f | wc -l | tr -d ' ') >> $LOOPRAIL_OUTPUTS"
+]
+
+[step.count.outputs]
+files = {
+  description = "How many files the folder holds.",
+  schema = { type = "integer" }
+}
+
+[[step.check]]
+kind = "shell-gate"
+description = "Fails the first time, and passes once retried."
+needs = ["count"]
+accept_exit = [0]
+run = [
+  "test -f \"$LOOPRAIL_CURRENT_RUN_DIR/checked\" || { touch \"$LOOPRAIL_CURRENT_RUN_DIR/checked\"; exit 1; }",
+]
+
+[outputs.files]
+description = "How many files the folder holds."
+from = "{{ steps.count.outputs.files }}"

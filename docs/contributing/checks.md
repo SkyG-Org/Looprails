@@ -56,7 +56,7 @@ It compares the checkout with its merge-base with origin/main, and passes on mai
 
 ### The generated check
 
-- `looprail-gen` writes the two JSON Schemas, `python/src/looprail/protocol.py` and `python/src/looprail/looprail_model.py`. The check fails when a committed one differs from a fresh generation.
+- `looprail-gen` writes the two JSON Schemas, `python/src/looprail/protocol.py`, `python/src/looprail/looprail_model.py` and `python/src/looprail/options.py`. The check fails when a committed one differs from a fresh generation.
 - The spec's pages and the reference are built in memory and written nowhere. The check builds them from the checkout, so each failure [The spec page](site.md#the-spec-page) lists fails it.
 - It also holds the docs' relative links to files that exist and the glossary's terms to their links, and fails on a retired name of the project or of a command.
 
