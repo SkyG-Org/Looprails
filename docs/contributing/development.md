@@ -83,7 +83,7 @@ Each command of `looprail` is a node of the registry, `internal/cli/registry.go`
 
 ## Versioning
 
-A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `2026.12.2+e67c989`, and `YYYY.M.D-dev+<short commit>` for every other build. [`looprail version`](https://looprails.skyg.ca/guide/#command-version) prints one, beside the spec version.
+A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `2026.12.2+e67c989`, and `YYYY.M.D-dev+<short commit>` for every other build. [`looprail version`](https://looprails.io/guide/#command-version) prints one, beside the spec version.
 
 - `nix/packages/version.nix` builds both from the commit's UTC date, without the time or leading zeros, and its short rev, which ends in `-dirty` for an uncommitted tree. `-dev` is a pre-release, so it sorts below the stable version of its date, and the commit is build metadata. `release_test.nu` holds this.
 - There is no release counter: a version without `-dev` is stable, and only a release is stamped with one.
@@ -203,7 +203,7 @@ Tests stay small and few. What costs time is what a test starts: each fake agent
 - `looprail/internal/docgen/python` reads those bytes and writes `protocol.py`: one frozen dataclass for each event and reply. It also reads `looprail/looprail.schema.json` and writes `looprail_model.py`: a pydantic v2 `Looprail` model, one class for each schema definition, with the schema's descriptions as field docs and `extra="forbid"`, so an unknown field fails at construction.
   Each scalar is a pydantic strict type, such as `StrictInt`, so a value of another type fails and is never coerced, and the containers stay lax. Its tests fail when the module drifts, when generation is not repeatable, or when a shaped field is typed as open JSON. An unsupported schema shape fails with the schema path.
 
-The spec and the reference are no files. `looprail spec` serves the spec's pages from memory, and the site's build makes both into its Spec page, as [The spec page](site.md#the-spec-page) says. Link either by its address on the site, such as `https://looprails.skyg.ca/guide/#cli`.
+The spec and the reference are no files. `looprail spec` serves the spec's pages from memory, and the site's build makes both into its Spec page, as [The spec page](site.md#the-spec-page) says. Link either by its address on the site, such as `https://looprails.io/guide/#cli`.
 
 - Each reference page is built from its template in `looprail/sitegen/guide/pages/`. A template holds a page's prose, such as each README's and the telemetry page's, so edit the template to change it.
 - The MCP pages take each tool's summary and details from `internal/front/mcpserver/catalog.go`, its arguments from the `jsonschema` tags of the handler inputs, and the run states from `States()`. The protocol pages take one file per event and per reply of `internal/protocol/events`, with its summary, details, field descriptions and example. The telemetry page takes the event structs and their `desc` tags, `Envelope` and `ErrorClasses` from `internal/telemetry/events.go`.
@@ -250,14 +250,14 @@ Update the matching doc in the same change.
 | The format, in a breaking way | Also a migration guide in `looprail/lrp/migrations/`, and its migrator in `internal/spec/migrate/` with its test data, as [Proposals in the code](#proposals-in-the-code) lists. `specdoc` fails on a breaking LRP with no guide, and the `lrp` check on a guide with no migrator. |
 | How looprail implements the format: the CLI, the front ends, the run folder, logs, events, telemetry, scheduling, process control or the operator's internals | No LRP. The rows below, and the user doc for the behaviour. |
 | The `--std` line protocol or the MCP tools | Their sources, from which the site builds the reference with the templates of `looprail/sitegen/guide/pages/`: the protocol's from `internal/protocol/events/`, the MCP tools' from `internal/front/mcpserver/`, telemetry's from `internal/telemetry/` and the command line's from `internal/cli/`. No LRP. |
-| A command, its flags or its exit codes | Its node in the registry of `internal/cli`, from which the site builds [Command line](https://looprails.skyg.ca/guide/#cli) |
+| A command, its flags or its exit codes | Its node in the registry of `internal/cli`, from which the site builds [Command line](https://looprails.io/guide/#cli) |
 | What a run shows or how it is answered | [Running a looprail](../../site/mds/running.md) for the ways to run one and what each shows. [Run control](../../site/mds/run-control.md) for answering a failure, changing a step for one run with `--set`, the limits across runs and agent steps during a run |
 | The run folder, checkpoints, `runs` or `status` | [The run folder](../../site/mds/run-folder.md) |
 | Install or upgrade | [Installing looprail](../../site/mds/install.md), which Docs shows |
 | A setting of `~/.looprail/config.toml`: its key, default, source order or who may write the file | [Configuration](../../site/mds/configuration.md), and the key in `internal/userconfig/schema.go` |
 | A feature flag, added or retired | Its line in `internal/feature/flags.go`, and its row in [Feature flags](../../site/mds/configuration.md#feature-flags), as [Feature flags](#feature-flags) says |
 | A harness or provider looprail knows | [Setting up agents](../../site/mds/agent-setup.md) |
-| A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.skyg.ca/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and the rest is the page's template. |
+| A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and the rest is the page's template. |
 | A check or a contract test | [Repository checks](checks.md) |
 | The site: Home, Docs' recipes, the cheat sheet, its build or what it publishes | [The website](site.md), and the page's sources as [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says |
 | A term the docs use | [Glossary](../../site/mds/glossary.md) |

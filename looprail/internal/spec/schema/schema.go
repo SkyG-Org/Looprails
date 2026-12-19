@@ -2,7 +2,7 @@
 // parses a schema table, applies the load rules of the LRP to it, and answers
 // what the loader's reference checks and the front ends ask of a schema: of
 // an input, an output or a state entry. The guide's Types section,
-// https://looprails.skyg.ca/guide/#format-types, says what an author writes.
+// https://looprails.io/guide/#format-types, says what an author writes.
 //
 // It imports nothing of internal/spec, which imports it. It registers no
 // rule: the rules of internal/spec/rules.go name the ids this package

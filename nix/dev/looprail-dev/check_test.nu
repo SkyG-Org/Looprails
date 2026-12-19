@@ -949,7 +949,7 @@ def format-repo [] {
   let files = {
     "looprail/internal/spec/version.go": "package spec\n\nconst Version = \"0.1.0\"\n"
     "looprail/internal/spec/since.go": "package spec\n\n// The table.\nvar SinceTable = map[int][]string{1: {\"metadata\"}}\n"
-    "looprail/looprail.schema.json": "{\"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
+    "looprail/looprail.schema.json": "{\"$id\": \"https://old.example/looprail-1.schema.json\", \"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
     "looprail/internal/spec/rules.go": $"package spec\n\nvar \(\n(rule-line name-required 'The name is missing.')\truleSchemaTable = rules.New\(rules.Types, schema.RuleTable, \"A schema is not a table.\", \"%s\"\)\n\)\n"
     "looprail/internal/spec/tmpl/rules.go": $"package tmpl\n\nvar \(\n(rule-line when-form)\)\n"
     "looprail/internal/spec/schema/load.go": "package schema\n\nconst (\n\tRuleTable = \"schema-table\"\n)\n"
@@ -972,6 +972,17 @@ def format-repo [] {
 def edit [top: path, file: string, from: string, to: string] {
   let path = $top | path join $file
   open --raw $path | str replace $from $to | save --raw --force $path
+}
+
+def "test the lrp check takes a new id of the schema for no format change" [] {
+  let r = format-repo
+  let top = $r.top
+  let problems = {|| lrp-problems $top $top false | str join "\n" }
+  edit $top looprail/looprail.schema.json "https://old.example/" "https://new.example/"
+  assert equal (do $problems) "" "a new root $id alone is no format change"
+  edit $top looprail/looprail.schema.json "{\"type\": \"string\"," "{\"type\": \"integer\","
+  assert str contains (do $problems) "These files changed the looprail file format:\n  looprail/looprail.schema.json"
+  rm --recursive --force $top $r.origin
 }
 
 def "test the lrp check needs a new LRP and a bump for a format change" [] {
@@ -1859,6 +1870,7 @@ def main [] {
     { name: "affected selects nothing for a change that reaches no package", run: { test affected selects nothing for a change that reaches no package } }
     { name: "test affected and race run go test on what the changes of the branch reach", run: { test test affected and race run go test on what the changes of the branch reach } }
     { name: "the lrp check needs a new LRP and a bump for a format change", run: { test the lrp check needs a new LRP and a bump for a format change } }
+    { name: "the lrp check takes a new id of the schema for no format change", run: { test the lrp check takes a new id of the schema for no format change } }
     { name: "the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move", run: { test the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move } }
     { name: "the lrp check takes a draft LRP that the change implements", run: { test the lrp check takes a draft LRP that the change implements } }
     { name: "the lrp check freezes the test data of a released migrator", run: { test the lrp check freezes the test data of a released migrator } }

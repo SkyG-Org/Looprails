@@ -38,7 +38,7 @@ const (
 const LatestURL = "https://github.com/SkyG-Org/LoopRail/releases/latest"
 
 // InstallCommand installs the latest release.
-const InstallCommand = "curl -fsSL https://looprails.skyg.ca/install.sh | sh"
+const InstallCommand = "curl -fsSL https://looprails.io/install.sh | sh"
 
 const (
 	releasePath = "/skyg-org/looprail/releases/tag/"
