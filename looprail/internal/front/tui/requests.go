@@ -131,6 +131,16 @@ func areaStyles() (focused, blurred textarea.Style) {
 	return focused, blurred
 }
 
+// newTextinput is a textinput whose placeholder and completion are drawn in
+// the palette's secondary grey, not the fixed 256-colour grey 240 of
+// textinput's default.
+func newTextinput() textinput.Model {
+	t := textinput.New()
+	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+	t.CompletionStyle = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+	return t
+}
+
 func newTextarea() textarea.Model {
 	t := textarea.New()
 	t.ShowLineNumbers = false
@@ -166,7 +176,7 @@ func newField(f events.Field) *inputField {
 		t.Placeholder = def
 		in.area = &t
 	default:
-		t := textinput.New()
+		t := newTextinput()
 		t.Prompt = "> "
 		t.Placeholder = def
 		t.Cursor.SetMode(cursor.CursorStatic)

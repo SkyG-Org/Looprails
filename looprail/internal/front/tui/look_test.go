@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
@@ -306,5 +308,28 @@ func TestTheEndListsTheStepsWithTheirEmoji(t *testing.T) {
 			t.Errorf("the banner's box is not lined up:\n%s", plain(strings.Join(banner, "\n")))
 		}
 		right = w
+	}
+}
+
+// An empty input draws its placeholder in the palette's secondary grey,
+// dark and light: the operator's question line, a cap of the confirmation
+// and a typed input of the form, not textinput's fixed grey 240.
+func TestAnEmptyInputsPlaceholderIsInThePalette(t *testing.T) {
+	for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256} {
+		for _, dark := range []bool{true, false} {
+			lookUnder(t, profile, dark, false)
+			name := profileName(profile, dark, false, 0)
+			want := lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss()).Inline(true)
+			number := newField(events.Field{Name: "n", Default: 3.5, Schema: map[string]any{"type": "number"}})
+			if number.line == nil {
+				t.Fatalf("%s: a number is not typed on one line", name)
+			}
+			for _, in := range []*textinput.Model{&newOpPane().(*opPane).input, newLimit(events.ConfirmLimit{}, ""), number.line} {
+				rest := in.Placeholder[1:]
+				if view := in.View(); !strings.Contains(view, want.Render(rest)) {
+					t.Errorf("%s: the placeholder %q is not in the secondary grey: %q", name, in.Placeholder, view)
+				}
+			}
+		}
 	}
 }

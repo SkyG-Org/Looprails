@@ -22,11 +22,10 @@
 // COLORTERM=truecolor or a TERM or TERM_PROGRAM that names true colour,
 // ANSI256 under FORCE_COLOR=2 or a TERM that names 256 colours, and ANSI
 // otherwise. Light says its background is light, as COLORFGBG names it.
-// New never asks the terminal, and on a terminal whose background
-// COLORFGBG does not name it draws ANSI, the terminal's own colours, which
-// suit its background. NewScreen, for the TUIs, asks, through
-// LightBackground, before they start, and keeps the palette; a terminal
-// that gives no answer is dark.
+// New never asks the terminal: on a terminal whose background COLORFGBG
+// does not name, it draws the palette's dark shades. NewScreen, for the
+// TUIs, asks, through LightBackground, before they start; a terminal that
+// gives no answer is dark.
 //
 // An Out draws emoji only on a terminal. LOOPRAIL_EMOJI=1 or 0 decides,
 // then tui.emoji's on or off, as EmojiSetting reads it; auto draws them

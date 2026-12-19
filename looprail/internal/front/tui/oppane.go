@@ -122,7 +122,7 @@ type opPane struct {
 }
 
 func newOpPane() Pane {
-	in := textinput.New()
+	in := newTextinput()
 	in.Prompt = "> "
 	in.Placeholder = "a question about the run"
 	return &opPane{unfolded: map[string]bool{}, read: map[string]*opened{}, results: map[string]*opened{}, input: in}

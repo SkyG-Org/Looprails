@@ -94,9 +94,8 @@ func TestNewScreenAsksTheTerminalForItsBackground(t *testing.T) {
 	}
 }
 
-// A command never asks the terminal. With COLORFGBG it draws the palette
-// on the background it names; with none, the terminal's own sixteen
-// colours, which suit whatever its background is.
+// A command never asks the terminal. It draws the palette on the
+// background COLORFGBG names, and on a dark one when COLORFGBG names none.
 func TestNewAsksTheTerminalNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -105,7 +104,8 @@ func TestNewAsksTheTerminalNothing(t *testing.T) {
 	}{
 		{"COLORFGBG light", []string{"COLORTERM=truecolor", "COLORFGBG=0;15"}, fmt.Sprintf("profile=%d light=true", TrueColor)},
 		{"COLORFGBG dark", []string{"COLORTERM=truecolor", "COLORFGBG=15;0"}, fmt.Sprintf("profile=%d light=false", TrueColor)},
-		{"no COLORFGBG", []string{"COLORTERM=truecolor"}, fmt.Sprintf("profile=%d light=false", ANSI)},
+		{"no COLORFGBG", []string{"COLORTERM=truecolor"}, fmt.Sprintf("profile=%d light=false", TrueColor)},
+		{"no COLORFGBG, 256 colours", []string{"TERM=xterm-256color"}, fmt.Sprintf("profile=%d light=false", ANSI256)},
 		{"NO_COLOR", []string{"COLORTERM=truecolor", "NO_COLOR=1"}, fmt.Sprintf("profile=%d light=false", ANSI)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

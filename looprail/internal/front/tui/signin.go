@@ -27,7 +27,7 @@ func SignIn(ctx context.Context, title string, in io.Reader, out io.Writer, open
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	detectBackground(out)
-	emoji = decision(out).Emoji
+	decideColour(out)
 	m := &signIn{title: title, pane: newRequestsPane()}
 	m.pane.cancel = "Cancel"
 	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen())

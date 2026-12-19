@@ -44,7 +44,7 @@ type choiceList struct {
 }
 
 func newChoiceList(choices []choice) *choiceList {
-	in := textinput.New()
+	in := newTextinput()
 	in.Prompt = "> "
 	in.Cursor.SetMode(cursor.CursorStatic)
 	return &choiceList{choices: choices, input: in}

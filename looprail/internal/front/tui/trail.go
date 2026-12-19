@@ -407,7 +407,7 @@ func (p *trailPane) search(*State) tea.Cmd {
 	}
 	p.whole = nil
 	p.find.typing = true
-	p.find.input = textinput.New()
+	p.find.input = newTextinput()
 	p.find.input.Prompt = "/"
 	p.find.input.SetValue(p.find.q)
 	p.find.input.CursorEnd()

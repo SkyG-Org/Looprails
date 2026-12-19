@@ -49,18 +49,11 @@ func (d Decision) On(w io.Writer) *Out {
 
 // New is the Out for w, with getenv the caller's environment lookup. It
 // never asks the terminal anything: a command that drew nothing would wait
-// on a terminal that does not answer. Its background is the one COLORFGBG
-// names. On a terminal whose background COLORFGBG does not name, it draws
-// the terminal's own sixteen colours, which its theme sets for its
-// background, as the palette's shades for a dark one may not suit it.
-// NewScreen, which asks, draws the palette there.
-func New(w io.Writer, getenv func(string) string) *Out {
-	o := newOut(w, getenv)
-	if o.Terminal && o.Color && !backgroundNamed(getenv) {
-		o.Profile = ANSI
-	}
-	return o
-}
+// on a terminal that does not answer. It draws the palette its terminal's
+// profile shows, on the background COLORFGBG names, and on a dark one when
+// COLORFGBG names none. NewScreen, which asks, takes the background the
+// terminal answers.
+func New(w io.Writer, getenv func(string) string) *Out { return newOut(w, getenv) }
 
 // newOut is the Out for w as Decide draws it, its width and height the
 // terminal's.
