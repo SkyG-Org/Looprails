@@ -195,7 +195,7 @@ func toolSpecs() []toolSpec {
 			func(s *mcp.Server, h *handlers, name, desc string) {
 				mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc}, h.logs)
 			}},
-		{"Report the output log of one of a run's shell or script steps past a byte offset, so a client follows it without reading it again.",
+		{"Report the output log of one of a run's shell, shell-gate, script or script-gate steps past a byte offset, so a client follows it without reading it again.",
 			[]string{
 				"The answer gives from, next and the log's size: call again with next as from for only what was written since.",
 				"Each answer holds at most 64 KiB.",

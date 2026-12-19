@@ -192,7 +192,7 @@ func runSummary(r activeRun, now time.Time) string {
 		if s.Model != "" {
 			step += " (" + s.Model + ")"
 		} else if s.Runtime != "" {
-			// A script step shows the runtime it runs on, as an agent step
+			// A script or script-gate step shows the runtime it runs on, as an agent step
 			// its model.
 			step += " (runtime " + s.Runtime + ")"
 		}

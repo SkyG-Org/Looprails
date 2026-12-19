@@ -67,7 +67,7 @@ func (m *model) schema() ([]byte, error) {
 	return encode(s)
 }
 
-// inputByKind lets a step's input hold any value, as a script step's does,
+// inputByKind lets a step's input hold any value, as a script or script-gate step's does,
 // and has a step of any other kind hold the human input it decodes as.
 func inputByKind(step map[string]any) {
 	input := step["properties"].(map[string]any)["input"].(map[string]any)
