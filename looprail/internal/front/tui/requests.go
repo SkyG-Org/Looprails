@@ -19,6 +19,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/attach"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/confirm"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/schema"
 )
@@ -112,6 +113,34 @@ type inputField struct {
 	pick   int
 }
 
+// areaStyles are a textarea's styles when focused and blurred, in the
+// palette: no line has a background of its own, which textarea's default
+// paints the cursor's line with, black on a background it takes for dark.
+func areaStyles() (focused, blurred textarea.Style) {
+	focused, blurred = textarea.DefaultStyles()
+	for _, s := range []*textarea.Style{&focused, &blurred} {
+		s.CursorLine = lipgloss.NewStyle()
+		s.CursorLineNumber = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+		s.EndOfBuffer = lipgloss.NewStyle().Foreground(borderColor)
+		s.LineNumber = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+		s.Placeholder = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+		s.Prompt = lipgloss.NewStyle().Foreground(borderColor)
+	}
+	focused.Prompt = lipgloss.NewStyle().Foreground(commandColor)
+	blurred.Text = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+	return focused, blurred
+}
+
+// newTextinput is a textinput whose placeholder and completion are drawn in
+// the palette's secondary grey, not the fixed 256-colour grey 240 of
+// textinput's default.
+func newTextinput() textinput.Model {
+	t := textinput.New()
+	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+	t.CompletionStyle = lipgloss.NewStyle().Foreground(ui.Secondary.Lipgloss())
+	return t
+}
+
 func newTextarea() textarea.Model {
 	t := textarea.New()
 	t.ShowLineNumbers = false
@@ -120,6 +149,7 @@ func newTextarea() textarea.Model {
 	t.CharLimit = 0
 	t.Placeholder = ""
 	t.Cursor.SetMode(cursor.CursorStatic)
+	t.FocusedStyle, t.BlurredStyle = areaStyles()
 	// Enter, Up and Down move between the fields; these add a line.
 	t.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
 	t.KeyMap.LineNext = key.NewBinding(key.WithDisabled())
@@ -146,7 +176,7 @@ func newField(f events.Field) *inputField {
 		t.Placeholder = def
 		in.area = &t
 	default:
-		t := textinput.New()
+		t := newTextinput()
 		t.Prompt = "> "
 		t.Placeholder = def
 		t.Cursor.SetMode(cursor.CursorStatic)
@@ -617,14 +647,14 @@ func (p *requestsPane) head(st *State, width int) []string {
 	}
 	run := st.Run
 	if len(run.Requests) == 1 {
-		return []string{askStyle.Render(requestTitle(r))}
+		return []string{requestEmoji(r) + askStyle.Render(requestTitle(r))}
 	}
 	lines := []string{askStyle.Render(fmt.Sprintf("%d requests wait", len(run.Requests))) + faint.Render(" · ctrl+n shows the next")}
 	for _, o := range run.Requests {
-		line := "  " + requestTitle(o)
+		line := "  " + requestEmoji(o) + requestTitle(o)
 		if o.ID == r.ID {
-			line = "> " + requestTitle(o)
-			line = titleStyle.Render(lipgloss.NewStyle().MaxWidth(width).Render(line))
+			line = "> " + requestEmoji(o) + requestTitle(o)
+			line = selectedRow(line, width, titleStyle)
 		}
 		lines = append(lines, line)
 	}
@@ -719,6 +749,18 @@ func requestTitle(r *runmodel.Request) string {
 		return "The operator asks you to run a command"
 	}
 	return "Step " + requestStep(r) + " asks"
+}
+
+// requestEmoji is the emoji of a request and a space with emoji: ❌ for a
+// failure, 🔑 for a sign-in, 🔔 for anything else that needs you.
+func requestEmoji(r *runmodel.Request) string {
+	switch {
+	case isFailure(r):
+		return emojiOf(ui.Fail)
+	case r.Kind == runmodel.KindAuthorize:
+		return emojiOf(ui.Key)
+	}
+	return emojiOf(ui.Needs)
 }
 
 func requestStep(r *runmodel.Request) string {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/attach"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 )
 
 // choice is one answer of a choice list. A text choice opens a line to
@@ -43,7 +44,7 @@ type choiceList struct {
 }
 
 func newChoiceList(choices []choice) *choiceList {
-	in := textinput.New()
+	in := newTextinput()
 	in.Prompt = "> "
 	in.Cursor.SetMode(cursor.CursorStatic)
 	return &choiceList{choices: choices, input: in}
@@ -211,13 +212,16 @@ func (l *choiceList) view(width int, focused bool) []string {
 // the first choice, which is the one that changes nothing.
 type dialog struct {
 	title, body string
-	list        *choiceList
-	pick        func(a *app, i int, text string) tea.Cmd
+	// mark is the dialog's symbol, its emoji before the title.
+	mark ui.Symbol
+	list *choiceList
+	pick func(a *app, i int, text string) tea.Cmd
 }
 
 func killDialog() *dialog {
 	return &dialog{
 		title: "Kill the run?",
+		mark:  ui.Stop,
 		body:  "Its running steps end at once, with no grace. The run keeps its checkpoint, so you can continue it later.",
 		list:  newChoiceList([]choice{{label: "Cancel"}, {label: "Kill the run now"}}),
 		pick: func(a *app, i int, _ string) tea.Cmd {
@@ -273,17 +277,27 @@ func signalDialog(w *runmodel.Wait, fail bool) *dialog {
 }
 
 func (d *dialog) view(width int) []string {
-	lines := []string{askStyle.Render(d.title)}
+	lines := []string{emojiOf(d.mark) + askStyle.Render(d.title)}
 	if d.body != "" {
 		lines = append(lines, strings.Split(wrap(d.body, width), "\n")...)
 	}
 	return append(append(lines, ""), d.list.view(width, true)...)
 }
 
-// countWord is n of what waits, as the header badge says it.
-func countWord(n int) string {
+// countText is n of what waits, in words, as the header badge says it
+// after needMark.
+func countText(n int) string {
 	if n == 1 {
-		return "● 1 needs you"
+		return "1 needs you"
 	}
-	return fmt.Sprintf("● %d need you", n)
+	return fmt.Sprintf("%d need you", n)
+}
+
+// needMark marks what waits on a person: 🔔 with emoji, else ● in the
+// colour of what waits.
+func needMark() string {
+	if emoji {
+		return ui.Needs.Emoji
+	}
+	return needStyle.Render(ui.Needs.Glyph)
 }

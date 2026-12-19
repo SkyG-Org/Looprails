@@ -698,9 +698,9 @@ func (p *stepsPane) View(st *State, width, height int) string {
 		switch {
 		case p.top+n != i:
 		case st.Focus == "steps":
-			line = cursorStyle.Render(lipgloss.NewStyle().MaxWidth(width).Render(line))
+			line = selectedRow(line, width, cursorStyle)
 		default:
-			line = titleStyle.Render(lipgloss.NewStyle().MaxWidth(width).Render(line))
+			line = selectedRow(line, width, titleStyle)
 		}
 		lines = append(lines, line)
 	}
@@ -732,7 +732,12 @@ func (p *stepsPane) rowLine(st *State, r stepRow, width int) string {
 	return line
 }
 
+// mark is the mark of a step's state: its emoji with emoji, else its two
+// characters in the state's style.
 func mark(status string) string {
+	if emoji {
+		return strings.TrimSuffix(stateEmoji(status), " ")
+	}
 	m := stepMarks[status]
 	if style, ok := markStyles[status]; ok {
 		m = style.Render(m)
@@ -756,7 +761,11 @@ func stepLine(st *State, r stepRow) string {
 		}
 		notes = strings.TrimSpace(say + "  " + notes)
 	}
-	line := fmt.Sprintf("%s %-11s %s%s", mark(status), word, strings.Repeat("  ", r.depth), name)
+	kind := ""
+	if d := designStep(run, r.path); d != nil {
+		kind = d.Kind
+	}
+	line := fmt.Sprintf("%s %-11s %s%s%s", mark(status), word, strings.Repeat("  ", r.depth), kindMark(kind), name)
 	if fail := failNote(run, r.path); fail != "" {
 		notes = strings.TrimSpace(notes + "  " + fail)
 	}
@@ -773,9 +782,12 @@ func itemLine(st *State, r stepRow) string {
 	word, m := stepWords[it.Status], mark(it.Status)
 	switch {
 	case it.NotRun:
-		word, m = "not run", stepMarks[runmodel.Pending]
+		word, m = "not run", mark(runmodel.Pending)
 	case it.Stopped:
 		word, m = "stopped", faint.Render(stepMarks[runmodel.Skipped])
+		if emoji {
+			m = mark(runmodel.Skipped)
+		}
 	case it.Wait != nil:
 		word = waitWord(it.Wait)
 	}

@@ -1,5 +1,33 @@
 package userconfig
 
+import "slices"
+
+// KeyEmoji is the key of the terminal's emoji, and EnvEmoji the variable
+// that outranks it, 1 or 0.
+const (
+	KeyEmoji = "tui.emoji"
+	EnvEmoji = "LOOPRAIL_EMOJI"
+)
+
+// EmojiModes are the values tui.emoji takes, the first its default: auto
+// draws emoji on a coloured terminal under a UTF-8 locale.
+var EmojiModes = []string{"auto", "on", "off"}
+
+// EmojiMode is tui.emoji as home's config file sets it, without the
+// environment: auto when the file sets none, does not load or holds a
+// value the key does not take.
+func EmojiMode(home string) string {
+	f, err := Load(home)
+	if err != nil {
+		return EmojiModes[0]
+	}
+	v, ok := f.String(KeyEmoji)
+	if !ok || !slices.Contains(EmojiModes, v) {
+		return EmojiModes[0]
+	}
+	return v
+}
+
 // The keys of the run pages' look, which their Theme dialog sets.
 const (
 	KeyThemeMode   = "web.theme_mode"

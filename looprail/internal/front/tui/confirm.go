@@ -93,7 +93,7 @@ func (p *requestsPane) confirmOf(r *runmodel.Request) *confirmState {
 }
 
 func newLimit(l events.ConfirmLimit, text string) *textinput.Model {
-	t := textinput.New()
+	t := newTextinput()
 	t.Prompt = "> "
 	t.Placeholder = "no cap"
 	t.SetValue(text)

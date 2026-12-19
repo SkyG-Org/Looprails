@@ -30,6 +30,25 @@ var Marks = map[string]string{
 	model.Failed: "!!", model.Skipped: "--", model.Waiting: "~~",
 }
 
+// StateSymbols are the output package's symbol of each step status, whose
+// emoji takes the two cells of its mark.
+var StateSymbols = map[string]ui.Symbol{
+	model.Pending: ui.NotStarted, model.Running: ui.Running, model.Passed: ui.Pass,
+	model.Failed: ui.Fail, model.Skipped: ui.Skip, model.Waiting: ui.OnHold, model.Asking: ui.Needs,
+}
+
+// Mark is the mark of a step status: its emoji with emoji, else its
+// two-character mark.
+func Mark(status string, emoji bool) string {
+	if s, ok := StateSymbols[status]; emoji && ok {
+		return s.Emoji
+	}
+	if m, ok := Marks[status]; ok {
+		return m
+	}
+	return "  "
+}
+
 // stepLabel is a step's name with its loop, items, accepted, limited and
 // failover notes, without the error of a failed step.
 func stepLabel(s *model.Step) string {

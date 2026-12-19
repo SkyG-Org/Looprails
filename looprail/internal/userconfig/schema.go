@@ -100,6 +100,8 @@ func buildKeys() []Key {
 			Doc: "One runs folder for every project; ~ is your home.", check: checkDir},
 		{Name: "web.first_page", Type: String, Default: FirstPageSimple, Env: EnvFirstPage,
 			Doc: "The page run --web and runs status --web open first: simple or expert. Each page links to the other.", check: checkFirstPage},
+		{Name: KeyEmoji, Type: String, Default: EmojiModes[0], Env: EnvEmoji,
+			Doc: "Emoji for the state and kind of each step on the terminal: auto draws them on a coloured terminal under a UTF-8 locale, on draws them always on a terminal, off never. LOOPRAIL_EMOJI=1 or 0 outranks it.", check: oneOf(EmojiModes)},
 		{Name: KeyThemeMode, Type: String, Default: ThemeModes[0],
 			Doc: "The mode of the run pages: auto follows the device, or light or dark. Their Theme dialog sets it.", check: oneOf(ThemeModes)},
 		{Name: KeyThemeStyle, Type: String, Default: ThemeStyles[0],

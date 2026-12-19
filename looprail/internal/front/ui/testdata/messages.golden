@@ -26,3 +26,31 @@ looprail: usage: \e[36mlooprail run [flags] [looprail] [inputs-json]\e[0m
 \e[31mlooprail:\e[0m open checks.toml: no such file or directory
 looprail: \e[33mwarning:\e[0m the global install is older than this looprail
 looprail: usage: \e[36mlooprail run [flags] [looprail] [inputs-json]\e[0m
+== truecolor dark 80 ==
+\e[1;38;2;255;143;94mlooprail:\e[0m open checks.toml: no such file or directory
+looprail: \e[38;2;240;228;66mwarning:\e[0m the global install is older than this looprail
+looprail: usage: \e[4;38;2;108;196;245mlooprail run [flags] [looprail] [inputs-json]\e[0m
+== truecolor light 80 ==
+\e[1;38;2;173;67;0mlooprail:\e[0m open checks.toml: no such file or directory
+looprail: \e[38;2;112;84;0mwarning:\e[0m the global install is older than this looprail
+looprail: usage: \e[4;38;2;0;89;143mlooprail run [flags] [looprail] [inputs-json]\e[0m
+== 256 dark 80 ==
+\e[1;38;5;209mlooprail:\e[0m open checks.toml: no such file or directory
+looprail: \e[38;5;227mwarning:\e[0m the global install is older than this looprail
+looprail: usage: \e[4;38;5;81mlooprail run [flags] [looprail] [inputs-json]\e[0m
+== 256 light 80 ==
+\e[1;38;5;130mlooprail:\e[0m open checks.toml: no such file or directory
+looprail: \e[38;5;94mwarning:\e[0m the global install is older than this looprail
+looprail: usage: \e[4;38;5;25mlooprail run [flags] [looprail] [inputs-json]\e[0m
+== emoji 60 ==
+❌ \e[1;38;2;255;143;94mlooprail:\e[0m open checks.toml: no such file or directory
+❗ looprail: \e[38;2;240;228;66mwarning:\e[0m the global install is older than this
+                      looprail
+looprail: usage:
+    \e[4;38;2;108;196;245mlooprail run [flags] [looprail] [inputs-json]\e[0m
+== plain emoji 60 ==
+❌ looprail: open checks.toml: no such file or directory
+❗ looprail: warning: the global install is older than this
+                      looprail
+looprail: usage:
+    looprail run [flags] [looprail] [inputs-json]

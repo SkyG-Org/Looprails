@@ -93,7 +93,7 @@ func listCmd(c *call) int {
 		writeListing(ui.New(stdout, env.get), res, project, home)
 		return 0
 	}
-	return browseLooprails(ctx, env, project, home, o.global, ui.New(out, env.get), in, out, errOut)
+	return browseLooprails(ctx, env, project, home, o.global, ui.NewScreen(out, env.get), in, out, errOut)
 }
 
 // writeListing prints the list as text: the looprails that load as a table,

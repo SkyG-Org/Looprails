@@ -449,7 +449,7 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 		}
 		lead := "  "
 		if on {
-			lead = v.strong(ui.Cyan, "▸ ")
+			lead = v.strong(ui.Active, "▸ ")
 			if !v.out.Color {
 				lead = "> "
 			}
@@ -461,7 +461,7 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 		}
 		switch {
 		case errText != "":
-			label = v.strong(ui.Bad, label)
+			label = v.strong(ui.Failure, label)
 		case on:
 			label = v.out.Bold(label)
 		}
@@ -469,7 +469,7 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 		pad := strings.Repeat(" ", lw+4)
 		switch {
 		case errText != "":
-			out = append(out, pad+v.out.Paint(ui.Bad, "✗ "+fl.in.Name+" "+errText))
+			out = append(out, pad+v.mark(ui.Failure, ui.Fail)+v.out.Paint(ui.Failure, " "+fl.in.Name+" "+errText))
 		case on:
 			if hint := f.hint(fl); hint != "" {
 				for _, l := range wordWrap(hint, width-lw-4) {
@@ -485,12 +485,12 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 	for i, l := range wordWrap(f.launch().command(), width-2) {
 		lead := "  "
 		if i == 0 {
-			lead = v.out.Paint(ui.Green, "$ ")
+			lead = v.out.Paint(ui.Success, "$ ")
 		}
 		out = append(out, lead+v.out.Faint(l))
 	}
 	if len(f.launch().secrets) > 0 {
-		out = append(out, v.out.Paint(ui.Yellow, "A secret env value goes through --set-file on a pipe: never the arguments or this screen."))
+		out = append(out, v.out.Paint(ui.Attention, "A secret env value goes through --set-file on a pipe: never the arguments or this screen."))
 	}
 	return out, focus
 }
@@ -523,7 +523,7 @@ func (f *runForm) value(v listView, fl formField, on bool) string {
 		n := f.ov.edited(f, -1)
 		text := v.out.Faint("none: the run uses the looprail as written")
 		if n > 0 {
-			text = v.strong(ui.Yellow, fmt.Sprintf("%d edited", n))
+			text = v.strong(ui.Attention, fmt.Sprintf("%d edited", n))
 		}
 		if on {
 			text += v.out.Faint(" · enter opens")
@@ -531,20 +531,20 @@ func (f *runForm) value(v listView, fl formField, on bool) string {
 		return text
 	case fieldStart:
 		if f.login && on {
-			return v.out.Reverse(v.strong(ui.Green, "[ Sign in ]")) + v.out.Faint("  enter signs in · no step runs")
+			return v.out.Reverse(v.strong(ui.Success, "[ Sign in ]")) + v.out.Faint("  enter signs in · no step runs")
 		}
 		if f.login {
-			return v.strong(ui.Green, "[ Sign in ]") + v.out.Faint("  ctrl+s signs in · no step runs")
+			return v.strong(ui.Success, "[ Sign in ]") + v.out.Faint("  ctrl+s signs in · no step runs")
 		}
 		if on {
-			return v.out.Reverse(v.strong(ui.Green, "[ Start run ]")) + v.out.Faint("  enter starts · ctrl+s starts from any field")
+			return v.out.Reverse(v.strong(ui.Success, "[ Start run ]")) + v.out.Faint("  enter starts · ctrl+s starts from any field")
 		}
-		return v.strong(ui.Green, "[ Start run ]") + v.out.Faint("  ctrl+s starts from any field")
+		return v.strong(ui.Success, "[ Start run ]") + v.out.Faint("  ctrl+s starts from any field")
 	}
 	text := f.draft.Text.Inputs[fl.in.Name]
 	req := ""
 	if fl.in.Default == nil {
-		req = " " + v.out.Paint(ui.Yellow, "required")
+		req = " " + v.out.Paint(ui.Attention, "required")
 	}
 	if fl.values != nil {
 		var parts []string
@@ -554,7 +554,7 @@ func (f *runForm) value(v listView, fl formField, on bool) string {
 			chosen = chosen || val == text
 		}
 		if !chosen {
-			parts = append([]string{v.out.Paint(ui.Yellow, "(choose)")}, parts...)
+			parts = append([]string{v.out.Paint(ui.Attention, "(choose)")}, parts...)
 		}
 		return strings.Join(parts, "  ") + req
 	}
@@ -571,7 +571,7 @@ func (f *runForm) value(v listView, fl formField, on bool) string {
 
 func choiceText(v listView, label string, chosen bool) string {
 	if chosen {
-		return v.strong(ui.Cyan, "● "+label)
+		return v.strong(ui.Active, "● "+label)
 	}
 	return v.out.Faint("○ " + label)
 }
@@ -579,7 +579,7 @@ func choiceText(v listView, label string, chosen bool) string {
 func checkbox(v listView, set, on bool) string {
 	text := v.out.Faint("[ ]") + " no"
 	if set {
-		text = v.out.Faint("[") + v.strong(ui.Green, "x") + v.out.Faint("]") + " yes"
+		text = v.out.Faint("[") + v.strong(ui.Success, "x") + v.out.Faint("]") + " yes"
 	}
 	if on {
 		text += v.out.Faint("   space toggles")

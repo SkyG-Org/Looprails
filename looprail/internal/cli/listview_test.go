@@ -483,9 +483,10 @@ func TestSetPinsADecisionModelFromTheCommandLine(t *testing.T) {
 	}
 }
 
-// looprail list draws a script-gate as a shell-gate is drawn, a blue G.
-func TestListDrawsAScriptGateAsABlueG(t *testing.T) {
-	if g := kindGlyphs[spec.KindScriptGate]; g != kindGlyphs[spec.KindShellGate] || g.letter != "G" || g.color != ui.Blue {
-		t.Errorf("the script-gate's glyph %+v, want a blue G", g)
+// looprail list draws a script-gate as a shell-gate is drawn, a G in the
+// active colour.
+func TestListDrawsAScriptGateAsAnActiveG(t *testing.T) {
+	if g := kindGlyphs[spec.KindScriptGate]; g != kindGlyphs[spec.KindShellGate] || g.letter != "G" || g.color != ui.Active {
+		t.Errorf("the script-gate's glyph %+v, want an active G", g)
 	}
 }

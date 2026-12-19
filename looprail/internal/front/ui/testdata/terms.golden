@@ -50,3 +50,57 @@ Flags
   \e[36m--dir\e[0m \e[2mfolder\e[0m                   the run folder
   \e[36m--yes\e[0m
   \e[36m--a-flag-name-far-too-long-to-leave-room-beside-it\e[0m  so its text goes under it
+== truecolor dark 80 ==
+\e[1mFlags\e[0m
+  \e[4;38;2;108;196;245m--stop-with-parent\e[0m\e[38;2;170;178;191m[=duration]\e[0m  with --std, stop the run when the process that
+                                 started it ends, and wait this long for it to
+                                 stop \e[38;2;170;178;191m(default 30s)\e[0m
+  \e[4;38;2;108;196;245m--dir\e[0m \e[38;2;170;178;191mfolder\e[0m                   the run folder
+  \e[4;38;2;108;196;245m--yes\e[0m
+  \e[4;38;2;108;196;245m--a-flag-name-far-too-long-to-leave-room-beside-it\e[0m  so its text goes under it
+== truecolor light 80 ==
+\e[1mFlags\e[0m
+  \e[4;38;2;0;89;143m--stop-with-parent\e[0m\e[38;2;74;82;92m[=duration]\e[0m  with --std, stop the run when the process that
+                                 started it ends, and wait this long for it to
+                                 stop \e[38;2;74;82;92m(default 30s)\e[0m
+  \e[4;38;2;0;89;143m--dir\e[0m \e[38;2;74;82;92mfolder\e[0m                   the run folder
+  \e[4;38;2;0;89;143m--yes\e[0m
+  \e[4;38;2;0;89;143m--a-flag-name-far-too-long-to-leave-room-beside-it\e[0m  so its text goes under it
+== 256 dark 80 ==
+\e[1mFlags\e[0m
+  \e[4;38;5;81m--stop-with-parent\e[0m\e[38;5;249m[=duration]\e[0m  with --std, stop the run when the process that
+                                 started it ends, and wait this long for it to
+                                 stop \e[38;5;249m(default 30s)\e[0m
+  \e[4;38;5;81m--dir\e[0m \e[38;5;249mfolder\e[0m                   the run folder
+  \e[4;38;5;81m--yes\e[0m
+  \e[4;38;5;81m--a-flag-name-far-too-long-to-leave-room-beside-it\e[0m  so its text goes under it
+== 256 light 80 ==
+\e[1mFlags\e[0m
+  \e[4;38;5;25m--stop-with-parent\e[0m\e[38;5;240m[=duration]\e[0m  with --std, stop the run when the process that
+                                 started it ends, and wait this long for it to
+                                 stop \e[38;5;240m(default 30s)\e[0m
+  \e[4;38;5;25m--dir\e[0m \e[38;5;240mfolder\e[0m                   the run folder
+  \e[4;38;5;25m--yes\e[0m
+  \e[4;38;5;25m--a-flag-name-far-too-long-to-leave-room-beside-it\e[0m  so its text goes under it
+== emoji 60 ==
+\e[1mFlags\e[0m
+  \e[4;38;2;108;196;245m--stop-with-parent\e[0m\e[38;2;170;178;191m[=duration]\e[0m  with --std, stop the run
+                                 when the process that
+                                 started it ends, and wait
+                                 this long for it to stop
+                                 \e[38;2;170;178;191m(default 30s)\e[0m
+  \e[4;38;2;108;196;245m--dir\e[0m \e[38;2;170;178;191mfolder\e[0m                   the run folder
+  \e[4;38;2;108;196;245m--yes\e[0m
+  \e[4;38;2;108;196;245m--a-flag-name-far-too-long-to-leave-room-beside-it\e[0m
+      so its text goes under it
+== plain emoji 60 ==
+Flags
+  --stop-with-parent[=duration]  with --std, stop the run
+                                 when the process that
+                                 started it ends, and wait
+                                 this long for it to stop
+                                 (default 30s)
+  --dir folder                   the run folder
+  --yes
+  --a-flag-name-far-too-long-to-leave-room-beside-it
+      so its text goes under it

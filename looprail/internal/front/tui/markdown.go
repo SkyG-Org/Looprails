@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/glamour/styles"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // markdowns are the renderers Markdown made, by style and width: making
@@ -49,12 +50,16 @@ func Markdown(text string, width int) string {
 }
 
 // markdownStyle is glamour's style without colour when the output package
-// decided against colour, and its dark one otherwise. It never asks the
-// terminal for its background, which would wait on a terminal that does not
-// answer.
+// decided against colour, else its light one on the light background
+// detectBackground found, so a question's text is dark on it, and its dark
+// one otherwise. It never asks the terminal for its background, which
+// would wait on a terminal that does not answer.
 func markdownStyle() string {
-	if !colour {
+	switch {
+	case !colour:
 		return styles.NoTTYStyle
+	case !lipgloss.HasDarkBackground():
+		return styles.LightStyle
 	}
 	return styles.DarkStyle
 }

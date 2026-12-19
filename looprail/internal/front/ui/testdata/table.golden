@@ -32,3 +32,39 @@
   20261206-101500-a1b2  \e[32mpassed\e[0m             4m12s  2026-12-06 10:15  checks              /home/you/src/looprail-example
   20261206-093000-c3d4  \e[31mfailed: step test\e[0m    58s  2026-12-06 09:30  code                /home/you/src/other
   20261205-170000-e5f6  running            1h02m  2026-12-05 17:00  single_ticket_wave  /home/you
+== truecolor dark 80 ==
+  \e[1mRUN\e[0m                   \e[1mSTATE\e[0m               \e[1mTOOK\e[0m  \e[1mLOOPRAIL\e[0m
+  20261206-101500-a1b2  \e[38;2;53;208;163mpassed\e[0m             4m12s  checks
+  20261206-093000-c3d4  \e[1;38;2;255;143;94mfailed: step test\e[0m    58s  code
+  20261205-170000-e5f6  running            1h02m  single_ticket_wave
+  \e[38;2;170;178;191mhidden at this width: DIR, STARTED\e[0m
+== truecolor light 80 ==
+  \e[1mRUN\e[0m                   \e[1mSTATE\e[0m               \e[1mTOOK\e[0m  \e[1mLOOPRAIL\e[0m
+  20261206-101500-a1b2  \e[38;2;0;107;83mpassed\e[0m             4m12s  checks
+  20261206-093000-c3d4  \e[1;38;2;173;67;0mfailed: step test\e[0m    58s  code
+  20261205-170000-e5f6  running            1h02m  single_ticket_wave
+  \e[38;2;74;82;92mhidden at this width: DIR, STARTED\e[0m
+== 256 dark 80 ==
+  \e[1mRUN\e[0m                   \e[1mSTATE\e[0m               \e[1mTOOK\e[0m  \e[1mLOOPRAIL\e[0m
+  20261206-101500-a1b2  \e[38;5;43mpassed\e[0m             4m12s  checks
+  20261206-093000-c3d4  \e[1;38;5;209mfailed: step test\e[0m    58s  code
+  20261205-170000-e5f6  running            1h02m  single_ticket_wave
+  \e[38;5;249mhidden at this width: DIR, STARTED\e[0m
+== 256 light 80 ==
+  \e[1mRUN\e[0m                   \e[1mSTATE\e[0m               \e[1mTOOK\e[0m  \e[1mLOOPRAIL\e[0m
+  20261206-101500-a1b2  \e[38;5;29mpassed\e[0m             4m12s  checks
+  20261206-093000-c3d4  \e[1;38;5;130mfailed: step test\e[0m    58s  code
+  20261205-170000-e5f6  running            1h02m  single_ticket_wave
+  \e[38;5;240mhidden at this width: DIR, STARTED\e[0m
+== emoji 60 ==
+  \e[1mRUN\e[0m                   \e[1mSTATE\e[0m               \e[1mTOOK\e[0m
+  20261206-101500-a1b2  \e[38;2;53;208;163mpassed\e[0m             4m12s
+  20261206-093000-c3d4  \e[1;38;2;255;143;94mfailed: step test\e[0m    58s
+  20261205-170000-e5f6  running            1h02m
+  \e[38;2;170;178;191mhidden at this width: DIR, STARTED, LOOPRAIL\e[0m
+== plain emoji 60 ==
+  RUN                   STATE               TOOK
+  20261206-101500-a1b2  passed             4m12s
+  20261206-093000-c3d4  failed: step test    58s
+  20261205-170000-e5f6  running            1h02m
+  hidden at this width: DIR, STARTED, LOOPRAIL

@@ -631,7 +631,7 @@ var (
 func (p *failurePane) View(st *State, width, height int) string {
 	var head []string
 	if p.notice != "" {
-		head = append(head, noticeStyle.Render(p.notice))
+		head = append(head, emojiOf(ui.Notice)+noticeStyle.Render(p.notice))
 	}
 	r := p.current(st)
 	if r == nil {
@@ -662,7 +662,7 @@ func (p *failurePane) View(st *State, width, height int) string {
 // title is the failed step, its kind and how long it ran, and whether the
 // run waits for an answer here.
 func (p *failurePane) title(st *State, r *runmodel.Request, width int) []string {
-	line := failedTitle.Render(nameOf(r) + " failed")
+	line := emojiOf(ui.Fail) + failedTitle.Render(nameOf(r)+" failed")
 	var sub []string
 	if s := st.Run.Step(r.Step); s != nil {
 		if s.Kind != "" {

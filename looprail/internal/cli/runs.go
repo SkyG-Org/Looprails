@@ -201,7 +201,7 @@ func escapeLen(s string) int {
 }
 
 // painter draws a string in c.
-func painter(o *ui.Out, c ui.Color) func(string) string {
+func painter(o *ui.Out, c ui.Role) func(string) string {
 	return func(s string) string { return o.Paint(c, s) }
 }
 
@@ -216,11 +216,25 @@ func endedBadly(state string) bool {
 func stateDraw(o *ui.Out, state string) func(string) string {
 	switch {
 	case state == events.EndPassed:
-		return painter(o, ui.Good)
+		return painter(o, ui.Success)
 	case endedBadly(state):
-		return painter(o, ui.Bad)
+		return painter(o, ui.Failure)
 	}
 	return nil
+}
+
+// runSymbol is the symbol of a run's state: passed, failed, running, or on
+// hold for a run that is unfinished.
+func runSymbol(state string) ui.Symbol {
+	switch {
+	case state == events.EndPassed:
+		return ui.Pass
+	case endedBadly(state):
+		return ui.Fail
+	case state == events.RunRunning:
+		return ui.Running
+	}
+	return ui.OnHold
 }
 
 // drawn is s drawn by d, or s when d is nil.
@@ -244,7 +258,7 @@ func writeRuns(o *ui.Out, runs []runInfo, project string) {
 	for _, r := range runs {
 		cp := o.Faint("-")
 		if r.Resumable {
-			cp = o.Paint(ui.Good, "yes")
+			cp = o.Paint(ui.Success, "yes")
 		}
 		var inputs []string
 		for _, l := range tableInputs(r.Inputs) {
@@ -253,7 +267,7 @@ func writeRuns(o *ui.Out, runs []runInfo, project string) {
 			}
 			inputs = append(inputs, l)
 		}
-		t.Rows = append(t.Rows, []string{o.Command(r.Run), o.Faint(r.startedText()), r.Looprail, drawn(stateDraw(o, r.State), r.State),
+		t.Rows = append(t.Rows, []string{o.Command(r.Run), o.Faint(r.startedText()), r.Looprail, o.EmojiOf(runSymbol(r.State)) + drawn(stateDraw(o, r.State), r.State),
 			r.Steps, cp, o.Faint(dash(engine.RelTo(abs, r.File))), strings.Join(inputs, ", ")})
 	}
 	o.Table(t)
@@ -273,7 +287,7 @@ func runsTable(runs []runInfo, project string, o *ui.Out) (row, [][]row) {
 	for _, r := range runs {
 		cp := one("-", o.Faint)
 		if r.Resumable {
-			cp = one("yes", painter(o, ui.Good))
+			cp = one("yes", painter(o, ui.Success))
 		}
 		var block [][]cell
 		for i, l := range tableInputs(r.Inputs) {
@@ -286,14 +300,14 @@ func runsTable(runs []runInfo, project string, o *ui.Out) (row, [][]row) {
 				continue
 			}
 			block = append(block, []cell{one(r.Run, id), one(r.startedText(), o.Faint), one(r.Looprail, nil),
-				one(r.State, stateDraw(o, r.State)), one(r.Steps, nil), cp, one(dash(engine.RelTo(abs, r.File)), o.Faint), in})
+				cell{{o.EmojiOf(runSymbol(r.State)), nil}, {r.State, stateDraw(o, r.State)}}, one(r.Steps, nil), cp, one(dash(engine.RelTo(abs, r.File)), o.Faint), in})
 		}
 		rows = append(rows, block)
 	}
 	cellWidth := func(c cell) int {
 		n := 0
 		for _, s := range c {
-			n += len([]rune(s.text))
+			n += ui.Width(s.text)
 		}
 		return n
 	}
@@ -510,7 +524,7 @@ func pickRun(env environ, runs []runInfo, project, name string, std bool, stdin 
 		return runs[0], nil
 	}
 	if in, out, ok := terminals(stdin, stdout); ok {
-		return pickRunOnScreen(runs, project, ui.Decide(true, env.get).Color, in, out)
+		return pickRunOnScreen(runs, project, ui.NewScreen(out, env.get).Look(), in, out)
 	}
 	for i, r := range runs {
 		fmt.Fprintf(stdout, "%2d  %s  %s  %s  %s\n", i+1, r.Run, r.Started.Local().Format("01-02 15:04"), r.State, r.Steps)

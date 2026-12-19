@@ -1071,7 +1071,10 @@ func (v *doctorView) frame() []string {
 		}
 		// A plain check's marker is four columns wide, as this one is.
 		mark, ellipsis := "wait", "..."
-		if o.Color {
+		switch {
+		case o.Emoji:
+			mark, ellipsis = ui.Running.Emoji, "…"
+		case o.Color:
 			mark, ellipsis = o.Command(spin), "…"
 		}
 		name := strings.Repeat(" ", l.indent) + l.name
@@ -1146,9 +1149,10 @@ func (v *doctorView) finish(tail []*doctorLine) {
 func (v *doctorView) summary(o *ui.Out) string {
 	counts := v.counts()
 	if v.failed() {
-		counts[0] = o.Paint(ui.Bad, counts[0])
+		counts[0] = o.Paint(ui.Failure, counts[0])
+		return o.EmojiOf(ui.Fail) + strings.Join(counts, ", ")
 	}
-	return strings.Join(counts, ", ")
+	return o.EmojiOf(ui.Pass) + strings.Join(counts, ", ")
 }
 
 // hints are the fixes of the lines, each command once, and with a failed

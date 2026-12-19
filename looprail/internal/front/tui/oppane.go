@@ -19,6 +19,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/content"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
@@ -121,7 +122,7 @@ type opPane struct {
 }
 
 func newOpPane() Pane {
-	in := textinput.New()
+	in := newTextinput()
 	in.Prompt = "> "
 	in.Placeholder = "a question about the run"
 	return &opPane{unfolded: map[string]bool{}, read: map[string]*opened{}, results: map[string]*opened{}, input: in}
@@ -507,16 +508,13 @@ func (w *opWriter) markdown(s, indent string) {
 
 func (w *opWriter) head(title string) { w.add("", titleStyle.Render(title)) }
 
-var (
-	opMark    = lipgloss.NewStyle().Foreground(operatorColor).Render("operator")
-	failStyle = pillStyles[runmodel.Failed]
-)
+var failStyle = pillStyles[runmodel.Failed]
 
 func (p *opPane) View(st *State, width, height int) string {
 	run := st.Run
 	op := run.Operator
 	if op == nil && !run.Ask {
-		return opMark + " " + faint.Render("This looprail has no operator.")
+		return opMark() + " " + faint.Render("This looprail has no operator.")
 	}
 	if op == nil {
 		op = &runmodel.Operator{State: runmodel.OperatorRunning}
@@ -531,7 +529,7 @@ func (p *opPane) View(st *State, width, height int) string {
 	if op.State == runmodel.OperatorFailed && op.Error != "" {
 		state += ": " + term.Clean(op.Error)
 	}
-	w.add(opMark + " " + state)
+	w.add(opMark() + " " + state)
 	if op.Note != "" {
 		w.wrap(term.CleanLines(op.Note), "", faint)
 	}
@@ -590,7 +588,7 @@ func (p *opPane) window(w *opWriter, st *State, height int) string {
 func (p *opPane) row(w *opWriter, st *State, r opRow, line string) {
 	w.at[r.key] = len(w.lines)
 	if r.key == p.at {
-		line = cursorStyle.Render(lipgloss.NewStyle().MaxWidth(w.width).Render(line))
+		line = selectedRow(line, w.width, cursorStyle)
 	}
 	w.add(line)
 }
@@ -606,7 +604,7 @@ func statusSection(w *opWriter, op *runmodel.Operator, ended bool, now time.Time
 	w.head("Status update")
 	// The operator's own text is cleaned as the status line cleans it, so
 	// it draws no control character and no escape.
-	w.add(opMark + " " + titleStyle.Render(cmp.Or(term.Clean(s.Headline), "an update")))
+	w.add(opMark() + " " + titleStyle.Render(cmp.Or(term.Clean(s.Headline), "an update")))
 	if s.Detail != "" {
 		w.wrap(term.CleanLines(s.Detail), "", lipgloss.NewStyle())
 	}
@@ -761,7 +759,7 @@ func (p *opPane) asked(w *opWriter, st *State, action string) {
 func (p *opPane) gave(w *opWriter, t events.Turn, o *opened) {
 	switch {
 	case o != nil && o.result != "":
-		w.add(opMark)
+		w.add(opMark())
 		w.markdown(o.result, "")
 	case t.Outcome == "stopped":
 		w.add(faint.Render("  Stopped before it answered."))
@@ -937,4 +935,10 @@ func opOutcome(t events.Turn) string {
 		return "ended"
 	}
 	return "interrupted"
+}
+
+// opMark marks the operator's lines: the word in the operator's colour,
+// after 🔭 with emoji.
+func opMark() string {
+	return emojiOf(ui.Watcher) + lipgloss.NewStyle().Foreground(operatorColor).Render("operator")
 }
