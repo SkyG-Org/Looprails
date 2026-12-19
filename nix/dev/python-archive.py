@@ -72,15 +72,6 @@ TARGETS: dict[str, tuple[list[str], str]] = {
     "darwin/arm64": (["macosx_11_0_arm64"], "macho-arm64"),
 }
 
-PACKAGE = {
-    "looprail/__init__.py",
-    "looprail/_cli.py",
-    "looprail/_version.py",
-    "looprail/looprail_model.py",
-    "looprail/protocol.py",
-    "looprail/py.typed",
-}
-
 SMOKE = """
 import sys
 import importlib.metadata as m
@@ -125,6 +116,9 @@ FIXTURE = """{
 """
 
 
+# No list names the package's modules: pyproject.toml packages only
+# src/looprail, so a new module ships with no change here. What must never
+# ship is rejected by its kind.
 def forbidden(name: str) -> bool:
     text = name.replace("\\", "/")
     return (
@@ -161,7 +155,6 @@ def version_literal(text: str, version: str, kind: str) -> list[str]:
 def wheel_problems(
     names: list[str], read: Reader, version: str, bundled: bool = False
 ) -> list[str]:
-    ok = PACKAGE | {BINARY} if bundled else PACKAGE
     found = []
     for need in ("looprail/protocol.py", "looprail/py.typed", "looprail/_version.py"):
         if need not in names:
@@ -170,9 +163,6 @@ def wheel_problems(
         found.append(f"wheel is missing {BINARY}")
     if not any("LICENSE" in name for name in names):
         found.append("wheel is missing the license")
-    unexpected = [n for n in names if n not in ok and ".dist-info/" not in n]
-    if unexpected:
-        found.append("unexpected wheel files: " + " ".join(unexpected))
     metas = [n for n in names if n.endswith(".dist-info/METADATA")]
     if not metas:
         found.append("wheel is missing METADATA")
@@ -184,7 +174,6 @@ def wheel_problems(
 
 
 def sdist_problems(names: list[str], read: Reader, version: str) -> list[str]:
-    ok = {"PKG-INFO", "pyproject.toml", "README.md", "LICENSE"} | {f"src/{n}" for n in PACKAGE}
     found = []
     for need in (
         "pyproject.toml",
@@ -198,11 +187,6 @@ def sdist_problems(names: list[str], read: Reader, version: str) -> list[str]:
             found.append(f"sdist is missing {need}")
     if not any(n.startswith("tests/") and n.endswith(".py") for n in names):
         found.append("sdist is missing the tests")
-    unexpected = [
-        n for n in names if n not in ok and not (n.startswith("tests/") and n.endswith(".py"))
-    ]
-    if unexpected:
-        found.append("unexpected sdist files: " + " ".join(unexpected))
     if "PKG-INFO" in names:
         found.extend(meta_problems(read("PKG-INFO"), version, "sdist"))
     if "src/looprail/_version.py" in names:
