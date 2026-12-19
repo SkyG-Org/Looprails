@@ -21,7 +21,7 @@ What runs them:
 
 Checks change nothing. Review what a fixer rewrites yourself.
 
-- `looprail-dev auto-fix all` runs every fixer of the registry in `nix/dev/looprail-dev/autofix.nu`. Each rewrites files so the check it names passes: formatting, `go mod tidy`, the Python lint fixes and the generated files.
+- `looprail-dev auto-fix all` runs every fixer of the registry in `nix/dev/looprail-dev/autofix.nu`. Each rewrites files so the check it names passes: formatting, `go mod tidy`, the Python lint fixes and the generated files. The Python fixers leave alone every file that the checkout's `nix/dev/generated-files.toml` names.
 - `looprail-dev auto-fix <group>` or `<fixer>` runs only those. A fixer that fails prints its error and the others still run.
 - `looprail-dev lint [go|nix|all]` formats, then runs `go generate`, `go vet` and `staticcheck`, which only report: fix those by hand. `--watch` reruns it when a Go or Nix file changes.
 

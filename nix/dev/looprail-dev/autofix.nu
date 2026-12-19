@@ -3,6 +3,7 @@
 use shared.nu *
 use gen.nu ["main gen"]
 use python-tools.nu [python-tool]
+use scope.nu [generated-files generated-file]
 
 # Every fixer, in the order its group runs them. Each holds what it runs, in
 # the checkout at the path it is given; the group it belongs to; and the check
@@ -11,16 +12,20 @@ use python-tools.nu [python-tool]
 # time, the fixers of one group one after another. In the go group, tidy and
 # generated read the Go files go-format rewrites, and generated the go.mod
 # tidy rewrites. Tombi can rewrite pyproject.toml, so it runs before the
-# Python fixers. Those run before generated, which writes protocol.py and
-# looprail_model.py. Only what rewrites files belongs here, never what only
+# Python fixers. Those run before generated, which writes the generated
+# Python modules. Only what rewrites files belongs here, never what only
 # reports.
-const python_generated = [python/src/looprail/protocol.py python/src/looprail/looprail_model.py]
 
-def python-handwritten [top: path] {
+# The Python files under python/ and nix/dev/ of TOP that no entry of TOP's
+# nix/dev/generated-files.toml names, so the formatters leave every generated
+# module alone with no list of them here.
+export def python-handwritten [top: path] {
+  let generated = generated-files $top
+  let base = $top | path expand
   [python nix/dev]
-  | each {|d| glob ($top | path join $d "**" "*.py") }
+  | each {|d| glob ($base | path join $d "**" "*.py") }
   | flatten
-  | where {|p| ($p | path type) == file and not ($python_generated | any {|g| $p | str ends-with $g }) }
+  | where {|p| ($p | path type) == file and (generated-file ($p | path relative-to $base) $generated) == null }
   | sort
 }
 

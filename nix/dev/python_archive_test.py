@@ -1,7 +1,8 @@
-"""The failure paths of python-archive.py's rules for a platform wheel, on
-fake wheels: a RECORD that omits the CLI, a CLI that is missing, not
-executable, of another target or of another version, and a CLI that says
-another version when it runs. check_test.nu runs it: python3 -P
+"""The rules of python-archive.py on fake wheels. A pure wheel may hold a
+module no rule names, and fails on a forbidden kind of file. A platform wheel
+fails on a RECORD that omits the CLI, a CLI that is missing, not executable,
+of another target or of another version, and a CLI that says another version
+when it runs. check_test.nu runs it: python3 -P
 python_archive_test.py.
 """
 
@@ -45,7 +46,8 @@ def script(says: str, code: int = 0) -> bytes:
     return f'#!/bin/sh\necho "{says} spec 1.2.7"\nexit {code}\n'.encode()
 
 
-def pure_wheel(folder: Path) -> Path:
+def pure_wheel(folder: Path, extra: dict[str, str] | None = None) -> Path:
+    """A pure wheel the rules accept, with EXTRA, a text for each name, added."""
     files = {
         "looprail/__init__.py": "",
         "looprail/_cli.py": "",
@@ -59,6 +61,7 @@ def pure_wheel(folder: Path) -> Path:
         ),
         f"{INFO}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{INFO}/licenses/LICENSE": "License\n",
+        **(extra or {}),
     }
     rows = [f"{n},{archive.record_digest(t.encode())},{len(t.encode())}" for n, t in files.items()]
     files[f"{INFO}/RECORD"] = "\n".join([*rows, f"{INFO}/RECORD,,"]) + "\n"
@@ -78,6 +81,26 @@ def rewrite(path: Path, change: Change) -> None:
         for entry in entries:
             if entry is not None:
                 dst.writestr(entry[0], entry[1])
+
+
+class PureWheel(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def problems(self, extra: dict[str, str]) -> str:
+        path = pure_wheel(self.dir, extra)
+        return "\n".join(archive.zip_problems(path, VERSION, None, ""))
+
+    def test_a_new_module_passes(self) -> None:
+        self.assertEqual(self.problems({"looprail/extra.py": "VALUE = 1\n"}), "")
+
+    def test_a_forbidden_kind_of_file_fails_by_its_name(self) -> None:
+        found = self.problems(
+            {"looprail/main.go": "package main\n", "looprail/x.schema.json": "{}"}
+        )
+        self.assertIn("forbidden: looprail/main.go", found)
+        self.assertIn("forbidden: looprail/x.schema.json", found)
 
 
 class PlatformWheel(unittest.TestCase):
