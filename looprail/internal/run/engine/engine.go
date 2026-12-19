@@ -186,9 +186,9 @@ type Event struct {
 	// did not run in this invocation, and on the events of a for_each step
 	// itself, whose items each have their own.
 	Log string
-	// OutputLog is the OutputLog of a shell or shell-gate step's latest
-	// run, or of the item's, relative to the run folder, and empty for
-	// any other step.
+	// OutputLog is the OutputLog of a shell, shell-gate, script or
+	// script-gate step's latest run, or an until.command wait's, or of the
+	// item's, relative to the run folder, and empty for any other step.
 	OutputLog string
 	// StartState is the StartStateFile of the step's latest run, or of the
 	// item's, relative to the run folder, set where Log is for a file that
@@ -205,10 +205,11 @@ type Event struct {
 	Title string
 }
 
-// OutputLog is the file in the folder of a shell or shell-gate step's run
-// that holds the output of all the commands it ran, appended as they write.
-// A script step keeps its command's stderr in one, and a wait step on
-// until.command keeps one too.
+// OutputLog is the file in the folder of a shell, shell-gate, script or
+// script-gate step's run that holds its output. The commands of a shell
+// or shell-gate step append to it as they write; a script or script-gate
+// step keeps its command's stderr in one, and a wait step on until.command
+// keeps one too.
 const OutputLog = "output.log"
 
 // WritesOutputLog says the runs of s keep an OutputLog: s is a shell, a
