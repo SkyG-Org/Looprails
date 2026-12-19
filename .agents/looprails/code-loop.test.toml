@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../code-loop.toml"
 
 # not tested: start: needs a git repo with known commits, which a fixture cannot hold
 

@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../hello-providers.toml"
 
 # not tested: claude: starts an agent run, needs a login
 # not tested: codex: starts an agent run, needs a login
@@ -11,7 +10,6 @@ looprail = "../hello-providers.toml"
 [[test]]
 name = "passed and skipped backends give a table and pass"
 run = ["report"]
-cwd = "../../../.."
 
 [test.given]
 inputs.dir = "docs/examples/hello-providers"
@@ -40,7 +38,6 @@ steps.report.log_contains = [
 [[test]]
 name = "one failed backend fails the report"
 run = ["report"]
-cwd = "../../../.."
 
 [test.given]
 inputs.dir = "docs/examples/hello-providers"

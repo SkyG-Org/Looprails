@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../fix.toml"
 
 [[test]]
 name = "the fix brief holds the comment's file, line and text"

@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../tally.toml"
 
 [[test]]
 name = "each comment of a file is listed as file:line:text"

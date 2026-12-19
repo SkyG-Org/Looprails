@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../hello-provider.toml"
 
 # The brief names no value, so the test only checks that it renders.
 [[test]]

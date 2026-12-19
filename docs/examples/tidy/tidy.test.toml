@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../tidy.toml"
 
 # The main path, a file rewritten in place, is not tested: no key checks a
 # file's content, and the run would change the fixture.

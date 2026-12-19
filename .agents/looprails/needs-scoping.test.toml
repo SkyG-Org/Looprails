@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../needs-scoping.toml"
 
 # not tested: list: reads the GitHub project and fetches origin/main
 # not tested: apply: comments on and edits a GitHub issue

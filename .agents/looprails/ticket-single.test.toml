@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../ticket-single.toml"
 
 # not tested: existing: looprail-dev ticket pr asks GitHub
 # not tested: decide (answer new): looprail-dev pr scrap closes the pull request on GitHub

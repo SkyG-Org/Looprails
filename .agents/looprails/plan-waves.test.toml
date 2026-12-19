@@ -1,12 +1,11 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../plan-waves.toml"
 
 # not tested: read with an issue: reads the issue from GitHub
 # not tested: issues: links and edits GitHub issues
 
 # print and list read nix/dev/generated-files.toml from the git checkout they
-# run in, so their tests run at the repo root.
+# run in. A test runs where a run of the looprail starts, so no cwd is given.
 
 [[test]]
 name = "read takes the task's first line as the title"
@@ -46,7 +45,6 @@ expect.steps.planner.brief_contains = ["(from #59: \"Version the spec\")"]
 [[test]]
 name = "print passes a valid plan and prints it as Markdown"
 run = ["print"]
-cwd = "../../.."
 
 [test.given]
 steps.read.outputs.source = "text"
@@ -134,7 +132,6 @@ Describe the flag in the README."""
 [[test]]
 name = "print records the problem and fails on a plan with no waves"
 run = ["print"]
-cwd = "../../.."
 
 [test.given]
 steps.read.outputs.source = "text"
@@ -156,7 +153,6 @@ expect.steps.list.status = "skipped"
 [[test]]
 name = "list files a parent, the wave and its task"
 run = ["list"]
-cwd = "../../.."
 
 [test.given]
 inputs.create_issue = true
@@ -209,7 +205,6 @@ steps.list.outputs.items = [
 [[test]]
 name = "list files no parent when the waves nest under an issue"
 run = ["list"]
-cwd = "../../.."
 
 [test.given]
 inputs.create_issue = true

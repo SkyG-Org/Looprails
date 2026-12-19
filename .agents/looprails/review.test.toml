@@ -1,6 +1,5 @@
 [metadata]
 spec_version = "1.2.9"
-looprail = "../review.toml"
 
 # not tested: diff: fetches the remote branch and reads a git checkout
 
