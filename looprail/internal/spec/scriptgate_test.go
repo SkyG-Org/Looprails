@@ -155,3 +155,27 @@ on_fail = "after"
 		})
 	}
 }
+
+// A script-gate's on_fail takes only its rejection, while any other
+// step's takes every failure. The engine refuses a limited one apart.
+func TestOnlyAScriptGatesRejectionTakesItsOnFail(t *testing.T) {
+	for _, c := range []struct {
+		kind, outcome string
+		want          bool
+	}{
+		{KindScriptGate, OutcomeRejected, true},
+		{KindScriptGate, "", false},
+		{KindScriptGate, OutcomeTimedOut, false},
+		{KindScriptGate, OutcomeLimited, false},
+		{KindShellGate, OutcomeRejected, true},
+		{KindShellGate, "", true},
+		{KindShellGate, OutcomeTimedOut, true},
+		{KindShellGate, OutcomeLimited, true},
+		{KindAgentGate, "", true},
+		{KindAgentGate, OutcomeLimited, true},
+	} {
+		if got := TakesOnFail(c.kind, c.outcome); got != c.want {
+			t.Errorf("TakesOnFail(%s, %q) is %v, want %v", c.kind, c.outcome, got, c.want)
+		}
+	}
+}
