@@ -42,7 +42,7 @@ var authContracts = map[string]authContract{
 	"codex":  {methods: []string{AuthAgent, AuthAgent}, agent: "chat-gpt", refusesNew: true, link: true, loopback: true},
 	"grok":   {methods: []string{AuthAgent}, agent: "grok.com", refusesNew: true, link: true},
 	"goose":  {methods: []string{AuthAgent}, agent: "goose-provider", returnsAtOnce: true},
-	"pi":     {methods: []string{AuthTerminal}},
+	"pi":     {methods: []string{AuthTerminal}, refusesNew: true},
 }
 
 // browserStandIn is a folder of commands that stand in for a browser, as

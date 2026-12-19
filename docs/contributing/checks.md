@@ -97,7 +97,7 @@ A contract test checks that an outside tool still behaves as looprail expects. `
 | codex-acp 2.9.0 | `api-key`, `chat-gpt`, both `agent` | Yes | `chat-gpt` blocks until the browser comes back | Yes, its `redirect_uri` on `127.0.0.1:1455` |
 | grok | `grok.com`, `agent` | Yes | Blocks while the device code waits | Yes, a device-code link, which needs the network |
 | goose 1.60.2 | `goose-provider`, `agent` | No: a missing provider is an internal error | Returns at once and signs nothing in | None |
-| pi-acp 0.0.35 | `pi_terminal_login`, `terminal` | No: it takes a session, as claude-agent-acp does | Not called: no `agent` method | None: pi draws its own login screen |
+| pi-acp 0.0.35 | `pi_terminal_login`, `terminal` | Yes | Not called: no `agent` method | None: pi draws its own login screen |
 
 - Whether `authenticate` returns once the sign-in completes needs a person, so no test proves it. The fake of `internal/agent/acptest` stands in for each shape, and `internal/harnessauth`'s tests drive the form through it.
 - A harness that is not on `PATH` skips its case, as above.
