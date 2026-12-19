@@ -57,49 +57,10 @@ class RunOptions(_Options):
     redo: list[StrictStr] = []
     """with --continue, run step and everything downstream of it again (repeatable)"""
 
-    dir: Path | None = None
-    """the run folder"""
-
-    migrate: StrictBool = False
-    """update a looprail of an older spec major, and the looprails it runs, without asking, and
-    start the run unless a step is left by hand
-    """
-
-    limit: list[StrictStr] = []
-    """override a limit (repeatable)"""
-
-    kind_limit: list[StrictStr] = []
-    """cap the steps of a kind (agent, shell, mcp, api or script) running at once across every
-    run in your home; merges kind by kind over [global_limits] in ~/.looprail/config.toml
-    (repeatable)
-    """
-
-    set_file: list[StrictStr] = []
-    """read --sets from a JSON file, {"step": ["key=V,...", ...]}, so a secret env value stays
-    out of the arguments; a regular file its group or other users can read gets a warning
-    (repeatable)
-    """
-
-    notify: StrictStr | None = None
-    """the notifications this run sends, to the desktop and the notify command: event keys and
-    the groups needs-input, error and done, comma-separated, with default, all and -key
-    """
-
-    notify_command: StrictStr | None = None
-    """the command to run with sh -c for each notification, with the event as one JSON object on
-    stdin; wins over LOOPRAIL_NOTIFY_COMMAND and the config file's notify.command, and an empty one
-    runs none
-    """
-
-    no_notify: StrictBool = False
-    """send no notification for this run, to the desktop or the notify command"""
-
     @model_validator(mode="after")
     def _check_rules(self) -> Self:
         if self.fresh and self.continue_:
             raise ValueError("fresh (--fresh) conflicts with continue_ (--continue)")
-        if self.continue_ and self.migrate:
-            raise ValueError("continue_ (--continue) conflicts with migrate (--migrate)")
         if self.force and not self.continue_:
             raise ValueError("force (--force) needs continue_ (--continue)")
         if self.redo and not self.continue_:
@@ -123,22 +84,6 @@ class RunOptions(_Options):
             args.append("--force")
         for value in self.redo:
             args += ["--redo", value]
-        if self.dir is not None:
-            args += ["--dir", str(self.dir)]
-        if self.migrate:
-            args.append("--migrate")
-        for value in self.limit:
-            args += ["--limit", value]
-        for value in self.kind_limit:
-            args += ["--kind-limit", value]
-        for value in self.set_file:
-            args += ["--set-file", value]
-        if self.notify is not None:
-            args += ["--notify", self.notify]
-        if self.notify_command is not None:
-            args += ["--notify-command", self.notify_command]
-        if self.no_notify:
-            args.append("--no-notify")
         return args
 
 

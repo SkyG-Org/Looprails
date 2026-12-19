@@ -22,8 +22,8 @@ def _flag(name: str, value: object) -> dict[str, Any]:
 class TestRunOptions(unittest.TestCase):
     def test_it_carries_the_flags_a_caller_sets(self) -> None:
         fields = set(RunOptions.model_fields)
-        self.assertLessEqual(
-            {"set", "yes", "unattended", "fresh", "continue_", "force", "redo"}, fields
+        self.assertEqual(
+            fields, {"set", "yes", "unattended", "fresh", "continue_", "force", "redo"}
         )
         self.assertEqual(fields & OWNED, set())
 
@@ -50,7 +50,16 @@ class TestRunOptions(unittest.TestCase):
         RunOptions(continue_=True, force=True, redo=["a"])
 
     def test_an_unknown_field_raises(self) -> None:
-        for name in ("std", "stop_with_parent", "addr", "json", "offer_migrate", "web", "colour"):
+        for name in (
+            "std",
+            "stop_with_parent",
+            "addr",
+            "json",
+            "offer_migrate",
+            "web",
+            "dir",
+            "colour",
+        ):
             with self.subTest(name=name), self.assertRaises(ValidationError):
                 RunOptions(**_flag(name, True))
 
@@ -71,7 +80,6 @@ class TestRunOptions(unittest.TestCase):
             RunOptions(yes=True, unattended=True, fresh=True).to_args(),
             ["--yes", "--unattended", "--fresh"],
         )
-        self.assertEqual(RunOptions(notify_command="").to_args(), ["--notify-command", ""])
 
 
 class TestResumeOptions(unittest.TestCase):

@@ -24,7 +24,8 @@ Run from a folder of two files, it prints `{'files': 2}`.
 | A `Path`, such as `Path("checks.toml")` | The path, always as a file: a bare file name gets `./` before it |
 | A `Looprail` object | A temporary `.json` file, written with `model_dump_json(exclude_unset=True)`, and deleted when the run ends |
 
-- `inputs`, a dict, goes on the command line as the inputs JSON. The run sends an `inputs` event only for one still missing or wrong, which `give_inputs()` answers.
+- `inputs`, a dict, goes on the command line as the inputs JSON. That is the one way the CLI takes an optional input, or any input of an unattended run. The run sends an `inputs` event only for a required input still missing or wrong, which `give_inputs()` answers.
+- Any local user can read a command line, with `ps` or from `/proc`. Leave a secret out of `inputs` and answer the run's `inputs` event with it through `give_inputs()`, which writes it to stdin. That works only for a required input of a run that is not unattended. The run folder records the inputs either way.
 - `cli` goes to `looprail.cli_path()`, which raises `CLINotFoundError` when it finds no CLI.
 - `grace` is the seconds `--stop-with-parent` gives the run to stop, 10 by default. `capture_stderr=True` keeps what the CLI writes to stderr in the result. Otherwise it goes to the program's stderr.
 - `cwd` and `env` are the CLI's working folder and environment. The working folder picks the project, as it does for `looprail run`.
@@ -38,7 +39,7 @@ Run from a folder of two files, it prints `{'files': 2}`.
 
 | Model | Fields |
 | ----- | ------ |
-| `RunOptions` | `set`, `yes`, `unattended`, `fresh`, `continue_`, `force`, `redo`, `dir`, `migrate`, `limit`, `kind_limit`, `set_file`, `notify`, `notify_command`, `no_notify` |
+| `RunOptions` | `set`, `yes`, `unattended`, `fresh`, `continue_`, `force`, `redo` |
 | `ResumeOptions` | `unattended`, `force`, `redo`, `project` |
 
 - Each field is a flag, described by the flag's help. `set={"@coder": "model=opus"}` gives `--set @coder model=opus`, and `redo=["a", "b"]` gives two `--redo`.
@@ -47,7 +48,7 @@ Run from a folder of two files, it prints `{'files': 2}`.
 - No field picks a mode: the client passes `--std` and `--stop-with-parent` itself. `yes` has no effect with `--std`, which never asks to confirm.
 - `run(..., options=RunOptions(continue_=True))` continues with the file and inputs in hand, and with `--set`. `resume()` needs neither.
 
-The two models are generated from the CLI's own flag table, so a new flag of either command fails the build until the package exposes it or the client owns it.
+The two models are generated from the CLI's own flag table, so a new flag of either command fails the build until the package exposes it or the client owns it. The client owns the other flags of `run`, such as `--dir`, `--migrate`, `--limit` and `--notify`, and passes none of them.
 
 ## Events and replies
 

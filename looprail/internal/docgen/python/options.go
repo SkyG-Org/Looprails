@@ -37,7 +37,8 @@ type exposedFlag struct {
 
 // optionsClass is one class of options.py: the flags of one command that a
 // Python caller sets, and those the client owns, which it either passes
-// itself or never passes. Every flag of the command is in one of the two
+// itself or never passes. A flag is exposed only by a decision to make it
+// part of the package's API. Every flag of the command is in one of the two
 // lists, so a new flag fails generation until it is put in one. The fields,
 // and the flags to_args() gives, follow the order of exposed.
 type optionsClass struct {
@@ -66,16 +67,12 @@ var optionsClasses = []optionsClass{
 			{"--continue", shapeBool},
 			{"--force", shapeBool},
 			{"--redo", shapeList},
-			{"--dir", shapePath},
-			{"--migrate", shapeBool},
-			{"--limit", shapeList},
-			{"--kind-limit", shapeList},
-			{"--set-file", shapeList},
-			{"--notify", shapeStr},
-			{"--notify-command", shapeStr},
-			{"--no-notify", shapeBool},
 		},
-		owned: []string{"--addr", "--detach", "--offer-migrate", "--std", "--stop-with-parent", "--tui", "--web"},
+		// Beyond the modes, the client withholds what the ticket did not ask
+		// to expose: --dir moves the run folder, --migrate rewrites the
+		// caller's looprail files, and the limits, --set-file and the
+		// notices each want their own decision before they become API.
+		owned: []string{"--addr", "--detach", "--dir", "--kind-limit", "--limit", "--migrate", "--no-notify", "--notify", "--notify-command", "--offer-migrate", "--set-file", "--std", "--stop-with-parent", "--tui", "--web"},
 	},
 	{
 		command: "runs resume",

@@ -558,8 +558,12 @@ def run(
     looprail is what the CLI reads: a str as it is, a name such as checks or
     a path such as checks.toml; a path-like, always a file; or a Looprail,
     written to a temporary .json file that is gone once the run ends. inputs
-    go on the command line, so the run asks with an inputs event only for
-    one still missing or wrong. options are the flags of looprail run. cli
+    go on the command line, the one way the CLI takes an optional input or
+    those of an unattended run, so the run asks with an inputs event only for
+    a required one still missing or wrong. Any local user can read a command
+    line: leave a secret out of inputs and answer that event with
+    give_inputs(), which writes to stdin. options are the flags of looprail
+    run. cli
     goes to cli_path(), which raises CLINotFoundError when it finds no CLI.
     grace is the seconds --stop-with-parent gives the run to stop, 10 by
     default. With capture_stderr, the result holds what the CLI wrote

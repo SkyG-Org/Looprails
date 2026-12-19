@@ -66,7 +66,7 @@ asyncio.run(main())
 - `run.result` holds the exit code, how the run ended and its outputs.
 - `list_runs()`, `status()` and `validate()` wrap the `--json` commands.
 
-[Driving a run from Python](https://looprails.skyg.ca/guide/#python-client) is the guide.
+[Driving a run from Python](https://looprails.io/guide/#python-client) is the guide.
 
 ### Finding the CLI
 
