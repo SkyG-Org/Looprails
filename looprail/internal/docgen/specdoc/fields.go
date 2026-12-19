@@ -359,7 +359,7 @@ var fields = map[string]field{
 		Schema: map[string]any{"enum": spec.Failovers}, Blank: true,
 	},
 	"step.on_fail": {
-		Desc: "The step a failure sends the run back to: this step, or one upstream of it through `needs`. A gate without for_each may instead name a step downstream of it, to send its rejection ahead. See [Failure](#failure).",
+		Desc: "The step a failure sends the run back to: this step, or one upstream of it through `needs`. A script-gate's error skips it. A gate without for_each may instead name a step downstream of it, to send its rejection ahead. See [Failure](#failure).",
 	},
 	"step.max_loops": {
 		Desc:   "How many times `on_fail` may send the run back. Needs `on_fail`. Unset, the loop has no cap, except on a gate that sends its rejection ahead, which must set it.",

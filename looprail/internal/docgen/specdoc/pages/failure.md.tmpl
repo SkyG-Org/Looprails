@@ -25,7 +25,7 @@ A `shell`, `shell-gate`, `script`, `script-gate`, `api` or `wait` step may cap h
 
 ## Going back with on_fail
 
-- The run goes back to the `on_fail` step while `max_loops` allows. Unset, there is no cap.
+- A failure sends the run back to the `on_fail` step while `max_loops` allows. Unset, there is no cap. A script-gate is the one exception: only its rejection takes `on_fail`, and its error goes to failover, as [Script-gate steps](#script-gate-steps) says.
 - That step and everything downstream go back to pending. Any still running is cancelled.
 - `steps.<name>.loops` counts the runs.
 - A limited failure, a usage limit or a 4xx or 5xx API error, does not loop. A named agent walks remaining llm rows first, as [Sessions](#sessions) says. After the last row, it goes to failover.

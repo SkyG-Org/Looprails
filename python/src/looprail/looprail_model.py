@@ -769,8 +769,8 @@ class Step(_Model):
 
     on_fail: StrictStr | None = None
     """The step a failure sends the run back to: this step, or one upstream of it through
-    `needs`. A gate without for_each may instead name a step downstream of it, to send its rejection
-    ahead. See [Failure](#failure).
+    `needs`. A script-gate's error skips it. A gate without for_each may instead name a step
+    downstream of it, to send its rejection ahead. See [Failure](#failure).
     """
 
     outputs: dict[str, Output] | None = None

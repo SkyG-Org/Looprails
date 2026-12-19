@@ -56,8 +56,8 @@ func IsScript(kind string) bool {
 	return kind == KindScript || kind == KindScriptGate
 }
 
-// RunsScript tells whether the step runs a script through a runtime: a
-// script or a script-gate step.
+// RunsScript tells whether the step runs a script through a runtime: IsScript
+// of its kind. A kind that runs a script is added to IsScript alone.
 func (s *Step) RunsScript() bool {
 	return IsScript(s.Kind)
 }
