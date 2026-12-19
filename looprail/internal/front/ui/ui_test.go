@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
@@ -58,6 +62,15 @@ func TestDecide(t *testing.T) {
 		{"FORCE_COLOR=0", true, []string{"FORCE_COLOR=0"}, Decision{Live: true}},
 		{"TERM=dumb", true, []string{"TERM=dumb"}, Decision{}},
 		{"FORCE_COLOR with TERM=dumb", true, []string{"TERM=dumb", "FORCE_COLOR=1"}, Decision{Color: true}},
+		{"TERM=xterm", true, []string{"TERM=xterm"}, Decision{Color: true, Live: true}},
+	}
+	for _, name := range []string{"alacritty", "contour", "foot", "rio", "wezterm", "xterm-ghostty", "xterm-kitty"} {
+		cases = append(cases, struct {
+			name     string
+			terminal bool
+			env      []string
+			want     Decision
+		}{"TERM=" + name, true, []string{"TERM=" + name}, Decision{Color: true, Live: true, Profile: TrueColor}})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,6 +89,46 @@ func TestNewOffATerminal(t *testing.T) {
 	}
 	if o := New(&buf, env()); o.Width != 80 {
 		t.Errorf("width with no COLUMNS = %d, want 80", o.Width)
+	}
+}
+
+// A command draws the terminal's own sixteen colours when COLORFGBG does
+// not name the background, however the profile was found, and the palette
+// in the profile found on the background COLORFGBG names.
+func TestNewDrawsSixteenColoursOnAnUnknownBackground(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		env     []string
+		profile Profile
+		light   bool
+	}{
+		{"COLORTERM", []string{"COLORTERM=truecolor"}, ANSI, false},
+		{"TERM 256", []string{"TERM=xterm-256color"}, ANSI, false},
+		{"TERM true colour", []string{"TERM=xterm-kitty"}, ANSI, false},
+		{"TERM_PROGRAM", []string{"TERM_PROGRAM=iTerm.app"}, ANSI, false},
+		{"FORCE_COLOR=2", []string{"FORCE_COLOR=2"}, ANSI, false},
+		{"FORCE_COLOR=3", []string{"FORCE_COLOR=3"}, ANSI, false},
+		{"light COLORFGBG", []string{"COLORTERM=truecolor", "COLORFGBG=0;15"}, TrueColor, true},
+		{"dark COLORFGBG", []string{"COLORTERM=truecolor", "COLORFGBG=15;0"}, TrueColor, false},
+		{"light COLORFGBG, 256 colours", []string{"TERM=xterm-256color", "COLORFGBG=0;15"}, ANSI256, true},
+		{"dark COLORFGBG, 256 colours", []string{"TERM=xterm-256color", "COLORFGBG=15;0"}, ANSI256, false},
+	} {
+		for _, terminal := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s terminal=%t", c.name, terminal), func(t *testing.T) {
+				var w io.Writer = &bytes.Buffer{}
+				// env takes the first value of a name, so c.env's go first.
+				vars := slices.Concat(c.env, []string{"FORCE_COLOR=1"})
+				if terminal {
+					_, w = ptytest.Open(t)
+					vars = slices.Concat(c.env, []string{"TERM=xterm"})
+				}
+				o := New(w, env(vars...))
+				if !o.Color || o.Terminal != terminal || o.Profile != c.profile || o.Light != c.light {
+					t.Errorf("New = color %t terminal %t profile %d light %t, want color true terminal %t profile %d light %t",
+						o.Color, o.Terminal, o.Profile, o.Light, terminal, c.profile, c.light)
+				}
+			})
+		}
 	}
 }
 

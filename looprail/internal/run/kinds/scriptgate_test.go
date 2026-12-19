@@ -182,8 +182,8 @@ func TestAScriptGateErrsOnEachRuntimesFailures(t *testing.T) {
 		name, runtime, source, more, want string
 	}{
 		{"starlark budget", spec.RuntimeStarlark, "def main(input):\n    for i in range(1000000):\n        pass\n    return True", "", "ran past its step budget"},
-		{"starlark error", spec.RuntimeStarlark, "def main(input):\n    fail(\"no\")", "", "the starlark script"},
-		{"jq timeout", spec.RuntimeJQ, "[range(1e12)] | length > 0", "timeout = \"1s\"\n", "the jq filter timed out after 1s"},
+		{"starlark error", spec.RuntimeStarlark, "def main(input):\n    fail(\"no\")", "", "the starlark script failed: script:2:9: runtime: fail: no"},
+		{"jq timeout", spec.RuntimeJQ, "last(range(1e12)) > 0", "timeout = \"100ms\"\n", "the jq filter timed out after 100ms"},
 		{"jq two values", spec.RuntimeJQ, "true, false", "", "the jq filter gave 2 values where 1 is needed"},
 		{"jq none", spec.RuntimeJQ, "empty", "", "the jq filter gave none"},
 		{"sh timeout", "sh", "sleep 5\necho true", "timeout = \"100ms\"\n", "timed out after 100ms"},
@@ -248,6 +248,89 @@ script = '`+c.filter+`'
 			}
 			if g := st.get("g"); g.Outcome != c.outcome || !strings.Contains(g.Error, c.want) {
 				t.Errorf("g %+v, want outcome %q and an error holding %q", g, c.outcome, c.want)
+			}
+		})
+	}
+}
+
+// A for_each script-gate with an item that errs and one that rejects takes
+// the outcome of the one that failed first: an error first errs, and a
+// rejection first rejects the gate. One slot runs the items in order, so
+// the first is the first to fail, and its failure stops the other.
+func TestAScriptGatesFirstFailingItemDecidesBetweenAnErrorAndARejection(t *testing.T) {
+	const filter = `if . == "err" then error("no") else . == "ok" end`
+	for _, c := range []struct {
+		name, items, outcome, want string
+	}{
+		{"error first", `["err", "reject"]`, "", "the jq filter failed: error: no"},
+		{"rejection first", `["reject", "err"]`, engine.Rejected, "the jq filter gave false"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, err := spec.Parse([]byte(`[metadata]
+spec_version = "`+spec.Version+`"
+name = "t"
+
+[limits.script]
+max_parallel = 1
+
+[state.items]
+description = "The items."
+schema = { type = "array", items = { type = "string" } }
+default = `+c.items+`
+
+[[step.g]]
+kind = "script-gate"
+description = "Checks each item."
+runtime = "jq"
+for_each = "{{ state.items }}"
+input = "{{ each }}"
+script = '`+filter+`'
+`), spec.Source{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := &states{}
+			e := &engine.Engine{File: f, Runners: map[string]engine.Runner{spec.KindScriptGate: Script{}}, Observer: st, RunDir: t.TempDir(), Output: io.Discard, Limits: f.Limits}
+			if code := e.Run(context.Background()); code != 1 {
+				t.Fatalf("exit %d: %+v", code, st.get("g"))
+			}
+			if g := st.get("g"); g.Outcome != c.outcome || g.Accepted || !strings.Contains(g.Error, c.want) {
+				t.Errorf("g %+v, want outcome %q and an error holding %q", g, c.outcome, c.want)
+			}
+		})
+	}
+}
+
+// Through the real runner, a script-gate's error skips its backward
+// on_fail and asks a person at once, while its rejection sends the run back
+// to trim until max_loops runs out, and only then asks (LRP-0048).
+func TestAScriptGatesErrorAsksAndItsRejectionLoopsBack(t *testing.T) {
+	runners := Runners()
+	runners[spec.KindScriptGate] = Script{grace: 10 * time.Millisecond}
+	for _, c := range []struct {
+		name, source, more, err string
+		trims, returns          int
+	}{
+		{"runtime error", `error("no")`, "", "the jq filter failed: error: no", 1, 0},
+		{"timeout", "last(range(1e12)) > 0", "timeout = \"100ms\"\n", "the jq filter timed out after 100ms", 1, 0},
+		{"rejection", "false", "", "the jq filter gave false", 3, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) {
+				return engine.Answer{Action: "stop"}, nil
+			}}
+			text := "\n[[step.trim]]\nkind = \"shell\"\ndescription = \"Trims.\"\nrun = [\"true\"]\n" +
+				gateText(spec.RuntimeJQ, c.source, "needs = [\"trim\"]\non_fail = \"trim\"\nmax_loops = 2\n"+c.more)
+			r := runLooprailWith(t, text, nil, p, runners)
+			g := r.st.get("g")
+			if r.code != 1 || g.Status != engine.Failed || !strings.Contains(g.Error, c.err) {
+				t.Fatalf("exit %d, g %+v; want g failed with %q", r.code, g, c.err)
+			}
+			if trim := r.st.get("trim"); trim.Loops != c.trims || g.Returns != c.returns {
+				t.Errorf("trim ran %d times and g returned %d times, want %d and %d", trim.Loops, g.Returns, c.trims, c.returns)
+			}
+			if asked := p.questions(); len(asked) != 1 || asked[0].Step != "g" {
+				t.Errorf("asked %+v, want one question about g", asked)
 			}
 		})
 	}

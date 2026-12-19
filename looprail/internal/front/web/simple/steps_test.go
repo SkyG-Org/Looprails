@@ -714,3 +714,59 @@ func TestAWaitShowsItsFactsAndOnlyASignalWaitOffersReleaseAndFail(t *testing.T) 
 		}
 	}
 }
+
+// scriptGateRun is a run whose script-gate g, with on_fail = "trim", ended
+// as last says.
+func scriptGateRun(t *testing.T, last string) *replay {
+	t.Helper()
+	lines := strings.Join([]string{
+		`{"event":"design","looprail":"trim","path":"/w/trim.toml","steps":[{"step":"trim","kind":"shell"},` +
+			`{"step":"g","kind":"script-gate","needs":["trim"],"on_fail":"trim"}]}`,
+		`{"event":"run","state":"running","dir":"/w/001/trim","logs":"logs","checkpoint":"checkpoint.json"}`,
+		`{"event":"step","step":"trim","status":"passed","loops":1,"started_at":"2026-12-18T03:06:16Z","finished_at":"2026-12-18T03:06:17Z","output_log":"steps/trim/1/output.log"}`,
+		`{"event":"step","step":"g","status":"running","loops":1,"started_at":"2026-12-18T03:06:17Z","input":"runtime jq: an inline script [needs trim]","log":"logs/0001/g~1","output_log":"steps/g/1/output.log"}`,
+		`{"event":"step","step":"g","status":"failed","loops":1,"started_at":"2026-12-18T03:06:17Z","finished_at":"2026-12-18T03:06:18Z",` +
+			`"input":"runtime jq: an inline script [needs trim]","files":{"commands":["jq -c -f /w/001/trim/steps/g/1/script"]},"log":"logs/0001/g~1","output_log":"steps/g/1/output.log",` + last + `}`,
+	}, "\n")
+	return replayFrom(t, "script-gate", strings.NewReader(lines), nil, nil)
+}
+
+// A script-gate's ran block shows its verdict and links its output.log, as
+// a shell-gate's does. Its rejection sent the run back to trim, so the
+// page says so and draws the arc; its error asked a person and sent
+// nothing back, so the page says it failed and draws none (LRP-0048).
+func TestAScriptGateShowsOnlyItsRejectionAsSentBack(t *testing.T) {
+	for _, c := range []struct {
+		name, last, sub, verdict string
+		arcs                     int
+	}{
+		{"rejected", `"accepted":false,"outcome":"rejected","error":"the jq filter gave false"`, "Sent back: the jq filter gave false", "rejected", 1},
+		{"errored", `"error":"the jq filter timed out after 1s"`, "Failed: the jq filter timed out after 1s", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := scriptGateRun(t, c.last).view(Input{Pin: "g"})
+			s := v.Steps
+			if s == nil || s.Pending || s.Log == nil || s.Log.Step != "g" || s.NoLog || !hasFact(s.Facts, "Finished") {
+				t.Fatalf("the ran block of g: %+v", s)
+			}
+			verdict := ""
+			for _, f := range s.Facts {
+				if f.Name == "Verdict" {
+					verdict = f.Value
+				}
+			}
+			if verdict != c.verdict {
+				t.Errorf("g's verdict %q, want %q", verdict, c.verdict)
+			}
+			if v.Now.Sub != c.sub {
+				t.Errorf("g %q, want %q", v.Now.Sub, c.sub)
+			}
+			if arcs := v.Bar.Arcs; len(arcs) != c.arcs || c.arcs == 1 && arcs[0].Label != "sent back once" {
+				t.Errorf("arcs %+v, want %d", arcs, c.arcs)
+			}
+			if html := part(t, v, "detail"); c.arcs == 0 && strings.Contains(html, "Sent back") {
+				t.Errorf("the errored gate's detail says it sent the run back: %s", html)
+			}
+		})
+	}
+}

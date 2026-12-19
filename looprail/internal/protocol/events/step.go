@@ -38,9 +38,9 @@ type Step struct {
 	Retry    int      `json:"retry,omitempty"`
 	Feedback string   `json:"feedback,omitempty"`
 	Session  string   `json:"session,omitempty"`
-	// Log is the folder of the step run's log records, OutputLog a shell
-	// step's output.log and StartState the state the step run started
-	// with, all relative to the run folder.
+	// Log is the folder of the step run's log records, OutputLog a shell,
+	// shell-gate, script or script-gate step's output.log and StartState
+	// the state the step run started with, all relative to the run folder.
 	Log        string `json:"log,omitempty"`
 	OutputLog  string `json:"output_log,omitempty"`
 	StartState string `json:"start_state,omitempty"`
@@ -156,7 +156,7 @@ func init() {
 			"retry":                    {Type: "integer", What: "Which retry of its loop the step runs, after a person answered its failure with the action retry or feedback: 1 for the first. Absent before any retry. Retries do not count in loops."},
 			"feedback":                 {Type: "string", What: "What the person who asked for the retry said, in a retry or a feedback answer, absent when they said nothing. The step event of each retry carries its own."},
 			"log":                      {Type: "string", What: "Run-folder-relative JSONL log folder of the step's or item's latest run. Absent on a for_each step's own events, and on a step this session did not run, as one a resumed run's checkpoint finished."},
-			"output_log":               {Type: "string", What: "The output.log, relative to the run folder, of a shell or shell-gate step's latest run, or an until.command wait's, or the item's: its commands' output. Absent for other steps and wherever log is."},
+			"output_log":               {Type: "string", What: "The run-folder-relative output.log of a shell, shell-gate, script or script-gate step's latest run, an until.command wait's, or the item's: its output. Absent for other steps and wherever log is."},
 			"start_state":              {Type: "string", What: "The start-state.json, relative to the run folder, holding as a JSON object the run's [state] as the step's latest run, or the item's, saw it at its start. Absent with no [state] and wherever log is."},
 			"outputs":                  {Type: "object", What: "What the step or item wrote once it ended, a looprail step's steps too: its outputs, or a for_each step's entries, each an item's fields and outputs added for it. Absent while running or if none."},
 			"outputs.<name>":           {Type: "any", What: "One output, by its name, as the step wrote it."},

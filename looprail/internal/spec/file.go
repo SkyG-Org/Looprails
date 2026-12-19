@@ -50,6 +50,17 @@ func IsGate(kind string) bool {
 	return kind == KindShellGate || kind == KindAgentGate || kind == KindScriptGate
 }
 
+// TakesOnFail tells whether a failure of a step of kind, with outcome,
+// takes the step's on_fail by its kind. A script-gate's takes it only on a
+// rejection: an error of one asks a person (LRP-0048). Any other step's
+// takes it on any failure (LRP-0026). The engine sends a run back by this
+// rule and the front ends count send-backs by it, so the two agree. A
+// failure that hit a limit never sends the run back; the engine checks
+// that apart.
+func TakesOnFail(kind, outcome string) bool {
+	return kind != KindScriptGate || outcome == OutcomeRejected
+}
+
 // IsScript tells whether a step of kind runs a script through a runtime: a
 // script or a script-gate step.
 func IsScript(kind string) bool {

@@ -57,7 +57,7 @@ Run `looprail-dev --help` for the list of commands, and `looprail-dev <command> 
 A Go package's doc comment, its `// Package <name>` line or a command's `// Command <name>`, says what it holds, what it may import and the rules for code in it. Read it with `go doc ./internal/<pkg>` from `looprail/` before you add code to a package, and update it in the same change. In `internal/front/parity/layering_test.go`, which `looprail-dev check parity` runs, `TestEveryPackageHasADocComment` fails on a package with none, and `TestPackagesKeepTheirImportRules` holds each package `importRules` names to the import rule its comment states.
 
 - Each package does one job, and those under `looprail/internal/` stay internal. Put new code where its job is, and don't create a package for a single function.
-- Test helpers several packages share have packages of their own: waits in `internal/waitfor`, git in `internal/gittest`, headless Chromium in `internal/front/render/browsertest`, and the fakes in `internal/agent/acptest`, `internal/systemone/systemonetest` and `internal/telemetry/telemetrytest`.
+- Test helpers several packages share have packages of their own: waits in `internal/waitfor`, git in `internal/gittest`, pseudo-terminals, on Linux only, in `internal/ptytest`, headless Chromium in `internal/front/render/browsertest`, and the fakes in `internal/agent/acptest`, `internal/systemone/systemonetest` and `internal/telemetry/telemetrytest`.
 - A fresh clone runs `go generate ./...` in `looprail/` before a plain `go build`, which fails until then with `undefined: run_go_generate_in_looprail_first`. [The pages' TypeScript](../../looprail/internal/front/ts/README.md) says how the build works.
 
 ### Commands

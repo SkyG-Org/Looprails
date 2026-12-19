@@ -226,3 +226,62 @@ func TestASecondLoopsItemsAreTimedFromTheirOwnSettles(t *testing.T) {
 }
 
 func same(a, b Estimate) bool { return reflect.DeepEqual(a, b) }
+
+// A gate's failure counts as a send-back only when its on_fail takes it: a
+// script-gate's rejection does, its error asks a person and shows as
+// stopped, and a shell-gate's timeout does (LRP-0048, LRP-0026).
+func TestOnlyAFailureOnFailTakesIsSentBack(t *testing.T) {
+	rejected := &events.Step{Step: "g", Status: model.Failed, Loops: 1, Outcome: model.OutcomeRejected, Error: "the jq filter gave false", Started: at(1), Finished: at(2)}
+	errored := &events.Step{Step: "g", Status: model.Failed, Loops: 1, Error: "the jq filter timed out after 1s", Started: at(1), Finished: at(2)}
+	timedOut := &events.Step{Step: "g", Status: model.Failed, Loops: 1, Outcome: model.OutcomeTimedOut, Error: "timed out after 1s", Started: at(1), Finished: at(2)}
+	againErrored := []*events.Step{
+		{Step: "g", Status: model.Failed, Loops: 1, Outcome: model.OutcomeRejected, Error: "the jq filter gave false", Started: at(1), Finished: at(2)},
+		{Step: "trim", Status: model.Pending, Loops: 1},
+		{Step: "g", Status: model.Pending, Loops: 1},
+		{Step: "trim", Status: model.Running, Loops: 2, Started: at(3)},
+		{Step: "trim", Status: model.Passed, Loops: 2, Started: at(3), Finished: at(4)},
+		{Step: "g", Status: model.Running, Loops: 2, Started: at(4)},
+		{Step: "g", Status: model.Failed, Loops: 2, Error: "the jq filter timed out after 1s", Started: at(4), Finished: at(5)},
+	}
+	for _, c := range []struct {
+		name, kind string
+		evs        []*events.Step
+		rej        int
+		st         string
+	}{
+		{"script-gate error", "script-gate", []*events.Step{errored}, 0, Stopped},
+		{"script-gate rejection", "script-gate", []*events.Step{rejected}, 1, Sent},
+		{"script-gate error after a rejection", "script-gate", againErrored, 1, Stopped},
+		{"shell-gate timeout", "shell-gate", []*events.Step{timedOut}, 1, Sent},
+		{"shell-gate rejection", "shell-gate", []*events.Step{rejected}, 1, Sent},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := model.New()
+			run.Apply(&events.Design{Event: "design", Looprail: "demo", Steps: []events.DesignStep{
+				{Step: "trim", Kind: "shell"},
+				{Step: "g", Kind: c.kind, Needs: []string{"trim"}, OnFail: "trim"},
+			}})
+			run.Apply(&events.Run{Event: "run", State: events.RunRunning})
+			evs := append([]*events.Step{{Step: "trim", Status: model.Passed, Loops: 1, Started: at(0), Finished: at(1)}}, c.evs...)
+			for _, ev := range evs {
+				ev.Event = "step"
+				run.Apply(ev)
+			}
+			s := New(run, nil, *at(10), Options{})
+			g := s.Root.Nodes[1]
+			if g.Rej != c.rej || g.St != c.st {
+				t.Errorf("g sent the run back %d times, state %s; want %d, %s", g.Rej, g.St, c.rej, c.st)
+			}
+			var want []Back
+			if c.rej > 0 {
+				want = []Back{{Step: "g", Key: "g", Times: c.rej}}
+			}
+			if p := s.Progress(); !reflect.DeepEqual(p.SentBack, want) {
+				t.Errorf("sent back %+v, want %+v", p.SentBack, want)
+			}
+			if n, _ := SentBack(s.Root.Nodes); n != c.rej {
+				t.Errorf("SentBack counts %d, want %d", n, c.rej)
+			}
+		})
+	}
+}

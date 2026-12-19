@@ -228,7 +228,7 @@ func decideColourUnder(t *testing.T, env map[string]string) {
 	t.Helper()
 	kept, profile := colour, lipgloss.ColorProfile()
 	t.Cleanup(func() { colour = kept; lipgloss.SetColorProfile(profile) })
-	for _, k := range []string{"NO_COLOR", "FORCE_COLOR"} {
+	for _, k := range []string{"NO_COLOR", "FORCE_COLOR", "COLORFGBG"} {
 		t.Setenv(k, env[k])
 	}
 	decideColour(io.Discard)

@@ -132,7 +132,9 @@ func rgb(hex string) string {
 
 // profileFor is the colours the terminal getenv describes shows:
 // FORCE_COLOR=3 or 2 asks for true colour or 256, COLORTERM says true
-// colour, and TERM and TERM_PROGRAM name the terminal.
+// colour, and TERM and TERM_PROGRAM name the terminal. TERM names a
+// true-colour terminal on its own, as over ssh, which does not forward
+// COLORTERM.
 func profileFor(getenv func(string) string) Profile {
 	switch strings.TrimSpace(getenv("FORCE_COLOR")) {
 	case "3":
@@ -145,6 +147,10 @@ func profileFor(getenv func(string) string) Profile {
 		return TrueColor
 	}
 	term := strings.ToLower(getenv("TERM"))
+	switch term {
+	case "alacritty", "contour", "foot", "rio", "wezterm", "xterm-ghostty", "xterm-kitty":
+		return TrueColor
+	}
 	switch {
 	case strings.Contains(term, "truecolor"), strings.Contains(term, "24bit"), strings.Contains(term, "direct"):
 		return TrueColor
@@ -175,9 +181,9 @@ func lightFor(getenv func(string) string) bool {
 	return ok && (bg == 7 || bg > 8)
 }
 
-// backgroundNamed says whether COLORFGBG, which getenv reads, names the
+// BackgroundNamed says whether COLORFGBG, which getenv reads, names the
 // background.
-func backgroundNamed(getenv func(string) string) bool {
+func BackgroundNamed(getenv func(string) string) bool {
 	_, ok := colorFGBG(getenv)
 	return ok
 }
@@ -190,8 +196,9 @@ var (
 // LightBackground says whether the terminal f has a light background. It
 // asks the terminal once a process, and waits for its answer up to
 // termenv's OSCTimeout on a terminal that never answers; a terminal that
-// gives no background is dark. Only a screen asks, before it starts: a
-// command reads COLORFGBG, as Decide does.
+// gives no background is dark. Only a screen asks, before it starts, and
+// only when COLORFGBG names no background: a command never asks, and draws
+// the terminal's own sixteen colours when COLORFGBG names none, as New does.
 func LightBackground(f *os.File) bool {
 	asked.Do(func() { lightTerm = !termenv.NewOutput(f).HasDarkBackground() })
 	return lightTerm
@@ -239,7 +246,7 @@ func SixteenColours(s string) string {
 // a command that draws no screen never does.
 func NewScreen(f *os.File, getenv func(string) string) *Out {
 	o := newOut(f, getenv)
-	if o.Terminal && o.Color && o.Profile != ANSI && !backgroundNamed(getenv) {
+	if o.Terminal && o.Color && o.Profile != ANSI && !BackgroundNamed(getenv) {
 		o.Light = LightBackground(f)
 	}
 	return o

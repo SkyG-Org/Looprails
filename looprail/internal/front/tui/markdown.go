@@ -51,7 +51,7 @@ func Markdown(text string, width int) string {
 
 // markdownStyle is glamour's style without colour when the output package
 // decided against colour, else its light one on the light background
-// detectBackground found, so a question's text is dark on it, and its dark
+// decideLook found, so a question's text is dark on it, and its dark
 // one otherwise. It never asks the terminal for its background, which
 // would wait on a terminal that does not answer.
 func markdownStyle() string {

@@ -8,13 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 )
 
 // newProcessEnv makes TestNewBackgroundProcess make an Out of stdout in a
@@ -49,7 +48,7 @@ func startNew(t *testing.T, how string, env ...string) (master *os.File, said fu
 	if err != nil {
 		t.Fatal(err)
 	}
-	master, pty := openPTY(t)
+	master, pty := ptytest.Open(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, self, "-test.run=^TestNewBackgroundProcess$")
@@ -81,7 +80,7 @@ func startNew(t *testing.T, how string, env ...string) (master *os.File, said fu
 // and takes the palette's light shades.
 func TestNewScreenAsksTheTerminalForItsBackground(t *testing.T) {
 	master, said := startNew(t, "screen", "COLORTERM=truecolor")
-	query := readUntil(t, master, "\x1b[6n")
+	query := ptytest.ReadUntil(t, master, "\x1b[6n")
 	if !strings.Contains(query, "\x1b]11;?") {
 		t.Fatalf("the terminal got %q, not the background query", query)
 	}
@@ -95,7 +94,8 @@ func TestNewScreenAsksTheTerminalForItsBackground(t *testing.T) {
 }
 
 // A command never asks the terminal. It draws the palette on the
-// background COLORFGBG names, and on a dark one when COLORFGBG names none.
+// background COLORFGBG names, and the terminal's own sixteen colours when
+// COLORFGBG names none.
 func TestNewAsksTheTerminalNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -104,8 +104,8 @@ func TestNewAsksTheTerminalNothing(t *testing.T) {
 	}{
 		{"COLORFGBG light", []string{"COLORTERM=truecolor", "COLORFGBG=0;15"}, fmt.Sprintf("profile=%d light=true", TrueColor)},
 		{"COLORFGBG dark", []string{"COLORTERM=truecolor", "COLORFGBG=15;0"}, fmt.Sprintf("profile=%d light=false", TrueColor)},
-		{"no COLORFGBG", []string{"COLORTERM=truecolor"}, fmt.Sprintf("profile=%d light=false", TrueColor)},
-		{"no COLORFGBG, 256 colours", []string{"TERM=xterm-256color"}, fmt.Sprintf("profile=%d light=false", ANSI256)},
+		{"no COLORFGBG", []string{"COLORTERM=truecolor"}, fmt.Sprintf("profile=%d light=false", ANSI)},
+		{"no COLORFGBG, 256 colours", []string{"TERM=xterm-256color"}, fmt.Sprintf("profile=%d light=false", ANSI)},
 		{"NO_COLOR", []string{"COLORTERM=truecolor", "NO_COLOR=1"}, fmt.Sprintf("profile=%d light=false", ANSI)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,44 +125,4 @@ func TestNewAsksTheTerminalNothing(t *testing.T) {
 			}
 		})
 	}
-}
-
-// readUntil reads r until what it read holds end, and returns it.
-func readUntil(t *testing.T, r io.Reader, end string) string {
-	t.Helper()
-	var got []byte
-	buf := make([]byte, 256)
-	for !bytes.Contains(got, []byte(end)) {
-		n, err := r.Read(buf)
-		got = append(got, buf[:n]...)
-		if err != nil {
-			t.Fatalf("reading the terminal after %q: %v", got, err)
-		}
-	}
-	return string(got)
-}
-
-// openPTY opens a pseudo-terminal and returns its controlling end and its
-// terminal end. It skips the test when the system has none.
-func openPTY(t *testing.T) (master, pty *os.File) {
-	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal: %v", err)
-	}
-	t.Cleanup(func() { master.Close() })
-	fd := int(master.Fd())
-	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
-	}
-	n, err := unix.IoctlGetUint32(fd, unix.TIOCGPTN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pty, err = os.OpenFile("/dev/pts/"+strconv.Itoa(int(n)), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { pty.Close() })
-	return master, pty
 }

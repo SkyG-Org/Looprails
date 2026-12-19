@@ -11,6 +11,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 )
 
 // TestIsTerminalTellsATerminal checks IsTerminal on /dev/null, both ends of
@@ -30,13 +31,9 @@ func TestIsTerminalTellsATerminal(t *testing.T) {
 	if IsTerminal(null) || IsTerminal(r) || IsTerminal(w) {
 		t.Errorf("/dev/null %v, a pipe %v %v", IsTerminal(null), IsTerminal(r), IsTerminal(w))
 	}
-	pty, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal: %v", err)
-	}
-	defer pty.Close()
-	if !IsTerminal(pty) {
-		t.Error("a pseudo-terminal is not a terminal")
+	master, tty := ptytest.Open(t)
+	if !IsTerminal(master) || !IsTerminal(tty) {
+		t.Errorf("a pseudo-terminal is not a terminal: %v %v", IsTerminal(master), IsTerminal(tty))
 	}
 }
 

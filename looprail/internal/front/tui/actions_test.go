@@ -35,7 +35,7 @@ func TestTheKeySheetListsEveryKeyOfTheActionTable(t *testing.T) {
 	if d.a.overlay != overlayKeys {
 		t.Fatalf("? opened %q", d.a.overlay)
 	}
-	sheet := strings.Join(d.a.sheet(), "\n")
+	sheet := strings.Join(d.a.sheet(100), "\n")
 	for _, act := range d.a.actions() {
 		if len(act.keys) == 0 {
 			continue

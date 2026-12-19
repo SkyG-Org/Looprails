@@ -267,7 +267,7 @@ func quiet(run *runmodel.Run, s *runmodel.Step, items []itemRow) bool {
 		}
 	}
 	for _, o := range run.Steps {
-		if strings.HasPrefix(o.Name, s.Name+"[") && onFail(run, o.Path) != "" && len(sendBacks(o)) > 0 {
+		if strings.HasPrefix(o.Name, s.Name+"[") && onFail(run, o.Path) != "" && len(o.SentBack()) > 0 {
 			return false
 		}
 	}
@@ -487,23 +487,6 @@ func onFail(run *runmodel.Run, path string) string {
 	return ""
 }
 
-// sendBacks are the kept runs of s that sent its run back, by the rule of
-// its Backs: each that failed, or was rejected, and that no person's
-// retry followed.
-func sendBacks(s *runmodel.Step) []runmodel.Attempt {
-	var out []runmodel.Attempt
-	for i, a := range s.Attempts {
-		next := s.Retry
-		if i+1 < len(s.Attempts) {
-			next = s.Attempts[i+1].Retry
-		}
-		if (a.Status == runmodel.Failed || a.Outcome == "rejected") && next <= a.Retry {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
 // failNote is the note beside the step at path: where its on_fail goes,
 // and each run that sent the run back there.
 func failNote(run *runmodel.Run, path string) string {
@@ -516,7 +499,7 @@ func failNote(run *runmodel.Run, path string) string {
 	var said []string
 	more := false
 	for _, s := range run.Executions(path) {
-		for _, a := range sendBacks(s) {
+		for _, a := range s.SentBack() {
 			why := a.Outcome
 			if why != "rejected" {
 				why = a.Status
