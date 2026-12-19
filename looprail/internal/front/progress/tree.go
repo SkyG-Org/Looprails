@@ -190,7 +190,7 @@ func (t *Tree) frame(key, prefix, loop string) *Frame {
 func (t *Tree) fill(f *Frame, n *Node) {
 	if n.S != nil && Gate(n.D.Kind, n.S) {
 		n.Rej, n.More = n.S.Backs()
-		if n.S.Status == model.Failed && (n.S.Outcome == model.OutcomeRejected || n.D.OnFail != "") {
+		if n.S.Status == model.Failed && sentBack(n) {
 			n.Rej++
 		}
 	}
@@ -244,6 +244,13 @@ func (t *Tree) fill(f *Frame, n *Node) {
 	n.St = t.own(n, nil)
 }
 
+// sentBack says n's failed run sent its run back: its gate rejected it, or
+// its on_fail takes the failure, as spec.TakesOnFail says. An error of a
+// script-gate asks a person instead, so it shows as stopped.
+func sentBack(n *Node) bool {
+	return n.S.Outcome == model.OutcomeRejected || n.D.OnFail != "" && spec.TakesOnFail(n.D.Kind, n.S.Outcome)
+}
+
 // own is the state of a step from its own event, the question that names
 // it and, for a looprail step, the frames under it.
 func (t *Tree) own(n *Node, under *Frame) string {
@@ -287,7 +294,7 @@ func (t *Tree) own(n *Node, under *Frame) string {
 	case model.Skipped:
 		return Skipped
 	case model.Failed:
-		if n.S.Outcome == model.OutcomeRejected || n.D.OnFail != "" {
+		if sentBack(n) {
 			return Sent
 		}
 		return Stopped

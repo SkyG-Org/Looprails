@@ -452,21 +452,30 @@ func (s *Step) Runs() []RunRef {
 	return append(out, cur)
 }
 
-// Backs counts the runs of a gate that sent its run back: each kept run
-// that failed, or was rejected by a gate whose on_fail goes ahead, and was
-// not followed by a person's retry. More says runs are no longer kept, so
-// the count is at least n.
+// Backs counts the runs of a gate that sent its run back, as SentBack
+// gives them. More says runs are no longer kept, so the count is at least
+// n.
 func (s *Step) Backs() (n int, more bool) {
+	return len(s.SentBack()), s.Dropped > 0
+}
+
+// SentBack are the kept runs of a gate that sent its run back: each that
+// was rejected, the gate's on_fail going back or ahead, or failed in a way
+// its on_fail takes, as spec.TakesOnFail says, and was not followed by a
+// person's retry. A script-gate's error asks a person, so it is not one.
+func (s *Step) SentBack() []Attempt {
+	var out []Attempt
 	for i, a := range s.Attempts {
 		next := s.Retry
 		if i+1 < len(s.Attempts) {
 			next = s.Attempts[i+1].Retry
 		}
-		if (a.Status == Failed || a.Outcome == OutcomeRejected) && next <= a.Retry {
-			n++
+		back := a.Outcome == OutcomeRejected || a.Status == Failed && spec.TakesOnFail(s.Kind, a.Outcome)
+		if back && next <= a.Retry {
+			out = append(out, a)
 		}
 	}
-	return n, s.Dropped > 0
+	return out
 }
 
 // Stopped says the item failed because the engine cancelled it when

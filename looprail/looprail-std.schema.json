@@ -3121,7 +3121,7 @@
         },
         "output_log": {
           "type": "string",
-          "description": "The output.log, relative to the run folder, of a shell or shell-gate step's latest run, or an until.command wait's, or the item's: its commands' output. Absent for other steps and wherever log is."
+          "description": "The run-folder-relative output.log of a shell, shell-gate, script or script-gate step's latest run, an until.command wait's, or the item's: its output. Absent for other steps and wherever log is."
         },
         "start_state": {
           "type": "string",
