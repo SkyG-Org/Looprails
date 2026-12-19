@@ -14,7 +14,10 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
+	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/mcpauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
@@ -115,6 +118,7 @@ func TestTheSignInScreenOfNoRunDrawsTheRunsForm(t *testing.T) {
 // Esc, q or ctrl+c leave the list's sign-in screen at once while a server
 // does not answer, cancel the sign-in and count it as cancelled.
 func TestTheSignInScreenIsLeftWhileAServerDoesNotAnswer(t *testing.T) {
+	keepLook(t)
 	for _, key := range []string{"\x1b", "q", "\x03"} {
 		in, typed := io.Pipe()
 		t.Cleanup(func() { typed.Close() })
@@ -139,6 +143,56 @@ func TestTheSignInScreenIsLeftWhileAServerDoesNotAnswer(t *testing.T) {
 			t.Fatalf("%q did not leave the screen", key)
 		}
 	}
+}
+
+// The list's sign-in screen decides its colour as the run's screen does:
+// in the palette its secondary text is the fixed grey, not faint.
+func TestTheSignInScreenDrawsInThePalette(t *testing.T) {
+	keepLook(t)
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "3")
+	faint = lipgloss.NewStyle().Faint(true)
+	in, typed := io.Pipe()
+	t.Cleanup(func() { typed.Close() })
+	out := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- SignIn(t.Context(), "Sign in to the MCP servers of tracker", in, out, func(ctx context.Context, _ mcpauth.Asker) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+	}()
+	waitfor.WaitFor(t, "the screen that looks for the servers", func() bool { return out.shows("Looking for the servers") })
+	if _, err := typed.Write([]byte("q")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("q did not leave the screen")
+	}
+	out.mu.Lock()
+	drawn := out.b.String()
+	out.mu.Unlock()
+	if code := ui.SixteenColours(drawn); code != "" || !strings.Contains(drawn, "38;2;") {
+		t.Errorf("the sign-in screen drew %q, not the palette:\n%q", code, drawn)
+	}
+}
+
+// keepLook puts back, once t ends, the colour, emoji and styles a screen
+// that decides them, as SignIn does, sets for the whole package.
+func keepLook(t *testing.T) {
+	t.Helper()
+	kept, keptEmoji, keptFaint := colour, emoji, faint
+	profile, dark := lipgloss.ColorProfile(), lipgloss.HasDarkBackground()
+	t.Cleanup(func() {
+		colour, emoji = kept, keptEmoji
+		lipgloss.SetColorProfile(profile)
+		lipgloss.SetHasDarkBackground(dark)
+		restyle()
+		faint = keptFaint
+		markStyles[runmodel.Skipped] = faint
+	})
 }
 
 const (

@@ -101,7 +101,7 @@ func TestRunPageShowsTheFullInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newRunsView(p, runs, false, noStop)
+	m := newRunsView(p, runs, ui.Decision{}, noStop)
 	if n := strings.Count(m.View(), "é"); n != 99 {
 		t.Errorf("the list shows %d of the value's runes, want 99", n)
 	}
@@ -112,7 +112,7 @@ func TestRunPageShowsTheFullInput(t *testing.T) {
 }
 
 func TestPickerSearchesForwardAndBack(t *testing.T) {
-	p := newPicker(viewRuns(), ".", false)
+	p := newPicker(viewRuns(), ".", ui.Decision{})
 	p = typeKeys(p, "/", "alpha")
 	if !p.find.typing || p.sel != 2 || bottomOf(p.View()) != "/alpha  [2/2]" {
 		t.Errorf("typing: sel %d, bottom %q", p.sel, bottomOf(p.View()))
@@ -141,7 +141,7 @@ func TestPickerSearchesForwardAndBack(t *testing.T) {
 		t.Errorf("N past the top: sel %d, note %q", p.sel, p.find.note)
 	}
 
-	p = newPicker(viewRuns(), ".", false)
+	p = newPicker(viewRuns(), ".", ui.Decision{})
 	p = typeKeys(p, "?", "beta", "enter")
 	if p.sel != 1 || p.find.note != "search hit TOP, continuing at BOTTOM" || !p.find.qback {
 		t.Errorf("? from the top: sel %d, %+v", p.sel, p.find)
@@ -164,7 +164,7 @@ func TestPickerSearchLooksInStateFileAndFullInputs(t *testing.T) {
 	runs := viewRuns()
 	runs[1].File = "/p/.agents/looprails/deploy.toml"
 	runs[3].Inputs = map[string]any{"topic": strings.Repeat("a", 120) + "TAILEND"}
-	p := newPicker(runs, ".", false)
+	p := newPicker(runs, ".", ui.Decision{})
 	for q, want := range map[string]int{"exit 1": 2, "deploy": 1, "tailend": 3, "x-4": 0} {
 		if got := typeKeys(p, "/", q, "enter"); got.sel != want {
 			t.Errorf("/%s picked %d, want %d", q, got.sel, want)
@@ -175,7 +175,7 @@ func TestPickerSearchLooksInStateFileAndFullInputs(t *testing.T) {
 func TestPickerSearchIsSmartcase(t *testing.T) {
 	runs := viewRuns()
 	runs[1].Looprail, runs[3].Looprail = "Build", "build"
-	p := newPicker(runs, ".", false)
+	p := newPicker(runs, ".", ui.Decision{})
 	if got := typeKeys(p, "/", "build", "enter"); got.sel != 1 || got.position() != "[1/2]" {
 		t.Errorf("lowercase: sel %d %s", got.sel, got.position())
 	}
@@ -190,7 +190,7 @@ func TestPickerSearchIsSmartcase(t *testing.T) {
 }
 
 func TestPickerSearchNotFound(t *testing.T) {
-	p := typeKeys(newPicker(viewRuns(), ".", false), "down", "/", "zzz")
+	p := typeKeys(newPicker(viewRuns(), ".", ui.Decision{}), "down", "/", "zzz")
 	if p.sel != 1 || bottomOf(p.View()) != "/zzz  Pattern not found: zzz" {
 		t.Errorf("typing: sel %d, bottom %q", p.sel, bottomOf(p.View()))
 	}
@@ -209,7 +209,7 @@ func TestPickerSearchNotFound(t *testing.T) {
 }
 
 func TestPickerSearchEscPutsTheSelectionBack(t *testing.T) {
-	p := typeKeys(newPicker(viewRuns(), ".", false), "down", "/", "gamma")
+	p := typeKeys(newPicker(viewRuns(), ".", ui.Decision{}), "down", "/", "gamma")
 	if p.sel != 3 {
 		t.Fatalf("typing moved to %d", p.sel)
 	}
@@ -228,12 +228,12 @@ func TestPickerSearchEscPutsTheSelectionBack(t *testing.T) {
 }
 
 func TestPickerPromptTakesEveryKey(t *testing.T) {
-	p := typeKeys(newPicker(viewRuns(), ".", false), "/", "jkqgGfsunN?/", "space", "x")
+	p := typeKeys(newPicker(viewRuns(), ".", ui.Decision{}), "/", "jkqgGfsunN?/", "space", "x")
 	if p.done || !p.find.typing || p.find.input != "jkqgGfsunN?/ x" || p.sel != 0 {
 		t.Errorf("sel %d, done %v, %+v", p.sel, p.done, p.find)
 	}
 
-	m := typeKeys(newRunsView(".", viewRuns(), false, noStop), "/", "qfsSuG")
+	m := typeKeys(newRunsView(".", viewRuns(), ui.Decision{}, noStop), "/", "qfsSuG")
 	if m.done || m.filter != 0 || m.sortBy != 0 || !m.desc || m.list.find.input != "qfsSuG" || m.note != "" {
 		t.Errorf("runs view: done %v filter %d sort %d desc %v note %q %+v", m.done, m.filter, m.sortBy, m.desc, m.note, m.list.find)
 	}
@@ -244,14 +244,14 @@ func TestPickerPromptTakesEveryKey(t *testing.T) {
 }
 
 func TestPickerHighlightsMatches(t *testing.T) {
-	p := typeKeys(newPicker(viewRuns(), ".", true), "/", "lph", "enter")
+	p := typeKeys(newPicker(viewRuns(), ".", ui.Decision{Color: true}), "/", "lph", "enter")
 	if got := p.out.Reverse("x"); got != "\x1b[7mx\x1b[0m" {
 		t.Fatalf("a match is drawn %q", got)
 	}
 	if n := strings.Count(p.View(), p.out.Reverse("lph")); n != 2 {
 		t.Errorf("%d highlighted matches, view:\n%q", n, p.View())
 	}
-	cyanText := painter(p.out, ui.Cyan)
+	cyanText := painter(p.out, ui.Active)
 	got := p.draw(row{{"ab", cyanText}, {"cd", nil}}, "bc")
 	if want := cyanText("a") + p.out.Reverse(cyanText("b")) + p.out.Reverse("c") + "d"; got != want {
 		t.Errorf("a match across spans:\n%q\nwant\n%q", got, want)
@@ -259,7 +259,7 @@ func TestPickerHighlightsMatches(t *testing.T) {
 	if got := p.draw(row{{"Ééé", nil}}, "éé"); got != p.out.Reverse("Éé")+"é" {
 		t.Errorf("highlight of runes: %q", got)
 	}
-	if strings.Contains(typeKeys(newPicker(viewRuns(), ".", false), "/", "lph", "enter").View(), "\x1b") {
+	if strings.Contains(typeKeys(newPicker(viewRuns(), ".", ui.Decision{}), "/", "lph", "enter").View(), "\x1b") {
 		t.Error("highlighted without color")
 	}
 }
@@ -276,16 +276,16 @@ func TestPickerWithoutSearchTextsSearchesItsRows(t *testing.T) {
 	if p.sel != 0 || p.find.note != "search hit BOTTOM, continuing at TOP" {
 		t.Errorf("a match across spans: sel %d %q", p.sel, p.find.note)
 	}
-	if rp := newPicker(viewRuns(), ".", false); !strings.Contains(rp.help, "/ search - n/N next") || strings.Contains(rp.help, "filter") {
+	if rp := newPicker(viewRuns(), ".", ui.Decision{}); !strings.Contains(rp.help, "/ search - n/N next") || strings.Contains(rp.help, "filter") {
 		t.Errorf("run picker help: %q", rp.help)
 	}
-	if rp := newPicker(viewRuns(), ".", true); !strings.Contains(rp.help, "/ search · n/N next") {
+	if rp := newPicker(viewRuns(), ".", ui.Decision{Color: true}); !strings.Contains(rp.help, "/ search · n/N next") {
 		t.Errorf("run picker help in colour: %q", rp.help)
 	}
 }
 
 func TestRunsViewCounts(t *testing.T) {
-	m := newRunsView(".", viewRuns(), false, noStop)
+	m := newRunsView(".", viewRuns(), ui.Decision{}, noStop)
 	if got := titleOf(m); got != "Runs (4) - sort: started ↓" {
 		t.Errorf("title %q", got)
 	}
@@ -303,7 +303,7 @@ func TestRunsViewCounts(t *testing.T) {
 }
 
 func TestRunsViewFiltersByState(t *testing.T) {
-	m := newRunsView(".", viewRuns(), false, noStop)
+	m := newRunsView(".", viewRuns(), ui.Decision{}, noStop)
 	want := []struct {
 		name string
 		runs []string
@@ -330,7 +330,7 @@ func TestRunsViewFiltersByState(t *testing.T) {
 
 func TestRunsViewShowsAFilterThatKeepsNoRun(t *testing.T) {
 	runs := viewRuns()[1:2]
-	m := typeKeys(newRunsView(".", runs, false, noStop), "f")
+	m := typeKeys(newRunsView(".", runs, ui.Decision{}, noStop), "f")
 	if len(m.runs) != 0 || !strings.Contains(m.View(), "Runs (0 of 1) - state: unfinished") || !strings.Contains(m.View(), "No run is unfinished.") {
 		t.Errorf("view:\n%s", m.View())
 	}
@@ -341,7 +341,7 @@ func TestRunsViewShowsAFilterThatKeepsNoRun(t *testing.T) {
 }
 
 func TestRunsViewSorts(t *testing.T) {
-	m := newRunsView(".", viewRuns(), false, noStop)
+	m := newRunsView(".", viewRuns(), ui.Decision{}, noStop)
 	steps := []struct {
 		key, title string
 		runs       []string
@@ -364,7 +364,7 @@ func TestRunsViewSorts(t *testing.T) {
 }
 
 func TestRunsViewKeepsSelectionAcrossFilterAndSort(t *testing.T) {
-	m := typeKeys(newRunsView(".", viewRuns(), false, noStop), "/", "x-3", "enter")
+	m := typeKeys(newRunsView(".", viewRuns(), ui.Decision{}, noStop), "/", "x-3", "enter")
 	if m.runs[m.list.sel].Run != "x-3" {
 		t.Fatalf("selected %s", m.runs[m.list.sel].Run)
 	}
@@ -403,7 +403,7 @@ func TestRunsViewUpdateKeepsFilterSortAndSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := typeKeys(newRunsView(p, runs, false, noStop), "f", "f", "s", "S", "/", "alpha", "enter")
+	m := typeKeys(newRunsView(p, runs, ui.Decision{}, noStop), "f", "f", "s", "S", "/", "alpha", "enter")
 	if !slices.Equal(ids(m.runs), []string{"x-2", "x-1"}) || m.runs[m.list.sel].Run != "x-1" {
 		t.Fatalf("before: %v sel %d", ids(m.runs), m.list.sel)
 	}
@@ -438,7 +438,7 @@ func TestRunPageKeysAreNotListKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := false
-	m := typeKeys(newRunsView(p, runs, false, func(string) error { stopped = true; return nil }), "enter", "f", "s", "S", "u", "/", "n")
+	m := typeKeys(newRunsView(p, runs, ui.Decision{}, func(string) error { stopped = true; return nil }), "enter", "f", "s", "S", "u", "/", "n")
 	if !m.open || m.filter != 0 || m.sortBy != 0 || !m.desc || m.list.find.typing || stopped {
 		t.Errorf("open %v filter %d sort %d desc %v %+v stopped %v", m.open, m.filter, m.sortBy, m.desc, m.list.find, stopped)
 	}
@@ -468,7 +468,7 @@ func TestRunPageStaysOpenWhenTheFilterHidesTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := typeKeys(newRunsView(p, runs, false, noStop), "f", "enter")
+	m := typeKeys(newRunsView(p, runs, ui.Decision{}, noStop), "f", "enter")
 	if !m.open || runFilters[m.filter].name != "unfinished" {
 		t.Fatalf("open %v filter %d", m.open, m.filter)
 	}

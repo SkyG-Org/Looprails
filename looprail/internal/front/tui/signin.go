@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/harnessauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/mcpauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
@@ -25,6 +26,7 @@ import (
 func SignIn(ctx context.Context, title string, in io.Reader, out io.Writer, open func(context.Context, mcpauth.Asker) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	decideLook(out)
 	m := &signIn{title: title, pane: newRequestsPane()}
 	m.pane.cancel = "Cancel"
 	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen())
@@ -195,11 +197,11 @@ func (m *signIn) choose(c events.AuthorizeChoice) tea.Cmd {
 func (m *signIn) View() string {
 	width := max(m.width, 60)
 	if m.req == nil {
-		lines := []string{askStyle.Render(m.title) + faint.Render(" · no step runs"), "",
+		lines := []string{emojiOf(ui.Key) + askStyle.Render(m.title) + faint.Render(" · no step runs"), "",
 			faint.Render("Looking for the servers that need a sign-in…"), "", faint.Render("esc cancels")}
 		return strings.Join(lines, "\n")
 	}
-	lines := []string{askStyle.Render(m.title) + faint.Render(" · no step runs"+formDone(m.req.Authorize)), ""}
+	lines := []string{emojiOf(ui.Key) + askStyle.Render(m.title) + faint.Render(" · no step runs"+formDone(m.req.Authorize)), ""}
 	body := m.pane.body(&State{Focus: "requests"}, m.req, width, max(m.height-4, 10))
 	lines = append(append(lines, body...), "", faint.Render("↑/↓ choose · enter confirms · esc cancels"))
 	return strings.Join(lines, "\n")

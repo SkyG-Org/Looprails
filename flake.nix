@@ -7,7 +7,7 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       versions = import ./nix/packages/version.nix self;
-      vendorHash = "sha256-sYevEtFwR5yM2n1FbiVNJfPmPGjJXeAZfXXzZ2ZWNm0=";
+      vendorHash = "sha256-BT4qoA7TB812qd++qTGmiGYxWuVjA6o4Cx/b2A4saDE=";
       looprail = import ./nix/packages/looprail.nix { inherit nixpkgs vendorHash; version = versions.dev; src = ./looprail; };
       looprailRelease = system: import ./nix/packages/looprail-release.nix { package = looprail system; version = versions.stable; };
       looprailDev = system: import ./nix/dev/looprail-dev.nix { pkgs = nixpkgs.legacyPackages.${system}; };
@@ -26,9 +26,11 @@
             version = versions.python;
             inherit pythonSrc;
           };
+          # The platform wheels carry the dev CLI of each release target.
           looprail-python-dist = import ./nix/packages/looprail-python-dist.nix {
             inherit pkgs pythonSrc;
             version = versions.python;
+            cli = import ./nix/packages/looprail-release.nix { package = looprail system; version = versions.dev; };
           };
           default = looprail system;
           looprail-dev = looprailDev system;

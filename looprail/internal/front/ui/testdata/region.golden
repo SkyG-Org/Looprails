@@ -46,4 +46,70 @@ looprail 2026.12.6
   \e[32m✓\e[0m claude  \e[2manswered in 1.2s\e[0m
   \e[31m✗\e[0m codex   \e[2mnot on PATH\e[0m
 \e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
+\e[J\e[?25h== truecolor dark 80 ==
+\e[?25l\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;2;170;178;191m · checking 2 harnesses\e[0m
+\e[2K
+\e[2K  \e[4;38;2;108;196;245m⠋\e[0m claude  \e[38;2;170;178;191mstarting…\e[0m
+\e[J\e[3F\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;2;170;178;191m · checking 2 harnesses\e[0m
+\e[2K
+\e[J\e[2F\e[J\e[1mlooprail 2026.12.6\e[0m
+
+  \e[38;2;53;208;163m✓\e[0m claude  \e[38;2;170;178;191manswered in 1.2s\e[0m
+  \e[1;38;2;255;143;94m✗\e[0m codex   \e[38;2;170;178;191mnot on PATH\e[0m
+\e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
+\e[J\e[?25h== truecolor light 80 ==
+\e[?25l\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;2;74;82;92m · checking 2 harnesses\e[0m
+\e[2K
+\e[2K  \e[4;38;2;0;89;143m⠋\e[0m claude  \e[38;2;74;82;92mstarting…\e[0m
+\e[J\e[3F\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;2;74;82;92m · checking 2 harnesses\e[0m
+\e[2K
+\e[J\e[2F\e[J\e[1mlooprail 2026.12.6\e[0m
+
+  \e[38;2;0;107;83m✓\e[0m claude  \e[38;2;74;82;92manswered in 1.2s\e[0m
+  \e[1;38;2;173;67;0m✗\e[0m codex   \e[38;2;74;82;92mnot on PATH\e[0m
+\e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
+\e[J\e[?25h== 256 dark 80 ==
+\e[?25l\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;5;249m · checking 2 harnesses\e[0m
+\e[2K
+\e[2K  \e[4;38;5;81m⠋\e[0m claude  \e[38;5;249mstarting…\e[0m
+\e[J\e[3F\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;5;249m · checking 2 harnesses\e[0m
+\e[2K
+\e[J\e[2F\e[J\e[1mlooprail 2026.12.6\e[0m
+
+  \e[38;5;43m✓\e[0m claude  \e[38;5;249manswered in 1.2s\e[0m
+  \e[1;38;5;209m✗\e[0m codex   \e[38;5;249mnot on PATH\e[0m
+\e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
+\e[J\e[?25h== 256 light 80 ==
+\e[?25l\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;5;240m · checking 2 harnesses\e[0m
+\e[2K
+\e[2K  \e[4;38;5;25m⠋\e[0m claude  \e[38;5;240mstarting…\e[0m
+\e[J\e[3F\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;5;240m · checking 2 harnesses\e[0m
+\e[2K
+\e[J\e[2F\e[J\e[1mlooprail 2026.12.6\e[0m
+
+  \e[38;5;29m✓\e[0m claude  \e[38;5;240manswered in 1.2s\e[0m
+  \e[1;38;5;130m✗\e[0m codex   \e[38;5;240mnot on PATH\e[0m
+\e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
+\e[J\e[?25h== emoji 60 ==
+\e[?25l\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;2;170;178;191m · checking 2 harnesses\e[0m
+\e[2K
+\e[2K  \e[4;38;2;108;196;245m⠋\e[0m claude  \e[38;2;170;178;191mstarting…\e[0m
+\e[J\e[3F\e[2K\e[1mlooprail 2026.12.6\e[0m\e[38;2;170;178;191m · checking 2 harnesses\e[0m
+\e[2K
+\e[J\e[2F\e[J\e[1mlooprail 2026.12.6\e[0m
+
+  ✅ claude  \e[38;2;170;178;191manswered in 1.2s\e[0m
+  ❌ codex   \e[38;2;170;178;191mnot on PATH\e[0m
+\e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
+\e[J\e[?25h== plain emoji 60 ==
+\e[?25l\e[2Klooprail 2026.12.6 · checking 2 harnesses
+\e[2K
+\e[2K  ⠋ claude  starting…
+\e[J\e[3F\e[2Klooprail 2026.12.6 · checking 2 harnesses
+\e[2K
+\e[J\e[2F\e[Jlooprail 2026.12.6
+
+  ✅ claude  answered in 1.2s
+  ❌ codex   not on PATH
+\e[?25h\e[?25l\e[H\e[J\e[2Ka frame of status --watch
 \e[J\e[?25h

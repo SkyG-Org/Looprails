@@ -57,7 +57,7 @@ func describe(f *spec.File, s *spec.Step) (model, brief, input string) {
 		input = "tool " + s.Tool
 	case s.Kind == spec.KindWait:
 		input = "waiting for: " + s.Description
-	case s.Kind == spec.KindScript:
+	case s.RunsScript():
 		input = scriptInput(s)
 	case brief != "":
 		input = "brief " + filepath.Base(brief)
@@ -95,4 +95,13 @@ func scriptInput(s *spec.Step) string {
 		what = s.ScriptFile
 	}
 	return "runtime " + s.Runtime + ": " + what
+}
+
+// runtimeOf is the runtime a script or script-gate step runs on, by name,
+// "" for a step of any other kind.
+func runtimeOf(s *spec.Step) string {
+	if !s.RunsScript() {
+		return ""
+	}
+	return s.Runtime
 }

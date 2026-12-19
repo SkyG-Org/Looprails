@@ -39,9 +39,39 @@ const (
 	KindLooprail      = "looprail"
 	KindWait          = "wait"
 	KindScript        = "script"
+	KindScriptGate    = "script-gate"
 )
 
-var Kinds = []string{KindAgent, KindShell, KindAgentGate, KindShellGate, KindDecisionModel, KindHuman, KindAPI, KindMCP, KindLooprail, KindWait, KindScript}
+var Kinds = []string{KindAgent, KindShell, KindAgentGate, KindShellGate, KindDecisionModel, KindHuman, KindAPI, KindMCP, KindLooprail, KindWait, KindScript, KindScriptGate}
+
+// IsGate tells whether a step of kind passes or rejects, and so has
+// accepted: a shell-gate, an agent-gate or a script-gate.
+func IsGate(kind string) bool {
+	return kind == KindShellGate || kind == KindAgentGate || kind == KindScriptGate
+}
+
+// TakesOnFail tells whether a failure of a step of kind, with outcome,
+// takes the step's on_fail by its kind. A script-gate's takes it only on a
+// rejection: an error of one asks a person (LRP-0048). Any other step's
+// takes it on any failure (LRP-0026). The engine sends a run back by this
+// rule and the front ends count send-backs by it, so the two agree. A
+// failure that hit a limit never sends the run back; the engine checks
+// that apart.
+func TakesOnFail(kind, outcome string) bool {
+	return kind != KindScriptGate || outcome == OutcomeRejected
+}
+
+// IsScript tells whether a step of kind runs a script through a runtime: a
+// script or a script-gate step.
+func IsScript(kind string) bool {
+	return kind == KindScript || kind == KindScriptGate
+}
+
+// RunsScript tells whether the step runs a script through a runtime: IsScript
+// of its kind. A kind that runs a script is added to IsScript alone.
+func (s *Step) RunsScript() bool {
+	return IsScript(s.Kind)
+}
 
 // Methods are the HTTP methods an api step may use.
 var Methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
@@ -880,9 +910,9 @@ func decodeError(err error, fromJSON bool) error {
 	return Errors{at(key, ruleTOMLType, "line "+m[1]+": "+plainTOML(m[3]))}
 }
 
-// decodeInputs decodes each step's input by its kind: a script step's as
-// any value, and any other's as a human step's input, so that one keeps the
-// decoder's own errors and unknown keys.
+// decodeInputs decodes each step's input by its kind: a script or
+// script-gate step's as any value, and any other's as a human step's input,
+// so that one keeps the decoder's own errors and unknown keys.
 func decodeInputs(md toml.MetaData, raw *rawFile) error {
 	for _, name := range sortedKeys(raw.Step) {
 		for _, s := range raw.Step[name] {
@@ -890,7 +920,7 @@ func decodeInputs(md toml.MetaData, raw *rawFile) error {
 				continue
 			}
 			s.hasInput = true
-			if s.Kind == KindScript {
+			if IsScript(s.Kind) {
 				if err := md.PrimitiveDecode(s.RawInput, &s.ScriptInput); err != nil {
 					return err
 				}
@@ -906,13 +936,13 @@ func decodeInputs(md toml.MetaData, raw *rawFile) error {
 	return nil
 }
 
-// scriptSteps names the script steps of the file, whose input holds any
-// value.
+// scriptSteps names the script and script-gate steps of the file, whose
+// input holds any value.
 func scriptSteps(raw *rawFile) map[string]bool {
 	out := map[string]bool{}
 	for name, elems := range raw.Step {
 		for _, s := range elems {
-			if s != nil && s.Kind == KindScript {
+			if s != nil && IsScript(s.Kind) {
 				out[name] = true
 			}
 		}

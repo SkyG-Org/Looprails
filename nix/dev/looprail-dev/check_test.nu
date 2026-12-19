@@ -552,6 +552,7 @@ def python-sample [top: path] {
   "\"\"\"Generated stand-in.\"\"\"\n\n\ndef ready(value: int) -> int:\n    return value\n" | save --force ($top | path join python/src/looprail/protocol.py)
   "\"\"\"Tests.\"\"\"\n\nimport unittest\n\nfrom looprail.clean import ready\n\n\nclass ReadyTest(unittest.TestCase):\n    def test_ready(self) -> None:\n        self.assertEqual(ready(1), 1)\n" | save --force ($top | path join python/tests/test_ready.py)
   "\"\"\"A script outside the package.\"\"\"\n\n\ndef ready(value: int) -> int:\n    return value\n" | save --force ($top | path join nix/dev/script.py)
+  "[[generated]]\npath = \"python/src/looprail/protocol.py\"\nsource = \"the schema\"\n\n[[generated]]\npath = \"python/src/looprail/looprail_model.py\"\nsource = \"the schema\"\n" | save --force ($top | path join nix/dev/generated-files.toml)
 }
 
 def "test python checks fail on a seeded violation of their own rule" [] {
@@ -619,14 +620,21 @@ def "test a staged python check ignores an unstaged edit" [] {
   rm --recursive --force $top
 }
 
-def "test auto-fix rewrites handwritten python once and leaves protocol.py" [] {
+# The generated modules are the ones the checkout's generated-files.toml
+# names, so a new entry there, options.py, is left alone too.
+def "test auto-fix rewrites handwritten python once and leaves the generated modules" [] {
   let top = repo
   python-sample $top
+  "\n[[generated]]\npath = \"python/src/looprail/options.py\"\nsource = \"the schema\"\n" | save --append ($top | path join nix/dev/generated-files.toml)
   let hand = $top | path join python/src/looprail/clean.py
   "import os\n\n\ndef ready(value: int)->int:\n    return value\n" | save --force $hand
   let proto = $top | path join python/src/looprail/protocol.py
   let proto_text = "import os\n\n\ndef stay(value: int)->int:\n    return value\n"
   $proto_text | save --force $proto
+  let model = $top | path join python/src/looprail/looprail_model.py
+  $proto_text | save --force $model
+  let options = $top | path join python/src/looprail/options.py
+  $proto_text | save --force $options
   let script = $top | path join nix/dev/script.py
   "def ready(value: int)->int:\n    return value\n" | save --force $script
   let real = fixers
@@ -645,6 +653,8 @@ def "test auto-fix rewrites handwritten python once and leaves protocol.py" [] {
   assert not ($fixed | str contains "import os")
   assert ($fixed | str contains "-> ")
   assert equal (open --raw $proto) $proto_text
+  assert equal (open --raw $model) $proto_text
+  assert equal (open --raw $options) $proto_text
   assert ((open --raw $script) | str contains "-> ")
   let state = tree-state $top
   assert equal (run-fixers $top $names --registry $registry) []
@@ -666,8 +676,10 @@ def "test python-tool fails when the tool is not on PATH and starts no nix" [] {
   rm --recursive --force $bin
 }
 
-# A wheel tree the archive rules accept, then one wrong version and one extra file.
-def "test python-dist rejects a version mismatch and an unexpected file" [] {
+# A wheel tree and an sdist tree the archive rules accept, each still
+# accepted with a module no rule names, then one wrong version and a second
+# requirement, and files of a forbidden kind, which fail by their names.
+def "test python-dist accepts a new module and rejects a version mismatch and a forbidden file" [] {
   let root = ^mktemp -d -t looprail-python-archive.XXXXXX | str trim
   let info = $root | path join "looprail-2026.12.17.dist-info"
   mkdir ($root | path join looprail) $info
@@ -676,28 +688,71 @@ def "test python-dist rejects a version mismatch and an unexpected file" [] {
   "__version__ = \"2026.12.17\"\n" | save ($root | path join looprail _version.py)
   "" | save ($root | path join looprail __init__.py)
   "License\n" | save ($info | path join LICENSE)
-  "Metadata-Version: 2.1\nName: looprail\nVersion: 2026.12.17\n" | save ($info | path join METADATA)
+  "Metadata-Version: 2.1\nName: looprail\nVersion: 2026.12.17\nRequires-Dist: pydantic<3,>=2.11\n" | save ($info | path join METADATA)
   assert equal (python-archive-problems wheel $root "2026.12.17") []
-  "Metadata-Version: 2.1\nName: looprail\nVersion: 0.dev0\n" | save --force ($info | path join METADATA)
+  "VALUE = 1\n" | save ($root | path join looprail extra.py)
+  assert equal (python-archive-problems wheel $root "2026.12.17") []
+  "Metadata-Version: 2.1\nName: looprail\nVersion: 0.dev0\nRequires-Dist: pydantic<3,>=2.11\nRequires-Dist: requests\n" | save --force ($info | path join METADATA)
   let mismatch = python-archive-problems wheel $root "2026.12.17" | str join "\n"
   assert str contains $mismatch "version does not match"
-  "Metadata-Version: 2.1\nName: looprail\nVersion: 2026.12.17\n" | save --force ($info | path join METADATA)
+  assert str contains $mismatch "want only pydantic"
+  "Metadata-Version: 2.1\nName: looprail\nVersion: 2026.12.17\nRequires-Dist: pydantic<3,>=2.11\n" | save --force ($info | path join METADATA)
   mkdir ($root | path join docs)
   "x\n" | save ($root | path join docs readme.md)
-  let extra = python-archive-problems wheel $root "2026.12.17" | str join "\n"
-  assert str contains $extra "docs/readme.md"
+  "package main\n" | save ($root | path join looprail main.go)
+  "{}\n" | save ($root | path join looprail looprail.schema.json)
+  let extra = python-archive-problems wheel $root "2026.12.17"
+  assert ("forbidden: docs/readme.md" in $extra) ($extra | str join "\n")
+  assert ("forbidden: looprail/main.go" in $extra) ($extra | str join "\n")
+  assert ("forbidden: looprail/looprail.schema.json" in $extra) ($extra | str join "\n")
   rm --recursive --force $root
+
+  let sdist = ^mktemp -d -t looprail-python-archive.XXXXXX | str trim
+  let pkg = $sdist | path join src looprail
+  mkdir $pkg ($sdist | path join tests)
+  "[project]\nname = \"looprail\"\n" | save ($sdist | path join pyproject.toml)
+  "# looprail\n" | save ($sdist | path join README.md)
+  "License\n" | save ($sdist | path join LICENSE)
+  "Metadata-Version: 2.1\nName: looprail\nVersion: 2026.12.17\nRequires-Dist: pydantic<3,>=2.11\n" | save ($sdist | path join PKG-INFO)
+  "class X:\n    pass\n" | save ($pkg | path join protocol.py)
+  "class Y:\n    pass\n" | save ($pkg | path join looprail_model.py)
+  "__version__ = \"2026.12.17\"\n" | save ($pkg | path join _version.py)
+  "import unittest\n" | save ($sdist | path join tests test_x.py)
+  assert equal (python-archive-problems sdist $sdist "2026.12.17") []
+  "VALUE = 1\n" | save ($pkg | path join extra.py)
+  assert equal (python-archive-problems sdist $sdist "2026.12.17") []
+  "package main\n" | save ($pkg | path join main.go)
+  "{}\n" | save ($pkg | path join looprail-std.schema.json)
+  let bad = python-archive-problems sdist $sdist "2026.12.17"
+  assert equal $bad ["forbidden: src/looprail/looprail-std.schema.json" "forbidden: src/looprail/main.go"]
+  rm --recursive --force $sdist
 }
 
-# The check itself builds a copy of python/ and the license, and fails when
-# the archives hold a file the rules do not name.
-def "test the python-dist check builds the package and fails on an unexpected file" [] {
+# The archive rules refuse a bad platform wheel: a RECORD that omits the CLI,
+# a CLI that is missing, not executable, of another target or of another
+# version, and a CLI that says another version when python-archive.py said
+# runs it. python_archive_test.py holds the cases, on fake wheels.
+def "test the archive rules refuse a bad platform wheel" [] {
+  let py = python-tool python3
+  let tests = $looprail_dev | path join .. python_archive_test.py
+  let run = ^$py -P $tests | complete
+  assert equal $run.exit_code 0 $run.stderr
+}
+
+# The check itself builds a copy of python/ and the license, with the CLI of
+# each release target built from looprail/. A module no rule names passes,
+# and a file of a forbidden kind fails.
+def "test the python-dist check passes a new module and fails on a forbidden file" [] {
   let top = repo
   let checkout = $looprail_dev | path join .. .. .. | path expand
   ^cp -a ($checkout | path join python) ($top | path join python)
   ^cp -a ($checkout | path join LICENSE) ($top | path join LICENSE)
-  assert equal (run-checks $top [python-dist]) []
+  ^cp -a ($checkout | path join looprail) ($top | path join looprail)
+  mkdir ($top | path join nix/packages)
+  ^cp -a ($checkout | path join nix/packages/release-targets.json) ($top | path join nix/packages/release-targets.json)
   "VALUE = 1\n" | save ($top | path join python/src/looprail/extra.py)
+  assert equal (run-checks $top [python-dist]) []
+  "package main\n" | save ($top | path join python/src/looprail/main.go)
   assert equal (run-checks $top [python-dist]) [python-dist]
   rm --recursive --force $top
 }
@@ -929,7 +984,7 @@ def format-repo [] {
   let files = {
     "looprail/internal/spec/version.go": "package spec\n\nconst Version = \"0.1.0\"\n"
     "looprail/internal/spec/since.go": "package spec\n\n// The table.\nvar SinceTable = map[int][]string{1: {\"metadata\"}}\n"
-    "looprail/looprail.schema.json": "{\"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
+    "looprail/looprail.schema.json": "{\"$id\": \"https://old.example/looprail-1.schema.json\", \"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
     "looprail/internal/spec/rules.go": $"package spec\n\nvar \(\n(rule-line name-required 'The name is missing.')\truleSchemaTable = rules.New\(rules.Types, schema.RuleTable, \"A schema is not a table.\", \"%s\"\)\n\)\n"
     "looprail/internal/spec/tmpl/rules.go": $"package tmpl\n\nvar \(\n(rule-line when-form)\)\n"
     "looprail/internal/spec/schema/load.go": "package schema\n\nconst (\n\tRuleTable = \"schema-table\"\n)\n"
@@ -952,6 +1007,17 @@ def format-repo [] {
 def edit [top: path, file: string, from: string, to: string] {
   let path = $top | path join $file
   open --raw $path | str replace $from $to | save --raw --force $path
+}
+
+def "test the lrp check takes a new id of the schema for no format change" [] {
+  let r = format-repo
+  let top = $r.top
+  let problems = {|| lrp-problems $top $top false | str join "\n" }
+  edit $top looprail/looprail.schema.json "https://old.example/" "https://new.example/"
+  assert equal (do $problems) "" "a new root $id alone is no format change"
+  edit $top looprail/looprail.schema.json "{\"type\": \"string\"," "{\"type\": \"integer\","
+  assert str contains (do $problems) "These files changed the looprail file format:\n  looprail/looprail.schema.json"
+  rm --recursive --force $top $r.origin
 }
 
 def "test the lrp check needs a new LRP and a bump for a format change" [] {
@@ -1823,10 +1889,11 @@ def main [] {
     { name: "python checks fail on a seeded violation of their own rule", run: { test python checks fail on a seeded violation of their own rule } }
     { name: "python-lint and its fixer sort looprail as first-party", run: { test python-lint and its fixer sort looprail as first-party } }
     { name: "a staged python check ignores an unstaged edit", run: { test a staged python check ignores an unstaged edit } }
-    { name: "auto-fix rewrites handwritten python once and leaves protocol.py", run: { test auto-fix rewrites handwritten python once and leaves protocol.py } }
+    { name: "auto-fix rewrites handwritten python once and leaves the generated modules", run: { test auto-fix rewrites handwritten python once and leaves the generated modules } }
     { name: "python-tool fails when the tool is not on PATH and starts no nix", run: { test python-tool fails when the tool is not on PATH and starts no nix } }
-    { name: "python-dist rejects a version mismatch and an unexpected file", run: { test python-dist rejects a version mismatch and an unexpected file } }
-    { name: "the python-dist check builds the package and fails on an unexpected file", run: { test the python-dist check builds the package and fails on an unexpected file } }
+    { name: "python-dist accepts a new module and rejects a version mismatch and a forbidden file", run: { test python-dist accepts a new module and rejects a version mismatch and a forbidden file } }
+    { name: "the archive rules refuse a bad platform wheel", run: { test the archive rules refuse a bad platform wheel } }
+    { name: "the python-dist check passes a new module and fails on a forbidden file", run: { test the python-dist check passes a new module and fails on a forbidden file } }
     { name: "nix-build skips a change that reaches no source and refuses an untracked source", run: { test nix-build skips a change that reaches no source and refuses an untracked source } }
     { name: "nix-files finds the files of a worktree and skips the folders inside it", run: { test nix-files finds the files of a worktree and skips the folders inside it } }
     { name: "check --state records a failed result and exits 0", run: { test check --state records a failed result and exits 0 } }
@@ -1838,6 +1905,7 @@ def main [] {
     { name: "affected selects nothing for a change that reaches no package", run: { test affected selects nothing for a change that reaches no package } }
     { name: "test affected and race run go test on what the changes of the branch reach", run: { test test affected and race run go test on what the changes of the branch reach } }
     { name: "the lrp check needs a new LRP and a bump for a format change", run: { test the lrp check needs a new LRP and a bump for a format change } }
+    { name: "the lrp check takes a new id of the schema for no format change", run: { test the lrp check takes a new id of the schema for no format change } }
     { name: "the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move", run: { test the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move } }
     { name: "the lrp check takes a draft LRP that the change implements", run: { test the lrp check takes a draft LRP that the change implements } }
     { name: "the lrp check freezes the test data of a released migrator", run: { test the lrp check freezes the test data of a released migrator } }

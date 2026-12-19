@@ -27,7 +27,7 @@ A run with an operator adds lines and nothing else: an `operator` event for each
 
 The stream stays small: what an agent thinks and does, what a command writes and the log records stay in the run folder, and each `step` event says where.
 
-- Its `log` names the folder of the step run's records, and a shell step's `output_log` the file that holds its commands' output, both relative to the run folder.
+- Its `log` names the folder of the step run's records, and the `output_log` of a shell, shell-gate, script or script-gate step, or of a wait step on `until.command`, the file that holds its output, both relative to the run folder.
 - [The run folder](../../../site/mds/run-folder.md#the-logs) says how the records are laid out.
 
 There is no `live` event any more. It sent a line of an agent's thinking, or a tool call, while its step ran. Content is read by reference: a client that showed it reads the folder `step.log` names instead, following its files as they grow, and counts tool calls from `step.tools`.

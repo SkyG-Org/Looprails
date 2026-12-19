@@ -22,14 +22,18 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
-// Script runs script steps (LRP-0047). A step on the builtin runtime
-// starlark runs in-process, as starlarkRun says. For a step whose runtime
-// is a [runtimes.<name>] of the file, Script saves the script in the step's
-// folder, runs the runtime's command with the script's path as its last
-// argument and the rendered input as one JSON value on its stdin, and reads
-// its stdout as one JSON value, the result. The command's stderr goes to the
-// step's output.log. Each attempt runs the command again, as a shell step's
-// retry runs its commands.
+// Script runs script steps (LRP-0047). Script saves the script under
+// ScriptDir of the step's folder. A step on a builtin runtime runs
+// in-process, as builtinRun says, with its runner in builtinRuntimes. For
+// a step whose runtime is a [runtimes.<name>] of the file, Script runs the
+// runtime's command with the saved script's path as its last argument and
+// the rendered input as one JSON value on its stdin, and reads its stdout,
+// up to maxStdout, as one JSON value, the result. The command's stderr goes
+// to the step's output.log, and so does the start of its stdout when the
+// result is refused, as no JSON value or one that fails the outputs. A
+// script-gate (LRP-0048) reads its result as its verdict, on every
+// runtime, as scriptVerdict says. Each attempt runs the command again, as a shell
+// step's retry runs its commands.
 type Script struct {
 	// grace is how long a timed-out command's process group has between
 	// SIGTERM and SIGKILL. Zero is termGrace.
@@ -42,14 +46,29 @@ type Script struct {
 	maxSteps uint64
 }
 
-// ScriptFile is the name of the file in a script step's folder that holds
-// the script it runs, when the script is written inline.
-const ScriptFile = "script"
+// ScriptDir is the folder of a script step's folder that holds the script
+// it runs, so that no name of a script file meets a file of the step's
+// folder, and ScriptFile the script's name there when it is written inline.
+const (
+	ScriptDir  = "script"
+	ScriptFile = "script"
+)
+
+// maxStdout is how much of an external runtime's standard output an attempt
+// reads, and shownStdout how much of it output.log keeps when the result is
+// rejected.
+const (
+	maxStdout   = 16 << 20
+	shownStdout = 64 << 10
+)
 
 func (sc Script) Run(ctx context.Context, t *engine.Task) engine.Result {
 	s := t.Step
-	builtin := s.ExternalRuntime == nil && s.Runtime == spec.RuntimeStarlark
-	if !builtin && (s.ExternalRuntime == nil || len(s.ExternalRuntime.Command) == 0) {
+	var compile func(Script, *spec.Step, string, []byte) (builtinScript, error)
+	if s.ExternalRuntime == nil {
+		compile = builtinRuntimes[s.Runtime]
+	}
+	if compile == nil && (s.ExternalRuntime == nil || len(s.ExternalRuntime.Command) == 0) {
 		return engine.Result{Err: fmt.Errorf("runtime %q: looprail provides no builtin runtime of that name", s.Runtime)}
 	}
 	input, err := spec.RenderValue(s.ScriptInputValue(), t.Scope)
@@ -61,13 +80,16 @@ func (sc Script) Run(ctx context.Context, t *engine.Task) engine.Result {
 		return engine.Result{Err: fmt.Errorf("input: %w", err)}
 	}
 	name := ScriptFile
-	if base := filepath.Base(s.ScriptPath); s.ScriptPath != "" && base != OutputLog {
+	if s.ScriptPath != "" {
 		// The file keeps its name, so a runtime that goes by its extension
 		// still knows it.
-		name = base
+		name = filepath.Base(s.ScriptPath)
 	}
-	path, err := filepath.Abs(filepath.Join(t.Dir, name))
+	path, err := filepath.Abs(filepath.Join(t.Dir, ScriptDir, name))
 	if err != nil {
+		return engine.Result{Err: err}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return engine.Result{Err: err}
 	}
 	if err := os.WriteFile(path, []byte(s.ScriptText), 0o644); err != nil {
@@ -78,8 +100,8 @@ func (sc Script) Run(ctx context.Context, t *engine.Task) engine.Result {
 		return engine.Result{Err: err}
 	}
 	defer log.Close()
-	if builtin {
-		return sc.starlarkRun(ctx, t, stdin, log)
+	if compile != nil {
+		return sc.builtinRun(ctx, t, stdin, log, compile)
 	}
 	runDir, err := filepath.Abs(t.RunDir)
 	if err != nil {
@@ -93,11 +115,15 @@ func (sc Script) Run(ctx context.Context, t *engine.Task) engine.Result {
 		t: t, argv: append(append([]string{}, s.ExternalRuntime.Command...), path), stdin: stdin,
 		env: harness.MergeEnv(RunEnv(runDir), t.Tmpdirs.Env()), log: log, grace: grace,
 	}
-	within := sc.within
-	if within == nil {
-		within = withTimeLimit
+	return attempts(ctx, t, sc.timeLimit(), r.attempt)
+}
+
+// timeLimit is how an attempt is put under the step's timeout.
+func (sc Script) timeLimit() timeLimit {
+	if sc.within == nil {
+		return withTimeLimit
 	}
-	return attempts(ctx, t, within, r.attempt)
+	return sc.within
 }
 
 // scriptRun is what every attempt of a script step shares.
@@ -135,10 +161,10 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 		return engine.Result{Err: err}, false
 	}
 	end := &tail{}
-	var stdout bytes.Buffer
+	stdout := &capped{max: maxStdout}
 	cmd := exec.CommandContext(ctx, r.argv[0], r.argv[1:]...)
 	cmd.Dir, cmd.Env = t.Cwd, r.env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), &stdout, io.MultiWriter(r.log, t.Output, end)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, io.MultiWriter(r.log, t.Output, end)
 	group.Join(cmd)
 	var grace time.Duration
 	if a.timeout != "" {
@@ -149,21 +175,31 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	stop.ended()
 	group.Release()
 	code, failure, text := r.ended(ctx, a, stop, err)
+	var v scriptOutcome
+	if failure == "" {
+		if stdout.over {
+			err = fmt.Errorf("printed more than %d MiB; a script prints one JSON value, its result", maxStdout>>20)
+		} else {
+			v, err = scriptVerdict(t.Step, stdout.buf.Bytes(), "printed")
+		}
+		if v.rejected {
+			text = engine.Rejected
+		}
+	}
 	t.Log.Write(logs.Entry{Source: logs.SourceShell, Kind: logs.KindResult, Block: block, Text: text, Data: logs.ShellResultData{Exit: code, Attempt: a.logged()}})
 	if failure != "" {
 		r.keepOutput(start, a)
 		return engine.Result{Err: &engine.CommandError{Msg: failure, Output: end.String(), Log: t.Log.Dir()}}, true
 	}
-	value, err := scriptResult(stdout.Bytes())
 	if err == nil {
-		var outputs map[string]any
-		if outputs, err = scriptOutputs(t.Step, value, "printed"); err == nil {
-			return engine.Result{Outputs: outputs}, false
-		}
+		return v.result(), false
+	}
+	if !v.rejected {
+		r.showStdout(stdout.buf.Bytes())
 	}
 	fmt.Fprintf(r.log, "looprail: %v\n", err)
 	r.keepOutput(start, a)
-	return engine.Result{Err: &engine.CommandError{Msg: fmt.Sprintf("the runtime's command (%s) %v", line, err), Output: end.String(), Log: t.Log.Dir()}}, true
+	return engine.Result{Err: &engine.CommandError{Msg: fmt.Sprintf("the runtime's command (%s) %v", line, err), Output: end.String(), Log: t.Log.Dir()}, Rejected: v.rejected}, true
 }
 
 // ended says how the command ended: its exit code, what failed, "" when it
@@ -209,6 +245,41 @@ func (r *scriptRun) keepOutput(start int64, a attempt) {
 	}
 }
 
+// capped keeps what is written to it up to max bytes, and notes when more
+// came. It takes the rest and drops it, so the command never blocks on its
+// output.
+type capped struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); len(p) > room {
+		c.over = true
+		c.buf.Write(p[:max(room, 0)])
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+// showStdout writes the start of what the command printed to output.log,
+// up to shownStdout, so an author sees what the runtime rejected.
+func (r *scriptRun) showStdout(out []byte) {
+	if len(out) == 0 {
+		return
+	}
+	fmt.Fprintln(r.log, "looprail: the command printed:")
+	shown := out[:min(len(out), shownStdout)]
+	r.log.Write(shown)
+	if !bytes.HasSuffix(shown, []byte("\n")) {
+		fmt.Fprintln(r.log)
+	}
+	if len(shown) < len(out) {
+		fmt.Fprintf(r.log, "looprail: the rest of what it printed is cut, after %d KiB\n", shownStdout>>10)
+	}
+}
+
 // scriptResult reads a script's standard output as exactly one JSON value.
 func scriptResult(out []byte) (any, error) {
 	if len(bytes.TrimSpace(out)) == 0 {
@@ -228,6 +299,46 @@ func scriptResult(out []byte) (any, error) {
 		return nil, fmt.Errorf("printed text that is not JSON after its JSON value: %v", err)
 	}
 	return spec.Normalize(v), nil
+}
+
+// scriptOutcome is what one attempt's result makes of its step: the
+// outputs of a script step, or whether a script-gate passed or rejected.
+type scriptOutcome struct {
+	outputs map[string]any
+	// gate is set on a script-gate, which passed when rejected is not.
+	gate, rejected bool
+}
+
+// result is the step's result once its attempt gave no error.
+func (v scriptOutcome) result() engine.Result {
+	return engine.Result{Outputs: v.outputs, Accepted: v.gate}
+}
+
+// scriptVerdict reads a script's standard output, out, as its step's
+// result, the same way on every runtime, builtin or external. A script
+// step checks it against the outputs it declares, as scriptOutputs says. A
+// script-gate (LRP-0048) passes on true and rejects on false: a rejection
+// gives an error, "<gave> false", with the outcome's rejected set. Any
+// other value is an error, not a rejection, as is out when it is not one
+// JSON value. gave says how the script gave its result, as printed or
+// returned.
+func scriptVerdict(s *spec.Step, out []byte, gave string) (scriptOutcome, error) {
+	value, err := scriptResult(out)
+	if err != nil {
+		return scriptOutcome{}, err
+	}
+	if s.Kind != spec.KindScriptGate {
+		outputs, err := scriptOutputs(s, value, gave)
+		return scriptOutcome{outputs: outputs}, err
+	}
+	pass, ok := value.(bool)
+	switch {
+	case !ok:
+		return scriptOutcome{}, fmt.Errorf("%s %s, not true or false; a script-gate's script gives one JSON boolean", gave, jsonKind(value))
+	case !pass:
+		return scriptOutcome{gate: true, rejected: true}, fmt.Errorf("%s false", gave)
+	}
+	return scriptOutcome{gate: true}, nil
 }
 
 // scriptOutputs checks a script's result against the outputs its step

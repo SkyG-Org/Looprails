@@ -590,7 +590,7 @@
     },
     "runtime": {
       "additionalProperties": false,
-      "description": "An external runtime, which a script step of the file names in `runtime`. It runs the step's script with its `command`.",
+      "description": "An external runtime, which a script or script-gate step of the file names in `runtime`. It runs the step's script with its `command`.",
       "properties": {
         "command": {
           "additionalProperties": true,
@@ -1746,6 +1746,79 @@
         },
         {
           "if": {
+            "properties": {
+              "kind": {
+                "const": "script-gate"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "accept": {
+                "const": ""
+              },
+              "accept_exit": false,
+              "agent": false,
+              "arguments": false,
+              "ask": {
+                "const": ""
+              },
+              "body": false,
+              "brief": {
+                "const": ""
+              },
+              "choices": false,
+              "command": false,
+              "decision-model": false,
+              "env": false,
+              "failover": {
+                "enum": [
+                  "",
+                  "human"
+                ]
+              },
+              "headers": false,
+              "idle_limit": {
+                "const": ""
+              },
+              "looprail": {
+                "const": ""
+              },
+              "method": {
+                "const": ""
+              },
+              "outputs": false,
+              "override": false,
+              "questions": false,
+              "run": false,
+              "runtime": {
+                "minLength": 1
+              },
+              "server": {
+                "const": ""
+              },
+              "state": {
+                "const": ""
+              },
+              "state_update": false,
+              "tool": {
+                "const": ""
+              },
+              "until": false,
+              "url": {
+                "const": ""
+              }
+            },
+            "required": [
+              "runtime"
+            ]
+          }
+        },
+        {
+          "if": {
             "required": [
               "max_loops"
             ]
@@ -1870,7 +1943,7 @@
           "type": "string"
         },
         "file": {
-          "description": "The path of a file holding a script step's script, relative to the looprail file, as a `brief` is. It is read at load, taken as written, and a continued run runs the text the run first loaded.",
+          "description": "The path of a file holding a script or script-gate step's script, relative to the looprail file, as a `brief` is. It is read at load, taken as written, and a continued run runs the text the run first loaded.",
           "type": "string"
         },
         "for_each": {
@@ -1898,7 +1971,7 @@
         },
         "input": {
           "additionalProperties": true,
-          "description": "On a human step, the kind of answer it asks for, and what goes with it: its options, a form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or `input`, not both. See [Input](#input). On a script step, any value, the one JSON value the script receives, whose strings are templates rendered as an api step's `body` is, and which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps)."
+          "description": "On a human step, the kind of answer it asks for, and what goes with it: its options, a form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or `input`, not both. See [Input](#input). On a script or script-gate step, any value, the one JSON value the script receives, whose strings are templates rendered as an api step's `body` is, and which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps)."
         },
         "kind": {
           "description": "What the step does. See [Kinds](#kinds).",
@@ -1913,7 +1986,8 @@
             "mcp",
             "looprail",
             "wait",
-            "script"
+            "script",
+            "script-gate"
           ],
           "type": "string"
         },
@@ -1959,7 +2033,7 @@
           "type": "array"
         },
         "on_fail": {
-          "description": "The step a failure sends the run back to: this step, or one upstream of it through `needs`. A gate without for_each may instead name a step downstream of it, to send its rejection ahead. See [Failure](#failure).",
+          "description": "The step a failure sends the run back to: this step, or one upstream of it through `needs`. A script-gate's error skips it. A gate without for_each may instead name a step downstream of it, to send its rejection ahead. See [Failure](#failure).",
           "type": "string"
         },
         "outputs": {
@@ -1985,7 +2059,7 @@
           "type": "object"
         },
         "retries": {
-          "description": "How many more times the step runs when an attempt fails, before the step fails, from 0 to 100. Unset, it is 0, one attempt. A shell-gate's rejection is retried too. See [Timeouts and retries](#timeouts-and-retries).",
+          "description": "How many more times the step runs when an attempt fails, before the step fails, from 0 to 100. Unset, it is 0, one attempt. A shell-gate's or a script-gate's rejection is retried too. See [Timeouts and retries](#timeouts-and-retries).",
           "maximum": 100,
           "minimum": 0,
           "type": "integer"
@@ -2011,11 +2085,11 @@
           "type": "array"
         },
         "runtime": {
-          "description": "The runtime a script step runs its script with: a `[runtimes.<name>]` of the file, or a builtin runtime looprail provides: `starlark`, which runs a Starlark script inside looprail.",
+          "description": "The runtime a script or script-gate step runs its script with: a `[runtimes.<name>]` of the file, or a builtin runtime looprail provides: `starlark`, which runs a Starlark script inside looprail, or `jq`, which runs a jq filter inside looprail.",
           "type": "string"
         },
         "script": {
-          "description": "A script step's script, as text, taken as written: a template in it is not rendered. A step sets `script` or `file`, not both.",
+          "description": "A script or script-gate step's script, as text, taken as written: a template in it is not rendered. A step sets `script` or `file`, not both.",
           "type": "string"
         },
         "server": {
@@ -2454,7 +2528,7 @@
         },
         "script": {
           "$ref": "#/$defs/limit",
-          "description": "Caps script steps. Each for_each item takes its own slot, and a retry keeps the slot it has."
+          "description": "Caps script and script-gate steps. Each for_each item takes its own slot, and a retry keeps the slot it has."
         },
         "shell": {
           "$ref": "#/$defs/limit",
@@ -2559,7 +2633,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/runtime"
       },
-      "description": "External runtimes, by name, which script steps of the file name with `runtime = \"<name>\"`. Each must be named by such a step, and a looprail this one runs cannot name one. See [Runtimes](#runtimes).",
+      "description": "External runtimes, by name, which script and script-gate steps name with `runtime = \"<name>\"`. Each must be named by such a step, and a looprail this one runs cannot name one. See [Runtimes](#runtimes).",
       "propertyNames": {
         "pattern": "^[^\"{}]+$"
       },

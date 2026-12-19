@@ -2,6 +2,7 @@ package term
 
 import (
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 )
 
 // TestIsTerminalTellsATerminal checks IsTerminal on /dev/null, both ends of
@@ -29,13 +31,9 @@ func TestIsTerminalTellsATerminal(t *testing.T) {
 	if IsTerminal(null) || IsTerminal(r) || IsTerminal(w) {
 		t.Errorf("/dev/null %v, a pipe %v %v", IsTerminal(null), IsTerminal(r), IsTerminal(w))
 	}
-	pty, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal: %v", err)
-	}
-	defer pty.Close()
-	if !IsTerminal(pty) {
-		t.Error("a pseudo-terminal is not a terminal")
+	master, tty := ptytest.Open(t)
+	if !IsTerminal(master) || !IsTerminal(tty) {
+		t.Errorf("a pseudo-terminal is not a terminal: %v %v", IsTerminal(master), IsTerminal(tty))
 	}
 }
 
@@ -81,35 +79,77 @@ func TestTheTablePaintsOnlyWhenItColours(t *testing.T) {
 		t.Errorf("the plain table holds an escape: %q", plain)
 	}
 	on := &ui.Out{Color: true}
-	paint := Painter(true)
+	paint, k := Painter(on), InksOf(on)
 	for code, want := range map[string]string{
-		Bold: on.Bold("x"), Dim: on.Faint("x"), Red: on.Paint(ui.Red, "x"), Green: on.Paint(ui.Green, "x"),
-		Yellow: on.Paint(ui.Yellow, "x"), Blue: on.Paint(ui.Blue, "x"), Magenta: on.Paint(5, "x"), Cyan: on.Paint(ui.Cyan, "x"),
+		k.Bold: on.Bold("x"), k.Dim: on.Faint("x"), k.Bad: on.Paint(ui.Failure, "x"), k.Good: on.Paint(ui.Success, "x"),
+		k.Warn: on.Paint(ui.Attention, "x"), k.Active: on.Paint(ui.Active, "x"), k.Operator: on.Paint(ui.Operator, "x"),
 	} {
 		if got := paint(code, "x"); got != want {
 			t.Errorf("term paints %q, the output package %q", got, want)
 		}
 	}
-	// The codes term cuts out of the output package's drawing, pinned: a
-	// change to how ui draws, which the comparison above follows, fails
-	// here instead of breaking the table's colour unseen.
+	// The codes term cuts out of the output package's drawing on sixteen
+	// colours, pinned: a change to how ui draws, which the comparison above
+	// follows, fails here instead of breaking the table's colour unseen.
 	for code, want := range map[string]string{
-		Bold: "\x1b[1m", Dim: "\x1b[2m", Red: "\x1b[31m", Green: "\x1b[32m", Yellow: "\x1b[33m",
-		Blue: "\x1b[34m", Magenta: "\x1b[35m", Cyan: "\x1b[36m", reset: "\x1b[0m",
+		k.Bold: "\x1b[1m", k.Dim: "\x1b[2m", k.Bad: "\x1b[31m", k.Good: "\x1b[32m", k.Warn: "\x1b[33m",
+		k.Active: "\x1b[36m", k.Operator: "\x1b[35m", reset: "\x1b[0m",
 	} {
 		if code != want {
 			t.Errorf("term derives the code %q, want %q", code, want)
 		}
 	}
-	if got, want := paint(Yellow+Bold, "x"), "\x1b[33m\x1b[1mx\x1b[0m"; got != want {
-		t.Errorf("Yellow + Bold paints %q, want %q", got, want)
+	if got, want := paint(k.Warn+k.Bold, "x"), "\x1b[33m\x1b[1mx\x1b[0m"; got != want {
+		t.Errorf("Warn + Bold paints %q, want %q", got, want)
 	}
-	painted := TableWith(steps, now, TableOpts{Color: true})
-	for _, want := range []string{paint(Green, "ok passed"), paint(Red+Bold, "!! failed"), paint(Magenta, "opus"), on.Faint("-")} {
+	painted := TableWith(steps, now, TableOpts{Out: on})
+	for _, want := range []string{paint(k.Good, "ok passed"), paint(k.Bad+k.Bold, "!! failed"), paint(k.Operator, "opus"), on.Faint("-")} {
 		if !strings.Contains(painted, want) {
 			t.Errorf("the painted table lacks %q:\n%q", want, painted)
 		}
 	}
+}
+
+// In the palette the table holds no ANSI-16 colour and no faint text, and
+// running is the active colour; with emoji each status is its emoji and
+// each step its kind's, and the columns stay aligned by the cells a
+// terminal gives them.
+func TestTheTableDrawsInThePaletteWithEmoji(t *testing.T) {
+	now := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
+	started := now.Add(-time.Minute)
+	steps := []*model.Step{
+		{Name: "code", Kind: "agent", Status: model.Passed, Model: "opus"},
+		{Name: "lint", Kind: "shell", Status: model.Failed},
+		{Name: "review", Kind: "agent-gate", Status: model.Running, Started: &started},
+		{Name: "later", Kind: "mystery", Status: model.Pending},
+	}
+	for _, light := range []bool{false, true} {
+		on := &ui.Out{Color: true, Emoji: true, Profile: ui.TrueColor, Light: light}
+		painted := TableWith(steps, now, TableOpts{Out: on, Width: 100})
+		if code := ui.SixteenColours(painted); code != "" {
+			t.Errorf("light=%t: the table holds the ANSI-16 code %q:\n%q", light, code, painted)
+		}
+		if want := Painter(on)(InksOf(on).Active+InksOf(on).Bold, "⏳ running"); !strings.Contains(painted, want) {
+			t.Errorf("light=%t: running is not drawn active: %q", light, painted)
+		}
+		lines := strings.Split(strings.TrimRight(stripCodes(painted), "\n"), "\n")
+		for _, want := range []string{"✅ passed   🤖 code", "❌ failed   🐚 lint", "⏳ running  🚦 review", "⚪ pending     later"} {
+			if !strings.Contains(strings.Join(lines, "\n"), want) {
+				t.Errorf("the table lacks %q:\n%s", want, strings.Join(lines, "\n"))
+			}
+		}
+	}
+	on := &ui.Out{Color: true, Emoji: true, Profile: ui.TrueColor}
+	grid, _ := Grid([][]Cell{{{Text: "STATUS"}, {Text: "STEP"}, {Text: "X"}}, {{Text: "✅ passed"}, {Text: "🤖 code"}, {Text: "X"}}, {{Text: "ok passed"}, {Text: "code"}, {Text: "X"}}}, on)
+	for _, l := range grid {
+		if got, want := ui.Width(l[:strings.Index(l, "X")]), ui.Width(grid[0][:strings.Index(grid[0], "X")]); got != want {
+			t.Errorf("a cell starts at column %d, its head at %d:\n%s", got, want, strings.Join(grid, "\n"))
+		}
+	}
+}
+
+func stripCodes(s string) string {
+	return regexp.MustCompile("\x1b\\[[0-9;]*m|\x1b\\]8;;[^\x1b]*\x1b\\\\").ReplaceAllString(s, "")
 }
 
 func TestCutDropsTabsAndControlCharacters(t *testing.T) {
@@ -125,10 +165,11 @@ func TestCutDropsTabsAndControlCharacters(t *testing.T) {
 func TestOperatorTextDrawsNoEscape(t *testing.T) {
 	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	s := events.Operator{Kind: "status", Headline: "Review\x1b[2K\ris\x07 next.\x1b]0;owned\x07"}
-	if got, want := StatusLine(s, false, now, 0, Painter(false)), "operator: Review[2Kis next.]0;owned · unknown"; got != want {
+	if got, want := StatusLine(s, false, now, 0, Painter(nil), ""), "operator: Review[2Kis next.]0;owned · unknown"; got != want {
 		t.Errorf("the status line is %q, want %q", got, want)
 	}
-	if got, want := StatusLine(s, false, now, 0, Painter(true)), Cyan+"operator: Review[2Kis next.]0;owned · unknown"+reset; got != want {
+	on := &ui.Out{Color: true}
+	if got, want := StatusLine(s, false, now, 0, Painter(on), InksOf(on).Operator), InksOf(on).Operator+"operator: Review[2Kis next.]0;owned · unknown"+reset; got != want {
 		t.Errorf("the painted status line is %q, want %q", got, want)
 	}
 	if got, want := CleanLines("one\x1b[31m\ttwo\nthree\u009b2J\r"), "one[31m two\nthree2J"; got != want {
@@ -170,11 +211,11 @@ func TestAStatusLineIsTheOperatorsCutToTheWidth(t *testing.T) {
 	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	s := events.Operator{Kind: "status", Headline: "Review is next.", Confidence: "high",
 		ETA: &events.ETA{From: now.Add(12 * time.Minute), To: now.Add(20 * time.Minute)}}
-	plain := Painter(false)
-	if got, want := StatusLine(s, false, now, 0, plain), "operator: Review is next. · about 12 to 20 min more (high confidence)"; got != want {
+	plain := Painter(nil)
+	if got, want := StatusLine(s, false, now, 0, plain, ""), "operator: Review is next. · about 12 to 20 min more (high confidence)"; got != want {
 		t.Errorf("the line is %q, want %q", got, want)
 	}
-	if got := StatusLine(s, false, now, 30, plain); got != "operator: Review is next. ·..." {
+	if got := StatusLine(s, false, now, 30, plain, ""); got != "operator: Review is next. ·..." {
 		t.Errorf("cut to 30 the line is %q", got)
 	}
 	for source, by := range map[string]string{events.ETAOperator: "operator's own", events.ETAComputed: "computed"} {
@@ -184,11 +225,11 @@ func TestAStatusLineIsTheOperatorsCutToTheWidth(t *testing.T) {
 		}
 	}
 	s.ETA = &events.ETA{From: now.Add(-20 * time.Minute), To: now, Source: events.ETAOperator}
-	if got := StatusLine(s, false, now, 0, plain); got != "operator: Review is next. · unknown" {
+	if got := StatusLine(s, false, now, 0, plain, ""); got != "operator: Review is next. · unknown" {
 		t.Errorf("with an estimate whose latest end passed the line is %q", got)
 	}
 	s.ETA = nil
-	if got := StatusLine(s, false, now, 0, plain); got != "operator: Review is next. · unknown" {
+	if got := StatusLine(s, false, now, 0, plain, ""); got != "operator: Review is next. · unknown" {
 		t.Errorf("with no estimate the line is %q", got)
 	}
 	lines := RenderTable(nil, now, TableOpts{Status: &s})

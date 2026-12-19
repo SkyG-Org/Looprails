@@ -180,7 +180,7 @@ func (e *Engine) Run(ctx context.Context) int {
 		}()
 	}
 	for _, s := range e.File.Steps {
-		n := &node{step: s, st: StepState{Name: s.Name, Kind: s.Kind, Status: Pending}}
+		n := &node{step: s, st: StepState{Name: s.Name, Kind: s.Kind, Status: Pending, Runtime: runtimeOf(s)}}
 		n.st.Model, n.st.Brief, n.st.Input = describe(e.File, s)
 		n.st = restore(n.st, e.Resume)
 		r.nodes = append(r.nodes, n)
@@ -564,8 +564,7 @@ func (r *run) each(ctx context.Context, n *node, sc *scope, loop int, dir string
 		}
 		if done, ok := r.ck.item(n.step.Name, loop, i); ok {
 			started()
-			gate := n.step.Kind == spec.KindShellGate || n.step.Kind == spec.KindAgentGate
-			results[i] = &Result{Outputs: done.Outputs, Accepted: gate}
+			results[i] = &Result{Outputs: done.Outputs, Accepted: spec.IsGate(n.step.Kind)}
 			r.msgs <- msg{kind: msgItem, n: n, item: done}
 			continue
 		}
@@ -788,7 +787,7 @@ func (r *run) fail(n *node, res Result) {
 	case r.stopping:
 	case res.Stop:
 		r.stop()
-	case !res.Limited && n.step.OnFail != "" && !n.step.Ahead && (n.step.MaxLoops == nil || n.st.Returns < int(*n.step.MaxLoops)):
+	case loopsBack(n, outcomeOf(res)):
 		n.st.Returns++
 		r.reset(r.byName[n.step.OnFail])
 	default:
@@ -796,6 +795,25 @@ func (r *run) fail(n *node, res Result) {
 		r.failover(n)
 	}
 }
+
+// loopsBack tells whether n's on_fail sends the run back upstream after a
+// failure with outcome, as outcomeOf gives it: on_fail names a step
+// upstream, max_loops allows another loop, the failure is not limited, and
+// spec.TakesOnFail takes it. A script-gate's on_fail takes only its
+// rejection: an error of one goes to failover, as LRP-0048 says, while a
+// shell-gate's or an agent-gate's takes any failure that is not limited
+// (LRP-0026).
+func loopsBack(n *node, outcome string) bool {
+	s := n.step
+	if outcome == Limited || s.OnFail == "" || s.Ahead || s.MaxLoops != nil && n.st.Returns >= int(*s.MaxLoops) {
+		return false
+	}
+	return spec.TakesOnFail(s.Kind, outcome)
+}
+
+// errorOutcome is the outcome outcomeOf gives a failure that is an error:
+// not limited, rejected or timed out.
+const errorOutcome = ""
 
 func outcomeOf(res Result) string {
 	switch {
@@ -827,7 +845,7 @@ func (r *run) reset(target *node) {
 			n.cancel()
 		}
 		n.st = StepState{Name: n.st.Name, Kind: n.st.Kind, Status: Pending, Loops: n.st.Loops, Returns: n.st.Returns, Rejections: n.st.Rejections,
-			Model: n.st.Model, Brief: n.st.Brief, Input: n.st.Input, Changes: n.st.Changes, Files: n.st.Files}
+			Model: n.st.Model, Brief: n.st.Brief, Input: n.st.Input, Runtime: n.st.Runtime, Changes: n.st.Changes, Files: n.st.Files}
 		n.fc = nil
 		r.emit(n, nil)
 	}

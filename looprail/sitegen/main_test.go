@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
+	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/sitetest"
 )
 

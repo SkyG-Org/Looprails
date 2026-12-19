@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
@@ -34,7 +38,19 @@ func TestDecide(t *testing.T) {
 		want     Decision
 	}{
 		{"not a terminal", false, nil, Decision{}},
-		{"plain terminal", true, []string{"TERM=xterm-256color"}, Decision{Color: true, Live: true}},
+		{"plain terminal", true, []string{"TERM=xterm-256color"}, Decision{Color: true, Live: true, Profile: ANSI256}},
+		{"true colour", true, []string{"TERM=xterm-256color", "COLORTERM=truecolor"}, Decision{Color: true, Live: true, Profile: TrueColor}},
+		{"FORCE_COLOR=3", false, []string{"FORCE_COLOR=3"}, Decision{Color: true, Profile: TrueColor}},
+		{"light COLORFGBG", true, []string{"COLORTERM=truecolor", "COLORFGBG=0;15"}, Decision{Color: true, Live: true, Profile: TrueColor, Light: true}},
+		{"dark COLORFGBG", true, []string{"COLORTERM=truecolor", "COLORFGBG=15;0"}, Decision{Color: true, Live: true, Profile: TrueColor}},
+		{"emoji under a UTF-8 locale", true, []string{"LANG=en_GB.UTF-8"}, Decision{Color: true, Live: true, Emoji: true}},
+		{"LC_ALL over LANG", true, []string{"LC_ALL=C", "LANG=en_GB.UTF-8"}, Decision{Color: true, Live: true}},
+		{"no emoji under NO_COLOR", true, []string{"LANG=en_GB.UTF-8", "NO_COLOR=1"}, Decision{Live: true}},
+		{"LOOPRAIL_EMOJI=1 under NO_COLOR", true, []string{"NO_COLOR=1", "LOOPRAIL_EMOJI=1"}, Decision{Live: true, Emoji: true}},
+		{"LOOPRAIL_EMOJI=0", true, []string{"LANG=en_GB.UTF-8", "LOOPRAIL_EMOJI=0"}, Decision{Color: true, Live: true}},
+		{"no emoji off a terminal", false, []string{"LANG=en_GB.UTF-8", "FORCE_COLOR=1", "LOOPRAIL_EMOJI=1"}, Decision{Color: true}},
+		{"no emoji on TERM=linux", true, []string{"LANG=en_GB.UTF-8", "TERM=linux"}, Decision{Color: true, Live: true}},
+		{"no emoji on TERM=dumb", true, []string{"LANG=en_GB.UTF-8", "TERM=dumb", "FORCE_COLOR=1"}, Decision{Color: true}},
 		{"NO_COLOR", true, []string{"NO_COLOR=1"}, Decision{Live: true}},
 		{"empty NO_COLOR", true, []string{"NO_COLOR="}, Decision{Color: true, Live: true}},
 		{"NO_COLOR over FORCE_COLOR", true, []string{"NO_COLOR=1", "FORCE_COLOR=1"}, Decision{Live: true}},
@@ -46,6 +62,15 @@ func TestDecide(t *testing.T) {
 		{"FORCE_COLOR=0", true, []string{"FORCE_COLOR=0"}, Decision{Live: true}},
 		{"TERM=dumb", true, []string{"TERM=dumb"}, Decision{}},
 		{"FORCE_COLOR with TERM=dumb", true, []string{"TERM=dumb", "FORCE_COLOR=1"}, Decision{Color: true}},
+		{"TERM=xterm", true, []string{"TERM=xterm"}, Decision{Color: true, Live: true}},
+	}
+	for _, name := range []string{"alacritty", "contour", "foot", "rio", "wezterm", "xterm-ghostty", "xterm-kitty"} {
+		cases = append(cases, struct {
+			name     string
+			terminal bool
+			env      []string
+			want     Decision
+		}{"TERM=" + name, true, []string{"TERM=" + name}, Decision{Color: true, Live: true, Profile: TrueColor}})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -64,6 +89,46 @@ func TestNewOffATerminal(t *testing.T) {
 	}
 	if o := New(&buf, env()); o.Width != 80 {
 		t.Errorf("width with no COLUMNS = %d, want 80", o.Width)
+	}
+}
+
+// A command draws the terminal's own sixteen colours when COLORFGBG does
+// not name the background, however the profile was found, and the palette
+// in the profile found on the background COLORFGBG names.
+func TestNewDrawsSixteenColoursOnAnUnknownBackground(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		env     []string
+		profile Profile
+		light   bool
+	}{
+		{"COLORTERM", []string{"COLORTERM=truecolor"}, ANSI, false},
+		{"TERM 256", []string{"TERM=xterm-256color"}, ANSI, false},
+		{"TERM true colour", []string{"TERM=xterm-kitty"}, ANSI, false},
+		{"TERM_PROGRAM", []string{"TERM_PROGRAM=iTerm.app"}, ANSI, false},
+		{"FORCE_COLOR=2", []string{"FORCE_COLOR=2"}, ANSI, false},
+		{"FORCE_COLOR=3", []string{"FORCE_COLOR=3"}, ANSI, false},
+		{"light COLORFGBG", []string{"COLORTERM=truecolor", "COLORFGBG=0;15"}, TrueColor, true},
+		{"dark COLORFGBG", []string{"COLORTERM=truecolor", "COLORFGBG=15;0"}, TrueColor, false},
+		{"light COLORFGBG, 256 colours", []string{"TERM=xterm-256color", "COLORFGBG=0;15"}, ANSI256, true},
+		{"dark COLORFGBG, 256 colours", []string{"TERM=xterm-256color", "COLORFGBG=15;0"}, ANSI256, false},
+	} {
+		for _, terminal := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s terminal=%t", c.name, terminal), func(t *testing.T) {
+				var w io.Writer = &bytes.Buffer{}
+				// env takes the first value of a name, so c.env's go first.
+				vars := slices.Concat(c.env, []string{"FORCE_COLOR=1"})
+				if terminal {
+					_, w = ptytest.Open(t)
+					vars = slices.Concat(c.env, []string{"TERM=xterm"})
+				}
+				o := New(w, env(vars...))
+				if !o.Color || o.Terminal != terminal || o.Profile != c.profile || o.Light != c.light {
+					t.Errorf("New = color %t terminal %t profile %d light %t, want color true terminal %t profile %d light %t",
+						o.Color, o.Terminal, o.Profile, o.Light, terminal, c.profile, c.light)
+				}
+			})
+		}
 	}
 }
 
@@ -97,7 +162,7 @@ func TestRegionPlainLive(t *testing.T) {
 	if !strings.Contains(got, "\x1b[?25l") || !strings.Contains(got, "\x1b[1F") || !strings.HasSuffix(got, "ok  claude\n\x1b[?25h") {
 		t.Errorf("a plain live region = %q, want it to hide, climb and show", got)
 	}
-	if strings.Contains(got, reset) || strings.Contains(got, Bad.sgr()) {
+	if strings.Contains(got, reset) || strings.Contains(got, (&Out{Color: true}).sgr(Failure)) {
 		t.Errorf("a plain live region holds a colour escape: %q", got)
 	}
 }
@@ -200,8 +265,8 @@ var scenes = map[string]scene{
 		o.Table(Table{
 			Columns: []Column{{Name: "run"}, {Name: "state"}, {Name: "took", Right: true}, {Name: "started", Drop: 2}, {Name: "looprail", Drop: 1}, {Name: "dir", Drop: 3}},
 			Rows: [][]string{
-				{"20261206-101500-a1b2", o.Paint(Good, "passed"), "4m12s", "2026-12-06 10:15", "checks", "/home/you/src/looprail-example"},
-				{"20261206-093000-c3d4", o.Paint(Bad, "failed: step test"), "58s", "2026-12-06 09:30", "code", "/home/you/src/other"},
+				{"20261206-101500-a1b2", o.Paint(Success, "passed"), "4m12s", "2026-12-06 10:15", "checks", "/home/you/src/looprail-example"},
+				{"20261206-093000-c3d4", o.Paint(Failure, "failed: step test"), "58s", "2026-12-06 09:30", "code", "/home/you/src/other"},
 				{"20261205-170000-e5f6", "running", "1h02m", "2026-12-05 17:00", "single_ticket_wave", "/home/you"},
 			},
 		})
@@ -228,11 +293,13 @@ var scenes = map[string]scene{
 	}, whole: []string{"looprail run [flags] [looprail] [inputs-json]"}},
 	"symbols": {draw: func(o *Out) {
 		var names []string
-		for _, s := range []Symbol{Pass, Fail, Skip, Newer, Arrow, Dot} {
+		for _, s := range []Symbol{Pass, Fail, Skip, Newer, Arrow, Dot, Idea, Notice, Running, Needs, NotStarted, OnHold} {
 			names = append(names, o.Sym(s))
 		}
 		o.Line(strings.Join(names, " "))
-		o.Line(o.Bold("bold") + " " + o.Faint("faint") + " " + o.Command("command") + " " + o.Paint(News, "news") + " " + o.Paint(Warn, "warning:"))
+		o.Line(o.Bold("bold") + " " + o.Faint("faint") + " " + o.Command("command") + " " + o.Paint(Active, "active") + " " + o.Paint(Attention, "warning:"))
+		o.Line(o.Paint(Text, "text") + " " + o.Paint(Success, "passed") + " " + o.Paint(Failure, "failed") + " " + o.Paint(Operator, "operator") + " " + o.Paint(Border, "border"))
+		o.Line(o.Kind("agent") + "agent " + o.Kind("script") + "script " + o.Kind("unknown") + "unknown")
 	}},
 	"region": {draw: func(o *Out) {
 		r := o.Region()
@@ -249,22 +316,48 @@ var scenes = map[string]scene{
 	}},
 }
 
+// looks are the ways the golden files draw each scene: plain and in
+// sixteen colours at three widths, and at 80 columns in the palette on a
+// dark and a light background, in its 256 colours, with emoji, and with
+// emoji under NO_COLOR.
+var looks = func() []look {
+	var ls []look
+	for _, color := range []bool{false, true} {
+		for _, width := range []int{60, 80, 120} {
+			mode := "plain"
+			if color {
+				mode = "color"
+			}
+			ls = append(ls, look{name: fmt.Sprintf("%s %d", mode, width), out: Out{Color: color, Live: color, Width: width}})
+		}
+	}
+	return append(ls,
+		look{name: "truecolor dark 80", out: Out{Color: true, Live: true, Width: 80, Profile: TrueColor}},
+		look{name: "truecolor light 80", out: Out{Color: true, Live: true, Width: 80, Profile: TrueColor, Light: true}},
+		look{name: "256 dark 80", out: Out{Color: true, Live: true, Width: 80, Profile: ANSI256}},
+		look{name: "256 light 80", out: Out{Color: true, Live: true, Width: 80, Profile: ANSI256, Light: true}},
+		look{name: "emoji 60", out: Out{Color: true, Live: true, Width: 60, Profile: TrueColor, Emoji: true}},
+		look{name: "plain emoji 60", out: Out{Live: true, Width: 60, Emoji: true}},
+	)
+}()
+
+type look struct {
+	name string
+	out  Out
+}
+
 func TestHelpersGolden(t *testing.T) {
 	for name, s := range scenes {
 		t.Run(name, func(t *testing.T) {
 			var golden strings.Builder
-			for _, color := range []bool{false, true} {
-				for _, width := range []int{60, 80, 120} {
-					var buf bytes.Buffer
-					s.draw(&Out{W: &buf, Terminal: true, Color: color, Live: color, Width: width})
-					got := buf.String()
-					checkDrawn(t, got, color, width, s.whole)
-					mode := "plain"
-					if color {
-						mode = "color"
-					}
-					fmt.Fprintf(&golden, "== %s %d ==\n%s", mode, width, strings.ReplaceAll(got, "\x1b", `\e`))
-				}
+			for _, l := range looks {
+				var buf bytes.Buffer
+				o := l.out
+				o.W, o.Terminal = &buf, true
+				s.draw(&o)
+				got := buf.String()
+				checkDrawn(t, got, o, l.name, s.whole)
+				fmt.Fprintf(&golden, "== %s ==\n%s", l.name, strings.ReplaceAll(got, "\x1b", `\e`))
 			}
 			path := filepath.Join("testdata", name+".golden")
 			if *update {
@@ -287,18 +380,23 @@ func TestHelpersGolden(t *testing.T) {
 	}
 }
 
-func checkDrawn(t *testing.T, got string, color bool, width int, whole []string) {
+func checkDrawn(t *testing.T, got string, o Out, label string, whole []string) {
 	t.Helper()
-	label := fmt.Sprintf("plain at %d", width)
-	if color {
-		label = fmt.Sprintf("colour at %d", width)
-	}
-	if !color {
+	width := o.Width
+	if !o.Color && !o.Emoji {
 		for i := 0; i < len(got); i++ {
 			if got[i] == 0x1b || got[i] >= 0x80 {
 				t.Errorf("%s holds byte %#x at %d:\n%s", label, got[i], i, got)
 				break
 			}
+		}
+	}
+	if !o.Color && sgrCode.MatchString(got) {
+		t.Errorf("%s holds a colour:\n%q", label, got)
+	}
+	if o.Profile != ANSI {
+		if code := SixteenColours(got); code != "" {
+			t.Errorf("%s holds the ANSI-16 code %s:\n%q", label, code, got)
 		}
 	}
 	lines := strings.Split(strip(got), "\n")
@@ -385,6 +483,32 @@ func TestImportsNoCaller(t *testing.T) {
 					t.Errorf("%s imports %s", f, path)
 				}
 			}
+		}
+	}
+}
+
+// tui.emoji, as EmojiSetting reads it, turns emoji on or off, and
+// LOOPRAIL_EMOJI outranks it.
+func TestEmojiSetting(t *testing.T) {
+	kept := EmojiSetting
+	t.Cleanup(func() { EmojiSetting = kept })
+	for _, c := range []struct {
+		setting string
+		env     []string
+		want    bool
+	}{
+		{"off", []string{"LANG=en_GB.UTF-8"}, false},
+		{"on", []string{"LANG=C", "NO_COLOR=1"}, true},
+		{"on", []string{"LANG=C", "LOOPRAIL_EMOJI=0"}, false},
+		{"off", []string{"LOOPRAIL_EMOJI=1"}, true},
+		{"auto", []string{"LANG=en_GB.UTF-8"}, true},
+	} {
+		EmojiSetting = func(func(string) string) string { return c.setting }
+		if got := Decide(true, env(c.env...)).Emoji; got != c.want {
+			t.Errorf("tui.emoji = %s under %v: emoji %v, want %v", c.setting, c.env, got, c.want)
+		}
+		if Decide(false, env(c.env...)).Emoji {
+			t.Errorf("tui.emoji = %s under %v: emoji off a terminal", c.setting, c.env)
 		}
 	}
 }

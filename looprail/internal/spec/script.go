@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/jq"
 	"github.com/SkyG-Org/Looprail/looprail/internal/scripting"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/tmpl"
 )
@@ -18,6 +19,11 @@ import (
 // and returns the step's result.
 const RuntimeStarlark = "starlark"
 
+// RuntimeJQ is the builtin runtime that runs a jq filter inside looprail,
+// through package jq: the filter takes the step's input and emits one value,
+// the step's result.
+const RuntimeJQ = "jq"
+
 // builtinRuntimes holds the runtimes looprail provides itself, by name,
 // which a script step may name besides a [runtimes.<name>] of its file
 // (LRP-0047), each with the check its script passes when the file loads.
@@ -25,6 +31,7 @@ const RuntimeStarlark = "starlark"
 // here, and its runner in package kinds.
 var builtinRuntimes = map[string]func(name, text string) []string{
 	RuntimeStarlark: checkStarlark,
+	RuntimeJQ:       checkJQ,
 }
 
 // BuiltinRuntime tells whether looprail provides the runtime name itself.
@@ -52,6 +59,16 @@ func checkStarlark(name, text string) []string {
 		}
 	}
 	return out
+}
+
+// checkJQ parses and compiles a jq filter without running it, and says what
+// is wrong with it: a syntax error with its line and column, a module, or a
+// refused function it calls.
+func checkJQ(_, text string) []string {
+	if _, err := jq.Compile(text); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
 }
 
 // BuiltinRuntimes lists the names of the builtin runtimes, sorted.
@@ -107,14 +124,14 @@ func runtimeCommand(raw any) ([]string, string) {
 	return out, ""
 }
 
-// script checks a script step's source and runtime, and reads the file it
-// names.
+// script checks a script or script-gate step's source and runtime, and
+// reads the file it names.
 func (v *validator) script(s *Step) {
 	switch {
 	case s.Script == "" && s.ScriptFile == "":
 		v.add(s.Field, ruleScriptSource, "needs script, the script's text, or file, the path of a file that holds it")
 	case s.Script != "" && s.ScriptFile != "":
-		v.add(s.Field+".file", ruleScriptSource, "a script step sets script or file, not both")
+		v.add(s.Field+".file", ruleScriptSource, article(s.Kind)+" step sets script or file, not both")
 	case s.ScriptFile != "":
 		path := s.ScriptFile
 		if !filepath.IsAbs(path) {
@@ -190,18 +207,19 @@ func builtinRuntimesText() string {
 	return "looprail provides " + joinOr(names)
 }
 
-// unusedRuntimes reports the runtimes no script step of the file names. A
+// unusedRuntimes reports the runtimes no script or script-gate step of the
+// file names. A
 // runtime is the file's own, so a looprail it runs never names it.
 func (v *validator) unusedRuntimes() {
 	for _, name := range sortedKeys(v.f.Runtimes) {
-		if !slices.ContainsFunc(v.f.Steps, func(s *Step) bool { return s.Kind == KindScript && s.Runtime == name }) {
+		if !slices.ContainsFunc(v.f.Steps, func(s *Step) bool { return s.RunsScript() && s.Runtime == name }) {
 			v.add("runtimes."+tmpl.QuoteName(name), ruleRuntimesUnused, name)
 		}
 	}
 }
 
-// scriptRefs checks the templates in every string of a script step's
-// input, which may reference neither env nor what the step cannot see.
+// scriptRefs checks the templates in every string of a script or
+// script-gate step's input, which may reference neither env nor what the step cannot see.
 func (v *validator) scriptRefs(sc scope, field string, value any) {
 	switch value := value.(type) {
 	case string:
@@ -212,7 +230,7 @@ func (v *validator) scriptRefs(sc scope, field string, value any) {
 		}
 		for _, r := range t.Refs() {
 			if r.Parts[0] == EnvNamespace {
-				v.add(field, ruleScriptInput, fmt.Sprintf("{{ %s }}: a script step's input may not reference env", r))
+				v.add(field, ruleScriptInput, fmt.Sprintf("{{ %s }}: %s step's input may not reference env", r, article(sc.step.Kind)))
 				continue
 			}
 			if _, err := v.resolve(sc, r); err != nil {

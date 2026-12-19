@@ -235,6 +235,10 @@ func (v *validator) stateUpdate(s *Step) {
 		return
 	}
 	field := s.Field + ".state_update"
+	if slices.Contains(KindDenies[s.Kind], "state_update") {
+		v.add(field, ruleKindHasNo, article(s.Kind), "state_update")
+		return
+	}
 	if u.Set == nil && u.Append == nil {
 		v.add(field, ruleStateUpdateEmpty, "needs set, append or both")
 	}
@@ -325,8 +329,9 @@ func fitsState(u StateUpdate, out, st *Declaration) error {
 }
 
 // fits says why a value declared by out cannot stand where st declares one:
-// another type, an enum value st lacks, or a field st's items declare that
-// out's items lack or type otherwise.
+// another type, an enum value st lacks, items of another type, or a field
+// st's items declare that out's items lack or type otherwise. A side that
+// declares no type, or no items, is not compared.
 func fits(outName, stName string, out, st *schema.Schema) error {
 	outKind, stKind := out.Kind(), st.Kind()
 	svals, sHas := st.Values()
@@ -344,6 +349,11 @@ func fits(outName, stName string, out, st *schema.Schema) error {
 			}
 		}
 	case outKind == schema.KindArray:
+		if oi, si := out.Items(), st.Items(); oi != nil && si != nil {
+			if err := fits("each item of "+outName, "each item of "+stName, oi, si); err != nil {
+				return err
+			}
+		}
 		outItems, stItems := itemFields(out), itemFields(st)
 		if outItems == nil || stItems == nil {
 			return nil

@@ -13,6 +13,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/browser"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
@@ -302,6 +303,13 @@ var serverMarks = map[string]string{
 	events.AuthorizeSkipped:  "–",
 }
 
+// serverEmoji are how the list marks each state with emoji.
+var serverEmoji = map[string]ui.Symbol{
+	events.AuthorizePending: ui.NotStarted, events.AuthorizeWaiting: ui.NotStarted,
+	events.AuthorizeOpen: ui.Running, events.AuthorizeChoose: ui.Running,
+	events.AuthorizeFailed: ui.Fail, events.AuthorizeSignedIn: ui.Pass, events.AuthorizeSkipped: ui.Skip,
+}
+
 // serverWords say where each server, or harness, stands, in the list.
 var serverWords = map[string]string{
 	events.AuthorizePending:  "next",
@@ -325,7 +333,12 @@ func listed(name, state string, width int) []string {
 	case events.AuthorizeOpen, events.AuthorizeChoose:
 		style = askStyle
 	}
-	return []string{style.Render(mark) + " " + labelStyle.Render(lipgloss.NewStyle().MaxWidth(width-2).Render(name)), "  " + style.Render(serverWords[state])}
+	mark = style.Render(mark)
+	if s, ok := serverEmoji[state]; emoji && ok {
+		mark = s.Emoji
+	}
+	lead := lipgloss.Width(mark) + 1
+	return []string{mark + " " + labelStyle.Render(lipgloss.NewStyle().MaxWidth(width-lead).Render(name)), strings.Repeat(" ", lead) + style.Render(serverWords[state])}
 }
 
 // authorizeBody draws the form in width: the servers or harnesses on the

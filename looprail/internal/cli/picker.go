@@ -31,8 +31,8 @@ var errNoPick = errors.New("no run picked")
 
 // pickRunOnScreen shows the runs table and lets the person move through it
 // with the arrow keys and pick a run with enter.
-func pickRunOnScreen(runs []runInfo, project string, color bool, in, out *os.File) (runInfo, error) {
-	m := newPicker(runs, project, color)
+func pickRunOnScreen(runs []runInfo, project string, look ui.Decision, in, out *os.File) (runInfo, error) {
+	m := newPicker(runs, project, look)
 	final, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out)).Run()
 	if err != nil {
 		return runInfo{}, err
@@ -100,8 +100,8 @@ type finder struct {
 	note   string
 }
 
-func newPicker(runs []runInfo, project string, color bool) picker {
-	o := &ui.Out{W: io.Discard, Color: color}
+func newPicker(runs []runInfo, project string, look ui.Decision) picker {
+	o := look.On(io.Discard)
 	header, blocks := runsTable(runs, project, o)
 	texts := make([]string, len(runs))
 	for i, r := range runs {
@@ -371,11 +371,11 @@ func (p picker) bottom() string {
 		}
 		line := prompt + f.input
 		if f.input != "" && pos == "" {
-			return line + "  " + o.Paint(ui.Bad, "Pattern not found: "+f.input)
+			return line + "  " + o.Paint(ui.Failure, "Pattern not found: "+f.input)
 		}
 		return line + pos
 	case strings.HasPrefix(f.note, "Pattern not found"):
-		return o.Paint(ui.Bad, f.note)
+		return o.Paint(ui.Failure, f.note)
 	case f.note != "":
 		return o.Faint(f.note) + pos
 	}

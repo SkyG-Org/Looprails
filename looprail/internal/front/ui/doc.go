@@ -18,12 +18,32 @@
 //   - CLICOLOR=0: plain.
 //   - Otherwise colour.
 //
+// A coloured Out draws in a Profile: TrueColor under FORCE_COLOR=3,
+// COLORTERM=truecolor or a TERM or TERM_PROGRAM that names true colour,
+// such as TERM=xterm-kitty, ANSI256 under FORCE_COLOR=2 or a TERM that
+// names 256 colours, and ANSI otherwise. Light says its background is
+// light, as COLORFGBG names it, and BackgroundNamed whether COLORFGBG
+// names one. Decide and NewScreen keep the profile they find. New, for a
+// command that prints and exits, never asks the terminal: when COLORFGBG
+// does not name the background it draws ANSI, the terminal's own sixteen
+// colours, whatever the profile, on or off a terminal. NewScreen, for the
+// full screens, asks, through LightBackground, before they start, and only
+// when COLORFGBG names no background; a terminal that gives no answer is
+// dark.
+//
+// An Out draws emoji only on a terminal. LOOPRAIL_EMOJI=1 or 0 decides,
+// then tui.emoji's on or off, as EmojiSetting reads it; auto draws them
+// when the Out colours, TERM is not dumb or linux, and the first of LC_ALL,
+// LC_CTYPE and LANG that is set names UTF-8. Emoji are apart from colour:
+// LOOPRAIL_EMOJI=1 draws them under NO_COLOR.
+//
 // An Out is live, and may move the cursor, when its writer is a terminal
 // whose TERM is not dumb. Colour is apart from it: NO_COLOR, CLICOLOR=0 and
 // FORCE_COLOR=0 leave a terminal live, and FORCE_COLOR makes no other writer
 // live. Its Width is the terminal's columns, else COLUMNS, else 80, and its
 // Rows the terminal's rows, else 0. A test builds an Out by hand:
-// Out{W: &buf, Terminal: true, Color: true, Live: true, Width: 80, Rows: 24}.
+// Out{W: &buf, Terminal: true, Color: true, Live: true, Width: 80, Rows: 24},
+// whose zero Profile is ANSI.
 //
 // Plain output has the same lines as coloured output, without a colour
 // escape and with ASCII symbols, which can be wider: a check's marker fills
@@ -34,35 +54,56 @@
 //
 // # The palette
 //
-// ANSI-16, so the terminal's theme sets the shade. Paint a string with
-// Out.Paint, Out.Bold, Out.Faint or Out.Command. Each Color gives its
-// lipgloss colour with Color.Lipgloss, for the TUIs.
+// The colour-vision-safe palette, a shade of each Role for a dark and a
+// light background, with a 256-colour fallback, and the ANSI-16 colour a
+// terminal of sixteen colours draws instead, which its theme sets. Paint a
+// string with Out.Paint, Out.Bold, Out.Faint or Out.Command. Each Role
+// gives its lipgloss colour with Role.Lipgloss, for the TUIs, and
+// SixteenColours finds an ANSI-16 code a drawing in the palette must not
+// hold.
 //
 //   - Bold: headings, titles and table headers.
-//   - Command (cyan, Cyan): anything a person can type: a command, a flag, a
-//     key or a value to paste.
-//   - Good (green, Green): ok.
-//   - Bad (red, Red): an error or a failure.
-//   - Warn (yellow, Yellow): only the warning: prefix.
-//   - News (blue, Blue): news, and what is outdated.
-//   - Faint: secondary text, such as labels, details and notes.
+//   - Text: the text itself, the terminal's own on sixteen colours.
+//   - Secondary, as Out.Faint draws it: labels, details and notes, a fixed
+//     grey, and faint on sixteen colours.
+//   - Active (cyan): what a person can type, as Out.Command draws it,
+//     underlined too in the palette; what is going on, and news.
+//   - Success (green): ok.
+//   - Failure (red): an error or a failure, bold too in the palette.
+//   - Attention (yellow): what waits on a person, and the warning: prefix.
+//   - Operator (magenta): the operator's lines.
+//   - Border: a box out of focus, the terminal's own on sixteen colours.
 //
 // # The symbols
 //
-// Out.Sym gives a Symbol's glyph when the Out colours, else its plain form:
+// Out.Sym gives a Symbol's emoji when the Out draws emoji, its glyph when
+// it colours, else its plain form. Out.Mark draws the glyph in a Role's
+// colour, and the emoji in its own. KindEmoji is the emoji of a step's
+// kind, and Out.Kind it and a space, three cells.
 //
-//	Pass   ✓  ok
-//	Fail   ✗  FAIL
-//	Skip   ○  -
-//	Newer  ↑  new
-//	Arrow  →  ->
-//	Dot    ·  -
+//	Pass        ✅  ✓  ok
+//	Fail        ❌  ✗  FAIL
+//	Skip        ⏩  ○  -
+//	Newer       🆙  ↑  new
+//	Idea        💡  →  ->
+//	Notice      ❗  !  !
+//	Running     ⏳  ●  ..
+//	Needs       🔔  ●  ??
+//	NotStarted  ⚪  ·
+//	OnHold      💤     ~~
+//	Arrow           →  ->
+//	Dot             ·  -
+//
+// Starting 🚀, Watcher 🔭, Party 🎉, Key 🔑 and Stop 🛑 have only an
+// emoji, which Out.EmojiOf draws with a space before the word it never
+// stands without. Error starts with ❌ and Warning with ❗ when the Out
+// draws emoji.
 //
 // A check line marks its State, OK, Failed, Skipped or Outdated, with Pass,
 // Fail, Skip or Newer. An Outdated line reads old when plain, as in
 // "old  global  /home/you  3 files differ", so it does not read as a new
 // install. A plain marker fills four columns, so the names of a block line
-// up.
+// up. An emoji marker fills two.
 //
 // # The helpers
 //

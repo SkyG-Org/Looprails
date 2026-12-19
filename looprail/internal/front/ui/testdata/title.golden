@@ -16,3 +16,21 @@ looprail runs status
 == color 120 ==
 \e[1mlooprail doctor\e[0m\e[2m · /home/you/src/looprail-example, with 3 harnesses and 2 MCP servers\e[0m
 \e[1mlooprail runs status\e[0m
+== truecolor dark 80 ==
+\e[1mlooprail doctor\e[0m\e[38;2;170;178;191m · /home/you/src/looprail-example, with 3 harnesses and 2 MCP se\e[0m…
+\e[1mlooprail runs status\e[0m
+== truecolor light 80 ==
+\e[1mlooprail doctor\e[0m\e[38;2;74;82;92m · /home/you/src/looprail-example, with 3 harnesses and 2 MCP se\e[0m…
+\e[1mlooprail runs status\e[0m
+== 256 dark 80 ==
+\e[1mlooprail doctor\e[0m\e[38;5;249m · /home/you/src/looprail-example, with 3 harnesses and 2 MCP se\e[0m…
+\e[1mlooprail runs status\e[0m
+== 256 light 80 ==
+\e[1mlooprail doctor\e[0m\e[38;5;240m · /home/you/src/looprail-example, with 3 harnesses and 2 MCP se\e[0m…
+\e[1mlooprail runs status\e[0m
+== emoji 60 ==
+\e[1mlooprail doctor\e[0m\e[38;2;170;178;191m · /home/you/src/looprail-example, with 3 ha\e[0m…
+\e[1mlooprail runs status\e[0m
+== plain emoji 60 ==
+looprail doctor · /home/you/src/looprail-example, with 3 ...
+looprail runs status

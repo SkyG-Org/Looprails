@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"io"
 	"os"
 	"slices"
@@ -71,7 +72,7 @@ func TestConfigTakesAFeatureFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.cfg = f
-	v := newConfigView(c, "features.x", false)
+	v := newConfigView(c, "features.x", ui.Decision{})
 	v = pressKeys(v, "enter", "ctrl+u", "true", "enter")
 	if s, _ := v.current(); s.Key.Name != "features.x" || s.Value != true || s.Source.Kind != userconfig.SourceFile {
 		t.Errorf("the view's toggle: %+v, note %q", s, v.note)

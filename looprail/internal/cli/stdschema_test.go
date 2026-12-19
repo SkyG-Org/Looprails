@@ -25,7 +25,7 @@ import (
 // provider's endpoint; the named agents follow it.
 const everyKindLooprail = `
 [metadata]
-spec_version = "1.2.7"
+spec_version = "1.2.8"
 name = "kinds"
 
 [[step.sh]]
@@ -117,6 +117,14 @@ description = "Runs count."
 runtime = "sh"
 script = "echo '{\"ok\":true}'"
 
+[[step.budget]]
+kind = "script-gate"
+description = "Passes when the count is under budget."
+needs = ["sh", "count"]
+runtime = "jq"
+input = { n = "{{ steps.sh.outputs.n }}" }
+script = ".n <= 1"
+
 [runtimes.sh]
 command = ["sh"]
 `
@@ -195,6 +203,9 @@ run = ["echo hello"]
 		if err := event.Validate(line); err != nil {
 			t.Errorf("%s: %v", sc.Bytes(), err)
 		}
+		if line["event"] == "step" && line["step"] == "budget" && line["status"] == "passed" && line["accepted"] != true {
+			t.Errorf("the script-gate passed with accepted %v: %s", line["accepted"], sc.Bytes())
+		}
 		if line["event"] == "design" {
 			for _, st := range line["steps"].([]any) {
 				kinds = append(kinds, st.(map[string]any)["kind"].(string))
@@ -213,6 +224,51 @@ run = ["echo hello"]
 		if !names[name] {
 			t.Errorf("the run wrote no %s event", name)
 		}
+	}
+	for _, ev := range append(append(s.seen, s.design...), s.followed...) {
+		if err := event.Validate(ev); err != nil {
+			t.Errorf("stdout's %v: %v", ev, err)
+		}
+	}
+}
+
+// A script-gate that rejects writes a failed step event with accepted
+// false and the outcome rejected, which match the --std protocol's schema.
+func TestStdEventsOfARejectedScriptGateMatchTheSchema(t *testing.T) {
+	root, err := events.Schema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := (&jsonschema.Schema{Ref: "#/$defs/" + events.EventDef, Defs: root.Defs}).Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := writeLooprail(t, `
+[metadata]
+spec_version = "`+spec.Version+`"
+name = "reject"
+
+[[step.budget]]
+kind = "script-gate"
+description = "Passes when the count is under budget."
+runtime = "jq"
+input = { n = 2 }
+script = ".n <= 1"
+`)
+	s := start(t, nil, "run", "--std", "--dir", filepath.Join(t.TempDir(), "run"), wf)
+	s.want(s.until(), map[string]any{"event": "question", "step": "budget"})
+	var failed map[string]any
+	for _, ev := range s.seen {
+		if ev["event"] == "step" && ev["step"] == "budget" && ev["status"] == "failed" {
+			failed = ev
+		}
+	}
+	if failed == nil || failed["accepted"] != false || failed["outcome"] != spec.OutcomeRejected {
+		t.Errorf("the rejected script-gate's step event: %v", failed)
+	}
+	s.send(`{"answer":"` + fmt.Sprint(s.seen[len(s.seen)-1]["id"]) + `","action":"stop"}`)
+	if code := s.exit(); code != 1 {
+		t.Fatalf("exit %d\nstderr: %s", code, s.stderr)
 	}
 	for _, ev := range append(append(s.seen, s.design...), s.followed...) {
 		if err := event.Validate(ev); err != nil {

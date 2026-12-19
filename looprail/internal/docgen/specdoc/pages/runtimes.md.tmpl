@@ -1,8 +1,8 @@
-`[runtimes.<name>]` names an external runtime: a command that runs the script of a [script step](#script-steps) of the same file, which names it with `runtime = "<name>"`.
+`[runtimes.<name>]` names an external runtime: a command that runs the script of a [script step](#script-steps) or a [script-gate](#script-gate-steps) of the same file, which names it with `runtime = "<name>"`.
 
 - **File-local.** A runtime is the file's own. A looprail another one runs cannot name it, and names runtimes of its own.
-- **Used.** Each runtime must be named by a script step of the file.
-- **Builtin runtimes.** A `runtime` may also name a runtime looprail provides itself, whose name a table cannot take. Looprail provides one, [`starlark`](#the-starlark-runtime).
+- **Used.** Each runtime must be named by a script or script-gate step of the file.
+- **Builtin runtimes.** A `runtime` may also name a runtime looprail provides itself, whose name a table cannot take. Looprail provides two, [`starlark`](#the-starlark-runtime) and [`jq`](#the-jq-runtime).
 
 {% table "runtime" %}
 

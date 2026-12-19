@@ -102,6 +102,10 @@ type StepState struct {
 	Brief  string `json:"brief,omitempty"`
 	Input  string `json:"input,omitempty"`
 	Output string `json:"output,omitempty"`
+	// Runtime is the runtime a script step runs on, by name, as its file
+	// names it, such as "jq" or "helper" (LRP-0047), and empty for any
+	// other kind.
+	Runtime string `json:"runtime,omitempty"`
 	// Tokens is what the step's agents spent, over all its loops.
 	Tokens *Tokens `json:"tokens,omitempty"`
 	// Changes is what the step's agents changed and read, over all its
@@ -182,9 +186,9 @@ type Event struct {
 	// did not run in this invocation, and on the events of a for_each step
 	// itself, whose items each have their own.
 	Log string
-	// OutputLog is the OutputLog of a shell or shell-gate step's latest
-	// run, or of the item's, relative to the run folder, and empty for
-	// any other step.
+	// OutputLog is the OutputLog of a shell, shell-gate, script or
+	// script-gate step's latest run, or an until.command wait's, or of the
+	// item's, relative to the run folder, and empty for any other step.
 	OutputLog string
 	// StartState is the StartStateFile of the step's latest run, or of the
 	// item's, relative to the run folder, set where Log is for a file that
@@ -201,16 +205,18 @@ type Event struct {
 	Title string
 }
 
-// OutputLog is the file in the folder of a shell or shell-gate step's run
-// that holds the output of all the commands it ran, appended as they write.
-// A script step keeps its command's stderr in one, and a wait step on
-// until.command keeps one too.
+// OutputLog is the file in the folder of a shell, shell-gate, script or
+// script-gate step's run that holds its output. The commands of a shell
+// or shell-gate step append to it as they write; a script or script-gate
+// step keeps its command's stderr in one, and a wait step on until.command
+// keeps one too.
 const OutputLog = "output.log"
 
 // WritesOutputLog says the runs of s keep an OutputLog: s is a shell, a
-// shell-gate or a script step, or a wait step on until.command.
+// shell-gate, a script or a script-gate step, or a wait step on
+// until.command.
 func WritesOutputLog(s *spec.Step) bool {
-	return s.Kind == spec.KindShell || s.Kind == spec.KindShellGate || s.Kind == spec.KindScript || s.Kind == spec.KindWait && s.Until.Condition() == spec.UntilCommand
+	return s.Kind == spec.KindShell || s.Kind == spec.KindShellGate || s.RunsScript() || s.Kind == spec.KindWait && s.Until.Condition() == spec.UntilCommand
 }
 
 // Observer hears every change, with a copy of all step states after it.
@@ -792,7 +798,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		Started: e.Started, Finished: e.Finished, Model: e.Model, Brief: e.Brief, Input: e.Input, Output: e.Output, Tokens: e.Tokens,
 		Changes: e.Changes, Run: e.Run, Files: e.Files, Waiting: e.Waiting, Retry: e.Retry, Feedback: e.Feedback, Session: e.Session,
 		Log: e.Log, OutputLog: e.OutputLog}
-	if e.Kind == spec.KindShellGate || e.Kind == spec.KindAgentGate {
+	if spec.IsGate(e.Kind) {
 		out.Accepted = &e.Accepted
 	}
 	return json.Marshal(out)

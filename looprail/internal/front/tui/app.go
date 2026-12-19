@@ -10,6 +10,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/content"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 )
 
 // The messages the program takes from the run it follows.
@@ -635,7 +636,7 @@ func (a *app) View() string {
 	var body []string
 	switch a.overlay {
 	case overlayKeys:
-		sheet := a.sheet()
+		sheet := a.sheet(width)
 		a.top = min(a.top, max(len(sheet)-room, 0))
 		body = cutLines(sheet[a.top:], width)
 	case overlayActions:
@@ -674,7 +675,7 @@ func (a *app) tabLine(width int) string {
 	}
 	line := strings.Join(tabs, " ")
 	if n := len(a.st.Run.Requests); n > 0 {
-		line = spread(line, needStyle.Render(countWord(n)), width)
+		line = spread(line, needMark()+" "+needStyle.Render(countText(n)), width)
 	}
 	return lipgloss.NewStyle().MaxWidth(width).Render(line)
 }
@@ -749,9 +750,13 @@ func (a *app) dock(width, room int) []string {
 		lines = append(lines, strings.Split(body, "\n")...)
 	case r != nil:
 		style = boxOff
-		line := askStyle.Render("● "+requestTitle(r)) + faint.Render("  ·  answer later: a answers")
+		mark := needMark() + " "
+		if emoji {
+			mark = requestEmoji(r)
+		}
+		line := mark + askStyle.Render(requestTitle(r)) + faint.Render("  ·  answer later: a answers")
 		if n := len(a.st.Run.Requests); n > 1 {
-			line += faint.Render(" · " + countWord(n)[len("● "):])
+			line += faint.Render(" · " + countText(n))
 		}
 		lines = []string{line}
 	case len(a.st.Run.Waits) > 0:
@@ -759,7 +764,7 @@ func (a *app) dock(width, room int) []string {
 		lines = waitList(a.st.Run, stateNow(&a.st), inner)
 	default:
 		if f := a.failure(); f != nil && f.notice != "" {
-			return []string{noticeStyle.Render(lipgloss.NewStyle().MaxWidth(width).Render(f.notice))}
+			return []string{lipgloss.NewStyle().MaxWidth(width).Render(emojiOf(ui.Notice) + noticeStyle.Render(f.notice))}
 		}
 		return nil
 	}

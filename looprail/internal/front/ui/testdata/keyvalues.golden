@@ -40,3 +40,47 @@ Settings
   \e[2mupdate.check\e[0m        on, from the default; set it with looprail config set update.check off
   \e[2mnotify\e[0m
   \e[2mtelemetry.endpoint\e[0m  https://telemetry.example.invalid/v1/events
+== truecolor dark 80 ==
+\e[1mSettings\e[0m
+  \e[38;2;170;178;191mrun.dir\e[0m             /home/you/.local/state/looprail/runs
+  \e[38;2;170;178;191mupdate.check\e[0m        on, from the default; set it with looprail config set
+                      update.check off
+  \e[38;2;170;178;191mnotify\e[0m
+  \e[38;2;170;178;191mtelemetry.endpoint\e[0m  https://telemetry.example.invalid/v1/events
+== truecolor light 80 ==
+\e[1mSettings\e[0m
+  \e[38;2;74;82;92mrun.dir\e[0m             /home/you/.local/state/looprail/runs
+  \e[38;2;74;82;92mupdate.check\e[0m        on, from the default; set it with looprail config set
+                      update.check off
+  \e[38;2;74;82;92mnotify\e[0m
+  \e[38;2;74;82;92mtelemetry.endpoint\e[0m  https://telemetry.example.invalid/v1/events
+== 256 dark 80 ==
+\e[1mSettings\e[0m
+  \e[38;5;249mrun.dir\e[0m             /home/you/.local/state/looprail/runs
+  \e[38;5;249mupdate.check\e[0m        on, from the default; set it with looprail config set
+                      update.check off
+  \e[38;5;249mnotify\e[0m
+  \e[38;5;249mtelemetry.endpoint\e[0m  https://telemetry.example.invalid/v1/events
+== 256 light 80 ==
+\e[1mSettings\e[0m
+  \e[38;5;240mrun.dir\e[0m             /home/you/.local/state/looprail/runs
+  \e[38;5;240mupdate.check\e[0m        on, from the default; set it with looprail config set
+                      update.check off
+  \e[38;5;240mnotify\e[0m
+  \e[38;5;240mtelemetry.endpoint\e[0m  https://telemetry.example.invalid/v1/events
+== emoji 60 ==
+\e[1mSettings\e[0m
+  \e[38;2;170;178;191mrun.dir\e[0m             /home/you/.local/state/looprail/runs
+  \e[38;2;170;178;191mupdate.check\e[0m        on, from the default; set it with
+                      looprail config set update.check off
+  \e[38;2;170;178;191mnotify\e[0m
+  \e[38;2;170;178;191mtelemetry.endpoint\e[0m
+      https://telemetry.example.invalid/v1/events
+== plain emoji 60 ==
+Settings
+  run.dir             /home/you/.local/state/looprail/runs
+  update.check        on, from the default; set it with
+                      looprail config set update.check off
+  notify
+  telemetry.endpoint
+      https://telemetry.example.invalid/v1/events

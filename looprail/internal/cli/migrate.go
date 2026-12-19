@@ -131,7 +131,7 @@ func writeMigrateText(o *ui.Out, r *migrate.Result, target string, written bool)
 		writeWritten(o, r)
 		for _, f := range r.Files {
 			if f.WriteError != "" {
-				o.Line(o.Paint(ui.Bad, shownPath(f.Path)+" was not written: ") + f.WriteError)
+				o.Line(o.Paint(ui.Failure, shownPath(f.Path)+" was not written: ") + f.WriteError)
 			}
 		}
 	} else {

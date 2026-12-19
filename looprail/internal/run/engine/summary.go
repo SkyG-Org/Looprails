@@ -52,12 +52,13 @@ func (r *run) summaryWait(n *node) time.Duration {
 	return cmp.Or(r.e.SummaryWait, DefaultSummaryWait)
 }
 
-// asks reports whether a failure of n would go to a person: on_fail would
-// not send the run back, and no agent takes the step over.
+// asks reports whether a failure of n may go to a person: on_fail would
+// not send the run back after an error, and no agent takes the step over.
+// It asks loopsBack about an error, not a rejection, since an on_fail that
+// takes an error takes a rejection too, while a script-gate's takes only a
+// rejection (spec.TakesOnFail).
 func (r *run) asks(n *node) bool {
-	s := n.step
-	onFail := s.OnFail != "" && !s.Ahead && (s.MaxLoops == nil || n.st.Returns < int(*s.MaxLoops))
-	return r.e.Attention != nil && s.Failover != "agent" && !onFail
+	return r.e.Attention != nil && n.step.Failover != "agent" && !loopsBack(n, errorOutcome)
 }
 
 func isAgent(s *spec.Step) bool {

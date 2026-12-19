@@ -267,7 +267,7 @@ func quiet(run *runmodel.Run, s *runmodel.Step, items []itemRow) bool {
 		}
 	}
 	for _, o := range run.Steps {
-		if strings.HasPrefix(o.Name, s.Name+"[") && onFail(run, o.Path) != "" && len(sendBacks(o)) > 0 {
+		if strings.HasPrefix(o.Name, s.Name+"[") && onFail(run, o.Path) != "" && len(o.SentBack()) > 0 {
 			return false
 		}
 	}
@@ -487,23 +487,6 @@ func onFail(run *runmodel.Run, path string) string {
 	return ""
 }
 
-// sendBacks are the kept runs of s that sent its run back, by the rule of
-// its Backs: each that failed, or was rejected, and that no person's
-// retry followed.
-func sendBacks(s *runmodel.Step) []runmodel.Attempt {
-	var out []runmodel.Attempt
-	for i, a := range s.Attempts {
-		next := s.Retry
-		if i+1 < len(s.Attempts) {
-			next = s.Attempts[i+1].Retry
-		}
-		if (a.Status == runmodel.Failed || a.Outcome == "rejected") && next <= a.Retry {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
 // failNote is the note beside the step at path: where its on_fail goes,
 // and each run that sent the run back there.
 func failNote(run *runmodel.Run, path string) string {
@@ -516,7 +499,7 @@ func failNote(run *runmodel.Run, path string) string {
 	var said []string
 	more := false
 	for _, s := range run.Executions(path) {
-		for _, a := range sendBacks(s) {
+		for _, a := range s.SentBack() {
 			why := a.Outcome
 			if why != "rejected" {
 				why = a.Status
@@ -698,9 +681,9 @@ func (p *stepsPane) View(st *State, width, height int) string {
 		switch {
 		case p.top+n != i:
 		case st.Focus == "steps":
-			line = cursorStyle.Render(lipgloss.NewStyle().MaxWidth(width).Render(line))
+			line = selectedRow(line, width, cursorStyle)
 		default:
-			line = titleStyle.Render(lipgloss.NewStyle().MaxWidth(width).Render(line))
+			line = selectedRow(line, width, titleStyle)
 		}
 		lines = append(lines, line)
 	}
@@ -732,7 +715,12 @@ func (p *stepsPane) rowLine(st *State, r stepRow, width int) string {
 	return line
 }
 
+// mark is the mark of a step's state: its emoji with emoji, else its two
+// characters in the state's style.
 func mark(status string) string {
+	if emoji {
+		return strings.TrimSuffix(stateEmoji(status), " ")
+	}
 	m := stepMarks[status]
 	if style, ok := markStyles[status]; ok {
 		m = style.Render(m)
@@ -756,7 +744,11 @@ func stepLine(st *State, r stepRow) string {
 		}
 		notes = strings.TrimSpace(say + "  " + notes)
 	}
-	line := fmt.Sprintf("%s %-11s %s%s", mark(status), word, strings.Repeat("  ", r.depth), name)
+	kind := ""
+	if d := designStep(run, r.path); d != nil {
+		kind = d.Kind
+	}
+	line := fmt.Sprintf("%s %-11s %s%s%s", mark(status), word, strings.Repeat("  ", r.depth), kindMark(kind), name)
 	if fail := failNote(run, r.path); fail != "" {
 		notes = strings.TrimSpace(notes + "  " + fail)
 	}
@@ -773,9 +765,12 @@ func itemLine(st *State, r stepRow) string {
 	word, m := stepWords[it.Status], mark(it.Status)
 	switch {
 	case it.NotRun:
-		word, m = "not run", stepMarks[runmodel.Pending]
+		word, m = "not run", mark(runmodel.Pending)
 	case it.Stopped:
 		word, m = "stopped", faint.Render(stepMarks[runmodel.Skipped])
+		if emoji {
+			m = mark(runmodel.Skipped)
+		}
 	case it.Wait != nil:
 		word = waitWord(it.Wait)
 	}

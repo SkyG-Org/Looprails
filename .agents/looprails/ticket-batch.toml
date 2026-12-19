@@ -169,7 +169,7 @@ run = [
 ]
 outputs = {
   waves = {
-    description = "The one wave, holding every ready issue number.",
+    description = "The one wave, which holds all ready issue numbers.",
     schema = {
       type = "array",
       minItems = 1,

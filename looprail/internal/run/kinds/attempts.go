@@ -23,8 +23,8 @@ const termGrace = 5 * time.Second
 // got SIGKILL, before Wait stops waiting for it.
 const killWait = 5 * time.Second
 
-// attempt is one run of a shell, shell-gate or api step: its number from 1,
-// of how many the step may make.
+// attempt is one run of a shell, shell-gate, api, wait, script or
+// script-gate step: its number from 1, of how many the step may make.
 type attempt struct {
 	n, of int
 	// timeout is the step's, as written, "" for none.

@@ -30,6 +30,7 @@ agent = 2
 - `web.first_page` is the page `run --web` and `runs status --web` open first: exactly `simple`, the [Simple page](glossary.md#simple-page), or `expert`, the [Expert page](glossary.md#expert-page). Each page links to the other, as [The Simple and Expert pages](running.md#the-simple-and-expert-pages) says. Any other value, `Expert` too, is refused, in the file, in `config set` and in `LOOPRAIL_WEB_FIRST_PAGE`, with an error that names the two.
 - If you ran `--web` before, you now land on the Simple page. `looprail config set web.first_page expert` keeps the Expert page first.
 - `web.theme_mode`, `web.theme_style` and `web.color_vision` are the look of the run pages, which their [Theme dialog](looprail-page.md#the-views) sets as you pick. `theme_mode` takes `auto`, which follows the device, `light` or `dark`. `theme_style` takes `autumn`, `hearth`, `oat`, `ink-and-cream`, `clay`, `moss`, `plum`, `harbour`, `tidewater`, `kingfisher` or `letterpress`. `color_vision` takes `none`, `protanopia`, `deuteranopia` or `tritanopia`. Any other value is refused, with an error that names the ones it takes. The dialog unsets a key you set back to its default.
+- `tui.emoji` takes `auto`, `on` or `off`: whether the terminal screen and the commands mark states and step kinds with emoji, as [Colour and emoji](#colour-and-emoji) says.
 - `gen.*` are the settings of the [Gen view](progress-reports.md#when-the-operator-writes-one), used while `features.gen` is on, as [The Gen view](#the-gen-view) says.
 
 ## Every setting
@@ -44,6 +45,7 @@ agent = 2
 | `update.check` | none | `LOOPRAIL_UPDATE_CHECK`, `DO_NOT_TRACK=1` | `true` |
 | `run.dir` | none | `LOOPRAIL_RUN_DIR` | each project's own runs folder |
 | `web.first_page` | none | `LOOPRAIL_WEB_FIRST_PAGE` | `simple` |
+| `tui.emoji` | none | `LOOPRAIL_EMOJI=1` or `0` | `auto` |
 | `web.theme_mode` | none | none | `auto` |
 | `web.theme_style` | none | none | `autumn` |
 | `web.color_vision` | none | none | `none` |
@@ -169,6 +171,29 @@ These hold for every command, `config` and `notify` among them:
 - Under `--json`, an invocation error, such as an unknown flag or a missing argument, is still a line of text on stderr, exit 2, and stdout stays empty.
 - `config set notify.detail` takes the same boolean spellings as every boolean setting: `true`, `on`, `yes` or `1`, and `false`, `off`, `no` or `0`, in any case. The file holds `true` or `false`.
 - No command has a short flag but `-h`.
+
+### Colour and emoji
+
+The terminal screen and every command draw in one colour-vision-safe palette, picked by the terminal's background, dark or light. Passed is blue-green and failed vermilion and bold, so protan and deutan eyes tell them apart. Secondary text is a fixed grey, not faint, and running is the same blue everywhere.
+
+| Role | Dark | Light | 256 colours |
+| ---- | ---- | ----- | ----------- |
+| Text | `#f2f4f8` | `#14181d` | the terminal's own |
+| Secondary | `#aab2bf` | `#4a525c` | 249 / 240 |
+| Passed | `#35d0a3` | `#006b53` | 43 / 29 |
+| Failed | `#ff8f5e` | `#ad4300` | 209 / 130 |
+| Needs you | `#f0e442` | `#705400` | 227 / 94 |
+| Active, a command | `#6cc4f5` | `#00598f` | 81 / 25 |
+| Operator | `#e79ac6` | `#8a2f66` | 175 / 89 |
+| Border out of focus | `#8b93a1` | `#6b7480` | 246 / 243 |
+
+- A terminal that sets `COLORTERM=truecolor`, or `FORCE_COLOR=3`, gets the palette itself, and one whose `TERM` names 256 colours, or `FORCE_COLOR=2`, its 256-colour shades. Any other gets the terminal's own sixteen colours, with secondary text faint.
+- A `TERM` that names a true-colour terminal, `alacritty`, `contour`, `foot`, `rio`, `wezterm`, `xterm-ghostty` or `xterm-kitty`, counts as `COLORTERM=truecolor` does, so the palette reaches them over ssh, which does not forward `COLORTERM`.
+- `COLORFGBG` names the background when it is set. Otherwise the run screen and the other full screens, as `runs`, `list` and `config edit`, ask the terminal before they start, and take a terminal that gives no answer for dark. A command that prints and exits never asks, so it never waits on a terminal that does not answer: when `COLORFGBG` does not name the background it draws the terminal's own sixteen colours, with secondary text faint. Set `COLORFGBG=0;15` on a light terminal, or `COLORFGBG=15;0` on a dark one, to give commands the palette.
+- `NO_COLOR`, `CLICOLOR=0`, `TERM=dumb`, a pipe and a file get plain text, as before.
+- With emoji on, each step's state is an emoji beside its word, as `✅ passed` or `🔔 needs input`, and its kind an emoji before its name, as `🤖` for an agent step and `🐚` for a shell one. On the screen, `?` lists them all.
+- `auto` draws emoji on a coloured terminal whose `TERM` is not `dumb` or `linux`, under a UTF-8 locale, as `LC_ALL`, `LC_CTYPE` or `LANG` names it. `on` draws them on any terminal, under `NO_COLOR` too, and `off` never.
+- A pipe, a file, `--json`, `--std` and the print fallback get no emoji, whatever the setting.
 
 ### Old names
 

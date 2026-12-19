@@ -213,7 +213,7 @@ func (b *builder) steps() *StepDetail {
 	r := recordOf(at)
 	d.Pending = (r == nil || r.status == model.Pending) && !progress.Live(d.State)
 	if !d.Pending && r != nil {
-		shell := n.D.Kind == spec.KindShell || n.D.Kind == spec.KindShellGate || n.D.Kind == spec.KindScript
+		shell := n.D.Kind == spec.KindShell || n.D.Kind == spec.KindShellGate || spec.IsScript(n.D.Kind)
 		b.ran(d, at, *r, shell && (at.Item != nil || n.D.ForEach == ""))
 	}
 	if w := waitOf(at); w != nil {
