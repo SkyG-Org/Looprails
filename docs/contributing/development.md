@@ -94,9 +94,11 @@ A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `20
 
 ### The Python package
 
-`python/` is the `looprail` distribution, in a src layout, so a test cannot import an uninstalled checkout. `python/src/looprail/__init__.py` exports `__version__`, `Looprail`, `cli_path` and `CLINotFoundError`. `protocol.py`, the protocol's stdlib dataclasses, and `looprail_model.py`, the pydantic `Looprail` model of a looprail file, are generated. `py.typed` marks the package typed. pydantic v2 is the one runtime dependency, for the model only.
+`python/` is the `looprail` distribution, in a src layout, so a test cannot import an uninstalled checkout. `python/src/looprail/__init__.py` exports `__version__`, `Looprail`, `cli_path`, `CLINotFoundError`, the client and its options. `protocol.py`, the protocol's stdlib dataclasses, `looprail_model.py`, the pydantic `Looprail` model of a looprail file, and `options.py`, the pydantic `RunOptions` and `ResumeOptions`, are generated. `py.typed` marks the package typed. pydantic v2 is the one runtime dependency, for the model and the options.
 
-`_cli.py` holds `cli_path()`, which finds the CLI to run: the path given, `LOOPRAIL_CLI`, the CLI a platform wheel carries at `looprail/_bin/looprail`, then `looprail` on `PATH`. A wrong path given or `LOOPRAIL_CLI` set raises at once, so a wrong choice never runs another CLI. The client that drives a run is a later change.
+`_cli.py` holds `cli_path()`, which finds the CLI to run: the path given, `LOOPRAIL_CLI`, the CLI a platform wheel carries at `looprail/_bin/looprail`, then `looprail` on `PATH`. A wrong path given or `LOOPRAIL_CLI` set raises at once, so a wrong choice never runs another CLI.
+
+`client.py` is the asyncio client. It runs `looprail run --std --stop-with-parent` or `looprail runs resume --std --stop-with-parent` in its own process group, and reads and writes the lines only through the types of `protocol.py`, so it names no field of the protocol. `commands.py` wraps the `--json` commands `runs`, `runs status` and `validate`. Its tests run against a fake CLI that prints recorded lines, and `test_client_e2e.py` against a real one, skipped when `cli_path()` finds none. [Driving a run from Python](../../site/mds/python-client.md) is its guide.
 
 `nix/packages/version.nix` adds `python` beside the CLI versions, which stay as they are. A local build is `YYYY.M.D.dev0+g<shortrev>`. A dirty rev replaces `-` with `.`, so the label stays a PEP 440 local version. With no rev it is `YYYY.M.D.dev0+dirty`.
 
@@ -193,15 +195,17 @@ Tests stay small and few. What costs time is what a test starts: each fake agent
 
 ## Generated files
 
-`looprail-gen` writes the generated files, and `looprail-dev gen` runs it. Run it after a change to a source, commit what it rewrites, and never edit a generated file by hand. The files are `looprail/looprail.schema.json`, `looprail/looprail-std.schema.json`, `python/src/looprail/protocol.py` and `python/src/looprail/looprail_model.py`.
+`looprail-gen` writes the generated files, and `looprail-dev gen` runs it. Run it after a change to a source, commit what it rewrites, and never edit a generated file by hand. The files are `looprail/looprail.schema.json`, `looprail/looprail-std.schema.json`, `python/src/looprail/protocol.py`, `python/src/looprail/looprail_model.py` and `python/src/looprail/options.py`.
 
 [`nix/dev/generated-files.toml`](../../nix/dev/generated-files.toml) lists each with the source it is generated from. `looprail-dev scope` reads it to refuse a plan that names a generated file, and `looprail-dev gen --help` points to it.
 
 - `TestTheManifestListsWhatTheGeneratorWrites`, in `looprail/cmd/looprail-gen/`, fails when the manifest and what the generator writes differ, or when it writes a page. A change that makes the generator write a new file adds its entry there.
-- `looprail-dev gen --check` fails when generating would change a tracked file, or add, remove or rewrite an untracked one. [The generated check](checks.md#the-generated-check) holds each schema to what `looprail spec` prints, and `protocol.py` and `looprail_model.py` to a fresh generation.
+- `looprail-dev gen --check` fails when generating would change a tracked file, or add, remove or rewrite an untracked one. [The generated check](checks.md#the-generated-check) holds each schema to what `looprail spec` prints, and the Python modules to a fresh generation.
 - `looprail/looprail-std.schema.json`, which `looprail spec --std` prints, is the JSON Schema of the protocol's lines, from the files of `internal/protocol/events` through its `schema.go`. Each line's type is reflected, and each field's doc becomes its description. A field with no doc, or a doc of no field, fails the generator.
 - `looprail/internal/docgen/python` reads those bytes and writes `protocol.py`: one frozen dataclass for each event and reply. It also reads `looprail/looprail.schema.json` and writes `looprail_model.py`: a pydantic v2 `Looprail` model, one class for each schema definition, with the schema's descriptions as field docs and `extra="forbid"`, so an unknown field fails at construction.
   Each scalar is a pydantic strict type, such as `StrictInt`, so a value of another type fails and is never coerced, and the containers stay lax. Its tests fail when the module drifts, when generation is not repeatable, or when a shaped field is typed as open JSON. An unsupported schema shape fails with the schema path.
+- `looprail-gen` also calls `cli.HelpDocument`, the table `looprail help --json` prints, and `looprail/internal/docgen/python/options.go` writes `options.py` from the flags of `run` and `runs resume`. Its table lists each command's exposed flags, each with a shape, `bool`, `str`, `path`, `list` or `pairs`, and the flags the client owns, such as `--std`.
+  Generation fails on a flag in neither list, a listed flag the command lacks, and an exposed flag whose help entry does not fit its shape. So a new flag of either command fails `TestTheCommittedOptionsMatchTheCLI` until it is placed. Each field's description is its flag's help, and the `conflicts_with` and `requires` between exposed flags are checked at construction. No help JSON is committed, since it carries the binary's version.
 
 The spec and the reference are no files. `looprail spec` serves the spec's pages from memory, and the site's build makes both into its Spec page, as [The spec page](site.md#the-spec-page) says. Link either by its address on the site, such as `https://looprails.skyg.ca/guide/#cli`.
 

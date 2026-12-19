@@ -76,7 +76,10 @@ PACKAGE = {
     "looprail/__init__.py",
     "looprail/_cli.py",
     "looprail/_version.py",
+    "looprail/client.py",
+    "looprail/commands.py",
     "looprail/looprail_model.py",
+    "looprail/options.py",
     "looprail/protocol.py",
     "looprail/py.typed",
 }

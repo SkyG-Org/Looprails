@@ -24,3 +24,7 @@ source = "looprail/looprail-std.schema.json, read by looprail/internal/docgen/py
 [[generated]]
 path = "python/src/looprail/looprail_model.py"
 source = "looprail/looprail.schema.json, read by looprail/internal/docgen/python/"
+
+[[generated]]
+path = "python/src/looprail/options.py"
+source = "the flags of run and runs resume in looprail/internal/cli/, read through cli.HelpDocument, and the table of looprail/internal/docgen/python/options.go"

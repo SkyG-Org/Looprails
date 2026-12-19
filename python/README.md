@@ -1,6 +1,6 @@
 # looprail
 
-The Python package for running looprails. It carries the `looprail` CLI, the types of the standard protocol, and `Looprail`, a model of a looprail file. The client that drives a run is a later change.
+The Python package for running looprails. It carries the `looprail` CLI, an asyncio client that drives a run, the types of the standard protocol, and `Looprail`, a model of a looprail file.
 
 ## What the wheel holds
 
@@ -13,7 +13,7 @@ The Python package for running looprails. It carries the `looprail` CLI, the typ
 
 The CLI is static, so one Linux wheel serves glibc and musl alike. There is no Windows wheel, since there is no Windows CLI. The bundled CLI is the one built from the wheel's commit, so it always speaks the protocol `protocol.py` describes. `looprail version` of it says the wheel's version with the commit's `+rev` added, such as `2026.12.19+c0ffee0` in the wheel `2026.12.19`. A `.postN` release carries the CLI of its day.
 
-pydantic v2 is the one runtime dependency, for `Looprail` only. `protocol.py` uses the standard library.
+pydantic v2 is the one runtime dependency, for `Looprail` and the options. `protocol.py` uses the standard library.
 
 ## Install
 
@@ -37,6 +37,39 @@ PyPI will use Trusted Publishing from `.github/workflows/python-release.yml` onc
 
 ## Use
 
+### Driving a run
+
+`looprail.run()` starts `looprail run --std --stop-with-parent`, and `async with` stops the run if it still goes when the block ends. Its events are the types of `looprail.protocol`, and its reply methods write the replies, so a program never writes or parses a line itself. This one runs the looprail `checks`, retries each failure and prints the outputs:
+
+```python
+import asyncio
+
+import looprail
+from looprail.protocol import QuestionEvent
+
+
+async def main() -> None:
+    async with looprail.run("checks", inputs={"dir": "."}) as run:
+        async for event in run.events():
+            if isinstance(event, QuestionEvent):
+                await run.answer(event.id, action="retry")
+    print(run.result.outputs)
+
+
+asyncio.run(main())
+```
+
+- `run()` takes a name, a `.toml` or `.json` path, or a `Looprail` object, which it writes to a temporary file that is gone when the run ends.
+- `looprail.resume("a-028")` resumes a stopped run by its name or a prefix of it.
+- `RunOptions` and `ResumeOptions` carry the flags of `run` and `runs resume`, such as `RunOptions(unattended=True)`.
+- `pause()`, `resume_run()`, `kill()`, `give_inputs()`, `checkpoint()`, `proceed()`, `signal()` and `title()` are the other replies. A reply the run refuses raises `ReplyRefusedError` with the run's message.
+- `run.result` holds the exit code, how the run ended and its outputs.
+- `list_runs()`, `status()` and `validate()` wrap the `--json` commands.
+
+[Driving a run from Python](https://looprails.skyg.ca/guide/#python-client) is the guide.
+
+### Finding the CLI
+
 `looprail.cli_path()` is the CLI to run. It takes the first executable file of:
 
 1. the path you pass it;
@@ -45,6 +78,8 @@ PyPI will use Trusted Publishing from `.github/workflows/python-release.yml` onc
 4. `looprail` on `PATH`.
 
 A path you pass, or a `LOOPRAIL_CLI` you set, that is not an executable file raises `looprail.CLINotFoundError` at once, so a wrong choice never runs another CLI. When none of the four holds a CLI, it raises the same error, which names every place it looked.
+
+### The Looprail model
 
 `looprail.Looprail` is a pydantic model of a looprail file. A field the schema does not name, or a value of the wrong type, fails at construction, with the field's path. A string, number or boolean is never coerced from another type, while an array takes any Python sequence, such as a tuple. The rules across fields, such as which fields a step kind takes, are `looprail validate`'s. `Looprail.model_dump_json(exclude_unset=True)` writes a JSON looprail file the CLI reads:
 
@@ -60,4 +95,6 @@ hello = Looprail.model_validate({
 Path("hello.json").write_text(hello.model_dump_json(exclude_unset=True))
 ```
 
-`protocol.py` is generated from `looprail/looprail-std.schema.json`, and `looprail_model.py` from `looprail/looprail.schema.json`. Do not edit either.
+### Generated modules
+
+`protocol.py` is generated from `looprail/looprail-std.schema.json`, `looprail_model.py` from `looprail/looprail.schema.json`, and `options.py` from the flags of `looprail run` and `looprail runs resume`. Do not edit any of them.
