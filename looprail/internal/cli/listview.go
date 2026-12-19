@@ -596,6 +596,7 @@ var kindGlyphs = map[string]kindGlyph{
 	spec.KindLooprail:      {"L", 0},
 	spec.KindWait:          {"W", ui.Attention},
 	spec.KindScript:        {"X", ui.Active},
+	spec.KindScriptGate:    {"G", ui.Active},
 }
 
 // kind draws s in the colour of g, bold when strong.

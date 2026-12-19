@@ -59,6 +59,7 @@ var kindEmoji = map[string]string{
 	"looprail":       "🔁",
 	"wait":           "⏰",
 	"script":         "📜",
+	"script-gate":    "🚦",
 }
 
 // vocabulary is every emoji the symbols and the kinds draw.

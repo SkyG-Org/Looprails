@@ -113,7 +113,7 @@ func statusText(status string) string {
 }
 
 func accepted(s engine.StepState) string {
-	if s.Kind != spec.KindShellGate && s.Kind != spec.KindAgentGate {
+	if !spec.IsGate(s.Kind) {
 		return "-"
 	}
 	if s.Accepted {

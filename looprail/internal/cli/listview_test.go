@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 )
 
@@ -479,5 +480,13 @@ func TestSetPinsADecisionModelFromTheCommandLine(t *testing.T) {
 	}
 	if code, out, errOut := runCLI(t, "validate", "--set", "@triage", "llm=2", team); code != 2 || !strings.Contains(out+errOut, "llm=2, but the decision model has 2 llm rows, from 0 to 1") {
 		t.Errorf("exit %d: %s%s", code, out, errOut)
+	}
+}
+
+// looprail list draws a script-gate as a shell-gate is drawn, a G in the
+// active colour.
+func TestListDrawsAScriptGateAsAnActiveG(t *testing.T) {
+	if g := kindGlyphs[spec.KindScriptGate]; g != kindGlyphs[spec.KindShellGate] || g.letter != "G" || g.color != ui.Active {
+		t.Errorf("the script-gate's glyph %+v, want an active G", g)
 	}
 }

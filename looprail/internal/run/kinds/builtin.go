@@ -64,8 +64,9 @@ func (sc Script) builtinRun(ctx context.Context, t *engine.Task, input []byte, l
 
 // builtinAttempt runs b once: it logs the attempt and shows its line as
 // the step's command, as an external runtime's attempt does, runs the
-// script, checks its result against the step's outputs, records the result,
-// "ok" when it passes, and, when the attempt fails, says why.
+// script, reads its result as scriptVerdict does for every runtime, records
+// the result, "ok" when it passes and "rejected" when a script-gate
+// rejects, and, when the attempt fails, says why.
 func (r *scriptRun) builtinAttempt(ctx context.Context, a attempt, b builtinScript) (engine.Result, bool) {
 	t := r.t
 	if a.of > 1 {
@@ -85,14 +86,12 @@ func (r *scriptRun) builtinAttempt(ctx context.Context, a attempt, b builtinScri
 	end := &tail{}
 	out, err := b.run(ctx, io.MultiWriter(r.log, t.Output, end))
 	failure, text := "", "ok"
-	var outputs map[string]any
+	var v scriptOutcome
 	switch {
 	case err == nil:
-		var value any
-		if value, err = scriptResult(out); err == nil {
-			outputs, err = scriptOutputs(t.Step, value, b.gave)
-		}
-		if err != nil {
+		if v, err = scriptVerdict(t.Step, out, b.gave); v.rejected {
+			failure, text = err.Error(), engine.Rejected
+		} else if err != nil {
 			failure, text = err.Error(), "failed"
 		}
 	case timedOut(ctx):
@@ -104,15 +103,15 @@ func (r *scriptRun) builtinAttempt(ctx context.Context, a attempt, b builtinScri
 		failure, text = b.failure(err)
 	}
 	exit := 0
-	if failure != "" {
+	if failure != "" && !v.rejected {
 		exit = -1
 	}
 	t.Log.Write(logs.Entry{Source: logs.SourceShell, Kind: logs.KindResult, Block: block, Text: text, Data: logs.ShellResultData{Exit: exit, Attempt: a.logged()}})
 	if failure == "" {
-		return engine.Result{Outputs: outputs}, false
+		return v.result(), false
 	}
 	msg := b.what + " " + failure
 	fmt.Fprintf(r.log, "looprail: %s\n", msg)
 	r.keepOutput(start, a)
-	return engine.Result{Err: &engine.CommandError{Msg: msg, Output: end.String(), Log: t.Log.Dir()}}, true
+	return engine.Result{Err: &engine.CommandError{Msg: msg, Output: end.String(), Log: t.Log.Dir()}, Rejected: v.rejected}, true
 }

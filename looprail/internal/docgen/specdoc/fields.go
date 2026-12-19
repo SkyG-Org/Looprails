@@ -95,7 +95,7 @@ var tables = map[string]tableInfo{
 	"limit":  {Title: "Limit", Where: "`[limits.shell]`, `[limits.script]`, `[limits.agent.<command>]` and `[limits.decision-model.<provider>]`"},
 	"runtime": {
 		Title: "Runtime", Where: "`[runtimes.<name>]`",
-		Desc: "An external runtime, which a script step of the file names in `runtime`. It runs the step's script with its `command`.",
+		Desc: "An external runtime, which a script or script-gate step of the file names in `runtime`. It runs the step's script with its `command`.",
 	},
 	"config": {Title: "Config", Where: "`[config]`"},
 	"tmpdir": {
@@ -236,7 +236,7 @@ var fields = map[string]field{
 	},
 	"runtimes": {
 		Key: "name", Def: "runtime",
-		Desc:   "External runtimes, by name, which script steps of the file name with `runtime = \"<name>\"`. Each must be named by such a step, and a looprail this one runs cannot name one. See [Runtimes](#runtimes).",
+		Desc:   "External runtimes, by name, which script and script-gate steps name with `runtime = \"<name>\"`. Each must be named by such a step, and a looprail this one runs cannot name one. See [Runtimes](#runtimes).",
 		Schema: map[string]any{"propertyNames": map[string]any{"pattern": namePattern}},
 		Rules:  []string{"A name must not be empty, hold `\"`, `{` or `}`, or be the name of a builtin runtime."},
 	},
@@ -322,7 +322,7 @@ var fields = map[string]field{
 		Desc: "Caps agent and agent-gate steps by `agent.command[0]` exactly as written, not its base name: `[\"npx\", \"claude-agent-acp\"]` counts against `agent.npx`. Quote a command that is not a plain name: `[limits.agent.\"/usr/bin/claude-agent-acp\"]`.",
 	},
 	"limits.shell":  {Def: "limit", Desc: "Caps shell and shell-gate steps."},
-	"limits.script": {Def: "limit", Desc: "Caps script steps. Each for_each item takes its own slot, and a retry keeps the slot it has."},
+	"limits.script": {Def: "limit", Desc: "Caps script and script-gate steps. Each for_each item takes its own slot, and a retry keeps the slot it has."},
 	"limits.decision-model": {
 		Key: "provider", Def: "limit",
 		Desc:   "Caps the calls of decision-model steps by the provider of the `llm` row that makes each: a preset or a `[decision-providers.<name>]` of the file. A step takes the slot of each row as it tries it.",
@@ -359,7 +359,7 @@ var fields = map[string]field{
 		Schema: map[string]any{"enum": spec.Failovers}, Blank: true,
 	},
 	"step.on_fail": {
-		Desc: "The step a failure sends the run back to: this step, or one upstream of it through `needs`. A gate without for_each may instead name a step downstream of it, to send its rejection ahead. See [Failure](#failure).",
+		Desc: "The step a failure sends the run back to: this step, or one upstream of it through `needs`. A script-gate's error skips it. A gate without for_each may instead name a step downstream of it, to send its rejection ahead. See [Failure](#failure).",
 	},
 	"step.max_loops": {
 		Desc:   "How many times `on_fail` may send the run back. Needs `on_fail`. Unset, the loop has no cap, except on a gate that sends its rejection ahead, which must set it.",
@@ -382,12 +382,13 @@ var fields = map[string]field{
 	},
 	"step.timeout": {
 		Desc:   "How long one attempt of the step may take. Unset, an attempt has no time limit. See [Timeouts and retries](#timeouts-and-retries).",
-		Cell:   "How long one attempt of the step may take. Unset, no time limit. See [Timeouts and retries](#timeouts-and-retries).",
+		Cell:   "How long one attempt may take. Unset, no limit. See [Timeouts and retries](#timeouts-and-retries).",
 		Schema: map[string]any{"pattern": durationPattern}, Blank: true,
 		Rules: []string{durationRule},
 	},
 	"step.retries": {
-		Desc:   "How many more times the step runs when an attempt fails, before the step fails, from 0 to 100. Unset, it is 0, one attempt. A shell-gate's rejection is retried too. See [Timeouts and retries](#timeouts-and-retries).",
+		Desc:   "How many more times the step runs when an attempt fails, before the step fails, from 0 to 100. Unset, it is 0, one attempt. A shell-gate's or a script-gate's rejection is retried too. See [Timeouts and retries](#timeouts-and-retries).",
+		Cell:   "How many more times the step runs when an attempt fails, from 0 to 100. Unset, 0. A gate's rejection is retried too. See [Timeouts and retries](#timeouts-and-retries).",
 		Schema: map[string]any{"minimum": 0, "maximum": spec.RetriesMax},
 	},
 	"step.retry_delay": {
@@ -438,18 +439,18 @@ var fields = map[string]field{
 	},
 	"step.input": {
 		Def:  "human-input",
-		Desc: "On a human step, the kind of answer it asks for, and what goes with it: its options, a form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or `input`, not both. See [Input](#input). On a script step, any value, the one JSON value the script receives, whose strings are templates rendered as an api step's `body` is, and which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps).",
-		Cell: "On a human step, the kind of answer it asks for: see [Input](#input). On a script step, any value, the JSON the script receives, its strings templates that may not reference `env`; unset, `{}`. See [Script steps](#script-steps).",
-		Type: "[human input](#human-input-fields) on a human step; any value on a script step",
+		Desc: "On a human step, the kind of answer it asks for, and what goes with it: its options, a form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or `input`, not both. See [Input](#input). On a script or script-gate step, any value, the one JSON value the script receives, whose strings are templates rendered as an api step's `body` is, and which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps).",
+		Cell: "On a human step, the kind of answer it asks for: see [Input](#input). On a script or script-gate step, any value, the JSON the script receives, its strings templates that may not reference `env`; unset, `{}`.",
+		Type: "[human input](#human-input-fields) on a human step; any value on a script or script-gate step",
 	},
 	"step.runtime": {
-		Desc: "The runtime a script step runs its script with: a `[runtimes.<name>]` of the file, or a builtin runtime looprail provides: `starlark`, which runs a Starlark script inside looprail, or `jq`, which runs a jq filter inside looprail.",
+		Desc: "The runtime a script or script-gate step runs its script with: a `[runtimes.<name>]` of the file, or a builtin runtime looprail provides: `starlark`, which runs a Starlark script inside looprail, or `jq`, which runs a jq filter inside looprail.",
 	},
 	"step.script": {
-		Desc: "A script step's script, as text, taken as written: a template in it is not rendered. A step sets `script` or `file`, not both.",
+		Desc: "A script or script-gate step's script, as text, taken as written: a template in it is not rendered. A step sets `script` or `file`, not both.",
 	},
 	"step.file": {
-		Desc: "The path of a file holding a script step's script, relative to the looprail file, as a `brief` is. It is read at load, taken as written, and a continued run runs the text the run first loaded.",
+		Desc: "The path of a file holding a script or script-gate step's script, relative to the looprail file, as a `brief` is. It is read at load, taken as written, and a continued run runs the text the run first loaded.",
 	},
 	"human-input.kind": {
 		Required: true,
@@ -848,6 +849,7 @@ var kindDescs = map[string]string{
 	spec.KindMCP:           "Calls `tool` on an MCP server, reached at `url` or started with `command`, with `arguments`. A redirect from `url` is not followed, and fails the step. A result marked as an error fails it. Its output is `text`, the result's text, plus those it declares, picked by name from the structured content, or from the text when it is a JSON object.",
 	spec.KindWait:          "Waits for something outside the run, the condition `until` holds, and passes once it holds. It fails when its `timeout` runs out or its condition reports a failure, takes no slot of any limit, and is shown as waiting for its `description`, not as a question or a step at work.",
 	spec.KindScript:        "Runs a short script, `script` or the text of `file`, through the runtime `runtime` names, with the rendered `input` as one JSON value, and takes its outputs from the one JSON value it returns. A non-zero exit, a termination, or a result that is not exactly one JSON value fails it. See [Script steps](#script-steps).",
+	spec.KindScriptGate:    "Runs a script like a script step, and passes, with `accepted` set, when its result is `true`. `false` rejects it, and any other result is an error, not a rejection. See [Script-gate steps](#script-gate-steps).",
 }
 
 // kindOutputDescs says what outputs a kind sets itself, for the kinds
@@ -888,7 +890,7 @@ var groupDescs = map[string]string{
 	"human-input":       "A human step's `input`: its kind, its options, a form's schema, its default and its attachments.",
 	"wait-steps":        "A wait step's `until` and the condition it holds, its `timeout`, `retries` and `retry_delay`, and the outputs it may declare.",
 	"mcp-servers":       "The `[mcp-servers.<name>]` tables of a file, their `auth`, and the mcp steps that name them in `server`.",
-	"script-steps":      "A script step's `script` or `file`, its `runtime` and its `input`, and the `[runtimes.<name>]` tables of a file.",
+	"script-steps":      "A script or script-gate step's `script` or `file`, its `runtime` and its `input`, and the `[runtimes.<name>]` tables of a file.",
 	"state-update":      "What a step's `state_update` names: the state, the one reference it puts, `for_each` and `append`.",
 	"state-types":       "Whether what a `state_update` puts fits the state: its type and enum values, and those of its items and of their fields.",
 }

@@ -564,8 +564,7 @@ func (r *run) each(ctx context.Context, n *node, sc *scope, loop int, dir string
 		}
 		if done, ok := r.ck.item(n.step.Name, loop, i); ok {
 			started()
-			gate := n.step.Kind == spec.KindShellGate || n.step.Kind == spec.KindAgentGate
-			results[i] = &Result{Outputs: done.Outputs, Accepted: gate}
+			results[i] = &Result{Outputs: done.Outputs, Accepted: spec.IsGate(n.step.Kind)}
 			r.msgs <- msg{kind: msgItem, n: n, item: done}
 			continue
 		}
@@ -788,13 +787,26 @@ func (r *run) fail(n *node, res Result) {
 	case r.stopping:
 	case res.Stop:
 		r.stop()
-	case !res.Limited && n.step.OnFail != "" && !n.step.Ahead && (n.step.MaxLoops == nil || n.st.Returns < int(*n.step.MaxLoops)):
+	case loopsBack(n, res):
 		n.st.Returns++
 		r.reset(r.byName[n.step.OnFail])
 	default:
 		n.fc = &failureCase{failed: res, at: time.Now()}
 		r.failover(n)
 	}
+}
+
+// loopsBack tells whether n's on_fail sends the run back upstream after
+// the failure res: on_fail names a step upstream, max_loops allows another
+// loop, and res is not limited. A script-gate's on_fail takes only its
+// rejection: an error of one goes to failover, as LRP-0048 says, while a
+// shell-gate's or an agent-gate's takes either (LRP-0026).
+func loopsBack(n *node, res Result) bool {
+	s := n.step
+	if res.Limited || s.OnFail == "" || s.Ahead || s.MaxLoops != nil && n.st.Returns >= int(*s.MaxLoops) {
+		return false
+	}
+	return s.Kind != spec.KindScriptGate || res.Rejected
 }
 
 func outcomeOf(res Result) string {

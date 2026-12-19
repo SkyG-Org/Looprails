@@ -53,11 +53,10 @@ func (r *run) summaryWait(n *node) time.Duration {
 }
 
 // asks reports whether a failure of n would go to a person: on_fail would
-// not send the run back, and no agent takes the step over.
+// not send the run back, and no agent takes the step over. The failure is
+// an error, which on a script-gate skips on_fail, as loopsBack says.
 func (r *run) asks(n *node) bool {
-	s := n.step
-	onFail := s.OnFail != "" && !s.Ahead && (s.MaxLoops == nil || n.st.Returns < int(*s.MaxLoops))
-	return r.e.Attention != nil && s.Failover != "agent" && !onFail
+	return r.e.Attention != nil && n.step.Failover != "agent" && !loopsBack(n, Result{})
 }
 
 func isAgent(s *spec.Step) bool {
