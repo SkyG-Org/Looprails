@@ -237,13 +237,16 @@ func TestAStepEventCarriesOutputsLabelsAndTheNote(t *testing.T) {
 }
 
 // A step event is written as the engine's own JSON of the event writes it,
-// for a gate and for any other step.
+// for a gate and for any other step, and for a gate's rejection and its
+// error alike.
 func TestAStepEventIsTheEnginesStepEvent(t *testing.T) {
 	at := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	item := 3
-	for _, kind := range []string{spec.KindAgentGate, spec.KindShellGate, spec.KindAgent, spec.KindShell} {
+	for _, kind := range []string{spec.KindAgentGate, spec.KindShellGate, spec.KindScriptGate, spec.KindAgent, spec.KindShell, spec.KindScript} {
 		for _, ev := range []engine.Event{
 			{Step: "c", Kind: kind, Status: engine.Running},
+			{Step: "c", Kind: kind, Status: engine.Failed, Loops: 1, Error: "the jq filter gave false", Outcome: engine.Rejected},
+			{Step: "c", Kind: kind, Status: engine.Failed, Loops: 1, Error: "the jq filter timed out after 1s"},
 			{Step: "c", Kind: kind, Status: engine.Failed, Loops: 2, Accepted: true, Error: "e", Outcome: "limited", Item: &item,
 				Started: &at, Finished: &at, Model: "m", Brief: "b", Input: "i", Output: "o", Tokens: &engine.Tokens{In: 1, Out: 2, Context: 3},
 				Changes: &engine.Changes{Added: 1, Removed: 2, FilesEdited: 3, FilesRead: 4}, Run: &engine.Changes{Added: 5, FilesRead: 6},
@@ -260,6 +263,12 @@ func TestAStepEventIsTheEnginesStepEvent(t *testing.T) {
 			}
 			if string(got) != string(want) {
 				t.Errorf("%s:\ngot  %s\nwant %s", kind, got, want)
+			}
+			if gave := strings.Contains(string(got), `"accepted":`); gave != spec.IsGate(kind) {
+				t.Errorf("%s: accepted given %v: %s", kind, gave, got)
+			}
+			if spec.IsGate(kind) && !ev.Accepted && !strings.Contains(string(got), `"accepted":false`) {
+				t.Errorf("%s: a gate that did not accept gives no accepted false: %s", kind, got)
 			}
 		}
 	}

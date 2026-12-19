@@ -787,7 +787,7 @@ func (r *run) fail(n *node, res Result) {
 	case r.stopping:
 	case res.Stop:
 		r.stop()
-	case loopsBack(n, res):
+	case loopsBack(n, outcomeOf(res)):
 		n.st.Returns++
 		r.reset(r.byName[n.step.OnFail])
 	default:
@@ -796,18 +796,24 @@ func (r *run) fail(n *node, res Result) {
 	}
 }
 
-// loopsBack tells whether n's on_fail sends the run back upstream after
-// the failure res: on_fail names a step upstream, max_loops allows another
-// loop, and res is not limited. A script-gate's on_fail takes only its
+// loopsBack tells whether n's on_fail sends the run back upstream after a
+// failure with outcome, as outcomeOf gives it: on_fail names a step
+// upstream, max_loops allows another loop, the failure is not limited, and
+// spec.TakesOnFail takes it. A script-gate's on_fail takes only its
 // rejection: an error of one goes to failover, as LRP-0048 says, while a
-// shell-gate's or an agent-gate's takes either (LRP-0026).
-func loopsBack(n *node, res Result) bool {
+// shell-gate's or an agent-gate's takes any failure that is not limited
+// (LRP-0026).
+func loopsBack(n *node, outcome string) bool {
 	s := n.step
-	if res.Limited || s.OnFail == "" || s.Ahead || s.MaxLoops != nil && n.st.Returns >= int(*s.MaxLoops) {
+	if outcome == Limited || s.OnFail == "" || s.Ahead || s.MaxLoops != nil && n.st.Returns >= int(*s.MaxLoops) {
 		return false
 	}
-	return s.Kind != spec.KindScriptGate || res.Rejected
+	return spec.TakesOnFail(s.Kind, outcome)
 }
+
+// errorOutcome is the outcome outcomeOf gives a failure that is an error:
+// not limited, rejected or timed out.
+const errorOutcome = ""
 
 func outcomeOf(res Result) string {
 	switch {

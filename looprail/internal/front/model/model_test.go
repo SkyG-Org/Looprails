@@ -849,3 +849,33 @@ func TestAnItemIsNamedFromItsList(t *testing.T) {
 		}
 	}
 }
+
+// A script-gate's rejection sent its run back, so Backs counts it, but its
+// error asked a person and sent nothing back, so Backs leaves it out
+// (LRP-0048); a shell-gate's error, which its on_fail takes, it counts.
+func TestBacksLeavesOutAScriptGatesError(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		want int
+	}{{"script-gate", 1}, {"shell-gate", 2}} {
+		t.Run(c.kind, func(t *testing.T) {
+			m, _ := replay(t, `{"event":"design","looprail":"trim","path":"/w/trim.toml","steps":[`+
+				`{"step":"trim","kind":"shell"},{"step":"g","kind":"`+c.kind+`","needs":["trim"],"on_fail":"trim"}]}`,
+				`{"event":"step","step":"g","status":"running","loops":1,"started_at":`+at(1)+`}`,
+				`{"event":"step","step":"g","status":"failed","loops":1,"accepted":false,"outcome":"rejected","error":"the jq filter gave false","started_at":`+at(1)+`,"finished_at":`+at(2)+`}`,
+				`{"event":"step","step":"g","status":"pending","loops":1}`,
+				`{"event":"step","step":"g","status":"running","loops":2,"started_at":`+at(3)+`}`,
+				`{"event":"step","step":"g","status":"failed","loops":2,"error":"the jq filter timed out after 1s","started_at":`+at(3)+`,"finished_at":`+at(4)+`}`,
+				`{"event":"step","step":"g","status":"pending","loops":2}`,
+				`{"event":"step","step":"g","status":"running","loops":3,"started_at":`+at(5)+`}`,
+			)
+			g := m.Step("g")
+			if got := summary(g); got != "retry:1:failed retry:2:failed 3:running" {
+				t.Fatalf("g's runs %s", got)
+			}
+			if n, more := g.Backs(); n != c.want || more {
+				t.Errorf("g sent its run back %d times, want %d", n, c.want)
+			}
+		})
+	}
+}

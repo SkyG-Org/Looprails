@@ -364,3 +364,37 @@ func TestAFailedToolCallsLineHoldsItsError(t *testing.T) {
 		t.Errorf("the line of a failed call with no error is %q", got)
 	}
 }
+
+// A script-gate's rejection sent its run back, so its note names it, but
+// its error asked a person and sent nothing back, so the note leaves it
+// out (LRP-0048); a shell-gate's error, which its on_fail takes, it names.
+func TestTheFailNoteLeavesOutAScriptGatesError(t *testing.T) {
+	for _, c := range []struct{ kind, want string }{
+		{"script-gate", "on fail → trim  sent back ×1: run 1 rejected"},
+		{"shell-gate", "on fail → trim  sent back ×2: run 1 rejected, run 2 failed"},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			run := runmodel.New()
+			for _, raw := range []string{
+				`{"event":"design","looprail":"trim","path":"/w/trim.toml","steps":[` +
+					`{"step":"trim","kind":"shell"},{"step":"g","kind":"` + c.kind + `","needs":["trim"],"on_fail":"trim"}]}`,
+				`{"event":"step","step":"g","status":"running","loops":1,"started_at":"2026-01-01T00:00:01Z"}`,
+				`{"event":"step","step":"g","status":"failed","loops":1,"accepted":false,"outcome":"rejected","error":"the jq filter gave false","started_at":"2026-01-01T00:00:01Z","finished_at":"2026-01-01T00:00:02Z"}`,
+				`{"event":"step","step":"g","status":"pending","loops":1}`,
+				`{"event":"step","step":"g","status":"running","loops":2,"started_at":"2026-01-01T00:00:03Z"}`,
+				`{"event":"step","step":"g","status":"failed","loops":2,"error":"the jq filter timed out after 1s","started_at":"2026-01-01T00:00:03Z","finished_at":"2026-01-01T00:00:04Z"}`,
+				`{"event":"step","step":"g","status":"pending","loops":2}`,
+				`{"event":"step","step":"g","status":"running","loops":3,"started_at":"2026-01-01T00:00:05Z"}`,
+			} {
+				line, err := events.Decode([]byte(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.Apply(line.Value)
+			}
+			if got := failNote(run, "g"); got != c.want {
+				t.Errorf("the note is %q, want %q", got, c.want)
+			}
+		})
+	}
+}
