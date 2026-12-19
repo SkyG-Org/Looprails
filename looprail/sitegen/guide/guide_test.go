@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/cli"
+	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 )
 
 // loaded are the sources of this checkout, whose root is three folders above
@@ -55,6 +56,19 @@ func TestTheCheckoutsPageBuilds(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
+	}
+}
+
+// The telemetry page names the endpoint the binary posts to, which its
+// template types by hand.
+func TestTheTelemetryPageNamesTheEndpoint(t *testing.T) {
+	t.Parallel()
+	text, err := telemetryMarkdown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "`"+telemetry.Endpoint+"`") {
+		t.Errorf("the telemetry page does not name telemetry.Endpoint, %s", telemetry.Endpoint)
 	}
 }
 

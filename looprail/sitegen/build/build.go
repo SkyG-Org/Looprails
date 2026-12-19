@@ -129,7 +129,7 @@ var pages = []page{
 
 // Address is the site's address, where Caddy serves it. Link previews need
 // a page's and the picture's full address.
-const Address = "https://looprails.skyg.ca/"
+const Address = "https://looprails.io/"
 
 // Repo is the repository's GitHub page. A release's page is under it.
 const Repo = "https://github.com/SkyG-Org/LoopRail"

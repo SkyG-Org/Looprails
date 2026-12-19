@@ -108,7 +108,7 @@ Recording an event only appends to the queue. Sending happens in the background:
 
 | Part of the request | Value |
 | ------------------- | ----- |
-| URL | `https://looprails.skyg.ca/t/v1`, or `LOOPRAIL_TELEMETRY_URL` when set. Redirects are not followed. |
+| URL | `https://looprails.io/t/v1`, or `LOOPRAIL_TELEMETRY_URL` when set. Redirects are not followed. |
 | Headers | `Content-Type: application/json`, `User-Agent: looprail/<version>`, and `X-Looprail-Telemetry`. |
 | Body | A JSON array, one item per event, in the batch form of the [Umami](https://umami.is) collector. |
 | Proxy | Go's usual `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` handling. Nothing of a step's or an agent's settings. |

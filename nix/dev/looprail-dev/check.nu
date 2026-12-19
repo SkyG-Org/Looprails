@@ -323,14 +323,15 @@ const version_file = "looprail/internal/spec/version.go"
 
 # The schema without its wording: every description, comment and title that
 # is text, which leaves a field of those names, whose value is a schema. It
-# also drops "additionalProperties": true, which JSON Schema assumes when it
-# is missing, so it accepts no other file.
+# also drops a text "$id", the schema's address, for which no file loads
+# differently, and "additionalProperties": true, which JSON Schema assumes
+# when it is missing, so it accepts no other file.
 def schema-shape [] {
   let v = $in
   let kind = $v | describe | str replace --regex '<.*' ''
   if $kind == "record" {
     $v | transpose key value
-      | where {|e| not ($e.key in ["description" "$comment" "title"] and ($e.value | describe) == "string") }
+      | where {|e| not ($e.key in ["description" "$comment" "title" "$id"] and ($e.value | describe) == "string") }
       | where {|e| not ($e.key == "additionalProperties" and $e.value == true) }
       | reduce --fold {} {|e, acc| $acc | merge { $e.key: ($e.value | schema-shape) } }
   } else if $kind in [list table] {

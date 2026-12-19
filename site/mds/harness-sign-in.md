@@ -29,7 +29,7 @@ The form lists each harness with the agents that run on it. For the harness bein
 A pasted address and what you type go straight to the sign-in, through an address on this machine the form names. They never reach the run folder, its replies or its logs, and the terminal's lines show what you typed as `***`, from the line you typed it on. An answer shorter than four characters, such as the `1` of a menu, shows as `***` only where it stands as a word of its own.
 
 - Over `--std` the form is the `authorize` event, with `harnesses` in place of `servers`. It is answered by the `authorize` reply, with the actions `method`, `input` and `skip` besides `paste`, `retry` and `cancel`.
-- Over MCP it is the pending request `authorize`, answered by `provide_looprail_input` with `authorize`. The [protocol](https://looprails.skyg.ca/guide/#stdio) and the [MCP tools](https://looprails.skyg.ca/guide/#mcp) say more.
+- Over MCP it is the pending request `authorize`, answered by `provide_looprail_input` with `authorize`. The [protocol](https://looprails.io/guide/#stdio) and the [MCP tools](https://looprails.io/guide/#mcp) say more.
 - On the page, the field for what you type hides it, and empties once it is sent.
 
 ## What each harness does
@@ -67,7 +67,7 @@ A method that would have looprail hold a key, of ACP's `env_var` type, is never 
 - `--logout` signs each one out through ACP's `logout`, where the harness offers it, and forgets looprail's record. Where it does not, it prints the harness's own login command, to sign out with.
 - A provider's name wins over a looprail of the same name: give such a looprail by its path.
 - On a terminal the form takes the whole screen. Off one, it prints each change of the form as lines, and reads one answer a line. While the form offers a choice, a number picks a method. `skip`, `retry` or `cancel` act, an address starting with `http://` or `https://` is pasted, and any other line, a number too, is typed into the terminal sign-in.
-- It exits 0 when each harness ends signed in or skipped, or signed out with `--logout`, 1 otherwise, and 2 for a wrong argument or a looprail that does not load. The [command line](https://looprails.skyg.ca/guide/#cli) has its flags.
+- It exits 0 when each harness ends signed in or skipped, or signed out with `--logout`, 1 otherwise, and 2 for a wrong argument or a looprail that does not load. The [command line](https://looprails.io/guide/#cli) has its flags.
 
 ## What looprail keeps
 
