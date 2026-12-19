@@ -678,7 +678,7 @@ type talkKey struct {
 // The on_fail target's items are taken to be n's, by index, as when both
 // iterate one list. None when n is not a gate.
 func (r *run) talkKeys(n *node, sc *scope) []talkKey {
-	if n.step.Kind != spec.KindShellGate && n.step.Kind != spec.KindAgentGate {
+	if !spec.IsGate(n.step.Kind) {
 		return nil
 	}
 	var failed []*int

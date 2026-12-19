@@ -77,6 +77,7 @@ StepKind: TypeAlias = Literal[
     "looprail",
     "wait",
     "script",
+    "script-gate",
 ]
 
 StepMethod: TypeAlias = Literal[
@@ -163,8 +164,8 @@ class Looprail(_Model):
     """
 
     runtimes: dict[str, Runtime] | None = None
-    """External runtimes, by name, which script steps of the file name with `runtime = "<name>"`.
-    Each must be named by such a step, and a looprail this one runs cannot name one. See
+    """External runtimes, by name, which script and script-gate steps name with `runtime =
+    "<name>"`. Each must be named by such a step, and a looprail this one runs cannot name one. See
     [Runtimes](#runtimes).
     """
 
@@ -444,8 +445,8 @@ class LooprailLimits(_Model):
     """
 
     script: Limit | None = None
-    """Caps script steps. Each for_each item takes its own slot, and a retry keeps the slot it
-    has.
+    """Caps script and script-gate steps. Each for_each item takes its own slot, and a retry
+    keeps the slot it has.
     """
 
     shell: Limit | None = None
@@ -602,8 +603,8 @@ class LooprailOutput(_Model):
 
 
 class Runtime(_Model):
-    """An external runtime, which a script step of the file names in `runtime`. It runs the
-    step's script with its `command`.
+    """An external runtime, which a script or script-gate step of the file names in `runtime`. It
+    runs the step's script with its `command`.
     """
 
     command: list[StrictStr]
@@ -705,9 +706,9 @@ class Step(_Model):
     """
 
     file: StrictStr | None = None
-    """The path of a file holding a script step's script, relative to the looprail file, as a
-    `brief` is. It is read at load, taken as written, and a continued run runs the text the run
-    first loaded.
+    """The path of a file holding a script or script-gate step's script, relative to the looprail
+    file, as a `brief` is. It is read at load, taken as written, and a continued run runs the text
+    the run first loaded.
     """
 
     for_each: StrictStr | None = None
@@ -732,9 +733,9 @@ class Step(_Model):
     input: JsonValue = None
     """On a human step, the kind of answer it asks for, and what goes with it: its options, a
     form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or
-    `input`, not both. See [Input](#input). On a script step, any value, the one JSON value the
-    script receives, whose strings are templates rendered as an api step's `body` is, and which may
-    not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps).
+    `input`, not both. See [Input](#input). On a script or script-gate step, any value, the one JSON
+    value the script receives, whose strings are templates rendered as an api step's `body` is, and
+    which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps).
     """
 
     kind: StepKind
@@ -768,8 +769,8 @@ class Step(_Model):
 
     on_fail: StrictStr | None = None
     """The step a failure sends the run back to: this step, or one upstream of it through
-    `needs`. A gate without for_each may instead name a step downstream of it, to send its rejection
-    ahead. See [Failure](#failure).
+    `needs`. A script-gate's error skips it. A gate without for_each may instead name a step
+    downstream of it, to send its rejection ahead. See [Failure](#failure).
     """
 
     outputs: dict[str, Output] | None = None
@@ -790,8 +791,8 @@ class Step(_Model):
 
     retries: StrictInt | None = None
     """How many more times the step runs when an attempt fails, before the step fails, from 0 to
-    100. Unset, it is 0, one attempt. A shell-gate's rejection is retried too. See [Timeouts and
-    retries](#timeouts-and-retries).
+    100. Unset, it is 0, one attempt. A shell-gate's or a script-gate's rejection is retried too.
+    See [Timeouts and retries](#timeouts-and-retries).
     """
 
     retry_delay: StrictStr | None = None
@@ -805,14 +806,14 @@ class Step(_Model):
     """
 
     runtime: StrictStr | None = None
-    """The runtime a script step runs its script with: a `[runtimes.<name>]` of the file, or a
-    builtin runtime looprail provides: `starlark`, which runs a Starlark script inside looprail, or
-    `jq`, which runs a jq filter inside looprail.
+    """The runtime a script or script-gate step runs its script with: a `[runtimes.<name>]` of
+    the file, or a builtin runtime looprail provides: `starlark`, which runs a Starlark script
+    inside looprail, or `jq`, which runs a jq filter inside looprail.
     """
 
     script: StrictStr | None = None
-    """A script step's script, as text, taken as written: a template in it is not rendered. A
-    step sets `script` or `file`, not both.
+    """A script or script-gate step's script, as text, taken as written: a template in it is not
+    rendered. A step sets `script` or `file`, not both.
     """
 
     server: StrictStr | None = None

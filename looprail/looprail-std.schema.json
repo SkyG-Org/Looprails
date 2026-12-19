@@ -923,7 +923,7 @@
               },
               "runtime": {
                 "type": "string",
-                "description": "A script step's runtime, by name: a [runtimes.<name>] of its file, or a builtin runtime. Absent for any other kind."
+                "description": "A script or script-gate step's runtime, by name: a [runtimes.<name>] of its file, or a builtin runtime. Absent for any other kind."
               }
             },
             "required": [
