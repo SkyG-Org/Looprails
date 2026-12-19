@@ -643,3 +643,105 @@ func TestReviewSortAndUnansweredSplitTheAuditsFindings(t *testing.T) {
 		t.Errorf("ran %v, want %v", ran, want)
 	}
 }
+
+// scriptGateHarness is a harness of the current spec whose script-gate
+// steps the fake runs, as its other steps.
+func scriptGateHarness(t *testing.T, text string) *harness {
+	t.Helper()
+	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n"+text), spec.Source{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, f: f, fake: newFake(), ev: &events{}}
+	h.extra = map[string]Runner{spec.KindScriptGate: h.fake}
+	return h
+}
+
+// scriptGate is a script-gate g with the fields body.
+func scriptGate(body string) string {
+	return "\n[[step.g]]\nkind = \"script-gate\"\ndescription = \"Checks.\"\nruntime = \"jq\"\nscript = \"true\"\n" + body + "\n"
+}
+
+// A script-gate's backward on_fail takes its rejection, up to max_loops,
+// and never its error, which asks a person at once (LRP-0048); a
+// shell-gate's takes its error too, as a timeout (LRP-0026).
+func TestAScriptGatesErrorSkipsOnFail(t *testing.T) {
+	timedOut := Result{Err: &CommandError{Msg: "the jq filter timed out after 1s"}, TimedOut: true}
+	rejected := Result{Err: &CommandError{Msg: "the jq filter gave false"}, Rejected: true}
+	for _, c := range []struct {
+		name, gate string
+		res        Result
+		codes      int
+		ask        string
+	}{
+		{"script-gate error", scriptGate("needs = [\"code\"]\non_fail = \"code\"\nmax_loops = 2"), timedOut, 1, "Step g failed: the jq filter timed out after 1s. Continue, or stop?"},
+		{"script-gate rejection", scriptGate("needs = [\"code\"]\non_fail = \"code\"\nmax_loops = 2"), rejected, 3, "Step g failed: the jq filter gave false. Continue, or stop?"},
+		{"shell-gate timeout", "\n[[step.g]]\nkind = \"shell-gate\"\ndescription = \"Checks.\"\nrun = [\"true\"]\naccept_exit = [0]\ntimeout = \"1s\"\nneeds = [\"code\"]\non_fail = \"code\"\nmax_loops = 2\n", timedOut, 3, "Step g failed: the jq filter timed out after 1s. Continue, or stop?"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := scriptGateHarness(t, shell("code", "")+c.gate)
+			h.fake.fn["g"] = func(context.Context, *Task, int) Result { return c.res }
+			var asked []Question
+			h.att = answering(&asked)
+			if code := h.run(); code != 1 {
+				t.Fatalf("exit %d", code)
+			}
+			if h.fake.calls["code"] != c.codes || h.fake.calls["g"] != c.codes {
+				t.Errorf("calls %v, want code and g to run %d times", h.fake.calls, c.codes)
+			}
+			if len(asked) != 1 || asked[0].Step != "g" || asked[0].Ask != c.ask {
+				t.Errorf("asked %+v, want one question: %s", asked, c.ask)
+			}
+		})
+	}
+}
+
+// A script-gate that sends its rejection ahead settles as passed, not
+// accepted, and the run returns to it once the target settles; its error
+// asks a person, and the target does not run.
+func TestAScriptGateSendsOnlyItsRejectionAhead(t *testing.T) {
+	text := scriptGate("on_fail = \"fixed\"\nmax_loops = 1") + shell("fixed", `needs = ["g"]`)
+	h := scriptGateHarness(t, text)
+	h.fake.fn["g"] = func(_ context.Context, _ *Task, call int) Result {
+		if call == 2 {
+			return Result{Accepted: true}
+		}
+		return Result{Err: &CommandError{Msg: "the jq filter gave false"}, Rejected: true}
+	}
+	h.ask = func(context.Context, Question) (string, error) {
+		t.Error("a rejection sent ahead asked a person")
+		return "stop", nil
+	}
+	if code := h.run(); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if want := []string{"g", "fixed", "g", "fixed"}; !reflect.DeepEqual(h.fake.order, want) {
+		t.Errorf("order %v, want %v", h.fake.order, want)
+	}
+	var first *Event
+	for i, ev := range h.ev.list {
+		if ev.Step == "g" && ev.Status == Passed {
+			first = &h.ev.list[i]
+			break
+		}
+	}
+	if first == nil || first.Accepted || first.Outcome != Rejected {
+		t.Errorf("g first settled %+v, want passed, rejected and not accepted", first)
+	}
+	if s := h.state("g"); s.Status != Passed || !s.Accepted || s.Returns != 1 {
+		t.Errorf("g %+v, want it accepted after one return", s)
+	}
+
+	h = scriptGateHarness(t, text)
+	h.fake.fn["g"] = func(context.Context, *Task, int) Result {
+		return Result{Err: &CommandError{Msg: "the jq filter gave a string, not true or false"}}
+	}
+	var asked []Question
+	h.att = answering(&asked)
+	if code := h.run(); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(asked) != 1 || asked[0].Step != "g" || h.fake.calls["fixed"] != 0 {
+		t.Errorf("asked %+v, calls %v; want a person asked and fixed not run", asked, h.fake.calls)
+	}
+}

@@ -125,21 +125,23 @@ var KindFields = map[string][]string{
 	KindLooprail:      {"looprail"},
 	KindWait:          {"until"},
 	KindScript:        {"runtime"},
+	KindScriptGate:    {"runtime"},
 }
 
 // KindOptional lists the fields a kind may set but does not need, besides
 // outputs and the fields every kind may set.
 var KindOptional = map[string][]string{
-	KindShell:     AttemptFields,
-	KindShellGate: AttemptFields,
-	KindAgent:     {"env", "idle_limit"},
-	KindAgentGate: {"env", "idle_limit"},
-	KindAPI:       append([]string{"method", "headers", "body"}, AttemptFields...),
-	KindMCP:       {"url", "headers", "command", "server", "env", "arguments"},
-	KindLooprail:  {"override"},
-	KindHuman:     {"choices", "input"},
-	KindWait:      AttemptFields,
-	KindScript:    append([]string{"script", "file", "input"}, AttemptFields...),
+	KindShell:      AttemptFields,
+	KindShellGate:  AttemptFields,
+	KindAgent:      {"env", "idle_limit"},
+	KindAgentGate:  {"env", "idle_limit"},
+	KindAPI:        append([]string{"method", "headers", "body"}, AttemptFields...),
+	KindMCP:        {"url", "headers", "command", "server", "env", "arguments"},
+	KindLooprail:   {"override"},
+	KindHuman:      {"choices", "input"},
+	KindWait:       AttemptFields,
+	KindScript:     append([]string{"script", "file", "input"}, AttemptFields...),
+	KindScriptGate: append([]string{"script", "file", "input"}, AttemptFields...),
 }
 
 // CommonFields are the fields every kind may set, besides kind,
@@ -147,9 +149,11 @@ var KindOptional = map[string][]string{
 // them.
 var CommonFields = []string{"when", "cwd", "failover", "on_fail", "max_loops", "max_retries"}
 
-// KindDenies lists the common fields a kind may not set.
+// KindDenies lists the common fields a kind may not set, and state_update
+// on a kind that has no outputs to put in the state.
 var KindDenies = map[string][]string{
-	KindLooprail: CommonFields,
+	KindLooprail:   CommonFields,
+	KindScriptGate: {"state_update"},
 }
 
 // KindOutputs are the outputs an api or mcp step sets itself, besides the
@@ -237,10 +241,11 @@ func (v *validator) choices(s *Step) {
 }
 
 // HasOutputs tells whether a step of the kind may declare outputs. A human
-// or decision-model step's outputs are set by its kind, and a looprail
-// step's are the [outputs] of the looprail it runs.
+// or decision-model step's outputs are set by its kind, a looprail step's
+// are the [outputs] of the looprail it runs, and a script-gate's result is
+// its verdict, which holds none.
 func HasOutputs(kind string) bool {
-	return kind != KindDecisionModel && kind != KindHuman && kind != KindLooprail
+	return kind != KindDecisionModel && kind != KindHuman && kind != KindLooprail && kind != KindScriptGate
 }
 
 func (v *validator) description(field, desc string) {
@@ -277,7 +282,7 @@ func (v *validator) step(s *Step) {
 	if s.Kind == KindWait {
 		v.waitUntil(s)
 	}
-	if s.Kind == KindScript {
+	if s.RunsScript() {
 		v.script(s)
 	}
 	for _, f := range set {
@@ -476,7 +481,7 @@ func (v *validator) onFail(s *Step) {
 	case s.OnFail == s.Name || v.upstream[s.Name][s.OnFail]:
 	case !v.upstream[s.OnFail][s.Name]:
 		v.add(field, ruleOnFailAside, s.OnFail)
-	case s.Kind != KindAgentGate && s.Kind != KindShellGate || s.ForEach != "":
+	case !IsGate(s.Kind) || s.ForEach != "":
 		v.add(field, ruleOnFailAhead, s.OnFail)
 	default:
 		s.Ahead = true

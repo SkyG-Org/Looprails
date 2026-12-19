@@ -25,7 +25,7 @@ import (
 // provider's endpoint; the named agents follow it.
 const everyKindLooprail = `
 [metadata]
-spec_version = "1.2.7"
+spec_version = "1.2.8"
 name = "kinds"
 
 [[step.sh]]
@@ -117,6 +117,14 @@ description = "Runs count."
 runtime = "sh"
 script = "echo '{\"ok\":true}'"
 
+[[step.budget]]
+kind = "script-gate"
+description = "Passes when the count is under budget."
+needs = ["sh", "count"]
+runtime = "jq"
+input = { n = "{{ steps.sh.outputs.n }}" }
+script = ".n <= 1"
+
 [runtimes.sh]
 command = ["sh"]
 `
@@ -194,6 +202,9 @@ run = ["echo hello"]
 		names[fmt.Sprint(line["event"])] = true
 		if err := event.Validate(line); err != nil {
 			t.Errorf("%s: %v", sc.Bytes(), err)
+		}
+		if line["event"] == "step" && line["step"] == "budget" && line["status"] == "passed" && line["accepted"] != true {
+			t.Errorf("the script-gate passed with accepted %v: %s", line["accepted"], sc.Bytes())
 		}
 		if line["event"] == "design" {
 			for _, st := range line["steps"].([]any) {

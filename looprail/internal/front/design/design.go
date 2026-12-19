@@ -46,7 +46,7 @@ func designSteps(out []events.DesignStep, f *spec.File, base, prefix string) []e
 			ds.Brief = absPath(st.Brief, f.Dir)
 		}
 		ds.Wait = designWait(st)
-		if st.Kind == spec.KindScript {
+		if st.RunsScript() {
 			ds.Runtime = st.Runtime
 		}
 		if st.MaxLoops != nil {

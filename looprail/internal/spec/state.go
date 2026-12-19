@@ -235,6 +235,10 @@ func (v *validator) stateUpdate(s *Step) {
 		return
 	}
 	field := s.Field + ".state_update"
+	if slices.Contains(KindDenies[s.Kind], "state_update") {
+		v.add(field, ruleKindHasNo, article(s.Kind), "state_update")
+		return
+	}
 	if u.Set == nil && u.Append == nil {
 		v.add(field, ruleStateUpdateEmpty, "needs set, append or both")
 	}

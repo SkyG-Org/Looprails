@@ -146,7 +146,7 @@ func exhausted(s *spec.Step, st engine.StepState) bool {
 	if s == nil || s.OnFail == "" || s.MaxLoops == nil || st.Returns < int(*s.MaxLoops) {
 		return false
 	}
-	if isGate(st.Kind) {
+	if spec.IsGate(st.Kind) {
 		return st.Outcome == engine.Rejected
 	}
 	return st.Status == engine.Failed && st.Outcome != engine.Limited
@@ -162,10 +162,6 @@ func earlier(a, b engine.StepState) bool {
 		return true
 	}
 	return a.Finished.Before(*b.Finished)
-}
-
-func isGate(kind string) bool {
-	return kind == spec.KindShellGate || kind == spec.KindAgentGate
 }
 
 // IsAgentStep says whether s is an agent or agent-gate step with an agent.

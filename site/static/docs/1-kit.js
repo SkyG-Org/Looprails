@@ -51,7 +51,7 @@ window.LooprailKit = (function () {
                 '<rect x="3" y="3" width="26" height="26" rx="4" fill="' +
                 f +
                 '"/><path d="M5 3H27Q29 3 29 5V10L3 7V5Q3 3 5 3z" fill="var(--f-cap)"/><circle cx="20" cy="20" r="5" fill="var(--f-eye)"/><circle cx="19.2" cy="20.8" r="2.1" fill="var(--f-pupil)"/>';
-        else if (kind === "shell-gate")
+        else if (kind === "shell-gate" || kind === "script-gate")
             g =
                 '<path d="M6 3H26Q29 3 29 6V16C29 23 21 26 16 29C11 26 3 23 3 16V6Q3 3 6 3z" fill="' +
                 f +

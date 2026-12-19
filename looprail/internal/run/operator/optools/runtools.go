@@ -109,7 +109,7 @@ func viewStep(st engine.StepState, notes map[string]string, now time.Time) stepV
 		Error: text.ClipBytes(st.Error, 2000, text.CutBytes), Retry: st.Retry, Returns: st.Returns, Failover: st.Failover,
 		Started: st.Started, Finished: st.Finished, Model: st.Model, Tokens: st.Tokens, Waiting: st.Waiting,
 		Note: notes[st.Name], LooprailOf: st.Kind == spec.KindLooprail}
-	if st.Kind == spec.KindShellGate || st.Kind == spec.KindAgentGate {
+	if spec.IsGate(st.Kind) {
 		v.Accepted = &st.Accepted
 	}
 	if st.Started != nil {

@@ -1,10 +1,10 @@
-`runtime = "starlark"` runs a [script step](#script-steps)'s script inside looprail, with no process and nothing to install. It is a builtin runtime, so a [`[runtimes.<name>]`](#runtimes) table cannot take its name. The script is written in [Starlark](https://github.com/bazelbuild/starlark/blob/master/spec.md), a small dialect of Python.
+`runtime = "starlark"` runs the script of a [script step](#script-steps) or a [script-gate](#script-gate-steps) inside looprail, with no process and nothing to install. It is a builtin runtime, so a [`[runtimes.<name>]`](#runtimes) table cannot take its name. The script is written in [Starlark](https://github.com/bazelbuild/starlark/blob/master/spec.md), a small dialect of Python.
 
 ## The script's contract
 
 - **Main.** The script defines `def main(input):` at its top level, with one parameter. Its top-level code runs first, with fresh globals on every attempt.
 - **Input.** `main` receives the step's rendered `input` as its one argument: an object is a `dict`, an array a `list`, and a whole number an `int`.
-- **Result.** `main` returns the step's result, which must be JSON-safe: `None`, a `bool`, an `int`, a finite `float`, a `str`, a `list` or `tuple` of them, or a `dict` with `str` keys holding them. Any other value, such as a function or a `set`, fails the step. The result follows the [script step](#script-steps)'s rules on `outputs`.
+- **Result.** `main` returns the step's result, which must be JSON-safe: `None`, a `bool`, an `int`, a finite `float`, a `str`, a `list` or `tuple` of them, or a `dict` with `str` keys holding them. Any other value, such as a function or a `set`, fails the step. The result follows the [script step](#script-steps)'s rules on `outputs`. On a script-gate, `main` returns `True` to pass or `False` to reject, and any other value is an error.
 - **Print.** What `print` writes goes to the step run's `output.log`, which the step shows as its log, and never into the result.
 - **Nothing outside.** The script reaches only the language's built-ins. No module is registered and `load` is refused, so it reaches no file, network, clock or environment variable. Its data arrives only as `input`.
 

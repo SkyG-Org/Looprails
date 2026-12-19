@@ -103,6 +103,8 @@ var SinceTable = sinceByLRP(map[string]map[int][]string{"0.1.0": {
 	},
 }, "1.2.7": {
 	47: {KindPlace(KindScript), "step.runtime", "step.script", "step.file", "runtimes", "runtime.command", "limits.script"},
+}, "1.2.8": {
+	48: {KindPlace(KindScriptGate)},
 }})
 
 // sinceByLRP turns the places each LRP brought in, by the spec version

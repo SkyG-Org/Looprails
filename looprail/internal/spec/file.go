@@ -39,9 +39,28 @@ const (
 	KindLooprail      = "looprail"
 	KindWait          = "wait"
 	KindScript        = "script"
+	KindScriptGate    = "script-gate"
 )
 
-var Kinds = []string{KindAgent, KindShell, KindAgentGate, KindShellGate, KindDecisionModel, KindHuman, KindAPI, KindMCP, KindLooprail, KindWait, KindScript}
+var Kinds = []string{KindAgent, KindShell, KindAgentGate, KindShellGate, KindDecisionModel, KindHuman, KindAPI, KindMCP, KindLooprail, KindWait, KindScript, KindScriptGate}
+
+// IsGate tells whether a step of kind passes or rejects, and so has
+// accepted: a shell-gate, an agent-gate or a script-gate.
+func IsGate(kind string) bool {
+	return kind == KindShellGate || kind == KindAgentGate || kind == KindScriptGate
+}
+
+// IsScript tells whether a step of kind runs a script through a runtime: a
+// script or a script-gate step.
+func IsScript(kind string) bool {
+	return kind == KindScript || kind == KindScriptGate
+}
+
+// RunsScript tells whether the step runs a script through a runtime: a
+// script or a script-gate step.
+func (s *Step) RunsScript() bool {
+	return IsScript(s.Kind)
+}
 
 // Methods are the HTTP methods an api step may use.
 var Methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
@@ -880,9 +899,9 @@ func decodeError(err error, fromJSON bool) error {
 	return Errors{at(key, ruleTOMLType, "line "+m[1]+": "+plainTOML(m[3]))}
 }
 
-// decodeInputs decodes each step's input by its kind: a script step's as
-// any value, and any other's as a human step's input, so that one keeps the
-// decoder's own errors and unknown keys.
+// decodeInputs decodes each step's input by its kind: a script or
+// script-gate step's as any value, and any other's as a human step's input,
+// so that one keeps the decoder's own errors and unknown keys.
 func decodeInputs(md toml.MetaData, raw *rawFile) error {
 	for _, name := range sortedKeys(raw.Step) {
 		for _, s := range raw.Step[name] {
@@ -890,7 +909,7 @@ func decodeInputs(md toml.MetaData, raw *rawFile) error {
 				continue
 			}
 			s.hasInput = true
-			if s.Kind == KindScript {
+			if IsScript(s.Kind) {
 				if err := md.PrimitiveDecode(s.RawInput, &s.ScriptInput); err != nil {
 					return err
 				}
@@ -906,13 +925,13 @@ func decodeInputs(md toml.MetaData, raw *rawFile) error {
 	return nil
 }
 
-// scriptSteps names the script steps of the file, whose input holds any
-// value.
+// scriptSteps names the script and script-gate steps of the file, whose
+// input holds any value.
 func scriptSteps(raw *rawFile) map[string]bool {
 	out := map[string]bool{}
 	for name, elems := range raw.Step {
 		for _, s := range elems {
-			if s != nil && s.Kind == KindScript {
+			if s != nil && IsScript(s.Kind) {
 				out[name] = true
 			}
 		}
