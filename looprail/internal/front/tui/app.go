@@ -636,7 +636,7 @@ func (a *app) View() string {
 	var body []string
 	switch a.overlay {
 	case overlayKeys:
-		sheet := a.sheet()
+		sheet := a.sheet(width)
 		a.top = min(a.top, max(len(sheet)-room, 0))
 		body = cutLines(sheet[a.top:], width)
 	case overlayActions:

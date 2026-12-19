@@ -10,6 +10,7 @@ import (
 
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
 // action is one thing a person can do outside the box of what the run
@@ -302,12 +303,12 @@ func fitKeeping(hints []string, kept map[string]bool, end string, width int) str
 	}
 }
 
-// sheet is the key sheet: the box's keys, then every key of the table by
-// where it applies.
-func (a *app) sheet() []string {
+// sheet is the key sheet, laid out to width: the box's keys, then every
+// key of the table by where it applies.
+func (a *app) sheet(width int) []string {
 	lines := []string{titleStyle.Render("Every key"), "", faint.Render("When the run asks something, its box takes the keys:")}
 	for _, k := range boxKeys {
-		lines = append(lines, fmt.Sprintf("  %-14s %s", k[0], k[1]))
+		lines = append(lines, keyRow(k[0], k[1], width)...)
 	}
 	acts := a.actions()
 	for _, where := range whereOrder {
@@ -320,16 +321,35 @@ func (a *app) sheet() []string {
 			for _, k := range act.keys {
 				keys = append(keys, keyText(k))
 			}
-			lines = append(lines, fmt.Sprintf("  %-14s %s", strings.Join(keys, " "), act.name))
+			lines = append(lines, keyRow(strings.Join(keys, " "), act.name, width)...)
 		}
 	}
-	lines = append(lines, markLines()...)
-	return append(lines, "", faint.Render("ctrl+p lists every action that applies here, those with no key among them."))
+	lines = append(lines, markLines(width)...)
+	lines = append(lines, "")
+	for _, l := range ui.Wrap("ctrl+p lists every action that applies here, those with no key among them.", width) {
+		lines = append(lines, faint.Render(l))
+	}
+	return lines
 }
 
-// markLines are what the key sheet says of the marks: each state's mark
-// and, with emoji, each kind's emoji and the screen's other emoji.
-func markLines() []string {
+// keyRow is a line of the key sheet, keys and what they do, the words
+// wrapped to width beside the keys' column.
+func keyRow(keys, does string, width int) []string {
+	const column = 17
+	var out []string
+	for i, l := range ui.Wrap(does, max(width-column, 20)) {
+		if i > 0 {
+			keys = ""
+		}
+		out = append(out, fmt.Sprintf("  %-14s %s", keys, l))
+	}
+	return out
+}
+
+// markLines are what the key sheet says of the marks, laid out to width:
+// each state's mark and, with emoji, each kind's emoji, the gate kinds'
+// once, and the screen's other emoji.
+func markLines(width int) []string {
 	var states, kinds, others [][2]string
 	for _, s := range []string{runmodel.Passed, runmodel.Running, runmodel.Failed, runmodel.Asking, runmodel.Pending, runmodel.Waiting, runmodel.Skipped} {
 		m := stepMarks[s]
@@ -338,14 +358,18 @@ func markLines() []string {
 		}
 		states = append(states, [2]string{m, stepWords[s]})
 	}
-	lines := append([]string{"", faint.Render("The marks of a step's state:")}, markRows(states)...)
+	lines := append([]string{"", faint.Render("The marks of a step's state:")}, markRows(states, width)...)
 	if !emoji {
 		return lines
 	}
-	for _, k := range []string{"agent", "shell", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "script"} {
+	gate := false
+	for _, k := range spec.Kinds {
 		name := strings.ReplaceAll(k, "-", " ")
-		if k == "agent-gate" {
-			name = "gate"
+		if strings.HasSuffix(k, "-gate") {
+			if gate {
+				continue
+			}
+			gate, name = true, "gate"
 		}
 		kinds = append(kinds, [2]string{ui.KindEmoji(k), name})
 	}
@@ -356,17 +380,22 @@ func markLines() []string {
 		others = append(others, [2]string{o.s.Emoji, o.word})
 	}
 	lines = append(lines, "", faint.Render("The kind of a step, before its name:"))
-	lines = append(lines, markRows(kinds)...)
+	lines = append(lines, markRows(kinds, width)...)
 	lines = append(lines, "", faint.Render("And:"))
-	return append(lines, markRows(others)...)
+	return append(lines, markRows(others, width)...)
 }
 
-// markRows lays marks and their words out three to a line.
-func markRows(marks [][2]string) []string {
+// markEntry is the cells a mark and its word take in a row of markRows.
+const markEntry = 22
+
+// markRows lays marks and their words out as many to a line as width
+// holds, one at least and three at most.
+func markRows(marks [][2]string, width int) []string {
+	per := max(1, min(3, (width-1)/markEntry))
 	var out []string
-	for i := 0; i < len(marks); i += 3 {
+	for i := 0; i < len(marks); i += per {
 		row := " "
-		for _, m := range marks[i:min(i+3, len(marks))] {
+		for _, m := range marks[i:min(i+per, len(marks))] {
 			row += fmt.Sprintf(" %s %-18s", m[0], m[1])
 		}
 		out = append(out, strings.TrimRight(row, " "))

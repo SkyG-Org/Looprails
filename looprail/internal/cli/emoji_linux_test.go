@@ -12,15 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 )
 
 // At a terminal with emoji forced on, a command's own lines draw them, but
 // its JSON and the --std protocol hold none: emoji are presentation only.
 func TestJSONAndStdHoldNoEmojiAtATerminal(t *testing.T) {
-	master, tty := openTestPTY(t)
+	master, tty := ptytest.Open(t)
 	shown := drainPTY(t, master, tty)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("LOOPRAIL_EMOJI", "1")
@@ -112,31 +111,4 @@ func drainPTY(t *testing.T, master, tty *os.File) func(marker string) string {
 			}
 		}
 	}
-}
-
-// openTestPTY opens a pseudo-terminal and returns its controlling end and
-// its terminal end. It skips the test when the system has none.
-func openTestPTY(t *testing.T) (master, tty *os.File) {
-	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal: %v", err)
-	}
-	fd := int(master.Fd())
-	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
-	}
-	n, err := unix.IoctlGetUint32(fd, unix.TIOCGPTN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tty, err = os.OpenFile("/dev/pts/"+strconv.Itoa(int(n)), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		tty.Close()
-		master.Close()
-	})
-	return master, tty
 }

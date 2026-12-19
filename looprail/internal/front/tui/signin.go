@@ -26,8 +26,7 @@ import (
 func SignIn(ctx context.Context, title string, in io.Reader, out io.Writer, open func(context.Context, mcpauth.Asker) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	detectBackground(out)
-	decideColour(out)
+	decideLook(out)
 	m := &signIn{title: title, pane: newRequestsPane()}
 	m.pane.cancel = "Cancel"
 	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen())

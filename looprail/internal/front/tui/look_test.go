@@ -15,6 +15,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
@@ -64,6 +66,39 @@ func TestTheScreenDrawsInThePalette(t *testing.T) {
 						t.Errorf("%s: the steps' kinds are drawn: %v:\n%s", name, has, plain(screen))
 					}
 				}
+			}
+		}
+	}
+}
+
+// With emoji, at 60 and at 100 columns, every line of the key sheet fits
+// the width, and the sheet holds whole each state's, each kind's and each
+// other symbol's emoji beside its word.
+func TestTheKeySheetListsEveryEmojiAtSixtyColumns(t *testing.T) {
+	want := []string{"🎉 the run passed", "🚀 starting", "🔭 the operator", "🔑 sign-in", "🛑 cannot be undone", "❗ notice"}
+	for _, s := range []string{runmodel.Passed, runmodel.Running, runmodel.Failed, runmodel.Asking, runmodel.Pending, runmodel.Waiting, runmodel.Skipped} {
+		want = append(want, term.Mark(s, true)+" "+stepWords[s])
+	}
+	for _, k := range spec.Kinds {
+		name := strings.ReplaceAll(k, "-", " ")
+		if strings.HasSuffix(k, "-gate") {
+			name = "gate"
+		}
+		want = append(want, ui.KindEmoji(k)+" "+name)
+	}
+	for _, width := range []int{60, 100} {
+		r := replay(t, panes, liveEvents, tea.WindowSizeMsg{Width: width, Height: 30})
+		lookUnder(t, termenv.TrueColor, true, true)
+		sheet := r.a.sheet(width)
+		for _, l := range sheet {
+			if w := lipgloss.Width(l); w > width {
+				t.Errorf("%d columns: a line of the key sheet is %d cells: %q", width, w, plain(l))
+			}
+		}
+		text := plain(strings.Join(sheet, "\n"))
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%d columns: the key sheet does not hold %q:\n%s", width, w, text)
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/agent/acptest"
+	"github.com/SkyG-Org/Looprail/looprail/internal/ptytest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/kinds"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
@@ -68,8 +70,10 @@ tool = "ping"
 
 	argv := append(selfCommand(t), "run", "--tui", "--yes", "--dir", runDir, path)
 	cmd := exec.Command(argv[0], argv[1:]...)
-	// The run is followed in the terminal UI, which needs a terminal.
-	pty := openPTY(t)
+	// The run is followed in the terminal UI, which needs a terminal. What
+	// it draws is dropped, so it never blocks on a full terminal.
+	master, pty := ptytest.Open(t)
+	go io.Copy(io.Discard, master)
 	cmd.Stdin, cmd.Stdout = pty, pty
 	var stderr lockedBuffer
 	cmd.Stderr = &stderr
