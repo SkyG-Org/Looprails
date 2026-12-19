@@ -81,3 +81,40 @@ func TestTheLookIsSavedUnderWeb(t *testing.T) {
 		t.Errorf("a file that does not load: %+v %v", got, err)
 	}
 }
+
+// tui.emoji takes auto, on or off, auto by default and for a file that
+// sets none; LOOPRAIL_EMOJI=1 or 0 outranks it as on or off.
+func TestEmojiIsAutoOnOrOff(t *testing.T) {
+	k, ok := Lookup(KeyEmoji)
+	if !ok || k.Default != "auto" || k.Env != EnvEmoji {
+		t.Fatalf("%s is %+v", KeyEmoji, k)
+	}
+	if _, err := k.Parse("sometimes"); err == nil {
+		t.Error("tui.emoji takes sometimes")
+	}
+	home := t.TempDir()
+	if got := EmojiMode(home); got != "auto" {
+		t.Errorf("with no file tui.emoji is %s", got)
+	}
+	if _, err := Update(home, func(e *Editor) error { return e.Set(KeyEmoji, "off") }); err != nil {
+		t.Fatal(err)
+	}
+	if got := EmojiMode(home); got != "off" {
+		t.Errorf("the file sets off, tui.emoji is %s", got)
+	}
+	f, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for env, want := range map[string]string{"1": "on", "0": "off", "": "off"} {
+		s := f.Setting(k, Environment{Getenv: func(name string) string {
+			if name == EnvEmoji {
+				return env
+			}
+			return ""
+		}})
+		if s.Value != want {
+			t.Errorf("LOOPRAIL_EMOJI=%q: tui.emoji is %v from %v, want %s", env, s.Value, s.Source, want)
+		}
+	}
+}

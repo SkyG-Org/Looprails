@@ -7,7 +7,7 @@ Tired of agents skipping steps, babysitting CI, or ignoring failed checks? Loopr
 [![ci](https://github.com/SkyG-Org/LoopRail/actions/workflows/main-checks.yml/badge.svg)](https://github.com/SkyG-Org/LoopRail/actions/workflows/main-checks.yml)
 ![Latest Release](https://img.shields.io/github/v/release/SkyG-Org/LoopRail?display_name=tag&label=Latest)
 
-**Docs: [looprails.skyg.ca](https://looprails.skyg.ca)**
+**Docs: [looprails.io](https://looprails.io)**
 
 ## Summary
 
@@ -26,10 +26,10 @@ The file spec is human and agent readable. You don't need a PHD to understand wh
 On Linux or Apple silicon macOS:
 
 ```sh
-curl -fsSL https://looprails.skyg.ca/install.sh | sh
+curl -fsSL https://looprails.io/install.sh | sh
 ```
 
-Then read the [docs](https://looprails.skyg.ca) for your first looprail, and the [spec](https://looprails.skyg.ca/guide/) for the file format, the commands and the glossary.
+Then read the [docs](https://looprails.io) for your first looprail, and the [spec](https://looprails.io/guide/) for the file format, the commands and the glossary.
 
 ## Contributing
 

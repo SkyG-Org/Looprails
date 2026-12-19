@@ -31,5 +31,6 @@ func Runners() map[string]engine.Runner {
 		spec.KindLooprail:      NotImplemented{What: "running another looprail"},
 		spec.KindWait:          Wait{},
 		spec.KindScript:        Script{},
+		spec.KindScriptGate:    Script{},
 	}
 }

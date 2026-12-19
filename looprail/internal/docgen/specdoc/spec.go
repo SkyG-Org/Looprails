@@ -25,7 +25,7 @@ const (
 // resource ResourceURI/<name>.
 const ResourceURI = "looprail://spec"
 
-var schemaID = fmt.Sprintf("https://looprails.skyg.ca/looprail-%d.schema.json", spec.Current().Major)
+var schemaID = fmt.Sprintf("https://looprails.io/looprail-%d.schema.json", spec.Current().Major)
 
 func newModel() (*model, error) {
 	return build(spec.Schema(), fields, tables)
@@ -67,7 +67,7 @@ func (m *model) schema() ([]byte, error) {
 	return encode(s)
 }
 
-// inputByKind lets a step's input hold any value, as a script step's does,
+// inputByKind lets a step's input hold any value, as a script or script-gate step's does,
 // and has a step of any other kind hold the human input it decodes as.
 func inputByKind(step map[string]any) {
 	input := step["properties"].(map[string]any)["input"].(map[string]any)

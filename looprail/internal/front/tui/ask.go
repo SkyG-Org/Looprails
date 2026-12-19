@@ -145,7 +145,7 @@ func newAgentAsk(r *runmodel.Request) *agentAsk {
 	for _, o := range r.Options {
 		q.Options = append(q.Options, askhuman.Option{ID: o.ID, Label: o.Label, Description: o.Description, Group: o.Group, Selected: o.Selected})
 	}
-	path := textinput.New()
+	path := newTextinput()
 	path.Prompt = "> "
 	path.Cursor.SetMode(cursor.CursorStatic)
 	a := &agentAsk{shape: askShape(r), q: q, agent: isAgent(r), order: optionOrder(r.Options), picked: make([]bool, len(r.Options)), bad: map[string]string{}, path: path}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"io"
 	"os"
 	"os/exec"
@@ -669,7 +670,7 @@ func TestConfigViewChangesAndUnsets(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.cfg = f
-	v := newConfigView(c, "global_limits.agent", false)
+	v := newConfigView(c, "global_limits.agent", ui.Decision{})
 	if s, _ := v.current(); s.Key.Name != "global_limits.agent" {
 		t.Fatalf("opened at %s", s.Key.Name)
 	}
@@ -703,7 +704,7 @@ func TestConfigViewChangesAndUnsets(t *testing.T) {
 	if out := v.View(); !strings.Contains(out, "update.check") || strings.Contains(out, "\x1b") || !strings.Contains(out, "> update.check") {
 		t.Errorf("the plain view:\n%s", out)
 	}
-	if out := newConfigView(c, "", true).View(); !strings.Contains(out, "\x1b[") || !strings.Contains(out, "○") {
+	if out := newConfigView(c, "", ui.Decision{Color: true}).View(); !strings.Contains(out, "\x1b[") || !strings.Contains(out, "○") {
 		t.Errorf("the colored view:\n%s", out)
 	}
 }
@@ -711,7 +712,7 @@ func TestConfigViewChangesAndUnsets(t *testing.T) {
 func TestConfigViewOnAManagedFile(t *testing.T) {
 	t.Parallel()
 	c := &configRun{cfg: &userconfig.File{Managed: true}}
-	v := newConfigView(c, "", false)
+	v := newConfigView(c, "", ui.Decision{})
 	written := false
 	v.write = func(func(*userconfig.Editor) error) error { written = true; return nil }
 	for _, k := range []string{"enter", "u", "e"} {

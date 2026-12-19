@@ -72,7 +72,7 @@ func (s *Step) LimitKey() string {
 	switch s.Kind {
 	case KindShell, KindShellGate:
 		return "shell"
-	case KindScript:
+	case KindScript, KindScriptGate:
 		return "script"
 	}
 	return ""

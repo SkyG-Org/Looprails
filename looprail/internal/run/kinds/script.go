@@ -30,7 +30,9 @@ import (
 // the rendered input as one JSON value on its stdin, and reads its stdout,
 // up to maxStdout, as one JSON value, the result. The command's stderr goes
 // to the step's output.log, and so does the start of its stdout when the
-// result is rejected. Each attempt runs the command again, as a shell
+// result is refused, as no JSON value or one that fails the outputs. A
+// script-gate (LRP-0048) reads its result as its verdict, on every
+// runtime, as scriptVerdict says. Each attempt runs the command again, as a shell
 // step's retry runs its commands.
 type Script struct {
 	// grace is how long a timed-out command's process group has between
@@ -173,24 +175,31 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	stop.ended()
 	group.Release()
 	code, failure, text := r.ended(ctx, a, stop, err)
+	var v scriptOutcome
+	if failure == "" {
+		if stdout.over {
+			err = fmt.Errorf("printed more than %d MiB; a script prints one JSON value, its result", maxStdout>>20)
+		} else {
+			v, err = scriptVerdict(t.Step, stdout.buf.Bytes(), "printed")
+		}
+		if v.rejected {
+			text = engine.Rejected
+		}
+	}
 	t.Log.Write(logs.Entry{Source: logs.SourceShell, Kind: logs.KindResult, Block: block, Text: text, Data: logs.ShellResultData{Exit: code, Attempt: a.logged()}})
 	if failure != "" {
 		r.keepOutput(start, a)
 		return engine.Result{Err: &engine.CommandError{Msg: failure, Output: end.String(), Log: t.Log.Dir()}}, true
 	}
-	var value any
-	if stdout.over {
-		err = fmt.Errorf("printed more than %d MiB; a script prints one JSON value, its result", maxStdout>>20)
-	} else if value, err = scriptResult(stdout.buf.Bytes()); err == nil {
-		var outputs map[string]any
-		if outputs, err = scriptOutputs(t.Step, value, "printed"); err == nil {
-			return engine.Result{Outputs: outputs}, false
-		}
+	if err == nil {
+		return v.result(), false
 	}
-	r.showStdout(stdout.buf.Bytes())
+	if !v.rejected {
+		r.showStdout(stdout.buf.Bytes())
+	}
 	fmt.Fprintf(r.log, "looprail: %v\n", err)
 	r.keepOutput(start, a)
-	return engine.Result{Err: &engine.CommandError{Msg: fmt.Sprintf("the runtime's command (%s) %v", line, err), Output: end.String(), Log: t.Log.Dir()}}, true
+	return engine.Result{Err: &engine.CommandError{Msg: fmt.Sprintf("the runtime's command (%s) %v", line, err), Output: end.String(), Log: t.Log.Dir()}, Rejected: v.rejected}, true
 }
 
 // ended says how the command ended: its exit code, what failed, "" when it
@@ -290,6 +299,46 @@ func scriptResult(out []byte) (any, error) {
 		return nil, fmt.Errorf("printed text that is not JSON after its JSON value: %v", err)
 	}
 	return spec.Normalize(v), nil
+}
+
+// scriptOutcome is what one attempt's result makes of its step: the
+// outputs of a script step, or whether a script-gate passed or rejected.
+type scriptOutcome struct {
+	outputs map[string]any
+	// gate is set on a script-gate, which passed when rejected is not.
+	gate, rejected bool
+}
+
+// result is the step's result once its attempt gave no error.
+func (v scriptOutcome) result() engine.Result {
+	return engine.Result{Outputs: v.outputs, Accepted: v.gate}
+}
+
+// scriptVerdict reads a script's standard output, out, as its step's
+// result, the same way on every runtime, builtin or external. A script
+// step checks it against the outputs it declares, as scriptOutputs says. A
+// script-gate (LRP-0048) passes on true and rejects on false: a rejection
+// gives an error, "<gave> false", with the outcome's rejected set. Any
+// other value is an error, not a rejection, as is out when it is not one
+// JSON value. gave says how the script gave its result, as printed or
+// returned.
+func scriptVerdict(s *spec.Step, out []byte, gave string) (scriptOutcome, error) {
+	value, err := scriptResult(out)
+	if err != nil {
+		return scriptOutcome{}, err
+	}
+	if s.Kind != spec.KindScriptGate {
+		outputs, err := scriptOutputs(s, value, gave)
+		return scriptOutcome{outputs: outputs}, err
+	}
+	pass, ok := value.(bool)
+	switch {
+	case !ok:
+		return scriptOutcome{}, fmt.Errorf("%s %s, not true or false; a script-gate's script gives one JSON boolean", gave, jsonKind(value))
+	case !pass:
+		return scriptOutcome{gate: true, rejected: true}, fmt.Errorf("%s false", gave)
+	}
+	return scriptOutcome{gate: true}, nil
 }
 
 // scriptOutputs checks a script's result against the outputs its step

@@ -302,7 +302,7 @@ func stepData(ev engine.Event) logs.StepData {
 		Started: ev.Started, Finished: ev.Finished, Model: ev.Model, Brief: ev.Brief, Input: ev.Input, Output: ev.Output,
 		Waiting: ev.Waiting, Retry: ev.Retry, Feedback: ev.Feedback,
 		Changes: ev.Changes, RunChanges: ev.Run, Tokens: ev.Tokens}
-	if ev.Kind == spec.KindShellGate || ev.Kind == spec.KindAgentGate {
+	if spec.IsGate(ev.Kind) {
 		d.Accepted = &ev.Accepted
 	}
 	return d

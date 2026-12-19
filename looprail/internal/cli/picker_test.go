@@ -23,7 +23,7 @@ func TestPickerMovesAndPicks(t *testing.T) {
 		{Run: "x-bb", Looprail: "x"},
 		{Run: "x-cc", Looprail: "x"},
 	}
-	p := newPicker(runs, ".", false)
+	p := newPicker(runs, ".", ui.Decision{})
 	view := p.View()
 	header, _ := runsTable(runs, ".", &ui.Out{})
 	if !strings.Contains(view, "  "+header.text()) || !strings.Contains(view, "> x-aa") || !strings.Contains(view, "> ") {
@@ -47,7 +47,7 @@ func TestPickerScrollsToTheSelectedRun(t *testing.T) {
 	for _, n := range []string{"x-1", "x-2", "x-3", "x-4", "x-5"} {
 		runs = append(runs, runInfo{Run: n, Looprail: "x", Inputs: map[string]any{"a": 1, "b": 2}})
 	}
-	m, _ := newPicker(runs, ".", false).Update(tea.WindowSizeMsg{Width: 200, Height: pickerChrome + 4})
+	m, _ := newPicker(runs, ".", ui.Decision{}).Update(tea.WindowSizeMsg{Width: 200, Height: pickerChrome + 4})
 	p := press(m.(picker), tea.KeyDown, tea.KeyDown, tea.KeyDown)
 	view := p.View()
 	if !strings.Contains(view, "> x-4") || strings.Contains(view, "x-1") || strings.Count(view, "\n") > pickerChrome+3 {

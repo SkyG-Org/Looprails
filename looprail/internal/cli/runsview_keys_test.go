@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"io"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ func keysView(t *testing.T, project string) runsView {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("runs %+v, %v", runs, err)
 	}
-	m := newRunsView(project, runs, false, noStop)
+	m := newRunsView(project, runs, ui.Decision{}, noStop)
 	if m.Init() != nil {
 		t.Error("the runs view starts with a command")
 	}

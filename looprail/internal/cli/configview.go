@@ -40,8 +40,8 @@ type configView struct {
 	write func(func(*userconfig.Editor) error) error
 }
 
-func newConfigView(c *configRun, at string, color bool) configView {
-	v := configView{out: &ui.Out{Color: color}, readOnly: c.cfg.Managed, title: c.cfg.Shown}
+func newConfigView(c *configRun, at string, look ui.Decision) configView {
+	v := configView{out: look.On(nil), readOnly: c.cfg.Managed, title: c.cfg.Shown}
 	if v.title == "" {
 		v.title = userconfig.ShownPath
 	}
@@ -73,7 +73,7 @@ func newConfigView(c *configRun, at string, color bool) configView {
 // browseConfig runs the view until a person quits, opening the file in
 // $EDITOR and coming back when they press e.
 func browseConfig(c *configRun, at string, in, out *os.File) int {
-	v := newConfigView(c, at, ui.New(out, c.env.get).Color)
+	v := newConfigView(c, at, ui.NewScreen(out, c.env.get).Look())
 	for {
 		final, err := tea.NewProgram(v, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen()).Run()
 		if err != nil {
@@ -324,11 +324,11 @@ func settingMark(o *ui.Out, s userconfig.Setting) string {
 	}
 	switch s.Source.Kind {
 	case userconfig.SourceFile, userconfig.SourceLegacy:
-		return o.Paint(ui.Good, ui.Pass.Glyph) + " "
+		return o.Paint(ui.Success, ui.Pass.Glyph) + " "
 	case userconfig.SourceDefault:
 		return o.Faint(ui.Skip.Glyph) + " "
 	}
-	return o.Paint(ui.News, ui.Newer.Glyph) + " "
+	return o.Paint(ui.Active, ui.Newer.Glyph) + " "
 }
 
 func (v configView) View() string {

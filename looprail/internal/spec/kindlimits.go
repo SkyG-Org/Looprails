@@ -40,7 +40,7 @@ func (s *Step) KindLimit() string {
 		return KindLimitMCP
 	case KindAPI, KindDecisionModel:
 		return KindLimitAPI
-	case KindScript:
+	case KindScript, KindScriptGate:
 		return KindLimitScript
 	}
 	return ""
@@ -69,7 +69,7 @@ func (s *Step) StartsProcess() bool {
 	switch s.Kind {
 	case KindShell, KindShellGate, KindAgent, KindAgentGate, KindMCP:
 		return true
-	case KindScript:
+	case KindScript, KindScriptGate:
 		return !BuiltinRuntime(s.Runtime)
 	}
 	return false

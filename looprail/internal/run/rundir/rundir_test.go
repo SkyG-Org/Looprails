@@ -827,3 +827,27 @@ func TestAPersonsTitleWinsOverTheOperatorsInANestedName(t *testing.T) {
 		t.Errorf("with a person's title over the operator's, the titled runs are %+v", got)
 	}
 }
+
+// A script-gate's step record and status say whether it accepted, as a
+// shell-gate's do; a script step's say nothing of it.
+func TestAScriptGateRecordsWhetherItAccepted(t *testing.T) {
+	for _, c := range []struct {
+		kind     string
+		accepted bool
+		record   bool
+		status   string
+	}{
+		{spec.KindScriptGate, true, true, "yes"},
+		{spec.KindScriptGate, false, true, "no"},
+		{spec.KindShellGate, false, true, "no"},
+		{spec.KindScript, true, false, "-"},
+	} {
+		d := stepData(engine.Event{Kind: c.kind, Accepted: c.accepted})
+		if (d.Accepted != nil) != c.record || d.Accepted != nil && *d.Accepted != c.accepted {
+			t.Errorf("%s accepted %v: the record's accepted %v", c.kind, c.accepted, d.Accepted)
+		}
+		if got := accepted(engine.StepState{Kind: c.kind, Accepted: c.accepted}); got != c.status {
+			t.Errorf("%s accepted %v: status %q, want %q", c.kind, c.accepted, got, c.status)
+		}
+	}
+}

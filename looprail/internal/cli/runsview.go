@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/engine"
@@ -20,7 +21,7 @@ import (
 // browseRuns shows the runs on screen, and then resumes or follows the run
 // picked there, if any.
 func browseRuns(ctx context.Context, env environ, project string, runs []runInfo, in, out *os.File, stderr io.Writer) int {
-	m := newRunsView(project, runs, ui.Decide(true, env.get).Color, rundir.Stop)
+	m := newRunsView(project, runs, ui.NewScreen(out, env.get).Look(), rundir.Stop)
 	final, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen()).Run()
 	if err != nil {
 		ui.New(stderr, env.get).Error(err.Error())
@@ -151,8 +152,8 @@ func runsHelp(o *ui.Out) string {
 	return keyHelp(o, "↑/↓ move", "/ search", "n/N next", "f filter", "s/S sort", "u update", "enter open", "q quit")
 }
 
-func newRunsView(project string, runs []runInfo, color bool, stop func(dir string) error) runsView {
-	m := runsView{project: project, out: &ui.Out{W: io.Discard, Color: color}, stop: stop, desc: runSorts[0].desc}
+func newRunsView(project string, runs []runInfo, look ui.Decision, stop func(dir string) error) runsView {
+	m := runsView{project: project, out: look.On(io.Discard), stop: stop, desc: runSorts[0].desc}
 	m.setRuns(runs)
 	return m
 }
@@ -189,7 +190,7 @@ func (m *runsView) show() {
 		}
 	}
 	m.runs = shown
-	m.list = newPicker(shown, m.project, m.out.Color)
+	m.list = newPicker(shown, m.project, m.out.Look())
 	m.list.title, m.list.help = m.title(), runsHelp(m.out)
 	m.list.sel, m.list.height, m.list.find = sel, old.height, old.find
 	m.list.find.typing, m.list.find.note = false, ""
@@ -446,9 +447,9 @@ func (m runsView) detailView() string {
 	row("looprail", d.info.Looprail)
 	row("file", dash(d.info.File))
 	row("project", dash(d.info.Project))
-	row("state", drawn(stateDraw(o, d.info.State), d.info.State))
+	row("state", o.EmojiOf(runSymbol(d.info.State))+drawn(stateDraw(o, d.info.State), d.info.State))
 	if d.live {
-		row("live", o.Paint(ui.Good, "yes, a looprail process is running it"))
+		row("live", o.Paint(ui.Success, "yes, a looprail process is running it"))
 	} else {
 		row("live", "no")
 	}
@@ -471,14 +472,18 @@ func (m runsView) detailView() string {
 		width = max(width, len([]rune(s.Name)))
 	}
 	for _, s := range d.st.Steps {
-		fmt.Fprintf(&b, "  %s%s  %s\n", s.Name, strings.Repeat(" ", width-len([]rune(s.Name))), drawn(stepDraw(o, s.Status), s.Status))
+		mark := ""
+		if o.Emoji {
+			mark = term.Mark(s.Status, true) + " "
+		}
+		fmt.Fprintf(&b, "  %s%s  %s%s\n", s.Name, strings.Repeat(" ", width-len([]rune(s.Name))), mark, drawn(stepDraw(o, s.Status), s.Status))
 	}
 	if len(d.st.Steps) == 0 {
 		b.WriteString("  " + o.Faint("none yet") + "\n")
 	}
 	b.WriteString("\n")
 	if m.confirm {
-		b.WriteString(o.Bold(o.Paint(ui.Bad, "Delete "+d.info.Run+" and its folder? y/n")) + "\n")
+		b.WriteString(o.Bold(o.Paint(ui.Failure, "Delete "+d.info.Run+" and its folder? y/n")) + "\n")
 		return b.String()
 	}
 	b.WriteString(m.actionsLine() + "\n")
@@ -521,11 +526,11 @@ func (m runsView) actionsLine() string {
 func stepDraw(o *ui.Out, status string) func(string) string {
 	switch status {
 	case engine.Passed:
-		return painter(o, ui.Good)
+		return painter(o, ui.Success)
 	case engine.Failed:
-		return painter(o, ui.Bad)
+		return painter(o, ui.Failure)
 	case engine.Running:
-		return nil
+		return painter(o, ui.Active)
 	}
 	return o.Faint
 }

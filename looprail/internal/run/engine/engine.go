@@ -212,9 +212,10 @@ type Event struct {
 const OutputLog = "output.log"
 
 // WritesOutputLog says the runs of s keep an OutputLog: s is a shell, a
-// shell-gate or a script step, or a wait step on until.command.
+// shell-gate, a script or a script-gate step, or a wait step on
+// until.command.
 func WritesOutputLog(s *spec.Step) bool {
-	return s.Kind == spec.KindShell || s.Kind == spec.KindShellGate || s.Kind == spec.KindScript || s.Kind == spec.KindWait && s.Until.Condition() == spec.UntilCommand
+	return s.Kind == spec.KindShell || s.Kind == spec.KindShellGate || s.RunsScript() || s.Kind == spec.KindWait && s.Until.Condition() == spec.UntilCommand
 }
 
 // Observer hears every change, with a copy of all step states after it.
@@ -796,7 +797,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		Started: e.Started, Finished: e.Finished, Model: e.Model, Brief: e.Brief, Input: e.Input, Output: e.Output, Tokens: e.Tokens,
 		Changes: e.Changes, Run: e.Run, Files: e.Files, Waiting: e.Waiting, Retry: e.Retry, Feedback: e.Feedback, Session: e.Session,
 		Log: e.Log, OutputLog: e.OutputLog}
-	if e.Kind == spec.KindShellGate || e.Kind == spec.KindAgentGate {
+	if spec.IsGate(e.Kind) {
 		out.Accepted = &e.Accepted
 	}
 	return json.Marshal(out)

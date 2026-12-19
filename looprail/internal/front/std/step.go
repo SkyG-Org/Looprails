@@ -144,7 +144,7 @@ func stepEvent(ev engine.Event) events.Step {
 		Started: ev.Started, Finished: ev.Finished, Model: ev.Model, Brief: ev.Brief, Input: ev.Input, Output: ev.Output,
 		Tokens: ev.Tokens, Changes: ev.Changes, Run: ev.Run, Files: ev.Files,
 		Waiting: ev.Waiting, Retry: ev.Retry, Feedback: ev.Feedback, Session: ev.Session, Log: ev.Log, OutputLog: ev.OutputLog, StartState: ev.StartState, Title: ev.Title}
-	if ev.Kind == spec.KindShellGate || ev.Kind == spec.KindAgentGate {
+	if spec.IsGate(ev.Kind) {
 		accepted := ev.Accepted
 		out.Accepted = &accepted
 	}

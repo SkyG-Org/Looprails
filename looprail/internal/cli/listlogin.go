@@ -62,9 +62,9 @@ func (v listView) loginLines(e listEntry, width int) []string {
 		parts = append(parts, part+" "+loginWords[h.Login])
 	}
 	needs := e.Login == catalog.LoginNeeded || e.Login == catalog.LoginMayNeed
-	lead := v.strong(ui.Good, "✓ login ")
+	lead := v.mark(ui.Success, ui.Pass) + v.strong(ui.Success, " login ")
 	if needs {
-		lead = v.strong(ui.Yellow, "! login ")
+		lead = v.mark(ui.Attention, ui.Notice) + v.strong(ui.Attention, " login ")
 	}
 	var out []string
 	for i, l := range wordWrap(strings.Join(parts, " · "), width-8) {
@@ -108,7 +108,7 @@ func (v listView) loginCounts() string {
 
 // loginCount is one count of the title, behind the mark of login.
 func (v listView) loginCount(login, words string) string {
-	return v.out.Faint(" · ") + v.strong(ui.Yellow, loginMarks[login]) + v.out.Paint(ui.Yellow, words)
+	return v.out.Faint(" · ") + v.strong(ui.Attention, loginMarks[login]) + v.out.Paint(ui.Attention, words)
 }
 
 // startLogin starts the sign-in of the selected looprail: in the run form

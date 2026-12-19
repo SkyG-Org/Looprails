@@ -366,7 +366,7 @@ func (p *detailPane) head(st *State, sh shown, f facet) string {
 	if status == runmodel.Waiting {
 		word = pillStyles[runmodel.Waiting].Render(waitWord(wait))
 	}
-	parts := []string{word, titleStyle.Render(name)}
+	parts := []string{stateEmoji(status) + word, kindMark(sh.step.Kind) + titleStyle.Render(name)}
 	if t := spent(f, st.Now); t != "" {
 		parts = append(parts, faint.Render(t))
 	}
@@ -451,7 +451,7 @@ func attemptLines(sh shown, at int) []string {
 		if a.retry > 0 {
 			kind += fmt.Sprintf(" · person's retry %d", a.retry)
 		}
-		line := fmt.Sprintf("Attempt %d  %s  %s", n, kind, pill(a.status))
+		line := fmt.Sprintf("Attempt %d  %s  %s%s", n, kind, stateEmoji(a.status), pill(a.status))
 		if t := spent(a, time.Time{}); t != "" {
 			line += "  " + faint.Render(t)
 		}

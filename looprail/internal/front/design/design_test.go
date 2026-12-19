@@ -341,3 +341,13 @@ until = { signal = true }
 		t.Errorf("got  %s\nwant %s", b, want)
 	}
 }
+
+// The design names a script-gate's runtime, as a script step's.
+func TestTheDesignNamesAScriptGatesRuntime(t *testing.T) {
+	f := &spec.File{Name: "gate", Path: "/w/gate.toml", Dir: "/w", Steps: []*spec.Step{
+		{Name: "budget", Kind: spec.KindScriptGate, Description: "Checks the budget.", Runtime: "jq"},
+	}}
+	if got := Of(f, ".").Steps; len(got) != 1 || got[0].Runtime != "jq" {
+		t.Errorf("the design's steps %+v, want budget on jq", got)
+	}
+}

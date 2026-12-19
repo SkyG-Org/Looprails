@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
@@ -27,12 +28,12 @@ func ValueText(v any) string {
 // of each name and its value on one line, and under it each value the table
 // had to shorten, whole. The table says which: its value ends in "…" and
 // the line under it names the output. Nil when there are none.
-func Outputs(outputs map[string]any, color bool) []string {
+func Outputs(outputs map[string]any, o *ui.Out) []string {
 	if len(outputs) == 0 {
 		return nil
 	}
-	paint := Painter(color)
-	rows := [][]Cell{{{Text: "OUTPUT", Code: Bold}, {Text: "VALUE", Code: Bold}}}
+	paint, k := Painter(o), InksOf(o)
+	rows := [][]Cell{{{Text: "OUTPUT", Code: k.Bold}, {Text: "VALUE", Code: k.Bold}}}
 	var whole []string
 	names := slices.Sorted(maps.Keys(outputs))
 	for _, name := range names {
@@ -44,12 +45,12 @@ func Outputs(outputs map[string]any, color bool) []string {
 				short += text.Ellipsis
 			}
 		}
-		rows = append(rows, []Cell{{Text: name, Code: Cyan}, {Text: short, Code: Green}})
+		rows = append(rows, []Cell{{Text: name, Code: k.Active}, {Text: short, Code: k.Good}})
 	}
-	grid, _ := Grid(rows, color)
-	lines := append([]string{paint(Bold, "  Outputs")}, grid...)
+	grid, _ := Grid(rows, o)
+	lines := append([]string{paint(k.Bold, "  Outputs")}, grid...)
 	for _, name := range whole {
-		lines = append(lines, "", "  "+paint(Cyan, name)+", whole:")
+		lines = append(lines, "", "  "+paint(k.Active, name)+", whole:")
 		for _, l := range strings.Split(strings.TrimRight(ValueText(outputs[name]), "\n"), "\n") {
 			lines = append(lines, "    "+l)
 		}

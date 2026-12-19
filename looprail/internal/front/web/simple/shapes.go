@@ -19,7 +19,7 @@ func mini(kind string, px int) template.HTML {
 	switch kind {
 	case "agent":
 		g = `<rect x="3" y="3" width="26" height="26" rx="4" fill="` + f + `"/><path d="M5 3H27Q29 3 29 5V10L3 7V5Q3 3 5 3z" fill="var(--f-cap)"/><circle cx="20" cy="20" r="5" fill="var(--f-eye)"/><circle cx="19.2" cy="20.8" r="2.1" fill="var(--f-pupil)"/>`
-	case "shell-gate":
+	case "shell-gate", "script-gate":
 		g = `<path d="M6 3H26Q29 3 29 6V16C29 23 21 26 16 29C11 26 3 23 3 16V6Q3 3 6 3z" fill="` + f + `" stroke="color-mix(in srgb, ` + f + ` 55%, var(--ink))" stroke-width="1.5" stroke-linejoin="round"/><path d="M11 14.5l3.5 3.5 6.5-7" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
 	case "looprail":
 		g = `<rect x="3" y="6" width="26" height="20" rx="9" fill="color-mix(in srgb, ` + f + ` 16%, var(--panel))" stroke="` + f + `" stroke-width="2" stroke-dasharray="2.5 4.5" stroke-linecap="round"/><use class="ic" href="#icon-looprail" x="9" y="9" width="14" height="14"/>`

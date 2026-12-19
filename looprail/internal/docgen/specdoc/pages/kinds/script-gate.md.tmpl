@@ -1,0 +1,22 @@
+A script-gate accepts or rejects by the one JSON boolean its script gives.
+
+- **Script.** It runs its script as a [`script`](#script-steps) step does, under the same rules: `runtime`, one of `script` or `file`, read at load, and `input`, which may not reference `env`. A builtin runtime checks the text at load.
+- **Its verdict, on every runtime.**
+  - On [`starlark`](#the-starlark-runtime), `main` returns `True` or `False`.
+  - On [`jq`](#the-jq-runtime), the filter emits `true` or `false`.
+  - On an external [`[runtimes.<name>]`](#runtimes), the command prints `true` or `false` and exits 0.
+- **Accepted.** `true` passes the gate and sets `{{ steps.<name>.accepted }}`. `false` rejects it.
+- **Rejection.** A gate that rejects fails like any step, once its `retries` run out. Unless its `on_fail` names a downstream step: then it [sends its rejection ahead](#sending-a-rejection-ahead).
+- **Error.** Any other result is an error, not a rejection: `null`, a number, a string such as `"true"`, a list or an object. There is no truthiness. Whatever fails a script step is an error too:
+  - an external command that does not exit 0, is terminated, or prints no JSON value or more than one;
+  - a starlark error, a budget it goes over, or a result that is not JSON-safe;
+  - a jq filter that fails, or emits no value or more than one;
+  - a `timeout`, on any runtime.
+- **An error skips `on_fail`.** One that remains after the retries never sends the run back. It asks a person, as `failover = "human"` does.
+- **Retries.** `retries` runs a rejected or errored attempt again, as on a shell-gate, and the last attempt decides: see [Timeouts and retries](#timeouts-and-retries).
+- **No outputs.** Its result is its verdict, so it declares no `outputs` and sets no `state_update`.
+- **Limits.** It takes a slot of [`[limits.script]`](#limits), each `for_each` item its own. Naming a `[runtimes.<name>]` counts as using that runtime.
+
+{% examples "script-gate" %}
+
+{% lrps 48 %}

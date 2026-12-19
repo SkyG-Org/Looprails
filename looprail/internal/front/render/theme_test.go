@@ -56,7 +56,13 @@ var liveTokens = []string{"--st-pending", "--st-running", "--st-asking", "--st-p
 	"--sat", "--on-sat", "--end-passed", "--end-cancelled", "--on-end", "--track-done"}
 
 // The kinds, as their --k-* and --f-* name them.
-var themeKinds = []string{"shell", "shell-gate", "agent", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "inputs", "script"}
+var themeKinds = []string{"shell", "shell-gate", "agent", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "inputs", "script", "script-gate"}
+
+// colourTwins are the kinds that take another kind's colours in every
+// block, by design: a script-gate is drawn in a script step's colours, in
+// a gate's shape. The corrections keep apart the kinds that have colours
+// of their own.
+var colourTwins = map[string]string{"script-gate": "script"}
 
 // Each style sets every colour autumn has, and the state, end and track
 // colours of the live page; each correction sets the kinds' colours and
@@ -102,6 +108,21 @@ func TestEachStyleSetsEveryColour(t *testing.T) {
 		for name, alias := range map[string]string{"--fail": "var(--st-failed)", "--end-passed": "var(--st-running)", "--st-waiting": "var(--k-wait)", "--f-knob": "var(--f-shell)", "--sat": "var(--st-asking)"} {
 			if b.light[name] != alias {
 				t.Errorf("%s sets %s to %q, want %s", b.selector, name, b.light[name], alias)
+			}
+		}
+	}
+}
+
+// A colour twin sets each of its colours to its kind's, in every block.
+func TestColourTwinsTakeTheirKindsColours(t *testing.T) {
+	for _, b := range readThemeBlocks(t) {
+		for twin, kind := range colourTwins {
+			for _, p := range []string{"--k-", "--f-"} {
+				for _, mode := range []map[string]string{b.light, b.dark} {
+					if got, want := mode[p+twin], mode[p+kind]; got != want {
+						t.Errorf("%s sets %s%s to %q, %s%s to %q", b.selector, p, twin, got, p, kind, want)
+					}
+				}
 			}
 		}
 	}
@@ -158,8 +179,9 @@ func TestTheStylesReadAndTheCorrectionsKeepTheKindsApart(t *testing.T) {
 				}
 				closest := func(prefix string) (float64, string) {
 					best, pair := math.Inf(1), ""
-					for i, a := range themeKinds {
-						for _, b := range themeKinds[i+1:] {
+					own := slices.DeleteFunc(slices.Clone(themeKinds), func(k string) bool { return colourTwins[k] != "" })
+					for i, a := range own {
+						for _, b := range own[i+1:] {
 							d := oklabDistance(sim, hexColour(t, v.selector, over(prefix+a)), hexColour(t, v.selector, over(prefix+b)))
 							if d < best {
 								best, pair = d, a+" and "+b

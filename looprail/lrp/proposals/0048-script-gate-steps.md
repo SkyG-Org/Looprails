@@ -2,9 +2,9 @@
 lrp: 48
 title: Script-gate steps
 author: Ariel Sosnovsky
-status: draft
+status: implemented
 type: feature
-since:
+since: 1.2.8
 supersedes:
 migration:
 ---
