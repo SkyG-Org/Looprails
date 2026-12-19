@@ -132,6 +132,14 @@ func outranking(k Key, e Environment, fileValue any, inFile bool) (any, Source, 
 		case ok:
 			return env(true)
 		}
+	case KeyEmoji:
+		on, ok := ParseBool(get(k.Env))
+		switch {
+		case ok && on:
+			return env("on")
+		case ok:
+			return env("off")
+		}
 	case "notify.enabled", "notify.events":
 		if testing.Testing() && get(notify.EnvTestSink) == "" && k.Name == "notify.enabled" {
 			return forced(ForcedTestBinary)

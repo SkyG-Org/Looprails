@@ -11,6 +11,7 @@ import (
 
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
@@ -29,7 +30,7 @@ type statusPane struct{}
 func (statusPane) Update(tea.Msg, *State) tea.Cmd { return nil }
 
 var (
-	titleStyle = lipgloss.NewStyle().Bold(true)
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(textColor)
 	faint      = lipgloss.NewStyle().Faint(true)
 	pillStyles = map[string]lipgloss.Style{
 		runmodel.Running: lipgloss.NewStyle().Bold(true).Foreground(commandColor),
@@ -47,13 +48,13 @@ func (statusPane) View(st *State, width, _ int) string {
 		lines = append(lines, faint.Render(where))
 	}
 	state, pill, words := runBar(st)
-	bar := pillStyles[state].Render("["+pill+"]") + " " + words
+	bar := emojiOf(barSymbol(state, pill)) + pillStyles[state].Render("["+pill+"]") + " " + words
 	if c := runClock(st.Run, st.Now); c != "" {
 		bar = spread(bar, faint.Render(c), width)
 	}
 	lines = append(lines, bar)
 	if op := st.Run.Operator; op != nil && op.Status != nil {
-		line := opMark + " " + term.StatusText(*op.Status, st.Run.Exit != nil, stateNow(st))
+		line := opMark() + " " + term.StatusText(*op.Status, st.Run.Exit != nil, stateNow(st))
 		lines = append(lines, lipgloss.NewStyle().MaxWidth(width).Render(line))
 	}
 	return strings.Join(lines, "\n")
@@ -110,6 +111,24 @@ func spread(left, right string, width int) string {
 		return left
 	}
 	return left + strings.Repeat(" ", gap) + right
+}
+
+// barSymbol is the symbol of the run's state in the run bar, by the state
+// and the pill runBar gives.
+func barSymbol(state, pill string) ui.Symbol {
+	switch {
+	case state == runmodel.Passed:
+		return ui.Pass
+	case state == runmodel.Failed:
+		return ui.Fail
+	case pill == events.RunStarting:
+		return ui.Starting
+	case state == runmodel.Running:
+		return ui.Running
+	case state == runmodel.Waiting, state == runmodel.Asking:
+		return ui.OnHold
+	}
+	return ui.Symbol{}
 }
 
 // runBar is the run bar as the page draws it: the state its pill is

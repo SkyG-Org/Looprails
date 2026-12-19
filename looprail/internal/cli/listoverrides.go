@@ -594,9 +594,9 @@ const overridesChrome = 11
 func (o *overrides) view(f *runForm, v listView) string {
 	w := v.screenWidth()
 	var b strings.Builder
-	title := v.out.Bold("Overrides") + v.strong(ui.Cyan, " · "+f.entry.Name) + v.out.Faint(" · this run only, the file is not touched")
+	title := v.out.Bold("Overrides") + v.strong(ui.Active, " · "+f.entry.Name) + v.out.Faint(" · this run only, the file is not touched")
 	if n := o.edited(f, -1); n > 0 {
-		title += "  " + v.strong(ui.Yellow, fmt.Sprintf("%d changed", n))
+		title += "  " + v.strong(ui.Attention, fmt.Sprintf("%d changed", n))
 	}
 	b.WriteString(title + "\n")
 	var tabs []string
@@ -607,9 +607,9 @@ func (o *overrides) view(f *runForm, v listView) string {
 		}
 		switch {
 		case i == o.tab:
-			tabs = append(tabs, v.strong(ui.Cyan, "["+strings.TrimSpace(label)+"]"))
+			tabs = append(tabs, v.strong(ui.Active, "["+strings.TrimSpace(label)+"]"))
 		case o.edited(f, i) > 0:
-			tabs = append(tabs, v.out.Paint(ui.Yellow, label))
+			tabs = append(tabs, v.out.Paint(ui.Attention, label))
 		default:
 			tabs = append(tabs, v.out.Faint(label))
 		}
@@ -638,19 +638,19 @@ func (o *overrides) view(f *runForm, v listView) string {
 			if i == 0 {
 				lead = "+ "
 			}
-			b.WriteString(v.out.Paint(ui.Green, lead+l) + "\n")
+			b.WriteString(v.out.Paint(ui.Success, lead+l) + "\n")
 		}
 	}
 	if len(secrets) > 0 {
-		b.WriteString(v.out.Paint(ui.Yellow, "  A secret value goes through --set-file on a pipe: it never shows in the arguments or here.") + "\n")
+		b.WriteString(v.out.Paint(ui.Attention, "  A secret value goes through --set-file on a pipe: it never shows in the arguments or here.") + "\n")
 	}
 	switch {
 	case o.err != "":
-		b.WriteString(v.strong(ui.Bad, "✗ "+o.err) + "\n")
+		b.WriteString(v.mark(ui.Failure, ui.Fail) + v.strong(ui.Failure, " "+o.err) + "\n")
 	case o.note != "":
 		b.WriteString(o.note + "\n")
 	case f.note != "":
-		b.WriteString(v.strong(ui.Bad, f.note) + "\n")
+		b.WriteString(v.strong(ui.Failure, f.note) + "\n")
 	default:
 		b.WriteString(v.out.Faint(hint) + "\n")
 	}
@@ -669,7 +669,7 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 	focus, hint, at := 0, "", 0
 	for _, r := range o.rows(f, o.tab) {
 		if r.kind == ovHead {
-			lines = append(lines, v.strong(ui.Cyan, "  "+r.label))
+			lines = append(lines, v.strong(ui.Active, "  "+r.label))
 			continue
 		}
 		on := r.selectable() && at == o.sel
@@ -679,7 +679,7 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 		lead := "   "
 		if on {
 			focus, hint = len(lines), r.hint
-			lead = v.strong(ui.Cyan, " ▸ ")
+			lead = v.strong(ui.Active, " ▸ ")
 			if !v.out.Color {
 				lead = " > "
 			}
@@ -687,7 +687,7 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 		label := padCut(r.label, 28)
 		switch {
 		case r.edited:
-			label = v.strong(ui.Yellow, label)
+			label = v.strong(ui.Attention, label)
 		case on:
 			label = v.out.Bold(label)
 		}
@@ -699,7 +699,7 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 		tail := v.out.Faint(r.source)
 		switch {
 		case r.edited:
-			value, tail = v.strong(ui.Yellow, value), v.out.Paint(ui.Yellow, "edited")
+			value, tail = v.strong(ui.Attention, value), v.out.Paint(ui.Attention, "edited")
 		case r.kind == ovInfo:
 			value = v.out.Faint(value)
 		}

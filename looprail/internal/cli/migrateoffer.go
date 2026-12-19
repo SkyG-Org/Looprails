@@ -91,9 +91,9 @@ func writeMigrateDiffs(o *ui.Out, ev events.Migrate) {
 			case strings.HasPrefix(text, "@@"):
 				text = o.Faint(text)
 			case strings.HasPrefix(text, "+"):
-				text = o.Paint(ui.Good, text)
+				text = o.Paint(ui.Success, text)
 			case strings.HasPrefix(text, "-"):
-				text = o.Paint(ui.Bad, text)
+				text = o.Paint(ui.Failure, text)
 			}
 			if nl {
 				text += "\n"
@@ -294,7 +294,7 @@ func updateFiles(o, errs *ui.Out, r *migrate.Result, byHand bool) bool {
 
 // writeWritten prints a line for each file Write wrote, naming its copy.
 func writeWritten(o *ui.Out, r *migrate.Result) {
-	updated := o.Paint(ui.Good, "updated")
+	updated := o.Paint(ui.Success, "updated")
 	for _, f := range r.Files {
 		if !f.Written {
 			continue

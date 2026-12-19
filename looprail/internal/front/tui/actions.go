@@ -7,6 +7,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 )
 
 // action is one thing a person can do outside the box of what the run
@@ -320,7 +323,55 @@ func (a *app) sheet() []string {
 			lines = append(lines, fmt.Sprintf("  %-14s %s", strings.Join(keys, " "), act.name))
 		}
 	}
+	lines = append(lines, markLines()...)
 	return append(lines, "", faint.Render("ctrl+p lists every action that applies here, those with no key among them."))
+}
+
+// markLines are what the key sheet says of the marks: each state's mark
+// and, with emoji, each kind's emoji and the screen's other emoji.
+func markLines() []string {
+	var states, kinds, others [][2]string
+	for _, s := range []string{runmodel.Passed, runmodel.Running, runmodel.Failed, runmodel.Asking, runmodel.Pending, runmodel.Waiting, runmodel.Skipped} {
+		m := stepMarks[s]
+		if emoji {
+			m = strings.TrimSpace(stateEmoji(s))
+		}
+		states = append(states, [2]string{m, stepWords[s]})
+	}
+	lines := append([]string{"", faint.Render("The marks of a step's state:")}, markRows(states)...)
+	if !emoji {
+		return lines
+	}
+	for _, k := range []string{"agent", "shell", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "script"} {
+		name := strings.ReplaceAll(k, "-", " ")
+		if k == "agent-gate" {
+			name = "gate"
+		}
+		kinds = append(kinds, [2]string{ui.KindEmoji(k), name})
+	}
+	for _, o := range []struct {
+		s    ui.Symbol
+		word string
+	}{{ui.Starting, "starting"}, {ui.Watcher, "the operator"}, {ui.Party, "the run passed"}, {ui.Key, "sign-in"}, {ui.Stop, "cannot be undone"}, {ui.Notice, "notice"}} {
+		others = append(others, [2]string{o.s.Emoji, o.word})
+	}
+	lines = append(lines, "", faint.Render("The kind of a step, before its name:"))
+	lines = append(lines, markRows(kinds)...)
+	lines = append(lines, "", faint.Render("And:"))
+	return append(lines, markRows(others)...)
+}
+
+// markRows lays marks and their words out three to a line.
+func markRows(marks [][2]string) []string {
+	var out []string
+	for i := 0; i < len(marks); i += 3 {
+		row := " "
+		for _, m := range marks[i:min(i+3, len(marks))] {
+			row += fmt.Sprintf(" %s %-18s", m[0], m[1])
+		}
+		out = append(out, strings.TrimRight(row, " "))
+	}
+	return out
 }
 
 // matches are the actions that apply now whose name holds the filter, but

@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
 	"golang.org/x/term"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/feature"
@@ -20,6 +19,13 @@ type Out struct {
 	// line of its prefix.
 	Terminal bool
 	Color    bool
+	// Emoji says the Out draws a symbol as its emoji. It is apart from
+	// Color: LOOPRAIL_EMOJI=1 draws emoji under NO_COLOR.
+	Emoji bool
+	// Profile is the colours the terminal shows, and Light says its
+	// background is light, so the palette takes its light shades.
+	Profile Profile
+	Light   bool
 	// Live says the Out may move the cursor and redraw lines.
 	Live  bool
 	Width int
@@ -28,16 +34,41 @@ type Out struct {
 	Rows int
 }
 
-// Decision is whether to colour a writer, and whether to redraw on it.
+// Decision is whether to colour a writer, in which colours and on which
+// background, whether to draw emoji on it, and whether to redraw on it.
 type Decision struct {
-	Color, Live bool
+	Color, Live, Emoji bool
+	Profile            Profile
+	Light              bool
 }
 
-// New is the Out for w, with getenv the caller's environment lookup.
+// On is an Out for w drawn as d decided, its writer no terminal.
+func (d Decision) On(w io.Writer) *Out {
+	return &Out{W: w, Color: d.Color, Live: d.Live, Emoji: d.Emoji, Profile: d.Profile, Light: d.Light, Width: 80}
+}
+
+// New is the Out for w, with getenv the caller's environment lookup. It
+// never asks the terminal anything: a command that drew nothing would wait
+// on a terminal that does not answer. Its background is the one COLORFGBG
+// names. On a terminal whose background COLORFGBG does not name, it draws
+// the terminal's own sixteen colours, which its theme sets for its
+// background, as the palette's shades for a dark one may not suit it.
+// NewScreen, which asks, draws the palette there.
 func New(w io.Writer, getenv func(string) string) *Out {
+	o := newOut(w, getenv)
+	if o.Terminal && o.Color && !backgroundNamed(getenv) {
+		o.Profile = ANSI
+	}
+	return o
+}
+
+// newOut is the Out for w as Decide draws it, its width and height the
+// terminal's.
+func newOut(w io.Writer, getenv func(string) string) *Out {
 	terminal := feature.Terminal(w)
 	d := Decide(terminal, getenv)
-	o := &Out{W: w, Terminal: terminal, Color: d.Color, Live: d.Live, Width: 80}
+	o := d.On(w)
+	o.Terminal = terminal
 	if n, err := strconv.Atoi(strings.TrimSpace(getenv("COLUMNS"))); err == nil && n >= 20 {
 		o.Width = n
 	}
@@ -52,14 +83,22 @@ func New(w io.Writer, getenv func(string) string) *Out {
 	return o
 }
 
-// Decide says whether to colour a writer, terminal or not, and redraw on it,
-// under the environment getenv reads. Redrawing needs a terminal that is not
-// dumb, and no colour switch turns it off.
+// Decide says whether to colour a writer, terminal or not, in which
+// colours, whether to draw emoji on it and whether to redraw on it, under
+// the environment getenv reads. Redrawing needs a terminal that is not
+// dumb, and no colour switch turns it off. The background is light when
+// COLORFGBG says so.
 func Decide(terminal bool, getenv func(string) string) Decision {
-	return Decision{
+	d := Decision{
 		Color: colorFor(terminal, getenv),
 		Live:  terminal && getenv("TERM") != "dumb",
 	}
+	d.Emoji = emojiFor(terminal, d.Color, getenv)
+	if d.Color {
+		d.Profile = profileFor(getenv)
+		d.Light = lightFor(getenv)
+	}
+	return d
 }
 
 func colorFor(terminal bool, getenv func(string) string) bool {
@@ -72,26 +111,6 @@ func colorFor(terminal bool, getenv func(string) string) bool {
 	return terminal && getenv("TERM") != "dumb" && strings.TrimSpace(getenv("CLICOLOR")) != "0"
 }
 
-// Color is an ANSI-16 foreground colour.
-type Color uint8
-
-const (
-	Red    Color = 1
-	Green  Color = 2
-	Yellow Color = 3
-	Blue   Color = 4
-	Cyan   Color = 6
-)
-
-// The colours by what they mark.
-const (
-	Command = Cyan
-	Good    = Green
-	Bad     = Red
-	Warn    = Yellow
-	News    = Blue
-)
-
 const (
 	esc   = "\x1b["
 	reset = esc + "0m"
@@ -100,53 +119,33 @@ const (
 	rev   = esc + "7m"
 )
 
-func (c Color) sgr() string { return esc + strconv.Itoa(30+int(c)) + "m" }
-
-// Lipgloss is c for a lipgloss style.
-func (c Color) Lipgloss() lipgloss.ANSIColor { return lipgloss.ANSIColor(c) }
-
 func (o *Out) style(code, s string) string {
-	if !o.Color || s == "" {
+	if !o.Color || s == "" || code == "" {
 		return s
 	}
 	return code + s + reset
 }
 
-// Paint draws s in c.
-func (o *Out) Paint(c Color, s string) string { return o.style(c.sgr(), s) }
+// Paint draws s in the palette's colour for r.
+func (o *Out) Paint(r Role, s string) string { return o.style(o.sgr(r), s) }
 
 // Bold draws s bold.
 func (o *Out) Bold(s string) string { return o.style(bold, s) }
 
-// Faint draws s faint.
-func (o *Out) Faint(s string) string { return o.style(faint, s) }
+// Faint draws s as secondary text: in the palette's grey, or faint on a
+// terminal of sixteen colours.
+func (o *Out) Faint(s string) string { return o.Paint(Secondary, s) }
 
 // Reverse draws s in reverse video, as a search's match is drawn.
 func (o *Out) Reverse(s string) string { return o.style(rev, s) }
 
-// Command draws s as something a person can type.
-func (o *Out) Command(s string) string { return o.Paint(Command, s) }
-
-// Symbol is a glyph and the ASCII it reads as when plain.
-type Symbol struct {
-	Glyph, Plain string
-}
-
-var (
-	Pass  = Symbol{"✓", "ok"}
-	Fail  = Symbol{"✗", "FAIL"}
-	Skip  = Symbol{"○", "-"}
-	Newer = Symbol{"↑", "new"}
-	Arrow = Symbol{"→", "->"}
-	Dot   = Symbol{"·", "-"}
-)
-
-// Sym is s as the Out draws it.
-func (o *Out) Sym(s Symbol) string {
-	if o.Color {
-		return s.Glyph
+// Command draws s as something a person can type: underlined as well in
+// the palette, so it is not told by colour alone.
+func (o *Out) Command(s string) string {
+	if o.Profile == ANSI {
+		return o.Paint(Active, s)
 	}
-	return s.Plain
+	return o.style(esc+"4;"+strings.TrimPrefix(o.sgr(Active), esc), s)
 }
 
 func (o *Out) write(lines []string) {
@@ -162,12 +161,12 @@ func (o *Out) Line(s string) { o.write([]string{s}) }
 // Error writes "looprail: msg". On a terminal msg is wrapped beside the
 // prefix; elsewhere it stays on the prefix's line, however long.
 func (o *Out) Error(msg string) {
-	o.message(o.Paint(Bad, "looprail:")+" ", strings.TrimRight(msg, "\n"), Wrap, plain)
+	o.message(o.EmojiOf(Fail)+o.Paint(Failure, "looprail:")+" ", strings.TrimRight(msg, "\n"), Wrap, plain)
 }
 
 // Warning writes "looprail: warning: msg", laid out as Error lays out msg.
 func (o *Out) Warning(msg string) {
-	o.message("looprail: "+o.Paint(Warn, "warning:")+" ", strings.TrimRight(msg, "\n"), Wrap, plain)
+	o.message(o.EmojiOf(Notice)+"looprail: "+o.Paint(Attention, "warning:")+" ", strings.TrimRight(msg, "\n"), Wrap, plain)
 }
 
 // Usage writes "looprail: usage: line", the line never broken. On a
@@ -197,4 +196,9 @@ func (o *Out) message(prefix, msg string, lay func(string, int) []string, draw f
 		lines[i] = pad + draw(l)
 	}
 	o.write(lines)
+}
+
+// Look is how o draws, as a Decision, for an Out on another writer.
+func (o *Out) Look() Decision {
+	return Decision{Color: o.Color, Live: o.Live, Emoji: o.Emoji, Profile: o.Profile, Light: o.Light}
 }

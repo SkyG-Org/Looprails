@@ -17,32 +17,40 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
-// magenta is the one colour the helpers paint with that the output
-// package's palette does not have: the model of a step, in the table.
-const magenta ui.Color = 5
+// Inks are the codes the helpers paint with on an Out, each the one the
+// output package opens its drawing with there, so codes join as before:
+// Warn + Bold. An Out that does not colour has none.
+type Inks struct {
+	Bold, Dim, Good, Bad, Warn, Active, Operator string
+}
 
-// The ANSI codes the helpers paint with, each the one the output package
-// opens its drawing with, so codes join as before: Yellow + Bold.
-var (
-	Bold    = opening((*ui.Out).Bold)
-	Dim     = opening((*ui.Out).Faint)
-	Red     = paintCode(ui.Red)
-	Green   = paintCode(ui.Green)
-	Yellow  = paintCode(ui.Yellow)
-	Blue    = paintCode(ui.Blue)
-	Magenta = paintCode(magenta)
-	Cyan    = paintCode(ui.Cyan)
-	reset   = closing((*ui.Out).Bold)
-)
+// InksOf is the codes the output package draws with on o, in its palette,
+// its profile and its background.
+func InksOf(o *ui.Out) Inks {
+	if o == nil || !o.Color {
+		return Inks{}
+	}
+	paint := func(r ui.Role) string {
+		return opening(o, func(o *ui.Out, s string) string { return o.Paint(r, s) })
+	}
+	return Inks{
+		Bold: opening(o, (*ui.Out).Bold), Dim: opening(o, (*ui.Out).Faint),
+		Good: paint(ui.Success), Bad: paint(ui.Failure), Warn: paint(ui.Attention),
+		Active: paint(ui.Active), Operator: paint(ui.Operator),
+	}
+}
+
+// reset is the code the output package ends a drawing in colour with.
+var reset = closing((*ui.Out).Bold)
 
 // mark stands for the text the output package draws, to split its drawing
 // at.
 const mark = "\x00"
 
-// opening is the code the output package opens a drawing in colour with,
-// when it draws with draw.
-func opening(draw func(*ui.Out, string) string) string {
-	open, _, _ := strings.Cut(draw(&ui.Out{Color: true}, mark), mark)
+// opening is the code the output package opens a drawing on o with, when
+// it draws with draw.
+func opening(o *ui.Out, draw func(*ui.Out, string) string) string {
+	open, _, _ := strings.Cut(draw(o, mark), mark)
 	return open
 }
 
@@ -53,14 +61,10 @@ func closing(draw func(*ui.Out, string) string) string {
 	return end
 }
 
-// paintCode is the code the output package opens a drawing in c with.
-func paintCode(c ui.Color) string {
-	return opening(func(o *ui.Out, s string) string { return o.Paint(c, s) })
-}
-
 // Painter returns a function that wraps s in the ANSI code, or returns s as
-// it is when color is off.
-func Painter(color bool) func(code, s string) string {
+// it is when o, nil for plain, does not colour.
+func Painter(o *ui.Out) func(code, s string) string {
+	color := o != nil && o.Color
 	return func(code, s string) string {
 		if !color || code == "" || s == "" {
 			return s
@@ -106,7 +110,9 @@ var columns = []string{"STATUS", "STEP", "ELAPSED", "MODEL", "TOKENS", "BRIEF", 
 
 // TableOpts shapes the table RenderTable draws.
 type TableOpts struct {
-	Color bool
+	// Out is how the table is drawn: its colours and its emoji. Nil is
+	// plain.
+	Out *ui.Out
 	// width fits the table to a window of that many columns, by shortening
 	// the input and output summaries and showing a brief by its file name,
 	// as a link on a terminal that follows them.
@@ -142,9 +148,20 @@ func TableWith(steps []*model.Step, now time.Time, o TableOpts) string {
 	return strings.Join(append(RenderTable(steps, now, o), ""), "\n")
 }
 
-var statusColor = map[string]string{
-	model.Pending: Dim, model.Running: Yellow + Bold, model.Passed: Green,
-	model.Failed: Red + Bold, model.Skipped: Dim,
+// statusInk is the code of each step status in the table: running is the
+// active colour, as on the screen.
+func statusInk(k Inks, status string) string {
+	switch status {
+	case model.Pending, model.Skipped:
+		return k.Dim
+	case model.Running:
+		return k.Active + k.Bold
+	case model.Passed:
+		return k.Good
+	case model.Failed:
+		return k.Bad + k.Bold
+	}
+	return ""
 }
 
 // Cell is one cell of a grid: its text, the ANSI code it is painted with,
@@ -158,7 +175,7 @@ func RenderTable(steps []*model.Step, now time.Time, o TableOpts) []string {
 		lines, wide := buildTable(steps, now, o, clipTo)
 		if o.Width == 0 || wide <= o.Width || clipTo <= 10 {
 			if o.Status != nil {
-				lines = append(lines, "  "+StatusLine(*o.Status, o.Ended, now, max(o.Width-2, 0), Painter(o.Color)))
+				lines = append(lines, "  "+StatusLine(*o.Status, o.Ended, now, max(o.Width-2, 0), Painter(o.Out), InksOf(o.Out).Operator))
 			}
 			return lines
 		}
@@ -166,57 +183,59 @@ func RenderTable(steps []*model.Step, now time.Time, o TableOpts) []string {
 }
 
 func buildTable(steps []*model.Step, now time.Time, o TableOpts, clipTo int) ([]string, int) {
+	k := InksOf(o.Out)
+	emoji := o.Out != nil && o.Out.Emoji
 	rows := [][]Cell{}
 	head := make([]Cell, len(columns))
 	for i, c := range columns {
-		head[i] = Cell{Text: c, Code: Bold}
+		head[i] = Cell{Text: c, Code: k.Bold}
 	}
 	rows = append(rows, head)
 	for _, s := range steps {
-		brief := Cell{Text: "-", Code: Dim}
+		brief := Cell{Text: "-", Code: k.Dim}
 		if s.Brief != "" {
-			brief = Cell{Text: "file://" + s.Brief, Code: Blue}
+			brief = Cell{Text: "file://" + s.Brief, Code: k.Active}
 			if o.Width > 0 {
-				brief = Cell{Text: filepath.Base(s.Brief), Code: Blue, Link: "file://" + s.Brief}
+				brief = Cell{Text: filepath.Base(s.Brief), Code: k.Active, Link: "file://" + s.Brief}
 			}
 		}
-		elapsed := Cell{text.Elapsed(s.Started, s.Finished, now), Dim, ""}
+		elapsed := Cell{text.Elapsed(s.Started, s.Finished, now), k.Dim, ""}
 		if s.Status == model.Running {
-			elapsed.Code = Yellow
+			elapsed.Code = k.Active
 		}
-		output := Cell{dash(text.ClipHard(s.Output, clipTo+1)), Dim, ""}
+		output := Cell{dash(text.ClipHard(s.Output, clipTo+1)), k.Dim, ""}
 		if s.Output != "" {
-			output.Code = Green
+			output.Code = k.Good
 		}
 		if s.Status == model.Running && s.Waiting != "" {
-			output = Cell{text.ClipHard("waiting for "+s.Waiting, clipTo+1), Yellow, ""}
+			output = Cell{text.ClipHard("waiting for "+s.Waiting, clipTo+1), k.Warn, ""}
 		}
-		tokens := Cell{tokensText(s.Tokens), Dim, ""}
+		tokens := Cell{tokensText(s.Tokens), k.Dim, ""}
 		if s.Tokens != nil && s.Tokens.Context > 0 {
-			tokens.Code = Yellow
+			tokens.Code = k.Warn
 		} else if s.Tokens != nil {
-			tokens.Code = Cyan
+			tokens.Code = k.Active
 		}
-		status := Cell{Marks[s.Status] + " " + s.Status, statusColor[s.Status], ""}
+		status := Cell{Mark(s.Status, emoji) + " " + s.Status, statusInk(k, s.Status), ""}
 		if w := o.Waits[s.Name]; w != nil && s.Status == model.Running {
-			status, elapsed.Code = Cell{Marks[model.Waiting] + " " + model.Waiting, Cyan, ""}, Dim
-			output = Cell{text.ClipHard("waiting for: "+w.Description, clipTo+1), Cyan, ""}
+			status, elapsed.Code = Cell{Mark(model.Waiting, emoji) + " " + model.Waiting, k.Active, ""}, k.Dim
+			output = Cell{text.ClipHard("waiting for: "+w.Description, clipTo+1), k.Active, ""}
 		}
-		name := Cell{Text: stepLabel(s)}
+		name := Cell{Text: ui.KindMark(s.Kind, emoji) + stepLabel(s)}
 		switch s.Status {
 		case model.Running:
-			name.Code = Bold
+			name.Code = k.Bold
 		case model.Failed:
-			name.Code = Red
+			name.Code = k.Bad
 		case model.Pending, model.Skipped:
-			name.Code = Dim
+			name.Code = k.Dim
 		}
 		rows = append(rows, []Cell{
 			status, name, elapsed,
-			{dash(s.Model), Magenta, ""}, tokens, brief, {dash(text.ClipHard(s.Input, clipTo+1)), "", ""}, output,
+			{dash(s.Model), k.Operator, ""}, tokens, brief, {dash(text.ClipHard(s.Input, clipTo+1)), "", ""}, output,
 		})
 	}
-	lines, wide := Grid(rows, o.Color)
+	lines, wide := Grid(rows, o.Out)
 	if len(o.Notes) == 0 {
 		return lines, wide
 	}
@@ -225,7 +244,7 @@ func buildTable(steps []*model.Step, now time.Time, o TableOpts, clipTo int) ([]
 	for i, s := range steps {
 		out = append(out, lines[i+1])
 		if note := o.Notes[s.Name]; note != "" {
-			out = append(out, noteLine(note, o.Width, Painter(o.Color)))
+			out = append(out, noteLine(note, o.Width, Painter(o.Out), k))
 		}
 	}
 	return out, wide
@@ -245,8 +264,8 @@ func noteText(s string) string {
 
 // noteLine is the operator's note on a step, as it shows under the step's
 // row: marked as the operator's, and cut to width when width is above 0.
-func noteLine(note string, width int, paint func(code, s string) string) string {
-	return paint(Cyan, fit("       operator: "+noteText(note), width))
+func noteLine(note string, width int, paint func(code, s string) string, k Inks) string {
+	return paint(k.Operator, fit("       operator: "+noteText(note), width))
 }
 
 // Estimate is a status update's estimate in words with its confidence and
@@ -274,22 +293,26 @@ func StatusText(status events.Operator, ended bool, now time.Time) string {
 }
 
 // StatusLine is the operator's status update as a line: marked as the
-// operator's, and cut to width when width is above 0.
-func StatusLine(status events.Operator, ended bool, now time.Time, width int, paint func(code, s string) string) string {
-	return paint(Cyan, fit("operator: "+StatusText(status, ended, now), width))
+// operator's, in the operator's colour of ink, and cut to width when width
+// is above 0.
+func StatusLine(status events.Operator, ended bool, now time.Time, width int, paint func(code, s string) string, ink string) string {
+	return paint(ink, fit("operator: "+StatusText(status, ended, now), width))
 }
 
 // Grid lays rows out in columns two spaces apart, each line indented by two,
-// and returns the lines and how many columns the widest takes.
-func Grid(rows [][]Cell, color bool) ([]string, int) {
-	paint := Painter(color)
+// drawn on o, and returns the lines and how many columns the widest takes.
+// A nil o is plain. Each cell's width is the columns a terminal gives it,
+// two for an emoji.
+func Grid(rows [][]Cell, o *ui.Out) ([]string, int) {
+	paint := Painter(o)
+	color := o != nil && o.Color
 	var width []int
 	for _, r := range rows {
 		for i, c := range r {
 			for i >= len(width) {
 				width = append(width, 0)
 			}
-			width[i] = max(width[i], len([]rune(c.Text)))
+			width[i] = max(width[i], ui.Width(c.Text))
 		}
 	}
 	total := 0
@@ -307,7 +330,7 @@ func Grid(rows [][]Cell, color bool) ([]string, int) {
 			}
 			b.WriteString(cell)
 			if i < len(r)-1 {
-				b.WriteString(strings.Repeat(" ", width[i]-len([]rune(c.Text))+2))
+				b.WriteString(strings.Repeat(" ", width[i]-ui.Width(c.Text)+2))
 			}
 		}
 		lines = append(lines, b.String())
@@ -336,7 +359,7 @@ func Compact(steps []*model.Step, now time.Time) string {
 		}
 		rows = append(rows, row)
 	}
-	lines, _ := Grid(rows, false)
+	lines, _ := Grid(rows, nil)
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, " ")
 	}

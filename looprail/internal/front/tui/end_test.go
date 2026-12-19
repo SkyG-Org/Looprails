@@ -10,6 +10,7 @@ import (
 
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
@@ -112,7 +113,7 @@ var bigEye = []string{
 var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func TestThePlainBannerIsTheBigEyeRobotBesideTheBox(t *testing.T) {
-	got := banner(term.Painter(false), robotCodes(termenv.TrueColor))
+	got := banner(&ui.Out{}, robotCodes(termenv.TrueColor))
 	if strings.Join(got, "\n") != strings.Join(bigEye, "\n") {
 		t.Errorf("the plain banner is\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(bigEye, "\n"))
 	}
@@ -134,16 +135,18 @@ func TestThePaintedBannerIsTheLogosColours(t *testing.T) {
 		{termenv.ANSI, "\x1b[37m", "\x1b[33m"},
 		{termenv.Ascii, "\x1b[37m", "\x1b[33m"},
 	} {
-		got := banner(term.Painter(true), robotCodes(tc.profile))
+		on := &ui.Out{Color: true}
+		k := term.InksOf(on)
+		got := banner(on, robotCodes(tc.profile))
 		if plain := sgr.ReplaceAllString(strings.Join(got, "\n"), ""); plain != strings.Join(bigEye, "\n") {
 			t.Errorf("profile %v: the painted banner strips to\n%s", tc.profile, plain)
 		}
 		reset := "\x1b[0m"
 		for _, want := range []string{
 			tc.grey + ".----------." + reset,
-			tc.orange + "|" + reset + tc.grey + "''---...__|" + reset + " " + term.Green + "|  " + reset,
-			tc.orange + "|" + reset + "    " + term.Bold + ".--." + reset + "  " + tc.orange + "|" + reset,
-			term.Bold + "(" + reset + tc.orange + "o" + reset + "   " + term.Bold + ")" + reset,
+			tc.orange + "|" + reset + tc.grey + "''---...__|" + reset + " " + k.Good + "|  " + reset,
+			tc.orange + "|" + reset + "    " + k.Bold + ".--." + reset + "  " + tc.orange + "|" + reset,
+			k.Bold + "(" + reset + tc.orange + "o" + reset + "   " + k.Bold + ")" + reset,
 			tc.orange + "'----------'" + reset,
 		} {
 			if !strings.Contains(strings.Join(got, "\n"), want) {

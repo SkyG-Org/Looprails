@@ -148,7 +148,7 @@ func validateCmd(c *call) int {
 	case o.asJSON:
 		stdout.Write(v.JSON())
 	case v.Valid:
-		io.WriteString(stdout, v.Text())
+		io.WriteString(stdout, drawOn(stdout).EmojiOf(ui.Pass)+v.Text())
 	default:
 		printInvalid(stderr, v, hint)
 	}

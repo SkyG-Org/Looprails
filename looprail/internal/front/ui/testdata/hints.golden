@@ -22,3 +22,29 @@
 == color 120 ==
 \e[2m→\e[0m \e[36mlooprail install --global\e[0m  update the 3 files that differ from this release
 \e[2m→\e[0m \e[36mlooprail doctor --verbose\e[0m  see every probe's output, with the --harness flags it ran
+== truecolor dark 80 ==
+\e[38;2;170;178;191m→\e[0m \e[4;38;2;108;196;245mlooprail install --global\e[0m  update the 3 files that differ from this release
+\e[38;2;170;178;191m→\e[0m \e[4;38;2;108;196;245mlooprail doctor --verbose\e[0m  see every probe's output, with the --harness flags
+                             it ran
+== truecolor light 80 ==
+\e[38;2;74;82;92m→\e[0m \e[4;38;2;0;89;143mlooprail install --global\e[0m  update the 3 files that differ from this release
+\e[38;2;74;82;92m→\e[0m \e[4;38;2;0;89;143mlooprail doctor --verbose\e[0m  see every probe's output, with the --harness flags
+                             it ran
+== 256 dark 80 ==
+\e[38;5;249m→\e[0m \e[4;38;5;81mlooprail install --global\e[0m  update the 3 files that differ from this release
+\e[38;5;249m→\e[0m \e[4;38;5;81mlooprail doctor --verbose\e[0m  see every probe's output, with the --harness flags
+                             it ran
+== 256 light 80 ==
+\e[38;5;240m→\e[0m \e[4;38;5;25mlooprail install --global\e[0m  update the 3 files that differ from this release
+\e[38;5;240m→\e[0m \e[4;38;5;25mlooprail doctor --verbose\e[0m  see every probe's output, with the --harness flags
+                             it ran
+== emoji 60 ==
+💡 \e[4;38;2;108;196;245mlooprail install --global\e[0m  update the 3 files that differ
+                              from this release
+💡 \e[4;38;2;108;196;245mlooprail doctor --verbose\e[0m  see every probe's output, with
+                              the --harness flags it ran
+== plain emoji 60 ==
+💡 looprail install --global  update the 3 files that differ
+                              from this release
+💡 looprail doctor --verbose  see every probe's output, with
+                              the --harness flags it ran

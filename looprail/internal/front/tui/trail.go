@@ -14,6 +14,8 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/live"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/run/logs"
 )
 
 // The trail pane is the page's trail, the Trail view: every record of the
@@ -683,9 +685,9 @@ func (p *trailPane) body(st *State, width, room int) []string {
 		line := cut.Render(p.rowLine(st, r))
 		switch {
 		case p.top+n == i:
-			line = cursorStyle.Render(line)
+			line = selectedRow(line, width, cursorStyle)
 		case r.rec >= 0 && hits[p.recs[r.rec].id]:
-			line = hitStyle.Render(line)
+			line = selectedRow(line, width, hitStyle)
 		}
 		lines = append(lines, line)
 	}
@@ -704,7 +706,22 @@ func (p *trailPane) rowLine(st *State, r trailRow) string {
 	if p.flat {
 		return fmt.Sprintf("%s  %-14s %-8s %-8s %s", clockOf(rec), stepLabel(rec), rec.Source, rec.Kind, flatten(recordText(rec)))
 	}
-	return fmt.Sprintf("    %s  %-6s %s", clockOf(rec), recordTag(rec), flatten(recordText(rec)))
+	return fmt.Sprintf("    %s  %-6s %s%s", clockOf(rec), recordTag(rec), recordEmoji(rec), flatten(recordText(rec)))
+}
+
+// recordEmoji is the emoji before a record's text with emoji: a step
+// record's state, and 🔔 for what looprail asked and the questions it
+// closed. The tag stays a word.
+func recordEmoji(r content.Record) string {
+	switch r.Kind {
+	case logs.KindStep:
+		if status, _, _ := strings.Cut(strings.TrimSpace(r.Text), " "); stepWords[status] != "" {
+			return stateEmoji(status)
+		}
+	case logs.KindQuestion, logs.KindClosed:
+		return emojiOf(ui.Needs)
+	}
+	return ""
 }
 
 // episodeLine is an episode's header: whether it is folded, its step and
@@ -720,16 +737,21 @@ func episodeLine(st *State, e *trailEpisode, folded bool) string {
 	} else if e.item != nil {
 		name += "[" + strconv.Itoa(*e.item) + "]"
 	}
-	parts := []string{mark + " " + titleStyle.Render(name)}
+	s := st.Run.Step(e.step)
+	kind := ""
+	if s != nil && e.step != "" {
+		kind = kindMark(s.Kind)
+	}
+	parts := []string{mark + " " + kind + titleStyle.Render(name)}
 	if e.step != "" {
 		parts = append(parts, "run "+strconv.Itoa(e.loop))
 	}
-	if s := st.Run.Step(e.step); s != nil && e.step != "" && s.Loops == e.loop && e.item == nil {
+	if s != nil && e.step != "" && s.Loops == e.loop && e.item == nil {
 		word := stepWords[s.Status]
 		if style, ok := pillStyles[s.Status]; ok {
 			word = style.Render(word)
 		}
-		parts = append(parts, word)
+		parts = append(parts, stateEmoji(s.Status)+word)
 	}
 	n := len(e.recs)
 	parts = append(parts, faint.Render(fmt.Sprintf("%d %s", n, map[bool]string{true: "record", false: "records"}[n == 1])))

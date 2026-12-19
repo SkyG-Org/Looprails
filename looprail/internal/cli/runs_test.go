@@ -144,7 +144,7 @@ func TestRunsTableColorKeepsColumnsAligned(t *testing.T) {
 	if got := strip.ReplaceAllString(colored.String(), ""); got != plain.String() {
 		t.Errorf("colored table differs from plain once stripped:\n%q\n%q", got, plain.String())
 	}
-	if strings.Contains(plain.String(), "\x1b") || !strings.Contains(colored.String(), co.Paint(ui.Good, "passed")) {
+	if strings.Contains(plain.String(), "\x1b") || !strings.Contains(colored.String(), co.Paint(ui.Success, "passed")) {
 		t.Error("color on or off is wrong")
 	}
 	if !strings.Contains(colored.String(), co.Faint("a")+"=1, "+co.Faint("b")+"=two") {
@@ -430,7 +430,7 @@ func TestACancelledRunReadsCancelled(t *testing.T) {
 	var colored bytes.Buffer
 	co := &ui.Out{W: &colored, Color: true, Width: 200}
 	writeRuns(co, runs, p)
-	if !strings.Contains(colored.String(), co.Paint(ui.Bad, "cancelled")) {
+	if !strings.Contains(colored.String(), co.Paint(ui.Failure, "cancelled")) {
 		t.Errorf("a cancelled run is not drawn as bad:\n%q", colored.String())
 	}
 	got := hookFor(t, map[string]any{"tool_name": "mcp__looprail__get_looprail_status", "tool_input": map[string]any{"run_id": "wf-1"}, "cwd": p}, home)

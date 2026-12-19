@@ -309,7 +309,7 @@ func (w *watcher) draw(run *model.Run) {
 	var b strings.Builder
 	b.WriteString(watchHeader(w.dir, run, now))
 	b.WriteString("\n\n")
-	b.WriteString(term.TableWith(term.StepsOf(run), now, term.TableOpts{Notes: stepNotes(run), Status: operatorStatus(run), Ended: run.Exit != nil, Waits: waitsByStep(run)}))
+	b.WriteString(term.TableWith(term.StepsOf(run), now, term.TableOpts{Out: w.screen, Notes: stepNotes(run), Status: operatorStatus(run), Ended: run.Exit != nil, Waits: waitsByStep(run)}))
 	if op := run.Operator; op != nil && op.Note != "" {
 		fmt.Fprintf(&b, "  operator: %s\n", op.Note)
 	}

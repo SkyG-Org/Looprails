@@ -104,18 +104,14 @@ func (o *Out) CheckLines(c Check, nameWidth int) []string {
 }
 
 func (o *Out) marker(s State) string {
-	if !o.Color {
+	sym := [...]Symbol{Pass, Fail, Skip, Newer}[s]
+	switch {
+	case o.Emoji:
+		return sym.Emoji
+	case !o.Color:
 		return padTo([...]string{Pass.Plain, Fail.Plain, Skip.Plain, "old"}[s], 4)
 	}
-	switch s {
-	case Failed:
-		return o.Paint(Bad, Fail.Glyph)
-	case Skipped:
-		return o.Faint(Skip.Glyph)
-	case Outdated:
-		return o.Paint(News, Newer.Glyph)
-	}
-	return o.Paint(Good, Pass.Glyph)
+	return o.Mark([...]Role{Success, Failure, Secondary, Active}[s], sym)
 }
 
 // Hint is a command to run next and why, in the markup of Text.
@@ -123,7 +119,8 @@ type Hint struct {
 	Command, Reason string
 }
 
-// Hints writes "→ command  reason" for each hint, the commands aligned.
+// Hints writes "→ command  reason" for each hint, "💡 command  reason"
+// with emoji, the commands aligned.
 func (o *Out) Hints(hints ...Hint) {
 	width := 0
 	for _, h := range hints {
@@ -131,7 +128,7 @@ func (o *Out) Hints(hints ...Hint) {
 	}
 	var lines []string
 	for _, h := range hints {
-		label := o.Faint(o.Sym(Arrow)) + " " + padTo(o.Command(h.Command), width) + "  "
+		label := o.Mark(Secondary, Idea) + " " + padTo(o.Command(h.Command), width) + "  "
 		lines = append(lines, o.hang(label, Width(label), 0, h.Reason, o.plainProse)...)
 	}
 	o.write(lines)

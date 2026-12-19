@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/attach"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/content"
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
@@ -85,17 +87,17 @@ func (e ender) Changed(run *runmodel.Run, _ runmodel.Change) { e.keep(run.Clone(
 // plain; with it, the output package decides whether out is painted, as it
 // does for the screen.
 func End(out io.Writer, run *runmodel.Run, exit int, color bool) {
-	color = color && colours(out)
-	paint := term.Painter(color)
+	o := endOut(out, color)
+	paint, k := term.Painter(o), term.InksOf(o)
 	var b strings.Builder
-	if lines := endSteps(run, paint); len(lines) > 0 {
+	if lines := endSteps(run, o); len(lines) > 0 {
 		b.WriteString("\n" + strings.Join(lines, "\n") + "\n")
 	}
 	if r := run.Request(runmodel.KindMigrate); r != nil && r.Migrate != nil {
-		b.WriteString(endOffer(r.Migrate, exit, paint))
+		b.WriteString(endOffer(r.Migrate, exit, o))
 	}
 	for _, e := range run.Errors {
-		b.WriteString(paint(term.Red, "looprail: "+runError(e)) + "\n")
+		b.WriteString(o.EmojiOf(ui.Fail) + paint(k.Bad, "looprail: "+runError(e)) + "\n")
 	}
 	verdict := "every step passed or was skipped"
 	switch exit {
@@ -104,39 +106,65 @@ func End(out io.Writer, run *runmodel.Run, exit int, color bool) {
 	case 2:
 		verdict = "the run could not start"
 	}
-	fmt.Fprintf(&b, "\nlooprail: exit %d, %s\n", exit, verdict)
+	mark := o.EmojiOf(ui.Fail)
+	if exit == 0 {
+		mark = o.EmojiOf(ui.Party)
+	}
+	fmt.Fprintf(&b, "\n%slooprail: exit %d, %s\n", mark, exit, verdict)
 	// The looprail's own outputs come first, a failed run's too: those of
 	// its passed steps. A looprail that declares none shows, as it always
 	// has, every step's outputs when it passed.
-	if lines := term.Outputs(run.Outputs, color); len(lines) > 0 {
+	if lines := term.Outputs(run.Outputs, o); len(lines) > 0 {
 		b.WriteString("\n" + strings.Join(lines, "\n") + "\n")
 	} else if exit == 0 {
-		if rows := outputRows(run); len(rows) > 0 {
-			lines, _ := term.Grid(rows, color)
-			b.WriteString("\n" + paint(term.Bold, "  Outputs") + "\n" + strings.Join(lines, "\n") + "\n")
+		if rows := outputRows(run, k); len(rows) > 0 {
+			lines, _ := term.Grid(rows, o)
+			b.WriteString("\n" + paint(k.Bold, "  Outputs") + "\n" + strings.Join(lines, "\n") + "\n")
 		}
 	}
 	if exit == 0 {
-		b.WriteString("\n" + strings.Join(banner(paint, robotCodes(termenv.NewOutput(out).Profile)), "\n") + "\n")
+		b.WriteString("\n" + strings.Join(banner(o, robotCodes(termenv.NewOutput(out).Profile)), "\n") + "\n")
 	}
 	io.WriteString(out, b.String())
 }
 
+// endOut is how the end is drawn on out: plain without color, else as the
+// output package decides, on the background the screen found.
+func endOut(out io.Writer, color bool) *ui.Out {
+	if !color {
+		return &ui.Out{W: out}
+	}
+	o := decision(out).On(out)
+	if o.Color && !lipgloss.HasDarkBackground() {
+		o.Light = true
+	}
+	return o
+}
+
 // endSteps is a line per step, as the steps pane lists them, and under
 // each that failed the errors its runs ended with.
-func endSteps(run *runmodel.Run, paint func(code, text string) string) []string {
-	codes := map[string]string{runmodel.Passed: term.Green, runmodel.Failed: term.Red, runmodel.Skipped: term.Dim, runmodel.Running: term.Yellow, runmodel.Asking: term.Yellow, runmodel.Waiting: term.Dim}
+func endSteps(run *runmodel.Run, o *ui.Out) []string {
+	paint, k := term.Painter(o), term.InksOf(o)
+	codes := map[string]string{runmodel.Passed: k.Good, runmodel.Failed: k.Bad, runmodel.Skipped: k.Dim, runmodel.Running: k.Active, runmodel.Asking: k.Warn, runmodel.Waiting: k.Dim}
 	var out []string
 	for _, r := range stepRows(run) {
 		status := run.Status(r.path)
 		name := r.path[strings.LastIndex(r.path, "/")+1:]
-		out = append(out, fmt.Sprintf("  %s %s%s", paint(codes[status], fmt.Sprintf("%-11s", stepWords[status])), strings.Repeat("  ", r.depth), name))
+		var mark string
+		if o.Emoji {
+			mark = term.Mark(status, true) + " "
+			if d := designStep(run, r.path); d != nil {
+				name = ui.KindMark(d.Kind, true) + name
+			}
+		}
+		out = append(out, fmt.Sprintf("  %s%s %s%s", mark, paint(codes[status], fmt.Sprintf("%-11s", stepWords[status])), strings.Repeat("  ", r.depth), name))
 		if status != runmodel.Failed {
 			continue
 		}
+		lead := strings.Repeat(" ", ui.Width(mark))
 		for _, s := range run.Executions(r.path) {
 			if s.Status == runmodel.Failed && s.Error != "" {
-				out = append(out, fmt.Sprintf("  %-11s %s  %s", "", strings.Repeat("  ", r.depth), paint(term.Red, term.Cut(s.Error))))
+				out = append(out, fmt.Sprintf("  %s%-11s %s  %s", lead, "", strings.Repeat("  ", r.depth), paint(k.Bad, term.Cut(s.Error))))
 			}
 		}
 	}
@@ -152,15 +180,16 @@ const cancelledExit = 130
 // with its step of the guide, or ended another way before the update was
 // confirmed. The event keeps no reply, so only a cancel's exit says that
 // nothing was written. exit is the runner's exit code.
-func endOffer(m *events.Migrate, exit int, paint func(code, text string) string) string {
+func endOffer(m *events.Migrate, exit int, o *ui.Out) string {
+	paint, warn := term.Painter(o), term.InksOf(o).Warn
 	if !m.ByHand() {
 		if exit == cancelledExit {
-			return "\n" + paint(term.Yellow, "looprail: the offer to update "+offerFiles(m)+" was cancelled: nothing was written and no step ran") + "\n"
+			return "\n" + paint(warn, "looprail: the offer to update "+offerFiles(m)+" was cancelled: nothing was written and no step ran") + "\n"
 		}
-		return "\n" + paint(term.Yellow, "looprail: the run ended at the offer to update "+offerFiles(m)+" before the update was confirmed; check the files") + "\n"
+		return "\n" + paint(warn, "looprail: the run ended at the offer to update "+offerFiles(m)+" before the update was confirmed; check the files") + "\n"
 	}
 	var b strings.Builder
-	b.WriteString("\n" + paint(term.Yellow, "looprail: the run ended at the offer to update "+offerFiles(m)+": no step ran, and these places are left by hand:") + "\n")
+	b.WriteString("\n" + paint(warn, "looprail: the run ended at the offer to update "+offerFiles(m)+": no step ran, and these places are left by hand:") + "\n")
 	for _, f := range m.Files {
 		for _, pl := range f.Places {
 			b.WriteString("  " + f.Path + ": " + placeText(pl) + "\n")
@@ -182,16 +211,20 @@ func runError(e events.Error) string {
 }
 
 // banner is the robot, painted by its parts with codes, with the message
-// boxed beside it, green and the message bold.
-func banner(paint func(code, text string) string, codes map[byte]string) []string {
+// boxed beside it on o, in the passed colour and the message bold, its
+// first line after 🎉 with emoji.
+func banner(o *ui.Out, codes map[byte]string) []string {
+	paint, k := term.Painter(o), term.InksOf(o)
+	lines := slices.Clone(message)
+	lines[0] = o.EmojiOf(ui.Party) + lines[0]
 	wide := 0
-	for _, m := range message {
-		wide = max(wide, len([]rune(m)))
+	for _, m := range lines {
+		wide = max(wide, ui.Width(m))
 	}
-	bar := paint(term.Green, "+"+strings.Repeat("-", wide+4)+"+")
+	bar := paint(k.Good, "+"+strings.Repeat("-", wide+4)+"+")
 	box := []string{bar}
-	for _, m := range message {
-		box = append(box, paint(term.Green, "|  ")+paint(term.Green+term.Bold, m)+paint(term.Green, strings.Repeat(" ", wide-len([]rune(m)))+"  |"))
+	for _, m := range lines {
+		box = append(box, paint(k.Good, "|  ")+paint(k.Good+k.Bold, m)+paint(k.Good, strings.Repeat(" ", wide-ui.Width(m))+"  |"))
 	}
 	box = append(box, bar)
 	out := make([]string, 0, len(robot))
@@ -228,6 +261,7 @@ const (
 	orange256  = "\x1b[38;5;208m"
 	grey16     = "\x1b[37m"
 	orange16   = "\x1b[33m"
+	bold       = "\x1b[1m"
 )
 
 // robotCodes is the code each part of the robot is painted with, in the
@@ -242,31 +276,31 @@ func robotCodes(p termenv.Profile) map[byte]string {
 	case termenv.ANSI256:
 		grey, orange = grey256, orange256
 	}
-	return map[byte]string{'c': grey, 'h': orange, 'e': term.Bold, 'p': orange}
+	return map[byte]string{'c': grey, 'h': orange, 'e': bold, 'p': orange}
 }
 
 // outputRows is the outputs table: a row per output, and per item of a
 // for_each step, with the step's own rows first.
-func outputRows(run *runmodel.Run) [][]term.Cell {
+func outputRows(run *runmodel.Run, k term.Inks) [][]term.Cell {
 	var rows [][]term.Cell
 	for _, s := range run.Steps {
 		for _, name := range slices.Sorted(maps.Keys(s.Outputs)) {
-			rows = append(rows, outputRow(s.Name, name, s.Outputs[name]))
+			rows = append(rows, outputRow(s.Name, name, s.Outputs[name], k))
 		}
 		for _, it := range s.Items {
 			for _, name := range slices.Sorted(maps.Keys(it.Outputs)) {
-				rows = append(rows, outputRow(fmt.Sprintf("%s[%d]", s.Name, it.Index), name, it.Outputs[name]))
+				rows = append(rows, outputRow(fmt.Sprintf("%s[%d]", s.Name, it.Index), name, it.Outputs[name], k))
 			}
 		}
 	}
 	if len(rows) == 0 {
 		return nil
 	}
-	return append([][]term.Cell{{{Text: "STEP", Code: term.Bold}, {Text: "OUTPUT", Code: term.Bold}, {Text: "VALUE", Code: term.Bold}}}, rows...)
+	return append([][]term.Cell{{{Text: "STEP", Code: k.Bold}, {Text: "OUTPUT", Code: k.Bold}, {Text: "VALUE", Code: k.Bold}}}, rows...)
 }
 
-func outputRow(step, name string, value any) []term.Cell {
-	return []term.Cell{{Text: step}, {Text: name, Code: term.Cyan}, {Text: valueText(value), Code: term.Green}}
+func outputRow(step, name string, value any, k term.Inks) []term.Cell {
+	return []term.Cell{{Text: step}, {Text: name, Code: k.Active}, {Text: valueText(value), Code: k.Good}}
 }
 
 // valueText writes an output on one line: a string as it is, anything else

@@ -383,8 +383,16 @@ func (v *listView) formKey(k tea.KeyMsg) {
 	}
 }
 
+// mark draws s's emoji with emoji, else its glyph bold in c.
+func (v listView) mark(c ui.Role, s ui.Symbol) string {
+	if v.out.Emoji {
+		return s.Emoji
+	}
+	return v.strong(c, s.Glyph)
+}
+
 // strong draws s bold in c.
-func (v listView) strong(c ui.Color, s string) string { return v.out.Bold(v.out.Paint(c, s)) }
+func (v listView) strong(c ui.Role, s string) string { return v.out.Bold(v.out.Paint(c, s)) }
 
 func (v listView) screenWidth() int {
 	if v.width <= 0 {
@@ -455,13 +463,13 @@ func (v listView) keys() string {
 func (v listView) status() string {
 	switch {
 	case v.typing:
-		return v.strong(ui.Yellow, "/") + v.filter + v.out.Faint("█")
+		return v.strong(ui.Attention, "/") + v.filter + v.out.Faint("█")
 	case v.form != nil && v.form.note != "":
-		return v.strong(ui.Bad, v.form.note)
+		return v.strong(ui.Failure, v.form.note)
 	case v.note != "":
 		return v.note
 	case v.filter != "":
-		return v.out.Faint("filter: ") + v.strong(ui.Yellow, v.filter) + v.out.Faint(fmt.Sprintf("  %d of %d · esc clears", len(v.shown), len(v.all)))
+		return v.out.Faint("filter: ") + v.strong(ui.Attention, v.filter) + v.out.Faint(fmt.Sprintf("  %d of %d · esc clears", len(v.shown), len(v.all)))
 	}
 	return ""
 }
@@ -545,49 +553,49 @@ func (v listView) row(e listEntry, c listColumns, on bool) string {
 	line := plain[:cut] + v.pipeline(e, c.steps) + "  " + v.out.Paint(statusColor(e.status()), status)
 	mark := "  "
 	if on {
-		mark = v.strong(ui.Cyan, "▌ ")
+		mark = v.strong(ui.Active, "▌ ")
 		if !v.out.Color {
 			mark = "> "
 		}
 		line = v.out.Bold(plain[:cut]) + line[cut:]
 	}
 	if m := loginMarks[e.Login]; m != "" && e.Errors == nil {
-		line = strings.Replace(line, " "+m, " "+v.strong(ui.Yellow, m), 1)
+		line = strings.Replace(line, " "+m, " "+v.strong(ui.Attention, m), 1)
 	}
 	return mark + line
 }
 
-func statusColor(status string) ui.Color {
+func statusColor(status string) ui.Role {
 	switch status {
 	case statusReady:
-		return ui.Good
+		return ui.Success
 	case statusBroken:
-		return ui.Bad
+		return ui.Failure
 	case statusClash, statusLogin, statusMayLogin:
-		return ui.Warn
+		return ui.Attention
 	}
-	return ui.Cyan
+	return ui.Active
 }
 
 // kindGlyph is the letter a step kind shows as in the pipeline, and its
 // colour, none for the terminal's own.
 type kindGlyph struct {
 	letter string
-	color  ui.Color
+	color  ui.Role
 }
 
 var kindGlyphs = map[string]kindGlyph{
-	spec.KindShell:         {"S", ui.Blue},
-	spec.KindShellGate:     {"G", ui.Blue},
+	spec.KindShell:         {"S", ui.Active},
+	spec.KindShellGate:     {"G", ui.Active},
 	spec.KindAgent:         {"A", 0},
 	spec.KindAgentGate:     {"G", 0},
-	spec.KindDecisionModel: {"D", ui.Cyan},
-	spec.KindHuman:         {"H", ui.Yellow},
-	spec.KindAPI:           {"P", ui.Green},
-	spec.KindMCP:           {"M", ui.Green},
+	spec.KindDecisionModel: {"D", ui.Active},
+	spec.KindHuman:         {"H", ui.Attention},
+	spec.KindAPI:           {"P", ui.Success},
+	spec.KindMCP:           {"M", ui.Success},
 	spec.KindLooprail:      {"L", 0},
-	spec.KindWait:          {"W", ui.Yellow},
-	spec.KindScript:        {"X", ui.Blue},
+	spec.KindWait:          {"W", ui.Attention},
+	spec.KindScript:        {"X", ui.Active},
 }
 
 // kind draws s in the colour of g, bold when strong.
@@ -648,10 +656,10 @@ func (v listView) legend() string {
 func (v listView) detail(e listEntry, width int) []string {
 	var out []string
 	if e.Errors != nil {
-		out = append(out, v.strong(ui.Bad, "✗ not valid ")+v.out.Faint(e.File))
+		out = append(out, v.mark(ui.Failure, ui.Fail)+v.strong(ui.Failure, " not valid ")+v.out.Faint(e.File))
 		for _, l := range listErrorLines(e.Errors) {
 			for _, w := range wordWrap(l, width-2) {
-				out = append(out, "  "+v.out.Paint(ui.Bad, w))
+				out = append(out, "  "+v.out.Paint(ui.Failure, w))
 			}
 		}
 		return append(out, v.out.Faint("It cannot start until the file is fixed: e edits it, r reads it again."))
@@ -670,7 +678,7 @@ func (v listView) detail(e listEntry, width int) []string {
 		nw = max(nw, utf8.RuneCountInString(in.Name))
 	}
 	for _, in := range decls {
-		out = append(out, "  "+v.out.Paint(ui.Cyan, padCut(in.Name, nw))+"  "+catalog.DescribeInput(in))
+		out = append(out, "  "+v.out.Paint(ui.Active, padCut(in.Name, nw))+"  "+catalog.DescribeInput(in))
 		if in.Description != "" {
 			for _, l := range wordWrap(in.Description, width-nw-4) {
 				out = append(out, strings.Repeat(" ", nw+4)+v.out.Faint(l))
@@ -684,7 +692,7 @@ func (v listView) detail(e listEntry, width int) []string {
 	}
 	for i, s := range e.Steps {
 		g := kindGlyphs[s.Kind]
-		line := v.out.Faint(fmt.Sprintf("  %2d ", i+1)) + padCut(s.Name, sw) + "  " + v.kind(g, padCut(s.Kind, 14), false)
+		line := v.out.Faint(fmt.Sprintf("  %2d ", i+1)) + v.out.Kind(s.Kind) + padCut(s.Name, sw) + "  " + v.kind(g, padCut(s.Kind, 14), false)
 		if s.Description != "" {
 			line += v.out.Faint(s.Description)
 		}
@@ -704,7 +712,7 @@ func (v listView) clashLines(e listEntry, width int) []string {
 		}
 		for _, f := range c.Files {
 			if f != e.File {
-				out = append(out, v.strong(ui.Yellow, "! clash ")+v.out.Paint(ui.Yellow, e.Name+" is also the name of "+f))
+				out = append(out, v.mark(ui.Attention, ui.Notice)+v.strong(ui.Attention, " clash ")+v.out.Paint(ui.Attention, e.Name+" is also the name of "+f))
 			}
 		}
 	}
