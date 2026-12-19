@@ -20,8 +20,8 @@ import (
 // The colours of the screen. Each is the output package's (ui) palette
 // role, so the screen, looprail runs status and looprail doctor agree on
 // what each colour means. Lipgloss picks each one's shade by the colour
-// profile and the background it holds: decideColour and detectBackground
-// set them before the screen starts.
+// profile and the background it holds: decideLook sets them before the
+// screen starts.
 var (
 	// textColor is the text itself: titles and labels.
 	textColor = ui.Text.Lipgloss()
@@ -83,7 +83,8 @@ func decision(out io.Writer) ui.Decision {
 
 // decideColour has the output package decide whether out is drawn in
 // colour, in which colours and with emoji, under the process's
-// environment, and has lipgloss draw by it.
+// environment, and has lipgloss draw by it, on the background COLORFGBG
+// names when it names one, dark as well as light.
 func decideColour(out io.Writer) {
 	d := decision(out)
 	colour, emoji = d.Color, d.Emoji
@@ -92,8 +93,8 @@ func decideColour(out io.Writer) {
 	} else {
 		lipgloss.SetColorProfile(d.Profile.Lipgloss())
 	}
-	if d.Light {
-		lipgloss.SetHasDarkBackground(false)
+	if ui.BackgroundNamed(os.Getenv) {
+		lipgloss.SetHasDarkBackground(!d.Light)
 	}
 	restyle()
 }
