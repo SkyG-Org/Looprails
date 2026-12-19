@@ -44,10 +44,14 @@ from looprail.protocol import (
 #   #sleep S     sleeps S seconds
 #   #exit N      exits N at the end
 #   #deaf        ignores SIGTERM
+# list --json prints FAKE_LIST, or no looprails, and records nothing.
 FAKE = """\
 import json, os, signal, sys, time
 record = os.environ["FAKE_RECORD"]
 args = sys.argv[1:]
+if args == ["list", "--json"]:
+    print(os.environ.get("FAKE_LIST", '{"loops":[],"clashes":[]}'))
+    sys.exit(0)
 with open(os.path.join(record, "argv.json"), "w") as out:
     json.dump(args, out)
 for arg in args:
@@ -89,6 +93,23 @@ QUESTION = (
     '"choices":["retry","skip","stop"]}'
 )
 DONE = '{"event":"done","exit":0,"end":"passed","outputs":{"files":3}}'
+INPUTS = '{"event":"inputs","fields":[{"name":"dir","description":"The folder."}]}'
+
+# The metadata and step of a looprail, for a Looprail object or a file.
+HELLO: dict[str, JSON] = {
+    "metadata": {"spec_version": "1.2.7", "name": "hello", "description": "Hi."},
+    "step": {"hello": {"kind": "shell", "description": "Hi.", "run": ["echo hi"]}},
+}
+REQUIRED: dict[str, JSON] = {"dir": {"description": "The folder.", "schema": {"type": "string"}}}
+OPTIONAL: dict[str, JSON] = {
+    "dir": {"description": "The folder.", "schema": {"type": "string"}, "default": "."}
+}
+
+
+def listing(*fields: dict[str, JSON]) -> str:
+    """What looprail list --json prints for the looprail checks."""
+    loop = {"name": "checks", "scope": "project", "file": "/w/.agents/looprails/checks.toml"}
+    return json.dumps({"loops": [{**loop, "inputs": list(fields)}], "clashes": []})
 
 
 class FakeCLI(unittest.IsolatedAsyncioTestCase):
@@ -186,12 +207,7 @@ class TestArguments(FakeCLI):
 
     async def test_a_looprail_object_goes_in_a_temporary_json_file_gone_at_the_end(self) -> None:
         self.play(DONE)
-        model = Looprail.model_validate(
-            {
-                "metadata": {"spec_version": "1.2.7", "name": "hello", "description": "Hi."},
-                "step": {"hello": {"kind": "shell", "description": "Hi.", "run": ["echo hi"]}},
-            }
-        )
+        model = Looprail.model_validate(HELLO)
         async with self.start(model) as run:
             await run.wait()
         path = Path(self.argv()[3])
@@ -219,6 +235,69 @@ class TestArguments(FakeCLI):
     def test_a_missing_cli_raises(self) -> None:
         with self.assertRaises(looprail.CLINotFoundError):
             looprail.run("checks", cli=self.dir / "absent")
+
+
+class TestInputs(FakeCLI):
+    """inputs= answers the inputs event, and goes on the command line only
+    when no inputs event will come for it."""
+
+    async def started(
+        self, looprail_arg: client.LooprailArg, options: RunOptions | None = None
+    ) -> list[InputsReply]:
+        async with self.start(looprail_arg, inputs={"dir": "/w"}, options=options) as run:
+            got = [event async for event in run.events()]
+        self.assertIsInstance(got[-1], DoneEvent)
+        replies = [reply_from_json(json.loads(line)) for line in self.replies() if line != "EOF"]
+        return [reply for reply in replies if isinstance(reply, InputsReply)]
+
+    async def test_a_required_input_of_a_named_looprail_goes_only_in_the_reply(self) -> None:
+        self.env["FAKE_LIST"] = listing({"name": "dir", "description": "The folder."})
+        self.play(DESIGN, INPUTS, "#read", DONE)
+        replies = await self.started("checks")
+        self.assertEqual(self.argv()[3:], ["checks"])
+        self.assertEqual([reply.inputs for reply in replies], [{"dir": "/w"}])
+
+    async def test_a_looprail_object_or_file_with_a_required_input_keeps_them_off_argv(
+        self,
+    ) -> None:
+        file = self.dir / "checks.toml"
+        file.write_text(
+            '[metadata]\nspec_version = "1.2.7"\nname = "checks"\ndescription = "Hi."\n'
+            '[inputs.static]\ndir = { description = "The folder.", schema = { type = "string" } }\n'
+            '[[step.hello]]\nkind = "shell"\ndescription = "Hi."\nrun = ["echo hi"]\n'
+        )
+        model = Looprail.model_validate({**HELLO, "inputs": {"static": REQUIRED}})
+        for given in (model, file, str(file)):
+            with self.subTest(given=given):
+                (self.record / "replies.jsonl").unlink(missing_ok=True)
+                self.play(DESIGN, INPUTS, "#read", DONE)
+                replies = await self.started(given)
+                self.assertEqual(len(self.argv()), 4)
+                self.assertEqual([reply.inputs for reply in replies], [{"dir": "/w"}])
+
+    async def test_inputs_go_on_argv_when_no_inputs_event_will_come(self) -> None:
+        optional = Looprail.model_validate({**HELLO, "inputs": {"static": OPTIONAL}})
+        required = Looprail.model_validate({**HELLO, "inputs": {"static": REQUIRED}})
+        self.env["FAKE_LIST"] = listing(
+            {"name": "dir", "description": "The folder.", "default": "."}
+        )
+        for given, options in (
+            ("checks", None),
+            ("unknown", None),
+            (Path("absent.toml"), None),
+            (optional, None),
+            (required, RunOptions(unattended=True)),
+        ):
+            with self.subTest(given=given, options=options):
+                self.play(DONE)
+                await self.started(given, options)
+                self.assertEqual(self.argv()[-1], '{"dir": "/w"}')
+
+    async def test_an_inputs_event_that_still_comes_is_answered_once(self) -> None:
+        self.play(INPUTS, "#read", INPUTS, DONE)
+        replies = await self.started("checks")
+        self.assertEqual(self.argv()[-1], '{"dir": "/w"}')
+        self.assertEqual([reply.inputs for reply in replies], [{"dir": "/w"}])
 
 
 class TestEvents(FakeCLI):

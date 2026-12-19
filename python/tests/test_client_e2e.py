@@ -161,6 +161,7 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
                         seen.append("kill")
                         await run.kill()
         self.assertEqual(seen, ["pause", "resume", "kill"])
+        self.assertEqual(run.argv[-1], "slow", "the required input went through the inputs event")
         self.assertIsInstance(run.result.done, DoneEvent)
         self.assertEqual((run.result.exit_code, run.result.end), (1, "cancelled"))
 

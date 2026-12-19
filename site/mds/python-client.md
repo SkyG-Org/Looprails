@@ -24,8 +24,15 @@ Run from a folder of two files, it prints `{'files': 2}`.
 | A `Path`, such as `Path("checks.toml")` | The path, always as a file: a bare file name gets `./` before it |
 | A `Looprail` object | A temporary `.json` file, written with `model_dump_json(exclude_unset=True)`, and deleted when the run ends |
 
-- `inputs`, a dict, goes on the command line as the inputs JSON. That is the one way the CLI takes an optional input, or any input of an unattended run. The run sends an `inputs` event only for a required input still missing or wrong, which `give_inputs()` answers.
-- Any local user can read a command line, with `ps` or from `/proc`. Leave a secret out of `inputs` and answer the run's `inputs` event with it through `give_inputs()`, which writes it to stdin. That works only for a required input of a run that is not unattended. The run folder records the inputs either way.
+- `inputs`, a dict, answers the run's `inputs` event on stdin, so no other user reads it on the command line, as `ps` or `/proc` would show it. `events()` still gives that event, with the answer already sent.
+- The CLI sends an `inputs` event only while a required input, one with no default, is missing, and never to an unattended run. So the client first reads the looprail's inputs: a `Looprail` object's own, its file's, or for a name those that `looprail list --json` gives.
+
+| The run | Where `inputs` goes |
+| ------- | ------------------- |
+| Not unattended, of a looprail that declares a required input | Only in the reply to the `inputs` event |
+| Unattended, of a looprail with no required input, or of one whose inputs cannot be read | On the command line, the one way the CLI takes them then; an `inputs` event that still comes is answered with them |
+
+- The run folder records the inputs either way.
 - `cli` goes to `looprail.cli_path()`, which raises `CLINotFoundError` when it finds no CLI.
 - `grace` is the seconds `--stop-with-parent` gives the run to stop, 10 by default. `capture_stderr=True` keeps what the CLI writes to stderr in the result. Otherwise it goes to the program's stderr.
 - `cwd` and `env` are the CLI's working folder and environment. The working folder picks the project, as it does for `looprail run`.
@@ -59,7 +66,7 @@ Each reply method writes one reply line. Nothing a person would be asked is answ
 | Method | Answers or does |
 | ------ | --------------- |
 | `answer(question, action=, text=, values=, files=)` | A `question` event, by its id |
-| `give_inputs(inputs, cancel=False)` | An `inputs` event |
+| `give_inputs(inputs, cancel=False)` | An `inputs` event that `run()` had no `inputs` for, or whose values the run refused |
 | `checkpoint(resume=True)` | A `checkpoint` event: continue from it, or start from the first step |
 | `proceed(go=True)` | A `proceed` event: go on though the checkpoint no longer matches, or end the run |
 | `authorize(form, action, url=, method=, text=)` | An `authorize` event, to sign in to MCP servers or agent harnesses |

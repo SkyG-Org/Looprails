@@ -25,6 +25,7 @@ from types import TracebackType
 from typing import TypeVar
 
 from looprail._cli import cli_path
+from looprail._inputs import LooprailArg, has_required_input
 from looprail.looprail_model import Looprail
 from looprail.options import ResumeOptions, RunOptions
 from looprail.protocol import (
@@ -40,6 +41,7 @@ from looprail.protocol import (
     DoneEvent,
     ErrorEvent,
     Event,
+    InputsEvent,
     InputsReply,
     ProtocolError,
     Reply,
@@ -58,8 +60,6 @@ _EXIT_MARGIN = 5.0
 
 # The grace of --stop-with-parent given alone.
 DEFAULT_GRACE = 10.0
-
-LooprailArg = str | os.PathLike[str] | Looprail
 
 
 class RunEndedError(Exception):
@@ -174,6 +174,9 @@ class Run:
         argv: list[str],
         *,
         looprail: Looprail | None = None,
+        source: LooprailArg | None = None,
+        inputs: Mapping[str, JSON] | None = None,
+        unattended: bool = False,
         grace: float | None = None,
         capture_stderr: bool = False,
         cwd: str | os.PathLike[str] | None = None,
@@ -181,6 +184,10 @@ class Run:
     ) -> None:
         self._argv = argv
         self._looprail = looprail
+        self._source = source
+        self._inputs = None if inputs is None else dict(inputs)
+        self._unattended = unattended
+        self._answer: dict[str, JSON] | None = None
         self._grace = DEFAULT_GRACE if grace is None else grace
         self._capture = capture_stderr
         self._cwd = cwd
@@ -223,6 +230,8 @@ class Run:
         """Starts the CLI. async with calls it."""
         if self._proc is not None:
             raise RuntimeError("the run was already started")
+        if self._inputs is not None:
+            await self._place_inputs()
         if self._looprail is not None:
             self._temp = write_temp(self._looprail)
             self._argv = [
@@ -246,6 +255,22 @@ class Run:
             self._stderr = asyncio.create_task(self._proc.stderr.read())
         self._reader = asyncio.create_task(self._read())
         return self
+
+    async def _place_inputs(self) -> None:
+        """Puts the inputs where the run takes them: in the reply to its
+        inputs event when one will come, which keeps them off the command
+        line, else on the command line. An attended run sends that event
+        when a required input is missing, so a looprail that declares one
+        gets none on the command line. Whichever way, the first inputs event
+        is answered with them."""
+        assert self._inputs is not None
+        self._answer = self._inputs
+        source = self._looprail if self._looprail is not None else self._source
+        if not self._unattended and source is not None:
+            required = await has_required_input(source, self._argv[0], self._cwd, self._env)
+            if required is True:
+                return
+        self._argv.append(json.dumps(self._inputs))
 
     async def __aenter__(self) -> Run:
         return await self.start()
@@ -288,6 +313,12 @@ class Run:
                 continue
             if isinstance(event, DoneEvent):
                 self._done = event
+            if isinstance(event, InputsEvent) and self._answer is not None:
+                inputs, self._answer = self._answer, None
+                self._queue.put_nowait(event)
+                with contextlib.suppress(RunEndedError):
+                    await self.send(InputsReply(inputs=inputs))
+                continue
             if (
                 isinstance(event, ErrorEvent)
                 and not isinstance(event.reply, Unset)
@@ -330,7 +361,9 @@ class Run:
         """The run's events, in order, until the CLI ends.
 
         An event or field this package does not know is skipped, never
-        raised. A reply of this handle that the run refuses raises
+        raised. An inputs event that run()'s inputs answered comes too, with
+        the answer already sent: answer it again only once a refusal says a
+        value is wrong. A reply of this handle that the run refuses raises
         ReplyRefusedError where its error event comes; call events() again to
         read on from there.
         """
@@ -557,13 +590,19 @@ def run(
 
     looprail is what the CLI reads: a str as it is, a name such as checks or
     a path such as checks.toml; a path-like, always a file; or a Looprail,
-    written to a temporary .json file that is gone once the run ends. inputs
-    go on the command line, the one way the CLI takes an optional input or
-    those of an unattended run, so the run asks with an inputs event only for
-    a required one still missing or wrong. Any local user can read a command
-    line: leave a secret out of inputs and answer that event with
-    give_inputs(), which writes to stdin. options are the flags of looprail
-    run. cli
+    written to a temporary .json file that is gone once the run ends.
+
+    inputs answer the run's inputs event, written to stdin, so no other user
+    reads them on the command line. The CLI sends that event only while a
+    required input is missing, and never to an unattended run, so at start
+    the client reads the looprail's inputs: the Looprail's own, its file's,
+    or for a name those looprail list --json gives. In an attended run of a
+    looprail that declares a required input, the inputs go only through the
+    event. Otherwise, or when its inputs cannot be read, they go on the
+    command line, the one way the CLI takes them then, and the first inputs
+    event that still comes is answered with them.
+
+    options are the flags of looprail run. cli
     goes to cli_path(), which raises CLINotFoundError when it finds no CLI.
     grace is the seconds --stop-with-parent gives the run to stop, 10 by
     default. With capture_stderr, the result holds what the CLI wrote
@@ -576,9 +615,17 @@ def run(
         argv += options.to_args()
     model = looprail if isinstance(looprail, Looprail) else None
     argv.append(_PLACEHOLDER if model is not None else looprail_argument(looprail))
-    if inputs is not None:
-        argv.append(json.dumps(dict(inputs)))
-    return Run(argv, looprail=model, grace=grace, capture_stderr=capture_stderr, cwd=cwd, env=env)
+    return Run(
+        argv,
+        looprail=model,
+        source=looprail,
+        inputs=inputs,
+        unattended=options is not None and options.unattended,
+        grace=grace,
+        capture_stderr=capture_stderr,
+        cwd=cwd,
+        env=env,
+    )
 
 
 def resume(

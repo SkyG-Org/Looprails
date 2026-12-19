@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from looprail._cli import cli_path
-from looprail.client import LooprailArg, looprail_argument, write_temp
+from looprail._inputs import LooprailArg
+from looprail.client import looprail_argument, write_temp
 from looprail.looprail_model import Looprail
 from looprail.protocol import JSON
 
