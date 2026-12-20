@@ -71,7 +71,7 @@ jobs:
             echo "tag $GITHUB_REF_NAME is not python-v$version"
             exit 1
           fi
-          tags="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          tags="$(nix develop --command gh release list --limit 1000 --json tagName --jq '.[].tagName')"
           export PYTHON_RELEASE_VERSION="$version"
           export PYTHON_RELEASE_TAGS="$tags"
           day="$(nix develop --command nu --no-config-file -c 'use nix/dev/looprail-dev/release.nu *; let day = commit-date . HEAD; let tags = ($env.PYTHON_RELEASE_TAGS | lines | where {|l| ($l | str trim) != ""}); python-release-version $env.PYTHON_RELEASE_VERSION $day $tags | ignore; print $day')"
