@@ -229,3 +229,182 @@
             },
         );
 })();
+
+// The page reports its view, and on Home a few clicks, to the telemetry
+// collector: one JSON object per event, posted to /t/site on its own
+// origin in the form of Umami's /api/send, as the Telemetry page of the
+// Spec lists. It sends only from looprails.io, never under Do Not Track,
+// Global Privacy Control or a browser automation drives, so a preview, a
+// page opened from disk, the Pages copy and the tests send nothing. It
+// keeps no cookie and no storage key, sends no ID, never throws or logs,
+// and never waits for an answer. Each data value is one of the lists of
+// events, which a test holds to telemetry.SiteEvents.
+(function () {
+    "use strict";
+    var website = "6cb1f330-444e-4f23-94b2-16c7d89f1990",
+        host = "looprails.io",
+        repo = "https://github.com/SkyG-Org/LoopRail",
+        downloads = repo + "/releases/latest/download/",
+        // The named events, each with its one data field and the values it
+        // may take.
+        events = {
+            "install_copy": {},
+            "download": { "file": ["linux-amd64", "linux-arm64", "darwin-arm64", "checksums", "releases"] },
+            "hero": { "to": ["start", "read"] },
+            "depth": { "section": ["hero", "start", "watch", "read", "why", "spec"] },
+            "demo": { "action": ["pause", "kill"] },
+            "outbound": { "to": ["github"] }
+        },
+        sections = events.depth.section,
+        base;
+    try {
+        if (location.hostname !== host || !window.fetch) return;
+        if (navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true || navigator.webdriver === true) return;
+        base = {
+            website: website,
+            hostname: host,
+            url: path(),
+            referrer: referrer(),
+            title: document.title,
+            language: navigator.language,
+            screen: screen.width + "x" + screen.height,
+        };
+    } catch (e) {
+        return;
+    }
+
+    // path is the page's path, and of its query only the utm_ parameters.
+    function path() {
+        var kept = new URLSearchParams();
+        new URLSearchParams(location.search).forEach(function (value, key) {
+            if (/^utm_/.test(key)) kept.append(key, value);
+        });
+        var query = kept.toString();
+        return location.pathname + (query ? "?" + query : "");
+    }
+    // referrer is the origin of the page that linked this one, when it is
+    // another site's, else "".
+    function referrer() {
+        try {
+            var from = new URL(document.referrer);
+            return /^https?:$/.test(from.protocol) && from.origin !== location.origin ? from.origin : "";
+        } catch (e) {
+            return "";
+        }
+    }
+    // send posts one event: a page view with no name, else name and data.
+    function send(name, data) {
+        try {
+            var payload = {};
+            Object.keys(base).forEach(function (k) {
+                payload[k] = base[k];
+            });
+            if (name) payload.name = name;
+            if (data) payload.data = data;
+            fetch("/t/site", {
+                method: "POST",
+                keepalive: true,
+                credentials: "omit",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ type: "event", payload: payload }),
+            }).catch(function () {});
+        } catch (e) {
+            /* nothing a visitor sees */
+        }
+    }
+    // track sends the event name, with key set to value when it has a field,
+    // and nothing for a name, a key or a value not in events.
+    function track(name, key, value) {
+        if (!Object.prototype.hasOwnProperty.call(events, name)) return;
+        var fields = Object.keys(events[name]);
+        if (!key) {
+            if (fields.length === 0) send(name);
+            return;
+        }
+        if (fields.indexOf(key) < 0 || events[name][key].indexOf(value) < 0) return;
+        var data = {};
+        data[key] = value;
+        send(name, data);
+    }
+    // download is the file a release link names, as events lists it.
+    function download(href) {
+        if (href === repo + "/releases") return "releases";
+        if (href.indexOf(downloads) !== 0) return "";
+        var file = href.slice(downloads.length);
+        return file === "SHA256SUMS" ? "checksums" : file.replace(/^looprail-/, "");
+    }
+
+    send();
+
+    var home = document.body.classList.contains("page-landing"),
+        pressed = {},
+        deepest = -1,
+        left = false;
+    document.addEventListener(
+        "click",
+        function (e) {
+            try {
+                var t = e.target instanceof Element ? e.target : null,
+                    a = t && t.closest("a[href]");
+                if (!t) return;
+                if (home) {
+                    var button = t.closest("#pause, #kill"),
+                        action = button && button.id;
+                    if (action && !pressed[action]) {
+                        pressed[action] = true;
+                        track("demo", "action", action);
+                    }
+                }
+                if (!a) return;
+                if (home && a.closest("#hero .cta")) track("hero", "to", a.hash.slice(1));
+                else if (home && download(a.href)) track("download", "file", download(a.href));
+                else if (a.href === repo || a.href.indexOf(repo + "/") === 0) track("outbound", "to", "github");
+            } catch (err) {
+                /* nothing a visitor sees */
+            }
+        },
+        true,
+    );
+    if (!home) return;
+    document.addEventListener(
+        "copy",
+        function (e) {
+            try {
+                var cmd = document.getElementById("install-cmd"),
+                    selection = window.getSelection(),
+                    from = selection && selection.anchorNode;
+                if (cmd && ((e.target instanceof Node && cmd.contains(e.target)) || (from && cmd.contains(from)))) track("install_copy");
+            } catch (err) {
+                /* nothing a visitor sees */
+            }
+        },
+        true,
+    );
+    // look notes the last section that is in view now, or was before.
+    function look() {
+        try {
+            sections.forEach(function (id, i) {
+                var el = document.getElementById(id),
+                    r = el && el.getBoundingClientRect();
+                if (r && i > deepest && r.top < innerHeight && r.bottom > 0) deepest = i;
+            });
+        } catch (e) {
+            /* nothing a visitor sees */
+        }
+    }
+    // leave sends how deep the visit went, once, as the page is hidden or
+    // left.
+    function leave() {
+        if (left) return;
+        look();
+        if (deepest < 0) return;
+        left = true;
+        track("depth", "section", sections[deepest]);
+    }
+    look();
+    addEventListener("scroll", look, { passive: true });
+    addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "hidden") leave();
+    });
+})();

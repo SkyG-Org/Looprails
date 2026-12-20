@@ -10,7 +10,7 @@
 //
 //	templates/layout.html          the head with the link previews' tags and the script that applies the saved look, the header and the footer of every page
 //	templates/<page>/body.html     a page's body, run as an html/template inside the layout
-//	static/site.css, static/site.js the shared look, the Theme button's dialog and the release label, on every page
+//	static/site.css, static/site.js the shared look, the Theme button's dialog, the release label and the telemetry, on every page
 //	static/<page>/*.css, *.js      a page's own styles and scripts
 //	mds/                           Markdown the bodies render
 //

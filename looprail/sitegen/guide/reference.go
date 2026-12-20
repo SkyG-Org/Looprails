@@ -312,7 +312,29 @@ func telemetryMarkdown() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fill("telemetry.md.tmpl", map[string]string{"Events": events, "Errors": telemetryErrorsTable()})
+	return fill("telemetry.md.tmpl", map[string]string{"Events": events, "Errors": telemetryErrorsTable(), "Site": telemetrySiteTable()})
+}
+
+// telemetrySiteTable lists what the site's pages send, each named event
+// with its one field and the values it may take.
+func telemetrySiteTable() string {
+	var b strings.Builder
+	b.WriteString("| Event | Sent when | Data |\n| --- | --- | --- |\n")
+	for _, e := range telemetry.SiteEvents() {
+		name, data := "A page view, with no name", "None"
+		if e.Name != "" {
+			name = "`" + e.Name + "`"
+		}
+		if e.Key != "" {
+			values := make([]string, len(e.Values))
+			for i, v := range e.Values {
+				values[i] = "`" + v + "`"
+			}
+			data = "`" + e.Key + "`: " + strings.Join(values, ", ")
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", name, cell(e.When), data)
+	}
+	return b.String()
 }
 
 // telemetryEventsTable lists the fields every event carries, then each event
@@ -323,7 +345,7 @@ func telemetryEventsTable() (string, error) {
 	for _, e := range telemetry.Events() {
 		fmt.Fprintf(&b, "| `%s` | %s |\n", e.Name, cell(e.When))
 	}
-	b.WriteString("\nEvery event carries these fields, then its own.\n\n")
+	b.WriteString("\nEvery event the binary records carries these fields, then its own. `" + telemetry.InstallScript + "` carries only its own.\n\n")
 	if err := fieldsTable(&b, reflect.TypeFor[telemetry.Envelope]()); err != nil {
 		return "", err
 	}

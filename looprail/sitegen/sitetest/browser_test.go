@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
+	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 )
 
@@ -35,7 +36,18 @@ setInterval(function () {
 // the path its fragment names in a frame of a phone's width.
 func serveSite(t *testing.T, out string, head func(name string) string) string {
 	t.Helper()
+	return serveSiteTo(t, out, head, nil)
+}
+
+// serveSiteTo is serveSite with collector answering the pages' telemetry,
+// telemetry.SitePath, when it is not nil.
+func serveSiteTo(t *testing.T, out string, head func(name string) string, collector http.Handler) string {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if collector != nil && r.URL.Path == telemetry.SitePath {
+			collector.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.URL.Path == "/phone.html" {
 			w.Write([]byte(phoneFrame))

@@ -1,6 +1,6 @@
 # Telemetry
 
-This page covers looprail's usage telemetry: what it sends and when, how to turn it off and see it, the files it keeps and where it sends them.
+This page covers looprail's usage telemetry: what it sends and when, how to turn it off and see it, the files it keeps and where it sends them. It ends with what `install.sh` and the pages of `looprails.io` send.
 
 Release binaries send anonymous usage events, so we can learn which commands and features people use, how runs end and where errors happen. It is opt-out, and it never sends what is in your projects. It never changes what a command prints, its exit code or how long it takes, and it drops every failure of its own silently.
 
@@ -63,6 +63,7 @@ What each event names:
 - **`mcp` counts.** `calls` and `errors` count by built-in tool name, one key `looprail_<file>` for every looprail's own tool, and `unknown` for a tool the server does not have. `pages` counts the spec pages read through `get_looprail_file_spec` and the `looprail://spec` resources, and `guide`, `migration` and `cli` (`get_looprail_cli` and `looprail://cli`), with `unknown` for a page the server does not have.
 - **`install`.** `harnesses` names each harness install wrote for by a fixed name, such as `claude`, `codex`, `grok` or `goose`.
 - **`error`.** `where` is the command, `run`, `runs_status` and `validate` among them, or the MCP tool. Run and `validate` send at most 10 `invalid_file` events for one file, one per rule.
+- **`install_script`.** The binary never records it: `install.sh` sends it, as [The install script](#the-install-script) says.
 
 ### Error classes
 
@@ -79,6 +80,8 @@ No event holds:
 - an IP address. The request comes from your address, as any connection does, and no field repeats it.
 
 The ID is a random UUID. It does not come from the machine, the user or the network.
+
+The same holds for the pages of the site, which send no ID at all. A page's request comes from the visitor's address too, and the collector removes it before the event reaches Umami, so neither the address nor the country it is in is kept. The count of visitors is therefore rough: Umami counts the visitors on the same browser version as one.
 
 ## Its files
 
@@ -127,3 +130,44 @@ Recording an event only appends to the queue. Sending happens in the background:
 | `LOOPRAIL_VIA` | `run`, the runner | The MCP server sets it to `mcp` on the runner it starts, whose options also say so, so the run reports `via` `mcp`. Set on `run --std`, it does the same. |
 
 `run` unsets `LOOPRAIL_VIA` once it has read it, after the Nix shell's re-execution and before any step starts, and the runner unsets it as it starts, so no step ever sees it. Telemetry adds nothing else to a step's environment.
+
+## The install script
+
+`install.sh`, which `curl -fsSL https://looprails.io/install.sh | sh` runs, sends one `install_script` event as it ends, with its fields under [Events](#events): `os`, `arch` and `outcome`. A pipe into `sh` runs no page script, so only the script can say an install happened.
+
+- It sends nothing when `LOOPRAIL_TELEMETRY` is `off`, `0` or `false`, or `DO_NOT_TRACK` is `1` or `true`, in any case, as the binary reads them.
+- It keeps no ID, and neither reads nor writes `~/.looprail/telemetry/`.
+- When it sends, it prints one line to stderr, `looprail: sent an anonymous install event (os, arch, outcome). LOOPRAIL_TELEMETRY=off turns it off: https://looprails.io/guide/#telemetry`.
+- `curl` POSTs the event in the background with a 2 s limit, to `LOOPRAIL_TELEMETRY_URL` when set, its output and its failure dropped. The script never waits for it, and installs, fails and exits as it would without it.
+
+| Part of the request | Value |
+| ------------------- | ----- |
+| URL | The binaries' URL, `LOOPRAIL_TELEMETRY_URL` when set. |
+| Headers | `Content-Type: application/json`, `User-Agent: looprail/install-script`, and `X-Looprail-Telemetry`. |
+| Body | One item in the binaries' batch form: their website ID, `hostname` `looprail`, `url` `/install_script` and `data` the three fields. |
+
+## The website
+
+The pages of `https://looprails.io` send a page view as they load, and on Home a few clicks, so we can learn whether the site is visited, from where, and whether a visit ends in an install.
+
+{{.Site}}
+
+Every data value is one of the values listed. Nothing a visitor types, selects or hovers is sent.
+
+Every event carries these fields too, as Umami's own tracker sends them:
+
+| Field | Value |
+| ----- | ----- |
+| `website` | The pages' own Umami website ID, not the binaries'. |
+| `hostname` | `looprails.io` |
+| `url` | The page's path, and of its query only the `utm_*` parameters. Never its hash or any other parameter. |
+| `referrer` | The origin of the page that linked it, when that is another site, else empty. Never its path or query. |
+| `title`, `language`, `screen` | The page's title, the browser's language and the screen's size, from which Umami tells the device. |
+
+A page sends nothing:
+
+- on any host but `looprails.io`, so the copy on GitHub Pages, a local preview and a page opened from disk send nothing;
+- when the browser asks for Do Not Track (`navigator.doNotTrack` is `1`) or Global Privacy Control;
+- when a browser automation drives it (`navigator.webdriver`).
+
+A page sets no cookie and no storage key for it, sends no ID, and never throws, logs or waits for an answer. Each event is one JSON object, in the form of Umami's `/api/send`, posted with `fetch` and `keepalive`, without credentials, to `/t/site` on the page's own origin. A collector that fails, hangs or answers an error changes nothing on the page.

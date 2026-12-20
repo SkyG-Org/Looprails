@@ -150,6 +150,33 @@ type InstallEvent struct {
 	Failed    int      `json:"failed" desc:"How many files it failed to write."`
 }
 
+// ScriptOutcome is how a run of install.sh ended.
+type ScriptOutcome string
+
+const (
+	ScriptInstalled           ScriptOutcome = "installed"
+	ScriptUnsupportedPlatform ScriptOutcome = "unsupported_platform"
+	ScriptDownloadFailed      ScriptOutcome = "download_failed"
+	ScriptChecksumFailed      ScriptOutcome = "checksum_failed"
+)
+
+// ScriptOutcomes lists the outcomes install.sh sends.
+func ScriptOutcomes() []ScriptOutcome {
+	return []ScriptOutcome{ScriptInstalled, ScriptUnsupportedPlatform, ScriptDownloadFailed, ScriptChecksumFailed}
+}
+
+// InstallScript is the name of the event nix/packages/install.sh sends.
+const InstallScript = "install_script"
+
+// InstallScriptEvent is what install.sh sends once per run, with curl, to
+// Endpoint, in the batch form the binary posts. It is no Event: the binary
+// never records it, and it carries no Envelope, so no ID and no version.
+type InstallScriptEvent struct {
+	OS      string        `json:"os" desc:"The operating system uname -s names: linux, darwin, windows or other."`
+	Arch    string        `json:"arch" desc:"The processor uname -m names: amd64, arm64 or other."`
+	Outcome ScriptOutcome `json:"outcome" desc:"installed, unsupported_platform, download_failed or checksum_failed."`
+}
+
 func (CommandEvent) event() string { return "command" }
 func (RunEndEvent) event() string  { return "run_end" }
 func (ErrorEvent) event() string   { return "error" }
@@ -157,14 +184,16 @@ func (MCPEvent) event() string     { return "mcp" }
 func (InstallEvent) event() string { return "install" }
 
 // EventInfo describes one event for the docs: its name, when it is sent,
-// and its struct, whose fields carry json and desc tags.
+// and its struct, whose fields carry json and desc tags. Script is set on
+// the event install.sh sends itself, which carries no Envelope.
 type EventInfo struct {
-	Name string
-	When string
-	Type reflect.Type
+	Name   string
+	When   string
+	Type   reflect.Type
+	Script bool
 }
 
-// Events lists the events telemetry sends.
+// Events lists the events telemetry sends: the binary's, then install.sh's.
 func Events() []EventInfo {
 	return []EventInfo{
 		{Name: CommandEvent{}.event(), When: "A command exits.", Type: reflect.TypeFor[CommandEvent]()},
@@ -172,11 +201,37 @@ func Events() []EventInfo {
 		{Name: ErrorEvent{}.event(), When: "Something goes wrong that is worth counting.", Type: reflect.TypeFor[ErrorEvent]()},
 		{Name: MCPEvent{}.event(), When: "An MCP session ends, and every 10 minutes while it runs.", Type: reflect.TypeFor[MCPEvent]()},
 		{Name: InstallEvent{}.event(), When: "looprail install ends.", Type: reflect.TypeFor[InstallEvent]()},
+		{Name: InstallScript, When: "A run of install.sh ends, once per run. install.sh sends it itself, with only these fields.", Type: reflect.TypeFor[InstallScriptEvent](), Script: true},
 	}
 }
 
+// knownEvent says whether name is an event the binary records, so a queued
+// line of any other name is never sent.
 func knownEvent(name string) bool {
-	return slices.ContainsFunc(Events(), func(e EventInfo) bool { return e.Name == name })
+	return slices.ContainsFunc(Events(), func(e EventInfo) bool { return e.Name == name && !e.Script })
+}
+
+// SiteEvent is one event the pages of the site send, from
+// site/static/site.js. A page view has no name. Key is its one data field,
+// with the only values it may take, or "" for none.
+type SiteEvent struct {
+	Name   string
+	When   string
+	Key    string
+	Values []string
+}
+
+// SiteEvents lists what the pages send: a page view, then the named events.
+func SiteEvents() []SiteEvent {
+	return []SiteEvent{
+		{When: "A page loads."},
+		{Name: "install_copy", When: "Text is copied from the install command on Home."},
+		{Name: "download", When: "A release link on Home is clicked.", Key: "file", Values: []string{"linux-amd64", "linux-arm64", "darwin-arm64", "checksums", "releases"}},
+		{Name: "hero", When: "A button of Home's hero is clicked.", Key: "to", Values: []string{"start", "read"}},
+		{Name: "depth", When: "Home is left, once: the last of its sections scrolled into view.", Key: "section", Values: []string{"hero", "start", "watch", "read", "why", "spec"}},
+		{Name: "demo", When: "Pause or Kill on Home's mock of the run page is pressed, once each per visit.", Key: "action", Values: []string{"pause", "kill"}},
+		{Name: "outbound", When: "A link to the repository is clicked, on any page.", Key: "to", Values: []string{"github"}},
+	}
 }
 
 const invalid = "invalid"

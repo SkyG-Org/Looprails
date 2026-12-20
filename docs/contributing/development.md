@@ -212,7 +212,8 @@ Tests stay small and few. What costs time is what a test starts: each fake agent
 The spec and the reference are no files. `looprail spec` serves the spec's pages from memory, and the site's build makes both into its Spec page, as [The spec page](site.md#the-spec-page) says. Link either by its address on the site, such as `https://looprails.io/guide/#cli`.
 
 - Each reference page is built from its template in `looprail/sitegen/guide/pages/`. A template holds a page's prose, such as each README's and the telemetry page's, so edit the template to change it.
-- The MCP pages take each tool's summary and details from `internal/front/mcpserver/catalog.go`, its arguments from the `jsonschema` tags of the handler inputs, and the run states from `States()`. The protocol pages take one file per event and per reply of `internal/protocol/events`, with its summary, details, field descriptions and example. The telemetry page takes the event structs and their `desc` tags, `Envelope` and `ErrorClasses` from `internal/telemetry/events.go`.
+- The MCP pages take each tool's summary and details from `internal/front/mcpserver/catalog.go`, its arguments from the `jsonschema` tags of the handler inputs, and the run states from `States()`. The protocol pages take one file per event and per reply of `internal/protocol/events`, with its summary, details, field descriptions and example.
+- The telemetry page takes from `internal/telemetry/events.go` the event structs and their `desc` tags, `Envelope` and `ErrorClasses`. It also takes install.sh's event, the `install_script` entry of `Events()` with `Script` set, and `SiteEvents()`, the pages' events and their values.
 - The command line's index and the page per command take each command's summary, details, arguments, flags and exit codes from its node of the registry in `internal/cli`, as `looprail help --json` prints it, through the templates `cli.md.tmpl` and `command.md.tmpl`.
 - `lrinfo` holds the one Markdown renderer, which the site's pages and the Spec page render through, and `sitegen/guide` the rules of the Spec page's links and raw HTML, as their doc comments say.
 
@@ -263,7 +264,7 @@ Update the matching doc in the same change.
 | A setting of `~/.looprail/config.toml`: its key, default, source order or who may write the file | [Configuration](../../site/mds/configuration.md), and the key in `internal/userconfig/schema.go` |
 | A feature flag, added or retired | Its line in `internal/feature/flags.go`, and its row in [Feature flags](../../site/mds/configuration.md#feature-flags), as [Feature flags](#feature-flags) says |
 | A harness or provider looprail knows | [Setting up agents](../../site/mds/agent-setup.md) |
-| A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and the rest is the page's template. |
+| A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and a site event its entry of `SiteEvents`, which `site/static/site.js` must match (`TestThePagesSendTheEventsTheTelemetryPageLists`). |
 | A check or a contract test | [Repository checks](checks.md) |
 | The site: Home, Docs' recipes, the cheat sheet, its build or what it publishes | [The website](site.md), and the page's sources as [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says |
 | A term the docs use | [Glossary](../../site/mds/glossary.md) |

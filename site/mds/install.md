@@ -8,6 +8,8 @@ On Linux or Apple silicon macOS, the installer puts `looprail` in `~/.local/bin`
 curl -fsSL https://looprails.io/install.sh | sh
 ```
 
+- The installer sends one anonymous `install_script` event, with the OS, the architecture and the outcome, and prints a one-line notice on stderr. `LOOPRAIL_TELEMETRY=off` or `DO_NOT_TRACK=1` turns it off, as [Telemetry](../guide/#telemetry) says.
+
 Or download it from the latest GitHub release. Every release is on the [releases page](https://github.com/SkyG-Org/LoopRail/releases).
 
 | System | Binary |
