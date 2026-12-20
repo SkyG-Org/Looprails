@@ -829,6 +829,23 @@ dialog.thm::backdrop {
         padding: 0.6rem 0.8rem;
     }
 }
+/* Too narrow for one row, the header takes two: the brand and the tools,
+   then the pages, which share the row's whole width. */
+@media (max-width: 640px) {
+    .top .tools {
+        order: 1;
+    }
+    .top .pages {
+        order: 2;
+        flex: 0 0 100%;
+        flex-wrap: nowrap;
+    }
+    .top .pages .btn {
+        flex: 1 1 auto;
+        justify-content: center;
+        padding-inline: 0.5rem;
+    }
+}
 @media print {
     body::before,
     .top .tools {

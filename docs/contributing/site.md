@@ -61,6 +61,7 @@ The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates
 
 - Every page is `templates/layout.html` around its body. Both are `html/template`s given a `Data` of `sitegen/build`: the page, its title, the version, the nav and `Root`, the path back to the site's root, so a body links Docs as `{{.Root}}docs/`.
 - The header holds the wordmark, the version label under it, the nav (Home, Docs, Cheatsheet, Spec) with the current page marked, the Theme button and a GitHub link after it. The footer repeats the nav.
+- At 640px wide or less the header takes two rows: the wordmark with the Theme button and the GitHub link, then the nav across the whole width.
 - Each page is self-contained: `site.css` and `site.js`, then each `.css` and `.js` of `static/<page>/` in name order, are inlined into it.
 - `{{markdown "name.md"}}` renders `site/mds/name.md` with `lrinfo`'s renderer, keeping its relative links, such as `../guide/#steps`. `{{example "tidy/tidy.toml"}}` shows that file of `docs/examples/` as a code block.
 - The build highlights every code block whose content is text into `tk-*` spans, which `site.css` colours, so no page needs a tokeniser script. A block that already holds markup is left as it is.

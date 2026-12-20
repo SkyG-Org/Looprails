@@ -149,6 +149,15 @@ const harness = `
             "the label's font is " + style.fontWeight + " " + style.fontSize + " " + style.fontFamily);
         var ratio = contrast(style.color, getComputedStyle(header).backgroundColor);
         must(ratio >= 4.5, "the label reads at " + ratio.toFixed(2) + ":1 on the header");
+        var mark = document.querySelector("header .mark").getBoundingClientRect(),
+            tools = document.querySelector("header .tools").getBoundingClientRect(),
+            links = Array.prototype.map.call(document.querySelectorAll("header .pages .btn"), function (a) { return a.getBoundingClientRect(); });
+        must(links.every(function (r) { return r.top === links[0].top && r.left >= 0 && r.right <= innerWidth; }),
+            "the pages are not on one row within the window: " + JSON.stringify(links));
+        must(tools.top < mark.bottom && tools.bottom > mark.top, "the tools are not on the brand's row: tools " + JSON.stringify(tools) + ", brand " + JSON.stringify(mark));
+        must(links[0].top < mark.bottom || links[0].top >= Math.max(mark.bottom, tools.bottom),
+            "the pages overlap the brand's row: pages " + JSON.stringify(links[0]) + ", brand " + JSON.stringify(mark));
+        must(document.documentElement.scrollWidth <= innerWidth, "the page scrolls sideways");
         var gh = document.querySelector("header .tools a.github");
         must(gh && gh.getAttribute("aria-label") === "GitHub" && gh.textContent.trim() === "",
             "the GitHub link's name is not GitHub");
@@ -212,7 +221,8 @@ func serve(t *testing.T, out, stub, version, href string) string {
 // answer's, or the built version still when GitHub fails or refuses, with
 // nothing logged and the header no taller. A second page of the visit asks
 // GitHub nothing. The label reads at 4.5:1, and the GitHub link has its name
-// and takes focus, in light and dark, wide and narrow.
+// and takes focus, in light and dark, wide and narrow. The header is one row
+// when wide and two when narrow: the brand with the tools, then the pages.
 func TestTheReleaseLabelShowsTheLatestRelease(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
@@ -226,6 +236,7 @@ func TestTheReleaseLabelShowsTheLatestRelease(t *testing.T) {
 		{"dark wide", "2026.12.7", "ok", "1280,800", true},
 		{"light narrow", "2026.12.7", "ok", "390,800", false},
 		{"dark narrow", "2026.12.7", "ok", "390,800", true},
+		{"light small", "2026.12.7", "ok", "320,800", false},
 		{"GitHub fails", "2026.12.7", "fail", "1280,800", false},
 		{"GitHub refuses", "2026.12.7", "limited", "390,800", true},
 		{"dev build", "", "ok", "1280,800", false},
