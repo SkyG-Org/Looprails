@@ -5,17 +5,21 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import signal
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 import looprail
-from looprail import RunOptions
-from looprail.protocol import DoneEvent, RunEvent, StepEvent
+import looprail.client as client
+from looprail import Looprail, RunOptions
+from looprail.protocol import DoneEvent, Event, RunEvent, StepEvent
 
 try:
     CLI: Path | None = looprail.cli_path()
@@ -51,6 +55,30 @@ needs = ["first"]
 run = ["echo $$ > \\"$LOOPRAIL_CURRENT_RUN_DIR/pid\\"; exec sleep 60"]
 """
 
+# As slow, but its second step ends at once when it runs again, so a run
+# stopped in it can be continued to the end. RESUME_MARK is the file it
+# writes the first time.
+RESUMABLE = """\
+[metadata]
+spec_version = "1.2.7"
+name = "resumable"
+description = "Sleeps a little, then long the first time only."
+
+[inputs.static]
+who = { description = "Who runs it.", schema = { type = "string" } }
+
+[[step.first]]
+kind = "shell"
+description = "Sleeps a little."
+run = ["sleep 1"]
+
+[[step.second]]
+kind = "shell"
+description = "Sleeps long the first time."
+needs = ["first"]
+run = ["if [ -e \\"$RESUME_MARK\\" ]; then exit 0; fi; touch \\"$RESUME_MARK\\"; exec sleep 60"]
+"""
+
 # A child Python that runs slow with a short grace, and says where it is.
 CHILD = """\
 import asyncio, sys
@@ -83,6 +111,11 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
         looprails.mkdir(parents=True)
         (looprails / "slow.toml").write_text(SLOW)
         (self.dir / "home").mkdir()
+        self.state = self.dir / "state"
+        state = mock.patch.dict(os.environ, {client.STATE_ENV: str(self.state)})
+        state.start()
+        self.addCleanup(state.stop)
+        self.resume_mark = self.dir / "second-ran"
         self.mark = uuid.uuid4().hex
         self.env = {
             key: value
@@ -97,6 +130,7 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
                 "LOOPRAIL_NOTIFY": "off",
                 "LOOPRAIL_CLI": str(self.cli),
                 "LOOPRAIL_TEST_MARK": self.mark,
+                "RESUME_MARK": str(self.resume_mark),
             }
         )
 
@@ -110,6 +144,73 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
             cwd=self.project,
             env=self.env,
         )
+
+    def resumable(self) -> Looprail:
+        return Looprail.model_validate(tomllib.loads(RESUMABLE))
+
+    def run_object(self, options: RunOptions | None = None) -> looprail.Run:
+        return looprail.run(
+            self.resumable(),
+            {"who": "test"},
+            options,
+            grace=1,
+            capture_stderr=True,
+            cwd=self.project,
+            env=self.env,
+        )
+
+    async def interrupted(self) -> str:
+        """Runs the resumable Looprail object, and leaves the block in its
+        second step. Returns the run folder."""
+        folder = ""
+        async with self.run_object() as run:
+            async for event in run.events():
+                if isinstance(event, RunEvent) and isinstance(event.dir, str):
+                    folder = event.dir
+                if isinstance(event, StepEvent) and event.step == "second":
+                    if event.status == "running":
+                        deadline = time.monotonic() + 10
+                        while not self.resume_mark.exists() and time.monotonic() < deadline:
+                            await asyncio.sleep(0.05)
+                        break
+        self.assertTrue(self.resume_mark.exists(), run.result.stderr)
+        self.assertEqual(run.result.end, "interrupted", run.result.stderr)
+        self.assertTrue(folder)
+        return folder
+
+    async def ended(self, run: looprail.Run) -> list[Event]:
+        async with run:
+            return await asyncio.wait_for(self.all_events(run), 60)
+
+    async def all_events(self, run: looprail.Run) -> list[Event]:
+        return [event async for event in run.events()]
+
+    async def test_a_looprail_objects_run_is_listed_by_its_name_and_resumed(self) -> None:
+        folder = await self.interrupted()
+        runs = await looprail.list_runs(self.project, env=self.env)
+        (info,) = [info for info in runs if info.dir == folder]
+        self.assertRegex(info.run, r"^resumable-[0-9a-f]{12}$")
+        got = await looprail.status(folder, env=self.env)
+        record = got.raw["state"]
+        assert isinstance(record, dict) and isinstance(record["file"], str)
+        self.assertTrue(
+            Path(record["file"]).is_relative_to(self.state / "looprail" / "python"), record
+        )
+        run = looprail.resume(
+            info.run, grace=1, capture_stderr=True, cwd=self.project, env=self.env
+        )
+        events = await self.ended(run)
+        self.assertIsInstance(events[-1], DoneEvent)
+        self.assertEqual(run.result.end, "passed", run.result.stderr)
+
+    async def test_a_looprail_objects_run_is_continued_by_an_equal_object(self) -> None:
+        folder = await self.interrupted()
+        run = self.run_object(RunOptions(continue_=True))
+        events = await self.ended(run)
+        self.assertIsInstance(events[-1], DoneEvent)
+        self.assertEqual(run.result.end, "passed", run.result.stderr)
+        runs = await looprail.list_runs(self.project, env=self.env)
+        self.assertEqual([info.dir for info in runs if re.match("resumable-", info.run)], [folder])
 
     def marked(self) -> list[int]:
         """The processes that carry this test's mark in their environment."""

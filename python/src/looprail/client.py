@@ -13,9 +13,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import itertools
 import json
 import os
+import re
 import signal as signals
 import tempfile
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -60,6 +62,9 @@ _EXIT_MARGIN = 5.0
 
 # The grace of --stop-with-parent given alone.
 DEFAULT_GRACE = 10.0
+
+# The folder of the user's state files, with ~/.local/state when unset.
+STATE_ENV = "XDG_STATE_HOME"
 
 
 class RunEndedError(Exception):
@@ -133,20 +138,39 @@ def _grace_flag(grace: float | None) -> str:
     return f"--stop-with-parent={max(1, round(grace * 1000))}ms"
 
 
+def _looks_like_json(text: str) -> bool:
+    """Whether the CLI takes text, given alone, as the inputs."""
+    return text.strip().startswith("{")
+
+
 def looprail_argument(looprail: LooprailArg) -> str:
     """The argument the CLI takes for looprail, which must not be a Looprail.
 
     A str is passed as it is: a name, as checks, or a path, as checks.toml.
-    A path-like is always a file, so a bare file name gets ./ before it.
+    It must not start with -, which the CLI reads as a flag, nor look like
+    JSON, which it reads as the inputs. A path-like is always a file, so a
+    bare file name, or one that starts with - or looks like JSON, gets ./
+    before it.
     """
     if isinstance(looprail, Looprail):
         raise TypeError("a Looprail is written to a file first")
     if isinstance(looprail, str):
         if looprail == "-":
             raise ValueError('"-" reads the looprail from stdin, which carries the replies')
+        if looprail.startswith("-"):
+            raise ValueError(
+                f"{looprail!r} starts with -, which the CLI reads as a flag: "
+                "pass a Path for a file of that name"
+            )
+        if _looks_like_json(looprail):
+            raise ValueError(
+                f"{looprail!r} looks like JSON, which the CLI reads as the inputs: "
+                "pass a Path for a file of that name"
+            )
         return looprail
     text = os.fspath(looprail)
-    if os.sep not in text and (os.altsep is None or os.altsep not in text):
+    bare = os.sep not in text and (os.altsep is None or os.altsep not in text)
+    if bare or text.startswith("-") or _looks_like_json(text):
         text = os.curdir + os.sep + text
     return text
 
@@ -158,6 +182,59 @@ def write_temp(looprail: Looprail) -> Path:
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         out.write(looprail.model_dump_json(exclude_unset=True))
     return Path(name)
+
+
+def state_folder() -> Path:
+    """The folder that holds the files of the Looprail objects run() runs:
+    looprail/python under $XDG_STATE_HOME, or under ~/.local/state when it
+    is unset."""
+    base = os.environ.get(STATE_ENV) or ""
+    root = Path(base) if os.path.isabs(base) else Path.home() / ".local" / "state"
+    return root / "looprail" / "python"
+
+
+def write_kept(looprail: Looprail) -> Path:
+    """Writes looprail to its own file, kept so its runs can be resumed.
+
+    The file is <state_folder()>/<hash>/<metadata.name>.json, where hash is
+    the first 16 hex digits of the SHA-256 of the JSON it holds, so an equal
+    Looprail gets the same file, and so the same run folder, and a changed
+    one a new file. It is written only when missing, and never deleted: the
+    runs started from it reopen it when they continue.
+    """
+    text = looprail.model_dump_json(exclude_unset=True)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", looprail.metadata.name) or "looprail"
+    folder = state_folder() / digest
+    path = folder / f"{name}.json"
+    if path.is_file():
+        return path
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=f".{name}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp)
+        raise
+    return path
+
+
+async def _exited(proc: asyncio.subprocess.Process) -> int:
+    """Waits for proc to exit, and returns its exit code. On older Pythons,
+    such as 3.11, Process.wait() also waits for its pipes to close, which a
+    child the CLI started may hold open, so this watches returncode too."""
+    wait = asyncio.ensure_future(proc.wait())
+    try:
+        while proc.returncode is None and not wait.done():
+            await asyncio.wait({wait}, timeout=0.1)
+    finally:
+        wait.cancel()
+    code = proc.returncode
+    assert code is not None
+    return code
 
 
 class Run:
@@ -192,11 +269,11 @@ class Run:
         self._capture = capture_stderr
         self._cwd = cwd
         self._env = None if env is None else dict(env)
-        self._temp: Path | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._queue: asyncio.Queue[Event | Exception | None] = asyncio.Queue()
         self._reader: asyncio.Task[None] | None = None
-        self._stderr: asyncio.Task[bytes] | None = None
+        self._stderr: asyncio.Task[None] | None = None
+        self._err = bytearray()
         self._result: RunResult | None = None
         self._done: DoneEvent | None = None
         self._ids = itertools.count(1)
@@ -233,26 +310,20 @@ class Run:
         if self._inputs is not None:
             await self._place_inputs()
         if self._looprail is not None:
-            self._temp = write_temp(self._looprail)
-            self._argv = [
-                looprail_argument(self._temp) if arg == _PLACEHOLDER else arg for arg in self._argv
-            ]
-        try:
-            self._proc = await asyncio.create_subprocess_exec(
-                *self._argv,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE if self._capture else None,
-                cwd=self._cwd,
-                env=self._env,
-                start_new_session=True,
-                limit=MAX_LINE + 1,
-            )
-        except BaseException:
-            self._remove_temp()
-            raise
+            kept = looprail_argument(write_kept(self._looprail))
+            self._argv = [kept if arg == _PLACEHOLDER else arg for arg in self._argv]
+        self._proc = await asyncio.create_subprocess_exec(
+            *self._argv,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE if self._capture else None,
+            cwd=self._cwd,
+            env=self._env,
+            start_new_session=True,
+            limit=MAX_LINE + 1,
+        )
         if self._proc.stderr is not None:
-            self._stderr = asyncio.create_task(self._proc.stderr.read())
+            self._stderr = asyncio.create_task(self._read_stderr(self._proc.stderr))
         self._reader = asyncio.create_task(self._read())
         return self
 
@@ -281,7 +352,12 @@ class Run:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        await self.stop()
+        if exc is None:
+            await self.stop()
+            return
+        # The block's exception goes on, not one of stopping the run.
+        with contextlib.suppress(Exception):
+            await self.stop()
 
     def _started(self) -> asyncio.subprocess.Process:
         if self._proc is None:
@@ -330,23 +406,38 @@ class Run:
                 continue
             self._queue.put_nowait(event)
 
+    async def _read_stderr(self, stream: asyncio.StreamReader) -> None:
+        while chunk := await stream.read(1 << 16):
+            self._err += chunk
+
     async def _read(self) -> None:
         proc = self._started()
-        try:
-            await self._read_lines(proc)
-        except Exception as exc:
+        lines = asyncio.create_task(self._read_lines(proc))
+        exited = asyncio.create_task(_exited(proc))
+        await asyncio.wait({lines, exited}, return_when=asyncio.FIRST_COMPLETED)
+        code = await exited
+        # Once the CLI has exited, its pipes get a margin to end: a child it
+        # started may still hold them open.
+        pipes = {task for task in (lines, self._stderr) if task is not None and not task.done()}
+        if pipes:
+            await asyncio.wait(pipes, timeout=_EXIT_MARGIN)
+        cut = [task for task in pipes if not task.done()]
+        for task in cut:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if cut:
+            # Closes the pipes this process holds, which asyncio leaves open
+            # while a child still holds the other end; the CLI has exited.
+            transport = getattr(proc, "_transport", None)
+            if isinstance(transport, asyncio.SubprocessTransport):
+                transport.close()
+        if not lines.cancelled() and lines.exception() is not None:
             # events() raises it, and the result still comes.
+            exc = lines.exception()
+            assert isinstance(exc, Exception)
             self._queue.put_nowait(exc)
-        code = await proc.wait()
-        stderr = None
-        if self._stderr is not None:
-            try:
-                data = await asyncio.wait_for(asyncio.shield(self._stderr), _EXIT_MARGIN)
-            except TimeoutError:
-                # A runner the CLI started may still hold stderr open.
-                self._stderr.cancel()
-                data = b""
-            stderr = data.decode("utf-8", "replace")
+        stderr = None if self._stderr is None else self._err.decode("utf-8", "replace")
         done = self._done
         outputs: dict[str, JSON] = {}
         end = None
@@ -354,7 +445,6 @@ class Run:
             outputs = {} if isinstance(done.outputs, Unset) else dict(done.outputs)
             end = None if isinstance(done.end, Unset) else done.end
         self._result = RunResult(code, end, outputs, done, stderr)
-        self._remove_temp()
         self._queue.put_nowait(None)
 
     async def events(self) -> AsyncIterator[Event]:
@@ -398,11 +488,12 @@ class Run:
 
         It ends stdin, which stops the run as interrupted with its checkpoint
         kept, then gives the CLI the grace of --stop-with-parent and a margin
-        to exit, then SIGTERM and SIGKILL its process group.
+        to exit, then SIGTERM and SIGKILL its process group. Once the CLI
+        has exited, its stdout gets the same margin to end. Stopping a run
+        that has ended returns its result.
         """
         proc = self._proc
         if proc is None:
-            self._remove_temp()
             raise RuntimeError("the run was never started")
         assert self._reader is not None
         stdin = proc.stdin
@@ -421,23 +512,12 @@ class Run:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(proc.pid, sig)
             try:
-                await asyncio.wait_for(asyncio.shield(proc.wait()), wait)
+                await asyncio.wait_for(_exited(proc), wait)
             except TimeoutError:
                 continue
-        try:
-            await asyncio.wait_for(asyncio.shield(self._reader), _EXIT_MARGIN * 2)
-        except TimeoutError:
-            # Something the CLI started still holds its stdout open.
-            self._reader.cancel()
-            self._remove_temp()
-            raise
+        # The reader ends within the margin of the CLI's exit.
+        await asyncio.shield(self._reader)
         return self.result
-
-    def _remove_temp(self) -> None:
-        if self._temp is not None:
-            with contextlib.suppress(FileNotFoundError):
-                self._temp.unlink()
-            self._temp = None
 
     async def send(self, reply: Reply) -> str:
         """Writes reply as one line, and returns its id.
@@ -571,7 +651,7 @@ class Run:
         return await self.send(TitleReply(title=text))
 
 
-# Stands in the argv for the temporary file of a Looprail, written at start.
+# Stands in the argv for the file of a Looprail, written at start.
 _PLACEHOLDER = "\0looprail\0"
 
 
@@ -589,8 +669,11 @@ def run(
     """A run of looprail, started by async with.
 
     looprail is what the CLI reads: a str as it is, a name such as checks or
-    a path such as checks.toml; a path-like, always a file; or a Looprail,
-    written to a temporary .json file that is gone once the run ends.
+    a path such as checks.toml, which must not start with - or look like
+    JSON; a path-like, always a file; or a Looprail, written to a .json file
+    under state_folder() named by its content, which write_kept() says, and
+    kept, so resume() or RunOptions(continue_=True) with an equal Looprail
+    and inputs continues the run.
 
     inputs answer the run's inputs event, written to stdin, so no other user
     reads them on the command line. The CLI sends that event only while a
@@ -614,7 +697,8 @@ def run(
     if options is not None:
         argv += options.to_args()
     model = looprail if isinstance(looprail, Looprail) else None
-    argv.append(_PLACEHOLDER if model is not None else looprail_argument(looprail))
+    # -- ends the flags, so the looprail is never read as one.
+    argv += ["--", _PLACEHOLDER if model is not None else looprail_argument(looprail)]
     return Run(
         argv,
         looprail=model,
@@ -648,5 +732,6 @@ def resume(
     argv = [str(cli_path(cli)), "runs", "resume", "--std", _grace_flag(grace)]
     if options is not None:
         argv += options.to_args()
-    argv.append(run)
+    # -- ends the flags, so run is never read as one.
+    argv += ["--", run]
     return Run(argv, grace=grace, capture_stderr=capture_stderr, cwd=cwd, env=env)

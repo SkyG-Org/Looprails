@@ -14,6 +14,7 @@ from pathlib import Path
 
 import looprail
 from looprail import CommandError, Looprail
+from looprail.commands import _object
 
 # The fake CLI records its argv, and the content of a .json argument that is
 # a file, then prints FAKE_OUT to stdout and FAKE_ERR to stderr, and exits
@@ -186,6 +187,16 @@ class TestValidate(FakeJSONCLI):
         self.assertEqual((child.loop, child.rule), ("child.toml", None))
         self.assertEqual([(e.field, e.message) for e in child.errors], [("step", "needs a step")])
 
+    async def test_a_nested_error_that_is_not_an_object_names_the_command(self) -> None:
+        self.prints({"file": "/p/bad.toml", "valid": False, "errors": ["boom"]}, code=2)
+        with self.assertRaises(CommandError) as caught:
+            await looprail.validate("bad.toml", cli=self.cli, env=self.env)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("looprail validate --json bad.toml"), message)
+        self.assertIn("printed a string, not a JSON object", message)
+        self.assertNotIn("exited", message)
+        self.assertEqual(caught.exception.code, 2)
+
     async def test_another_exit_code_raises(self) -> None:
         self.prints("", code=1, err="looprail: boom\n")
         with self.assertRaises(CommandError) as caught:
@@ -218,6 +229,17 @@ class TestValidate(FakeJSONCLI):
         with self.assertRaises(CommandError):
             await looprail.validate(model, cli=self.cli, env=self.env)
         self.assertFalse(Path(self.argv()[-1]).exists())
+
+
+class TestNotAnObject(unittest.TestCase):
+    def test_the_error_names_the_command_and_what_it_printed(self) -> None:
+        with self.assertRaises(CommandError) as caught:
+            _object(["looprail", "validate", "--json"], [])
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("looprail validate --json"), message)
+        self.assertNotIn("exited 0", message)
+        self.assertIn("a list", message)
+        self.assertEqual(caught.exception.code, 0)
 
 
 class TestMissingCLI(unittest.IsolatedAsyncioTestCase):

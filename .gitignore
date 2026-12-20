@@ -20,3 +20,7 @@ result-*
 # the pages' compiled TypeScript, which `go generate ./...` in looprail/ writes
 /looprail/internal/front/**/assets/gen/
 /looprail/internal/front/**/ts_gen.go
+
+# Python bytecode
+__pycache__/
+*.pyc

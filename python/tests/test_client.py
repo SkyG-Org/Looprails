@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import json
 import os
 import signal
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -44,9 +46,12 @@ from looprail.protocol import (
 #   #sleep S     sleeps S seconds
 #   #exit N      exits N at the end
 #   #deaf        ignores SIGTERM
+#   #stderr T    writes T to stderr
+#   #hold        starts a detached child that holds stdout and stderr open,
+#                its pid recorded in held.pid
 # list --json prints FAKE_LIST, or no looprails, and records nothing.
 FAKE = """\
-import json, os, signal, sys, time
+import json, os, signal, subprocess, sys, time
 record = os.environ["FAKE_RECORD"]
 args = sys.argv[1:]
 if args == ["list", "--json"]:
@@ -82,6 +87,13 @@ for line in open(os.environ["FAKE_SCRIPT"]).read().splitlines():
         code = int(rest)
     elif word == "#deaf":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    elif word == "#stderr":
+        print(rest, file=sys.stderr, flush=True)
+    elif word == "#hold":
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+        with open(os.path.join(record, "held.pid"), "w") as out:
+            out.write(str(child.pid))
     else:
         print(line, flush=True)
 sys.exit(code)
@@ -123,11 +135,23 @@ class FakeCLI(unittest.IsolatedAsyncioTestCase):
         self.cli.write_text(f"#!{sys.executable}\n{FAKE}")
         self.cli.chmod(self.cli.stat().st_mode | stat.S_IXUSR)
         self.script = self.dir / "script"
+        self.state = self.dir / "state"
+        state = mock.patch.dict(os.environ, {client.STATE_ENV: str(self.state)})
+        state.start()
+        self.addCleanup(state.stop)
         self.env = {
             **os.environ,
             "FAKE_RECORD": str(self.record),
             "FAKE_SCRIPT": str(self.script),
         }
+        self.addCleanup(self.release)
+
+    def release(self) -> None:
+        """Kills the child #hold started, if any."""
+        held = self.record / "held.pid"
+        if held.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(held.read_text()), signal.SIGKILL)
 
     def play(self, *lines: str) -> None:
         self.script.write_text("\n".join(lines) + "\n")
@@ -173,6 +197,7 @@ class TestArguments(FakeCLI):
                 "@coder",
                 "model=opus",
                 "--unattended",
+                "--",
                 "checks",
                 '{"dir": "."}',
             ],
@@ -197,24 +222,51 @@ class TestArguments(FakeCLI):
             (Path("checks.toml"), "./checks.toml"),
             (Path("checks.json"), "./checks.json"),
             (Path("/w/checks"), "/w/checks"),
+            (Path("-x.toml"), "./-x.toml"),
+            (Path("-sub/x.toml"), "./-sub/x.toml"),
+            (Path("{a}/x.toml"), "./{a}/x.toml"),
         ):
             with self.subTest(given=given):
                 async with self.start(given) as run:
                     await run.wait()
-                self.assertEqual(self.argv()[3:], [want])
-        with self.assertRaises(ValueError):
-            self.start("-")
+                self.assertEqual(self.argv()[3:], ["--", want])
 
-    async def test_a_looprail_object_goes_in_a_temporary_json_file_gone_at_the_end(self) -> None:
+    def test_a_looprail_str_the_cli_would_read_as_a_flag_or_inputs_raises(self) -> None:
+        for given in ("-", "--help", "--web", "-x", '{"a": 1}', ' {"a": 1}'):
+            with self.subTest(given=given), self.assertRaises(ValueError):
+                self.start(given)
+        self.assertFalse((self.record / "argv.json").exists(), "no process started")
+
+    async def test_a_looprail_object_goes_in_a_kept_file_named_by_its_content(self) -> None:
         self.play(DONE)
         model = Looprail.model_validate(HELLO)
         async with self.start(model) as run:
             await run.wait()
-        path = Path(self.argv()[3])
-        self.assertEqual(path.suffix, ".json")
-        self.assertFalse(path.exists())
+        path = Path(self.argv()[-1])
+        self.assertEqual(self.argv()[-2], "--")
+        self.assertEqual(path.name, "hello.json")
+        self.assertEqual(path.parent.parent, self.state / "looprail" / "python")
+        self.assertTrue(path.is_file(), "the file outlives the run")
         written = json.loads((self.record / "looprail.json").read_text())
         self.assertEqual(written, json.loads(model.model_dump_json(exclude_unset=True)))
+
+        async with self.start(Looprail.model_validate(HELLO)) as run:
+            await run.wait()
+        self.assertEqual(Path(self.argv()[-1]), path, "an equal object reuses its file")
+
+        metadata = {"spec_version": "1.2.7", "name": "my hello!", "description": "Hello."}
+        changed = Looprail.model_validate({**HELLO, "metadata": metadata})
+        failed = self.start(changed)
+        self.cli.unlink()
+        with self.assertRaises(OSError):
+            await failed.start()
+        other = Path(failed.argv[-1])
+        self.assertEqual(other.name, "my-hello-.json")
+        self.assertNotEqual(other.parent, path.parent)
+        self.assertTrue(other.is_file(), "the file outlives a failed start")
+        self.assertTrue(path.is_file())
+        kept = sorted(found for found in self.state.rglob("*") if found.is_file())
+        self.assertEqual(kept, sorted([path, other]), "one file each, and no temporary one")
 
     async def test_resume_names_the_run_and_takes_resume_options(self) -> None:
         self.play(DONE)
@@ -223,7 +275,16 @@ class TestArguments(FakeCLI):
             await run.wait()
         self.assertEqual(
             self.argv(),
-            ["runs", "resume", "--std", "--stop-with-parent", "--unattended", "--force", "a-028"],
+            [
+                "runs",
+                "resume",
+                "--std",
+                "--stop-with-parent",
+                "--unattended",
+                "--force",
+                "--",
+                "a-028",
+            ],
         )
 
     def test_resume_refuses_run_options(self) -> None:
@@ -254,7 +315,7 @@ class TestInputs(FakeCLI):
         self.env["FAKE_LIST"] = listing({"name": "dir", "description": "The folder."})
         self.play(DESIGN, INPUTS, "#read", DONE)
         replies = await self.started("checks")
-        self.assertEqual(self.argv()[3:], ["checks"])
+        self.assertEqual(self.argv()[3:], ["--", "checks"])
         self.assertEqual([reply.inputs for reply in replies], [{"dir": "/w"}])
 
     async def test_a_looprail_object_or_file_with_a_required_input_keeps_them_off_argv(
@@ -272,7 +333,7 @@ class TestInputs(FakeCLI):
                 (self.record / "replies.jsonl").unlink(missing_ok=True)
                 self.play(DESIGN, INPUTS, "#read", DONE)
                 replies = await self.started(given)
-                self.assertEqual(len(self.argv()), 4)
+                self.assertEqual(len(self.argv()), 5)
                 self.assertEqual([reply.inputs for reply in replies], [{"dir": "/w"}])
 
     async def test_inputs_go_on_argv_when_no_inputs_event_will_come(self) -> None:
@@ -346,6 +407,13 @@ class TestEvents(FakeCLI):
         async with self.start(capture_stderr=True) as run:
             await run.wait()
         self.assertEqual(run.result.stderr, "looprail: hello\n")
+
+    async def test_stderr_read_before_a_child_holds_it_open_is_kept(self) -> None:
+        self.play("#stderr boom", "#hold", DONE)
+        with mock.patch.object(client, "_EXIT_MARGIN", 0.5):
+            async with self.start(capture_stderr=True) as run:
+                await run.wait()
+        self.assertIn("boom", run.result.stderr or "")
 
     async def test_the_result_raises_while_the_run_goes(self) -> None:
         self.play("#until-eof", DONE)
@@ -448,28 +516,91 @@ class TestStop(FakeCLI):
         self.assertEqual(run.result.exit_code, -signal.SIGKILL)
 
 
+class TestHeldPipes(FakeCLI):
+    """A child the CLI started may hold its stdout open after it exits."""
+
+    async def test_events_and_wait_end_within_the_margin_of_the_exit(self) -> None:
+        self.play(DESIGN, "#hold", DONE)
+        with mock.patch.object(client, "_EXIT_MARGIN", 0.5):
+            async with self.start() as run:
+                began = time.monotonic()
+                got = [event async for event in run.events()]
+                result = await asyncio.wait_for(run.wait(), 5)
+                self.assertLess(time.monotonic() - began, 0.5 + 1)
+                self.assertIs(await run.stop(), result)
+            self.assertIs(await run.stop(), result)
+        self.assertEqual([type(event) for event in got], [DesignEvent, DoneEvent])
+        self.assertEqual((result.exit_code, result.end), (0, "passed"))
+
+    async def test_the_blocks_exception_leaves_it(self) -> None:
+        self.play(DESIGN, "#hold", "#until-eof", DONE)
+        with mock.patch.object(client, "_EXIT_MARGIN", 0.5):
+            with self.assertRaises(ValueError):
+                async with self.start() as run:
+                    raise ValueError("from the body")
+        self.assertEqual(run.result.exit_code, 0)
+
+
+# The string keys each module may name: fields of the --json documents it
+# reads, which are not the protocol's, and environment variables.
+ALLOWED_KEYS: dict[str, set[str]] = {
+    "commands.py": {"valid", "resumable"},
+    "_inputs.py": {"loops", "file", "name", "errors", "inputs"},
+    "_cli.py": {"PATH"},
+}
+
+# The modules that read the protocol by name, or are generated from schemas.
+UNCHECKED = {"protocol.py", "options.py", "looprail_model.py"}
+
+
+def string_keys(source: str) -> list[tuple[str, str]]:
+    """Each string a dict is indexed by, got by with get, pop or setdefault,
+    or built with as a key, with the code that names it."""
+    found: list[tuple[str, str]] = []
+
+    def text(node: ast.AST | None) -> str | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        return None
+
+    for node in ast.walk(ast.parse(source)):
+        keys: list[str | None] = []
+        if isinstance(node, ast.Subscript):
+            keys = [text(node.slice)]
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"get", "pop", "setdefault"}
+            and node.args
+        ):
+            keys = [text(node.args[0])]
+        elif isinstance(node, ast.Dict):
+            keys = [text(key) for key in node.keys]
+        found += [(key, ast.unparse(node)) for key in keys if key is not None]
+    return found
+
+
 class TestNoWireNames(unittest.TestCase):
     def test_no_module_but_protocol_reads_or_writes_a_wire_field_by_name(self) -> None:
         """The client builds replies and reads events only with the types of
-        looprail.protocol: it indexes no dict by a string, gets none by
-        one, and builds no dict with string keys."""
-        source = Path(client.__file__).read_text()
-        for node in ast.walk(ast.parse(source)):
-            keyed = (
-                isinstance(node, ast.Subscript)
-                and isinstance(node.slice, ast.Constant)
-                and isinstance(node.slice.value, str)
-            )
-            got = (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr in {"get", "pop", "setdefault"}
-                and any(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in node.args)
-            )
-            built = isinstance(node, ast.Dict) and any(
-                isinstance(k, ast.Constant) and isinstance(k.value, str) for k in node.keys
-            )
-            self.assertFalse(keyed or got or built, ast.unparse(node))
+        looprail.protocol: no other module indexes a dict by a string, gets
+        one by it, or builds one with string keys, but for the --json
+        fields and environment variables ALLOWED_KEYS lists."""
+        folder = Path(client.__file__).parent
+        modules = sorted(path for path in folder.glob("*.py") if path.name not in UNCHECKED)
+        self.assertIn(folder / "client.py", modules)
+        for path in modules:
+            allowed = ALLOWED_KEYS.get(path.name, set())
+            for key, code in string_keys(path.read_text()):
+                with self.subTest(module=path.name, key=key):
+                    self.assertIn(key, allowed, code)
+
+    def test_a_key_outside_the_list_is_found(self) -> None:
+        for name in ("commands.py", "_inputs.py"):
+            source = (Path(client.__file__).parent / name).read_text()
+            added = source + '\nWIRE = {"event": 1}\nobj.get("step")\nobj["reply"]\n'
+            keys = {key for key, _ in string_keys(added)} - ALLOWED_KEYS[name]
+            self.assertEqual(keys, {"event", "step", "reply"}, name)
 
 
 if __name__ == "__main__":
