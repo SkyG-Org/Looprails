@@ -59,7 +59,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-- `run()` takes a name, a `.toml` or `.json` path, or a `Looprail` object, which it writes to a temporary file that is gone when the run ends.
+- `run()` takes a name, a `.toml` or `.json` path, or a `Looprail` object, which it writes to a file it keeps under `~/.local/state/looprail/python`, or `$XDG_STATE_HOME/looprail/python`, so the run can be resumed.
 - `looprail.resume("a-028")` resumes a stopped run by its name or a prefix of it.
 - `RunOptions` and `ResumeOptions` carry the flags of `run` and `runs resume`, such as `RunOptions(unattended=True)`.
 - `pause()`, `resume_run()`, `kill()`, `give_inputs()`, `checkpoint()`, `proceed()`, `signal()` and `title()` are the other replies. A reply the run refuses raises `ReplyRefusedError` with the run's message.

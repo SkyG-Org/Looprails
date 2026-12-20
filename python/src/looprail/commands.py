@@ -24,19 +24,30 @@ from looprail.protocol import JSON
 
 
 class CommandError(Exception):
-    """A looprail command failed: code is its exit code, stderr what it
-    wrote there."""
+    """A looprail command failed: argv is its command line, code its exit
+    code and stderr what it wrote there. message, when given, says what was
+    wrong with a command that exited as it should."""
 
-    def __init__(self, argv: list[str], code: int, stderr: str) -> None:
+    def __init__(self, argv: list[str], code: int, stderr: str, message: str | None = None) -> None:
         self.argv = argv
         self.code = code
         self.stderr = stderr
-        super().__init__(f"{' '.join(argv[1:])} exited {code}: {stderr.strip()}")
+        command = " ".join(["looprail", *argv[1:]])
+        if message is None:
+            message = f"{command} exited {code}: {stderr.strip()}"
+        else:
+            message = f"{command} {message}"
+        super().__init__(message)
 
 
-def _object(value: JSON, what: str) -> dict[str, JSON]:
+_KINDS = {list: "a list", str: "a string", int: "a number", float: "a number", bool: "a boolean"}
+
+
+def _object(argv: list[str], value: JSON, code: int = 0, stderr: str = "") -> dict[str, JSON]:
+    """value, the JSON argv printed, which must be an object."""
     if not isinstance(value, dict):
-        raise CommandError([what], 0, f"printed {type(value).__name__}, not an object")
+        kind = "null" if value is None else _KINDS.get(type(value), type(value).__name__)
+        raise CommandError(argv, code, stderr, f"printed {kind}, not a JSON object")
     return value
 
 
@@ -65,7 +76,8 @@ async def _json(
     ok: tuple[int, ...] = (0,),
     cwd: str | os.PathLike[str] | None = None,
     env: Mapping[str, str] | None = None,
-) -> JSON:
+) -> tuple[JSON, int, str]:
+    """What argv printed as JSON, with its exit code and stderr."""
     proc = await asyncio.create_subprocess_exec(
         *argv,
         stdin=asyncio.subprocess.DEVNULL,
@@ -81,7 +93,7 @@ async def _json(
     if code not in ok:
         raise CommandError(argv, code, stderr)
     try:
-        return json.loads(out)
+        return json.loads(out), code, stderr
     except ValueError as exc:
         raise CommandError(argv, code, f"printed no JSON: {exc}. {stderr}") from exc
 
@@ -111,10 +123,10 @@ async def list_runs(
     argv = [str(cli_path(cli)), "runs", "--json"]
     if project is not None:
         argv += ["--project", os.fspath(project)]
-    got = await _json(argv, env=env)
+    got, code, stderr = await _json(argv, env=env)
     runs: list[RunInfo] = []
     for item in got if isinstance(got, list) else []:
-        obj = _object(item, "runs")
+        obj = _object(argv, item, code, stderr)
         runs.append(
             RunInfo(
                 run=_str(obj, "run") or "",
@@ -161,7 +173,7 @@ async def status(
     if project is not None:
         argv += ["--project", os.fspath(project)]
     argv.append(os.fspath(run))
-    obj = _object(await _json(argv, env=env), "runs status")
+    obj = _object(argv, *await _json(argv, env=env))
     state = _dict(obj, "state")
     end = _str(state, "end")
     return RunStatus(
@@ -197,14 +209,14 @@ class Validation:
     errors: list[LoadError]
 
 
-def _load_error(value: JSON) -> LoadError:
-    obj = _object(value, "validate")
+def _load_error(argv: list[str], value: JSON, code: int, stderr: str) -> LoadError:
+    obj = _object(argv, value, code, stderr)
     return LoadError(
         field=_str(obj, "field") or "",
         message=_str(obj, "message") or "",
         rule=_str(obj, "rule"),
         loop=_str(obj, "loop"),
-        errors=[_load_error(item) for item in _list(obj, "errors")],
+        errors=[_load_error(argv, item, code, stderr) for item in _list(obj, "errors")],
     )
 
 
@@ -223,12 +235,13 @@ async def validate(
         temp = looprail = write_temp(looprail)
     try:
         argv = [exe, "validate", "--json", looprail_argument(looprail)]
-        obj = _object(await _json(argv, ok=(0, 2), cwd=cwd, env=env), "validate")
+        got, code, stderr = await _json(argv, ok=(0, 2), cwd=cwd, env=env)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
+    obj = _object(argv, got, code, stderr)
     return Validation(
         file=_str(obj, "file") or "",
         valid=obj.get("valid") is True,
-        errors=[_load_error(item) for item in _list(obj, "errors")],
+        errors=[_load_error(argv, item, code, stderr) for item in _list(obj, "errors")],
     )

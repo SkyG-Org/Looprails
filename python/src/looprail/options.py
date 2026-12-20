@@ -21,6 +21,7 @@ class _Options(BaseModel):
         validate_by_name=True,
         serialize_by_alias=True,
         use_attribute_docstrings=True,
+        validate_assignment=True,
     )
 
 

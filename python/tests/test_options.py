@@ -49,6 +49,15 @@ class TestRunOptions(unittest.TestCase):
                 RunOptions(**kwargs)
         RunOptions(continue_=True, force=True, redo=["a"])
 
+    def test_an_assignment_is_checked_too(self) -> None:
+        for name, value in (("force", True), ("redo", ["a"]), ("yes", "yes"), ("dir", ".")):
+            options = RunOptions()
+            with self.subTest(name=name), self.assertRaises(ValidationError):
+                setattr(options, name, value)
+        options = RunOptions(continue_=True)
+        options.force = True
+        self.assertEqual(options.to_args(), ["--continue", "--force"])
+
     def test_an_unknown_field_raises(self) -> None:
         for name in (
             "std",
