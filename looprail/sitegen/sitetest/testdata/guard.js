@@ -4,8 +4,9 @@
 // site, the latest release, is answered with window.testBuilt, the version
 // the site was built with, so the label keeps it. It notes, for
 // window.testProblems to return, an error the page throws, rejects or logs,
-// a file it cannot load, and a request to another site: a fetch, a request
-// the policy blocks, or a file the browser fetched.
+// a file it cannot load, a request to another site: a fetch, a request
+// the policy blocks, or a file the browser fetched, and a post of the
+// pages' telemetry, /t/site, from any host but looprails.io.
 (function () {
     'use strict';
     var latest = 'https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest',
@@ -29,7 +30,10 @@
     });
     window.fetch = function (input, init) {
         var url = new URL(input instanceof Request ? input.url : String(input), location.href);
-        if (url.origin === location.origin) return own(input, init);
+        if (url.origin === location.origin) {
+            if (url.pathname === '/t/site' && location.hostname !== 'looprails.io') problems.push('sent telemetry from ' + (location.hostname || location.protocol));
+            return own(input, init);
+        }
         if (url.href !== latest) {
             problems.push('fetched ' + url.href);
             return Promise.reject(new TypeError('Failed to fetch'));

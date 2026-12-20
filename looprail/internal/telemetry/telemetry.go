@@ -41,6 +41,16 @@ const (
 	DocsURL   = "https://looprails.io/guide/#telemetry"
 )
 
+// The pages of the site report to the collector too, under a website of
+// their own: site/static/site.js posts each of SiteEvents to SitePath on
+// SiteHostname, its own origin, in the form of Umami's /api/send. The ID is
+// public by design, as Website is.
+const (
+	SiteWebsite  = "6cb1f330-444e-4f23-94b2-16c7d89f1990"
+	SiteHostname = "looprails.io"
+	SitePath     = "/t/site"
+)
+
 const (
 	devVersion    = "dev"
 	maxQueueBytes = 256 << 10

@@ -1,6 +1,6 @@
 # The website
 
-This page covers the website: what it publishes and from which source, the layout of `site/` and of its generator, how to build and preview it, the layout and look its pages share, the version label, the link check, how it is deployed and how it is checked. It ends with the landing page's ride and how it keeps render's look.
+This page covers the website: what it publishes and from which source, the layout of `site/` and of its generator, how to build and preview it, the layout and look its pages share, the version label, the pages' telemetry, the link check, its deploy and its checks. It ends with the landing page's ride and how it keeps render's look.
 
 ## What is published
 
@@ -28,7 +28,7 @@ One Go program, `looprail/sitegen`, builds the four pages of the site from `site
 | ---- | ----- |
 | `site/templates/layout.html` | The head, with the script that applies the saved look, the header and the footer of every page |
 | `site/templates/<page>/body.html` | A page's body, where `<page>` is `landing`, `docs`, `cheatsheet` or `guide` |
-| `site/static/site.css`, `site/static/site.js` | The shared look, the Theme button's dialog and the version label, on every page |
+| `site/static/site.css`, `site/static/site.js` | The shared look, the Theme button's dialog, the version label and the pages' telemetry, on every page |
 | `site/static/<page>/` | A page's own CSS and JS |
 | `site/mds/` | The hand-written guides, in Markdown. [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says which page shows each |
 | `site/out/` | The built site. Git ignores it |
@@ -71,9 +71,18 @@ The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates
 
 The header shows the built version under the wordmark: `dev` on a dev build, and on a release build the `YYYY.M.D`, linking the release's GitHub page.
 
-- It is the one request a page makes to another site. `site/static/site.js` asks GitHub's API for the latest release, `build.Latest`, once a visit, and swaps its tag and page into the label.
+- It is the one request a page makes to another site. `site/static/site.js` asks GitHub's API for the latest release, `build.Latest`, once a visit, and swaps its tag and page into the label. The only other request a page makes is its [telemetry](#the-pages-telemetry), to its own origin.
 - It keeps the answer in `sessionStorage` under `looprail-release`, so the other pages of the visit ask nothing.
 - When GitHub does not answer, or refuses, as with a 403, the label keeps the built version, and nothing is logged.
+
+## The pages' telemetry
+
+`site/static/site.js` posts a page view, and on Home a few clicks, to `/t/site` on the page's own origin, one JSON object per event in the form of Umami's `/api/send`. The [Telemetry](https://looprails.io/guide/#telemetry) page lists what it sends and when it sends nothing.
+
+- It sends only from `looprails.io`, `telemetry.SiteHostname`, and never under Do Not Track, Global Privacy Control or `navigator.webdriver`. So Pages, a preview, a page opened from disk and the tests send nothing.
+- Its website ID is the pages' own, `telemetry.SiteWebsite`, not the binaries'. The events it may send, and each value of their data, are the `events` of the script, which `TestThePagesSendTheEventsTheTelemetryPageLists` holds to `telemetry.SiteEvents`, from which the Telemetry page lists them.
+- It keeps no cookie and no storage key, sends no ID, never throws or logs, and never waits for an answer, so a collector that is down changes nothing on the page. Until the collector routes `/t/site`, the post gets a 404 and is dropped.
+- `install.sh` reports `install_script` to the binaries' collector, as the Telemetry page says. Its endpoint, key and website ID are the constants of `internal/telemetry`, which `install_test.go` holds it to.
 
 ## Where the version is set
 
@@ -116,7 +125,7 @@ The proposals, migrations and changelog keep pi as history, and the page shows i
 - The deploy job alone may write to Pages, in the `github-pages` environment, which must allow the tag pattern `looprail-*`. One deploy runs at a time, and one in progress is never cancelled.
 - The release looprail publishes with a person's `gh`, so the release event starts the workflow. A release a `GITHUB_TOKEN` published would start none.
 
-Pages serves the site at `https://skyg-org.github.io/LoopRail/`, with no custom domain. Caddy serves `https://looprails.io`: it keeps the telemetry collector at `/t/v1` and proxies everything else to Pages.
+Pages serves the site at `https://skyg-org.github.io/LoopRail/`, with no custom domain. `https://looprails.io` is not Pages: Caddy, on the collector's machine, serves the `looprail-site` package of its `looprail` flake input, and routes the telemetry collector's two paths, `/t/v1` for the binaries and `install.sh` and `/t/site` for the pages. That configuration is outside this repository.
 
 To build the site a release deployed:
 
@@ -164,7 +173,7 @@ The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` ch
 
 - Every page shares render's look, as [Render's look](#renders-look) says (`look_test.go`).
 - Every page's header shows the built version's label under the wordmark, linking the release's page, and a GitHub link after the Theme button.
-- A page asks another site for nothing but the latest release's address, which linkcheck holds to the built pages. What a page may link on another site, `mayLink` limits to this repository, its `CONTRIBUTING.md`, its releases page and the files and tags of its releases, on every page but the spec, whose guides link the agents' and tools' own docs.
+- A page asks another site for nothing but the latest release's address, which linkcheck holds to the built pages, and its own origin for nothing but its telemetry, `/t/site`. What a page may link on another site, `mayLink` limits to this repository, its `CONTRIBUTING.md`, its releases page and the files and tags of its releases, on every page but the spec, whose guides link the agents' and tools' own docs.
 - Home holds each section (hero, start, watch, read, why, spec), each with its chip.
 - Home's markup is balanced, and its `change` looprail loads, its highlight tags stripped.
 - Home loads nothing from another site.
@@ -184,7 +193,11 @@ The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` ch
 - Home's own scripts, `site/static/landing/*.js`, and the scripts the browser tests serve type-check with what the tests put on `window` (`landing_test.go`).
 - The spec page holds its sections (the format, its load rules, each interface's reference and the hand-written guides), holds none of the docs page's sections, names goose and not pi, loads nothing from another site, and its TOML blocks are coloured.
 - In `sitegen/guide/browser_test.go`, headless Chromium draws the spec page in light and dark, and fails on an error, a search that finds nothing, a missing entry of the contents, a background of the wrong theme or uncoloured code.
-- `TestEveryPageInTheBrowser` in `sitetest/browser_test.go` opens every page of the build in headless Chromium, served over HTTP, at 1280 and 375 px, light, dark and with reduced motion. A Content-Security-Policy on each served page blocks every request to another site, and `testdata/guard.js` answers the one request left, GitHub's latest release, and fails on anything the page throws, logs or fetches off it. `testdata/pages.js` checks the nav in header and footer, the brand, the GitHub link, the version label, the rails and the highlighting.
+- `sitetest/telemetry_test.go` serves every page as `looprails.io`, which the test browser resolves to the machine (`browsertest.SiteHost`), with a collector at `/t/site` that answers 200, 404 or 500, or hangs. `testdata/visit.js` sets what the page reads of the visitor and, on Home, does what each event is sent for and what none is.
+  - The test holds the body of every post. No cookie or storage key is set, and nothing is thrown or logged.
+  - Home posts nothing under Do Not Track, Global Privacy Control or `navigator.webdriver`, on another host or from disk.
+- `sitetest/install_test.go` runs `install.sh` with `uname` and the release's downloads faked, against a local collector: an install, an unsupported platform, a failed download and checksum, each switch, and a collector that hangs or is not there.
+- `TestEveryPageInTheBrowser` in `sitetest/browser_test.go` opens every page of the build in headless Chromium, served over HTTP, at 1280 and 375 px, light, dark and with reduced motion. A Content-Security-Policy on each served page blocks every request to another site, and `testdata/guard.js` answers the one request left, GitHub's latest release. It fails on anything the page throws, logs or fetches off it, or posts to `/t/site` off `looprails.io`. `testdata/pages.js` checks the nav in header and footer, the brand, the GitHub link, the version label, the rails and the highlighting.
 
 The `site` workflow, `.github/workflows/site.yml`, runs on a pull request that touches `site/`, `looprail/sitegen/`, render's `assets/` folder, `docs/`, `assets/`, `flake.nix`, `nix/packages/**` or the workflow, on main, and by hand. It builds `.#looprail-site` and checks the pages the build writes:
 

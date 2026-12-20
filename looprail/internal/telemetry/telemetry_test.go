@@ -345,12 +345,17 @@ func TestStringsAreNamesOrInvalid(t *testing.T) {
 
 func TestEventsDescribeEveryField(t *testing.T) {
 	events := telemetry.Events()
-	if len(events) != 5 {
-		t.Fatalf("%d events, want 5", len(events))
+	if len(events) != 6 {
+		t.Fatalf("%d events, want 6", len(events))
 	}
 	for _, e := range events {
 		ev, ok := reflect.New(e.Type).Elem().Interface().(telemetry.Event)
-		if !ok || telemetry.EventName(ev) != e.Name {
+		if e.Script {
+			// install.sh sends it, so the binary may neither record nor send it.
+			if ok || e.Name != telemetry.InstallScript || telemetry.KnownEvent(e.Name) {
+				t.Errorf("%s: the binary could record or send install.sh's event", e.Name)
+			}
+		} else if !ok || telemetry.EventName(ev) != e.Name || !telemetry.KnownEvent(e.Name) {
 			t.Errorf("%s: its struct %v does not send it", e.Name, e.Type)
 		}
 		if e.When == "" {
@@ -368,6 +373,13 @@ func TestEventsDescribeEveryField(t *testing.T) {
 		if f.Tag.Get("json") == "" || f.Tag.Get("desc") == "" {
 			t.Errorf("Envelope.%s needs a json and a desc tag", f.Name)
 		}
+	}
+	names := map[string]bool{}
+	for _, e := range telemetry.SiteEvents() {
+		if e.When == "" || names[e.Name] || (e.Key == "") != (len(e.Values) == 0) {
+			t.Errorf("the site's event %q is undescribed, listed twice, or has a field without values", e.Name)
+		}
+		names[e.Name] = true
 	}
 	seen := map[telemetry.ErrorClass]bool{}
 	for _, c := range telemetry.ErrorClasses() {

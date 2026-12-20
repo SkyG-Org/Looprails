@@ -10,7 +10,9 @@
 // Each page opens in a tab of a browser context of its own, so pages share
 // no storage unless a test opens them in one NewProfile, as a reload does.
 // Dark mode and reduced motion are emulated per tab with Dark and
-// ReducedMotion, never set as browser flags.
+// ReducedMotion, never set as browser flags. SiteHost resolves to this
+// machine, so a page served at http://looprails.io:<port>/ is served as
+// the site.
 //
 // A page test that shares no files, server or global state calls
 // t.Parallel(). At most half of GOMAXPROCS tabs, and at least two, run at
@@ -55,6 +57,9 @@ func Chromium(t testing.TB) {
 		t.Skip("chromium not found; run the test in nix develop")
 	}
 }
+
+// SiteHost is the site's host, which the browser resolves to 127.0.0.1.
+const SiteHost = "looprails.io"
 
 type Option func(*tab)
 
@@ -214,6 +219,8 @@ func chromiumBase() string {
 // every profile, whose background pages can keep the browser busy past the
 // timeout. Chromium leaves files in its TMPDIR, so it gets a folder of its
 // own, in a base chromiumBase picks short enough for its socket path.
+// SiteHost resolves to this machine, so a test serves a page as the site
+// at http://looprails.io:<port>/ and no test ever reaches the real one.
 func launch() (*shared, error) {
 	path, err := exec.LookPath("chromium")
 	if err != nil {
@@ -234,6 +241,7 @@ func launch() (*shared, error) {
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.Flag("no-proxy-server", true),
+		chromedp.Flag("host-resolver-rules", "MAP "+SiteHost+" 127.0.0.1"),
 		chromedp.Flag("disable-extensions", true),
 		chromedp.Flag("no-first-run", true),
 		chromedp.Flag("no-default-browser-check", true),

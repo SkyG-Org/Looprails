@@ -143,7 +143,7 @@ func TestHomeScriptsTypeCheck(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("Home has no script of its own: %v", err)
 	}
-	for _, f := range []string{"globals.d.ts", "guard.js", "pages.js", "home.js"} {
+	for _, f := range []string{"globals.d.ts", "guard.js", "pages.js", "home.js", "visit.js"} {
 		files = append(files, filepath.Join("testdata", f))
 	}
 	if out, err := typeCheck(tsc, files); err != nil {

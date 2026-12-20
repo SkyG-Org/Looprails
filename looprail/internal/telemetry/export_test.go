@@ -37,6 +37,8 @@ func SendTimeoutForTest() time.Duration {
 
 func EventName(e Event) string { return e.event() }
 
+func KnownEvent(name string) bool { return knownEvent(name) }
+
 const (
 	MaxQueueBytes = maxQueueBytes
 	MaxQueueLines = maxQueueLines

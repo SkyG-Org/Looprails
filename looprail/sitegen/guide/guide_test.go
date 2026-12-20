@@ -59,16 +59,35 @@ func TestTheCheckoutsPageBuilds(t *testing.T) {
 	}
 }
 
-// The telemetry page names the endpoint the binary posts to, which its
-// template types by hand.
-func TestTheTelemetryPageNamesTheEndpoint(t *testing.T) {
+// The telemetry page names the endpoint the binary posts to and the path
+// the pages post to, which its template types by hand, install.sh's event
+// and its outcomes, and every event the pages send, with each value it may
+// carry.
+func TestTheTelemetryPageNamesWhatIsSent(t *testing.T) {
 	t.Parallel()
 	text, err := telemetryMarkdown()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "`"+telemetry.Endpoint+"`") {
-		t.Errorf("the telemetry page does not name telemetry.Endpoint, %s", telemetry.Endpoint)
+	wants := []string{"`" + telemetry.Endpoint + "`", "`" + telemetry.SitePath + "`", "### `" + telemetry.InstallScript + "`"}
+	for _, o := range telemetry.ScriptOutcomes() {
+		wants = append(wants, string(o))
+	}
+	for _, e := range telemetry.SiteEvents() {
+		row := "| A page view, with no name | "
+		if e.Name != "" {
+			row = "| `" + e.Name + "` | "
+		}
+		data := "None |"
+		if e.Key != "" {
+			data = "`" + e.Key + "`: `" + strings.Join(e.Values, "`, `") + "` |"
+		}
+		wants = append(wants, row+cell(e.When)+" | "+data)
+	}
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("the telemetry page lacks %s", want)
+		}
 	}
 }
 
