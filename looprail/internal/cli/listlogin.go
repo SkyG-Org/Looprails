@@ -34,7 +34,9 @@ var loginWords = map[string]string{
 }
 
 // loginLines lead an opened row whose looprail names a server with auth,
-// or runs agents: each server and each harness, and where it stands.
+// or runs agents: each server and each harness, and where it stands. The
+// lead is "! login" when one needs or may need a sign-in, "✓ login" when
+// each is signed in, and a faint "? login" when one is not checked.
 func (v listView) loginLines(e listEntry, width int) []string {
 	if len(e.Servers) == 0 && len(e.Harnesses) == 0 {
 		return nil
@@ -62,9 +64,12 @@ func (v listView) loginLines(e listEntry, width int) []string {
 		parts = append(parts, part+" "+loginWords[h.Login])
 	}
 	needs := e.Login == catalog.LoginNeeded || e.Login == catalog.LoginMayNeed
-	lead := v.mark(ui.Success, ui.Pass) + v.strong(ui.Success, " login ")
-	if needs {
+	lead := v.out.Faint("? login ")
+	switch {
+	case needs:
 		lead = v.mark(ui.Attention, ui.Notice) + v.strong(ui.Attention, " login ")
+	case allSignedIn(e):
+		lead = v.mark(ui.Success, ui.Pass) + v.strong(ui.Success, " login ")
 	}
 	var out []string
 	for i, l := range wordWrap(strings.Join(parts, " · "), width-8) {
@@ -78,6 +83,23 @@ func (v listView) loginLines(e listEntry, width int) []string {
 		out = append(out, v.out.Faint("        l signs in now, and runs no step."))
 	}
 	return out
+}
+
+// allSignedIn says each server and each harness of e is signed in, so
+// its opened row may say so. A harness not checked, or a server whose
+// address is not known, is not.
+func allSignedIn(e listEntry) bool {
+	for _, s := range e.Servers {
+		if s.Login != catalog.LoginSignedIn {
+			return false
+		}
+	}
+	for _, h := range e.Harnesses {
+		if h.Login != catalog.LoginSignedIn {
+			return false
+		}
+	}
+	return true
 }
 
 // loginCounts is what the title says of the logins: how many looprails

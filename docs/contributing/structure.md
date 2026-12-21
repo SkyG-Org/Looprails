@@ -85,12 +85,9 @@ exempt = [
 - Every pattern and every exemption names a package by its path from `looprail/`, such as `internal/front/attach`.
 - An exemption's `debt` is `#<number>`, or `ST-01`, the review finding the two `front/attach` edges are left of, which no issue owns. No other finding id is allowed.
 
-The map has two rules:
+The map has one rule, `run-and-spec-import-no-front-end`: nothing under `internal/run/` or `internal/spec/` imports a package under `internal/front/`.
 
-- `run-and-spec-import-no-front-end`: nothing under `internal/run/` or `internal/spec/` imports a package under `internal/front/`.
-- `harness-sign-in-imports-no-run-or-front-end`: `internal/harnessauth` and `internal/procpty` import no package under `internal/run/` or `internal/front/`. The runner, the front ends and `looprail login` all drive a harness's sign-in, which asks a person through `mcpauth.Asker`.
-
-The import rules of the front ends stay in `internal/front/parity/layering_test.go`, and [Front-end parity](parity.md) says what they hold.
+The import rules of the front ends, and those of single packages such as `askhuman`, `harnessauth` and `procpty`, stay in `internal/front/parity/layering_test.go`, and [Front-end parity](parity.md) says what they hold. A rule is held in one of the two places, never both.
 
 The layer map fails on:
 

@@ -21,7 +21,7 @@ The form lists each harness with the agents that run on it. For the harness bein
 - **A link.** A harness that signs in by itself opens a browser. looprail stands in for the browser and shows the link instead. Open it, on this machine or another one, and sign in.
 - **Coming back.** When the link's browser must come back to an address on this machine, as with codex, and your browser is elsewhere, its last page fails to load. Copy the address it ended on, and paste it into the form. A device code, as with grok, needs nothing pasted.
 - **A terminal.** A harness whose sign-in is a command, as Claude's is, runs it in a terminal of looprail's own. The form shows its last lines, and any link in them. Type what it asks for, such as the code a page gives you, into the form's field, and it is typed into that terminal.
-- **Full screen.** A sign-in that draws a whole screen is easier in your own terminal. The terminal UI has a key on a terminal method that hands the whole terminal to it, then comes back to the form.
+- **Full screen.** A sign-in that draws a whole screen is easier in your own terminal. On a terminal method the terminal UI offers **Sign in full screen in this terminal**, which hands the whole terminal to it, then comes back to the form.
 - **Checked.** Once the sign-in ends, looprail asks the harness for a session again. A harness that still refuses fails its entry, with what its method said it does and the harness's own login command. goose's method, for one, returns at once and signs nothing in: run `goose configure`.
 - **Skip.** When each agent of the harness has another llm row, on another harness, the form offers skip. Its agents run on their other rows for the rest of the run.
 - **Try again** starts the sign-in anew. It first asks the harness for a session, so a sign-in you finished another way, as in a terminal of your own, counts. **Cancel** ends the run before any step, or fails the step that asked.
@@ -42,13 +42,14 @@ What each built-in harness advertised to `TestACPContractAuth` with an empty hom
 | `codex-acp` 2.9.0 | `chat-gpt`, and `api-key`, which reads the key from codex's own environment | A link that comes back to `127.0.0.1:1455`: paste the address from elsewhere | `codex login` |
 | `grok` | `grok.com` | A device-code link: approve it, and nothing is pasted | `grok login` |
 | `goose` 1.60.2 | `goose-provider` | Signs nothing in, so its entry fails | `goose configure` |
+
 A method that would have looprail hold a key, of ACP's `env_var` type, is never offered. Set such a key in the harness's own environment.
 
 ## From looprail list
 
 [`looprail list`](list.md) marks a looprail `needs login` when the last check of one of its harnesses found it refused, as `looprail doctor`, a run or `looprail login` left it. The list starts no harness itself.
 
-- Space opens the row, which lists each harness with where it stands.
+- Space opens the row, which lists each harness with where it stands. Its lead is `! login` when one needs a sign-in, `✓ login` only once each is signed in, and a faint `? login` while one is not checked.
 - `l` on the row signs in to its harnesses, as to its MCP servers, and runs no step. The mark goes once each is signed in.
 - `--json` gives each looprail its `harnesses`, each with its `login`: `needed`, `signed-in` or `unknown`, when no check has said or the harness was unconfirmed.
 
