@@ -15,7 +15,7 @@ These pages are generated from the code:
 
 ## The JSON Schema
 
-- `looprail spec --json` prints the format as a JSON Schema, for editors and validators, committed as [`looprail.schema.json`](../../looprail/looprail.schema.json). Its `$id` is `{% .SchemaID %}`: the spec's major picks it, not the file's name. The website serves the schema there and at `{% .SchemaURL %}`.
+- `looprail spec --json` prints the format as a JSON Schema, for editors and validators, committed as [`looprail.schema.json`](../../looprail/looprail.schema.json). Its `$id` is `{% .SchemaID %}`: the spec's major picks it, not the file's name. The website serves the schema at that address.
 - Give your editor the schema with a `[[schemas]]` entry in the project's `tombi.toml`, with `path = "{% .SchemaURL %}"` and `include = ["{% .SchemaGlob %}"]`. Most IDEs then give tab completion, field descriptions on hover and checks as you type. [`looprail install`](https://looprails.io/guide/#command-install) offers to write it.
 - Tombi is the preferred formatter and linter for looprail files: `tombi format .agents/looprails` and `tombi lint .agents/looprails`. It reads TOML 1.1, so it takes an inline table written across lines. Taplo reads only TOML 1.0 and reports such a table as a syntax error.
 - Without a `tombi.toml`, put `#:schema {% .SchemaURL %}` on the file's first line.
