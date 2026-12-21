@@ -322,6 +322,72 @@ def "test decide docs reads stale from the run state" [] {
   rm --recursive $dir
 }
 
+def "test a review diff over the limit leaves out its largest sections, each named" [] {
+  let small = section "a.go" "a"
+  let big = section "big.bin" ("b" | fill --width 5000 --character "b")
+  let mid = section "mid.go" ("m" | fill --width 2000 --character "m")
+  let diff = $small + $big + $mid
+  let size = {|t| $t | encode utf-8 | bytes length }
+  assert equal (review-cap $diff (do $size $diff)) { diff: $diff, left_out: [] } "a diff at the limit is whole"
+  let cut = review-cap $diff 3000
+  assert ((do $size $cut.diff) <= 3000)
+  assert equal $cut.left_out ["big.bin"]
+  assert ($cut.diff | str starts-with $small) "the sections keep their order"
+  assert str contains $cut.diff "too big for the review: big.bin, 5"
+  assert ($cut.diff | str ends-with $mid)
+  let both = review-cap $diff 1000
+  assert equal $both.left_out ["big.bin" "mid.go"]
+  assert ((do $size $both.diff) <= 1000)
+  assert str contains $both.diff "mid.go, 2"
+  let listed = review-cap $diff 280
+  assert ((do $size $listed.diff) <= 280)
+  assert str contains $listed.diff "even with each file's section left out" "a diff no set of notes can fit is a list of its files"
+  for f in ["a.go, " "big.bin, 5" "mid.go, 2"] { assert str contains $listed.diff $f $"the list names ($f)" }
+  assert equal $listed.left_out ["a.go" "big.bin" "mid.go"]
+  let tiny = review-cap $diff 100
+  assert ((do $size $tiny.diff) <= 100) "a limit too small for the list gives one short line"
+  assert str contains $tiny.diff "over 3 files"
+  let preamble = "From 1234 Mon Sep 17 00:00:00 2001\n"
+  let kept = review-cap ($preamble + $diff) 1100
+  assert ($kept.diff | str starts-with ($preamble + $small)) "text before the first section is kept"
+  assert ((do $size $kept.diff) <= 1100)
+  assert equal $review_diff_limit 400000
+}
+
+def "test a review diff whose files cannot all be listed names as many as fit and counts the rest" [] {
+  let diff = 0..49 | each {|i| section $"dir/file($i).go" ("x" | fill --width 200 --character "x") } | str join
+  let cut = review-cap $diff 600
+  assert (($cut.diff | encode utf-8 | bytes length) <= 600)
+  assert str contains $cut.diff "dir/file0.go, "
+  assert not ($cut.diff | str contains "dir/file49.go")
+  let named = $cut.diff | lines | where {|l| $l | str starts-with "dir/" } | length
+  assert ($named > 0)
+  assert str contains $cut.diff $"[And (50 - $named) more files, not named here"
+  assert equal ($cut.left_out | length) 50
+}
+
+def "test a review diff over the limit with no section is one line, not empty" [] {
+  let text = "x" | fill --width 500 --character "x"
+  let cut = review-cap $text 300
+  assert (($cut.diff | encode utf-8 | bytes length) <= 300)
+  assert str contains $cut.diff "has no `diff --git` section"
+  assert equal $cut.left_out []
+}
+
+def "test review-diff cuts the prompt diff to the limit and keeps the whole patch for the audit" [] {
+  let dir = ^mktemp -d -t looprail-decide-test.XXXXXX | str trim
+  let patch = $dir | path join diff.patch
+  let big = section "looprail/internal/front/stamp" ("x" | fill --width ($review_diff_limit + 10) --character "x")
+  let small = section "nix/a.nu" "a"
+  $small + $big | save --raw $patch
+  let out = with-env { LOOPRAIL_CURRENT_RUN_DIR: $dir } { main decide review-diff $patch } | from json
+  assert (($out.diff | encode utf-8 | bytes length) <= $review_diff_limit)
+  assert ($out.diff | str starts-with $small)
+  assert str contains $out.diff "looprail/internal/front/stamp"
+  assert equal (open --raw $out.patch) (open --raw $patch) "the copy holds the whole patch"
+  rm --recursive $dir
+}
+
 def "test decide diff, review-diff and audit-slice read the patch file" [] {
   let dir = ^mktemp -d -t looprail-decide-test.XXXXXX | str trim
   let patch = $dir | path join diff.patch
@@ -369,6 +435,10 @@ def main [] {
     { name: "the docs answer at the cutoff is investigated and one below it is not", run: { test the docs answer at the cutoff is investigated and one below it is not } }
     { name: "decide docs reads stale from the run state", run: { test decide docs reads stale from the run state } }
     { name: "decide diff, review-diff and audit-slice read the patch file", run: { test decide diff, review-diff and audit-slice read the patch file } }
+    { name: "a review diff over the limit leaves out its largest sections, each named", run: { test a review diff over the limit leaves out its largest sections, each named } }
+    { name: "a review diff whose files cannot all be listed names as many as fit and counts the rest", run: { test a review diff whose files cannot all be listed names as many as fit and counts the rest } }
+    { name: "a review diff over the limit with no section is one line, not empty", run: { test a review diff over the limit with no section is one line, not empty } }
+    { name: "review-diff cuts the prompt diff to the limit and keeps the whole patch for the audit", run: { test review-diff cuts the prompt diff to the limit and keeps the whole patch for the audit } }
   ]
   let failed = $tests | each {|t|
     try { do $t.run; print $"ok  ($t.name)"; null } catch {|e| print --stderr $"FAIL ($t.name): ($e.msg)"; $t.name }

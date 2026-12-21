@@ -6,6 +6,7 @@ Load the persona named in your brief, or `direct-persona` when a person asks you
 
 - Work inside `nix develop`, and use its tools rather than system tools.
 - Use `looprail-dev` for checks, lint, tests and generating.
+- To check that code compiles, use `go build -o /dev/null ./...` or `go vet ./...`, never a bare `go build` or `go test -c` inside the checkout: they write an executable there, which must never be committed.
 
 ## Skills
 

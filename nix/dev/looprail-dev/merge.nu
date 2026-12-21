@@ -1,6 +1,6 @@
 # Merging origin/main into the checkout's branch, for merge-main.toml.
 use cli.nu [no-command]
-use shared.nu [root git-files git-locked merging commit-message]
+use shared.nu [root git-files git-locked merging commit-message refuse-staged-executables]
 use looprail_state_handlers.nu [lr-get-state]
 
 # Commands for merging origin/main into the branch.
@@ -37,6 +37,7 @@ def broken-feedback [names: list<string>, remote: string] {
 
 def commit-merge [top: path, remote: string] {
   ^git -C $top add --all
+  refuse-staged-executables $top
   ^git -C $top commit --quiet --no-verify --no-edit
   print --stderr $"Committed the merge of ($remote): (^git -C $top log -1 --oneline | str trim)."
 }
@@ -70,6 +71,7 @@ export def "main merge start" [
   }
   ^git -C $top add --all
   if (^git -C $top diff --cached --quiet | complete).exit_code != 0 {
+    refuse-staged-executables $top
     ^git -C $top commit --quiet --no-verify -m (commit-message $top $message)
     print --stderr $"Committed the work: (^git -C $top log -1 --oneline | str trim)."
   }

@@ -83,6 +83,71 @@ export def --wrapped git-files [top: path, ...args: string] {
   $result.stdout | split row (char nul) | where {|p| $p != "" }
 }
 
+# What a compiler, linker or archiver writes, each format by the bytes its
+# files start with. PE is found apart, in executable-format.
+const executable_magic = [
+  [format magic];
+  [ELF 0x[7f454c46]]
+  [Mach-O 0x[feedface]]
+  [Mach-O 0x[feedfacf]]
+  [Mach-O 0x[cefaedfe]]
+  [Mach-O 0x[cffaedfe]]
+  ["fat Mach-O or Java class" 0x[cafebabe]]
+  [wasm 0x[0061736d]]
+  ["ar archive" 0x[213c617263683e0a]]
+]
+
+# The executable or object format DATA starts with, or null. A PE file starts
+# with MZ and holds the PE signature at the offset stored at byte 60, so a
+# text that only starts with MZ is none.
+export def executable-format [data: binary] {
+  let found = $executable_magic | where {|m| $data | bytes starts-with $m.magic } | get --optional format.0
+  if $found != null { return $found }
+  if not ($data | bytes starts-with 0x[4d5a]) or ($data | bytes length) < 64 { return null }
+  let offset = $data | bytes at 60..63 | into int --endian little
+  if ($data | bytes at $offset..($offset + 3)) == 0x[50450000] { "PE" }
+}
+
+# Each of FILES, paths relative to DIR, that is a regular file holding an
+# executable or object file, as {path, format}, by its bytes alone: its name
+# and extension do not count. A link, a folder or a missing path is none.
+export def executables [dir: path, files: list<string>] {
+  $files | uniq | par-each {|f|
+    let file = $dir | path join $f
+    if ($file | path type) != file { return null }
+    let format = executable-format (open --raw $file | into binary)
+    if $format != null { { path: $f, format: $format } }
+  } | compact | sort-by path
+}
+
+# What to say about FOUND, what executables gives: each file and how to be
+# rid of it.
+export def executables-message [found: list] {
+  let names = $found | each {|e| $"  ($e.path) \(($e.format)\)" } | str join "\n"
+  [
+    "These files are compiled executables or object files, which are never committed:"
+    $names
+    "Delete them. To check that Go code compiles, run `go build -o /dev/null ./...` or `go vet ./...`, never a bare `go build` or `go test -c` in the checkout."
+  ] | str join "\n"
+}
+
+# Fails, committing nothing, when a file staged in TOP's index is an
+# executable or object file. It reads the staged content, exported from the
+# index, not the file in the worktree, which may differ. The commit helpers
+# run it before each commit, which skips the hooks.
+export def refuse-staged-executables [top: path] {
+  let staged = git-files $top diff --cached --no-renames --name-only --diff-filter=d
+  if ($staged | is-empty) { return }
+  let export = ^mktemp -d -t looprail-staged.XXXXXX | str trim
+  let result = $staged | str join (char nul) | ^git -C $top checkout-index --stdin -z $"--prefix=($export)/" | complete
+  let found = if $result.exit_code == 0 { executables $export $staged }
+  rm --recursive --force $export
+  if $result.exit_code != 0 { error make --unspanned { msg: $"Nothing was committed: the staged files could not be read. ($result.stderr)" } }
+  if ($found | is-not-empty) {
+    error make --unspanned { msg: $"Nothing was committed. (executables-message $found)" }
+  }
+}
+
 export def sanitize-branch [branch: string] {
   let name = $branch | str replace --all --regex '[^A-Za-z0-9._-]+' '-' | str replace --all --regex '^[-.]+|[-.]+$' ''
   if ($name | is-empty) {

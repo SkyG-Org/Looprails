@@ -3,7 +3,7 @@
 # main and the run's report; and the check, before a heavy looprail starts,
 # that the commit it starts on has a green main-checks run.
 use cli.nu [no-command]
-use shared.nu [git-locked commit-message]
+use shared.nu [git-locked commit-message refuse-staged-executables]
 use looprail_state_handlers.nu [lr-get-state lr-set-state]
 use worktree.nu [add-detached-worktree worktrees-at]
 
@@ -293,6 +293,7 @@ export def push-fix [worktree: string, commit: string, failures: list, message: 
   }
   if $dirty {
     ^git -C $worktree add --all
+    refuse-staged-executables $worktree
     ^git -C $worktree commit --quiet --no-verify -m (commit-message $worktree $message)
   }
   let pushed = ^git -C $worktree rev-parse HEAD | str trim

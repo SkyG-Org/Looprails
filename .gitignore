@@ -2,6 +2,13 @@
 /looprail/looprail
 result
 result-*
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+*.test
+*.out
 
 # local tooling and state
 .agent-subs/

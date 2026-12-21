@@ -7,6 +7,7 @@ use shared.nu [root git-locked]
 # revision lacks, as after a merge of origin/main, the patch starts from the
 # revision with those commits merged in, so the remote's changes stay out of it.
 # A merge that conflicts falls back to the revision, with a warning on stderr.
+# A binary file shows as one `Binary files ... differ` line, never its bytes.
 export def "main diff" [
   remote_branch: string = "origin/main" # Remote and branch, e.g. upstream/release/v2
   --base: string = "" # the revision to diff from, instead of the merge base with the remote branch
@@ -48,7 +49,7 @@ export def "main diff" [
   } catch {|err| error make --unspanned { msg: $err.msg } } finally {
     rm --recursive $tmp
   }
-  ^git -C $top diff --no-color --binary $start $tree --
+  ^git -C $top diff --no-color $start $tree --
 }
 
 # REV, or when HEAD holds commits of TARGET that REV lacks, the tree of REV with

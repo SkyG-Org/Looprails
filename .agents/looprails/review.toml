@@ -200,7 +200,7 @@ run = [
 ]
 outputs = {
   diff = {
-    description = "The diff of the worktree against base, or against the commit where it left main with no base.",
+    description = "The diff of the worktree against base, or against the commit where it left main with no base, with its largest files' sections each replaced by a line naming the file when it is over the review's size limit.",
     schema = { type = "string" }
   },
   patch = {

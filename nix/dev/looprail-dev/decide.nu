@@ -2,6 +2,7 @@
 # .agents/looprails/review.toml and docs-sync.toml act on: the cutoffs, the
 # table that routes each category of review's audit to must_fix, optional_fix
 # or ignore, the size limit above which a state is not sent to the model, the
+# size the review's diff is cut to, the
 # slice of the diff each of review's findings is audited with, and the quotes
 # of each finding's evidence that cite finds in their source.
 use cli.nu [no-command]
@@ -46,6 +47,12 @@ export const docs_cutoff = 0.1
 # most 80 KB passed, and every call with a diff of 102 KB or more failed with
 # max_tokens_exceeded.
 export const diff_limit = 80000
+# The size, in bytes, above which review-diff leaves the largest sections of
+# the review's diff out of the reviewer's prompt. Provisional: diffs run
+# about one token per byte, as run w-63bd2d98's 4.3 MB diff took about 4.2M
+# tokens, so this is about 400K tokens, well under the reviewer's 1M context
+# with the brief around it.
+export const review_diff_limit = 400000
 # The bytes of the audit's state in review.toml outside its references, the
 # text around the task, the decisions, the finding and the diff, rounded up.
 export const audit_state_overhead = 1000
@@ -122,6 +129,64 @@ export def audit-slice [diff: string, files: list, others: int, generated: list]
   {
     diff: $"The diff is (size-of $whole) bytes without its generated files, too big to send with the task, the decisions and the finding within the ($diff_limit)-byte limit, so it is left out. Judge the finding from the task, the decisions and the finding alone."
     form: left_out
+  }
+}
+
+# DIFF, the review's, cut to at most LIMIT bytes. When it is over, its
+# largest sections, one per file, are each replaced by one line naming the
+# file and its size, largest first, until it fits, skipping a section no
+# bigger than its line; any text before its first
+# section is kept. When that cannot make it fit, the whole diff is replaced by
+# a list of its files, one line each, as many as fit, then a line counting the
+# rest, or by one line naming its size when not even that list's first lines
+# fit; and a diff with no section is replaced by one line naming its size.
+# Gives {diff, left_out}, left_out the paths of each section left out.
+export def review-cap [diff: string, limit: int = $review_diff_limit] {
+  if (size-of $diff) <= $limit { return { diff: $diff, left_out: [] } }
+  let sections = diff-sections $diff | each {|s| $s | insert size (size-of $s.text) | insert left false }
+  if ($sections | is-empty) {
+    return {
+      diff: $"[The diff is (size-of $diff) bytes, too big for the review, and has no `diff --git` section to leave out one at a time, so it is left out. Read the change in the worktree.]\n"
+      left_out: []
+    }
+  }
+  let preamble = $diff | str replace --regex '(?ms)^diff --git .*' ''
+  let note = {|s| $"[Left out of this diff, too big for the review: ($s.paths | str join ' -> '), ($s.size) bytes. Read the file in the worktree.]\n" }
+  mut kept = $sections
+  mut total = (size-of $preamble) + ($sections | get size | math sum)
+  for s in ($sections | enumerate | sort-by --reverse {|e| $e.item.size }) {
+    if $total <= $limit { break }
+    let line = do $note $s.item
+    if (size-of $line) >= $s.item.size { continue }
+    $total = $total - $s.item.size + (size-of $line)
+    $kept = $kept | update $s.index { $s.item | merge { text: $line, left: true } }
+  }
+  if $total <= $limit {
+    return { diff: ($preamble + ($kept | get text | str join)), left_out: ($kept | where left | each {|s| $s.paths | last }) }
+  }
+  let count = $sections | length
+  let header = $"[The diff is (size-of $diff) bytes over ($count) files, too big for the review even with each file's section left out, so it is left out. Read the change in the worktree. Its files:]\n"
+  let rows = $sections | each {|s| $"($s.paths | str join ' -> '), ($s.size) bytes\n" }
+  let whole = $header + ($rows | str join)
+  if (size-of $whole) <= $limit {
+    return { diff: $whole, left_out: ($sections | each {|s| $s.paths | last }) }
+  }
+  let rest = {|n| $"[And ($n) more files, not named here: too many to list within the limit.]\n" }
+  let room = $limit - (size-of $header) - (size-of (do $rest $count))
+  if $room < 0 {
+    return { diff: $"[The diff is (size-of $diff) bytes over ($count) files, too big for the review, so it is left out.]\n", left_out: ($sections | each {|s| $s.paths | last }) }
+  }
+  mut used = 0
+  mut named = 0
+  for row in $rows {
+    let next = $used + (size-of $row)
+    if $next > $room { break }
+    $used = $next
+    $named = $named + 1
+  }
+  {
+    diff: ($header + ($rows | take $named | str join) + (do $rest ($count - $named)))
+    left_out: ($sections | each {|s| $s.paths | last })
   }
 }
 
@@ -281,8 +346,10 @@ export def "main decide diff" [
 # The diff in the file PATCH for review.toml.
 #
 # Copies PATCH to a new file in the run folder, $LOOPRAIL_CURRENT_RUN_DIR, for
-# audit-slice to read, and prints {"diff": <the diff>, "patch": <that file's
-# path>}.
+# audit-slice to read whole, and prints {"diff": <the diff>, "patch": <that
+# file's path>}. The diff is the patch cut to review_diff_limit bytes by
+# review-cap, which names each file's section it leaves out; each is logged
+# to stderr.
 export def "main decide review-diff" [
   patch: path # the file that holds the diff
 ] {
@@ -292,7 +359,11 @@ export def "main decide review-diff" [
   }
   let copy = ^mktemp -p $dir review-XXXXXX.patch | str trim
   cp --force $patch $copy
-  { diff: (open --raw $copy | decode utf-8), patch: $copy } | to json --raw
+  let cut = review-cap (open --raw $copy | decode utf-8)
+  for path in $cut.left_out {
+    print --stderr $"Left out of the review's diff, over ($review_diff_limit) bytes: ($path)"
+  }
+  { diff: $cut.diff, patch: $copy } | to json --raw
 }
 
 # The diff the audit sees for one of review.toml's findings.
