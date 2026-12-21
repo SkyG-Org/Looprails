@@ -87,6 +87,29 @@ func TestABatchArrivesInUmamiShape(t *testing.T) {
 	}
 }
 
+// A release built from a -dirty tree sends, and reports its whole version,
+// so Umami tells it from the clean release.
+func TestADirtyBuildReportsItsFullVersion(t *testing.T) {
+	c := telemetrytest.On(t)
+	dirty := telemetrytest.Version + "-dirty"
+	telemetry.SetVersion(dirty)
+	telemetry.Record(telemetry.CommandEvent{Command: "run"})
+	telemetry.Start()
+	telemetry.WaitForTest()
+
+	batches := c.Batches()
+	if len(batches) != 1 || len(batches[0].Items) != 1 {
+		t.Fatalf("got %d batches, want 1 with 1 item", len(batches))
+	}
+	b := batches[0]
+	if got := b.Header.Get("User-Agent"); got != "looprail/"+dirty {
+		t.Errorf("User-Agent = %q, want %q", got, "looprail/"+dirty)
+	}
+	if got := b.Items[0].Payload.Data["version"]; got != dirty {
+		t.Errorf("version = %v, want %q", got, dirty)
+	}
+}
+
 // The collector holds each reply until Start and a Record made while the
 // send is out have returned, so neither can have waited on the network. Only
 // the hang is ended by the client's timeout, which

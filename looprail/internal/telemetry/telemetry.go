@@ -102,7 +102,8 @@ func defaultTransport() http.RoundTripper {
 var std = newClient(os.Getpid(), defaultTransport())
 
 // SetVersion sets the binary's version. Telemetry stays off for dev,
-// empty, -dev and -dirty versions.
+// empty and -dev versions; a release built from a -dirty tree sends, and
+// reports its full -dirty version.
 func SetVersion(v string) {
 	std.mu.Lock()
 	std.version = v
