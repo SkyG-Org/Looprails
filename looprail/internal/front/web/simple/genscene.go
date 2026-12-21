@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/gen"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/progress"
@@ -720,7 +721,7 @@ func (sd *sceneDraw) arcs() []SceneArc {
 }
 
 // pathStep is one step of a label path: a field or an index.
-var pathStep = regexp.MustCompile(`\.([A-Za-z0-9_-]+)|\[(\d+)\]`)
+var pathStep = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\.([A-Za-z0-9_-]+)|\[(\d+)\]`) })
 
 // itemLabel is the name of the item it: what path finds in its own value,
 // else its label.
@@ -732,7 +733,7 @@ func itemLabel(it *progress.Item, path string) string {
 	if json.Unmarshal([]byte(it.Raw), &v) != nil {
 		return it.Label
 	}
-	for _, m := range pathStep.FindAllStringSubmatch(path, -1) {
+	for _, m := range pathStep().FindAllStringSubmatch(path, -1) {
 		switch x := v.(type) {
 		case map[string]any:
 			v = x[m[1]]

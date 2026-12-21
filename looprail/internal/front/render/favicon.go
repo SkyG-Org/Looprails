@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/icons"
 )
@@ -29,28 +30,30 @@ func (*doc) Favicon() template.URL { return template.URL(Favicon) }
 // runIcons are the icons the live page shows in its tab while the run goes
 // or waits for a person, and once it passed, failed, was cancelled or was
 // interrupted, by name, as data URLs.
-var runIcons = loadRunIcons()
+var runIcons = sync.OnceValue(loadRunIcons)
 
 // runFrameSVGs are the frames the live page steps its tab's icon through,
 // by the icon they move: running while the run goes, the bot's pupil
 // circling its eye, and waiting while a request is open, the bot looking
 // out, shrinking twice and blinking. Each frame keeps its icon's outline
 // and colour, so any one of them tells the state.
-var runFrameSVGs = map[string][]string{
-	icons.Running: runningFrames(readRunIcon(icons.Running)),
-	icons.Waiting: waitingFrames(readRunIcon(icons.Waiting)),
-}
+var runFrameSVGs = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		icons.Running: runningFrames(readRunIcon(icons.Running)),
+		icons.Waiting: waitingFrames(readRunIcon(icons.Waiting)),
+	}
+})
 
 // runIconsJS hands the live page its run icons, as looprail.icons, and
 // their frames as data URLs, as looprail.frames, on the root the page's
 // scripts share, before live.js reads them.
-var runIconsJS = func() string {
-	all, err := json.Marshal(runIcons)
+var runIconsJS = sync.OnceValue(func() string {
+	all, err := json.Marshal(runIcons())
 	if err != nil {
 		panic(err)
 	}
 	urls := map[string][]string{}
-	for name, svgs := range runFrameSVGs {
+	for name, svgs := range runFrameSVGs() {
 		for _, svg := range svgs {
 			urls[name] = append(urls[name], dataURL([]byte(svg)))
 		}
@@ -60,7 +63,7 @@ var runIconsJS = func() string {
 		panic(err)
 	}
 	return "var looprail = looprail || {};\nlooprail.icons = " + string(all) + ";\nlooprail.frames = " + string(frames) + ";\n"
-}()
+})
 
 func loadRunIcons() map[string]string {
 	run := map[string]string{}
@@ -80,14 +83,18 @@ func readRunIcon(name string) string {
 
 // eyeOf and pupilOf find a run icon's eye and its pupil.
 var (
-	eyeOf   = regexp.MustCompile(`<circle cx="([0-9.]+)" cy="([0-9.]+)" r="4.7" fill="#fffdf7"/>`)
-	pupilOf = regexp.MustCompile(`<circle cx="[0-9.]+" cy="[0-9.]+" r="2.05" fill="#14100c"/>`)
+	eyeOf = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`<circle cx="([0-9.]+)" cy="([0-9.]+)" r="4.7" fill="#fffdf7"/>`)
+	})
+	pupilOf = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`<circle cx="[0-9.]+" cy="[0-9.]+" r="2.05" fill="#14100c"/>`)
+	})
 )
 
 // lookAt draws a run icon with its pupil at x, y of where its eye is.
 func lookAt(svg string, x, y func(ex, ey float64) float64) string {
 	svg = strings.TrimSpace(svg)
-	eye, at := eyeOf.FindStringSubmatch(svg), pupilOf.FindStringIndex(svg)
+	eye, at := eyeOf().FindStringSubmatch(svg), pupilOf().FindStringIndex(svg)
 	if eye == nil || at == nil {
 		panic("a run icon has no eye or no pupil")
 	}
@@ -120,9 +127,9 @@ func waitingFrames(svg string) []string {
 	look := lookAt(svg,
 		func(ex, _ float64) float64 { return ex },
 		func(_, ey float64) float64 { return ey })
-	eye := eyeOf.FindStringSubmatch(look)
+	eye := eyeOf().FindStringSubmatch(look)
 	shut := `<ellipse cx="` + eye[1] + `" cy="` + eye[2] + `" rx="4.7" ry="0.56" fill="#fffdf7"/>`
-	blink := pupilOf.ReplaceAllString(strings.Replace(look, eye[0], shut, 1), "")
+	blink := pupilOf().ReplaceAllString(strings.Replace(look, eye[0], shut, 1), "")
 	body := strings.Index(look, "</defs>") + len("</defs>")
 	knock := look[:body] + `<g transform="translate(16 16) scale(.82) translate(-16 -16)">` +
 		strings.TrimSuffix(look[body:], "</svg>") + "</g></svg>"

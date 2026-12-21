@@ -67,7 +67,7 @@ func TestPageDrawsNoGraph(t *testing.T) {
 			t.Errorf("assets/ still has %s", gone)
 		}
 	}
-	for _, script := range []string{pageAssets.JS, pageAssets.LiveJS} {
+	for _, script := range []string{pageAssets().JS, pageAssets().LiveJS} {
 		if strings.Contains(script, "looprailGraph") {
 			t.Error("a page script still drives the graph")
 		}
@@ -221,7 +221,7 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, page := range []string{static, live} {
-		if !strings.Contains(page, pageAssets.CSS) || !strings.Contains(page, pageAssets.JS) || !strings.Contains(page, pageAssets.ThemeJS) {
+		if !strings.Contains(page, pageAssets().CSS) || !strings.Contains(page, pageAssets().JS) || !strings.Contains(page, pageAssets().ThemeJS) {
 			t.Error("the page does not carry its styles and scripts as they are")
 		}
 	}

@@ -81,7 +81,7 @@ func TestThePageCarriesTheStateOfTheDesign(t *testing.T) {
 	if len(state) != 5 || state[0].(map[string]any)["default"] != "plan" || len(state[2].(map[string]any)["schema"].(map[string]any)["items"].(map[string]any)["required"].([]any)) != 2 {
 		t.Errorf("the fixture's state is %v", state)
 	}
-	for _, s := range []string{`data-path="ticket/checks/lint"`, `<a href="#overview~state" data-to="state" aria-label="State, 0 changes"`, pageAssets.StateJS, pageAssets.StateCSS} {
+	for _, s := range []string{`data-path="ticket/checks/lint"`, `<a href="#overview~state" data-to="state" aria-label="State, 0 changes"`, pageAssets().StateJS, pageAssets().StateCSS} {
 		if !strings.Contains(string(page), s) {
 			t.Errorf("the page has no %.80s", s)
 		}
@@ -116,7 +116,7 @@ func TestAPageWithNoStateIsAsBefore(t *testing.T) {
 				t.Errorf("the %s page has %s", name, gone)
 			}
 		}
-		for _, gone := range []string{pageAssets.StateJS, pageAssets.StateCSS, "looprail.stateFile"} {
+		for _, gone := range []string{pageAssets().StateJS, pageAssets().StateCSS, "looprail.stateFile"} {
 			if strings.Contains(page, gone) {
 				t.Errorf("the %s page carries %.80s", name, gone)
 			}

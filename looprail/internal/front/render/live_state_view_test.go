@@ -56,9 +56,9 @@ func TestLiveStateViewOfALooprailWithNone(t *testing.T) {
 // The page carries the State view's script and styles, and its selector
 // has no State entry before the run's design says the run keeps state.
 func TestLivePageCarriesTheStateView(t *testing.T) {
-	for _, want := range []string{"live-state-view.js draws the State view", ".stview", "data-to=\"state\""} {
-		if !strings.Contains(pageAssets.LiveJS+pageAssets.LiveCSS, want) {
-			t.Errorf("the live assets have no %q", want)
+	for name, want := range map[string]string{"live-state-view.js": builtScript(t, "live-state-view.js"), ".stview": ".stview", "the State entry": "data-to=\"state\""} {
+		if !strings.Contains(pageAssets().LiveJS+pageAssets().LiveCSS, want) {
+			t.Errorf("the live assets have no %s", name)
 		}
 	}
 	if page := livePage(t); strings.Contains(body(page), `data-to="state"`) {

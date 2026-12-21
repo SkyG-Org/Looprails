@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/icons"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
@@ -30,9 +31,13 @@ func mini(kind string, px int) template.HTML {
 }
 
 var (
-	clipID = regexp.MustCompile(`id="c"`)
-	pupil  = regexp.MustCompile(`<circle cx="[0-9.]+" cy="[0-9.]+" r="2.05" fill="#14100c"/>`)
-	eye    = regexp.MustCompile(`<circle cx="([0-9.]+)" cy="([0-9.]+)" r="4.7" fill="#fffdf7"/>`)
+	clipID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`id="c"`) })
+	pupil  = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`<circle cx="[0-9.]+" cy="[0-9.]+" r="2.05" fill="#14100c"/>`)
+	})
+	eye = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`<circle cx="([0-9.]+)" cy="([0-9.]+)" r="4.7" fill="#fffdf7"/>`)
+	})
 )
 
 // inlineIcon is the run icon name, drawn in the page: the running bot's
@@ -42,13 +47,13 @@ func inlineIcon(name string) template.HTML {
 	if svg == "" {
 		return ""
 	}
-	svg = clipID.ReplaceAllString(svg, `id="run-icon-clip"`)
+	svg = clipID().ReplaceAllString(svg, `id="run-icon-clip"`)
 	svg = strings.ReplaceAll(svg, "url(#c)", "url(#run-icon-clip)")
 	svg = strings.Replace(svg, "<svg ", `<svg class="runicon" width="44" height="44" aria-hidden="true" `, 1)
 	if name == icons.Running {
-		if m := eye.FindStringSubmatch(svg); m != nil {
+		if m := eye().FindStringSubmatch(svg); m != nil {
 			spin := fmt.Sprintf(`<animateTransform attributeName="transform" type="rotate" from="0 %s %s" to="360 %s %s" dur="2.4s" repeatCount="indefinite"/>`, m[1], m[2], m[1], m[2])
-			svg = pupil.ReplaceAllStringFunc(svg, func(c string) string { return strings.TrimSuffix(c, "/>") + ">" + spin + "</circle>" })
+			svg = pupil().ReplaceAllStringFunc(svg, func(c string) string { return strings.TrimSuffix(c, "/>") + ">" + spin + "</circle>" })
 		}
 	}
 	return template.HTML(svg)

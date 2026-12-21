@@ -272,7 +272,7 @@ func newDoc(f *spec.File) *doc {
 }
 
 func pageDoc(title string) *doc {
-	return &doc{CSS: template.CSS(pageAssets.CSS), JS: template.JS(pageAssets.JS), ThemeJS: template.JS(pageAssets.ThemeJS), Title: title}
+	return &doc{CSS: template.CSS(pageAssets().CSS), JS: template.JS(pageAssets().JS), ThemeJS: template.JS(pageAssets().ThemeJS), Title: title}
 }
 
 // liveTitle is the live page's title until the run's design names its
@@ -282,7 +282,7 @@ const liveTitle = "run"
 func newLiveDoc() *doc {
 	out := pageDoc(liveTitle)
 	out.Live = true
-	out.LiveCSS, out.LiveJS = template.CSS(pageAssets.LiveCSS), template.JS(pageAssets.LiveJS)
+	out.LiveCSS, out.LiveJS = template.CSS(pageAssets().LiveCSS), template.JS(pageAssets().LiveJS)
 	return out
 }
 

@@ -241,6 +241,16 @@ func TestMarkdownDrawsWithoutItsMarks(t *testing.T) {
 	}
 }
 
+// Markdown resolves backslash escapes and references in text, as an HTML
+// renderer does, and leaves them in code as they are.
+func TestMarkdownResolvesEscapesAndReferences(t *testing.T) {
+	got := plain(Markdown("a \\*star\\_ &amp; &lt;b&gt; &#35; \\&amp; `\\* &amp;`\nnext\\\nline", 60))
+	want := "a *star_ & <b> # &amp; \\* &amp; next\n  line"
+	if strings.TrimSpace(got) != want {
+		t.Errorf("Markdown drew %q, want %q", strings.TrimSpace(got), want)
+	}
+}
+
 // The output package decides whether the screen and its Markdown are in
 // colour: FORCE_COLOR colours them off a terminal, and NO_COLOR leaves
 // them plain, the Markdown with its marks.

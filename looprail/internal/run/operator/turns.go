@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/askhuman"
@@ -145,7 +146,7 @@ func (f *Folder) ClearCurrent(session string) error {
 
 // sessionName is what a session's id may hold, so its marker stays in the
 // turns folder.
-var sessionName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var sessionName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`) })
 
 // currentPath is the marker of session: current.json for "", else
 // current-<session>.json.
@@ -153,7 +154,7 @@ func (f *Folder) currentPath(session string) (string, error) {
 	if session == "" {
 		return filepath.Join(f.root, turnsDir, currentFile), nil
 	}
-	if !sessionName.MatchString(session) {
+	if !sessionName().MatchString(session) {
 		return "", fmt.Errorf("%q is no operator session's id", session)
 	}
 	return filepath.Join(f.root, turnsDir, "current-"+session+".json"), nil
@@ -266,7 +267,7 @@ func ParseLines(b []byte) []TurnLine {
 // in the turn's folder, so the tool server, which outlives turns, does it
 // once a turn.
 func (f *Folder) Once(n int, what string) (bool, error) {
-	if !sessionName.MatchString(what) {
+	if !sessionName().MatchString(what) {
 		return false, fmt.Errorf("%q names no mark", what)
 	}
 	fh, err := os.OpenFile(filepath.Join(f.TurnDir(n), what+".done"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)

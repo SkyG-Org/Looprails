@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -257,5 +258,43 @@ func TestGoNumbers(t *testing.T) {
 	got, err := parse(t, M{"type": "array", "items": M{"type": "integer"}}).Check([]any{1, int8(2), uint64(3), float32(4)})
 	if err != nil || !reflect.DeepEqual(got, L{int64(1), int64(2), int64(3), int64(4)}) {
 		t.Fatalf("got %#v, %v", got, err)
+	}
+}
+
+// firstEqual names the pair the comparison of every item with every earlier
+// one names: 2 and 2.0 are equal, and so are 0 and -0, a list or an object
+// equal item by item, and two big whole numbers only when they are one.
+func TestFirstEqualFindsThePairEveryComparisonFinds(t *testing.T) {
+	every := func(a []any) (int, int, bool) {
+		for j := range a {
+			for i := range j {
+				if equal(a[i], a[j]) {
+					return i, j, true
+				}
+			}
+		}
+		return 0, 0, false
+	}
+	for _, a := range [][]any{
+		{int64(1), "a", int64(1)},
+		{int64(2), "2", 2.0},
+		{0.0, math.Copysign(0, -1)},
+		{int64(9007199254740993), int64(9007199254740992), 9007199254740992.0},
+		{[]any{int64(1), "x"}, []any{1.0, "x"}},
+		{map[string]any{"a": int64(1), "b": []any{true}}, map[string]any{"b": []any{true}, "a": 1.0}},
+		{nil, false, "null", nil},
+		{"a", "b", "c"},
+	} {
+		wi, wj, wok := every(a)
+		if i, j, ok := firstEqual(a); i != wi || j != wj || ok != wok {
+			t.Errorf("firstEqual(%v) = %d, %d, %v; every comparison gives %d, %d, %v", a, i, j, ok, wi, wj, wok)
+		}
+	}
+	many := make([]any, 20000)
+	for i := range many {
+		many[i] = int64(i)
+	}
+	if _, _, ok := firstEqual(many); ok {
+		t.Error("distinct items are equal")
 	}
 }

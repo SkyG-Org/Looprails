@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/itchyny/gojq"
@@ -122,8 +123,39 @@ func (e *Error) Error() string {
 }
 
 // Compile parses and compiles a filter, and fails with an *Error when it
-// does not parse, uses a module or reaches what is unavailable.
+// does not parse, uses a module or reaches what is unavailable. A filter
+// compiled once is kept by its text (compiledKept), so the run of a step
+// reuses what loading compiled, and a step that runs again its first
+// compile: a Filter holds no state of a run.
 func Compile(text string) (*Filter, error) {
+	compiled.Lock()
+	f, ok := compiled.by[text]
+	compiled.Unlock()
+	if ok {
+		return f, nil
+	}
+	f, err := compile(text)
+	if err != nil {
+		return nil, err
+	}
+	compiled.Lock()
+	if len(compiled.by) >= compiledKept {
+		clear(compiled.by)
+	}
+	compiled.by[text] = f
+	compiled.Unlock()
+	return f, nil
+}
+
+// compiledKept bounds the filters Compile keeps.
+const compiledKept = 128
+
+var compiled = struct {
+	sync.Mutex
+	by map[string]*Filter
+}{by: map[string]*Filter{}}
+
+func compile(text string) (*Filter, error) {
 	q, err := gojq.Parse(text)
 	if err != nil {
 		return nil, parseError(text, err)

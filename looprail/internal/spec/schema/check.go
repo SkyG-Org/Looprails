@@ -343,15 +343,79 @@ func arrayKeywords(t map[string]any, a []any, path string) *ValueError {
 		return fail(path, "has %d items, above maxItems %s", n, jsonText(normalize(b)))
 	}
 	if u, _ := t["uniqueItems"].(bool); u {
-		for j := range a {
-			for i := 0; i < j; i++ {
-				if equal(a[i], a[j]) {
-					return fail(path, "items %d and %d are equal", i, j)
-				}
-			}
+		if i, j, ok := firstEqual(a); ok {
+			return fail(path, "items %d and %d are equal", i, j)
 		}
 	}
 	return nil
+}
+
+// firstEqual finds the first item equal to an earlier one, and the first
+// item it is equal to. It compares only the items of one fingerprint, so
+// a list of distinct items takes one pass.
+func firstEqual(a []any) (int, int, bool) {
+	seen := make(map[string][]int, len(a))
+	for j, v := range a {
+		fp := fingerprint(v)
+		for _, i := range seen[fp] {
+			if equal(a[i], v) {
+				return i, j, true
+			}
+		}
+		seen[fp] = append(seen[fp], j)
+	}
+	return 0, 0, false
+}
+
+// fingerprint is the same for two values equal says are equal. A number
+// is its float64, as equal compares an int64 with a float, so 2 and 2.0
+// share one; two that only share a fingerprint, as two big int64s of one
+// float64 do, equal tells apart.
+func fingerprint(v any) string {
+	var b strings.Builder
+	writeFingerprint(&b, v)
+	return b.String()
+}
+
+func writeFingerprint(b *strings.Builder, v any) {
+	switch x := v.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		b.WriteString(strconv.FormatBool(x))
+	case string:
+		b.WriteString(strconv.Quote(x))
+	case int64:
+		writeNumber(b, float64(x))
+	case float64:
+		writeNumber(b, x)
+	case []any:
+		b.WriteByte('[')
+		for _, e := range x {
+			writeFingerprint(b, e)
+			b.WriteByte(',')
+		}
+		b.WriteByte(']')
+	case map[string]any:
+		b.WriteByte('{')
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			b.WriteString(strconv.Quote(k))
+			b.WriteByte(':')
+			writeFingerprint(b, x[k])
+			b.WriteByte(',')
+		}
+		b.WriteByte('}')
+	default:
+		b.WriteByte('?')
+	}
+}
+
+func writeNumber(b *strings.Builder, f float64) {
+	if f == 0 {
+		f = 0
+	}
+	b.WriteByte('#')
+	b.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
 }
 
 func objectKeywords(t map[string]any, o map[string]any, path string) *ValueError {

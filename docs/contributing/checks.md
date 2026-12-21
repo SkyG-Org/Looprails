@@ -79,6 +79,12 @@ The page, the TUI and the MCP server show the same run, each from `front/model` 
 
 The `internal/cli` tests hold every node of the command registry, as [Commands](development.md#commands) says: each node is complete, dispatches, completes and prints its help. The help goldens are in `internal/cli/testdata/help/`, and the test's `-update` flag rewrites them. The completion tests source the script in bash, zsh, fish and nushell, and a missing shell skips its test.
 
+### Size and startup
+
+- The `nix build` of `looprail` fails when the Linux binary is over its size budget, `maxSize` in `nix/packages/looprail.nix`, and CI's `nix build` job builds it.
+- `TestStartupStaysLight` in `cmd/looprail` fails when package init, which every command pays, allocates over its budget. It reads the runtime's own counts, which are the same on every machine.
+- `BenchmarkStartup` there times `version`, `statusline`, `validate`, `render` and `spec`, each a process of its own, on synthetic looprails. Compare two commits' runs with benchstat.
+
 ### Harness contract tests
 
 A contract test checks that an outside tool still behaves as looprail expects. `TestACPContract*`, in `internal/agent/harness`, start each built-in harness with an empty `HOME` and check the ACP handshake. Others check a read-only session, a blocking tool call and a compaction.
@@ -89,7 +95,7 @@ A contract test checks that an outside tool still behaves as looprail expects. `
 - `LOOPRAIL_BLOCKING_TOOL_WAIT`, a Go duration, sets how long the blocking tool waits. A run longer than `go test`'s `-timeout` needs that flag raised, with `go test` from `looprail/`.
 - No CI job runs them, and the `acp` check leaves them out, because they run the tools on your PATH.
 
-**The sign-in contract.** `TestACPContractAuth`, in `internal/agent/harness`, starts each built-in harness to sign in, with an empty `HOME` and a browser stand-in first on `PATH`. It checks what [Signing in to agent harnesses](../../site/mds/harness-sign-in.md) relies on, against `authContracts`, and logs each harness's row of this table:
+**The sign-in contract.** `TestACPContractAuth`, in `internal/agent/harness`, starts each built-in harness `authContracts` holds to sign in, with an empty `HOME` and a browser stand-in first on `PATH`. It checks what [Signing in to agent harnesses](../../site/mds/harness-sign-in.md) relies on, against `authContracts`, and logs each harness's row of this table:
 
 | Harness | Methods it advertises | `auth_required` from `session/new` | `authenticate` | Link the stand-in catches |
 | ------- | --------------------- | ---------------------------------- | -------------- | ------------------------- |
@@ -97,7 +103,6 @@ A contract test checks that an outside tool still behaves as looprail expects. `
 | codex-acp 2.9.0 | `api-key`, `chat-gpt`, both `agent` | Yes | `chat-gpt` blocks until the browser comes back | Yes, its `redirect_uri` on `127.0.0.1:1455` |
 | grok | `grok.com`, `agent` | Yes | Blocks while the device code waits | Yes, a device-code link, which needs the network |
 | goose 1.60.2 | `goose-provider`, `agent` | No: a missing provider is an internal error | Returns at once and signs nothing in | None |
-| pi-acp 0.0.35 | `pi_terminal_login`, `terminal` | Yes | Not called: no `agent` method | None: pi draws its own login screen |
 
 - Whether `authenticate` returns once the sign-in completes needs a person, so no test proves it. The fake of `internal/agent/acptest` stands in for each shape, and `internal/harnessauth`'s tests drive the form through it.
 - A harness that is not on `PATH` skips its case, as above.

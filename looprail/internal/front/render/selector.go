@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html/template"
 	"strconv"
+	"sync"
 )
 
 // runViews is the label of the selector on a run's two pages, the same on
@@ -48,12 +49,14 @@ func (s Selector) ChangesText() string {
 	return strconv.Itoa(s.Changes) + " changes"
 }
 
-var selectorTemplate = template.Must(template.New("selector.html.tmpl").Parse(pageAssets.Selector))
+var selectorTemplate = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("selector.html.tmpl").Parse(pageAssets().Selector))
+})
 
 // ViewSelector draws s, as the Simple page draws its views part.
 func ViewSelector(s Selector) (template.HTML, error) {
 	var b bytes.Buffer
-	if err := selectorTemplate.ExecuteTemplate(&b, "selector", s); err != nil {
+	if err := selectorTemplate().ExecuteTemplate(&b, "selector", s); err != nil {
 		return "", err
 	}
 	return template.HTML(b.String()), nil

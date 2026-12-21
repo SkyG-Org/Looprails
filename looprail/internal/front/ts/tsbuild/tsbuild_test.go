@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 )
 
 func page(t *testing.T) string {
@@ -36,7 +38,7 @@ func TestATestOfAnyPackageFailsOnStaleScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	module, err := ModuleRoot(here)
+	module, err := packfs.ModuleRoot(here)
 	if err != nil {
 		t.Fatal(err)
 	}

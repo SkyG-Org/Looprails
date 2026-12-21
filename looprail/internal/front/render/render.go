@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"html/template"
 	"slices"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
@@ -59,19 +60,31 @@ func Folder(path, base string, entries []Entry) ([]byte, error) {
 
 func execute(d *doc) ([]byte, error) {
 	d.Version = Version
+	a := pageAssets()
 	if !d.Live && slices.ContainsFunc(d.Views, func(v *view) bool { return v.State != nil }) {
-		d.StateCSS, d.StateJS = template.CSS(pageAssets.StateCSS), template.JS(pageAssets.StateJS)
+		d.StateCSS, d.StateJS = template.CSS(a.StateCSS), template.JS(a.StateJS)
 	}
-	t, err := template.New("page.html.tmpl").Parse(pageAssets.Template)
+	t, err := pageTemplate()
 	if err != nil {
-		return nil, fmt.Errorf("render: page.html.tmpl: %w", err)
-	}
-	if _, err := t.New("selector.html.tmpl").Parse(pageAssets.Selector); err != nil {
-		return nil, fmt.Errorf("render: selector.html.tmpl: %w", err)
+		return nil, err
 	}
 	var b bytes.Buffer
+	b.Grow(len(a.Template) + len(d.CSS) + len(d.JS) + len(d.ThemeJS) + len(d.LiveCSS) + len(d.LiveJS) + len(d.StateCSS) + len(d.StateJS) + 64<<10)
 	if err := t.Execute(&b, d); err != nil {
 		return nil, fmt.Errorf("render: page.html.tmpl: %w", err)
 	}
 	return b.Bytes(), nil
 }
+
+// pageTemplate is the page's template with the selector's, parsed once:
+// executing it is safe from several goroutines.
+var pageTemplate = sync.OnceValues(func() (*template.Template, error) {
+	t, err := template.New("page.html.tmpl").Parse(pageAssets().Template)
+	if err != nil {
+		return nil, fmt.Errorf("render: page.html.tmpl: %w", err)
+	}
+	if _, err := t.New("selector.html.tmpl").Parse(pageAssets().Selector); err != nil {
+		return nil, fmt.Errorf("render: selector.html.tmpl: %w", err)
+	}
+	return t, nil
+})

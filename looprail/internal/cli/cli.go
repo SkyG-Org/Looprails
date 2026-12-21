@@ -65,6 +65,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
@@ -181,8 +182,15 @@ func dispatch(ctx context.Context, env environ, args []string, stdin io.Reader, 
 	if c.parse() != nil {
 		return 2
 	}
+	if n.oneShot && env.get("GOGC") == "" {
+		defer debug.SetGCPercent(debug.SetGCPercent(oneShotGC))
+	}
 	return n.run(c)
 }
+
+// oneShotGC is the GC percent of a oneShot command: its heap grows to five
+// times what is live before a collection, where the default is twice.
+const oneShotGC = 400
 
 // callOf is a call of the command at path with args, the arguments after
 // its path, its flags parsed as dispatch parses them, for a command that

@@ -75,7 +75,7 @@ func isBoolFlag(f *flag.Flag) bool {
 
 func init() {
 	register(&node{
-		name: "validate", group: "Looprails", position: 20, usage: "looprail",
+		name: "validate", group: "Looprails", position: 20, usage: "looprail", oneShot: true,
 		summary: "Check a looprail and every looprail it runs", example: "looprail validate --json .agents/looprails/checks.toml",
 		details: []string{
 			"Loads the looprail and every looprail its looprail steps run, and lists every error by field. Nothing runs. It exits 2 when a file is not valid.",

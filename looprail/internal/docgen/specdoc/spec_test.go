@@ -785,3 +785,28 @@ func TestFieldTablesMarkADeprecatedField(t *testing.T) {
 		t.Errorf("steps.md marks %d fields deprecated, want 2", n)
 	}
 }
+
+// The pages looprail spec serves, which skip the checks, are the pages the
+// checks pass on.
+func TestServedPagesAreTheCheckedOnes(t *testing.T) {
+	m, err := newModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := m.pages(templates, examples, embeddedLRPs(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, err := Pages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(served) != len(checked) {
+		t.Fatalf("served %d pages, checked %d", len(served), len(checked))
+	}
+	for i := range served {
+		if served[i].Name != checked[i].Name || !bytes.Equal(served[i].Text, checked[i].Text) {
+			t.Errorf("the served page %s differs from the checked one", served[i].Name)
+		}
+	}
+}

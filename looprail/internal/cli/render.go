@@ -14,6 +14,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/browser"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 )
 
@@ -29,7 +30,7 @@ type renderHooks struct {
 
 func init() {
 	register(&node{
-		name: "render", group: "Looprails", position: 30, usage: "[looprail|folder]",
+		name: "render", group: "Looprails", position: 30, usage: "[looprail|folder]", oneShot: true,
 		summary: "Draw a looprail, or a folder's looprails, as one HTML page", example: "looprail render --out checks.html .agents/looprails/checks.toml",
 		details: []string{
 			"Draws a looprail, and every looprail it runs, as one HTML page that needs no network, to read it without running it: a Line view of each looprail top to bottom, each step's details, and Setup.",
@@ -168,8 +169,9 @@ func buildFolder(dir string, stderr io.Writer, ask *migrateAsk) ([]byte, string,
 	entries := make([]render.Entry, len(files))
 	checks := make([]catalog.Validation, len(files))
 	var failed []string
+	read := spec.NewFiles()
 	for i, path := range files {
-		entries[i].File, checks[i] = catalog.Load(path, ".")
+		entries[i].File, checks[i] = catalog.LoadIn(read, path, ".")
 		if !checks[i].Valid {
 			failed = append(failed, path)
 		}
@@ -178,9 +180,10 @@ func buildFolder(dir string, stderr io.Writer, ask *migrateAsk) ([]byte, string,
 	if len(failed) > 0 {
 		var updated bool
 		if updated, hint = ask.offer(dir, failed...); updated {
+			read = spec.NewFiles()
 			for i, path := range files {
 				if !checks[i].Valid {
-					entries[i].File, checks[i] = catalog.Load(path, ".")
+					entries[i].File, checks[i] = catalog.LoadIn(read, path, ".")
 				}
 			}
 		}

@@ -14,18 +14,21 @@ import (
 // the ones those name in turn. A path is relative to base, the directory
 // looprail was started in.
 func (f *File) LoadRuns(base string) error {
+	return f.loadRunsIn(NewFiles(), base)
+}
+
+func (f *File) loadRunsIn(files *Files, base string) error {
 	abs, err := filepath.Abs(f.Path)
 	if err != nil || f.Path == "" {
 		abs = ""
 	}
-	errs := f.loadRuns(base, []string{abs})
-	if len(errs) > 0 {
+	if errs := f.loadRuns(files, base, []string{abs}); len(errs) > 0 {
 		return errs
 	}
 	return nil
 }
 
-func (f *File) loadRuns(base string, chain []string) Errors {
+func (f *File) loadRuns(files *Files, base string, chain []string) Errors {
 	var errs Errors
 	for _, s := range f.Steps {
 		if s.Kind != KindLooprail {
@@ -49,7 +52,7 @@ func (f *File) loadRuns(base string, chain []string) Errors {
 			errs = append(errs, at(field, ruleRunSelf, s.Looprail, through))
 			continue
 		}
-		child, err := loadWith(path, inheritedNames{agents: f.passedAgents(), models: f.passedDecisionModels(), continuing: f.inherited.continuing})
+		child, err := files.loadWith(path, inheritedNames{agents: f.passedAgents(), models: f.passedDecisionModels(), continuing: f.inherited.continuing})
 		if err != nil {
 			fe := at(field, ruleRunInvalid, s.Looprail, err)
 			fe.Looprail = s.Looprail
@@ -58,7 +61,7 @@ func (f *File) loadRuns(base string, chain []string) Errors {
 			continue
 		}
 		child.Path = s.Looprail
-		if cerrs := child.loadRuns(base, append(slices.Clone(chain), abs)); len(cerrs) > 0 {
+		if cerrs := child.loadRuns(files, base, append(slices.Clone(chain), abs)); len(cerrs) > 0 {
 			fe := at(field, ruleRunNested, s.Looprail, cerrs)
 			fe.Looprail, fe.Nested = s.Looprail, cerrs
 			errs = append(errs, fe)

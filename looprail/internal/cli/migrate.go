@@ -11,7 +11,7 @@ import (
 
 func init() {
 	register(&node{
-		name: "migrate", group: "Looprails", position: 50, usage: "<looprail | folder>",
+		name: "migrate", group: "Looprails", position: 50, usage: "<looprail | folder>", oneShot: true,
 		summary: "Update a looprail of an older spec, and the looprails it runs", example: "looprail migrate --write .agents/looprails",
 		details: []string{
 			"With no flag it changes nothing: it prints the diff of the automatic steps of each file, and the steps left by hand with their file, line, field and the migration guide's step.",

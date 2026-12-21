@@ -42,7 +42,7 @@ func TestPagesDefineNoGlobalButTheRoot(t *testing.T) {
 	}
 	// The check finds a script that sets one, or declares one.
 	for _, own := range []string{"window.looprailMine = {};", "window['looprailMine'] = 1;", "globalThis.LooprailKit = kit;", "var looprailMine = 1;", "function looprailMine() {}"} {
-		if !ownGlobal.MatchString(pageAssets.JS + "\n" + own + "\n") {
+		if !ownGlobal.MatchString(pageAssets().JS + "\n" + own + "\n") {
 			t.Errorf("the check passes a script that runs %s", own)
 		}
 	}

@@ -7,6 +7,7 @@
     "rootDir": "..",
     "outDir": "../../render/assets/gen",
     "newLine": "lf",
+    "removeComments": true,
     "noEmitOnError": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,

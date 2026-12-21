@@ -13,7 +13,7 @@ import (
 
 func init() {
 	register(&node{
-		name: "spec", group: "Looprails", position: 60, usage: "[page]",
+		name: "spec", group: "Looprails", position: 60, usage: "[page]", oneShot: true,
 		summary: "Print the looprail file format", example: "looprail spec kinds/api",
 		details: []string{
 			"With no page, the index, which names every page; with a page, such as kinds/api, that page; with --all, every page as one document.",
