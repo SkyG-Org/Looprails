@@ -88,12 +88,12 @@ The `internal/cli` tests hold every node of the command registry, as [Commands](
 ### Size and startup
 
 - The `nix build` of `looprail` fails when the Linux binary is over its size budget, `maxSize` in `nix/packages/looprail.nix`, and CI's `nix build` job builds it.
-  - The MCP SDK links `encoding/gob`, for its page cursors, and `segmentio/encoding`, about 250 KB between them. Its release v1.9.1, the newest on 2026-12-21, still does, so only a change upstream can drop them.
+  - The MCP SDK links `encoding/gob`, which its `mcp` package uses for page cursors, and `segmentio/encoding`, through its `internal/json`. The two come to about 250 KB. Release v1.9.1 still links both, so only a change upstream can drop them.
   - To check a newer release, copy `go.mod` and `go.sum` out of the checkout, `go get -modfile=<copy> github.com/modelcontextprotocol/go-sdk@latest`, then look for `encoding/gob` and `segmentio` in `go list -modfile=<copy> -deps ./cmd/looprail`.
 - `TestStartupStaysLight` in `cmd/looprail` fails when package init, which every command pays, allocates over its budget. It reads the runtime's own counts, which are the same on every machine.
 - `BenchmarkStartup` there times `version`, `statusline`, `validate`, `render` and `spec`, each a process of its own, on synthetic looprails. Compare two commits' runs with benchstat.
-  - #1771 aimed for 5 ms for `version` and `statusline`, and 40 ms for `spec`. On 2026-12-21, on a 32-core machine at a load average of about 40, three runs of 30 gave `version` 7.0–9.2 ms, `statusline` 7.6–13.9 ms and `spec` 58–83 ms. An earlier run that day gave about 6.5 ms and 39 ms at best.
-  - Neither target is met or ruled out by those runs, since the load swamps a process's start. Until a run on a quiet machine meets them, they stay unverified, and #1777 closes on that.
+  - The targets are 5 ms for `version` and `statusline`, and 40 ms for `spec`. Run `go test -run '^$' -bench BenchmarkStartup -count 5 ./cmd/looprail/` from `looprail/` on a quiet machine, since a busy one swamps a process's start.
+  - Most of `spec`'s time goes to loading every example looprail that should fail, to print its error (`exampleErrors` in `internal/docgen/specdoc`).
 
 ### Harness contract tests
 
