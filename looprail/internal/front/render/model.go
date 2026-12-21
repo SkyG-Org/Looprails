@@ -408,6 +408,11 @@ func (b *builder) id(base string) string {
 // inputs of the step that runs it, so no two of its drawings are the same,
 // and none is shared. That is most of a folder's page: of the 6.6 MB of
 // .agents/looprails, 4.7 MB are children drawn inside their parents.
+//
+// Sharing a child's drawings by content hash, as #1771 proposed, would
+// find no two alike, so the page does not try. Drawing a child once and
+// stamping each step's ids, crumbs and inputs into it as the page loads
+// would move the drawing into the page's scripts, a change of its own.
 func (b *builder) looprail(f *spec.File, prefix, path string, crumbs []link) *unit {
 	b.looprails++
 	sc := newScope(f, "w"+strconv.Itoa(b.looprails), crumbs)

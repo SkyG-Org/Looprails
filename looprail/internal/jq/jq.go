@@ -24,10 +24,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/itchyny/gojq"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/memo"
 )
 
 // Refused lists the functions a filter may not call, as name/arity, beside
@@ -128,32 +129,21 @@ func (e *Error) Error() string {
 // reuses what loading compiled, and a step that runs again its first
 // compile: a Filter holds no state of a run.
 func Compile(text string) (*Filter, error) {
-	compiled.Lock()
-	f, ok := compiled.by[text]
-	compiled.Unlock()
-	if ok {
+	if f, ok := compiled.Get(text); ok {
 		return f, nil
 	}
 	f, err := compile(text)
 	if err != nil {
 		return nil, err
 	}
-	compiled.Lock()
-	if len(compiled.by) >= compiledKept {
-		clear(compiled.by)
-	}
-	compiled.by[text] = f
-	compiled.Unlock()
+	compiled.Put(text, f)
 	return f, nil
 }
 
 // compiledKept bounds the filters Compile keeps.
 const compiledKept = 128
 
-var compiled = struct {
-	sync.Mutex
-	by map[string]*Filter
-}{by: map[string]*Filter{}}
+var compiled = memo.New[string, *Filter](compiledKept)
 
 func compile(text string) (*Filter, error) {
 	q, err := gojq.Parse(text)
