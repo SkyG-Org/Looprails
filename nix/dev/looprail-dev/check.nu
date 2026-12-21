@@ -89,6 +89,22 @@ def conflicts [c: record] {
   error make --unspanned { msg: $"git grep: exit status ($found.exit_code)" }
 }
 
+# Fails when a tracked or staged file, or outside --staged an untracked one
+# Git does not ignore, is a compiled executable or object file, by its bytes
+# alone, whatever its name. Other binary files, such as images and gzip
+# archives, pass.
+def binaries [c: record] {
+  let files = if $c.staged {
+    git-files $c.top ls-files --cached
+  } else {
+    git-files $c.root ls-files --cached --others --exclude-standard
+  }
+  let found = executables $c.root $files
+  if ($found | is-not-empty) {
+    error make --unspanned { msg: (executables-message $found) }
+  }
+}
+
 # The four rules of the docs check, which no Markdown file is let off: a
 # file over docs_max_lines lines, a table cell over docs_max_cell
 # characters, a sentence over docs_max_words words and a line that is not a
@@ -709,6 +725,7 @@ export const tiers = [commit push]
 export def registry [] {
   {
     conflicts: { tier: commit, run: {|c| conflicts $c } }
+    binaries: { tier: commit, run: {|c| binaries $c } }
     docs: { tier: commit, run: {|c| docs $c } }
     lrp: { tier: commit, run: {|c| lrp $c } }
     naming: { tier: commit, run: {|c| naming $c } }

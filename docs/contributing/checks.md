@@ -31,7 +31,7 @@ The registry in `nix/dev/looprail-dev/check.nu` is the only list of checks, and 
 
 | Area                  | Checks                                                                          | What they guard                                                                                                                         |
 | --------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| The tree              | `conflicts`, `docs`, `naming`, `security`                                       | No merge markers, the four [docs rules](updating-docs.md#the-rules-every-doc-follows), each repo looprail's title, known vulnerabilities and secrets |
+| The tree              | `conflicts`, `binaries`, `docs`, `naming`, `security`                           | No merge markers, no compiled executable or object file, the four [docs rules](updating-docs.md#the-rules-every-doc-follows), each repo looprail's title, known vulnerabilities and secrets |
 | Formatting            | `go-format`, `nix-format`, `toml-format`, `toml-lint`                           | Formatted Go, Nix and TOML, and TOML that lints with no warning                                                                         |
 | Go                    | `vet`, `staticcheck`, `tidy`                                                    | `go vet`, `staticcheck` and a tidy `go.mod`                                                                                             |
 | Python                | `python-lint`, `python-format`, `python-types`, `python-unit`, `python-dist`    | Every Python file under `python/` and `nix/dev/` linted, formatted and typed by the package's rules, its unit tests, and the sdist, the pure wheel and one platform wheel per release target. Each must build and pass the archive rules. The host's wheel runs a looprail through its CLI |
@@ -53,6 +53,12 @@ It compares the checkout with its merge-base with origin/main, and passes on mai
 - A format change fails unless it adds a new LRP under `looprail/lrp/proposals/` and bumps `spec.Version`, and that LRP's `since` is the new version. A bump with no new LRP fails too.
 - A released migrator is frozen: its test data, for a version at or below the merge-base's, may not change or go.
 - It then runs the `internal/spec/migrate` tests, which fail on a missing migrator, fix or before-and-after pair, and migrate the corpus of past-spec looprails.
+
+### The binaries check
+
+- It fails when a tracked or staged file, or without `--staged` an untracked file Git does not ignore, starts with the bytes of an executable or object file: ELF, Mach-O, fat Mach-O or a Java class, PE, wasm or an `ar` archive. Names and extensions do not count, and other binary files, such as images and gzip archives, pass.
+- The commit helpers of `looprail-dev`, which skip the hooks, refuse the same files on what they stage, and commit nothing.
+- To check that Go code compiles, run `go build -o /dev/null ./...` or `go vet ./...`, never a bare `go build` or `go test -c` in the checkout.
 
 ### The generated check
 
