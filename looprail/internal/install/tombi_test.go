@@ -10,7 +10,7 @@ import (
 func TestTombiTOML(t *testing.T) {
 	t.Parallel()
 	url, glob := tomlString(SchemaURL), tomlString(TombiGlob)
-	old := strings.Replace(SchemaURL, "LoopRail/looprail-", "LoopRail/looprail-9", 1)
+	old := strings.Replace(SchemaURL, "/looprail-", "/looprail-9", 1)
 	for _, c := range []struct{ name, old, want string }{
 		{"none", "", tombiNew},
 		{"no entry",
@@ -34,6 +34,12 @@ func TestTombiTOML(t *testing.T) {
 		{"older major",
 			"[[schemas]]\npath = \"a.json\"\n\n[[schemas]]\npath = \"" + old + "\"  # ours\ninclude = [\n  " + glob + ",\n]\n",
 			"[[schemas]]\npath = \"a.json\"\n\n[[schemas]]\npath = " + url + "  # ours\ninclude = [\n  " + glob + ",\n]\n"},
+		{"old Pages address",
+			"[[schemas]]\npath = \"https://skyg-org.github.io/LoopRail/looprail-1.schema.json\"\ninclude = [\n  " + glob + ",\n]\n",
+			"[[schemas]]\npath = " + url + "\ninclude = [\n  " + glob + ",\n]\n"},
+		{"renamed Pages address",
+			"[[schemas]]\npath = \"https://skyg-org.github.io/Looprails/looprail-1.schema.json\"\ninclude = [\n  " + glob + ",\n]\n",
+			"[[schemas]]\npath = " + url + "\ninclude = [\n  " + glob + ",\n]\n"},
 		{"CRLF",
 			"[files]\r\nexclude = []\r\n",
 			strings.ReplaceAll("[files]\nexclude = []\n\n"+tombiEntry, "\n", "\r\n")},
