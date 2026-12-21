@@ -2,7 +2,7 @@
 # main changed since the last release, the release package's binaries, and the
 # GitHub release.
 use cli.nu [no-command]
-use shared.nu [root git-locked commit-message]
+use shared.nu [root git-locked commit-message refuse-staged-executables]
 
 # Commands for releasing looprail from main.
 export def --wrapped "main release" [...words: string] { no-command release $words }
@@ -235,6 +235,7 @@ export def "main release docs" [] {
     print --stderr "The docs were current: nothing to commit."
     return
   }
+  refuse-staged-executables $top
   ^git -C $top commit --quiet --no-verify -m (commit-message $top "Sync the docs for the looprail release")
   git-locked -C $top push --quiet --no-verify origin main:refs/heads/main | ignore
   print --stderr $"Pushed main at (^git -C $top rev-parse --short HEAD | str trim)."

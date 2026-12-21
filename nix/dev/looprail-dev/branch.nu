@@ -1,5 +1,5 @@
 use cli.nu [no-command]
-use shared.nu [root git-locked work-branch push-branch commit-message]
+use shared.nu [root git-locked work-branch push-branch commit-message refuse-staged-executables]
 
 # Commands that update main, start a review base, or commit and push the work.
 export def --wrapped "main branch" [...words: string] { no-command branch $words }
@@ -40,6 +40,7 @@ export def "main branch commit" [
   if (^git -C $top diff --cached --quiet | complete).exit_code == 0 {
     print "Nothing to commit."
   } else {
+    refuse-staged-executables $top
     ^git -C $top commit --quiet --no-verify -m (commit-message $top $message --issue=$issue)
     print (^git -C $top log -1 --oneline | str trim)
   }
@@ -73,6 +74,7 @@ export def "main branch start" [
     work-branch $top | ignore
     ^git -C $top add --all
     if (^git -C $top diff --cached --quiet | complete).exit_code != 0 {
+      refuse-staged-executables $top
       ^git -C $top commit --quiet --no-verify -m (commit-message $top $message)
     }
     ^git -C $top rev-parse HEAD | str trim

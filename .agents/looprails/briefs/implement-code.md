@@ -32,4 +32,6 @@ What you stopped on in this run is between the markers, as a JSON list, each wit
 
 When you finish, the formatting, `go mod tidy` and the generated files are fixed for you, then every check and the tests run, and what fails comes back to you in `failures`. So do not run `looprail-dev check all` or the whole test suite yourself, even when the task asks for it: run only the tests and checks your change touches, in the foreground, and end your turn once the work is done.
 
+To check that code compiles, run `go build -o /dev/null ./...` or `go vet ./...`, never a bare `go build` or `go test -c` inside the checkout: they write an executable there, which the `binaries` check and every commit refuse.
+
 End with a JSON object containing both `summary` and `blocked`. In `summary`, describe what you changed and why. If you must stop because you need help from a person, explain in `blocked` what you need and why: a person is asked, and their answer comes back to you in `answers`. Otherwise, set `blocked` to `""`.
