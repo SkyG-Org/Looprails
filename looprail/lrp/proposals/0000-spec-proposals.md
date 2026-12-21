@@ -22,6 +22,7 @@ Every change to the looprail file format is a proposal, an LRP, numbered from 00
 An LRP specifies the file: what an author writes, in TOML or JSON, and what a run of it means. That is:
 
 - the file's fields, tables, step kinds and types, and the load rules that accept or reject a file;
+- status codes that describe validation or run outcomes, including exit codes and HTTP response codes;
 - what each field means when the file runs, as far as an author can observe and rely on it, such as the order of a retry, which steps take a slot of a limit, what a timeout does to a step, and what the operator does on an event;
 - the contracts a step reads or writes at run time, such as the `$LOOPRAIL_*` variables, the outputs file and the names of the tools a step's agent is given.
 
@@ -29,7 +30,7 @@ An LRP specifies the file: what an author writes, in TOML or JSON, and what a ru
 
 An LRP says nothing of how looprail implements the file. Each of these can change without an LRP:
 
-- the command line: commands, flags, exit codes and what `validate` or `doctor` print;
+- the command line: commands, flags and what `validate` or `doctor` print;
 - the front ends: the terminal, the web page, the `--std` protocol and the MCP tools;
 - the run folder: its layout, its logs, checkpoints, events and telemetry;
 - the engine: how steps are scheduled, how a process is stopped and how long it is given, how harnesses are spoken to, and the operator's internal tools and sandbox;
