@@ -11,7 +11,7 @@ migration:
 
 ## Motivation
 
-Files written for one version of the looprail spec must keep working, or say plainly what to change. A change to the spec that lands with no record of what changed, why, and how to move a file over leaves the people and agents who write looprails guessing. Specs such as the Compose spec and Nostr's NIPs solve this with numbered proposals: one short document per change, kept for good.
+Files need a permanent, numbered record of each format change and how to migrate.
 
 ## Specification
 
@@ -82,11 +82,12 @@ An LRP's type says what it does to the files that already load. Implementing it 
 - A deprecation warns and removes nothing, so it is a `change`. Removing the part is a `breaking` LRP of its own.
 - Adding a field to a step is a `feature`. A second schema for types that loads beside the first is a `change`, and dropping the first is `breaking`.
 - The table applies to every LRP implemented from [LRP-0033](#lrp-0033-version-bump-by-type), which is spec 0.8.0. The versions up to 0.7.0 bumped the MINOR for a feature or a change, and keep their numbers.
+- LRPs 0036–0039 retain their published types and versions. Their changes to accepted files or existing behaviour meet the breaking criterion above. These historical exceptions do not apply to new proposals.
 
 ### The life of an LRP
 
 1. A proposal's pull request adds its file with the status `draft`, or `accepted` once the maintainers agree to it. It may merge before any code changes.
-2. The pull request that implements it sets the status `implemented` and `since` to the new spec version. It bumps the spec version by its type, as [The type of an LRP](#the-type-of-an-lrp-lrp-0000) sets out: the PATCH version for a feature or a clarification, the MINOR version for a change, and the MAJOR version for a breaking LRP. A breaking LRP adds its migration guide in the same pull request, and the migrator for the guide's automatic steps beside it. Every field and kind it adds or changes records the LRP and the version that brought it.
+2. The pull request that implements it sets the status `implemented` and `since` to the new spec version. It bumps the spec version by its type, as [The type of an LRP](#the-type-of-an-lrp-lrp-0000) sets out. A breaking LRP adds its migration guide in the same pull request, and the migrator for the guide's automatic steps beside it. Every field and kind it adds or changes records the LRP and the version that brought it.
 3. An LRP that will not be built is `rejected`. One that a later LRP replaces is `superseded`, and the later one names it in `supersedes`.
 
 An LRP's number never changes and its file is never removed. Its text may be edited to take out what this LRP leaves out, which changes no file and needs no new version.

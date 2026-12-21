@@ -29,7 +29,7 @@ A key the table does not have fails, naming it, like a key of `[config]`. A file
 
 ### Versions
 
-`spec_version` is plain semver, `MAJOR.MINOR.PATCH`, with no `v`, no pre-release and no short form such as `0.1`. The first version is `0.1.0`. Each LRP that is implemented bumps the spec's version, as [LRP-0000](#lrp-0000-spec-proposals) sets out: PATCH for a feature or a clarification, MINOR for a change, MAJOR for a break.
+`spec_version` is plain semver, `MAJOR.MINOR.PATCH`, with no `v`, no pre-release and no short form such as `0.1`. The first version is `0.1.0`. Each LRP that is implemented bumps the spec's version, as [LRP-0000](#lrp-0000-spec-proposals) sets out.
 
 A looprail built for spec X.Y.Z loads a file whose major version is X and whose version is no higher than X.Y.Z. So a looprail for 1.2.3 loads 1.0.1 and 1.2.0. It fails on 1.2.4 and 2.0.1, saying to upgrade looprail, and on 0.3.5, an older major version, pointing to the migration guide the file needs.
 
@@ -39,7 +39,7 @@ Every field and step kind records the spec version that added it, its `since`, a
 
 ### Moving a file over
 
-A file moves to a new major version by the version's migration guide, whose automatic steps the migrator rewrites and whose by-hand steps the author makes. The guides are pages of the spec.
+A file moves to a new major version by the version's migration guide, whose automatic steps the migrator rewrites and whose by-hand steps the author makes.
 
 ## Examples
 

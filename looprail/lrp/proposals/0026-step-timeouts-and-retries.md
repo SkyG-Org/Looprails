@@ -11,11 +11,7 @@ migration:
 
 ## Motivation
 
-A shell step whose command hangs, on a lock, a prompt or a network that never answers, holds its slot and the run for good: nothing in the format caps how long a command may take, and a stopped run kills it at once, with no chance to clean up. An api step has the same gap, and its one request fails on the first dropped connection or 503.
-
-The only retry the format has today goes through failure. `on_fail` naming the step itself with `max_loops` reruns it, but each rerun is a loop that `steps.<name>.loops` counts, and `failover` asks a person once the loops run out. `max_retries` ([LRP-0022](#lrp-0022-failure)) is not a retry of the step either: it is how many times a person may answer `retry` per loop. A flaky test or a rate-limited call needs a plain, bounded retry inside one run of the step, with a pause between attempts, that neither counts as a loop nor asks anyone.
-
-This LRP adds `timeout`, `retries` and `retry_delay` to `shell`, `shell-gate` and `api` steps, says how a timed-out process group is stopped, and keeps the retry loop apart from `on_fail`, `max_loops` and `max_retries`. It is a feature: it adds optional fields, and every file that loads today loads and means the same.
+A step can bound each attempt and retry transient failures without repeating earlier steps.
 
 ## Specification
 
@@ -34,7 +30,7 @@ A duration is written as `idle_limit` is ([LRP-0007](#lrp-0007-agent-steps)): a 
 - `timeout` that is not a duration fails, naming the value. One that is zero, as `0s` or `0m`, fails too: a step with no timeout leaves the field unset.
 - `retries` below 0 or above 100 fails, naming the value.
 - `retry_delay` that is not a duration, or is zero, fails, naming the value. `retry_delay` with `retries` unset or 0 fails: there is no retry to pause before.
-- Any of the three fields on a step of another kind fails, naming the field, by the rule that a step may not set a field its kind does not have ([LRP-0006](#lrp-0006-steps)). So `retries` on an `agent` step fails, and so does `timeout` on an `agent`, `agent-gate`, `decision-model`, `human`, `mcp` or `looprail` step. An agent step keeps `idle_limit` for how long it may wait on its harness.
+- Any of the three fields on a step of another kind fails, naming the field, by the rule that a step may not set a field its kind does not have ([LRP-0006](#lrp-0006-steps)).
 
 ### Timeouts
 
@@ -43,7 +39,7 @@ A duration is written as `idle_limit` is ([LRP-0007](#lrp-0007-agent-steps)): a 
 - `retry_delay` is not under the timeout. Each attempt gets the whole `timeout` of its own.
 - A command that times out is stopped together with the processes it started. It is first asked to exit and given a short grace period to clean up, then killed if it has not exited. The grace period is not a field.
 - The commands after it in `run` do not run.
-- Stopping a run or a step by hand keeps the behaviour it has today.
+- Manual cancellation does not trigger a retry.
 
 ### Retries
 
@@ -67,7 +63,13 @@ A duration is written as `idle_limit` is ([LRP-0007](#lrp-0007-agent-steps)): a 
 A build whose tests are known to be flaky, and whose linter must not hang:
 
 ```toml
+[[step.code]]
+kind = "shell"
+description = "Prepares the source."
+run = ["make prepare"]
+
 [[step.lint]]
+needs = ["code"]
 kind = "shell"
 description = "Lints the tree, with a cap on how long it may take."
 run = ["make lint"]
@@ -92,6 +94,7 @@ A rate-limited call, retried on any failure:
 
 ```toml
 [[step.notify]]
+needs = ["code"]
 kind = "api"
 description = "Posts the summary, trying again when the service is busy."
 method = "POST"
@@ -130,16 +133,4 @@ The JSON form is the same: `timeout` and `retry_delay` are strings, `retries` a 
 
 ## Compatibility
 
-Adds three optional fields and changes the meaning of no file. A file that sets none of them loads and runs as before: no timeout, one attempt, and a stopped command still killed as it is today.
-
-The implementing version is a MINOR one, and `timeout`, `retries` and `retry_delay` record it as their version, so a file that declares an earlier version and sets one of them fails under the since rule of [LRP-0001](#lrp-0001-spec-versioning), naming the field and both versions.
-
-## Open questions
-
-Each point below is a choice the issue did not settle. The text above, and the implementation in spec 0.4.0, take the first option of each; a later LRP may take another.
-
-- Whether `timeout` covers all of a shell step's `run` together, as above, or each entry on its own. A per-entry cap is simpler to reason about for a long `run`, but a single cap is what most files mean.
-- Whether an api step retries every status outside 2xx, as above, or only transport errors, timeouts, `429` and 5xx. Retrying a `401` is wasted time, but a status list is one more thing for the file to get wrong.
-- Whether the grace period before a timed-out command is killed is left to looprail, as above, or set by a field such as `kill_after`.
-- Whether to expose the attempt a command runs in, as `{{ steps.<name>.attempts }}` or a `LOOPRAIL_ATTEMPT` variable. This LRP adds no reference and no variable; a later LRP may.
-- Whether `mcp` steps, which share `url` and `headers` with api steps, should get the same fields. This LRP keeps to the three kinds the issue names.
+Files without these fields retain one attempt with no timeout.

@@ -11,12 +11,12 @@ migration:
 
 ## Motivation
 
-Some decisions belong to a person: whether to merge, which option to take. A loop needs to stop, ask, and carry the answer on to the steps after it, from whichever front end the person is using.
+A human step lets a person decide how a run proceeds.
 
 ## Specification
 
 - `kind = "human"` needs `ask`, a template rendered as plain text, and may set `choices`, a non-empty list of answers, none blank or listed twice. It declares no outputs, and sets `answer`, a string: the reply.
-- Whichever front end the run uses asks the person. It offers `choices` to pick from, and an answer that names one with `action` sets `answer` to it; a person may still answer with text.
+- Selecting a choice sets `answer` to that choice. A person may also reply with text.
 - The reply `stop`, in any case, ends the run at once, with no failover.
 
 The full text is [`human` steps](#human-steps).

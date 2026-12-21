@@ -16,9 +16,9 @@ Loops are built from loops: a wave of tickets runs the single-ticket loop once p
 ## Specification
 
 - `kind = "looprail"` needs `looprail`, the path of the file it runs, relative to the directory looprail was started in. It may set `override`, and of the common fields only `needs` and `for_each`. It declares no outputs.
-- The looprail, and every file it runs, is loaded and validated before anything runs, and a file may not run itself, directly or through others. Each is checked against its own `spec_version`. Its steps show as `<step>/<its step>`, or `<step>[<item>]/<its step>` with `for_each`.
+- The looprail, and every file it runs, is loaded and validated before anything runs, and a file may not run itself, directly or through others. Each is checked against its own `spec_version`.
 - Without `for_each`, the looprail gets this run's inputs of the same names. With it, it runs once per item, and an item's fields named as the looprail's static inputs are its inputs; an item that is not an object is the field `item`.
-- `[[step.<name>.override]]` has only `match`, the fields of the `for_each` item it applies to, and `agent`, which replaces the agent of every agent and agent-gate step of the looprail for the items it matches. `match` reads the item, which comes from the list `for_each` goes over, never the looprail it runs, so an item may carry fields that are not that looprail's inputs for `match` alone. Without `for_each` there is no item, and an override never applies. A later override that matches wins. An override on a looprail with no agent step fails at load.
+- Each `[[step.<name>.override]]` replaces the child’s agent and agent-gate agents with `agent` when `match` matches the `for_each` item. Matching may use fields outside the child’s inputs. The last match wins. Without `for_each` nothing matches. An override on a child with no agent step fails at load.
 - A looprail step takes no slot of the limits, but the looprail's steps share this run's slots. It passes when every run of the looprail passes.
 
 The full text is [`looprail` steps](#looprail-steps) and [Rules for looprail steps](#rules-for-looprail-steps).
@@ -29,6 +29,7 @@ The full text is [`looprail` steps](#looprail-steps) and [Rules for looprail ste
 [[step.tickets]]
 kind = "looprail"
 description = "Runs the change looprail once per ticket."
+needs = ["plan"]
 for_each = "{{ steps.plan.outputs.tickets }}"
 looprail = "looprails/change.toml"
 
