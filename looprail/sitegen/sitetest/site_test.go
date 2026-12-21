@@ -2,6 +2,9 @@ package sitetest
 
 import (
 	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,7 +16,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 )
 
-func TestTheBuildWritesTheFourPagesAndNothingElse(t *testing.T) {
+func TestTheBuildWritesTheFourPagesTheSitemapAndNothingElse(t *testing.T) {
 	t.Parallel()
 	out := Build(t, "")
 	var got []string
@@ -28,7 +31,7 @@ func TestTheBuildWritesTheFourPagesAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := slices.Clone(Pages)
+	want := append(slices.Clone(Pages), "sitemap.xml")
 	slices.Sort(want)
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
@@ -49,19 +52,19 @@ var (
 
 // The GitHub release Home downloads from, the page that lists every
 // release and the contributing guide the docs link: with the repository
-// and the built release's page, which the header links, the only other
+// and the latest release's page, which the header links, the only other
 // site a page may link, and never load from.
 const (
 	contributing     = build.Repo + "/blob/main/CONTRIBUTING.md"
 	releaseDownloads = build.Repo + "/releases/latest/download/"
 	releasesPage     = build.Repo + "/releases"
-	releaseTag       = build.Repo + "/releases/tag/looprail-"
+	releaseLatest    = build.Repo + "/releases/latest"
 )
 
 // mayLink reports whether a page may link url on another site.
 func mayLink(url string) bool {
 	return url == build.Repo || url == releasesPage || url == contributing ||
-		strings.HasPrefix(url, releaseDownloads) || strings.HasPrefix(url, releaseTag)
+		url == releaseLatest || strings.HasPrefix(url, releaseDownloads)
 }
 
 func TestEveryPageHasTheLayout(t *testing.T) {
@@ -127,7 +130,8 @@ func TestEveryPageHasTheLayout(t *testing.T) {
 			if !regexp.MustCompile(`(?s)<div class="tools" role="group"[^>]*>\s*<button\s+class="btn theme-open"\s+id="theme-open"`).MatchString(header.FindString(page)) {
 				t.Error("the header does not end with the group of buttons that holds the Theme button")
 			}
-			// What a page loads is the src or href of any element but <a>.
+			// What a page loads is the src or href of any element but <a>
+			// and the canonical <link>, which names the page's address.
 			// A link a person follows loads nothing, so it may go to
 			// another site, as linkcheck allows. mayLink limits those
 			// links, but on the spec, whose guides link the agents' and
@@ -136,11 +140,117 @@ func TestEveryPageHasTheLayout(t *testing.T) {
 				if !strings.Contains(m[2], "://") && !strings.HasPrefix(m[2], "//") {
 					continue
 				}
+				if m[1] == "link" && m[2] == url && strings.Contains(m[0], `rel="canonical"`) {
+					continue
+				}
 				if m[1] != "a" || (name != "guide/index.html" && !mayLink(m[2])) {
 					t.Errorf("the page loads %s from another site", m[2])
 				}
 			}
 		})
+	}
+}
+
+// heads are the title and description each page's head gives, for search
+// results and link previews.
+var heads = map[string]struct{ title, description string }{
+	"index.html": {
+		"Looprails — Like skills, but the agent can’t skip steps. This is how you do loops!",
+		"Like skills, but the agent can’t skip steps. This is how you do loops! Enforces order, checks, retries, and checkpoints for Claude Code, Codex, Grok, and goose.",
+	},
+	"docs/index.html":       {"Looprails Docs — Install, quick start, and loop recipes", "Install looprail, run your first looprail and write your own."},
+	"cheatsheet/index.html": {"Looprails Cheatsheet — CLI commands and MCP tools", "The commands and MCP tools that run, watch, answer and resume a looprail, on one page."},
+	"guide/index.html":      {"Looprails Spec — File format, load rules, CLI, and MCP reference", "The looprail file format, its load rules, the command line, the MCP tools and the protocols."},
+}
+
+var structuredData = regexp.MustCompile(`(?s)<script type="application/ld\+json">(.*?)</script>`)
+
+// Every page names its address on looprails.io as its canonical one, so the
+// Pages copy and index.html addresses count as it, and gives its title and
+// description to search results and previews. Home alone describes the
+// project as structured data, its repository the header's GitHub link.
+func TestEveryPageNamesItsCanonicalAddressTitleAndDescription(t *testing.T) {
+	t.Parallel()
+	out := Build(t, "")
+	for _, name := range Pages {
+		page := Page(t, out, name)
+		want := heads[name]
+		url := build.Address + strings.TrimSuffix(name, "index.html")
+		for _, tag := range []string{
+			`<link rel="canonical" href="` + url + `" />`,
+			"<title>" + want.title + "</title>",
+			`<meta name="description" content="` + want.description + `" />`,
+			`<meta property="og:title" content="` + want.title + `" />`,
+			`<meta property="og:description" content="` + want.description + `" />`,
+			`<meta property="og:image:alt" content="Looprails — Like skills, but the agent can’t skip steps. This is how you do loops!" />`,
+		} {
+			if n := strings.Count(html.UnescapeString(page), tag); n != 1 {
+				t.Errorf("%s holds %s %d times, want once", name, tag, n)
+			}
+		}
+		blocks := structuredData.FindAllStringSubmatch(page, -1)
+		if name != "index.html" {
+			if len(blocks) != 0 {
+				t.Errorf("%s holds structured data", name)
+			}
+			continue
+		}
+		if len(blocks) != 1 {
+			t.Fatalf("Home holds %d blocks of structured data, want one", len(blocks))
+		}
+		var app map[string]any
+		if err := json.Unmarshal([]byte(blocks[0][1]), &app); err != nil {
+			t.Fatalf("Home's structured data is not JSON: %v", err)
+		}
+		for key, value := range map[string]any{
+			"@context":            "https://schema.org",
+			"@type":               "SoftwareApplication",
+			"name":                "Looprails",
+			"url":                 build.Address,
+			"applicationCategory": "DeveloperApplication",
+			"license":             "https://www.apache.org/licenses/LICENSE-2.0",
+			"description":         "Like skills, but the agent can't skip steps. This is how you do loops! Enforces order, checks, retries, and checkpoints for Claude Code, Codex, Grok, and goose.",
+			"sameAs":              []any{build.Repo},
+		} {
+			if got, _ := json.Marshal(app[key]); string(got) != mustJSON(t, value) {
+				t.Errorf("Home's structured data gives %s as %s, want %s", key, got, mustJSON(t, value))
+			}
+		}
+	}
+	if build.Repo != "https://github.com/SkyG-Org/Looprails" {
+		t.Errorf("the repository is %s, not SkyG-Org/Looprails", build.Repo)
+	}
+}
+
+// sitemap.xml lists the address of every page, as its canonical tag names
+// it, and nothing else.
+func TestTheSitemapListsEveryPage(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join(Build(t, ""), "sitemap.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sitemap struct {
+		XMLName xml.Name
+		URLs    []struct {
+			Loc string `xml:"loc"`
+		} `xml:"url"`
+	}
+	if err := xml.Unmarshal(b, &sitemap); err != nil {
+		t.Fatalf("sitemap.xml is not XML: %v", err)
+	}
+	if sitemap.XMLName.Space != "http://www.sitemaps.org/schemas/sitemap/0.9" || sitemap.XMLName.Local != "urlset" {
+		t.Errorf("sitemap.xml is a %v, not a sitemap's urlset", sitemap.XMLName)
+	}
+	var got, want []string
+	for _, u := range sitemap.URLs {
+		got = append(got, u.Loc)
+	}
+	for _, name := range Pages {
+		want = append(want, build.Address+strings.TrimSuffix(name, "index.html"))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("sitemap.xml lists %q, want %q", got, want)
 	}
 }
 

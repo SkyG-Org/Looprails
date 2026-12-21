@@ -64,11 +64,11 @@
     async function drive() {
         var $ = function (sel) { return document.querySelector(sel); },
             $$ = function (sel) { return [].slice.call(document.querySelectorAll(sel)); },
-            downloads = 'https://github.com/SkyG-Org/LoopRail/releases/latest/download/';
+            downloads = 'https://github.com/SkyG-Org/Looprails/releases/latest/download/';
         copy($('#install-cmd'));
         copy($('#hero-title'));
         $$('#install a').forEach(function (a) {
-            if (a.href.indexOf(downloads) === 0 || a.href === 'https://github.com/SkyG-Org/LoopRail/releases') click(a);
+            if (a.href.indexOf(downloads) === 0 || a.href === 'https://github.com/SkyG-Org/Looprails/releases') click(a);
         });
         click(extra($('#install'), downloads + 'looprail-windows-amd64'));
         $$('#hero .cta a').forEach(click);

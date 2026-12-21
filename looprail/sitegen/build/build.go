@@ -1,6 +1,7 @@
 // Package build builds the website from the site folder into an output
 // folder: index.html (Home), docs/index.html, cheatsheet/index.html and
-// guide/index.html. Each page is self-contained, its CSS and JS inlined, and
+// guide/index.html, with sitemap.xml, which lists each page's address on the
+// site. Each page is self-contained, its CSS and JS inlined, and
 // links between pages are relative, so the site works from disk, under / and
 // under a sub-path. The build checks the pages with linkcheck before it
 // writes any: every link and anchor lands, and no page loads anything from
@@ -8,7 +9,7 @@
 //
 // The site folder holds:
 //
-//	templates/layout.html          the head with the link previews' tags and the script that applies the saved look, the header and the footer of every page
+//	templates/layout.html          the head with the canonical address, the link previews' tags, Home's structured data and the script that applies the saved look, the header and the footer of every page
 //	templates/<page>/body.html     a page's body, run as an html/template inside the layout
 //	static/site.css, static/site.js the shared look, the Theme button's dialog, the release label and the telemetry, on every page
 //	static/<page>/*.css, *.js      a page's own styles and scripts
@@ -41,6 +42,7 @@ package build
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
@@ -93,7 +95,9 @@ type Data struct {
 	// the wordmark until the page has fetched the latest release.
 	Version string
 	Release bool
-	// ReleaseURL is the release's GitHub page, or "" for a dev build.
+	// ReleaseURL is the latest release's GitHub page, which the header's
+	// version links until the page has fetched the latest release. The
+	// built version may be a day's with no release, so it is never a tag's.
 	ReleaseURL string
 	// Nav is the header's and the footer's links, the current one marked.
 	Nav []Link
@@ -117,32 +121,34 @@ type page struct {
 }
 
 var pages = []page{
-	{"landing", "index.html", "Looprails", "Home",
-		"Tired of agents skipping steps or eating a million tokens just to call a single shell script? Try Looprails!"},
-	{"docs", "docs/index.html", "Looprails docs", "Docs",
+	{"landing", "index.html", "Looprails — Like skills, but the agent can’t skip steps. This is how you do loops!", "Home",
+		"Like skills, but the agent can’t skip steps. This is how you do loops! Enforces order, checks, retries, and checkpoints for Claude Code, Codex, Grok, and goose."},
+	{"docs", "docs/index.html", "Looprails Docs — Install, quick start, and loop recipes", "Docs",
 		"Install looprail, run your first looprail and write your own."},
-	{"cheatsheet", "cheatsheet/index.html", "Looprails cheatsheet", "Cheatsheet",
+	{"cheatsheet", "cheatsheet/index.html", "Looprails Cheatsheet — CLI commands and MCP tools", "Cheatsheet",
 		"The commands and MCP tools that run, watch, answer and resume a looprail, on one page."},
-	{"guide", "guide/index.html", "Looprails spec", "Spec",
+	{"guide", "guide/index.html", "Looprails Spec — File format, load rules, CLI, and MCP reference", "Spec",
 		"The looprail file format, its load rules, the command line, the MCP tools and the protocols."},
 }
 
-// Address is the site's address, where Caddy serves it. Link previews need
-// a page's and the picture's full address.
+// Address is the site's address, where Caddy serves it. Link previews, the
+// canonical tags and sitemap.xml need a page's and the picture's full
+// address.
 const Address = "https://looprails.io/"
 
 // Repo is the repository's GitHub page. A release's page is under it.
-const Repo = "https://github.com/SkyG-Org/LoopRail"
+const Repo = "https://github.com/SkyG-Org/Looprails"
 
 // Latest is the one request a page makes to another site: the latest
 // release, for the header's version label.
-const Latest = "https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest"
+const Latest = "https://api.github.com/repos/SkyG-Org/Looprails/releases/latest"
 
 var release = regexp.MustCompile(`^\d{4}\.(?:[1-9]|1[0-2])\.(?:[1-9]|[12]\d|3[01])$`)
 
-// Build writes the four pages to o.Out. It writes nothing when a page links
-// a page or an anchor the site does not have, or loads anything from another
-// site but Latest: its error then lists each such link with its page.
+// Build writes the four pages and sitemap.xml to o.Out. It writes nothing
+// when a page links a page or an anchor the site does not have, or loads
+// anything from another site but Latest: its error then lists each such link
+// with its page.
 func Build(o Options) error {
 	if o.Version != "" && !release.MatchString(o.Version) {
 		return fmt.Errorf("version %q is not a release's YYYY.M.D", o.Version)
@@ -190,7 +196,26 @@ func Build(o Options) error {
 			return err
 		}
 	}
-	return nil
+	return os.WriteFile(filepath.Join(o.Out, "sitemap.xml"), sitemap(pages), 0o644)
+}
+
+// sitemap lists the address of each page, in the order of pages.
+func sitemap(pages []page) []byte {
+	var b strings.Builder
+	b.WriteString(xml.Header)
+	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
+	for _, p := range pages {
+		b.WriteString("  <url><loc>")
+		_ = xml.EscapeText(&b, []byte(url(p)))
+		b.WriteString("</loc></url>\n")
+	}
+	b.WriteString("</urlset>\n")
+	return []byte(b.String())
+}
+
+// url is a page's address on the site, a folder's with its slash.
+func url(p page) string {
+	return Address + strings.TrimSuffix(p.file, "index.html")
 }
 
 func render(o Options, p page, layout *template.Template, funcs template.FuncMap, shared assets) ([]byte, error) {
@@ -202,16 +227,15 @@ func render(o Options, p page, layout *template.Template, funcs template.FuncMap
 		Page:        p.name,
 		Title:       p.title,
 		Description: p.description,
-		URL:         Address + strings.TrimSuffix(p.file, "index.html"),
+		URL:         url(p),
 		Image:       Address + "og.png",
 		Version:     o.Version,
 		Release:     o.Version != "",
+		ReleaseURL:  Repo + "/releases/latest",
 		CSS:         template.CSS(shared.css + own.css),
 		JS:          template.JS(shared.js + own.js),
 	}
-	if d.Release {
-		d.ReleaseURL = Repo + "/releases/tag/looprail-" + d.Version
-	} else {
+	if !d.Release {
 		d.Version = "dev"
 	}
 	d.Root = strings.Repeat("../", strings.Count(p.file, "/"))

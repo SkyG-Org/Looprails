@@ -83,7 +83,7 @@ case "$1" in -s) echo "$FAKE_S" ;; -m) echo "$FAKE_M" ;; esac
 const fakeCurl = `#!/bin/sh
 for last; do :; done
 case "$last" in
-  https://github.com/SkyG-Org/LoopRail/releases/latest/download/*)
+  https://github.com/SkyG-Org/Looprails/releases/latest/download/*)
     file="$FAKE_RELEASE/${last##*/}"
     [ -f "$file" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
     cp "$file" "$2" ;;

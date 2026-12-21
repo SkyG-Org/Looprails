@@ -28,7 +28,7 @@ func TestTheDocsPageOpensOnQuickStartAndInstallThenTheRecipes(t *testing.T) {
 		`id="opencode"`, `id="commandcode"`,
 		`<a href="../guide/#agent-setup-claude">Claude</a>`,
 		`<a href="../cheatsheet/index.html">`,
-		`href="https://github.com/SkyG-Org/LoopRail/blob/main/CONTRIBUTING.md"`,
+		`href="https://github.com/SkyG-Org/Looprails/blob/main/CONTRIBUTING.md"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)

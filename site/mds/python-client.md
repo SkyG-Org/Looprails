@@ -1,6 +1,6 @@
 # Driving a run from Python
 
-This page covers the asyncio client of the `looprail` Python package: starting and resuming a run, reading its events, answering it, stopping it and reading its result. [The package's README](https://github.com/SkyG-Org/LoopRail/blob/main/python/README.md) says how to install it.
+This page covers the asyncio client of the `looprail` Python package: starting and resuming a run, reading its events, answering it, stopping it and reading its result. [The package's README](https://github.com/SkyG-Org/Looprails/blob/main/python/README.md) says how to install it.
 
 ## A worked example
 

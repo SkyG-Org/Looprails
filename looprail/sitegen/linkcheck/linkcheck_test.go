@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const latest = "https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest"
+const latest = "https://api.github.com/repos/SkyG-Org/Looprails/releases/latest"
 
 // site is a good site, with body added to the body of one of its pages or to
 // one of its served files.
@@ -20,7 +20,7 @@ func site(page, body string) Site {
 <img src="logo.svg" srcset="logo.svg 1x, data:image/png;base64,AA== 2x">
 <a href="docs/">Docs</a> <a href="docs/#install">Install</a> <a href="#top">Top</a>
 <a href="cheatsheet/">Cheatsheet</a> <a href="install.sh">install.sh</a>
-<a href="https://github.com/SkyG-Org/LoopRail">GitHub</a> <a href="mailto:a@example.com">Mail</a>
+<a href="https://github.com/SkyG-Org/Looprails">GitHub</a> <a href="mailto:a@example.com">Mail</a>
 <style>/* url(https://example.com/x.png) */ .x { background: url(data:image/png;base64,AA==) }</style>
 <script>fetch("` + latest + `");
 var html = '<a href="nowhere/">x</a><img src="gone.png">';</script>`,
@@ -70,6 +70,10 @@ func TestCheck(t *testing.T) {
 		{"outside src", "index.html", `<img src="https://example.com/a.png">`, "https://example.com/a.png"},
 		{"outside script src", "guide/index.html", `<script src="//cdn.example.com/a.js"></script>`, "//cdn.example.com/a.js"},
 		{"outside srcset", "index.html", `<img src="logo.svg" srcset="logo.svg 1x, https://example.com/b.png 2x">`, "https://example.com/b.png"},
+		{"canonical address on another site", "index.html", `<link rel="canonical" href="https://example.com/">`, ""},
+		{"dead canonical link", "index.html", `<link rel="canonical" href="faq/">`, "faq/"},
+		{"structured data holds URLs", "index.html", `<script type="application/ld+json">{"url": "https://example.com/"}</script>`, ""},
+		{"script of another type holds a URL", "index.html", `<script type="text/javascript">fetch("https://api.example.com/x")</script>`, "https://api.example.com/x"},
 		{"outside stylesheet", "index.html", `<link rel="stylesheet" href="https://fonts.example.com/a.css">`, "https://fonts.example.com/a.css"},
 		{"outside css url", "docs/index.html", `<style>body { background: url("https://example.com/c.png") }</style>`, "https://example.com/c.png"},
 		{"outside css import", "docs/index.html", `<style>@import 'https://example.com/d.css';</style>`, "https://example.com/d.css"},
@@ -78,7 +82,7 @@ func TestCheck(t *testing.T) {
 		{"allowed fetch", "guide/index.html", `<script>fetch('` + latest + `')</script>`, ""},
 		{"fetch of a link the page shows", "guide/index.html", `<a href="https://example.com/r">r</a><script>location = "https://example.com/r";</script>`, ""},
 		{"fetch not allowed", "guide/index.html", `<script>fetch("https://api.example.com/x").then(r => r)</script>`, "https://api.example.com/x"},
-		{"fetch of a link another page shows", "guide/index.html", `<script>fetch("https://github.com/SkyG-Org/LoopRail")</script>`, "https://github.com/SkyG-Org/LoopRail"},
+		{"fetch of a link another page shows", "guide/index.html", `<script>fetch("https://github.com/SkyG-Org/Looprails")</script>`, "https://github.com/SkyG-Org/Looprails"},
 		{"root-absolute link", "index.html", `<a href="/docs/">Docs</a>`, "/docs/"},
 		{"root-absolute stylesheet", "guide/index.html", `<link rel="stylesheet" href="/static/site.css">`, "/static/site.css"},
 		{"fetch in an event handler", "guide/index.html", `<button onclick="fetch('https://api.example.com/x')">x</button>`, "https://api.example.com/x"},
@@ -96,7 +100,7 @@ func TestCheck(t *testing.T) {
 		{"served stylesheet loads a missing file", "static/site.css", `.x { background: url(logo.svg) }`, "logo.svg"},
 		{"served script fetch not allowed", "static/site.js", `fetch("https://api.example.com/y");`, "https://api.example.com/y"},
 		{"served script protocol-relative fetch", "static/site.js", `fetch("//api.example.com/y");`, "//api.example.com/y"},
-		{"served script goes to a link a loading page shows", "static/site.js", `location = "https://github.com/SkyG-Org/LoopRail";`, ""},
+		{"served script goes to a link a loading page shows", "static/site.js", `location = "https://github.com/SkyG-Org/Looprails";`, ""},
 		{"served script of a missing file", "index.html", `<script src="static/gone.js"></script>`, "static/gone.js"},
 	}
 	for _, c := range cases {
@@ -126,8 +130,8 @@ func TestCheckReportsEveryPageInOrder(t *testing.T) {
 	want := []string{
 		"docs/index.html: b/: lands on docs/b/index.html, which the site does not have",
 		"index.html: a/: lands on a/index.html, which the site does not have",
-		"index.html: https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest: a script holds it, and it is neither an allowed fetch nor a link the page shows",
-		"static/site.js: https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest: a script holds it, and it is neither an allowed fetch nor a link the page shows",
+		"index.html: https://api.github.com/repos/SkyG-Org/Looprails/releases/latest: a script holds it, and it is neither an allowed fetch nor a link the page shows",
+		"static/site.js: https://api.github.com/repos/SkyG-Org/Looprails/releases/latest: a script holds it, and it is neither an allowed fetch nor a link the page shows",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -47,6 +47,9 @@ func TestTheCheatsheetShowsEverySectionOfItsFourGroups(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the sections are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	if !strings.Contains(page, "<h1>Looprails cheat sheet</h1>") {
+		t.Error("the page's heading is not Looprails cheat sheet")
+	}
 	if !regexp.MustCompile(`<main class="sheet" id="sheet">`).MatchString(page) {
 		t.Error("the sheet is not shown from the start")
 	}

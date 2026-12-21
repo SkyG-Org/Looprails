@@ -1,9 +1,11 @@
 package build
 
 import (
+	"encoding/xml"
 	"html/template"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -147,5 +149,59 @@ func TestTheBuildFailsOnADeadLinkAndWritesNothing(t *testing.T) {
 	o.Served = []string{"install.sh"}
 	if err := Build(o); err != nil {
 		t.Errorf("a link to a served file, or the one allowed fetch, failed the build: %v", err)
+	}
+}
+
+// sitemap.xml lists one <loc> for each page the build writes, in their
+// order, so a page added or removed is added to it or removed from it.
+func TestTheSitemapFollowsThePages(t *testing.T) {
+	all := pages
+	t.Cleanup(func() { pages = all })
+	for name, c := range map[string]struct {
+		pages []page
+		want  []string
+	}{
+		"every page": {all, []string{Address, Address + "docs/", Address + "cheatsheet/", Address + "guide/"}},
+		"a page removed": {
+			[]page{all[0], all[1], all[3]},
+			[]string{Address, Address + "docs/", Address + "guide/"},
+		},
+		"a page added": {
+			append(slices.Clone(all), page{"faq", "faq/index.html", "FAQ", "FAQ", "Questions."}),
+			[]string{Address, Address + "docs/", Address + "cheatsheet/", Address + "guide/", Address + "faq/"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pages = c.pages
+			o := site(t, "", map[string]string{"site/templates/faq/body.html": "faq"})
+			if err := Build(o); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(o.Out, "sitemap.xml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Locs []string `xml:"url>loc"`
+			}
+			if err := xml.Unmarshal(b, &got); err != nil {
+				t.Fatalf("sitemap.xml is not XML: %v\n%s", err, b)
+			}
+			if !slices.Equal(got.Locs, c.want) {
+				t.Errorf("sitemap.xml lists %q, want %q", got.Locs, c.want)
+			}
+		})
+	}
+}
+
+// The header's version links the latest release, for a release's build as
+// for a dev build: a day's version may have no release of its own.
+func TestTheVersionLinksTheLatestRelease(t *testing.T) {
+	for _, version := range []string{"", "2026.12.7"} {
+		o := site(t, "{{.ReleaseURL}}", nil)
+		o.Version = version
+		if got, want := landing(t, o), "<style>/* shared */\n/* a */\n/* b */\n</style>"+Repo+"/releases/latest<script>// shared\n// a\n</script>"; got != want {
+			t.Errorf("the build %q gives %q, want %q", version, got, want)
+		}
 	}
 }

@@ -174,7 +174,7 @@
     "use strict";
     var label = document.getElementById("release"),
         key = "looprail-release",
-        latest = "https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest";
+        latest = "https://api.github.com/repos/SkyG-Org/Looprails/releases/latest";
     if (!label || !window.fetch) return;
     function show(release) {
         if (!release || !release.version) return;
@@ -243,7 +243,7 @@
     "use strict";
     var website = "6cb1f330-444e-4f23-94b2-16c7d89f1990",
         host = "looprails.io",
-        repo = "https://github.com/SkyG-Org/LoopRail",
+        repo = "https://github.com/SkyG-Org/Looprails",
         downloads = repo + "/releases/latest/download/",
         // The named events, each with its one data field and the values it
         // may take.

@@ -49,8 +49,13 @@ func (p Problem) String() string {
 //
 // A script may hold the URLs of fetches and of the links its page shows, and
 // no other http or protocol-relative URL. A page's scripts are its <script>
-// elements, its on* attributes and its javascript: URLs. The links a served
-// script's page shows are those of the pages that load it.
+// elements, its on* attributes and its javascript: URLs. A <script> of JSON,
+// such as structured data of type application/ld+json, is data a browser
+// never runs, so its URLs go unchecked. The links a served script's page
+// shows are those of the pages that load it.
+//
+// A <link rel="canonical"> names the page's address and loads nothing, so it
+// is checked as a link a person follows.
 func Check(site Site, fetches []string) []Problem {
 	c := checker{
 		site:    site,
@@ -146,7 +151,9 @@ func (c *checker) page(page string, doc *html.Node) {
 				if src, ok := attr(n, "src"); ok {
 					c.loadsScript(page, src)
 				}
-				scripts = append(scripts, text(n))
+				if !data(n) {
+					scripts = append(scripts, text(n))
+				}
 				return
 			case atom.Style:
 				c.css(page, text(n))
@@ -203,6 +210,8 @@ func (c *checker) attrs(page string, n *html.Node, shown map[string]bool) []stri
 		case a.Key == "href" && (n.Data == "a" || n.Data == "area"):
 			shown[a.Val] = true
 			c.link(page, a.Val)
+		case a.Key == "href" && n.DataAtom == atom.Link && canonical(n):
+			c.link(page, a.Val)
 		case a.Key == "href":
 			c.load(page, a.Val)
 		case a.Namespace != "":
@@ -217,6 +226,20 @@ func (c *checker) attrs(page string, n *html.Node, shown map[string]bool) []stri
 		}
 	}
 	return scripts
+}
+
+// data reports whether a <script> holds JSON, which a browser never runs.
+func data(n *html.Node) bool {
+	t, _ := attr(n, "type")
+	t = strings.ToLower(strings.TrimSpace(t))
+	return t == "application/ld+json" || t == "application/json"
+}
+
+// canonical reports whether a <link> is rel="canonical" alone, which names
+// an address and loads nothing.
+func canonical(n *html.Node) bool {
+	rel, _ := attr(n, "rel")
+	return strings.EqualFold(strings.TrimSpace(rel), "canonical")
 }
 
 func javascript(v string) (string, bool) {
