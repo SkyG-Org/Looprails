@@ -74,13 +74,20 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".looprail", "telemetry"), nil
 }
 
+// eligible says whether version may send telemetry: a release, or a release
+// built from a -dirty tree. The full version, -dirty included, is still what
+// the User-Agent and the events report.
+func eligible(version string) bool {
+	return feature.Release(strings.TrimSuffix(strings.TrimSpace(version), "-dirty"))
+}
+
 func (c *client) state() settings {
 	s := settings{version: c.getVersion()}
 	off := func(sw Switch) settings {
 		s.Switch = sw
 		return s
 	}
-	if !feature.Release(s.version) {
+	if !eligible(s.version) {
 		return off(SwitchVersion)
 	}
 	if feature.EnvOff(os.Getenv(EnvTelemetry)) {
