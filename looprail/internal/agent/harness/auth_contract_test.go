@@ -102,10 +102,10 @@ func TestACPContractAuth(t *testing.T) {
 				if err != nil && returned {
 					t.Logf("authenticate %s: %v", s.AuthMethods[agent].ID, err)
 				}
+				// Only what the stand-in was given counts: a link the
+				// harness prints to its stderr alone opened no browser.
 				b, _ := os.ReadFile(log)
-				if m := anyLink.FindString(string(b) + "\n" + stderr.String()); m != "" {
-					link = m
-				}
+				link = anyLink.FindString(string(b))
 			}
 			loopback := false
 			if u, err := url.Parse(link); err == nil {
@@ -126,8 +126,11 @@ func TestACPContractAuth(t *testing.T) {
 			if want.loopback && !loopback {
 				t.Errorf("%s: the link %q comes back to no loopback address", provider, link)
 			}
-			if want.link && link == "" && !returned {
-				t.Errorf("%s: the browser stand-in caught no link", provider)
+			switch {
+			case want.link && link == "":
+				t.Errorf("%s: the browser stand-in caught no link; the harness's stderr:\n%s", provider, stderr.String())
+			case !want.link && link != "":
+				t.Errorf("%s: the browser stand-in caught the link %q, want none", provider, link)
 			}
 		})
 	}
