@@ -67,11 +67,11 @@ spec_version = "1.2.7"
 [state.issues]
 description = "Open issues."
 schema = { type = "array", items = { type = "string" } }
-default = []
+default = ["a", "b", "c"]
 
 [state.total]
 description = "Issue count."
-schema = { type = "integer" }
+schema = { type = "integer", minimum = 0 }
 default = 0
 
 [runtimes.helper]

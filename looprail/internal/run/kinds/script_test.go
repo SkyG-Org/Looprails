@@ -307,7 +307,7 @@ file = "scripts/start-state.json"
 	}
 }
 
-// The first example of LRP-0047, its state declared, loads as written, runs
+// The first example of LRP-0047 loads as written, runs
 // and sets state.total to the number of issues its input holds. Where
 // python3 is not installed, as in the dev shell, a stand-in on PATH takes
 // its place: it checks it got -I and the example's script, and counts the
@@ -329,16 +329,6 @@ func TestTheFirstScriptExampleOfLRP0047CountsTheIssues(t *testing.T) {
 		t.Fatal("LRP-0047 has no TOML example")
 	}
 	example = strings.Replace(example, `spec_version = "1.2.7"`, `spec_version = "`+spec.Version+`"`, 1)
-	example += `
-[state.issues]
-description = "The open issues."
-schema = { type = "array", items = { type = "string" } }
-default = ["a", "b", "c"]
-
-[state.total]
-description = "How many issues are open."
-schema = { type = "integer", minimum = 0 }
-`
 	f, err := spec.Parse([]byte(example), spec.Source{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
