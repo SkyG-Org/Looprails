@@ -151,7 +151,7 @@ func pageScript() string {
 	if err := tsbuild.Fresh(builtSources, builtFrom); err != nil {
 		panic("simple: " + err.Error())
 	}
-	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, builtPacked...); err != nil {
+	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
 		panic("simple: " + err.Error())
 	}
 	var parts []string

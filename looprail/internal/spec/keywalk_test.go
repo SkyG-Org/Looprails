@@ -35,9 +35,9 @@ nope.deeper = 2
 X = "y"
 `
 
-// fieldUses lists the fields the keys of a file pass through as keyPlaces
-// lists them, each once, in the order they first come.
-func TestWalkKeyFollowsKeyPlaces(t *testing.T) {
+// keyPlacesOf gives keyPlaces' answer for every key of a file, when it
+// walks the key first and when it finds the key kept.
+func TestKeyPlacesOfKeepsKeyPlaces(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "front", "render", "testdata", "looprails", "*.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -56,21 +56,18 @@ func TestWalkKeyFollowsKeyPlaces(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		var want []placeUse
-		seen := map[string]bool{}
+		found := false
 		for _, k := range md.Keys() {
-			for _, u := range keyPlaces(k) {
-				if !seen[u.field] {
-					seen[u.field] = true
-					want = append(want, u)
+			want := keyPlaces(k)
+			found = found || len(want) > 0
+			for range 2 {
+				if got := keyPlacesOf(k); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: keyPlacesOf(%v) gave %v, keyPlaces gives %v", name, k, got, want)
 				}
 			}
 		}
-		if len(want) == 0 {
+		if !found {
 			t.Fatalf("%s: keyPlaces found no field", name)
-		}
-		if got := fieldUses(md.Keys()); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: fieldUses gave\n%v\nkeyPlaces gives\n%v", name, got, want)
 		}
 	}
 }

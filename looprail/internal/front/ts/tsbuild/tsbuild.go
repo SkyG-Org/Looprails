@@ -34,6 +34,20 @@ func Packs(name string) bool {
 	return path.Base(name) != PackName && !strings.HasSuffix(name, ".tmp")
 }
 
+// Written is what of packed, the folders and files of a page's pack, lies
+// outside out, its outDir: the files a person writes, which packfs.Fresh
+// holds the pack to. Fresh holds the scripts tsc writes in out to their
+// sources.
+func Written(out string, packed []string) []string {
+	var w []string
+	for _, p := range packed {
+		if p != out && !strings.HasPrefix(p, out+"/") {
+			w = append(w, p)
+		}
+	}
+	return w
+}
+
 // Config is what tsbuild reads of a tsconfig.json: its rootDir, its outDir
 // and its include globs, each relative to the folder that holds it.
 type Config struct {

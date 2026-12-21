@@ -121,7 +121,7 @@ func loadAssets() assets {
 	if err := tsbuild.Fresh(builtSources, builtFrom); err != nil {
 		panic("render: " + err.Error())
 	}
-	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, builtPacked...); err != nil {
+	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
 		panic("render: " + err.Error())
 	}
 	read := func(name string) string {

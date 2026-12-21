@@ -42,6 +42,7 @@ var authContracts = map[string]authContract{
 	"codex":  {methods: []string{AuthAgent, AuthAgent}, agent: "chat-gpt", refusesNew: true, link: true, loopback: true},
 	"grok":   {methods: []string{AuthAgent}, agent: "grok.com", refusesNew: true, link: true},
 	"goose":  {methods: []string{AuthAgent}, agent: "goose-provider", returnsAtOnce: true},
+	"pi":     {methods: []string{AuthTerminal}, refusesNew: true},
 }
 
 // browserStandIn is a folder of commands that stand in for a browser, as
@@ -60,18 +61,18 @@ func browserStandIn(t *testing.T) (dir, log string) {
 
 var anyLink = regexp.MustCompile(`https?://\S+`)
 
-// TestACPContractAuth starts each built-in harness authContracts holds to
-// sign in, with an empty home, and checks what its sign-in does against
-// it. Its log is the row of the table in docs/contributing/checks.md.
+// TestACPContractAuth starts each built-in harness to sign in, with an
+// empty home, and checks what its sign-in does against authContracts. Its
+// log is the row of the table in docs/contributing/checks.md.
 func TestACPContractAuth(t *testing.T) {
 	for _, provider := range Providers() {
-		want, ok := authContracts[provider]
-		if !ok {
-			continue
-		}
 		t.Run(provider, func(t *testing.T) {
+			want := authContracts[provider]
 			command := recipeCommand(t, provider)
 			wait := contractWait
+			if provider == "pi" {
+				wait = piWait
+			}
 			shim, log := browserStandIn(t)
 			env := acptest.IsolatedEnv(t.TempDir())
 			env = MergeEnv(env, map[string]string{"PATH": shim + string(os.PathListSeparator) + os.Getenv("PATH"), "BROWSER": filepath.Join(shim, "xdg-open")})

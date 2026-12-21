@@ -146,7 +146,9 @@ func ClaudeACP(t testing.TB) string {
 }
 
 // IsolatedEnv is looprail's environment with an empty home, home, and no
-// harness's key or setting. pi's Command Code provider finds no cached
+// harness's key or setting, nor any provider's key or token: pi signs in
+// from the key of any provider it knows, such as OPENROUTER_API_KEY, and
+// it knows more with each release. pi's Command Code provider finds no cached
 // catalog in an empty home, so pi waits for the live one before it answers
 // anything, for up to 10s. The catalog is a closed port here, so pi starts
 // without the network and that wait is gone.
@@ -154,7 +156,8 @@ func IsolatedEnv(home string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if slices.Contains(homeVars, k) || slices.ContainsFunc(harnessPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
+		if slices.Contains(homeVars, k) || slices.ContainsFunc(harnessPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) ||
+			slices.ContainsFunc(keySuffixes, func(s string) bool { return strings.HasSuffix(k, s) }) {
 			continue
 		}
 		env = append(env, kv)
@@ -168,7 +171,8 @@ const ClosedCatalog = "http://127.0.0.1:0/models"
 
 var (
 	homeVars        = []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "AGENT_SUBS_DIR", "USE_GLOBAL_SUBSCRIPTIONS"}
-	harnessPrefixes = []string{"ANTHROPIC", "CLAUDE", "OPENAI", "CODEX", "GOOSE", "GROK", "XAI", "PI_", "COMMANDCODE", "COMMAND_CODE"}
+	harnessPrefixes = []string{"ANTHROPIC", "CLAUDE", "OPENAI", "CODEX", "GOOSE", "GROK", "XAI", "PI_", "COMMANDCODE", "COMMAND_CODE", "AWS_", "AZURE_", "GOOGLE_"}
+	keySuffixes     = []string{"_API_KEY", "_TOKEN"}
 )
 
 // ClaudeEnv is the environment of a claude-agent-acp that talks to the fake

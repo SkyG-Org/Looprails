@@ -43,6 +43,11 @@ Each package embeds its scripts as one pack, which `stamp` writes (below) and `i
 
 Both tsconfigs set `removeComments`, so the compiled scripts carry no comments. A test finds a script on a page by its compiled text, not by a comment.
 
+Two things are left out on purpose:
+
+- The scripts are not minified. The dev shell and the nix builds hold no minifier, and the pack's compression already takes most of the gain. Stripping the whitespace of the Expert page's compiled scripts takes their gzipped size from 204 KB to 180 KB, so a minifier would add a build tool to save about 25 KB of the binary.
+- The bundles are joined on first use, not in `go generate`. The Expert page and the Simple page both carry `vendor/markdown-it.min.js`. Joining them ahead would put it in the pack twice, since it is longer than gzip's 32 KB window, and add its 45 KB, gzipped, to the binary.
+
 - The Expert page: `loadAssets` in `render/design.go` names its scripts by base name, in `pageScripts`, `stateScripts` and `theme-head.js`, and joins them in that order. It reads each from `builtDir`, and from nowhere else. The live set is `live.js`, then `live-answer.js`, which the scripts that answer a request read as they load (`liveHead`), then every other `live*.js` by base name, which `TestTheLiveScriptsLoadInTheirOrder` holds. Two compiled scripts of one base name panic.
 - The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
   - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last comes `simple/page.js`.
@@ -92,7 +97,7 @@ Each page's package has two `//go:generate` lines: `tsc -p ../ts/<page>`, then `
 - `builtSources`, the page's tsconfig folder from the root of the module.
 - `builtFrom`, the hash of the `tsconfig.json` and the `.ts` files it compiles (`tsbuild.Hash`).
 
-In a test binary, `render` and `web/simple` recompute `builtFrom` as they first load their scripts (`tsbuild.Fresh`), and pack again what `builtPacked` names to compare it with `builtPack` (`packfs.Fresh`).
+In a test binary, `render` and `web/simple` recompute `builtFrom` as they first load their scripts (`tsbuild.Fresh`), and pack again what of `builtPacked` lies outside `builtDir` to compare it with those files of `builtPack` (`packfs.Fresh` with `tsbuild.Written`). The compiled scripts are held only to their sources: a `go generate` running beside the tests, as a check does, rewrites them in place.
 
 They read the sources at `builtSources` and the package's files in the checkout the binary was compiled in, wherever it runs. They panic, saying to run `go generate`, when either changed since the build, so no test that draws a page runs on stale scripts or styles. Such tests include those of `parity`, `cli` and `sitegen/sitetest`, which also read the compiled files on disk. A released binary carries no sources and checks nothing.
 

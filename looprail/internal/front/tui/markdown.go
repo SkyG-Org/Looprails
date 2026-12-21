@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -36,7 +37,8 @@ const markdownMargin = "  "
 // brief or question on every frame, and a resized one at a new width.
 const markdownsKept = 128
 
-// markdowns are the drawings Markdown made, by text, width and look.
+// markdowns are the drawings Markdown made, by text, width, look and the
+// colour profile lipgloss draws in, whose escape codes the drawing holds.
 var markdowns = struct {
 	sync.Mutex
 	drawn map[markdownKey]string
@@ -45,6 +47,7 @@ var markdowns = struct {
 type markdownKey struct {
 	text, look string
 	width      int
+	profile    termenv.Profile
 }
 
 var markdownParser = sync.OnceValue(func() parser.Parser {
@@ -56,7 +59,7 @@ var markdownParser = sync.OnceValue(func() parser.Parser {
 // headings, lists, quotes and tables drawn, and its code blocks as they
 // are.
 func Markdown(text string, width int) string {
-	key := markdownKey{text: text, look: markdownStyle(), width: max(width, 20)}
+	key := markdownKey{text: text, look: markdownStyle(), width: max(width, 20), profile: lipgloss.ColorProfile()}
 	markdowns.Lock()
 	out, ok := markdowns.drawn[key]
 	markdowns.Unlock()

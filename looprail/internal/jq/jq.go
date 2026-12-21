@@ -166,6 +166,9 @@ func compile(text string) (*Filter, error) {
 	if problem := refused(q); problem != "" {
 		return nil, &Error{Msg: problem}
 	}
+	// Parsed for each compile, not once: gojq.Compile changes some nodes of
+	// the query it compiles (a term's suffixes), so no two compiles may
+	// share one. Compile keeps what it compiled, so a filter pays this once.
 	defs, err := gojq.Parse(refusedDefs)
 	if err != nil {
 		return nil, err

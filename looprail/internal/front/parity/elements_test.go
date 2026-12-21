@@ -22,9 +22,16 @@ import (
 // TUI that shows it, or why the TUI has none.
 const manifestFile = "../parity.toml"
 
-// assets are the page's template and scripts, whose data-el attributes
-// name its elements.
-const assets = "../render/assets"
+// pageSources are the folders of the page's template, as .tmpl and
+// .html files, and of its TypeScript, as .ts files, whose data-el
+// attributes name its elements. The test reads the sources, not the
+// scripts tsc compiles from them, which a go generate running beside it
+// rewrites in place.
+var pageSources = map[string][]string{
+	"../render/assets": {".tmpl", ".html"},
+	"../ts/expert":     {".ts"},
+	"../ts/common":     {".ts"},
+}
 
 // elements is parity.toml.
 type elements struct {
@@ -102,31 +109,30 @@ func decodeElements() (elements, error) {
 // options of looprailModal.make, which sets it on the modal's overlay.
 var dataEl = regexp.MustCompile(`data-el=\\?["']([a-z][a-z-]*)|dataset\.el\s*=\s*'([a-z][a-z-]*)'|setAttribute\('data-el',\s*'([a-z][a-z-]*)'\)|\bmake\(\{\s*el:\s*'([a-z][a-z-]*)'`)
 
-// webElements is each data-el the page's assets name, once, sorted.
-func webElements(t *testing.T, root string) []string {
+// webElements is each data-el the files of sources name, once, sorted:
+// those of each folder whose extension it lists.
+func webElements(t *testing.T, sources map[string][]string) []string {
 	t.Helper()
 	var out []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		if ext := filepath.Ext(path); ext != ".js" && ext != ".tmpl" && ext != ".html" {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, m := range dataEl.FindAllStringSubmatch(string(b), -1) {
-			name := m[1] + m[2] + m[3] + m[4]
-			if !slices.Contains(out, name) {
-				out = append(out, name)
+	for root, exts := range sources {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !slices.Contains(exts, filepath.Ext(path)) {
+				return err
 			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			for _, m := range dataEl.FindAllStringSubmatch(string(b), -1) {
+				if name := m[1] + m[2] + m[3] + m[4]; !slices.Contains(out, name) {
+					out = append(out, name)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	slices.Sort(out)
 	return out
@@ -216,13 +222,13 @@ func cmpOr(a, b string) string {
 // Every element of the page has an entry, every entry's pane is
 // registered, and every registered pane shows some element.
 func TestEveryElementHasAPaneOrAnExemption(t *testing.T) {
-	for _, p := range coverage(readElements(t), webElements(t, assets), paneNames(tui.Panes())) {
+	for _, p := range coverage(readElements(t), webElements(t, pageSources), paneNames(tui.Panes())) {
 		t.Error(p)
 	}
 }
 
 func TestTheAssetsNameTheElementsTheyDraw(t *testing.T) {
-	web := webElements(t, assets)
+	web := webElements(t, pageSources)
 	for _, want := range []string{"run-bar", "line", "rows", "trail", "failure", "theme", "chooser", "controls"} {
 		if !slices.Contains(web, want) {
 			t.Errorf("the page's assets name no data-el=%q: %v", want, web)
@@ -234,7 +240,7 @@ func TestTheAssetsNameTheElementsTheyDraw(t *testing.T) {
 // element.
 func TestCoverageNamesAnElementWithNoEntry(t *testing.T) {
 	e := readElements(t)
-	web, panes := webElements(t, assets), paneNames(tui.Panes())
+	web, panes := webElements(t, pageSources), paneNames(tui.Panes())
 	if len(e.Element) == 0 {
 		t.Fatalf("%s lists no element", manifestFile)
 	}
@@ -265,7 +271,7 @@ func TestCoverageNamesAPaneWithNoEntry(t *testing.T) {
 		}
 	}
 	reg.Register(tui.PaneDef{Name: "probe", New: func() tui.Pane { return probe{} }})
-	got := coverage(readElements(t), webElements(t, assets), paneNames(reg))
+	got := coverage(readElements(t), webElements(t, pageSources), paneNames(reg))
 	want := []string{
 		`data-el="setup" is shown by the pane "setup", which the TUI does not register`,
 		`the TUI's pane "probe" is in no entry of ../parity.toml`,

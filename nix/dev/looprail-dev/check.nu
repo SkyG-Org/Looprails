@@ -307,7 +307,7 @@ def naming [c: record] {
 }
 
 # The files only a change to the file format changes, as LRP-0000 defines it:
-# the schema, the since table and the load rules, each compared by what
+# the schema, the since tables and the load rules, each compared by what
 # wording alone cannot change. The load rules are compared by their ids: the
 # id of each rules.New call in rule_files, read from the Go source at the
 # merge-base and in the checkout, as one set, so a rule may move from one file
@@ -340,11 +340,34 @@ def schema-shape [] {
 }
 
 # What of FILE's TEXT the lrp check compares, or null for a missing file:
-# the schema's shape and the since table without comments.
+# the schema's shape and since.go's tables without comments.
 def format-part [file: string, text] {
   if $text == null { return null }
   if $file == $schema_file { return ($text | from json | schema-shape | to json --raw) }
-  $text | lines | where {|l| not ($l | str trim | str starts-with "//") } | str join "\n"
+  $text | since-tables
+}
+
+# The top-level var declarations of since.go's TEXT, SinceTable and
+# placeTables, without comment lines: the tables that say when each field
+# entered the format. Its functions, such as the walk down a key's fields,
+# are how looprail reads the tables, and change no file's meaning. A
+# declaration ends where its brackets close.
+export def since-tables [] {
+  mut out = []
+  mut depth = 0
+  mut inside = false
+  for l in ($in | lines) {
+    if not $inside and ($l | str starts-with "var ") { $inside = true }
+    if not $inside or ($l | str trim | str starts-with "//") { continue }
+    $out ++= [$l]
+    let chars = $l | split chars
+    $depth += ($chars | where {|c| $c in ["(" "{" "["] } | length) - ($chars | where {|c| $c in [")" "}" "]"] } | length)
+    if $depth <= 0 {
+      $inside = false
+      $depth = 0
+    }
+  }
+  $out | str join "\n"
 }
 
 def format-file [file: string] {

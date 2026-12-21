@@ -28,7 +28,8 @@
 //     the same sources and packs them, so the binary carries them once.
 //   - builtPacked, what the pack holds, and builtPackage, the package's
 //     folder from the root of the module, with which the package holds the
-//     pack to its files in a test binary (packfs.Fresh with tsbuild.Packs).
+//     pack to the files outside the outDir in a test binary (packfs.Fresh
+//     with tsbuild.Packs and tsbuild.Written).
 package main
 
 import (

@@ -106,11 +106,17 @@ func record(r *bufio.Reader) ([]byte, error) {
 	return b, nil
 }
 
-// Fresh says why packed, the pack the package in the folder pkg embeds, is
-// not the pack of its roots now, or nil when it is. pkg is from the root of
-// the module. Only in a test binary does it check, as tsbuild.Fresh does,
-// finding the module's root with Checkout: a released binary carries no
-// files to hold it to.
+// Fresh says why packed, the pack the package in the folder pkg embeds, does
+// not hold the files under roots as they are now, or nil when it does. pkg
+// and the roots are from the root of the module and of pkg; keep picks the
+// files, as for Pack. Only in a test binary does it check, as tsbuild.Fresh
+// does, finding the module's root with Checkout: a released binary carries
+// no files to hold it to.
+//
+// The roots are the files a person writes. The rest of the pack, the
+// scripts tsc compiles, tsbuild.Fresh holds to their sources: a go generate
+// that runs beside the test, as a check does, rewrites those scripts in
+// place, so reading them here could find one half written.
 func Fresh(pkg string, packed []byte, keep func(name string) bool, roots ...string) error {
 	if !testing.Testing() {
 		return nil
@@ -123,7 +129,18 @@ func Fresh(pkg string, packed []byte, keep func(name string) bool, roots ...stri
 	if err != nil {
 		return fmt.Errorf("%s: %w", NotPacked, err)
 	}
-	if !bytes.Equal(now, packed) {
+	want, err := unpack(now)
+	if err != nil {
+		return fmt.Errorf("%s: %w", NotPacked, err)
+	}
+	got, err := unpack(packed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", NotPacked, err)
+	}
+	maps.DeleteFunc(got, func(name string, _ []byte) bool {
+		return !slices.ContainsFunc(roots, func(r string) bool { return name == r || strings.HasPrefix(name, r+"/") })
+	})
+	if !maps.EqualFunc(got, want, bytes.Equal) {
 		return fmt.Errorf("%s: the files of %s changed since the last build", NotPacked, pkg)
 	}
 	return nil

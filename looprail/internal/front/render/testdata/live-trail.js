@@ -332,10 +332,8 @@ document.addEventListener('DOMContentLoaded', async function () {
  await tap($('[data-act="quiet"]', sec('check', 2)));
  check(!kids('check', 2).includes('check[3]~2'), 'the quiet items did not fold again');
  await send({ type: 'step', step: view('check', 'running', { loops: 2, started: at(20), labels: many, begun: begun2, attempts: [run1], items, lines: lines2 }) });
- // The step's own drawing is done before the burst is counted: a frame
- // passes with no draw of the trail, however many frames a slow machine
- // takes to draw the step.
- for (let n = -1; n !== drawn;) { n = drawn; await frame(); }
+ // The step's own drawing is done before the burst is counted.
+ await frame();
  const beforeBurst = drawn;
  for (const r of burst) window.feed.onmessage({ data: JSON.stringify({ type: 'record', record: r }) });
  await redrawn('the trail after the burst');

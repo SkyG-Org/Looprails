@@ -122,9 +122,14 @@ func (f *File) DeprecationLines() []string {
 // fieldUses lists each field the keys of a file pass through, once.
 func fieldUses(keys []toml.Key) []placeUse {
 	var out []placeUse
-	after := map[string]keyWalk{}
+	seen := map[string]bool{}
 	for _, k := range keys {
-		walkKey(k, after, func(u placeUse) { out = append(out, u) })
+		for _, u := range keyPlacesOf(k) {
+			if !seen[u.field] {
+				seen[u.field] = true
+				out = append(out, u)
+			}
+		}
 	}
 	return out
 }
