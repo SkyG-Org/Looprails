@@ -4,7 +4,7 @@ This page covers the website: what it publishes and from which source, the layou
 
 ## What is published
 
-One Go program, `looprail/sitegen`, builds the four pages of the site from `site/` and the code. `nix build .#looprail-site` ([`nix/packages/looprail-site.nix`](../../nix/packages/looprail-site.nix)) runs it and adds the four files it serves beside them.
+One Go program, `looprail/sitegen`, builds the four pages of the site and its `sitemap.xml` from `site/` and the code. `nix build .#looprail-site` ([`nix/packages/looprail-site.nix`](../../nix/packages/looprail-site.nix)) runs it and adds the four files it serves beside them.
 
 | Path | Is | Built from |
 | ---- | -- | ---------- |
@@ -12,21 +12,24 @@ One Go program, `looprail/sitegen`, builds the four pages of the site from `site
 | `docs/index.html` | Docs: Quick start, Install and the cookbook of recipes | `site/templates/docs/body.html`, with `site/static/docs/`, `site/mds/quickstart.md` and `site/mds/install.md` |
 | `cheatsheet/index.html` | The cheat sheet | `site/templates/cheatsheet/body.html`, with `site/static/cheatsheet/` |
 | `guide/index.html` | Spec: the guides, the file format, its proposals and the reference | The code and `site/mds/`, through `sitegen/guide` ([The spec page](#the-spec-page)) |
+| `sitemap.xml` | The sitemap for search engines: one `<loc>` per page, its address on `https://looprails.io/` | `pages` in `sitegen/build/build.go`, so a page added or removed there is added to it or removed from it |
 | `install.sh` | The install script | `nix/packages/install.sh`, copied as it is |
 | `og.png` | The picture of every page's link preview, 1200 × 630 px, its `og:image` and X's `twitter:image` | `assets/og.png`, copied as it is |
 | `looprail-<major>.schema.json` | The file format's JSON Schema | `looprail/looprail.schema.json`, named after the last part of its `$id` |
 
 - The site's address is `https://looprails.io`, the address of the schema's `$id` in `looprail/internal/docgen/specdoc/spec.go`, so an editor can fetch the schema. Moving the site changes that `$id`, and the text of Home's install command a test holds to it.
 - Pages serves the same files, so the schema is also at `https://skyg-org.github.io/LoopRail/looprail-<major>.schema.json`. That is `SchemaURL` in `looprail/internal/install/tombi.go`, which `looprail install` writes into a project's `tombi.toml`. Moving Pages changes it, and `release_test.go` holds its file name to the `$id`'s.
-- The downloads are not on the site. They are the files of the latest GitHub release, at `https://github.com/SkyG-Org/LoopRail/releases/latest/download/`, which is `base` in `install.sh`. Home and Docs link each one, `SHA256SUMS` and [the releases page](https://github.com/SkyG-Org/LoopRail/releases).
+- The downloads are not on the site. They are the files of the latest GitHub release, at `https://github.com/SkyG-Org/Looprails/releases/latest/download/`, which is `base` in `install.sh`. Home and Docs link each one, `SHA256SUMS` and [the releases page](https://github.com/SkyG-Org/Looprails/releases).
 - Home's install command names the host the page was served from, and the site's address when the page is opened from disk.
-- Each page's head carries its description and the Open Graph tags of a link preview, from `pages` in `sitegen/build/build.go`. The preview's address and picture name the site's address, `build.Address`, since a preview needs a full one.
+- Each page's head carries its title, its description and the Open Graph tags of a link preview, from `pages` in `sitegen/build/build.go`. The preview's address and picture name the site's address, `build.Address`, since a preview needs a full one.
+- Each page's head names its address on `https://looprails.io/` as its canonical one, `<link rel="canonical">`, with a folder's trailing slash. So search engines count `index.html` addresses and the Pages copy as that page, while the links between pages stay relative.
+- Home's head also describes the project as `SoftwareApplication` structured data, a `<script type="application/ld+json">` in `layout.html`, whose `sameAs` is the repository, `build.Repo`.
 
 ## The layout
 
 | Path | Holds |
 | ---- | ----- |
-| `site/templates/layout.html` | The head, with the script that applies the saved look, the header and the footer of every page |
+| `site/templates/layout.html` | The head, with the canonical address, the link previews' tags, Home's structured data and the script that applies the saved look, the header and the footer of every page |
 | `site/templates/<page>/body.html` | A page's body, where `<page>` is `landing`, `docs`, `cheatsheet` or `guide` |
 | `site/static/site.css`, `site/static/site.js` | The shared look, the Theme button's dialog, the version label and the pages' telemetry, on every page |
 | `site/static/<page>/` | A page's own CSS and JS |
@@ -49,7 +52,7 @@ The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates
 | Run | Does |
 | --- | ---- |
 | `looprail-dev gen site` | A dev build into `site/out/`, its label `dev` |
-| `looprail-dev gen site --version <YYYY.M.D>` | A release build, its label that version, linking the release's page |
+| `looprail-dev gen site --version <YYYY.M.D>` | A release build, its label that version |
 | `looprail-dev gen site --watch` | Builds, then builds again each time a file under `site_sources` of [`nix/dev/go-packages.toml`](../../nix/dev/go-packages.toml) changes, until Ctrl-C |
 | `nix build .#looprail-site` | What a deploy publishes, at the commit's day ([Where the version is set](#where-the-version-is-set)) |
 
@@ -69,7 +72,7 @@ The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates
 
 ## The version label
 
-The header shows the built version under the wordmark: `dev` on a dev build, and on a release build the `YYYY.M.D`, linking the release's GitHub page.
+The header shows the built version under the wordmark: `dev` on a dev build, and on a release build the `YYYY.M.D`. It links the latest release's GitHub page, `build.Repo` with `/releases/latest`, never a tag's: `nix build .#looprail-site` labels a commit with its day, which has no release of its own unless one was cut that day.
 
 - It is the one request a page makes to another site. `site/static/site.js` asks GitHub's API for the latest release, `build.Latest`, once a visit, and swaps its tag and page into the label. The only other request a page makes is its [telemetry](#the-pages-telemetry), to its own origin.
 - It keeps the answer in `sessionStorage` under `looprail-release`, so the other pages of the visit ask nothing.
@@ -95,7 +98,7 @@ The header shows the built version under the wordmark: `dev` on a dev build, and
 `sitegen/linkcheck` checks the four pages before the build writes any, and the build writes nothing when it fails:
 
 - Every link between pages and every anchor lands on a page or an id of the site. A link to a served file, `install.sh` or the schema, lands too: `served()` in `sitegen/main.go` declares them.
-- No page loads anything from another site but `build.Latest`.
+- No page loads anything from another site but `build.Latest`. A `<link rel="canonical">` loads nothing, so it is checked as a link a person follows, and a `<script>` of JSON, such as Home's structured data, is data no browser runs, so the URLs it holds go unchecked.
 - Home's `guide/#<anchor>` links are left out, and `TestTheSpecPageHoldsItsSections` in `sitetest/guide_test.go` holds each to an anchor of the spec page instead.
 
 ## The spec page
@@ -121,7 +124,7 @@ The proposals, migrations and changelog keep pi as history, and the page shows i
 `.github/workflows/pages.yml` deploys the site to GitHub Pages:
 
 - It runs when a release tagged `looprail-*` is published, which the release looprail does ([Releasing](development.md#releasing)). To deploy a release again, run it by hand with the tag, `looprail-<YYYY.M.D>`. It refuses any other tag.
-- It checks the tag out and builds `.#looprail-site` on the self-hosted NixOS runners. It fails when the output holds a symlink or lacks a page, `install.sh`, `og.png` or the schema.
+- It checks the tag out and builds `.#looprail-site` on the self-hosted NixOS runners. It fails when the output holds a symlink or lacks a page, `sitemap.xml`, `install.sh`, `og.png` or the schema.
 - The deploy job alone may write to Pages, in the `github-pages` environment, which must allow the tag pattern `looprail-*`. One deploy runs at a time, and one in progress is never cancelled.
 - The release looprail publishes with a person's `gh`, so the release event starts the workflow. A release a `GITHUB_TOKEN` published would start none.
 
@@ -172,8 +175,9 @@ Every page shares the look of the pages `looprail render` writes, and tests hold
 The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` check builds `looprail-site` when what it is built from changes ([Repository checks](checks.md)). The tests in `looprail/sitegen/sitetest` build the four pages and test the built site:
 
 - Every page shares render's look, as [Render's look](#renders-look) says (`look_test.go`).
-- Every page's header shows the built version's label under the wordmark, linking the release's page, and a GitHub link after the Theme button.
-- A page asks another site for nothing but the latest release's address, which linkcheck holds to the built pages, and its own origin for nothing but its telemetry, `/t/site`. What a page may link on another site, `mayLink` limits to this repository, its `CONTRIBUTING.md`, its releases page and the files and tags of its releases, on every page but the spec, whose guides link the agents' and tools' own docs.
+- Every page's header shows the built version's label under the wordmark, linking the latest release's page, and a GitHub link after the Theme button.
+- Every page names its address on `https://looprails.io/` as canonical and gives its title and description, Home alone gives the structured data, and `sitemap.xml` lists every page's address (`site_test.go`). `TestTheSitemapFollowsThePages` in `sitegen/build` adds and removes a page of `pages` and holds `sitemap.xml` to it.
+- A page asks another site for nothing but the latest release's address, which linkcheck holds to the built pages, and its own origin for nothing but its telemetry, `/t/site`. What a page may link on another site, `mayLink` limits to this repository, its `CONTRIBUTING.md`, its releases page, its latest release's page and the files of its latest release, on every page but the spec, whose guides link the agents' and tools' own docs.
 - Home holds each section (hero, start, watch, read, why, spec), each with its chip.
 - Home's markup is balanced, and its `change` looprail loads, its highlight tags stripped.
 - Home loads nothing from another site.

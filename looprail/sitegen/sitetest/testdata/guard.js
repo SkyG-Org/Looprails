@@ -9,7 +9,7 @@
 // pages' telemetry, /t/site, from any host but looprails.io.
 (function () {
     'use strict';
-    var latest = 'https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest',
+    var latest = 'https://api.github.com/repos/SkyG-Org/Looprails/releases/latest',
         built = window.testBuilt,
         problems = [],
         own = window.fetch.bind(window);

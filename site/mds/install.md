@@ -10,14 +10,14 @@ curl -fsSL https://looprails.io/install.sh | sh
 
 - The installer sends one anonymous `install_script` event, with the OS, the architecture and the outcome, and prints a one-line notice on stderr. `LOOPRAIL_TELEMETRY=off` or `DO_NOT_TRACK=1` turns it off, as [Telemetry](../guide/#telemetry) says.
 
-Or download it from the latest GitHub release. Every release is on the [releases page](https://github.com/SkyG-Org/LoopRail/releases).
+Or download it from the latest GitHub release. Every release is on the [releases page](https://github.com/SkyG-Org/Looprails/releases).
 
 | System | Binary |
 | ------ | ------ |
-| Linux x86_64 | [looprail-linux-amd64](https://github.com/SkyG-Org/LoopRail/releases/latest/download/looprail-linux-amd64) |
-| Linux arm64 | [looprail-linux-arm64](https://github.com/SkyG-Org/LoopRail/releases/latest/download/looprail-linux-arm64) |
-| macOS arm64 | [looprail-darwin-arm64](https://github.com/SkyG-Org/LoopRail/releases/latest/download/looprail-darwin-arm64) |
-| Checksums | [SHA256SUMS](https://github.com/SkyG-Org/LoopRail/releases/latest/download/SHA256SUMS) |
+| Linux x86_64 | [looprail-linux-amd64](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-linux-amd64) |
+| Linux arm64 | [looprail-linux-arm64](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-linux-arm64) |
+| macOS arm64 | [looprail-darwin-arm64](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-darwin-arm64) |
+| Checksums | [SHA256SUMS](https://github.com/SkyG-Org/Looprails/releases/latest/download/SHA256SUMS) |
 
 Check the download with `sha256sum -c --ignore-missing SHA256SUMS`, then `chmod +x` it and put it on `PATH` as `looprail`.
 

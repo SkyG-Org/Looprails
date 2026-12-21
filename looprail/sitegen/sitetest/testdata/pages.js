@@ -61,7 +61,7 @@
 
         var gh = /** @type {HTMLAnchorElement} */ (document.querySelector('header.top a.github'));
         must(gh && gh.getAttribute('aria-label') === 'GitHub', 'the header has no link named GitHub');
-        must(gh.href === 'https://github.com/SkyG-Org/LoopRail', 'the GitHub link goes to ' + gh.href);
+        must(gh.href === 'https://github.com/SkyG-Org/Looprails', 'the GitHub link goes to ' + gh.href);
         must(shown(gh), 'the GitHub link is not shown');
 
         var label = document.getElementById('release');

@@ -14,7 +14,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/guide"
 )
 
-// Pages are the files a build writes, relative to its output folder.
+// Pages are the pages a build writes, relative to its output folder.
 var Pages = []string{"index.html", "docs/index.html", "cheatsheet/index.html", "guide/index.html"}
 
 // Root is the checkout's top folder.

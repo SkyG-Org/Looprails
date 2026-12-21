@@ -2,7 +2,7 @@
 # the looprail package builds its binary, and run on the site folder with the
 # release's YYYY.M.D, which flake.nix sets as version and which each page shows
 # under the wordmark. It writes index.html, docs/index.html,
-# cheatsheet/index.html and guide/index.html; install.sh, the link previews'
+# cheatsheet/index.html, guide/index.html and sitemap.xml; install.sh, the link previews'
 # picture assets/og.png and the schema, under the name its $id gives, go beside
 # them. The downloads are not here: the landing page and install.sh
 # fetch them from the latest GitHub release.

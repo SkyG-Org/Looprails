@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 }
 
 // latest is the one request a page makes to another site.
-const latest = "https://api.github.com/repos/SkyG-Org/LoopRail/releases/latest"
+const latest = "https://api.github.com/repos/SkyG-Org/Looprails/releases/latest"
 
 var (
 	release = regexp.MustCompile(`<a class="ver" id="release"(?: href="([^"]*)")?>([^<]*)</a>`)
@@ -29,8 +29,8 @@ var (
 func TestEveryPageShowsTheBuiltVersionAndTheGitHubLink(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ version, label, href string }{
-		{"2026.12.7", "2026.12.7", build.Repo + "/releases/tag/looprail-2026.12.7"},
-		{"", "dev", ""},
+		{"2026.12.7", "2026.12.7", build.Repo + "/releases/latest"},
+		{"", "dev", build.Repo + "/releases/latest"},
 	} {
 		out := Build(t, c.version)
 		for _, name := range Pages {
@@ -76,7 +76,7 @@ const harness = `
         logs = (top.testLogs = top.testLogs || []),
         built = top.testBuilt,
         asked = null,
-        stub = { version: "2027.1.2", url: "https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2027.1.2" };
+        stub = { version: "2027.1.2", url: "https://github.com/SkyG-Org/Looprails/releases/tag/looprail-2027.1.2" };
     ["log", "info", "warn", "error", "debug"].forEach(function (k) {
         console[k] = function () {
             logs.push(k + ": " + Array.prototype.join.call(arguments, " "));
@@ -202,15 +202,7 @@ const harness = `
 // GitHub's answer stub, and the built version and link as window.testBuilt.
 func serve(t *testing.T, out, stub, version, href string) string {
 	t.Helper()
-	var built struct {
-		Version string  `json:"version"`
-		Href    *string `json:"href"`
-	}
-	built.Version = version
-	if href != "" {
-		built.Href = &href
-	}
-	b, _ := json.Marshal(built)
+	b, _ := json.Marshal(map[string]string{"version": version, "href": href})
 	s, _ := json.Marshal(stub)
 	scripts := "<script>window.testStub = " + string(s) + "; window.testBuilt = " + string(b) + ";</script><script>" + harness + "</script>"
 	return serveSite(t, out, func(string) string { return scripts })
@@ -226,7 +218,7 @@ func serve(t *testing.T, out, stub, version, href string) string {
 func TestTheReleaseLabelShowsTheLatestRelease(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	href := build.Repo + "/releases/tag/looprail-2026.12.7"
+	href := build.Repo + "/releases/latest"
 	builds := map[string]string{"2026.12.7": Build(t, "2026.12.7"), "": Build(t, "")}
 	for _, c := range []struct {
 		name, version, stub, size string
@@ -243,15 +235,15 @@ func TestTheReleaseLabelShowsTheLatestRelease(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			label, link := c.version, href
+			label := c.version
 			if c.version == "" {
-				label, link = "dev", ""
+				label = "dev"
 			}
 			var opts []browsertest.Option
 			if c.dark {
 				opts = append(opts, browsertest.Dark)
 			}
-			browsertest.Browse(t, 5*time.Second, c.size, serve(t, builds[c.version], c.stub, label, link), opts...)
+			browsertest.Browse(t, 5*time.Second, c.size, serve(t, builds[c.version], c.stub, label, href), opts...)
 		})
 	}
 }
