@@ -1,10 +1,9 @@
 package spec
 
 import (
-	"sync"
-	"sync/atomic"
-
 	"github.com/BurntSushi/toml"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/memo"
 )
 
 // The walk down a file's keys that fieldUses makes. keyPlaces is the rule,
@@ -17,24 +16,17 @@ import (
 // such as mcp, would keep each one it ever read.
 const maxKeyPlaces = 1 << 14
 
-var (
-	// placesByKey holds keyPlaces' answers, by fieldName of the key.
-	placesByKey sync.Map
-	keyPlacesN  atomic.Int64
-)
+// placesByKey holds keyPlaces' answers, by fieldName of the key.
+var placesByKey = memo.New[string, []placeUse](maxKeyPlaces)
 
 // keyPlacesOf is keyPlaces(k), from placesByKey when an earlier call
 // walked the same key. Its caller must not change the list.
 func keyPlacesOf(k toml.Key) []placeUse {
 	name := fieldName(k)
-	if got, ok := placesByKey.Load(name); ok {
-		return got.([]placeUse)
+	if got, ok := placesByKey.Get(name); ok {
+		return got
 	}
 	places := keyPlaces(k)
-	if keyPlacesN.Load() < maxKeyPlaces {
-		if _, had := placesByKey.LoadOrStore(name, places); !had {
-			keyPlacesN.Add(1)
-		}
-	}
+	placesByKey.Put(name, places)
 	return places
 }

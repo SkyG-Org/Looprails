@@ -19,6 +19,7 @@ import (
 	"github.com/yuin/goldmark/util"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/memo"
 )
 
 // The looks Markdown draws in: plain keeps the marks of emphasis, for a
@@ -39,10 +40,7 @@ const markdownsKept = 128
 
 // markdowns are the drawings Markdown made, by text, width, look and the
 // colour profile lipgloss draws in, whose escape codes the drawing holds.
-var markdowns = struct {
-	sync.Mutex
-	drawn map[markdownKey]string
-}{drawn: map[markdownKey]string{}}
+var markdowns = memo.New[markdownKey, string](markdownsKept)
 
 type markdownKey struct {
 	text, look string
@@ -60,19 +58,11 @@ var markdownParser = sync.OnceValue(func() parser.Parser {
 // are.
 func Markdown(text string, width int) string {
 	key := markdownKey{text: text, look: markdownStyle(), width: max(width, 20), profile: lipgloss.ColorProfile()}
-	markdowns.Lock()
-	out, ok := markdowns.drawn[key]
-	markdowns.Unlock()
-	if ok {
+	if out, ok := markdowns.Get(key); ok {
 		return out
 	}
-	out = drawMarkdown(text, key.width, lookOf(key.look))
-	markdowns.Lock()
-	if len(markdowns.drawn) >= markdownsKept {
-		clear(markdowns.drawn)
-	}
-	markdowns.drawn[key] = out
-	markdowns.Unlock()
+	out := drawMarkdown(text, key.width, lookOf(key.look))
+	markdowns.Put(key, out)
 	return out
 }
 

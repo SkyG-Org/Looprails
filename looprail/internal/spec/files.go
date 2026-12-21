@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/memo"
 )
 
 // Files keeps the looprail files one command reads, by absolute path, so a
@@ -112,10 +114,7 @@ type decodeKey struct {
 	json bool
 }
 
-var decodings = struct {
-	sync.Mutex
-	by map[decodeKey]*decoded
-}{by: map[decodeKey]*decoded{}}
+var decodings = memo.New[decodeKey, *decoded](decodedKept)
 
 // decodeOnce is decode of data, kept by its content, so a file several
 // looprails run, or one loaded again unchanged, decodes once. Each caller
@@ -123,20 +122,13 @@ var decodings = struct {
 // parts build takes from it.
 func decodeOnce(data []byte, sum [32]byte, fromJSONFile bool) (rawFile, *decoded, error) {
 	key := decodeKey{sum: sum, json: fromJSONFile}
-	decodings.Lock()
-	d, ok := decodings.by[key]
-	decodings.Unlock()
+	d, ok := decodings.Get(key)
 	if !ok {
 		var err error
 		if d, err = decode(data, fromJSONFile); err != nil {
 			return rawFile{}, nil, err
 		}
-		decodings.Lock()
-		if len(decodings.by) >= decodedKept {
-			clear(decodings.by)
-		}
-		decodings.by[key] = d
-		decodings.Unlock()
+		decodings.Put(key, d)
 	}
 	return deepCopy(reflect.ValueOf(d.raw)).Interface().(rawFile), d, nil
 }
