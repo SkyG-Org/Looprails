@@ -17,7 +17,7 @@ include = [
 ]
 
 [[schemas]]
-path = "https://skyg-org.github.io/LoopRail/looprail-1.schema.json"
+path = "https://looprails.io/looprail-1.schema.json"
 include = [
   ".agents/looprails/**/*.toml",
 ]

@@ -18,7 +18,7 @@ One Go program, `looprail/sitegen`, builds the four pages of the site and its `s
 | `looprail-<major>.schema.json` | The file format's JSON Schema | `looprail/looprail.schema.json`, named after the last part of its `$id` |
 
 - The site's address is `https://looprails.io`, the address of the schema's `$id` in `looprail/internal/docgen/specdoc/spec.go`, so an editor can fetch the schema. Moving the site changes that `$id`, and the text of Home's install command a test holds to it.
-- Pages serves the same files, so the schema is also at `https://skyg-org.github.io/LoopRail/looprail-<major>.schema.json`. That is `SchemaURL` in `looprail/internal/install/tombi.go`, which `looprail install` writes into a project's `tombi.toml`. Moving Pages changes it, and `release_test.go` holds its file name to the `$id`'s.
+- Pages serves the same files, so the schema is also at `https://skyg-org.github.io/Looprails/looprail-<major>.schema.json`. `SchemaURL` in `looprail/internal/install/tombi.go`, which `looprail install` writes into a project's `tombi.toml`, is the schema's `$id` on `https://looprails.io`, and `release_test.go` holds the two equal.
 - The downloads are not on the site. They are the files of the latest GitHub release, at `https://github.com/SkyG-Org/Looprails/releases/latest/download/`, which is `base` in `install.sh`. Home and Docs link each one, `SHA256SUMS` and [the releases page](https://github.com/SkyG-Org/Looprails/releases).
 - Home's install command names the host the page was served from, and the site's address when the page is opened from disk.
 - Each page's head carries its title, its description and the Open Graph tags of a link preview, from `pages` in `sitegen/build/build.go`. The preview's address and picture name the site's address, `build.Address`, since a preview needs a full one.
@@ -56,7 +56,7 @@ The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates
 | `looprail-dev gen site --watch` | Builds, then builds again each time a file under `site_sources` of [`nix/dev/go-packages.toml`](../../nix/dev/go-packages.toml) changes, until Ctrl-C |
 | `nix build .#looprail-site` | What a deploy publishes, at the commit's day ([Where the version is set](#where-the-version-is-set)) |
 
-- Open `site/out/index.html`, or any page under `site/out/`, in a browser, and reload it after a build. Links between pages are relative, so the site works from disk, under `/` and under a sub-path such as `/LoopRail/`.
+- Open `site/out/index.html`, or any page under `site/out/`, in a browser, and reload it after a build. Links between pages are relative, so the site works from disk, under `/` and under a sub-path such as `/Looprails/`.
 - The generator itself is `go run ./sitegen` from `looprail/`, with `--version`, `--site`, `../site` by default, and `--out`, `<site>/out` by default.
 - A failed build writes nothing and names each problem with its page. Under `--watch`, fix the source and the next save builds again.
 
@@ -128,7 +128,7 @@ The proposals, migrations and changelog keep pi as history, and the page shows i
 - The deploy job alone may write to Pages, in the `github-pages` environment, which must allow the tag pattern `looprail-*`. One deploy runs at a time, and one in progress is never cancelled.
 - The release looprail publishes with a person's `gh`, so the release event starts the workflow. A release a `GITHUB_TOKEN` published would start none.
 
-Pages serves the site at `https://skyg-org.github.io/LoopRail/`, with no custom domain. `https://looprails.io` is not Pages: Caddy, on the collector's machine, serves the `looprail-site` package of its `looprail` flake input, and routes the telemetry collector's two paths, `/t/v1` for the binaries and `install.sh` and `/t/site` for the pages. That configuration is outside this repository.
+Pages serves the site at `https://skyg-org.github.io/Looprails/`, with no custom domain. `https://looprails.io` is not Pages: Caddy, on the collector's machine, serves the `looprail-site` package of its `looprail` flake input, and routes the telemetry collector's two paths, `/t/v1` for the binaries and `install.sh` and `/t/site` for the pages. That configuration is outside this repository.
 
 To build the site a release deployed:
 

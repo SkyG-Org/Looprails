@@ -13,14 +13,17 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
-// SchemaURL is the address of the file format's JSON Schema on the site's
-// GitHub Pages, which install writes into a project's tombi.toml. The
-// spec's major picks the file, as it picks the schema's $id.
-var SchemaURL = fmt.Sprintf("https://skyg-org.github.io/LoopRail/looprail-%d.schema.json", spec.Current().Major)
+// SchemaURL is the address of the file format's JSON Schema on
+// https://looprails.io, which install writes into a project's tombi.toml.
+// It is the schema's $id: the spec's major picks the file, as it picks the
+// $id.
+var SchemaURL = fmt.Sprintf("https://looprails.io/looprail-%d.schema.json", spec.Current().Major)
 
-// schemaURLs matches SchemaURL for any major, so install updates an entry
-// an older build wrote rather than adding a second.
-var schemaURLs = regexp.MustCompile(`^https://skyg-org\.github\.io/LoopRail/looprail-[0-9]+\.schema\.json$`)
+// schemaURLs matches SchemaURL for any major, and the same file on the
+// site's GitHub Pages under the repo's old and new names, so install
+// updates an entry an older build or a person wrote rather than adding a
+// second.
+var schemaURLs = regexp.MustCompile(`^https://(looprails\.io|skyg-org\.github\.io/LoopRail|skyg-org\.github\.io/Looprails)/looprail-[0-9]+\.schema\.json$`)
 
 const (
 	// TombiFile is tombi's config, in the project folder.
@@ -116,8 +119,8 @@ type tombiSchema struct {
 }
 
 // tombiFind decodes data and finds the entry whose path is SchemaURL, or
-// else one for an older major: it, its index among the schemas, and false
-// when there is none.
+// else one for an older major or at an older address: it, its index among
+// the schemas, and false when there is none.
 func tombiFind(data []byte) (tombiSchema, int, bool, error) {
 	var doc struct {
 		Schemas []tombiSchema `toml:"schemas"`
@@ -149,8 +152,9 @@ var (
 // TombiTOML adds the [[schemas]] entry for the looprail schema to a
 // tombi.toml, or writes the file when there is none. The file is edited as
 // text, so its other keys, comments and line ends stay: a missing entry is
-// added at the end, an entry of an older major gets this one's path, and
-// an entry without the glob gets it first in its include.
+// added at the end, an entry of an older major or at an older address
+// gets this one's path, and an entry without the glob gets it first in its
+// include.
 func TombiTOML(old []byte) ([]byte, error) {
 	return keepLineEnding(old, Entry{}, func(b []byte, _ Entry) ([]byte, error) { return tombiTOML(b) })
 }
