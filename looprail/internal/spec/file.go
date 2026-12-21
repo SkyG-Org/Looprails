@@ -12,8 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -730,11 +728,7 @@ func Load(path string) (*File, error) {
 }
 
 func loadWith(path string, inherited inheritedNames) (*File, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, Errors{at("", ruleFileRead, err)}
-	}
-	return parseWith(data, Source{Path: path, Dir: filepath.Dir(path), JSON: strings.EqualFold(filepath.Ext(path), ".json")}, inherited)
+	return NewFiles().loadWith(path, inherited)
 }
 
 // LooksLikeJSON tells a JSON file from a TOML one when there is no file name.
@@ -758,30 +752,9 @@ func Parse(data []byte, src Source) (*File, error) {
 
 func parseWith(data []byte, src Source, inherited inheritedNames) (*File, error) {
 	sum := sha256.Sum256(data)
-	text := string(data)
-	var ord order
-	if src.JSON {
-		var err error
-		if text, ord, err = fromJSON(data); err != nil {
-			return nil, err
-		}
-	}
-	var raw rawFile
-	md, err := toml.Decode(text, &raw)
+	raw, d, err := decodeOnce(data, sum, src.JSON)
 	if err != nil {
-		if errs := unreadable(text); errs != nil {
-			return nil, errs
-		}
-		return nil, decodeError(err, src.JSON)
-	}
-	if !src.JSON {
-		ord = tomlOrder(md)
-	}
-	if err := decodeInputs(md, &raw); err != nil {
-		if errs := unreadable(text); errs != nil {
-			return nil, errs
-		}
-		return nil, decodeError(err, src.JSON)
+		return nil, err
 	}
 	f := &File{
 		Path:           src.Path,
@@ -797,13 +770,13 @@ func parseWith(data []byte, src Source, inherited inheritedNames) (*File, error)
 		namedModels:    map[string]bool{},
 		namedProviders: map[string]bool{},
 	}
-	errs, ok := f.readMetadata(md, &raw)
+	errs, ok := f.readMetadata(d.metadata, &raw)
 	if !ok {
 		return nil, errs
 	}
-	errs = append(errs, undecoded(md, scriptSteps(&raw))...)
-	errs = append(errs, f.build(&raw, ord)...)
-	f.fields = fieldUses(md.Keys())
+	errs = append(errs, undecoded(d.undecoded, scriptSteps(&raw))...)
+	errs = append(errs, f.build(&raw, d.ord)...)
+	f.fields = d.fields
 	if len(errs) == 0 {
 		errs = validate(f)
 	}
@@ -816,10 +789,10 @@ func parseWith(data []byte, src Source, inherited inheritedNames) (*File, error)
 // readMetadata takes the name, description and spec version from
 // [metadata]. It returns false when the file has no [metadata] or is of a
 // spec this looprail cannot read, so that nothing else about it is reported.
-func (f *File) readMetadata(md toml.MetaData, raw *rawFile) (Errors, bool) {
+func (f *File) readMetadata(defined bool, raw *rawFile) (Errors, bool) {
 	m := raw.Metadata
 	f.Name, f.Description, f.SpecVersion = m.Name, m.Description, m.SpecVersion
-	return checkMetadata(md.IsDefined("metadata"), m.SpecVersion)
+	return checkMetadata(defined, m.SpecVersion)
 }
 
 func checkMetadata(defined bool, specVersion string) (Errors, bool) {
@@ -950,10 +923,10 @@ func scriptSteps(raw *rawFile) map[string]bool {
 	return out
 }
 
-func undecoded(md toml.MetaData, scripts map[string]bool) Errors {
+func undecoded(keys []toml.Key, scripts map[string]bool) Errors {
 	var errs Errors
 	var reported []string
-	for _, k := range md.Undecoded() {
+	for _, k := range keys {
 		// body and arguments hold any value, whose keys the decoder does
 		// not mark as decoded, and so do a script step's input and a
 		// runtime's command.

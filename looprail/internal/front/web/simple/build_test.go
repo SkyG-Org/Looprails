@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
@@ -67,4 +68,19 @@ func jsonKeys(t reflect.Type) map[string]bool {
 		keys[name] = true
 	}
 	return keys
+}
+
+// The page carries render's compiled shared modules in place of its own,
+// which it leaves out of its pack: they are the same scripts, compiled from
+// the same sources with the same options.
+func TestThePageCarriesTheSharedModulesItCompiles(t *testing.T) {
+	for _, name := range common {
+		own, err := os.ReadFile(filepath.Join(filepath.FromSlash(builtDir), filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(own) != render.SharedScript(name) {
+			t.Errorf("%s compiles to other code here than in render: give ../../ts/simple/tsconfig.json the compiler options of ../../ts/expert/tsconfig.json", name)
+		}
+	}
 }

@@ -30,7 +30,7 @@ func TestVendoredScriptsMatchTheirRecordedSum(t *testing.T) {
 		if got := hex.EncodeToString(sum[:]); got != string(row[1]) {
 			t.Errorf("%s has sha256 %s, and the README records %s", name, got, row[1])
 		}
-		if !strings.Contains(pageAssets.JS, string(b)) {
+		if !strings.Contains(pageAssets().JS, string(b)) {
 			t.Errorf("the page does not carry %s", name)
 		}
 	}

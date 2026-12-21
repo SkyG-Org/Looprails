@@ -83,10 +83,10 @@ func TestRunIconsAreTheBot(t *testing.T) {
 		if m := outside.FindString(svg); m != "" {
 			t.Errorf("%s.svg has %s", name, m)
 		}
-		if runIcons[name] != dataURL(b) || runIcons[name] == Favicon {
+		if runIcons()[name] != dataURL(b) || runIcons()[name] == Favicon {
 			t.Errorf("the %s icon is not its file as a data URL", name)
 		}
-		if !strings.Contains(pageAssets.LiveJS, runIcons[name]) || strings.Contains(pageAssets.JS, runIcons[name]) {
+		if !strings.Contains(pageAssets().LiveJS, runIcons()[name]) || strings.Contains(pageAssets().JS, runIcons()[name]) {
 			t.Errorf("the %s icon is not on the live page alone", name)
 		}
 	}
@@ -108,7 +108,7 @@ func TestRunFramesTellTheirState(t *testing.T) {
 		if body == nil {
 			t.Fatalf("%s.svg has no outline", name)
 		}
-		frames := runFrameSVGs[name]
+		frames := runFrameSVGs()[name]
 		if len(frames) != 8 {
 			t.Errorf("the %s icon has %d frames, not 8", name, len(frames))
 		}
@@ -131,7 +131,7 @@ func TestRunFramesTellTheirState(t *testing.T) {
 				t.Errorf("%s frame %d is the still icon", name, i)
 			}
 			url := dataURL([]byte(svg))
-			if !strings.Contains(pageAssets.LiveJS, url) || strings.Contains(pageAssets.JS, url) {
+			if !strings.Contains(pageAssets().LiveJS, url) || strings.Contains(pageAssets().JS, url) {
 				t.Errorf("%s frame %d is not on the live page alone", name, i)
 			}
 		}

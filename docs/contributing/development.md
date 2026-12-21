@@ -59,6 +59,7 @@ A Go package's doc comment, its `// Package <name>` line or a command's `// Comm
 - Each package does one job, and those under `looprail/internal/` stay internal. Put new code where its job is, and don't create a package for a single function.
 - Test helpers several packages share have packages of their own: waits in `internal/waitfor`, git in `internal/gittest`, pseudo-terminals, on Linux only, in `internal/ptytest`, headless Chromium in `internal/front/render/browsertest`, and the fakes in `internal/agent/acptest`, `internal/systemone/systemonetest` and `internal/telemetry/telemetrytest`.
 - A fresh clone runs `go generate ./...` in `looprail/` before a plain `go build`, which fails until then with `undefined: run_go_generate_in_looprail_first`. [The pages' TypeScript](../../looprail/internal/front/ts/README.md) says how the build works.
+- `go generate` also writes the packs the binary embeds in place of text files, which `internal/packfs` serves: the pages' scripts and styles, and the LRPs and guides of `looprail/lrp`. Run it again after changing one of those files, as `looprail-dev` does before every command that compiles Go. A test that reads a stale pack fails, saying to.
 
 ### Commands
 
@@ -232,7 +233,7 @@ A new load check adds a rule, in `internal/spec/rules.go` or `internal/spec/tmpl
 
 [LRP-0000](../../looprail/lrp/proposals/0000-spec-proposals.md) sets out what an LRP covers and its life. In the code:
 
-- An LRP is `looprail/lrp/proposals/<NNNN>-<slug>.md`, and a migration guide `looprail/lrp/migrations/<version>.md`. The binary embeds both, so `looprail spec` and the MCP tools serve them.
+- An LRP is `looprail/lrp/proposals/<NNNN>-<slug>.md`, and a migration guide `looprail/lrp/migrations/<version>.md`. The binary embeds both, packed by `go generate`, so `looprail spec` and the MCP tools serve them.
 - The spec version is `spec.Version`. `looprail/lrp` holds the one spec-version parser and order: `Version`, `ParseVersion`, `Version.Compare` and `CompareVersionStrings`. `internal/spec`, `internal/spec/migrate`, `internal/runner` and `internal/front/mcpserver` use them.
 - A new or changed field or kind needs an entry in `spec.SinceTable`, keyed by its place (`KindPlace(kind)` for a kind). The entry names the LRP and the spec version, which must match the LRP's `since` once it is implemented. The implementing pull request adds these entries along with the `spec.Version` bump.
 

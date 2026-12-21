@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestTwoReplacesOfOnePathBothSucceedAndLeaveOneWholeFile(t *testing.T) {
@@ -163,5 +164,33 @@ func assertMode(t *testing.T, path string, want fs.FileMode) {
 	}
 	if fi.Mode() != want {
 		t.Fatalf("%s mode = %v, want %v", path, fi.Mode(), want)
+	}
+}
+
+// ReplaceChanged leaves a file that holds the bytes already as it is, and
+// replaces one that does not.
+func TestReplaceChangedWritesOnlyNewBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gen.go")
+	if err := ReplaceChanged(path, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceChanged(path, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(path); err != nil || !st.ModTime().Equal(old) {
+		t.Errorf("the same bytes rewrote the file: %v", err)
+	}
+	if err := ReplaceChanged(path, []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "b" {
+		t.Errorf("the file holds %q, %v, want b", b, err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o644 {
+		t.Errorf("the file's mode is %v, %v, want 0644", st.Mode().Perm(), err)
 	}
 }

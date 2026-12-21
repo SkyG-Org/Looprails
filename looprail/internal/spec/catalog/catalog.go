@@ -47,9 +47,16 @@ func loadErrors(errs spec.Errors) []LoadError {
 // LoadAll loads the looprail at path and every looprail it runs, with run
 // block paths relative to base, and returns what is wrong.
 func LoadAll(path, base string) (*spec.File, spec.Errors) {
-	f, err := spec.Load(path)
+	return LoadAllIn(spec.NewFiles(), path, base)
+}
+
+// LoadAllIn is LoadAll reading through files, which a command shares across
+// the looprails it loads together, so a file several of them run is read
+// once.
+func LoadAllIn(files *spec.Files, path, base string) (*spec.File, spec.Errors) {
+	f, err := files.Load(path)
 	if err == nil {
-		err = f.LoadRuns(base)
+		err = files.LoadRuns(f, base)
 	}
 	if err == nil {
 		return f, nil
@@ -80,7 +87,12 @@ func Validate(path, base string) Validation {
 // Load is Validate with the file it loaded, for a command that reports the
 // same errors and then works on the looprail.
 func Load(path, base string) (*spec.File, Validation) {
-	f, errs := LoadAll(path, base)
+	return LoadIn(spec.NewFiles(), path, base)
+}
+
+// LoadIn is Load reading through files, as LoadAllIn does.
+func LoadIn(files *spec.Files, path, base string) (*spec.File, Validation) {
+	f, errs := LoadAllIn(files, path, base)
 	return f, Validation{File: path, Valid: len(errs) == 0, Errors: loadErrors(errs), errs: errs}
 }
 
@@ -195,9 +207,10 @@ func scan(dir, scope, base string) ([]Listed, error) {
 		return nil, err
 	}
 	var out []Listed
+	files := spec.NewFiles()
 	for _, path := range paths {
 		l := Listed{Scope: scope, File: path}
-		f, errs := LoadAll(path, base)
+		f, errs := LoadAllIn(files, path, base)
 		if errs != nil {
 			l.Name, l.Errors = NameOf(path), loadErrors(errs)
 		} else {

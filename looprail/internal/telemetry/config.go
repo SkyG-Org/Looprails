@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/feature"
@@ -57,7 +58,9 @@ type config struct {
 	NoticeShown     bool   `json:"notice_shown,omitempty"`
 }
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+var uuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+})
 
 // Dir is the folder that holds telemetry's files.
 func Dir() (string, error) {
@@ -187,7 +190,7 @@ func readID(dir string) string {
 	if err != nil {
 		return ""
 	}
-	if id := strings.TrimSpace(string(data)); uuidPattern.MatchString(id) {
+	if id := strings.TrimSpace(string(data)); uuidPattern().MatchString(id) {
 		return id
 	}
 	return ""

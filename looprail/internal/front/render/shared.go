@@ -2,8 +2,11 @@ package render
 
 import (
 	"html/template"
+	"path"
 	"regexp"
 	"strings"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
 // The simple page of a run, front/web/simple, draws with this page's palette,
@@ -35,23 +38,23 @@ var sprite = regexp.MustCompile(`(?s)<svg class="sprite".*?</svg>`)
 // Sprite is the sprite of kind icons the pages draw a kind's icon from, by
 // #icon-<kind>.
 func Sprite() template.HTML {
-	return template.HTML(sprite.FindString(pageAssets.Template))
+	return template.HTML(sprite.FindString(pageAssets().Template))
 }
 
 // ThemeHead is the script that applies a saved theme before a page paints.
-func ThemeHead() template.JS { return template.JS(pageAssets.ThemeJS) }
+func ThemeHead() template.JS { return template.JS(pageAssets().ThemeJS) }
 
 // RunIcon is the run icon name, as front/icons names them, as a data URL.
-func RunIcon(name string) string { return runIcons[name] }
+func RunIcon(name string) string { return runIcons()[name] }
 
 // JSONStyle is json.css, which draws the values render.JSON and
 // looprail.json draw, for a page that carries no other style of these.
-func JSONStyle() template.CSS { return template.CSS(pageAssets.JSONCSS) }
+func JSONStyle() template.CSS { return template.CSS(pageAssets().JSONCSS) }
 
 // JSONScript is the scripts looprail.json needs, which wire the trees
 // render.JSON draws and draw them on a page of its own, such as the MCP
 // app.
-func JSONScript() string { return pageAssets.JSONJS }
+func JSONScript() string { return pageAssets().JSONJS }
 
 // headerStyles are the sheets of the run's one header, which both pages
 // carry: the Expert page among its page and live sheets. pageswitch.css,
@@ -75,6 +78,22 @@ func HeaderStyle() template.CSS {
 	return template.CSS(strings.Join(parts, "\n"))
 }
 
+// SharedScript is the shared module name of ../ts/common/ as this page
+// compiled it, its path under the outDir, as common/escape.js. The Simple
+// page carries these from here: both pages compile the same modules, and
+// the binary carries them once.
+func SharedScript(name string) string {
+	pageAssets()
+	if !strings.HasPrefix(name, "common/") {
+		panic("render: " + name + " is not a shared module")
+	}
+	b, err := assetFiles.ReadFile(path.Join(builtDir, name))
+	if err != nil {
+		panic("render: " + tsbuild.NotBuilt + " (" + err.Error() + ")")
+	}
+	return string(b)
+}
+
 // SimpleScript is what the Simple page carries of the live page's
 // scripts, after the shared modules of ../ts/common/ it carries itself:
 // markdown-it, and the scripts that draw the Expert page's requests,
@@ -82,9 +101,9 @@ func HeaderStyle() template.CSS {
 // Release… and Fail… of a wait on until.signal, its
 // Outputs and its Ask Operator view, from the run's events. One copy of
 // each serves both pages.
-func SimpleScript() string { return pageAssets.SimpleJS }
+func SimpleScript() string { return pageAssets().SimpleJS }
 
 // SimpleStyle is the style of what SimpleScript draws on the Simple page:
 // the modal shell, the requests and their modals, the Outputs modal and
 // the Ask Operator view.
-func SimpleStyle() template.CSS { return template.CSS(pageAssets.SimpleCSS) }
+func SimpleStyle() template.CSS { return template.CSS(pageAssets().SimpleCSS) }

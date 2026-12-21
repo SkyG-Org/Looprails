@@ -4,11 +4,13 @@
 system:
 let
   p = nixpkgs.legacyPackages.${system};
+  maxSize = 31000000;
 in
 p.buildGoModule.override { go = import ./go.nix { pkgs = p; }; } {
   pname = "looprail";
   inherit version vendorHash src;
-  ldflags = [ "-X main.version=${version}" ];
+  # Stripped, as the release is: stack traces keep their function names.
+  ldflags = [ "-s" "-w" "-X main.version=${version}" ];
   subPackages = [ "cmd/looprail" ];
   # Static, so one binary runs on any Linux.
   env.CGO_ENABLED = "0";
@@ -29,6 +31,16 @@ p.buildGoModule.override { go = import ./go.nix { pkgs = p; }; } {
       --zsh <($out/bin/looprail completion zsh) \
       --fish <($out/bin/looprail completion fish) \
       --nushell <($out/bin/looprail completion nushell)
+  '' + p.lib.optionalString p.stdenv.hostPlatform.isLinux ''
+    # The size budget of the Linux binary, which every install and upgrade
+    # downloads: a change that grows it past the budget fails the build,
+    # and CI's nix build with it. Raise it only for a feature worth it.
+    size=$(stat -c %s "$out/bin/looprail")
+    echo "looprail is $size bytes, of a budget of ${toString maxSize}"
+    if [ "$size" -gt ${toString maxSize} ]; then
+      echo "looprail is over its size budget of ${toString maxSize} bytes" >&2
+      exit 1
+    fi
   '';
   meta.mainProgram = "looprail";
 }

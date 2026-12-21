@@ -28,6 +28,10 @@ result-*
 /looprail/internal/front/**/assets/gen/
 /looprail/internal/front/**/ts_gen.go
 
+# the packed proposals and guides, which `go generate ./...` in looprail/ writes
+/looprail/lrp/docs.pack
+/looprail/lrp/pack_gen.go
+
 # Python bytecode
 __pycache__/
 *.pyc

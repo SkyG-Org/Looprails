@@ -1,13 +1,15 @@
 // Package lrp holds the looprail spec proposals (LRPs) and the migration
 // guides of breaking versions, embedded so the binary can serve them: the
-// LRPs in proposals/ and the guides in migrations/. It also holds the one
+// LRPs in proposals/ and the guides in migrations/. The binary embeds them
+// as one pack, which go generate writes (internal/packfs/pack) and a test
+// binary holds to the files (packfs.Fresh): run "go generate ./..." in
+// looprail/ after changing one, as a fresh clone does before it builds. It also holds the one
 // spec-version parser and order: Version, ParseVersion, Version.Compare and
 // CompareVersionStrings.
 package lrp
 
 import (
 	"cmp"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,10 +20,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 )
 
-//go:embed proposals migrations
-var embedded embed.FS
+//go:generate go run ../internal/packfs/pack docs.pack proposals migrations
+var _ = run_go_generate_in_looprail_first
+
+// packDir is this package's folder from the root of the module.
+const packDir = "lrp"
 
 type Status string
 
@@ -107,7 +114,12 @@ type Set struct {
 	migrations []Migration
 }
 
-var embeddedSet = sync.OnceValues(func() (Set, error) { return Load(embedded) })
+var embeddedSet = sync.OnceValues(func() (Set, error) {
+	if err := packfs.Fresh(packDir, packed, nil, packedRoots...); err != nil {
+		panic("lrp: " + err.Error())
+	}
+	return Load(packfs.Open(packed))
+})
 
 // Embedded is the set built into the binary.
 func Embedded() (Set, error) { return embeddedSet() }

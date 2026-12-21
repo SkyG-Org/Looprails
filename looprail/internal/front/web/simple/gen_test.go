@@ -660,7 +660,7 @@ func TestEveryPartLinksToSimple(t *testing.T) {
 // every colour of its CSS is a var() of a token the page defines, and
 // every icon it names is in the sprite.
 func TestTheViewUsesThePagesTokensAndIcons(t *testing.T) {
-	css := string(pageCSS)
+	css := string(pageCSS())
 	i := strings.Index(css, "/* The Gen view")
 	if i < 0 {
 		t.Fatal("no Gen block in page.css")

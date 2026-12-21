@@ -197,6 +197,9 @@ func TestIsolatedEnvHidesTheDevelopersHome(t *testing.T) {
 	t.Setenv("COMMAND_CODE_API_KEY", "user_dev")
 	t.Setenv("COMMANDCODE_API_KEY", "user_dev")
 	t.Setenv("COMMANDCODE_MODELS_URL", "https://api.commandcode.ai/models")
+	t.Setenv("OPENROUTER_API_KEY", "sk-or")
+	t.Setenv("HF_TOKEN", "hf_dev")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIA")
 	home := t.TempDir()
 	env := acptest.IsolatedEnv(home)
 	vars := map[string][]string{}
@@ -209,7 +212,7 @@ func TestIsolatedEnvHidesTheDevelopersHome(t *testing.T) {
 			t.Errorf("%s is %q, want %q", k, vars[k], want)
 		}
 	}
-	for _, k := range []string{"XDG_DATA_HOME", "ANTHROPIC_API_KEY", "GOOSE_PROVIDER", "PI_CODING_AGENT_DIR", "COMMAND_CODE_API_KEY", "COMMANDCODE_API_KEY"} {
+	for _, k := range []string{"XDG_DATA_HOME", "ANTHROPIC_API_KEY", "GOOSE_PROVIDER", "PI_CODING_AGENT_DIR", "COMMAND_CODE_API_KEY", "COMMANDCODE_API_KEY", "OPENROUTER_API_KEY", "HF_TOKEN", "AWS_ACCESS_KEY_ID"} {
 		if v, ok := vars[k]; ok {
 			t.Errorf("%s survived as %q", k, v)
 		}

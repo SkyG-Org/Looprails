@@ -68,6 +68,10 @@ type node struct {
 	// completion in every new shell, and a shell calls __complete on every
 	// Tab.
 	hidden, quiet bool
+	// oneShot says it loads, prints and exits, its heap short-lived: the
+	// garbage collector runs a quarter as often while it runs (oneShotGC),
+	// unless GOGC is set.
+	oneShot bool
 	// rawArgs hands every argument to run as it is, --help included: the
 	// completion protocol completes any word.
 	rawArgs bool

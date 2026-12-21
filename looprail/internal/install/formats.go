@@ -107,7 +107,7 @@ func codexMarker(data []byte) (string, bool) {
 			if tomlHeader.MatchString(l) {
 				break
 			}
-			if m := markerLine.FindStringSubmatch(l); m != nil {
+			if m := markerLine().FindStringSubmatch(l); m != nil {
 				return m[1], true
 			}
 		}
@@ -342,7 +342,7 @@ func codexTOML(old []byte, e Entry) ([]byte, error) {
 		kept = append(kept, own...)
 		i := at + 1
 		for ; i < len(lines) && !tomlHeader.MatchString(lines[i]); i++ {
-			if !codexOwnKey.MatchString(lines[i]) && !markerLine.MatchString(lines[i]) {
+			if !codexOwnKey.MatchString(lines[i]) && !markerLine().MatchString(lines[i]) {
 				kept = append(kept, lines[i])
 			}
 		}
@@ -469,7 +469,7 @@ func gooseMarker(data []byte) (string, bool) {
 func setMarker(n *yaml.Node, line string) {
 	var keep []string
 	for _, l := range strings.Split(n.HeadComment, "\n") {
-		if l != "" && !markerLine.MatchString(l) {
+		if l != "" && !markerLine().MatchString(l) {
 			keep = append(keep, l)
 		}
 	}

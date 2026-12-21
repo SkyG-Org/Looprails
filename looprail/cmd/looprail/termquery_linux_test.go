@@ -16,17 +16,6 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 )
 
-// asLooprailEnv makes the test binary run main, as the looprail binary,
-// whose packages it links.
-const asLooprailEnv = "LR_TEST_AS_LOOPRAIL"
-
-func TestMain(m *testing.M) {
-	if os.Getenv(asLooprailEnv) != "" {
-		main()
-	}
-	os.Exit(m.Run())
-}
-
 // A command that draws no screen writes no terminal query at startup, as
 // bubbletea's init did through lipgloss: on a terminal that never answers
 // each one waited for termenv's OSCTimeout.

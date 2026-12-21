@@ -171,7 +171,7 @@ func Pages() ([]Page, error) {
 	if err != nil {
 		return nil, fmt.Errorf("spec: %w", err)
 	}
-	return m.pages(templates, examples, set)
+	return m.build(templates, examples, set, false)
 }
 
 // One generates every page and returns the one named name.
@@ -203,20 +203,34 @@ func All() ([]byte, error) {
 	return combine(pages)
 }
 
+// pages generates the pages and checks the spec's sources as it goes: the
+// LRPs, the since table, the templates, the examples and the links. A test
+// runs it on the sources the binary embeds (TestServedPagesAreTheCheckedOnes).
 func (m *model) pages(tmpl fs.FS, exs []example, set lrp.Set) ([]Page, error) {
-	if err := set.Check(); err != nil {
-		return nil, fmt.Errorf("spec: %w", err)
+	return m.build(tmpl, exs, set, true)
+}
+
+// build generates the pages, checking the spec's sources first with checks.
+// Pages, which looprail spec and the MCP tools serve, leaves the checks to
+// the tests, since the sources are fixed once the binary is built.
+func (m *model) build(tmpl fs.FS, exs []example, set lrp.Set, checks bool) ([]Page, error) {
+	if checks {
+		if err := set.Check(); err != nil {
+			return nil, fmt.Errorf("spec: %w", err)
+		}
+		if err := checkSince(spec.SinceTable, slices.Sorted(maps.Keys(m.fields)), set); err != nil {
+			return nil, err
+		}
 	}
-	if err := checkSince(spec.SinceTable, slices.Sorted(maps.Keys(m.fields)), set); err != nil {
-		return nil, err
-	}
-	r, err := m.renderer(exs, set)
+	r, err := m.renderer(exs, set, checks)
 	if err != nil {
 		return nil, err
 	}
 	ds := defs(recordDefs(set))
-	if err := checkTemplates(tmpl, ds); err != nil {
-		return nil, err
+	if checks {
+		if err := checkTemplates(tmpl, ds); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]Page, len(ds))
 	var index int
@@ -244,6 +258,9 @@ func (m *model) pages(tmpl fs.FS, exs []example, set lrp.Set) ([]Page, error) {
 	}
 	if err := resolveLinks(out); err != nil {
 		return nil, err
+	}
+	if !checks {
+		return out, nil
 	}
 	if err := checkLinks(out); err != nil {
 		return nil, err

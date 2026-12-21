@@ -30,21 +30,11 @@ type renderer struct {
 	list []Page
 }
 
-func (m *model) renderer(exs []example, set lrp.Set) (*renderer, error) {
-	if err := described("kind", spec.Kinds, kindDescs); err != nil {
-		return nil, err
+func (m *model) renderer(exs []example, set lrp.Set, checks bool) (*renderer, error) {
+	errs, err := exampleErrors(exs)
+	if checks {
+		errs, err = checkedExamples(exs)
 	}
-	if err := described("provider", spec.Providers, providerDescs); err != nil {
-		return nil, err
-	}
-	var groups []string
-	for _, g := range rules.Groups {
-		groups = append(groups, g.ID)
-	}
-	if err := described("rule group", groups, groupDescs); err != nil {
-		return nil, err
-	}
-	errs, err := checkExamples(exs)
 	if err != nil {
 		return nil, err
 	}

@@ -12,16 +12,41 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 )
 
 // NotBuilt is what a person runs when a page's scripts are missing or older
 // than their sources.
 const NotBuilt = `the page's scripts are not built: run "go generate ./..." in looprail/ (or looprail-dev gen)`
+
+// PackName is the pack stamp writes in a page's outDir, beside its scripts.
+const PackName = "scripts.pack"
+
+// Packs says whether stamp packs the file name of what it packs: every file
+// but the pack itself and a file a write left half done.
+func Packs(name string) bool {
+	return path.Base(name) != PackName && !strings.HasSuffix(name, ".tmp")
+}
+
+// Written is what of packed, the folders and files of a page's pack, lies
+// outside out, its outDir: the files a person writes, which packfs.Fresh
+// holds the pack to. Fresh holds the scripts tsc writes in out to their
+// sources.
+func Written(out string, packed []string) []string {
+	var w []string
+	for _, p := range packed {
+		if p != out && !strings.HasPrefix(p, out+"/") {
+			w = append(w, p)
+		}
+	}
+	return w
+}
 
 // Config is what tsbuild reads of a tsconfig.json: its rootDir, its outDir
 // and its include globs, each relative to the folder that holds it.
@@ -132,55 +157,17 @@ func stale(dir, name, built string) error {
 // Fresh is Stale for the package that carries a page's scripts, which calls
 // it as it loads them: sources is the page's tsconfig folder from the root
 // of the module, and built the hash stamp wrote. In a test binary it finds
-// the module's root from where this file was compiled, so a test of any
-// package that loads the scripts, itself or through another package, fails
-// on scripts older than their sources. Outside a test it checks nothing: a
+// the module's root with packfs.Checkout, so a test of any package that
+// loads the scripts, itself or through another package, fails on scripts
+// older than their sources. Outside a test it checks nothing: a
 // released binary carries no sources.
 func Fresh(sources, built string) error {
 	if !testing.Testing() {
 		return nil
 	}
-	root, ok := checkout()
+	root, ok := packfs.Checkout()
 	if !ok {
 		return nil
 	}
 	return stale(filepath.Join(root, filepath.FromSlash(sources)), sources, built)
-}
-
-// checkout is the root of the module this test binary was built from: from
-// the path this file was compiled at, or under -trimpath from the folder
-// the test runs in. It is not found when neither is in the checkout, as in
-// a test binary that runs itself as the command in a temporary folder
-// after -trimpath; the first run of that binary, in its package's folder,
-// checked the scripts already.
-func checkout() (string, bool) {
-	var from []string
-	if _, file, _, ok := runtime.Caller(0); ok && filepath.IsAbs(file) {
-		from = append(from, filepath.Dir(file))
-	}
-	if here, err := os.Getwd(); err == nil {
-		from = append(from, here)
-	}
-	for _, dir := range from {
-		if root, err := ModuleRoot(dir); err == nil {
-			return root, true
-		}
-	}
-	return "", false
-}
-
-// ModuleRoot is the folder of the go.mod that holds dir.
-func ModuleRoot(dir string) (string, error) {
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	for d := dir; ; d = filepath.Dir(d) {
-		if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
-			return d, nil
-		}
-		if filepath.Dir(d) == d {
-			return "", fmt.Errorf("no go.mod holds %s", dir)
-		}
-	}
 }

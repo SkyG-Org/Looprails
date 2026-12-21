@@ -8,8 +8,10 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
+	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 )
 
 // The page's scripts are not built in a fresh clone: run "go generate ./..."
@@ -20,18 +22,21 @@ import (
 // no prose, so its name says the command. ts_gen.go declares it, with
 // builtDir, where the scripts are, and builtFrom, the hash of their sources,
 // which loadAssets holds them to in a test binary (tsbuild.Fresh), so a test
-// of any package that imports render fails on stale scripts.
+// that draws a page, or reads its assets, fails on stale scripts.
 //
 //go:generate tsc -p ../ts/expert
-//go:generate go run ../ts/stamp ../ts/expert
+//go:generate go run ../ts/stamp ../ts/expert assets/css assets/vendor
 var _ = run_go_generate_in_looprail_first
 
 // assetFiles are the template, styles and scripts of the page, in assets/:
-// the compiled TypeScript in builtDir, and the scripts vendored as
-// released in assets/vendor/.
-//
-//go:embed assets
-var assetFiles embed.FS
+// the compiled TypeScript in builtDir, the styles and the scripts vendored
+// as released in assets/vendor/, which the package embeds as one pack
+// (builtPack) and reads on first use, and the templates and the icon as
+// they are.
+var assetFiles = packfs.Over(plainAssets, builtPack)
+
+//go:embed assets/*.*
+var plainAssets embed.FS
 
 // vendorScripts are the vendored scripts, which the page carries first:
 // markdown.js, compiled from ../ts/common/markdown.ts, wraps markdown-it.
@@ -107,10 +112,16 @@ var (
 	simpleStyles = []string{"live-modal.css", "live-requests.css", "live-confirm.css", "live-ask.css", "live-grid.css", "live-migrate.css", "live-outputs.css", "live-operator.css", "live-signal.css"}
 )
 
-var pageAssets = loadAssets()
+// pageAssets are the page's assets, read and joined on first use, so a
+// command that draws no page never pays for them. In a test binary it
+// holds the compiled scripts to their sources first (tsbuild.Fresh).
+var pageAssets = sync.OnceValue(loadAssets)
 
 func loadAssets() assets {
 	if err := tsbuild.Fresh(builtSources, builtFrom); err != nil {
+		panic("render: " + err.Error())
+	}
+	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
 		panic("render: " + err.Error())
 	}
 	read := func(name string) string {
@@ -161,7 +172,7 @@ func loadAssets() assets {
 		JS:        join(in("vendor", vendorScripts)) + "\n" + join(js(pageScripts)),
 		ThemeJS:   read(js([]string{"theme-head.js"})[0]),
 		LiveCSS:   join(in("css", liveNames(styles, "live.css"))),
-		LiveJS:    runIconsJS + join(js(liveNames(slices.Collect(maps.Keys(scripts)), liveHead...))),
+		LiveJS:    runIconsJS() + join(js(liveNames(slices.Collect(maps.Keys(scripts)), liveHead...))),
 		StateCSS:  join(in("css", stateStyles)),
 		StateJS:   join(js(stateScripts)),
 		JSONCSS:   read("assets/css/json.css"),

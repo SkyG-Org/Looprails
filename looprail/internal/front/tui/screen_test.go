@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/attach"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/content"
@@ -238,6 +239,32 @@ func TestMarkdownDrawsWithoutItsMarks(t *testing.T) {
 	got := plain(Markdown("# Plan\n\nSome **bold** words, and more words than one line of twenty holds.", 20))
 	if !strings.Contains(got, "bold") || strings.Contains(got, "**") || !strings.Contains(got, "\n") {
 		t.Errorf("Markdown drew %q", got)
+	}
+}
+
+// Markdown draws the same text again in another colour profile, with the
+// same look: a drawing holds its profile's escape codes.
+func TestMarkdownDrawsInEachColourProfile(t *testing.T) {
+	const text = "Some **bold** words."
+	lookUnder(t, termenv.TrueColor, true, false)
+	trueColour := Markdown(text, 40)
+	lookUnder(t, termenv.ANSI, true, false)
+	sixteen := Markdown(text, 40)
+	if trueColour == sixteen {
+		t.Errorf("Markdown drew the same in true colour and in sixteen colours: %q", sixteen)
+	}
+	if strings.Contains(sixteen, "38;2;") {
+		t.Errorf("in sixteen colours Markdown drew a true colour: %q", sixteen)
+	}
+}
+
+// Markdown resolves backslash escapes and references in text, as an HTML
+// renderer does, and leaves them in code as they are.
+func TestMarkdownResolvesEscapesAndReferences(t *testing.T) {
+	got := plain(Markdown("a \\*star\\_ &amp; &lt;b&gt; &#35; \\&amp; `\\* &amp;`\nnext\\\nline", 60))
+	want := "a *star_ & <b> # &amp; \\* &amp; next\n  line"
+	if strings.TrimSpace(got) != want {
+		t.Errorf("Markdown drew %q, want %q", strings.TrimSpace(got), want)
 	}
 }
 

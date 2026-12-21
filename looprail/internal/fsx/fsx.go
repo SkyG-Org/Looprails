@@ -7,6 +7,7 @@
 package fsx
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -51,6 +52,15 @@ func Replace(path string, data []byte, opts Options) error {
 		return err
 	}
 	return nil
+}
+
+// ReplaceChanged is Replace, at mode, unless path holds data already: a
+// generator's output a build reads keeps its time when it is the same.
+func ReplaceChanged(path string, data []byte, mode fs.FileMode) error {
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	return Replace(path, data, Options{Mode: mode})
 }
 
 // CreateTemp writes data to a new temp file in dir named .<base>.*.tmp, at

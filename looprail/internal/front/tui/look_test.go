@@ -11,7 +11,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
@@ -297,16 +296,16 @@ func TestEmojiOnlyOnATerminal(t *testing.T) {
 	}
 }
 
-// On a light background a question's Markdown is drawn in glamour's light
-// style, so its text is dark, and the inputs form paints no line of its
+// On a light background a question's Markdown is drawn in its light
+// look, so its text is dark, and the inputs form paints no line of its
 // own, as textarea's default paints the cursor's line black.
 func TestALightTerminalGetsDarkText(t *testing.T) {
 	lookUnder(t, termenv.TrueColor, false, false)
-	if got := markdownStyle(); got != styles.LightStyle {
+	if got := markdownStyle(); got != markdownLight {
 		t.Errorf("on a light background the Markdown style is %s", got)
 	}
 	lookUnder(t, termenv.TrueColor, true, false)
-	if got := markdownStyle(); got != styles.DarkStyle {
+	if got := markdownStyle(); got != markdownDark {
 		t.Errorf("on a dark background the Markdown style is %s", got)
 	}
 	focused, blurred := areaStyles()

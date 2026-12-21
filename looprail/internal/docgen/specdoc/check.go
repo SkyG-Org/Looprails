@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
@@ -55,18 +57,23 @@ func (e example) load() (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
+	return dir, e.loadIn(dir)
+}
+
+// loadIn loads e with its files written to dir.
+func (e example) loadIn(dir string) error {
 	for name, text := range e.Files {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return "", err
+			return err
 		}
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			return "", err
+			return err
 		}
 	}
 	if e.Missing != "" {
 		_, err := spec.Load(filepath.Join(dir, e.Missing))
-		return dir, err
+		return err
 	}
 	name := "looprail.toml"
 	if e.JSON {
@@ -76,8 +83,12 @@ func (e example) load() (string, error) {
 	if err == nil {
 		err = f.LoadRuns(dir)
 	}
-	return dir, err
+	return err
 }
+
+// unwritten is the folder exampleErrors loads an example with no files in,
+// which it never makes: such an example reads nothing that is there.
+var unwritten = filepath.Join(string(filepath.Separator), "looprail-spec-example")
 
 const (
 	systemError = "<the system's error>"
@@ -119,6 +130,69 @@ func brokenRules(err error) []string {
 		}
 	}
 	return ids
+}
+
+// checkedExamples is checkExamples once the kinds, providers and rule
+// groups are each described.
+func checkedExamples(exs []example) (map[string]string, error) {
+	if err := described("kind", spec.Kinds, kindDescs); err != nil {
+		return nil, err
+	}
+	if err := described("provider", spec.Providers, providerDescs); err != nil {
+		return nil, err
+	}
+	var groups []string
+	for _, g := range rules.Groups {
+		groups = append(groups, g.ID)
+	}
+	if err := described("rule group", groups, groupDescs); err != nil {
+		return nil, err
+	}
+	return checkExamples(exs)
+}
+
+// exampleErrors is what checkExamples returns for examples that pass it:
+// the error of each example that should fail, loading only those, side by
+// side.
+func exampleErrors(examples []example) (map[string]string, error) {
+	msgs := make([]string, len(examples))
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for i := range next {
+				msgs[i] = exampleError(examples[i])
+			}
+		})
+	}
+	for i, e := range examples {
+		if !e.Valid() {
+			next <- i
+		}
+	}
+	close(next)
+	wg.Wait()
+	got := map[string]string{}
+	for i, msg := range msgs {
+		if msg != "" {
+			got[examples[i].Name] = msg
+		}
+	}
+	return got, nil
+}
+
+// exampleError is the error e fails with, as checkExamples words it.
+func exampleError(e example) string {
+	dir, err := unwritten, error(nil)
+	if len(e.Files) == 0 && e.Missing == "" {
+		err = e.loadIn(dir)
+	} else {
+		dir, err = e.load()
+	}
+	if err == nil {
+		return ""
+	}
+	return normalize(strings.ReplaceAll(err.Error(), dir+string(filepath.Separator), ""))
 }
 
 func checkExamples(examples []example) (map[string]string, error) {

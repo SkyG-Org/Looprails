@@ -88,14 +88,15 @@ package simple
 
 import (
 	"bytes"
-	"embed"
 	"html/template"
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
+	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 )
 
 // The page's scripts are not built in a fresh clone: run "go generate ./..."
@@ -108,11 +109,15 @@ import (
 // which pageScript holds them to in a test binary (tsbuild.Fresh).
 //
 //go:generate tsc -p ../../ts/simple
-//go:generate go run ../../ts/stamp ../../ts/simple
+//go:generate go run ../../ts/stamp -shared common ../../ts/simple assets/page.css assets/page.html.tmpl
 var _ = run_go_generate_in_looprail_first
 
-//go:embed assets
-var assets embed.FS
+// assets are the page's template, styles and compiled scripts, in
+// builtDir, which the package embeds as one pack (builtPack) and reads on
+// first use. The shared modules it compiles into builtDir/common are not
+// in the pack: the page carries render's copy of them (render.SharedScript),
+// which the same sources compile to.
+var assets = packfs.Open(builtPack)
 
 // scripts are the compiled scripts the page carries, in order, under
 // builtDir: the shared modules, then the Expert page's scripts that
@@ -146,9 +151,12 @@ func pageScript() string {
 	if err := tsbuild.Fresh(builtSources, builtFrom); err != nil {
 		panic("simple: " + err.Error())
 	}
+	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
+		panic("simple: " + err.Error())
+	}
 	var parts []string
 	for _, name := range common {
-		parts = append(parts, built(name))
+		parts = append(parts, render.SharedScript(name))
 	}
 	parts = append(parts, render.SimpleScript())
 	for _, name := range scripts {
@@ -157,10 +165,14 @@ func pageScript() string {
 	return strings.Join(parts, "\n")
 }
 
+// pageCSS, pageJS and tmpl are read and parsed on first use, so a command
+// that draws no page never pays for them.
 var (
-	pageCSS = template.CSS(read("page.css"))
-	pageJS  = template.JS(pageScript())
-	tmpl    = template.Must(template.New("page.html.tmpl").Funcs(template.FuncMap{"plain": plain, "md": md, "mdInline": mdInline, "tag": lineTag, "fold": foldOf, "selector": render.ViewSelector, "icon": icon, "pill": func(st string) [2]string { return pillOf[st] }}).Parse(read("page.html.tmpl")))
+	pageCSS = sync.OnceValue(func() template.CSS { return template.CSS(read("page.css")) })
+	pageJS  = sync.OnceValue(func() template.JS { return template.JS(pageScript()) })
+	tmpl    = sync.OnceValue(func() *template.Template {
+		return template.Must(template.New("page.html.tmpl").Funcs(template.FuncMap{"plain": plain, "md": md, "mdInline": mdInline, "tag": lineTag, "fold": foldOf, "selector": render.ViewSelector, "icon": icon, "pill": func(st string) [2]string { return pillOf[st] }}).Parse(read("page.html.tmpl")))
+	})
 )
 
 // doc is what the page's template draws.
@@ -177,7 +189,7 @@ type doc struct {
 // Page renders the whole page of v.
 func Page(v View) ([]byte, error) {
 	var b bytes.Buffer
-	err := tmpl.Execute(&b, doc{View: v, Tokens: render.Tokens(), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), LiveCSS: render.SimpleStyle(), CSS: pageCSS, JS: pageJS, ThemeHead: render.ThemeHead(), Sprite: render.Sprite()})
+	err := tmpl().Execute(&b, doc{View: v, Tokens: render.Tokens(), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), LiveCSS: render.SimpleStyle(), CSS: pageCSS(), JS: pageJS(), ThemeHead: render.ThemeHead(), Sprite: render.Sprite()})
 	return b.Bytes(), err
 }
 
@@ -229,7 +241,7 @@ func UpdateOf(v View) (Update, error) {
 	d := doc{View: v}
 	for _, name := range Parts {
 		var b bytes.Buffer
-		if err := tmpl.ExecuteTemplate(&b, name, d); err != nil {
+		if err := tmpl().ExecuteTemplate(&b, name, d); err != nil {
 			return Update{}, err
 		}
 		u.Parts[name] = untimed(b.String())
@@ -263,8 +275,10 @@ func (v View) LiveKey() string {
 
 // runningClock is a running clock as the templates draw it, its time between
 // its tags.
-var runningClock = regexp.MustCompile(`(<time class="tk"[^>]* data-since="[^"]+"[^>]*>)[^<]*(</time>)`)
+var runningClock = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(<time class="tk"[^>]* data-since="[^"]+"[^>]*>)[^<]*(</time>)`)
+})
 
 // untimed is the HTML of a part with the time of each running clock left
 // out, which the page's script writes as it counts on.
-func untimed(html string) string { return runningClock.ReplaceAllString(html, "$1$2") }
+func untimed(html string) string { return runningClock().ReplaceAllString(html, "$1$2") }

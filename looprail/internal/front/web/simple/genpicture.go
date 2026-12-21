@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/gen"
@@ -323,7 +324,7 @@ func (d *genDraw) fact(p *Picture, f *gen.Focus) {
 	}
 }
 
-var digits = regexp.MustCompile(`\d+`)
+var digits = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d+`) })
 
 // bigParts splits a value into its numbers and its units, which a fact
 // draws small; a clock that counts on is one part, which the page's
@@ -334,7 +335,7 @@ func bigParts(s string, c *Clock) []BigPart {
 	}
 	var out []BigPart
 	from := 0
-	for _, loc := range digits.FindAllStringIndex(s, -1) {
+	for _, loc := range digits().FindAllStringIndex(s, -1) {
 		if u := strings.TrimSpace(s[from:loc[0]]); u != "" {
 			out = append(out, BigPart{Text: u, Unit: true})
 		}

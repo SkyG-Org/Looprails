@@ -35,7 +35,18 @@ Each file is a script, not a module, and puts what it exports in a namespace und
 
 ## How a page carries its scripts
 
-`tsc` writes each page's files under its Go package, in the `outDir` of the page's `tsconfig.json`, `assets/gen/`, which Git ignores, with the paths they have under `ts/`. Each package embeds the whole of its `assets/`. The tsconfig is the one place that names the folder: `stamp` writes it into the package as `builtDir`, and `load.js` reads it.
+`tsc` writes each page's files under its Go package, in the `outDir` of the page's `tsconfig.json`, `assets/gen/`, which Git ignores, with the paths they have under `ts/`. The tsconfig is the one place that names the folder: `stamp` writes it into the package as `builtDir`, and `load.js` reads it.
+
+Each package embeds its scripts as one pack, which `stamp` writes (below) and `internal/packfs` serves beside the files embedded as they are, decoding it on first use. `render` packs `assets/css/` and `assets/vendor/` too, and keeps its templates and icon as they are. `web/simple` packs `assets/page.css` and `assets/page.html.tmpl` too. Text compresses far better as one stream, so the binary carries about a fifth of their bytes.
+
+`web/simple` leaves its compiled `common/` out of its pack: it carries `render`'s copy of those modules, through `render.SharedScript`, so the binary holds them once. `TestThePageCarriesTheSharedModulesItCompiles` fails when the two pages compile them to other code, as with other compiler options.
+
+Both tsconfigs set `removeComments`, so the compiled scripts carry no comments. A test finds a script on a page by its compiled text, not by a comment.
+
+Two things are left out on purpose:
+
+- The scripts are not minified. The dev shell and the nix builds hold no minifier, and the pack's compression already takes most of the gain. Stripping the whitespace of the Expert page's compiled scripts takes their gzipped size from 204 KB to 180 KB, so a minifier would add a build tool to save about 25 KB of the binary.
+- The bundles are joined on first use, not in `go generate`. The Expert page and the Simple page both carry `vendor/markdown-it.min.js`. Joining them ahead would put it in the pack twice, since it is longer than gzip's 32 KB window, and add its 45 KB, gzipped, to the binary.
 
 - The Expert page: `loadAssets` in `render/design.go` names its scripts by base name, in `pageScripts`, `stateScripts` and `theme-head.js`, and joins them in that order. It reads each from `builtDir`, and from nowhere else. The live set is `live.js`, then `live-answer.js`, which the scripts that answer a request read as they load (`liveHead`), then every other `live*.js` by base name, which `TestTheLiveScriptsLoadInTheirOrder` holds. Two compiled scripts of one base name panic.
 - The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
@@ -71,20 +82,24 @@ The Simple page's own script only swaps in the HTML the server draws, so the hel
 
 ## Building
 
-Run this in `looprail/`, once in a fresh clone and again after a change to a `.ts` file:
+Run this in `looprail/`, once in a fresh clone and again after a change to a `.ts` file or to a file a page packs:
 
 ```sh
 go generate ./...
 ```
 
-Each page's package has two `//go:generate` lines: `tsc -p ../ts/<page>`, then `go run ../ts/stamp ../ts/<page>`. The stamp reads the page's `tsconfig.json`, removes each compiled script of its `outDir` whose `.ts` is gone, and writes `ts_gen.go`, which Git ignores. It declares four constants:
+`stamp` takes `-shared <folder>` before the tsconfig folder, which leaves that folder of the `outDir` out of the pack, as `web/simple` leaves `common`.
+
+Each page's package has two `//go:generate` lines: `tsc -p ../ts/<page>`, then `go run ../ts/stamp ../ts/<page>`, followed by the package's files it packs. The stamp reads the page's `tsconfig.json` and removes each compiled script of its `outDir` whose `.ts` is gone. It writes the scripts and those files as one pack, `scripts.pack` in the `outDir`, and `ts_gen.go`, which Git ignores. `ts_gen.go` declares four constants, then `builtPack`, the pack it embeds, with `builtPacked` and `builtPackage`, what the pack holds and where:
 
 - `run_go_generate_in_looprail_first`, which the package refers to, so a `go build` before `go generate` fails with `undefined: run_go_generate_in_looprail_first`. An undefined symbol carries no prose, so its name says the command; the comments above the `//go:generate` lines, and the panic of a script that is not built, say `the page's scripts are not built: run "go generate ./..." in looprail/ (or looprail-dev gen)`.
 - `builtDir`, the `outDir` from the package's folder, where the package reads its scripts.
 - `builtSources`, the page's tsconfig folder from the root of the module.
 - `builtFrom`, the hash of the `tsconfig.json` and the `.ts` files it compiles (`tsbuild.Hash`).
 
-In a test binary, `render` and `web/simple` recompute `builtFrom` as they load their scripts, at package init (`tsbuild.Fresh`). They read the sources at `builtSources` in the checkout the binary was compiled in, wherever it runs, and panic with the words above when the sources changed since the build. A test of any package that imports either fails before it runs, so no test runs on stale scripts. Such packages include `parity`, `cli` and `sitegen/sitetest`, which also read the compiled files on disk. A released binary carries no sources and checks nothing.
+In a test binary, `render` and `web/simple` recompute `builtFrom` as they first load their scripts (`tsbuild.Fresh`), and pack again what of `builtPacked` lies outside `builtDir` to compare it with those files of `builtPack` (`packfs.Fresh` with `tsbuild.Written`). The compiled scripts are held only to their sources: a `go generate` running beside the tests, as a check does, rewrites them in place.
+
+They read the sources at `builtSources` and the package's files in the checkout the binary was compiled in, wherever it runs. They panic, saying to run `go generate`, when either changed since the build, so no test that draws a page runs on stale scripts or styles. Such tests include those of `parity`, `cli` and `sitegen/sitetest`, which also read the compiled files on disk. A released binary carries no sources and checks nothing.
 
 `looprail-dev` runs `go generate ./...` before every command that compiles Go, in the checkout or in the staged copy a check makes. The nix packages run it before they build, with `typescript` from nixpkgs, and CI runs it before `go list` and `go test`. Nothing reaches the network.
 

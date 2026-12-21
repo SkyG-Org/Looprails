@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Head is the identity line of the page's header, as the Expert page's
@@ -28,7 +29,7 @@ type PathChip struct {
 }
 
 // runHash is the hash a run folder's name ends with.
-var runHash = regexp.MustCompile(`-([0-9a-f]{12})$`)
+var runHash = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`-([0-9a-f]{12})$`) })
 
 // runID is the run's id, from its folder dir: the hash its name ends with,
 // else the whole name, as looprail.chips.runId in
@@ -39,7 +40,7 @@ func runID(dir string) string {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}
-	if m := runHash.FindStringSubmatch(name); m != nil {
+	if m := runHash().FindStringSubmatch(name); m != nil {
 		return m[1]
 	}
 	return name

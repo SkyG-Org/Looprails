@@ -6,11 +6,13 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	goldparser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
@@ -38,7 +40,9 @@ func mdInline(s string) template.HTML {
 }
 
 // parser reads Markdown for plainLines, as prosed does.
-var parser = goldmark.New(goldmark.WithExtensions(extension.Strikethrough, extension.Linkify, extension.Table, extension.TaskList)).Parser()
+var parser = sync.OnceValue(func() goldparser.Parser {
+	return goldmark.New(goldmark.WithExtensions(extension.Strikethrough, extension.Linkify, extension.Table, extension.TaskList)).Parser()
+})
 
 // angles turns the angle brackets of a plain line into angle quotes, so no
 // line reads as a tag although the text wrote "\<b>" or "&lt;b&gt;".
@@ -59,7 +63,7 @@ func plainLines(s string) []string {
 		}
 		b.Reset()
 	}
-	_ = ast.Walk(parser.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(parser().Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		switch n := n.(type) {
 		case *ast.Text:
 			if entering {
@@ -129,16 +133,16 @@ func rawShown(n *ast.RawHTML, src []byte) bool {
 	switch {
 	case strings.HasPrefix(raw, "<!--"):
 		return false
-	case anchor.MatchString(raw) && rawOf(n.NextSibling(), src) == "</a>":
+	case anchor().MatchString(raw) && rawOf(n.NextSibling(), src) == "</a>":
 		return false
-	case raw == "</a>" && anchor.MatchString(rawOf(n.PreviousSibling(), src)):
+	case raw == "</a>" && anchor().MatchString(rawOf(n.PreviousSibling(), src)):
 		return false
 	}
 	return true
 }
 
 // anchor is the opening tag of an <a id> anchor, as lrinfo.MD reads it.
-var anchor = regexp.MustCompile(`^<a id="([^"]+)">$`)
+var anchor = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^<a id="([^"]+)">$`) })
 
 // rawOf is the raw HTML of a node, or "" for a node of any other kind.
 func rawOf(n ast.Node, src []byte) string {

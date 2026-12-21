@@ -272,7 +272,7 @@ func newDoc(f *spec.File) *doc {
 }
 
 func pageDoc(title string) *doc {
-	return &doc{CSS: template.CSS(pageAssets.CSS), JS: template.JS(pageAssets.JS), ThemeJS: template.JS(pageAssets.ThemeJS), Title: title}
+	return &doc{CSS: template.CSS(pageAssets().CSS), JS: template.JS(pageAssets().JS), ThemeJS: template.JS(pageAssets().ThemeJS), Title: title}
 }
 
 // liveTitle is the live page's title until the run's design names its
@@ -282,7 +282,7 @@ const liveTitle = "run"
 func newLiveDoc() *doc {
 	out := pageDoc(liveTitle)
 	out.Live = true
-	out.LiveCSS, out.LiveJS = template.CSS(pageAssets.LiveCSS), template.JS(pageAssets.LiveJS)
+	out.LiveCSS, out.LiveJS = template.CSS(pageAssets().LiveCSS), template.JS(pageAssets().LiveJS)
 	return out
 }
 
@@ -403,6 +403,11 @@ func (b *builder) id(base string) string {
 	return id
 }
 
+// looprail builds the unit of f, and that of each looprail it runs, again
+// for each step that runs it: a child's cards carry the ids, crumbs and
+// inputs of the step that runs it, so no two of its drawings are the same,
+// and none is shared. That is most of a folder's page: of the 6.6 MB of
+// .agents/looprails, 4.7 MB are children drawn inside their parents.
 func (b *builder) looprail(f *spec.File, prefix, path string, crumbs []link) *unit {
 	b.looprails++
 	sc := newScope(f, "w"+strconv.Itoa(b.looprails), crumbs)

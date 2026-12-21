@@ -11,6 +11,21 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
 
+// builtScript is the compiled script of the base name name, as the pages
+// carry it.
+func builtScript(t *testing.T, name string) string {
+	t.Helper()
+	p, ok := scriptPaths()[name]
+	if !ok {
+		t.Fatalf("%s is not in %s", name, builtDir)
+	}
+	b, err := assetFiles.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func livePage(t *testing.T) string {
 	t.Helper()
 	page, err := Live("")
@@ -29,7 +44,7 @@ func TestLivePage(t *testing.T) {
 		`<div id="runbar" class="runbar" data-el="run-bar" role="status" aria-live="polite">`,
 		`<section id="requests" class="requests" data-el="requests" aria-label="What the run asks" hidden></section>`,
 		`<header class="top blend c-slots c-inputs c-now" data-el="header">`, `<section class="railhost" data-el="line"`, `<div class="build-version" data-el="version">`,
-		`Served by looprail run --web`, pageAssets.LiveCSS, pageAssets.LiveJS,
+		`Served by looprail run --web`, pageAssets().LiveCSS, pageAssets().LiveJS,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the live page has no %.80s", want)
@@ -85,7 +100,7 @@ func TestLiveServedPageSwitchesToTheSimplePage(t *testing.T) {
 
 func TestStaticPageIsNotLive(t *testing.T) {
 	for name, page := range map[string]string{"file": filePage(t), "folder": folderPage(t)} {
-		for _, gone := range []string{pageAssets.LiveJS, pageAssets.LiveCSS, `id="runbar"`, `id="requests"`, "runchips", "runtitle", "EventSource", "--web", `data-to="simple"`, `data-part=`} {
+		for _, gone := range []string{pageAssets().LiveJS, pageAssets().LiveCSS, `id="runbar"`, `id="requests"`, "runchips", "runtitle", "EventSource", "--web", `data-to="simple"`, `data-part=`} {
 			if strings.Contains(page, gone) {
 				t.Errorf("the static %s page has %.80s", name, gone)
 			}

@@ -3,6 +3,7 @@ package jq
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,39 @@ func TestStrptimeReadsNoTimeZone(t *testing.T) {
 		time.Local = zone
 		if out, err := f.Run(context.Background(), []byte("null")); err != nil || string(out) != `"2020-06-01T12:00:00Z"` {
 			t.Errorf("in %s: %s, %v; want 2020-06-01T12:00:00Z", zone, out, err)
+		}
+	}
+}
+
+// A filter compiles once: loading's compile serves the run, and runs side
+// by side share it, each with its own input.
+func TestAFilterCompilesOnceAndRunsSideBySide(t *testing.T) {
+	text := ".n * 2 | . + 1"
+	first, err := Compile(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Compile(text); err != nil || again != first {
+		t.Fatalf("a second compile of the same filter gave %p, %v, want %p", again, err, first)
+	}
+	results := make(chan string, 8)
+	for i := range 8 {
+		go func() {
+			out, err := first.Run(context.Background(), []byte(`{"n":`+strconv.Itoa(i)+`}`))
+			if err != nil {
+				results <- err.Error()
+				return
+			}
+			results <- strconv.Itoa(i) + "=" + strings.TrimSpace(string(out))
+		}()
+	}
+	got := map[string]bool{}
+	for range 8 {
+		got[<-results] = true
+	}
+	for i := range 8 {
+		if want := strconv.Itoa(i) + "=" + strconv.Itoa(i*2+1); !got[want] {
+			t.Errorf("no run gave %s: %v", want, got)
 		}
 	}
 }

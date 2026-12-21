@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // The ownership marker is a comment line that names the checksum of what
@@ -17,7 +18,9 @@ import (
 // a comment, JSON, is listed in the manifest instead.
 const markerTag = "looprail-install: "
 
-var markerLine = regexp.MustCompile(`^[ \t]*(?:<!--|//|#)[ \t]*looprail-install: (sha256:[0-9a-f]{64})[ \t]*(?:-->)?[ \t]*\r?$`)
+var markerLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[ \t]*(?:<!--|//|#)[ \t]*looprail-install: (sha256:[0-9a-f]{64})[ \t]*(?:-->)?[ \t]*\r?$`)
+})
 
 // checksum is the sha256 of b, as a marker names it.
 func checksum(b []byte) string {
@@ -60,7 +63,7 @@ func markerText(name, sum string) string {
 // b has none.
 func readMarker(b []byte) string {
 	for line := range strings.SplitSeq(string(b), "\n") {
-		if m := markerLine.FindStringSubmatch(line); m != nil {
+		if m := markerLine().FindStringSubmatch(line); m != nil {
 			return m[1]
 		}
 	}
@@ -75,7 +78,7 @@ func stripMarker(b []byte) []byte {
 	lines := strings.SplitAfter(string(b), "\n")
 	var out strings.Builder
 	for _, line := range lines {
-		if markerLine.MatchString(strings.TrimSuffix(line, "\n")) {
+		if markerLine().MatchString(strings.TrimSuffix(line, "\n")) {
 			continue
 		}
 		out.WriteString(line)

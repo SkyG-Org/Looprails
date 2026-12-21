@@ -124,7 +124,7 @@ func fieldUses(keys []toml.Key) []placeUse {
 	var out []placeUse
 	seen := map[string]bool{}
 	for _, k := range keys {
-		for _, u := range keyPlaces(k) {
+		for _, u := range keyPlacesOf(k) {
 			if !seen[u.field] {
 				seen[u.field] = true
 				out = append(out, u)

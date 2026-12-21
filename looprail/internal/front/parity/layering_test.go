@@ -362,6 +362,7 @@ var importRules = []importRule{
 	{"front/progress", "imports nothing under internal/run/", "run/rundir", under("run")},
 	{"harnessauth", "imports nothing under internal/run/ or internal/front/", "front/model", under("run", "front")},
 	{"procpty", "imports nothing of looprail", "feature", ofLooprail},
+	{"packfs", "imports nothing of looprail", "feature", ofLooprail},
 }
 
 // ruleViolations is each package of the module a rule's package reaches
