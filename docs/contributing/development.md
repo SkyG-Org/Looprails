@@ -90,7 +90,7 @@ A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `20
 - There is no release counter: a version without `-dev` is stable, and only a release is stamped with one.
 - The default `looprail` package carries the `-dev` form, passed with `-X main.version`. A plain `go build` stays `dev`.
 - `looprail-release` (`nix/packages/looprail-release.nix`) builds the static binary of each target in `nix/packages/release-targets.json`, stamped with the stable form, and their `SHA256SUMS`. The release attaches its output, and the site's page and `install.sh` download it from the latest release, as [The website](site.md) says.
-- Telemetry stays off for `dev`, a `-dev` version and one ending in `-dirty`.
+- Telemetry stays off for `dev` and a `-dev` version. A stable version ending in `-dirty` sends, and reports that whole version; the update check still skips it.
 - Don't hardcode a version anywhere.
 
 ### The Python package

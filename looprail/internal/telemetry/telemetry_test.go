@@ -137,7 +137,7 @@ func TestSwitches(t *testing.T) {
 		{"on", func(*testing.T) {}, telemetry.SwitchDefault},
 		{"version dev", version("dev"), telemetry.SwitchVersion},
 		{"version empty", version(""), telemetry.SwitchVersion},
-		{"version dirty", version(telemetrytest.Version + "-dirty"), telemetry.SwitchVersion},
+		{"version dirty", version(telemetrytest.Version + "-dirty"), telemetry.SwitchDefault},
 		{"version dev build", version("2026.1.1-dev+0000000"), telemetry.SwitchVersion},
 		{"version dev build dirty", version("2026.1.1-dev+0000000-dirty"), telemetry.SwitchVersion},
 		{"env off", setenv(telemetry.EnvTelemetry, "off"), telemetry.SwitchEnv},
