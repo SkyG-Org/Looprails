@@ -4,6 +4,12 @@
 # load moves. docs/contributing/benchmarks.md gives the noise measured
 # behind each value.
 #
+# machine_metrics are those whose value depends on the machine as well as
+# the binary: the gate holds them to the profile LOOPRAIL_BENCH_PROFILE names
+# in baseline.json, or by default to the merge-base build measured beside
+# the checkout's own. The others are the same on every machine.
+machine_metrics = ["instructions", "rss", "wall", "cpu"]
+
 # Each is about twice the largest spread of ten medians measured on a
 # loaded 32-CPU machine: instructions 2.9%, rss 4.2%, out_bytes and
 # run_bytes 0.3%, size none.
@@ -21,6 +27,29 @@ run_bytes = 0.01
 # collector runs once more or not, so its median moves by 14%.
 [bench.validate-big.default]
 instructions = 0.20
+
+# A run's --std stream holds a limits event each time the slots in use
+# change, and how many it sends depends on how the items' ends interleave,
+# which load moves: run-logs sends 29 or 30 lines, 51 bytes apart, 1.1% of
+# its stream. false leaves out_bytes ungated for the runs; run_bytes, whose
+# logs the item output dominates, is the same on every run and stays gated.
+[bench.run-chain.default]
+out_bytes = false
+
+[bench.run-chain.cross]
+out_bytes = false
+
+[bench.run-fan.default]
+out_bytes = false
+
+[bench.run-fan.cross]
+out_bytes = false
+
+[bench.run-logs.default]
+out_bytes = false
+
+[bench.run-logs.cross]
+out_bytes = false
 
 # How far a candidate binary may be above the reference on the same
 # benchmark, as a fraction of the reference's value. allowlist.toml accepts

@@ -63,7 +63,7 @@ def "test every group has its check in the registry, and every bench check a gro
 def "test the medians of hyperfine are read, and missing counters are null" [] {
   let export = {
     results: [{
-      command: x, median: 0.5, user: 0.1, system: 0.2, exit_codes: [0 0 0]
+      command: x, median: 0.5, user: 0.1, system: 0.2, measurements: [{} {} {}]
       summary: {
         instructions: { median: 24662355.0 }
         memory_peak_resident: { median: 22953984.0 }
@@ -92,6 +92,12 @@ def "test a value past its tolerance fails, naming metric, baseline, value and t
   let gain = gate [(result-of fast go { instructions: 900, rss: 100 })] $baseline $tolerances {}
   assert equal (fails $gain) []
   assert str contains ($gain | where level == note | get text | str join "\n") "under the baseline"
+}
+
+def "test a bench own false leaves its metric ungated" [] {
+  let t = $tolerances | upsert bench.fast { default: { rss: false } }
+  assert equal (tolerance $t default fast rss) null
+  assert equal (fails (gate [(result-of fast go { instructions: 1000, rss: 900 })] $baseline $t {})) []
 }
 
 def "test wall time is reported and never gated" [] {
@@ -203,13 +209,65 @@ def "test a byte count leaves out the folders it ran in and the times" [] {
 }
 
 def "test the counter diagnosis tells a strict kernel from a machine with no counter" [] {
-  assert str contains (counter-diagnosis 3 { counter: false, error: EACCES }) "perf_event_paranoid is 3; perf_event_open failed with EACCES, so the kernel refuses it"
+  assert str contains (counter-diagnosis 3 { counter: false, error: EACCES }) "perf_event_paranoid is 3; perf_event_open failed with EACCES, so the kernel refuses it at that level"
+  let seccomp = { counter: false, error: EPERM, software_counter: false, software_error: EPERM, status: { Seccomp: "2", Seccomp_filters: "3", NoNewPrivs: "1", CapEff: "0000000000000000" }, lockdown: "[none] integrity confidentiality", container: "" }
+  let text = counter-diagnosis 2 $seccomp
+  assert str contains $text "the level is not the cause: a seccomp filter refuses the call"
+  assert str contains $text "seccomp 2 with 3 filters"
+  assert str contains $text "a software counter, task-clock, fails with EPERM"
+  assert str contains (counter-diagnosis 2 ($seccomp | update status.Seccomp "0")) "no seccomp filter is set: look at an LSM"
   assert str contains (counter-diagnosis 2 { counter: false, error: ENOENT }) "no hardware counter: a VM whose PMU is not passed through"
   assert str contains (counter-diagnosis 2 { counter: true, error: "" }) "gives a counter here"
 }
 
+def "test the machine metrics come from the profile, and the rest from the committed baseline" [] {
+  let b = {
+    black_box: { go: { fast: { out_bytes: 10, rss: 1 } } }
+    profiles: { ci: { black_box: { go: { fast: { rss: 200, instructions: 3000 } } } } }
+  }
+  let mode = machine-mode $top $b ci
+  assert equal $mode.against "the ci profile of nix/dev/bench/baseline.json"
+  let eff = effective-baseline $b $mode.values [instructions rss]
+  assert equal $eff.black_box.go.fast { out_bytes: 10, rss: 200, instructions: 3000 }
+  let found = gate [(result-of fast go { rss: 240, out_bytes: 10 })] $eff $tolerances {} --machine [instructions rss] --against $mode.against --hint $mode.hint
+  assert str contains (fails $found).0 "rss is 240 B, 20.0% over the baseline 200 B in the ci profile of nix/dev/bench/baseline.json"
+  let missing = machine-mode $top $b laptop
+  assert str contains $missing.against "does not hold yet"
+  let none = effective-baseline $b (machine-mode $top $b laptop).values [instructions rss]
+  let text = fails (gate [(result-of fast go { rss: 230 })] $none $tolerances {} --machine [rss] --against $missing.against --hint $missing.hint)
+  assert str contains $text.0 "rss has no baseline in the laptop profile"
+  assert str contains $text.0 "bench baseline --from <folder> --profile laptop"
+}
+
+def "test the values of the base build stand in for the machine metrics" [] {
+  let base = base-values [(result-of fast go-merge-base { rss: 100, instructions: 900 })]
+  let eff = effective-baseline { black_box: { go: { fast: { out_bytes: 5 } } } } $base [instructions rss]
+  assert equal $eff.black_box.go.fast { out_bytes: 5, rss: 100, instructions: 900 }
+}
+
+def "test a profile is written from results files, with the median of each metric" [] {
+  let dir = ^mktemp -d -t looprail-bench-test.XXXXXX | str trim
+  let about = { commit: abc, cpus: 8, kernel: k, hyperfine: h }
+  for v in [[100 10] [300 30] [200 20]] {
+    let f = $dir | path join $"($v.0)" results.json
+    mkdir ($f | path dirname)
+    { results: [(result-of fast go { rss: $v.0, out_bytes: $v.1 })], machine: $about } | to json | save $f
+  }
+  let merged = merged-results [$dir]
+  assert equal $merged.files 3
+  assert equal $merged.results.0.metrics { rss: 200, out_bytes: 20 }
+  let b = updated-baseline { black_box: { go: { fast: { out_bytes: 7 } } } } $merged.results $merged.machine --only [rss] --profile ci
+  assert equal $b.profiles.ci.black_box.go.fast { rss: 200 }
+  assert equal $b.black_box.go.fast { out_bytes: 7 } "the committed values stay"
+  rm --recursive --force $dir
+}
+
 def main [] {
   let tests = [
+    { name: "the machine metrics come from the profile, and the rest from the committed baseline", run: { test the machine metrics come from the profile, and the rest from the committed baseline } }
+    { name: "the values of the base build stand in for the machine metrics", run: { test the values of the base build stand in for the machine metrics } }
+    { name: "a profile is written from results files, with the median of each metric", run: { test a profile is written from results files, with the median of each metric } }
+    { name: "a bench own false leaves its metric ungated", run: { test a bench own false leaves its metric ungated } }
     { name: "the counter diagnosis tells a strict kernel from a machine with no counter", run: { test the counter diagnosis tells a strict kernel from a machine with no counter } }
     { name: "a byte count leaves out the folders it ran in and the times", run: { test a byte count leaves out the folders it ran in and the times } }
     { name: "--bin pairs and words come apart, in order", run: { test --bin pairs and words come apart, in order } }

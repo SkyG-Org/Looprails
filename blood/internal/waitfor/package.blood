@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.waitfor"
+    ffi: Ffi {}
+}

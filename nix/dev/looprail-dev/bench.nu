@@ -234,7 +234,7 @@ export def hyperfine-metrics [export: record] {
   let summary = $s.summary? | default {}
   let pick = {|key| $summary | get --optional $key | get --optional median }
   let instructions = do $pick instructions
-  let runs = $s.exit_codes? | default [] | length
+  let runs = $s.measurements? | default ($s.exit_codes? | default []) | length
   {
     metrics: {
       instructions: (if $instructions == null { null } else { $instructions | math round | into int })
@@ -361,9 +361,10 @@ export def measure [top: path, benches: list, bins: list, work: path, --runs: in
 
 # The tolerance tolerances.toml gives METRIC of BENCH under SECTION, default
 # or cross: the bench's own entry, else the section's, else null, which
-# leaves the metric ungated.
+# leaves the metric ungated. A bench's own entry of false ungates it.
 export def tolerance [tolerances: record, section: string, bench: string, metric: string] {
   let own = $tolerances | get --optional bench | get --optional $bench | get --optional $section | get --optional $metric
+  if $own == false { return null }
   if $own != null { return $own }
   $tolerances | get --optional $section | get --optional $metric
 }
@@ -392,7 +393,11 @@ def finding [level: string, r: record, text: string, metric: string = ""] {
 # BASELINE holds, per impl and bench, the committed values; TOLERANCES and
 # ALLOWLIST are tolerances.toml and allowlist.toml. REQUIRE_COUNTERS makes a
 # missing instruction count fail rather than note.
-export def gate [results: list, baseline: record, tolerances: record, allowlist: record, --require-counters, --section: string = "black_box", --why: string = ""] {
+#
+# MACHINE names the metrics whose baseline depends on the machine, which
+# BASELINE holds from AGAINST, such as a profile or the merge-base build,
+# and HINT says how to get one that is missing.
+export def gate [results: list, baseline: record, tolerances: record, allowlist: record, --require-counters, --section: string = "black_box", --why: string = "", --machine: list<string> = [], --against: string = "", --hint: string = ""] {
   let pending = $allowlist.pending? | default {}
   let reference = $tolerances.cross?.reference? | default go
   let tol_file = $"($bench_dir)/tolerances.toml"
@@ -423,25 +428,27 @@ export def gate [results: list, baseline: record, tolerances: record, allowlist:
       let tol = tolerance $tolerances default $r.bench $m.metric
       if $tol == null { continue }
       let was = $base | get --optional $m.metric
+      let src = if $m.metric in $machine { $against } else { $base_file }
       if $m.value == null {
         let level = if $require_counters { "fail" } else { "note" }
         $found ++= [(finding $level $r $"($m.metric) skipped: no perf counters. ($why)" $m.metric)]
         continue
       }
       if $was == null {
-        $found ++= [(finding fail $r $"($m.metric) has no baseline in ($base_file): run looprail-dev bench baseline --update (do $update $r)." $m.metric)]
+        let how = if $m.metric in $machine { $hint } else { $"run looprail-dev bench baseline --update (do $update $r)." }
+        $found ++= [(finding fail $r $"($m.metric) has no baseline in ($src): ($how)" $m.metric)]
         continue
       }
       let limit = $was * (1 + $tol)
       if $was == 0 {
-        if $m.value > 0 { $found ++= [(finding fail $r $"($m.metric) is (show $m.metric $m.value), over the baseline 0 in ($base_file)." $m.metric)] }
+        if $m.value > 0 { $found ++= [(finding fail $r $"($m.metric) is (show $m.metric $m.value), over the baseline 0 in ($src)." $m.metric)] }
         continue
       }
       let change = ($m.value - $was) / $was
       if $m.value > $limit {
-        $found ++= [(finding fail $r $"($m.metric) is (show $m.metric $m.value), (pct $change) over the baseline (show $m.metric $was) in ($base_file), past the tolerance of (pct $tol) in ($tol_file)." $m.metric)]
+        $found ++= [(finding fail $r $"($m.metric) is (show $m.metric $m.value), (pct $change) over the baseline (show $m.metric $was) in ($src), past the tolerance of (pct $tol) in ($tol_file)." $m.metric)]
       } else if $change < (0 - $tol) {
-        $found ++= [(finding note $r $"($m.metric) is (show $m.metric $m.value), (pct (0 - $change)) under the baseline (show $m.metric $was): run looprail-dev bench baseline --update (do $update $r) to hold the gain." $m.metric)]
+        $found ++= [(finding note $r $"($m.metric) is (show $m.metric $m.value), (pct (0 - $change)) under the baseline (show $m.metric $was) in ($src)(if $m.metric in $machine { '.' } else { $': run looprail-dev bench baseline --update (do $update $r) to hold the gain.' })" $m.metric)]
       }
     }
   }
@@ -503,17 +510,38 @@ export def allowlist-problems [allowlist: record, names: list<string>] {
 }
 
 # The machine a run measured on, for its report.
-# Why the kernel gives no instruction counter, from the paranoid level and
-# the error perf_event_open gave, PROBE's {counter, error}.
+# Why the kernel gives no instruction counter, in one line, from the
+# paranoid level and PROBE, what `drive.py counters` prints: the error the
+# hardware counter gave, whether a software counter opened, and the
+# process's seccomp, no-new-privileges, capabilities, lockdown and container.
 export def counter-diagnosis [paranoid, probe: record] {
   let level = $"perf_event_paranoid is ($paranoid | default 'unreadable')"
   if $probe.counter { return $"($level), and perf_event_open gives a counter here." }
+  let st = $probe.status? | default {}
+  let evidence = [
+    $"seccomp ($st.Seccomp? | default '?') with ($st.Seccomp_filters? | default '?') filters"
+    $"NoNewPrivs ($st.NoNewPrivs? | default '?')"
+    $"CapEff ($st.CapEff? | default '?')"
+    $"lockdown ($probe.lockdown? | default 'unreadable')"
+    $"container ($probe.container? | default '' | if ($in | is-empty) { 'none seen' } else { $in })"
+    (if ($probe.software_counter? | default false) { "a software counter, task-clock, opens" } else { $"a software counter, task-clock, fails with ($probe.software_error? | default '?')" })
+  ] | str join ", "
+  let strict = ($paranoid | describe) == int and $paranoid > 2
+  let filtered = ($st.Seccomp? | default "0") == "2"
   let cause = match $probe.error {
-    "EACCES" | "EPERM" => "the kernel refuses it: set kernel.perf_event_paranoid to 2 or less"
+    "EACCES" | "EPERM" => {
+      if $strict {
+        "the kernel refuses it at that level: set kernel.perf_event_paranoid to 2 or less"
+      } else if $filtered {
+        "the level is not the cause: a seccomp filter refuses the call. Under NixOS's services.github-runners that is a SystemCallFilter without @debug, which holds perf_event_open, and SystemCallErrorNumber=EPERM, set through serviceOverrides, or a container's default seccomp profile; allow it with serviceOverrides.SystemCallFilter = [ \"perf_event_open\" ], or run the container with a profile that allows it"
+      } else {
+        "the level is not the cause, and no seccomp filter is set: look at an LSM, such as SELinux or AppArmor, or a kernel patched to refuse it at level 2"
+      }
+    }
     "ENOENT" | "EOPNOTSUPP" | "ENODEV" | "ENOSYS" => "the machine has no hardware counter: a VM whose PMU is not passed through, or a CPU the kernel has no PMU driver for"
     _ => "see the perf_event_open man page"
   }
-  $"($level); perf_event_open failed with ($probe.error), so ($cause)."
+  $"($level); perf_event_open failed with ($probe.error), so ($cause). Evidence: ($evidence)."
 }
 
 # Whether perf_event_open gives an instruction counter here, through drive.py.
@@ -559,7 +587,7 @@ export def report [results: list, findings: list, baseline: record, about: recor
   } else { [] }
   let lines = $findings | each {|f| $"- **($f.level)** ($f.text)" }
   [
-    $"Measured on ($about.cpus) CPUs, load ($about.load), perf_event_paranoid ($about.paranoid), ($about.hyperfine), commit ($about.commit). The deltas are against ($bench_dir)/baseline.json."
+    $"Measured on ($about.cpus) CPUs, load ($about.load), perf_event_paranoid ($about.paranoid), ($about.hyperfine), commit ($about.commit). The deltas are against ($bench_dir)/baseline.json(if ($about.against? | default '' | is-not-empty) { $', and those of the machine metrics against ($about.against)' } else { '' })."
     ...$load
     ""
     $head
@@ -592,9 +620,98 @@ export def require-counters [] {
   ($env.LOOPRAIL_BENCH_REQUIRE_COUNTERS? | default "" | str lowercase) in ["1" "true" "yes" "on"]
 }
 
+# The name the base build is measured under, beside the binaries given.
+export const base_impl = "go-merge-base"
+
+# LOOPRAIL_BENCH_PROFILE: the profile of baseline.json whose machine metrics
+# this machine is held to, such as ci; base, the default, for the merge-base
+# build measured beside the checkout's; none to gate no machine metric.
+export def profile-name [] {
+  $env.LOOPRAIL_BENCH_PROFILE? | default "" | str trim | if ($in | is-empty) { "base" } else { $in }
+}
+
+# Where the machine metrics' baseline comes from for PROFILE: {name, against,
+# hint, values, bin}. values holds a profile's {<impl>: {<bench>: metrics}};
+# bin is the merge-base build to measure, for base.
+export def machine-mode [top: path, baseline: record, profile: string] {
+  if $profile == none {
+    return { name: none, against: "", hint: "", values: {}, bin: null }
+  }
+  if $profile != base {
+    let values = $baseline | get --optional profiles | get --optional $profile | get --optional black_box
+    let against = if $values == null {
+      $"the ($profile) profile, which ($bench_dir)/baseline.json does not hold yet"
+    } else { $"the ($profile) profile of ($bench_dir)/baseline.json" }
+    let hint = $"record it on that machine with looprail-dev bench baseline --update --profile ($profile), or from a bench job's results with looprail-dev bench baseline --from <folder> --profile ($profile)."
+    return { name: $profile, against: $against, hint: $hint, values: ($values | default {}), bin: null }
+  }
+  let built = try { { bin: (base-bin $top), error: "" } } catch {|e| { bin: null, error: $e.msg } }
+  if $built.bin == null {
+    let against = "the merge-base build, which could not be built"
+    let hint = $"($built.error | str trim); fetch origin/main, or set LOOPRAIL_BENCH_PROFILE to a profile of ($bench_dir)/baseline.json, or to none."
+    return { name: base, against: $against, hint: $hint, values: {}, bin: null }
+  }
+  let sha = $built.bin | path dirname | path basename | str substring 0..7
+  {
+    name: base
+    against: $"the merge-base build ($sha), measured beside it on this machine"
+    hint: $"the merge-base build ($sha) did not run this benchmark."
+    values: {}
+    bin: $built.bin
+  }
+}
+
+# The Go binary of the checkout's merge-base with origin/main, built once
+# per commit into the scratch folder, from that commit's own files.
+export def base-bin [top: path] {
+  let sha = merge-base $top
+  if $sha == null { error make --unspanned { msg: "no merge-base with origin/main" } }
+  let dir = scratch-dir $top | path join bench-base $sha
+  let bin = $dir | path join looprail
+  if ($bin | path exists) { return $bin }
+  let src = $dir | path join src
+  rm --recursive --force $src
+  mkdir $src
+  let archived = ^git -C $top archive --format=tar --output ($dir | path join src.tar) $sha | complete
+  if $archived.exit_code != 0 { error make --unspanned { msg: $"git archive ($sha): ($archived.stderr)" } }
+  let unpacked = ^tar -x -f ($dir | path join src.tar) -C $src | complete
+  if $unpacked.exit_code != 0 { error make --unspanned { msg: $"tar: ($unpacked.stderr)" } }
+  print --stderr $"Building the merge-base ($sha | str substring 0..7) to compare with."
+  build-go $src ($dir | path join looprail.part)
+  mv ($dir | path join looprail.part) $bin
+  rm --recursive --force $src ($dir | path join src.tar)
+  $bin
+}
+
+# The machine metrics' values of the base build's RESULTS, as the checkout's
+# own binary's: {go: {<bench>: metrics}}.
+export def base-values [results: list] {
+  { go: ($results | where status == measured | reduce --fold {} {|r, acc| $acc | upsert $r.bench $r.metrics }) }
+}
+
+# BASELINE's black_box section with each impl and bench's METRICS taken from
+# VALUES and the rest left as committed: what the gate holds a run to.
+export def effective-baseline [baseline: record, values: record, metrics: list<string>] {
+  let portable = $baseline.black_box? | default {} | transpose impl benches | reduce --fold {} {|i, acc|
+    $acc | upsert $i.impl ($i.benches | transpose bench m | reduce --fold {} {|e, a| $a | upsert $e.bench ($e.m | reject --optional ...$metrics) })
+  }
+  mut out = $portable
+  for i in ($values | transpose impl benches) {
+    for e in ($i.benches | transpose bench m) {
+      let path = [$i.impl $e.bench] | into cell-path
+      let mine = $e.m | transpose k v | where {|x| $x.k in $metrics and $x.v != null } | reduce --fold {} {|x, a| $a | upsert $x.k $x.v }
+      $out = ($out | upsert $path ($out | get --optional $path | default {} | merge $mine))
+    }
+  }
+  $baseline | upsert black_box $out
+}
+
 # Measures and gates the benchmarks WORDS name for BINS, prints the report on
 # stderr, and returns {results, findings, machine, lines}.
-export def bench-run [top: path, words: list<string>, bins: list, --runs: int, --warmup: int, --out: path] {
+#
+# GIT is the checkout whose merge-base the base build is, which is TOP but
+# for a staged check, whose TOP is an export of the index.
+export def bench-run [top: path, words: list<string>, bins: list, --runs: int, --warmup: int, --out: path, --git: path] {
   let all = benches $top
   let chosen = select-benches $all $words
   let inputs = gate-inputs $top
@@ -602,11 +719,22 @@ export def bench-run [top: path, words: list<string>, bins: list, --runs: int, -
   if ($problems | is-not-empty) { error make --unspanned { msg: ($problems | str join "\n") } }
   let work = scratch-dir $top | path join bench
   mkdir $work
-  let results = measure $top $chosen $bins $work --runs=$runs --warmup=$warmup
-  let about = machine
+  let mode = machine-mode ($git | default $top) $inputs.baseline (profile-name)
+  let extra = if $mode.bin == null { [] } else { [{ impl: $base_impl, path: $mode.bin }] }
+  let measured = measure $top $chosen ($bins ++ $extra) $work --runs=$runs --warmup=$warmup
+  let results = $measured | where impl != $base_impl
+  let values = if $mode.bin == null { $mode.values } else { base-values ($measured | where impl == $base_impl) }
+  let machine_metrics = $inputs.tolerances.machine_metrics? | default []
+  let effective = effective-baseline $inputs.baseline $values $machine_metrics
+  let about = machine | merge { profile: $mode.name, against: $mode.against }
   let why = counter-diagnosis $about.paranoid (counter-probe $top)
-  let findings = gate $results $inputs.baseline $inputs.tolerances $inputs.allowlist --require-counters=(require-counters) --why $why
-  let lines = report $results $findings $inputs.baseline $about
+  let findings = (gate $results $effective $inputs.tolerances $inputs.allowlist --require-counters=(require-counters) --why $why
+    --machine (if $mode.name == none { [] } else { $machine_metrics }) --against $mode.against --hint $mode.hint)
+  let skipped = if $mode.name == none {
+    [{ level: note, bench: "", impl: "", metric: "", text: $"($machine_metrics | str join ', ') are not gated: LOOPRAIL_BENCH_PROFILE is none." }]
+  } else { [] }
+  let findings = $skipped ++ ($findings | where {|f| not ($mode.name == none and $f.metric in $machine_metrics and $f.text =~ 'no baseline') })
+  let lines = report $results $findings $effective $about
   print --stderr ($lines | str join "\n")
   let run = { results: $results, findings: $findings, machine: $about }
   if $out != null { write-out $out $run $lines }
@@ -629,7 +757,7 @@ export def bench-check [c: record, group: string] {
   let run = if $group == micro {
     micro-run $c.root --out $out
   } else {
-    bench-run $c.root [$group] (check-bins $c.root $tmp) --out $out
+    bench-run $c.root [$group] (check-bins $c.root $tmp) --out $out --git $c.top
   }
   $"($run.lines | str join "\n")\n" | save --raw --append $c.log
   let fails = $run.findings | where level == fail
@@ -694,19 +822,46 @@ export def micro-run [top: path, --count: int = 5, --bench: string = ".", --out:
 # BASELINE with the measured values of RESULTS put in SECTION, by impl and
 # bench. A value a result lacks, such as an instruction count on a machine
 # with no counters, keeps the one it had.
-export def updated-baseline [baseline: record, results: list, about: record, section: string = "black_box"] {
+#
+# With ONLY it writes those metrics alone, and with PROFILE it writes them
+# under profiles.<profile> instead.
+export def updated-baseline [baseline: record, results: list, about: record, section: string = "black_box", --only: list<string>, --profile: string] {
+  let prefix = if $profile == null { [$section] } else { [profiles $profile $section] }
   mut b = $baseline
   for r in ($results | where status == measured) {
-    let path = [$section $r.impl $r.bench]
+    let path = [...$prefix $r.impl $r.bench]
     let old = $b | get --optional ($path | into cell-path) | default {}
-    let new = $r.metrics | transpose k v | where v != null | reduce --fold $old {|e, acc| $acc | upsert $e.k $e.v }
-    $b = ($b | upsert ($path | into cell-path) $new)
+    let new = $r.metrics | transpose k v | where {|e| $e.v != null and ($only == null or $e.k in $only) }
+    if ($new | is-empty) { continue }
+    $b = ($b | upsert ($path | into cell-path) ($new | reduce --fold $old {|e, acc| $acc | upsert $e.k $e.v }))
   }
   let impls = $results | where status == measured | get impl | uniq
   for impl in $impls {
-    $b = ($b | upsert ([recorded $section $impl] | into cell-path) { commit: $about.commit, cpus: $about.cpus, kernel: $about.kernel, hyperfine: $about.hyperfine })
+    $b = ($b | upsert ([recorded ...$prefix $impl] | into cell-path) { commit: $about.commit, cpus: $about.cpus, kernel: $about.kernel, hyperfine: $about.hyperfine })
   }
   $b
+}
+
+# The results of the results.json files in PATHS, or below the folders
+# among them, as one result per bench and impl with the median of each
+# metric, and the number of files each came from.
+export def merged-results [paths: list<string>] {
+  let files = $paths | each {|p|
+    if ($p | path type) == dir { glob ($p | path join "**" results.json) } else { [$p] }
+  } | flatten
+  if ($files | is-empty) { error make --unspanned { msg: $"no results.json in ($paths | str join ', ')" } }
+  let all = $files | each {|f| open $f | get results | where status == measured } | flatten
+  let about = $files | each {|f| open $f | get machine } | first
+  let results = $all | group-by {|r| $"($r.bench) ($r.impl)" } | transpose key rs | each {|g|
+    let names = $g.rs | get metrics | each { columns } | flatten | uniq
+    let metrics = $names | reduce --fold {} {|m, acc|
+      let vs = $g.rs | get metrics | get --optional $m | compact
+      let mid = median-of $vs
+      $acc | insert $m (if $mid != null and ($vs | all {|v| ($v | describe) == int }) { $mid | math round | into int } else { $mid })
+    }
+    $g.rs.0 | merge { metrics: $metrics, runs: ($g.rs | length) }
+  }
+  { results: $results, machine: $about, files: ($files | length) }
 }
 
 def common-bins [top: path, bins: list] {
@@ -797,20 +952,42 @@ export def "main bench compare" [
 # is a reviewed decision.
 export def --wrapped "main bench baseline" [
   --update # measure and rewrite the baseline
+  --from: string # take the machine metrics from these results.json files or folders, comma-separated, such as a bench job's downloaded artifacts
+  --profile: string # the profile to write the machine metrics into; LOOPRAIL_BENCH_PROFILE by default
   --runs: int # measured runs of each benchmark, in place of its own
   --count: int = 5 # repetitions of each micro-benchmark
   ...args: string # benchmarks, groups or micro, and --bin <impl>=<path>
 ] {
   let top = root
   let file = file-in $top baseline.json
+  let profile = $profile | default (profile-name)
+  let named = $profile not-in [base none]
+  let machine_metrics = (bench-file $top tolerances.toml).machine_metrics? | default []
+  let portable = $metrics | get name | where {|m| $m not-in $machine_metrics }
+  if $from != null {
+    if not $named { error make --unspanned { msg: "bench baseline --from needs --profile <name>, such as ci" } }
+    let merged = merged-results ($from | split row "," | each { str trim } | where {|p| $p != "" })
+    let b = updated-baseline (bench-file $top baseline.json) $merged.results $merged.machine --only $machine_metrics --profile $profile
+    $b | to json | $"($in)
+" | save --force $file
+    let least = $merged.results | get runs | math min
+    print --stderr $"Wrote the ($profile) profile from ($merged.files) results files; each benchmark from ($least) or more of them. Review the diff and commit it."
+    if $least < 3 { print --stderr "Fewer than three runs back some values: record it again from more runs' artifacts once there are some." }
+    return
+  }
   if not $update { return (open --raw $file) }
   let parsed = parse-args $args
   let micro = "micro" in $parsed.words
   let words = $parsed.words | where {|w| $w != micro }
   mut baseline = bench-file $top baseline.json
   if not $micro or ($words | is-not-empty) {
-    let run = bench-run $top $words (common-bins $top $parsed.bins) --runs=$runs
-    $baseline = (updated-baseline $baseline $run.results $run.machine)
+    let run = with-env { LOOPRAIL_BENCH_PROFILE: none } { bench-run $top $words (common-bins $top $parsed.bins) --runs=$runs }
+    $baseline = (updated-baseline $baseline $run.results $run.machine --only $portable)
+    if $named {
+      $baseline = (updated-baseline $baseline $run.results $run.machine --only $machine_metrics --profile $profile)
+    } else {
+      print --stderr $"The machine metrics, ($machine_metrics | str join ', '), were not recorded: give --profile <name> to record this machine's."
+    }
   }
   if $micro {
     let run = micro-run $top --count $count

@@ -1,0 +1,436 @@
+/// Hides secrets from text the operator reads: the run's own secret values,
+/// exactly, as [env.NAME], through the function a caller gives, which exact
+/// makes, and text that looks like a secret, as [redacted]. It is best
+/// effort: a secret in no known shape and not the run's own stays.
+/// redacttest holds the fixture its callers' tests read.
+///
+/// Go writes the shapes as regular expressions. Blood has none offline, so
+/// each is matched by hand here, as Go's regexp matches it: leftmost first,
+/// greedy, and with (?i) folding k to the Kelvin sign and s to the long s.
+namespace looprail.redact
+
+/// What hides text that looks like a secret.
+pub const MARK: str = "[redacted]"
+
+/// The shortest value of an assignment that is hidden: shorter ones are
+/// flags, numbers or names more often than secrets.
+const MIN_VALUE: u64 = 8
+
+/// Hides from s the run's own secrets, through exact, then text that looks
+/// like a secret. looks is text with no exact.
+pub fn text(s: str, exact: str -> str) -> str {
+    looks(exact(s))
+}
+
+/// Hides text that looks like a secret: PEM private-key blocks, known key
+/// formats and the value of an assignment whose name holds KEY, TOKEN, SECRET
+/// or PASSWORD.
+pub fn looks(s: str) -> str {
+    assigned(key_shapes(pem_blocks(s)))
+}
+
+/// Whether s holds lit at the byte at, which need not start a character.
+priv fn has_at(s: str, at: u64, lit: str) -> bool {
+    if at + lit.len() > s.len() {
+        return false
+    }
+    for i in 0..lit.len() {
+        if s.byte(at + i) != lit.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether b is one of the bytes of set.
+priv fn in_set(b: u8, set: str) -> bool {
+    for i in 0..set.len() {
+        if set.byte(i) == b {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether b is one of A-Z, 0-9 and space, the characters of a PEM label.
+priv fn is_label(b: u8) -> bool {
+    std.text.is_ascii_upper(b) || std.text.is_ascii_digit(b) || b == ' '
+}
+
+/// Where the PEM marker that starts at s[at] with head ends, as Go's
+/// head[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?----- matches it, or .None. The label
+/// runs to the first byte that is not of one, which must start the "-----",
+/// so it is the whole run and must end with PRIVATE KEY or PRIVATE KEY
+/// BLOCK.
+priv fn pem_marker(s: str, at: u64, head: str) -> Option<u64> {
+    if !has_at(s, at, head) {
+        return .None
+    }
+    let start = at + head.len()
+    let end = start
+    while end < s.len() && is_label(s.byte(end)) {
+        end += 1
+    }
+    let label: view str = s[start..end]
+    if !label.ends_with("PRIVATE KEY") && !label.ends_with("PRIVATE KEY BLOCK") {
+        return .None
+    }
+    if !has_at(s, end, "-----") {
+        return .None
+    }
+    .Some(end + 5)
+}
+
+/// s with each PEM private-key block hidden, from its BEGIN line to its END
+/// line, or to the end of s when it has none.
+priv fn pem_blocks(s: str) -> str {
+    let out: str = ""
+    let last: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        if pem_marker(s, at, "-----BEGIN ") is .Some(body) {
+            let end = s.len()
+            let q = body
+            while q < s.len() {
+                if pem_marker(s, q, "-----END ") is .Some(close) {
+                    end = close
+                    break
+                }
+                q += 1
+            }
+            out.push(s[last..at])
+            out.push(MARK)
+            last = end
+            at = end
+            continue
+        }
+        at += 1
+    }
+    out.push(s[last..])
+    out
+}
+
+/// Whether b is one of A-Z, a-z and 0-9.
+priv fn is_alnum(b: u8) -> bool {
+    std.text.is_ascii_upper(b) || std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b)
+}
+
+/// Whether b is one of A-Z and 0-9.
+priv fn is_upper_digit(b: u8) -> bool {
+    std.text.is_ascii_upper(b) || std.text.is_ascii_digit(b)
+}
+
+/// The characters a key's run holds, as the classes of key_at have them.
+@derive(Copy)
+priv enum Run {
+    /// A-Z, a-z and 0-9.
+    Alnum,
+    /// A-Z, a-z, 0-9, _ and -.
+    Word,
+    /// A-Z, a-z, 0-9 and _.
+    Under,
+    /// A-Z, a-z, 0-9 and -.
+    Dash,
+    /// A-Z and 0-9.
+    Upper,
+}
+
+/// Whether b is of run.
+priv fn of_run(b: u8, run: Run) -> bool {
+    match run {
+        .Alnum => is_alnum(b),
+        .Word => is_alnum(b) || b == '_' || b == '-',
+        .Under => is_alnum(b) || b == '_',
+        .Dash => is_alnum(b) || b == '-',
+        .Upper => is_upper_digit(b),
+    }
+}
+
+/// The end of the run of run that starts at s[at]: the longest one.
+priv fn run_end(s: str, at: u64, run: Run) -> u64 {
+    let end = at
+    while end < s.len() && of_run(s.byte(end), run) {
+        end += 1
+    }
+    end
+}
+
+/// The end of a run of run at s[at] at least min long, as Go's {min,} takes
+/// it, or .None.
+priv fn at_least(s: str, at: u64, run: Run, min: u64) -> Option<u64> {
+    let end = run_end(s, at, run)
+    if end - at >= min { .Some(end) } else { .None }
+}
+
+/// The end of a run of run at s[at] exactly n long, as Go's {n} takes it, or
+/// .None.
+priv fn exactly(s: str, at: u64, run: Run, n: u64) -> Option<u64> {
+    if at + n <= s.len() && run_end(s, at, run) >= at + n { .Some(at + n) } else { .None }
+}
+
+/// head, one of the bytes of set, then tail, at s[at]: where it ends, or
+/// .None.
+priv fn head_one_of(s: str, at: u64, head: str, set: str, tail: str) -> Option<u64> {
+    let mid = at + head.len()
+    if !has_at(s, at, head) || mid >= s.len() || !in_set(s.byte(mid), set) || !has_at(s, mid + 1, tail) {
+        return .None
+    }
+    .Some(mid + 1 + tail.len())
+}
+
+/// The end of the JWT at s[at], eyJ, 8 or more of A-Za-z0-9_-, a dot, eyJ,
+/// 8 or more, a dot and 8 or more, or .None.
+priv fn jwt_at(s: str, at: u64) -> Option<u64> {
+    if !has_at(s, at, "eyJ") {
+        return .None
+    }
+    let .Some(header) = at_least(s, at + 3, .Word, 8) else { return .None }
+    if !has_at(s, header, ".eyJ") {
+        return .None
+    }
+    let .Some(payload) = at_least(s, header + 4, .Word, 8) else { return .None }
+    if !has_at(s, payload, ".") {
+        return .None
+    }
+    at_least(s, payload + 1, .Word, 8)
+}
+
+/// The end of the known key or token that starts at s[at], or .None: the
+/// first of the formats, in Go's order, that matches there. They are
+/// provider API keys, GitHub, Slack, AWS and Google keys, and JWTs.
+priv fn key_at(s: str, at: u64) -> Option<u64> {
+    if has_at(s, at, "sk-") && at + 3 < s.len() && is_alnum(s.byte(at + 3)) {
+        if at_least(s, at + 4, .Word, 19) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "xai-") {
+        if at_least(s, at + 4, .Alnum, 20) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "gsk_") {
+        if at_least(s, at + 4, .Alnum, 20) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "AIza") {
+        if exactly(s, at + 4, .Word, 35) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "AKIA") || has_at(s, at, "ASIA") {
+        if exactly(s, at + 4, .Upper, 16) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if head_one_of(s, at, "gh", "pousr", "_") is .Some(head) {
+        if at_least(s, head, .Alnum, 30) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "github_pat_") {
+        if at_least(s, at + 11, .Under, 22) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if head_one_of(s, at, "xox", "abposr", "-") is .Some(head) {
+        if at_least(s, head, .Dash, 10) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "xapp-") {
+        if at_least(s, at + 5, .Dash, 10) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    if has_at(s, at, "hf_") {
+        if at_least(s, at + 3, .Alnum, 30) is .Some(end) {
+            return .Some(end)
+        }
+    }
+    jwt_at(s, at)
+}
+
+/// s with each known key or token hidden.
+priv fn key_shapes(s: str) -> str {
+    let out: str = ""
+    let last: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        if key_at(s, at) is .Some(end) {
+            out.push(s[last..at])
+            out.push(MARK)
+            last = end
+            at = end
+            continue
+        }
+        at += 1
+    }
+    out.push(s[last..])
+    out
+}
+
+/// The Kelvin sign and the long s, which Go's (?i) folds to k and s.
+const KELVIN: u32 = 0x212A
+const LONG_S: u32 = 0x17F
+
+/// Whether c is of an assignment's name, [A-Za-z0-9_.-] under Go's (?i).
+priv fn is_name(c: u32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == KELVIN || c == LONG_S
+}
+
+/// c folded as Go's (?i) folds it, for a match against the lower-case
+/// words.
+priv fn fold(c: u32) -> u32 {
+    if c >= 'A' && c <= 'Z' {
+        c + 32
+    } else if c == KELVIN {
+        'k'
+    } else if c == LONG_S {
+        's'
+    } else {
+        c
+    }
+}
+
+/// Whether the name s[from..to] holds key, token, secret, passwd or
+/// password, in any case.
+priv fn holds_word(s: str, from: u64, to: u64) -> bool {
+    let folded: str = ""
+    let at = from
+    while at < to {
+        let d = std.text.decode_char(s, at)
+        std.text.push_scalar(mut folded, fold(d.c))
+        at += d.len
+    }
+    folded.contains("key") || folded.contains("token") || folded.contains("secret") || folded.contains("passwd") || folded.contains("password")
+}
+
+/// Whether b may be in an assignment's value: not white space as Go's \s
+/// has it, a quote, a backtick, a comma or a semicolon.
+priv fn is_value(b: u8) -> bool {
+    b != '\t' && b != '\n' && b != 0x0C && b != '\r' && b != ' ' && b != '"' && b != '\'' && b != '`' && b != ',' && b != ';'
+}
+
+/// Whether b is a space or a tab.
+priv fn is_blank(b: u8) -> bool {
+    b == ' ' || b == '\t'
+}
+
+/// The parts of an assignment that assigned reads: the start of the whole,
+/// its separator, the : or =, and its value.
+@derive(Copy)
+priv struct Assignment {
+    start: u64
+    sep: u64
+    value_start: u64
+    value_end: u64
+}
+
+/// The rest of an assignment whose name ends at s[name_end], as Go's
+/// (["']?[ \t]*)([:=])([ \t]*)(["'`]?)([^\s"'`,;]+) matches it, or .None.
+priv fn assignment_tail(s: str, start: u64, name_end: u64) -> Option<Assignment> {
+    let at = name_end
+    if at < s.len() && (s.byte(at) == '"' || s.byte(at) == '\'') {
+        at += 1
+    }
+    while at < s.len() && is_blank(s.byte(at)) {
+        at += 1
+    }
+    if at >= s.len() || (s.byte(at) != ':' && s.byte(at) != '=') {
+        return .None
+    }
+    let sep = at
+    at += 1
+    while at < s.len() && is_blank(s.byte(at)) {
+        at += 1
+    }
+    if at < s.len() && (s.byte(at) == '"' || s.byte(at) == '\'' || s.byte(at) == '`') {
+        at += 1
+    }
+    let end = at
+    while end < s.len() && is_value(s.byte(end)) {
+        end += 1
+    }
+    if end == at {
+        return .None
+    }
+    .Some(Assignment { start, sep, value_start: at, value_end: end })
+}
+
+/// The first assignment in s at or after from: a name that holds KEY, TOKEN,
+/// SECRET or PASSWORD, then = or :, then a value, quoted or not. A name is a
+/// whole run of its characters, as Go's greedy match takes it, so a run
+/// whose rest is not an assignment holds none.
+priv fn find_assignment(s: str, from: u64) -> Option<Assignment> {
+    let at = from
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !is_name(d.c) {
+            at += d.len
+            continue
+        }
+        let end = at
+        while end < s.len() {
+            let e = std.text.decode_char(s, end)
+            if !is_name(e.c) {
+                break
+            }
+            end += e.len
+        }
+        if holds_word(s, at, end) {
+            if assignment_tail(s, at, end) is .Some(a) {
+                return .Some(a)
+            }
+        }
+        at = end
+    }
+    .None
+}
+
+/// s with the values of its assignments hidden. A value that holds another
+/// assignment, as the path and line before a grep match do, is looked at
+/// again from its start, so the inner one is hidden rather than the outer.
+priv fn assigned(s: str) -> str {
+    let out: str = ""
+    let last: u64 = 0
+    let pos: u64 = 0
+    while pos < s.len() {
+        let .Some(m) = find_assignment(s, pos) else { break }
+        if find_assignment(s, m.value_start) is .Some(inner) {
+            if inner.start < m.value_end {
+                pos = m.value_start
+                continue
+            }
+        }
+        pos = m.value_end
+        if !secret_value(s, m.sep, s[m.value_start..m.value_end]) {
+            continue
+        }
+        out.push(s[last..m.value_start])
+        out.push(MARK)
+        last = m.value_end
+    }
+    out.push(s[last..])
+    out
+}
+
+/// Whether the value v after the separator at s[sep] is one to hide: not a
+/// comparison or a Go declaration, long enough, and not a reference to a
+/// value held elsewhere.
+priv fn secret_value(s: str, sep: u64, v: str) -> bool {
+    if sep > 0 && in_set(s.byte(sep - 1), ":!=<>") {
+        return false
+    }
+    if sep + 1 < s.len() && (s.byte(sep + 1) == '=' || s.byte(sep + 1) == ':') {
+        return false
+    }
+    if v.len() < MIN_VALUE || v == MARK || v.byte(0) == '=' {
+        return false
+    }
+    if v.starts_with("[env.") || v.starts_with("$") || v.starts_with("{") || v.starts_with("[") {
+        return false
+    }
+    !v.contains("(") && !v.contains(")") && !v.starts_with("os.") && !v.starts_with("process.env")
+}

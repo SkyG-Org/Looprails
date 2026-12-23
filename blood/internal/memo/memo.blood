@@ -1,0 +1,50 @@
+/// Keeps what is slow to make and asked for again, by a key, safe for
+/// concurrent use: a Cache holds at most its bound of values, and forgets
+/// them all when a new one would go over it, so a long-lived process, such as
+/// mcp, never grows it without end. A cache that a process keeps for its
+/// whole life, by key, goes through it. It uses no other package of looprail.
+namespace looprail.memo
+
+/// What a cache keeps: a bounded map from a key to a value, both text, for
+/// a caller encodes its own key and value as str. Blood 0.0.20 refuses a lock
+/// inside generic code, so it is not generic as Go's Cache[K, V] is, and
+/// refuses to share a struct that holds a lock, so a cache is the
+/// std.sync.Mutex<Cache> that new makes, and get, put, len and close take.
+/// One lock guards it: Blood has no read-write lock, so a get waits on
+/// another get as well as on a put. The owner accepted both losses, of
+/// generics and of the shared read lock, on 2026-12-23, until Blood offers a
+/// read-write lock.
+pub struct Cache {
+    priv by: Map<str, str>
+    priv bound: u64
+}
+
+/// A cache that keeps at most bound values. close releases it.
+pub fn new(bound: u64) -> std.sync.Mutex<Cache> {
+    std.sync.Mutex.new(Cache { by: Map.new(), bound })
+}
+
+/// The value c keeps for k, if there is one.
+pub fn get(c: std.sync.Mutex<Cache>, k: str) -> Option<str> {
+    c.with { kept => kept.by.lookup(k) }
+}
+
+/// Keeps v for k in c, first forgetting every value when c is full.
+pub fn put(c: std.sync.Mutex<Cache>, k: str, v: str) {
+    c.with { mut kept =>
+        if !kept.by.contains(k) && kept.by.len() >= kept.bound {
+            kept.by.clear()
+        }
+        kept.by.insert(k.clone(), v.clone())
+    }
+}
+
+/// How many values c keeps.
+pub fn len(c: std.sync.Mutex<Cache>) -> u64 {
+    c.with { kept => kept.by.len() }
+}
+
+/// Releases c and what it keeps.
+pub fn close(move c: std.sync.Mutex<Cache>) {
+    let _ = std.sync.Mutex.into_inner(move c)
+}

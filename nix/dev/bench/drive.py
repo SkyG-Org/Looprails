@@ -34,8 +34,18 @@ SYS_PERF_EVENT_OPEN = {"x86_64": 298, "aarch64": 241}
 # perf_event_attr, its first version of 64 bytes: a hardware counter of
 # instructions, off until the child execs, inherited by everything it starts,
 # user space only, which perf_event_paranoid 2 allows.
+# The flags are hyperfine 2.0's: disabled, inherit, exclude_kernel,
+# exclude_hv and enable_on_exec.
 PERF_FLAGS = (1 << 0) | (1 << 1) | (1 << 5) | (1 << 6) | (1 << 12)
-PERF_ATTR = struct.pack("IIQQQQQIIQ", 0, 64, 1, 0, 0, 0, PERF_FLAGS, 0, 0, 0)
+PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS = 0, 1
+PERF_TYPE_SOFTWARE, PERF_COUNT_SW_TASK_CLOCK = 1, 1
+
+
+def perf_attr(kind: int, config: int) -> bytes:
+    return struct.pack("IIQQQQQIIQ", kind, 64, config, 0, 0, 0, PERF_FLAGS, 0, 0, 0)
+
+
+PERF_ATTR = perf_attr(PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS)
 PERF_FLAG_FD_CLOEXEC = 8
 URL = re.compile(r"(http://127\.0\.0\.1:\d+/\S*)")
 LIST_CALLS = 20
@@ -47,13 +57,13 @@ class Failed(Exception):
     pass
 
 
-def open_counter() -> tuple[int | None, str]:
+def open_counter(attr_bytes: bytes = PERF_ATTR) -> tuple[int | None, str]:
     """The counter's fd, or None and the name of the error the kernel gave."""
     number = SYS_PERF_EVENT_OPEN.get(os.uname().machine)
     if number is None:
         return None, f"no perf_event_open on {os.uname().machine}"
     libc = ctypes.CDLL(None, use_errno=True)
-    attr = ctypes.create_string_buffer(PERF_ATTR, len(PERF_ATTR))
+    attr = ctypes.create_string_buffer(attr_bytes, len(attr_bytes))
     fd = libc.syscall(number, attr, 0, -1, -1, PERF_FLAG_FD_CLOEXEC)
     if fd >= 0:
         return fd, ""
@@ -65,12 +75,51 @@ def instruction_counter() -> int | None:
     return open_counter()[0]
 
 
+def read_text(path: str) -> str | None:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def status_lines(names: list[str]) -> dict[str, str]:
+    """Lines of /proc/self/status, such as Seccomp: 2 for a seccomp filter."""
+    found: dict[str, str] = {}
+    for line in (read_text("/proc/self/status") or "").splitlines():
+        key, _, value = line.partition(":")
+        if key in names:
+            found[key] = value.strip()
+    return found
+
+
 def counters() -> int:
-    """Says whether the kernel gives an instruction counter, and why not."""
+    """Says whether the kernel gives an instruction counter, and the cheap
+    evidence that tells why not: a seccomp filter (Seccomp 2), no new
+    privileges, the effective capabilities, the kernel's lockdown, a
+    container's marks, and whether a software counter, which needs no PMU,
+    opens where the hardware one does not."""
     fd, err = open_counter()
     if fd is not None:
         os.close(fd)
-    print(json.dumps({"counter": fd is not None, "error": err}))
+    sw, sw_err = open_counter(perf_attr(PERF_TYPE_SOFTWARE, PERF_COUNT_SW_TASK_CLOCK))
+    if sw is not None:
+        os.close(sw)
+    marks = [p for p in ("/.dockerenv", "/run/.containerenv") if os.path.exists(p)]
+    print(
+        json.dumps(
+            {
+                "counter": fd is not None,
+                "error": err,
+                "software_counter": sw is not None,
+                "software_error": sw_err,
+                "status": status_lines(["Seccomp", "Seccomp_filters", "NoNewPrivs", "CapEff"]),
+                "lockdown": read_text("/sys/kernel/security/lockdown"),
+                "paranoid": read_text("/proc/sys/kernel/perf_event_paranoid"),
+                "container": os.environ.get("container", "") or ",".join(marks),
+            }
+        )
+    )
     return 0
 
 

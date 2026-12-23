@@ -1,0 +1,143 @@
+namespace looprail.feature
+
+priv struct Case {
+    v: str
+    want: bool
+}
+
+priv fn case(v: str, want: bool) -> Case {
+    Case { v: v.clone(), want }
+}
+
+test "release says which versions are a release build's" {
+    let cases = [
+        case("2026.12.2+e67c989", true),
+        case(" 2026.12.2+e67c989\n", true),
+        case("", false),
+        case("dev", false),
+        case("2026.12.2-dev+e67c989", false),
+        case("2026.12.2+e67c989-dirty", false),
+        case("2026.12.2-dev", false),
+    ]
+    for c in cases {
+        assert release(c.v) == c.want
+    }
+}
+
+test "env_off and do_not_track read their values" {
+    let off = [case("off", true), case(" FALSE ", true), case("0", true), case("on", false), case("", false), case("no", false)]
+    for c in off {
+        assert env_off(c.v) == c.want
+    }
+    let track = [case("1", true), case(" True", true), case("0", false), case("", false), case("yes", false)]
+    for c in track {
+        assert do_not_track(c.v) == c.want
+    }
+}
+
+test "dev null is not a terminal" {
+    provide { std.sys.Host, std.os.Libc } {
+        let fd = std.sys.Fs.open("/dev/null", std.sys.OpenHow.WriteOnly)?
+        defer std.sys.Fs.close_quiet(move fd)
+        assert !terminal(.Some(fd.borrow().raw_fd()))
+        assert !terminal(.None)
+    }
+}
+
+test "the registry is valid" {
+    assert (try check_flags(flags())).is_ok()
+}
+
+priv struct Bad {
+    flags: Vec<Flag>
+    want: str
+}
+
+priv fn flag(name: str, doc: str, stage: str) -> Flag {
+    Flag { name: name.clone(), doc: doc.clone(), stage: stage.clone() }
+}
+
+priv fn refused(flags: [Flag]) -> str {
+    try {
+        check_flags(flags)?
+        ""
+    } catch {
+        BadFlags { problems } => std.text.join(problems, "\n"),
+    }
+}
+
+test "check_flags refuses a bad line" {
+    let cases = [
+        Bad { flags: [flag("Gen", "d", PREVIEW)], want: "not [a-z][a-z0-9_]*" },
+        Bad { flags: [flag("9x", "d", PREVIEW)], want: "not [a-z][a-z0-9_]*" },
+        Bad { flags: [flag("x-y", "d", PREVIEW)], want: "not [a-z][a-z0-9_]*" },
+        Bad { flags: [flag("x", "", PREVIEW)], want: "has no doc" },
+        Bad { flags: [flag("x", "d", "")], want: "not preview or retired" },
+        Bad { flags: [flag("x", "d", RETIRED)], want: "does not say why" },
+        Bad { flags: [flag("x", "d", PREVIEW), flag("x", "d", PREVIEW)], want: "registered twice" },
+    ]
+    for c in cases {
+        assert refused(c.flags).contains(c.want)
+    }
+    let good = [flag("x_2", "d", PREVIEW), Flag { name: "y", doc: "d", stage: RETIRED, why: "w" }]
+    assert refused(good) == ""
+    assert env("x_2") == "LOOPRAIL_FEATURE_X_2"
+}
+
+test "the problems are Go's texts, joined by newlines" {
+    let got = refused([Flag { name: "Gen\u{a0}\u{1f642}\u{e0001}", stage: "beta\n" }, flag("x", "d", PREVIEW), flag("x", "d", PREVIEW)])
+    let want: Vec<str> = [
+        "flag \"Gen\\u00a0🙂\\U000e0001\": the name is not [a-z][a-z0-9_]*",
+        "flag \"Gen\\u00a0🙂\\U000e0001\" has no doc",
+        "flag \"Gen\\u00a0🙂\\U000e0001\" has the stage \"beta\\n\", not preview or retired",
+        "flag \"x\" is registered twice",
+    ]
+    assert got == std.text.join(want, "\n")
+    let bad = try flag("9", "d", RETIRED).check()
+    if bad is .Err(e) {
+        assert e.text() == "flag \"9\": the name is not [a-z][a-z0-9_]*\nflag \"9\" is retired, and does not say why"
+    } else {
+        assert false
+    }
+}
+
+/// The folder of this package's sources: blood/internal/feature from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/feature/feature.blood") ?? false { "internal/feature" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.feature.") && !rest.starts_with("looprail.feature ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

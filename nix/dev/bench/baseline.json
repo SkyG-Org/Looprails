@@ -5,94 +5,45 @@
         "size": 30621856
       },
       "version": {
-        "instructions": 24603246,
-        "rss": 22945792,
-        "wall": 0.0045404425,
-        "cpu": 0.0066605,
         "out_bytes": 17
       },
       "statusline": {
-        "instructions": 24506146,
-        "rss": 23033856,
-        "wall": 0.0046214195,
-        "cpu": 0.006793499999999999,
         "out_bytes": 0
       },
       "spec": {
-        "instructions": 769117224,
-        "rss": 51146752,
-        "wall": 0.0443841745,
-        "cpu": 0.08846949999999999,
         "out_bytes": 729266
       },
       "validate-big": {
-        "instructions": 3491940222,
-        "rss": 203331584,
-        "wall": 0.2386543805,
-        "cpu": 0.32179599999999997,
         "out_bytes": 33
       },
       "validate-tree": {
-        "instructions": 39298546,
-        "rss": 23592960,
-        "wall": 0.0059153135,
-        "cpu": 0.0082265,
         "out_bytes": 21
       },
       "render-tree": {
-        "instructions": 189079203,
-        "rss": 38232064,
-        "wall": 0.0197615545,
-        "cpu": 0.025016999999999998,
         "out_bytes": 659452
       },
       "list-project": {
-        "instructions": 120899251,
-        "rss": 27324416,
-        "wall": 0.011146972000000002,
-        "cpu": 0.017821,
         "out_bytes": 51861
       },
       "run-chain": {
-        "instructions": 1529990409,
-        "rss": 30806016,
-        "wall": 0.540459924,
-        "cpu": 0.365633,
         "out_bytes": 38881,
         "run_bytes": 106050
       },
       "run-fan": {
-        "instructions": 6093792405,
-        "rss": 32391168,
-        "wall": 1.215410662,
-        "cpu": 1.422902,
         "out_bytes": 213647,
         "run_bytes": 399706
       },
       "run-logs": {
-        "instructions": 2587323813,
-        "rss": 32923648,
-        "wall": 0.329813864,
-        "cpu": 0.452455,
         "out_bytes": 4851,
         "run_bytes": 25005188
       },
       "std-asks": {
-        "instructions": 165114326,
-        "rss": 27850752,
-        "wall": 0.11636981400079094,
         "out_bytes": 12047
       },
       "mcp-tools": {
-        "instructions": 8616783880,
-        "rss": 54665216,
-        "wall": 0.5720904905174393,
         "out_bytes": 6708171
       },
       "web-page": {
-        "instructions": 367124005,
-        "rss": 49803264,
-        "wall": 0.06064813898410648,
         "out_bytes": 813821
       }
     }
@@ -112,6 +63,28 @@
         "cpus": 32,
         "kernel": "6.18.67",
         "hyperfine": "hyperfine 2.0.0"
+      }
+    },
+    "profiles": {
+      "dev": {
+        "black_box": {
+          "go": {
+            "commit": "d23277b6",
+            "cpus": 32,
+            "kernel": "6.18.67",
+            "hyperfine": "hyperfine 2.0.0"
+          }
+        }
+      },
+      "ci": {
+        "black_box": {
+          "go": {
+            "commit": "71515b2",
+            "cpus": 8,
+            "kernel": "6.18.67",
+            "hyperfine": "hyperfine 2.0.0"
+          }
+        }
       }
     }
   },
@@ -166,6 +139,157 @@
         "allocs_op": 24,
         "bytes_op": 524055,
         "ns_op": 11309518.0
+      }
+    }
+  },
+  "profiles": {
+    "dev": {
+      "black_box": {
+        "go": {
+          "version": {
+            "instructions": 24603246,
+            "rss": 22945792,
+            "wall": 0.0045404425,
+            "cpu": 0.0066605
+          },
+          "statusline": {
+            "instructions": 24506146,
+            "rss": 23033856,
+            "wall": 0.0046214195,
+            "cpu": 0.006793499999999999
+          },
+          "spec": {
+            "instructions": 769117224,
+            "rss": 51146752,
+            "wall": 0.0443841745,
+            "cpu": 0.08846949999999999
+          },
+          "validate-big": {
+            "instructions": 3491940222,
+            "rss": 203331584,
+            "wall": 0.2386543805,
+            "cpu": 0.32179599999999997
+          },
+          "validate-tree": {
+            "instructions": 39298546,
+            "rss": 23592960,
+            "wall": 0.0059153135,
+            "cpu": 0.0082265
+          },
+          "render-tree": {
+            "instructions": 189079203,
+            "rss": 38232064,
+            "wall": 0.0197615545,
+            "cpu": 0.025016999999999998
+          },
+          "list-project": {
+            "instructions": 120899251,
+            "rss": 27324416,
+            "wall": 0.011146972000000002,
+            "cpu": 0.017821
+          },
+          "run-chain": {
+            "instructions": 1529990409,
+            "rss": 30806016,
+            "wall": 0.540459924,
+            "cpu": 0.365633
+          },
+          "run-fan": {
+            "instructions": 6093792405,
+            "rss": 32391168,
+            "wall": 1.215410662,
+            "cpu": 1.422902
+          },
+          "run-logs": {
+            "instructions": 2587323813,
+            "rss": 32923648,
+            "wall": 0.329813864,
+            "cpu": 0.452455
+          },
+          "std-asks": {
+            "instructions": 165114326,
+            "rss": 27850752,
+            "wall": 0.11636981400079094
+          },
+          "mcp-tools": {
+            "instructions": 8616783880,
+            "rss": 54665216,
+            "wall": 0.5720904905174393
+          },
+          "web-page": {
+            "instructions": 367124005,
+            "rss": 49803264,
+            "wall": 0.06064813898410648
+          }
+        }
+      }
+    },
+    "ci": {
+      "black_box": {
+        "go": {
+          "mcp-tools": {
+            "rss": 55013376,
+            "wall": 1.1731879202634445
+          },
+          "validate-big": {
+            "rss": 192536576,
+            "wall": 0.44751351225,
+            "cpu": 0.5560879999999999
+          },
+          "validate-tree": {
+            "rss": 23650304,
+            "wall": 0.00863002625,
+            "cpu": 0.010156249999999999
+          },
+          "render-tree": {
+            "rss": 38831104,
+            "wall": 0.042237341500000004,
+            "cpu": 0.0437125
+          },
+          "list-project": {
+            "rss": 28002304,
+            "wall": 0.021154647,
+            "cpu": 0.027396999999999998
+          },
+          "run-chain": {
+            "rss": 31143936,
+            "wall": 0.40106059950000006,
+            "cpu": 0.48395449999999995
+          },
+          "run-fan": {
+            "rss": 35254272,
+            "wall": 1.013066791,
+            "cpu": 2.0476504999999996
+          },
+          "run-logs": {
+            "rss": 33878016,
+            "wall": 0.5051877345000001,
+            "cpu": 0.6348579999999999
+          },
+          "web-page": {
+            "rss": 52087808,
+            "wall": 0.22428994950314518
+          },
+          "std-asks": {
+            "rss": 28937216,
+            "wall": 0.0474717002507532
+          },
+          "version": {
+            "rss": 22536192,
+            "wall": 0.01628854075,
+            "cpu": 0.009968999999999999
+          },
+          "statusline": {
+            "rss": 22994944,
+            "wall": 0.01755217,
+            "cpu": 0.009625
+          },
+          "spec": {
+            "rss": 55344128,
+            "wall": 0.19768379325000002,
+            "cpu": 0.165611
+          }
+        }
       }
     }
   }

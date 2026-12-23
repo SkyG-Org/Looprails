@@ -1,0 +1,158 @@
+namespace looprail.redact
+
+/// A text to hide and what shows in its place.
+priv struct Form {
+    text: str
+    shown: str
+}
+
+/// Replaces texts, as Go's strings.Replacer does: left to right, without
+/// overlaps, and at each place the first of its texts that is there.
+pub struct Replacer {
+    priv forms: Vec<Form>
+}
+
+/// s with each of r's texts replaced.
+pub fn Replacer.replace(r: Replacer, s: str) -> str {
+    let out: str = ""
+    let last: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let hit = for f in r.forms {
+            if s[at..].starts_with(f.text) {
+                out.push(s[last..at])
+                out.push(f.shown)
+                at += f.text.len()
+                last = at
+                break true
+            }
+        } else {
+            false
+        }
+        if !hit {
+            at += std.text.decode_char(s, at).len
+        }
+    }
+    out.push(s[last..])
+    out
+}
+
+/// The hex digits Go's escapes write.
+const LOWER_HEX: str = "0123456789abcdef"
+const UPPER_HEX: str = "0123456789ABCDEF"
+
+/// b's two hex digits in digits pushed to out.
+priv fn push_hex(mut out: str, b: u8, digits: str) {
+    let i = b.to_u64()
+    out.push(digits[i / 16..i / 16 + 1])
+    out.push(digits[i % 16..i % 16 + 1])
+}
+
+/// v as Go's json.Marshal writes it inside its quotes: with ", \ and the
+/// control characters escaped, and <, >, &, U+2028 and U+2029 too.
+priv fn json_escape(v: str) -> str {
+    let out: str = ""
+    for c in v.chars() {
+        match c {
+            0x22 => out.push("\\\""),
+            0x5C => out.push("\\\\"),
+            0x08 => out.push("\\b"),
+            0x0C => out.push("\\f"),
+            0x0A => out.push("\\n"),
+            0x0D => out.push("\\r"),
+            0x09 => out.push("\\t"),
+            0x2028 => out.push("\\u2028"),
+            0x2029 => out.push("\\u2029"),
+            _ => {
+                if c < 0x20 || c == '<' || c == '>' || c == '&' {
+                    out.push("\\u00")
+                    push_hex(mut out, c.to_u8(), LOWER_HEX)
+                } else {
+                    std.text.push_scalar(mut out, c)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether b is one of A-Z, a-z, 0-9, -, _, . and ~, which no URL escapes.
+priv fn is_unreserved(b: u8) -> bool {
+    std.text.is_ascii_upper(b) || std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-' || b == '_' || b == '.' || b == '~'
+}
+
+/// v as Go's url.QueryEscape writes it: a space as +, and every byte but the
+/// unreserved ones as %XX.
+priv fn query_escape(v: str) -> str {
+    let out: str = ""
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if b < 128 && is_unreserved(b) {
+            std.text.push_byte(mut out, b)
+        } else if b == ' ' {
+            out.push("+")
+        } else {
+            out.push("%")
+            push_hex(mut out, b, UPPER_HEX)
+        }
+    }
+    out
+}
+
+/// v as Go's url.PathEscape writes it: every byte as %XX but the unreserved
+/// ones and $, &, +, :, = and @.
+priv fn path_escape(v: str) -> str {
+    let out: str = ""
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if b < 128 && (is_unreserved(b) || b == '$' || b == '&' || b == '+' || b == ':' || b == '=' || b == '@') {
+            std.text.push_byte(mut out, b)
+        } else {
+            out.push("%")
+            push_hex(mut out, b, UPPER_HEX)
+        }
+    }
+    out
+}
+
+/// Adds v, shown as [shown], to forms, as it is and in each form JSON, a
+/// query and a path escape it to that differs from it. An empty v hides
+/// nothing.
+priv fn add_forms(mut forms: Vec<Form>, v: str, shown: str) {
+    if v.is_empty() {
+        return
+    }
+    let mark = "[$shown]"
+    forms.push(Form { text: v.clone(), shown: mark.clone() })
+    for f in [json_escape(v), query_escape(v), path_escape(v)] {
+        if f != v {
+            forms.push(Form { text: f.clone(), shown: mark.clone() })
+        }
+    }
+}
+
+/// The replacer that hides the run's own secrets: values, a variable's name
+/// to its value, each as [env.NAME], and labelled, a value to its label,
+/// each as [label], with the length of the longest text it replaces. Each
+/// value is hidden as it is and in the forms JSON, a query and a path escape
+/// it to, so text that repeats it escaped hides it too. A value of both is
+/// hidden as the variable. A longer text is hidden first, so a value that
+/// holds another is hidden whole.
+pub fn exact(values: Map<str, str>, labelled: Map<str, str>) -> (Replacer, u64) {
+    let forms: Vec<Form> = []
+    let env: Set<str> = Set.new()
+    values.for_each { name, v =>
+        add_forms(mut forms, v, "env.$name")
+        let _ = env.insert(v.clone())
+    }
+    labelled.for_each { v, label =>
+        if !env.contains(v) {
+            add_forms(mut forms, v, label)
+        }
+    }
+    forms.sort_by { (a: Form, b: Form) -> std.Ordering =>
+        if a.text.len() != b.text.len() { b.text.len().cmp(a.text.len()) } else { a.text.cmp(b.text) }
+    }
+    let longest = if forms.is_empty() { 0 } else { forms[0].text.len() }
+    (Replacer { forms }, longest)
+}

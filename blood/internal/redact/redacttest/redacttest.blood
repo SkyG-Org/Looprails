@@ -1,0 +1,33 @@
+/// Holds a fixture for the tests that check that what the operator reads
+/// hides every secret.
+namespace looprail.redact.redacttest
+
+/// The name of the run secret FIXTURE holds: a test sets SECRET_NAME to
+/// SECRET_VALUE in the run's environment, or hides it with [env.SECRET_NAME].
+pub const SECRET_NAME: str = "RUN_SECRET"
+
+/// The value of the run secret FIXTURE holds.
+pub const SECRET_VALUE: str = "run-secret-value-123"
+
+/// A text with the run secret and one of each shape redact.looks hides, for
+/// the tests of every tool that reads files to show none of values.
+pub const FIXTURE: str = "config:
+RUN_SECRET=run-secret-value-123
+anthropic sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789
+github ghp_abcdefghijklmnopqrstuvwxyz0123456789AB
+slack xoxb-1234567890-abcdefghij
+jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U
+-----BEGIN RSA PRIVATE KEY-----
+MIIEpAIBAAKCAQEAprivatekeybody
+-----END RSA PRIVATE KEY-----
+db_password = \"hunter2hunter2\"
+API_TOKEN: tokvalue-0987654321
+"
+
+/// The secrets FIXTURE holds.
+pub fn values() -> Vec<str> {
+    [
+        SECRET_VALUE, "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB",
+        "xoxb-1234567890-abcdefghij", "eyJhbGciOiJIUzI1NiJ9", "MIIEpAIBAAKCAQEAprivatekeybody", "hunter2hunter2", "tokvalue-0987654321",
+    ]
+}
