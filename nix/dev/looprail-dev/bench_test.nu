@@ -191,8 +191,27 @@ def "test the committed micro-benchmark fixtures are what gen.py writes" [] {
   rm --recursive --force $dir
 }
 
+def "test a byte count leaves out the folders it ran in and the times" [] {
+  let short = path-forms ["/w/size-go" "/w"]
+  let long = path-forms ["/a/much/longer/cache/bench/size-blood" "/a/much/longer/cache/bench"]
+  let a = '{"dir":"/w/size-go/run","path":"/w/fixtures/big.toml","page":"\/w\/size-go\/run"}'
+  let b = '{"dir":"/a/much/longer/cache/bench/size-blood/run","path":"/a/much/longer/cache/bench/fixtures/big.toml","page":"\/a\/much\/longer\/cache\/bench\/size-blood\/run"}'
+  assert equal (normalised $a $short) (normalised $b $long)
+  assert equal (counted-bytes $a $short) (counted-bytes $b $long)
+  assert equal (normalised "at 2026-12-23T18:11:58.4361Z, 2026-12-23T18:11:58.43612Z and 2026-01-01T00:00:00+01:00" []) "at <time>, <time> and <time>"
+  assert equal (counted-bytes 0x[ff fe 00] []) 3 "bytes that are not text count as they are"
+}
+
+def "test the counter diagnosis tells a strict kernel from a machine with no counter" [] {
+  assert str contains (counter-diagnosis 3 { counter: false, error: EACCES }) "perf_event_paranoid is 3; perf_event_open failed with EACCES, so the kernel refuses it"
+  assert str contains (counter-diagnosis 2 { counter: false, error: ENOENT }) "no hardware counter: a VM whose PMU is not passed through"
+  assert str contains (counter-diagnosis 2 { counter: true, error: "" }) "gives a counter here"
+}
+
 def main [] {
   let tests = [
+    { name: "the counter diagnosis tells a strict kernel from a machine with no counter", run: { test the counter diagnosis tells a strict kernel from a machine with no counter } }
+    { name: "a byte count leaves out the folders it ran in and the times", run: { test a byte count leaves out the folders it ran in and the times } }
     { name: "--bin pairs and words come apart, in order", run: { test --bin pairs and words come apart, in order } }
     { name: "a word names a benchmark, a group or all", run: { test a word names a benchmark, a group or all } }
     { name: "every group has its check in the registry, and every bench check a group", run: { test every group has its check in the registry, and every bench check a group } }

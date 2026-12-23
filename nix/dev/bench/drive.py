@@ -1,18 +1,22 @@
 """Drives one interactive looprail session and prints one JSON object.
 
-    python3 -I drive.py std BIN DIR LOOPRAIL   answers every question of a --std run
-    python3 -I drive.py mcp BIN PROJECT        initialize, then 20 tools/list
-    python3 -I drive.py web BIN DIR LOOPRAIL   a --web run's page, then SIGINT
+    python3 -I drive.py std OUT BIN DIR LOOPRAIL   answers every question of a --std run
+    python3 -I drive.py mcp OUT BIN PROJECT        initialize, then 20 tools/list
+    python3 -I drive.py web OUT BIN DIR LOOPRAIL   a --web run's page, then SIGINT
+    python3 -I drive.py counters                   whether the kernel gives a counter
 
 It reads nothing of the binary but what its protocol says, so it drives any
 implementation. The object holds the counted instructions of the binary and
 everything it started (null when the kernel gives no counter), its peak RSS in
 bytes, its wall time in seconds, the bytes it wrote that the driver read, and
 each mode's latencies in seconds. It exits 1, saying why on stderr, when the
-session does not complete.
+session does not complete. It writes the bytes it read into OUT, for
+looprail-dev bench to count once it has taken out what depends on the
+machine, such as the paths.
 """
 
 import ctypes
+import errno
 import json
 import os
 import re
@@ -43,14 +47,31 @@ class Failed(Exception):
     pass
 
 
-def instruction_counter() -> int | None:
+def open_counter() -> tuple[int | None, str]:
+    """The counter's fd, or None and the name of the error the kernel gave."""
     number = SYS_PERF_EVENT_OPEN.get(os.uname().machine)
     if number is None:
-        return None
+        return None, f"no perf_event_open on {os.uname().machine}"
     libc = ctypes.CDLL(None, use_errno=True)
     attr = ctypes.create_string_buffer(PERF_ATTR, len(PERF_ATTR))
     fd = libc.syscall(number, attr, 0, -1, -1, PERF_FLAG_FD_CLOEXEC)
-    return fd if fd >= 0 else None
+    if fd >= 0:
+        return fd, ""
+    err = ctypes.get_errno()
+    return None, errno.errorcode.get(err, str(err))
+
+
+def instruction_counter() -> int | None:
+    return open_counter()[0]
+
+
+def counters() -> int:
+    """Says whether the kernel gives an instruction counter, and why not."""
+    fd, err = open_counter()
+    if fd is not None:
+        os.close(fd)
+    print(json.dumps({"counter": fd is not None, "error": err}))
+    return 0
 
 
 def median(xs: list[float]) -> float:
@@ -62,6 +83,9 @@ def lines_of(stream: IO[str] | None) -> IO[str]:
     if stream is None:
         raise Failed("no pipe")
     return stream
+
+
+SESSIONS: list["Session"] = []
 
 
 class Session:
@@ -81,6 +105,8 @@ class Session:
             start_new_session=new_group,
         )
         self.out_bytes = 0
+        self.captured: list[bytes] = []
+        SESSIONS.append(self)
         self.stderr: list[str] = []
         self.url = threading.Event()
         self.drain = threading.Thread(target=self.read_stderr, daemon=True)
@@ -106,6 +132,7 @@ class Session:
         if not line:
             return None
         self.out_bytes += len(line.encode())
+        self.captured.append(line.encode())
         return json.loads(line)
 
     def finish(self) -> dict[str, object]:
@@ -113,6 +140,7 @@ class Session:
             self.proc.stdin.close()
         rest = self.lines().read()
         self.out_bytes += len(rest.encode())
+        self.captured.append(rest.encode())
         _, status, usage = os.wait4(self.proc.pid, 0)
         wall = time.perf_counter() - self.start
         self.proc.returncode = os.waitstatus_to_exitcode(status)
@@ -235,6 +263,7 @@ def drive_web(bin_path: str, run_dir: str, looprail: str) -> dict[str, object]:
         warm.append(time.perf_counter() - begun)
     os.killpg(s.proc.pid, signal.SIGINT)
     result = s.finish()
+    s.captured = [page]
     return result | {
         "exit": 0,
         "url_printed": printed,
@@ -250,13 +279,18 @@ def main(argv: list[str]) -> int:
         "mcp": (2, drive_mcp),
         "web": (3, drive_web),
     }
-    if not argv or argv[0] not in modes or len(argv) - 1 != modes[argv[0]][0]:
+    if argv == ["counters"]:
+        return counters()
+    if not argv or argv[0] not in modes or len(argv) - 2 != modes[argv[0]][0]:
         print(__doc__, file=sys.stderr)
         return 2
     signal.signal(signal.SIGALRM, lambda *_: sys.exit("drive.py: timed out"))
     signal.alarm(int(TIMEOUT))
     try:
-        print(json.dumps(modes[argv[0]][1](*argv[1:])))
+        result = modes[argv[0]][1](*argv[2:])
+        with open(argv[1], "wb") as out:
+            out.write(b"".join(b"".join(s.captured) for s in SESSIONS))
+        print(json.dumps(result))
     except (Failed, OSError, ValueError) as e:
         print(f"drive.py {argv[0]}: {e}", file=sys.stderr)
         return 1

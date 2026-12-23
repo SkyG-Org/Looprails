@@ -28,6 +28,7 @@ Each benchmark reports the median of its runs:
 - `instructions`: instructions counted in user space, by the binary and everything it starts.
 - `rss`: the peak resident set of the largest process.
 - `size`, `out_bytes` and `run_bytes`: the binary's bytes, the bytes it wrote that the benchmark read, and the bytes it left in its run folder.
+  - Before they are counted, each absolute folder the benchmark ran in, its own and the fixtures', becomes `<dir>`, escaped as JSON or not, and each RFC 3339 time becomes `<time>`. A longer checkout or cache path, or a time whose trailing zeros Go drops, then counts the same on every machine.
 - `wall` and `cpu`: wall time, and user and system time. They are reported, never gated: a loaded runner moves them by more than any regression worth catching.
 
 Two gates fail a check:
@@ -41,7 +42,7 @@ The micro-benchmarks gate allocs/op and B/op, which are the same on every machin
 
 ### Instruction counts need perf counters
 
-The kernel gives a user-space instruction counter when `/proc/sys/kernel/perf_event_paranoid` is 2 or less and the CPU's counters reach the machine, which a VM must pass through. Without one, the instruction gates are skipped: each report says `instructions skipped: no perf counters`, and the other gates still hold.
+The kernel gives a user-space instruction counter when `/proc/sys/kernel/perf_event_paranoid` is 2 or less and the CPU's counters reach the machine, which a VM must pass through. Without one, the instruction gates are skipped: each report says `instructions skipped: no perf counters`, and the other gates still hold. The line goes on with `perf_event_paranoid` and the error `perf_event_open` gave. `EACCES` or `EPERM` means the kernel refuses it, so the paranoid level is too high. `ENOENT`, `EOPNOTSUPP` or `ENODEV` means the machine has no counter: a VM whose PMU is not passed through.
 
 `LOOPRAIL_BENCH_REQUIRE_COUNTERS=1` makes that skip fail. CI sets it, so a runner needs `kernel.perf_event_paranoid` at 2 or less, NixOS's default, and hardware counters: a bare-metal runner, or a VM with its PMU passed through.
 
@@ -65,7 +66,7 @@ No CI job sets it yet, so the cross gate runs only where a person passes a secon
 | `instructions` | 2.9% (`web-page`); 2.4% `statusline`, 2.3% `run-chain`, 1.3% or less elsewhere | 6% |
 | `instructions` of `validate-big` | 13.2%: a run takes 3.07 G or 3.51 G, as the garbage collector runs once more or not | 20% |
 | `rss` | 4.2% (`run-fan`); 4.1% `run-logs`, 3.7% `spec` | 10% |
-| `out_bytes`, `run_bytes` | 0.3% (`run-fan`, `run-logs`), none for the commands that print no time | 1% |
+| `out_bytes`, `run_bytes` | 0.3% (`run-fan`, `run-logs`), none for the commands that print no time; with folders and times normalised, 0.003% (`run-fan`'s `run_bytes`) from two checkouts whose bench folders differ by 223 characters | 1% |
 | `size` | none | 1% |
 | `wall` | 5.8% (`run-logs`) to 193% (`std-asks`) | not gated |
 | `cpu` | 5.7% (`spec`) to 27.6% (`version`) | not gated |

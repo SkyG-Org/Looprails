@@ -30,7 +30,7 @@
         "rss": 203331584,
         "wall": 0.2386543805,
         "cpu": 0.32179599999999997,
-        "out_bytes": 63
+        "out_bytes": 33
       },
       "validate-tree": {
         "instructions": 39298546,
@@ -51,49 +51,49 @@
         "rss": 27324416,
         "wall": 0.011146972000000002,
         "cpu": 0.017821,
-        "out_bytes": 52581
+        "out_bytes": 51861
       },
       "run-chain": {
         "instructions": 1529990409,
         "rss": 30806016,
         "wall": 0.540459924,
         "cpu": 0.365633,
-        "out_bytes": 43908,
-        "run_bytes": 124410
+        "out_bytes": 38881,
+        "run_bytes": 106050
       },
       "run-fan": {
         "instructions": 6093792405,
         "rss": 32391168,
         "wall": 1.215410662,
         "cpu": 1.422902,
-        "out_bytes": 223554,
-        "run_bytes": 438696
+        "out_bytes": 213647,
+        "run_bytes": 399706
       },
       "run-logs": {
         "instructions": 2587323813,
         "rss": 32923648,
         "wall": 0.329813864,
         "cpu": 0.452455,
-        "out_bytes": 5547,
-        "run_bytes": 28829799
+        "out_bytes": 4851,
+        "run_bytes": 25005188
       },
       "std-asks": {
         "instructions": 165114326,
         "rss": 27850752,
         "wall": 0.11636981400079094,
-        "out_bytes": 13721
+        "out_bytes": 12047
       },
       "mcp-tools": {
         "instructions": 8616783880,
         "rss": 54665216,
         "wall": 0.5720904905174393,
-        "out_bytes": 6722571
+        "out_bytes": 6708171
       },
       "web-page": {
         "instructions": 367124005,
         "rss": 49803264,
         "wall": 0.06064813898410648,
-        "out_bytes": 813977
+        "out_bytes": 813821
       }
     }
   },

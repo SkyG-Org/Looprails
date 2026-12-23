@@ -176,10 +176,40 @@ def tail-of [text: string] {
   if ($t | str length) > 600 { $"…($t | str substring (-600)..)" } else { $t }
 }
 
-# The bytes below DIR, 0 when it is missing.
-def dir-bytes [dir: path] {
+# What a byte count leaves out of what a binary wrote, since it depends on
+# the machine and not on the binary: each of PREFIXES, the absolute folders
+# the benchmark ran in, as it is and with its slashes escaped as JSON in a
+# script may write them, and each RFC 3339 time, whose digits of a second
+# Go trims when they end in zeros.
+export const rfc3339 = '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})'
+
+# The forms of each of FOLDERS a binary may write, longest first, so a
+# folder inside another is replaced before it.
+export def path-forms [folders: list<string>] {
+  $folders | each {|f| [$f ($f | path expand)] } | flatten | uniq
+  | each {|f| [$f ($f | str replace --all "/" '\/')] } | flatten | uniq
+  | sort-by --reverse {|f| $f | str length }
+}
+
+# TEXT with each of FORMS, what path-forms gives, as <dir>, and each time as <time>.
+export def normalised [text: string, forms: list<string>] {
+  $forms | reduce --fold $text {|f, t| $t | str replace --all $f "<dir>" }
+  | str replace --all --regex $rfc3339 "<time>"
+}
+
+# The bytes of DATA once normalised, or as they are when they are not text.
+export def counted-bytes [data, forms: list<string>] {
+  let raw = $data | into binary
+  let text = try { $raw | decode utf-8 } catch { return ($raw | bytes length) }
+  normalised $text $forms | into binary | bytes length
+}
+
+# The bytes of the files below DIR, each counted as counted-bytes counts
+# them, 0 when it is missing.
+def dir-bytes [dir: path, forms: list<string>] {
   if not ($dir | path exists) { return 0 }
-  ls --all ($dir | path join "**/*" | into glob) | where type == file | get size | math sum | default 0 | into int
+  ls --all ($dir | path join "**/*" | into glob) | where type == file
+  | each {|f| counted-bytes (open --raw $f.name) $forms } | math sum | default 0 | into int
 }
 
 # A result: what one benchmark measured of one binary.
@@ -225,7 +255,10 @@ def measure-size [b: record, bin: record] {
 # folders, all removed before each run.
 def bench-place [work: path, b: record, bin: record] {
   let base = $work | path join $"($b.name)-($bin.impl)"
-  { base: $base, home: ($base | path join home), tmp: ($base | path join tmp), dir: ($base | path join run), cwd: ($base | path join cwd) }
+  {
+    base: $base, home: ($base | path join home), tmp: ($base | path join tmp), dir: ($base | path join run), cwd: ($base | path join cwd)
+    forms: (path-forms [$base $work])
+  }
 }
 
 def reset [p: record] {
@@ -252,8 +285,8 @@ def measure-command [b: record, bin: record, work: path, fixtures: path, runs: i
   if $probe.exit_code != 0 {
     return (result $b $bin failed {} $"exit status ($probe.exit_code): (tail-of $probe.stderr)")
   }
-  let out_bytes = $probe.stdout | into binary | bytes length
-  let run_bytes = dir-bytes $p.dir
+  let out_bytes = counted-bytes $probe.stdout $p.forms
+  let run_bytes = dir-bytes $p.dir $p.forms
   let export = $p.base | path join hyperfine.json
   let command = [$bin.path ...$args] | each {|w| sh-quote $w } | str join " "
   let input = if $stdin == null { [] } else { [--input $stdin] }
@@ -281,11 +314,14 @@ def measure-driver [top: path, b: record, bin: record, work: path, fixtures: pat
     reset $p
     cd $p.cwd
     let args = fill $b.args $fixtures $p.dir
-    let r = clean-run (bench-env $p.home $p.tmp) $py -I $script $b.measure $bin.path ...$args
+    let capture = $p.base | path join captured
+    let r = clean-run (bench-env $p.home $p.tmp) $py -I $script $b.measure $capture $bin.path ...$args
     if $r.exit_code != 0 {
       return (result $b $bin failed {} (tail-of ($r.stderr + $r.stdout)))
     }
-    if $i >= $warmup { $samples ++= [($r.stdout | from json)] }
+    if $i >= $warmup {
+      $samples ++= [($r.stdout | from json | upsert out_bytes (counted-bytes (open --raw $capture) $p.forms))]
+    }
   }
   let samples = $samples
   let take = {|k| median-of ($samples | get --optional $k | default []) }
@@ -356,7 +392,7 @@ def finding [level: string, r: record, text: string, metric: string = ""] {
 # BASELINE holds, per impl and bench, the committed values; TOLERANCES and
 # ALLOWLIST are tolerances.toml and allowlist.toml. REQUIRE_COUNTERS makes a
 # missing instruction count fail rather than note.
-export def gate [results: list, baseline: record, tolerances: record, allowlist: record, --require-counters, --section: string = "black_box"] {
+export def gate [results: list, baseline: record, tolerances: record, allowlist: record, --require-counters, --section: string = "black_box", --why: string = ""] {
   let pending = $allowlist.pending? | default {}
   let reference = $tolerances.cross?.reference? | default go
   let tol_file = $"($bench_dir)/tolerances.toml"
@@ -389,7 +425,7 @@ export def gate [results: list, baseline: record, tolerances: record, allowlist:
       let was = $base | get --optional $m.metric
       if $m.value == null {
         let level = if $require_counters { "fail" } else { "note" }
-        $found ++= [(finding $level $r $"($m.metric) skipped: no perf counters; the kernel gave none \(perf_event_paranoid at most 2, and a CPU counter the machine exposes\)." $m.metric)]
+        $found ++= [(finding $level $r $"($m.metric) skipped: no perf counters. ($why)" $m.metric)]
         continue
       }
       if $was == null {
@@ -467,6 +503,26 @@ export def allowlist-problems [allowlist: record, names: list<string>] {
 }
 
 # The machine a run measured on, for its report.
+# Why the kernel gives no instruction counter, from the paranoid level and
+# the error perf_event_open gave, PROBE's {counter, error}.
+export def counter-diagnosis [paranoid, probe: record] {
+  let level = $"perf_event_paranoid is ($paranoid | default 'unreadable')"
+  if $probe.counter { return $"($level), and perf_event_open gives a counter here." }
+  let cause = match $probe.error {
+    "EACCES" | "EPERM" => "the kernel refuses it: set kernel.perf_event_paranoid to 2 or less"
+    "ENOENT" | "EOPNOTSUPP" | "ENODEV" | "ENOSYS" => "the machine has no hardware counter: a VM whose PMU is not passed through, or a CPU the kernel has no PMU driver for"
+    _ => "see the perf_event_open man page"
+  }
+  $"($level); perf_event_open failed with ($probe.error), so ($cause)."
+}
+
+# Whether perf_event_open gives an instruction counter here, through drive.py.
+def counter-probe [top: path] {
+  let r = ^(python-tool python3) -I (file-in $top drive.py) counters | complete
+  if $r.exit_code != 0 { return { counter: false, error: $"drive.py counters: ($r.stderr | str trim)" } }
+  $r.stdout | from json
+}
+
 export def machine [] {
   let cpus = sys cpu | length
   let load = try { open --raw /proc/loadavg | split row " " | first | into float } catch { null }
@@ -547,8 +603,9 @@ export def bench-run [top: path, words: list<string>, bins: list, --runs: int, -
   let work = scratch-dir $top | path join bench
   mkdir $work
   let results = measure $top $chosen $bins $work --runs=$runs --warmup=$warmup
-  let findings = gate $results $inputs.baseline $inputs.tolerances $inputs.allowlist --require-counters=(require-counters)
   let about = machine
+  let why = counter-diagnosis $about.paranoid (counter-probe $top)
+  let findings = gate $results $inputs.baseline $inputs.tolerances $inputs.allowlist --require-counters=(require-counters) --why $why
   let lines = report $results $findings $inputs.baseline $about
   print --stderr ($lines | str join "\n")
   let run = { results: $results, findings: $findings, machine: $about }
