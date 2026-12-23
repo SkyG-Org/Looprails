@@ -1,13 +1,21 @@
 name: main-checks
 
-# Runs on every push to main. A new commit on a branch cancels the run still
-# going for the older one. workflow_dispatch runs it by hand on any branch.
+# Runs on every push to main, and on every pull request into main, on the
+# pull request's merge with main. A new commit on a branch or a pull request
+# cancels the run still going for the older one. workflow_dispatch runs it by
+# hand on any branch.
 # .agents/looprails/ci-fix.toml reads this workflow's run on main's last commit.
 # When that run failed, ci-fix fixes it, runs every check locally, and pushes
 # the fix straight to main, which starts a new run here. It skips a run that is
 # still going, and pushes nothing when the checks still fail after three rounds.
+# gh lists a pull request's run under the head commit of its branch, though it
+# checks the merge with main. When main takes that very commit, its push run
+# starts after and is the newest on it, which is the one ci-fix reads;
+# `fix-main check <branch>` now finds the pull request's run on a branch too.
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -120,6 +128,82 @@ jobs:
           echo "go packages: $PACKAGES; race jobs: $RACE"
           test "$PACKAGES" = success && test "$RACE" = success
 
+  # The benchmarks, one job per bench check that `looprail-dev bench list`
+  # names, side by side, as the race jobs are. Each gates instruction counts,
+  # peak RSS, sizes and bytes, which load barely moves, against
+  # nix/dev/bench/baseline.json, and reports wall time. With
+  # LOOPRAIL_BENCH_REQUIRE_COUNTERS a runner whose kernel gives no perf
+  # counter fails, rather than skipping the instruction gates:
+  # docs/contributing/benchmarks.md says what a runner needs.
+  bench-list:
+    name: bench checks
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 10
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # The bench checks as a JSON list, such as ["bench-size","bench-start"].
+      - name: List the bench checks
+        id: list
+        run: |
+          list=$(nix develop --command bash -c 'set -euo pipefail; looprail-dev bench list | jq -c .checks')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  bench:
+    name: ${{ matrix.check }}
+    needs: bench-list
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.bench-list.outputs.list) }}
+    env:
+      CHECK: ${{ matrix.check }}
+      LOOPRAIL_BENCH_OUT: ${{ github.workspace }}/.tmp/bench
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: looprail-dev check ${{ matrix.check }}
+        env:
+          LOOPRAIL_BENCH_REQUIRE_COUNTERS: "1"
+        run: nix develop --command looprail-dev check "$CHECK"
+      - name: Write the report to the summary
+        if: ${{ !cancelled() }}
+        run: |
+          report="$LOOPRAIL_BENCH_OUT/$CHECK/report.md"
+          if [ -f "$report" ]; then
+            { echo "## $CHECK"; cat "$report"; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## $CHECK: no report; the check failed before it measured" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.check }}
+          path: .tmp/bench/
+          if-no-files-found: warn
+
+  # One result for the whole bench matrix, as tests (-race) is for the race jobs.
+  benches:
+    name: benchmarks
+    needs: [bench-list, bench]
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 5
+    steps:
+      - name: Every bench check passed
+        env:
+          LIST: ${{ needs.bench-list.result }}
+          BENCH: ${{ needs.bench.result }}
+        run: |
+          echo "bench checks: $LIST; bench jobs: $BENCH"
+          test "$LIST" = success && test "$BENCH" = success
+
   build:
     name: nix build
     runs-on: [self-hosted, nixos]
@@ -129,3 +213,59 @@ jobs:
         with:
           persist-credentials: false
       - run: nix build --no-link --print-build-logs .#looprail .#looprail-python .#looprail-python-dist
+
+  # The Blood rewrite under blood/, as the Go packages above: one job per
+  # Blood package, under ThreadSanitizer, the counterpart of -race, with no
+  # result from blood's verdict cache. The checks job runs blood check, lint,
+  # build and the plain tests through looprail-dev check all.
+  blood-packages:
+    name: blood packages
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 10
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # Each folder under blood/ that holds a package.blood, as a JSON list
+      # such as ["cmd/looprail","internal/text"].
+      - name: List the Blood packages
+        id: list
+        run: |
+          list=$(nix develop --command looprail-dev blood packages)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  blood-tsan:
+    name: blood tsan ${{ matrix.package }}
+    needs: blood-packages
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.blood-packages.outputs.list) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Blood tests under ThreadSanitizer
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: nix develop --command looprail-dev test blood-tsan "$PACKAGE"
+
+  # One result for the whole Blood matrix, as tests (-race) is for Go's.
+  blood-test:
+    name: blood tests (--tsan)
+    needs: [blood-packages, blood-tsan]
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 5
+    steps:
+      - name: Every Blood package passed under --tsan
+        env:
+          PACKAGES: ${{ needs.blood-packages.result }}
+          TSAN: ${{ needs.blood-tsan.result }}
+        run: |
+          echo "blood packages: $PACKAGES; tsan jobs: $TSAN"
+          test "$PACKAGES" = success && test "$TSAN" = success

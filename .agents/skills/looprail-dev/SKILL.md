@@ -11,7 +11,7 @@ Run `looprail-dev --help` for its commands, and `looprail-dev <command> --help`,
 
 Run `looprail-dev gen`, with no word after it, to regenerate the generated files, the two JSON Schemas, the Python protocol module `python/src/looprail/protocol.py`, the Python model `python/src/looprail/looprail_model.py` and the Python options `python/src/looprail/options.py`, and `looprail-dev gen site` to build the website from `site/` into `site/out/` (Git ignores it). `--version` makes a release build of the site and none a dev build, and `--watch` builds it again each time a source of the site changes.
 
-The day-to-day commands are `check`, `hook`, `auto-fix`, `lint`, `test`, `gen`, `diff`, `scratch`, `run` and `demo`. The rest are the shell steps of the looprails in `.agents/looprails/`. "Environment" in `docs/contributing/development.md` says how the commands are laid out.
+The day-to-day commands are `check`, `hook`, `auto-fix`, `lint`, `test`, `gen`, `diff`, `scratch`, `run`, `demo`, `blood`, which lists the Blood packages and writes `blood/PARITY.md`, as [The Blood rewrite](../../../docs/contributing/blood.md) says, and `bench`, which runs and gates the benchmarks ([Benchmarks](../../../docs/contributing/benchmarks.md)). The rest are the shell steps of the looprails in `.agents/looprails/`. "Environment" in `docs/contributing/development.md` says how the commands are laid out.
 
 Use `auto-fix toml-format` to format TOML, and `check toml-format` and `check toml-lint` to check it.
 

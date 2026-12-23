@@ -1,0 +1,101 @@
+# Blood test parity
+
+How many tests each Go package under `looprail/` has, beside the Blood package at the same path under `blood/`. `looprail-dev blood parity` writes this page: run it again after porting a package or adding tests, and never edit it by hand.
+
+- A Go count is the `func Test…`, `func Fuzz…`, `func Benchmark…` and `func Example…` of the package's `_test.go` files, without `TestMain`.
+- A Blood count is the `test "…"` blocks of the `.blood` files directly in its folder, 0 for a package not ported yet. `-` is a Blood package with no Go package at its path.
+
+| Go package | Go tests | Blood tests |
+| ---------- | -------: | ----------: |
+| `bgtask` | 17 | 0 |
+| `cmd/looprail` | 4 | 2 |
+| `cmd/looprail-gen` | 2 | 0 |
+| `internal/agent/acptest` | 0 | 0 |
+| `internal/agent/harness` | 109 | 0 |
+| `internal/anchor` | 1 | 0 |
+| `internal/askhuman` | 13 | 0 |
+| `internal/browser` | 0 | 0 |
+| `internal/cli` | 588 | 0 |
+| `internal/docgen/python` | 15 | 0 |
+| `internal/docgen/specdoc` | 37 | 0 |
+| `internal/feature` | 5 | 0 |
+| `internal/front/attach` | 6 | 0 |
+| `internal/front/confirm` | 10 | 0 |
+| `internal/front/content` | 8 | 0 |
+| `internal/front/design` | 8 | 0 |
+| `internal/front/follow` | 0 | 0 |
+| `internal/front/gen` | 25 | 0 |
+| `internal/front/icons` | 0 | 0 |
+| `internal/front/live` | 3 | 0 |
+| `internal/front/mcpserver` | 126 | 0 |
+| `internal/front/model` | 45 | 0 |
+| `internal/front/parity` | 40 | 0 |
+| `internal/front/progress` | 9 | 0 |
+| `internal/front/render` | 118 | 0 |
+| `internal/front/render/browsertest` | 2 | 0 |
+| `internal/front/std` | 56 | 0 |
+| `internal/front/term` | 14 | 0 |
+| `internal/front/termquery` | 0 | 0 |
+| `internal/front/ts/stamp` | 0 | 0 |
+| `internal/front/ts/tsbuild` | 2 | 0 |
+| `internal/front/tui` | 175 | 0 |
+| `internal/front/ui` | 16 | 0 |
+| `internal/front/web` | 90 | 0 |
+| `internal/front/web/simple` | 91 | 0 |
+| `internal/fsx` | 7 | 0 |
+| `internal/gittest` | 0 | 0 |
+| `internal/harnessauth` | 4 | 0 |
+| `internal/httpx` | 0 | 0 |
+| `internal/install` | 20 | 0 |
+| `internal/install/pi` | 10 | 0 |
+| `internal/jq` | 5 | 0 |
+| `internal/mcpauth` | 15 | 0 |
+| `internal/mcpauth/mcpauthtest` | 0 | 0 |
+| `internal/memo` | 2 | 0 |
+| `internal/nixshell` | 8 | 0 |
+| `internal/notify` | 40 | 0 |
+| `internal/packfs` | 2 | 0 |
+| `internal/packfs/pack` | 0 | 0 |
+| `internal/procgroup` | 5 | 0 |
+| `internal/procpty` | 4 | 0 |
+| `internal/protocol/events` | 31 | 0 |
+| `internal/ptytest` | 0 | 0 |
+| `internal/redact` | 3 | 0 |
+| `internal/redact/redacttest` | 0 | 0 |
+| `internal/run/engine` | 141 | 0 |
+| `internal/run/flow` | 70 | 0 |
+| `internal/run/kinds` | 187 | 0 |
+| `internal/run/logs` | 39 | 0 |
+| `internal/run/operator` | 37 | 0 |
+| `internal/run/operator/oprun` | 99 | 0 |
+| `internal/run/operator/optools` | 60 | 0 |
+| `internal/run/rundir` | 62 | 0 |
+| `internal/run/supervisor` | 30 | 0 |
+| `internal/run/tmpdirs` | 17 | 0 |
+| `internal/runner` | 37 | 0 |
+| `internal/scripting` | 35 | 0 |
+| `internal/scripting/internal/convert` | 9 | 0 |
+| `internal/spec` | 120 | 0 |
+| `internal/spec/catalog` | 3 | 0 |
+| `internal/spec/migrate` | 24 | 0 |
+| `internal/spec/rules` | 1 | 0 |
+| `internal/spec/schema` | 25 | 0 |
+| `internal/spec/tmpl` | 13 | 0 |
+| `internal/structure` | 27 | 0 |
+| `internal/systemone` | 41 | 0 |
+| `internal/systemone/systemonetest` | 0 | 0 |
+| `internal/telemetry` | 26 | 0 |
+| `internal/telemetry/telemetrytest` | 0 | 0 |
+| `internal/text` | 7 | 7 |
+| `internal/update` | 12 | 0 |
+| `internal/userconfig` | 36 | 0 |
+| `internal/waitfor` | 1 | 0 |
+| `lrinfo` | 23 | 0 |
+| `lrp` | 11 | 0 |
+| `sitegen` | 3 | 0 |
+| `sitegen/build` | 7 | 0 |
+| `sitegen/guide` | 18 | 0 |
+| `sitegen/highlight` | 2 | 0 |
+| `sitegen/linkcheck` | 3 | 0 |
+| `sitegen/sitetest` | 35 | 0 |
+| **Total**, 2 of 91 packages ported | 3052 | 9 |

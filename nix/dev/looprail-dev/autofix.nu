@@ -13,8 +13,9 @@ use scope.nu [generated-files generated-file]
 # generated read the Go files go-format rewrites, and generated the go.mod
 # tidy rewrites. Tombi can rewrite pyproject.toml, so it runs before the
 # Python fixers. Those run before generated, which writes the generated
-# Python modules. Only what rewrites files belongs here, never what only
-# reports.
+# Python modules. blood lint --fix rewrites the Blood files, which no other
+# fixer reads, so it has a group of its own. Only what rewrites files belongs
+# here, never what only reports.
 
 # The Python files under python/ and nix/dev/ of TOP that no entry of TOP's
 # nix/dev/generated-files.toml names, so the formatters leave every generated
@@ -57,6 +58,15 @@ export def fixers [] {
       }
     }
     generated: { group: go, check: generated, run: {|top| cd $top; main gen } }
+    blood-lint: {
+      group: blood
+      check: blood-lint
+      run: {|top|
+        require-blood
+        cd (blood-dir $top)
+        with-env (blood-env $top $top) { ^blood lint --fix }
+      }
+    }
     nix-format: {
       group: nix
       check: nix-format
@@ -118,7 +128,7 @@ export def fix-words [] {
 # that does not parse, prints its error without stopping the others or
 # failing the command: the check that verifies it fails next.
 export def "main auto-fix" [
-  target: string@fix-words = "all" # list, all, a group (go, nix) or a fixer's name
+  target: string@fix-words = "all" # list, all, a group (go, blood, nix) or a fixer's name
 ] {
   let registry = fixers
   if $target == "list" {

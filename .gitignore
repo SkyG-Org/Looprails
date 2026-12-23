@@ -32,6 +32,9 @@ result-*
 /looprail/lrp/docs.pack
 /looprail/lrp/pack_gen.go
 
+# the Blood stores `blood` keeps beside a workspace it runs in, such as blood/.blood/
+.blood/
+
 # Python bytecode
 __pycache__/
 *.pyc

@@ -2,6 +2,7 @@
 use shared.nu *
 use looprail_state_handlers.nu *
 use python-tools.nu [python-tool]
+use bench.nu [bench-check]
 
 # Whether FILE is one of SOURCES, the nix-build check's sources in the
 # packages file, or below a folder of them. Both are relative to the checkout.
@@ -715,6 +716,30 @@ def python-dist [c: record] {
   }
 }
 
+# Runs blood with ARGS in the Blood workspace of C's root, the checkout or its
+# staged copy, in looprail-dev's environment for blood and with the root's own
+# store, logging what it prints.
+def --wrapped blood-logged [c: record, ...args: string] {
+  require-blood
+  let dir = blood-dir $c.root
+  if not ($dir | path join workspace.blood | path exists) {
+    print --stderr=$c.json "No Blood workspace here; skipping."
+    return
+  }
+  cd $dir
+  with-env (blood-env $c.top $c.root) { logged $c blood ...$args } | ignore
+}
+
+# Builds every Blood binary, the default release build, into the check's own
+# temp folder, so no executable lands in the checkout. blood check passes code
+# that blood build still refuses, such as a const too big to bake.
+def blood-build [c: record] {
+  let out = $c.log | path dirname
+  for b in (blood-binaries $c.root) {
+    blood-logged $c build $b.entry -o ($out | path join ($b.package | str replace --all "/" "-"))
+  }
+}
+
 # The hook tiers, in the order the hooks run: the commit tier is fast and
 # static and runs at pre-commit on what is staged, the push tier runs at
 # pre-push with the affected tests.
@@ -756,6 +781,8 @@ export def registry [] {
     python-format: { tier: commit, run: {|c| python-format $c } }
     python-types: { tier: commit, run: {|c| python-types $c } }
     python-unit: { tier: commit, run: {|c| python-unit $c } }
+    blood-check: { tier: commit, run: {|c| blood-logged $c check } }
+    blood-lint: { tier: commit, run: {|c| blood-logged $c lint } }
     generated: { tier: push, run: {|c| go-tests $c generated } }
     format: { tier: push, run: {|c| go-tests $c format } }
     std: { tier: push, run: {|c| go-tests $c std } }
@@ -767,7 +794,20 @@ export def registry [] {
     tooling: { tier: push, run: {|c| tooling $c } }
     looprails: { tier: push, run: {|c| looprails $c } }
     security: { tier: push, run: {|c| security $c } }
+    blood-build: { tier: push, run: {|c| blood-build $c } }
+    # Every Blood test, none from blood's verdict cache, as go test -count=1.
+    blood-test: { tier: push, run: {|c| with-env { BLOOD_NO_VERDICT_CACHE: "1" } { blood-logged $c test } } }
     python-dist: { tier: push, run: {|c| python-dist $c } }
+    # The benchmarks, one check per group of nix/dev/bench/benches.toml, gated
+    # against nix/dev/bench/baseline.json (docs/contributing/benchmarks.md).
+    bench-size: { tier: commit, run: {|c| bench-check $c size } }
+    bench-start: { tier: commit, run: {|c| bench-check $c start } }
+    bench-validate: { tier: push, run: {|c| bench-check $c validate } }
+    bench-run: { tier: push, run: {|c| bench-check $c run } }
+    bench-std: { tier: push, run: {|c| bench-check $c std } }
+    bench-mcp: { tier: push, run: {|c| bench-check $c mcp } }
+    bench-web: { tier: push, run: {|c| bench-check $c web } }
+    bench-micro: { tier: push, run: {|c| bench-check $c micro } }
     nix-build: {
       tier: push
       run: {|c|

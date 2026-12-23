@@ -1,0 +1,17 @@
+namespace looprail
+
+test "version prints one version line" {
+    let (out, err, code) = respond(["version"])
+    assert out == "dev (blood)\n"
+    assert err == ""
+    assert code == 0
+}
+
+test "anything else prints the usage and exits 2" {
+    let (out, err, code) = respond(["nope"])
+    assert out == ""
+    assert err.starts_with("usage: ")
+    assert code == 2
+    let (_, _, bare) = respond([])
+    assert bare == 2
+}

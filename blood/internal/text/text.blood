@@ -1,0 +1,189 @@
+/// Cuts, folds and times the text looprail shows, the one way for every
+/// caller, as Go's internal/text does. Every function counts characters
+/// (Unicode scalars), never splits one, and marks a cut with the one
+/// ellipsis, "…": clip for prose, clip_hard for a fixed width, clip_bytes for
+/// a byte bound, first_line, one_line and elapsed. It uses no other package
+/// of looprail.
+namespace looprail.text
+
+/// Ends a cut text.
+pub const ELLIPSIS: str = "…"
+
+/// The byte offset in s after its first n characters, or s.len() when it has
+/// fewer.
+priv fn char_end(s: str, n: u64) -> u64 {
+    let at: u64 = 0
+    let seen: u64 = 0
+    while at < s.len() && seen < n {
+        at += std.text.decode_char(s, at).len
+        seen += 1
+    }
+    at
+}
+
+/// Whether c is white space as Go's unicode.IsSpace has it.
+priv fn is_space(c: u32) -> bool {
+    match c {
+        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
+        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => c >= 0x2000 && c <= 0x200A,
+    }
+}
+
+/// Whether clip drops the byte b from the end of a cut, as Go's
+/// strings.TrimRight(s, " ,;:.") does. None is a byte inside a character.
+priv fn is_trimmed(b: u8) -> bool {
+    b == ' ' || b == ',' || b == ';' || b == ':' || b == '.'
+}
+
+/// s cut to n characters, the ellipsis included, at a word when one ends
+/// past half of n, as looprail.json.clip does. It suits prose.
+pub fn clip(s: str, n: u64) -> str {
+    if std.text.char_count(s) <= n {
+        return s.clone()
+    }
+    let keep = if n == 0 { 0 } else { char_end(s, n - 1) }
+    let head: view str = s[..keep]
+    if (try head.rfind(" ")) is .Ok(space) {
+        if 2 * std.text.char_count(s[..space]) > n {
+            keep = space
+        }
+    }
+    while keep > 0 && is_trimmed(s.byte(keep - 1)) {
+        keep -= 1
+    }
+    let out = s[..keep].clone()
+    out.push(ELLIPSIS)
+    out
+}
+
+/// s cut to exactly n characters, the ellipsis included, wherever the cut
+/// falls. It suits a fixed-width layout.
+pub fn clip_hard(s: str, n: u64) -> str {
+    if std.text.char_count(s) <= n {
+        return s.clone()
+    }
+    let out = s[..char_end(s, if n == 0 { 0 } else { n - 1 })].clone()
+    out.push(ELLIPSIS)
+    out
+}
+
+/// How many bytes of s clip_bytes keeps for the bound n: at most n, cut
+/// before a character that would straddle n.
+priv fn byte_keep(s: str, n: u64) -> u64 {
+    let keep = n
+    while keep > 0 && !s.is_char_boundary(keep) {
+        keep -= 1
+    }
+    keep
+}
+
+/// At most n bytes of s, cut before a character that would straddle n,
+/// followed by tail(m), where m is how many bytes it left out.
+pub fn clip_bytes(s: str, n: u64, tail: u64 -> str) -> str {
+    if s.len() <= n {
+        return s.clone()
+    }
+    let keep = byte_keep(s, n)
+    let out = s[..keep].clone()
+    out.push(tail(s.len() - keep))
+    out
+}
+
+/// clip_bytes with the ellipsis alone as its tail.
+pub fn clip_bytes_ellipsis(s: str, n: u64) -> str {
+    clip_bytes(s, n) { _ => ELLIPSIS }
+}
+
+/// The tail of clip_bytes that says how many bytes were cut.
+pub fn cut_bytes(m: u64) -> str {
+    "… (cut: $m more bytes)"
+}
+
+/// The byte range of s without the white space around it.
+priv fn trimmed(s: str) -> (u64, u64) {
+    let start: u64 = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !is_space(d.c) {
+            if start == s.len() {
+                start = at
+            }
+            end = at + d.len
+        }
+        at += d.len
+    }
+    if start == s.len() { (0, 0) } else { (start, end) }
+}
+
+/// The first line of s that is not blank, without the spaces around it.
+pub fn first_line(s: str) -> str {
+    for line in s.split("\n") {
+        let (from, to) = trimmed(line)
+        if to > from {
+            return line[from..to].clone()
+        }
+    }
+    ""
+}
+
+/// s on one line: its words joined by single spaces.
+pub fn one_line(s: str) -> str {
+    let out: str = ""
+    let word: u64 = s.len()
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if is_space(d.c) {
+            if word < at {
+                if !out.is_empty() {
+                    out.push(" ")
+                }
+                out.push(s[word..at])
+            }
+            word = s.len()
+        } else if word == s.len() {
+            word = at
+        }
+        at += d.len
+    }
+    if word < s.len() {
+        if !out.is_empty() {
+            out.push(" ")
+        }
+        out.push(s[word..])
+    }
+    out
+}
+
+const NS_PER_SECOND: i64 = 1_000_000_000
+
+const ZERO: std.text.Char = '0'
+
+/// How long something ran as 1h02m, 3m07s or 12s, so every front says it the
+/// same way: from start until end, or until now while it has not ended. It
+/// is "-" when it has not started.
+pub fn elapsed(start: Option<std.time.Timestamp>, end: Option<std.time.Timestamp>, now: std.time.Timestamp) -> str {
+    let .Some(from) = start else { return "-" }
+    let to = end ?? now
+    let ns = to.ns - from.ns
+    let secs = if ns <= 0 { 0 } else { (ns + NS_PER_SECOND / 2) / NS_PER_SECOND }
+    let out: str = ""
+    if secs >= 3600 {
+        std.text.push_i64(mut out, secs / 3600)
+        out.push("h")
+        std.text.push_u64_pad_start(mut out, (secs / 60 % 60).to_u64(), 2, ZERO)
+        out.push("m")
+    } else if secs >= 60 {
+        std.text.push_i64(mut out, secs / 60)
+        out.push("m")
+        std.text.push_u64_pad_start(mut out, (secs % 60).to_u64(), 2, ZERO)
+        out.push("s")
+    } else {
+        std.text.push_i64(mut out, secs)
+        out.push("s")
+    }
+    out
+}

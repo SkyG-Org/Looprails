@@ -16,6 +16,7 @@ Load the skill for the job before you start it.
 | --------------------------------------------------------------- | ------------------ |
 | Writing or moving Go or Nix code                                | `looprail-code`    |
 | Running `looprail-dev`                                          | `looprail-dev`     |
+| Writing or porting Blood code under `blood/`                    | `looprail-blood`   |
 | Choosing or writing tests                                       | `looprail-testing` |
 | Changing the file format, the `--std` protocol, the MCP tools or the command line | `looprail-codegen` |
 | Writing or changing a doc                                       | `looprail-docs`    |

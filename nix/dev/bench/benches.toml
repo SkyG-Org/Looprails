@@ -1,0 +1,123 @@
+# The black-box benchmarks of looprail-dev bench, by name. Each runs a
+# binary given with --bin the same way, whatever language built it.
+#
+# group: the check that runs it, bench-<group>.
+# measure: "size" (the file's bytes), "command" (hyperfine runs args) or a
+#   mode of drive.py: "std", "mcp" or "web".
+# args: the command's arguments. {fixtures} is the folder gen.py writes,
+#   {dir} the bench's run folder, removed before every run.
+# cwd: where it runs, below {fixtures}; the bench's own work folder when unset.
+# stdin: a file below {fixtures} the command reads on stdin.
+# runs: how many measured runs it takes by default, after `warmup` unmeasured ones.
+
+[bench.size]
+group = "size"
+measure = "size"
+description = "The binary's size in bytes"
+
+[bench.version]
+group = "start"
+measure = "command"
+description = "Cold start: version"
+args = ["version"]
+runs = 20
+warmup = 3
+
+[bench.statusline]
+group = "start"
+measure = "command"
+description = "The hook path's start: statusline with {} on stdin"
+args = ["statusline"]
+stdin = "statusline.json"
+runs = 20
+warmup = 3
+
+[bench.spec]
+group = "start"
+measure = "command"
+description = "The built-in spec docs: spec --all"
+args = ["spec", "--all"]
+runs = 10
+warmup = 2
+
+[bench.validate-big]
+group = "validate"
+measure = "command"
+description = "validate of 2000 chained steps, each templated with an output (400 KB)"
+args = ["validate", "{fixtures}/big.toml"]
+runs = 10
+warmup = 1
+
+[bench.validate-tree]
+group = "validate"
+measure = "command"
+description = "validate of a parent that runs 20 looprails, each running one shared"
+args = ["validate", "parent.toml"]
+cwd = "tree"
+runs = 10
+warmup = 2
+
+[bench.render-tree]
+group = "validate"
+measure = "command"
+description = "render --raw of the same 22 looprails"
+args = ["render", "--raw", "."]
+cwd = "tree"
+runs = 10
+warmup = 2
+
+[bench.list-project]
+group = "validate"
+measure = "command"
+description = "list --json of a project of 24 looprails"
+args = ["list", "--json", "--project", "{fixtures}/project"]
+runs = 10
+warmup = 2
+
+[bench.run-chain]
+group = "run"
+measure = "command"
+description = "run --std of 50 chained shell steps"
+args = ["run", "--std", "--dir", "{dir}", "{fixtures}/chain.toml"]
+runs = 5
+warmup = 1
+
+[bench.run-fan]
+group = "run"
+measure = "command"
+description = "run --std of a for_each of 200 shell items, 8 at a time"
+args = ["run", "--std", "--dir", "{dir}", "{fixtures}/fan.toml"]
+runs = 5
+warmup = 1
+
+[bench.run-logs]
+group = "run"
+measure = "command"
+description = "run --std of 8 shell items, each printing 20000 lines"
+args = ["run", "--std", "--dir", "{dir}", "{fixtures}/logs.toml"]
+runs = 5
+warmup = 1
+
+[bench.std-asks]
+group = "std"
+measure = "std"
+description = "--std round trips: 20 chained questions, each answered"
+args = ["{dir}", "{fixtures}/asks.toml"]
+runs = 10
+warmup = 1
+
+[bench.mcp-tools]
+group = "mcp"
+measure = "mcp"
+description = "mcp: initialize, then 20 tools/list over 24 looprails"
+args = ["{fixtures}/project"]
+runs = 10
+warmup = 1
+
+[bench.web-page]
+group = "web"
+measure = "web"
+description = "run --web: the page's first byte, its bytes, then 10 warm GETs"
+args = ["{dir}", "{fixtures}/asks.toml"]
+runs = 10
+warmup = 1

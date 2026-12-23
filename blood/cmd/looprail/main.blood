@@ -1,0 +1,33 @@
+/// The looprail command, rewritten in Blood beside the Go one in
+/// looprail/cmd/looprail. It has only `version` so far.
+namespace looprail
+
+/// What `looprail version` prints. No build stamps a version into it yet, so
+/// it is dev, the version of a plain `go build`.
+pub const VERSION: str = "dev"
+
+/// The line `looprail version` prints.
+pub fn version_line() -> str {
+    "$VERSION (blood)\n"
+}
+
+/// What looprail prints for ARGS, and its exit status.
+pub fn respond(args: Vec<str>) -> (str, str, u8) {
+    if args.len() == 1 && args[0] == "version" {
+        return (version_line(), "", 0)
+    }
+    ("", "usage: looprail version\n", 2)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let (out, err, code) = respond(std.os.args())
+    try {
+        std.sys.Stdio.write_out(out)?
+        if !err.is_empty() {
+            std.sys.Stdio.write_err_bytes(err)?
+        }
+        code
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

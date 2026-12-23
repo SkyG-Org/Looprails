@@ -1,0 +1,172 @@
+{
+  "black_box": {
+    "go": {
+      "size": {
+        "size": 30621856
+      },
+      "version": {
+        "instructions": 24603246,
+        "rss": 22945792,
+        "wall": 0.0045404425,
+        "cpu": 0.0066605,
+        "out_bytes": 17
+      },
+      "statusline": {
+        "instructions": 24506146,
+        "rss": 23033856,
+        "wall": 0.0046214195,
+        "cpu": 0.006793499999999999,
+        "out_bytes": 0
+      },
+      "spec": {
+        "instructions": 769117224,
+        "rss": 51146752,
+        "wall": 0.0443841745,
+        "cpu": 0.08846949999999999,
+        "out_bytes": 729266
+      },
+      "validate-big": {
+        "instructions": 3491940222,
+        "rss": 203331584,
+        "wall": 0.2386543805,
+        "cpu": 0.32179599999999997,
+        "out_bytes": 63
+      },
+      "validate-tree": {
+        "instructions": 39298546,
+        "rss": 23592960,
+        "wall": 0.0059153135,
+        "cpu": 0.0082265,
+        "out_bytes": 21
+      },
+      "render-tree": {
+        "instructions": 189079203,
+        "rss": 38232064,
+        "wall": 0.0197615545,
+        "cpu": 0.025016999999999998,
+        "out_bytes": 659452
+      },
+      "list-project": {
+        "instructions": 120899251,
+        "rss": 27324416,
+        "wall": 0.011146972000000002,
+        "cpu": 0.017821,
+        "out_bytes": 52581
+      },
+      "run-chain": {
+        "instructions": 1529990409,
+        "rss": 30806016,
+        "wall": 0.540459924,
+        "cpu": 0.365633,
+        "out_bytes": 43908,
+        "run_bytes": 124410
+      },
+      "run-fan": {
+        "instructions": 6093792405,
+        "rss": 32391168,
+        "wall": 1.215410662,
+        "cpu": 1.422902,
+        "out_bytes": 223554,
+        "run_bytes": 438696
+      },
+      "run-logs": {
+        "instructions": 2587323813,
+        "rss": 32923648,
+        "wall": 0.329813864,
+        "cpu": 0.452455,
+        "out_bytes": 5547,
+        "run_bytes": 28829799
+      },
+      "std-asks": {
+        "instructions": 165114326,
+        "rss": 27850752,
+        "wall": 0.11636981400079094,
+        "out_bytes": 13721
+      },
+      "mcp-tools": {
+        "instructions": 8616783880,
+        "rss": 54665216,
+        "wall": 0.5720904905174393,
+        "out_bytes": 6722571
+      },
+      "web-page": {
+        "instructions": 367124005,
+        "rss": 49803264,
+        "wall": 0.06064813898410648,
+        "out_bytes": 813977
+      }
+    }
+  },
+  "recorded": {
+    "black_box": {
+      "go": {
+        "commit": "d23277b6",
+        "cpus": 32,
+        "kernel": "6.18.67",
+        "hyperfine": "hyperfine 2.0.0"
+      }
+    },
+    "micro": {
+      "go": {
+        "commit": "d23277b6",
+        "cpus": 32,
+        "kernel": "6.18.67",
+        "hyperfine": "hyperfine 2.0.0"
+      }
+    }
+  },
+  "micro": {
+    "go": {
+      "spec/Parse": {
+        "allocs_op": 13864,
+        "bytes_op": 2710914,
+        "ns_op": 2881150.0
+      },
+      "spec/tmpl/Parse": {
+        "allocs_op": 231,
+        "bytes_op": 8512,
+        "ns_op": 5264.0
+      },
+      "spec/tmpl/Plain": {
+        "allocs_op": 68,
+        "bytes_op": 2075,
+        "ns_op": 2827.0
+      },
+      "spec/tmpl/Shell": {
+        "allocs_op": 109,
+        "bytes_op": 6819,
+        "ns_op": 8325.0
+      },
+      "spec/tmpl/When": {
+        "allocs_op": 36,
+        "bytes_op": 1024,
+        "ns_op": 1015.0
+      },
+      "protocol/events/Decode": {
+        "allocs_op": 4715,
+        "bytes_op": 967389,
+        "ns_op": 1468128.0
+      },
+      "protocol/events/Encode": {
+        "allocs_op": 317,
+        "bytes_op": 40601,
+        "ns_op": 121460.0
+      },
+      "run/logs/Write": {
+        "allocs_op": 5113,
+        "bytes_op": 753919,
+        "ns_op": 1993627.0
+      },
+      "run/logs/Output": {
+        "allocs_op": 64,
+        "bytes_op": 249730,
+        "ns_op": 143402.0
+      },
+      "run/logs/Redact": {
+        "allocs_op": 24,
+        "bytes_op": 524055,
+        "ns_op": 11309518.0
+      }
+    }
+  }
+}

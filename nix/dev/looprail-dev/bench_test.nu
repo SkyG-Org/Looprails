@@ -1,0 +1,216 @@
+# Regression tests for looprail-dev bench: its arguments, how it reads
+# hyperfine and go test, and its gates. `looprail-dev check tooling` runs it.
+use std/assert
+use bench.nu *
+use check.nu [registry]
+use python-tools.nu [python-tool]
+
+const top = path self | path dirname | path join .. .. .. | path expand
+
+def error-of [run: closure] {
+  try { do $run; "" } catch {|e| $e.msg }
+}
+
+def result-of [bench: string, impl: string, metrics: record, status: string = "measured"] {
+  { bench: $bench, group: g, impl: $impl, bin: $"/bin/($impl)", status: $status, metrics: $metrics, extra: {}, runs: 5, error: (if $status == measured { "" } else { "exit status 2: unknown command" }) }
+}
+
+const tolerances = {
+  default: { instructions: 0.05, rss: 0.15 }
+  bench: { slow: { default: { instructions: 0.20 } } }
+  cross: { reference: go, instructions: 0.10, rss: 0.20 }
+}
+
+const baseline = {
+  black_box: {
+    go: { fast: { instructions: 1000, rss: 100, wall: 1.0 }, slow: { instructions: 1000, rss: 100 } }
+    blood: { fast: { instructions: 1100, rss: 200 } }
+  }
+}
+
+def fails [found: list] { $found | where level == fail | get text }
+
+def "test --bin pairs and words come apart, in order" [] {
+  let p = parse-args [run --bin go=/a/looprail start --bin=blood=/b/x]
+  assert equal $p.words [run start]
+  assert equal $p.bins [{ impl: go, path: /a/looprail } { impl: blood, path: /b/x }]
+  assert str contains (error-of { parse-args [--bin /a/looprail] }) "<impl>=<path>"
+  assert str contains (error-of { parse-args [--bin] }) "<impl>=<path>"
+  assert str contains (error-of { parse-args [--bin go=/a --bin go=/b] }) "gives go twice"
+  assert str contains (error-of { parse-args [--fast] }) "unknown flag --fast"
+  assert equal (extra-bins "blood=/b/x, other=/c") [{ impl: blood, path: /b/x } { impl: other, path: /c }]
+  assert equal (extra-bins null) []
+}
+
+def "test a word names a benchmark, a group or all" [] {
+  let all = benches $top
+  assert equal (select-benches $all [] | length) ($all | length)
+  assert equal (select-benches $all [version] | get name) [version]
+  assert equal (select-benches $all [run] | get group | uniq) [run]
+  assert str contains (error-of { select-benches $all [nope] }) "No benchmark or group is named nope"
+}
+
+def "test every group has its check in the registry, and every bench check a group" [] {
+  let checks = bench-checks $top
+  let registered = registry | columns | where {|n| $n starts-with "bench-" }
+  assert equal ($checks | sort) ($registered | sort)
+  for b in (benches $top) {
+    assert ($b.measure in [size command std mcp web]) $"($b.name) measures ($b.measure)"
+    assert ($b.description? | is-not-empty) $"($b.name) has no description"
+  }
+}
+
+def "test the medians of hyperfine are read, and missing counters are null" [] {
+  let export = {
+    results: [{
+      command: x, median: 0.5, user: 0.1, system: 0.2, exit_codes: [0 0 0]
+      summary: {
+        instructions: { median: 24662355.0 }
+        memory_peak_resident: { median: 22953984.0 }
+        time_wall_clock: { median: 0.006 }
+        time_cpu: { median: 0.009 }
+      }
+    }]
+  }
+  let m = hyperfine-metrics $export
+  assert equal $m.metrics.instructions 24662355
+  assert equal $m.metrics.rss 22953984
+  assert equal $m.runs 3
+  let bare = hyperfine-metrics ($export | update results.0.summary { reject instructions })
+  assert equal $bare.metrics.instructions null
+}
+
+def "test a value past its tolerance fails, naming metric, baseline, value and tolerance" [] {
+  let found = gate [(result-of fast go { instructions: 1060, rss: 100, wall: 9.0 })] $baseline $tolerances {}
+  let text = fails $found
+  assert equal ($text | length) 1
+  assert str contains $text.0 "bench fast (go): instructions is 1060, 6.0% over the baseline 1000"
+  assert str contains $text.0 "past the tolerance of 5.0%"
+  assert str contains $text.0 "nix/dev/bench/tolerances.toml"
+  assert equal (fails (gate [(result-of fast go { instructions: 1049, rss: 114 })] $baseline $tolerances {})) [] "within tolerance passes"
+  assert equal (fails (gate [(result-of slow go { instructions: 1190, rss: 100 })] $baseline $tolerances {})) [] "a bench's own tolerance wins"
+  let gain = gate [(result-of fast go { instructions: 900, rss: 100 })] $baseline $tolerances {}
+  assert equal (fails $gain) []
+  assert str contains ($gain | where level == note | get text | str join "\n") "under the baseline"
+}
+
+def "test wall time is reported and never gated" [] {
+  assert equal (fails (gate [(result-of fast go { instructions: 1000, rss: 100, wall: 100.0 })] $baseline $tolerances {})) []
+}
+
+def "test no perf counters is a visible skip, and a failure when counters are required" [] {
+  let found = gate [(result-of fast go { instructions: null, rss: 100 })] $baseline $tolerances {}
+  assert equal (fails $found) []
+  assert str contains ($found | where level == note | get text | str join "\n") "instructions skipped: no perf counters"
+  let required = gate [(result-of fast go { instructions: null, rss: 100 })] $baseline $tolerances {} --require-counters
+  assert str contains (fails $required).0 "no perf counters"
+}
+
+def "test a missing baseline fails, saying how to make one" [] {
+  let text = fails (gate [(result-of new go { instructions: 1 })] $baseline $tolerances {})
+  assert str contains $text.0 "no baseline for go"
+  assert str contains $text.0 "bench baseline --update new"
+}
+
+def "test a pending command is not implemented, a broken one fails, and a pending one that runs fails" [] {
+  let allow = { pending: { blood: [fast] } }
+  let missing = gate [(result-of fast blood {} failed)] $baseline $tolerances $allow
+  assert equal (fails $missing) []
+  assert str contains ($missing | where level == note | get text | str join "\n") "not implemented"
+  assert str contains (fails (gate [(result-of slow blood {} failed)] $baseline $tolerances $allow)).0 "the command failed"
+  let runs = gate [(result-of fast blood { instructions: 1000, rss: 100 })] $baseline $tolerances $allow
+  assert str contains (fails $runs).0 "still pending for blood"
+}
+
+def "test the candidate may not be worse than the reference beyond the cross tolerance" [] {
+  let go = result-of fast go { instructions: 1000, rss: 100 }
+  let worse = result-of fast blood { instructions: 1000, rss: 130 }
+  let text = fails (gate [$go $worse] $baseline $tolerances {})
+  assert equal ($text | length) 1
+  assert str contains $text.0 "rss is"
+  assert str contains $text.0 "1.3x go's"
+  assert str contains $text.0 "accept it with a reason"
+  let close = result-of fast blood { instructions: 1090, rss: 110 }
+  assert equal (fails (gate [$go $close] $baseline $tolerances {})) []
+}
+
+def "test an exception accepts a gap up to its max_ratio, with its reason" [] {
+  let go = result-of fast go { instructions: 1000, rss: 100 }
+  let allow = { exception: [{ impl: blood, bench: fast, metric: rss, max_ratio: 1.5, reason: "the arena is preallocated" }] }
+  let ok = gate [$go (result-of fast blood { instructions: 1000, rss: 130 })] $baseline $tolerances $allow
+  assert equal (fails $ok) []
+  assert str contains ($ok | where level == note | get text | str join "\n") "the arena is preallocated"
+  let past = gate [$go (result-of fast blood { instructions: 1000, rss: 160 })] $baseline $tolerances $allow
+  assert str contains (fails $past).0 "past the 1.5x"
+  let closed = gate [$go (result-of fast blood { instructions: 1000, rss: 100 })] $baseline $tolerances $allow
+  assert str contains ($closed | where level == note | get text | str join "\n") "no longer needed"
+}
+
+def "test the allowlist names real benchmarks and gives every exception a reason" [] {
+  assert equal (allowlist-problems (bench-file $top allowlist.toml) (benches $top | get name)) []
+  let bad = { pending: { blood: [nope] }, exception: [{ impl: blood, bench: fast, metric: rss, max_ratio: 2 }] }
+  let problems = allowlist-problems $bad [fast]
+  assert ($problems | any {|p| $p =~ "names nope, which is no benchmark" })
+  assert ($problems | any {|p| $p =~ "has no reason" })
+}
+
+def "test go test -bench lines become results with medians" [] {
+  let text = [
+    "goos: linux"
+    "pkg: github.com/SkyG-Org/Looprail/looprail/internal/spec/tmpl"
+    "BenchmarkParse-32    	  246952	      5462 ns/op	    8512 B/op	     231 allocs/op"
+    "BenchmarkParse-32    	  246952	      5000 ns/op	    8512 B/op	     231 allocs/op"
+    "BenchmarkParse-32    	  246952	      6000 ns/op	    8600 B/op	     232 allocs/op"
+    "pkg: github.com/SkyG-Org/Looprail/looprail/internal/run/logs"
+    "BenchmarkWrite	     613	   2006127 ns/op	  753972 B/op	    5113 allocs/op"
+  ] | str join "\n"
+  let rs = micro-results $text
+  assert equal ($rs | get bench) ["spec/tmpl/Parse" "run/logs/Write"]
+  assert equal $rs.0.metrics { allocs_op: 231, bytes_op: 8512, ns_op: 5462.0 }
+  assert equal $rs.0.runs 3
+}
+
+def "test a new baseline keeps what a result lacks and leaves other binaries alone" [] {
+  let about = { commit: abc, cpus: 4, kernel: k, hyperfine: h }
+  let b = updated-baseline $baseline [(result-of fast go { instructions: null, rss: 120 })] $about
+  assert equal $b.black_box.go.fast { instructions: 1000, rss: 120, wall: 1.0 }
+  assert equal $b.black_box.blood $baseline.black_box.blood
+  assert equal $b.recorded.black_box.go.commit abc
+}
+
+def "test the committed micro-benchmark fixtures are what gen.py writes" [] {
+  let dir = ^mktemp -d -t looprail-bench-test.XXXXXX | str trim
+  let py = python-tool python3
+  ^$py -I ($top | path join $bench_dir gen.py) committed $dir
+  let committed = $top | path join $bench_dir fixtures
+  let names = ls $committed | get name | path basename | sort
+  assert equal (ls $dir | get name | path basename | sort) $names
+  for n in $names {
+    assert ((open --raw ($dir | path join $n)) == (open --raw ($committed | path join $n))) $"fixtures/($n) differs from gen.py's: run python3 -I ($bench_dir)/gen.py committed ($bench_dir)/fixtures"
+  }
+  rm --recursive --force $dir
+}
+
+def main [] {
+  let tests = [
+    { name: "--bin pairs and words come apart, in order", run: { test --bin pairs and words come apart, in order } }
+    { name: "a word names a benchmark, a group or all", run: { test a word names a benchmark, a group or all } }
+    { name: "every group has its check in the registry, and every bench check a group", run: { test every group has its check in the registry, and every bench check a group } }
+    { name: "the medians of hyperfine are read, and missing counters are null", run: { test the medians of hyperfine are read, and missing counters are null } }
+    { name: "a value past its tolerance fails, naming metric, baseline, value and tolerance", run: { test a value past its tolerance fails, naming metric, baseline, value and tolerance } }
+    { name: "wall time is reported and never gated", run: { test wall time is reported and never gated } }
+    { name: "no perf counters is a visible skip, and a failure when counters are required", run: { test no perf counters is a visible skip, and a failure when counters are required } }
+    { name: "a missing baseline fails, saying how to make one", run: { test a missing baseline fails, saying how to make one } }
+    { name: "a pending command is not implemented, a broken one fails, and a pending one that runs fails", run: { test a pending command is not implemented, a broken one fails, and a pending one that runs fails } }
+    { name: "the candidate may not be worse than the reference beyond the cross tolerance", run: { test the candidate may not be worse than the reference beyond the cross tolerance } }
+    { name: "an exception accepts a gap up to its max_ratio, with its reason", run: { test an exception accepts a gap up to its max_ratio, with its reason } }
+    { name: "the allowlist names real benchmarks and gives every exception a reason", run: { test the allowlist names real benchmarks and gives every exception a reason } }
+    { name: "go test -bench lines become results with medians", run: { test go test -bench lines become results with medians } }
+    { name: "a new baseline keeps what a result lacks and leaves other binaries alone", run: { test a new baseline keeps what a result lacks and leaves other binaries alone } }
+    { name: "the committed micro-benchmark fixtures are what gen.py writes", run: { test the committed micro-benchmark fixtures are what gen.py writes } }
+  ]
+  let failed = $tests | each {|t|
+    try { do $t.run; print $"ok  ($t.name)"; null } catch {|e| print --stderr $"FAIL ($t.name): ($e.msg)"; $t.name }
+  } | compact
+  if ($failed | is-not-empty) { exit 1 }
+}

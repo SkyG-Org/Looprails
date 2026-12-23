@@ -1,0 +1,44 @@
+# How far a measured value may rise above its baseline in baseline.json, as
+# a fraction of it (0.05 is 5%), before looprail-dev bench fails. A metric
+# with no tolerance is reported and never gated: wall and CPU time, which
+# load moves. docs/contributing/benchmarks.md gives the noise measured
+# behind each value.
+#
+# Each is about twice the largest spread of ten medians measured on a
+# loaded 32-CPU machine: instructions 2.9%, rss 4.2%, out_bytes and
+# run_bytes 0.3%, size none.
+[default]
+instructions = 0.06
+rss = 0.10
+size = 0.01
+out_bytes = 0.01
+run_bytes = 0.01
+
+# A benchmark's own tolerances, under [bench.<name>.default] or
+# [bench.<name>.cross], win over the tables above and below.
+#
+# validate-big takes 3.07 G or 3.51 G instructions a run, as the garbage
+# collector runs once more or not, so its median moves by 14%.
+[bench.validate-big.default]
+instructions = 0.20
+
+# How far a candidate binary may be above the reference on the same
+# benchmark, as a fraction of the reference's value. allowlist.toml accepts
+# a known gap, with a reason.
+[cross]
+reference = "go"
+instructions = 0.10
+rss = 0.20
+size = 0.10
+out_bytes = 0.01
+
+# The Go micro-benchmarks' allocs/op and B/op; ns/op is never gated.
+[micro]
+allocs_op = 0.02
+bytes_op = 0.02
+
+# A micro-benchmark's own tolerances, by the name bench micro gives it.
+# Redact's regular expressions take 21 to 26 allocations an operation, as
+# the machines they reuse are or are not free.
+[micro_bench."run/logs/Redact"]
+allocs_op = 0.30
