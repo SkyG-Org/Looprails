@@ -1,0 +1,134 @@
+/// Package tmpl parses the {{ }} references and the small when-expression
+/// language of a looprail file, and renders them.
+///
+/// It uses no package of looprail but spec/rules, which builds its load
+/// errors. Blood has no package variable to hold its rules, so register adds
+/// them to the registry the loaders and the spec share, and each error is
+/// built by a rule of the same id, group, description and format.
+///
+/// A value is a Value, the kinds of Go's any that TOML and JSON decoding
+/// give. Go's Resolver interface is the trait Resolver. Go's Expr interface
+/// is a flat Expr of Nodes, so that parsing, evaluating, cloning and
+/// dropping a deep expression walk it with stacks of their own and never
+/// overflow Blood's fixed stack.
+namespace looprail.spec.tmpl
+
+/// A value as TOML or JSON decoding gives it, which Go holds in an any.
+/// Number is a JSON number as written, Go's json.Number.
+pub enum Value {
+    Null,
+    Bool { value: bool },
+    Int { value: i64 },
+    Float { value: f64 },
+    Number { text: str },
+    Str { value: str },
+    List { items: Vec<Value> },
+    Object { fields: Map<str, Value> },
+}
+
+/// A dotted reference such as steps.code.outputs.message. A part that is not
+/// a plain name is written in double quotes: steps."needs work".status.
+@derive(Eq)
+pub struct Ref {
+    /// The parts, each as it is named, with no quotes.
+    pub parts: Vec<str>
+}
+
+/// The reference as it is written, each part quoted as quote_name does.
+pub fn Ref.text(r: Ref) -> str {
+    let out = ""
+    for i in 0..r.parts.len() {
+        if i > 0 {
+            out.push(".")
+        }
+        out.push(quote_name(r.parts[i]))
+    }
+    out
+}
+
+/// Looks a reference up. It answers .None when the reference names
+/// something that has no value yet, such as an output of a skipped step,
+/// and fails when it names nothing it can resolve.
+pub trait Resolver {
+    fn resolve(r: Self, reference: Ref) -> Option<Value> from {} fails { looprail.spec.rules.Error }
+}
+
+/// name as it is written in a reference or a field path: bare when it is a
+/// plain name, else in double quotes as Go's strconv.Quote writes it.
+pub fn quote_name(name: str) -> str {
+    if name.is_empty() {
+        return go_quote(name)
+    }
+    for i in 0..name.len() {
+        if !is_name_byte(name.byte(i)) {
+            return go_quote(name)
+        }
+    }
+    name.clone()
+}
+
+/// s as Go's strconv.Quote writes it. The rules' %q is Go's, so a rule in a
+/// registry of its own fills it.
+priv fn go_quote(s: str) -> str {
+    let registry = looprail.spec.rules.Registry.new()
+    let made = try looprail.spec.rules.new(mut registry, looprail.spec.rules.TEMPLATES, "quote", "Go's strconv.Quote.", "%q")
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(s.clone())]
+    match made {
+        .Ok(r) => r.msg(args),
+        .Err(_) => s.clone(),
+    }
+}
+
+/// Whether b may start a name: a letter or an underscore.
+priv fn is_name_start(b: u8) -> bool {
+    b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+/// Whether b may go on in a name: a letter, a digit, an underscore or a dash.
+/// A byte of a character beyond ASCII is none, as Go's isNameRune has it.
+priv fn is_name_byte(b: u8) -> bool {
+    is_name_start(b) || b == '-' || b >= '0' && b <= '9'
+}
+
+/// Whether c is white space as Go's unicode.IsSpace has it.
+priv fn is_space(c: u32) -> bool {
+    match c {
+        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
+        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => c >= 0x2000 && c <= 0x200A,
+    }
+}
+
+/// s without the white space at either end, as Go's strings.TrimSpace.
+priv fn trim_space(s: str) -> str {
+    let start: u64 = 0
+    let end: u64 = 0
+    let seen = false
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !is_space(d.c) {
+            if !seen {
+                start = at
+                seen = true
+            }
+            end = at + d.len
+        }
+        at += d.len
+    }
+    if !seen {
+        return ""
+    }
+    s[start..end].clone()
+}
+
+/// How many times sub occurs in s, without overlaps, as Go's strings.Count.
+priv fn count(s: str, sub: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while (try s.find_from(sub, at)) is .Ok(found) {
+        n += 1
+        at = found + sub.len()
+    }
+    n
+}

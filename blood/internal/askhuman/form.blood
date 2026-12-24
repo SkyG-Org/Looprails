@@ -1,0 +1,217 @@
+namespace looprail.askhuman
+
+/// A form question's schema, a flat object of fields.
+pub struct Form {
+    /// Fields in the order written.
+    pub fields: Vec<Field>
+    schema: looprail.spec.schema.Schema
+}
+
+/// One property of a form as a front end draws it.
+pub struct Field {
+    /// The property name.
+    pub name: str = ""
+    /// The type of answer to draw.
+    pub r#type: str = ""
+    /// Short label.
+    pub title: str = ""
+    /// Further instructions.
+    pub description: str = ""
+    /// A string enum or the enum of an array's items.
+    pub r#enum: Vec<str> = []
+    /// The checked property default, Null when absent.
+    pub default: looprail.spec.schema.Value = .Null
+    /// The items of a list field.
+    pub items: Option<Box<Items>> = .None
+    /// Whether required lists this name.
+    pub required: bool = false
+    /// Inclusive lower bound.
+    pub minimum: Option<f64> = .None
+    /// Inclusive upper bound.
+    pub maximum: Option<f64> = .None
+    /// Exclusive lower bound.
+    pub exclusive_minimum: Option<f64> = .None
+    /// Exclusive upper bound.
+    pub exclusive_maximum: Option<f64> = .None
+    /// Least string length in characters.
+    pub min_length: Option<i64> = .None
+    /// Greatest string length in characters.
+    pub max_length: Option<i64> = .None
+    /// Fewest items allowed.
+    pub min_items: Option<i64> = .None
+    /// Most items allowed.
+    pub max_items: Option<i64> = .None
+    /// The pattern a string must match.
+    pub pattern: str = ""
+    /// Whether equal list entries are forbidden.
+    pub unique_items: bool = false
+    // Item and column metadata have Go's nil schema, which accepts any value.
+    schema: looprail.spec.schema.Schema = any_schema()
+}
+
+fn any_schema() -> looprail.spec.schema.Schema {
+    looprail.spec.schema.Schema {
+        table: Map.new<str, looprail.spec.schema.Value>()
+        boolean: .Some(true)
+    }
+}
+
+/// A list's primitive items or the rows of a grid.
+pub struct Items {
+    /// The item's type, words, enum and bounds.
+    pub field: Field
+    /// Object properties in display order.
+    pub columns: Vec<Field> = []
+    /// None for closed rows, an empty type for any value, else a primitive.
+    pub extra: Option<Field> = .None
+}
+
+/// A problem with one field of a form's answer.
+pub struct FieldError {
+    /// The field that needs correction.
+    pub field: str
+    /// Why the value was refused.
+    pub message: str
+}
+
+/// A field error with the field name quoted.
+pub fn FieldError.text(e: FieldError) -> str {
+    "field ${quote(e.field)}: ${e.message}"
+}
+
+fn key_order(root: looprail.spec.schema.Value, path: Vec<str>) -> Vec<str> {
+    let v = root.clone()
+    for key in path {
+        let .Object(m) = v else { return [] }
+        v = m.get(key) ?? .Null
+    }
+    let .Object(m) = v else { return [] }
+    let names: Vec<str> = []
+    for name in m.keys_view() { names.push(name.clone()) }
+    names
+}
+
+fn load_schema(name: str, bare: Map<str, looprail.spec.schema.Value>) -> looprail.spec.schema.Schema fails { SchemaError } {
+    let (schema, problems) = looprail.spec.schema.parse(.Object(bare.clone()))
+    if !problems.is_empty() { fail problem(name, problems[0].path, problems[0].message) }
+    let .Some(s) = schema else { fail problem(name, "", "must be an object") }
+    s
+}
+
+/// Reads a form, reporting the first property and keyword outside the subset.
+/// Looprail's schema load rules apply to each property and the whole object.
+pub fn parse_form(raw: str) -> Form fails { SchemaError } {
+    let reader = Reader { text: raw.clone(), at: 0 }
+    let root = complete(mut reader) ?? .Null
+    let .Object(top) = root else { fail problem("", "", "is not a JSON object") }
+    check_top(top)?
+    let .Object(props) = top.get("properties") ?? .Null else { fail problem("", "properties", "must be an object") }
+    // Go's token walk takes the first object at each path. Unmarshal
+    // keeps the last value. Only duplicate keys can make these differ.
+    let order_root = if reader.duplicate {
+        let first = Reader { text: raw.clone(), at: 0, first: true }
+        complete(mut first) ?? .Null
+    } else { root.clone() }
+    let order = key_order(order_root, ["properties"])
+    for name in order { check_property(name, props.get(name) ?? .Null)? }
+    let required = strings(top.get("required") ?? .Null)
+    let fields: Vec<Field> = []
+    let bare = Map.new<str, looprail.spec.schema.Value>()
+    for name in order {
+        let .Object(p) = props.get(name) ?? .Null else { fail problem(name, "", "must be an object") }
+        let table = p.clone()
+        let _ = table.remove("default")
+        let _ = table.remove("description")
+        let schema = load_schema(name, table)?
+        let f = item_field(name, p)
+        f.required = required.contains(name)
+        f.min_items = count(p, "minItems")
+        f.max_items = count(p, "maxItems")
+        f.unique_items = (p.get("uniqueItems") ?? .Null) is .Bool(true)
+        if p.get_view("default") is .Some(d) {
+            let result = try schema.check(d)
+            match move result {
+                .Ok(v) => { f.default = v }
+                .Err(e) => fail problem(name, "default", "does not fit the property: ${e.text()}"),
+            }
+        }
+        if (p.get("items") ?? .Null) is .Object(items) {
+            let columns = key_order(order_root, ["properties", name.clone(), "items", "properties"])
+            let it = new_items(items, columns)
+            f.r#enum = it.field.r#enum.clone()
+            f.items = .Some(Box.new(it))
+        }
+        bare.insert(name.clone(), .Object(table))
+        f.schema = schema
+        fields.push(f)
+    }
+    let whole = top.clone()
+    let _ = whole.remove("description")
+    whole.insert("properties", .Object(bare))
+    Form { fields, schema: load_schema("", whole)? }
+}
+
+fn number(p: Map<str, looprail.spec.schema.Value>, k: str) -> Option<f64> {
+    if (p.get(k) ?? .Null) is .Float(n) { return .Some(n) }
+    .None
+}
+
+fn count(p: Map<str, looprail.spec.schema.Value>, k: str) -> Option<i64> {
+    let .Some(n) = number(p, k) else { return .None }
+    if n >= 9223372036854775808.0 { return .Some(-9223372036854775808) }
+    .Some(n.to_i64())
+}
+
+fn item_field(name: str, p: Map<str, looprail.spec.schema.Value>) -> Field {
+    Field {
+        name: name.clone()
+        r#type: string_at(p, "type")
+        title: string_at(p, "title")
+        description: string_at(p, "description")
+        pattern: string_at(p, "pattern")
+        r#enum: strings(p.get("enum") ?? .Null)
+        minimum: number(p, "minimum")
+        maximum: number(p, "maximum")
+        exclusive_minimum: number(p, "exclusiveMinimum")
+        exclusive_maximum: number(p, "exclusiveMaximum")
+        min_length: count(p, "minLength")
+        max_length: count(p, "maxLength")
+    }
+}
+
+fn new_items(items: Map<str, looprail.spec.schema.Value>, order: Vec<str>) -> Items {
+    let it = Items { field: item_field("", items) }
+    if it.field.r#type == "" { it.field.r#type = TYPE_STRING }
+    if it.field.r#type != TYPE_OBJECT { return it }
+    let required = strings(items.get("required") ?? .Null)
+    if (items.get("properties") ?? .Null) is .Object(props) {
+        // Go takes the names from the first of repeated keys and panics when
+        // they are not the properties of the last. Those fall back to name order.
+        let listed = order.len() == props.len()
+        for k in order {
+            if !props.contains(k) { listed = false }
+        }
+        let names = if listed { order.clone() } else { looprail.spec.schema.sorted_keys(props) }
+        for k in names {
+            if (props.get(k) ?? .Null) is .Object(p) {
+                let col = item_field(k, p)
+                col.required = required.contains(k)
+                it.columns.push(col)
+            }
+        }
+    }
+    it.extra = match items.get("additionalProperties") ?? .Null {
+        .Bool(false) => .None,
+        .Object(p) => .Some(item_field("", p)),
+        _ => .Some(Field {}),
+    }
+    it
+}
+
+/// Finds a field by name.
+pub fn Form.field(f: Form, name: str) -> Option<Field> {
+    for field in f.fields {
+        if field.name == name { return .Some(field.clone()) }
+    }
+    .None
+}

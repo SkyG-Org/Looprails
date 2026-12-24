@@ -1,0 +1,217 @@
+namespace looprail.systemone
+
+const FIXTURES: str = "../looprail/internal/systemone/testdata"
+const TRIO_STATE: str = "I was charged twice for one order and nobody answers my emails. Fix it today."
+
+fn trio(model: str) -> Request {
+    let req = Request { model: model.clone(), state: .Text(TRIO_STATE) }
+    req.questions.insert("is_urgent", Question { kind: "noul", instructions: "Does the customer need an answer today?" })
+    let dept = Question { kind: "choice", instructions: "Which department should take the ticket?" }
+    dept.choices.insert("billing", "charges and payments")
+    dept.choices.insert("shipping", "delivery")
+    req.questions.insert("dept", dept)
+    req.questions.insert("anger", Question { kind: "score", instructions: "How angry is the customer?", levels: ["Calm", "Frustrated", "Very angry"] })
+    req
+}
+
+struct Preset {
+    provider: str
+    model: str
+    answered: str
+    usage: Usage = Usage { input_tokens: 393, output_tokens: 71 }
+}
+
+fn presets() -> Vec<Preset> {
+    [Preset { provider: "typesafe", model: "jev-1.14.0", answered: "jev-1.14.0" },
+     Preset { provider: "commandcode", model: "typesafe/jev-1.14.0", answered: "typesafe/jev-1.14.0" },
+     Preset { provider: "opencode", model: "jev-1.14", answered: "jev-1.14" },
+     Preset { provider: "openrouter", model: "typesafe/jev-1.14", answered: "typesafe/jev-1.14-20261014" },
+     Preset { provider: "openai", model: "gpt-6-luna", answered: "gpt-6-luna", usage: Usage { input_tokens: 396 } },
+     Preset { provider: "google", model: "gemini-decision-1", answered: "gemini-decision-1", usage: Usage { input_tokens: 401 } }]
+}
+
+fn preset_options(provider: str) -> looprail.systemone.systemonetest.Options {
+    let .Some(b) = lookup(provider) else { return looprail.systemone.systemonetest.Options { models: [] } }
+    let .Ok(url) = try std.url.parse(b.endpoint) else { return looprail.systemone.systemonetest.Options { models: [] } }
+    looprail.systemone.systemonetest.Options { path: url.path, format: b.format, auth_header: b.auth_header }
+}
+
+fn fixture_answers(res: Response, p: Preset) -> bool {
+    if res.model != p.answered || res.usage != p.usage || res.answers.len() != 3 { return false }
+    let n = Answer { kind: "noul", noul: 0.96 }
+    let t = expected_choice(1.0, ["billing", "shipping"], [1.0, 0.0])
+    let a = expected_score(1.05, 0.92, [0.0, 0.95, 0.05], ["Calm", "Frustrated", "Very angry"])
+    if p.provider == "openai" {
+        n.noul = 1.0
+        a = expected_score(1.07, 0.87, [0.01, 0.91, 0.08], [])
+    } else if p.provider == "google" {
+        n.noul = 0.9731842
+        t = expected_choice(0.9884213, ["billing", "shipping"], [0.9884213, 0.0115787])
+        a = expected_score(1.0834117, 0.8412305, [0.0213411, 0.8740061, 0.1046528], [])
+    }
+    equal_answer(answer_at(res, "is_urgent"), n) && equal_answer(answer_at(res, "dept"), t) && equal_answer(answer_at(res, "anger"), a)
+}
+
+test "presets decode their answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for p in presets() {
+            let opts = preset_options(p.provider)
+            let raw = std.sys.Fs.read_text("$FIXTURES/answers/${p.provider}.json")?
+            let want = std.sys.Fs.read_text("$FIXTURES/requests/${opts.format}.json")?.replace("MODEL", p.model)
+            assert looprail.systemone.systemonetest.with_server(opts) { s, c =>
+                looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: raw.clone() }])
+                let .Ok(res) = quick(c, trio(p.model)) else { return false }
+                fixture_answers(res, p) && same_json(looprail.systemone.systemonetest.calls(s)[0].body, want)
+            }?
+        }
+    }
+}
+
+test "presets answer from the fake" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for p in presets() {
+            assert looprail.systemone.systemonetest.with_server(preset_options(p.provider)) { _s, c =>
+                let req = trio(p.model)
+                let .Ok(res) = quick(c, req) else { return false }
+                for name in req.questions.keys_view() {
+                    let .Some(q) = req.questions.get_view(name) else { return false }
+                    if answer_at(res, name).kind != q.kind { return false }
+                }
+                answer_at(res, "dept").probabilities.is_some() && answer_at(res, "anger").probabilities.is_some()
+            }?
+        }
+    }
+}
+
+test "OpenRouter alpha route" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        let opts = preset_options("openrouter")
+        opts.path = "/api/alpha/decisions"
+        assert looprail.systemone.systemonetest.with_server(opts) { s, c =>
+            quick(c, trio("typesafe/jev-1.14")).is_ok() && looprail.systemone.systemonetest.calls(s)[0].path == "/api/alpha/decisions"
+        }?
+    }
+}
+
+test "JSON state" {
+    let cases = [
+        ("typesafe", r#"{"model":"m","state":{"subject":"Duplicate charge"},"questions":{"billing":{"type":"noul","instructions":"Is this about billing?"}}}"#),
+        ("openai", r#"{"model":"m","input":[{"role":"user","content":[{"type":"input_json","data":{"subject":"Duplicate charge"}}]}],"questions":[{"type":"predicate","name":"billing","instructions":"Is this about billing?"}]}"#),
+        ("google", r#"{"model":"m","input":"{\"subject\":\"Duplicate charge\"}","questions":{"billing":{"type":"noul","instructions":"Is this about billing?"}}}"#),
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for item in cases {
+            let (provider, want) = item
+            assert looprail.systemone.systemonetest.with_server(preset_options(provider)) { s, c =>
+                let req = one_noul()
+                req.model = "m"
+                req.state = .Json(r#"{"subject":"Duplicate charge"}"#)
+                let _ = quick(c, req)
+                same_json(looprail.systemone.systemonetest.calls(s)[0].body, want)
+            }?
+        }
+    }
+}
+
+@derive(std.Json)
+struct ErrorCase {
+    provider: str
+    name: str
+    status: i64
+    kind: str
+    @std.Json(raw) body: str
+}
+
+test "provider errors" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        let cases = std.json.decode<Vec<ErrorCase>>(std.sys.Fs.read_text("$FIXTURES/errors.json")?)?
+        assert !cases.is_empty()
+        for item in cases {
+            let kind = match item.kind {
+                "key" => Kind.KeyRejected,
+                "model" => Kind.UnknownModel,
+                "overloaded" => Kind.Overloaded,
+                "request" => Kind.RequestRejected,
+                _ => Kind.Unexpected,
+            }
+            assert kind != Kind.Unexpected
+            let opts = preset_options(item.provider)
+            opts.key = "k"
+            assert looprail.systemone.systemonetest.with_server(opts) { s, c =>
+                let body = if item.body == "null" { "" } else { item.body.clone() }
+                looprail.systemone.systemonetest.fail_model(s, "x", looprail.systemone.systemonetest.Reply { status: item.status, body, raw: true })
+                let result = quick(c, trio("x"))
+                let .Err(.Provider(e)) = result else { return false }
+                failed(result, kind, item.status) && e.failover() == (kind != Kind.RequestRejected)
+            }?
+        }
+    }
+}
+
+test "refusal from either format" {
+    let cases = [
+        ("openai", r#"{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"billing","probability":0.5},{"type":"refusal","name":"tone","refusal":"I can't help with that."}],"usage":{}}"#),
+        ("typesafe", r#"{"model":"jev-1.14.0","answers":{"billing":{"type":"noul","noul":0.5},"tone":{"type":"refusal","refusal":"I can't help with that."}}}"#),
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for item in cases {
+            let (provider, body) = item
+            assert looprail.systemone.systemonetest.with_server(preset_options(provider)) { s, c =>
+                looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: body.clone() }])
+                let req = one_noul()
+                req.questions.insert("tone", choice())
+                let result = quick(c, req)
+                let .Err(.Provider(e)) = result else { return false }
+                failed(result, .Refused, 200) && !e.failover() && e.message.contains("can't help")
+            }?
+        }
+    }
+}
+
+test "OpenAI answers that do not fit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for body in [
+            r#"{"answers":[{"type":"predicate","name":"billing"}]}"#,
+            r#"{"answers":[{"type":"choice","name":"billing","choice":"a","confidence":1}]}"#,
+            r#"{"answers":[{"type":"choice","name":"billing","choice":"a","confidence":1,"probabilities":[]}]}"#,
+            r#"{"answers":[]}"#,
+            r#"{"answers":{"billing":{"type":"predicate","probability":1}}}"#,
+        ] {
+            assert looprail.systemone.systemonetest.with_server(preset_options("openai")) { s, c =>
+                looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: body.clone() }])
+                failed(quick(c, one_noul()), .Unexpected, 200)
+            }?
+        }
+    }
+}
+
+test "Gemini answers leniently" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(preset_options("google")) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: r#"{"model":"gemini-decision-1","answers":{"tone":{"type":"choice","choice":"calm"},"billing":{"type":"noul","noul":0.4,"confidence":0.7}}}"# }])
+            let req = one_noul()
+            req.questions.insert("tone", choice())
+            let .Ok(res) = quick(c, req) else { return false }
+            res.answers.len() == 2 && equal_answer(answer_at(res, "billing"), Answer { kind: "noul", noul: 0.4 }) &&
+                equal_answer(answer_at(res, "tone"), Answer { kind: "choice", choice: "calm" })
+        }?
+    }
+}
+
+test "fake speaks each format" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for item in [("openai", Question { kind: "score", levels: ["only"] }, 400i64), ("google", Question { kind: "box" }, 422i64)] {
+            let (provider, bad, status) = item
+            assert looprail.systemone.systemonetest.with_server(preset_options(provider)) { _s, c =>
+                if !failed(quick(c, request("q", bad)), .RequestRejected, status) { return false }
+                let req = one_noul()
+                req.model = "jev-0"
+                if !failed(quick(c, req), .UnknownModel, 404) { return false }
+                let client = c.clone()
+                client.key = "wrong"
+                let .Err(.Provider(e)) = quick(client, one_noul()) else { return false }
+                e.kind == Kind.KeyRejected && e.failover()
+            }?
+        }
+    }
+}

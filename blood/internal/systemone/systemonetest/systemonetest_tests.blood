@@ -1,0 +1,92 @@
+namespace looprail.systemone.systemonetest
+
+/// The folder of this package's sources: blood/internal/systemone/systemonetest from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/systemone/systemonetest/systemonetest.blood") ?? false { "internal/systemone/systemonetest" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.systemone.") || rest.starts_with("looprail.systemone.systemonetest.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only the looprail packages imported by its Go counterpart" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+fn post(c: looprail.systemone.Client, body: str) -> Reply needs { looprail.systemone.Transport } {
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    let headers = Map.new<str, str>()
+    headers.insert("authorization", "Bearer ${c.key}")
+    let req = looprail.systemone.Post { endpoint: c.endpoint.clone(), headers, body: body.clone(), limit: 4096 }
+    let .Ok(r) = try looprail.systemone.Transport.post(req, stop.token()) else { return Reply { status: 0 } }
+    Reply { status: r.status, body: looprail.systemone.go_text(r.body.view_of()) }
+}
+
+test "custom models and a malformed OpenAI level" {
+    provide { std.sys.Host, std.tasks.PoolTasks, looprail.systemone.PlainHttp } {
+        let opts = Options { key: "other", models: ["custom"], format: "openai-decisions", path: "/custom" }
+        assert with_server(opts) { s, client =>
+            let bad = post(client, r#"{"model":"custom","input":"s","questions":[{"type":"score","name":"x","levels":[{},{"label":"yes"}]}]}"#)
+            let good = post(client, r#"{"model":"custom","input":"s","questions":[{"type":"score","name":"x","levels":[{"label":"no"},{"label":"yes"}]}]}"#)
+            let rejected = post(client, r#"{"model":"jev-latest","input":"s","questions":[{"type":"predicate","name":"x"}]}"#)
+            bad.status == 400 && bad.body == r#"{"error":{"code":null,"message":"A level must be an object with a label","param":"questions[0].levels","type":"invalid_request_error"}}"# &&
+                good.status == 200 && good.body.contains(r#""label":"no","probability":0.9,"value":0"#) &&
+                rejected.status == 404 && calls(s).len() == 3 && calls(s)[0].authorization == "Bearer other"
+        }?
+    }
+}
+
+test "the fake limits the recorded request body before decoding" {
+    provide { std.sys.Host, std.tasks.PoolTasks, looprail.systemone.PlainHttp } {
+        assert with_server(Options {}) { s, client =>
+            let reply = post(client, std.text.repeat(" ", looprail.systemone.MAX_REQUEST_BODY + 1))
+            let history = calls(s)
+            reply.status == 413 && reply.body == r#"{"detail":"The body is over 32 MiB"}"# &&
+                history.len() == 1 && history[0].truncated && history[0].body.len() == looprail.systemone.MAX_REQUEST_BODY
+        }?
+    }
+}
+
+test "an unrouted request consumes only a general script" {
+    provide { std.sys.Host, std.tasks.PoolTasks, looprail.systemone.PlainHttp } {
+        assert with_server(Options {}) { s, client =>
+            let body = r#"{"model":"jev-latest"}"#
+            let other = client.clone()
+            other.endpoint.push("/other")
+            script(s, [Reply { status: 529 }])
+            script_model(s, "jev-latest", [Reply { status: 422 }])
+            let first = post(other, body)
+            first.status == 529 && first.body == r#"{"detail":"Overloaded"}"# &&
+                post(other, body).status == 404 && post(client, body).status == 422
+        }?
+    }
+}

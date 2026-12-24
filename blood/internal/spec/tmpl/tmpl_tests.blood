@@ -1,0 +1,365 @@
+namespace looprail.spec.tmpl
+
+/// Looks a reference up by its text.
+priv struct MapResolver {
+    values: Map<str, Value>
+}
+
+impl Resolver for MapResolver {
+    fn resolve(m: MapResolver, reference: Ref) -> Option<Value> fails { looprail.spec.rules.Error } {
+        match m.values.get_view(reference.text()) {
+            .Some(v) => .Some(v.to_owned()),
+            .None => .None,
+        }
+    }
+}
+
+priv fn s(text: str) -> Value {
+    .Str(text.clone())
+}
+
+priv fn strs(items: [str]) -> Value {
+    let out: Vec<Value> = []
+    for item in items {
+        out.push(.Str(item.clone()))
+    }
+    .List(out)
+}
+
+/// Go's values: the values every test of tmpl_test.go reads.
+priv fn values() -> MapResolver {
+    let m = Map.new<str, Value>()
+    m.insert("inputs.title", s("fix it"))
+    m.insert("inputs.evil", s("'; rm -rf / ; echo '"))
+    m.insert("inputs.issue", .Int(1234))
+    m.insert("inputs.ratio", .Float(0.5))
+    m.insert("inputs.flag", .Bool(true))
+    m.insert("each.labels", strs(["bug", "it's urgent"]))
+    let none: Vec<Value> = []
+    m.insert("each.none", .List(none))
+    m.insert("steps.\"needs work\".loops", .Int(2))
+    m.insert("steps.review.accepted", .Bool(false))
+    m.insert("steps.file.status", s("passed"))
+    m.insert("each.disposition", s("backlog"))
+    let obj = Map.new<str, Value>()
+    obj.insert("a", .Int(1))
+    m.insert("steps.x.outputs.obj", .Object(obj))
+    MapResolver { values: m }
+}
+
+priv fn one(name: str, move v: Value) -> MapResolver {
+    let m = Map.new<str, Value>()
+    m.insert(name.clone(), v)
+    MapResolver { values: m }
+}
+
+/// The folder of this package's sources: blood/internal/spec/tmpl from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/tmpl/tmpl.blood") ?? false { "internal/spec/tmpl" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one and
+/// spec/rules, or "". A workspace member can use another's public names with
+/// no Dep in its manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let ours = rest.starts_with("looprail.spec.tmpl.") || rest.starts_with("looprail.spec.tmpl ")
+        if !ours && !rest.starts_with("looprail.spec.rules.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only looprail.spec.rules" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// The text of a failure, or "" when f gave none.
+priv fn err_text(r: Result<str, looprail.spec.rules.Error>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+priv struct ShellCase {
+    input: str
+    want: str = ""
+    err: str = ""
+}
+
+/// The command a template renders to, or the text of its error.
+priv fn render_shell(input: str, r: MapResolver) -> Result<str, looprail.spec.rules.Error> {
+    let parsed = try parse(input)
+    match parsed {
+        .Ok(t) => try t.shell(r),
+        .Err(e) => .Err(e),
+    }
+}
+
+test "shell quotes each reference as one word" {
+    let tests: Vec<ShellCase> = [
+        ShellCase { input: "echo {{ inputs.title }}", want: "echo 'fix it'" },
+        ShellCase { input: "echo {{inputs.issue}}", want: "echo '1234'" },
+        ShellCase { input: "echo {{ inputs.ratio }} {{ inputs.flag }}", want: "echo '0.5' 'true'" },
+        ShellCase { input: "mkdir -p {{ inputs.title }}/x", want: "mkdir -p 'fix it'/x" },
+        ShellCase { input: "echo {{ inputs.evil }}", want: r#"echo ''\''; rm -rf / ; echo '\'''"# },
+        ShellCase { input: "gh issue create --label {{ each.labels }} --title x", want: r#"gh issue create --label 'bug' --label 'it'\''s urgent' --title x"# },
+        ShellCase { input: "gh issue create --label {{ each.labels }}", want: r#"gh issue create --label 'bug' --label 'it'\''s urgent'"# },
+        ShellCase { input: "gh issue create --label {{ each.none }} --title x", want: "gh issue create  --title x" },
+        ShellCase { input: "echo {{ each.labels }}", want: r#"echo 'bug' 'it'\''s urgent'"# },
+        ShellCase { input: "{{ each.labels }}", want: r#"'bug' 'it'\''s urgent'"# },
+        ShellCase { input: r#"echo {{ steps."needs work".loops }}"#, want: "echo '2'" },
+        ShellCase { input: "echo {{ inputs.title }} {{ each.labels }}", want: r#"echo 'fix it' 'bug' 'it'\''s urgent'"# },
+        ShellCase { input: "echo --x={{ each.labels }}", err: "stand alone" },
+        ShellCase { input: "echo {{ each.labels }}x", err: "stand alone" },
+        ShellCase { input: "echo {{ inputs.missing }}", err: "inputs.missing has no value" },
+        ShellCase { input: "echo {{ steps.x.outputs.obj }}", err: "not a single value" },
+    ]
+    let r = values()
+    for tt in tests {
+        let parsed = try parse(tt.input)
+        assert parsed.is_ok()
+        let got = render_shell(tt.input, r)
+        if !tt.err.is_empty() {
+            std.test.assert_msg(err_text(got).contains(tt.err), "${tt.input}: error ${err_text(got)}, want ${tt.err}")
+            continue
+        }
+        std.test.assert_msg(err_text(got) == "", "${tt.input}: ${err_text(got)}")
+        assert (got.ok() ?? "") == tt.want
+    }
+}
+
+/// What sh prints when it runs line, or .None when it fails to.
+priv fn run_sh(sh: str, line: str, dir: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(sh)
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, line)
+    if !dir.is_empty() {
+        std.sys.in_dir(mut cmd, dir)
+    }
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match ran {
+        .Some(out) => .Some(out.stdout.clone()),
+        .None => .None,
+    }
+}
+
+test "shell quoting survives the shell" {
+    provide { std.sys.Host } {
+        let vs: Vec<str> = ["'; rm -rf / ; echo '", "$$(touch /tmp/pwned)", "`id`", "a\nb", r#""\'"#, "--help", "*"]
+        for v in vs {
+            let t = parse("printf %s {{ inputs.v }}")?
+            let cmd = t.shell(one("inputs.v", s(v)))?
+            let out = run_sh("sh", cmd, "")
+            std.test.assert_msg(out == .Some(v.clone()), "$v came back as ${out ?? "<failed>"}")
+        }
+    }
+}
+
+test "plain writes lists and objects as JSON" {
+    let t = parse("Issue {{ inputs.issue }}: {{ inputs.evil }} {{ each.labels }} {{ steps.x.outputs.obj }}")?
+    let got = t.plain(values())?
+    assert got == r#"Issue 1234: '; rm -rf / ; echo ' ["bug","it's urgent"] {"a":1}"#
+}
+
+test "parse refuses broken templates" {
+    let ins: Vec<str> = ["{{ inputs.x", "{{ a == b }}", "{{ }}", "{{ inputs. }}", r#"{{ steps."x }}"#]
+    for input in ins {
+        let parsed = try parse(input)
+        std.test.assert_msg(parsed.is_err(), "$input parsed")
+    }
+}
+
+test "single is one reference with spaces around it" {
+    let tests: Vec<(str, bool)> = [
+        ("{{ steps.a.outputs }}", true),
+        (" {{ steps.a.outputs }} ", true),
+        ("x{{ steps.a.outputs }}", false),
+        ("{{ a }}{{ b }}", false),
+        ("plain", false),
+        ("{{ steps.\"a b\".outputs }}", true),
+    ]
+    for tt in tests {
+        let t = parse(tt.0)?
+        std.test.assert_msg(t.single().is_some() == tt.1, "${tt.0} single = ${!tt.1}")
+    }
+}
+
+priv struct WhenCase {
+    input: str
+    want: bool = false
+    err: str = ""
+}
+
+/// The value of a when field, or its error.
+priv fn when_of(input: str, r: MapResolver) -> Result<bool, looprail.spec.rules.Error> {
+    let parsed = try parse_when(input)
+    match parsed {
+        .Ok(e) => try eval(e, r),
+        .Err(e) => .Err(e),
+    }
+}
+
+test "when parses and evaluates an expression" {
+    let tests: Vec<WhenCase> = [
+        WhenCase { input: "{{ each.disposition == 'backlog' }}", want: true },
+        WhenCase { input: r#"{{ each.disposition == "fix_now" }}"#, want: false },
+        WhenCase { input: "{{ each.disposition != 'fix_now' }}", want: true },
+        WhenCase { input: r#"{{ steps."needs work".loops == 2 && steps.review.accepted == false }}"#, want: true },
+        WhenCase { input: r#"{{ steps."needs work".loops == 2.0 }}"#, want: true },
+        WhenCase { input: "{{ steps.review.accepted || inputs.flag }}", want: true },
+        WhenCase { input: "{{ !steps.review.accepted }}", want: true },
+        WhenCase { input: "{{ !(steps.review.accepted || inputs.flag) }}", want: false },
+        WhenCase { input: "{{ inputs.flag && !inputs.flag || true }}", want: true },
+        WhenCase { input: "{{ inputs.flag && (!inputs.flag || false) }}", want: false },
+        WhenCase { input: "{{ inputs.issue == 1234 }}", want: true },
+        WhenCase { input: "{{ inputs.issue == '1234' }}", want: false },
+        WhenCase { input: "{{ inputs.issue == -1 }}", want: false },
+        WhenCase { input: "{{ steps.gone.outputs.x == 'a' }}", want: false },
+        WhenCase { input: "{{ steps.gone.outputs.x != 'a' }}", want: true },
+        WhenCase { input: "{{ steps.file.status == 'passed' }}", want: true },
+        WhenCase { input: "{{ inputs.title }}", err: "not true or false" },
+        WhenCase { input: "{{ !inputs.title }}", err: "! needs true or false" },
+        WhenCase { input: "{{ steps.gone.status && true }}", err: "&& needs" },
+        WhenCase { input: "inputs.flag", err: "one {{ }}" },
+        WhenCase { input: "{{ a }} {{ b }}", err: "one {{ }}" },
+        WhenCase { input: "{{ (inputs.flag }}", err: "missing )" },
+        WhenCase { input: "{{ inputs.flag == }}", err: "ends early" },
+        WhenCase { input: "{{ inputs.flag inputs.flag }}", err: "unexpected" },
+    ]
+    let r = values()
+    for tt in tests {
+        let got = when_of(tt.input, r)
+        let text = match got {
+            .Ok(_) => "",
+            .Err(e) => e.text(),
+        }
+        if !tt.err.is_empty() {
+            std.test.assert_msg(text.contains(tt.err), "${tt.input}: error $text, want ${tt.err}")
+            continue
+        }
+        std.test.assert_msg(text == "", "${tt.input}: $text")
+        assert (got.ok() ?? !tt.want) == tt.want
+    }
+}
+
+/// Go walks an expression by recursion on a stack that grows. Blood's does
+/// not, so a when nested far deeper than any file holds still parses and
+/// evaluates, and a value as deep as Go's JSON decoder reads, 10000 levels,
+/// still renders.
+test "deep expressions and values fit the stack" {
+    let depth: u64 = 100000
+    let nots = "{{ "
+    let parens = "{{ "
+    for _ in 0..depth {
+        nots.push("!")
+        parens.push("(")
+    }
+    nots.push("inputs.flag }}")
+    parens.push("inputs.flag")
+    for _ in 0..depth {
+        parens.push(")")
+    }
+    parens.push(" }}")
+    let r = values()
+    assert eval(parse_when(nots)?, r)? == true
+    assert eval(parse_when(parens)?, r)? == true
+    let v: Value = .Int(1)
+    let depth: u64 = 10000
+    for _ in 0..depth {
+        let items: Vec<Value> = [v]
+        v = .List(items)
+    }
+    let t = parse("{{ inputs.deep }}")?
+    let got = t.plain(one("inputs.deep", move v))?
+    assert got.len() == 2 * depth + 1
+}
+
+/// The Go string literal at the start of s, "…" or `…`, read as Go reads
+/// it, and the rest of s after it and the comma and space that follow.
+priv fn go_literal(s: str) -> (str, str) {
+    let out = ""
+    if s.is_empty() {
+        return ("", "")
+    }
+    let q = s.byte(0)
+    let i: u64 = 1
+    while i < s.len() && s.byte(i) != q {
+        if q == '"' && s.byte(i) == '\\' && i + 1 < s.len() {
+            let c = s.byte(i + 1)
+            out.push(if c == 'n' { "\n" } else if c == 't' { "\t" } else { s[i + 1..i + 2] })
+            i += 2
+            continue
+        }
+        let end = i + std.text.decode_char(s, i).len
+        out.push(s[i..end])
+        i = end
+    }
+    let rest = if i + 3 <= s.len() { s[i + 3..].clone() } else { "" }
+    (out, rest)
+}
+
+/// Go's rules.go, whose rules register adds with the same ids, groups,
+/// descriptions and formats, in its order, and whose errors keep them.
+test "register adds the rules of rules.go" {
+    provide { std.sys.Host } {
+        let registry = looprail.spec.rules.Registry.new()
+        register(mut registry)?
+        let go = std.sys.Fs.read_text("../looprail/internal/spec/tmpl/rules.go")?
+        let declared: Vec<Def> = []
+        for line in go.lines() {
+            let at = try line.find("rules.New(rules.")
+            let .Ok(i) = at else { continue }
+            let rest: str = line[i + 16..].clone()
+            let comma = try rest.find(", ")
+            let .Ok(c) = comma else { continue }
+            let group = rest[0..c].clone()
+            let (id, rest) = go_literal(rest[c + 2..].clone())
+            let (desc, rest) = go_literal(rest)
+            let (format, _) = go_literal(rest)
+            let g = if group == "When" { looprail.spec.rules.WHEN } else if group == "Shell" { looprail.spec.rules.SHELL } else { looprail.spec.rules.TEMPLATES }
+            declared.push(Def { group: g, id, desc, format })
+        }
+        let ours = defs()
+        assert declared.len() == ours.len()
+        assert looprail.spec.rules.all(registry).len() == ours.len()
+        for i in 0..ours.len() {
+            std.test.assert_eq("group", ours[i].group.id, declared[i].group.id)
+            std.test.assert_eq("id", ours[i].id, declared[i].id)
+            std.test.assert_eq("desc", ours[i].desc, declared[i].desc)
+            std.test.assert_eq("format", ours[i].format, declared[i].format)
+        }
+        let again = try register(mut registry)
+        assert again.is_err()
+        let parsed = try parse("{{ a == b }}")
+        let .Err(e) = parsed else { assert false; return }
+        assert looprail.spec.rules.of(e) == rule("template-expression")
+        let t = parse("echo '{{ a }}'")?
+        let checked = try t.check_shell()
+        let .Err(e) = checked else { assert false; return }
+        assert looprail.spec.rules.of(e) == rule("shell-in-quotes")
+        assert e.text() == "{{ a }} is inside quotes; a reference is quoted for you, so write it bare, as in echo {{ inputs.title }}"
+    }
+}
+

@@ -1,0 +1,90 @@
+namespace looprail.spec.tmpl
+
+/// The work left after a node is evaluated, as the frames of Go's recursive
+/// eval hold it.
+priv enum After {
+    /// Evaluate the node.
+    Eval { node: u64 },
+    /// Negate the operand of a !.
+    Not,
+    /// After the left operand of && or ||, whose right one is r.
+    BoolLeft { op: str, r: u64 },
+    /// After the right operand of && or ||.
+    BoolRight { op: str },
+    /// After the left side of == or !=, whose right one is r.
+    CmpLeft { op: str, r: u64 },
+    /// After the right side of == or !=, with the left side's value.
+    CmpRight { op: str, l: Option<Value> },
+}
+
+/// Evaluates a when expression and answers true or false.
+pub fn eval<R: Resolver>(e: Expr, r: R) -> bool fails { looprail.spec.rules.Error } {
+    let v = eval_node(e, e.root, r)?
+    if v is .Some(.Bool(b)) {
+        return b
+    }
+    fail looprail.spec.rules.Error.Other("the expression is not true or false")
+}
+
+/// The operand as true or false, or the error of op that needs it so.
+priv fn as_bool(v: Option<Value>, op: str) -> bool fails { looprail.spec.rules.Error } {
+    if v is .Some(.Bool(b)) {
+        return b
+    }
+    fail looprail.spec.rules.Error.Other("$op needs true or false, not ${describe(v)}")
+}
+
+/// The value of a node, .None for a reference with no value. The first
+/// error ends it, in the order Go's eval meets them.
+priv fn eval_node<R: Resolver>(e: Expr, root: u64, r: R) -> Option<Value> fails { looprail.spec.rules.Error } {
+    let stack: Vec<After> = [After.Eval { node: root }]
+    let got: Option<Value> = .None
+    while stack.len() > 0 {
+        let step = stack.pop() ?? After.Not
+        match step {
+            .Eval { node } => {
+                match e.nodes[node] {
+                    .Lit(value) => got = .Some(value.clone()),
+                    .Ref(target) => got = r.resolve(target)?,
+                    .Not(x) => {
+                        stack.push(After.Not)
+                        stack.push(After.Eval { node: x })
+                    }
+                    .Binary { op, l, r: right } => {
+                        if op == "&&" || op == "||" {
+                            stack.push(After.BoolLeft { op: op.clone(), r: right })
+                        } else {
+                            stack.push(After.CmpLeft { op: op.clone(), r: right })
+                        }
+                        stack.push(After.Eval { node: l })
+                    }
+                }
+            }
+            .Not => {
+                let b = as_bool(got, "!")?
+                got = .Some(.Bool(!b))
+            }
+            .BoolLeft { op, r: right } => {
+                let b = as_bool(got, op)?
+                if b == (op == "||") {
+                    got = .Some(.Bool(b))
+                } else {
+                    stack.push(After.BoolRight { op: op.clone() })
+                    stack.push(After.Eval { node: right })
+                }
+            }
+            .BoolRight { op } => {
+                let b = as_bool(got, op)?
+                got = .Some(.Bool(b))
+            }
+            .CmpLeft { op, r: right } => {
+                stack.push(After.CmpRight { op: op.clone(), l: got.clone() })
+                stack.push(After.Eval { node: right })
+            }
+            .CmpRight { op, l } => {
+                got = .Some(.Bool(equal_got(l, got) == (op == "==")))
+            }
+        }
+    }
+    got
+}

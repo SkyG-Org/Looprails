@@ -1,0 +1,182 @@
+namespace looprail.systemone
+
+/// A single JSON POST. The transport must return redirects unmodified and
+/// read at most limit bytes of the body.
+pub struct Post {
+    /// Destination URL.
+    pub endpoint: str
+    /// Request headers, with lower case names.
+    pub headers: Map<str, str>
+    /// Encoded request.
+    pub body: str
+    /// Includes one extra byte for detecting oversized responses.
+    pub limit: u64
+    /// The redirect policy, even for a client that normally follows redirects.
+    pub redirect: Option<looprail.httpx.Redirect> = .None
+}
+
+/// HTTP response before interpreting its status or decoding its body.
+pub struct HttpResponse {
+    /// Numeric HTTP status.
+    pub status: i64
+    /// Response body, at most the request's limit, as bytes that need not
+    /// be UTF-8.
+    pub body: Vec<u8>
+}
+
+/// Supplies HTTP to the client. Production HTTPS belongs behind this service.
+pub shareable service Transport {
+    /// Performs one request, observing cancellation and the supplied limits.
+    fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network }
+}
+
+fn build_post(c: Client, body: str) -> Post fails { Failure } {
+    for b in std.bytes.of_str(c.endpoint) {
+        if b < 32 || b == 127 {
+            fail Failure.Other("building the request: ${hide(c, "parse ${quote(c.endpoint)}: net/url: invalid control character in URL")}")
+        }
+    }
+    let headers = Map.new<str, str>()
+    if !c.key.is_empty() {
+        if c.auth_header.is_empty() {
+            headers.insert("authorization", "Bearer ${c.key}")
+        } else {
+            headers.insert(std.text.ascii_lower_str(c.auth_header), c.key.clone())
+        }
+    }
+    headers.insert("accept", "application/json")
+    headers.insert("content-type", "application/json")
+    let via: Vec<str> = []
+    Post { endpoint: c.endpoint.clone(), headers, limit: MAX_RESPONSE + 1, body: body.clone(), redirect: .Some(looprail.httpx.no_redirects(c.endpoint, via)) }
+}
+
+/// A plain HTTP/1.1 exchange with the local fake. Uses one connection per
+/// request, with Content-Length framing and no redirect processing.
+pub layer PlainHttp: Transport needs { std.sys.Net, std.tasks.Tasks } {
+    fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network } {
+        let .Ok(url) = try std.url.parse(request.endpoint) else {
+            fail Network { message: "Post ${quote(request.endpoint)}: invalid URL" }
+        }
+        let headers = ""
+        for key in request.headers.keys_view() {
+            let value = request.headers.lookup(key) ?? ""
+            if !header_valid(key, true) {
+                fail Network { message: "Post ${quote(request.endpoint)}: net/http: invalid header field name ${quote(key)}" }
+            }
+            if !header_valid(value, false) {
+                let label = if key == "authorization" { "Authorization" } else { key.clone() }
+                fail Network { message: "Post ${quote(request.endpoint)}: net/http: invalid header field value for ${quote(label)}" }
+            }
+            headers.push("$key: $value\r\n")
+        }
+        if url.scheme != "http" || url.host != "127.0.0.1" || url.userinfo != "" {
+            fail Network { message: "PlainHttp requires http://127.0.0.1: HTTPS is not implemented" }
+        }
+        let port = url.port ?? 80
+        let path = url.path.clone()
+        if url.query is .Some(q) { path.push("?$q") }
+        let head = "POST $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n${headers}Content-Length: ${request.body.len()}\r\nConnection: close\r\n\r\n"
+        let fd = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)? } catch {
+            std.sys.IoError { kind, .. } => fail Network { message: "Post ${quote(request.endpoint)}: dial tcp 127.0.0.1:$port: connect: ${std.text.lower(kind.message())}" },
+        }
+        defer std.sys.Net.close_quiet(move fd)
+        let msg = try {
+            std.sys.Net.set_nonblocking(fd, true)?
+            send_http(fd, head, request.body, ctx)?
+            read_http(fd, request.limit, ctx)?
+        } catch {
+            std.sys.IoError { kind, .. } => fail Network { message: "reading the response: ${std.text.lower(kind.message())}" },
+        }
+        let words = msg.first.split(" ")
+        if words.len() < 2 || !words[0].starts_with("HTTP/") { fail Network { message: "malformed HTTP response" } }
+        let status = std.num.parse_i64(words[1]) ?? 0
+        HttpResponse { status, body: msg.body }
+    }
+}
+
+fn header_valid(s: str, name: bool) -> bool {
+    for b in std.bytes.of_str(s) {
+        if b == 127 || (b < 32 && b != '\t') { return false }
+        if name && !std.text.is_ascii_alnum(b) {
+            match b {
+                '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~' => (),
+                _ => return false,
+            }
+        }
+    }
+    !name || !s.is_empty()
+}
+
+/// Sends one framed message on a nonblocking loopback socket. Both halves
+/// of the test exchange stop when their task is cancelled.
+pub fn send_http(fd: std.os.Fd, head: str, body: str, ctx: std.tasks.CancelToken)
+    needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let tx = std.bytes.Bytes.with_capacity(head.len() + body.len())
+    tx.push_str(head)
+    tx.push_str(body)
+    let off: u64 = 0
+    while off < tx.len() {
+        if ctx.is_cancelled() { fail std.sys.io_of(std.os.EINTR, "") }
+        let result = try std.sys.Net.send_from(fd, tx, off)
+        match result {
+            .Ok(n) => off += n,
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { fail e }
+                let _ = ctx.wait_timeout(1_000_000)
+            }
+        }
+    }
+}
+
+/// One bounded message exchanged between the fake and PlainHttp.
+pub struct Message {
+    /// Request or status line.
+    pub first: str
+    /// Header names normalized to lower case.
+    pub headers: Map<str, str>
+    /// Body up to the supplied limit, as bytes that need not be UTF-8.
+    pub body: Vec<u8>
+    /// Whether Content-Length exceeded the limit.
+    pub truncated: bool
+}
+
+/// Reads a Content-Length framed message on a nonblocking loopback socket.
+pub fn read_http(fd: std.os.Fd, limit: u64, ctx: std.tasks.CancelToken) -> Message
+    needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let start: u64 = 0
+    let want: u64 = 65536
+    let first = ""
+    let headers = Map.new<str, str>()
+    let truncated = false
+    while buf.len() < want {
+        if ctx.is_cancelled() { fail std.sys.io_of(std.os.EINTR, "") }
+        let got = try std.sys.Net.recv_upto(fd, mut buf, std.num.min(want - buf.len(), 65536))
+        match got {
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { fail e }
+                let _ = ctx.wait_timeout(1_000_000)
+                continue
+            }
+            .Ok(n) => if n == 0 { fail std.sys.io_of(std.os.EPIPE, "") },
+        }
+        if start == 0 {
+            let end = std.bytes.find(buf.view_of(), 0, buf.len(), b"\r\n\r\n")
+            if end == buf.len() { continue }
+            start = end + 4
+            let lines = std.text.from_utf8_lossy(buf.view_of()[..end]).split("\r\n")
+            first = lines[0].clone()
+            for i in 1..lines.len() {
+                let line = lines[i]
+                if (try line.find(":")) is .Ok(k) {
+                    headers.insert(std.text.ascii_lower_str(line[..k].clone()), line[k + 1..].clone().trim())
+                }
+            }
+            let size = std.num.parse_u64(headers.lookup("content-length") ?? "0") ?? 0
+            truncated = size > limit
+            want = start + std.num.min(size, limit)
+        }
+    }
+    if start == 0 { fail std.sys.io_of(std.os.EINVAL, "") }
+    Message { first, headers, truncated, body: std.slice.to_vec(buf.view_of()[start..want]) }
+}

@@ -13,7 +13,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/agent/acptest` | 0 | 0 |
 | `internal/agent/harness` | 109 | 0 |
 | `internal/anchor` | 1 | 2 |
-| `internal/askhuman` | 13 | 0 |
+| `internal/askhuman` | 13 | 19 |
 | `internal/browser` | 0 | 2 |
 | `internal/cli` | 588 | 0 |
 | `internal/docgen/python` | 15 | 0 |
@@ -36,8 +36,8 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/front/std` | 56 | 0 |
 | `internal/front/term` | 14 | 0 |
 | `internal/front/termquery` | 0 | 0 |
-| `internal/front/ts/stamp` | 0 | 0 |
-| `internal/front/ts/tsbuild` | 2 | 0 |
+| `internal/front/ts/stamp` | 0 | 3 |
+| `internal/front/ts/tsbuild` | 2 | 6 |
 | `internal/front/tui` | 175 | 0 |
 | `internal/front/ui` | 16 | 0 |
 | `internal/front/web` | 90 | 0 |
@@ -52,7 +52,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/mcpauth` | 15 | 0 |
 | `internal/mcpauth/mcpauthtest` | 0 | 0 |
 | `internal/memo` | 2 | 3 |
-| `internal/nixshell` | 8 | 0 |
+| `internal/nixshell` | 8 | 9 |
 | `internal/notify` | 40 | 0 |
 | `internal/packfs` | 2 | 7 |
 | `internal/packfs/pack` | 0 | 3 |
@@ -80,10 +80,10 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/spec/migrate` | 24 | 0 |
 | `internal/spec/rules` | 1 | 4 |
 | `internal/spec/schema` | 25 | 30 |
-| `internal/spec/tmpl` | 13 | 0 |
+| `internal/spec/tmpl` | 13 | 16 |
 | `internal/structure` | 27 | 0 |
-| `internal/systemone` | 41 | 0 |
-| `internal/systemone/systemonetest` | 0 | 0 |
+| `internal/systemone` | 41 | 49 |
+| `internal/systemone/systemonetest` | 0 | 4 |
 | `internal/telemetry` | 26 | 0 |
 | `internal/telemetry/telemetrytest` | 0 | 0 |
 | `internal/text` | 7 | 7 |
@@ -91,7 +91,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/userconfig` | 36 | 0 |
 | `internal/waitfor` | 1 | 2 |
 | `lrinfo` | 23 | 0 |
-| `lrp` | 11 | 0 |
+| `lrp` | 11 | 14 |
 | `sitegen` | 3 | 0 |
 | `sitegen/build` | 7 | 0 |
 | `sitegen/guide` | 18 | 0 |
@@ -99,4 +99,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `sitegen/linkcheck` | 3 | 0 |
 | `sitegen/sitetest` | 35 | 0 |
 | `internal/procgroup/libc` | - | 1 |
-| **Total**, 20 of 92 packages ported | 3052 | 123 |
+| **Total**, 28 of 92 packages ported | 3052 | 243 |

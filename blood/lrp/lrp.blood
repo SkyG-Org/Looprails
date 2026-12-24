@@ -1,0 +1,722 @@
+/// Package lrp holds the looprail spec proposals (LRPs) and the migration
+/// guides of breaking versions, packed so the binary can serve them: the LRPs
+/// in proposals/ and the guides in migrations/ of looprail/lrp, the Go
+/// package's folder. Blood embeds no file, so pack_gen.blood holds the pack
+/// Go's go generate writes as byte arrays, and a test holds it to the files
+/// (looprail.packfs.fresh): after changing one, run looprail-dev gen, then
+/// the pack command with LOOPRAIL_BLOOD_EMBED=1, as
+/// docs/contributing/blood-porting.md says. It also holds the one
+/// spec-version parser and order: Version, parse_version, Version.compare
+/// and compare_version_strings.
+///
+/// Blood has no package variable and no sync.OnceValues, so each call that
+/// reads the embedded set decodes the pack again, and nothing checks the
+/// pack as it loads: only the test does, since Blood cannot tell a test
+/// binary. load takes a looprail.packfs.FS, where Go's Load takes any
+/// fs.FS, and fails with no set where Go returns the set it read beside the
+/// error. A file that is not UTF-8 is read with U+FFFD in place of each
+/// part that is not, where Go keeps its bytes: a test holds every embedded
+/// file to UTF-8. It uses no package of looprail but packfs.
+namespace looprail.lrp
+
+/// Why the proposals or the guides could not be read, or what of them
+/// breaks the rules of LRP-0000, as Go's error says it.
+pub struct Failed { pub text: str }
+
+/// A proposal still being written: the first of its statuses.
+pub const DRAFT: str = "draft"
+/// A proposal the owner accepted.
+pub const ACCEPTED: str = "accepted"
+/// A proposal a spec version implemented.
+pub const IMPLEMENTED: str = "implemented"
+/// A proposal the owner turned down.
+pub const REJECTED: str = "rejected"
+/// A proposal another one replaced.
+pub const SUPERSEDED: str = "superseded"
+
+/// Every status, in the order an error lists them.
+pub fn statuses() -> Vec<str> { [DRAFT, ACCEPTED, IMPLEMENTED, REJECTED, SUPERSEDED] }
+
+/// The types of a proposal: a new feature.
+pub const FEATURE: str = "feature"
+/// A change that breaks no file.
+pub const CHANGE: str = "change"
+/// A change that breaks files, which a migration guide covers.
+pub const BREAKING: str = "breaking"
+/// A change of wording only.
+pub const CLARIFICATION: str = "clarification"
+
+/// Every type, in the order an error lists them.
+pub fn types() -> Vec<str> { [FEATURE, CHANGE, BREAKING, CLARIFICATION] }
+
+/// One LRP. since is the spec version that implemented it, and migration
+/// the version of the guide a breaking LRP needs. kind is Go's Type, a word
+/// Blood keeps.
+@derive(Eq)
+pub struct Proposal {
+    pub number: i64
+    pub title: str
+    pub author: str
+    pub status: str
+    pub kind: str
+    pub since: str
+    pub supersedes: Vec<i64>
+    pub migration: str
+    pub file: str
+    pub body: str
+}
+
+/// The guide to move a file from one spec version, from, to the next
+/// breaking one, to. steps is its ## Steps section, in order.
+@derive(Eq)
+pub struct Migration {
+    pub to: str
+    pub from: str
+    pub lrps: Vec<i64>
+    pub file: str
+    pub body: str
+    pub steps: Vec<Step>
+    /// What is wrong with the ## Steps section, which check reports.
+    priv step_errs: Vec<str>
+}
+
+/// One step of a guide: its fix id, which the version's migrator names its
+/// fix by, whether a migrator makes it or the author does, and what it says
+/// to change.
+@derive(Eq)
+pub struct Step {
+    pub id: str
+    pub automatic: bool
+    pub text: str
+}
+
+/// The mark of a step a migrator makes.
+priv const MARK_AUTOMATIC: str = "automatic"
+/// The mark of a step the author makes.
+priv const MARK_BY_HAND: str = "by hand"
+
+/// A spec version and the LRPs it implemented.
+@derive(Eq)
+pub struct Release {
+    pub version: str
+    pub proposals: Vec<Proposal>
+}
+
+/// How a proposal is named, as LRP-0001.
+pub fn id(n: i64) -> str {
+    "LRP-${pad4(n)}"
+}
+
+/// n as Go's %04d writes it: at least four characters, the sign among them,
+/// padded with zeros after the sign.
+priv fn pad4(n: i64) -> str {
+    let digits = if n < 0 { std.text.show(0 - n) } else { std.text.show(n) }
+    let width: u64 = if n < 0 { 3 } else { 4 }
+    let out = if n < 0 { "-" } else { "" }
+    let pad = digits.len()
+    while pad < width {
+        out.push("0")
+        pad += 1
+    }
+    out.push(digits)
+    out
+}
+
+/// The proposals and guides of one folder, which holds proposals/ and
+/// migrations/.
+@derive(Eq)
+pub struct Set {
+    priv proposals: Vec<Proposal>
+    priv migrations: Vec<Migration>
+}
+
+/// The set built into the binary. It decodes the pack on every call.
+pub fn embedded() -> Set fails { Failed } {
+    let fs = looprail.packfs.open(packed())
+    defer looprail.packfs.close(move fs)
+    load(fs)?
+}
+
+/// Lists every proposal built into the binary, by number.
+pub fn proposals() -> Vec<Proposal> fails { Failed } {
+    embedded()?.proposals()
+}
+
+/// Lists every guide built into the binary, by the version it goes to.
+pub fn migrations() -> Vec<Migration> fails { Failed } {
+    embedded()?.migrations()
+}
+
+/// The guides built into the binary that a file at from needs, in order, to
+/// reach to.
+pub fn migrations_between(from: str, to: str) -> Vec<Migration> fails { Failed } {
+    embedded()?.migrations_between(from, to)?
+}
+
+/// The implemented LRPs built into the binary, grouped by the version that
+/// implemented them, the newest version first.
+pub fn changelog() -> Vec<Release> fails { Failed } {
+    embedded()?.changelog()
+}
+
+/// Fails on a proposal or a guide built into the binary that breaks the
+/// rules of LRP-0000.
+pub fn check() fails { Failed } {
+    embedded()?.check()?
+}
+
+/// The proposals of the set, by number.
+pub fn Set.proposals(s: Set) -> Vec<Proposal> { s.proposals.clone() }
+
+/// The guides of the set, by the version each goes to.
+pub fn Set.migrations(s: Set) -> Vec<Migration> { s.migrations.clone() }
+
+/// The guides of the set a file at from needs, in order, to reach to.
+pub fn Set.migrations_between(s: Set, from: str, to: str) -> Vec<Migration> fails { Failed } {
+    let hi = try { parse_version(to)? } catch { Failed { text } => fail Failed { text: "lrp: to: $text" } }
+    let lo = try { parse_version(from)? } catch { Failed { text } => fail Failed { text: "lrp: from: $text" } }
+    let out: Vec<Migration> = []
+    for m in s.migrations {
+        let v = try { parse_version(m.to)? } catch { Failed { text } => fail Failed { text: "lrp: ${m.file}: $text" } }
+        if v.compare(lo) > 0 && v.compare(hi) <= 0 { out.push(m.clone()) }
+    }
+    out
+}
+
+/// The implemented LRPs of the set, grouped by the version that implemented
+/// them, the newest version first.
+pub fn Set.changelog(s: Set) -> Vec<Release> {
+    let out: Vec<Release> = []
+    for p in s.proposals {
+        if p.status != IMPLEMENTED || p.since == "" { continue }
+        if release_of(out, p.since) is .Some(i) {
+            out[i].proposals.push(p.clone())
+        } else {
+            out.push(Release { version: p.since.clone(), proposals: [p.clone()] })
+        }
+    }
+    out.sort_by { a, b => order(compare_version_strings(b.version, a.version)) }
+    out
+}
+
+/// The index of the release of version in rs.
+priv fn release_of(rs: [Release], version: str) -> Option<u64> {
+    for i in 0..rs.len() {
+        if rs[i].version == version { return .Some(i) }
+    }
+    .None
+}
+
+/// The std.Ordering of a comparison that is -1, 0 or 1.
+priv fn order(c: i64) -> std.Ordering {
+    if c < 0 { .Less } else if c > 0 { .Greater } else { .Equal }
+}
+
+/// The proposal numbered n of ps, the last of them when several are.
+priv fn numbered(ps: [Proposal], n: i64) -> Option<Proposal> {
+    let found: Option<Proposal> = .None
+    for p in ps {
+        if p.number == n { found = .Some(p.clone()) }
+    }
+    found
+}
+
+/// The guide of ms that goes to v, the last of them when several do.
+priv fn guide_to(ms: [Migration], v: str) -> Option<Migration> {
+    let found: Option<Migration> = .None
+    for m in ms {
+        if m.to == v { found = .Some(m.clone()) }
+    }
+    found
+}
+
+/// Fails on a proposal or a guide of the set that breaks the rules of
+/// LRP-0000, with each thing wrong on a line of its own.
+pub fn Set.check(s: Set) fails { Failed } {
+    let errs: Vec<str> = []
+    let seen: Vec<Proposal> = []
+    for p in s.proposals {
+        if numbered(seen, p.number) is .Some(other) {
+            errs.push("lrp: ${other.file} and ${p.file} are both ${id(p.number)}")
+        }
+        seen.push(p.clone())
+    }
+    let guides: Vec<Migration> = []
+    for m in s.migrations {
+        if guide_to(guides, m.to) is .Some(other) {
+            errs.push("lrp: ${other.file} and ${m.file} are both the guide to ${m.to}")
+        }
+        guides.push(m.clone())
+    }
+    for p in s.proposals {
+        let name = "${id(p.number)} (${p.file})"
+        if !statuses().contains(p.status) {
+            errs.push("lrp: $name: unknown status ${quote(p.status)}; use one of ${std.text.join(statuses(), ", ")}")
+        }
+        if !types().contains(p.kind) {
+            errs.push("lrp: $name: unknown type ${quote(p.kind)}; use one of ${std.text.join(types(), ", ")}")
+        }
+        if p.status == IMPLEMENTED && p.since == "" {
+            errs.push("lrp: $name is implemented but has no since; set since to the spec version that implemented it")
+        }
+        if p.since != "" {
+            if (try parse_version(p.since)) is .Err(e) { errs.push("lrp: $name: since: ${e.text}") }
+        }
+        for n in p.supersedes {
+            let q = numbered(s.proposals, n)
+            if q is .Some(other) {
+                if n == p.number {
+                    errs.push("lrp: $name supersedes itself")
+                } else if other.status != SUPERSEDED {
+                    errs.push("lrp: $name supersedes ${id(n)}, which is ${other.status}; set its status to superseded")
+                }
+            } else {
+                errs.push("lrp: $name supersedes ${id(n)}, which does not exist")
+            }
+        }
+        if p.status == SUPERSEDED && !superseded_by(s.proposals, p.number) {
+            errs.push("lrp: $name is superseded, but no LRP names it in supersedes")
+        }
+        if p.kind != BREAKING { continue }
+        let g = guide_to(s.migrations, p.migration)
+        if p.migration == "" {
+            errs.push("lrp: $name is breaking but names no migration guide; set migration and add migrations/<version>.md")
+        } else if g is .Some(guide) {
+            if !guide.lrps.contains(p.number) {
+                errs.push("lrp: $name names migration guide ${p.migration}, which does not list it; add ${p.number} to lrp in ${guide.file}")
+            }
+        } else {
+            errs.push("lrp: $name is breaking, and its migration guide migrations/${p.migration}.md does not exist")
+        }
+    }
+    for m in s.migrations {
+        if (try parse_version(m.to)) is .Err(e) { errs.push("lrp: ${m.file}: to: ${e.text}") }
+        let from = try parse_version(m.from)
+        if from is .Err(e) { errs.push("lrp: ${m.file}: from: ${e.text}") }
+        if m.lrps.is_empty() {
+            errs.push("lrp: ${m.file} names no LRP; set lrp to the breaking proposals it covers")
+        }
+        if from.is_ok() && compare_version_strings(m.from, m.to) >= 0 {
+            errs.push("lrp: ${m.file}: from ${m.from} is not below to ${m.to}")
+        }
+        for e in m.step_errs { errs.push("lrp: ${m.file}: $e") }
+        let ids: Map<str, u64> = Map.new()
+        for i in 0..m.steps.len() {
+            let st = m.steps[i]
+            if st.id == "" { continue }
+            if ids.lookup(st.id) is .Some(j) {
+                errs.push("lrp: ${m.file}: steps $j and ${i + 1} both have the fix id ${st.id}; give each step its own")
+                continue
+            }
+            ids.insert(st.id.clone(), i + 1)
+        }
+        for n in m.lrps {
+            if numbered(s.proposals, n) is .Some(q) {
+                if q.kind != BREAKING {
+                    errs.push("lrp: ${m.file} names ${id(n)}, which is ${q.kind}, not breaking")
+                } else if q.migration != m.to {
+                    errs.push("lrp: ${m.file} names ${id(n)}, whose migration is ${q.migration}, not ${m.to}")
+                }
+            } else {
+                errs.push("lrp: ${m.file} names ${id(n)}, which does not exist")
+            }
+        }
+    }
+    if !errs.is_empty() { fail Failed { text: std.text.join(errs, "\n") } }
+}
+
+/// Whether a proposal of ps other than n names n in its supersedes.
+priv fn superseded_by(ps: [Proposal], n: i64) -> bool {
+    for p in ps {
+        if p.number != n && p.supersedes.contains(n) { return true }
+    }
+    false
+}
+
+/// Reads the proposals and guides of fs. It fails on a file it cannot read;
+/// Set.check fails on one that breaks the rules.
+pub fn load(fs: std.sync.Mutex<looprail.packfs.FS>) -> Set fails { Failed } {
+    let s = Set { proposals: [], migrations: [] }
+    let err_p = each_file(fs, "proposals", mut s)
+    let err_m = each_file(fs, "migrations", mut s)
+    s.proposals.sort_by { a, b => a.number.cmp(b.number) }
+    s.migrations.sort_by { a, b => order(compare_version_strings(a.to, b.to)) }
+    let errs: Vec<str> = []
+    if err_p != "" { errs.push(err_p) }
+    if err_m != "" { errs.push(err_m) }
+    if !errs.is_empty() { fail Failed { text: std.text.join(errs, "\n") } }
+    s
+}
+
+/// Reads each dir/*.md of fs but README.md, by name, into s: a proposal in
+/// proposals, a guide in migrations. It says what is wrong with each file,
+/// on a line of its own, or "" when nothing is. A file it cannot read stops
+/// it, and is all it says.
+priv fn each_file(fs: std.sync.Mutex<looprail.packfs.FS>, dir: str, mut s: Set) -> str {
+    // fs.Glob reads no folder it cannot list, and fails on none.
+    let entries = try looprail.packfs.read_dir(fs, dir)
+    let .Ok(list) = entries else { return "" }
+    let errs: Vec<str> = []
+    for e in list {
+        if !e.name.ends_with(".md") || e.name == "README.md" { continue }
+        let file = "$dir/${e.name}"
+        let read = try looprail.packfs.read_file(fs, file)
+        let data = match read {
+            .Ok(b) => b,
+            .Err(e) => return e.text,
+        }
+        let parsed = try front_matter(std.text.from_utf8_lossy(data))
+        let why = match parsed {
+            .Err(e) => e.text,
+            .Ok(front) => {
+                if dir == "proposals" {
+                    let (p, why) = proposal(file, front.meta, front.body)
+                    s.proposals.push(p)
+                    why
+                } else {
+                    let (m, why) = migration(file, front.meta, front.body)
+                    s.migrations.push(m)
+                    why
+                }
+            },
+        }
+        if why != "" { errs.push("lrp: $file: $why") }
+    }
+    std.text.join(errs, "\n")
+}
+
+/// The key: value lines of a file's front matter and the body after it.
+priv struct Front {
+    meta: Map<str, str>
+    body: str
+}
+
+/// Splits a file into the key: value lines between its two --- lines and
+/// the body after them.
+priv fn front_matter(text: str) -> Front fails { Failed } {
+    if !text.starts_with("---\n") { fail Failed { text: "does not start with front matter, a --- line" } }
+    let rest: str = text[4..].clone()
+    let .Some(end) = index_of(rest, "\n---\n", 0) else {
+        fail Failed { text: "its front matter has no closing --- line" }
+    }
+    let head: str = rest[..end].clone()
+    let body: str = rest[end + 5..].clone()
+    let meta: Map<str, str> = Map.new()
+    for line in split(head, "\n") {
+        let .Some(colon) = index_of(line, ":", 0) else {
+            fail Failed { text: "front matter line ${quote(line)} is not key: value" }
+        }
+        let key = trim_space(line[..colon].clone())
+        if meta.contains(key) { fail Failed { text: "front matter sets $key twice" } }
+        meta.insert(key, trim_quotes(trim_space(line[colon + 1..].clone())))
+    }
+    let at: u64 = 0
+    while at < body.len() && body.byte(at) == '\n' { at += 1 }
+    Front { meta, body: body[at..].clone() }
+}
+
+/// s without the double quotes at its ends, as strings.Trim(s, `"`) has it.
+priv fn trim_quotes(s: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && s.byte(a) == '"' { a += 1 }
+    while b > a && s.byte(b - 1) == '"' { b -= 1 }
+    s[a..b].clone()
+}
+
+/// What is wrong with the keys of meta: the first, by name, that allowed
+/// does not hold, or "".
+priv fn fields(meta: Map<str, str>, allowed: Vec<str>) -> str {
+    let keys = meta.keys()
+    keys.sort()
+    for k in keys {
+        if !allowed.contains(k) {
+            return "unknown front matter key $k; the keys are ${std.text.join(allowed, ", ")}"
+        }
+    }
+    ""
+}
+
+/// The value of key in meta, or "".
+priv fn value(meta: Map<str, str>, key: str) -> str { meta.lookup(key) ?? "" }
+
+/// The proposal file holds, and what is wrong with it, or "".
+priv fn proposal(file: str, meta: Map<str, str>, body: str) -> (Proposal, str) {
+    let p = Proposal {
+        number: 0,
+        title: value(meta, "title"),
+        author: value(meta, "author"),
+        status: value(meta, "status"),
+        kind: value(meta, "type"),
+        since: value(meta, "since"),
+        supersedes: [],
+        migration: value(meta, "migration"),
+        file: file.clone(),
+        body: body.clone(),
+    }
+    let why = fields(meta, ["lrp", "title", "author", "status", "type", "since", "supersedes", "migration"])
+    if why != "" { return (p, why) }
+    for k in ["lrp", "title", "author", "status", "type"] {
+        if value(meta, k) == "" { return (p, "front matter has no $k") }
+    }
+    let n = try number(value(meta, "lrp"))
+    let .Ok(num) = n else {
+        let .Err(e) = n else { return (p, "") }
+        return (p, "lrp: ${e.text}")
+    }
+    p.number = num
+    let want = "${pad4(num)}-"
+    if !base(file).starts_with(want) { return (p, "is ${id(num)}, so its name must start with $want") }
+    let ns = try numbers(value(meta, "supersedes"))
+    match ns {
+        .Ok(list) => p.supersedes = list,
+        .Err(e) => return (p, "supersedes: ${e.text}"),
+    }
+    (p, "")
+}
+
+/// The guide file holds, and what is wrong with it, or "".
+priv fn migration(file: str, meta: Map<str, str>, body: str) -> (Migration, str) {
+    let m = Migration { to: value(meta, "to"), from: value(meta, "from"), lrps: [], file: file.clone(), body: body.clone(), steps: [], step_errs: [] }
+    let why = fields(meta, ["to", "from", "lrp"])
+    if why != "" { return (m, why) }
+    for k in ["to", "from"] {
+        if value(meta, k) == "" { return (m, "front matter has no $k") }
+    }
+    let want = "${m.to}.md"
+    if base(file) != want { return (m, "goes to ${m.to}, so it must be named $want") }
+    let ns = try numbers(value(meta, "lrp"))
+    match ns {
+        .Ok(list) => m.lrps = list,
+        .Err(e) => return (m, "lrp: ${e.text}"),
+    }
+    let read = steps(m.body)
+    m.steps = read.steps
+    m.step_errs = read.errs
+    (m, "")
+}
+
+/// The last element of a slash-separated path, as path.Base has it for the
+/// names a pack holds.
+priv fn base(p: str) -> str {
+    let at = p.len()
+    while at > 0 && p.byte(at - 1) != '/' { at -= 1 }
+    p[at..].clone()
+}
+
+/// The steps of a guide and what is wrong with them.
+priv struct Steps {
+    steps: Vec<Step>
+    errs: Vec<str>
+}
+
+/// Reads the numbered list of a guide's ## Steps section, each item
+/// `<fix id>` (<mark>): <text>, with the indented lines under an item as
+/// more of its text. The paragraphs around the list are not steps. It keeps
+/// every item, and says what is wrong with each it cannot read.
+priv fn steps(body: str) -> Steps {
+    let out: Vec<Step> = []
+    let errs: Vec<str> = []
+    let found = false
+    let inside = false
+    let fence = false
+    let last: Option<u64> = .None
+    for line in split(body, "\n") {
+        let trimmed = trim_space(line)
+        if trimmed.starts_with("```") { fence = !fence }
+        if !fence && line.starts_with("#") {
+            inside = trimmed == "## Steps"
+            found = found || inside
+            last = .None
+            continue
+        }
+        if !inside { continue }
+        let item = step_item(line)
+        if !fence && item is .Some(text) {
+            let read = step(out.len() + 1, text)
+            out.push(read.step)
+            last = .Some(out.len() - 1)
+            if read.why != "" { errs.push(read.why) }
+        } else if last is .Some(i) && trimmed != "" && (line.byte(0) == ' ' || line.byte(0) == '\t') {
+            out[i].text.push(" $trimmed")
+        } else if trimmed != "" {
+            last = .None
+        }
+    }
+    if !found {
+        errs.push("has no ## Steps section; list the steps to move a file there")
+    } else if out.is_empty() {
+        errs.push("its ## Steps section lists no step; make each a numbered line")
+    }
+    Steps { steps: out, errs }
+}
+
+/// Whether b is white space as RE2's \s has it.
+priv fn is_re_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\x0C' || b == '\r'
+}
+
+/// The offset of the first byte of s from at that is not RE2's \s.
+priv fn skip_re_space(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && is_re_space(s.byte(i)) { i += 1 }
+    i
+}
+
+/// The text of a numbered item, as ^\d+\.\s+(.*)$ captures it.
+priv fn step_item(line: str) -> Option<str> {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+    if i == 0 || i >= line.len() || line.byte(i) != '.' { return .None }
+    i += 1
+    if i >= line.len() || !is_re_space(line.byte(i)) { return .None }
+    .Some(line[skip_re_space(line, i)..].clone())
+}
+
+/// A step read from an item, and what is wrong with it, or "".
+priv struct Read {
+    step: Step
+    why: str
+}
+
+/// Reads the n-th item of ## Steps, and says what is wrong with it.
+priv fn step(n: u64, item: str) -> Read {
+    // ^`([^`]*)`\s*(.*)$
+    let close = if item.starts_with("`") { index_of(item, "`", 1) } else { Option<u64>.None }
+    let .Some(end) = close else {
+        return Read { step: Step { id: "", automatic: false, text: item.clone() }, why: "step $n has no fix id; start it with one in backticks, such as `schema-from-type`" }
+    }
+    let raw_id: str = item[1..end].clone()
+    let rest: str = item[skip_re_space(item, end + 1)..].clone()
+    let st = Step { id: raw_id.clone(), automatic: false, text: rest.clone() }
+    if !is_fix_id(raw_id) {
+        return Read { step: Step { id: "", automatic: false, text: item.clone() }, why: "step $n: ${quote(raw_id)} is not a fix id; write lowercase words and digits joined by -, such as schema-from-type" }
+    }
+    // ^\(([^)]*)\)(:?)\s*(.*)$
+    let shut = if rest.starts_with("(") { index_of(rest, ")", 1) } else { Option<u64>.None }
+    let .Some(paren) = shut else {
+        return Read { step: st, why: "step $n (${raw_id}) has no mark; follow its id with ($MARK_AUTOMATIC) or ($MARK_BY_HAND)" }
+    }
+    let mark: str = rest[1..paren].clone()
+    let after = paren + 1
+    let colon = after < rest.len() && rest.byte(after) == ':'
+    if colon { after += 1 }
+    st.text = trim_space(rest[skip_re_space(rest, after)..].clone())
+    let word = trim_space(mark)
+    if word == MARK_AUTOMATIC {
+        st.automatic = true
+    } else if word != MARK_BY_HAND {
+        return Read { step: st, why: "step $n (${raw_id}): unknown mark ${quote(mark)}; use $MARK_AUTOMATIC or $MARK_BY_HAND" }
+    }
+    if !colon {
+        return Read { step: st, why: "step $n (${raw_id}) has no colon after its mark; write ($word): then what to change" }
+    }
+    Read { step: st, why: "" }
+}
+
+/// Whether s is a fix id, as ^[a-z0-9]+(-[a-z0-9]+)*$ has it.
+priv fn is_fix_id(s: str) -> bool {
+    if s.is_empty() || s.byte(0) == '-' || s.byte(s.len() - 1) == '-' { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let word = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+        if !word && b != '-' { return false }
+        if b == '-' && s.byte(i - 1) == '-' { return false }
+    }
+    true
+}
+
+/// The LRP number s names, as 1, 0001 or LRP-0001.
+priv fn number(s: str) -> i64 fails { Failed } {
+    let t = trim_space(s)
+    let digits = if t.starts_with("LRP-") { t[4..].clone() } else { t }
+    let .Some(n) = atoi(digits) else { fail Failed { text: "${quote(s)} is not an LRP number, such as 1 or 0001" } }
+    if n < 0 { fail Failed { text: "${quote(s)} is not an LRP number, such as 1 or 0001" } }
+    n
+}
+
+/// The LRP numbers of a comma-separated list, blanks left out.
+priv fn numbers(s: str) -> Vec<i64> fails { Failed } {
+    let out: Vec<i64> = []
+    for part in split(s, ",") {
+        if trim_space(part) == "" { continue }
+        out.push(number(part)?)
+    }
+    out
+}
+
+/// A spec version, MAJOR.MINOR.PATCH.
+@derive(Copy, Eq)
+pub struct Version {
+    pub major: i64
+    pub minor: i64
+    pub patch: i64
+}
+
+/// Reads a strict MAJOR.MINOR.PATCH: three parts of digits only, with no
+/// leading zero, no leading v and no pre-release or build.
+pub fn parse_version(s: str) -> Version fails { Failed } {
+    let parts = split(s, ".")
+    let bad = Failed { text: "${quote(s)} is not MAJOR.MINOR.PATCH, such as 0.1.0" }
+    if parts.len() != 3 { fail bad }
+    let n: Vec<i64> = []
+    for p in parts {
+        // strconv.Itoa(strconv.Atoi(p)) == p: digits only, no leading zero.
+        let .Some(v) = atoi(p) else { fail bad }
+        if v < 0 || std.text.show(v) != p { fail bad }
+        n.push(v)
+    }
+    Version { major: n[0], minor: n[1], patch: n[2] }
+}
+
+/// -1, 0 or 1 as a is lower than, equal to or higher than b.
+priv fn cmp_i64(a: i64, b: i64) -> i64 {
+    if a < b { -1 } else if a > b { 1 } else { 0 }
+}
+
+/// Returns -1, 0 or 1 as v is lower than, equal to or higher than w.
+pub fn Version.compare(v: Version, w: Version) -> i64 {
+    let c = cmp_i64(v.major, w.major)
+    if c != 0 { return c }
+    let d = cmp_i64(v.minor, w.minor)
+    if d != 0 { return d }
+    cmp_i64(v.patch, w.patch)
+}
+
+/// The version as MAJOR.MINOR.PATCH, as Go's String writes it.
+pub fn Version.text(v: Version) -> str {
+    "${v.major}.${v.minor}.${v.patch}"
+}
+
+/// Tells whether a looprail that reads spec r loads a file of spec v: the
+/// same major, and no higher.
+pub fn Version.supported_by(v: Version, r: Version) -> bool {
+    v.major == r.major && v.compare(r) <= 0
+}
+
+/// The one order of versions as strings. A version that does not parse
+/// sorts after every one that does, and two that do not parse compare as
+/// strings, so sorting never fails.
+pub fn compare_version_strings(a: str, b: str) -> i64 {
+    let va = try parse_version(a)
+    let vb = try parse_version(b)
+    match va {
+        .Ok(x) => match vb {
+            .Ok(y) => x.compare(y),
+            .Err(_) => -1,
+        },
+        .Err(_) => match vb {
+            .Ok(_) => 1,
+            .Err(_) => order_to_i64(a.cmp(b)),
+        },
+    }
+}
+
+/// -1, 0 or 1 for an ordering.
+priv fn order_to_i64(o: std.Ordering) -> i64 {
+    match o {
+        .Less => -1,
+        .Equal => 0,
+        .Greater => 1,
+    }
+}

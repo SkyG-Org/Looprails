@@ -1,0 +1,679 @@
+namespace looprail.systemone
+
+/// The folder of this package's sources: blood/internal/systemone from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/systemone/systemone.blood") ?? false { "internal/systemone" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.httpx.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only the looprail packages imported by its Go counterpart" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+fn noul() -> Question { Question { kind: TYPE_NOUL, instructions: "Is this about billing?" } }
+
+fn choice() -> Question {
+    let q = Question { kind: TYPE_CHOICE, instructions: "What is the tone?" }
+    q.choices.insert("angry", "Upset")
+    q.choices.insert("calm", "Polite")
+    q
+}
+
+fn score() -> Question {
+    Question { kind: TYPE_SCORE, instructions: "How urgent is it?", levels: ["Can wait", "This week", "Today"] }
+}
+
+fn request(name: str, q: Question) -> Request {
+    let req = Request { model: "jev-latest", state: .Text("I was charged twice.") }
+    req.questions.insert(name.clone(), q.clone())
+    req
+}
+
+fn one_noul() -> Request { request("billing", noul()) }
+
+fn three() -> Request {
+    let req = one_noul()
+    req.questions.insert("tone", choice())
+    req.questions.insert("urgency", score())
+    req
+}
+
+fn answer_at(res: Response, name: str) -> Answer {
+    res.answers.lookup(name) ?? Answer { kind: "missing" }
+}
+
+fn quick(c: Client, req: Request) -> Result<Response, Failure> needs { Transport, std.tasks.Tasks } {
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    try decide_with_wait(c, stop.token(), req, |_ms| .None)
+}
+
+fn failed(result: Result<Response, Failure>, kind: Kind, status: i64) -> bool {
+    if result is .Err(.Provider(e)) { return e.kind == kind && e.status == status }
+    false
+}
+
+fn same_json(got: str, want: str) -> bool {
+    let .Ok(a) = try document(got) else { return false }
+    let .Ok(b) = try document(want) else { return false }
+    canonical(a.root()) == canonical(b.root())
+}
+
+test "fake answers fit the questions" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            let result = quick(c, three())
+            let .Ok(res) = result else { return false }
+            let n = answer_at(res, "billing").noul
+            let t = answer_at(res, "tone")
+            let u = answer_at(res, "urgency")
+            let .Some(tp) = t.probabilities else { return false }
+            let .Some(up) = u.probabilities else { return false }
+            let .Some(legend) = u.legend else { return false }
+            n >= 0.0 && n <= 1.0 && choice().choices.contains(t.choice) && t.confidence != 0.0 && tp.len() == 2 &&
+                u.score >= 0.0 && u.score <= 2.0 && u.confidence != 0.0 && up.len() == 3 && legend.len() == 3 &&
+                res.usage.input_tokens != 0 && looprail.systemone.systemonetest.calls(s).len() == 1
+        }?
+    }
+}
+
+test "lookup of provider presets" {
+    let expected: Vec<Backend> = [
+        Backend { endpoint: "https://api.typesafe.ai/v1/systemone", auth_env: "TYPESAFE_API_KEY", format: "system-one", max_choices: 255 },
+        Backend { endpoint: "https://api.commandcode.ai/provider/v1/systemone", auth_env: "COMMAND_CODE_API_KEY", format: "system-one", max_questions: 100 },
+        Backend { endpoint: "https://opencode.ai/inference/systemone/v1/systemone", auth_env: "OPENCODE_API_KEY", format: "system-one" },
+        Backend { endpoint: "https://openrouter.ai/api/v1/systemone", auth_env: "OPENROUTER_API_KEY", format: "system-one" },
+        Backend { endpoint: "https://api.openai.com/v1/decisions", auth_env: "OPENAI_API_KEY", format: "openai-decisions", max_questions: 400 },
+        Backend { endpoint: "https://generativelanguage.googleapis.com/v1beta/decisions", auth_env: "GEMINI_API_KEY", auth_header: "x-goog-api-key", format: "gemini-decisions" },
+    ]
+    let want: Vec<str> = ["typesafe", "commandcode", "opencode", "openrouter", "openai", "google"]
+    assert providers() == want
+    for i in 0..want.len() { assert lookup(want[i]) == .Some(expected[i].clone()) }
+    for name in ["jev", "other"] { assert lookup(name).is_none() }
+}
+
+test "key header" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options { auth_header: "x-goog-api-key" }) { s, c =>
+            quick(c, one_noul()).is_ok() && looprail.systemone.systemonetest.calls(s)[0].authorization == "test-key"
+        }?
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options { anonymous: true }) { s, c =>
+            let client = Client { endpoint: c.endpoint.clone() }
+            quick(client, one_noul()).is_ok() && !looprail.systemone.systemonetest.calls(s)[0].headers.contains("authorization")
+        }?
+    }
+}
+
+test "failover" {
+    for kind in [Kind.KeyRejected, Kind.UnknownModel, Kind.Overloaded, Kind.Network, Kind.Unexpected] {
+        assert Error { kind }.failover()
+    }
+    for kind in [Kind.RequestRejected, Kind.Refused] { assert !Error { kind }.failover() }
+}
+
+test "decide sends the request" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        let cases = [
+            (noul(), r#"{"type":"noul","instructions":"Is this about billing?"}"#),
+            (choice(), r#"{"type":"choice","instructions":"What is the tone?","criteria":{"angry":"Upset","calm":"Polite"}}"#),
+            (score(), r#"{"type":"score","instructions":"How urgent is it?","criteria":["Can wait","This week","Today"]}"#),
+        ]
+        for item in cases {
+            let (q, want) = item
+            assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+                if !quick(c, request("q", q)).is_ok() { return false }
+                let calls = looprail.systemone.systemonetest.calls(s)
+                if calls.len() != 1 { return false }
+                let call = calls[0]
+                call.method == "POST" && call.path == "/v1/systemone" && call.model == "jev-latest" &&
+                    call.authorization == "Bearer test-key" && call.headers.lookup("accept") == .Some("application/json") &&
+                    call.headers.lookup("content-type") == .Some("application/json") &&
+                    same_json(call.body, "{\"model\":\"jev-latest\",\"state\":\"I was charged twice.\",\"questions\":{\"q\":$want}}")
+            }?
+        }
+    }
+}
+
+test "decide sends structured state" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            let req = one_noul()
+            req.state = .Json(r#"{"subject":"Duplicate charge"}"#)
+            quick(c, req).is_ok() && same_json(looprail.systemone.systemonetest.calls(s)[0].body, r#"{"model":"jev-latest","state":{"subject":"Duplicate charge"},"questions":{"billing":{"type":"noul","instructions":"Is this about billing?"}}}"#)
+        }?
+    }
+}
+
+fn expected_choice(confidence: f64, names: [str], values: [f64]) -> Answer {
+    let p = Map.new<str, f64>()
+    for i in 0..names.len { p.insert(names[i].clone(), values[i]) }
+    Answer { kind: "choice", choice: names[0].clone(), confidence, probabilities: .Some(p) }
+}
+
+fn expected_score(score: f64, confidence: f64, values: [f64], labels: [str]) -> Answer {
+    let p = Map.new<str, f64>()
+    for i in 0..values.len { p.insert("$i", values[i]) }
+    let a = Answer { kind: "score", score, confidence, probabilities: .Some(p) }
+    if labels.len != 0 {
+        let legend = Map.new<str, str>()
+        for i in 0..labels.len { legend.insert("$i", std.json.encode(labels[i])) }
+        a.legend = .Some(legend)
+    }
+    a
+}
+
+fn equal_answer(a: Answer, b: Answer) -> bool {
+    if a.kind != b.kind || a.noul != b.noul || a.choice != b.choice || a.score != b.score || a.confidence != b.confidence { return false }
+    if a.probabilities.is_some() != b.probabilities.is_some() || a.legend.is_some() != b.legend.is_some() { return false }
+    if a.probabilities is .Some(x) && b.probabilities is .Some(y) {
+        if x.len() != y.len() { return false }
+        for k in x.keys_view() { if x.lookup(k) != y.lookup(k) { return false } }
+    }
+    if a.legend is .Some(x) && b.legend is .Some(y) {
+        if x.len() != y.len() { return false }
+        for k in x.keys_view() { if x.lookup(k) != y.lookup(k) { return false } }
+    }
+    true
+}
+
+test "decide decodes each answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            let n = Answer { kind: "noul", noul: 0.0 }
+            let t = expected_choice(0.7, ["calm", "angry"], [0.8, 0.2])
+            let u = expected_score(1.7, 0.55, [0.1, 0.1, 0.8], ["Can wait", "This week", "Today"])
+            looprail.systemone.systemonetest.set_answer(s, "billing", n)
+            looprail.systemone.systemonetest.set_answer(s, "tone", t)
+            looprail.systemone.systemonetest.set_answer(s, "urgency", u)
+            let usage = Usage { input_tokens: 7, output_tokens: 3 }
+            looprail.systemone.systemonetest.set_usage(s, usage)
+            let .Ok(res) = quick(c, three()) else { return false }
+            res.model == "jev-latest" && res.usage == usage && res.answers.len() == 3 &&
+                equal_answer(answer_at(res, "billing"), n) && equal_answer(answer_at(res, "tone"), t) &&
+                equal_answer(answer_at(res, "urgency"), u)
+        }?
+    }
+}
+
+test "fake enforces the question rules" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        let many = Question { kind: "choice" }
+        for i in 0..MAX_CHOICES + 1 { many.choices.insert(std.text.repeat("c", i + 1), "a choice") }
+        let levels = Question { kind: "score" }
+        for _i in 0..MAX_LEVELS + 1 { levels.levels.push("") }
+        for q in [Question { kind: "box" }, Question { kind: "choice" }, many, Question { kind: "score" }, levels] {
+            assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { _s, c => failed(quick(c, request("q", q)), .RequestRejected, 422) }?
+        }
+    }
+}
+
+test "decide rejects an answer that does not fit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for body in ["not json", r#"{"model":"m","answers":{},"usage":{}}"#,
+            r#"{"model":"m","answers":{"billing":{"type":"choice","choice":"a","confidence":1,"probabilities":{"a":1}}},"usage":{}}"#,
+            r#"{"model":"m","answers":{"billing":{"type":"noul"}},"usage":{}}"#] {
+            assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+                looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: body.clone() }])
+                failed(quick(c, one_noul()), .Unexpected, 200)
+            }?
+        }
+    }
+}
+
+test "answer without a required field" {
+    for body in [
+        r#"{"type":"choice","confidence":1,"probabilities":{}}"#,
+        r#"{"type":"choice","choice":"a","probabilities":{}}"#,
+        r#"{"type":"choice","choice":"a","confidence":1}"#,
+        r#"{"type":"score","confidence":1,"probabilities":{}}"#,
+        r#"{"type":"score","score":1,"probabilities":{}}"#,
+        r#"{"type":"score","score":1,"confidence":1}"#,
+    ] { assert (try decode_answer("", body)).is_err() }
+}
+
+test "decide refuses an oversized response" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: std.text.repeat(" ", (16 << 20) + 1) }])
+            let result = quick(c, one_noul())
+            let .Err(.Provider(e)) = result else { return false }
+            failed(result, .Unexpected, 200) && e.message == "the response is larger than 16777216 bytes"
+        }?
+    }
+}
+
+fn observed(c: Client, mut waits: Vec<u64>) -> Result<Response, Failure> needs { Transport, std.tasks.Tasks } {
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    try decide_with_wait(c, stop.token(), one_noul(), |ms| { waits.push(ms); .None })
+}
+
+test "rejected key" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            let client = c.clone()
+            client.key = "another-key"
+            let waits: Vec<u64> = []
+            failed(observed(client, mut waits), .KeyRejected, 401) && looprail.systemone.systemonetest.calls(s).len() == 1 && waits.is_empty()
+        }?
+    }
+}
+
+test "unknown model from the fake" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { _s, c =>
+            let req = one_noul()
+            req.model = "jev-0"
+            let r = quick(c, req)
+            let .Err(.Provider(e)) = r else { return false }
+            failed(r, .UnknownModel, 400) && e.message.contains("jev-0")
+        }?
+    }
+}
+
+test "decide error classes" {
+    let cases = [
+        (404i64, r#"{"detail":"Not Found"}"#, Kind.UnknownModel, "Not Found"),
+        (400i64, r#"{"detail":"Unknown model: jev-0"}"#, Kind.UnknownModel, "Unknown model"),
+        (400i64, r#"{"detail":"The model jev-0.9 was not found"}"#, Kind.UnknownModel, "was not found"),
+        (400i64, r#"{"detail":"Model jev-0.9 does not exist"}"#, Kind.UnknownModel, "does not exist"),
+        (400i64, r#"{"detail":{"param":"model","message":"No such thing"}}"#, Kind.UnknownModel, "No such thing"),
+        (400i64, r#"{"detail":{"code":"model_not_found"}}"#, Kind.UnknownModel, "model_not_found"),
+        (422i64, r#"{"detail":[{"loc":["body","model"],"msg":"Input should be a known model","type":"enum"}]}"#, Kind.UnknownModel, "body.model: Input should be"),
+        (400i64, r#"{"detail":"Invalid UTF-8"}"#, Kind.RequestRejected, "Invalid UTF-8"),
+        (400i64, r#"{"detail":{"code":"max_tokens_exceeded","message":"Longer than the model's context length; unsupported model input"}}"#, Kind.RequestRejected, "context length"),
+        (413i64, r#"{"detail":"Too large"}"#, Kind.RequestRejected, "Too large"),
+        (415i64, r#"{"detail":"Bad encoding"}"#, Kind.RequestRejected, "Bad encoding"),
+        (422i64, r#"{"detail":[{"loc":["body","state"],"msg":"Field required","type":"missing"}]}"#, Kind.RequestRejected, "body.state: Field required"),
+        (422i64, r#"{"detail":[{"loc":["body","model"],"msg":"Field required","type":"missing"}]}"#, Kind.RequestRejected, "body.model"),
+        (422i64, r#"{"detail":[{"loc":["body","questions","model","type"],"msg":"Invalid model","type":"value_error"}]}"#, Kind.RequestRejected, "questions.model"),
+        (418i64, r#"{"message":"Boom"}"#, Kind.Unexpected, "Boom"),
+        (403i64, r#"{"error":"Forbidden"}"#, Kind.KeyRejected, "Forbidden"),
+        (400i64, r#"{"error":{"type":"authentication_error","message":"Bad key"}}"#, Kind.KeyRejected, "Bad key"),
+        (418i64, r#"bad gateway"#, Kind.Unexpected, "bad gateway"),
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for item in cases {
+            let (status, body, kind, message) = item
+            assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+                looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status, body: body.clone() }])
+                let waits: Vec<u64> = []
+                let result = observed(c, mut waits)
+                let .Err(.Provider(e)) = result else { return false }
+                failed(result, kind, status) && e.message.contains(message) && looprail.systemone.systemonetest.calls(s).len() == 1 && waits.is_empty()
+            }?
+        }
+    }
+}
+
+test "network failure" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        errdefer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        std.sys.Net.close_quiet(move listener)
+        let c = Client { endpoint: "http://127.0.0.1:$port", key: "k" }
+        let result = quick(c, one_noul())
+        assert failed(result, .Network, 0)
+        if result is .Err(.Provider(e)) {
+            assert e.cause.is_some()
+            if e.cause is .Some(cause) { assert !cause.message.is_empty() && e.text().contains(cause.message) }
+        }
+    }
+}
+
+// A supplied client would follow a redirect unless decide overrides it.
+layer Following: Transport needs { std.sys.Net, std.tasks.Tasks } {
+    fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network } {
+        provide { PlainHttp } {
+            let response = Transport.post(request, ctx)?
+            if response.status == 307 && request.redirect.is_none() {
+                let next = request.clone()
+                next.endpoint = request.endpoint.replace("/systemone", "/elsewhere")
+                return Transport.post(next, ctx)?
+            }
+            response
+        }
+    }
+}
+
+test "redirect is not followed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Following } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options { path: "/systemone", key: "k" }) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 307, location: "/elsewhere" }])
+            failed(quick(c, one_noul()), .Unexpected, 307) && looprail.systemone.systemonetest.calls(s).len() == 1
+        }?
+    }
+}
+
+test "retries until an answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for status in [429i64, 500i64, 503i64, 529i64] {
+            assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+                looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status }, looprail.systemone.systemonetest.Reply { status }])
+                looprail.systemone.systemonetest.set_answer(s, "billing", Answer { kind: "noul", noul: 0.25 })
+                let waits: Vec<u64> = []
+                let .Ok(res) = observed(c, mut waits) else { return false }
+                let want: Vec<u64> = [500, 1000]
+                answer_at(res, "billing").noul == 0.25 && looprail.systemone.systemonetest.calls(s).len() == 3 && waits == want
+            }?
+        }
+    }
+}
+
+test "overloaded after the retries" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 429 }, looprail.systemone.systemonetest.Reply { status: 529 }, looprail.systemone.systemonetest.Reply { status: 429 },
+                looprail.systemone.systemonetest.Reply { status: 529, body: r#"{"detail":"Try later"}"# }, looprail.systemone.systemonetest.Reply { status: 429 }])
+            let waits: Vec<u64> = []
+            let result = observed(c, mut waits)
+            let .Err(.Provider(e)) = result else { return false }
+            let want: Vec<u64> = [500, 1000, 2000]
+            failed(result, .Overloaded, 529) && e.message == "Try later" && looprail.systemone.systemonetest.calls(s).len() == 4 && waits == want
+        }?
+    }
+}
+
+test "a retry ends on another error" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 429 }, looprail.systemone.systemonetest.Reply { status: 422 }])
+            failed(quick(c, one_noul()), .RequestRejected, 422) && looprail.systemone.systemonetest.calls(s).len() == 2
+        }?
+    }
+}
+
+test "cancel during an injected wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 429 }])
+            let stop = std.tasks.CancelSource.new()
+            defer std.tasks.CancelSource.close(move stop)
+            let result = try decide_with_wait(c, stop.token(), one_noul(), |_ms| { stop.cancel(); .Some("context canceled") })
+            result is .Err(.Cancelled("waiting to retry: context canceled")) && looprail.systemone.systemonetest.calls(s).len() == 1
+        }?
+    }
+}
+
+fn cancelled(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Client, during_call: bool) -> bool
+    needs { Transport, std.tasks.Tasks, std.sys.Clock } {
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    scope {
+        let task = fork { try decide(c, stop.token(), one_noul()) }
+        let arrived = looprail.waitfor.until { =>
+            if during_call { looprail.systemone.systemonetest.in_flight(s) == 1 } else { !looprail.systemone.systemonetest.calls(s).is_empty() }
+        }
+        stop.cancel()
+        let result = std.tasks.Task.join_ok(move task)
+        arrived && result is .Err(.Cancelled(_))
+    }
+}
+
+test "cancel during the default wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.fail_model(s, "jev-latest", looprail.systemone.systemonetest.Reply { status: 529 })
+            cancelled(s, c, false)
+        }?
+    }
+}
+
+test "cancel during a call" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.hold(s)
+            cancelled(s, c, true)
+        }?
+    }
+}
+
+layer DialFailure: Transport {
+    fn post(request: Post, _ctx: std.tasks.CancelToken) -> HttpResponse fails { Network } {
+        fail Network { message: "dial failed for ${request.headers.lookup("authorization") ?? ""}" }
+    }
+}
+
+test "key stays out of errors" {
+    let key = looprail.systemone.systemonetest.DEFAULT_KEY
+    let prefix = std.text.repeat("x", 295)
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for r in [looprail.systemone.systemonetest.Reply { status: 401, body: "{\"detail\":\"Bad key $key\"}" },
+            looprail.systemone.systemonetest.Reply { status: 400, body: "{\"detail\":\"$prefix$key\"}" },
+            looprail.systemone.systemonetest.Reply { status: 418, body: "Bearer $key" },
+            looprail.systemone.systemonetest.Reply { status: 200, body: "{\"answers\":\"$key\"" }] {
+            assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+                looprail.systemone.systemonetest.script(s, [r.clone()])
+                let .Err(e) = quick(c, one_noul()) else { return false }
+                !e.text().contains(key) && !e.text().contains("test…")
+            }?
+        }
+        let bad = Client { endpoint: "http://example.invalid", key: "bad\nkey-secret" }
+        let result = quick(bad, one_noul())
+        assert result.is_err()
+        if result is .Err(e) { assert !e.text().contains("key-secret") }
+    }
+    provide { std.tasks.PoolTasks, DialFailure } {
+        let result = quick(Client { endpoint: "http://example.invalid", key: key.clone() }, one_noul())
+        assert failed(result, .Network, 0)
+        if result is .Err(.Provider(e)) {
+            assert !e.text().contains(key) && e.cause.is_some()
+            if e.cause is .Some(cause) { assert !cause.message.contains(key) && cause.message.contains("[hidden]") }
+        }
+    }
+}
+
+test "fake scripts one model" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.script_model(s, "jev-1.13.0", [looprail.systemone.systemonetest.Reply { status: 422 }])
+            looprail.systemone.systemonetest.fail_model(s, "jev-1.13.0", looprail.systemone.systemonetest.Reply { status: 400 })
+            let other = one_noul()
+            other.model = "jev-1.13.0"
+            quick(c, one_noul()).is_ok() && failed(quick(c, other), .RequestRejected, 422) &&
+                failed(quick(c, other), .RequestRejected, 400) && failed(quick(c, other), .RequestRejected, 400)
+        }?
+    }
+}
+
+test "fake records a rejected call" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            let client = c.clone()
+            client.key = "wrong"
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 418 }])
+            if !failed(quick(client, one_noul()), .KeyRejected, 401) { return false }
+            let call = looprail.systemone.systemonetest.calls(s)[0].clone()
+            call.authorization == "Bearer wrong" && call.model == "jev-latest" && failed(quick(c, one_noul()), .Unexpected, 418)
+        }?
+    }
+}
+
+fn held_calls(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Client) -> bool needs { Transport, std.tasks.Tasks, std.sys.Clock } {
+    let done = std.sync.Atomic.new(0u64)
+    defer { let _ = std.sync.Atomic.into_inner(move done) }
+    looprail.systemone.systemonetest.hold(s)
+    let ok = scope {
+        let tasks = Vec.new_linear()
+        for _i in 0..3 {
+            tasks.push_linear(fork {
+                let r = quick(c, one_noul())
+                let _ = done.fetch_add(1, .SeqCst)
+                r.is_ok()
+            })
+        }
+        let held = looprail.waitfor.until { => looprail.systemone.systemonetest.in_flight(s) == 3 }
+        let none = done.load(.SeqCst) == 0
+        looprail.systemone.systemonetest.release(s)
+        let all_ok = true
+        for task in move tasks {
+            if !std.tasks.Task.join_ok(move task) { all_ok = false }
+        }
+        held && none && all_ok
+    }
+    ok && looprail.systemone.systemonetest.in_flight(s) == 0 && looprail.systemone.systemonetest.max_in_flight(s) == 3 && quick(c, one_noul()).is_ok()
+}
+
+test "fake holds calls" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c => held_calls(s, c) }?
+    }
+}
+
+test "deep state and validation details use a bounded call stack" {
+    let left = std.text.repeat("[", 9999)
+    let right = std.text.repeat("]", 9999)
+    let doc = document("${left}{\"z\":null,\"a\":1,\"a\":2}$right")?
+    assert canonical(doc.root()) == "${left}{\"a\":2,\"z\":null}$right"
+    let c = Client { endpoint: "" }
+    let err = status_error(c, 422, std.bytes.of_str("{\"detail\":${left}\"deep\"$right}"))
+    assert err.message == "deep" && err.kind == Kind.RequestRejected
+    assert (try document("${left}[[0]]$right")).is_err()
+}
+
+test "refusal precedes missing answers and uses the first name in key order" {
+    let c = Client { endpoint: "" }
+    let r = try decode_response(c, one_noul(), std.bytes.of_str(r#"{"answers":{"z":{"type":"refusal","reason":"last"},"a":{"type":"refusal","message":"first"}}}"#))
+    assert failed(r, .Refused, 200)
+    if r is .Err(e) { assert e.text() == "the model refused to answer (status 200): question \"a\": first" }
+}
+
+test "plain HTTP refuses HTTPS and off-machine endpoints" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        for endpoint in ["https://127.0.0.1", "http://example.invalid", "https://api.typesafe.ai/v1/systemone",
+            "http://127.0.0.1@example.invalid/", "http://127.0.0.1.example.invalid/", "http://user@127.0.0.1/", "HTTPS://127.0.0.1/"] {
+            let result = quick(Client { endpoint: endpoint.clone() }, one_noul())
+            assert failed(result, .Network, 0)
+            if result is .Err(e) { assert e.text().contains("PlainHttp requires http://127.0.0.1") }
+        }
+    }
+}
+
+test "malformed responses name the Go wire field and hide a clipped key" {
+    let c = Client { endpoint: "", key: "test-key" }
+    let req = one_noul()
+    let cases = [
+        (r#"{"answers":false}"#, "json: cannot unmarshal bool into Go struct field .answers of type map[string]jsontext.Value"),
+        (r#"{"usage":{"output_tokens":0.5}}"#, "json: cannot unmarshal number 0.5 into Go struct field .usage.output_tokens of type int"),
+        ("{bad}", "invalid character 'b' looking for beginning of object key string"),
+        ("not json", "invalid character 'o' in literal null (expecting 'u')"),
+    ]
+    for item in cases {
+        let (body, why) = item
+        let result = try decode_response(c, req, std.bytes.of_str(body))
+        assert failed(result, .Unexpected, 200)
+        if result is .Err(.Provider(e)) { assert e.message == "the answer is not valid: $why" }
+    }
+    let prefix = std.text.repeat("é", 149)
+    assert clean(c, "${prefix}x🐱test-key") == "${prefix}x…"
+    assert clean(c, "${prefix}test-key") == "${prefix}[h…"
+}
+
+test "a non-cancellation wait error stops retries" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+        assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
+            looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 500 }])
+            let stop = std.tasks.CancelSource.new()
+            defer std.tasks.CancelSource.close(move stop)
+            let result = try decide_with_wait(c, stop.token(), one_noul(), |_ms| .Some("timer failed"))
+            result is .Err(.Other("waiting to retry: timer failed")) && looprail.systemone.systemonetest.calls(s).len() == 1
+        }?
+    }
+}
+
+fn answer_error(format: str, raw: str) -> str {
+    let result = try decode_answer(format, raw)
+    if result is .Err(e) { return e.message.clone() }
+    "no error"
+}
+
+fn not_valid(c: Client, body: [u8]) -> str {
+    let result = try decode_response(c, three(), body)
+    if result is .Err(.Provider(e)) && e.kind == Kind.Unexpected { return e.message.clone() }
+    "no such failure"
+}
+
+test "answers read as Go's json.Unmarshal reads them" {
+    let c = Client { endpoint: "" }
+    let open = Client { endpoint: "", format: FORMAT_OPEN_AI }
+    // Syntax errors name the byte Go names, and the first value of the
+    // wrong kind, in the order written, is the error.
+    assert not_valid(c, b"{\"a\":tru}") == "the answer is not valid: invalid character '}' in literal true (expecting 'e')"
+    assert not_valid(c, b"{\"a\":1\xff}") == "the answer is not valid: invalid character '\\xff' after object key:value pair"
+    assert not_valid(c, b"{\"a\":\"\\x\"}") == "the answer is not valid: invalid escape sequence `\\x` in string"
+    assert not_valid(c, b"{\"answers\":5,\"model\":5}") == "the answer is not valid: json: cannot unmarshal number into Go struct field .answers of type map[string]jsontext.Value"
+    assert not_valid(open, b"{\"Answers\":{}}") == "the answer is not valid: json: cannot unmarshal object into Go struct field .Answers of type []jsontext.Value"
+    assert not_valid(c, b"{\"usage\":{\"output_tokens\":1e2}}") == "the answer is not valid: json: cannot unmarshal number 1e2 into Go struct field .usage.output_tokens of type int"
+    assert answer_error("", r#"{"type":"score","score":1,"confidence":1,"probabilities":{},"legend":{"a/b":1e400}}"#) ==
+        "json: cannot unmarshal number 1e400 into Go struct field .legend.a~1b of type float64"
+    assert answer_error(FORMAT_OPEN_AI, r#"{"type":"score","score":1,"confidence":1,"probabilities":[5]}"#) ==
+        "json: cannot unmarshal number into .probabilities.0 of type $PROB_TYPE"
+    // Repeated maps merge, a null resets a pointer but not a string, numbers
+    // read as float64s, and each byte that starts no character is U+FFFD.
+    let one = Request { model: "", state: .Text("") }
+    one.questions.insert("t", choice())
+    let merged = try decode_response(c, one, b"{\"model\":\"a\xf0\x9f\x98b\",\"answers\":{\"t\":{\"type\":\"choice\",\"type\":null,\"choice\":\"a\",\"confidence\":1,\"probabilities\":{\"a\":1},\"probabilities\":{\"b\":2}}}}")
+    assert merged.is_ok()
+    if merged is .Ok(res) {
+        assert res.model == "a\u{FFFD}\u{FFFD}\u{FFFD}b"
+        let t = answer_at(res, "t")
+        assert t.kind == "choice"
+        if t.probabilities is .Some(p) { assert p.len() == 2 } else { assert false }
+    }
+    let numbers = try decode_answer("", r#"{"type":"score","score":1,"confidence":1,"probabilities":{},"legend":{"0":1.0,"1":1e21,"2":0.0000001}}"#)
+    assert numbers.is_ok()
+    if numbers is .Ok(a) && a.legend is .Some(l) {
+        assert l.lookup("0") == .Some("1") && l.lookup("1") == .Some("1e+21") && l.lookup("2") == .Some("1e-7")
+    } else { assert false }
+}
+
+test "error bodies read as Go reads them" {
+    let c = Client { endpoint: "", key: "test-key" }
+    // Bytes that start no character are dropped, after the key is hidden.
+    assert status_error(c, 418, b"\xff  bad \xfe").message == "  bad "
+    // A key split by such a byte, which Go would then show, stays hidden.
+    assert status_error(c, 418, b"test\xff-key").message == "[hidden]"
+    assert status_error(c, 418, std.bytes.of_str(r#"{"detail":1.0}"#)).message == "1"
+    assert status_error(c, 418, std.bytes.of_str(r#"{"detail":{"msg":"m","loc":[1e21,0.5]}}"#)).message == "1e+21.0.5: m"
+    // A number no float64 holds fails Go's envelope, so the body is the message.
+    let big = status_error(c, 400, std.bytes.of_str(r#"{"detail":"Unknown model x","error":1e400}"#))
+    assert big.kind == Kind.RequestRejected && big.message == r#"{"detail":"Unknown model x","error":1e400}"#
+    // RE2's \s and \b are ASCII, and its (?i) folds k to the Kelvin sign.
+    assert status_error(c, 400, std.bytes.of_str("{\"detail\":\"unknown\u{a0}model\"}")).kind == Kind.RequestRejected
+    assert status_error(c, 400, std.bytes.of_str(r#"{"detail":"unknown\tmodel"}"#)).kind == Kind.UnknownModel
+    assert status_error(c, 400, std.bytes.of_str(r#"{"detail":"émodel is invalid"}"#)).kind == Kind.UnknownModel
+    assert status_error(c, 400, std.bytes.of_str("{\"detail\":\"model is un\u{212A}nown\"}")).kind == Kind.UnknownModel
+    assert status_error(c, 422, std.bytes.of_str(r#"{"detail":"model unknown9"}"#)).kind == Kind.RequestRejected
+}

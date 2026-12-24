@@ -1,0 +1,311 @@
+/// Command stamp runs in go generate after tsc has compiled a page's
+/// TypeScript:
+///
+///	go run ../ts/stamp [-shared <folder>]... <the page's tsconfig folder> [<file or folder>...]
+///
+/// It reads the page's tsconfig.json for where tsc wrote the scripts, its
+/// outDir, and removes each compiled script there whose TypeScript is gone.
+/// Then it writes ts_gen.go, which declares, for the package go generate
+/// runs in:
+///
+///   - run_go_generate_in_looprail_first, which the package refers to, so it
+///     compiles only once its scripts are built. A build before fails with
+///     "undefined: run_go_generate_in_looprail_first": an undefined symbol
+///     carries no prose, so the name says the command.
+///   - builtDir, the outDir from the package's folder, where the package
+///     reads its scripts.
+///   - builtSources, the page's tsconfig folder from the module's root.
+///   - builtFrom, the hash of the sources the scripts were compiled from,
+///     which the package's tests recompute from builtSources
+///     (looprail.front.ts.tsbuild.fresh), so no test runs on stale scripts.
+///   - builtPack, the compiled scripts as one pack (looprail.packfs.pack),
+///     with the files and folders named after the tsconfig folder, of the
+///     package's folder, which it writes beside the scripts as scripts.pack
+///     and ts_gen.go embeds, so the package embeds the pack and not them.
+///     A -shared folder of the outDir, as common, is left out of the pack:
+///     the package reads those scripts from another package that compiles
+///     the same sources and packs them, so the binary carries them once.
+///   - builtPacked, what the pack holds, and builtPackage, the package's
+///     folder from the root of the module, with which the package's tests
+///     hold the pack to the files outside the outDir (looprail.packfs.fresh
+///     with tsbuild.packs and tsbuild.written).
+///
+/// It writes the same ts_gen.go as Go's stamp. scripts.pack holds the same
+/// records, which Blood's gzip compresses to other bytes than Go's. It finds
+/// the folder it runs in with std.sys.cwd, the real path, where Go's
+/// os.Getwd keeps $PWD when that names the same folder. It uses no package
+/// of looprail but tsbuild, fsx and packfs.
+namespace looprail.front.ts.stamp
+
+/// Why stamp failed, as Go's error says it.
+priv struct Failed { text: str }
+
+/// What Go's flag package prints for stamp's flags.
+priv const USAGE: str = "Usage of stamp:\n  -shared value\n    \ta folder of the outDir another package packs, left out of this one's pack\n"
+
+/// Runs stamp in the folder the command runs in, and exits 1 after
+/// printing "stamp: " and why it failed.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Random, std.sys.Stdio } {
+    let here = try std.sys.cwd()
+    let .Ok(dir) = here else {
+        let .Err(e) = here else { return 1 }
+        std.sys.Stdio.eprintln("stamp: getwd: ${reason(e.kind)}")
+        return 1
+    }
+    let printed = ""
+    let result = try run("", dir, std.os.args(), std.sys.Env.var("GOPACKAGE") ?? "", mut printed)
+    if printed != "" { let _ = print_err(printed) }
+    if result is .Err(e) {
+        std.sys.Stdio.eprintln("stamp: ${e.text}")
+        return 1
+    }
+    0
+}
+
+/// Writes s to stderr, as Go's flag package does, and says whether it could:
+/// Go goes on when it cannot.
+priv fn print_err(s: str) -> bool needs { std.sys.Stdio } {
+    (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(s))).is_ok()
+}
+
+/// The flags stamp read and the arguments after them.
+priv struct Parsed {
+    shared: Vec<str>
+    args: Vec<str>
+}
+
+/// Reads args as Go's flag.FlagSet named stamp reads them with ContinueOnError
+/// and one flag, -shared, which a value follows. What Go prints on a failure
+/// goes in printed.
+priv fn parse(args: [str], mut printed: str) -> Parsed fails { Failed } {
+    let shared: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let s = args[i]
+        if s.len() < 2 || s.byte(0) != '-' { break }
+        let minuses: u64 = 1
+        if s.byte(1) == '-' {
+            minuses = 2
+            if s.len() == 2 {
+                i += 1
+                break
+            }
+        }
+        let name: str = s[minuses..].clone()
+        if name.is_empty() || name.byte(0) == '-' || name.byte(0) == '=' {
+            printed.push("bad flag syntax: $s\n$USAGE")
+            fail Failed { text: "bad flag syntax: $s" }
+        }
+        i += 1
+        let value = ""
+        let has_value = false
+        for j in 1..name.len() {
+            if name.byte(j) == '=' {
+                value = name[j + 1..].clone()
+                has_value = true
+                name = name[..j].clone()
+                break
+            }
+        }
+        if name != "shared" {
+            if name == "help" || name == "h" {
+                printed.push(USAGE)
+                fail Failed { text: "flag: help requested" }
+            }
+            printed.push("flag provided but not defined: -$name\n$USAGE")
+            fail Failed { text: "flag provided but not defined: -$name" }
+        }
+        if !has_value && i < args.len() {
+            value = args[i].clone()
+            has_value = true
+            i += 1
+        }
+        if !has_value {
+            printed.push("flag needs an argument: -$name\n$USAGE")
+            fail Failed { text: "flag needs an argument: -$name" }
+        }
+        shared.push(value)
+    }
+    Parsed { shared, args: args.to_vec().slice(i, args.len()) }
+}
+
+/// p from the folder here, as the system opens it: "" is the folder the
+/// command runs in.
+priv fn at(here: str, p: str) -> str {
+    if here == "" || p.starts_with("/") { p.clone() } else { join(here, p) }
+}
+
+/// p made absolute against cwd, as Go's filepath.Abs does.
+priv fn abs(cwd: str, p: str) -> str {
+    if p.starts_with("/") { clean(p) } else { join(cwd, p) }
+}
+
+/// Why kind failed, as Go's error for its errno says it: the C library's
+/// text, in lower case at its start.
+priv fn reason(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }
+    let out: str = ""
+    std.text.push_scalar(mut out, text.byte(0).to_u32() + 32)
+    out.push(text[1..])
+    out
+}
+
+/// Stamps the page of args for the Go package pkg, as stamp does in the
+/// folder cwd: args are the command's, less its name. Files are opened from
+/// here, which is "" when cwd is the folder the command runs in, or cwd.
+priv fn run(here: str, cwd: str, args: [str], pkg: str, mut printed: str) needs { std.sys.Fs, std.sys.FsSys, std.sys.Random } fails { Failed } {
+    let flags = parse(args, mut printed)?
+    let rest = flags.args
+    if rest.is_empty() {
+        fail Failed { text: "usage: stamp [-shared <folder>]... <the page's tsconfig folder> [<file or folder>...]" }
+    }
+    if pkg == "" { fail Failed { text: "GOPACKAGE is not set: run it from a //go:generate line" } }
+    let dir = rest[0].clone()
+    let c = try { looprail.front.ts.tsbuild.read(at(here, dir))? } catch {
+        looprail.front.ts.tsbuild.Failed { text } => fail Failed { text },
+    }
+    let out = rel(cwd, abs(cwd, c.out()))?
+    prune(here, c.root(), out)?
+    let hash = try { looprail.front.ts.tsbuild.hash(at(here, dir))? } catch {
+        looprail.front.ts.tsbuild.Failed { text } => fail Failed { text },
+    }
+    let sources = from_module(cwd, dir)?
+    let packed = packed_of(here, out, flags.shared)?
+    for p in rest.slice(1, rest.len()) { packed.push(p.clone()) }
+    let pack = try { looprail.packfs.pack(if here == "" { "." } else { here.clone() }, packed) { name => looprail.front.ts.tsbuild.packs(name) }? } catch {
+        looprail.packfs.Failed { text } => fail Failed { text },
+    }
+    let pack_path = join(out, looprail.front.ts.tsbuild.PACK_NAME)
+    try { looprail.fsx.replace_changed(at(here, pack_path), pack, 0o644)? } catch {
+        e => fail Failed { text: e.text() },
+    }
+    let module = from_module(cwd, ".")?
+    let quoted: Vec<str> = []
+    for p in packed { quoted.push(quote(p)) }
+    let src = source(Gen {
+        pkg: pkg.clone(),
+        built_dir: out.clone(),
+        dir,
+        hash,
+        sources,
+        pack: "$out/${looprail.front.ts.tsbuild.PACK_NAME}",
+        packed: std.text.join(quoted, ", "),
+        module,
+    })
+    try { looprail.fsx.replace_changed(at(here, "ts_gen.go"), src, 0o644)? } catch {
+        e => fail Failed { text: e.text() },
+    }
+}
+
+/// What ts_gen.go declares, each as Go's stamp has it.
+priv struct Gen {
+    /// The Go package.
+    pkg: str
+    /// builtDir, the outDir from the package's folder.
+    built_dir: str
+    /// The page's tsconfig folder, as the command was given it.
+    dir: str
+    /// builtFrom.
+    hash: str
+    /// builtSources.
+    sources: str
+    /// The pack's path, which go:embed names.
+    pack: str
+    /// builtPacked, each quoted, joined by commas.
+    packed: str
+    /// builtPackage.
+    module: str
+}
+
+/// ts_gen.go, as Go's stamp writes it.
+priv fn source(g: Gen) -> str {
+    let pkg = g.pkg.clone()
+    let built_dir = g.built_dir.clone()
+    let dir = g.dir.clone()
+    let hash = g.hash.clone()
+    let sources = g.sources.clone()
+    let pack = g.pack.clone()
+    let packed = g.packed.clone()
+    let module = g.module.clone()
+    let s = "// Code generated by go generate; DO NOT EDIT.\n\npackage $pkg\n\nimport _ \"embed\"\n\n"
+    s.push("// run_go_generate_in_looprail_first is here once go generate ./... has\n")
+    s.push("// compiled the page's TypeScript into $built_dir.\nconst run_go_generate_in_looprail_first = true\n\n")
+    s.push("// builtDir is where tsc wrote the page's compiled TypeScript: the outDir of\n")
+    s.push("// $dir/tsconfig.json.\nconst builtDir = ${quote(built_dir)}\n\n")
+    s.push("// builtSources is the page's tsconfig folder from the root of the module.\nconst builtSources = ${quote(sources)}\n\n")
+    s.push("// builtFrom is the hash of the sources the scripts in builtDir were\n// compiled from, as tsbuild.Hash gives it.\nconst builtFrom = ${quote(hash)}\n\n")
+    s.push("// builtPacked are the folders and files builtPack holds: builtDir's\n// scripts, but for the folders -shared leaves out, then the package's\n")
+    s.push("// files the go:generate line names.\nvar builtPacked = []string{$packed}\n\n")
+    s.push("// builtPackage is the package's folder from the root of the module.\nconst builtPackage = ${quote(module)}\n\n")
+    s.push("// builtPack is builtPacked as one pack, which the package embeds in place\n// of them (packfs.Pack).\n//\n//go:embed $pack\nvar builtPack []byte\n")
+    s
+}
+
+/// What of the outDir out the pack holds: out whole, or with no folder left
+/// out, each of its entries but the pack and the folders leave names, by
+/// name.
+priv fn packed_of(here: str, out: str, leave: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Failed } {
+    if leave.is_empty() { return [out.clone()] }
+    let entries = try { std.sys.Fs.list(at(here, out))? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { text: "open $out: ${reason(kind)}" },
+    }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    let packed: Vec<str> = []
+    for e in entries {
+        if leave.contains(e.name) || !looprail.front.ts.tsbuild.packs(e.name) { continue }
+        packed.push("$out/${e.name}")
+    }
+    for l in leave {
+        let p = join(out, l)
+        let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at(here, p)))
+        if st is .Err(e) { fail Failed { text: "-shared $l: stat $p: ${reason(e.kind)}" } }
+    }
+    packed
+}
+
+/// The folder dir from the root of the module that holds it.
+priv fn from_module(cwd: str, dir: str) -> str needs { std.sys.Fs, std.sys.FsSys } fails { Failed } {
+    let a = abs(cwd, dir)
+    let root = try { looprail.packfs.module_root(a)? } catch {
+        looprail.packfs.Failed { text } => fail Failed { text },
+    }
+    rel(root, a)?
+}
+
+/// Removes each .js of out that no .ts of root compiles to, as tsc lays them
+/// out: out/<path>.js from root/<path>.ts. It walks as Go's
+/// filepath.WalkDir does, with a stack of its own.
+priv fn prune(here: str, root: str, out: str) needs { std.sys.Fs } fails { Failed } {
+    let st = try { std.sys.Fs.stat(at(here, out))? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { text: "lstat $out: ${reason(kind)}" },
+    }
+    let stack: Vec<(str, bool)> = [(out.clone(), st.kind is .Dir)]
+    while !stack.is_empty() {
+        let top = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        let p = top.0
+        if top.1 {
+            let entries = try { std.sys.Fs.list(at(here, p))? } catch {
+                std.sys.IoError { kind, .. } => fail Failed { text: "open $p: ${reason(kind)}" },
+            }
+            entries.sort_by { a, b => a.name.cmp(b.name) }
+            let i = entries.len()
+            while i > 0 {
+                i -= 1
+                stack.push((join(p, entries[i].name), entries[i].kind is .Dir))
+            }
+            continue
+        }
+        if !p.ends_with(".js") { continue }
+        let r = rel(out, p)?
+        let ts = join(root, "${r[..r.len() - 3]}.ts")
+        let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at(here, ts)))
+        if found is .Err(e) {
+            if !(e.kind is .NotFound) { fail Failed { text: "stat $ts: ${reason(e.kind)}" } }
+            if (try std.sys.Fs.remove(at(here, p))) is .Err(gone) {
+                fail Failed { text: "remove $p: ${reason(gone.kind)}" }
+            }
+        }
+    }
+}

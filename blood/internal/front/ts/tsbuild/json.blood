@@ -1,0 +1,428 @@
+namespace looprail.front.ts.tsbuild
+
+// What Go 1.27's json.Unmarshal reads of a tsconfig.json into the struct of
+// tsbuild.Read, with its error texts: it checks the whole text first, as its
+// checkValid does, then fills the struct, keeping the first value of the
+// wrong kind as its error. Go 1.27 builds encoding/json on encoding/json/v2,
+// whose texts these are. Containers nest on stacks of its own, not on the
+// call stack, since Go reads a value nested 10000 deep.
+
+/// How deep containers nest before Go's decoder refuses them.
+priv const MAX_DEPTH: u64 = 10000
+
+/// The type of the struct tsbuild.Read decodes into, as Go's reflect names it.
+priv const TOP_TYPE: str = "struct { CompilerOptions struct { RootDir string \"json:\\\"rootDir\\\"\"; OutDir string \"json:\\\"outDir\\\"\" } \"json:\\\"compilerOptions\\\"\"; Include []string \"json:\\\"include\\\"\" }"
+
+/// The type of its compilerOptions field.
+priv const OPTIONS_TYPE: str = "struct { RootDir string \"json:\\\"rootDir\\\"\"; OutDir string \"json:\\\"outDir\\\"\" }"
+
+/// What Go's error says when the text ends inside a value.
+priv const END: str = "unexpected end of JSON input"
+
+/// What tsbuild.Read decodes of a tsconfig.json.
+priv struct Raw {
+    root_dir: str
+    out_dir: str
+    include: Vec<str>
+}
+
+/// The offset of the first byte of b from at that is not JSON white space.
+priv fn ws(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') { i += 1 }
+    i
+}
+
+/// Go's error for the character at b[at], where it was not expected.
+priv fn bad_char(b: [u8], at: u64, where: str) -> Failed {
+    Failed { text: "invalid character ${quote_rune(b[at..])} $where" }
+}
+
+/// Go's error for the escape sequence what.
+priv fn bad_escape(what: [u8]) -> Failed {
+    let escape = false
+    let at: u64 = 0
+    while at < what.len() {
+        let r = rune_at(what, at)
+        if r.c == '`' || r.c == 0xFFFD || is_space(r.c) || !is_print(r.c) { escape = true }
+        at += r.len
+    }
+    let shown = if escape { quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
+    Failed { text: "invalid escape sequence $shown in string" }
+}
+
+/// Whether c is white space as Go's unicode.IsSpace has it.
+priv fn is_space(c: u32) -> bool {
+    match c {
+        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
+        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => c >= 0x2000 && c <= 0x200A,
+    }
+}
+
+priv fn is_hex(c: u8) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+priv fn hex_value(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { (c - 'A').to_u32() + 10 }
+}
+
+/// Whether b could be the start of a \uXXXX escape cut short, as Go's
+/// hasEscapedUTF16Prefix has it for a first half.
+priv fn escape_prefix(b: [u8]) -> bool {
+    for i in 0..b.len() {
+        if i == 0 && b[i] != '\\' { return false }
+        if i == 1 && b[i] != 'u' { return false }
+        if i >= 2 && i < 6 && !is_hex(b[i]) { return false }
+    }
+    true
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The end of the string at b[at], a ", as Go's ConsumeString finds it
+/// with invalid UTF-8 allowed.
+priv fn string_end(b: [u8], at: u64) -> u64 fails { Failed } {
+    let n = at + 1
+    loop {
+        while n < b.len() && b[n] < 128 && b[n] >= ' ' && b[n] != '\\' && b[n] != '"' { n += 1 }
+        if n >= b.len() { fail Failed { text: END } }
+        let c = b[n]
+        if c == '"' { return n + 1 }
+        if c == '\\' {
+            if b.len() < n + 2 { fail Failed { text: END } }
+            let e = b[n + 1]
+            if e == '/' || e == '"' || e == '\\' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
+                n += 2
+            } else if e == 'u' {
+                if b.len() < n + 6 {
+                    if escape_prefix(b[n..]) { fail Failed { text: END } }
+                    fail bad_escape(b[n..])
+                }
+                for i in 2..6 {
+                    if !is_hex(b[n + i]) { fail bad_escape(b[n..n + 6]) }
+                }
+                n += 6
+            } else {
+                fail bad_escape(b[n..n + 2])
+            }
+        } else if c < ' ' {
+            fail bad_char(b, n, "in string")
+        } else {
+            // A character of UTF-8, or a byte that starts none, which is let be.
+            n += rune_at(b, n).len
+        }
+    }
+}
+
+/// The end of the number at b[at], as Go's ConsumeNumber finds it.
+priv fn number_end(b: [u8], at: u64) -> u64 fails { Failed } {
+    let n = at
+    if b[n] == '-' { n += 1 }
+    if n >= b.len() { fail Failed { text: END } }
+    if b[n] == '0' {
+        n += 1
+    } else if b[n] >= '1' && b[n] <= '9' {
+        while n < b.len() && is_digit(b[n]) { n += 1 }
+    } else {
+        fail bad_char(b, n, "in numeric literal")
+    }
+    if n < b.len() && b[n] == '.' {
+        n += 1
+        if n >= b.len() { fail Failed { text: END } }
+        if !is_digit(b[n]) { fail bad_char(b, n, "in numeric literal") }
+        while n < b.len() && is_digit(b[n]) { n += 1 }
+    }
+    if n < b.len() && (b[n] == 'e' || b[n] == 'E') {
+        n += 1
+        if n < b.len() && (b[n] == '-' || b[n] == '+') { n += 1 }
+        if n >= b.len() { fail Failed { text: END } }
+        if !is_digit(b[n]) { fail bad_char(b, n, "in numeric literal") }
+        while n < b.len() && is_digit(b[n]) { n += 1 }
+    }
+    n
+}
+
+/// The end of the literal lit at b[at], as Go's ConsumeLiteral finds it.
+priv fn literal_end(b: [u8], at: u64, lit: str) -> u64 fails { Failed } {
+    for i in 0..lit.len() {
+        if at + i >= b.len() { fail Failed { text: END } }
+        if b[at + i] != lit.byte(i) {
+            let want = std.bytes.of_str(lit[i..i + 1])
+            fail bad_char(b, at + i, "in literal $lit (expecting ${quote_rune(want)})")
+        }
+    }
+    at + lit.len()
+}
+
+/// The end of the object name at b[at], with the white space and the colon
+/// after it, at the value that follows.
+priv fn name_end(b: [u8], at: u64) -> u64 fails { Failed } {
+    if b[at] != '"' { fail bad_char(b, at, "looking for beginning of object key string") }
+    let n = ws(b, string_end(b, at)?)
+    if n >= b.len() { fail Failed { text: END } }
+    if b[n] != ':' { fail bad_char(b, n, "after object key") }
+    let v = ws(b, n + 1)
+    if v >= b.len() { fail Failed { text: END } }
+    v
+}
+
+/// Checks b is one JSON value with white space around it, as Go's
+/// checkValid does, and fails with Go's syntax error.
+priv fn check_valid(b: [u8]) fails { Failed } {
+    // The open containers, each { or [.
+    let open: Vec<u8> = []
+    let at = ws(b, 0)
+    if at >= b.len() { fail Failed { text: END } }
+    let value = true
+    loop {
+        if value {
+            // A value starts at b[at], after its white space.
+            let c = b[at]
+            if c == '{' || c == '[' {
+                if open.len() + 1 > MAX_DEPTH { fail Failed { text: "exceeded max depth" } }
+                open.push(c)
+                at = ws(b, at + 1)
+                if at >= b.len() { fail Failed { text: END } }
+                let close: u8 = if c == '{' { '}' } else { ']' }
+                if b[at] == close {
+                    open.truncate(open.len() - 1)
+                    at += 1
+                    value = false
+                } else if c == '{' {
+                    at = name_end(b, at)?
+                }
+            } else {
+                at = if c == 'n' {
+                    literal_end(b, at, "null")?
+                } else if c == 't' {
+                    literal_end(b, at, "true")?
+                } else if c == 'f' {
+                    literal_end(b, at, "false")?
+                } else if c == '"' {
+                    string_end(b, at)?
+                } else if c == '-' || is_digit(c) {
+                    number_end(b, at)?
+                } else {
+                    fail bad_char(b, at, "looking for beginning of value")
+                }
+                value = false
+            }
+        } else {
+            at = ws(b, at)
+            if open.is_empty() {
+                if at < b.len() { fail bad_char(b, at, "after top-level value") }
+                return
+            }
+            if at >= b.len() { fail Failed { text: END } }
+            let in_object = open[open.len() - 1] == '{'
+            let close: u8 = if in_object { '}' } else { ']' }
+            if b[at] == ',' {
+                at = ws(b, at + 1)
+                if at >= b.len() { fail Failed { text: END } }
+                if in_object { at = name_end(b, at)? }
+                value = true
+            } else if b[at] == close {
+                open.truncate(open.len() - 1)
+                at += 1
+            } else if in_object {
+                fail bad_char(b, at, "after object key:value pair")
+            } else {
+                fail bad_char(b, at, "after array element")
+            }
+        }
+    }
+}
+
+/// The string at b[at] and the offset after it, unquoted as Go's
+/// AppendUnquote does: each byte that starts no character, and each
+/// surrogate escaped alone, becomes U+FFFD.
+priv struct Text {
+    text: str
+    end: u64
+}
+
+priv fn hex4(b: [u8], at: u64) -> Option<u32> {
+    if at + 4 > b.len() { return .None }
+    let v: u32 = 0
+    for i in 0..4 {
+        if !is_hex(b[at + i]) { return .None }
+        v = v * 16 + hex_value(b[at + i])
+    }
+    .Some(v)
+}
+
+priv fn unquote(b: [u8], at: u64) -> Text {
+    let out = ""
+    let n = at + 1
+    while n < b.len() && b[n] != '"' {
+        let c = b[n]
+        if c == '\\' {
+            let e = b[n + 1]
+            if e == 'u' {
+                let v = hex4(b, n + 2) ?? 0xFFFD
+                n += 6
+                if v >= 0xD800 && v < 0xE000 {
+                    let r: u32 = 0xFFFD
+                    if v < 0xDC00 && n + 6 <= b.len() && b[n] == '\\' && b[n + 1] == 'u' {
+                        if hex4(b, n + 2) is .Some(w) && w >= 0xDC00 && w < 0xE000 {
+                            r = 0x10000 + ((v - 0xD800) << 10) + (w - 0xDC00)
+                            n += 6
+                        }
+                    }
+                    std.text.push_scalar(mut out, r)
+                } else {
+                    std.text.push_scalar(mut out, v)
+                }
+            } else {
+                let r: u32 = match e {
+                    'b' => 0x08,
+                    'f' => 0x0C,
+                    'n' => 0x0A,
+                    'r' => 0x0D,
+                    't' => 0x09,
+                    _ => e.to_u32(),
+                }
+                std.text.push_scalar(mut out, r)
+                n += 2
+            }
+        } else {
+            let r = rune_at(b, n)
+            std.text.push_scalar(mut out, r.c)
+            n += r.len
+        }
+    }
+    Text { text: out, end: n + 1 }
+}
+
+/// The end of the value at b[at], which check_valid passed.
+priv fn skip(b: [u8], at: u64) -> u64 {
+    let c = b[at]
+    if c == '"' { return unquote_end(b, at) }
+    if c == '{' || c == '[' {
+        let depth: u64 = 0
+        let n = at
+        loop {
+            let d = b[n]
+            if d == '"' {
+                n = unquote_end(b, n)
+                continue
+            }
+            if d == '{' || d == '[' { depth += 1 }
+            if d == '}' || d == ']' {
+                depth -= 1
+                if depth == 0 { return n + 1 }
+            }
+            n += 1
+        }
+    }
+    let n = at
+    while n < b.len() && b[n] != ',' && b[n] != '}' && b[n] != ']' && b[n] != ' ' && b[n] != '\t' && b[n] != '\n' && b[n] != '\r' { n += 1 }
+    n
+}
+
+/// The end of the string at b[at], which check_valid passed.
+priv fn unquote_end(b: [u8], at: u64) -> u64 {
+    let n = at + 1
+    while b[n] != '"' { n += if b[n] == '\\' { 2u64 } else { 1u64 } }
+    n + 1
+}
+
+/// Whether key names the field name, as Go's strings.EqualFold matches
+/// them: name is ASCII, and K and S also match the Kelvin sign and the long s.
+priv fn names(key: str, name: str) -> bool {
+    let at: u64 = 0
+    for i in 0..name.len() {
+        if at >= key.len() { return false }
+        let d = std.text.decode_char(key, at)
+        at += d.len
+        let c = name.byte(i).to_u32()
+        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        let upper = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        let same = d.c == lower || d.c == upper || (lower == 'k' && d.c == 0x212A) || (lower == 's' && d.c == 0x17F)
+        if !same { return false }
+    }
+    at == key.len()
+}
+
+/// The kind of the value at b[at], as Go's type error names it.
+priv fn kind_of(c: u8) -> str {
+    if c == '"' { "string" } else if c == 't' || c == 'f' { "bool" } else if c == '[' { "array" } else if c == '{' { "object" } else { "number" }
+}
+
+/// Go's error for a value of the wrong kind at the path, from the root.
+priv fn mistyped(c: u8, path: str, ty: str) -> str {
+    "json: cannot unmarshal ${kind_of(c)} into Go struct field .$path of type $ty"
+}
+
+/// Decodes b as Go's json.Unmarshal fills the struct of tsbuild.Read, and
+/// fails with its error.
+priv fn unmarshal(b: [u8]) -> Raw fails { Failed } {
+    check_valid(b)?
+    let raw = Raw { root_dir: "", out_dir: "", include: [] }
+    let first = ""
+    let at = ws(b, 0)
+    let c = b[at]
+    if c == 'n' { return raw }
+    if c != '{' { fail Failed { text: "json: cannot unmarshal ${kind_of(c)} into Go value of type $TOP_TYPE" } }
+    at = ws(b, at + 1)
+    while b[at] != '}' {
+        let key = unquote(b, at)
+        at = ws(b, ws(b, key.end) + 1)
+        let v = b[at]
+        if names(key.text, "compilerOptions") {
+            if v == '{' {
+                let n = ws(b, at + 1)
+                while b[n] != '}' {
+                    let inner = unquote(b, n)
+                    n = ws(b, ws(b, inner.end) + 1)
+                    let w = b[n]
+                    let root = names(inner.text, "rootDir")
+                    if root || names(inner.text, "outDir") {
+                        if w == '"' {
+                            let s = unquote(b, n).text
+                            if root { raw.root_dir = s } else { raw.out_dir = s }
+                        } else if w != 'n' && first == "" {
+                            first = mistyped(w, "${key.text}.${inner.text}", "string")
+                        }
+                    }
+                    n = ws(b, skip(b, n))
+                    if b[n] == ',' { n = ws(b, n + 1) }
+                }
+            } else if v != 'n' && first == "" {
+                first = mistyped(v, key.text, OPTIONS_TYPE)
+            }
+        } else if names(key.text, "include") {
+            if v == '[' {
+                let list: Vec<str> = []
+                let n = ws(b, at + 1)
+                let i: u64 = 0
+                while b[n] != ']' {
+                    let w = b[n]
+                    if w == '"' {
+                        let s = unquote(b, n).text
+                        list.push(s)
+                    } else {
+                        list.push("")
+                        if w != 'n' && first == "" {
+                            first = "json: cannot unmarshal ${kind_of(w)} into .${key.text}.$i of type string"
+                        }
+                    }
+                    n = ws(b, skip(b, n))
+                    if b[n] == ',' { n = ws(b, n + 1) }
+                    i += 1
+                }
+                raw.include = list
+            } else if v == 'n' {
+                raw.include = []
+            } else if first == "" {
+                first = mistyped(v, key.text, "[]string")
+            }
+        }
+        at = ws(b, skip(b, at))
+        if b[at] == ',' { at = ws(b, at + 1) }
+    }
+    if first != "" { fail Failed { text: first } }
+    raw
+}

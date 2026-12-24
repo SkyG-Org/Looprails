@@ -74,6 +74,7 @@ test "patterns Blood reads otherwise than Go" {
         ReadCase { pattern: "[a-\\d]", blood: "a class range needs one scalar on each side, in order: `-\\d`" },
         ReadCase { pattern: "[a--b]", blood: "" },
         ReadCase { pattern: "[a", blood: "an unclosed character class: `[a`" },
+        ReadCase { pattern: "[a-", blood: "an unclosed character class: `[a-`" },
         ReadCase { pattern: "[]", blood: "an unclosed character class: `[]`" },
         ReadCase { pattern: "[^]", blood: "an unclosed character class: `[^]`" },
         ReadCase { pattern: "[\\Q]\\E]", blood: "an unknown escape: `\\Q`" },

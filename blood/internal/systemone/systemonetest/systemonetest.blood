@@ -1,0 +1,262 @@
+/// Package systemonetest is a fake decision-model server for tests. It
+/// speaks one wire format, System One by default. Blood tasks cannot
+/// outlive their scope, so with_server runs the test with a listening
+/// server and closes it when the test returns.
+namespace looprail.systemone.systemonetest
+
+/// Key the fake accepts by default.
+pub const DEFAULT_KEY: str = "test-key"
+/// Path the fake answers by default.
+pub const DEFAULT_PATH: str = "/v1/systemone"
+
+/// Every model the presets have been seen serving.
+pub fn default_models() -> Vec<str> {
+    ["jev-latest", "jev-preview", "jev-1.14.0", "jev-1.13.0",
+     "typesafe/jev", "typesafe/jev-1.14.0", "jev-1.14", "jev-1.13", "jev-1.13-free",
+     "gpt-6-luna-decision", "gemini-decision-1", "typesafe/jev-1.14", "typesafe/jev-1.13",
+     "~typesafe/jev-latest", "openai/gpt-6-luna-decisions", "google/gemini-decision-1", "gpt-6-luna"]
+}
+
+/// Server settings, defaulting to the System One endpoint and bearer auth.
+pub struct Options {
+    /// Expected key.
+    pub key: str = DEFAULT_KEY
+    /// Served model names. An explicit empty list serves none.
+    pub models: Vec<str> = default_models()
+    /// Wire format.
+    pub format: str = "system-one"
+    /// Path accepting decisions.
+    pub path: str = DEFAULT_PATH
+    /// Header containing the key itself, or empty for bearer auth.
+    pub auth_header: str = ""
+    /// Accept unauthenticated calls for header inspection.
+    pub anonymous: bool = false
+}
+
+/// A scripted answer. An empty body normally becomes a JSON status error.
+pub struct Reply {
+    /// HTTP response status.
+    pub status: i64
+    /// Response text.
+    pub body: str = ""
+    /// Send an empty body literally.
+    pub raw: bool = false
+    /// Optional redirect target.
+    pub location: str = ""
+}
+
+/// A recorded call, including rejected calls.
+pub struct Call {
+    /// HTTP method.
+    pub method: str
+    /// Requested path, without query.
+    pub path: str
+    /// Model from the body.
+    pub model: str
+    /// Value of the configured key header.
+    pub authorization: str
+    /// All headers, lower case.
+    pub headers: Map<str, str>
+    /// Request body, limited to 32 MiB.
+    pub body: str
+    /// Whether the body exceeded the limit.
+    pub truncated: bool
+}
+
+/// State shared behind one mutex. A generation identifies calls held
+/// together so a fresh hold cannot catch calls already released.
+pub struct Server {
+    priv opts: Options
+    priv answers: Map<str, looprail.systemone.Answer> = Map.new()
+    priv usage: looprail.systemone.Usage = looprail.systemone.Usage { input_tokens: 120, output_tokens: 12 }
+    priv replies: Vec<Reply> = []
+    priv scripts: Map<str, Vec<Reply>> = Map.new()
+    priv failures: Map<str, Reply> = Map.new()
+    priv history: Vec<Call> = []
+    priv active: u64 = 0
+    priv peak: u64 = 0
+    priv held: bool = false
+    priv generation: u64 = 0
+}
+
+/// Overrides the answer to name, even with an answer that does not fit.
+pub fn set_answer(s: std.sync.Mutex<Server>, name: str, a: looprail.systemone.Answer) {
+    s.with { mut server => server.answers.insert(name.clone(), a.clone()) }
+}
+
+/// Overrides the token counts for every response.
+pub fn set_usage(s: std.sync.Mutex<Server>, usage: looprail.systemone.Usage) {
+    s.with { mut server => server.usage = usage }
+}
+
+/// Queues replies for the next authenticated calls.
+pub fn script(s: std.sync.Mutex<Server>, replies: [Reply]) {
+    s.with { mut server =>
+        for r in replies { server.replies.push(r.clone()) }
+    }
+}
+
+/// Queues replies for this model ahead of the general script.
+pub fn script_model(s: std.sync.Mutex<Server>, model: str, replies: [Reply]) {
+    s.with { mut server =>
+        let queue = server.scripts.remove(model) ?? []
+        for r in replies { queue.push(r.clone()) }
+        server.scripts.insert(model.clone(), queue)
+    }
+}
+
+/// Answers every routed call for model once its own queue is empty.
+pub fn fail_model(s: std.sync.Mutex<Server>, model: str, r: Reply) {
+    s.with { mut server => server.failures.insert(model.clone(), r.clone()) }
+}
+
+/// Calls in arrival order.
+pub fn calls(s: std.sync.Mutex<Server>) -> Vec<Call> { s.with { server => server.history.clone() } }
+
+/// Calls being handled. Each leaves before the client reads its answer.
+pub fn in_flight(s: std.sync.Mutex<Server>) -> u64 { s.with { server => server.active } }
+
+/// Largest number of calls being handled together.
+pub fn max_in_flight(s: std.sync.Mutex<Server>) -> u64 { s.with { server => server.peak } }
+
+/// Holds calls that arrive from now on.
+pub fn hold(s: std.sync.Mutex<Server>) { s.with { mut server => server.held = true } }
+
+/// Lets all currently held calls go.
+pub fn release(s: std.sync.Mutex<Server>) {
+    s.with { mut server =>
+        server.held = false
+        server.generation += 1
+    }
+}
+
+/// Runs use_server with the server and a client aimed at its full URL.
+/// The listener and any held connections belong to this scope.
+pub fn with_server(opts: Options, use_server: (std.sync.Mutex<Server>, looprail.systemone.Client) -> bool) -> bool
+    needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let o = opts.clone()
+    if o.path == "" { o.path = DEFAULT_PATH }
+    if o.key == "" { o.key = DEFAULT_KEY }
+    if o.format == "" { o.format = looprail.systemone.FORMAT_SYSTEM_ONE }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 128 })?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    let client = looprail.systemone.Client { endpoint: "http://127.0.0.1:$port${o.path}", format: o.format.clone(),
+        auth_header: o.auth_header.clone(), key: o.key.clone() }
+    let server = std.sync.Mutex.new(Server { opts: o })
+    defer { let _ = std.sync.Mutex.into_inner(move server) }
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    scope {
+        let worker = fork { serve(listener, server, stop.token()) }
+        let ok = use_server(server, client)
+        stop.cancel()
+        let served = std.tasks.Task.join_ok(move worker)
+        ok && served
+    }
+}
+
+struct Pending { fd: std.os.Fd, index: u64, generation: u64 }
+
+fn enter(s: std.sync.Mutex<Server>, msg: looprail.systemone.Message) -> (u64, u64) {
+    let words = msg.first.split(" ")
+    let path = (words.get(1) ?? "").split("?")
+    let decoded = ""
+    if (try std.url.decode_segment(path[0], mut decoded)).is_err() { decoded = path[0].clone() }
+    let text = looprail.systemone.go_text(msg.body.view_of())
+    let model = if (try looprail.systemone.document(text)) is .Ok(doc) { looprail.systemone.text_field(doc.root(), "model") } else { "" }
+    s.with { mut server =>
+        let header = if server.opts.auth_header == "" { "authorization" } else { std.text.ascii_lower_str(server.opts.auth_header) }
+        let index = server.history.len()
+        server.history.push(Call { method: words.get(0) ?? "", path: decoded.clone(), model: model.clone(),
+            authorization: msg.headers.lookup(header) ?? "", headers: msg.headers.clone(), body: text.clone(), truncated: msg.truncated })
+        server.active += 1
+        server.peak = std.num.max(server.peak, server.active)
+        (index, if server.held { server.generation + 1 } else { 0 })
+    }
+}
+
+fn finish(s: std.sync.Mutex<Server>, move p: Pending, ctx: std.tasks.CancelToken)
+    needs { std.sys.Net, std.tasks.Tasks } {
+    let Pending { fd, index, .. } = move p
+    defer std.sys.Net.close_quiet(move fd)
+    let reply = s.with { mut server =>
+        let call = server.history[index].clone()
+        let r = respond(mut server, call)
+        server.active -= 1
+        r
+    }
+    let location = if reply.location == "" { "" } else { "Location: ${reply.location}\r\n" }
+    let head = "HTTP/1.1 ${reply.status} ${status_text(reply.status)}\r\n${location}Content-Type: application/json\r\nContent-Length: ${reply.body.len()}\r\nConnection: close\r\n\r\n"
+    let _ = (try looprail.systemone.send_http(fd, head, reply.body, ctx)).is_ok()
+}
+
+fn disconnected(fd: std.os.Fd) -> bool needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.new()
+    let result = try std.sys.Net.recv_upto(fd, mut buf, 1)
+    match result { .Ok(n) => n == 0, .Err(e) => !(e.kind is .WouldBlock) }
+}
+
+fn serve(listener: std.os.Fd, s: std.sync.Mutex<Server>, ctx: std.tasks.CancelToken) -> bool
+    needs { std.sys.Net, std.tasks.Tasks } {
+    let held = Vec.new_linear<Pending>()
+    let ok = true
+    while !ctx.is_cancelled() {
+        let accepted = try std.sys.Net.accept_nonblocking(listener)
+        match move accepted {
+            .Ok(fd) => {
+                let msg = try looprail.systemone.read_http(fd, looprail.systemone.MAX_REQUEST_BODY, ctx)
+                if msg is .Ok(m) {
+                    let (index, generation) = enter(s, m)
+                    held.push_linear(Pending { fd, index, generation })
+                } else {
+                    std.sys.Net.close_quiet(move fd)
+                }
+            }
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { ok = false; break }
+                let _ = ctx.wait_timeout(1_000_000)
+            }
+        }
+        let generation = s.with { server => server.generation + 1 }
+        let batch = std.mem.replace(mut held, Vec.new_linear<Pending>())
+        for p in move batch {
+            if p.generation == generation && !disconnected(p.fd) {
+                held.push_linear(move p)
+            } else {
+                finish(s, move p, ctx)
+            }
+        }
+    }
+    for p in move held { finish(s, move p, ctx) }
+    ok
+}
+
+fn next_scripted(mut s: Server, routed: bool, model: str) -> Option<Reply> {
+    if routed {
+        let queue = s.scripts.remove(model) ?? []
+        if !queue.is_empty() {
+            let first = queue.remove(0) ?? return .None
+            s.scripts.insert(model.clone(), queue)
+            return .Some(first)
+        }
+        if s.failures.lookup(model) is .Some(r) { return .Some(r) }
+    }
+    if !s.replies.is_empty() { return .Some(s.replies.remove(0) ?? return .None) }
+    .None
+}
+
+fn respond(mut s: Server, call: Call) -> Reply {
+    let expected = if s.opts.auth_header == "" { "Bearer ${s.opts.key}" } else { s.opts.key.clone() }
+    let format = s.opts.format.clone()
+    if !s.opts.anonymous && call.authorization != expected { return bad_key(format) }
+    let routed = call.method == "POST" && call.path == s.opts.path
+    if next_scripted(mut s, routed, call.model) is .Some(r) {
+        if r.body.is_empty() && !r.raw { return failure(format, r.status, status_text(r.status)) }
+        return r.clone()
+    }
+    if call.truncated { return failure(format, 413, "The body is over 32 MiB") }
+    if !routed { return failure(format, 404, "Not Found") }
+    decide(s, call)
+}

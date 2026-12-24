@@ -1,0 +1,240 @@
+namespace looprail.nixshell
+
+priv const MISSING_NIX_TEXT: str = "Missing Nix installation but enable_nix is on"
+
+/// The text of Go's exec.ErrNotFound, which the tests' lookups fail with.
+priv const NOT_FOUND: str = "executable file not found in $$PATH"
+
+/// The folder of this package's sources: blood/internal/nixshell from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/nixshell/nixshell.blood") ?? false { "internal/nixshell" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one and
+/// spec/tmpl, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let ours = rest.starts_with("looprail.nixshell.") || rest.starts_with("looprail.nixshell ")
+        if !ours && !rest.starts_with("looprail.spec.tmpl.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only looprail.spec.tmpl" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// Writes an empty file of each name in dir.
+priv fn write_files(dir: str, names: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in names {
+        std.sys.write_text(std.path.join(dir, name), "")?
+    }
+}
+
+/// The real path of a new temporary folder's path, as Go's
+/// filepath.EvalSymlinks gives it.
+priv fn real(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.resolve(path)?
+}
+
+priv struct EnterCase {
+    name: str
+    files: Vec<str>
+    missing: Vec<str>
+    shell_nix: bool = false
+}
+
+test "resolve enters the shell" {
+    provide { std.sys.Host } {
+        let argv: Vec<str> = ["/bin/looprail", "run", "it's a file.toml"]
+        let tests: Vec<EnterCase> = [
+            EnterCase { name: "flake only", files: ["flake.nix"], missing: [] },
+            EnterCase { name: "flake without nix-shell", files: ["flake.nix"], missing: ["nix-shell"] },
+            EnterCase { name: "both, flake wins", files: ["flake.nix", "shell.nix"], missing: [] },
+            EnterCase { name: "shell.nix only", files: ["shell.nix"], missing: ["nix"], shell_nix: true },
+        ]
+        for tt in tests {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            write_files(dir, tt.files)?
+            let env: Vec<str> = ["PATH=/bin"]
+            let got = resolve(dir, env) { tool => if tt.missing.contains(tool) { .Err(NOT_FOUND) } else { .Ok("/bin/$tool") } }?
+            std.test.assert_msg(!got.inside, "${tt.name}: inside is set outside a Nix shell")
+            let want_prefix: Vec<str> = if tt.shell_nix {
+                ["nix-shell", std.path.join(dir, "shell.nix"), "--run"]
+            } else {
+                ["nix", "develop", dir.clone(), "-c"]
+            }
+            let want_wrap: Vec<str> = if tt.shell_nix {
+                ["nix-shell", std.path.join(dir, "shell.nix"), "--run", r#"'/bin/looprail' 'run' 'it'\''s a file.toml'"#]
+            } else {
+                ["nix", "develop", dir.clone(), "-c", "/bin/looprail", "run", "it's a file.toml"]
+            }
+            std.test.assert_eq(tt.name, got.prefix, want_prefix)
+            std.test.assert_eq(tt.name, got.wrap(argv), want_wrap)
+        }
+    }
+}
+
+test "resolve already inside" {
+    provide { std.sys.Host } {
+        let vs: Vec<str> = ["impure", "pure", ""]
+        for value in vs {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let env: Vec<str> = ["PATH=/bin", "IN_NIX_SHELL=$value"]
+            let looked = false
+            let got = resolve(tmp.path(), env) { _tool =>
+                looked = true
+                .Err(NOT_FOUND)
+            }?
+            std.test.assert_msg(!looked, "value $value: looked up a tool inside a Nix shell")
+            std.test.assert_msg(got.inside && got.prefix.is_empty(), "value $value: want inside with no prefix")
+            let argv: Vec<str> = ["looprail", "run"]
+            std.test.assert_eq("value $value", got.wrap(argv), argv)
+        }
+    }
+}
+
+test "resolve ignores similar env names" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        write_files(tmp.path(), ["flake.nix"])?
+        let env: Vec<str> = ["NOT_IN_NIX_SHELL=1", "IN_NIX_SHELL_X=1"]
+        let got = resolve(tmp.path(), env) { tool => .Ok("/bin/$tool") }?
+        std.test.assert_msg(!got.inside, "inside is set by another variable")
+    }
+}
+
+priv struct MissingCase {
+    name: str
+    files: Vec<str>
+    missing: Vec<str>
+    tool: str
+}
+
+test "resolve missing tool" {
+    provide { std.sys.Host } {
+        let tests: Vec<MissingCase> = [
+            MissingCase { name: "nix for a flake", files: ["flake.nix"], missing: ["nix"], tool: "nix" },
+            MissingCase { name: "nix for a flake beside shell.nix", files: ["flake.nix", "shell.nix"], missing: ["nix"], tool: "nix" },
+            MissingCase { name: "nix-shell for shell.nix", files: ["shell.nix"], missing: ["nix-shell"], tool: "nix-shell" },
+        ]
+        for tt in tests {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            write_files(tmp.path(), tt.files)?
+            let env: Vec<str> = []
+            let got = try resolve(tmp.path(), env) { tool => if tt.missing.contains(tool) { .Err(NOT_FOUND) } else { .Ok("/bin/$tool") } }
+            let .Err(err) = got else {
+                std.test.fail_msg("${tt.name}: want a MissingNix error")
+                continue
+            }
+            let .MissingNix { tool, cause } = err else {
+                std.test.fail_msg("${tt.name}: err = ${err.text()}, want a MissingNix error")
+                continue
+            }
+            std.test.assert_eq(tt.name, tool, tt.tool)
+            std.test.assert_eq(tt.name, err.text(), MISSING_NIX_TEXT)
+            std.test.assert_msg(cause == NOT_FOUND, "${tt.name}: $cause is not the lookup's error")
+        }
+    }
+}
+
+test "resolve no shell file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all(std.path.join(dir, "flake.nix"))?
+        let env: Vec<str> = []
+        let got = try resolve(dir, env) { _tool => .Err(NOT_FOUND) }
+        let .Err(err) = got else { assert false; return }
+        assert err is .NoShellFile(_)
+        assert err.text() == "enable_nix is on but $dir has neither a flake.nix nor a shell.nix"
+    }
+}
+
+test "resolve does not search parents" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let parent = tmp.path()
+        write_files(parent, ["flake.nix", "shell.nix"])?
+        let child = std.path.join(parent, "child")
+        std.sys.Fs.make_dir_all(child)?
+        let env: Vec<str> = []
+        let got = try resolve(child, env) { tool => .Ok("/bin/$tool") }
+        let .Err(err) = got else { assert false; return }
+        let .NoShellFile(dir) = err else { assert false; return }
+        assert dir == child
+    }
+}
+
+/// Go's test moves into the folder with t.Chdir. Blood 0.0.20 has no
+/// chdir, and one would race the tests beside it, so this test names the
+/// folder by its path from the folder the tests run in.
+test "resolve makes a relative dir absolute" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let parent = real(tmp.path())?
+        let dir = std.path.join(parent, "project")
+        std.sys.Fs.make_dir_all(dir)?
+        let cwd = try getwd()
+        let .Ok(here) = cwd else { assert false; return }
+        // getwd names the folder the tests run in, which rel starts from.
+        assert real(here)? == real(".")?
+        let rel = std.path.relative(here, dir)
+        assert !rel.starts_with("/")
+        let env: Vec<str> = []
+
+        let got = try resolve(rel, env) { tool => .Ok("/bin/$tool") }
+        let .Err(err) = got else { assert false; return }
+        let .NoShellFile(abs) = err else { assert false; return }
+        assert abs == dir
+
+        write_files(dir, ["flake.nix"])?
+        let entered = resolve(rel, env) { tool => .Ok("/bin/$tool") }?
+        let want: Vec<str> = ["nix", "develop", dir.clone(), "-c"]
+        assert entered.prefix == want
+    }
+}
+
+test "resolve reports a dir it cannot inspect" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        write_files(tmp.path(), ["file"])?
+        let not_dir = std.path.join(tmp.path(), "file")
+        let env: Vec<str> = []
+        let got = try resolve(not_dir, env) { tool => .Ok("/bin/$tool") }
+        let .Err(err) = got else { assert false; return }
+        let .Inspect { dir, .. } = err else { assert false; return }
+        assert dir == not_dir
+        assert err.text() == "enable_nix is on but $not_dir could not be checked for a Nix shell: stat $not_dir/flake.nix: not a directory"
+    }
+}

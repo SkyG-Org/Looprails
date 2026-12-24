@@ -1,0 +1,196 @@
+namespace looprail.systemone.systemonetest
+
+fn json(s: str) -> str { looprail.systemone.string_json(s) }
+
+fn invalid(kind: str, msg: str, loc: Vec<str>) -> Reply {
+    let parts: Vec<str> = []
+    for k in loc { parts.push(json(k)) }
+    Reply { status: 422, body: "{\"detail\":[{\"loc\":[${std.text.join(parts, ",")}],\"msg\":${json(msg)},\"type\":${json(kind)}}]}" }
+}
+
+fn google(status: i64, state: str, msg: str) -> Reply {
+    Reply { status, body: "{\"error\":{\"code\":$status,\"message\":${json(msg)},\"status\":${json(state)}}}" }
+}
+
+fn open_ai(status: i64, param: str, msg: str) -> Reply {
+    let code = match status { 401 => "\"invalid_api_key\"", 404 => "\"model_not_found\"", _ => "null" }
+    let p = if param == "" { "null" } else { json(param) }
+    Reply { status, body: "{\"error\":{\"code\":$code,\"message\":${json(msg)},\"param\":$p,\"type\":\"invalid_request_error\"}}" }
+}
+
+fn bad_key(format: str) -> Reply {
+    if format == looprail.systemone.FORMAT_OPEN_AI { return open_ai(401, "", "Incorrect API key provided") }
+    if format == looprail.systemone.FORMAT_GEMINI {
+        return Reply { status: 400, body: r#"{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}],"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}"# }
+    }
+    Reply { status: 401, body: r#"{"detail":{"error_type":"authentication_error","message":"Invalid API key"}}"# }
+}
+
+fn failure(format: str, status: i64, msg: str) -> Reply {
+    if format == looprail.systemone.FORMAT_SYSTEM_ONE { return Reply { status, body: "{\"detail\":${json(msg)}}" } }
+    Reply { status, body: "{\"error\":{\"message\":${json(msg)}}}" }
+}
+
+fn broken_rule(model: str, questions: Map<str, looprail.systemone.Question>) -> Option<Reply> {
+    if model == "" { return .Some(invalid("missing", "Field required", ["body", "model"])) }
+    if questions.is_empty() { return .Some(invalid("too_short", "Should have at least 1 item", ["body", "questions"])) }
+    for name in looprail.systemone.names(questions) {
+        let .Some(q) = questions.get_view(name) else { continue }
+        match q.kind {
+            "noul" => (),
+            "choice" => {
+                if q.choices.is_empty() || q.choices.len() > looprail.systemone.MAX_CHOICES {
+                    return .Some(invalid("value_error", "A choice needs 1 to 255 criteria", ["body", "questions", name.clone(), "criteria"]))
+                }
+            }
+            "score" => {
+                if q.levels.is_empty() || q.levels.len() > looprail.systemone.MAX_LEVELS {
+                    return .Some(invalid("value_error", "A score needs 1 to 10 criteria", ["body", "questions", name.clone(), "criteria"]))
+                }
+            }
+            _ => return .Some(invalid("union_tag_invalid", "Unknown question type", ["body", "questions", name.clone(), "type"])),
+        }
+    }
+    .None
+}
+
+fn malformed(format: str, msg: str) -> Reply {
+    if format == looprail.systemone.FORMAT_OPEN_AI { return open_ai(400, "", msg) }
+    if format == looprail.systemone.FORMAT_GEMINI { return google(400, "INVALID_ARGUMENT", msg) }
+    invalid("model_attributes_type", msg, ["body"])
+}
+
+fn decide(s: Server, call: Call) -> Reply {
+    let format = s.opts.format.clone()
+    let oa = format == looprail.systemone.FORMAT_OPEN_AI
+    let gemini = format == looprail.systemone.FORMAT_GEMINI
+    let parsed = try looprail.systemone.document(call.body)
+    let .Ok(doc) = parsed else {
+        let .Err(err) = parsed else { return malformed(format, "") }
+        return malformed(format, err.message)
+    }
+    let root = doc.root()
+    let model = call.model.clone()
+    if !root.is_object() && !root.is_null() {
+        let dest = if oa { OPEN_REQUEST } else if gemini { GEMINI_REQUEST } else { "systemone.Request" }
+        return malformed(format, looprail.systemone.type_error(root, "value of type $dest").message)
+    }
+    let owner = if oa || gemini { "" } else { "Request" }
+    let subject = if oa || gemini { "input" } else { "state" }
+    let questions = Map.new<str, looprail.systemone.Question>()
+    // Each field in the order written, as json.Unmarshal fills them: the
+    // first value of the wrong kind is the error.
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        let key = f.key_str()
+        let v = f.value
+        if looprail.systemone.names_field(key, "model") {
+            if !v.is_str() && !v.is_null() {
+                return malformed(format, looprail.systemone.type_error(v, "struct field $owner.$key of type string").message)
+            }
+        } else if looprail.systemone.names_field(key, subject) {
+            let any: Vec<looprail.systemone.GoType> = [looprail.systemone.go_type(.Any, "interface {}")]
+            let checked = try looprail.systemone.check_types(v.raw_bytes(), any, owner, ".${pointer(key)}")
+            if checked is .Err(e) { return malformed(format, e.message) }
+        } else if looprail.systemone.names_field(key, "questions") {
+            if oa {
+                let checked = try looprail.systemone.check_types(v.raw_bytes(), open_types(), "", ".${pointer(key)}")
+                if checked is .Err(e) { return malformed(format, e.message) }
+            } else if v.is_null() {
+                questions.clear()
+            } else {
+                if !v.is_object() {
+                    return malformed(format, looprail.systemone.type_error(v, "struct field $owner.$key of type map[string]systemone.Question").message)
+                }
+                let members = v.fields()
+                while members.next(v) is .Some(m) {
+                    let result = try looprail.systemone.decode_question(m.value)
+                    match result {
+                        .Err(e) => return malformed(format, e.message),
+                        .Ok(q) => questions.insert(m.key_str(), q.clone()),
+                    }
+                }
+            }
+        }
+    }
+    if oa || gemini {
+        let valid = if looprail.systemone.field(root, "input") is .Some(v) { v.is_str() || v.is_array() } else { false }
+        if !valid {
+            if oa { return open_ai(400, "input", "input must be a string or a list of messages") }
+            return google(400, "INVALID_ARGUMENT", "input must be a string or a list of parts")
+        }
+    } else {
+        if !(looprail.systemone.field(root, "state") is .Some(v) && !v.is_null()) {
+            return invalid("missing", "Field required", ["body", "state"])
+        }
+    }
+    if oa {
+        if looprail.systemone.field(root, "questions") is .Some(items) {
+            let it = items.elems()
+            let i: u64 = 0
+            while it.next(items) is .Some(item) {
+                let result = try open_question(item, i)
+                match result {
+                    .Err(r) => return r.clone(),
+                    .Ok(q) => questions.insert(looprail.systemone.text_field(item, "name"), q.clone()),
+                }
+                i += 1
+            }
+        }
+        if questions.is_empty() { return open_ai(400, "questions", "questions must not be empty") }
+    } else if broken_rule(model, questions) is .Some(r) { return r.clone() }
+    if !s.opts.models.contains(model) {
+        if oa { return open_ai(404, "model", "The model `$model` does not exist") }
+        if gemini { return google(404, "NOT_FOUND", "Model ${looprail.systemone.quote(model)} not found") }
+        let msg = json("Unknown model: $model")
+        return Reply { status: 400, body: "{\"detail\":{\"error_type\":\"api_usage_error\",\"message\":$msg}}" }
+    }
+    answer(s, model, questions)
+}
+
+/// How a JSON pointer writes an object name in Go's error paths.
+fn pointer(name: str) -> str { name.replace("~", "~0").replace("/", "~1") }
+
+fn open_question(n: std.json.DocNode, index: u64) -> looprail.systemone.Question fails { Reply } {
+    let param = "questions[$index]"
+    let q = looprail.systemone.Question { kind: looprail.systemone.text_field(n, "type"), instructions: looprail.systemone.text_field(n, "instructions") }
+    match q.kind {
+        "predicate" => q.kind = "noul",
+        "choice" => {
+            if looprail.systemone.field(n, "choices") is .Some(items) {
+                let it = items.elems()
+                while it.next(items) is .Some(item) {
+                    q.choices.insert(looprail.systemone.text_field(item, "value"), looprail.systemone.text_field(item, "description"))
+                }
+            }
+            if q.choices.is_empty() { fail open_ai(400, "$param.choices", "A choice needs choices") }
+        }
+        "score" => {
+            let bad = open_ai(400, "$param.levels", "A score needs 2 to 10 levels")
+            let .Some(items) = looprail.systemone.field(n, "levels") else { fail bad }
+            if !items.is_array() || items.len() < 2 || items.len() > looprail.systemone.MAX_LEVELS { fail bad }
+            let it = items.elems()
+            while it.next(items) is .Some(item) {
+                if looprail.systemone.field(item, "label") is .Some(label) && label.as_str() is .Some(text) {
+                    q.levels.push(text.clone())
+                } else { fail open_ai(400, "$param.levels", "A level must be an object with a label") }
+            }
+        }
+        _ => fail open_ai(400, "$param.type", "Unknown question type ${looprail.systemone.quote(q.kind)}"),
+    }
+    q
+}
+
+// Anonymous Go types appear verbatim in encoding/json's diagnostics.
+const OPEN_REQUEST: str = r#"struct { Model string "json:\"model\""; Input interface {} "json:\"input\""; Questions []systemonetest.openAIQuestion "json:\"questions\"" }"#
+const GEMINI_REQUEST: str = r#"struct { Model string "json:\"model\""; Input interface {} "json:\"input\""; Questions map[string]systemone.Question "json:\"questions\"" }"#
+const OPEN_CHOICE: str = r#"struct { Value string "json:\"value\""; Description string "json:\"description\"" }"#
+
+/// The Go types of OpenAI's questions, as the fake reads them.
+fn open_types() -> Vec<looprail.systemone.GoType> {
+    [looprail.systemone.go_list(.Slice, "[]systemonetest.openAIQuestion", 1),
+        looprail.systemone.go_struct("systemonetest.openAIQuestion", ["type", "name", "instructions", "choices", "levels"], [2, 2, 2, 3, 5]),
+        looprail.systemone.go_type(.Str, "string"), looprail.systemone.go_list(.Slice, "[]$OPEN_CHOICE", 4),
+        looprail.systemone.go_struct(OPEN_CHOICE, ["value", "description"], [2, 2]),
+        looprail.systemone.go_list(.Slice, "[]jsontext.Value", 6), looprail.systemone.go_type(.Raw, "jsontext.Value")]
+}

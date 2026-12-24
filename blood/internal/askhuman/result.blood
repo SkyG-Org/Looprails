@@ -1,0 +1,39 @@
+namespace looprail.askhuman
+
+/// The person gave an answer.
+pub const STATUS_ANSWERED: str = "answered"
+/// The person declined to answer.
+pub const STATUS_DECLINED: str = "declined"
+/// The question was withdrawn before an answer came.
+pub const STATUS_CANCELLED: str = "cancelled"
+/// What the tool tells the agent when no answer came.
+pub const GUIDANCE: str = "No answer came. Go on with your best judgment and state the assumption you made, or fail if a guess is unsafe."
+
+/// What ask_human returns to the agent.
+pub struct ToolResult {
+    /// How the question ended.
+    pub status: str
+    /// The typed answer.
+    pub value: looprail.spec.schema.Value = .Null
+    /// What the person wrote with the answer.
+    pub text: str = ""
+    /// Paths of files uploaded with it.
+    pub files: Vec<str> = []
+    /// Instructions when there was no answer.
+    pub guidance: str = ""
+}
+
+/// An answered question, including any accompanying text and files.
+pub fn answered(value: looprail.spec.schema.Value, text: str, files: Vec<str>) -> ToolResult {
+    ToolResult { status: STATUS_ANSWERED, value: value.clone(), text: text.clone(), files: files.clone() }
+}
+
+/// A question the person declined.
+pub fn declined() -> ToolResult {
+    ToolResult { status: STATUS_DECLINED, guidance: GUIDANCE }
+}
+
+/// A question withdrawn before an answer came.
+pub fn cancelled() -> ToolResult {
+    ToolResult { status: STATUS_CANCELLED, guidance: GUIDANCE }
+}

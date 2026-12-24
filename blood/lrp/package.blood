@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.lrp"
+    ffi: Ffi {}
+}

@@ -1,0 +1,236 @@
+namespace looprail.askhuman
+
+const LIST_SCHEMA: str = r#"{
+    "type": "object",
+    "properties": {
+        "ports": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true, "maxItems": 3},
+        "ratios": {"type": "array", "items": {"type": "number"}},
+        "flags": {"type": "array", "items": {"type": "boolean"}},
+        "names": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 3, "pattern": "^[a-z]+$"}},
+        "envs": {"type": "array", "items": {"enum": ["dev", "prod"]}},
+        "hosts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+            "properties": {"name": {"type": "string", "title": "Host"}, "port": {"type": "integer", "minimum": 1, "exclusiveMaximum": 65536}, "tls": {"type": "boolean"}, "env": {"type": "string", "enum": ["dev", "prod"]}},
+            "required": ["name"]}},
+        "tags": {"type": "array", "items": {"type": "object"}},
+        "limits": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}}, "additionalProperties": {"type": "integer", "minimum": 0}}}
+    }
+}"#
+
+struct Refusal { name: str, schema: str, prop: str, keyword: str }
+
+test "parse form refuses" {
+    let cases: Vec<Refusal> = [
+        Refusal { name: "not an object", schema: "[]", prop: "", keyword: "" },
+        Refusal { name: "top keyword", schema: "{\"type\":\"object\",\"$$ref\":\"#\",\"properties\":{\"a\":{\"type\":\"string\"}}}", prop: "", keyword: "$$ref" },
+        Refusal { name: "top type", schema: r#"{"type":"array","properties":{"a":{"type":"string"}}}"#, prop: "", keyword: "type" },
+        Refusal { name: "no properties", schema: r#"{"type":"object","properties":{}}"#, prop: "", keyword: "properties" },
+        Refusal { name: "additional true", schema: r#"{"type":"object","additionalProperties":true,"properties":{"a":{"type":"string"}}}"#, prop: "", keyword: "additionalProperties" },
+        Refusal { name: "required unknown", schema: r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["b"]}"#, prop: "", keyword: "required" },
+        Refusal { name: "nested", schema: r#"{"type":"object","properties":{"a":{"type":"object","properties":{}}}}"#, prop: "a", keyword: "type" },
+        Refusal { name: "ref", schema: "{\"type\":\"object\",\"properties\":{\"a\":{\"$$ref\":\"#/x\"}}}", prop: "a", keyword: "$$ref" },
+        Refusal { name: "no type", schema: r#"{"type":"object","properties":{"a":{"title":"A"}}}"#, prop: "a", keyword: "type" },
+        Refusal { name: "oneOf", schema: r#"{"type":"object","properties":{"a":{"type":"string","oneOf":[{"minLength":1}]}}}"#, prop: "a", keyword: "oneOf" },
+        Refusal { name: "keyword for another type", schema: r#"{"type":"object","properties":{"a":{"type":"string","minimum":1}}}"#, prop: "a", keyword: "minimum" },
+        Refusal { name: "format", schema: r#"{"type":"object","properties":{"a":{"type":"string","format":"email"}}}"#, prop: "a", keyword: "format" },
+        Refusal { name: "type list", schema: r#"{"type":"object","properties":{"a":{"type":["string","null"]}}}"#, prop: "a", keyword: "type" },
+        Refusal { name: "number enum", schema: r#"{"type":"object","properties":{"a":{"type":"string","enum":[1,2]}}}"#, prop: "a", keyword: "enum" },
+        Refusal { name: "items missing", schema: r#"{"type":"object","properties":{"a":{"type":"array"}}}"#, prop: "a", keyword: "items" },
+        Refusal { name: "items no type", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"title":"A"}}}}"#, prop: "a", keyword: "items.type" },
+        Refusal { name: "items array", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"array"}}}}"#, prop: "a", keyword: "items.type" },
+        Refusal { name: "items keyword", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"string","enum":["x"],"oneOf":[]}}}}"#, prop: "a", keyword: "items.oneOf" },
+        Refusal { name: "items keyword for another type", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"number","minLength":1}}}}"#, prop: "a", keyword: "items.minLength" },
+        Refusal { name: "items number enum", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"string","enum":[1]}}}}"#, prop: "a", keyword: "items.enum" },
+        Refusal { name: "items default", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"string","default":"x"}}}}"#, prop: "a", keyword: "items.default" },
+        Refusal { name: "closed object item no properties", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","additionalProperties":false}}}}"#, prop: "a", keyword: "items.properties" },
+        Refusal { name: "object item properties not an object", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":[]}}}}"#, prop: "a", keyword: "items.properties" },
+        Refusal { name: "object item nested", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"object"}}}}}}"#, prop: "a", keyword: "items.properties.b.type" },
+        Refusal { name: "object item list", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"array"}}}}}}"#, prop: "a", keyword: "items.properties.b.type" },
+        Refusal { name: "object item column keyword", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"string","minimum":1}}}}}}"#, prop: "a", keyword: "items.properties.b.minimum" },
+        Refusal { name: "object item additional object", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","additionalProperties":{"type":"object"}}}}}"#, prop: "a", keyword: "items.additionalProperties.type" },
+        Refusal { name: "object item additional keyword", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","additionalProperties":{"type":"number","pattern":"x"}}}}}"#, prop: "a", keyword: "items.additionalProperties.pattern" },
+        Refusal { name: "object item additional text", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","additionalProperties":"yes"}}}}"#, prop: "a", keyword: "items.additionalProperties" },
+        Refusal { name: "object item required unknown", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"string"}},"required":["c"]}}}}"#, prop: "a", keyword: "items.required" },
+        Refusal { name: "object item keyword", schema: r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"string"}},"patternProperties":{}}}}}"#, prop: "a", keyword: "items.patternProperties" },
+        Refusal { name: "bad pattern", schema: r#"{"type":"object","properties":{"a":{"type":"string","pattern":"("}}}"#, prop: "a", keyword: "pattern" },
+    ]
+    for c in cases {
+        let got = try parse_form(c.schema)
+        if got.is_ok() { let _ = dbg(c.name.clone()) }
+        assert got.is_err()
+        if got is .Err(e) {
+            assert e.property == c.prop && e.keyword == c.keyword
+            if c.keyword != "" { assert e.text().contains(quote(c.keyword)) }
+        }
+    }
+}
+
+test "parse form bad default" {
+    let got = try parse_form(r#"{"type":"object","properties":{"a":{"type":"integer","minimum":5,"default":1}}}"#)
+    assert got.is_err()
+    if got is .Err(e) { assert e.property == "a" && e.keyword == "default" }
+}
+
+fn field_of(form: Form, name: str) -> Field {
+    let field = form.field(name)
+    assert field.is_some()
+    field ?? Field {}
+}
+
+fn items_of(f: Field) -> Items {
+    assert f.items.is_some()
+    let .Some(it) = f.items else { return Items { field: Field {} } }
+    it.get().clone()
+}
+
+test "parse form fields" {
+    let form = parse_form(FORM_SCHEMA)?
+    let names: Vec<str> = []
+    for f in form.fields { names.push(f.name.clone()) }
+    assert names == ["name", "age", "ratio", "ok", "color", "tags", "code"]
+    let age = field_of(form, "age")
+    assert age.r#type == TYPE_INTEGER && age.required && age.default is .Int(30) && age.minimum == .Some(0.0)
+    let name = field_of(form, "name")
+    assert name.title == "Name" && name.description == "Your full name" && name.min_length == .Some(1)
+    let tags = field_of(form, "tags")
+    assert tags.r#type == TYPE_ARRAY && tags.r#enum == ["x", "y"] && tags.unique_items && !tags.required
+    assert field_of(form, "color").r#enum == ["red", "blue"]
+}
+
+test "parse form items" {
+    let form = parse_form(LIST_SCHEMA)?
+    let want: Vec<(str, str)> = [
+        ("ports", TYPE_INTEGER), ("ratios", TYPE_NUMBER), ("flags", TYPE_BOOLEAN),
+        ("names", TYPE_STRING), ("envs", TYPE_STRING), ("hosts", TYPE_OBJECT),
+    ]
+    for (name, typ) in want { assert items_of(field_of(form, name)).field.r#type == typ }
+    let envs = field_of(form, "envs")
+    assert items_of(envs).field.r#enum == ["dev", "prod"] && envs.r#enum == items_of(envs).field.r#enum
+    let hosts = items_of(field_of(form, "hosts"))
+    let cols: Vec<str> = []
+    for c in hosts.columns { cols.push("${c.name}:${c.r#type}") }
+    assert cols == ["name:string", "port:integer", "tls:boolean", "env:string"]
+    assert hosts.columns[0].required && !hosts.columns[1].required && hosts.columns[0].title == "Host"
+    assert hosts.columns[3].r#enum == ["dev", "prod"]
+    let ports = field_of(form, "ports")
+    assert ports.r#enum.is_empty() && items_of(ports).field.minimum == .Some(1.0) && ports.minimum.is_none()
+    let names = items_of(field_of(form, "names"))
+    assert names.field.min_length == .Some(1) && names.field.max_length == .Some(3) && names.field.pattern == "^[a-z]+$$"
+    assert hosts.columns[1].minimum == .Some(1.0) && hosts.columns[1].exclusive_maximum == .Some(65536.0)
+    // The column describes the control. Its parent array validates the row.
+    assert hosts.columns[1].check(.Float(0.0))? is .Int(0)
+    assert hosts.columns[1].from_text("22")? is .Int(22)
+    assert hosts.extra.is_none()
+    let tags = items_of(field_of(form, "tags"))
+    assert tags.field.r#type == TYPE_OBJECT && tags.columns.is_empty() && tags.extra.is_some()
+    if tags.extra is .Some(x) { assert x.r#type == "" }
+    let limits = items_of(field_of(form, "limits"))
+    assert limits.columns.len() == 1 && limits.extra.is_some()
+    if limits.extra is .Some(x) { assert x.r#type == TYPE_INTEGER && x.minimum == .Some(0.0) }
+}
+
+test "key order" {
+    let root = decode_json(r#"{"a":1,"properties":{"x":{"items":{"properties":{"q":1,"p":2}}},"y":{}}}"#) ?? .Null
+    assert key_order(root, ["properties"]) == ["x", "y"]
+    assert key_order(root, ["properties", "x", "items", "properties"]) == ["q", "p"]
+    assert key_order(root, ["properties", "y", "items", "properties"]).is_empty()
+    let repeated = parse_form(r#"{"type":"object","properties":{"y":{"type":"number"},"x":{"type":"integer"}},"properties":{"x":{"type":"boolean"},"y":{"type":"string"}}}"#)?
+    assert repeated.fields[0].name == "y" && repeated.fields[0].r#type == TYPE_STRING
+    assert repeated.fields[1].name == "x" && repeated.fields[1].r#type == TYPE_BOOLEAN
+}
+
+struct FieldFromTextCase {
+    field: str
+    text: str
+    want: looprail.spec.schema.Value = .Null
+    error: str = ""
+}
+
+test "field from text" {
+    let form = parse_form(FORM_SCHEMA)?
+    let cases: Vec<FieldFromTextCase> = [
+        FieldFromTextCase { field: "name", text: "Ann", want: .Str("Ann") },
+        FieldFromTextCase { field: "name", text: "", error: "below minLength 1" },
+        FieldFromTextCase { field: "age", text: " 7 ", want: .Int(7) },
+        FieldFromTextCase { field: "age", text: "7.5", error: "not a whole number" },
+        FieldFromTextCase { field: "ratio", text: "0.25", want: .Float(0.25) },
+        FieldFromTextCase { field: "ratio", text: "2", error: "below 1" },
+        FieldFromTextCase { field: "ok", text: "false", want: .Bool(false) },
+        FieldFromTextCase { field: "ok", text: "perhaps", error: "not true or false" },
+        FieldFromTextCase { field: "color", text: "red", want: .Str("red") },
+        FieldFromTextCase { field: "color", text: "green", error: r#""green" is not one of "red", "blue""# },
+        FieldFromTextCase { field: "tags", text: "y\nx", want: .List([.Str("y"), .Str("x")]) },
+        FieldFromTextCase { field: "tags", text: r#"["x"]"#, want: .List([.Str("x")]) },
+        FieldFromTextCase { field: "tags", text: "x, z", error: r#""z" is not one of "x", "y""# },
+    ]
+    for c in cases {
+        let f = field_of(form, c.field)
+        let got = try f.from_text(c.text)
+        match got {
+            .Ok(v) => { assert c.error == "" && equal(v, c.want) }
+            .Err(e) => {
+                if c.error == "" || !e.text().contains(c.error) { let _ = dbg(e.text()) }
+                assert c.error != "" && e.field == c.field && e.text().contains(c.error)
+            }
+        }
+    }
+}
+
+struct FormListValuesCase {
+    field: str
+    value: looprail.spec.schema.Value
+    want: looprail.spec.schema.Value = .Null
+    error: str = ""
+}
+
+test "form list values" {
+    let form = parse_form(LIST_SCHEMA)?
+    let cases: Vec<FormListValuesCase> = [
+        FormListValuesCase { field: "ports", value: .Str("1_000, 0x1.8p4"), want: .List([.Int(1000), .Int(24)]) },
+        FormListValuesCase { field: "ratios", value: .Str("1__0"), error: "not a number" },
+        FormListValuesCase { field: "ports", value: .List([.Float(80.0), .Float(443.0)]), want: .List([.Int(80), .Int(443)]) },
+        FormListValuesCase { field: "ports", value: .Str("80, 443"), want: .List([.Int(80), .Int(443)]) },
+        FormListValuesCase { field: "ports", value: .Str("80\n8080"), want: .List([.Int(80), .Int(8080)]) },
+        FormListValuesCase { field: "ports", value: .Str("[80, 443]"), want: .List([.Int(80), .Int(443)]) },
+        FormListValuesCase { field: "ports", value: .List([.Float(80.0), .Str("http")]), error: r#"[1]: "http" is not a whole number"# },
+        FormListValuesCase { field: "ports", value: .Str("80, http"), error: "not a whole number" },
+        FormListValuesCase { field: "ports", value: .List([.Float(80.5)]), error: "not a whole number" },
+        FormListValuesCase { field: "ports", value: .List([.Float(0.0)]), error: "below minimum 1" },
+        FormListValuesCase { field: "ports", value: .List([.Float(80.0), .Float(80.0)]), error: "items 0 and 1 are equal" },
+        FormListValuesCase { field: "ports", value: .List([.Float(1.0), .Float(2.0), .Float(3.0), .Float(4.0)]), error: "maxItems" },
+        FormListValuesCase { field: "ratios", value: .Str("0.5, 2e1"), want: .List([.Float(0.5), .Int(20)]) },
+        FormListValuesCase { field: "flags", value: .Str("yes, false"), want: .List([.Bool(true), .Bool(false)]) },
+        FormListValuesCase { field: "flags", value: .List([.Bool(true), .Str("maybe")]), error: "not true or false" },
+        FormListValuesCase { field: "names", value: .Str("a, b"), want: .List([.Str("a"), .Str("b")]) },
+        FormListValuesCase { field: "names", value: .List([.Str("a"), .Float(3.0)]), error: "not a string" },
+        FormListValuesCase { field: "names", value: .List([.Str("abcd")]), error: r#"[0]: "abcd" is 4 characters, above maxLength 3"# },
+        FormListValuesCase { field: "names", value: .List([.Str("a1")]), error: r#"[0]: "a1" does not match pattern"# },
+        FormListValuesCase { field: "hosts", value: .List([obj([("name", .Str("a")), ("port", .Float(0.0))])]), error: "[0].port: 0 is below minimum 1" },
+        FormListValuesCase { field: "hosts", value: .List([obj([("name", .Str("a")), ("port", .Float(65536.0))])]), error: "[0].port: 65536 is not below 65536" },
+        FormListValuesCase { field: "tags", value: .List([obj([("deep", obj([("x", .Float(1.0))])), ("env", .Str("dev")), ("n", .Float(3.0)), ("ok", .Bool(true))])]), want: .List([obj([("deep", obj([("x", .Int(1))])), ("env", .Str("dev")), ("n", .Int(3)), ("ok", .Bool(true))])]) },
+        FormListValuesCase { field: "tags", value: .List([.Str("dev")]), error: "not an object" },
+        FormListValuesCase { field: "limits", value: .List([obj([("cpu", .Float(2.0)), ("name", .Str("a"))])]), want: .List([obj([("cpu", .Int(2)), ("name", .Str("a"))])]) },
+        FormListValuesCase { field: "limits", value: .List([obj([("cpu", .Str("two")), ("name", .Str("a"))])]), error: r#"[0].cpu: "two" is not a whole number"# },
+        FormListValuesCase { field: "limits", value: .List([obj([("cpu", .Float(-1.0)), ("name", .Str("a"))])]), error: "[0].cpu: -1 is below minimum 0" },
+        FormListValuesCase { field: "envs", value: .List([.Str("dev")]), want: .List([.Str("dev")]) },
+        FormListValuesCase { field: "envs", value: .List([.Str("dev"), .Str("qa")]), error: r#""qa" is not one of "dev", "prod""# },
+        FormListValuesCase { field: "hosts", value: .List([obj([("env", .Str("prod")), ("name", .Str("a")), ("port", .Float(22.0)), ("tls", .Bool(true))])]), want: .List([obj([("env", .Str("prod")), ("name", .Str("a")), ("port", .Int(22)), ("tls", .Bool(true))])]) },
+        FormListValuesCase { field: "hosts", value: .Str(r#"[{"name": "a"}]"#), want: .List([obj([("name", .Str("a"))])]) },
+        FormListValuesCase { field: "hosts", value: .List([obj([("port", .Float(22.0))])]), error: "name" },
+        FormListValuesCase { field: "hosts", value: .List([obj([("name", .Str("a")), ("port", .Str("ssh"))])]), error: r#"[0].port: "ssh" is not a whole number"# },
+        FormListValuesCase { field: "hosts", value: .List([obj([("env", .Str("qa")), ("name", .Str("a"))])]), error: r#""qa" is not one of"# },
+        FormListValuesCase { field: "hosts", value: .List([obj([("extra", .Float(1.0)), ("name", .Str("a"))])]), error: "has extra, which the schema does not allow" },
+        FormListValuesCase { field: "hosts", value: .List([obj([("name", obj([]))])]), error: "not a string" },
+        FormListValuesCase { field: "hosts", value: .Str("a, b"), error: "not an array" },
+    ]
+    for c in cases {
+        let f = field_of(form, c.field)
+        let got = try f.check(c.value)
+        match got {
+            .Ok(v) => { assert c.error == "" && equal(v, c.want) }
+            .Err(e) => {
+                if c.error == "" || !e.text().contains(c.error) { let _ = dbg(e.text()) }
+                assert c.error != "" && e.field == c.field && e.text().contains(c.error)
+            }
+        }
+    }
+}

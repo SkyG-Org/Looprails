@@ -1,0 +1,331 @@
+namespace looprail.systemone
+
+fn pair(k: str, encoded: str) -> str {
+    "${string_json(k)}:$encoded"
+}
+
+fn object(parts: Vec<str>) -> str { "{${std.text.join(parts, ",")}}" }
+fn array(parts: Vec<str>) -> str { "[${std.text.join(parts, ",")}]" }
+
+/// One System One question, omitting instructions and criteria when empty.
+pub fn encode_question(q: Question) -> str { question_json(q, "", false) }
+
+fn question_json(q: Question, name: str, open_ai: bool) -> str {
+    let kind = if open_ai && q.kind == TYPE_NOUL { "predicate" } else { q.kind.clone() }
+    let parts: Vec<str> = [pair("type", string_json(kind))]
+    if open_ai { parts.push(pair("name", string_json(name))) }
+    if !q.instructions.is_empty() { parts.push(pair("instructions", string_json(q.instructions))) }
+    if q.kind == TYPE_CHOICE && !q.choices.is_empty() {
+        let items: Vec<str> = []
+        for k in names(q.choices) {
+            let description = q.choices.lookup(k) ?? ""
+            if open_ai {
+                let choice: Vec<str> = [pair("value", string_json(k))]
+                if !description.is_empty() { choice.push(pair("description", string_json(description))) }
+                items.push(object(choice))
+            } else {
+                items.push(pair(k, string_json(description)))
+            }
+        }
+        parts.push(if open_ai { pair("choices", array(items)) } else { pair("criteria", object(items)) })
+    }
+    if q.kind == TYPE_SCORE && !q.levels.is_empty() {
+        let levels: Vec<str> = []
+        for label in q.levels {
+            levels.push(if open_ai { object([pair("label", string_json(label))]) } else { string_json(label) })
+        }
+        parts.push(pair(if open_ai { "levels" } else { "criteria" }, array(levels)))
+    }
+    object(parts)
+}
+
+/// Encodes the state and questions for the provider, in Go's field order.
+pub fn encode_request(format: str, req: Request) -> str fails { Invalid } {
+    let open_ai = format == FORMAT_OPEN_AI
+    let gemini = format == FORMAT_GEMINI
+    let input = match req.state {
+        .Text(text) => string_json(text),
+        .Json(raw) => {
+            let doc = document(raw)?
+            let data = canonical_numbers(doc.root())
+            if doc.root().is_str() { data }
+            else if gemini { string_json(data) }
+            else if open_ai { "[{\"role\":\"user\",\"content\":[{\"type\":\"input_json\",\"data\":$data}]}]" }
+            else { data }
+        }
+    }
+    let questions: Vec<str> = []
+    for name in names(req.questions) {
+        let .Some(q) = req.questions.get_view(name) else { continue }
+        let item = question_json(q, name, open_ai)
+        questions.push(if open_ai { item } else { pair(name, item) })
+    }
+    object([pair("model", string_json(req.model)), pair(if open_ai || gemini { "input" } else { "state" }, input),
+        pair("questions", if open_ai { array(questions) } else { object(questions) })])
+}
+
+/// Decodes one System One question, as its UnmarshalJSON does: a type
+/// other than choice and score ignores its criteria.
+pub fn decode_question(n: std.json.DocNode) -> Question fails { Invalid } {
+    let types: Vec<GoType> = [go_struct("systemone.wireQuestion", ["type", "instructions", "criteria"], [1, 1, 2]),
+        go_type(.Str, "string"), go_type(.Raw, "json.RawMessage")]
+    check_types(n.raw_bytes(), types, "wireQuestion", "")?
+    let q = Question { kind: text_field(n, "type"), instructions: text_field(n, "instructions") }
+    let .Some(criteria) = field(n, "criteria") else { return q }
+    if criteria.is_null() { return q }
+    if q.kind == TYPE_CHOICE {
+        let choices: Vec<GoType> = [go_list(.Map, "map[string]string", 1), go_type(.Str, "string")]
+        check_types(criteria.raw_bytes(), choices, "", "")?
+        let it = criteria.fields()
+        while it.next(criteria) is .Some(f) { q.choices.insert(f.key_str(), f.value.as_str() ?? "") }
+    } else if q.kind == TYPE_SCORE {
+        let levels: Vec<GoType> = [go_list(.Slice, "[]string", 1), go_type(.Str, "string")]
+        check_types(criteria.raw_bytes(), levels, "", "")?
+        let it = criteria.elems()
+        while it.next(criteria) is .Some(v) { q.levels.push(v.as_str() ?? "") }
+    }
+    q
+}
+
+/// Renders one answer in System One field order.
+pub fn encode_answer(a: Answer) -> str {
+    let parts: Vec<str> = [pair("type", string_json(a.kind))]
+    if a.kind == TYPE_NOUL { parts.push(pair("noul", format_json_float(a.noul))) }
+    if a.kind == TYPE_CHOICE || a.kind == TYPE_SCORE {
+        if a.kind == TYPE_CHOICE { parts.push(pair("choice", string_json(a.choice))) }
+        else { parts.push(pair("score", format_json_float(a.score))) }
+        parts.push(pair("confidence", format_json_float(a.confidence)))
+        if a.kind == TYPE_SCORE {
+            let legend = "null"
+            if a.legend is .Some(m) {
+                let values: Vec<str> = []
+                for k in names(m) { values.push(pair(k, m.lookup(k) ?? "null")) }
+                legend = object(values)
+            }
+            parts.push(pair("legend", legend))
+        }
+        let probs = "null"
+        if a.probabilities is .Some(m) {
+            let values: Vec<str> = []
+            for k in names(m) { values.push(pair(k, format_json_float(m.lookup(k) ?? 0.0))) }
+            probs = object(values)
+        }
+        parts.push(pair("probabilities", probs))
+    }
+    object(parts)
+}
+
+// encoding/json names the destination Go type, including the tags of
+// anonymous structs, in an UnmarshalTypeError.
+const PROB_TYPE: str = r#"struct { Value interface {} "json:\"value\""; Probability *float64 "json:\"probability\"" }"#
+const NAME_TYPE: str = r#"struct { Name string "json:\"name\"" }"#
+const REFUSAL_TYPE: str = r#"struct { Type string "json:\"type\""; Refusal string "json:\"refusal\""; Message string "json:\"message\""; Reason string "json:\"reason\"" }"#
+
+fn response_type(format: str) -> str {
+    let answers = if format == FORMAT_OPEN_AI { "[]jsontext.Value" } else { "map[string]jsontext.Value" }
+    let out = r#"struct { Model string "json:\"model\""; Answers "#
+    out.push(answers)
+    out.push(r#" "json:\"answers\""; Usage systemone.Usage "json:\"usage\"" }"#)
+    out
+}
+
+fn answer_type(gemini: bool) -> str {
+    let out = r#"struct { Type string "json:\"type\""; Noul *float64 "json:\"noul\""; Choice *string "json:\"choice\""; Score *float64 "json:\"score\""; Confidence "#
+    if !gemini { out.push("*") }
+    out.push(r#"float64 "json:\"confidence\""; Legend map[string]interface {} "json:\"legend\""; Probabilities map[string]float64 "json:\"probabilities\"" }"#)
+    out
+}
+
+const OPEN_ANSWER_TYPE: str = r#"struct { Type string "json:\"type\""; Probability *float64 "json:\"probability\""; Choice *string "json:\"choice\""; Score *float64 "json:\"score\""; Confidence *float64 "json:\"confidence\""; Probabilities []struct { Value interface {} "json:\"value\""; Probability *float64 "json:\"probability\"" } "json:\"probabilities\"" }"#
+
+/// The Go types decodeWire reads a response into.
+fn response_types(format: str) -> Vec<GoType> {
+    let answers = if format == FORMAT_OPEN_AI { go_list(.Slice, "[]jsontext.Value", 4) } else { go_list(.Map, "map[string]jsontext.Value", 4) }
+    [go_struct(response_type(format), ["model", "answers", "usage"], [1, 2, 3]), go_type(.Str, "string"), answers,
+        go_struct("systemone.Usage", ["input_tokens", "output_tokens"], [5, 5]), go_type(.Raw, "jsontext.Value"), go_type(.Int, "int")]
+}
+
+/// The Go types of an answer of the format.
+fn answer_types(format: str) -> Vec<GoType> {
+    let s = go_type(.Str, "string")
+    let f = go_type(.F64, "float64")
+    if format == FORMAT_OPEN_AI {
+        return [go_struct(OPEN_ANSWER_TYPE, ["type", "probability", "choice", "score", "confidence", "probabilities"], [1, 2, 1, 2, 2, 3]),
+            s, f, go_list(.Slice, "[]$PROB_TYPE", 4), go_struct(PROB_TYPE, ["value", "probability"], [5, 2]), go_type(.Any, "interface {}")]
+    }
+    [go_struct(answer_type(format == FORMAT_GEMINI), ["type", "noul", "choice", "score", "confidence", "legend", "probabilities"], [1, 2, 1, 2, 2, 3, 4]),
+        s, f, go_list(.Map, "map[string]interface {}", 5), go_list(.Map, "map[string]float64", 2), go_type(.Any, "interface {}")]
+}
+
+/// Describes a JSON type mismatch at the Go decoder's destination.
+pub fn type_error(v: std.json.DocNode, target: str) -> Invalid {
+    let kind = if v.is_array() { "array" } else if v.is_object() { "object" }
+        else if v.is_str() { "string" } else if v.is_bool() { "bool" } else { "number" }
+    if v.is_number() && (target.ends_with("type int") || target.ends_with("type float64")) {
+        kind.push(" ${std.text.from_utf8_lossy(v.raw_bytes())}")
+    }
+    let prefix = if target.starts_with(".") { "" } else { "Go " }
+    Invalid { message: "json: cannot unmarshal $kind into $prefix$target" }
+}
+
+fn missing(kind: str, key: str) -> Invalid { Invalid { message: "a $kind answer has no $key" } }
+
+/// The key of Answer.probabilities for a value of OpenAI's list, as Go's
+/// probabilityKey finds it, or its error.
+fn probability_key(kind: str, v: Option<std.json.DocNode>) -> str fails { Invalid } {
+    let .Some(value) = v else { fail Invalid { message: "a $kind answer has a probability for <nil>" } }
+    if value.as_str() is .Some(s) { return s.clone() }
+    if value.as_f64() is .Some(f) && f >= -9223372036854775808.0 && f < 9223372036854775808.0 && f.to_i64().to_f64() == f {
+        return "${f.to_i64()}"
+    }
+    fail Invalid { message: "a $kind answer has a probability for ${render(value, .Sprint)}" }
+}
+
+/// Decodes one answer, distinguishing missing fields from zero. Gemini
+/// requires only the value while its choice and score shapes are unconfirmed.
+pub fn decode_answer(format: str, raw: str) -> Answer fails { Invalid } {
+    let doc = decode_checked(raw, answer_types(format), "")?
+    let n = doc.root()
+    if format == FORMAT_OPEN_AI { return open_answer(n)? }
+    let kind = text_field(n, "type")
+    let choice = field(n, "choice")
+    let has_choice = choice.is_some() && !(choice ?? n).is_null()
+    let noul = pointer_number(n, "noul")
+    let score = pointer_number(n, "score")
+    let legend = merged_values(n, "legend")
+    let probabilities = merged_numbers(n, "probabilities")
+    if format == FORMAT_GEMINI {
+        let a = Answer { kind: kind.clone() }
+        let confidence = if set_field(n, "confidence") is .Some(v) { v.as_f64() ?? 0.0 } else { 0.0 }
+        if kind == TYPE_NOUL {
+            a.noul = noul ?? fail missing(kind, "noul")
+        } else if kind == TYPE_CHOICE {
+            if !has_choice { fail missing(kind, "choice") }
+            a.choice = text_field(n, "choice")
+            a.confidence = confidence
+            a.probabilities = probabilities
+        } else if kind == TYPE_SCORE {
+            a.score = score ?? fail missing(kind, "score")
+            a.confidence = confidence
+            a.legend = legend
+            a.probabilities = probabilities
+        }
+        return a
+    }
+    let confidence = pointer_number(n, "confidence")
+    let a = Answer { kind: kind.clone(), legend, probabilities }
+    if kind != TYPE_NOUL && confidence is .Some(c) { a.confidence = c }
+    if kind == TYPE_NOUL {
+        a.noul = noul ?? fail missing(kind, "noul")
+    } else if kind == TYPE_CHOICE || kind == TYPE_SCORE {
+        if kind == TYPE_CHOICE && !has_choice { fail missing(kind, "choice") }
+        if kind == TYPE_SCORE && score.is_none() { fail missing(kind, "score") }
+        if confidence.is_none() { fail missing(kind, "confidence") }
+        if a.probabilities.is_none() { fail missing(kind, "probabilities") }
+        if kind == TYPE_CHOICE { a.choice = text_field(n, "choice") } else { a.score = score ?? 0.0 }
+    }
+    a
+}
+
+/// An OpenAI answer, as Go's decodeOpenAIAnswer reads it.
+fn open_answer(n: std.json.DocNode) -> Answer fails { Invalid } {
+    let kind = text_field(n, "type")
+    if kind == "predicate" {
+        let p = pointer_number(n, "probability") ?? fail missing(kind, "probability")
+        return Answer { kind: TYPE_NOUL, noul: p }
+    }
+    let a = Answer { kind: kind.clone() }
+    if kind != TYPE_CHOICE && kind != TYPE_SCORE { return a }
+    let choice = field(n, "choice")
+    let has_choice = choice.is_some() && !(choice ?? n).is_null()
+    let score = pointer_number(n, "score")
+    let confidence = pointer_number(n, "confidence")
+    let list = field(n, "probabilities")
+    if kind == TYPE_CHOICE && !has_choice { fail missing(kind, "choice") }
+    if kind == TYPE_SCORE && score.is_none() { fail missing(kind, "score") }
+    if confidence.is_none() { fail missing(kind, "confidence") }
+    let .Some(items) = list else { fail missing(kind, "probabilities") }
+    if items.is_null() { fail missing(kind, "probabilities") }
+    a.confidence = confidence ?? 0.0
+    if has_choice { a.choice = text_field(n, "choice") }
+    a.score = score ?? 0.0
+    let p = Map.new<str, f64>()
+    let it = items.elems()
+    while it.next(items) is .Some(item) {
+        let prob = pointer_number(item, "probability") ?? fail missing(kind, "probability in probabilities")
+        let value = field(item, "value")
+        let key = if value is .Some(v) && !v.is_null() { probability_key(kind, .Some(v))? } else { probability_key(kind, .None)? }
+        p.insert(key, prob)
+    }
+    a.probabilities = .Some(p)
+    a
+}
+
+/// The text of a refusal answer, when raw is one, as Go's refusal reads it.
+fn refusal(raw: str) -> Option<str> {
+    let types: Vec<GoType> = [go_struct(REFUSAL_TYPE, ["type", "refusal", "message", "reason"], [1, 1, 1, 1]), go_type(.Str, "string")]
+    let .Ok(doc) = try decode_checked(raw, types, "") else { return .None }
+    let n = doc.root()
+    if text_field(n, "type") != "refusal" { return .None }
+    for key in ["refusal", "message", "reason"] {
+        let text = text_field(n, key)
+        if !text.is_empty() { return .Some(text) }
+    }
+    .Some("")
+}
+
+fn decode_response(c: Client, req: Request, raw: [u8]) -> Response fails { Failure } {
+    try { read_response(c, req, raw)? } catch {
+        Invalid { message } => fail bad_answer(c, "the answer is not valid: $message"),
+        _ => ?
+    }
+}
+
+fn read_response(c: Client, req: Request, raw: [u8]) -> Response fails { Failure, Invalid } {
+    let text = checked(raw)?
+    let doc = decode_checked(text, response_types(c.format), "")?
+    let root = doc.root()
+    let res = Response { model: text_field(root, "model") }
+    // The answers, each as its raw text, as Go's json.RawMessage keeps it.
+    let answers = Map.new<str, str>()
+    if c.format == FORMAT_OPEN_AI {
+        if field(root, "answers") is .Some(items) && items.is_array() {
+            let named: Vec<GoType> = [go_struct(NAME_TYPE, ["name"], [1]), go_type(.Str, "string")]
+            let it = items.elems()
+            while it.next(items) is .Some(v) {
+                let text = std.text.from_utf8_lossy(v.raw_bytes())
+                let one = decode_checked(text, named, "")?
+                answers.insert(text_field(one.root(), "name"), text)
+            }
+        }
+    } else {
+        if merged_raw(root, "answers") is .Some(m) { answers = m }
+    }
+    // Usage is a struct: each object of it sets the fields it holds.
+    if root.is_object() {
+        let it = root.fields()
+        while it.next(root) is .Some(f) {
+            if !names_field(f.key_str(), "usage") || !f.value.is_object() { continue }
+            let u = f.value
+            if set_field(u, "input_tokens") is .Some(v) { res.usage.input_tokens = v.as_i64() ?? 0 }
+            if set_field(u, "output_tokens") is .Some(v) { res.usage.output_tokens = v.as_i64() ?? 0 }
+        }
+    }
+    // A refusal wins even when another question has no answer.
+    for name in names(answers) {
+        if answers.lookup(name) is .Some(v) && refusal(v) is .Some(reason) {
+            fail Failure.Provider(Error { kind: .Refused, status: 200, message: clean(c, "question ${quote(name)}: $reason") })
+        }
+    }
+    for name in req.questions.keys_view() {
+        let .Some(v) = answers.lookup(name) else { fail bad_answer(c, "question ${quote(name)} has no answer") }
+        let a = try { decode_answer(c.format, v)? } catch {
+            Invalid { message } => fail bad_answer(c, "the answer to ${quote(name)} is not valid: $message"),
+        }
+        if req.questions.get_view(name) is .Some(q) && a.kind != q.kind {
+            fail bad_answer(c, "question ${quote(name)} is a ${q.kind}, answered with a ${a.kind}")
+        }
+        res.answers.insert(name.clone(), a)
+    }
+    res
+}

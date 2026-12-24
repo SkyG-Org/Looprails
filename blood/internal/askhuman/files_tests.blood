@@ -1,0 +1,97 @@
+namespace looprail.askhuman
+
+test "resolve attachment" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let work = "$root/work"
+        let run = "$root/run"
+        std.sys.Fs.make_dir_all("$work/sub")?
+        std.sys.Fs.make_dir_all(run)?
+        std.sys.write_text("$work/notes.md", "# notes")?
+        std.sys.write_text("$work/sub/data", "plain text")?
+        std.sys.write_text("$run/out.json", "{}")?
+        std.sys.write_text("$root/secret.txt", "secret")?
+        std.sys.write_text("$work/big.txt", std.text.repeat("x", 101))?
+        std.sys.Fs.symlink("$root/secret.txt", "$work/leak.txt")?
+        std.sys.Fs.symlink("$run/out.json", "$work/link.json")?
+        let good: Vec<(str, str, str)> = [
+            ("notes.md", "$work/notes.md", "text/markdown"),
+            ("sub/../sub/data", "$work/sub/data", "text/plain"),
+            ("$run/out.json", "$run/out.json", "application/json"),
+            ("link.json", "$run/out.json", "application/json"),
+        ]
+        for (path, want, kind) in good {
+            let a = resolve_limited(path, work, run, 100)?
+            assert a.path == want && a.size > 0 && a.r#type.starts_with(kind)
+        }
+        let bad: Vec<(str, str)> = [
+            ("../secret.txt", "outside"), ("$root/secret.txt", "outside"),
+            ("leak.txt", "outside"), ("sub", "not a regular file"),
+            ("big.txt", "more than the 100"), ("gone.txt", "gone.txt"),
+        ]
+        for (path, why) in bad {
+            let got = try resolve_limited(path, work, run, 100)
+            assert got.is_err()
+            if got is .Err(e) { assert e.text().contains(why) }
+        }
+        std.sys.Fs.symlink("../run", "$work/relative")?
+        assert resolve_attachment("relative/out.json", work, run)?.path == "$run/out.json"
+        std.sys.Fs.symlink("cycle", "$work/cycle")?
+        let cycle = try resolve_attachment("cycle", work, run)
+        assert cycle.is_err()
+        if cycle is .Err(e) { assert e.text() == "attachment cycle: EvalSymlinks: too many links" }
+        let both = resolve_attachments([Attachment { path: "notes.md", label: "Notes" }, Attachment { path: "link.json" }], work, run)?
+        assert both.len() == 2 && both[0].label == "Notes" && both[1].path == "$run/out.json"
+    }
+}
+
+fn store_bytes(run: str, id: str, name: str, data: [u8]) -> str needs { std.sys.Fs } fails { Error } {
+    let offset: u64 = 0
+    store_limited(run, id, name, { cap =>
+        let start = offset
+        offset += std.num.min(cap, data.len() - offset)
+        .Ok(data[start..offset].to_vec())
+    }, 10)?
+}
+
+test "store upload" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let run = tmp.path().clone()
+        let dir = "$run/questions/q1"
+        let a = std.text.repeat("a", 50)
+        let b = std.text.repeat("b", 199)
+        let dots = std.text.repeat(".", 200)
+        let cases: Vec<(str, str)> = [
+            ("../../x", "x"), (".env", "env"), ("a/b\\c.txt", "c.txt"),
+            ("c.txt", "c-1.txt"), ("..", "upload"), ("$a.$b", b.clone()), ("a$dots", "upload-1"),
+        ]
+        for (name, want) in cases {
+            let path = store_bytes(run, "q1", name, "data")?
+            assert path == "$dir/$want"
+            assert std.sys.Fs.read_text(path)? == "data"
+        }
+        let data: Vec<u8> = []
+        std.Vec.resize_u8(mut data, 11, 0)
+        let over = try store_bytes(run, "q1", "big.bin", data)
+        assert over.is_err()
+        if over is .Err(e) { assert e.text().contains("more than the 10") }
+        let stat = try std.sys.Fs.stat("$dir/big.bin")
+        assert stat.is_err()
+        if stat is .Err(e) { assert e.kind is .NotFound }
+        assert (try store_bytes(run, "../q", "x", "d")).is_err()
+        let sent = false
+        let failed = try store_upload(run, "q1", "partial", { _ =>
+            if sent { .Err("read failed") }
+            else {
+                sent = true
+                .Ok(std.bytes.of_str("partial data"))
+            }
+        })
+        if failed is .Err(e) { assert e.text() == "store upload partial: read failed" }
+        assert failed.is_err() && !std.sys.Fs.exists("$dir/partial")?
+    }
+}

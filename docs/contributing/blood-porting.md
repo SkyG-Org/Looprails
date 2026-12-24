@@ -23,8 +23,31 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `packfs` reads a broken pack as Go does, with Go's error texts. Cut at a few points, Go's decoder hands over a few more or fewer bytes than Blood's, and the two name a different record: 7 of the 8,013 cuts of an 8 KB pack. A name that is not UTF-8 is written with U+FFFD in `packfs: <name>: unexpected EOF`, and a record longer than the pack fails where Go panics.
 - `packfs.FS` reads one at a time, behind a `std.sync.Mutex`: Blood has no `sync.OnceValues`.
 - `spec/rules` keeps its rules in a `Registry` value, since Blood has no package variable, and `new` fails with the text Go panics with. A `%d` of an error reads `%!d(error=<text>)`, where Go names the error's type.
-- `httpx.no_redirects` returns `Redirect.UseLastResponse`: no HTTP client is ported yet to take Go's `http.ErrUseLastResponse`.
+- `httpx.no_redirects` returns `Redirect.UseLastResponse`. The `systemone` client passes it to the transport with every POST.
 - `browser` names a signal as Go does on Linux, and leaves out Go's ` (core dumped)`.
+- `spec/tmpl` takes a `Value`, the kinds TOML and JSON decoding give, where Go takes any value. A Go type outside them, such as a named string type or a `[]string`, is no single value and equals nothing in Go: a Blood caller converts it to a `Value` first.
+- `spec/tmpl`'s `Expr` is a flat list of `Node`s, and its parser and `eval` walk it with stacks of their own. A `Value` nested about 100,000 deep still overflows the stack, since Blood clones and drops a recursive enum by recursion: 10,000, the depth Go's JSON decoder reads, fits.
+- `nixshell.Error.MissingNix` keeps the text of the lookup's error, where Go wraps the error for `errors.Is`. Its test of a relative folder names it by its path from the tests' folder: Blood 0.0.20 has no chdir.
+- `lrp` decodes its pack on every call that reads the embedded set: Blood has no package variable to keep it in. `load` takes a `packfs.FS`, and fails with no set, where Go's `Load` takes any `fs.FS` and returns the set it read beside its error.
+- `lrp` reads a file that is not UTF-8 with U+FFFD in place of each part that is not, where Go keeps the bytes, and an error quotes such a value with U+FFFD where Go writes `\xHH`. Every embedded file is UTF-8, as a test holds them, so no reader sees it. Go's `Proposal.Type` is `Proposal.kind`, since `type` is a word of Blood.
+- `tsbuild.fresh` finds the module only from the folder the test runs in, so run outside the checkout it checks nothing. Go's also finds it from the path its source was compiled at, so its test still fails on stale scripts from a folder outside the checkout. Blood's test holds `fresh_in` to checking nothing there instead.
+- `stamp` writes the same `ts_gen.go` as Go, and a `scripts.pack` of the same records in other bytes. It takes its folder from `std.sys.cwd`, the real path, where Go's `os.Getwd` keeps `$PWD` when it names the same folder.
+
+### System One
+
+- HTTPS is not implemented, so the Blood client reaches no provider. `systemone.Transport` supplies a single POST, and the production HTTPS transport goes behind it once the owner chooses one, since Blood's TLS is unaudited. `PlainHttp`, its one implementation, refuses every endpoint but `http://127.0.0.1` before it sends a byte.
+- `PlainHttp` and the fake speak HTTP/1.1 with a content length and one request per connection, with no chunked transfer, compression or connection pool. A response with no content length reads as empty.
+- The six live tests make no live call. They ask Go's questions of the fake on each preset's path and in its format, and check Go's answers, so they prove nothing of a provider, its key or its endpoint. With `LOOPRAIL_HARNESS_TESTS=1`, which asks for live calls, they fail.
+- `systemonetest.with_server` lends the server and client to a callback. One task reads requests in turn and keeps held calls in flight together. A stalled sender can delay another request. Go's `httptest.Server` serves each connection in its own goroutine and closes at test cleanup.
+- `decide_with_wait` takes the wait at the call because Blood cannot store a closure. A task token supplies cancellation, and `Failure.Cancelled` stands for Go's wrapped `context.Canceled`. A deadline set with `with_timeout` reads `context canceled`, where Go's reads `context deadline exceeded`. A network cause keeps its scrubbed text, without Go's error identity.
+- A message hides the key again after the bytes that start no character are dropped. Go hides it only before, so a key split by such a byte shows in Go's message and not in Blood's.
+- Go reads the questions of a request in a random order, so with several invalid answers it names any one of them. Blood names the first in the order the request's questions were added.
+- An endpoint that Go's `url.Parse` refuses for something other than a control character fails in `PlainHttp` as a network error. Go's fails before the call, as an error of no `Kind`. The endpoints come from the presets, which parse.
+- `Answer.legend` holds each value as the JSON Go writes of it, where Go holds the decoded value.
+- `askhuman` checks form patterns through `spec/schema`, with the [regular expression differences](#regular-expressions) below. Its paths and upload names must be UTF-8. Blood's `Denied` reports “permission denied” even for a file operation Go reports as “operation not permitted”.
+- `askhuman` reads the host's Unix MIME tables on each lookup. Go loads them once and can register more types at run time. In place of the mailcap file in Nix Go's store, `types.blood` holds Go 1.27's lookups with mailcap 2.1.54, which it reads even on a host without that store path. On this repo's Nix shell all 4,153 extensions tried give Go's type. Refresh the table when Go or mailcap changes.
+- `askhuman.decode_request`, `encode_request` and their kin give Go's `encoding/json` results and error texts. The `std.Json` codec, for a record inside another, reads the same way but fails with a `std.json.Bad`, and writes `null` where Go's `json.Marshal` fails.
+- Go's `ParseForm` panics when a property repeats and the first copy's object item lists other column names than the last. `askhuman` lists those columns by name instead.
 
 ### Regular expressions
 
@@ -60,6 +83,11 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - `std.sync` has no read-write lock, and `type T = U` needs a `where` rule: there is no plain alias.
 - `internal/memo` therefore keeps `str` keys and values under one `std.sync.Mutex`, so a get waits on another get. Go's `Cache[K, V]` is generic, and its gets share a read lock. The owner accepted both losses on 2026-12-23, until Blood offers a read-write lock.
 - A `Map.for_each` callback returns `()`: write `let _ = set.insert(x)`.
+- A Go interface becomes a `pub trait`, as `spec/tmpl`'s `Resolver` is: `fn resolve(r: Self, reference: Ref) -> Option<Value> from {} fails { E }`, an `impl Resolver for T`, and `fn f<R: Resolver>(r: R)`, which calls `r.resolve(x)`.
+- A package with rules of its own, as `spec/tmpl`, has a `register(mut registry)` for the spec's registry. It builds each error from a rule of the same id in a registry of its own, which `rules.of` finds equal.
+- `x ?? fallback` takes a fallback of the value's own type: `stack.pop() ?? .None` is refused on a `Vec<T>`. Test `is_empty()` first.
+- An inline closure may write a local it captures, as a test's lookup records that it ran.
+- `blood lint` refuses a closure parameter that is never read: name it `_tool`. It also advises `@derive(Copy)` on a struct of copyable fields.
 - A value `get_view` gives is a `view T`: `.to_owned()` copies it, and `.clone()` keeps the view. A value bound by `x is .V(y)` is a plain `T`: `.clone()` copies it, and `.to_owned()` is refused.
 - A `try` of a call that names two failures, such as `std.num.parse_i64`, is refused: write `let n: Option<i64> = try f()`.
 - `$name` in a string interpolates, in a key such as `"$ref"` too: write `$$` for a `$`. A raw string, `r#"…"#`, interpolates nothing.
@@ -72,6 +100,10 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - `std.text.lower` and `upper` map case as Go's `strings.ToLower` and `ToUpper` do.
 - `std.text.push_quoted` is not Go's `%q`. `internal/feature` holds a port of `strconv.Quote`, with Go's `IsPrint` tables, and `internal/spec/schema` a copy, since it may use no other package of looprail.
 - `blood lint` refuses `std.text.push_byte` of a byte it cannot prove ASCII: test `b < 128` in the same `if`.
+- A slice `[str]` has no `.contains`: take a `Vec<str>`. `Vec.pop` fails with `NotFound`, so `let _ = v.pop()` is refused: use `v.truncate(v.len() - 1)`.
+- A `.Some(i)` given to `break` in a `for … else` has no type to name its owner: return it from a helper function instead.
+- `v.push(f(x).field)` is refused as `convention_mismatch`: bind `f(x).field` to a `let` first.
+- `blood lint` calls a function of eight `str` parameters `swappable_str_params`: pass them in a struct.
 - `internal/spec/schema`'s `parse` overflows the stack on a schema nested about 1,400 levels deep, and `check` recurses over a schema too, where Go's walk any depth. A schema from TOML nests at most 64 levels, as the vendored `toml` caps a document.
 
 ## Processes, signals and terminals
@@ -99,12 +131,21 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 
 To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/`, run `blood build looprail.packfs.pack.main -o "$TMPDIR/embed"`, then `LOOPRAIL_BLOOD_EMBED=1 "$TMPDIR/embed" <namespace> <path-to-pack> <path-to-pack_gen.blood> <folder>...`, with the folders of the package's `//go:generate` line. It splits the pack into byte arrays of at most 64 KiB, and writes `packed()`, which joins them, and `packed_roots()`, which lists the folders.
 
+- `lrp` is regenerated so after a proposal or a guide changes: `LOOPRAIL_BLOOD_EMBED=1 "$TMPDIR/embed" looprail.lrp ../looprail/lrp/docs.pack lrp/pack_gen.blood proposals migrations`. Its test `the embedded pack holds the proposals and guides as they are` fails until then.
+- The command builds only when the workspace does, so a new package that calls `packed()` needs a stub `pack_gen.blood` first, with a `packed()` and a `packed_roots()` that return `[]`.
+
 | Need | Use |
 | ---- | --- |
 | A typed JSON codec | `@derive(std.Json)`, with `rename`, `omit_empty`, `default`, `flatten`, `tag` and `deny_unknown_fields` |
-| `json.RawMessage` | `@std.Json(raw)` on a `str` field |
+| Go's `omitempty` for a boolean or integer | `omit_empty` refuses a plain `bool` or `i64`. Use an `Option` or write the member conditionally. Keep a typed answer of `false` even when the same value omits an option's `selected`, as `internal/askhuman` does |
+| `json.RawMessage` | `@std.Json(raw)` on a `str` field checks depth even when writing. Beyond 128 levels a read fails and a write emits `null`. For deeper values, use explicit stacks to read and write, as `internal/askhuman` does |
+| Go's `strconv.ParseFloat` on list items | `std.num.parse_f64` misses digit separators and hexadecimal floats. See `list_number` in `internal/askhuman` for both, including rounding a subnormal |
 | Go's JSON nesting limit | `std.json.Doc.parse_with` with `std.json.ParseOptions { max_depth: 10_000 }`. Walk the flat document as `bgtask` does. The default limit for `std.json.Value.parse` and `std.json.Pull` is 128 |
+| A `std.json.Doc` returned from a function | A `Doc` borrows the text it parses, so it cannot outlive a local string. Return the text and parse it in the caller, as `systemone`'s `checked` and `document` split it |
+| Go's `json.Unmarshal` errors and its fill of repeated fields | `check_types` in `systemone`'s `json.blood` checks a value against a table of Go types in the order written, with Go 1.27's texts and paths. `field`, `set_field` and the `merged_*` helpers fill as Go does |
+| An explicit stack of JSON children | A `DocNode` from `it.next(parent)` borrows the local parent, even after `.clone()`. For a walk that keeps children past that iteration, stack token indices into the validated bytes, as `systemone` does in `json.blood` |
 | A `map[string]any` that Go encodes | `std.json.Value` keeps an object's members in the order written, duplicates included. `json.Marshal` sorts a map's keys at every level, and `json.Unmarshal` keeps the last duplicate. Rebuild each object in that form, as `as_go_map` in `bgtask` does |
+| Go's `json.Unmarshal` into a struct, with its error texts | Check the whole text first, then fill the fields in document order and stop at the first value of the wrong kind. A repeated list decodes into the elements the earlier one left. See `gojson.blood` in `internal/askhuman` |
 | Dispatch on a key before decoding | `std.json.Cursor` |
 | TOML into a typed model | `toml.json_into`, then `std.json.decode<T>`, or walk the `toml.Value` tree by hand |
 | The line of a TOML key for an error | The value tree holds none. Map the key through the lossless tree of `toml.parse_cst_bytes_with`, which keeps byte spans |
@@ -113,16 +154,23 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 | A float as Go's `strconv` `'g'` or `encoding/json` writes it | `std.text.push_f64_shortest` gives the shortest digits in a layout of its own, such as `1e21`, `123456789.0` and `9.223372036854776e18`. `internal/spec/schema` lays them out as Go does |
 | `json.Decoder` with `UseNumber`, or `encoding/json`'s text of a value | `internal/spec/schema` holds both for its `Value`, with Go's rules: a lone surrogate reads as U+FFFD, and the writer escapes U+2028 and U+2029 and leaves HTML alone |
 | A fixed regular expression whose results must be Go's | Match it by hand, as `internal/redact` does, and compare it with Go's over random inputs. `(?i)` folds `k` to U+212A and `s` to U+017F |
+| Go's `json.Unmarshal` errors | Go 1.27 builds `encoding/json` on `encoding/json/v2`, whose texts differ from older Go's, such as ``invalid escape sequence `\x` in string`` and `cannot unmarshal number into .include.0`. `internal/front/ts/tsbuild`'s `json.blood` holds them for its one struct |
+| Go's `filepath.Clean`, `Join` and `Rel` | `std.path.normalize` and `relative` are not proven equal. `internal/front/ts/tsbuild`'s `path.blood` holds ports. `Rel` cleans what it builds, so `Rel("a", ".")` is `..` |
 | A template | No template engine exists. `http.HtmlBuf` builds escaped HTML |
+| Go 1.27's `json.Marshal` | It runs on `encoding/json/v2`: a bad `json.Number` fails with `json: error calling MarshalJSONTo for type *json.Number: cannot parse "x" as JSON number: invalid syntax`, and `""` writes `0`. `spec/tmpl` writes Go's text |
+| Go's `strconv.ParseFloat` | `spec/tmpl`'s `parse_float` reads Go's forms, hexadecimal, underscores, `inf` and `nan` too, and fails where Go's range error does. It hands `std.num.parse_f64` only decimal digits and an exponent |
 | Go's `gzip.NewReader` | `std.compress.gzip.decompress` takes zero bytes after the last member, refuses header flags Go ignores, and keeps none of what it decoded before a failure. `internal/packfs` reads the header and the end as Go does, and decodes a broken stream again with `Decoder` |
 | Go's `unicode` tables, which `regexp` and `strings` read too | Go 1.27's are Unicode 17.0.0, and Blood's, in `std` and the vendored `regex`, 16.0.0: a scalar 17.0.0 assigned or recategorised has another property, as [Unicode 16.0.0 and 17.0.0](blood-regex-matches.md#unicode-1600-and-1700) lists |
 
 ## Tests
 
+- Run Blood checks and tests in sequence in one checkout. A second command using the same store can cancel a test before it executes, with `superseded K2 test run`.
+- A callback passed to a function that forks can be refused for capturing `std.test.Asserts`, even when the callback runs on the parent. Return the result for the test to assert, as `systemonetest.with_server` does.
 - A test that uses `std.sync.WaitFlag.wait_cancel` with `std.tasks.PoolTasks` can still run on the VM and fail with `op MonotonicNs` on a real clock. Fork the wait in a scope and join it, as `bgtask` does.
 - A `fork` body may raise at most one error type. Return a result or catch the failures in the body.
 - Blood 0.0.20 cannot tell whether a binary runs tests as Go's `testing.Testing()` does. Each package that loads a pack calls `packfs.fresh` in a test, never at load. It always checks the pack.
 - A test that reads files needs `provide { std.sys.Host }`.
+- A source scan for names ending in `.blood` also finds the `.blood` directory that `blood show` can leave in the package. Skip that directory before reading the files.
 - `std.sys.MemFs` refuses `chmod`, so `fsx.replace` fails in it. A test that writes through `fsx` uses `std.r#test.TempDir`.
 - Use `std.test.TempDir` for a temporary folder, and `std.test.expect(got, "...")` for an inline snapshot, which `blood test --update` rewrites.
 - A package with no test fails `blood test`, so every package has at least one.
@@ -141,5 +189,6 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 | `invalid_const_expression: const bake visit limit` | A `const` over about 128 KiB. Split it at 64 KiB |
 | `use_after_move … moved at expr N … at expr N` | An `errdefer` and the normal path both move the value |
 | `view_escapes` on `let s: str = hay[a..b]` | The slice is a view. Add `.clone()` |
+| `unsupported_pattern` for a string constant | A string literal works in a `match` arm. To use a named string constant, compare in a guard |
 
 Stop and say so when the compiler crashes, or when a program gives a wrong result that the same code in Go does not. Never work around a miscompile silently.

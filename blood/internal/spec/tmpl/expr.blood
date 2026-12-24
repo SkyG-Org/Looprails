@@ -1,0 +1,289 @@
+namespace looprail.spec.tmpl
+
+/// One node of an expression. Not and Binary name their operands by their
+/// index in the Expr's nodes.
+pub enum Node {
+    /// A literal: a Str, an Int, a Float or a Bool.
+    Lit { value: Value },
+    /// A reference.
+    Ref { target: Ref },
+    /// `!x`.
+    Not { x: u64 },
+    /// One of ==, !=, && and ||.
+    Binary { op: str, l: u64, r: u64 },
+}
+
+/// A parsed expression: its nodes, each operand before the node that uses
+/// it, and the index of the root.
+pub struct Expr {
+    /// The nodes, each operand before the node that uses it.
+    pub nodes: Vec<Node>
+    /// The index of the node the expression is.
+    pub root: u64
+}
+
+/// The work left after a part of an expression is parsed, as the frames of
+/// Go's recursive descent hold it.
+priv enum Then {
+    /// After an operand of ||, and the operand before it.
+    Or { l: Option<u64> },
+    /// After an operand of &&, and the operand before it.
+    And { l: Option<u64> },
+    /// After the operand of a !.
+    Not,
+    /// After the left side of a comparison.
+    CmpLeft,
+    /// After the right side of a comparison.
+    CmpRight { op: str, l: u64 },
+    /// After the expression inside ( ).
+    Paren,
+}
+
+/// What to parse next, as the function of Go's parser that would be called.
+@derive(Copy, Eq)
+priv enum Start { Or, And, Not, Primary }
+
+priv struct Parser {
+    s: str
+    i: u64
+    nodes: Vec<Node>
+}
+
+priv fn Parser.space(mut p: Parser) {
+    while p.i < p.s.len() {
+        let c = p.s.byte(p.i)
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+            break
+        }
+        p.i += 1
+    }
+}
+
+priv fn Parser.has(p: Parser, op: str) -> bool {
+    let rest: view str = p.s[p.i..]
+    rest.starts_with(op)
+}
+
+priv fn Parser.take(mut p: Parser, op: str) -> bool {
+    p.space()
+    if p.has(op) {
+        p.i += op.len()
+        return true
+    }
+    false
+}
+
+priv fn Parser.add(mut p: Parser, move n: Node) -> u64 {
+    p.nodes.push(n)
+    p.nodes.len() - 1
+}
+
+priv fn Parser.unexpected(p: Parser) -> looprail.spec.rules.Error {
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(p.s[p.i..].clone()), .Int((p.i + 1).to_i64())]
+    rule_err("expr-unexpected", args)
+}
+
+/// Parses the inside of a {{ }} block.
+pub fn parse_expr(s: str) -> Expr fails { looprail.spec.rules.Error } {
+    let p = Parser { s: s.clone(), i: 0, nodes: [] }
+    let root = parse_or(mut p)?
+    p.space()
+    if p.i < p.s.len() {
+        fail p.unexpected()
+    }
+    Expr { nodes: p.nodes, root }
+}
+
+/// Go's parser.or, its calls unrolled onto a stack of what is left to do.
+/// The first error ends the parse, as it does in Go.
+priv fn parse_or(mut p: Parser) -> u64 fails { looprail.spec.rules.Error } {
+    let stack: Vec<Then> = []
+    let start: Option<Start> = .Some(Start.Or)
+    let done: u64 = 0
+    loop {
+        if start is .Some(what) {
+            start = .None
+            if what == Start.Or {
+                stack.push(Then.Or { l: .None })
+                start = .Some(Start.And)
+            } else if what == Start.And {
+                stack.push(Then.And { l: .None })
+                start = .Some(Start.Not)
+            } else if what == Start.Not {
+                p.space()
+                if p.has("!") && !p.has("!=") {
+                    p.i += 1
+                    stack.push(Then.Not)
+                    start = .Some(Start.Not)
+                } else {
+                    stack.push(Then.CmpLeft)
+                    start = .Some(Start.Primary)
+                }
+            } else {
+                p.space()
+                if p.i >= p.s.len() {
+                    fail rule_err0("expr-ends-early")
+                }
+                let c = p.s.byte(p.i)
+                if c == '(' {
+                    p.i += 1
+                    stack.push(Then.Paren)
+                    start = .Some(Start.Or)
+                } else if c == '\'' || c == '"' {
+                    let text = quoted(mut p)?
+                    done = p.add(.Lit(.Str(text)))
+                } else if c == '-' || c >= '0' && c <= '9' {
+                    done = number(mut p)?
+                } else if is_name_start(c) {
+                    done = reference(mut p)?
+                } else {
+                    fail p.unexpected()
+                }
+            }
+            continue
+        }
+        if stack.is_empty() {
+            return done
+        }
+        let then = stack.pop() ?? Then.Not
+        match then {
+            .Or { l } => {
+                if l is .Some(left) {
+                    done = p.add(.Binary { op: "||", l: left, r: done })
+                }
+                if p.take("||") {
+                    stack.push(Then.Or { l: .Some(done) })
+                    start = .Some(Start.And)
+                }
+            }
+            .And { l } => {
+                if l is .Some(left) {
+                    done = p.add(.Binary { op: "&&", l: left, r: done })
+                }
+                if p.take("&&") {
+                    stack.push(Then.And { l: .Some(done) })
+                    start = .Some(Start.Not)
+                }
+            }
+            .Not => done = p.add(.Not(done)),
+            .CmpLeft => {
+                if p.take("==") {
+                    stack.push(Then.CmpRight { op: "==", l: done })
+                    start = .Some(Start.Primary)
+                } else if p.take("!=") {
+                    stack.push(Then.CmpRight { op: "!=", l: done })
+                    start = .Some(Start.Primary)
+                }
+            }
+            .CmpRight { op, l } => done = p.add(.Binary { op: op.clone(), l, r: done }),
+            .Paren => {
+                if !p.take(")") {
+                    fail rule_err_at("expr-paren", p.i + 1)
+                }
+            }
+        }
+    }
+}
+
+/// A string in the quote at p.i, which ends at the next of the same quote:
+/// there is no escape.
+priv fn quoted(mut p: Parser) -> str fails { looprail.spec.rules.Error } {
+    let q: str = p.s[p.i..p.i + 1].clone()
+    let found = try p.s.find_from(q, p.i + 1)
+    let .Ok(end) = found else { fail rule_err_at("expr-string", p.i + 1) }
+    let text = p.s[p.i + 1..end].clone()
+    p.i = end + 1
+    text
+}
+
+/// A number: an Int when it reads as one, as Go's strconv.ParseInt does,
+/// else a Float, as its ParseFloat does.
+priv fn number(mut p: Parser) -> u64 fails { looprail.spec.rules.Error } {
+    let start = p.i
+    p.i += 1
+    while p.i < p.s.len() {
+        let c = p.s.byte(p.i)
+        if !(c >= '0' && c <= '9' || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
+            break
+        }
+        p.i += 1
+    }
+    let text = p.s[start..p.i].clone()
+    if parse_int(text) is .Some(n) {
+        return p.add(.Lit(.Int(n)))
+    }
+    let .Some(f) = parse_float(text) else {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(text.clone())]
+        fail rule_err("expr-number", args)
+    }
+    p.add(.Lit(.Float(f)))
+}
+
+/// The plain name at p.i, maybe empty.
+priv fn name(mut p: Parser) -> str {
+    let start = p.i
+    while p.i < p.s.len() && is_name_byte(p.s.byte(p.i)) {
+        p.i += 1
+    }
+    p.s[start..p.i].clone()
+}
+
+/// A reference, or true or false.
+priv fn reference(mut p: Parser) -> u64 fails { looprail.spec.rules.Error } {
+    let first = name(mut p)
+    if first == "true" {
+        return p.add(.Lit(.Bool(true)))
+    }
+    if first == "false" {
+        return p.add(.Lit(.Bool(false)))
+    }
+    let parts: Vec<str> = [first]
+    while p.i < p.s.len() && p.s.byte(p.i) == '.' {
+        p.i += 1
+        if p.i < p.s.len() && p.s.byte(p.i) == '"' {
+            parts.push(quoted(mut p)?)
+            continue
+        }
+        let part = name(mut p)
+        if part.is_empty() {
+            fail rule_err_at("expr-name", p.i + 1)
+        }
+        parts.push(part)
+    }
+    p.add(.Ref(Ref { parts }))
+}
+
+/// text as Go's strconv.ParseInt(text, 10, 64) reads it, or .None where it
+/// fails: an optional sign, then decimal digits that fit an i64.
+priv fn parse_int(text: str) -> Option<i64> {
+    let i: u64 = 0
+    if text.len() > 0 && (text.byte(0) == '-' || text.byte(0) == '+') {
+        i = 1
+    }
+    if i == text.len() {
+        return .None
+    }
+    let neg = text.byte(0) == '-'
+    // Go's bound on the magnitude: 2^63 for a negative number.
+    let limit: u64 = if neg { 9223372036854775808u64 } else { 9223372036854775807u64 }
+    let n: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' {
+            return .None
+        }
+        let d = (c - '0').to_u64()
+        if n > (limit - d) / 10 {
+            return .None
+        }
+        n = n * 10 + d
+        i += 1
+    }
+    if neg {
+        if n == 9223372036854775808u64 {
+            return .Some(-9223372036854775807 - 1)
+        }
+        return .Some(0 - n.to_i64())
+    }
+    .Some(n.to_i64())
+}

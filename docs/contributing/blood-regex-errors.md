@@ -24,6 +24,7 @@ Every pattern both refuse is refused in other words: no refusal of the survey re
 | `[[:foo:]]` | `` invalid character class range: `[:foo:]` `` | `` unknown POSIX character class: `[:foo:]` `` |
 | `[a-\d]` | `` invalid escape sequence: `\d` `` | `` a class range needs one scalar on each side, in order: `-\d` `` |
 | `[a` | `` missing closing ]: `[a` `` | `` an unclosed character class: `[a` `` |
+| `[a-` | `` missing closing ]: `[a-` `` | `` an unclosed character class: `[a-` `` |
 | `[]` | `` missing closing ]: `[]` `` | `` an unclosed character class: `[]` `` |
 | `[^]` | `` missing closing ]: `[^]` `` | `` an unclosed character class: `[^]` `` |
 | `[\Q]\E]` | `` invalid escape sequence: `\Q` `` | `` an unknown escape: `\Q` `` |

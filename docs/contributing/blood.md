@@ -12,7 +12,7 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/cmd/looprail/` | The `looprail` binary, package `looprail`, entry `looprail.main`. It has only `version` so far |
 | `blood/internal/<pkg>/` | The port of `looprail/internal/<pkg>`, package and namespace `looprail.<pkg>`, with dots for nested folders, such as `looprail.front.model` |
 | `blood/vendor/<pkg>/` | A package of Blood's own, copied in, package and namespace `<pkg>`, as [Vendored packages](#vendored-packages) says |
-| `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
+| `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
 | `blood/PARITY.md` | Each Go package's test count beside its Blood package's, which `looprail-dev blood parity` writes |
 
 - Blood has no imports, and a member can use another member's public names with no `Dep` in its `package.blood`. So a package's import rule is a test that reads its sources, as `internal/text`'s `it uses no other package of looprail` does.

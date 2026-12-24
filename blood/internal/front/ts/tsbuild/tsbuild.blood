@@ -1,0 +1,182 @@
+/// Package tsbuild is how go generate builds a page's TypeScript, as its
+/// tsconfig.json says: where tsc writes the compiled scripts, and the hash
+/// of the sources they were compiled from. The stamp command writes both
+/// into the page's package, and a test that loads the package's scripts
+/// holds them to their sources with them (fresh).
+///
+/// Blood cannot tell a test binary, as Go's testing.Testing does, so fresh
+/// always checks, and only tests call it. It finds the module with
+/// looprail.packfs.checkout, from the folder the test runs in: a test run
+/// outside the checkout checks nothing, where Go's finds the module from
+/// the path its source was compiled at. read decodes the tsconfig.json as
+/// Go 1.27's encoding/json does, with its error texts. It uses no package
+/// of looprail but packfs.
+namespace looprail.front.ts.tsbuild
+
+/// Why a tsconfig.json or the sources it names could not be read, or why
+/// the scripts built from them are stale, as Go's error says it.
+pub struct Failed { pub text: str }
+
+/// What a person runs when a page's scripts are missing or older than their
+/// sources.
+pub const NOT_BUILT: str = "the page's scripts are not built: run \"go generate ./...\" in looprail/ (or looprail-dev gen)"
+
+/// The pack stamp writes in a page's outDir, beside its scripts.
+pub const PACK_NAME: str = "scripts.pack"
+
+/// Says whether stamp packs the file name of what it packs: every file but
+/// the pack itself and a file a write left half done.
+pub fn packs(name: str) -> bool {
+    base(name) != PACK_NAME && !name.ends_with(".tmp")
+}
+
+/// What of packed, the folders and files of a page's pack, lies outside
+/// out, its outDir: the files a person writes, which looprail.packfs.fresh
+/// holds the pack to. fresh holds the scripts tsc writes in out to their
+/// sources.
+pub fn written(out: str, packed: [str]) -> Vec<str> {
+    let w: Vec<str> = []
+    for p in packed {
+        if p != out && !p.starts_with("$out/") { w.push(p.clone()) }
+    }
+    w
+}
+
+/// What tsbuild reads of a tsconfig.json: its rootDir, its outDir and its
+/// include globs, each relative to the folder that holds it.
+@derive(Eq)
+pub struct Config {
+    pub dir: str
+    pub root_dir: str
+    pub out_dir: str
+    pub include: Vec<str>
+}
+
+/// Why kind failed, as Go's error for its errno says it: the C library's
+/// text, in lower case at its start.
+priv fn reason(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }
+    let out: str = ""
+    std.text.push_scalar(mut out, text.byte(0).to_u32() + 32)
+    out.push(text[1..])
+    out
+}
+
+/// The bytes of the file p, or Go's os.ReadFile error.
+priv fn read_file(p: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read(p)? } catch {
+        std.sys.IoError { kind, .. } => {
+            let op = if kind is .IsDir { "read" } else { "open" }
+            fail Failed { text: "$op $p: ${reason(kind)}" }
+        },
+    }
+}
+
+/// Reads the tsconfig.json in dir.
+pub fn read(dir: str) -> Config needs { std.sys.Fs } fails { Failed } {
+    let path = join(dir, "tsconfig.json")
+    let b = read_file(path)?
+    let raw = try { unmarshal(b)? } catch { Failed { text } => fail Failed { text: "$path: $text" } }
+    let c = Config { dir: dir.clone(), root_dir: raw.root_dir, out_dir: raw.out_dir, include: raw.include }
+    if c.root_dir == "" || c.out_dir == "" { fail Failed { text: "$path sets no rootDir or no outDir" } }
+    c
+}
+
+/// The folder the compiled scripts keep their paths under.
+pub fn Config.root(c: Config) -> str { join(c.dir, c.root_dir) }
+
+/// The folder tsc writes the compiled scripts to.
+pub fn Config.out(c: Config) -> str { join(c.dir, c.out_dir) }
+
+/// The .ts files under root that Go's filepath.WalkDir visits, in its
+/// order, which seen has not, added to files and seen. It walks with a
+/// stack of its own, and fails with Go's error.
+priv fn walk(root: str, mut seen: Set<str>, mut files: Vec<str>) needs { std.sys.Fs } fails { Failed } {
+    let st = try { std.sys.Fs.stat(root)? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { text: "lstat $root: ${reason(kind)}" },
+    }
+    // Each path to visit, and whether it is a folder, the next on top.
+    let stack: Vec<(str, bool)> = [(root.clone(), st.kind is .Dir)]
+    while !stack.is_empty() {
+        let top = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        let p = top.0
+        let is_dir = top.1
+        if !is_dir {
+            if p.ends_with(".ts") && seen.insert(p.clone()) { files.push(p) }
+            continue
+        }
+        let entries = try { std.sys.Fs.list(p)? } catch {
+            std.sys.IoError { kind, .. } => fail Failed { text: "open $p: ${reason(kind)}" },
+        }
+        entries.sort_by { a, b => a.name.cmp(b.name) }
+        let i = entries.len()
+        while i > 0 {
+            i -= 1
+            stack.push((join(p, entries[i].name), entries[i].kind is .Dir))
+        }
+    }
+}
+
+/// The .ts files the tsconfig compiles, sorted, with the tsconfig.json
+/// itself first. An include is a folder's **/*.ts.
+pub fn Config.sources(c: Config) -> Vec<str> needs { std.sys.Fs } fails { Failed } {
+    let seen: Set<str> = Set.new()
+    let files: Vec<str> = []
+    for glob in c.include {
+        if !glob.ends_with("**/*.ts") {
+            fail Failed { text: "${join(c.dir, "tsconfig.json")}: the include ${quote(glob)} is not a folder's **/*.ts" }
+        }
+        let folder: str = glob[..glob.len() - 7].clone()
+        walk(join(c.dir, folder), mut seen, mut files)?
+    }
+    files.sort()
+    let out: Vec<str> = [join(c.dir, "tsconfig.json")]
+    for f in move files { out.push(f) }
+    out
+}
+
+/// The hash of the tsconfig.json in dir and of every source it compiles:
+/// each one's path under the tsconfig's root and its bytes.
+pub fn hash(dir: str) -> str needs { std.sys.Fs } fails { Failed } {
+    let c = read(dir)?
+    let files = c.sources()?
+    let h = std.crypto.Sha256.new()
+    for f in files {
+        let b = read_file(f)?
+        let name = rel(c.root(), f)?
+        h.update(std.bytes.of_str("$name\u{0}${b.len()}\u{0}"))
+        h.update(b)
+    }
+    std.enc.hex_32(h.finish())
+}
+
+/// Says why the scripts built from the tsconfig in dir, with the hash built,
+/// are not those of its sources now.
+pub fn stale(dir: str, built: str) needs { std.sys.Fs } fails { Failed } {
+    stale_named(dir, dir, built)?
+}
+
+priv fn stale_named(dir: str, name: str, built: str) needs { std.sys.Fs } fails { Failed } {
+    let now = try { hash(dir)? } catch { Failed { text } => fail Failed { text: "$NOT_BUILT: $text" } }
+    if now != built { fail Failed { text: "$NOT_BUILT: the sources of $name changed since the last build" } }
+}
+
+/// stale for the package that carries a page's scripts, which its tests
+/// call: sources is the page's tsconfig folder from the root of the module,
+/// and built the hash stamp wrote. It finds the module's root with
+/// looprail.packfs.checkout, so a test of any package that loads the
+/// scripts fails on scripts older than their sources. Outside a checkout it
+/// checks nothing: a released binary carries no sources.
+pub fn fresh(sources: str, built: str) needs { std.sys.Fs, std.sys.FsSys } fails { Failed } {
+    fresh_in(looprail.packfs.checkout(), sources, built)?
+}
+
+/// fresh with the module's root found, or .None where none is: a test can
+/// give it what a folder outside the checkout finds, since it cannot change
+/// the folder it runs in.
+priv fn fresh_in(root: Option<str>, sources: str, built: str) needs { std.sys.Fs } fails { Failed } {
+    let .Some(module) = root else { return }
+    stale_named(join(module, sources), sources, built)?
+}

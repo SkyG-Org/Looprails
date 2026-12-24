@@ -1,0 +1,161 @@
+namespace looprail.askhuman
+
+/// A schema outside the form subset.
+pub struct SchemaError {
+    /// The field, empty for the top of the form.
+    pub property: str = ""
+    /// The keyword or path within the property.
+    pub keyword: str = ""
+    /// What the schema got wrong.
+    pub message: str
+}
+
+/// The problem with the property and keyword that caused it.
+pub fn SchemaError.text(e: SchemaError) -> str {
+    let at = if e.property == "" { "the schema" } else { "property ${quote(e.property)}" }
+    if e.keyword == "" { return "$at: ${e.message}" }
+    "$at: keyword ${quote(e.keyword)} ${e.message}"
+}
+
+fn problem(name: str, keyword: str, message: str) -> SchemaError {
+    SchemaError { property: name.clone(), keyword: keyword.clone(), message: message.clone() }
+}
+
+/// A text field or item.
+pub const TYPE_STRING: str = "string"
+/// A numeric field or item.
+pub const TYPE_NUMBER: str = "number"
+/// A whole number field or item.
+pub const TYPE_INTEGER: str = "integer"
+/// A true or false field or item.
+pub const TYPE_BOOLEAN: str = "boolean"
+/// A list field.
+pub const TYPE_ARRAY: str = "array"
+/// A grid row or the form itself.
+pub const TYPE_OBJECT: str = "object"
+
+const PRIMITIVES: str = "string, number, integer, boolean"
+
+fn primitive(t: str) -> bool {
+    t == TYPE_STRING || t == TYPE_NUMBER || t == TYPE_INTEGER || t == TYPE_BOOLEAN
+}
+
+fn common(k: str) -> bool {
+    k == "type" || k == "title" || k == "description"
+}
+
+fn object_keyword(k: str) -> bool {
+    common(k) || k == "properties" || k == "required" || k == "additionalProperties"
+}
+
+fn keyword(t: str, k: str) -> bool {
+    match t {
+        "string" => k == "enum" || k == "minLength" || k == "maxLength" || k == "pattern",
+        "number" | "integer" => k == "minimum" || k == "maximum" || k == "exclusiveMinimum" || k == "exclusiveMaximum",
+        "array" => k == "items" || k == "minItems" || k == "maxItems" || k == "uniqueItems",
+        _ => false,
+    }
+}
+
+fn string_at(m: Map<str, looprail.spec.schema.Value>, k: str) -> str {
+    if (m.get(k) ?? .Null) is .Str(s) { return s.clone() }
+    ""
+}
+
+fn strings(v: looprail.spec.schema.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List(list) {
+        for x in list {
+            let .Str(s) = x else { return [] }
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+fn check_required(name: str, prefix: str, schema: Map<str, looprail.spec.schema.Value>, props: Map<str, looprail.spec.schema.Value>) fails { SchemaError } {
+    if !schema.contains("required") { return }
+    let k = "${prefix}required"
+    let why = "must be a list of property names"
+    let .List(list) = schema.get("required") ?? .Null else { fail problem(name, k, why) }
+    for n in list {
+        let .Str(key) = n else { fail problem(name, k, why) }
+        if !props.contains(key) { fail problem(name, k, "names ${quote(key)}, which is not a property") }
+    }
+}
+
+fn check_top(top: Map<str, looprail.spec.schema.Value>) fails { SchemaError } {
+    for k in looprail.spec.schema.sorted_keys(top) {
+        if !object_keyword(k) { fail problem("", k, "is outside the form subset") }
+    }
+    if string_at(top, "type") != TYPE_OBJECT { fail problem("", "type", "must be \"object\"") }
+    if top.lookup("additionalProperties") is .Some(ap) {
+        if !(ap is .Bool(false)) { fail problem("", "additionalProperties", "may only be false") }
+    }
+    let why = "must be an object with at least one property"
+    let .Object(props) = top.get("properties") ?? .Null else { fail problem("", "properties", why) }
+    if props.len() == 0 { fail problem("", "properties", why) }
+    check_required("", "", top, props)?
+}
+
+fn check_property(name: str, v: looprail.spec.schema.Value) fails { SchemaError } {
+    let .Object(p) = v else { fail problem(name, "", "must be an object") }
+    let t = string_at(p, "type")
+    if t == TYPE_OBJECT { fail problem(name, "type", "may not be \"object\": a form is flat") }
+    for k in looprail.spec.schema.sorted_keys(p) {
+        if !common(k) && k != "default" && !keyword(TYPE_STRING, k) && !keyword(TYPE_NUMBER, k) && !keyword(TYPE_ARRAY, k) {
+            fail problem(name, k, "is outside the form subset")
+        }
+    }
+    if !primitive(t) && t != TYPE_ARRAY { fail problem(name, "type", "must be one of $PRIMITIVES, array") }
+    check_keywords(name, "", t, p)?
+    if t == TYPE_ARRAY { check_items(name, p.get("items") ?? .Null)? }
+}
+
+fn check_keywords(name: str, prefix: str, t: str, p: Map<str, looprail.spec.schema.Value>) fails { SchemaError } {
+    if prefix != "" && !primitive(t) { fail problem(name, "${prefix}type", "must be one of $PRIMITIVES: an item holds no list") }
+    for k in looprail.spec.schema.sorted_keys(p) {
+        if !common(k) && !keyword(t, k) && !(prefix == "" && k == "default") {
+            fail problem(name, "$prefix$k", "is outside the form subset for a $t")
+        }
+    }
+    if p.lookup("enum") is .Some(e) {
+        if strings(e).is_empty() { fail problem(name, "${prefix}enum", "must be a list of strings") }
+    }
+}
+
+fn check_items(name: str, v: looprail.spec.schema.Value) fails { SchemaError } {
+    let types = "$PRIMITIVES or object"
+    let .Object(items) = v else { fail problem(name, "items", "must be the schema of the items, of type $types") }
+    let t = TYPE_STRING
+    if items.lookup("type") is .Some(typ) {
+        let .Str(s) = typ else { fail problem(name, "items.type", "must be one of $types") }
+        t = s.clone()
+    } else if (items.get("enum") ?? .Null) is .Null {
+        fail problem(name, "items.type", "must be one of $types")
+    }
+    if t == TYPE_OBJECT { check_object_items(name, items)? }
+    else { check_keywords(name, "items.", t, items)? }
+}
+
+fn check_object_items(name: str, items: Map<str, looprail.spec.schema.Value>) fails { SchemaError } {
+    for k in looprail.spec.schema.sorted_keys(items) {
+        if !object_keyword(k) { fail problem(name, "items.$k", "is outside the form subset for an object item") }
+    }
+    let closed = false
+    match items.get("additionalProperties") ?? .Null {
+        .Null => {}
+        .Bool(b) => { closed = !b }
+        .Object(ap) => check_keywords(name, "items.additionalProperties.", string_at(ap, "type"), ap)?,
+        _ => fail problem(name, "items.additionalProperties", "must be true, false or the schema of a $PRIMITIVES"),
+    }
+    let why = "must be an object with at least one property, unless additionalProperties allows other keys"
+    let .Object(props) = items.get("properties") ?? looprail.spec.schema.Value.object() else { fail problem(name, "items.properties", why) }
+    if closed && props.len() == 0 { fail problem(name, "items.properties", why) }
+    for key in looprail.spec.schema.sorted_keys(props) {
+        let at = "items.properties.$key"
+        let .Object(p) = props.get(key) ?? .Null else { fail problem(name, at, "must be an object") }
+        check_keywords(name, "$at.", string_at(p, "type"), p)?
+    }
+    check_required(name, "items.", items, props)?
+}

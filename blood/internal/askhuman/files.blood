@@ -1,0 +1,228 @@
+namespace looprail.askhuman
+
+/// How many files one question may show.
+pub const MAX_ATTACHMENTS: u64 = 10
+/// Most bytes in one attachment.
+pub const MAX_ATTACHMENT_SIZE: u64 = 20 << 20
+/// Most bytes in one upload.
+pub const MAX_UPLOAD_SIZE: u64 = 20 << 20
+/// How many files one answer may send.
+pub const MAX_UPLOADS: u64 = 10
+/// Most bytes in all the uploads for one question.
+pub const MAX_UPLOAD_TOTAL: u64 = 100 << 20
+
+fn check_count(n: u64) fails { Error } {
+    if n > MAX_ATTACHMENTS { fail .Message("$n attachments is more than the $MAX_ATTACHMENTS allowed") }
+}
+
+/// Resolves all attachments, preserving labels and order.
+pub fn resolve_attachments(atts: Vec<Attachment>, work_dir: str, run_dir: str) -> Vec<Attachment> needs { std.sys.Fs } fails { Error } {
+    check_count(atts.len())?
+    let out: Vec<Attachment> = []
+    for a in atts {
+        let resolved = resolve_attachment(a.path, work_dir, run_dir)?
+        resolved.label = a.label.clone()
+        out.push(resolved)
+    }
+    out
+}
+
+/// Finds a regular file under the working directory or run folder after
+/// following links. Relative names start in the working directory.
+pub fn resolve_attachment(path: str, work_dir: str, run_dir: str) -> Attachment needs { std.sys.Fs } fails { Error } {
+    resolve_limited(path, work_dir, run_dir, MAX_ATTACHMENT_SIZE)?
+}
+
+fn resolve_limited(path: str, work: str, run: str, limit: u64) -> Attachment needs { std.sys.Fs } fails { Error } {
+    if trim(path) == "" { fail .Message("the attachment has no path") }
+    let full = if path.starts_with("/") { path.clone() } else { std.path.normalize(std.path.join(work, path)) }
+    let result = try eval_links(full)
+    let target = match move result {
+        .Err(e) => fail .Message("attachment $path: ${e.text()}"),
+        .Ok(s) => s,
+    }
+    if !under(target, work) && !under(target, run) {
+        fail .Message("attachment $path is outside the working directory and the run folder")
+    }
+    let stat = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target))
+    let info = match stat {
+        .Ok(st) => st,
+        .Err(e) => fail .Message("attachment $path: stat $target: ${reason(e.kind)}"),
+    }
+    if !(info.kind is .File) { fail .Message("attachment $path is not a regular file") }
+    if info.len > limit { fail .Message("attachment $path is ${info.len} bytes, more than the $limit allowed") }
+    let result_type = try media_type(target)
+    let kind = match move result_type {
+        .Err(e) => fail .Message("attachment $path: ${e.text()}"),
+        .Ok(s) => s,
+    }
+    Attachment { path: target, size: info.len.to_i64(), r#type: kind }
+}
+
+fn reason(kind: std.sys.IoKind) -> str {
+    if kind is .TimedOut && std.os.linux() { return "connection timed out" }
+    let s = kind.message()
+    if s.is_empty() || !std.text.is_ascii_upper(s.byte(0)) { return s }
+    "${std.text.ascii_lower_str(s[0..1].clone())}${s[1..].clone()}"
+}
+
+// Walk components before cleaning an absolute path. A link changes the
+// directory that a following ".." backs out of.
+fn eval_links(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let pending = path.split("/")
+    pending.reverse()
+    let dest = if path.starts_with("/") { "/" } else { "" }
+    let links: u64 = 0
+    while !pending.is_empty() {
+        let part = pending.pop() ?? ""
+        if part == "" || part == "." { continue }
+        let next = std.path.join(dest, part)
+        if part == ".." {
+            dest = std.path.normalize(next)
+            if dest == "." { dest = "" }
+            continue
+        }
+        let stat = try std.sys.Fs.stat(next)
+        let info = match stat {
+            .Ok(st) => st,
+            .Err(e) => fail .Message("lstat $next: ${reason(e.kind)}"),
+        }
+        if !(info.kind is .Symlink) {
+            if !(info.kind is .Dir) && !pending.is_empty() { fail .Message("not a directory") }
+            dest = next
+            continue
+        }
+        links += 1
+        if links > 255 { fail .Message("EvalSymlinks: too many links") }
+        let read = try std.sys.Fs.read_link(next)
+        let link = match move read {
+            .Ok(s) => s,
+            .Err(e) => fail .Message("readlink $next: ${reason(e.kind)}"),
+        }
+        if link.starts_with("/") { dest = "/" }
+        let parts = link.split("/")
+        parts.reverse()
+        for p in move parts { pending.push(p) }
+    }
+    std.path.normalize(dest)
+}
+
+fn under(path: str, root: str) -> bool needs { std.sys.Fs } {
+    if root == "" { return false }
+    let .Ok(dir) = try eval_links(root) else { return false }
+    if dir.starts_with("/") != path.starts_with("/") { return false }
+    let rel = std.path.relative(dir, path)
+    rel != ".." && !rel.starts_with("../") && !rel.starts_with("/")
+}
+
+fn extension(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' {
+        i -= 1
+        if path.byte(i) == '.' { return path[i..].clone() }
+    }
+    ""
+}
+
+fn safe_name(name: str) -> str {
+    let base = ""
+    for c in name.chars() {
+        if c == '/' || c == '\\' { base = "" }
+        else if c < 0x20 || c == 0x7f || c == ':' { base.push("_") }
+        else { std.text.push_scalar(mut base, c) }
+    }
+    let s = trim(base)
+    let at: u64 = 0
+    while at < s.len() && s.byte(at) == '.' { at += 1 }
+    if s.len() - at > 200 {
+        at = s.len() - 200
+        if !s.is_char_boundary(at) {
+            while !s.is_char_boundary(at) { at += 1 }
+            return "_${s[at..]}"
+        }
+        while at < s.len() && s.byte(at) == '.' { at += 1 }
+    }
+    if at == s.len() { "upload" } else { s[at..].clone() }
+}
+
+fn make_dirs(dir: str) needs { std.sys.Fs } fails { Error } {
+    let todo: Vec<str> = []
+    let p = dir.clone()
+    while p != "" && p != "." && p != "/" {
+        if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))) is .Ok(st) {
+            if st.kind is .Dir { break }
+            fail .Message("store upload: mkdir $p: not a directory")
+        }
+        todo.push(p.clone())
+        p = std.path.parent(p) ?? "."
+    }
+    while (try todo.pop()) is .Ok(path) {
+        if (try std.sys.Fs.create_dir_mode(path, 0o755)) is .Err(e) {
+            if (try std.sys.Fs.stat(path)) is .Ok(st) {
+                if st.kind is .Dir { continue }
+            }
+            fail .Message("store upload: mkdir $path: ${reason(e.kind)}")
+        }
+    }
+}
+
+fn create_free(dir: str, name: str) -> (std.os.Fd, str) needs { std.sys.Fs } fails { Error } {
+    let ext = extension(name)
+    let stem = name[0..name.len() - ext.len()].clone()
+    let i: u64 = 0
+    loop {
+        let path = if i == 0 { std.path.join(dir, name) } else { std.path.join(dir, "$stem-$i$ext") }
+        let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o644)
+        match opened {
+            .Ok(fd) => return (fd, path),
+            .Err(e) => {
+                if !(e.kind is .Exists) { fail .Message("store upload: open $path: ${reason(e.kind)}") }
+            }
+        }
+        i += 1
+    }
+}
+
+/// Stores a file under questions/<id> in the run folder, sanitizing its
+/// name and numbering collisions. The reader takes a byte cap, returning
+/// at most that many bytes, an empty vector at EOF, or an error message.
+/// A failed or oversized upload leaves no file.
+pub fn store_upload(run_dir: str, question_id: str, name: str, read: u64 -> Result<Vec<u8>, str>) -> str needs { std.sys.Fs } fails { Error } {
+    store_limited(run_dir, question_id, name, read, MAX_UPLOAD_SIZE)?
+}
+
+fn store_limited(run: str, id: str, name: str, read: u64 -> Result<Vec<u8>, str>, limit: u64) -> str needs { std.sys.Fs } fails { Error } {
+    if id == "" || id != safe_name(id) { fail .Message("question id ${quote(id)} is not a safe folder name") }
+    let dir = std.path.normalize(std.path.join(run, "questions/$id"))
+    make_dirs(dir)?
+    let (fd, path) = create_free(dir, safe_name(name))?
+    let n: u64 = 0
+    let problem: Option<str> = .None
+    while n <= limit {
+        let cap = std.num.min(32768u64, limit + 1 - n)
+        let chunk = read(cap)
+        let data = match move chunk {
+            .Ok(bytes) => bytes,
+            .Err(e) => {
+                problem = .Some(e)
+                break
+            }
+        }
+        if data.is_empty() { break }
+        let size = std.num.min(data.len(), cap)
+        if (try std.sys.Fs.write_all(fd, data.view_of()[0..size])) is .Err(e) {
+            problem = .Some("write $path: ${reason(e.kind)}")
+            break
+        }
+        n += size
+    }
+    if (try std.sys.Fs.close(move fd)) is .Err(e) {
+        if problem.is_none() { problem = .Some("close $path: ${reason(e.kind)}") }
+    }
+    if problem.is_none() && n > limit { problem = .Some("the file is more than the $limit bytes allowed") }
+    if problem is .Some(why) {
+        let _ = (try std.sys.Fs.remove(path)).is_ok()
+        fail .Message("store upload $name: $why")
+    }
+    path
+}
