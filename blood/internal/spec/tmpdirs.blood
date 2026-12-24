@@ -1,7 +1,7 @@
 namespace looprail.spec
 
-// Batch B3 fills this file: Go's tmpdirs.go, the temp folders of
-// [config.tmpdirs] (LRP-0034).
+// Go's tmpdirs.go: the temp folders of [config.tmpdirs] (LRP-0034). A size
+// is read by a few lines by hand, where Go matches a regular expression.
 
 /// One entry of [config.tmpdirs]: a temp folder of the run, named by an
 /// environment variable, as LRP-0034 specifies.
@@ -11,6 +11,121 @@ pub struct Tmpdir {
     pub share: Option<bool> = .None
 }
 
-/// Checks [config.tmpdirs]. Batch B3 fills it.
+/// The value of on_full that evicts files from a full folder.
+pub const ON_FULL_EVICT: str = "evict"
+/// The value of on_full that fails the step that fills the folder.
+pub const ON_FULL_FAIL: str = "fail"
+
+/// The values of on_full, Go's OnFulls.
+pub fn on_fulls() -> Vec<str> {
+    [ON_FULL_EVICT, ON_FULL_FAIL]
+}
+
+/// What max_size must match: a number, which may have a fraction, then a
+/// unit, with no space.
+pub const SIZE_PATTERN: str = r#"^[0-9]+(\.[0-9]+)?(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)$"#
+
+/// The bytes of each unit of a size.
+priv fn size_unit(unit: str) -> Option<f64> {
+    let units: Vec<(str, f64)> = [
+        ("B", 1.0), ("KB", 1e3), ("MB", 1e6), ("GB", 1e9), ("TB", 1e12),
+        ("KiB", 1024.0), ("MiB", 1048576.0), ("GiB", 1073741824.0), ("TiB", 1099511627776.0),
+    ]
+    for u in units {
+        if u.0 == unit {
+            return .Some(u.1)
+        }
+    }
+    .None
+}
+
+/// Whether byte b of s is an ASCII digit.
+priv fn digit_at(s: str, i: u64) -> bool {
+    i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9'
+}
+
+/// A max_size in bytes, Go's ParseSize: .None on a missing or unknown unit, a
+/// space, and a size below one byte or of 2^63 bytes or more. It reads what
+/// Go's ^([0-9]+(?:\.[0-9]+)?)([A-Za-z]+)$ matches.
+pub fn parse_size(s: str) -> Option<i64> {
+    let i: u64 = 0
+    while digit_at(s, i) {
+        i += 1
+    }
+    if i == 0 {
+        return .None
+    }
+    if i < s.len() && s.byte(i) == '.' && digit_at(s, i + 1) {
+        i += 1
+        while digit_at(s, i) {
+            i += 1
+        }
+    }
+    let number = s[..i].clone()
+    let unit = s[i..].clone()
+    if unit.is_empty() {
+        return .None
+    }
+    for j in 0..unit.len() {
+        let b = unit.byte(j)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) {
+            return .None
+        }
+    }
+    let .Some(scale) = size_unit(unit) else { return .None }
+    let n: Option<f64> = try std.num.parse_f64(number)
+    let .Some(x) = n else { return .None }
+    let bytes = x * scale
+    if bytes < 1.0 || bytes >= 9223372036854775808.0 {
+        return .None
+    }
+    .Some(bytes.to_i64())
+}
+
+/// The entry's max_size in bytes, or 0 for no limit, Go's Bytes.
+pub fn Tmpdir.bytes(t: Tmpdir) -> i64 {
+    parse_size(t.max_size) ?? 0
+}
+
+/// Tells whether an entry over its limit evicts files, rather than failing
+/// the step, Go's Evicts.
+pub fn Tmpdir.evicts(t: Tmpdir) -> bool {
+    t.on_full != ON_FULL_FAIL
+}
+
+/// Tells whether the steps of child looprails see the folder, Go's Shared.
+pub fn Tmpdir.shared(t: Tmpdir) -> bool {
+    t.share ?? true
+}
+
+/// The names of [config.tmpdirs] in sorted order, Go's TmpdirNames.
+pub fn Config.tmpdir_names(c: Config) -> Vec<str> {
+    sorted_keys(c.tmpdirs)
+}
+
+/// Checks [config.tmpdirs]: each name a variable may have and a run may set,
+/// and each entry's max_size and on_full.
 fn Validator.tmpdirs(mut v: Validator, mut f: File) {
+    for name in sorted_keys(f.config.tmpdirs) {
+        let t = f.config.tmpdirs.lookup(name) ?? Tmpdir {}
+        let field = "config.tmpdirs.${looprail.spec.tmpl.quote_name(name)}"
+        if !env_name(name) {
+            v.add0(field, RULE_TMPDIR_NAME)
+        } else if env_reserved(name) {
+            let args: Vec<looprail.spec.rules.Arg> = [
+                .Text(name.clone()), .Text(std.text.join(reserved_env(), ", ")), .Text(RESERVED_ENV_PREFIX),
+            ]
+            v.add(field, RULE_TMPDIR_RESERVED, args)
+        }
+        if t.max_size != "" && parse_size(t.max_size).is_none() {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(t.max_size.clone())]
+            v.add("$field.max_size", RULE_TMPDIR_MAX_SIZE, args)
+        }
+        if t.on_full != "" && t.on_full != ON_FULL_EVICT && t.on_full != ON_FULL_FAIL {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(t.on_full.clone())]
+            v.add("$field.on_full", RULE_TMPDIR_ON_FULL, args)
+        } else if t.on_full != "" && t.max_size == "" {
+            v.add0("$field.on_full", RULE_TMPDIR_ON_FULL_SIZE)
+        }
+    }
 }

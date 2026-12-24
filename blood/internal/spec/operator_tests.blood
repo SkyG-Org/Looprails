@@ -1,0 +1,169 @@
+namespace looprail.spec
+
+// The tests of [operator], ported from Go's operator_test.go. A duration is
+// in nanoseconds. An assertion that needs what a later batch fills, such as
+// the checks of an agent, runs once batch_ported names that batch.
+// TestAChildLooprailWithAnOperatorLoads and
+// TestSetCannotChangeTheOperatorsAgent test load_runs and --set, which batch
+// B8 ports with them.
+
+/// A file with the shell step s, Go's opTop.
+priv const OP_TOP: str = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n"
+
+/// The named agent watcher, Go's watcher.
+priv const WATCHER: str = "\n[agents.watcher]\nlifetime = \"run\"\n\n[[agents.watcher.llm]]\nprovider = \"claude\"\n"
+
+priv const MINUTES: i64 = 60_000_000_000
+
+/// A file of spec v with body after its [metadata], Go's versioned.
+priv fn versioned_text(v: str, body: str) -> str {
+    "[metadata]\nspec_version = \"$v\"\nname = \"x\"\n$body"
+}
+
+/// watcher and an [operator] on it that sets status_every, Go's opStatus.
+priv fn op_status(value: str) -> str {
+    "$WATCHER\n[operator]\nagent = { name = \"watcher\" }\nstatus_every = \"$value\"\n"
+}
+
+/// Go's TestAFileWithoutAnOperatorHasNone.
+test "a file without an operator has none" {
+    provide { std.sys.Host } {
+        let f = parse(std.bytes.of_str(OP_TOP), Source { dir: "." })?
+        assert f.operator.is_none() && !f.operator_enabled()
+    }
+}
+
+/// Go's TestOperatorDefaults.
+test "an operator takes its defaults" {
+    provide { std.sys.Host } {
+        let f = parse(std.bytes.of_str("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), Source { dir: "." })?
+        let .Some(o) = f.operator else { std.test.fail_msg("no operator"); return }
+        std.test.assert_msg(f.operator_enabled(), "an [operator] table without enabled is off")
+        assert o.stuck_wait() == 30 * MINUTES && o.turn_seconds() == 300 && o.tokens_per_investigation() == 200000
+        let (d, on) = o.status_wait()
+        assert d == 10 * MINUTES && on
+    }
+}
+
+/// Go's TestOperatorStatusEvery.
+test "status_every sets how often the operator posts" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, i64, bool)> = [("5m", 5 * MINUTES, true), ("1h30m", 90 * MINUTES, true), ("off", 0, false)]
+        for c in cases {
+            let f = parse(std.bytes.of_str(versioned_text("1.1.2", "$SHELL_S${op_status(c.0)}")), Source { dir: "." })?
+            let .Some(o) = f.operator else { std.test.fail_msg("${c.0}: no operator"); return }
+            let (d, on) = o.status_wait()
+            std.test.assert_msg(d == c.1 && on == c.2, "${c.0}: status wait $d, $on")
+        }
+    }
+}
+
+/// Go's TestStatusEveryNeedsSpec112. The check of a field's spec is batch
+/// B8's.
+test "status_every needs spec 1.1.2" {
+    provide { std.sys.Host } {
+        let without = parse_at(versioned_text("1.1.1", "$SHELL_S$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), ".", false)
+        std.test.assert_msg(without.is_ok(), "1.1.1 without status_every: ${errors_text(without)}")
+        if batch_ported("B8") {
+            let errs = errors_of(parse_at(versioned_text("1.1.1", "$SHELL_S${op_status("5m")}"), ".", false))
+            let since: Vec<FieldError> = []
+            for e in errs {
+                if e.rule == "spec-since" {
+                    since.push(e.clone())
+                }
+            }
+            assert since.len() == 1 && since[0].field == "operator.status_every"
+        }
+    }
+}
+
+/// Go's TestOperatorFields.
+test "the operator's fields load, its brief with them" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-operator")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let text = "$OP_TOP\n[operator]\nenabled = false\nagent = { name = \"watcher\" }\nbrief = \"op.md\"\nstuck_after = \"1h30m\"\n\n[operator.budget]\nmax_turn_seconds = 60\nmax_tokens_per_investigation = 5000\n$WATCHER"
+        std.sys.write_text(std.path.join(dir, "op.md"), "Look at testdata/ first.\n")?
+        std.sys.write_text(std.path.join(dir, "x.toml"), text)?
+        let f = load("$dir/x.toml")?
+        let .Some(o) = f.operator else { std.test.fail_msg("no operator"); return }
+        std.test.assert_msg(!f.operator_enabled(), "enabled = false leaves the operator on")
+        std.test.assert_eq("brief text", o.brief_text, "Look at testdata/ first.\n")
+        assert o.stuck_wait() == 90 * MINUTES && o.turn_seconds() == 60 && o.tokens_per_investigation() == 5000
+        std.test.assert_msg(f.briefs.len() == 1, "the operator's brief is part of the checkpoint")
+        assert f.briefs.contains(resolved("$dir/op.md"))
+    }
+}
+
+/// Go's TestOperatorRules. The rules of an agent are batch B5's.
+test "operator rules" {
+    provide { std.sys.Host } {
+        let agent = "agent = { name = \"watcher\" }\n"
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("no agent", "stuck_after = \"30m\"\n", "operator.agent", "operator-agent-required", "B3"),
+            ("agent with no name", "agent = {}\n", "operator.agent.name", "agent-name-required", "B5"),
+            ("an inline command", "agent = { command = [\"x\"], model = \"opus\" }\n", "operator.agent.command", "agent-field-removed", "B5"),
+            ("an inline model", "agent = { command = [\"x\"], model = \"opus\" }\n", "operator.agent.model", "agent-field-removed", "B5"),
+            ("no such named agent", "agent = { name = \"nobody\" }\n", "operator.agent.name", "agent-name-missing", "B5"),
+            ("lifetime on the agent", "agent = { name = \"watcher\", lifetime = \"run\" }\n", "operator.agent.lifetime", "agent-lifetime-on-step", "B5"),
+            ("an inline provider", "agent = { provider = \"claude\" }\n", "operator.agent.provider", "agent-field-removed", "B5"),
+            ("missing brief", "${agent}brief = \"nope.md\"\n", "operator.brief", "brief-read", "B3"),
+            ("zero wait", "${agent}stuck_after = \"0s\"\n", "operator.stuck_after", "operator-stuck-after", "B3"),
+            ("unlimited wait", "${agent}stuck_after = \"unlimited\"\n", "operator.stuck_after", "operator-stuck-after", "B3"),
+            ("not a duration", "${agent}stuck_after = \"soon\"\n", "operator.stuck_after", "operator-stuck-after", "B3"),
+            ("zero status", "${agent}status_every = \"0s\"\n", "operator.status_every", "operator-status-every", "B3"),
+            ("status not a duration", "${agent}status_every = \"soon\"\n", "operator.status_every", "operator-status-every", "B3"),
+            ("unlimited status", "${agent}status_every = \"unlimited\"\n", "operator.status_every", "operator-status-every", "B3"),
+            ("status of the wrong type", "${agent}status_every = 10\n", "operator.status_every", "toml-type", "B3"),
+            ("turn below 1", "$agent[operator.budget]\nmax_turn_seconds = 0\n", "operator.budget.max_turn_seconds", "operator-budget-low", "B3"),
+            ("tokens below 1", "$agent[operator.budget]\nmax_tokens_per_investigation = -1\n", "operator.budget.max_tokens_per_investigation", "operator-budget-low", "B3"),
+            ("a fraction", "$agent[operator.budget]\nmax_turn_seconds = 1.5\n", "operator.budget.max_turn_seconds", "whole-number", "B3"),
+            ("unknown field", "${agent}tiers = 2\n", "operator.tiers", "unknown-field", "B3"),
+            ("unknown budget field", "$agent[operator.budget]\nmax_notes = 2\n", "operator.budget.max_notes", "unknown-field", "B3"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            if !batch_ported(c.4) {
+                continue
+            }
+            let errs = errors_of(parse_at("$OP_TOP\n[operator]\n${c.1}$WATCHER", ".", false))
+            if !holds_error(errs, c.2, c.3) {
+                wrong.push("${c.0}: ${Errors { items: errs }.text()}, want ${c.2} from ${c.3}")
+            }
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}
+
+/// Go's TestANamedAgentTheOperatorNamesIsUsed. That an agent nothing names
+/// fails is batch B5's check.
+test "a named agent the operator names is used" {
+    provide { std.sys.Host } {
+        let used = parse_at("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n", ".", false)
+        std.test.assert_msg(used.is_ok(), errors_text(used))
+        if batch_ported("B5") {
+            let unused = errors_text(parse_at("$OP_TOP$WATCHER", ".", false))
+            std.test.assert_msg(unused.contains("no step names the agent \"watcher\""), "an agent nothing names: $unused")
+        }
+    }
+}
+
+/// A brief that is no regular file, a folder or a FIFO, breaks brief-read at
+/// once, where Go's os.ReadFile waits on a FIFO for a writer.
+test "a brief that is no regular file breaks brief-read" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-brief")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        std.sys.Fs.make_dir_all(std.path.join(dir, "folder"))?
+        let fifo = std.sys.command("mkfifo")
+        std.sys.arg(mut fifo, std.path.join(dir, "pipe"))
+        let _ = std.sys.Process.run(fifo)?
+        for brief in ["folder", "pipe"] {
+            let errs = errors_of(parse_at("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\nbrief = \"$brief\"\n", dir, false))
+            std.test.assert_msg(errs.len() == 1 && errs[0].field == "operator.brief" && errs[0].rule == "brief-read", "$brief: ${Errors { items: errs }.text()}")
+        }
+    }
+}

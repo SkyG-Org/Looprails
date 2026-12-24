@@ -102,7 +102,7 @@ test "trim space trims as Go's TrimSpace" {
         std.test.assert_eq("trim_space", trim_space(c.0), c.1)
     }
     provide { std.sys.Host } {
-        let f = File { name: "\u{a0}", steps: [Step { name: "a" }] }
+        let f = File { name: "\u{a0}", steps: [shell_step("a")] }
         let errs = validate(mut f, Options.standard())
         assert errs.len() == 1 && errs[0].rule == "name-required"
     }
@@ -197,8 +197,13 @@ test "a declaration checks its schema and its default" {
     assert type_words(status_decl().schema ?? empty_schema()) == "one of pending, running, passed, failed, skipped"
 }
 
-/// The pipeline runs in Go's order: with no hook filled, an empty file breaks
-/// name-required and then no-steps.
+/// A shell step named name that breaks no rule.
+priv fn shell_step(name: str) -> Step {
+    Step { name: name.clone(), field: "step.$name", kind: KIND_SHELL, description: "Runs it.", run: .Some(["true"]) }
+}
+
+/// The pipeline runs in Go's order: an empty file breaks name-required and
+/// then no-steps.
 test "validate checks the name and the steps first" {
     provide { std.sys.Host } {
         let f = File {}
@@ -207,7 +212,7 @@ test "validate checks the name and the steps first" {
             FieldError { field: "metadata.name", msg: "is required", rule: "name-required" },
             FieldError { field: "step", msg: "the file has no steps", rule: "no-steps" },
         ]
-        let g = File { name: "x", steps: [Step { name: "a" }] }
+        let g = File { name: "x", steps: [shell_step("a")] }
         assert validate(mut g, Options.standard()).is_empty()
         assert g.steps[0].out.is_some()
     }

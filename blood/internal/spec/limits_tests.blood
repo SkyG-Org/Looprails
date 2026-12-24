@@ -1,0 +1,189 @@
+namespace looprail.spec
+
+// The tests of [limits], --limit and the kind limits, ported from Go's
+// TestLimits and TestAnLLMRowResolvesItsHarnessAndLimitKey of
+// looprail_test.go.
+
+/// The text of a parse_limit or parse_kind_limit failure, or "".
+priv fn limit_problem(r: Result<(str, i64), LimitError>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+/// A map of the pairs given.
+priv fn limits_of(pairs: [(str, i64)]) -> Map<str, i64> {
+    let out = Map.new<str, i64>()
+    for p in pairs {
+        out.insert(p.0.clone(), p.1)
+    }
+    out
+}
+
+/// Whether a and b hold the same keys and values.
+priv fn same_limits(a: Map<str, i64>, b: Map<str, i64>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for k in a.keys_view() {
+        if a.lookup(k) != b.lookup(k) {
+            return false
+        }
+    }
+    true
+}
+
+/// Go's TestLimits: --limit parses key=N, the limits of a run resolve from
+/// its own, its children's and the caller's, and each step and named agent
+/// has the limit key it counts against.
+test "limits parse, resolve and key what counts against them" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, str, i64, str)> = [
+            ("shell=4", "shell", 4, ""),
+            ("agent.claude-agent-acp=3", "agent.claude-agent-acp", 3, ""),
+            ("agent.grok=2", "agent.grok", 2, ""),
+            ("agent.pi-acp=1", "agent.pi-acp", 1, ""),
+            ("decision-model.typesafe=2", "decision-model.typesafe", 2, ""),
+            ("shell", "", 0, "key=N"),
+            ("shell=0", "", 0, "at least 1"),
+            ("shell=x", "", 0, "at least 1"),
+            ("agent=1", "", 0, "not a limit key"),
+            ("decision-model.=1", "", 0, "is required"),
+            ("gpu=1", "", 0, "not a limit key"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let r = try parse_limit(c.0)
+            if c.3 != "" {
+                let problem = limit_problem(r)
+                if !problem.contains(c.3) {
+                    wrong.push("${c.0}: $problem")
+                }
+                continue
+            }
+            match r {
+                .Ok(got) => {
+                    if got.0 != c.1 || got.1 != c.2 {
+                        wrong.push("${c.0} = ${got.0} ${got.1}")
+                    }
+                }
+                .Err(e) => wrong.push("${c.0}: ${e.text()}"),
+            }
+        }
+        let children: Vec<Map<str, i64>> = [
+            limits_of([("shell", 2), ("agent.claude-agent-acp", 5)]),
+            limits_of([("shell", 4)]),
+            Map.new<str, i64>(),
+        ]
+        let got = resolve_limits(limits_of([("agent.claude-agent-acp", 2)]), children, limits_of([("decision-model.typesafe", 1)]))
+        if !same_limits(got, limits_of([("agent.claude-agent-acp", 2), ("shell", 4), ("decision-model.typesafe", 1)])) {
+            wrong.push("resolved ${std.text.show(got)}")
+        }
+        let none: Vec<Map<str, i64>> = []
+        let over = resolve_limits(limits_of([("shell", 2)]), none, limits_of([("shell", 6)]))
+        if over.lookup("shell") != .Some(6) {
+            wrong.push("override lost: ${std.text.show(over)}")
+        }
+        let tmp = std.r#test.TempDir.with_prefix("spec-limits")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let no_files: Vec<(str, str)> = []
+        write_test_dir(dir, no_files)?
+        let f = parse(std.bytes.of_str(CHANGE_TOML), Source { path: "test.toml", dir: dir.clone() })?
+        let keys: Vec<(str, str)> = [("ticket", "shell"), ("checks", "shell"), ("code", ""), ("file", ""), ("unresolved", "")]
+        for k in keys {
+            let key = step_named(f, k.0).limit_key()
+            if key != k.1 {
+                wrong.push("${k.0} limit key $key, want ${k.1}")
+            }
+        }
+        let opus = f.named_agent("opus") ?? NamedAgent {}
+        let agent_key = f.agent_limit_key(opus)
+        if agent_key != "agent.claude-agent-acp" {
+            wrong.push("the opus agent's limit key $agent_key")
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}
+
+/// A file whose named agent coder has the llm row row, with extra after its
+/// [metadata], as TestAnLLMRowResolvesItsHarnessAndLimitKey writes it.
+priv fn coder_file(row: str, extra: str) -> str {
+    "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$extra\n[limits.agent.grok]\nmax_parallel = 3\n\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\n$row\n\n[[step.code]]\nkind = \"agent\"\ndescription = \"Runs code.\"\nagent = { name = \"coder\" }\nbrief = \"briefs/docs.md\"\n"
+}
+
+/// Go's TestAnLLMRowResolvesItsHarnessAndLimitKey: a named agent's limit key
+/// is that of the harness its first row resolves to, and its step takes no
+/// limit itself. That a harness's command may not be empty is batch B5's
+/// check.
+test "an llm row resolves its harness and limit key" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-llm-row")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let no_files: Vec<(str, str)> = []
+        write_test_dir(dir, no_files)?
+        let mine = "\n[harnesses.mine]\ncommand = [\"my-acp\", \"--stdio\"]\n"
+        let cases: Vec<(str, str, str)> = [
+            ("provider = \"grok\"", "", "agent.grok"),
+            ("provider = \"codex\"\nmodel = \"o3\"", "", "agent.codex-acp"),
+            ("provider = \"mine\"", mine, "agent.my-acp"),
+            ("provider = \"grok\"\ncommand = [\"other-acp\"]", "", "agent.other-acp"),
+            ("command = [\"claude-agent-acp\"]", "", "agent.claude-agent-acp"),
+            ("provider = \"ollama\"", "\n[harnesses.ollama]\ncommand = [\"ollama-acp\"]\n", "agent.ollama-acp"),
+            ("provider = \"ollama\"\ncommand = [\"my-acp\"]", "", "agent.my-acp"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let r = parse_at(coder_file(c.0, c.1), dir, false)
+            let .Ok(f) = r else {
+                wrong.push("${c.0}: ${errors_text(r)}")
+                continue
+            }
+            let got = f.agent_limit_key(f.named_agent("coder") ?? NamedAgent {})
+            if got != c.2 || f.limits.lookup("agent.grok") != .Some(3) {
+                wrong.push("${c.0}: limit key $got, limits ${std.text.show(f.limits)}, want ${c.2}")
+            }
+            let key = step_named(f, "code").limit_key()
+            if key != "" {
+                wrong.push("${c.0}: the step takes the limit $key itself, but a named agent's harness counts")
+            }
+        }
+        if batch_ported("B5") {
+            let empty = errors_text(parse_at(coder_file("provider = \"mine\"", "\n[harnesses.mine]\ncommand = []\n"), dir, false))
+            if !empty.contains("harnesses.mine.command: is required") {
+                wrong.push("empty harness: $empty")
+            }
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}
+
+/// The kind limits parse kind=N, default per CPU and key each kind, as Go's
+/// TestScriptLimitKeysParse holds them for a script step.
+test "kind limits parse, default per CPU and key each kind" {
+    let ok = try parse_kind_limit("script=1")
+    assert ok is .Ok(k) && k.0 == KIND_LIMIT_SCRIPT && k.1 == 1
+    std.test.assert_eq("no =", limit_problem(try parse_kind_limit("agent")), "--kind-limit agent: write it as kind=N, such as agent=10")
+    std.test.assert_eq("not a kind", limit_problem(try parse_kind_limit("gpu=1")), "--kind-limit gpu=1: \"gpu\" is not a kind limit; use one of agent, shell, mcp, api, script")
+    std.test.assert_eq("not a number", limit_problem(try parse_kind_limit("api=+0")), "--kind-limit api=+0: \"+0\" is not a whole number of at least 1")
+    assert default_kind_limits(3).lookup(KIND_LIMIT_SCRIPT) == .Some(12) && default_kind_limits(0).lookup(KIND_LIMIT_SCRIPT) == .Some(4)
+    assert default_kind_limits(2).lookup(KIND_LIMIT_SHELL) == .Some(20) && default_kind_limits(2).lookup(KIND_LIMIT_AGENT) == .Some(30)
+    let kinds: Vec<(str, str, bool)> = [
+        (KIND_AGENT, KIND_LIMIT_AGENT, true), (KIND_SHELL_GATE, KIND_LIMIT_SHELL, true), (KIND_MCP, KIND_LIMIT_MCP, true),
+        (KIND_DECISION_MODEL, KIND_LIMIT_API, false), (KIND_HUMAN, "", false), (KIND_LOOPRAIL, "", false),
+    ]
+    for k in kinds {
+        let s = Step { kind: k.0.clone() }
+        std.test.assert_eq(k.0, s.kind_limit(), k.1)
+        std.test.assert_msg(s.starts_process() == k.2, "${k.0} starts a process: ${s.starts_process()}")
+    }
+    assert !Step { kind: KIND_SCRIPT, runtime: RUNTIME_JQ }.starts_process() && Step { kind: KIND_SCRIPT_GATE, runtime: "deno" }.starts_process()
+    let (key, n) = parse_limit("+7") ?? ("", 0)
+    assert key == "" && n == 0
+    let (key2, n2) = parse_limit("script=+7") ?? ("", 0)
+    assert key2 == "script" && n2 == 7
+}

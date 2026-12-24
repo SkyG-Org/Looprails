@@ -32,95 +32,14 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
     [
         // B3, steps, the graph and [config].
         ("B3", [
-            "accept-exit-empty",
-            "ahead-max-loops",
+            // read_brief raises it for the operator's brief, and B4's refs
+            // for each step's, as Go's refs.go does.
             "brief-read",
-            "choice-criteria",
-            "choices",
-            "criteria-not-choice",
-            "derived-ref",
-            "derived-shares-name",
+            // B4's state checks each state entry's description with
+            // Validator.description.
             "description-required",
-            "failover",
-            "failover-agent",
-            "idle-limit",
-            "kind",
-            "kind-has-no",
-            "kind-needs",
-            "kind-output-declared",
-            "levels-not-score",
-            "max-loops-alone",
-            "max-loops-low",
-            "max-retries-low",
-            "needs-cycle",
-            "needs-self",
-            "needs-twice",
-            "no-such-step",
-            "on-fail-ahead",
-            "on-fail-unrelated",
-            "output-default",
-            "outputs-ref-place",
-            "override-agent-required",
-            "override-match-required",
-            "override-match-value",
-            "probabilities-yes-no",
+            // It checks the outputs B5's Question.outputs gives.
             "question-output-name",
-            "question-type",
-            "questions-empty",
-            "run-empty",
-            "score-levels",
-            "step-name",
-            "step-provider",
-            "verdict-declared",
-            "env-name",
-            "env-nul",
-            "env-reserved",
-            "retries-range",
-            "retry-delay",
-            "retry-delay-alone",
-            "timeout",
-            "wait-timeout",
-            "tmpdir-max-size",
-            "tmpdir-name",
-            "tmpdir-on-full",
-            "tmpdir-on-full-size",
-            "tmpdir-reserved",
-            "operator-agent-required",
-            "operator-budget-low",
-            "operator-status-every",
-            "operator-stuck-after",
-            "limit-low",
-            "limit-required",
-            "provider",
-            "default",
-            "schema-required",
-            "schema-table",
-            "schema-draft",
-            "schema-unknown-keyword",
-            "schema-banned-keyword",
-            "schema-type",
-            "schema-null",
-            "schema-keyword-value",
-            "schema-keyword-type",
-            "schema-pattern",
-            "bound-order",
-            "enum-values",
-            "template-unclosed",
-            "template-expression",
-            "when-form",
-            "expr-unexpected",
-            "expr-ends-early",
-            "expr-paren",
-            "expr-string",
-            "expr-number",
-            "expr-name",
-            "shell-nested",
-            "shell-continued",
-            "shell-comment",
-            "shell-in-quotes",
-            "shell-heredoc",
-            "shell-backslash",
-            "shell-dollar",
         ]),
         // B4, references and the state.
         ("B4", [
@@ -306,20 +225,20 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
     [
         // B3, steps, the graph and [config].
         ("B3", [
+            // f.briefs holds the operator's brief, and B4's refs reads the
+            // steps' briefs into it, as Go's refs.go does.
             "briefs",
-            "limits",
-            "derived.*.t",
-            "static.*.schema",
-            "steps.*.outputs.*.schema",
-            "steps.*.ahead",
+            // human_outputs, B6's, Question.outputs, B5's, and B8's
+            // load_runs give what a human, decision-model and looprail
+            // step's out holds.
             "steps.*.out",
+            // B4's refs.go fills these, through the hooks refs and request.
             "steps.*.brief_t",
             "steps.*.brief_text",
             "steps.*.commands",
             "steps.*.cwd_t",
             "steps.*.when_expr",
             "steps.*.env_refs",
-            "operator.brief_text",
         ]),
         // B4, references and the state.
         ("B4", [
@@ -376,7 +295,7 @@ priv fn compared_at_least() -> Vec<(str, u64)> {
         // B2b, decoding.
         ("B2b", 307),
         // B3, steps, the graph and [config].
-        ("B3", 0),
+        ("B3", 413),
         // B4, references and the state.
         ("B4", 0),
         // B5, agents, decision models and MCP servers.
@@ -600,7 +519,8 @@ priv fn jvalue_map(m: Option<Map<str, toml.Value>>, marks: Marks) -> str {
     o.done()
 }
 
-priv fn jdecl(d: Declaration, name: Option<str>, m: Marks) -> str {
+/// A declaration, with its schema when with_schema holds.
+priv fn jdecl(d: Declaration, name: Option<str>, with_schema: bool, m: Marks) -> str {
     let o = Obj {}
     if name is .Some(n) {
         o.put("name", js(m.of(n)))
@@ -608,7 +528,35 @@ priv fn jdecl(d: Declaration, name: Option<str>, m: Marks) -> str {
     o.put("description", js(m.of(d.description)))
     o.put("default", jvalue(d.default))
     o.put("written", jvalue(d.written))
+    if with_schema {
+        o.put("schema", jschema(d.schema))
+    }
     o.done()
+}
+
+/// A schema as Go's dump writes it: its table, a boolean, or null.
+priv fn jschema(s: Option<looprail.spec.schema.Schema>) -> str {
+    let .Some(x) = s else { return "null" }
+    if x.is_bool() is .Some(b) {
+        return jbool(b)
+    }
+    looprail.spec.schema.json_text(.Object(x.table().to_owned()))
+}
+
+/// A template as Go's dump writes it: its segments, each with its text and
+/// its reference or null.
+priv fn jtemplate(t: looprail.spec.tmpl.Template, m: Marks) -> str {
+    let out: Vec<str> = []
+    for seg in t.segments {
+        let o = Obj {}
+        o.put("ref", match seg.reference {
+            .Some(r) => js(m.of(r.text())),
+            .None => "null",
+        })
+        o.put("text", js(m.of(seg.text)))
+        out.push(o.done())
+    }
+    jlist(out)
 }
 
 priv fn jagent(a: Option<Agent>, m: Marks) -> str {
@@ -631,6 +579,7 @@ priv fn jstep(s: Step, m: Marks) -> str {
     }
     o.put("accept_exit", jlist(codes))
     o.put("agent", jagent(s.agent, m))
+    o.put("ahead", jbool(s.ahead))
     o.put("arguments", jvalue_map(s.arguments, m))
     o.put("ask", js(m.of(s.ask)))
     o.put("auto_retries", jopt_int(s.auto_retries))
@@ -688,7 +637,7 @@ priv fn jstep(s: Step, m: Marks) -> str {
     if s.outputs is .Some(map) {
         for k in map.keys_view() {
             if map.get_view(k) is .Some(d) {
-                outs.put(m.of(k), jdecl(d.to_owned(), .None, m))
+                outs.put(m.of(k), jdecl(d.to_owned(), .None, true, m))
             }
         }
     }
@@ -799,6 +748,7 @@ priv fn file_json(f: File, m: Marks) -> str {
     for d in f.derived {
         let x = Obj {}
         x.put("name", js(m.of(d.name)))
+        x.put("t", jtemplate(d.t, m))
         x.put("value", js(m.of(d.value)))
         derived.push(x.done())
     }
@@ -820,6 +770,11 @@ priv fn file_json(f: File, m: Marks) -> str {
     }
     o.put("harnesses", harnesses.done())
     o.put("hash", js(f.hash))
+    let limits = Obj {}
+    for k in f.limits.keys_view() {
+        limits.put(m.of(k), "${f.limits.lookup(k) ?? 0}")
+    }
+    o.put("limits", limits.done())
     o.put("name", js(m.of(f.name)))
     let agents = Obj {}
     for k in f.named_agents.keys_view() {
@@ -849,6 +804,7 @@ priv fn file_json(f: File, m: Marks) -> str {
             let x = Obj {}
             x.put("agent", jagent(p.agent, m))
             x.put("brief", js(m.of(p.brief)))
+            x.put("brief_text", js(m.of(p.brief_text)))
             let budget = match p.budget {
                 .Some(b) => {
                     let y = Obj {}
@@ -890,12 +846,12 @@ priv fn file_json(f: File, m: Marks) -> str {
     o.put("spec_version", js(m.of(f.spec_version)))
     let state: Vec<str> = []
     for s in f.state {
-        state.push(jdecl(s.decl, .Some(s.name.clone()), m))
+        state.push(jdecl(s.decl, .Some(s.name.clone()), false, m))
     }
     o.put("state", jlist(state))
     let static: Vec<str> = []
     for s in f.static {
-        static.push(jdecl(s.decl, .Some(s.name.clone()), m))
+        static.push(jdecl(s.decl, .Some(s.name.clone()), true, m))
     }
     o.put("static", jlist(static))
     let steps: Vec<str> = []

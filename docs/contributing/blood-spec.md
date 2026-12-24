@@ -66,6 +66,22 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 - Go keeps each decoded text in a memo, and `Files` keys a file by its absolute path. Blood has no package variable and no working folder through `std.sys.Fs`: each load decodes again, and `Files` keys a path by `std.path.normalize`. A file named once relative and once absolute is read twice.
 - `file-read` says why as `std.sys` does, such as `No such file or directory`, where Go's `*PathError` writes the C library's text in lower case.
 
+### Steps, the graph and `[config]`
+
+Batch B3's files differ from Go's as follows. Only the bounded read of a brief changes what an author sees:
+
+- `graph` walks the needs with a stack of its own, where Go's `visit` recurses once per need. It visits the steps and reports a cycle in Go's order, with Go's path.
+- A brief that is no UTF-8 reads with U+FFFD for each byte that is no character, where Go keeps the bytes. `brief-read` says why as `std.sys` does, as `file-read` does.
+- A brief is read only when it is a regular file of at most 64 MiB, by `std.sys.Fs.read_regular_bounded`. A FIFO or a larger file breaks `brief-read`, where Go's `os.ReadFile` waits on a FIFO for a writer and reads any size. An author sees this, so the owner decides it.
+- `needs-twice` and a choice listed twice find each item's first place in a map, where Go's `slices.Index` scans the list for each item.
+- `upstream` holds, for each step, every step it needs through others, as Go's does. A chain of needs makes it grow with the square of its length, so a chain of 40,000 steps takes about a minute on both sides.
+- `resolved` starts from `std.sys.Fs.resolve(".")`, the real path of the working folder, where Go's `filepath.Abs` starts from `Getwd`. Both then resolve the links, so they give the same path, unless a relative path climbs with `..` out of a working folder reached through a link, which Go cleans against the link's path.
+- Where Go merges maps in its random order, as a decision-model step's questions give their outputs, Blood takes them in the order of their names.
+- A duration is an `i64` of nanoseconds, as Go's `time.Duration` is. `parse_limit` and `parse_kind_limit` fail with a `LimitError` that holds Go's text.
+- `File.agent_limit_key` gives "" and `File.decision_limit_keys` skips a row for a pin out of range, where Go would index past the list. Go's `Step.DecisionLimitKeys` reads its step's pointer: Blood's takes the `File`, which finds the model by name.
+
+B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `brief-read` and `briefs` wait for B4's `refs`, which reads each step's brief, and `description-required` for B4's `state`. `question-output-name` reads B5's `Question.outputs`. `steps.*.out` waits for B5's `Question.outputs`, B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. The paths of templates wait for B4. A batch that fills one deletes its line from B3's block.
+
 ## The differential test
 
 `ground_tests.blood` runs Go's specdump, as "The spec's ground truth" in [Porting a Go package to Blood](blood-porting.md) says, and loads every case with this package. Three lists hold what is not ported yet, each entry on a line of its own in its batch's block:
@@ -83,6 +99,12 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - A failed `assert` ends the test. A test over many cases collects what differs and asserts once, with the list as its message, as the differential test does.
 - `unsupported closure: a closure is second-class` at a call of a function means a local of the same name, such as `let load = …`, hides the function: rename the local.
 - `unbound_name: std.buf` means `buf<T>`, the type of `std.json.Value`'s keys and items, is a prelude name: write `buf<str>`.
+- `convention_mismatch: takes argument 2 by move` on `m.insert(KEY, v)` counts the map as argument 1: a `const` key, or one a `for` over `keys_view` gives, needs `.clone()`.
+- `x.field ?? fallback` on a local's `Option` field is a view of the local, which `view_escapes` refuses to return: write `x.field.clone() ?? fallback`.
+- `std.r#test.TempDir.path()` gives a `str`, which takes `.clone()`, not `.to_owned()`.
+- A list of tuples of float literals is `untyped_literal` until its `let` names its type, as `Vec<(str, f64)>`.
+- `blood lint` advises `for x in mut v` over an index loop that changes `v` element by element.
+- Tests that need another batch's part, such as an agent's rules, run under `batch_ported` of `decode_tests.blood`, which the other test files of the package call too.
 
 ## The rules whose text is ours
 

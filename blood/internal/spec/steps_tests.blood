@@ -1,0 +1,289 @@
+namespace looprail.spec
+
+// The tests of the checks of each step and of the graph, ported from Go's
+// TestEmptyListsJSON and TestAheadGateNeedsMaxLoops of looprail_test.go, and
+// the helpers the tests of batch B3 share: attempts_tests.blood,
+// tmpdirs_tests.blood, operator_tests.blood and limits_tests.blood.
+
+/// The briefs Go's writeDir writes beside a test's file, by path.
+fn test_briefs() -> Vec<(str, str)> {
+    [
+        ("briefs/code.md", "Work on issue {{ inputs.issue }}."),
+        ("briefs/review.md", "Work on issue {{ inputs.issue }}."),
+        ("briefs/fix.md", "Fix {{ each.title }} ({{ each.disposition }}) in {{ inputs.worktree }}."),
+        ("briefs/intake.md", "Group the issues."),
+        ("briefs/docs.md", "Update the docs."),
+    ]
+}
+
+/// Writes each of files, a path and its text, under dir, with the briefs of
+/// test_briefs, as Go's writeDir does.
+fn write_test_dir(dir: str, files: [(str, str)]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = test_briefs()
+    for f in files {
+        all.push(f.clone())
+    }
+    for f in all {
+        let path = std.path.join(dir, f.0)
+        std.sys.Fs.make_dir_all(go_dir(path))?
+        std.sys.write_text(path, f.1)?
+    }
+}
+
+/// What parsing text as test.toml in dir gives, as Go's parse(t, text) does
+/// in a folder of test_briefs.
+fn parse_at(text: str, dir: str, json: bool) -> Result<File, Errors> needs { std.sys.Fs } {
+    try parse(std.bytes.of_str(text), Source { path: "test.toml", dir: dir.clone(), json })
+}
+
+/// The errors of r, none when it loaded.
+fn errors_of(r: Result<File, Errors>) -> Vec<FieldError> {
+    match r {
+        .Ok(_) => [],
+        .Err(e) => e.items.clone(),
+    }
+}
+
+/// The text of the errors of r, as Go's err.Error() writes it, "" when it
+/// loaded.
+fn errors_text(r: Result<File, Errors>) -> str {
+    Errors { items: errors_of(r) }.text()
+}
+
+/// Whether errs holds an error of rule at field, Go's hasError.
+fn holds_error(errs: [FieldError], field: str, rule: str) -> bool {
+    for e in errs {
+        if e.field == field && e.rule == rule {
+            return true
+        }
+    }
+    false
+}
+
+/// text as the JSON form of a looprail, each step the one table of its
+/// list, as Go's toJSON writes it.
+fn json_form(text: str) -> str fails { looprail.spec.tomldoc.SyntaxError } {
+    let doc = looprail.spec.tomldoc.parse(std.bytes.of_str(text))?
+    let value = std.mem.replace(mut doc.value, toml.Value.Bool(false))
+    let entries: Vec<toml.Entry> = match move value {
+        .Table(es) => es,
+        _ => [],
+    }
+    let out: Vec<toml.Entry> = []
+    for e in move entries {
+        if e.key != "step" {
+            out.push(e)
+            continue
+        }
+        let toml.Entry { key, value: steps } = e
+        let one: Vec<toml.Entry> = []
+        for st in entries_of(steps) {
+            let items = items_of(st.value)
+            one.push(toml.Entry { key: st.key.clone(), value: items[0].clone() })
+        }
+        out.push(toml.Entry { key, value: toml.Value.Table(one) })
+    }
+    toml.encode_json(toml.Value.Table(out), false)
+}
+
+/// The step of f named name, or one with no name.
+fn step_named(f: File, name: str) -> Step {
+    match f.step_index(name) {
+        .Some(i) => f.steps[i].clone(),
+        .None => Step {},
+    }
+}
+
+/// base of Go's looprail_test.go, as it is written there.
+const BASE_TOML: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "t"
+
+[inputs.static]
+n = { description = "The n.", schema = { type = "integer", minimum = 1, maximum = 9 } }
+mode = { description = "The mode.", schema = { type = "string", enum = ["a", "b"] }, default = "a" }
+
+[inputs.derived]
+dir = "d-{{ inputs.n }}"
+
+[[step.one]]
+kind = "shell"
+description = "Runs one."
+run = ["true"]
+
+[step.one.outputs]
+list = { description = "The list.", schema = { type = "array" } }
+word = { description = "The word.", schema = { type = "string" } }
+
+[[step.pick]]
+kind = "decision-model"
+description = "Runs pick."
+decision-model = { name = "triage" }
+needs = ["one"]
+state = "s"
+
+[step.pick.questions.q]
+type = "choice"
+
+[step.pick.questions.q.criteria]
+yes = "y"
+no = "n"
+
+[[decision-models.triage.llm]]
+provider = "typesafe"
+model = "jev-latest"
+"#
+
+/// A step named name with body, a shell step unless own holds, Go's step.
+fn step_text(name: str, body: str, own: bool) -> str {
+    let kind = if own { "" } else { "kind = \"shell\"\n" }
+    "\n[[step.$name]]\n${kind}description = \"Runs it.\"\n$body\n"
+}
+
+/// Go's TestEmptyListsJSON: an empty run or accept_exit of a JSON file
+/// breaks its rule.
+test "empty lists in JSON break their rules" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, str, str)> = [
+            ("shell with empty run", r#"{"kind":"shell","description":"Runs a.","run":[]}"#, "step.a.run: is empty"),
+            ("gate with empty run", r#"{"kind":"shell-gate","description":"Runs a.","run":[],"accept_exit":[0]}"#, "step.a.run: is empty"),
+            ("gate with empty accept_exit", r#"{"kind":"shell-gate","description":"Runs a.","run":["true"],"accept_exit":[]}"#, "step.a.accept_exit: is empty"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let text = "{\"metadata\":{\"spec_version\":\"1.0.0\",\"name\":\"x\"},\"step\":{\"a\":${c.1}}}"
+            let got = errors_text(parse_at(text, "", true))
+            if !got.contains(c.2) {
+                wrong.push("${c.0}: want ${c.2}, got $got")
+            }
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}
+
+/// base with a gate whose on_fail is fix, downstream of it, and loops
+/// after its fields.
+priv fn ahead_gate(loops: str) -> str {
+    "$BASE_TOML${step_text("gate", "kind = \"shell-gate\"\nneeds = [\"one\"]\nrun = [\"true\"]\naccept_exit = [0]\non_fail = \"fix\"$loops", true)}${step_text("fix", "needs = [\"gate\"]\nrun = [\"true\"]", false)}"
+}
+
+/// Go's TestAheadGateNeedsMaxLoops: a gate whose on_fail sends its rejection
+/// to a step downstream of it needs max_loops, in TOML and JSON, and is
+/// marked ahead; an on_fail upstream is not.
+test "an ahead gate needs max_loops" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-ahead")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let none: Vec<(str, str)> = []
+        write_test_dir(dir, none)?
+        let want = "step.gate.max_loops: must be set"
+        let toml_text = errors_text(parse_at(ahead_gate(""), dir, false))
+        std.test.assert_msg(toml_text.contains(want), "TOML: $toml_text")
+        let json_text = errors_text(parse_at(json_form(ahead_gate(""))?, dir, true))
+        std.test.assert_msg(json_text.contains(want), "JSON: $json_text")
+        let f = parse(std.bytes.of_str(ahead_gate("\nmax_loops = 2")), Source { path: "test.toml", dir: dir.clone() })?
+        let g = step_named(f, "gate")
+        assert g.ahead && g.max_loops == .Some(2)
+        let up = parse(std.bytes.of_str("$BASE_TOML${step_text("check", "needs = [\"one\"]\nrun = [\"true\"]\non_fail = \"one\"", false)}"), Source { path: "test.toml", dir: dir.clone() })?
+        let c = step_named(up, "check")
+        assert !c.ahead && c.max_loops.is_none()
+    }
+}
+
+/// The graph reports a cycle at the step it meets twice, with the path that
+/// leads back to it, in Go's words, and stops the checks after it.
+test "a cycle of needs is reported with its path" {
+    provide { std.sys.Host } {
+        let text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${step_text("a", "needs = [\"c\"]\nrun = [\"true\"]", false)}${step_text("b", "needs = [\"a\"]\nrun = [\"true\"]", false)}${step_text("c", "needs = [\"b\"]\nrun = [\"true\"]", false)}"
+        let errs = errors_of(parse_at(text, "", false))
+        assert errs.len() == 1
+        assert errs[0].field == "step.a.needs" && errs[0].rule == "needs-cycle"
+        std.test.assert_eq("the cycle", errs[0].msg, "the needs form a cycle: a -> c -> b -> a")
+    }
+}
+
+/// A step that breaks a rule of each of its checks gives them in Go's
+/// order: what its kind has, its fields, its attempts, its env, then its
+/// outputs. The text is the one Go's loader gives for the same file.
+test "a step's errors come in Go's order" {
+    provide { std.sys.Host } {
+        let text = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \" \"\nrun = [\"true\"]\nenv = { PATH = \"x\", \"1A\" = \"y\" }\nfailover = \"nope\"\nmax_loops = 0\nmax_retries = -1\nidle_limit = \"bad\"\ntimeout = \"bad\"\nretries = 101\nretry_delay = \"bad\"\n\n[step.s.outputs]\no = { description = \"\", default = 1, schema = { type = \"string\" } }\n"
+        let want = std.text.join([
+            "step.s.description: is required",
+            "step.s.env: a shell step has no env",
+            "step.s.idle_limit: a shell step has no idle_limit",
+            "step.s.failover: \"nope\" is not a failover; use human or agent",
+            "step.s.max_loops: has no on_fail to cap",
+            "step.s.max_retries: -1 is below 0",
+            "step.s.idle_limit: \"bad\" is not a duration such as 30m or 2h, or unlimited",
+            "step.s.timeout: \"bad\" is not a duration above zero, such as 30s or 5m; leave it unset for no timeout",
+            "step.s.retries: 101 is not from 0 to 100",
+            "step.s.retry_delay: \"bad\" is not a duration above zero, such as 2s or 1m",
+            "step.s.env.1A: a variable's name is letters, digits and _, not starting with a digit",
+            "step.s.env.PATH: PATH is reserved; a step's env may not set PATH, PWD, or a variable starting with LOOPRAIL_, which looprail uses itself",
+            "step.s.outputs.o.description: is required",
+            "step.s.outputs.o.default: an output has no default",
+        ].to_vec(), "\n")
+        std.test.assert_eq_str("the step's errors", errors_text(parse_at(text, ".", false)), want)
+    }
+}
+
+/// The inputs, [operator], [config.tmpdirs], each step and then the graph
+/// break their rules in Go's order, and [limits], which is resolved as the
+/// file is decoded, stops the file before them. The texts are the ones Go's
+/// loader gives for the same files.
+test "the checks of a file come in Go's order" {
+    provide { std.sys.Host } {
+        let text = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n\n[inputs.static]\na = { description = \"A.\", schema = { type = \"string\" }, default = \"x\" }\n\n[inputs.derived]\na = \"{{ inputs.b }}\"\n\n[operator]\nstuck_after = \"0s\"\nstatus_every = \"soon\"\n\n[operator.budget]\nmax_turn_seconds = 0\nmax_tokens_per_investigation = -1\n\n[config.tmpdirs.PWD]\non_full = \"stop\"\n\n[config.tmpdirs.\"1A\"]\nmax_size = \"15\"\non_full = \"evict\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\nneeds = [\"s\", \"ghost\", \"t\", \"t\"]\n\n[[step.t]]\nkind = \"shell-gate\"\ndescription = \"T.\"\nrun = []\naccept_exit = []\n"
+        let want = std.text.join([
+            "inputs.derived.a: a static input and a derived input share the name \"a\"",
+            "inputs.derived.a: {{ inputs.b }}: a derived input may only reference a static input",
+            "operator.agent: is required; the operator runs on a named agent, { name = \"<agent>\" }",
+            "operator.stuck_after: \"0s\" is not a duration above zero, such as 30m or 2h",
+            "operator.status_every: \"soon\" is neither \"off\" nor a duration above zero, such as 10m or 1h",
+            "operator.budget.max_turn_seconds: 0 is below 1",
+            "operator.budget.max_tokens_per_investigation: -1 is below 1",
+            "config.tmpdirs.1A: a variable's name is letters, digits and _, not starting with a digit",
+            "config.tmpdirs.1A.max_size: \"15\" is not a size: write a number above zero then a unit, with no space, as 15GB or 1.5GiB",
+            "config.tmpdirs.PWD: PWD is reserved; a temp folder may not be one of PATH, PWD, or start with LOOPRAIL_, which looprail uses itself",
+            "config.tmpdirs.PWD.on_full: \"stop\" is not evict or fail",
+            "step.t.run: is empty; a shell-gate step needs at least one command",
+            "step.t.accept_exit: is empty; a gate that accepts no exit code can never pass",
+            "step.s.needs[0]: a step cannot need itself",
+            "step.s.needs[1]: no step is named \"ghost\"",
+            "step.s.needs[3]: \"t\" is listed twice",
+        ].to_vec(), "\n")
+        std.test.assert_eq_str("the file's errors", errors_text(parse_at(text, ".", false)), want)
+        let limits = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n\n[limits.shell]\nmax_parallel = 0\n\n[limits.agent.x]\n\n[limits.decision-model.nope]\nmax_parallel = 1\n\n[operator]\nstuck_after = \"0s\"\n$SHELL_S"
+        let want_limits = std.text.join([
+            "limits.agent.x.max_parallel: is required",
+            "limits.shell.max_parallel: 0 is below 1",
+            "limits.decision-model.nope: \"nope\" is not a provider; use one of typesafe, commandcode, opencode, openrouter, openai, google, or a [decision-providers.<name>] of the file",
+        ].to_vec(), "\n")
+        std.test.assert_eq_str("the limits' errors", errors_text(parse_at(limits, ".", false)), want_limits)
+    }
+}
+
+/// A file of steps that each need the one before, 5,000 deep, loads, and a
+/// cycle through all of them is reported with its whole path: the graph is
+/// walked with a stack of its own, not Blood's.
+test "a deep graph of needs is walked without recursion" {
+    provide { std.sys.Host } {
+        let n: u64 = 5000
+        let chain = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n"
+        let cycle = chain.clone()
+        for i in 0..n {
+            let need = if i == 0 { "" } else { "needs = [\"c${i - 1}\"]\n" }
+            chain.push("\n[[step.c$i]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n$need")
+            cycle.push("\n[[step.c$i]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\nneeds = [\"c${(i + 1) % n}\"]\n")
+        }
+        let f = parse_at(chain, ".", false)
+        std.test.assert_msg(f.is_ok(), errors_text(f))
+        let errs = errors_of(parse_at(cycle, ".", false))
+        assert errs.len() == 1 && errs[0].rule == "needs-cycle" && errs[0].field == "step.c0.needs"
+        assert errs[0].msg.starts_with("the needs form a cycle: c0 -> c1 -> c2 -> ") && errs[0].msg.ends_with(" -> c4999 -> c0")
+    }
+}

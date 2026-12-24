@@ -1,4 +1,90 @@
 namespace looprail.spec
 
-// Batch B3 fills this file: Go's kindlimits.go, the limits on the steps of
-// each kind running at once across every run of one user.
+// Go's kindlimits.go: the kind limits, which cap the steps of each kind
+// running at once across every run of one user, whichever run or server
+// started them. They count load, where a looprail's own [limits] cap one
+// run. --kind-limit fails with a LimitError of Go's text.
+
+/// The kind limit of agent and agent-gate steps.
+pub const KIND_LIMIT_AGENT: str = "agent"
+/// The kind limit of shell and shell-gate steps.
+pub const KIND_LIMIT_SHELL: str = "shell"
+/// The kind limit of mcp steps.
+pub const KIND_LIMIT_MCP: str = "mcp"
+/// The kind limit of api and decision-model steps.
+pub const KIND_LIMIT_API: str = "api"
+/// The kind limit of script and script-gate steps.
+pub const KIND_LIMIT_SCRIPT: str = "script"
+
+/// The kind limits, in Go's order, Go's KindLimitKeys.
+pub fn kind_limit_keys() -> Vec<str> {
+    [KIND_LIMIT_AGENT, KIND_LIMIT_SHELL, KIND_LIMIT_MCP, KIND_LIMIT_API, KIND_LIMIT_SCRIPT]
+}
+
+/// The kind limits when nothing overrides them, Go's DefaultKindLimits: 30
+/// agents, 10 shells per CPU, 50 MCP calls, 50 API calls and 4 script steps
+/// per CPU, counting at least one CPU.
+pub fn default_kind_limits(cpus: i64) -> Map<str, i64> {
+    let n = if cpus < 1 { 1 } else { cpus }
+    let out = Map.new<str, i64>()
+    out.insert(KIND_LIMIT_AGENT.clone(), 30)
+    out.insert(KIND_LIMIT_SHELL.clone(), n * 10)
+    out.insert(KIND_LIMIT_MCP.clone(), 50)
+    out.insert(KIND_LIMIT_API.clone(), 50)
+    out.insert(KIND_LIMIT_SCRIPT.clone(), n * 4)
+    out
+}
+
+/// The kind limit a step counts against, Go's KindLimit, or "" for one that
+/// takes no slot: a human step, or a looprail step, whose own steps count. A
+/// decision-model step is an API call to its provider.
+pub fn Step.kind_limit(s: Step) -> str {
+    let k = s.kind
+    if k == KIND_AGENT || k == KIND_AGENT_GATE {
+        return KIND_LIMIT_AGENT
+    }
+    if k == KIND_SHELL || k == KIND_SHELL_GATE {
+        return KIND_LIMIT_SHELL
+    }
+    if k == KIND_MCP {
+        return KIND_LIMIT_MCP
+    }
+    if k == KIND_API || k == KIND_DECISION_MODEL {
+        return KIND_LIMIT_API
+    }
+    if k == KIND_SCRIPT || k == KIND_SCRIPT_GATE {
+        return KIND_LIMIT_SCRIPT
+    }
+    ""
+}
+
+/// A --kind-limit argument, kind=N, as its kind and N, Go's ParseKindLimit.
+pub fn parse_kind_limit(arg: str) -> (str, i64) fails { LimitError } {
+    let found = try arg.find("=")
+    let .Ok(eq) = found else {
+        fail LimitError { message: "--kind-limit $arg: write it as kind=N, such as agent=10" }
+    }
+    let key = arg[..eq].clone()
+    let value = arg[eq + 1..].clone()
+    if !kind_limit_keys().contains(key) {
+        fail LimitError { message: "--kind-limit $arg: ${go_quote(key)} is not a kind limit; use one of ${std.text.join(kind_limit_keys(), ", ")}" }
+    }
+    let .Some(n) = count_of(value) else {
+        fail LimitError { message: "--kind-limit $arg: ${go_quote(value)} is not a whole number of at least 1" }
+    }
+    (key, n)
+}
+
+/// Tells whether the step starts a process that may use a temp folder of the
+/// run, Go's StartsProcess: its shell commands, its harness, its MCP server
+/// or the command of its external runtime.
+pub fn Step.starts_process(s: Step) -> bool {
+    let k = s.kind
+    if k == KIND_SHELL || k == KIND_SHELL_GATE || k == KIND_AGENT || k == KIND_AGENT_GATE || k == KIND_MCP {
+        return true
+    }
+    if k == KIND_SCRIPT || k == KIND_SCRIPT_GATE {
+        return !builtin_runtime(s.runtime)
+    }
+    false
+}
