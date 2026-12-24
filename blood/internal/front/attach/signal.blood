@@ -18,7 +18,8 @@ priv fn signal_reply(id: str, target: str, failure: bool, message: str) -> str {
 /// run signal could not reach, or that did not answer before the deadline,
 /// a time of std.sys.Clock.now, 0 for none.
 pub fn signal(dir: str, mode: str, target: str, failure: bool, message: str, deadline: u64) -> looprail.run.engine.SignalAnswer
-    needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, http.Client }
+    fails { Error, std.tasks.Cancelled } {
     let parsed = try looprail.run.engine.parse_signal(target, failure, message)
     if parsed is .Err(e) { return looprail.run.engine.refuse_signal(e.text) }
     if !looprail.run.rundir.running(dir) {

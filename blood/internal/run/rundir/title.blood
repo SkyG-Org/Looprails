@@ -248,7 +248,7 @@ pub fn nested_run(dir: str, name: str) -> str needs { std.sys.Fs } fails { Error
 }
 
 /// The index of the step named name, None for none.
-fn step_index(steps: Vec<StepState>, name: str) -> Option<u64> {
+fn step_index(steps: Vec<looprail.run.engine.StepState>, name: str) -> Option<u64> {
     for i in 0..steps.len() {
         if steps[i].name == name { return .Some(i) }
     }
@@ -400,7 +400,7 @@ priv fn visit_item_runs(dir: str, st: State, prefix: str) -> Vec<ItemWork> needs
 
 /// The status of item i of the for_each step s, whose run started: running
 /// when its record holds none yet.
-fn item_status(s: StepState, i: i64) -> str {
+fn item_status(s: looprail.run.engine.StepState, i: i64) -> str {
     for it in s.items {
         if it.index == i { return it.status.clone() }
     }

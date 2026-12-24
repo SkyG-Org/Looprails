@@ -1,0 +1,449 @@
+namespace looprail.run.rundir
+
+// state.json as its JSON reads and writes it, member for member in Go's
+// order, and the values it carries between the engine's types, which hold
+// spec/schema's Value, and std.json's, which the file is read and written
+// with. The engine's StepState and ItemState derive no std.Json and hold
+// fields Go marks json:"-", so a step is written and read through StepWire
+// and ItemWire, which keep Go's JSON. A run's --sets are written as Go
+// writes a spec.Sets: each AgentSet's fields by their Go names, null where
+// one is unset.
+
+/// state.json as its JSON reads and writes it, member for member in Go's
+/// order: Go writes null for inputs and steps when it has none, and omits
+/// wait_ms at 0.
+@derive(std.Json)
+priv struct Wire {
+    @std.Json(rename: "loop") looprail: str = ""
+    @std.Json(omit_empty) file: str = ""
+    @std.Json(omit_empty) project: str = ""
+    hash: str = ""
+    inputs: Option<Map<str, std.json.Value>> = .None
+    @std.Json(omit_empty) sets: Map<str, AgentSetWire> = Map.new<str, AgentSetWire>()
+    started: str = looprail.protocol.events.ZERO_TIME
+    @std.Json(omit_empty) finished: Option<str> = .None
+    @std.Json(omit_empty) exit: Option<i64> = .None
+    @std.Json(omit_empty) end: str = ""
+    @std.Json(omit_empty) pause: str = ""
+    steps: Option<Vec<StepWire>> = .None
+    @std.Json(omit_empty) changes: Option<looprail.protocol.events.Changes> = .None
+    @std.Json(omit_empty) limits: Map<str, looprail.protocol.events.Limit> = Map.new<str, looprail.protocol.events.Limit>()
+    @std.Json(omit_empty) each: Map<str, Vec<std.json.Value>> = Map.new<str, Vec<std.json.Value>>()
+    @std.Json(omit_empty) title: str = ""
+    @std.Json(omit_empty) title_by: str = ""
+    @std.Json(omit_empty) operator: Option<OperatorState> = .None
+    @std.Json(omit_empty) state: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    @std.Json(omit_empty) outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    @std.Json(omit_empty) needs_person: Option<NeedsPerson> = .None
+    @std.Json(omit_empty) wait_ms: Option<i64> = .None
+}
+
+/// One --set as Go's json.Marshal writes a spec.AgentSet, which names no
+/// JSON keys: each field by its Go name, null where it is unset.
+@derive(std.Json)
+priv struct AgentSetWire {
+    @std.Json(rename: "Command") command: Option<Vec<str>> = .None
+    @std.Json(rename: "Model") model: Option<str> = .None
+    @std.Json(rename: "IdleLimit") idle_limit: Option<str> = .None
+    @std.Json(rename: "Env") env: Option<Map<str, str>> = .None
+    @std.Json(rename: "Provider") provider: Option<str> = .None
+    @std.Json(rename: "LLM") llm: Option<i64> = .None
+    @std.Json(rename: "Config") config: Option<Map<str, str>> = .None
+}
+
+/// One item of a for_each step as state.json holds the engine's ItemState.
+@derive(std.Json)
+struct ItemWire {
+    index: i64 = 0
+    status: str = ""
+    @std.Json(omit_empty) outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    @std.Json(omit_empty) error: str = ""
+    @std.Json(omit_empty) outcome: str = ""
+}
+
+/// One step as state.json holds the engine's StepState: an integer Go omits
+/// at zero is an Option, None for 0, and the fields Go marks json:"-" are
+/// left out.
+@derive(std.Json)
+priv struct StepWire {
+    name: str = ""
+    kind: str = ""
+    status: str = ""
+    loops: i64 = 0
+    accepted: bool = false
+    @std.Json(omit_empty) outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    @std.Json(omit_empty) entries: Vec<std.json.Value> = []
+    @std.Json(omit_empty) items: Vec<ItemWire> = []
+    @std.Json(omit_empty) error: str = ""
+    @std.Json(omit_empty) outcome: str = ""
+    @std.Json(omit_empty) usage: Option<std.json.Value> = .None
+    @std.Json(omit_empty) returns: Option<i64> = .None
+    @std.Json(omit_empty) failover: str = ""
+    @std.Json(omit_empty) retry: Option<i64> = .None
+    @std.Json(omit_empty) feedback: str = ""
+    @std.Json(omit_empty) started: Option<str> = .None
+    @std.Json(omit_empty) finished: Option<str> = .None
+    @std.Json(omit_empty) model: str = ""
+    @std.Json(omit_empty) brief: str = ""
+    @std.Json(omit_empty) input: str = ""
+    @std.Json(omit_empty) output: str = ""
+    @std.Json(omit_empty) runtime: str = ""
+    @std.Json(omit_empty) tokens: Option<looprail.protocol.events.Tokens> = .None
+    @std.Json(omit_empty) changes: Option<looprail.protocol.events.Changes> = .None
+    @std.Json(omit_empty) files: Option<looprail.protocol.events.Files> = .None
+    @std.Json(omit_empty) waiting: str = ""
+    @std.Json(omit_empty) session: str = ""
+}
+
+/// n, None for 0, as Go's omitempty leaves out 0.
+fn some_nonzero(n: i64) -> Option<i64> {
+    if n == 0 { .None } else { .Some(n) }
+}
+
+/// A map of values as state.json writes it, empty for None.
+fn json_map(m: Option<Map<str, looprail.spec.schema.Value>>) -> Map<str, std.json.Value> {
+    let out = Map.new<str, std.json.Value>()
+    let .Some(fields) = m else { return out }
+    for k in looprail.spec.schema.sorted_keys(fields) {
+        if fields.get_view(k) is .Some(v) {
+            out.insert(k.clone(), to_json(v.to_owned()))
+        }
+    }
+    out
+}
+
+/// A map of values as the engine holds it, None for none, as Go's json
+/// leaves a map it read no member of nil.
+fn schema_map(m: Map<str, std.json.Value>, plain: bool) -> Option<Map<str, looprail.spec.schema.Value>> {
+    if m.len() == 0 { return .None }
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    for k in m.keys_view() {
+        if m.get_view(k) is .Some(v) {
+            out.insert(k.clone(), from_json(v.to_owned(), plain))
+        }
+    }
+    .Some(out)
+}
+
+/// it as state.json and checkpoint.json hold it.
+fn item_wire(it: looprail.run.engine.ItemState) -> ItemWire {
+    ItemWire { index: it.index, status: it.status.clone(), outputs: json_map(it.outputs), error: it.error.clone(), outcome: it.outcome.clone() }
+}
+
+/// The engine's ItemState an item of state.json or checkpoint.json reads
+/// as, its numbers as from_json makes them with plain.
+fn item_of_wire(it: ItemWire, plain: bool) -> looprail.run.engine.ItemState {
+    looprail.run.engine.ItemState { index: it.index, status: it.status.clone(), outputs: schema_map(it.outputs, plain), error: it.error.clone(), outcome: it.outcome.clone() }
+}
+
+/// s as state.json holds it.
+priv fn step_wire(s: looprail.run.engine.StepState) -> StepWire {
+    let items: Vec<ItemWire> = []
+    for it in s.items { items.push(item_wire(it)) }
+    let entries: Vec<std.json.Value> = []
+    if s.entries is .Some(es) {
+        for e in es { entries.push(to_json(e)) }
+    }
+    StepWire {
+        name: s.name.clone(), kind: s.kind.clone(), status: s.status.clone(), loops: s.loops, accepted: s.accepted,
+        outputs: json_map(s.outputs), entries, items, error: s.error.clone(), outcome: s.outcome.clone(),
+        usage: if s.usage is .Some(u) { .Some(to_json(u)) } else { .None }, returns: some_nonzero(s.returns),
+        failover: s.failover.clone(), retry: some_nonzero(s.retry), feedback: s.feedback.clone(), started: s.started.clone(),
+        finished: s.finished.clone(), model: s.model.clone(), brief: s.brief.clone(), input: s.input.clone(), output: s.output.clone(),
+        runtime: s.runtime.clone(), tokens: s.tokens, changes: s.changes, files: s.files.clone(), waiting: s.waiting.clone(),
+        session: s.session.clone(),
+    }
+}
+
+/// The engine's StepState a step of state.json reads as. Its numbers are
+/// floats, as Go's json.Unmarshal reads them into an any.
+priv fn step_of_wire(w: StepWire) -> looprail.run.engine.StepState {
+    let items: Vec<looprail.run.engine.ItemState> = []
+    for it in w.items { items.push(item_of_wire(it, true)) }
+    let entries: Option<Vec<looprail.spec.schema.Value>> = .None
+    if !w.entries.is_empty() {
+        let es: Vec<looprail.spec.schema.Value> = []
+        for e in w.entries { es.push(from_json(e, true)) }
+        entries = .Some(es)
+    }
+    looprail.run.engine.StepState {
+        name: w.name.clone(), kind: w.kind.clone(), status: w.status.clone(), loops: w.loops, accepted: w.accepted,
+        outputs: schema_map(w.outputs, true), entries, items, error: w.error.clone(), outcome: w.outcome.clone(),
+        usage: if w.usage is .Some(u) { .Some(from_json(u, true)) } else { .None }, returns: w.returns ?? 0,
+        failover: w.failover.clone(), retry: w.retry ?? 0, feedback: w.feedback.clone(), started: w.started.clone(),
+        finished: w.finished.clone(), model: w.model.clone(), brief: w.brief.clone(), input: w.input.clone(), output: w.output.clone(),
+        runtime: w.runtime.clone(), tokens: w.tokens, changes: w.changes, files: w.files.clone(), waiting: w.waiting.clone(),
+        session: w.session.clone(),
+    }
+}
+
+/// The run's sets as state.json writes them, sorted by their step, as Go's
+/// json.Marshal writes a map.
+priv fn sets_wire(s: looprail.spec.Sets) -> Map<str, AgentSetWire> {
+    let names: Vec<str> = []
+    for k in s.items.keys_view() { names.push(k.clone()) }
+    names.sort()
+    let out = Map.new<str, AgentSetWire>()
+    for k in names {
+        let a = s.of(k)
+        out.insert(k.clone(), AgentSetWire {
+            command: a.command.clone(), model: a.model.clone(), idle_limit: a.idle_limit.clone(), env: a.env.clone(),
+            provider: a.provider.clone(), llm: a.llm, config: a.config.clone(),
+        })
+    }
+    out
+}
+
+/// The run's sets state.json holds.
+priv fn sets_of_wire(m: Map<str, AgentSetWire>) -> looprail.spec.Sets {
+    let out = looprail.spec.Sets {}
+    for k in m.keys_view() {
+        if m.get_view(k) is .Some(w) {
+            let a = w.to_owned()
+            out.items.insert(k.clone(), looprail.spec.AgentSet {
+                command: a.command.clone(), model: a.model.clone(), idle_limit: a.idle_limit.clone(), env: a.env.clone(),
+                provider: a.provider.clone(), llm: a.llm, config: a.config.clone(),
+            })
+        }
+    }
+    out
+}
+
+/// st as state.json writes it.
+priv fn wire_of(st: State) -> Wire {
+    let steps: Vec<StepWire> = []
+    for s in st.steps { steps.push(step_wire(s)) }
+    Wire {
+        looprail: st.looprail.clone(), file: st.file.clone(), project: st.project.clone(), hash: st.hash.clone(),
+        inputs: .Some(st.inputs.clone()), sets: sets_wire(st.sets), started: st.started.clone(), finished: st.finished.clone(),
+        exit: st.exit, end: st.end.clone(), pause: st.pause.clone(), steps: .Some(steps), changes: st.changes,
+        limits: st.limits.clone(), each: st.each.clone(), title: st.title.clone(), title_by: st.title_by.clone(),
+        operator: st.operator.clone(), state: st.state.clone(), outputs: st.outputs.clone(),
+        needs_person: st.needs_person.clone(), wait_ms: some_nonzero(st.wait_ms),
+    }
+}
+
+/// The State w reads as.
+priv fn state_of(move w: Wire) -> State {
+    let Wire {
+        looprail, file, project, hash, inputs, sets, started, finished, exit, end, pause, steps, changes, limits, each,
+        title, title_by, operator, state, outputs, needs_person, wait_ms,
+    } = move w
+    let read: Vec<looprail.run.engine.StepState> = []
+    if steps is .Some(ss) {
+        for s in ss { read.push(step_of_wire(s)) }
+    }
+    State {
+        looprail, file, project, hash, inputs: inputs ?? Map.new<str, std.json.Value>(), sets: sets_of_wire(sets), started, finished,
+        exit, end, pause, steps: read, changes, limits, each, title, title_by, operator, state, outputs, needs_person,
+        wait_ms: wait_ms ?? 0,
+    }
+}
+
+/// st as state.json holds it: indented JSON and a newline.
+fn state_bytes(st: State) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(wire_of(st), std.json.PrettyOptions {}, mut out)
+    out.push_str("\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The State the text of a state.json reads as, or the decoder's error.
+fn decode_state(text: str) -> State fails { std.json.Bad } {
+    let w = std.json.decode<Wire>(text)?
+    state_of(move w)
+}
+
+/// A number of spec/schema as state.json writes it: a whole number as
+/// written, a float as Go's encoder writes it, and null for a float JSON
+/// cannot hold, where Go's encoder fails: write_state and write_checkpoint
+/// fail on one first, as Go's do, and a record's data writes the null.
+priv fn json_number(v: looprail.spec.schema.Value) -> std.json.Value {
+    match v {
+        .Int(i) => .Number { value: std.json.Number { text: "$i" } },
+        .Float(f) => {
+            if f != f || f - f != 0.0 { return .Null }
+            .Number { value: std.json.Number { text: looprail.gostd.format_json_float(f) } }
+        },
+        .Number(text) => .Number { value: std.json.Number { text: text.clone() } },
+        _ => .Null,
+    }
+}
+
+/// The first number of v that JSON cannot hold, named as Go's encoder names
+/// it, NaN, +Inf or -Inf, None when it holds none. It walks with a stack of
+/// its own, as a value may nest 10000 levels.
+priv fn unsupported_in(v: looprail.spec.schema.Value) -> Option<str> {
+    let todo: Vec<looprail.spec.schema.Value> = [v.clone()]
+    while !todo.is_empty() {
+        let next = todo.pop() ?? .Null
+        if next is .Float(f) {
+            if f != f { return .Some("NaN") }
+            if f - f != 0.0 { return .Some(if f > 0.0 { "+Inf" } else { "-Inf" }) }
+        } else if next is .List(_) | .Object(_) {
+            let (kids, _names) = looprail.spec.schema.children_of(move next)
+            for k in kids { todo.push(k.clone()) }
+        }
+    }
+    .None
+}
+
+/// Fails as Go's json.Marshal does when a value of m is a number JSON
+/// cannot hold, so no file is written with null in its place.
+fn check_finite(m: Option<Map<str, looprail.spec.schema.Value>>) fails { Error } {
+    let .Some(fields) = m else { return }
+    for k in fields.keys_view() {
+        if fields.get_view(k) is .Some(v) && unsupported_in(v.to_owned()) is .Some(what) {
+            fail err_of("json: unsupported value: $what")
+        }
+    }
+}
+
+/// check_finite over the values of one step: its outputs, its entries and
+/// the outputs of its items.
+fn check_step_finite(outputs: Option<Map<str, looprail.spec.schema.Value>>, entries: Option<Vec<looprail.spec.schema.Value>>, items: Vec<looprail.run.engine.ItemState>) fails { Error } {
+    check_finite(outputs)?
+    if entries is .Some(es) {
+        for e in es {
+            if unsupported_in(e) is .Some(what) { fail err_of("json: unsupported value: $what") }
+        }
+    }
+    for it in items { check_finite(it.outputs)? }
+}
+
+/// Fails as Go's json.Marshal does when st holds a number JSON cannot hold.
+fn check_state_finite(st: State) fails { Error } {
+    for s in st.steps {
+        check_step_finite(s.outputs, s.entries, s.items)?
+        if s.usage is .Some(u) && unsupported_in(u) is .Some(what) { fail err_of("json: unsupported value: $what") }
+    }
+}
+
+/// The containers to_json is inside, innermost last: the children each has
+/// left, reversed, an object's keys reversed beside them, and the keys and
+/// values it has made.
+priv struct Making {
+    todo: Vec<Vec<looprail.spec.schema.Value>>
+    names: Vec<Vec<str>>
+    object: Vec<bool>
+    made_keys: Vec<Vec<str>>
+    made: Vec<Vec<std.json.Value>>
+}
+
+/// A value of spec/schema as std.json's, each object's members in the
+/// order of their names, as Go's json.Marshal writes a map, and hide run
+/// over each string and key, as Go's hideIn does, the members then in the
+/// order of their hidden names. It walks with stacks of
+/// its own, as a value may nest 10000 levels.
+fn hidden_json(v: looprail.spec.schema.Value, hide: looprail.run.logs.Hide) -> std.json.Value {
+    let hides = hide.hides()
+    let m = Making { todo: [], names: [], object: [], made_keys: [], made: [] }
+    let pending: Vec<looprail.spec.schema.Value> = [v.clone()]
+    let pending_key = ""
+    loop {
+        if !pending.is_empty() {
+            let next = pending.pop() ?? .Null
+            let is_object = next is .Object(_)
+            if next is .List(_) | .Object(_) {
+                let (kids, names) = looprail.spec.schema.children_of(move next)
+                m.todo.push(kids)
+                m.names.push(names)
+                m.object.push(is_object)
+                m.made_keys.push([pending_key.clone()])
+                m.made.push([])
+                pending_key = ""
+                continue
+            }
+            let leaf = match next {
+                .Null => std.json.Value.Null,
+                .Bool(b) => std.json.Value.Bool { value: b },
+                .Str(s) => std.json.Value.Str { value: if hides { hide.apply(s) } else { s.clone() } },
+                _ => json_number(next),
+            }
+            if m.todo.is_empty() { return leaf }
+            let n = m.todo.len()
+            m.made_keys[n - 1].push(pending_key.clone())
+            m.made[n - 1].push(leaf)
+            pending_key = ""
+            continue
+        }
+        let n = m.todo.len()
+        if !m.todo[n - 1].is_empty() {
+            let kid = m.todo[n - 1].pop() ?? .Null
+            let key = if m.object[n - 1] { m.names[n - 1].pop() ?? "" } else { "" }
+            pending_key = if hides { hide.apply(key) } else { key }
+            pending.push(kid)
+            continue
+        }
+        // The innermost container has no child left: close it.
+        let keys = m.made_keys.pop() ?? [""]
+        let values = m.made.pop() ?? []
+        let object = m.object.pop() ?? false
+        m.todo.truncate(n - 1)
+        m.names.truncate(n - 1)
+        let own_key = keys[0].clone()
+        let done = if object {
+            // The members go in the order of their names once hidden, as Go
+            // sorts the map hideIn makes.
+            let order: Vec<u64> = []
+            for i in 0..values.len() { order.push(i) }
+            if hides {
+                order.sort_by { (a: u64, b: u64) -> std.Ordering => keys[a + 1].cmp(keys[b + 1]) }
+            }
+            let ks = std.buf.new<str>()
+            let vs = std.buf.new<std.json.Value>()
+            for i in order {
+                ks.push(keys[i + 1].clone())
+                vs.push(values[i].clone())
+            }
+            std.json.Value.Object { keys: ks, values: vs }
+        } else {
+            let vs = std.buf.new<std.json.Value>()
+            for x in values { vs.push(x.clone()) }
+            std.json.Value.List { items: vs }
+        }
+        if m.todo.is_empty() { return done }
+        let p = m.todo.len()
+        m.made_keys[p - 1].push(own_key)
+        m.made[p - 1].push(done)
+    }
+    .Null
+}
+
+/// A value of spec/schema as std.json's, as hidden_json writes it with
+/// nothing hidden.
+fn to_json(v: looprail.spec.schema.Value) -> std.json.Value {
+    hidden_json(v, looprail.run.logs.Hide {})
+}
+
+/// A std.json value as spec/schema's. With plain each number is a float,
+/// as Go's json.Unmarshal reads one into an any; otherwise it is a whole
+/// number when it is one as written and fits 64 bits, and a float else, as
+/// Go's spec.Normalize makes a json.Number. The last of a repeated key
+/// wins, as in Go's map. It recurses: a value std.json read nests at most
+/// 128 levels.
+fn from_json(v: std.json.Value, plain: bool) -> looprail.spec.schema.Value {
+    match v {
+        .Null => .Null,
+        .Bool { value } => .Bool(value),
+        .Number { value } => {
+            let n = looprail.spec.schema.numbers(.Number(value.text.clone()))
+            if !plain { return n }
+            match n {
+                .Int(i) => .Float(i.to_f64()),
+                _ => n,
+            }
+        },
+        .Str { value } => .Str(value.clone()),
+        .List { items } => {
+            let out: Vec<looprail.spec.schema.Value> = []
+            for i in 0..items.len() { out.push(from_json(items[i], plain)) }
+            .List(out)
+        },
+        .Object { keys, values } => {
+            let out = Map.new<str, looprail.spec.schema.Value>()
+            for i in 0..keys.len() { out.insert(keys[i].clone(), from_json(values[i], plain)) }
+            .Object(out)
+        },
+    }
+}

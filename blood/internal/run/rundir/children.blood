@@ -5,7 +5,6 @@ namespace looprail.run.rundir
 /// its steps show under in the run, as code[0]/, and that prefix with the
 /// loop of each looprail step in it, as code@2[0]/, which the step events'
 /// loop_path has.
-@derive(std.Eq)
 pub struct ChildRun {
     /// The run's record.
     pub state: State = State {}

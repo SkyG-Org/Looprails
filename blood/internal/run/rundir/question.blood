@@ -42,7 +42,7 @@ pub fn Question.agent_question(q: Question) -> Option<AgentQuestion> {
 
 /// The kind of a typed question, text when it names none.
 pub fn kind_of(kind: str) -> str {
-    if kind.is_empty() { QUESTION_TEXT } else { kind.clone() }
+    if kind.is_empty() { looprail.run.engine.QUESTION_TEXT } else { kind.clone() }
 }
 
 /// How each kind of typed question is answered, "" for a kind of no known
@@ -83,7 +83,7 @@ pub fn AgentQuestion.lines(q: AgentQuestion) -> Vec<str> {
             out.push(line)
         }
     }
-    if kind == QUESTION_FORM {
+    if kind == looprail.run.engine.QUESTION_FORM {
         for l in form_lines(q.schema) {
             out.push(l.clone())
         }
@@ -139,8 +139,8 @@ fn answer_head(run: str, id: str) -> str {
 /// question, an agent's or a human step's, and "" for any other question.
 pub fn answer_command(run: str, id: str, kind: str, choices: Vec<str>) -> str {
     let cmd = answer_head(run, id)
-    if kind == QUESTION_MULTI_CHOICE { return "$cmd --value '[\"<option id>\", ...]'" }
-    if kind == QUESTION_FORM { return "$cmd --value '{\"<field>\": <value>, ...}'" }
+    if kind == looprail.run.engine.QUESTION_MULTI_CHOICE { return "$cmd --value '[\"<option id>\", ...]'" }
+    if kind == looprail.run.engine.QUESTION_FORM { return "$cmd --value '{\"<field>\": <value>, ...}'" }
     if choices.is_empty() { return "$cmd --text <answer>" }
     "$cmd <${std.text.join(choices, " | ")}> [text]"
 }
@@ -186,7 +186,7 @@ pub fn decline_command(run: str, id: str) -> str {
 /// no answer of the kind.
 pub fn proposal_command(run: str, id: str, kind: str, p: Option<looprail.protocol.events.Proposal>) -> str {
     let .Some(prop) = p else { return "" }
-    if prop.value.is_none() && (prop.text.is_empty() || kind_of(kind) != QUESTION_TEXT) { return "" }
+    if prop.value.is_none() && (prop.text.is_empty() || kind_of(kind) != looprail.run.engine.QUESTION_TEXT) { return "" }
     let cmd = answer_head(run, id)
     if prop.value is .Some(v) { cmd.push(" --value ${shell_word(json_text(v))}") }
     if !prop.text.is_empty() { cmd.push(" --text ${shell_word(prop.text)}") }

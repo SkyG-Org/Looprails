@@ -10,7 +10,7 @@ priv fn write_question(r: Record, id: str, step: str, ask: str) needs { std.sys.
 }
 
 /// The run's activity, or none when it cannot be read.
-priv fn activity_or_empty(dir: str) -> Activity needs { std.sys.Fs } {
+fn activity_or_empty(dir: str) -> Activity needs { std.sys.Fs } {
     let got = try read_activity(dir)
     match move got {
         .Ok(a) => a,

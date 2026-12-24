@@ -94,7 +94,7 @@ fn row(mut w: str, widths: [u64; 3], cells: [str; 5]) {
 
 /// Whether a step runs, and each that runs but a looprail step is a wait
 /// step.
-fn only_waits(steps: Vec<StepState>) -> bool {
+fn only_waits(steps: Vec<looprail.run.engine.StepState>) -> bool {
     let running = false
     for s in steps {
         if s.status != looprail.spec.RUNNING || s.kind == looprail.spec.KIND_LOOPRAIL { continue }
@@ -105,7 +105,7 @@ fn only_waits(steps: Vec<StepState>) -> bool {
 }
 
 /// The status the step list shows of s.
-fn step_status(s: StepState) -> str {
+fn step_status(s: looprail.run.engine.StepState) -> str {
     if s.status == looprail.spec.RUNNING && s.kind == looprail.spec.KIND_WAIT { return WAITING }
     status_text(s.status)
 }
@@ -119,13 +119,13 @@ fn status_text(status: str) -> str {
 
 /// Whether a gate accepted, as the step list writes it: - for a step that
 /// is no gate.
-fn accepted(s: StepState) -> str {
+fn accepted(s: looprail.run.engine.StepState) -> str {
     if !looprail.spec.is_gate(s.kind) { return "-" }
     if s.accepted { "yes" } else { "no" }
 }
 
 /// The lines the step list writes under a step.
-fn notes(s: StepState) -> Vec<str> {
+fn notes(s: looprail.run.engine.StepState) -> Vec<str> {
     let out: Vec<str> = []
     if !s.error.is_empty() { out.push("error: ${looprail.text.first_line(s.error)}") }
     if s.outcome == looprail.spec.OUTCOME_LIMITED {
@@ -136,7 +136,7 @@ fn notes(s: StepState) -> Vec<str> {
     } else if s.outcome == looprail.spec.OUTCOME_REJECTED {
         out.push("outcome: rejected (its verdict or exit was not accepted; not a crash)")
     }
-    if s.usage is .Some(u) { out.push("usage (a lower bound): ${json_text(u)}") }
+    if s.usage is .Some(u) { out.push("usage (a lower bound): ${looprail.spec.schema.json_text(u)}") }
     if !s.failover.is_empty() { out.push("failover: ${s.failover}") }
     if !s.session.is_empty() { out.push("session: ${s.session}") }
     if !s.items.is_empty() {
@@ -150,11 +150,12 @@ fn notes(s: StepState) -> Vec<str> {
         }
         out.push("items: ${std.text.join(parts, ", ")}")
     }
-    if s.kind == looprail.spec.KIND_HUMAN && s.outputs.get_view("answer") is .Some(answer) {
-        if answer.to_owned() is .Str(text) {
+    let outputs = s.outputs.clone() ?? Map.new<str, looprail.spec.schema.Value>()
+    if s.kind == looprail.spec.KIND_HUMAN && outputs.get_cloned("answer") is .Some(answer) {
+        if answer is .Str(text) {
             out.push("answer: ${looprail.gostd.quote(text)}")
         } else {
-            out.push("answer: ${json_text(answer.to_owned())}")
+            out.push("answer: ${looprail.spec.schema.json_text(answer)}")
         }
     }
     out
@@ -163,7 +164,7 @@ fn notes(s: StepState) -> Vec<str> {
 /// The line under the step list: how many steps passed, failed, were
 /// skipped, run, wait and did not run, with the names of all but those
 /// that passed.
-fn summary(steps: Vec<StepState>) -> str {
+fn summary(steps: Vec<looprail.run.engine.StepState>) -> str {
     let parts: Vec<str> = []
     let order: Vec<str> = [looprail.spec.PASSED, looprail.spec.FAILED, looprail.spec.SKIPPED, looprail.spec.RUNNING, WAITING, looprail.spec.PENDING]
     for status in order {

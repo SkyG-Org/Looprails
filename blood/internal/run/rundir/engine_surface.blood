@@ -1,142 +1,19 @@
 namespace looprail.run.rundir
 
-// SURFACE of looprail.run.engine's EN2 and EN4 batches (engine.go, gate.go
-// and operator.go), which are not ported yet. The run folder's record holds
-// four of their types, as state.json and the step records write them:
-// StepState and ItemState of engine.go, StatusUpdate of operator.go, and the
-// fields of engine.go's Event that a step record holds. Their JSON is Go's,
-// member for member, in Go's order. PAUSING and PAUSED are gate.go's, and the
-// QUESTION_ kinds engine.go's.
+// SURFACE of looprail.run.engine's EN3 and EN4 batches, which are not ported
+// yet: run.go's RelTo, and the types of operator.go, checkpoint.go and
+// gate.go that the run folder's records hold. Each keeps Go's fields, and
+// the records they write keep Go's JSON, member for member, in Go's order.
 //
-// When EN2 lands: EN2's StepState and ItemState derive no std.Json, hold
-// spec/schema's Value and the fields Go marks json:"-", so keep these two as
-// private wire types of state.json, converting from and to EN2's, with their
-// JSON as it is here, as a run folder Go wrote is read through them. Read
-// Record.changed's each from EN2's steps, replace StepEvent with EN2's Event
-// and the QUESTION_ kinds with its own. StatusUpdate, PAUSING and PAUSED wait
-// for EN4. Then run this package's tests.
-
-/// One item of a for_each step: Go's engine.ItemState, as state.json holds
-/// it.
-@derive(std.Json, std.Eq)
-pub struct ItemState {
-    /// The item's index, from 0.
-    pub index: i64 = 0
-    /// pending, running, passed, failed or skipped.
-    pub status: str = ""
-    /// What the item wrote.
-    @std.Json(omit_empty) pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
-    /// Why the item failed.
-    @std.Json(omit_empty) pub error: str = ""
-    /// limited, rejected or timed_out.
-    @std.Json(omit_empty) pub outcome: str = ""
-}
-
-/// The engine's record of one step, Go's engine.StepState, as state.json
-/// holds it. An integer Go omits at zero is an Option, None for 0.
-@derive(std.Json, std.Eq)
-pub struct StepState {
-    /// The step's name.
-    pub name: str = ""
-    /// The step's kind.
-    pub kind: str = ""
-    /// pending, running, passed, failed or skipped.
-    pub status: str = ""
-    /// How many times the step has run.
-    pub loops: i64 = 0
-    /// Whether a gate accepted.
-    pub accepted: bool = false
-    /// What the step wrote.
-    @std.Json(omit_empty) pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
-    /// A for_each step's outputs: one per item.
-    @std.Json(omit_empty) pub entries: Vec<std.json.Value> = []
-    /// A for_each step's items.
-    @std.Json(omit_empty) pub items: Vec<ItemState> = []
-    /// Why the step failed.
-    @std.Json(omit_empty) pub error: str = ""
-    /// limited, rejected or timed_out.
-    @std.Json(omit_empty) pub outcome: str = ""
-    /// What the harness reported, a lower bound.
-    @std.Json(omit_empty) pub usage: Option<std.json.Value> = .None
-    /// How often on_fail sent this step back; None for 0.
-    @std.Json(omit_empty) pub returns: Option<i64> = .None
-    /// How a failure was handled when on_fail did not apply.
-    @std.Json(omit_empty) pub failover: str = ""
-    /// The retries a person asked for in the current loop; None for 0.
-    @std.Json(omit_empty) pub retry: Option<i64> = .None
-    /// What the latest retry's person said.
-    @std.Json(omit_empty) pub feedback: str = ""
-    /// When the step's current run started, RFC 3339.
-    @std.Json(omit_empty) pub started: Option<str> = .None
-    /// When it ended, RFC 3339.
-    @std.Json(omit_empty) pub finished: Option<str> = .None
-    /// The harness and model of an agent step.
-    @std.Json(omit_empty) pub model: str = ""
-    /// The absolute path of an agent step's brief.
-    @std.Json(omit_empty) pub brief: str = ""
-    /// One line on what the step is given.
-    @std.Json(omit_empty) pub input: str = ""
-    /// One line on what the step produced.
-    @std.Json(omit_empty) pub output: str = ""
-    /// The runtime a script step runs on.
-    @std.Json(omit_empty) pub runtime: str = ""
-    /// What the step's agents spent.
-    @std.Json(omit_empty) pub tokens: Option<looprail.protocol.events.Tokens> = .None
-    /// What the step's agents changed and read.
-    @std.Json(omit_empty) pub changes: Option<looprail.protocol.events.Changes> = .None
-    /// What the step's agents read and edited and its commands.
-    @std.Json(omit_empty) pub files: Option<looprail.protocol.events.Files> = .None
-    /// What a running agent step waits for.
-    @std.Json(omit_empty) pub waiting: str = ""
-    /// Why the step's named agent got a new session.
-    @std.Json(omit_empty) pub session: str = ""
-}
-
-/// One change of a step's state, or of one of its items when item is set:
-/// the fields of Go's engine.Event that the step record holds. A time is
-/// RFC 3339 text.
-pub struct StepEvent {
-    /// The step.
-    pub step: str = ""
-    /// The step's kind.
-    pub kind: str = ""
-    /// Its status.
-    pub status: str = ""
-    /// How many times it has run.
-    pub loops: i64 = 0
-    /// Whether a gate accepted.
-    pub accepted: bool = false
-    /// Why it failed.
-    pub error: str = ""
-    /// limited, rejected or timed_out.
-    pub outcome: str = ""
-    /// The for_each item.
-    pub item: Option<i64> = .None
-    /// When it started.
-    pub started: Option<str> = .None
-    /// When it ended.
-    pub finished: Option<str> = .None
-    /// The harness and model.
-    pub model: str = ""
-    /// The brief's path.
-    pub brief: str = ""
-    /// What it is given.
-    pub input: str = ""
-    /// What it produced.
-    pub output: str = ""
-    /// What its agents spent.
-    pub tokens: Option<looprail.protocol.events.Tokens> = .None
-    /// What its agents changed and read.
-    pub changes: Option<looprail.protocol.events.Changes> = .None
-    /// What the whole run's agents changed and read so far.
-    pub run: Option<looprail.protocol.events.Changes> = .None
-    /// What a running agent step waits for.
-    pub waiting: str = ""
-    /// Which retry of its loop it runs, 0 for none.
-    pub retry: i64 = 0
-    /// What the person who asked for the retry said.
-    pub feedback: str = ""
-}
+// When EN3 lands: replace rel_to with the engine's RelTo.
+//
+// When EN4 lands: replace OperatorEvent and its OPERATOR_EVENT_ kinds,
+// StatusUpdate, Resolution, EngineCheckpoint with its StepCheckpoint and
+// UnitProgress, and PAUSING and PAUSED with the engine's own. Keep their JSON
+// as it is here, as the run folders Go wrote are read through it: if the
+// engine's types derive no std.Json, as its StepState does not, keep
+// checkpoint.blood's wire types and convert, as wire.blood does for the
+// steps. Then run this package's tests.
 
 /// What the operator tells a person about the run, Go's
 /// engine.StatusUpdate, as state.json holds its latest.
@@ -156,17 +33,6 @@ pub struct StatusUpdate {
     pub confidence: str = ""
 }
 
-/// The kind of a typed question that wants text: Go's engine.QuestionText.
-pub const QUESTION_TEXT: str = "text"
-/// The kind that wants yes or no.
-pub const QUESTION_CONFIRM: str = "confirm"
-/// The kind that wants one option's id.
-pub const QUESTION_CHOICE: str = "choice"
-/// The kind that wants a list of option ids.
-pub const QUESTION_MULTI_CHOICE: str = "multi_choice"
-/// The kind that wants an object of a form's fields.
-pub const QUESTION_FORM: str = "form"
-
 /// The pause state of a run a person paused while its running steps
 /// finish: Go's engine.Pausing.
 pub const PAUSING: str = "pausing"
@@ -174,3 +40,191 @@ pub const PAUSING: str = "pausing"
 /// The pause state of a run a person paused once nothing runs: Go's
 /// engine.Paused.
 pub const PAUSED: str = "paused"
+
+/// A status update the operator posted, in status: Go's
+/// engine.OperatorStatus.
+pub const OPERATOR_EVENT_STATUS: str = "status"
+/// A progress report, its title in text.
+pub const OPERATOR_EVENT_REPORT: str = "report"
+/// A command the operator asked a person to run, and what came of it.
+pub const OPERATOR_EVENT_COMMAND: str = "command"
+/// The question the operator asks once its run ended with turns queued.
+pub const OPERATOR_EVENT_QUEUED: str = "queued"
+/// The answer to that question, finish or close, and who gave it.
+pub const OPERATOR_EVENT_QUEUE_ANSWER: str = "queue_answer"
+/// The operator started.
+pub const OPERATOR_EVENT_STARTED: str = "started"
+/// A session of the operator it closed to start a new one, why in text.
+pub const OPERATOR_EVENT_REPLACED: str = "replaced"
+/// A note, on the run or on a step.
+pub const OPERATOR_EVENT_NOTE: str = "note"
+/// The run's title the operator set, in text.
+pub const OPERATOR_EVENT_TITLE: str = "title"
+/// An investigation of a failure.
+pub const OPERATOR_EVENT_INVESTIGATION: str = "investigation"
+/// A script the operator wrote.
+pub const OPERATOR_EVENT_SCRIPT: str = "script"
+/// A fix it proposed.
+pub const OPERATOR_EVENT_PROPOSAL: str = "proposal"
+/// It gave up.
+pub const OPERATOR_EVENT_GAVE_UP: str = "gave_up"
+/// It wrote the run's reflection.
+pub const OPERATOR_EVENT_REFLECT: str = "reflect"
+/// It failed, why in text.
+pub const OPERATOR_EVENT_FAILED: str = "failed"
+/// A fix step a person ran, with whether they edited it.
+pub const OPERATOR_EVENT_FIX: str = "fix"
+
+/// One thing the operator did, Go's engine.OperatorEvent. step is the step
+/// it is about, named as the run's front end shows it, "" for the run
+/// itself. tokens and seconds are what a turn spent, and verdict how an
+/// investigation ended.
+pub struct OperatorEvent {
+    /// One of the OPERATOR_EVENT_ kinds.
+    pub kind: str = ""
+    /// The step it is about.
+    pub step: str = ""
+    /// The for_each item.
+    pub item: Option<i64> = .None
+    /// What it says.
+    pub text: str = ""
+    /// What the turn spent.
+    pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// How long the turn took, in seconds.
+    pub seconds: f64 = 0.0
+    /// How an investigation ended.
+    pub verdict: str = ""
+    /// Whether a person replaced the command or brief of the fix step.
+    pub edited: bool = false
+    /// Whether the operator wrote the note by rule, with no turn.
+    pub plain: bool = false
+    /// The update of an OPERATOR_EVENT_STATUS event.
+    pub status: Option<StatusUpdate> = .None
+    /// The report of an OPERATOR_EVENT_REPORT event, as JSON text.
+    pub report: str = ""
+}
+
+/// How a failure question was resolved, Go's engine.Resolution: the step
+/// and item, when the step failed, the question was asked, answered and the
+/// run moved again, as RFC 3339 text, the answer given and the one the
+/// operator recommended, "" for none, how its investigation ended, and
+/// whether a fix step ran.
+pub struct Resolution {
+    /// The step.
+    pub step: str = ""
+    /// The for_each item.
+    pub item: Option<i64> = .None
+    /// When the step failed.
+    pub failed: str = looprail.protocol.events.ZERO_TIME
+    /// When the question was asked.
+    pub asked: str = looprail.protocol.events.ZERO_TIME
+    /// When it was answered.
+    pub answered: str = looprail.protocol.events.ZERO_TIME
+    /// When the run moved again.
+    pub moving: str = looprail.protocol.events.ZERO_TIME
+    /// The answer given.
+    pub answer: str = ""
+    /// The answer the operator recommended.
+    pub recommended: str = ""
+    /// How the operator's investigation ended.
+    pub verdict: str = ""
+    /// Whether a fix step ran for the failure.
+    pub fixed: bool = false
+}
+
+/// The instant of an RFC 3339 text, in nanoseconds, 0 for one that is no
+/// time, as Go's zero time is not.
+priv fn instant(at: str) -> i64 {
+    let parsed = try std.time.parse_rfc3339(at)
+    match parsed {
+        .Ok(t) => t.ns,
+        .Err(_) => 0,
+    }
+}
+
+/// The seconds from the question being posted to the answer, Go's
+/// ToAnswer().Seconds().
+pub fn Resolution.to_answer(r: Resolution) -> f64 {
+    (instant(r.answered) - instant(r.asked)).to_f64() / 1e9
+}
+
+/// The seconds from the failure to the run moving again, Go's
+/// ToMoving().Seconds().
+pub fn Resolution.to_moving(r: Resolution) -> f64 {
+    (instant(r.moving) - instant(r.failed)).to_f64() / 1e9
+}
+
+/// Whether the answer given was the one the operator recommended.
+pub fn Resolution.matched(r: Resolution) -> bool {
+    !r.recommended.is_empty() && r.recommended == r.answer
+}
+
+/// What a shell unit of a step finished, Go's engine.UnitProgress: the
+/// commands that exited 0, by index, and the outputs file as the last of
+/// them left it.
+@derive(std.Json, std.Eq)
+pub struct UnitProgress {
+    /// The commands that exited 0. None is Go's nil, written null.
+    pub commands: Option<Vec<i64>> = .None
+    /// The outputs file as the last of them left it.
+    @std.Json(omit_empty) pub outputs: str = ""
+}
+
+/// What the checkpoint keeps of one step, Go's engine.StepCheckpoint.
+pub struct StepCheckpoint {
+    /// passed or skipped for a finished step, pending otherwise.
+    pub status: str = ""
+    /// The step's loops.
+    pub loops: i64 = 0
+    /// The retry of run loops that items and units belong to, 0 for the
+    /// first attempt.
+    pub retry: i64 = 0
+    /// How often on_fail sent the step back.
+    pub returns: i64 = 0
+    /// Whether a gate accepted.
+    pub accepted: bool = false
+    /// What the step gave, None for Go's nil map.
+    pub outputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    /// A for_each step's outputs, None for Go's nil slice.
+    pub entries: Option<Vec<looprail.spec.schema.Value>> = .None
+    /// Why the step failed.
+    pub error: str = ""
+    /// limited, rejected or timed_out.
+    pub outcome: str = ""
+    /// How a failure was handled when on_fail did not apply.
+    pub failover: str = ""
+    /// Whether run loops, in its retry, was in flight, or a looprail step
+    /// failed in it.
+    pub active: bool = false
+    /// The for_each items that finished, by index.
+    pub items: Map<str, looprail.run.engine.ItemState> = Map.new<str, looprail.run.engine.ItemState>()
+    /// The shell commands that exited 0, by unit: step, or an item's index.
+    pub units: Map<str, UnitProgress> = Map.new<str, UnitProgress>()
+}
+
+/// Whether the checkpoint says the step is done, Go's Finished.
+pub fn StepCheckpoint.finished(s: StepCheckpoint) -> bool {
+    s.status == looprail.spec.PASSED || s.status == looprail.spec.SKIPPED
+}
+
+/// The engine's checkpoint, Go's engine.Checkpoint: each step's progress,
+/// by step, and the run's state as its last change left it, None for a file
+/// with no [state]. steps None is Go's nil map, written null.
+pub struct EngineCheckpoint {
+    /// Each step's progress.
+    pub steps: Option<Map<str, StepCheckpoint>> = .None
+    /// The run's state.
+    pub state: Option<Map<str, looprail.spec.schema.Value>> = .None
+}
+
+/// p relative to dir when p is an absolute path inside dir, or dir itself,
+/// and p as it is otherwise: for a relative p, an empty dir, or a path
+/// outside dir. It never gives a path with "..". Go's engine.RelTo.
+pub fn rel_to(dir: str, p: str) -> str {
+    if dir.is_empty() || !p.starts_with("/") { return p.clone() }
+    let got = try looprail.gostd.rel(dir, p)
+    let .Ok(rel) = got else { return p.clone() }
+    // Go's filepath.IsLocal of what Rel gives, which Rel has cleaned.
+    if rel.is_empty() || rel.starts_with("/") || rel == ".." || rel.starts_with("../") { return p.clone() }
+    rel
+}

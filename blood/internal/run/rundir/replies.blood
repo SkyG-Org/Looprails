@@ -1,0 +1,353 @@
+namespace looprail.run.rundir
+
+// A run's replies, replies.jsonl: how another process answers a run. A
+// client appends one JSON object per line under the file's flock, with
+// from naming it, and the runner follows the file from where it was when
+// the run began. An authorize reply that pastes an address or types an
+// input never reaches the file: it goes to the sign-in that waits for it.
+
+/// Who appended a reply: the process and the mode it runs in.
+@derive(std.Json, std.Eq)
+pub struct From {
+    /// The process.
+    pub pid: i64 = 0
+    /// The mode it runs in, such as web or mcp.
+    pub mode: str = ""
+}
+
+/// text with the white space between its tokens left out, as Go's
+/// json.Compact gives it, for text that is JSON.
+fn compact(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let in_string = false
+    let escaped = false
+    let b = std.bytes.of_str(text)
+    for i in 0..b.len() {
+        let c = b[i]
+        if in_string {
+            out.push_byte(c)
+            if escaped {
+                escaped = false
+            } else if c == '\\' {
+                escaped = true
+            } else if c == '"' {
+                in_string = false
+            }
+            continue
+        }
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' { continue }
+        if c == '"' { in_string = true }
+        out.push_byte(c)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Appends reply, one JSON object, to the replies of the run in dir, with
+/// from naming this process and mode. It refuses unless a runner holds
+/// RUN_LOCK, since no process would take the reply. An authorize reply that
+/// pastes an address goes to the sign-in's redirect address in its place,
+/// and one that types an input to its form's intake, as deliver_pasted
+/// says.
+pub fn append_reply(dir: str, mode: str, reply: str)
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks }
+    fails { Error } {
+    let not_object = err_of("a reply is one JSON object: ${quote80(reply)}")
+    let parsed = try std.json.Doc.parse_with(reply, std.json.ParseOptions { max_depth: EVENT_DEPTH })
+    let .Ok(doc) = parsed else { fail not_object }
+    let root = doc.root()
+    if !root.is_object() { fail not_object }
+    let members: u64 = 0
+    let has_from = false
+    let authorize: Option<str> = .None
+    let fields = root.fields()
+    while fields.next(root) is .Some(f) {
+        members += 1
+        let key = f.key_str()
+        if key == "from" { has_from = true }
+        // Go's map keeps the last of a repeated key.
+        if key == "authorize" { authorize = .Some(std.text.from_utf8_lossy(f.value.raw_bytes())) }
+    }
+    if has_from {
+        fail err_of("a reply names no from of its own: AppendReply adds it")
+    }
+    let _ = owner(dir)?
+    if authorize is .Some(raw) && deliver_pasted(dir, raw)? { return }
+    let line = compact(reply)
+    let from = "{\"pid\":${std.sys.FsSys.getpid()},\"mode\":"
+    looprail.gostd.push_json_string(mut from, mode)
+    from.push("}")
+    let out = line[0..line.len() - 1].clone()
+    if members > 0 { out.push(",") }
+    out.push("\"from\":$from}\n")
+    append_locked(looprail.gostd.join(dir, REPLIES_FILE), out)?
+}
+
+/// Appends line to the file at path under its flock. A file renamed away
+/// meanwhile is not the one at path any more, and the line goes to a new
+/// one, so no line is lost. Anything at path that is no regular file is
+/// refused: O_NONBLOCK refuses a FIFO with no reader at once, where Go's
+/// open waits for one, and one with a reader is refused once open.
+fn append_locked(path: str, line: str) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    loop {
+        let flags = std.os.O_CREAT | std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+        let opened = try std.os.Libc.open(path, flags, 0o644u32)
+        let fd = match opened {
+            .Ok(fd) => fd,
+            .Err(e) => {
+                if is_special(path) { fail err_of("$path: not a regular file") }
+                fail errno_error("open", path, e)
+            },
+        }
+        if !is_regular(fd) {
+            std.os.close_quiet(std.os.from_raw(fd))
+            fail err_of("$path: not a regular file")
+        }
+        let locked = try std.os.Libc.flock(fd, std.os.LOCK_EX)
+        if locked is .Err(e) {
+            std.os.close_quiet(std.os.from_raw(fd))
+            fail errno_error("flock", path, e)
+        }
+        if !same_path(fd, path) {
+            std.os.close_quiet(std.os.from_raw(fd))
+            continue
+        }
+        let f = std.os.from_raw(fd)
+        let wrote = try std.os.write_all(f, std.bytes.of_str(line).view_of())
+        let closed = try std.os.close(move f)
+        if wrote is .Err(e) { fail errno_error("write", path, e) }
+        if closed is .Err(e) { fail errno_error("close", path, e) }
+        return
+    }
+}
+
+/// Whether path, followed, is neither a regular file nor a folder, such as
+/// a FIFO or a socket.
+priv fn is_special(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat(path)
+    match st {
+        .Ok(s) => !(s.kind is .File) && !(s.kind is .Dir) && !(s.kind is .Symlink),
+        .Err(_) => false,
+    }
+}
+
+/// Whether the open file fd is a regular file.
+priv fn is_regular(fd: i32) -> bool needs { std.sys.Fs } {
+    let f = std.os.from_raw(fd)
+    let st = try std.sys.Fs.stat_fd(f)
+    let _ = std.os.into_raw(move f)
+    match st {
+        .Ok(s) => s.kind is .File,
+        .Err(_) => false,
+    }
+}
+
+/// Whether the open file fd is still the file at path.
+priv fn same_path(fd: i32, path: str) -> bool needs { std.sys.Fs } {
+    let f = std.os.from_raw(fd)
+    let held = try std.sys.Fs.stat_fd(f)
+    let _ = std.os.into_raw(move f)
+    let .Ok(h) = held else { return false }
+    let now = try std.sys.Fs.stat(path)
+    let .Ok(n) = now else { return false }
+    h.dev == n.dev && h.inode == n.inode && h.inode_hi == n.inode_hi
+}
+
+/// Hands the address a browser ended on, which an authorize reply pastes,
+/// to the redirect address of the form it answers, where the run's sign-in
+/// waits for it (LRP-0046); or, on a form of harnesses, a paste or an input
+/// to the form's intake. It says whether it was such a reply, which then
+/// goes no further: the address holds a code, and an input what a harness
+/// asked for, which the run folder never keeps, and the form it ended has
+/// no answer to take. Only a paste delivers an address and only an input a
+/// text: another action that carries one is refused, so it is neither taken
+/// for one nor kept with it.
+fn deliver_pasted(dir: str, raw: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks }
+    fails { Error } {
+    let .Some(c) = choice_of(raw)? else { return false }
+    if c.url.is_empty() && c.text.is_empty() { return false }
+    if !c.url.is_empty() && c.action != looprail.protocol.events.AUTHORIZE_PASTE {
+        fail err_of("authorize.url goes only with the action ${looprail.protocol.events.AUTHORIZE_PASTE}, not ${looprail.gostd.quote(c.action)}")
+    }
+    if !c.text.is_empty() && c.action != looprail.protocol.events.AUTHORIZE_INPUT {
+        fail err_of("authorize.text goes only with the action ${looprail.protocol.events.AUTHORIZE_INPUT}, not ${looprail.gostd.quote(c.action)}")
+    }
+    if c.check() is .Some(r) { fail err_of(r.text()) }
+    let form = open_form(dir, c.form)?
+    if !form.intake.is_empty() {
+        let sent = try looprail.harnessauth.deliver(form.intake, c)
+        if sent is .Err(e) { fail err_of(e.text) }
+        return true
+    }
+    if c.action != looprail.protocol.events.AUTHORIZE_PASTE {
+        fail err_of("authorize.text goes only to a form of harnesses")
+    }
+    let sent = try looprail.mcpauth.deliver(form.redirect, c.url)
+    if sent is .Err(e) { fail err_of(e.text) }
+    true
+}
+
+/// The authorize choice raw holds, as Go's json.Unmarshal reads it: each
+/// member matched to a field by its key in any case, as Go's
+/// strings.EqualFold, the last match winning and a null leaving the field
+/// as it was. None where Go's fails or finds nothing: raw is no object, or
+/// a field holds no text. A value std.json cannot read, a repeated key or
+/// one nested past its depth, fails the reply, where Go's delivers it, so
+/// a pasted address is never kept in the replies for want of reading it.
+priv fn choice_of(raw: str) -> Option<looprail.protocol.events.AuthorizeChoice> fails { Error } {
+    let decoded = try std.json.decode<std.json.Value>(raw)
+    let v = match move decoded {
+        .Ok(v) => v,
+        .Err(e) => fail err_of("authorize: ${e.format()}"),
+    }
+    let .Object { keys, values } = v else { return .None }
+    let c = looprail.protocol.events.AuthorizeChoice {}
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        let field = ""
+        for n in ["form", "action", "url", "method", "text"] {
+            if looprail.gostd.equal_fold_ascii(key, n) { field = n.clone() }
+        }
+        if field.is_empty() { continue }
+        let text = match values[i] {
+            .Null => continue,
+            .Str { value } => value.clone(),
+            _ => return .None,
+        }
+        if field == "form" {
+            c.form = text
+        } else if field == "action" {
+            c.action = text
+        } else if field == "url" {
+            c.url = text
+        } else if field == "method" {
+            c.method = text
+        } else {
+            c.text = text
+        }
+    }
+    .Some(c)
+}
+
+/// The authorize form id that the run in dir shows, the newest of that id.
+fn open_form(dir: str, id: str) -> looprail.protocol.events.Authorize needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let r = read_events(dir)
+    let found = looprail.protocol.events.Authorize {}
+    loop {
+        let got = try r.next(|| false)
+        let next = match move got {
+            .Ok(n) => n,
+            .Err(e) => {
+                r.close()
+                fail e
+            },
+        }
+        let .Line { text } = next else { break }
+        if !text.contains("\"authorize\"") { continue }
+        let decoded = try std.json.decode<looprail.protocol.events.Authorize>(text)
+        if decoded is .Ok(form) && form.event == "authorize" && form.id == id {
+            found = form
+        }
+    }
+    r.close()
+    if found.redirect.is_empty() && found.intake.is_empty() {
+        fail err_of("the run shows no sign-in form $id")
+    }
+    found
+}
+
+/// Gives the runner each reply appended to a run once, in order. It is
+/// linear: close closes the file it follows.
+pub linear struct RepliesFollower {
+    priv path: str
+    priv fd: i32
+    priv off: u64
+    priv pending: Vec<u8>
+}
+
+/// Follows the replies of the run in dir from the end of the file as it is
+/// now, so a continued run does not take an earlier session's replies
+/// again. A run with no replies yet follows the file from its start once
+/// it is made.
+pub fn follow_replies(dir: str) -> RepliesFollower needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let path = looprail.gostd.join(dir, REPLIES_FILE)
+    let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0u32)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => {
+            if e.name() == "ENOENT" { return RepliesFollower { path, fd: -1, off: 0, pending: [] } }
+            fail errno_error("open", path, e)
+        },
+    }
+    // Under the appenders' lock the end of the file is the end of a line.
+    let locked = try std.os.Libc.flock(fd, std.os.LOCK_SH)
+    if locked is .Err(e) {
+        std.os.close_quiet(std.os.from_raw(fd))
+        fail errno_error("flock", path, e)
+    }
+    let f = std.os.from_raw(fd)
+    let st = try std.sys.Fs.stat_fd(f)
+    let raw = std.os.into_raw(move f)
+    let _ = (try std.os.Libc.flock(raw, std.os.LOCK_UN)).is_ok()
+    let size = match st {
+        .Ok(s) => s.len,
+        .Err(e) => {
+            std.os.close_quiet(std.os.from_raw(raw))
+            fail io_error(e)
+        },
+    }
+    RepliesFollower { path, fd: raw, off: size, pending: [] }
+}
+
+/// Looks at the file once: the next reply line, without its newline, None
+/// when every line appended so far is taken.
+pub fn RepliesFollower.next(mut r: RepliesFollower) -> Option<str> needs { std.os.Libc } fails { Error } {
+    if r.fd < 0 {
+        let opened = try std.os.Libc.open(r.path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0u32)
+        match opened {
+            .Ok(fd) => r.fd = fd,
+            .Err(e) => {
+                if e.name() == "ENOENT" { return .None }
+                fail errno_error("open", r.path, e)
+            },
+        }
+    }
+    let scanned: u64 = 0
+    loop {
+        let i = scanned
+        while i < r.pending.len() {
+            if r.pending[i] == '\n' {
+                let line = std.text.from_utf8_lossy(r.pending[0..i])
+                r.pending = r.pending.slice(i + 1, r.pending.len())
+                return .Some(line)
+            }
+            i += 1
+        }
+        scanned = i
+        let got = try r.pending.read_at(r.fd, r.off, CHUNK)
+        match got {
+            .Ok(n) => {
+                if n == 0 { return .None }
+                r.off += n
+            },
+            .Err(e) => fail errno_error("read", r.path, e),
+        }
+    }
+    .None
+}
+
+/// The next reply line, waiting for one, looking every POLL_NS. A cancelled
+/// scope ends the wait, as Go's context does.
+pub fn RepliesFollower.wait_next(mut r: RepliesFollower) -> str needs { std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    loop {
+        if r.next()? is .Some(line) { return line }
+        std.tasks.sleep(std.time.nanos(POLL_NS))?
+    }
+    ""
+}
+
+/// Stops following.
+pub fn RepliesFollower.close(move r: RepliesFollower) needs { std.os.Libc } {
+    let RepliesFollower { fd, .. } = move r
+    if fd >= 0 { std.os.close_quiet(std.os.from_raw(fd)) }
+}

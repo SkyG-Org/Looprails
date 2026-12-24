@@ -66,8 +66,8 @@ why = "the binary of acptest's fake agent, which Go's tests run from the test bi
 
 [[allow]]
 path = "internal/run/rundir/holdrun"
-uses = ["internal/run/rundir"]
-why = "the binary rundir's tests build to hold a record in a process of its own, where Go's tests run their own binary again"
+uses = ["internal/httpclient", "internal/run/rundir"]
+why = "the binary rundir's tests build to hold a record or append replies in a process of its own, where Go's tests run their own binary again; a reply may reach a sign-in through the guarded HTTP client"
 
 [[allow]]
 path = "internal/front/tui/probe"

@@ -1,7 +1,7 @@
 namespace looprail.run.rundir
 
 /// RUN_LOCK of dir held as a runner holds it, with this process's PID.
-priv fn hold_run_lock(dir: str) -> Lock needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } {
+fn hold_run_lock(dir: str) -> Lock needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } {
     let got = try hold(dir, RUN_LOCK)
     let .Ok(lock) = got else { return Lock.none() }
     let _ = (try record_pid(lock)).is_ok()

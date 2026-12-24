@@ -1,11 +1,12 @@
 namespace looprail.front.attach
 
-// The differential of the surface against Go's own. testdata/surface_test.go
-// runs inside Go's rundir through go test -overlay, which changes nothing
-// under looprail/, and writes what Go's AppendReply and Record.Operator make
-// of the cases below. These tests hold append_reply and apply_operator to
-// each answer, byte for byte, and go once the batches they stand in for
-// land.
+// The differential of a front end's replies and the operator's titles
+// against Go's own. testdata/surface_test.go runs inside Go's rundir through
+// go test -overlay, which changes nothing under looprail/, and writes what
+// Go's AppendReply and Record.Operator make of the cases below. These tests
+// hold append_to, through which Follower.reply appends with
+// looprail.run.rundir.append_reply, and rundir's Record.operator to each
+// answer, byte for byte.
 
 /// The folder of the repo, from the folder the tests run in.
 priv fn repo_dir() -> str needs { std.sys.Fs } {
@@ -107,6 +108,10 @@ priv fn surface_replies() -> Vec<str> {
         "{\"authorize\":{\"url\":1}}",
         "{\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"url\":\"http://x\"},\"authorize\":1}",
         "{\"authorize\":1,\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"url\":\"http://x\"}}",
+        // Keys in another case, which Go's json.Unmarshal matches as its own.
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"URL\":\"http://x\"}}",
+        "{\"authorize\":{\"Form\":\"f1\",\"ACTION\":\"input\",\"Text\":\"x\"}}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"cancel\",\"Url\":\"http://x\"}}",
         "{\"a\":${nest(9998)}}",
         "{\"a\":${nest(9999)}}",
         "{\"a\":${nest(10000)}}",
@@ -262,10 +267,11 @@ priv fn without_pids(text: str) -> str {
     out
 }
 
-/// The error text of append_reply of reply to dir, "" when it appended,
-/// dir written <dir>.
-priv fn appended(dir: str, reply: str) -> str needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } {
-    let got = try append_reply(dir, SURFACE_MODE, reply)
+/// The error text of append_to of reply to dir, "" when it appended, dir
+/// written <dir>.
+priv fn appended(dir: str, reply: str) -> str
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks } {
+    let got = try append_to(dir, SURFACE_MODE, reply)
     match got {
         .Ok(_) => "",
         .Err(e) => e.text.replace(dir, "<dir>"),
@@ -287,23 +293,28 @@ priv fn kept_members(v: std.json.Value) -> str {
     out
 }
 
-/// The state a record of c starts with, as apply_operator leaves it.
-priv fn title_state(c: TitleCase) -> looprail.run.rundir.State {
-    let st = looprail.run.rundir.State { looprail: "w" }
+/// Opens a record in dir, gives it the person's title of c, then applies
+/// each title event of c through its operator, as Go's test does, and
+/// finishes it.
+priv fn titled(dir: str, c: TitleCase) needs { std.sys.Fs, std.sys.FsSys, std.sys.Random, std.sys.Clock, std.os.Libc } fails { looprail.run.rundir.Error } {
+    let rec = looprail.run.rundir.open(dir, looprail.run.rundir.State { looprail: "w" }, false)?
     if !c.person.is_empty() {
-        st.title = c.person.clone()
-        st.title_by = looprail.run.rundir.TITLE_BY_PERSON
+        let named = try rec.person_title(c.person)
+        if named is .Err(e) {
+            rec.leave()
+            fail e
+        }
     }
     for e in c.events {
         let bar = e.find("|") ?? 0
-        st = apply_operator(st, OperatorEvent { kind: OPERATOR_TITLE, step: e[0..bar].clone(), text: e[bar + 1..].clone() })
+        let _ = rec.operator(looprail.run.rundir.OperatorEvent { kind: looprail.run.rundir.OPERATOR_EVENT_TITLE, step: e[0..bar].clone(), text: e[bar + 1..].clone() })
     }
-    st
+    rec.finish(0, looprail.run.rundir.END_PASSED)?
 }
 
 @timeout(secs: 900)
-test "the surface appends replies and applies titles as Go's rundir does" {
-    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+test "replies and titles are what Go's rundir makes of them" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
         let tmp = std.r#test.TempDir.with_prefix("attach-surface")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.sys.Fs.resolve(tmp.path())?
@@ -334,7 +345,7 @@ test "the surface appends replies and applies titles as Go's rundir does" {
         for e in go.errors {
             if e.is_empty() { appended_ok += 1 }
         }
-        // Both kinds of reply are held to Go's: 292 of the 427 append.
+        // Both kinds of reply are held to Go's: 318 of the 487 append.
         std.test.assert_msg(appended_ok >= 250 && go.errors.len() - appended_ok >= 100, "$appended_ok of ${go.errors.len()} replies appended")
         std.sys.Fs.make_dir_all(idle)?
         let refused = appended(idle, "{\"a\":1}")
@@ -345,8 +356,7 @@ test "the surface appends replies and applies titles as Go's rundir does" {
         for i in 0..cases.len() {
             let record = std.r#test.TempDir.new()?
             defer std.r#test.TempDir.close_quiet(move record)
-            let rec = looprail.run.rundir.open(record.path(), title_state(cases[i]), false)?
-            rec.finish(0, looprail.run.rundir.END_PASSED)?
+            titled(record.path(), cases[i])?
             let mine = kept_members(std.json.Value.parse(std.sys.Fs.read_text(looprail.gostd.join(record.path(), looprail.run.rundir.STATE_FILE))?)?)
             let theirs = kept_members(go.titles[i])
             std.test.assert_msg(mine == theirs, "title case $i: $mine, Go's $theirs")
@@ -364,10 +374,10 @@ priv fn fifo(path: str) -> bool needs { std.sys.Process } {
 }
 
 // Go's AppendReply follows a link at replies.jsonl and waits on a FIFO there
-// for a reader. append_reply refuses a link, a FIFO and a folder at once,
-// writes nothing through the link, and leaves no file in their place.
-test "append_reply refuses a link, a FIFO and a folder at replies.jsonl at once" {
-    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+// for a reader. A reply refuses a link, a FIFO and a folder at once, writes
+// nothing through the link, and leaves no file in their place.
+test "a reply refuses a link, a FIFO and a folder at replies.jsonl at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
         let tmp = std.r#test.TempDir.with_prefix("attach-odd")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.sys.Fs.resolve(tmp.path())?

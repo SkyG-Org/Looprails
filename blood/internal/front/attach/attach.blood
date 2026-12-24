@@ -244,8 +244,21 @@ pub fn Follower.reader(f: Follower) -> view looprail.front.content.Reader from {
 /// Appends reply, one JSON object, to the replies of the run in the folder
 /// the follower reads now, naming its mode, as the reply Go's Attached
 /// hands its front end does.
-pub fn Follower.reply(f: Follower, reply: str) needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } fails { Error } {
-    append_reply(f.stream.dir, f.mode, reply)?
+pub fn Follower.reply(f: Follower, reply: str)
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks }
+    fails { Error } {
+    append_to(f.stream.dir, f.mode, reply)?
+}
+
+/// Appends reply to the replies of the run in dir, naming mode, through
+/// looprail.run.rundir.append_reply, which hands a pasted sign-in on: Go's
+/// rundir.AppendReply, which Go's Attached calls. Its error reads as
+/// rundir's.
+fn append_to(dir: str, mode: str, reply: str)
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks }
+    fails { Error } {
+    let appended = try looprail.run.rundir.append_reply(dir, mode, reply)
+    if appended is .Err(e) { fail rundir_error(e) }
 }
 
 /// Looks at the run once, and says what to hand the front end next: Idle

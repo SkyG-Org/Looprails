@@ -1,0 +1,228 @@
+namespace looprail.run.rundir
+
+// The operator's records, as operator_test.go holds them. Go's tests also
+// show that a finished record takes no operator event: Blood's finish
+// consumes the record, so nothing can be recorded through it after.
+
+test "a fresh run archives the operator folder" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", "2026-11-07T10:00:00Z"), false)?
+        let notes = operator(dir).notes()
+        let made = (try std.sys.Fs.make_dir_all(looprail.gostd.dir_of(notes))).is_ok() && write_file(notes, "a note\n")
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert made && finished
+        let next = open(dir, state_at("w", "2026-11-07T11:00:00Z"), false)?
+        next.finish(0, END_PASSED)?
+        let kept = std.sys.Fs.read_text(looprail.gostd.join(dir, "previous/20261107T100000Z/operator/notes.md")) ?? ""
+        assert kept == "a note\n"
+        assert !exists(operator(dir).dir)
+    }
+}
+
+test "operator events are records" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let long = ""
+        for _ in 0..400 { long.push("é") }
+        let took = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_STARTED, text: "run started" })
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_NOTE, step: "code", text: long })
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_NOTE, text: "the run goes" })
+        let _ = rec.operator(OperatorEvent {
+            kind: OPERATOR_EVENT_INVESTIGATION, step: "test", text: "the fixture is missing",
+            tokens: .Some(looprail.protocol.events.Tokens { r#in: 1200, out: 300 }), seconds: 42.0, verdict: looprail.protocol.events.VERDICT_ANSWER,
+        })
+        let st = read_or_empty(dir)
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_FAILED, text: "the harness exited" })
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert took && finished
+        let op = st.operator ?? OperatorState {}
+        let note = op.notes.get_cloned("code") ?? ""
+        assert op.state == OPERATOR_RUNNING && op.note == "the run goes" && std.text.char_count(note) == NOTE_LIMIT && note.ends_with("…")
+        let failed = read_or_empty(dir).operator ?? OperatorState {}
+        assert failed.state == OPERATOR_FAILED && failed.error == "the harness exited"
+        let recs = tail_of(dir, 10)
+        assert recs.len() == 5
+        let r = recs[3].clone()
+        let d = data_of<looprail.run.logs.OperatorData>(r.data) ?? looprail.run.logs.OperatorData {}
+        assert r.kind == looprail.run.logs.KIND_OPERATOR && r.source == looprail.run.logs.SOURCE_OPERATOR && r.step == "test" && r.text == "the fixture is missing"
+        let tokens = d.tokens ?? looprail.protocol.events.Tokens {}
+        assert d.event == OPERATOR_EVENT_INVESTIGATION && tokens.r#in == 1200 && d.seconds == .Some(42.0) && d.verdict == looprail.protocol.events.VERDICT_ANSWER
+    }
+}
+
+test "a run with no operator keeps no operator state" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        rec.finish(0, END_PASSED)?
+        let text = std.sys.Fs.read_text(looprail.gostd.join(dir, STATE_FILE))?
+        assert !text.contains("\"operator\"")
+    }
+}
+
+/// The RFC 3339 text of now, moved by delta nanoseconds.
+priv fn at_delta(now: std.time.Timestamp, delta: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: now.ns + delta })
+}
+
+test "a revised question keeps its id" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let q = looprail.run.engine.Question {
+            step: "ci", ask: "Step ci failed. Continue, or stop?", choices: looprail.run.engine.failure_actions(),
+            failure: .Some(looprail.protocol.events.Failure { error: "exit 1" }),
+        }
+        let id = rec.question(q)
+        let response = looprail.protocol.events.OperatorResponse {
+            verdict: looprail.protocol.events.VERDICT_ANSWER, what_happened: "A test failed.", likely_cause: "The fixture is missing.", confidence: "high",
+            recommended: .Some(looprail.protocol.events.Recommendation { choice: "fix", text: "Copy it.", evidence: "open testdata/x: no such file" }),
+            fix: .Some(looprail.protocol.events.FixProposal { number: 1, kind: "shell", description: "Copies the fixture.", commands: ["cp testdata/x .tmp/"] }),
+        }
+        let revised = q.clone()
+        revised.choices.push("fix")
+        revised.failure = .Some(looprail.protocol.events.Failure { error: "exit 1", operator: .Some(response.clone()) })
+        let got = rec.revise(revised)
+        let never = rec.revise(looprail.run.engine.Question { step: "other" })
+        let act = activity_or_empty(dir)
+        rec.answer(id, q, looprail.run.engine.Answer { action: looprail.run.engine.ACTION_SKIP })
+        let after = rec.revise(revised)
+        let now = std.sys.Clock.wall()
+        rec.resolution(Resolution {
+            step: "ci", failed: at_delta(now, 0 - 60_000_000_000), asked: at_delta(now, 0 - 50_000_000_000), answered: at_delta(now, 0),
+            moving: at_delta(now, 0), answer: looprail.run.engine.ACTION_SKIP, recommended: "fix",
+        })
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert finished && got == .Some(id.clone()) && never.is_none() && after.is_none()
+        assert act.open.len() == 1
+        let open_q = act.open[0].clone()
+        let f = open_q.failure ?? looprail.protocol.events.Failure {}
+        assert open_q.id == id && open_q.choices == revised.choices && f.operator == .Some(response)
+        let recs = tail_of(dir, 1)
+        assert recs.len() == 1 && recs[0].kind == looprail.run.logs.KIND_RESOLUTION
+        let d = data_of<looprail.run.logs.ResolutionData>(recs[0].data) ?? looprail.run.logs.ResolutionData {}
+        assert d.id == id && d.answer == looprail.run.engine.ACTION_SKIP && !d.matched && d.to_answer_seconds == 50.0 && d.to_moving_seconds == 60.0
+    }
+}
+
+test "an operator record joins an ended run" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let st = state_at("w", now_text())
+        st.steps = [step_of("ci", "shell", looprail.spec.FAILED, 0)]
+        let rec = open(dir, st, false)?
+        let _ = rec.question(looprail.run.engine.Question { step: "ci", ask: "Step ci failed. Continue, or stop?", choices: looprail.run.engine.failure_actions() })
+        let too_early = (try append_operator(dir, OperatorEvent { kind: OPERATOR_EVENT_NOTE, text: "too early" })).is_err()
+        let steps = Map.new<str, StepCheckpoint>()
+        steps.insert("ci", StepCheckpoint { status: looprail.spec.PENDING, loops: 1 })
+        let cw = CheckpointWriter { dir: dir.clone(), head: Checkpoint { looprail: "w", hash: "h", briefs: .Some(Map.new<str, str>()) } }
+        let saved = (try cw.save(EngineCheckpoint { steps: .Some(steps) })).is_ok()
+        // The run dies, as a killed process would, leaving its checkpoint:
+        // its log and its lock close with no end recorded.
+        let Record { lock, log, .. } = move rec
+        let _ = (try looprail.run.logs.close(log)).is_ok()
+        looprail.run.logs.release(move log)
+        lock.close()
+        assert too_early && saved
+        let checkpoint = std.sys.Fs.read_text(looprail.gostd.join(dir, CHECKPOINT_FILE))?
+        let before = read_activity(dir)?
+        assert before.open.len() == 1
+        let st_before = read(dir)?
+
+        append_operator(dir, OperatorEvent { kind: OPERATOR_EVENT_REFLECT, text: "the reflection" })?
+        assert std.sys.Fs.read_text(looprail.gostd.join(dir, CHECKPOINT_FILE))? == checkpoint
+        assert read_activity(dir)? == before
+        let after = read(dir)?
+        let op = after.operator ?? OperatorState {}
+        assert op.state == OPERATOR_REFLECTED && interrupted(dir, after)
+        assert state_bytes(State { steps: after.steps.clone() }) == state_bytes(State { steps: st_before.steps.clone() })
+        let recs = tail_of(dir, 1)
+        assert recs.len() == 1 && recs[0].kind == looprail.run.logs.KIND_OPERATOR && recs[0].session == 1 && recs[0].text == "the reflection"
+
+        let again = open(dir, state_at("w", now_text()), true)?
+        let kept = has_checkpoint(dir) && looprail.run.logs.session(again.log()) == 2
+        again.changed(looprail.run.engine.Event { step: "ci", status: looprail.spec.RUNNING, loops: 1 }, [])
+        let finished = finish_ok(move again, 0, END_PASSED)
+        assert kept && finished
+        let last = tail_of(dir, 1)
+        assert last.len() == 1 && last[0].session == 2 && last[0].seq > 2
+    }
+}
+
+// An agent's question is recorded with every field, a revision with the
+// operator's proposal keeps its id, and the open question reads back with
+// them. Its answer is recorded with its values, files and whether it
+// declined, with the question's hide run over each text.
+test "an agents question and its answer are records" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let labelled = Map.new<str, str>()
+        labelled.insert("s3cret", "hidden")
+        let (replacer, _) = looprail.redact.exact(Map.new<str, str>(), labelled)
+        let q = looprail.run.engine.Question {
+            step: "code", ask: "Which?", choices: ["a", "b"], source: looprail.run.engine.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_CHOICE,
+            options: [looprail.protocol.events.QuestionOption { id: "a", label: "A", description: "The first." }, looprail.protocol.events.QuestionOption { id: "b" }],
+            schema: "{\"type\":\"object\"}", default: .Some(.Str("a")),
+            attachments: [looprail.protocol.events.Attachment { path: "/w/plan.md", label: "plan", size: .Some(12), r#type: "text/markdown" }],
+            hide: looprail.run.logs.Hide.of(replacer),
+        }
+        let id = rec.question(q)
+        let revised = q.clone()
+        revised.proposal = .Some(looprail.protocol.events.Proposal { value: .Some(.Str { value: "b" }), text: "b is safer", evidence: "the plan" })
+        let got = rec.revise(revised)
+        let act = activity_or_empty(dir)
+        let values = Map.new<str, looprail.spec.schema.Value>()
+        values.insert("k", .List([.Str("s3cret"), .Float(1.0)]))
+        rec.answer(id, revised, looprail.run.engine.Answer { text: "s3cret note", values: .Some(.Object(values)), files: ["/w/s3cret.txt"], declined: true })
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert finished && got == .Some(id.clone()) && act.open.len() == 1
+        let o = act.open[0].clone()
+        assert o.id == id && o.source == looprail.run.engine.SOURCE_AGENT && o.kind == looprail.run.engine.QUESTION_CHOICE && o.options == q.options
+        assert o.schema == "{\"type\":\"object\"}" && o.default == .Some(.Str { value: "a" }) && o.attachments == q.attachments && o.proposal == revised.proposal
+        let recs = tail_of(dir, 1)
+        assert recs.len() == 1 && recs[0].kind == looprail.run.logs.KIND_ANSWER && recs[0].text == "[hidden] note"
+        let a = data_of<looprail.run.logs.AnswerData>(recs[0].data) ?? looprail.run.logs.AnswerData {}
+        assert a.id == id && a.declined == .Some(true) && a.files == ["/w/[hidden].txt"]
+        let v = a.values ?? .Null
+        assert std.json.encode(v) == "{\"k\":[\"[hidden]\",1]}"
+    }
+}
+
+// A status event's update is the latest in state.json, and its record's
+// text is its headline.
+test "the latest status is in the state" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_STATUS, status: .Some(StatusUpdate { posted: "2026-12-06T10:00:00Z", headline: "Coding.", confidence: "low" }) })
+        let latest = StatusUpdate {
+            posted: "2026-12-06T10:01:00Z", headline: "Tests pass; the review is next.", detail: "d", worries: ["w"],
+            eta: .Some(looprail.protocol.events.ETA { from: "2026-12-06T10:12:00Z", to: "2026-12-06T10:20:00Z", basis: "b" }), confidence: "medium",
+        }
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_STATUS, status: .Some(latest.clone()) })
+        let st = read_or_empty(dir)
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert finished
+        let op = st.operator ?? OperatorState {}
+        assert op.status == .Some(latest)
+        let recs = tail_of(dir, 10)
+        assert recs.len() == 2 && recs[1].text == "Tests pass; the review is next."
+    }
+}

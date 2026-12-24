@@ -7,7 +7,7 @@ namespace looprail.front.attach
 // in a goroutine and waits for the done event; the follower is pulled, so
 // the test takes each step in turn and needs no wait.
 test "attach follows the runner into the run folder" {
-    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
         let tmp_start = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp_start)
         let tmp_run = std.r#test.TempDir.new()?

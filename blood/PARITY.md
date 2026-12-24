@@ -71,7 +71,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/run/operator` | 37 | 43 |
 | `internal/run/operator/oprun` | 99 | 1 |
 | `internal/run/operator/optools` | 60 | 0 |
-| `internal/run/rundir` | 62 | 38 |
+| `internal/run/rundir` | 62 | 71 |
 | `internal/run/supervisor` | 30 | 0 |
 | `internal/run/tmpdirs` | 17 | 23 |
 | `internal/runner` | 37 | 0 |
@@ -114,4 +114,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/run/rundir/holdrun` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 11 |
-| **Total**, 82 of 106 packages ported | 3073 | 1808 |
+| **Total**, 82 of 106 packages ported | 3073 | 1841 |

@@ -8,9 +8,9 @@
 // <dir>/go.json: what Go's AppendReply makes of each reply in a run folder
 // this process claimed, and of one in a folder no process runs, and the
 // operator part and the title in force of state.json once Record.Operator
-// applied a run of title events. Those are what the surface of the Blood
-// package stands in for, until looprail.run.rundir's second batch and the
-// engine's operator.go are ported.
+// applied a run of title events. The Blood tests hold what a reply through
+// the Blood package's Follower and Blood's Record.operator make of them to
+// these.
 package rundir
 
 import (

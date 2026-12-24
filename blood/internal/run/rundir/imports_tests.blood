@@ -1,12 +1,12 @@
 namespace looprail.run.rundir
 
-/// The packages of looprail Go's rundir imports that this batch uses, spec's
-/// schema, whose json_text default_dir hashes the inputs with, and this
-/// one.
+/// The packages of looprail Go's rundir imports, spec's schema, whose
+/// json_text default_dir hashes the inputs with and whose values the engine's
+/// types hold, and this one.
 priv fn allowed() -> Vec<str> {
     let top = "looprail"
     let out: Vec<str> = []
-    for p in ["run.rundir", "askhuman", "fsx", "protocol.events", "run.engine", "run.logs", "spec", "spec.schema", "text", "userconfig"] {
+    for p in ["run.rundir", "askhuman", "fsx", "harnessauth", "mcpauth", "protocol.events", "run.engine", "run.logs", "spec", "spec.schema", "text", "userconfig"] {
         out.push("$top.$p")
     }
     out

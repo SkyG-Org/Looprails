@@ -1,0 +1,165 @@
+namespace looprail.run.rundir
+
+// The questions a live run records in its own log: each asked, answered,
+// closed or revised, under the id its answer names, and the first question
+// an unattended run stopped at, in state.json.
+
+/// Records q being asked, and returns the id its answer names: the session
+/// and the question's number in it, as 2-1.
+pub fn Record.question(mut r: Record, q: looprail.run.engine.Question) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let id = r.next_id()
+    let key = question_key(q.step, q.item)
+    r.open.insert(key.clone(), id.clone())
+    r.ids.insert(key, id.clone())
+    r.write_question(id, q, false)
+    id
+}
+
+/// Writes the question record of q under id, revised when it replaces the
+/// open question of that id.
+fn Record.write_question(mut r: Record, id: str, q: looprail.run.engine.Question, revised: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let data = question_data(id, q)
+    data.revised = some_true(revised)
+    if q.failure is .Some(f) {
+        data.failure = f.error.clone()
+        data.output = f.output.clone()
+        data.log = in_folder(r.dir, f.log)
+        data.summary = f.summary.clone()
+        data.reply = f.reply.clone()
+        data.session_error = f.session_error.clone()
+        if f.operator is .Some(op) {
+            data.operator = std.json.encode(op)
+        }
+    }
+    r.run.write(r.log, looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_QUESTION, step: q.step.clone(), item: q.item,
+        text: q.ask.clone(), data: std.json.encode(data),
+    })
+}
+
+/// The data of the question record of q under id, but its failure, its
+/// schema compacted, as Go's json.Marshal writes a json.RawMessage.
+/// question_of in activity.blood reads it back.
+fn question_data(id: str, q: looprail.run.engine.Question) -> looprail.run.logs.QuestionData {
+    looprail.run.logs.QuestionData {
+        id: id.clone(), choices: q.choices.clone(), about: q.about.clone(), source: q.source.clone(), prompt: q.prompt.clone(),
+        kind: q.kind.clone(), options: q.options.clone(), schema: compact(q.schema), default: json_of_value(q.default),
+        attachments: q.attachments.clone(), proposal: go_proposal(q.proposal),
+    }
+}
+
+/// p with its value as Go's json.Marshal writes the any it decoded: each
+/// object's members sorted and each number a float, as Go writes one.
+fn go_proposal(p: Option<looprail.protocol.events.Proposal>) -> Option<looprail.protocol.events.Proposal> {
+    let .Some(x) = p else { return .None }
+    let out = x.clone()
+    if x.value is .Some(v) { out.value = .Some(to_json(from_json(v, true))) }
+    .Some(out)
+}
+
+/// A value of the engine's as std.json's, None for None.
+fn json_of_value(v: Option<looprail.spec.schema.Value>) -> Option<std.json.Value> {
+    let .Some(x) = v else { return .None }
+    .Some(to_json(x))
+}
+
+/// The question q, with no id, which waits on a person: Go's QuestionOf.
+pub fn Question.of(q: looprail.run.engine.Question) -> Question {
+    Question {
+        step: q.step.clone(), item: q.item, ask: q.ask.clone(), choices: q.choices.clone(), failure: q.failure.clone(), about: q.about.clone(),
+        source: q.source.clone(), kind: q.kind.clone(), options: q.options.clone(), schema: q.schema.clone(), default: json_of_value(q.default),
+        attachments: q.attachments.clone(), proposal: go_proposal(q.proposal), waiting_on: WAITING_ON_HUMAN,
+    }
+}
+
+/// Records q as the question the unattended run stopped at, with resume,
+/// the command that continues it. Only the first is kept, and none once the
+/// record finished.
+pub fn Record.needed_person(mut r: Record, q: looprail.run.engine.Question, resume: str) needs { std.sys.Fs, std.sys.Random } {
+    if r.st.needs_person.is_some() || r.closed { return }
+    r.st.needs_person = .Some(NeedsPerson { question: Question.of(q), resume: resume.clone() })
+    r.save()
+}
+
+/// path relative to the run folder dir, with slashes, when it is inside it,
+/// so a moved or copied run folder still names its own log folder. Any
+/// other path stays as it is.
+fn in_folder(dir: str, path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if path.is_empty() { return "" }
+    let made = try looprail.gostd.abs(dir)
+    let .Ok(abs) = made else { return path.clone() }
+    rel_to(abs, path)
+}
+
+/// The step and item a question is about.
+fn question_key(step: str, item: Option<i64>) -> str {
+    let .Some(i) = item else { return step.clone() }
+    "$step\u{0}$i"
+}
+
+/// Forgets id as the open question of q's step and item, when it is.
+priv fn Record.close_open(mut r: Record, id: str, q: looprail.run.engine.Question) {
+    let key = question_key(q.step, q.item)
+    if r.open.get_cloned(key) == .Some(id.clone()) {
+        let _ = r.open.shift_remove(key)
+    }
+}
+
+/// Records a's answer to the question q that question gave id. Its text is
+/// what the person said, or the action they took when they said nothing.
+/// q's hide hides secrets in every text of it the record holds: the text,
+/// each string and key of its values, and its files.
+pub fn Record.answer(mut r: Record, id: str, q: looprail.run.engine.Question, a: looprail.run.engine.Answer) needs { std.sys.Fs, std.sys.Clock } {
+    r.close_open(id, q)
+    let text = if a.text.is_empty() { a.action.clone() } else { a.text.clone() }
+    let data = looprail.run.logs.AnswerData { id: id.clone(), choice: a.action.clone(), files: a.files.clone(), declined: some_true(a.declined) }
+    if a.values is .Some(v) {
+        data.values = .Some(hidden_json(v, q.hide))
+    }
+    if q.hide.hides() {
+        text = q.hide.apply(text)
+        let files: Vec<str> = []
+        for f in a.files { files.push(q.hide.apply(f)) }
+        data.files = files
+    }
+    r.run.write(r.log, looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_HUMAN, kind: looprail.run.logs.KIND_ANSWER, step: q.step.clone(), item: q.item,
+        text, data: std.json.encode(data),
+    })
+}
+
+/// Why a question got no answer, as Go's error tells it: the asking timed
+/// out, as context.DeadlineExceeded, was cancelled, as context.Canceled, or
+/// failed as the engine's AskError says.
+@derive(std.Eq)
+pub enum CloseCause {
+    /// The asking timed out.
+    TimedOut,
+    /// The asking was cancelled.
+    Cancelled,
+    /// The asking failed.
+    Asking { e: looprail.run.engine.AskError },
+}
+
+/// Why a question closed with cause, as the closed record says it.
+pub fn closed_why(cause: CloseCause) -> str {
+    match cause {
+        .TimedOut => "timed out",
+        .Cancelled => "cancelled",
+        .Asking(e) => match e {
+            .Nobody(_) => "nobody to ask",
+            .Failed(text) => text.clone(),
+        },
+    }
+}
+
+/// Records that the question q that question gave id got no answer, because
+/// of cause, so it is no longer open and revise leaves it alone.
+pub fn Record.closed(mut r: Record, id: str, q: looprail.run.engine.Question, cause: CloseCause) needs { std.sys.Fs, std.sys.Clock } {
+    r.close_open(id, q)
+    let text = q.hide.apply(closed_why(cause))
+    r.run.write(r.log, looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_CLOSED, step: q.step.clone(), item: q.item,
+        text, data: std.json.encode(looprail.run.logs.ClosedData { id: id.clone() }),
+    })
+}

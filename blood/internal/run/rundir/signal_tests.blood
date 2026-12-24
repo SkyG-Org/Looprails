@@ -29,7 +29,7 @@ test "a signal to a stopped run is kept only for a step that was waiting" {
         let dir = tmp.path()
         let now = now_text()
         let items = step_of("items", looprail.spec.KIND_WAIT, looprail.spec.RUNNING, 0)
-        items.items = [ItemState { index: 0, status: looprail.spec.RUNNING }]
+        items.items = [looprail.run.engine.ItemState { index: 0, status: looprail.spec.RUNNING }]
         let st = State { looprail: "t", started: now.clone(), finished: .Some(now.clone()), end: END_CANCELLED, steps: [
             step_of("build", looprail.spec.KIND_SHELL, looprail.spec.PASSED, 0),
             step_of("q", looprail.spec.KIND_WAIT, looprail.spec.RUNNING, 0),

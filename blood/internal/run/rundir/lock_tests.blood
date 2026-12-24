@@ -46,7 +46,7 @@ priv fn sources_hash(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoEr
 /// is there already. Tests that run at once take turns on a lock file with
 /// flock, which waits for the build before and goes with a process that
 /// dies, so no test sleeps or gives up at a deadline.
-priv fn holdrun() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+fn holdrun() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
     let root = workspace()
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let dir = std.path.join(tmp, "looprail-rundir-holdrun-${sources_hash(root)?}")

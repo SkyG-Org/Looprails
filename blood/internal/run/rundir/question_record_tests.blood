@@ -1,0 +1,226 @@
+namespace looprail.run.rundir
+
+// The questions a live run records, as rundir_test.go holds them.
+
+/// The last n records of dir's logs, none when they cannot be read.
+fn tail_of(dir: str, n: u64) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs } {
+    let got = try looprail.run.logs.tail(dir, n, looprail.run.logs.ReadOptions {})
+    got.ok() ?? []
+}
+
+test "questions and answers are records" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let failure = looprail.protocol.events.Failure {
+            error: "exit 1", output: "FAIL TestLogin", log: "/logs/0001/ci~1", summary: "The login test failed.",
+            reply: "It needs a token.", session_error: "the session timed out",
+        }
+        let first = rec.question(looprail.run.engine.Question { step: "ci", ask: "Step ci failed. Continue, or stop?", choices: looprail.run.engine.failure_actions(), failure: .Some(failure) })
+        let second = rec.question(looprail.run.engine.Question { step: "review", item: .Some(1), ask: "Ship it?" })
+        rec.answer(first, looprail.run.engine.Question { step: "ci" }, looprail.run.engine.Answer { action: looprail.run.engine.ACTION_SKIP })
+        let act = activity_or_empty(dir)
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert first != second && finished
+        assert act.open.len() == 1 && act.open[0].step == "review" && act.open[0].item == .Some(1) && act.open[0].ask == "Ship it?"
+        assert act.last != looprail.protocol.events.ZERO_TIME
+        let recs = tail_of(dir, 10)
+        assert recs.len() == 3
+        let r = recs[0].clone()
+        let q = data_of<looprail.run.logs.QuestionData>(r.data) ?? looprail.run.logs.QuestionData {}
+        assert r.kind == looprail.run.logs.KIND_QUESTION && r.source == looprail.run.logs.SOURCE_LOOPRAIL && r.step == "ci"
+        assert q.id == first && q.failure == "exit 1" && q.choices.len() == 3 && q.output == "FAIL TestLogin" && q.log == "/logs/0001/ci~1"
+        assert q.summary == "The login test failed." && q.reply == "It needs a token." && q.session_error == "the session timed out"
+        let ra = recs[2].clone()
+        let a = data_of<looprail.run.logs.AnswerData>(ra.data) ?? looprail.run.logs.AnswerData {}
+        assert ra.kind == looprail.run.logs.KIND_ANSWER && ra.source == looprail.run.logs.SOURCE_HUMAN && ra.text == "skip"
+        assert a.id == first && a.choice == "skip"
+
+        let again = open(dir, state_at("w", now_text()), true)?
+        let id = again.question(looprail.run.engine.Question { step: "review", item: .Some(1), ask: "Ship it now?" })
+        again.changed(looprail.run.engine.Event { step: "review", status: looprail.spec.RUNNING, loops: 1 }, [])
+        let act2 = activity_or_empty(dir)
+        let finished2 = finish_ok(move again, 0, END_PASSED)
+        assert id != second && finished2
+        assert act2.open.len() == 1 && act2.open[0].ask == "Ship it now?"
+        let recs2 = tail_of(dir, 10)
+        assert recs2.len() == 5
+        assert recs2[3].session == 2 && recs2[3].seq > recs2[2].seq
+    }
+}
+
+test "a question records its log folder inside the run folder" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let log_dir = looprail.gostd.join(dir, "logs/0001/ci~1")
+        let _ = rec.question(looprail.run.engine.Question {
+            step: "ci", ask: "Step ci failed. Continue, or stop?", choices: looprail.run.engine.failure_actions(),
+            failure: .Some(looprail.protocol.events.Failure { error: "exit 1", log: log_dir.clone() }),
+        })
+        let recs = tail_of(dir, 10)
+        let act = activity_or_empty(dir)
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert finished && recs.len() == 1
+        let q = data_of<looprail.run.logs.QuestionData>(recs[0].data) ?? looprail.run.logs.QuestionData {}
+        assert q.log == "logs/0001/ci~1"
+        assert act.open.len() == 1
+        let f = act.open[0].failure ?? looprail.protocol.events.Failure {}
+        assert f.log == log_dir
+    }
+}
+
+/// The question every field of whose the record keeps is set, its failure's
+/// log in log_dir.
+priv fn full_question(log_dir: str) -> looprail.run.engine.Question {
+    looprail.run.engine.Question {
+        step: "code", item: .Some(2), ask: "Which?", choices: ["a", "b"], source: looprail.run.engine.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_CHOICE,
+        failure: .Some(looprail.protocol.events.Failure {
+            error: "exit 1", output: "FAIL", log: log_dir.clone(), summary: "It failed.", reply: "A token.", session_error: "timed out",
+            operator: .Some(looprail.protocol.events.OperatorResponse { verdict: "fixable", what_happened: "The test broke." }),
+        }),
+        options: [looprail.protocol.events.QuestionOption { id: "a", label: "A", description: "The first." }, looprail.protocol.events.QuestionOption { id: "b" }],
+        schema: "{\"type\":\"object\"}", default: .Some(.Str("a")),
+        attachments: [looprail.protocol.events.Attachment { path: "/w/plan.md", label: "plan", size: .Some(12), r#type: "text/markdown" }],
+        proposal: .Some(looprail.protocol.events.Proposal { value: .Some(.Str { value: "b" }), text: "b is safer", evidence: "the plan" }),
+    }
+}
+
+test "a question reads back as it was asked" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let q = full_question(looprail.gostd.join(dir, "logs/0001/code~1"))
+        let id = rec.question(q)
+        let act = activity_or_empty(dir)
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert finished && act.open.len() == 1
+        let want = Question.of(q)
+        want.id = id
+        assert act.open[0] == want
+    }
+}
+
+test "a closed question is not open" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let q = looprail.run.engine.Question { step: "approve", ask: "Go on?" }
+        let id = rec.question(q)
+        rec.closed(id, q, .Cancelled)
+        let revised = rec.revise(q)
+        let act = activity_or_empty(dir)
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert finished && revised.is_none() && act.open.is_empty()
+        let recs = tail_of(dir, 1)
+        assert recs.len() == 1 && recs[0].kind == looprail.run.logs.KIND_CLOSED && recs[0].text == "cancelled"
+    }
+}
+
+// Each cause a question closes with reads as Go's closedWhy says it.
+test "a closed question says why" {
+    assert closed_why(.TimedOut) == "timed out"
+    assert closed_why(.Cancelled) == "cancelled"
+    assert closed_why(.Asking { e: .Nobody { e: looprail.run.engine.NobodyError { step: "a" } } }) == "nobody to ask"
+    assert closed_why(.Asking { e: .Failed { text: "the front end went" } }) == "the front end went"
+}
+
+test "the question an unattended run stopped at is recorded and shown" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        rec.needed_person(looprail.run.engine.Question {
+            step: "w/probe", item: .Some(1), ask: "Step probe failed: exit 3. Continue, or stop?", choices: looprail.run.engine.final_actions(),
+            failure: .Some(looprail.protocol.events.Failure { error: "exit 3", summary: "the fixture\nis gone" }),
+        }, "looprail runs resume w-1")
+        rec.needed_person(looprail.run.engine.Question { step: "later", ask: "Go on?" }, "looprail runs resume w-1")
+        rec.finish(1, END_FAILED)?
+        let st = read(dir)?
+        let n = st.needs_person ?? NeedsPerson {}
+        let f = n.question.failure ?? looprail.protocol.events.Failure {}
+        assert n.question.step == "w/probe" && n.question.item == .Some(1) && f.summary == "the fixture\nis gone" && n.resume == "looprail runs resume w-1"
+        let want = "\nStopped for a person: the run was unattended, and step w/probe (item 1) asked\n    ask: Step probe failed: exit 3. Continue, or stop?\n    choices: ${std.text.join(looprail.run.engine.final_actions(), ", ")}\n    error: exit 3\n    summary: the fixture\n             is gone\n    continue it attended: looprail runs resume w-1\n"
+        assert format(st).contains(want)
+    }
+}
+
+/// The title the record of dir shows, and who set it.
+priv fn shown_of(dir: str) -> ShownTitle needs { std.sys.Fs } {
+    read_or_empty(dir).shown_title()
+}
+
+// A person's title wins over the operator's in state.json and in format,
+// stays while the operator sets another, gives way to the operator's last
+// one once cleared, and moves into previous/ with the record a new run
+// replaces. Go's record refuses a title once it finished: Blood's finish
+// consumes the record, so no title can be given it after.
+test "a persons title wins over the operators" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, State { looprail: "w" }, false)?
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_TITLE, text: "Fix flaky trail test" })
+        let by_operator = shown_of(dir)
+        let titled = (try rec.person_title("Ship the release")).is_ok()
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_TITLE, text: "Another title" })
+        let by_person = shown_of(dir)
+        let kept = person_title(dir) ?? "error"
+        let shown = format(read_or_empty(dir))
+        let cleared = (try rec.person_title("")).is_ok()
+        let after = shown_of(dir)
+        let kept_after = person_title(dir) ?? "error"
+        let again = (try rec.person_title("Ship the release")).is_ok()
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert titled && cleared && again && finished
+        assert by_operator == ShownTitle { title: "Fix flaky trail test", by: TITLE_BY_OPERATOR }
+        assert by_person == ShownTitle { title: "Ship the release", by: TITLE_BY_PERSON }
+        assert kept == "Ship the release" && shown.starts_with("Ship the release\nw:")
+        assert after == ShownTitle { title: "Another title", by: TITLE_BY_OPERATOR } && kept_after == ""
+        let fresh = open(dir, State { looprail: "w" }, false)?
+        let title = person_title(dir) ?? "error"
+        let finished2 = finish_ok(move fresh, 0, END_PASSED)
+        assert finished2 && title == ""
+    }
+}
+
+test "waiting shows the operators command and how to answer it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let id = rec.question(looprail.run.engine.Question {
+            about: looprail.run.engine.ABOUT_OPERATOR_COMMAND,
+            ask: "The operator asks you to run a command, which it cannot run itself, in /w:\n\n```sh\ngo test ./...\n```\n\nWhy: to see the failure.",
+            choices: [looprail.run.engine.COMMAND_RUN, looprail.run.engine.COMMAND_RUN_EDITED, looprail.run.engine.COMMAND_DECLINE],
+            command: .Some(looprail.protocol.events.CommandAsk { run: "go test ./...", cwd: "/w", why: "to see the failure." }),
+        })
+        let act = activity_or_empty(dir)
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert finished && act.open.len() == 1 && act.open[0].about == looprail.run.engine.ABOUT_OPERATOR_COMMAND
+        let b = waiting("run", act.open)
+        for want in [
+            "  question $id, from the run's operator\n",
+            "in /w:\n", "         go test ./...\n", "Why: to see the failure.\n",
+            "    choices: run, run_edited, decline\n",
+            "    run it as written: looprail runs answer run --id $id run\n",
+            "    or run your own command in its place, given as the text: looprail runs answer run --id $id run_edited --text '<your command>'\n",
+            "    or run nothing: looprail runs answer run --id $id decline\n",
+        ] {
+            let missing = if b.contains(want) { "" } else { want.clone() }
+            assert missing == ""
+        }
+        assert !b.contains("    answer: ")
+    }
+}

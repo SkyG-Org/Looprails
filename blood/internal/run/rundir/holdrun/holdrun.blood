@@ -6,17 +6,29 @@
 /// It takes a mode and a run folder. hold opens a record in the folder,
 /// says "held" on its output, and holds it until SIGINT, which finishes it
 /// with exit 130, cancelled. It exits 0 once the record finished, and 1 when
-/// it could not open or finish it.
+/// it could not open or finish it. append appends APPENDED replies to the
+/// run in the folder, each long enough that a line written in two parts
+/// would be seen, as Go's appendReplies does, and exits 1 when one fails.
 namespace looprail.run.rundir.holdrun
 
 /// The mode that holds a record until SIGINT.
 pub const HOLD: str = "hold"
 
+/// The mode that appends replies.
+pub const APPEND: str = "append"
+
+/// How many replies append appends.
+pub const APPENDED: i64 = 200
+
 /// Runs the mode the arguments name.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
-        let .Some(dir) = run_dir(std.os.args()) else {
-            std.sys.Stdio.eprintln("usage: holdrun hold <run folder>")
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == APPEND && !args[1].is_empty() {
+            return append(args[1])
+        }
+        let .Some(dir) = run_dir(args) else {
+            std.sys.Stdio.eprintln("usage: holdrun hold|append <run folder>")
             return 2
         }
         hold(dir)
@@ -28,6 +40,22 @@ pub fn main() -> u8 {
 fn run_dir(args: Vec<str>) -> Option<str> {
     if args.len() != 2 || args[0] != HOLD || args[1].is_empty() { return .None }
     .Some(args[1].clone())
+}
+
+/// Appends APPENDED replies to the run in dir, {"n":i,"pad":...}, from the
+/// mode test.
+fn append(dir: str) -> u8
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks, std.sys.Stdio } {
+    let pad = ""
+    for _ in 0..16384 { pad.push("x") }
+    for i in 0..APPENDED {
+        let got = try looprail.run.rundir.append_reply(dir, "test", "{\"n\":$i,\"pad\":\"$pad\"}")
+        if got is .Err(e) {
+            std.sys.Stdio.eprintln(e.text())
+            return 1
+        }
+    }
+    0
 }
 
 /// Opens a record in dir and holds it until SIGINT, which finishes it.

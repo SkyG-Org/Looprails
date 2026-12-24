@@ -1,0 +1,359 @@
+namespace looprail.run.rundir
+
+// The checkpoint's record and why a run cannot continue from it, as
+// checkpoint_test.go holds them.
+
+/// A map of the pairs given.
+priv fn strs(pairs: Vec<(str, str)>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for (k, v) in pairs { out.insert(k.clone(), v.clone()) }
+    out
+}
+
+test "mismatch briefs" {
+    provide { std.sys.Host } {
+        let cp = Checkpoint { hash: "h", briefs: .Some(strs([("a.md", "1"), ("gone.md", "2")])) }
+        let cases: Vec<(Map<str, str>, str)> = [
+            (strs([("a.md", "1"), ("gone.md", "2")]), ""),
+            (strs([("a.md", "9"), ("gone.md", "2")]), "the brief a.md changed since the checkpoint"),
+            (strs([("a.md", "1")]), "the looprail no longer reads the brief gone.md"),
+            (strs([("a.md", "1"), ("gone.md", "2"), ("new.md", "3")]), "the checkpoint has no hash of the brief new.md"),
+        ]
+        for (briefs, want) in cases {
+            let got = cp.mismatch(Checkpoint { hash: "h", briefs: .Some(briefs.clone()) })
+            let named = if got == want { "" } else { "$got, want $want" }
+            assert named == ""
+        }
+        let old = Checkpoint { hash: "h" }
+        assert old.mismatch(Checkpoint { hash: "h", briefs: .Some(strs([("a.md", "1")])) }) == "the checkpoint was saved by an older looprail that did not record briefs, so use --fresh"
+        assert old.mismatch(Checkpoint { hash: "h", briefs: .Some(Map.new<str, str>()) }) == ""
+    }
+}
+
+test "mismatch spec versions" {
+    provide { std.sys.Host } {
+        let both = strs([("a.toml", "1"), ("b.toml", "2")])
+        let a_version = strs([("a.toml", "0.1.0")])
+        let cp = Checkpoint { hash: "h", spec_version: "0.1.0", briefs: .Some(Map.new<str, str>()), files: both.clone(), spec_versions: a_version.clone() }
+        let cases: Vec<(str, Checkpoint, str)> = [
+            ("same", Checkpoint { hash: "h", spec_version: "0.1.0", files: both.clone(), spec_versions: a_version.clone() }, ""),
+            ("edited", Checkpoint { hash: "x", spec_version: "0.1.0", files: both.clone(), spec_versions: a_version.clone() }, "the looprail file changed since the checkpoint"),
+            ("new version", Checkpoint { hash: "x", spec_version: "0.2.0", files: both.clone(), spec_versions: a_version.clone() },
+                "the looprail changed from spec 0.1.0 to 0.2.0 since the checkpoint"),
+            ("no version", Checkpoint { hash: "x", files: both.clone(), spec_versions: a_version.clone() }, "the looprail file changed since the checkpoint"),
+            ("referenced", Checkpoint { hash: "h", spec_version: "0.1.0", files: strs([("a.toml", "9"), ("b.toml", "8")]), spec_versions: strs([("a.toml", "0.2.0"), ("b.toml", "0.1.0")]) },
+                "the referenced looprail a.toml changed from spec 0.1.0 to 0.2.0 since the checkpoint; the referenced looprail b.toml changed since the checkpoint"),
+        ]
+        for (name, now, want) in cases {
+            let n = now.clone()
+            n.briefs = .Some(Map.new<str, str>())
+            let got = cp.mismatch(n)
+            let named = if got == want { "" } else { "$name: $got, want $want" }
+            assert named == ""
+        }
+    }
+}
+
+test "checkpoint without spec versions loads" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let old = "{\"loop\": \"x\", \"hash\": \"h\", \"files\": {\"a.toml\": \"1\"}, \"briefs\": {}, \"inputs\": {}, \"saved\": \"2026-01-02T03:04:05Z\"}"
+        assert write_file(looprail.gostd.join(dir, CHECKPOINT_FILE), old)
+        let cp = read_checkpoint(dir)?
+        let now = Checkpoint {
+            hash: "x", spec_version: "0.1.0", files: strs([("a.toml", "2")]), spec_versions: strs([("a.toml", "0.1.0")]),
+            briefs: .Some(Map.new<str, str>()), inputs: .Some(Map.new<str, looprail.spec.schema.Value>()),
+        }
+        assert cp.mismatch(now) == "the looprail file changed since the checkpoint; the referenced looprail a.toml changed since the checkpoint"
+    }
+}
+
+test "checkpoint records spec versions" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let w = CheckpointWriter { dir: dir.clone(), head: Checkpoint { looprail: "x", hash: "h", spec_version: "0.1.0", files: strs([("a.toml", "1")]), spec_versions: strs([("a.toml", "0.1.0")]) } }
+        w.save(w.head.checkpoint)?
+        let cp = read_checkpoint(dir)?
+        assert cp.spec_version == "0.1.0" && cp.spec_versions.get_cloned("a.toml") == .Some("0.1.0")
+    }
+}
+
+/// looprail.scriptworker.Check for these tests, whose files hold no script
+/// step.
+priv layer NoScripts: looprail.scriptworker.Check {
+    fn check(_runtime: str, _name: str, _text: str) -> Vec<str> { [] }
+}
+
+/// The named agents of the briefed looprails: each lives for a step and
+/// has one llm row. The parent and its children define a shared name alike.
+priv const AGENT_A: str = "\n[agents.a]\nlifetime = \"step\"\n\n[[agents.a.llm]]\ncommand = [\"a\"]\nmodel = \"m1\"\n"
+priv const AGENT_B: str = "\n[agents.b]\nlifetime = \"step\"\n\n[[agents.b.llm]]\ncommand = [\"b\"]\nmodel = \"m2\"\n"
+
+priv const BRIEFED_PARENT: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "parent"
+
+[[step.code]]
+kind = "agent"
+description = "Runs code."
+agent = { name = "a" }
+brief = "main.md"
+
+[[step.fix]]
+kind = "agent"
+description = "Runs fix."
+needs = ["code"]
+agent = { name = "a" }
+brief = "failover.md"
+failover = "agent"
+
+[[step.slugs]]
+kind = "shell"
+description = "Runs slugs."
+run = ["""echo '{"items":[{"slug":"x"}]}' > $LOOPRAIL_OUTPUTS"""]
+
+[step.slugs.outputs]
+items = { description = "The items.", schema = { type = "array" } }
+
+[[step.plain]]
+kind = "looprail"
+description = "Runs plain."
+looprail = "plain/child.toml"
+for_each = "{{ steps.slugs.outputs.items }}"
+needs = ["slugs"]
+
+[[step.over]]
+kind = "looprail"
+description = "Runs over."
+looprail = "over/child.toml"
+for_each = "{{ steps.slugs.outputs.items }}"
+needs = ["slugs"]
+
+[[step.over.override]]
+match = { slug = "x" }
+agent = { name = "b" }
+"#
+
+priv const BRIEFED_CHILD: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "child"
+
+[inputs.static]
+slug = { description = "The slug.", schema = { type = "string" } }
+
+[[step.code]]
+kind = "agent"
+description = "Runs code."
+agent = { name = "a" }
+brief = "brief.md"
+"#
+
+/// Writes text at path, making its folder, and says whether it could.
+priv fn write_at(path: str, text: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))).is_ok() && write_file(path, text)
+}
+
+/// The head of the looprail wf of the project dir, with no inputs, and
+/// whether it loaded.
+priv fn head_of(dir: str, wf: str) -> (Checkpoint, bool) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let loaded = try {
+        let f = looprail.spec.load(wf)?
+        f.load_runs(dir)?
+        f
+    } catch {
+        looprail.spec.Errors { .. } => looprail.spec.File {},
+    }
+    let ok = !loaded.name.is_empty()
+    (head(loaded, .Some(Map.new<str, looprail.spec.schema.Value>())), ok)
+}
+
+test "head records every brief" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let saved_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move saved_tmp)
+        let dir = tmp.path()
+        let wf = looprail.gostd.join(dir, "parent.toml")
+        assert write_at(wf, "$BRIEFED_PARENT$AGENT_A$AGENT_B")
+        assert write_at(looprail.gostd.join(dir, "plain/child.toml"), "$BRIEFED_CHILD$AGENT_A")
+        assert write_at(looprail.gostd.join(dir, "over/child.toml"), "$BRIEFED_CHILD$AGENT_A")
+        let briefs: Vec<(str, str, str)> = [
+            ("main", "main.md", "Change it.\n"), ("failover", "failover.md", "Fix it.\n"),
+            ("child", "plain/brief.md", "Change {{ inputs.slug }}.\n"), ("overridden child", "over/brief.md", "Change {{ inputs.slug }}.\n"),
+        ]
+        let paths: Vec<str> = []
+        for (_kind, rel, text) in briefs {
+            let path = looprail.gostd.join(dir, rel)
+            assert write_at(path, text)
+            paths.push(looprail.spec.resolved(path))
+        }
+        let (was, loaded) = head_of(dir, wf)
+        assert loaded
+        let was_briefs = was.briefs ?? Map.new<str, str>()
+        assert was_briefs.len() == briefs.len()
+        for p in paths {
+            let named = if (was_briefs.get_cloned(p) ?? "").is_empty() { p.clone() } else { "" }
+            assert named == ""
+        }
+        let w = CheckpointWriter { dir: saved_tmp.path(), head: was }
+        w.save(EngineCheckpoint {})?
+        let saved = read_checkpoint(w.dir)?
+        assert saved.mismatch(head_of(dir, wf).0) == ""
+        for i in 0..briefs.len() {
+            let path = paths[i].clone()
+            let text = briefs[i].2.clone()
+            assert write_at(path, "Change it differently.\n")
+            let got = saved.mismatch(head_of(dir, wf).0)
+            let want = "the brief $path changed since the checkpoint"
+            let named = if got == want { "" } else { "${briefs[i].0}: $got" }
+            assert named == ""
+            assert write_at(path, text)
+        }
+        // A checkpoint an older build saved holds no briefs.
+        let file = looprail.gostd.join(w.dir, CHECKPOINT_FILE)
+        let raw = std.json.Value.parse(std.sys.Fs.read_text(file)?)?
+        let kept = ""
+        if raw is .Object { keys, values } {
+            let ks = std.buf.new<str>()
+            let vs = std.buf.new<std.json.Value>()
+            for j in 0..keys.len() {
+                if keys[j] != "briefs" {
+                    ks.push(keys[j].clone())
+                    vs.push(values[j].clone())
+                }
+            }
+            kept = std.json.encode(std.json.Value.Object { keys: ks, values: vs })
+        }
+        assert write_at(file, kept)
+        let old = read_checkpoint(w.dir)?
+        assert old.mismatch(head_of(dir, wf).0) == "the checkpoint was saved by an older looprail that did not record briefs, so use --fresh"
+    }
+}
+
+priv const NESTED_PARENT: str = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"parent\"\n\n[[step.kid]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"kid/child.toml\"\n"
+priv const NESTED_CHILD: str = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n\n[[step.grand]]\nkind = \"looprail\"\ndescription = \"Runs the grandchild.\"\nlooprail = \"kid/grand/grand.toml\"\n"
+priv const NESTED_GRAND: str = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"grand\"\n\n[[step.code]]\nkind = \"agent\"\ndescription = \"Runs code.\"\nagent = { name = \"a\" }\nbrief = \"brief.md\"\n"
+
+test "head records nested looprails" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let wf = looprail.gostd.join(dir, "parent.toml")
+        let grand = looprail.gostd.join(dir, "kid/grand/grand.toml")
+        let brief = looprail.gostd.join(dir, "kid/grand/brief.md")
+        assert write_at(wf, NESTED_PARENT) && write_at(looprail.gostd.join(dir, "kid/child.toml"), NESTED_CHILD)
+        assert write_at(grand, "$NESTED_GRAND$AGENT_A") && write_at(brief, "Change it.\n")
+        let (was, loaded) = head_of(dir, wf)
+        assert loaded
+        for r in ["kid/child.toml", "kid/grand/grand.toml"] {
+            let named = if (was.files.get_cloned(r) ?? "").is_empty() || was.spec_versions.get_cloned(r) != .Some("1.0.0") { r.clone() } else { "" }
+            assert named == ""
+        }
+        assert was.files.len() == 2
+        let key = looprail.spec.resolved(brief)
+        let was_briefs = was.briefs ?? Map.new<str, str>()
+        assert was_briefs.len() == 1 && !(was_briefs.get_cloned(key) ?? "").is_empty()
+        assert was.mismatch(head_of(dir, wf).0) == ""
+        assert write_at(brief, "Change it differently.\n")
+        assert was.mismatch(head_of(dir, wf).0) == "the brief $key changed since the checkpoint"
+        assert write_at(brief, "Change it.\n")
+        assert write_at(grand, "${NESTED_GRAND.replace("spec_version = \"1.0.0\"", "spec_version = \"1.1.0\"")}$AGENT_A")
+        assert was.mismatch(head_of(dir, wf).0) == "the referenced looprail kid/grand/grand.toml changed from spec 1.0.0 to 1.1.0 since the checkpoint"
+    }
+}
+
+/// A project folder holding the briefed looprails, in real, and a symbolic
+/// link to it at link, and whether both could be made.
+priv fn symlinked(real: str, link: str) -> bool needs { std.sys.Fs } {
+    let ok = write_at(looprail.gostd.join(real, "parent.toml"), "$BRIEFED_PARENT$AGENT_A$AGENT_B")
+        && write_at(looprail.gostd.join(real, "plain/child.toml"), "$BRIEFED_CHILD$AGENT_A")
+        && write_at(looprail.gostd.join(real, "over/child.toml"), "$BRIEFED_CHILD$AGENT_A")
+    for b in ["main.md", "failover.md", "plain/brief.md", "over/brief.md"] {
+        ok = ok && write_at(looprail.gostd.join(real, b), "Change it.\n")
+    }
+    ok && (try std.sys.Fs.symlink(real, link)).is_ok()
+}
+
+test "briefs match through a symlink" {
+    provide { std.sys.Host, NoScripts } {
+        let real_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move real_tmp)
+        let link_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move link_tmp)
+        let real = real_tmp.path()
+        let link = looprail.gostd.join(link_tmp.path(), "link")
+        assert symlinked(real, link)
+        let (via_real, a) = head_of(real, looprail.gostd.join(real, "parent.toml"))
+        let (via_link, b) = head_of(link, looprail.gostd.join(link, "parent.toml"))
+        assert a && b
+        assert std.json.encode(sorted_strs(via_real.briefs ?? Map.new<str, str>())) == std.json.encode(sorted_strs(via_link.briefs ?? Map.new<str, str>()))
+        assert via_link.mismatch(via_real) == ""
+        assert via_real.mismatch(via_link) == ""
+    }
+}
+
+// An older build keyed the briefs by their absolute path alone, through the
+// symbolic link. Such a checkpoint still matches.
+test "unresolved brief keys still match" {
+    provide { std.sys.Host, NoScripts } {
+        let real_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move real_tmp)
+        let link_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move link_tmp)
+        let real = real_tmp.path()
+        let link = looprail.gostd.join(link_tmp.path(), "link")
+        assert symlinked(real, link)
+        let (now, loaded) = head_of(real, looprail.gostd.join(real, "parent.toml"))
+        assert loaded
+        let old = now.clone()
+        let keyed = Map.new<str, str>()
+        let briefs = now.briefs ?? Map.new<str, str>()
+        let resolved_real = looprail.spec.resolved(real)
+        for path in briefs.keys_view() {
+            let rel = looprail.gostd.rel(resolved_real, path)?
+            keyed.insert(looprail.gostd.join(link, rel), briefs.get_cloned(path) ?? "")
+        }
+        old.briefs = .Some(keyed)
+        assert old.mismatch(now) == ""
+    }
+}
+
+// A number JSON cannot hold fails the write of checkpoint.json and of
+// state.json, as Go's encoder fails, and no file is written with a null in
+// its place, which a continued run would read as the value.
+test "a number json cannot hold writes no checkpoint and no state" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let inf = 1.0 / 0.0
+        let inputs = Map.new<str, looprail.spec.schema.Value>()
+        inputs.insert("n", .List([.Int(1), .Float(inf)]))
+        let c = Checkpoint { inputs: .Some(inputs) }
+        let cp = try write_checkpoint(dir, c)
+        let cp_text = match move cp {
+            .Ok(_) => "written",
+            .Err(e) => e.message,
+        }
+        let outputs = Map.new<str, looprail.spec.schema.Value>()
+        let inner = Map.new<str, looprail.spec.schema.Value>()
+        inner.insert("y", .Float(0.0 - inf))
+        outputs.insert("x", .Object(inner))
+        let st = State { steps: [looprail.run.engine.StepState { name: "a", outputs: .Some(outputs) }] }
+        let wrote = try write_state(dir, st)
+        let st_text = match move wrote {
+            .Ok(_) => "written",
+            .Err(e) => e.message,
+        }
+        assert cp_text == "json: unsupported value: +Inf" && !has_checkpoint(dir)
+        assert st_text == "json: unsupported value: -Inf" && !exists(looprail.gostd.join(dir, STATE_FILE))
+    }
+}

@@ -110,7 +110,7 @@ test "abandon ends the record for good" {
         let rec = open(dir, state_at("w", now_text()), false)?
         let a = rec.abandon(1, END_CANCELLED)
         let answered = a.exit == 1 && a.end == END_CANCELLED && a.err.is_none()
-        rec.changed(StepEvent { step: "a" }, [step_of("a", "shell", looprail.spec.RUNNING, 0)], Map.new<str, Vec<std.json.Value>>())
+        rec.changed(looprail.run.engine.Event { step: "a" }, [step_of("a", "shell", looprail.spec.RUNNING, 0)])
         let st = read_or_empty(dir)
         let finished = finish_ok(move rec, 1, END_INTERRUPTED)
         assert answered && finished
@@ -138,7 +138,7 @@ test "open keeps the previous record" {
         let made = (try std.sys.Fs.make_dir_all(looprail.gostd.join(dir, "steps/a/1"))).is_ok()
         let failed = step_of("a", "shell", looprail.spec.FAILED, 1)
         failed.error = "boom"
-        rec.changed(StepEvent { step: "a", kind: "shell", status: looprail.spec.FAILED, loops: 1, error: "boom" }, [failed], Map.new<str, Vec<std.json.Value>>())
+        rec.changed(looprail.run.engine.Event { step: "a", kind: "shell", status: looprail.spec.FAILED, loops: 1, error: "boom" }, [failed])
         let finished = finish_ok(move rec, 1, END_FAILED)
         assert made && finished
 
@@ -226,7 +226,7 @@ test "format shows the operators notes" {
     provide { std.sys.Host } {
         let b = step_of("b", "shell", looprail.spec.FAILED, 1)
         b.error = "exited 1"
-        let steps: Vec<StepState> = [step_of("a", "shell", looprail.spec.PASSED, 1), b]
+        let steps: Vec<looprail.run.engine.StepState> = [step_of("a", "shell", looprail.spec.PASSED, 1), b]
         let plain = format(State { looprail: "w", steps: steps.clone() })
         let quiet = format(State { looprail: "w", steps: steps.clone(), operator: .Some(OperatorState { state: OPERATOR_RUNNING }) })
         assert plain == quiet
@@ -240,7 +240,7 @@ test "format shows the operators notes" {
 
 test "format puts the runs title above its name" {
     provide { std.sys.Host } {
-        let steps: Vec<StepState> = [step_of("a", "shell", looprail.spec.PASSED, 1)]
+        let steps: Vec<looprail.run.engine.StepState> = [step_of("a", "shell", looprail.spec.PASSED, 1)]
         let out = format(State { looprail: "w", steps, operator: .Some(OperatorState { title: "Fix flaky trail test" }) })
         assert out.starts_with("Fix flaky trail test\nw: not finished")
     }
@@ -280,12 +280,12 @@ test "waiting lists each open question" {
             Question { id: "1-1", step: "ci", ask: "ci failed.\nContinue, or stop?", choices: ["retry", "skip", "stop", "fix"],
                 failure: .Some(looprail.protocol.events.Failure { error: "exited 1", summary: "The login test fails.", operator: .Some(op) }) },
             Question { id: "1-2", step: "tag", item: .Some(2), ask: "Name it" },
-            Question { id: "q3", step: "code", ask: "Which?", source: looprail.protocol.events.SOURCE_AGENT, kind: QUESTION_MULTI_CHOICE,
+            Question { id: "q3", step: "code", ask: "Which?", source: looprail.protocol.events.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_MULTI_CHOICE,
                 options: [looprail.protocol.events.QuestionOption { id: "api", label: "The API", description: "server side" }, looprail.protocol.events.QuestionOption { id: "ui" }],
                 attachments: [looprail.protocol.events.Attachment { path: "/w/plan.md", size: .Some(12), r#type: "text/markdown", label: "the plan" }],
                 proposal: .Some(looprail.protocol.events.Proposal { value: .Some(json_of("[\"api\"]")), evidence: "the plan names it" }) },
-            Question { id: "q4", step: "code", ask: "Ship?", source: looprail.protocol.events.SOURCE_AGENT, kind: QUESTION_CONFIRM, choices: ["yes", "no"] },
-            Question { id: "q5", step: "code", ask: "Fill", source: looprail.protocol.events.SOURCE_AGENT, kind: QUESTION_FORM,
+            Question { id: "q4", step: "code", ask: "Ship?", source: looprail.protocol.events.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_CONFIRM, choices: ["yes", "no"] },
+            Question { id: "q5", step: "code", ask: "Fill", source: looprail.protocol.events.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_FORM,
                 schema: "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\",\"title\":\"How many\"}},\"required\":[\"n\"]}" },
         ]
         let out = waiting("/runs/my run", qs)
@@ -341,7 +341,7 @@ test "waiting shows all of a fix step" {
 
 /// The record of the run in dir, with steps, and inputs from the JSON text
 /// of an object.
-priv fn nested_state(looprail: str, inputs: str, steps: Vec<StepState>) -> State {
+priv fn nested_state(looprail: str, inputs: str, steps: Vec<looprail.run.engine.StepState>) -> State {
     let st = State { looprail: looprail.clone(), steps: steps.clone() }
     if json_of(inputs) is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -352,10 +352,10 @@ priv fn nested_state(looprail: str, inputs: str, steps: Vec<StepState>) -> State
 }
 
 /// A looprail step's for_each step with items of the statuses given.
-priv fn looprail_step(name: str, status: str, loops: i64, items: Vec<str>) -> StepState {
+priv fn looprail_step(name: str, status: str, loops: i64, items: Vec<str>) -> looprail.run.engine.StepState {
     let s = step_of(name, looprail.spec.KIND_LOOPRAIL, status, loops)
     for i in 0..items.len() {
-        s.items.push(ItemState { index: i.to_i64(), status: items[i].clone() })
+        s.items.push(looprail.run.engine.ItemState { index: i.to_i64(), status: items[i].clone() })
     }
     s
 }
@@ -453,9 +453,9 @@ test "a script gate records whether it accepted" {
         (looprail.spec.KIND_SCRIPT, true, false, "-"),
     ]
     for c in cases {
-        let d = step_data(StepEvent { kind: c.0.clone(), accepted: c.1 })
+        let d = step_data(looprail.run.engine.Event { kind: c.0.clone(), accepted: c.1 })
         assert d.accepted.is_some() == c.2
         if d.accepted is .Some(a) { assert a == c.1 }
-        assert accepted(StepState { kind: c.0.clone(), accepted: c.1 }) == c.3
+        assert accepted(looprail.run.engine.StepState { kind: c.0.clone(), accepted: c.1 }) == c.3
     }
 }

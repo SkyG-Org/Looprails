@@ -1,0 +1,120 @@
+namespace looprail.run.rundir
+
+// The records of every field are Go's golden bytes, read where Go's test
+// keeps them.
+
+/// Go's testdata/records.golden, from where blood runs the tests.
+priv fn golden_path() -> str needs { std.sys.Fs } {
+    let rel = "looprail/internal/run/rundir/testdata/records.golden"
+    if std.sys.Fs.exists("internal/run/rundir/rundir.blood") ?? false { "../$rel" } else { "../../../../$rel" }
+}
+
+/// A question with every field the record keeps set, its failure's log in
+/// log, as Go's wireQuestion.
+priv fn wire_question(log: str) -> looprail.run.engine.Question {
+    looprail.run.engine.Question {
+        step: "code", item: .Some(3), ask: "Step code failed. Which plan?", choices: ["retry", "skip", "stop", "fix"],
+        source: looprail.run.engine.SOURCE_AGENT, prompt: "Pick a plan.", kind: looprail.run.engine.QUESTION_MULTI_CHOICE,
+        failure: .Some(looprail.protocol.events.Failure {
+            error: "exit 1", output: "FAIL TestLogin", log: log.clone(), summary: "The login test failed.", reply: "It needs a token.",
+            session_error: "the session timed out",
+            operator: .Some(looprail.protocol.events.OperatorResponse {
+                verdict: looprail.protocol.events.VERDICT_ANSWER, what_happened: "The fixture is missing.", likely_cause: "A rename.", confidence: "high",
+                recommended: .Some(looprail.protocol.events.Recommendation { choice: "fix", text: "Restore it.", evidence: "git log" }),
+                fix: .Some(looprail.protocol.events.FixProposal {
+                    number: 1, kind: "commands", description: "Restore the fixture.", commands: ["git checkout HEAD~1 -- testdata"], script: .Some(true),
+                    verify: ["go test ./..."], brief: "Restore testdata.", reverts: "git checkout HEAD -- testdata", checked: ["testdata/login.json"],
+                }),
+                access_missing: [looprail.protocol.events.AccessRequest { what: "the CI logs", why: "to see the first failure" }],
+                would_help: ["the CI logs"], looked_at: ["logs/0001/code~1"], ruled_out: ["a flaky test"],
+            }),
+        }),
+        options: [
+            looprail.protocol.events.QuestionOption { id: "a", label: "A", description: "The first.", group: "safe", selected: .Some(true) },
+            looprail.protocol.events.QuestionOption { id: "b", label: "B", group: "fast" },
+        ],
+        schema: "{\"type\":\"array\"}", default: .Some(.List([.Str("a")])),
+        attachments: [looprail.protocol.events.Attachment { path: "/w/plan.md", label: "plan", size: .Some(12), r#type: "text/markdown" }],
+        proposal: .Some(looprail.protocol.events.Proposal { value: .Some(json_of("[\"b\"]")), text: "b is safer", evidence: "the plan" }),
+    }
+}
+
+/// A wait on until.api with every field set, as Go's wireWait.
+priv fn wire_wait() -> looprail.run.engine.Wait {
+    looprail.run.engine.Wait {
+        step: "deploy", item: .Some(3), description: "Waiting for the deploy", until: "api", since: "2026-12-14T09:00:00Z", attempt: 2, attempts: 3,
+        timeout: "1h", timeout_at: .Some("2026-12-14T10:00:00Z"), retry_at: .Some("2026-12-14T09:01:00Z"), signal: true,
+        command: "curl -f https://example.test/ready",
+        api: .Some(looprail.protocol.events.WaitAPI { requests: 7, status: .Some(503), unanswered: 3, max_unanswered: 5, next_at: .Some("2026-12-14T09:00:05Z") }),
+    }
+}
+
+/// A status update with an estimate, as Go's wireStatus.
+priv fn wire_status() -> StatusUpdate {
+    StatusUpdate {
+        posted: "2026-12-14T09:00:00Z", headline: "Tests pass; the review is next.", detail: "Two rounds left.", worries: ["the review"],
+        eta: .Some(looprail.protocol.events.ETA {
+            from: "2026-12-14T09:12:00Z", to: "2026-12-14T09:20:00Z", basis: "two review rounds", source: looprail.protocol.events.ETA_OPERATOR,
+            check: "looprail says 10 to 15 minutes",
+        }),
+        confidence: "medium",
+    }
+}
+
+/// The operator's status update in the state.json of dir, compacted.
+priv fn state_status(dir: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(looprail.gostd.join(dir, STATE_FILE)) ?? ""
+    let v = json_of(text)
+    let got: Option<std.json.Value> = try v.get("operator")
+    let .Some(op) = got else { return "" }
+    let status: Option<std.json.Value> = try op.get("status")
+    let .Some(s) = status else { return "" }
+    std.json.encode(s)
+}
+
+// The question, wait and status records a run folder writes for values
+// with every field set are the bytes Go's are, and the question and the
+// status read back as they were written, so a change to the types they
+// pass through loses no field.
+test "the records of every field are their golden bytes" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", "2026-12-14T09:00:00Z"), false)?
+        let q = wire_question(looprail.gostd.join(dir, "logs/0001/code~1"))
+        let qid = rec.question(q)
+        let w = wire_wait()
+        let wid = rec.wait(w)
+        let u = wire_status()
+        let _ = rec.operator(OperatorEvent { kind: OPERATOR_EVENT_STATUS, status: .Some(u.clone()) })
+        let act = activity_or_empty(dir)
+        let recs = tail_of(dir, 10)
+        let status = state_status(dir)
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert finished && act.open.len() == 2
+        let want = Question.of(q)
+        want.id = qid
+        assert act.open[0] == want
+        assert act.open[1].id == wid && act.open[1].api == w.api
+
+        let folder = looprail.run.operator.open(dir)?
+        let s = looprail.run.operator.Status { time: u.posted.clone(), headline: u.headline.clone(), detail: u.detail.clone(), worries: u.worries.clone(), eta: u.eta.clone(), confidence: u.confidence.clone() }
+        folder.append_status(s)?
+        let got = folder.statuses()?
+        assert got.len() == 1 && got[0] == s
+
+        let out = ""
+        for r in recs {
+            if r.kind == looprail.run.logs.KIND_QUESTION || r.kind == looprail.run.logs.KIND_WAIT {
+                out.push("${r.kind}\t${r.data}\n")
+            }
+        }
+        out.push("state.json operator.status\t$status\n")
+        out.push("operator/status.jsonl\t${std.sys.Fs.read_text(folder.status_path())?}")
+        let golden = std.sys.Fs.read_text(golden_path())?
+        let same = out == golden
+        if !same { let _ = dbg(out.clone()) }
+        assert same
+    }
+}

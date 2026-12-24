@@ -1,0 +1,19 @@
+namespace looprail.run.rundir
+
+test "sessions keeps the records a run continues with" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert read_sessions(dir)?.is_none()
+        let want = Map.new<str, looprail.run.engine.SessionRecord>()
+        want.insert("run/coder", looprail.run.engine.SessionRecord { agent: "coder", id: "s-1", row: 1, provider: "claude", model: "haiku", cwd: "/w" })
+        Sessions { dir: dir.clone() }.save(want)?
+        assert read_sessions(dir)? == .Some(want.clone())
+        // The engine's SessionStore saves through the same file.
+        let more = want.clone()
+        more.insert("item/a/0", looprail.run.engine.SessionRecord { agent: "a", id: "s-2", cwd: "/w" })
+        let saved = provide { SessionsIn(dir) } { (try looprail.run.engine.SessionStore.save(more)).is_ok() }
+        assert saved && read_sessions(dir)? == .Some(more)
+    }
+}

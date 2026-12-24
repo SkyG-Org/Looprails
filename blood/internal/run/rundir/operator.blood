@@ -79,3 +79,140 @@ pub struct OperatorState {
     /// Its latest status update.
     @std.Json(omit_empty) pub status: Option<StatusUpdate> = .None
 }
+
+/// s with ev applied, as Go's OperatorState.apply: a run's first event
+/// makes its operator running, a title on no step is the run's, the latest
+/// status update replaces the one before, and a note is cut to NOTE_LIMIT
+/// characters.
+pub fn OperatorState.apply(s: Option<OperatorState>, ev: OperatorEvent) -> OperatorState {
+    let o = s.clone() ?? OperatorState { state: OPERATOR_RUNNING }
+    if ev.kind == OPERATOR_EVENT_STARTED {
+        o.state = OPERATOR_RUNNING
+        o.error = ""
+    } else if ev.kind == OPERATOR_EVENT_FAILED {
+        o.state = OPERATOR_FAILED
+        o.error = ev.text.clone()
+    } else if ev.kind == OPERATOR_EVENT_REFLECT {
+        o.state = OPERATOR_REFLECTED
+    } else if ev.kind == OPERATOR_EVENT_TITLE {
+        if ev.step.is_empty() { o.title = ev.text.clone() }
+    } else if ev.kind == OPERATOR_EVENT_STATUS {
+        if ev.status is .Some(u) { o.status = .Some(u.clone()) }
+    } else if ev.kind == OPERATOR_EVENT_NOTE {
+        let note = looprail.text.clip_hard(ev.text, NOTE_LIMIT)
+        if ev.step.is_empty() {
+            o.note = note
+        } else {
+            o.notes.insert(ev.step.clone(), note)
+        }
+    }
+    o
+}
+
+/// Applies ev to the operator part of s, and a title it set to the title in
+/// force, unless a person's stands. A title on a step titles a looprail
+/// step's run, which keeps it in its own folder.
+fn State.apply_operator(mut s: State, ev: OperatorEvent) {
+    s.operator = .Some(OperatorState.apply(s.operator, ev))
+    if ev.kind == OPERATOR_EVENT_TITLE && ev.step.is_empty() && s.title_by != TITLE_BY_PERSON {
+        s.retitle("")
+    }
+}
+
+/// The record of ev in the run's log: a status update's headline is its
+/// text.
+fn operator_entry(ev: OperatorEvent) -> looprail.run.logs.Entry {
+    let d = looprail.run.logs.OperatorData {
+        event: ev.kind.clone(), tokens: ev.tokens, seconds: if ev.seconds == 0.0 { .None } else { .Some(ev.seconds) },
+        verdict: ev.verdict.clone(), edited: some_true(ev.edited),
+    }
+    let line = ev.text.clone()
+    if ev.kind == OPERATOR_EVENT_STATUS && ev.status is .Some(u) {
+        line = u.headline.clone()
+    }
+    looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_OPERATOR, kind: looprail.run.logs.KIND_OPERATOR, step: ev.step.clone(), item: ev.item,
+        text: line, data: std.json.encode(d),
+    }
+}
+
+/// Records what the run's operator did, in the run's log and in the
+/// operator part of state.json, and says whether it did. Once the record
+/// finished it records nothing, and append_operator records it instead.
+pub fn Record.operator(mut r: Record, ev: OperatorEvent) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    if r.closed { return false }
+    r.st.apply_operator(ev)
+    r.save()
+    r.run.write(r.log, operator_entry(ev))
+    true
+}
+
+/// Records q as the revision of the open question of its step and item,
+/// under the same id, and returns that id. None when no question of that
+/// step and item is open.
+pub fn Record.revise(mut r: Record, q: looprail.run.engine.Question) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let .Some(id) = r.open.get_cloned(question_key(q.step, q.item)) else { return .None }
+    r.write_question(id, q, true)
+    .Some(id)
+}
+
+/// An RFC 3339 time in UTC, as Go's Time.UTC() writes it, or as it is when
+/// it is no time std can read, as Go's zero time.
+priv fn utc_text(at: str) -> str {
+    let parsed = try std.time.parse_rfc3339(at)
+    match parsed {
+        .Ok(t) => std.time.format_rfc3339(t),
+        .Err(_) => at.clone(),
+    }
+}
+
+/// Records how the latest question of res's step and item was resolved.
+pub fn Record.resolution(mut r: Record, res: Resolution) needs { std.sys.Fs, std.sys.Clock } {
+    let d = looprail.run.logs.ResolutionData {
+        id: r.ids.get_cloned(question_key(res.step, res.item)) ?? "", answer: res.answer.clone(), recommended: res.recommended.clone(),
+        matched: res.matched(), verdict: res.verdict.clone(), fixed: some_true(res.fixed), failed_at: utc_text(res.failed),
+        asked_at: utc_text(res.asked), answered_at: utc_text(res.answered), moving_at: utc_text(res.moving),
+        to_answer_seconds: res.to_answer(), to_moving_seconds: res.to_moving(),
+    }
+    r.run.write(r.log, looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_RESOLUTION, step: res.step.clone(), item: res.item,
+        text: res.answer.clone(), data: std.json.encode(d),
+    })
+}
+
+/// Records what the operator of a run that ended did, such as answer a
+/// question or reflect: into the operator producer of the run's latest
+/// session, and into the operator part of state.json. It leaves the
+/// checkpoint and the run's own log alone, so the run can still be
+/// continued and its open questions read as before. It fails while the run
+/// goes, whose operator records through its Record.
+pub fn append_operator(dir: str, ev: OperatorEvent) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc } fails { Error } {
+    if held(dir, RUN_LOCK) {
+        fail err_of("the run in $dir is still going: its operator records through the run")
+    }
+    let lock = hold(dir, RUN_LOCK)?
+    // A run that died left its PID, which no one may take for a live one's
+    // while this holds the lock.
+    lock.empty()
+    let done = try appended_under_lock(dir, ev)
+    lock.close()
+    done?
+}
+
+/// append_operator with RUN_LOCK held.
+priv fn appended_under_lock(dir: str, ev: OperatorEvent) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let st = read(dir)?
+    let opened = try looprail.run.logs.reopen(dir, false, looprail.run.logs.Options {})
+    let log = match move opened {
+        .Ok(l) => l,
+        .Err(e) => fail err_of(e.text()),
+    }
+    let w = looprail.run.logs.operator(log, looprail.run.logs.Hide {})
+    w.write(log, operator_entry(ev))
+    w.close(log)
+    let closed = try looprail.run.logs.close(log)
+    looprail.run.logs.release(move log)
+    if closed is .Err(e) { fail err_of(e.text()) }
+    st.apply_operator(ev)
+    write_state(dir, st)?
+}

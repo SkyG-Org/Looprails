@@ -26,20 +26,13 @@ Go's `Attach` hands each event to a `Front`, an interface whose methods do I/O, 
 
 A `deadline` is a time of `std.sys.Clock.now`, and 0 is none.
 
-## The surface
+## Replies
 
-`rundir_surface.blood` stands in for what the package needs of two batches not on its base. Each item has Go's behaviour and Go's bytes, and `surface_tests.blood` holds it to Go's own through a test laid into Go's `rundir` with `go test -overlay`.
+`Follower.reply` appends through `looprail.run.rundir.append_reply`, Go's `rundir.AppendReply`, and gives its error as an attach `Error` of kind `Other` with `rundir`'s text. So `reply`, `await_reply` and `signal` need what a sign-in's delivery needs besides the file system: `Net`, `Poll`, `Random`, `TlsRoots`, `Clock`, `Tasks`, `http.HostLookup` and `http.Client`. A test provides `http.DnsLookup`, `http.Client.Reactor(looprail.httpclient.reactor_config())` and `looprail.httpclient.Guard`.
 
-| Item | Stands for | Swap when it lands |
-| ---- | ---------- | ------------------ |
-| `append_reply`, with `compact`, `append_locked`, `is_special`, `is_regular`, `same_path`, `deliver_pasted` and `open_form` | Go's `rundir.AppendReply`, of the run folder's second batch, R2 | Call `looprail.run.rundir.append_reply` in `Follower.reply`, and delete these eight. R2's needs `Net`, `Poll`, `Random`, `TlsRoots`, `Clock`, `Tasks`, `http.HostLookup` and `http.Client` besides, so `reply`, `await_reply` and `signal` need them too |
-| `OperatorEvent`, `OPERATOR_TITLE`, `apply_operator` | `engine.OperatorEvent` and `OperatorTitle` of EN4, and `Record.Operator` of R2 | Once R2 lands, the title test calls `rec.operator(..)` on the open record with R2's `OperatorEvent` and `OPERATOR_EVENT_TITLE`, which EN4 moves to the engine, and these three go |
-
-- R2's `append_locked` opens without `O_NONBLOCK` and does not check for a regular file, so a FIFO at `replies.jsonl` hangs it, as it hangs Go's. Port this check into it before the swap.
-- `append_reply` writes Go's line: the reply as `json.Compact` leaves it, then `"from":{"pid":N,"mode":M}` with the mode as `json.Marshal` escapes it, and a newline. It appends under `flock`, to a new file when the old one was renamed away.
+- The line is Go's: the reply as `json.Compact` leaves it, then `"from":{"pid":N,"mode":M}` with the mode as `json.Marshal` escapes it, and a newline, appended under `flock`.
 - It refuses what Go's refuses, in Go's words: a reply that is no JSON object, one with a `from` of its own, and a folder no runner holds.
-- An authorize reply that pastes an address or types an input is checked as Go's is, its form found in the events, and then refused. R2's version hands it to the sign-in that waits for it, through `harnessauth` and `mcpauth`.
-- `apply_operator` sets the operator's title, and makes it the title in force unless a person's stands, as Go's `applyOperator` does. It writes no log entry, which no front reads through this package.
+- An authorize reply that pastes an address or types an input goes to the sign-in that waits for it, and never to `replies.jsonl`, as [The run folder in Blood](blood-rundir.md) says.
 
 ## What differs from Go
 
@@ -51,14 +44,11 @@ A `deadline` is a time of `std.sys.Clock.now`, and 0 is none.
 - `new_id` is `r-` and 26 letters of base32, as Go's, from 16 random bytes: 128 bits, where Go's draws 130. When the system's random source fails, it traps, as Go's `crypto/rand` crashes.
 - `signal_keepers` copies its list: Blood's `run/rundir` gives the protocol's `SignalKeeper` already, which Go's converts its own to.
 - `follow` has no `Wrap`: a test sees what each command's front end receives by pulling the steps itself, and tells the commands apart by `Followed.command`.
-- `append_reply` opens `replies.jsonl` with `O_NOFOLLOW` and `O_NONBLOCK`, as `run/rundir` opens its files, and refuses anything there that is no regular file, as `<path>: not a regular file`. Go follows a link, and waits on a FIFO for a reader. An error of the system there is in the C library's words, such as `open <path>: Permission denied`.
-- An authorize reply that would deliver a pasted address or an input fails, until R2 lands, as the surface says.
-- `std.json` reads an authorize member's fields by their exact names and 128 levels deep. So an authorize reply that spells `url` as `URL`, or holds a member nested deeper, is no paste in Blood, and is appended with its address. Go's reads names in any case and 10,000 levels deep, and delivers or refuses it. R2's `deliver_pasted` decodes the same way.
+- A reply opens `replies.jsonl` with `O_NOFOLLOW` and `O_NONBLOCK`, as `run/rundir` opens its files, and refuses anything there that is no regular file, as `<path>: not a regular file`. Go follows a link, and waits on a FIFO for a reader. An error of the system there is in the C library's words, such as `open <path>: Permission denied`.
+- An authorize member's keys match in any case, as Go's. One that `std.json` cannot read, nested past 128 levels or with a repeated key, refuses the reply, where Go's delivers it.
 
 ## What is ours, and why
 
-- `compact` drops the white space between a reply's tokens, as Go's `json.Compact` does: `std.json` writes a value again, with its own escapes and spellings, where Go keeps the reply's.
-- `same_path` compares the device and inode of the open file with the file at the path, as Go's `os.SameFile` does: std has no such call.
 - `is_file` stats with links followed, as Go's `os.Stat` does in `hasEvents`.
 
 ## What the front ends will need
@@ -67,15 +57,15 @@ The terminal UI, the web page and the MCP server attach through this package. A 
 
 - `blood build` refuses a fork that reaches `std.sys.Env`, with `worker_violation`: `std.sys.SystemEnv` reads `getenv`, an `extern service` not declared `shareable`. `blood test` takes such a fork. `std.os.Libc`, `Fs`, `Clock` and `Random` are `shareable`.
 - A follower needs `Env` only to make a relative run folder absolute, through `front/content`. A fork provides a layer of its own for `std.sys.Env`, which answers `PWD` as the first task read it and nothing else, around the code that attaches. It then reaches no `getenv`.
-- `pkg/http`'s server stays on the task that provides `http.Exchange`, so it serves on the first task. Each follower writes what its front end shows into a `shareable service`, whose layer holds `Atomic`s or a `std.sync.Mutex` locked in free functions. The handlers read it there, and append replies with `append_reply` to the follower's folder.
+- `pkg/http`'s server stays on the task that provides `http.Exchange`, so it serves on the first task. Each follower writes what its front end shows into a `shareable service`, whose layer holds `Atomic`s or a `std.sync.Mutex` locked in free functions. The handlers read it there, and append replies with `looprail.run.rundir.append_reply` to the follower's folder.
 
 On 2026-12-24 a binary built with `blood build` did this: two forks followed two runs of the dev shell's Go `looprail`, from their starting folders, one named relative to the working folder. Meanwhile its first task served HTTP, whose GET gave each follower's count and last event and whose POST appended answers. Each fork saw its run's 29 lines, each once and in order, through `moved.json`. Go took both answers and both signals, the server stopped once both forks ended, and the process exited 0.
 
 | Front end | Needs |
 | --------- | ----- |
 | `front/tui` | Calls `Follower.next` from its own loop, between keys, and waits `POLL_NS` on `Idle`. It applies each event through an `Adapter`, replies with `Follower.reply`, and reads content through `Follower.reader()`, again after each `Moved` |
-| `front/web` | Follows in a fork, as above, and publishes each change for the server's handlers, or to an `SseHub`. A POST appends through `append_reply` to the folder the follower reads now |
-| `front/mcpserver` | Follows each run it reports in a fork, as above. Calls `waiting`, `await_reply` and `signal` per tool call, with a deadline from the call's wait. Its sign-in tools need R2's `append_reply`, which hands a pasted address on |
+| `front/web` | Follows in a fork, as above, and publishes each change for the server's handlers, or to an `SseHub`. A POST appends through `looprail.run.rundir.append_reply` to the folder the follower reads now |
+| `front/mcpserver` | Follows each run it reports in a fork, as above. Calls `waiting`, `await_reply` and `signal` per tool call, with a deadline from the call's wait. Its sign-in tools reply through `rundir`'s `append_reply`, which hands a pasted address on |
 
 All three need `Step.Moved` to move any state of their own that names the folder. Two followers of one run each see every event, and two answers to one question are the runner's to settle: the first wins, and the second gets `not waiting`.
 
@@ -92,9 +82,11 @@ On 2026-12-24, in folders under a scratch `HOME` and `LOOPRAIL_RUN_DIR`, with ev
 - Blood's signals to the stopped run were kept, Go's and Blood's texts alike, `kept` then `replaced`, and the resumed run applied the last and passed.
 - A folder of a `state.json` and no `events.jsonl` was refused at once with Go's text.
 - 20 Blood processes and 20 of Go's `AppendReply` appended 400 replies of 300 KB each to one live run at once: each of the 800 lines read as one JSON reply.
-- A reply of 10 MB and one nested 200,000 deep were held to Go's as the surface test holds the rest. A FIFO at `replies.jsonl` was refused at once, where Go's open waited.
+- A reply of 10 MB and one nested 200,000 deep were held to Go's as `surface_tests.blood` holds the rest. A FIFO at `replies.jsonl` was refused at once, where Go's open waited.
 
-`surface_tests.blood` holds the surface to Go's on each run of the tests: 84 written replies and 400 generated ones, and 7 runs of title events. They hold white space, escapes, repeated keys, broken JSON and numbers, raw NUL, CR and newlines, a second line, authorize choices, a reply of 1 MB, and nesting about Go's limit of 10,000 and at 200,000. Go's and Blood's `replies.jsonl` were the same bytes, but for the PIDs, and every error text the same.
+On each run of the tests, `surface_tests.blood` holds Blood to Go's `AppendReply` and `Record.Operator`, through a test laid into Go's `rundir` with `go test -overlay`. It appends 87 written replies and 400 generated ones through `Follower.reply`'s `append_to`, and applies 7 runs of title events through `rundir`'s `Record.operator`.
+
+The replies hold white space, escapes, repeated keys, broken JSON and numbers, raw NUL, CR and newlines, a second line, authorize choices with keys in any case, a reply of 1 MB, and nesting about Go's limit of 10,000 and at 200,000. Go's and Blood's `replies.jsonl` were the same bytes, but for the PIDs, and every error text the same.
 
 ## Traps this port met
 

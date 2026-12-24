@@ -5,8 +5,9 @@ namespace looprail.run.rundir
 /// file is full, and an EventsReader reads them in order.
 pub const EVENTS_FILE: str = "events.jsonl"
 
-/// A run's replies, the runner's stdin, one JSON object per line, which
-/// clients append and the runner follows: the next batch ports both.
+/// A run's replies, the runner's stdin, one JSON object per line:
+/// append_reply appends to it, and the runner takes each line with
+/// follow_replies.
 pub const REPLIES_FILE: str = "replies.jsonl"
 
 /// An events file is closed once it holds this many lines.

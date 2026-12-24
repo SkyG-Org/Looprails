@@ -35,16 +35,15 @@ priv fn attached(dir: str) -> looprail.front.model.Run needs { std.sys.Fs, std.s
 // Go's TestATitleSetAfterTheEndReachesAFrontThatAttachesLater. A title a
 // person sets on a run that ended goes into its events, so a front that
 // attaches later shows it with the rest of the run as it ended, and one
-// cleared there shows the operator's again. The record opens with the
-// operator's title applied, as Go's Record.Operator applies it, through the
-// surface's apply_operator.
+// cleared there shows the operator's again. The operator titles the run
+// through the record's operator, as Go's Record.Operator.
 test "a title set after the end reaches a front that attaches later" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()
-        let st = apply_operator(looprail.run.rundir.State { looprail: "w" }, OperatorEvent { kind: OPERATOR_TITLE, text: "Fix flaky trail test" })
-        let rec = looprail.run.rundir.open(dir, st, false)?
+        let rec = looprail.run.rundir.open(dir, looprail.run.rundir.State { looprail: "w" }, false)?
+        let _ = rec.operator(looprail.run.rundir.OperatorEvent { kind: looprail.run.rundir.OPERATOR_EVENT_TITLE, text: "Fix flaky trail test" })
         let wrote = write_lines(dir, [
             "{\"event\":\"run\",\"state\":\"running\",\"title\":\"Fix flaky trail test\",\"title_by\":\"operator\",\"dir\":\"$dir\",\"resume\":\"\"}",
             "{\"event\":\"run\",\"state\":\"done\",\"title\":\"Fix flaky trail test\",\"title_by\":\"operator\",\"dir\":\"$dir\",\"resume\":\"looprail run --continue w.toml\"}",

@@ -11,14 +11,14 @@
 /// held with flock and holds the PID of the process that holds it, as Go's.
 /// The JSON is std.json's, which Go's decoder reads, and Go's is read here.
 ///
-/// It is ported in two batches, as docs/contributing/blood-rundir.md says.
-/// This one holds the folder's layout and names, the record and its reading
-/// and writing, the locks and liveness, finding and listing runs, the step,
-/// wait and limit records, the titles, the signals kept for a stopped run,
-/// the events' writer and reader, and the status that reads a run back. The
-/// questions, answers and operator events a live run records, the
-/// checkpoint, the sessions and the replies need the engine's types that are
-/// not ported yet, and come with the next batch.
+/// It holds the folder's layout and names, the record and its reading and
+/// writing, the locks and liveness, finding and listing runs, the step,
+/// question, answer, wait, operator and limit records, the titles, the
+/// signals kept for a stopped run, the checkpoint and why a run cannot
+/// continue from it, the sessions, the events' writer and reader, the
+/// replies another process answers a run with, and the status that reads a
+/// run back. The few engine types it needs that are not ported yet are in
+/// engine_surface.blood, as docs/contributing/blood-rundir.md says.
 ///
 /// Blood has no package variable, no stored closure and no task that
 /// outlives its caller, so the design is simpler than Go's where Go keeps
@@ -37,9 +37,17 @@
 ///   looking again every POLL_NS, as Go's reader with no inotify does.
 /// - Go's ShownNames returns a function. Here it is a ShownNames value whose
 ///   name method names a step.
-/// - A time is its RFC 3339 text, as the record holds it, and a value Go
-///   holds in an any is a std.json.Value. An error is an Error, its text
-///   Go's but where the system's or std.json's words stand.
+/// - Go's question carries a Hide func. Here it carries a logs Hide, which
+///   answer and closed run over each text they record. Go's Closed takes
+///   an error; closed takes a CloseCause, the kinds of error Go tells apart.
+/// - Go's RepliesFollower waits in Next on inotify. Here next looks once,
+///   and wait_next looks every POLL_NS until a reply comes or the scope is
+///   cancelled.
+/// - A time is its RFC 3339 text, as the record holds it. A value Go holds
+///   in an any is spec/schema's Value in the engine's types and the
+///   checkpoint, and a std.json.Value in state.json's own fields. An error
+///   is an Error, its text Go's but where the system's or std.json's words
+///   stand.
 namespace looprail.run.rundir
 
 /// The name of the run's record in its run folder.
@@ -114,7 +122,6 @@ pub struct NeedsPerson {
 
 /// A run's record, state.json. A time is RFC 3339 text, and an integer Go
 /// omits at zero is 0 here, which the file leaves out.
-@derive(std.Eq)
 pub struct State {
     /// The looprail's name.
     pub looprail: str = ""
@@ -128,9 +135,9 @@ pub struct State {
     /// The run's inputs.
     pub inputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
     /// The run's --set @<agent> sets, as given, which ask and reflect apply
-    /// again once the run ended, each as Go writes a spec.AgentSet: its
-    /// fields by their Go names. They hold no step's env.
-    pub sets: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// again once the run ended, each written as Go writes a spec.AgentSet:
+    /// its fields by their Go names. They hold no step's env.
+    pub sets: looprail.spec.Sets = looprail.spec.Sets {}
     /// When the run started.
     pub started: str = looprail.protocol.events.ZERO_TIME
     /// When it finished, None while it goes.
@@ -143,7 +150,7 @@ pub struct State {
     /// PAUSING or PAUSED while a person has the run paused, "" otherwise.
     pub pause: str = ""
     /// Every step's state.
-    pub steps: Vec<StepState> = []
+    pub steps: Vec<looprail.run.engine.StepState> = []
     /// What the run's agents changed and read, those of its looprail steps
     /// included.
     pub changes: Option<looprail.protocol.events.Changes> = .None
@@ -174,70 +181,11 @@ pub struct State {
     pub wait_ms: i64 = 0
 }
 
-/// state.json as its JSON reads and writes it, member for member in Go's
-/// order: Go writes null for inputs and steps when it has none, and omits
-/// wait_ms at 0.
-@derive(std.Json)
-priv struct Wire {
-    @std.Json(rename: "loop") looprail: str = ""
-    @std.Json(omit_empty) file: str = ""
-    @std.Json(omit_empty) project: str = ""
-    hash: str = ""
-    inputs: Option<Map<str, std.json.Value>> = .None
-    @std.Json(omit_empty) sets: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
-    started: str = looprail.protocol.events.ZERO_TIME
-    @std.Json(omit_empty) finished: Option<str> = .None
-    @std.Json(omit_empty) exit: Option<i64> = .None
-    @std.Json(omit_empty) end: str = ""
-    @std.Json(omit_empty) pause: str = ""
-    steps: Option<Vec<StepState>> = .None
-    @std.Json(omit_empty) changes: Option<looprail.protocol.events.Changes> = .None
-    @std.Json(omit_empty) limits: Map<str, looprail.protocol.events.Limit> = Map.new<str, looprail.protocol.events.Limit>()
-    @std.Json(omit_empty) each: Map<str, Vec<std.json.Value>> = Map.new<str, Vec<std.json.Value>>()
-    @std.Json(omit_empty) title: str = ""
-    @std.Json(omit_empty) title_by: str = ""
-    @std.Json(omit_empty) operator: Option<OperatorState> = .None
-    @std.Json(omit_empty) state: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
-    @std.Json(omit_empty) outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
-    @std.Json(omit_empty) needs_person: Option<NeedsPerson> = .None
-    @std.Json(omit_empty) wait_ms: Option<i64> = .None
-}
-
-/// st as state.json writes it.
-priv fn wire_of(st: State) -> Wire {
-    Wire {
-        looprail: st.looprail.clone(), file: st.file.clone(), project: st.project.clone(), hash: st.hash.clone(),
-        inputs: .Some(st.inputs.clone()), sets: st.sets.clone(), started: st.started.clone(), finished: st.finished.clone(),
-        exit: st.exit, end: st.end.clone(), pause: st.pause.clone(), steps: .Some(st.steps.clone()), changes: st.changes,
-        limits: st.limits.clone(), each: st.each.clone(), title: st.title.clone(), title_by: st.title_by.clone(),
-        operator: st.operator.clone(), state: st.state.clone(), outputs: st.outputs.clone(),
-        needs_person: st.needs_person.clone(), wait_ms: if st.wait_ms == 0 { .None } else { .Some(st.wait_ms) },
-    }
-}
-
-/// The State w reads as.
-priv fn state_of(move w: Wire) -> State {
-    let Wire {
-        looprail, file, project, hash, inputs, sets, started, finished, exit, end, pause, steps, changes, limits, each,
-        title, title_by, operator, state, outputs, needs_person, wait_ms,
-    } = move w
-    State {
-        looprail, file, project, hash, inputs: inputs ?? Map.new<str, std.json.Value>(), sets, started, finished, exit, end, pause,
-        steps: steps ?? [], changes, limits, each, title, title_by, operator, state, outputs, needs_person,
-        wait_ms: wait_ms ?? 0,
-    }
-}
-
-/// st as state.json holds it: indented JSON and a newline.
-fn state_bytes(st: State) -> Vec<u8> {
-    let out = std.bytes.Bytes.new()
-    std.json.encode_pretty_into(wire_of(st), std.json.PrettyOptions {}, mut out)
-    out.push_str("\n")
-    std.bytes.Bytes.into_vec(move out)
-}
-
 /// Replaces the state.json of dir with st, flushed to disk, as Go writes it.
+/// A number JSON cannot hold fails it, as Go's encoder fails, and writes
+/// nothing.
 fn write_state(dir: str, st: State) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    check_state_finite(st)?
     let path = looprail.gostd.join(dir, STATE_FILE)
     let bytes = state_bytes(st)
     let wrote = try looprail.fsx.replace(path, bytes.view_of(), looprail.fsx.Options { sync: true })
@@ -259,9 +207,9 @@ pub fn read(dir: str) -> State needs { std.sys.Fs } fails { Error } {
         .Ok(t) => t,
         .Err(_) => fail err_of("$path: the record is not UTF-8"),
     }
-    let decoded = try std.json.decode<Wire>(text)
+    let decoded = try decode_state(text)
     match move decoded {
-        .Ok(w) => state_of(move w),
+        .Ok(st) => st,
         .Err(e) => fail err_of("$path: ${e.format()}"),
     }
 }
@@ -365,7 +313,7 @@ priv fn open_record(dir: str, st: State, cont: bool) -> Record needs { std.sys.F
     let run = looprail.run.logs.run(log, looprail.run.logs.Hide {})
     let r = Record {
         dir: dir.clone(), lock: Lock.none(), st: st.clone(), log: move log, run: move run, asked: 0, closed: false,
-        abandoned: false, waits: Map.new<str, WaitMark>(), err: .None,
+        abandoned: false, open: Map.new<str, str>(), ids: Map.new<str, str>(), waits: Map.new<str, WaitMark>(), err: .None,
         limits: .None,
     }
     let wrote = try r.write()
@@ -467,6 +415,10 @@ pub linear struct Record {
     priv asked: i64
     priv closed: bool
     priv abandoned: bool
+    /// The id of each step's and item's open question, and the id of its
+    /// latest question, open or not, by question_key.
+    priv open: Map<str, str>
+    priv ids: Map<str, str>
     priv waits: Map<str, WaitMark>
     priv err: Option<Error>
     priv limits: Option<Map<str, looprail.protocol.events.Limit>>
@@ -513,14 +465,13 @@ pub fn Record.log(r: Record) -> view std.sync.Mutex<looprail.run.logs.Log> { r.l
 /// The writer of the run's own records, the looprail producer.
 pub fn Record.run_writer(r: Record) -> looprail.run.logs.Writer { r.run.clone() }
 
-/// Records a step's change: the steps' states as they are now, and each,
-/// the list each for_each step's current loop runs over, by step, which
-/// Go reads from its StepState.Each. It makes a Record the engine's
-/// observer.
-pub fn Record.changed(mut r: Record, ev: StepEvent, steps: Vec<StepState>, each: Map<str, Vec<std.json.Value>>)
+/// Records a step's change: the steps' states as they are now, and the list
+/// each for_each step's current loop runs over, by step, which state.json
+/// holds as each. It makes a Record the engine's observer.
+pub fn Record.changed(mut r: Record, ev: looprail.run.engine.Event, steps: Vec<looprail.run.engine.StepState>)
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     r.st.steps = steps.clone()
-    r.st.each = each.clone()
+    r.st.each = each_of(steps)
     if ev.run is .Some(c) {
         r.st.changes = .Some(c)
     }
@@ -531,6 +482,19 @@ pub fn Record.changed(mut r: Record, ev: StepEvent, steps: Vec<StepState>, each:
         source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_STEP, step: ev.step.clone(), r#loop: ev.loops,
         item: ev.item, text: ev.status.clone(), data: std.json.encode(step_data(ev)),
     })
+}
+
+/// The list each for_each step of steps runs over, by step, empty when none
+/// does.
+fn each_of(steps: Vec<looprail.run.engine.StepState>) -> Map<str, Vec<std.json.Value>> {
+    let each = Map.new<str, Vec<std.json.Value>>()
+    for s in steps {
+        if s.each.is_empty() { continue }
+        let list: Vec<std.json.Value> = []
+        for v in s.each { list.push(to_json(v)) }
+        each.insert(s.name.clone(), list)
+    }
+    each
 }
 
 /// Records the run's state. It makes a Record the engine's state observer.
@@ -553,7 +517,7 @@ pub fn Record.pause(mut r: Record, state: str) needs { std.sys.Fs, std.sys.Rando
 }
 
 /// The data of ev's step record.
-fn step_data(ev: StepEvent) -> looprail.run.logs.StepData {
+fn step_data(ev: looprail.run.engine.Event) -> looprail.run.logs.StepData {
     looprail.run.logs.StepData {
         status: ev.status.clone(), loops: ev.loops, error: ev.error.clone(), outcome: ev.outcome.clone(),
         started_at: ev.started.clone(), finished_at: ev.finished.clone(), model: ev.model.clone(), brief: ev.brief.clone(),
@@ -677,7 +641,7 @@ pub fn Record.set_outputs(mut r: Record, outputs: Map<str, std.json.Value>) need
 
 /// The next id of a question or a wait: the session and its number in it,
 /// as 2-3.
-priv fn Record.next_id(mut r: Record) -> str {
+fn Record.next_id(mut r: Record) -> str {
     r.asked += 1
     "${looprail.run.logs.session(r.log)}-${r.asked}"
 }
