@@ -36,6 +36,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `scriptworker` gives every text of the worker as a `str`, each part that is no UTF-8 as U+FFFD, such as a printed line cut inside a character, where Go keeps the bytes. Its ops never start the worker, as Blood refuses a fork that starts a process through `procgroup`: they fail `Stopped`, and the task that forks them calls `start`. The spec loader's check is the `Check` service, as Blood's traits are pure.
 - `scriptworker`'s calls can fail on their own, where Go's cannot: a worker that dies fails every call in flight `Died`, and each later one `Stopped` until `start`. A call not answered within the grace after its cancel or deadline kills the worker, failing every call in flight `Hung`, where Go waits. `check` gives such a failure as the one problem, after `start_ns` and the grace at most.
 - A looprail reads as Blood's `toml` and `std.json` read it, by the owner's decision of 2026-12-24, and no code imitates BurntSushi/toml. [Blood's TOML and JSON beside Go's](blood-toml.md) lists every document and value that reads otherwise, for the LRP that must come before the cutover.
+- `internal/spec` owns its parts where Go's File points at them, holds the file's values as `toml.Value`, and matches keys exactly. [Blood's spec beside Go's](blood-spec.md) lists each difference, and which batch owns which file.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
@@ -119,9 +120,12 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - A closure passed to a helper that runs it beside a `fork` is refused once it needs `std.sys.Signals`, which `std.sys.Host` holds. Write the `scope` inline in the test.
 - A fork shares no `std.os.Fd`: pass its raw descriptor and rebuild it with `std.os.from_raw`, then `std.os.into_raw` it back unclosed.
 - A test case times out after 30 seconds, and 60 under `--tsan`: give a slow one `@timeout(secs: N)`.
+- A derived `Eq` of a recursive enum recurses: `==` on a value nested about 5,000 deep overflows the stack, where its clone and drop still fit. Compare deep values through a writer that walks with a stack.
+- `match` is a word of Blood and cannot name a field: write `r#match`. `type`, `in`, `default`, `when` and `needs` can.
+- `blood lint` refuses a `fails` that a stub never raises. Have the stub fail on an input it cannot take yet, such as an empty reference.
 - `blood lint` refuses `let _ = try f()`: write `let _ = (try f()).is_ok()`, or use the result. It also flags `Vec.remove(0)` in a loop, where `v.slice(1, v.len())` passes.
 - `blood lint` refuses a discarded `try` and a `catch` arm that gives `()`. To drop a failure as Go does, return a `bool` that says whether it worked, and `let _ =` it.
-- `unicode.IsSpace` has no proven equal: `trim` and `split_whitespace` may be ASCII-only. `internal/text` holds a port of it.
+- `unicode.IsSpace` has no equal in std: `trim` trims ASCII white space alone, and `split_whitespace` may too. `internal/text` and `internal/spec` hold ports of it.
 - `std.text.is_alphabetic` is not Go's `unicode.IsLetter`: it adds `Nl` and `Other_Alphabetic`. `internal/procpty` holds Go's letters and digits as a table.
 - Go strings hold any bytes and a Blood `str` only UTF-8. Keep bytes that may not be text, such as a line a backspace cut, in a `Vec<u8>`, and turn each byte that is no character into U+FFFD, as Go's `range` does, where it becomes text.
 - `std.sys.cwd` needs `std.sys.FsSys`, which `std.sys.Host` does not provide. `internal/procgroup` ports Go's `os.Getwd` on `Fs` and `Env`.

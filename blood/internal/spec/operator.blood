@@ -1,0 +1,30 @@
+namespace looprail.spec
+
+// Batch B3 fills this file: Go's operator.go, the [operator] table
+// (LRP-0025).
+
+/// The [operator] table.
+pub struct Operator {
+    pub enabled: Option<bool> = .None
+    pub agent: Option<Agent> = .None
+    pub brief: str = ""
+    pub stuck_after: str = ""
+    pub status_every: str = ""
+    pub budget: Option<OperatorBudget> = .None
+    /// The brief file's text as written, which is added to the default brief.
+    pub brief_text: str = ""
+}
+
+/// The [operator.budget] table: caps on one turn of the operator.
+@derive(Copy)
+pub struct OperatorBudget {
+    pub max_turn_seconds: Option<i64> = .None
+    pub max_tokens_per_investigation: Option<i64> = .None
+}
+
+/// Checks [operator]. Batch B3 fills it.
+fn Validator.operator(mut v: Validator, mut f: File) needs { std.sys.Fs } {
+    // Reaches the file system as the batch's body will, which blood lint
+    // asks of a needs.
+    let _ = std.sys.Fs.exists(f.dir) ?? false
+}

@@ -1,0 +1,129 @@
+namespace looprail.spec
+
+/// Declares an input, an output or a state entry (LRP-0031): what it means,
+/// the JSON Schema of its value and, on an input or a state entry, the value
+/// it has when none is given.
+pub struct Declaration {
+    pub description: str = ""
+    pub default: Option<toml.Value> = .None
+    /// The schema as the file wrote it, until the declaration is checked.
+    pub written: Option<toml.Value> = .None
+    /// The schema the declaration holds, once it passed its checks. A run
+    /// checks every value against it.
+    pub schema: Option<looprail.spec.schema.Schema> = .None
+}
+
+/// The fields of a 0.x declaration, which LRP-0031 moved into schema.
+pub fn removed_fields() -> Vec<str> {
+    ["type", "values", "min", "max", "min_length", "max_length", "items"]
+}
+
+/// Reads the declaration's schema and checks its default against it. It
+/// reports what the schema's load rules find, each error under field.schema
+/// down to the keyword. The declaration always ends up with a schema, so a
+/// check that follows never reads a missing one.
+pub fn Declaration.check(mut d: Declaration, field: str) -> Vec<FieldError> {
+    let .Some(written) = d.written else {
+        d.schema = .Some(empty_schema())
+        return [at0("$field.schema", RULE_SCHEMA_REQUIRED)]
+    }
+    let (s, problems) = looprail.spec.schema.parse(to_schema(written))
+    if !problems.is_empty() {
+        d.schema = .Some(s ?? empty_schema())
+        let errs: Vec<FieldError> = []
+        for p in problems {
+            let f = if p.path == "" { "$field.schema" } else { "$field.schema.${p.path}" }
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(p.message.clone())]
+            match schema_rule(p.rule) {
+                .Some(r) => errs.push(at(f, r, args)),
+                .None => errs.push(FieldError { field: f, msg: p.message.clone() }),
+            }
+        }
+        return errs
+    }
+    let schema = s ?? empty_schema()
+    d.schema = .Some(schema.clone())
+    if d.default is .Some(given) {
+        let checked = try schema.check(to_schema(given))
+        if checked is .Err(e) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Error(e.text())]
+            return [at("$field.default", RULE_DEFAULT, args)]
+        }
+    }
+    []
+}
+
+/// The schema of an empty table, which takes any value.
+pub fn empty_schema() -> looprail.spec.schema.Schema {
+    let (s, _) = looprail.spec.schema.parse(looprail.spec.schema.Value.object())
+    s ?? empty_schema_fallback()
+}
+
+/// A schema that never parses from a table is unreachable: parse gives one
+/// for any table. This parses true for the type checker's sake.
+priv fn empty_schema_fallback() -> looprail.spec.schema.Schema {
+    let (s, _) = looprail.spec.schema.parse(.Bool(true))
+    let .Some(schema) = s else { return empty_schema() }
+    schema
+}
+
+/// The declaration of an output a kind sets itself, written as the schema
+/// directly. Go panics on a built-in schema with problems; this keeps the
+/// schema parse gives, and the tests of each built-in schema hold it clean.
+pub fn schema_decl(table: Map<str, looprail.spec.schema.Value>) -> Declaration {
+    let (s, _) = looprail.spec.schema.parse(.Object(table.clone()))
+    Declaration { schema: .Some(s ?? empty_schema()) }
+}
+
+/// The declaration of a value of one JSON Schema type.
+pub fn type_decl(typ: str) -> Declaration {
+    let table = Map.new<str, looprail.spec.schema.Value>()
+    table.insert("type", .Str(typ.clone()))
+    schema_decl(table)
+}
+
+/// The declaration of status: one of the statuses.
+pub fn status_decl() -> Declaration {
+    let values: Vec<looprail.spec.schema.Value> = []
+    for s in statuses() {
+        values.push(.Str(s.clone()))
+    }
+    let table = Map.new<str, looprail.spec.schema.Value>()
+    table.insert("enum", .List(values))
+    schema_decl(table)
+}
+
+/// values as a message shows them: a string as it is, any other value as
+/// spec/schema writes it as JSON.
+pub fn value_texts(values: [looprail.spec.schema.Value]) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in values {
+        if v is .Str(s) {
+            out.push(s.clone())
+            continue
+        }
+        out.push(looprail.spec.schema.json_text(v))
+    }
+    out
+}
+
+/// The type of a schema as a state_update message names it: the values of an
+/// enum or const, or the type as the value messages name it.
+pub fn type_words(s: looprail.spec.schema.Schema) -> str {
+    if s.values() is .Some(values) {
+        return "one of ${std.text.join(value_texts(values), ", ")}"
+    }
+    s.type_name()
+}
+
+/// Reports whether values holds the string s.
+pub fn has_value(values: [looprail.spec.schema.Value], s: str) -> bool {
+    for v in values {
+        if v is .Str(x) {
+            if x == s {
+                return true
+            }
+        }
+    }
+    false
+}

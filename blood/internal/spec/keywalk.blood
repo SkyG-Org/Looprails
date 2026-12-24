@@ -1,0 +1,25 @@
+namespace looprail.spec
+
+// Batch B2b fills this file: Go's keywalk.go, keyPlaces, from since.go, and
+// fieldUses, from deprecated.go: the fields a key of the file passes through.
+
+/// The fields a key of the file passes through, from the top level down, Go's
+/// keyPlaces. Batch B2b fills it.
+fn key_places(k: [str]) -> Vec<PlaceUse> {
+    []
+}
+
+/// Each field the keys of a file pass through, once, in the order the keys
+/// reach them, Go's fieldUses. Each key is the parts of its path.
+fn field_uses(keys: [Vec<str>]) -> Vec<PlaceUse> {
+    let out: Vec<PlaceUse> = []
+    let seen: Set<str> = Set.new()
+    for k in keys {
+        for u in key_places(k) {
+            if seen.insert(u.field.clone()) {
+                out.push(u.clone())
+            }
+        }
+    }
+    out
+}

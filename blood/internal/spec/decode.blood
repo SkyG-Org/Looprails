@@ -1,0 +1,41 @@
+namespace looprail.spec
+
+// Batch B2b fills this file: Go's file.go from line 724, Load, Parse and the
+// build of a File from the decoded document.
+//
+// It reads a file through spec/tomldoc, which batch B2a writes, a thin
+// layer over the vendored toml that this batch assumes gives:
+//
+// - The document's tree in document order, each key and value with its
+//   position: its line and column, from toml's lossless tree. A JSON file
+//   gives the same tree, read with std.json.
+// - The parser's own error, with its line and column, for a file that is not
+//   TOML or JSON.
+//
+// The build walks the tree in document order against the field table of
+// fields.blood. A key matches a field exactly, case and all, and a key that
+// matches none is unknown, found by that walk, in document order. Each value
+// is kept as the toml.Value the tree holds. key_places in keywalk.blood takes
+// a key as the parts of its path.
+
+/// Loads the looprail file at path. Batch B2b fills it.
+pub fn load(path: str) -> File fails { Errors } {
+    fail not_ported(path)
+}
+
+/// Parses and validates a looprail file's text, from source. Batch B2b fills
+/// it.
+pub fn parse(data: [u8], source: Source) -> File fails { Errors } {
+    fail not_ported(source.path)
+}
+
+/// parse with the tables options holds in place of this looprail's own, as
+/// Go's tests swap SinceTable and current. Batch B2b fills it.
+pub fn parse_with(data: [u8], source: Source, options: Options) -> File fails { Errors } {
+    fail not_ported(source.path)
+}
+
+/// The error of a load batch B2b has not written yet.
+priv fn not_ported(path: str) -> Errors {
+    Errors { items: [FieldError { msg: "$path: loading is not ported to Blood yet" }] }
+}

@@ -1,0 +1,42 @@
+namespace looprail.spec
+
+// Batch B6 fills this file: Go's waitapi.go, until.api (LRP-0045).
+
+/// until.api (LRP-0045): the request of an api step, sent again and again,
+/// and the tests each answer is put to.
+pub struct WaitAPI {
+    pub url: str = ""
+    pub method: str = ""
+    pub headers: Option<Map<str, str>> = .None
+    pub body: Option<toml.Value> = .None
+    pub poll: str = ""
+    pub wait_status: Option<Vec<i64>> = .None
+    pub fail_status: Option<Vec<i64>> = .None
+    pub max_unanswered: i64 = 0
+    pub done: Option<WaitTest> = .None
+    pub fail: Option<WaitTest> = .None
+    /// The url and the headers, parsed, once the file is validated.
+    pub url_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub headers_t: Map<str, looprail.spec.tmpl.Template> = Map.new()
+    /// The keys the table sets, and what is wrong with its shape, found as it
+    /// decoded.
+    pub set: Vec<str> = []
+    pub problems: Vec<WaitProblem> = []
+}
+
+/// A test on an answer, until.api's done or fail: it holds when every part
+/// it sets holds.
+pub struct WaitTest {
+    pub status: Option<Vec<i64>> = .None
+    pub json: str = ""
+    pub in: Option<Vec<toml.Value>> = .None
+    pub set: Vec<str> = []
+}
+
+/// Checks until.api at field. Batch B6 fills it.
+fn Validator.wait_api(mut v: Validator, f: File, field: str, a: WaitAPI) {
+}
+
+/// Checks the references of step i's until.api. Batch B6 fills it.
+fn Validator.wait_api_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+}

@@ -1,0 +1,85 @@
+namespace looprail.spec
+
+// Batch B6 fills this file: Go's human.go, a human step's input (LRP-0040).
+
+/// A human step's input: the kind of answer it asks for, and what goes with
+/// it.
+pub struct HumanInput {
+    pub kind: str = ""
+    pub options: Option<toml.Value> = .None
+    pub schema: Option<Map<str, toml.Value>> = .None
+    pub default: Option<toml.Value> = .None
+    pub attachments: Option<Vec<HumanAttachment>> = .None
+    /// The options the file writes, once the file is validated.
+    pub written: Vec<HumanOption> = []
+    /// The list options references, when it is one.
+    pub options_ref: Option<looprail.spec.tmpl.Ref> = .None
+    /// A form's schema as JSON, its properties in the order the file writes
+    /// them.
+    pub schema_json: Option<str> = .None
+    /// The attachments' paths, parsed.
+    pub paths_t: Vec<looprail.spec.tmpl.Template> = []
+    pub options_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub prop_order: Vec<str> = []
+}
+
+/// A file a human step's question shows.
+pub struct HumanAttachment {
+    pub path: str = ""
+    pub label: str = ""
+}
+
+/// One option of a human step's choice or multi_choice question.
+pub struct HumanOption {
+    pub id: str = ""
+    pub label: str = ""
+    pub description: str = ""
+    pub group: str = ""
+    pub selected: bool = false
+    /// The option as its list gives it: a string, or the whole object with
+    /// every field it holds.
+    pub value: Option<toml.Value> = .None
+}
+
+/// The fields of input, Go's inputKeys. decode.blood names them.
+pub fn input_keys() -> Vec<str> {
+    ["kind", "options", "schema", "default", "attachments"]
+}
+
+/// The fields of input that hold any value, whose keys are no fields of the
+/// format, Go's inputValueKeys. decode.blood reads it.
+pub fn input_value_keys() -> Vec<str> {
+    ["options", "schema", "default"]
+}
+
+/// Tells whether v is a string, Go's isString. mcpservers.blood reads it.
+pub fn is_string(v: toml.Value) -> bool {
+    v is .Str(_)
+}
+
+/// The outputs a human step sets: answer, and one per property of a form.
+/// src declares the list its options reference, .None when they reference
+/// none or what it holds is not known. steps.blood reads it. Batch B6 fills
+/// it.
+pub fn human_outputs(s: Step, src: Option<Declaration>) -> Map<str, Declaration> {
+    Map.new<str, Declaration>()
+}
+
+/// Checks step i's input. Batch B6 fills it.
+fn Validator.human_input(mut v: Validator, mut f: File, i: u64) {
+}
+
+/// Checks the references of step i's input. Batch B6 fills it.
+fn Validator.human_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+}
+
+/// Works out the outputs of the human steps whose options a reference gives.
+/// Batch B6 fills it.
+fn Validator.option_outputs(mut v: Validator, mut f: File) {
+}
+
+/// The indexes of the steps, each after every step it needs. Batch B6 fills
+/// it.
+fn Validator.upstream_first(v: Validator, f: File) -> Vec<u64> {
+    []
+}

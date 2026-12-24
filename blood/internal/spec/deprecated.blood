@@ -1,0 +1,4 @@
+namespace looprail.spec
+
+// Batch B8 fills this file: Go's deprecated.go less DeprecatedTable, which
+// since.blood holds: the deprecated fields a file sets, and their warnings.

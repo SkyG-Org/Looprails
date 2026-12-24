@@ -1,0 +1,545 @@
+namespace looprail.spec
+
+/// The error of a decision-model step that sets provider.
+pub const STEP_PROVIDER_MSG: str = "a step has no provider; list it under [decision-models.<name>] and set decision-model = { name = \"...\" }"
+
+/// A rule a file must pass to load, as Go's rules.go declares it with
+/// rules.New. Blood has no package variable to hold a registered Rule, so each
+/// is a constant of its declaration, and register adds them all.
+@derive(Eq)
+pub struct RuleDef {
+    pub group: looprail.spec.rules.Group
+    pub id: str
+    pub desc: str
+    pub format: str
+}
+
+/// The rule, as a registry of its own holds it. Every RuleDef registers, as
+/// the test of register holds them.
+pub fn RuleDef.rule(d: RuleDef) -> Option<looprail.spec.rules.Rule> {
+    let registry = looprail.spec.rules.Registry.new()
+    let made = try looprail.spec.rules.new(mut registry, d.group, d.id, d.desc, d.format)
+    made.ok()
+}
+
+/// The rule's format filled in with args, as Go's Rule.Msg.
+pub fn RuleDef.msg(d: RuleDef, args: [looprail.spec.rules.Arg]) -> str {
+    match d.rule() {
+        .Some(r) => r.msg(args),
+        .None => "",
+    }
+}
+
+/// The error the rule builds from args, as Go's Rule.Err.
+pub fn RuleDef.err(d: RuleDef, args: [looprail.spec.rules.Arg]) -> looprail.spec.rules.Error {
+    match d.rule() {
+        .Some(r) => r.err(args),
+        .None => .Other("no rule ${d.id}"),
+    }
+}
+
+// The rules a file must pass to load. Each load error is built by one of
+// them, and the spec lists each with an example that breaks it. They are in
+// the order of Go's rules.go, and keep its descriptions and formats byte for
+// byte, as the test of register holds them.
+
+const RULE_FILE_READ: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "file-read", desc: "The looprail file cannot be read, as when it does not exist.", format: "%v" }
+const RULE_TOML_SYNTAX: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "toml-syntax", desc: "The file is not valid TOML.", format: "line %d: %s" }
+const RULE_TOML_TYPE: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "toml-type", desc: "The TOML decoder rejects the file for a reason other than its syntax, most often a value of the wrong type for its field, such as a string where a list goes.", format: "%s" }
+const RULE_UNKNOWN_FIELD: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "unknown-field", desc: "The file sets a field the format does not have.", format: "unknown field" }
+const RULE_CONFIG_KEY: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "config-unknown-key", desc: "`[config]` sets a key the table does not have.", format: "%q is not a config key; use %s" }
+const RULE_TMPDIR_KEY: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "tmpdir-unknown-key", desc: "An entry of `[config.tmpdirs]` sets a key the table does not have.", format: "%q is not a tmpdir key; use %s" }
+const RULE_TMPDIR_NAME: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "tmpdir-name", desc: "A name in `[config.tmpdirs]` is not letters, digits and `_`, or starts with a digit.", format: "a variable's name is letters, digits and _, not starting with a digit" }
+const RULE_TMPDIR_RESERVED: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "tmpdir-reserved", desc: "A name in `[config.tmpdirs]` is a variable looprail uses itself.", format: "%s is reserved; a temp folder may not be one of %s, or start with %s, which looprail uses itself" }
+const RULE_TMPDIR_MAX_SIZE: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "tmpdir-max-size", desc: "A tmpdir's `max_size` is not a number above zero then a unit, with no space: `B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`.", format: "%q is not a size: write a number above zero then a unit, with no space, as 15GB or 1.5GiB" }
+const RULE_TMPDIR_ON_FULL: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "tmpdir-on-full", desc: "A tmpdir's `on_full` is neither `evict` nor `fail`.", format: "%q is not evict or fail" }
+const RULE_TMPDIR_ON_FULL_SIZE: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "tmpdir-on-full-size", desc: "A tmpdir sets `on_full` without `max_size`.", format: "needs max_size, which says when the folder is full" }
+const RULE_METADATA_KEY: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "metadata-unknown-key", desc: "`[metadata]` sets a key the table does not have.", format: "%q is not a metadata key; use %s" }
+const RULE_META_REQUIRED: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "metadata-required", desc: "The file has no `[metadata]` table.", format: "is required" }
+const RULE_SPEC_REQUIRED: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "spec-version-required", desc: "`[metadata]` has no `spec_version`, or a blank one.", format: "is required; add spec_version = %q" }
+const RULE_SPEC_FORMAT: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "spec-version-format", desc: "`spec_version` is not a plain `MAJOR.MINOR.PATCH`, such as `v0.1`, `0.1` or `0.1.0-rc1`.", format: "%q is not MAJOR.MINOR.PATCH, such as %q" }
+const RULE_SPEC_TOO_NEW: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "spec-too-new", desc: "`spec_version` has the major this looprail reads, but is higher than the version it supports.", format: "this file needs spec %s; this looprail supports up to %s, so upgrade looprail" }
+const RULE_SPEC_MAJOR: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "spec-major", desc: "`spec_version` has a major other than the one this looprail reads.", format: "this file is spec %s; this looprail reads %d.x%s" }
+const RULE_SPEC_SINCE: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "spec-since", desc: "A file sets a field, or uses a kind, that entered the format in a spec version higher than its `spec_version`.", format: "%sneeds spec_version %s; this file declares %s" }
+const RULE_OVERRIDE_STEP: RuleDef = RuleDef { group: looprail.spec.rules.OVERRIDES, id: "override-step", desc: "An override sets anything but `match` and `agent`.", format: "an override can only replace an agent; it cannot add, remove or reorder a step" }
+const RULE_STEP_TWICE: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "step-twice", desc: "Two `[[step.<name>]]` tables share a name.", format: "two steps share the name %q" }
+const RULE_JSON_OBJECT: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-object", desc: "A JSON file is not one JSON object.", format: "the file is not a JSON object: %v" }
+const RULE_JSON_NULL: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-null", desc: "A JSON file holds `null`.", format: "null is not allowed" }
+const RULE_JSON_NUMBER: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-number", desc: "A JSON number is too large to hold.", format: "%s is too large to hold" }
+const RULE_JSON_SHAPE: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-shape", desc: "A JSON file has text after its object, or an `inputs` that is not an object.", format: "%v" }
+const RULE_JSON_STEP: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-step", desc: "A JSON file's `step` is not an object of step name to step.", format: "must be an object of step name to step" }
+const RULE_JSON_STEP_ENTRY: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-step-entry", desc: "A step in a JSON file is not an object, or a list holding one object.", format: "must be an object, or a list holding one object" }
+const RULE_WHOLE_NUMBER: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "whole-number", desc: "A field that takes a whole number holds a fraction, such as `max_loops = 2.5`, an infinity or NaN, or a value that is not a number.", format: "%s is not a whole number" }
+const RULE_WHOLE_RANGE: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "whole-number-range", desc: "A field that takes a whole number holds a float of 2^53 or more, such as `max_loops = 1e300`, which the loader cannot hold exactly.", format: "%s is not a whole number" }
+const RULE_JSON_ENCODE: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "json-encode", desc: "A JSON file cannot be turned into TOML.", format: "%v" }
+const RULE_NAME_REQUIRED: RuleDef = RuleDef { group: looprail.spec.rules.METADATA, id: "name-required", desc: "`[metadata]` has no `name`, or a blank one.", format: "is required" }
+const RULE_NO_STEPS: RuleDef = RuleDef { group: looprail.spec.rules.FILE, id: "no-steps", desc: "The file has no step.", format: "the file has no steps" }
+const RULE_DERIVED_SHARED: RuleDef = RuleDef { group: looprail.spec.rules.INPUTS, id: "derived-shares-name", desc: "A derived input is named like a static input.", format: "a static input and a derived input share the name %q" }
+const RULE_DERIVED_REF: RuleDef = RuleDef { group: looprail.spec.rules.INPUTS, id: "derived-ref", desc: "A derived input references anything but a static input.", format: "{{ %s }}: a derived input may only reference a static input" }
+const RULE_STEP_NAME: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "step-name", desc: "A step name is empty or holds `\"`, `{` or `}`.", format: "a step name must not be empty or hold \", { or }" }
+const RULE_DESCRIPTION: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "description-required", desc: "A static input, a step, a declared output, an entry of `[outputs]` or an entry of `[state]` has no `description`, or a blank one. The outputs a kind sets itself (`answer`, `verdict`, a decision-model step's questions) are never declared, so they carry none.", format: "is required" }
+const RULE_KIND: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "kind", desc: "A step's `kind` is not one of the kinds.", format: "%q is not a kind; use one of %s" }
+const RULE_KIND_NEEDS: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "kind-needs", desc: "A step leaves out a field its kind needs.", format: "%s step needs %s" }
+const RULE_KIND_HAS_NO: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "kind-has-no", desc: "A step sets a field its kind does not have, or outputs on a kind whose outputs are its own.", format: "%s step has no %s" }
+const RULE_RUN_EMPTY: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "run-empty", desc: "A shell or shell-gate step's `run` is an empty list.", format: "is empty; %s step needs at least one command" }
+const RULE_ACCEPT_EMPTY: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "accept-exit-empty", desc: "A shell-gate's `accept_exit` is an empty list.", format: "is empty; a gate that accepts no exit code can never pass" }
+const RULE_CHOICES: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "choices", desc: "A human step's `choices` is an empty list, or holds a blank or repeated choice.", format: "%s" }
+const RULE_HUMAN_INPUT: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-input", desc: "A human step sets `choices` and `input`; `input` holds a key other than `kind`, `options`, `schema`, `default` and `attachments`; or `input.kind` is unset, or not one of the kinds.", format: "%s" }
+const RULE_HUMAN_OPTIONS_KIND: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-options-kind", desc: "`input.options` is set and `kind` is not `choice` or `multi_choice`; or `kind` is one of them and `options` is unset or a written list with no entry.", format: "%s" }
+const RULE_HUMAN_OPTIONS_SHAPE: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-options-shape", desc: "`input.options` is neither a list nor one reference; a written list mixes strings and tables; or an entry is neither.", format: "%s" }
+const RULE_HUMAN_OPTIONS_REF: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-options-ref", desc: "`input.options` references no list, by the rules of a `for_each` reference; or a list whose `items` cannot be options: a type other than `string` and `object`, `properties` with no `id`, or `id`, `label`, `description`, `group` or `selected` of another type.", format: "{{ %s }} %s" }
+const RULE_HUMAN_OPTION: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-option", desc: "A written option has no `id`, or one that is blank, no string, has spaces around it, is listed twice or is `stop` in any case; its `label`, `description` or `group` is no string, or its `selected` no boolean; or a `choice` has more than one option selected.", format: "%s" }
+const RULE_HUMAN_FORM: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-form", desc: "`input.schema` is set and `kind` is not `form`; a `form` has no `schema`; `schema` is outside the form subset; or a property is named `answer`, which every human step sets.", format: "%s" }
+const RULE_HUMAN_DEFAULT: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-default", desc: "`input.default` is set on a `choice` or `multi_choice`, which take `selected` on their options, or does not fit the kind.", format: "%s" }
+const RULE_HUMAN_ATTACHMENTS: RuleDef = RuleDef { group: looprail.spec.rules.HUMAN_INPUT, id: "human-attachments", desc: "`input.attachments` holds more than 10 entries, one with no `path` or a blank one, or a key other than `path` and `label`.", format: "%s" }
+const RULE_WAIT_UNTIL: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-until", desc: "A wait step has no `until`, or one that is no table; `until` holds none of the conditions, or more than one; or it holds a key that is no condition. The conditions are `file`, `command`, `signal` and `api`.", format: "%s" }
+const RULE_WAIT_TIMEOUT: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-timeout", desc: "A wait step's `timeout`, `retries` or `retry_delay` would fail on a shell step: `timeout` or `retry_delay` is not a duration above zero, `retries` is not from 0 to 100, or `retry_delay` is set with `retries` unset or 0.", format: "%s" }
+const RULE_WAIT_OUTPUTS: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-outputs", desc: "A wait step declares outputs, and its condition has none: `until.file` and `until.signal` have none.", format: "%s" }
+const RULE_WAIT_UNTIL_FILE: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-until-file", desc: "`until.file` is neither a string nor a table, or its path is blank; or the table holds a key other than `path` and `delete_file`.", format: "%s" }
+const RULE_WAIT_UNTIL_COMMAND: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-until-command", desc: "`until.command` would fail as a shell step's `run`: it is no list of strings, is empty, or holds a blank entry. A string alone fails too: the field is a list.", format: "%s" }
+const RULE_WAIT_UNTIL_SIGNAL: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-until-signal", desc: "`until.signal` is not `true`. `false` fails: a step with no signal sets another condition.", format: "%s" }
+const RULE_WAIT_DELETE_FILE: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-delete-file", desc: "`until.file.delete_file` is no list, holds a value other than `on_wait_start`, `on_retry` and `on_success`, or names one twice.", format: "%s" }
+const RULE_WAIT_UNTIL_API: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-until-api", desc: "`until.api` is no table; `url` is unset or blank; `wait_status` or `fail_status` is unset; or the table holds a key other than `url`, `method`, `headers`, `body`, `poll`, `wait_status`, `fail_status`, `max_unanswered`, `done` and `fail`.", format: "%s" }
+const RULE_WAIT_API_REQUEST: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-request", desc: "`until.api`'s `method`, `headers` or `body` would fail on an api step: `method` is not one of the methods, or `headers` is no table of strings.", format: "%s" }
+const RULE_WAIT_API_POLL: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-poll", desc: "`until.api.poll` is no duration, or is under `1s`.", format: "%s" }
+const RULE_WAIT_API_STATUS: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-status", desc: "`until.api.wait_status` or `fail_status` is no list of whole numbers from 100 to 599, names one twice, or both name the same one.", format: "%s" }
+const RULE_WAIT_API_UNANSWERED: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-unanswered", desc: "`until.api.max_unanswered` is no whole number, or is under 1.", format: "%s" }
+const RULE_WAIT_API_TEST: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-test", desc: "`until.api.done` or `fail` is no table, sets neither `status` nor `json`, or holds a key other than `status`, `json` and `in`.", format: "%s" }
+const RULE_WAIT_API_TEST_STATUS: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-test-status", desc: "A test's `status` is empty, or holds a number outside 100 to 599.", format: "%s" }
+const RULE_WAIT_API_TEST_JSON: RuleDef = RuleDef { group: looprail.spec.rules.WAIT, id: "wait-api-test-json", desc: "A test sets `json` with no `in`, or `in` with no `json`; `json` is blank; or `in` is empty, or holds a table or a list.", format: "%s" }
+const RULE_MCP_STEP_SERVER: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-step-server", desc: "An mcp step's `server` names no `[mcp-servers.<name>]` of its file, or the step also sets `headers` or `env`.", format: "%s" }
+const RULE_MCP_SERVERS_NAME: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-servers-name", desc: "An `[mcp-servers.<name>]` has an empty name, or one that holds `\"`, `{` or `}`.", format: "a server's name must not be empty or hold \", { or }" }
+const RULE_MCP_SERVERS_TABLE: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-servers-table", desc: "An `[mcp-servers.<name>]` has no `url` or a blank one, or holds a key other than `url`, `headers` and `auth`; or it is no table, its `url` is no string, or its `headers` are no table of strings.", format: "%s" }
+const RULE_MCP_SERVERS_REFS: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-servers-refs", desc: "A server's `url` or `headers` reference anything but `env` and `inputs`, or its `auth.client.id` or `auth.client.secret` anything but `env`.", format: "{{ %s }}: %s" }
+const RULE_MCP_SERVERS_UNUSED: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-servers-unused", desc: "No mcp step of the file names an `[mcp-servers.<name>]` in its `server`.", format: "no step names the server %q" }
+const RULE_MCP_SERVERS_AUTH: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-servers-auth", desc: "A server's `auth` is no table; its `type` is not `oauth`; `scopes` is no list of non-blank strings; `client` is no table, has no `id` or holds another key; `issuer` is no `https` URL, or has a query or fragment; or `auth` holds another key.", format: "%s" }
+const RULE_MCP_SERVERS_AUTH_HDR: RuleDef = RuleDef { group: looprail.spec.rules.MCP_SERVERS, id: "mcp-servers-auth-header", desc: "A server sets `auth` and an `Authorization` header, in any case.", format: "the server sets auth, which sends its own Authorization header; drop the header" }
+const RULE_FAILOVER: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "failover", desc: "`failover` is not one of the failovers.", format: "%q is not a failover; use %s" }
+const RULE_FAILOVER_AGENT: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "failover-agent", desc: "A step that is not an agent or agent-gate sets `failover = \"agent\"`.", format: "only an agent or agent-gate step can fail over to an agent" }
+const RULE_MAX_LOOPS_ALONE: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "max-loops-alone", desc: "A step sets `max_loops` without `on_fail`.", format: "has no on_fail to cap" }
+const RULE_MAX_LOOPS_LOW: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "max-loops-low", desc: "`max_loops` is below 1.", format: "%d is below 1" }
+const RULE_MAX_RETRIES_LOW: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "max-retries-low", desc: "`max_retries` is below 0.", format: "%d is below 0" }
+const RULE_IDLE_LIMIT: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "idle-limit", desc: "An agent or agent-gate step's `idle_limit` is not a duration such as `30m` or `2h`, or `unlimited`.", format: "%q is not a duration such as 30m or 2h, or unlimited" }
+const RULE_TIMEOUT: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "timeout", desc: "A step's `timeout` is not a duration such as `30s` or `5m`, or is zero.", format: "%q is not a duration above zero, such as 30s or 5m; leave it unset for no timeout" }
+const RULE_RETRIES_RANGE: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "retries-range", desc: "A step's `retries` is below 0 or above 100.", format: "%d is not from 0 to %d" }
+const RULE_RETRY_DELAY: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "retry-delay", desc: "A step's `retry_delay` is not a duration such as `2s` or `1m`, or is zero.", format: "%q is not a duration above zero, such as 2s or 1m" }
+const RULE_RETRY_ALONE: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "retry-delay-alone", desc: "A step sets `retry_delay` with `retries` unset or 0.", format: "there is no retry to pause before; set retries to 1 or more" }
+const RULE_ENV_NAME: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "env-name", desc: "A name in a step's `env` is not letters, digits and `_`, or starts with a digit.", format: "a variable's name is letters, digits and _, not starting with a digit" }
+const RULE_ENV_RESERVED: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "env-reserved", desc: "A step's `env` sets a variable looprail uses itself.", format: "%s is reserved; %s may not set %s, or a variable starting with %s, which looprail uses itself" }
+const RULE_ENV_NUL: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "env-nul", desc: "A value in a step's `env` holds a NUL character.", format: "holds a NUL character, which no variable can hold" }
+const RULE_METHOD: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "api-method", desc: "An api step's `method` is not one of the methods.", format: "%q is not a method; use one of %s" }
+const RULE_MCP_SERVER: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "mcp-server", desc: "An mcp step sets none of `url`, `command` and `server`, or more than one.", format: "an mcp step %s" }
+const RULE_MCP_HEADERS: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "mcp-headers", desc: "An mcp step sets `headers` with `command`: headers go to a server it reaches at `url`.", format: "headers go with url; a server started with command gets env instead" }
+const RULE_MCP_ENV: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "mcp-env", desc: "An mcp step sets `env` with `url`: env goes to a server it starts with `command`.", format: "env goes with command; a server reached at url gets headers instead" }
+const RULE_MCP_COMMAND: RuleDef = RuleDef { group: looprail.spec.rules.STEPS, id: "mcp-command", desc: "An mcp step's `command` is an empty list, or holds an empty entry.", format: "is empty" }
+const RULE_PROVIDER: RuleDef = RuleDef { group: looprail.spec.rules.LIMITS, id: "provider", desc: "A decision-model limit names a provider that is neither a preset nor a `[decision-providers.<name>]` of the file.", format: "%s" }
+const RULE_COMMAND_NONE: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "command-required", desc: "An llm row's `command` is an empty list.", format: "is empty; name the harness and its arguments" }
+const RULE_COMMAND_EMPTY: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "command-empty-arg", desc: "An entry of an llm row's `command` is empty.", format: "is empty" }
+const RULE_QUESTIONS_NONE: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "questions-empty", desc: "A decision-model step's `questions` names no questions.", format: "names no questions" }
+const RULE_CRITERIA_NONE: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "choice-criteria", desc: "A `choice` question has no criteria.", format: "a choice needs criteria" }
+const RULE_CRITERIA_NOT: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "criteria-not-choice", desc: "A question that is not a `choice` sets `criteria`.", format: "only a choice has criteria" }
+const RULE_QUESTION_TYPE: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "question-type", desc: "A question's `type` is not one of the question types.", format: "%q is not a question type; use %s" }
+const RULE_SCORE_LEVELS: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "score-levels", desc: "A `score` question has no `levels`, too few or too many.", format: "a score needs %d to %d levels, lowest first, and has %d" }
+const RULE_LEVELS_NOT_SCORE: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "levels-not-score", desc: "A question that is not a `score` sets `levels`.", format: "only a score has levels" }
+const RULE_PROBS_YES_NO: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "probabilities-yes-no", desc: "A `yes-no` question sets `probabilities`.", format: "a yes-no question has no probabilities; only a choice or a score does" }
+const RULE_QUESTION_OUTPUT: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "question-output-name", desc: "A question is named like an output another question sets, such as `category_confidence` beside `category`.", format: "%q is an output question %q sets" }
+const RULE_QUESTIONS_CAP: RuleDef = RuleDef { group: looprail.spec.rules.QUESTIONS, id: "questions-provider-cap", desc: "A decision-model step asks more questions, or a `choice` has more criteria, than the provider of an llm row of its decision model takes.", format: "%s takes at most %d %s, and this has %d" }
+const RULE_VERDICT: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: "verdict-declared", desc: "An agent-gate declares an output named `verdict`, which is its own.", format: "verdict is the gate's own output" }
+const RULE_KIND_OUTPUT: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: "kind-output-declared", desc: "An api, mcp or wait step declares an output its kind sets itself: `status_code` or `body` on an api step or a wait on `until.api`, `text` on an mcp step.", format: "%s is %s step's own output" }
+const RULE_OUTPUT_DEFAULT: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: "output-default", desc: "An output sets `default`.", format: "an output has no default" }
+const RULE_MATCH_NONE: RuleDef = RuleDef { group: looprail.spec.rules.OVERRIDES, id: "override-match-required", desc: "An override has no `match`, or an empty one.", format: "is required" }
+const RULE_MATCH_VALUE: RuleDef = RuleDef { group: looprail.spec.rules.OVERRIDES, id: "override-match-value", desc: "An override's `match` holds a value that is not a string, a number or a boolean.", format: "must be a string, a number or true or false" }
+const RULE_OVERRIDE_AGENT: RuleDef = RuleDef { group: looprail.spec.rules.OVERRIDES, id: "override-agent-required", desc: "An override has no `agent`.", format: "is required" }
+const RULE_AGENTS_NAME: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agents-name", desc: "A named agent's name is empty or holds `\"`, `{` or `}`.", format: "a named agent's name must not be empty or hold \", { or }" }
+const RULE_AGENTS_UNUSED: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agents-unused", desc: "No step of the file, or of a looprail it runs, names a named agent.", format: "no step names the agent %q" }
+const RULE_AGENTS_LLM_EMPTY: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agents-llm-empty", desc: "A named agent has no `llm`, or an empty one.", format: "is required; list at least one llm" }
+const RULE_AGENTS_LIFETIME: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agents-lifetime-required", desc: "A named agent's `lifetime` is missing, empty, or not `step`, `item` or `run`.", format: "%s" }
+const RULE_HARNESSES_NAME: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "harnesses-name", desc: "An extra harness's name is empty or holds `\"`, `{` or `}`.", format: "a harness's name must not be empty or hold \", { or }" }
+const RULE_HARNESSES_COMMAND: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "harnesses-command", desc: "An extra harness has no `command`, an empty one, or an empty entry in it.", format: "%s" }
+const RULE_LLM_HARNESS: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "llm-harness", desc: "An llm row sets neither `provider` nor `command`.", format: "an llm needs provider, command or both" }
+const RULE_LLM_PROVIDER: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "llm-provider", desc: "An llm row's `provider` is not a built-in ACP harness, such as `claude`, `codex`, `grok` or `goose`, or an extra harness of the file, and the row has no `command`.", format: "%q is not a provider; use one of %s, a [harnesses.<name>] of the file, or set command" }
+const RULE_LLM_PROVIDER_REMOVED: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "llm-provider-removed", desc: "An llm row names `ollama`, `openai`, `openrouter`, `openai-compatible`, `commandcode` or `goinfer`, which are no longer providers, with no `command` and no `[harnesses]` table of that name.", format: "%q is no longer a provider; spec 1.0.0 runs ACP harnesses only (LRP-0031); use goose, a [harnesses.<name>] of the file, or set command" }
+const RULE_LLM_FIELD_REMOVED: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "llm-field-removed", desc: "An llm row sets `endpoint` or `auth_env`, which are no longer fields.", format: "%s is no longer a field; spec 1.0.0 runs ACP harnesses only (LRP-0031), and a harness takes none" }
+const RULE_AGENT_NAME_REQUIRED: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agent-name-required", desc: "A step's, an override's or the operator's `agent` has no `name`.", format: "is required; an agent is { name = \"<agent>\" }" }
+const RULE_AGENT_FIELD_REMOVED: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agent-field-removed", desc: "A step's, an override's or the operator's `agent` sets `provider`, `command` or `model`, which an inline agent set and are no longer fields.", format: "%s is no longer a field; spec 1.0.0 removed inline agents (LRP-0031); name a named agent, as the migration guide to 1.0.0 says" }
+const RULE_LLM_CLAUDE_FAMILY: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "llm-claude-family", desc: "A claude-agent-acp llm row's `model` is a versioned id, `claude-<family>-<version>` or `<family>-<version>`, of a family with no alias to select: only `opus`, `sonnet` and `haiku` have one.", format: "%q names the Claude family %q, which has no alias; use one of %s" }
+const RULE_LLM_CONFIG: RuleDef = RuleDef { group: looprail.spec.rules.LLM_ROWS, id: "llm-config-value", desc: "A value of an llm row's `config` is not a string, a number or a boolean.", format: "must be a string, a number or true or false" }
+const RULE_AGENT_NAME_MISSING: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agent-name-missing", desc: "`agent.name` names no named agent of the file or of a looprail that runs it.", format: "no named agent is named %q" }
+const RULE_AGENT_LIFETIME: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "agent-lifetime-on-step", desc: "A step's or an override's `agent` sets `lifetime`, which belongs to the named agent.", format: "lifetime belongs on [agents.<name>], not on a step's agent" }
+const RULE_LIFETIME_CWD_ENV: RuleDef = RuleDef { group: looprail.spec.rules.AGENTS, id: "lifetime-cwd-env", desc: "Two steps share the session of a named agent whose `lifetime` is `item` or `run`, neither needs the other, and their literal `cwd` or their `env` differ.", format: "steps %q and %q share the session of agent %q, but their %s differ; a session runs in one cwd and env" }
+const RULE_AGENTS_REDEFINE: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "agents-redefine", desc: "A looprail a looprail step runs defines a named agent of the file, or of a looprail that runs it, with a different `llm` or `lifetime`.", format: "%s defines agent %q with a different llm or lifetime" }
+const RULE_MODELS_REDEFINE: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "decision-models-redefine", desc: "A looprail a looprail step runs defines a decision model of the file, or of a looprail that runs it, with different `llm` rows.", format: "%s defines decision model %q with different llm rows" }
+const RULE_OVERRIDE_REUSABLE_INLINE: RuleDef = RuleDef { group: looprail.spec.rules.OVERRIDES, id: "override-reusable-inline", desc: "An override puts an inline `command` in place of a named agent whose `lifetime` is `item` or `run`.", format: "step %q of %s uses agent %q, whose session outlives a step; replace it with agent = { name = \"<agent>\" }" }
+const RULE_STEP_PROVIDER: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "step-provider", desc: "A decision-model step sets `provider`, which belongs on an llm row of a decision model.", format: STEP_PROVIDER_MSG }
+const RULE_DECISION_MODEL_ONLY_NAME: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-model-only-name", desc: "A step's `decision-model` sets anything but `name`.", format: "%s" }
+const RULE_DECISION_MODEL_NAME: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-model-name-required", desc: "A step's `decision-model` has no `name`, or an empty one.", format: "is required; name a [decision-models.<name>]" }
+const RULE_DECISION_MODEL_MISSING: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-model-name-missing", desc: "`decision-model.name` names no decision model of the file or of a looprail that runs it.", format: "no decision model is named %q" }
+const RULE_DECISION_MODELS_NAME: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-models-name", desc: "A decision model's name is empty or holds `\"`, `{` or `}`.", format: "a decision model's name must not be empty or hold \", { or }" }
+const RULE_DECISION_MODELS_LLM_EMPTY: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-models-llm-empty", desc: "A decision model has no `llm`, or an empty one.", format: "is required; list at least one llm" }
+const RULE_DECISION_MODELS_PROVIDER: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-models-llm-provider", desc: "An llm row of a decision model has no `provider`, or names one that is neither a preset nor a `[decision-providers.<name>]` of the file.", format: "%s" }
+const RULE_DECISION_MODELS_AGENT: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-models-agent-name", desc: "A decision model and a named agent share a name, among those of the file and of the looprails that run it.", format: "a decision model and an agent share the name %q" }
+const RULE_DECISION_MODELS_UNUSED: RuleDef = RuleDef { group: looprail.spec.rules.DECISIONS, id: "decision-models-unused", desc: "No step of the file, or of a looprail it runs, names a decision model.", format: "no step names the decision model %q" }
+const RULE_DECISION_MODELS_MODEL: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-models-llm-model", desc: "An llm row of a decision model has no `model`, or an empty one.", format: "is required; name the model as the provider names it" }
+const RULE_DECISION_ENDPOINT: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-endpoint", desc: "The `endpoint` of a decision model's llm row or of a `[decision-providers.<name>]` is not an `http` or `https` URL with a host.", format: "%q is not an http or https URL" }
+const RULE_DECISION_PROVIDERS_NAME: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-providers-name", desc: "A `[decision-providers.<name>]` has an empty name, one that holds `\"`, `{` or `}`, or the name of a preset.", format: "%s" }
+const RULE_DECISION_PROVIDERS_FORMAT: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-providers-format", desc: "A `[decision-providers.<name>]` has no `format`, or one that is not `system-one`, `openai-decisions` or `gemini-decisions`.", format: "%s" }
+const RULE_DECISION_PROVIDERS_ENDPOINT: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-providers-endpoint-required", desc: "A `[decision-providers.<name>]` has no `endpoint`, or an empty one.", format: "is required; give the URL the request is sent to" }
+const RULE_DECISION_PROVIDERS_AUTH_ENV: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-providers-auth-env", desc: "The `auth_env` of a `[decision-providers.<name>]` is empty or not a variable's name.", format: "%q is not a variable's name; use letters, digits and _, not starting with a digit" }
+const RULE_DECISION_PROVIDERS_UNUSED: RuleDef = RuleDef { group: looprail.spec.rules.DECISION_LLMS, id: "decision-providers-unused", desc: "No llm row of a decision model of the file names a `[decision-providers.<name>]`.", format: "no llm row names the decision provider %q" }
+const RULE_NO_SUCH_STEP: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "no-such-step", desc: "`needs`, `on_fail` or a reference names a step that does not exist.", format: "no step is named %q" }
+const RULE_NEEDS_SELF: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "needs-self", desc: "A step lists itself in `needs`.", format: "a step cannot need itself" }
+const RULE_NEEDS_TWICE: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "needs-twice", desc: "A step lists a step twice in `needs`.", format: "%q is listed twice" }
+const RULE_NEEDS_CYCLE: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "needs-cycle", desc: "The `needs` form a cycle.", format: "the needs form a cycle: %s" }
+const RULE_ON_FAIL_ASIDE: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "on-fail-unrelated", desc: "`on_fail` names a step neither upstream nor downstream of this one.", format: "%q is neither upstream nor downstream of this step through needs" }
+const RULE_ON_FAIL_AHEAD: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "on-fail-ahead", desc: "`on_fail` names a step downstream of a step that is not a gate, or of a gate with `for_each`.", format: "%q is downstream of this step; only a gate without for_each may send its rejection ahead" }
+const RULE_AHEAD_LOOPS: RuleDef = RuleDef { group: looprail.spec.rules.LOOPS, id: "ahead-max-loops", desc: "A gate sends its rejection ahead without `max_loops`.", format: "must be set, because on_fail sends this gate's rejection ahead to %q" }
+const RULE_BRIEF: RuleDef = RuleDef { group: looprail.spec.rules.BRIEFS, id: "brief-read", desc: "A brief cannot be read.", format: "%v" }
+const RULE_SCRIPT_SOURCE: RuleDef = RuleDef { group: looprail.spec.rules.SCRIPTS, id: "script-source", desc: "A script or script-gate step sets neither or both of `script` and `file`, sets a blank `script`, names a `file` that cannot be read, or its builtin runtime rejects its script.", format: "%s" }
+const RULE_SCRIPT_RUNTIME: RuleDef = RuleDef { group: looprail.spec.rules.SCRIPTS, id: "script-runtime", desc: "A script or script-gate step's `runtime` names neither a `[runtimes.<name>]` of the file nor a builtin runtime looprail provides.", format: "%q is neither a [runtimes.<name>] of this file nor a builtin runtime; %s" }
+const RULE_SCRIPT_INPUT: RuleDef = RuleDef { group: looprail.spec.rules.SCRIPTS, id: "script-input", desc: "A script or script-gate step's `input` references `env`, an unknown name, or a step it does not need.", format: "%s" }
+const RULE_RUNTIMES_NAME: RuleDef = RuleDef { group: looprail.spec.rules.SCRIPTS, id: "runtimes-name", desc: "A runtime's name is empty or holds `\"`, `{` or `}`, or is the name of a builtin runtime.", format: "%s" }
+const RULE_RUNTIMES_TABLE: RuleDef = RuleDef { group: looprail.spec.rules.SCRIPTS, id: "runtimes-table", desc: "A `[runtimes.<name>]` has no `command`, holds another key, or its `command` is no list of strings with a non-blank first string.", format: "%s" }
+const RULE_RUNTIMES_UNUSED: RuleDef = RuleDef { group: looprail.spec.rules.SCRIPTS, id: "runtimes-unused", desc: "No script or script-gate step of the file names a `[runtimes.<name>]`.", format: "no script or script-gate step names the runtime %q" }
+const RULE_WHEN_NOT_BOOL: RuleDef = RuleDef { group: looprail.spec.rules.WHEN, id: "when-not-bool", desc: "`when` is known not to be true or false.", format: "is not a true or false expression" }
+const RULE_WHEN_OPERAND: RuleDef = RuleDef { group: looprail.spec.rules.WHEN, id: "when-operand", desc: "`!`, `&&` or `||` has an operand known not to be true or false.", format: "%s needs true or false, not %s" }
+const RULE_WHEN_TYPES: RuleDef = RuleDef { group: looprail.spec.rules.WHEN, id: "when-compare-types", desc: "`==` or `!=` compares two values whose types are known and differ.", format: "%s compares %s with %s" }
+const RULE_WHEN_ENUM: RuleDef = RuleDef { group: looprail.spec.rules.WHEN, id: "when-enum-value", desc: "A value whose schema has `enum` or `const` is compared with a string that is not one of them.", format: "%q is not one of the values of %s (%s)" }
+const RULE_FOR_EACH_SINGLE: RuleDef = RuleDef { group: looprail.spec.rules.FOR_EACH, id: "for-each-single", desc: "`for_each` is not one reference.", format: "must be one reference to a list, such as {{ steps.review.outputs.findings }}" }
+const RULE_FOR_EACH_LIST: RuleDef = RuleDef { group: looprail.spec.rules.FOR_EACH, id: "for-each-not-list", desc: "`for_each` references something that is not an array.", format: "{{ %s }} is not an array" }
+const RULE_EACH_OUTSIDE: RuleDef = RuleDef { group: looprail.spec.rules.FOR_EACH, id: "each-outside", desc: "A step without `for_each` references `each`.", format: "each is only valid in a step with for_each" }
+const RULE_NAMESPACE: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "namespace", desc: "A reference starts with something other than `inputs`, `steps`, `state`, `each`, `env` or `outputs`.", format: "%q is not a namespace; use inputs, steps, state, each or env" }
+const RULE_OUTPUTS_PLACE: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "outputs-ref-place", desc: "An `outputs` reference sits anywhere but a value of a step's `state_update`.", format: "outputs may only be referenced in a step's state_update; reference a step's output as steps.<name>.outputs.<output>" }
+const RULE_ENV_PLACE: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "env-ref-place", desc: "An `env` reference sits outside the request fields of an api or mcp step, of `until.api` and of a server: `url`, `headers`, `body`, `command`, `arguments`, and a server's `auth.client.id` and `secret`.", format: "env may only be referenced in the url, headers, body, command or arguments of an api or mcp step, the url, headers or body of until.api, or a server's url, headers or client, where its value is hidden from what the step writes" }
+const RULE_ENV_FORM: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "env-ref-form", desc: "An env reference is not `env.<NAME>`, with a variable's name.", format: "write a variable as env.<NAME>: letters, digits and _, not starting with a digit" }
+const RULE_INPUT_FORM: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "input-ref-form", desc: "An input reference is not `inputs.<name>`.", format: "write an input as inputs.<name>" }
+const RULE_NO_SUCH_INPUT: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "no-such-input", desc: "A reference names an input the file does not declare.", format: "no input is named %q" }
+const RULE_STEP_REF_FORM: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "step-ref-form", desc: "A step reference names only the step.", format: "write a step reference as steps.<name>.outputs.<output>, or .status, .loops or .accepted" }
+const RULE_UNREACHABLE: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "unreachable", desc: "A reference names a step this one does not reach through `needs`.", format: "step %q is not reachable through needs, so it may not have run" }
+const RULE_STEP_FIELD_PARTS: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "step-field-parts", desc: "A reference goes past a step's `status`, `loops` or `accepted`.", format: "%s has no fields" }
+const RULE_STEP_FIELD: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "step-field", desc: "A reference names a step field other than `outputs`, `status`, `loops` or `accepted`.", format: "%q is not a step field; use outputs, status, loops or accepted" }
+const RULE_FOR_EACH_OUTPUTS: RuleDef = RuleDef { group: looprail.spec.rules.FOR_EACH, id: "for-each-outputs", desc: "A reference names one output of a for_each step, whose outputs are a list.", format: "step %q has for_each, so its outputs are a list of entries; iterate them with for_each" }
+const RULE_OUTPUT_FORM: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "output-ref-form", desc: "A reference to a step's outputs does not name exactly one output.", format: "name one output: steps.%s.outputs.<output>" }
+const RULE_STATE_FORM: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "state-ref-form", desc: "A state reference is not `state.<name>`: `state` on its own, or a reference past the entry.", format: "write a value of the state as state.<name>" }
+const RULE_NO_SUCH_STATE: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "no-such-state", desc: "A reference names a state entry the file's `[state]` does not declare.", format: "no state is named %q" }
+const RULE_NO_SUCH_OUTPUT: RuleDef = RuleDef { group: looprail.spec.rules.REFERENCES, id: "no-such-output", desc: "A reference names an output the step does not have.", format: "step %q has no output %q (it has %s)" }
+const RULE_EACH_FIELD_PARTS: RuleDef = RuleDef { group: looprail.spec.rules.FOR_EACH, id: "each-field-parts", desc: "A reference goes past an item field that has no fields.", format: "each.%s is %s, which has no fields" }
+const RULE_NO_SUCH_ITEM: RuleDef = RuleDef { group: looprail.spec.rules.FOR_EACH, id: "no-such-item-field", desc: "A reference names an item field the items are known not to have.", format: "the items have no field %q (they have %s)" }
+const RULE_SCHEMA_REQUIRED: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: "schema-required", desc: "An input, an output or a state entry has no `schema`.", format: "is required; declare the value as a JSON Schema, such as schema = { type = \"string\" }" }
+const RULE_DECL_FIELD_REMOVED: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: "decl-field-removed", desc: "A declaration sets `type`, `values`, `min`, `max`, `min_length`, `max_length` or `items`, which spec 1.0.0 moved into `schema`.", format: "%s is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says" }
+const RULE_SCHEMA_TABLE: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_TABLE, desc: "A `schema` is not a table, or a keyword that holds a schema holds a value that is neither a table nor `true` or `false`.", format: "%s" }
+const RULE_SCHEMA_DRAFT: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_DRAFT, desc: "A schema's `$$schema` is not the 2020-12 draft.", format: "%s" }
+const RULE_SCHEMA_UNKNOWN: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_UNKNOWN_KEYWORD, desc: "A schema has a key that is not a JSON Schema keyword, such as a misspelt one.", format: "%s" }
+const RULE_SCHEMA_BANNED: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_BANNED_KEYWORD, desc: "A schema has a keyword looprail does not allow: `$$ref` and the other keywords that resolve or fetch, `default`, a `description` at the top, `format` and the content keywords.", format: "%s" }
+const RULE_SCHEMA_TYPE: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_TYPE, desc: "A schema's `type` names something other than `string`, `integer`, `number`, `boolean`, `array` and `object`, or lists a type twice.", format: "%s" }
+const RULE_SCHEMA_NULL: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_NULL, desc: "A schema takes `null`: as a type, or as an `enum` or `const` value.", format: "%s" }
+const RULE_SCHEMA_VALUE: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_KEYWORD_VALUE, desc: "A keyword holds a value the 2020-12 meta-schema does not allow, such as a negative `minLength` or a `required` that is not a list of strings.", format: "%s" }
+const RULE_SCHEMA_KEYWORD_TYPE: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_KEYWORD_TYPE, desc: "A keyword applies only to a type the schema's own `type` excludes, such as `minLength` with `type = \"integer\"`.", format: "%s" }
+const RULE_SCHEMA_PATTERN: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_PATTERN, desc: "A `pattern` or a name of `patternProperties` is not an RE2 regular expression.", format: "%s" }
+const RULE_BOUND_ORDER: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_BOUND_ORDER, desc: "A schema's lower bound exceeds its upper bound: `minimum` and `maximum`, `minLength` and `maxLength`, `minItems` and `maxItems`, `minContains` and `maxContains`, `minProperties` and `maxProperties`.", format: "%s" }
+const RULE_ENUM_VALUES: RuleDef = RuleDef { group: looprail.spec.rules.TYPES, id: looprail.spec.schema.RULE_ENUM_VALUES, desc: "A schema's `enum` is empty.", format: "%s" }
+const RULE_DEFAULT: RuleDef = RuleDef { group: looprail.spec.rules.INPUTS, id: "default", desc: "The `default` of an input or a state entry does not pass its `schema`.", format: "%v" }
+const RULE_LIMIT_NONE: RuleDef = RuleDef { group: looprail.spec.rules.LIMITS, id: "limit-required", desc: "A limit has no `max_parallel`.", format: "is required" }
+const RULE_LIMIT_LOW: RuleDef = RuleDef { group: looprail.spec.rules.LIMITS, id: "limit-low", desc: "A limit's `max_parallel` is below 1.", format: "%d is below 1" }
+const RULE_RUN_PATH: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "looprail-path", desc: "A looprail step's looprail path cannot be made absolute.", format: "%v" }
+const RULE_RUN_SELF: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "looprail-self", desc: "A looprail step runs the file it is in, directly or through other looprails.", format: "%s runs itself%s" }
+const RULE_RUN_INVALID: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "looprail-invalid", desc: "The looprail a looprail step names does not load.", format: "%s is not valid:\n%v" }
+const RULE_RUN_NESTED: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "looprail-nested", desc: "A looprail step of the looprail a looprail step names fails.", format: "%s:\n%v" }
+const RULE_RUN_NO_AGENTS: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "looprail-override-no-agent", desc: "A looprail step has overrides, but its looprail has no agent or agent-gate step.", format: "%s has no agent or agent-gate step for an override to replace" }
+const RULE_OUTPUT_FROM: RuleDef = RuleDef { group: looprail.spec.rules.LOOPRAILS, id: "looprail-output-from", desc: "An entry of `[outputs]` has no `from`, or one that is not one reference to a step's outputs or to the state.", format: "must be one reference to a step's outputs or to the state, such as {{ steps.build.outputs.path }} or {{ state.errors }}" }
+const RULE_STATE_DEFAULT_REQUIRED: RuleDef = RuleDef { group: looprail.spec.rules.STATE, id: "state-default-required", desc: "A `[state]` entry has no `default`, and its `schema` has no empty value for the run to start from: its `type` is not exactly one type, or the empty value of its type fails the schema, as with an `enum` or a `minLength` of 1.", format: "is required; this schema has no empty value for the run to start from" }
+const RULE_STATE_NAME_TAKEN: RuleDef = RuleDef { group: looprail.spec.rules.STATE, id: "state-name-taken", desc: "A `[state]` entry is named like an input or a step.", format: "%q is also the name of %s" }
+const RULE_STATE_UPDATE_KEY: RuleDef = RuleDef { group: looprail.spec.rules.STATE, id: "state-update-key", desc: "A step's `state_update` sets a key other than `set` and `append`.", format: "%q is not a state_update key; use set or append" }
+const RULE_STATE_UPDATE_EMPTY: RuleDef = RuleDef { group: looprail.spec.rules.STATE, id: "state-update-empty", desc: "A step's `state_update` sets neither `set` nor `append`, or sets an empty `set`, an empty `append` or an empty entry of `append`.", format: "%s" }
+const RULE_STATE_UPDATE_STATE: RuleDef = RuleDef { group: looprail.spec.rules.STATE_NAMES, id: "state-update-state", desc: "A `state_update` names a state the file's `[state]` does not declare.", format: "no state is named %q; %s" }
+const RULE_STATE_UPDATE_VALUE: RuleDef = RuleDef { group: looprail.spec.rules.STATE_NAMES, id: "state-update-value", desc: "A value of `state_update` is not one `{{ outputs.<output> }}` reference, with nothing around it.", format: "must be one reference to an output of this step, such as {{ outputs.<output> }}" }
+const RULE_STATE_UPDATE_FOR_EACH: RuleDef = RuleDef { group: looprail.spec.rules.STATE_NAMES, id: "state-update-for-each", desc: "A step with `for_each` sets `state_update.set`.", format: "a step with for_each would set the value once per item, each replacing the last; use append" }
+const RULE_STATE_UPDATE_TYPE: RuleDef = RuleDef { group: looprail.spec.rules.STATE_TYPES, id: "state-update-type", desc: "A `state_update` puts an output into a state of another type, with `set` or as the list `append` joins, or the items of a list output, or a field the state's items declare, have another type than the state's.", format: "%s is %s, and %s is %s; they need the same type" }
+const RULE_STATE_UPDATE_APPEND: RuleDef = RuleDef { group: looprail.spec.rules.STATE_NAMES, id: "state-update-append", desc: "`state_update.append` names a state that is not a `list`.", format: "%s is %s, and only a list takes append" }
+const RULE_STATE_UPDATE_APPEND_ITEMS: RuleDef = RuleDef { group: looprail.spec.rules.STATE_TYPES, id: "state-update-append-items", desc: "`state_update.append` adds an output that is not a `list` to a state whose list declares `items`.", format: "%s is %s, but %s holds objects with items, and no output is an object" }
+const RULE_STATE_UPDATE_ITEM_FIELD: RuleDef = RuleDef { group: looprail.spec.rules.STATE_TYPES, id: "state-update-item-field", desc: "A `state_update` puts a list output whose `items` lack a field the state's `items` declare.", format: "the items of %s have no field %q, which the items of %s have" }
+const RULE_STATE_UPDATE_ENUM: RuleDef = RuleDef { group: looprail.spec.rules.STATE_TYPES, id: "state-update-enum", desc: "A `state_update` puts an enum output, or an enum field of its items, where the state's enum lacks one of its values.", format: "%s may be %q, which is not one of the values of %s (%s)" }
+const RULE_OPERATOR_AGENT: RuleDef = RuleDef { group: looprail.spec.rules.OPERATOR, id: "operator-agent-required", desc: "`[operator]` has no `agent`.", format: "is required; the operator runs on a named agent, { name = \"<agent>\" }" }
+const RULE_OPERATOR_STUCK_AFTER: RuleDef = RuleDef { group: looprail.spec.rules.OPERATOR, id: "operator-stuck-after", desc: "The operator's `stuck_after` is not a duration above zero, such as `30m` or `2h`.", format: "%q is not a duration above zero, such as 30m or 2h" }
+const RULE_OPERATOR_STATUS_EVERY: RuleDef = RuleDef { group: looprail.spec.rules.OPERATOR, id: "operator-status-every", desc: "The operator's `status_every` is neither `\"off\"` nor a duration above zero, such as `10m` or `1h`.", format: "%q is neither \"off\" nor a duration above zero, such as 10m or 1h" }
+const RULE_OPERATOR_BUDGET_LOW: RuleDef = RuleDef { group: looprail.spec.rules.OPERATOR, id: "operator-budget-low", desc: "A field of `[operator.budget]` is below 1.", format: "%d is below 1" }
+
+/// Every rule of this package, in the order of Go's rules.go.
+pub fn defs() -> Vec<RuleDef> {
+    [
+        RULE_FILE_READ,
+        RULE_TOML_SYNTAX,
+        RULE_TOML_TYPE,
+        RULE_UNKNOWN_FIELD,
+        RULE_CONFIG_KEY,
+        RULE_TMPDIR_KEY,
+        RULE_TMPDIR_NAME,
+        RULE_TMPDIR_RESERVED,
+        RULE_TMPDIR_MAX_SIZE,
+        RULE_TMPDIR_ON_FULL,
+        RULE_TMPDIR_ON_FULL_SIZE,
+        RULE_METADATA_KEY,
+        RULE_META_REQUIRED,
+        RULE_SPEC_REQUIRED,
+        RULE_SPEC_FORMAT,
+        RULE_SPEC_TOO_NEW,
+        RULE_SPEC_MAJOR,
+        RULE_SPEC_SINCE,
+        RULE_OVERRIDE_STEP,
+        RULE_STEP_TWICE,
+        RULE_JSON_OBJECT,
+        RULE_JSON_NULL,
+        RULE_JSON_NUMBER,
+        RULE_JSON_SHAPE,
+        RULE_JSON_STEP,
+        RULE_JSON_STEP_ENTRY,
+        RULE_WHOLE_NUMBER,
+        RULE_WHOLE_RANGE,
+        RULE_JSON_ENCODE,
+        RULE_NAME_REQUIRED,
+        RULE_NO_STEPS,
+        RULE_DERIVED_SHARED,
+        RULE_DERIVED_REF,
+        RULE_STEP_NAME,
+        RULE_DESCRIPTION,
+        RULE_KIND,
+        RULE_KIND_NEEDS,
+        RULE_KIND_HAS_NO,
+        RULE_RUN_EMPTY,
+        RULE_ACCEPT_EMPTY,
+        RULE_CHOICES,
+        RULE_HUMAN_INPUT,
+        RULE_HUMAN_OPTIONS_KIND,
+        RULE_HUMAN_OPTIONS_SHAPE,
+        RULE_HUMAN_OPTIONS_REF,
+        RULE_HUMAN_OPTION,
+        RULE_HUMAN_FORM,
+        RULE_HUMAN_DEFAULT,
+        RULE_HUMAN_ATTACHMENTS,
+        RULE_WAIT_UNTIL,
+        RULE_WAIT_TIMEOUT,
+        RULE_WAIT_OUTPUTS,
+        RULE_WAIT_UNTIL_FILE,
+        RULE_WAIT_UNTIL_COMMAND,
+        RULE_WAIT_UNTIL_SIGNAL,
+        RULE_WAIT_DELETE_FILE,
+        RULE_WAIT_UNTIL_API,
+        RULE_WAIT_API_REQUEST,
+        RULE_WAIT_API_POLL,
+        RULE_WAIT_API_STATUS,
+        RULE_WAIT_API_UNANSWERED,
+        RULE_WAIT_API_TEST,
+        RULE_WAIT_API_TEST_STATUS,
+        RULE_WAIT_API_TEST_JSON,
+        RULE_MCP_STEP_SERVER,
+        RULE_MCP_SERVERS_NAME,
+        RULE_MCP_SERVERS_TABLE,
+        RULE_MCP_SERVERS_REFS,
+        RULE_MCP_SERVERS_UNUSED,
+        RULE_MCP_SERVERS_AUTH,
+        RULE_MCP_SERVERS_AUTH_HDR,
+        RULE_FAILOVER,
+        RULE_FAILOVER_AGENT,
+        RULE_MAX_LOOPS_ALONE,
+        RULE_MAX_LOOPS_LOW,
+        RULE_MAX_RETRIES_LOW,
+        RULE_IDLE_LIMIT,
+        RULE_TIMEOUT,
+        RULE_RETRIES_RANGE,
+        RULE_RETRY_DELAY,
+        RULE_RETRY_ALONE,
+        RULE_ENV_NAME,
+        RULE_ENV_RESERVED,
+        RULE_ENV_NUL,
+        RULE_METHOD,
+        RULE_MCP_SERVER,
+        RULE_MCP_HEADERS,
+        RULE_MCP_ENV,
+        RULE_MCP_COMMAND,
+        RULE_PROVIDER,
+        RULE_COMMAND_NONE,
+        RULE_COMMAND_EMPTY,
+        RULE_QUESTIONS_NONE,
+        RULE_CRITERIA_NONE,
+        RULE_CRITERIA_NOT,
+        RULE_QUESTION_TYPE,
+        RULE_SCORE_LEVELS,
+        RULE_LEVELS_NOT_SCORE,
+        RULE_PROBS_YES_NO,
+        RULE_QUESTION_OUTPUT,
+        RULE_QUESTIONS_CAP,
+        RULE_VERDICT,
+        RULE_KIND_OUTPUT,
+        RULE_OUTPUT_DEFAULT,
+        RULE_MATCH_NONE,
+        RULE_MATCH_VALUE,
+        RULE_OVERRIDE_AGENT,
+        RULE_AGENTS_NAME,
+        RULE_AGENTS_UNUSED,
+        RULE_AGENTS_LLM_EMPTY,
+        RULE_AGENTS_LIFETIME,
+        RULE_HARNESSES_NAME,
+        RULE_HARNESSES_COMMAND,
+        RULE_LLM_HARNESS,
+        RULE_LLM_PROVIDER,
+        RULE_LLM_PROVIDER_REMOVED,
+        RULE_LLM_FIELD_REMOVED,
+        RULE_AGENT_NAME_REQUIRED,
+        RULE_AGENT_FIELD_REMOVED,
+        RULE_LLM_CLAUDE_FAMILY,
+        RULE_LLM_CONFIG,
+        RULE_AGENT_NAME_MISSING,
+        RULE_AGENT_LIFETIME,
+        RULE_LIFETIME_CWD_ENV,
+        RULE_AGENTS_REDEFINE,
+        RULE_MODELS_REDEFINE,
+        RULE_OVERRIDE_REUSABLE_INLINE,
+        RULE_STEP_PROVIDER,
+        RULE_DECISION_MODEL_ONLY_NAME,
+        RULE_DECISION_MODEL_NAME,
+        RULE_DECISION_MODEL_MISSING,
+        RULE_DECISION_MODELS_NAME,
+        RULE_DECISION_MODELS_LLM_EMPTY,
+        RULE_DECISION_MODELS_PROVIDER,
+        RULE_DECISION_MODELS_AGENT,
+        RULE_DECISION_MODELS_UNUSED,
+        RULE_DECISION_MODELS_MODEL,
+        RULE_DECISION_ENDPOINT,
+        RULE_DECISION_PROVIDERS_NAME,
+        RULE_DECISION_PROVIDERS_FORMAT,
+        RULE_DECISION_PROVIDERS_ENDPOINT,
+        RULE_DECISION_PROVIDERS_AUTH_ENV,
+        RULE_DECISION_PROVIDERS_UNUSED,
+        RULE_NO_SUCH_STEP,
+        RULE_NEEDS_SELF,
+        RULE_NEEDS_TWICE,
+        RULE_NEEDS_CYCLE,
+        RULE_ON_FAIL_ASIDE,
+        RULE_ON_FAIL_AHEAD,
+        RULE_AHEAD_LOOPS,
+        RULE_BRIEF,
+        RULE_SCRIPT_SOURCE,
+        RULE_SCRIPT_RUNTIME,
+        RULE_SCRIPT_INPUT,
+        RULE_RUNTIMES_NAME,
+        RULE_RUNTIMES_TABLE,
+        RULE_RUNTIMES_UNUSED,
+        RULE_WHEN_NOT_BOOL,
+        RULE_WHEN_OPERAND,
+        RULE_WHEN_TYPES,
+        RULE_WHEN_ENUM,
+        RULE_FOR_EACH_SINGLE,
+        RULE_FOR_EACH_LIST,
+        RULE_EACH_OUTSIDE,
+        RULE_NAMESPACE,
+        RULE_OUTPUTS_PLACE,
+        RULE_ENV_PLACE,
+        RULE_ENV_FORM,
+        RULE_INPUT_FORM,
+        RULE_NO_SUCH_INPUT,
+        RULE_STEP_REF_FORM,
+        RULE_UNREACHABLE,
+        RULE_STEP_FIELD_PARTS,
+        RULE_STEP_FIELD,
+        RULE_FOR_EACH_OUTPUTS,
+        RULE_OUTPUT_FORM,
+        RULE_STATE_FORM,
+        RULE_NO_SUCH_STATE,
+        RULE_NO_SUCH_OUTPUT,
+        RULE_EACH_FIELD_PARTS,
+        RULE_NO_SUCH_ITEM,
+        RULE_SCHEMA_REQUIRED,
+        RULE_DECL_FIELD_REMOVED,
+        RULE_SCHEMA_TABLE,
+        RULE_SCHEMA_DRAFT,
+        RULE_SCHEMA_UNKNOWN,
+        RULE_SCHEMA_BANNED,
+        RULE_SCHEMA_TYPE,
+        RULE_SCHEMA_NULL,
+        RULE_SCHEMA_VALUE,
+        RULE_SCHEMA_KEYWORD_TYPE,
+        RULE_SCHEMA_PATTERN,
+        RULE_BOUND_ORDER,
+        RULE_ENUM_VALUES,
+        RULE_DEFAULT,
+        RULE_LIMIT_NONE,
+        RULE_LIMIT_LOW,
+        RULE_RUN_PATH,
+        RULE_RUN_SELF,
+        RULE_RUN_INVALID,
+        RULE_RUN_NESTED,
+        RULE_RUN_NO_AGENTS,
+        RULE_OUTPUT_FROM,
+        RULE_STATE_DEFAULT_REQUIRED,
+        RULE_STATE_NAME_TAKEN,
+        RULE_STATE_UPDATE_KEY,
+        RULE_STATE_UPDATE_EMPTY,
+        RULE_STATE_UPDATE_STATE,
+        RULE_STATE_UPDATE_VALUE,
+        RULE_STATE_UPDATE_FOR_EACH,
+        RULE_STATE_UPDATE_TYPE,
+        RULE_STATE_UPDATE_APPEND,
+        RULE_STATE_UPDATE_APPEND_ITEMS,
+        RULE_STATE_UPDATE_ITEM_FIELD,
+        RULE_STATE_UPDATE_ENUM,
+        RULE_OPERATOR_AGENT,
+        RULE_OPERATOR_STUCK_AFTER,
+        RULE_OPERATOR_STATUS_EVERY,
+        RULE_OPERATOR_BUDGET_LOW,
+    ]
+}
+
+/// Adds the rules of the file to registry, in the order Go declares them. It
+/// fails as Go's rules.New panics, when the registry holds a rule of the same
+/// id.
+pub fn register(mut registry: looprail.spec.rules.Registry) fails { looprail.spec.rules.Invalid } {
+    for d in defs() {
+        let _ = looprail.spec.rules.new(mut registry, d.group, d.id, d.desc, d.format)?
+    }
+}
+
+/// The error at field that the rule builds from args, Go's at.
+pub fn at(field: str, r: RuleDef, args: [looprail.spec.rules.Arg]) -> FieldError {
+    FieldError { field: field.clone(), msg: r.msg(args), rule: r.id.clone() }
+}
+
+/// at for a rule whose format takes no argument.
+pub fn at0(field: str, r: RuleDef) -> FieldError {
+    let args: Vec<looprail.spec.rules.Arg> = []
+    at(field, r, args)
+}
+
+/// The error at field of err, after prefix, with the rule that built err, if
+/// one did: Go's atErr.
+pub fn at_err(field: str, prefix: str, err: looprail.spec.rules.Error) -> FieldError {
+    let rule = match looprail.spec.rules.of(err) {
+        .Some(r) => r.id.clone(),
+        .None => "",
+    }
+    FieldError { field: field.clone(), msg: "$prefix${err.text()}", rule }
+}
+
+/// name after a or an, as a message names a kind: an agent, a shell.
+pub fn article(name: str) -> str {
+    if name != "" {
+        let b = name.byte(0)
+        if b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' {
+            return "an $name"
+        }
+    }
+    "a $name"
+}
+
+/// The rule a schema's problem breaks, by the id the schema package reports
+/// it with, Go's schemaRules.
+pub fn schema_rule(id: str) -> Option<RuleDef> {
+    for r in [
+        RULE_SCHEMA_TABLE, RULE_SCHEMA_DRAFT, RULE_SCHEMA_UNKNOWN, RULE_SCHEMA_BANNED, RULE_SCHEMA_TYPE,
+        RULE_SCHEMA_NULL, RULE_SCHEMA_VALUE, RULE_SCHEMA_KEYWORD_TYPE, RULE_SCHEMA_PATTERN, RULE_BOUND_ORDER,
+        RULE_ENUM_VALUES,
+    ] {
+        if r.id == id {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}

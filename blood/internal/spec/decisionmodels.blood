@@ -1,0 +1,52 @@
+namespace looprail.spec
+
+// Batch B5 fills this file: Go's decisionmodels.go, the decision models,
+// their providers and the outputs of a question.
+
+/// What the typesafe preset was called before spec 1.1.0.
+pub const RENAMED_PROVIDER: str = "jev"
+
+/// What is wrong with the provider of a decision model's llm row, or of a
+/// decision-model limit, that is not one, Go's providerProblem. limits.blood
+/// reads it.
+pub fn provider_problem(provider: str) -> str {
+    let known = "${std.text.join(providers(), ", ")}, or a [decision-providers.<name>] of the file"
+    if provider == "" {
+        return "is required; use one of $known"
+    }
+    let quoted = toml.encode_json(toml.Value.Str(provider.clone()), false)
+    if provider == RENAMED_PROVIDER {
+        let first = toml.encode_json(toml.Value.Str(providers()[0].clone()), false)
+        return "$quoted is $first since spec 1.1.0 (LRP-0036), as the migration guide to 1.1.0 says; or use one of $known"
+    }
+    "$quoted is not a provider; use one of $known"
+}
+
+/// What is wrong with a key of a step's decision-model other than name, Go's
+/// stepDecisionModelField. decode.blood reads it.
+pub fn step_decision_model_field(key: str) -> str {
+    if key == "provider" || key == "model" {
+        return "$key belongs on [[decision-models.<name>.llm]], not on a step's decision-model"
+    }
+    "a step's decision-model has only name"
+}
+
+/// The outputs the question named name sets: the one of its name, and for a
+/// choice or a score its confidence and, when it asks for them, its
+/// probabilities. steps.blood reads it. Batch B5 fills it.
+pub fn Question.outputs(q: Question, name: str) -> Map<str, Declaration> {
+    Map.new<str, Declaration>()
+}
+
+/// Checks [decision-models] and [decision-providers]. Batch B5 fills it.
+fn Validator.decision_models(mut v: Validator, mut f: File) {
+}
+
+/// Checks step i's questions against the providers of its decision model.
+/// Batch B5 fills it.
+fn Validator.question_caps(mut v: Validator, mut f: File, i: u64) {
+}
+
+/// Checks step i's decision-model. Batch B5 fills it.
+fn Validator.step_decision_model(mut v: Validator, mut f: File, i: u64) {
+}

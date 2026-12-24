@@ -1,0 +1,258 @@
+namespace looprail.spec
+
+/// When a field or a kind entered the format: the spec version, and the LRP
+/// that brought it in.
+@derive(Eq)
+pub struct Since {
+    pub version: str
+    pub lrp: i64
+}
+
+/// The key of a step kind in since_table, as in kind:shell.
+pub fn kind_place(kind: str) -> str {
+    "kind:$kind"
+}
+
+/// The places one LRP brought in, at the spec version that implemented it.
+priv struct Brought {
+    version: str
+    lrp: i64
+    places: Vec<str>
+}
+
+/// The places each LRP brought in, by the spec version that implemented it,
+/// in the order of Go's SinceTable literal.
+priv fn brought() -> Vec<Brought> {
+    [
+        Brought { version: "0.1.0", lrp: 1, places: ["metadata", "metadata.spec_version", "metadata.name", "metadata.description"] },
+        Brought { version: "0.1.0", lrp: 3, places: ["config", "config.enable_nix"] },
+        Brought { version: "0.1.0", lrp: 4, places: ["inputs", "inputs.static", "inputs.derived", "input.description", "input.default"] },
+        Brought { version: "0.1.0", lrp: 6, places: ["step", "step.kind", "step.description", "step.needs", "step.cwd", "step.env", "step.provider"] },
+        Brought { version: "0.1.0", lrp: 7, places: [kind_place(KIND_AGENT), "step.idle_limit"] },
+        Brought { version: "0.1.0", lrp: 8, places: [kind_place(KIND_SHELL), "step.run"] },
+        Brought { version: "0.1.0", lrp: 9, places: [kind_place(KIND_AGENT_GATE), "step.accept"] },
+        Brought { version: "0.1.0", lrp: 10, places: [kind_place(KIND_SHELL_GATE), "step.accept_exit"] },
+        Brought { version: "0.1.0", lrp: 11, places: [
+            kind_place(KIND_DECISION_MODEL), "decision-models", "step.decision-model", "step.state", "step.questions",
+            "step-decision-model.name", "decision-model.llm", "decision-llm.provider", "decision-llm.model",
+            "question.type", "question.instructions", "question.criteria", "question.levels", "question.probabilities",
+        ] },
+        Brought { version: "0.1.0", lrp: 12, places: [kind_place(KIND_HUMAN), "step.ask", "step.choices"] },
+        Brought { version: "0.1.0", lrp: 13, places: [kind_place(KIND_API), "step.method", "step.url", "step.headers", "step.body"] },
+        Brought { version: "0.1.0", lrp: 14, places: [kind_place(KIND_MCP), "step.command", "step.tool", "step.arguments"] },
+        Brought { version: "0.1.0", lrp: 15, places: [kind_place(KIND_LOOPRAIL), "step.looprail", "step.override", "override.match", "override.agent"] },
+        Brought { version: "0.1.0", lrp: 16, places: [
+            "agents", "harnesses", "step.agent", "step.brief",
+            "agent.name", "agent.lifetime",
+            "named-agent.lifetime", "named-agent.llm",
+            "llm.provider", "llm.model", "llm.command", "llm.config",
+            "harness.command",
+        ] },
+        Brought { version: "0.1.0", lrp: 17, places: ["step.outputs", "output.description", "output.default"] },
+        Brought { version: "0.1.0", lrp: 19, places: ["step.when"] },
+        Brought { version: "0.1.0", lrp: 20, places: ["step.for_each"] },
+        Brought { version: "0.1.0", lrp: 22, places: ["step.on_fail", "step.failover", "step.max_loops", "step.max_retries"] },
+        Brought { version: "0.1.0", lrp: 23, places: ["limits", "limits.agent", "limits.shell", "limits.decision-model", "limit.max_parallel"] },
+        Brought { version: "0.2.0", lrp: 24, places: ["outputs", "looprail-output.description", "looprail-output.from"] },
+        Brought { version: "0.3.0", lrp: 25, places: [
+            "operator", "operator.enabled", "operator.agent", "operator.brief", "operator.stuck_after", "operator.budget",
+            "operator-budget.max_turn_seconds", "operator-budget.max_tokens_per_investigation",
+        ] },
+        Brought { version: "0.4.0", lrp: 26, places: ["step.timeout", "step.retries", "step.retry_delay"] },
+        Brought { version: "0.5.0", lrp: 29, places: ["state", "state-value.description", "state-value.default"] },
+        Brought { version: "0.6.0", lrp: 32, places: ["step.state_update", "state-update.set", "state-update.append"] },
+        Brought { version: "0.7.0", lrp: 34, places: ["config.tmpdirs", "tmpdir.max_size", "tmpdir.on_full", "tmpdir.share"] },
+        Brought { version: "1.0.0", lrp: 31, places: ["input.schema", "output.schema", "state-value.schema"] },
+        Brought { version: "1.1.0", lrp: 36, places: ["decision-providers", "decision-provider.format", "decision-provider.endpoint", "decision-provider.auth_env", "decision-llm.endpoint"] },
+        Brought { version: "1.1.2", lrp: 38, places: ["operator.status_every"] },
+        Brought { version: "1.2.1", lrp: 40, places: [
+            "step.input", "human-input.kind", "human-input.options", "human-input.schema", "human-input.default", "human-input.attachments",
+            "human-attachment.path", "human-attachment.label",
+        ] },
+        Brought { version: "1.2.2", lrp: 41, places: [kind_place(KIND_WAIT), "step.until"] },
+        Brought { version: "1.2.2", lrp: 42, places: ["wait-until.file", "wait-file.path", "wait-file.delete_file"] },
+        Brought { version: "1.2.3", lrp: 43, places: ["wait-until.command"] },
+        Brought { version: "1.2.4", lrp: 44, places: ["wait-until.signal"] },
+        Brought { version: "1.2.5", lrp: 45, places: [
+            "wait-until.api", "wait-api.url", "wait-api.method", "wait-api.headers", "wait-api.body", "wait-api.poll",
+            "wait-api.wait_status", "wait-api.fail_status", "wait-api.max_unanswered", "wait-api.done", "wait-api.fail",
+            "wait-api-test.status", "wait-api-test.json", "wait-api-test.in",
+        ] },
+        Brought { version: "1.2.6", lrp: 46, places: [
+            "mcp-servers", "mcp-server.url", "mcp-server.headers", "mcp-server.auth",
+            "mcp-auth.type", "mcp-auth.scopes", "mcp-auth.client", "mcp-client.id", "mcp-client.secret", "mcp-client.issuer",
+            "step.server",
+        ] },
+        Brought { version: "1.2.7", lrp: 47, places: [kind_place(KIND_SCRIPT), "step.runtime", "step.script", "step.file", "runtimes", "runtime.command", "limits.script"] },
+        Brought { version: "1.2.8", lrp: 48, places: [kind_place(KIND_SCRIPT_GATE)] },
+    ]
+}
+
+/// For every field and kind, the spec version it entered the format in and
+/// the LRP that brought it in, Go's SinceTable. A field is keyed by its place,
+/// its table and its TOML key, as in step.kind or agent.model, and a kind by
+/// kind_place. A file with a spec_version may use nothing whose version is
+/// higher. The generator fails on a field or kind with no entry here.
+pub fn since_table() -> Map<str, Since> {
+    let out = Map.new<str, Since>()
+    for b in brought() {
+        for p in b.places {
+            out.insert(p.clone(), Since { version: b.version.clone(), lrp: b.lrp })
+        }
+    }
+    out
+}
+
+/// The table the fields of a place's value are keyed under, for a shape found
+/// in more than one place, Go's placeTables; a top-level table is keyed under
+/// its own place. The generator checks that places names every place as its
+/// descriptions do.
+pub fn place_tables() -> Vec<(str, str)> {
+    [
+        ("step", "step"),
+        ("agents", "named-agent"),
+        ("harnesses", "harness"),
+        ("decision-models", "decision-model"),
+        ("decision-providers", "decision-provider"),
+        ("inputs.static", "input"),
+        ("limits.agent", "limit"),
+        ("limits.shell", "limit"),
+        ("limits.script", "limit"),
+        ("runtimes", "runtime"),
+        ("limits.decision-model", "limit"),
+        ("step.agent", "agent"),
+        ("step.decision-model", "step-decision-model"),
+        ("step.questions", "question"),
+        ("step.outputs", "output"),
+        ("outputs", "looprail-output"),
+        ("step.override", "override"),
+        ("named-agent.llm", "llm"),
+        ("decision-model.llm", "decision-llm"),
+        ("override.agent", "agent"),
+        ("operator.agent", "agent"),
+        ("operator.budget", "operator-budget"),
+        ("state", "state-value"),
+        ("step.state_update", "state-update"),
+        ("config.tmpdirs", "tmpdir"),
+        ("step.input", "human-input"),
+        ("human-input.attachments", "human-attachment"),
+        ("step.until", "wait-until"),
+        ("wait-until.file", "wait-file"),
+        ("wait-until.api", "wait-api"),
+        ("wait-api.done", "wait-api-test"),
+        ("wait-api.fail", "wait-api-test"),
+        ("mcp-servers", "mcp-server"),
+        ("mcp-server.auth", "mcp-auth"),
+        ("mcp-auth.client", "mcp-client"),
+    ]
+}
+
+/// The place of key in table: table.key, or key at the top level.
+pub fn place_in(table: str, key: str) -> str {
+    if table == "" {
+        return key.clone()
+    }
+    "$table.$key"
+}
+
+/// The table the fields of a place's value are keyed under, or "" when they
+/// are not fields of the format.
+pub fn sub_table(table: str, place: str) -> str {
+    for entry in place_tables() {
+        if entry.0 == place {
+            return entry.1.clone()
+        }
+    }
+    if table == "" {
+        return place.clone()
+    }
+    ""
+}
+
+/// One field a file sets: where it is, as step.code.agent.model, and its
+/// place, as agent.model.
+@derive(Eq)
+pub struct PlaceUse {
+    pub field: str
+    pub place: str
+}
+
+/// Every place of the format a file may set a field at, sorted: Go's Places,
+/// which walks the raw file's types from the top. A removed field is none.
+pub fn places() -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let visited: Set<str> = Set.new()
+    let todo: Vec<str> = ["file"]
+    while !todo.is_empty() {
+        let n = todo.len()
+        let name = todo[n - 1].clone()
+        todo.truncate(n - 1)
+        let .Some(t) = field_table(name) else { continue }
+        let table = if name == "file" { "" } else { name.clone() }
+        let subs: Vec<str> = []
+        for fd in t.fields {
+            if fd.removed {
+                continue
+            }
+            let place = place_in(table, fd.key)
+            if !seen.insert(place.clone()) {
+                continue
+            }
+            let sub = sub_table(table, place)
+            if sub != "" && fd.table != "" && visited.insert(sub.clone()) {
+                subs.push(sub)
+            }
+        }
+        subs.reverse()
+        for s in move subs {
+            todo.push(s)
+        }
+    }
+    let out: Vec<str> = []
+    for p in seen.items_view() {
+        out.push(p.clone())
+    }
+    out.sort()
+    out
+}
+
+/// Why a field or kind is on its way out of the format: the spec version that
+/// deprecated it, the LRP that did, and what to use instead. It stays in the
+/// format until the next major.
+@derive(Eq)
+pub struct Deprecated {
+    pub version: str
+    pub lrp: i64
+    pub use: str = ""
+    /// Says in the field tables where the field is deprecated, for a field
+    /// that is so only on some rows, such as an llm row of a non-ACP provider.
+    /// It is empty for a field deprecated wherever it is set.
+    pub only: str = ""
+    /// When set, makes the field deprecated on the llm rows of the file's
+    /// named agents it holds for, and nowhere else: the generic pass over a
+    /// file's fields skips it. Go keeps a function here; Blood stores none.
+    pub row: Option<RowTest> = .None
+}
+
+/// Which llm rows a deprecated row field is deprecated on, in place of the
+/// function Go's Deprecated.Row holds, with the detail to show after the
+/// field.
+@derive(Eq)
+pub enum RowTest {
+    /// Rows whose model ends in the text.
+    ModelSuffix { suffix: str, detail: str },
+    /// Rows whose provider is one of the names.
+    ProviderIn { names: Vec<str>, detail: str },
+}
+
+/// The deprecated fields and kinds, keyed by place as since_table is, Go's
+/// DeprecatedTable. Nothing is deprecated at the version this looprail reads.
+pub fn deprecated_table() -> Map<str, Deprecated> {
+    Map.new<str, Deprecated>()
+}
+
+/// The places of an llm row that may be deprecated, in the order a row
+/// reports them.
+pub fn row_places() -> Vec<str> {
+    ["llm.provider", "llm.model"]
+}

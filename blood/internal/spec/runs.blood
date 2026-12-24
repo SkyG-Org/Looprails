@@ -1,0 +1,27 @@
+namespace looprail.spec
+
+// Batch B8 fills this file: Go's runs.go, the looprails a file's looprail
+// steps run, and the briefs and files a file read.
+
+/// Tells whether a step is an agent or agent-gate step, Go's isAgent.
+/// steps.blood and agents.blood read it.
+pub fn is_agent(s: Step) -> bool {
+    s.kind == KIND_AGENT || s.kind == KIND_AGENT_GATE
+}
+
+/// Tells whether the file has a looprail step, Go's runsLooprails.
+/// agents.blood reads it.
+pub fn File.runs_looprails(f: File) -> bool {
+    for s in f.steps {
+        if s.kind == KIND_LOOPRAIL {
+            return true
+        }
+    }
+    false
+}
+
+/// The names of the steps whose outputs come from the looprail they run.
+/// Batch B8 fills it.
+fn Validator.from_child(v: Validator, f: File) -> Set<str> {
+    Set.new<str>()
+}

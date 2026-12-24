@@ -1,0 +1,45 @@
+namespace looprail.spec
+
+// Batch B7 fills this file: Go's script.go, script and script-gate steps and
+// [runtimes] (LRP-0047). jq and Starlark stay on Go, behind a worker, which
+// a builtin runtime's check calls.
+
+/// The builtin runtime that runs a Starlark script inside looprail: the
+/// script defines def main(input): and returns the step's result.
+pub const RUNTIME_STARLARK: str = "starlark"
+
+/// The builtin runtime that runs a jq filter inside looprail: the filter
+/// takes the step's input and emits one value, the step's result.
+pub const RUNTIME_JQ: str = "jq"
+
+/// The names of the builtin runtimes, sorted, Go's BuiltinRuntimes.
+pub fn builtin_runtimes() -> Vec<str> {
+    [RUNTIME_JQ, RUNTIME_STARLARK]
+}
+
+/// Tells whether looprail provides the runtime name itself, Go's
+/// BuiltinRuntime. kindlimits.blood reads it.
+pub fn builtin_runtime(name: str) -> bool {
+    builtin_runtimes().contains(name)
+}
+
+/// Checks [runtimes]. Batch B7 fills it.
+fn Validator.runtimes(mut v: Validator, mut f: File) {
+}
+
+/// Checks step i's script, its file and its runtime. It reads a script file.
+/// Batch B7 fills it.
+fn Validator.script(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
+    // Reaches the file system as the batch's body will, which blood lint
+    // asks of a needs.
+    let _ = std.sys.Fs.exists(f.dir) ?? false
+}
+
+/// Adds runtimes-unused for each runtime no step names. Batch B7 fills it.
+fn Validator.unused_runtimes(mut v: Validator, mut f: File) {
+}
+
+/// Checks the references a script step's input holds at field. Batch B7
+/// fills it.
+fn Validator.script_refs(mut v: Validator, mut f: File, sc: Scope, field: str, value: toml.Value) {
+}

@@ -1,0 +1,30 @@
+namespace looprail.spec
+
+// Batch B3 fills this file: Go's attempts.go, timeout, retries and
+// retry_delay (LRP-0026).
+
+/// The fields of LRP-0026 that cap and repeat one run of a step, Go's
+/// AttemptFields.
+pub fn attempt_fields() -> Vec<str> {
+    ["timeout", "retries", "retry_delay"]
+}
+
+/// A duration above zero, as idle_limit takes one but never unlimited, in
+/// the unit bgtask.parse_limit gives, Go's parseDuration. waitapi.blood and
+/// operator.blood read it.
+pub fn parse_duration(s: str) -> Option<i64> {
+    if s == "" || s == "unlimited" {
+        return .None
+    }
+    let d: Option<i64> = try looprail.bgtask.parse_limit(s)
+    if d is .Some(n) {
+        if n > 0 {
+            return .Some(n)
+        }
+    }
+    .None
+}
+
+/// Checks the timeout, retries and retry_delay of step i. Batch B3 fills it.
+fn Validator.attempts(mut v: Validator, mut f: File, i: u64) {
+}

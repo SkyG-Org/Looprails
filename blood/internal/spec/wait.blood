@@ -1,0 +1,130 @@
+namespace looprail.spec
+
+// Batch B6 fills this file: Go's wait.go, a wait step's until (LRP-0041 to
+// LRP-0044).
+
+/// The conditions a wait step's until may hold (LRP-0041). Each has an LRP of
+/// its own, and a condition that is not implemented is no key of until.
+pub const UNTIL_FILE: str = "file"
+pub const UNTIL_COMMAND: str = "command"
+pub const UNTIL_SIGNAL: str = "signal"
+pub const UNTIL_API: str = "api"
+
+/// The conditions until may hold, in Go's order.
+pub fn until_conditions() -> Vec<str> {
+    [UNTIL_FILE, UNTIL_COMMAND, UNTIL_SIGNAL, UNTIL_API]
+}
+
+/// When a file wait removes its file (LRP-0042): each time it starts to
+/// wait, each time it starts to wait again after an earlier pass, and once
+/// the file is there, before the step passes.
+pub const DELETE_ON_WAIT_START: str = "on_wait_start"
+pub const DELETE_ON_RETRY: str = "on_retry"
+pub const DELETE_ON_SUCCESS: str = "on_success"
+
+/// The values delete_file may hold, in Go's order.
+pub fn delete_file_whens() -> Vec<str> {
+    [DELETE_ON_WAIT_START, DELETE_ON_RETRY, DELETE_ON_SUCCESS]
+}
+
+/// The condition until holds, as a run shows it, or "" when it holds none.
+pub fn WaitUntil.condition(u: WaitUntil) -> str {
+    if u.file.is_some() {
+        return UNTIL_FILE
+    }
+    if u.command.is_some() {
+        return UNTIL_COMMAND
+    }
+    if u.signal.is_some() {
+        return UNTIL_SIGNAL
+    }
+    if u.api.is_some() {
+        return UNTIL_API
+    }
+    ""
+}
+
+/// The condition the step's until holds, "" for a step without one, as Go's
+/// Condition gives it on a nil until.
+pub fn Step.until_condition(s: Step) -> str {
+    if s.until is .Some(u) {
+        return u.condition()
+    }
+    ""
+}
+
+/// The TOML type of a decoded value, as a message names it, Go's valueType.
+/// mcpservers.blood reads it.
+pub fn value_type(v: toml.Value) -> str {
+    match v {
+        .Str(_) => "a string",
+        .Table(_) => "a table",
+        .Array(_) => "a list",
+        .Bool(_) => "a boolean",
+        .Int(_) => "an integer",
+        .Float(_) => "a float",
+        .DateTime { .. } => "a date or time",
+    }
+}
+
+/// The until a step's value decodes to, Go's WaitUntil.UnmarshalTOML: what
+/// does not fit is kept for validation, so decoding never fails.
+/// decode.blood calls it. Batch B6 fills it.
+pub fn WaitUntil.decode(v: toml.Value) -> WaitUntil {
+    WaitUntil {}
+}
+
+/// A wait step's until: the one condition it waits on. It decodes itself, so
+/// that what is wrong with it breaks the rules of LRP-0041 to LRP-0045 rather
+/// than the decoder's.
+pub struct WaitUntil {
+    pub file: Option<WaitFile> = .None
+    /// until.command (LRP-0043): the shell commands the step runs in order,
+    /// set once until holds the key, even when what it holds does not load.
+    pub command: Option<Vec<str>> = .None
+    /// until.signal (LRP-0044): a wait that only a signal from outside the run
+    /// ends.
+    pub signal: Option<bool> = .None
+    pub api: Option<WaitAPI> = .None
+    /// The commands, parsed, once the step is validated.
+    pub commands: Vec<looprail.spec.tmpl.Template> = []
+    /// The type until has when it is no table.
+    pub not_table: str = ""
+    /// The keys it holds that are no condition, sorted.
+    pub unknown: Vec<str> = []
+    /// What is wrong with until.command, each keyed by the entry it is about,
+    /// "" for the list.
+    pub command_problems: Vec<WaitProblem> = []
+    /// The type until.signal has when it is no boolean.
+    pub signal_type: str = ""
+}
+
+/// until.file: the path whose file a step waits for, and when the step
+/// removes it. A string is the same as a table with path alone.
+pub struct WaitFile {
+    pub path: str = ""
+    pub delete_file: Option<Vec<str>> = .None
+    /// The path, parsed, once the file is validated.
+    pub path_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    /// Set when until.file is a table.
+    pub table: bool = false
+    /// What is wrong with its shape, found as it decoded.
+    pub problems: Vec<WaitProblem> = []
+}
+
+/// What is wrong with the shape of a condition, found as it decoded: the key
+/// it is at, "" for the condition itself, the rule it breaks, .None for the
+/// condition's own rule, and the message.
+pub struct WaitProblem {
+    pub key: str = ""
+    pub rule: Option<RuleDef> = .None
+    pub msg: str = ""
+}
+
+/// Checks step i's until. Batch B6 fills it.
+fn Validator.wait_until(mut v: Validator, mut f: File, i: u64) {
+}
+
+/// Checks the references of step i's until. Batch B6 fills it.
+fn Validator.wait_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+}

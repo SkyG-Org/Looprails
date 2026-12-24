@@ -1,0 +1,67 @@
+namespace looprail.spec
+
+/// One rules.New call of Go's rules.go, as testdata/rules.go reads it.
+@derive(std.Json)
+priv struct GoRule {
+    name: str
+    group: str
+    id: str
+    desc: str
+    format: str
+}
+
+/// The rules Go's rules.go declares, in its order, with Go's values of each
+/// string: testdata/rules.go evaluates the literals and constants.
+priv fn go_rules() -> Vec<GoRule> needs { std.sys.Process, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.json.Bad } {
+    let cmd = std.sys.command("go")
+    std.sys.arg(mut cmd, "run")
+    std.sys.arg(mut cmd, std.path.join(source_dir(), "testdata/rules.go"))
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, std.path.normalize(std.path.join(source_dir(), "../../../looprail/internal/spec")))
+    let output = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return [] },
+        _ => ?,
+    }
+    let out: Vec<GoRule> = []
+    for line in output.stdout.lines() {
+        if !line.is_empty() {
+            out.push(std.json.decode<GoRule>(line)?)
+        }
+    }
+    out
+}
+
+/// Go's rules.go, whose 219 rules register adds with the same ids, groups,
+/// descriptions and formats, byte for byte, in its order.
+@timeout(secs: 300)
+test "register adds the rules of rules.go" {
+    provide { std.sys.Host } {
+        let declared = go_rules()?
+        let ours = defs()
+        std.test.assert_eq("rules", ours.len(), declared.len())
+        assert ours.len() == 219
+        for i in 0..ours.len() {
+            let go = declared[i]
+            std.test.assert_eq("id", ours[i].id, go.id)
+            std.test.assert_eq("group of ${go.id}", ours[i].group.id, go.group)
+            std.test.assert_eq("desc of ${go.id}", ours[i].desc, go.desc)
+            std.test.assert_eq("format of ${go.id}", ours[i].format, go.format)
+        }
+        let registry = looprail.spec.rules.Registry.new()
+        register(mut registry)?
+        looprail.spec.tmpl.register(mut registry)?
+        assert looprail.spec.rules.all(registry).len() == 219 + 16
+        let again = try register(mut registry)
+        assert again.is_err()
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("nope"), .Text(std.text.join(kinds(), ", "))]
+        let e = at("step.a.kind", RULE_KIND, args)
+        assert e.text() == "step.a.kind: \"nope\" is not a kind; use one of agent, shell, agent-gate, shell-gate, decision-model, human, api, mcp, looprail, wait, script, script-gate"
+        assert e.rule == "kind"
+        let wrapped = at_err("x", "y: ", looprail.spec.rules.Error.Wrapped { context: "c", cause: Box.new(RULE_NO_STEPS.err([])) })
+        assert wrapped == FieldError { field: "x", msg: "y: c: the file has no steps", rule: "no-steps" }
+        assert at_err("x", "", .Other("plain")).rule == ""
+        assert schema_rule(looprail.spec.schema.RULE_BOUND_ORDER) == .Some(RULE_BOUND_ORDER)
+        assert schema_rule("kind").is_none()
+        assert RULE_STEP_PROVIDER.format == STEP_PROVIDER_MSG
+    }
+}

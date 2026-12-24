@@ -1,0 +1,16 @@
+namespace looprail.spec
+
+// Batch B3 fills this file: Go's tmpdirs.go, the temp folders of
+// [config.tmpdirs] (LRP-0034).
+
+/// One entry of [config.tmpdirs]: a temp folder of the run, named by an
+/// environment variable, as LRP-0034 specifies.
+pub struct Tmpdir {
+    pub max_size: str = ""
+    pub on_full: str = ""
+    pub share: Option<bool> = .None
+}
+
+/// Checks [config.tmpdirs]. Batch B3 fills it.
+fn Validator.tmpdirs(mut v: Validator, mut f: File) {
+}

@@ -1,0 +1,8 @@
+namespace looprail.spec
+
+// Batch B8 fills this file: Go's validator.since, from since.go.
+
+/// Checks every field and kind a file uses against the spec_version it
+/// declares, Go's validator.since. Batch B8 fills it.
+fn Validator.since(mut v: Validator, f: File) {
+}

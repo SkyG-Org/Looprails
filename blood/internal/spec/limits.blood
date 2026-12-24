@@ -1,0 +1,26 @@
+namespace looprail.spec
+
+// Batch B3 fills this file: Go's limits.go, the file's [limits] and the limit
+// keys.
+
+/// A limit of [limits] as the file writes it.
+@derive(Copy)
+pub struct RawLimit {
+    pub max_parallel: Option<i64> = .None
+}
+
+/// The [limits] table as the file writes it, which loading resolves into
+/// File.limits.
+pub struct RawLimits {
+    pub agent: Map<str, RawLimit> = Map.new()
+    pub shell: Option<RawLimit> = .None
+    pub script: Option<RawLimit> = .None
+    pub decision_model: Map<str, RawLimit> = Map.new()
+}
+
+/// File.limits from the [limits] the file writes, each error added to errs
+/// in Go's order; custom holds the file's [decision-providers]. decode.blood
+/// calls it. Batch B3 fills it.
+pub fn RawLimits.resolve(l: RawLimits, mut errs: Vec<FieldError>, custom: Map<str, DecisionProvider>) -> Map<str, i64> {
+    Map.new<str, i64>()
+}

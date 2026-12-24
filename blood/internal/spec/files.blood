@@ -1,0 +1,6 @@
+namespace looprail.spec
+
+// Batch B2b fills this file: Go's files.go, the files one command reads, read
+// once each. Files.load_runs, Go's Files.LoadRuns, goes in runs.blood with
+// File.load_runs_in, which batch B8 writes, so this file calls nothing of
+// B8's.

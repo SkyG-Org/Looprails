@@ -1,0 +1,87 @@
+namespace looprail.spec
+
+/// The tables loading reads, which Go keeps in package variables a test may
+/// swap: since_table, the version this looprail reads, and deprecated_table.
+/// Options.standard() holds this looprail's own.
+pub struct Options {
+    pub since: Map<str, Since>
+    /// The version this looprail reads, Go's current.
+    pub current: looprail.lrp.Version
+    pub deprecated: Map<str, Deprecated>
+}
+
+/// The tables this looprail loads files with.
+pub fn Options.standard() -> Options {
+    Options { since: since_table(), current: current(), deprecated: deprecated_table() }
+}
+
+/// What validate works with as it checks a file: the errors so far, in the
+/// order they are found, and what the checks of the graph work out. It holds
+/// no File: each hook takes the File as a mut parameter, and a step by its
+/// index in f.steps.
+pub struct Validator {
+    pub options: Options
+    pub errs: Vec<FieldError> = []
+    /// The index of each step by its name.
+    pub by_name: Map<str, u64> = Map.new()
+    /// For each step, by name, every step it needs, directly or through
+    /// others.
+    pub upstream: Map<str, Set<str>> = Map.new()
+}
+
+/// Adds the error the rule builds at field from args.
+pub fn Validator.add(mut v: Validator, field: str, r: RuleDef, args: [looprail.spec.rules.Arg]) {
+    v.errs.push(at(field, r, args))
+}
+
+/// add for a rule whose format takes no argument.
+pub fn Validator.add0(mut v: Validator, field: str, r: RuleDef) {
+    v.errs.push(at0(field, r))
+}
+
+/// Checks the whole file, in Go's fixed order, and fills in what the checks
+/// work out, such as each step's outputs. It returns every error, in the order
+/// found; a file whose graph does not hold stops after the graph. Each area's
+/// checks are hooks of its own file, which its batch fills. It reads the
+/// briefs and the script files the steps name.
+pub fn validate(mut f: File, options: Options) -> Vec<FieldError> needs { std.sys.Fs } {
+    let v = Validator { options: options.clone() }
+    v.since(f)
+    if trim_space(f.name) == "" {
+        v.add0("metadata.name", RULE_NAME_REQUIRED)
+    }
+    if f.steps.is_empty() {
+        v.add0("step", RULE_NO_STEPS)
+    }
+    v.inputs(mut f)
+    v.names(mut f)
+    v.state(mut f)
+    v.named_agents(mut f)
+    v.decision_models(mut f)
+    v.operator(mut f)
+    v.tmpdirs(mut f)
+    v.mcp_servers(mut f)
+    v.runtimes(mut f)
+    for i in 0..f.steps.len() {
+        v.step(mut f, i)
+    }
+    v.unused(mut f)
+    v.unused_servers(mut f)
+    v.unused_runtimes(mut f)
+    if !v.graph(mut f) {
+        return std.mem.take(mut v.errs)
+    }
+    v.sessions(mut f)
+    for i in 0..f.steps.len() {
+        v.on_fail(mut f, i)
+        let out = step_outputs(f, i)
+        f.steps[i].out = .Some(out)
+    }
+    v.option_outputs(mut f)
+    for i in 0..f.steps.len() {
+        v.refs(mut f, i)
+        v.state_update(mut f, i)
+    }
+    v.file_outputs(mut f)
+    std.mem.take(mut v.errs)
+}

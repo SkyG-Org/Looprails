@@ -1,0 +1,4 @@
+namespace looprail.spec
+
+// Batch B2b fills this file: Go's plain.go, the messages of TOML and JSON
+// type errors, which looprail words itself.

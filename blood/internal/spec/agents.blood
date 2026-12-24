@@ -1,0 +1,28 @@
+namespace looprail.spec
+
+// Batch B5 fills this file: Go's agents.go, the named agents, their llm rows
+// and the sessions steps share.
+
+/// Tells whether a name of a table of the file cannot be one: it is empty, or
+/// holds a quote or a brace, Go's badName. limits.blood and script.blood read
+/// it.
+pub fn bad_name(name: str) -> bool {
+    name == "" || name.contains("\"") || name.contains("{") || name.contains("}")
+}
+
+/// Checks [agents] and [harnesses]. Batch B5 fills it.
+fn Validator.named_agents(mut v: Validator, mut f: File) {
+}
+
+/// Checks a step's, an override's or the operator's agent at field, and adds
+/// the name it gives to f.named. Batch B5 fills it.
+fn Validator.agent(mut v: Validator, mut f: File, field: str, a: Agent) {
+}
+
+/// Adds agents-unused for each named agent no step names. Batch B5 fills it.
+fn Validator.unused(mut v: Validator, mut f: File) {
+}
+
+/// Checks the steps that share a session of a named agent. Batch B5 fills it.
+fn Validator.sessions(mut v: Validator, mut f: File) {
+}

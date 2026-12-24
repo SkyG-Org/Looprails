@@ -1,0 +1,63 @@
+namespace looprail.spec
+
+// Batch B5 fills this file: Go's mcpservers.go, the [mcp-servers] table
+// (LRP-0046).
+
+/// An [mcp-servers.<name>] table (LRP-0046): an MCP server reached over
+/// streamable HTTP, which mcp steps of the file name with server. It decodes
+/// itself, so that what is wrong with it breaks the rules of LRP-0046 rather
+/// than the decoder's.
+pub struct MCPServer {
+    pub url: str = ""
+    pub headers: Option<Map<str, str>> = .None
+    pub auth: Option<MCPAuth> = .None
+    pub name: str = ""
+    /// The url and the headers, parsed, once the file is validated.
+    pub url_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub headers_t: Map<str, looprail.spec.tmpl.Template> = Map.new()
+    /// The variables, sorted, its url, headers and client take from
+    /// looprail's environment.
+    pub env_refs: Vec<str> = []
+    /// The keys the table sets, and what is wrong with its shape, found as it
+    /// decoded.
+    pub set: Vec<str> = []
+    pub problems: Vec<WaitProblem> = []
+}
+
+/// A server's auth: how looprail is authorized at it.
+pub struct MCPAuth {
+    pub type: str = ""
+    pub scopes: Option<Vec<str>> = .None
+    pub client: Option<MCPClient> = .None
+}
+
+/// auth.client: a client registered with the authorization server ahead of
+/// time.
+pub struct MCPClient {
+    pub id: str = ""
+    pub secret: str = ""
+    pub issuer: str = ""
+    /// id and secret, parsed, once the file is validated.
+    pub id_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub secret_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+}
+
+/// The server a value of [mcp-servers] decodes to, Go's
+/// MCPServer.UnmarshalTOML: what does not fit is kept in problems for
+/// validation, so decoding never fails. decode.blood calls it. Batch B5 fills
+/// it.
+pub fn MCPServer.decode(v: toml.Value) -> MCPServer {
+    MCPServer {}
+}
+
+/// Checks [mcp-servers]. Batch B5 fills it.
+fn Validator.mcp_servers(mut v: Validator, mut f: File) {
+}
+
+/// Checks the server step i names. Batch B5 fills it.
+fn Validator.step_server(mut v: Validator, mut f: File, i: u64) {
+}
+
+/// Adds mcp-servers-unused for each server no step names. Batch B5 fills it.
+fn Validator.unused_servers(mut v: Validator, mut f: File) {
+}

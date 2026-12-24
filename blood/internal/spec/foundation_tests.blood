@@ -1,0 +1,274 @@
+namespace looprail.spec
+
+/// The folder of this package's sources: blood/internal/spec from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/spec.blood") ?? false { "internal/spec" } else { "." }
+}
+
+/// The looprail packages Go's internal/spec imports, and this package itself.
+priv fn allowed(rest: str) -> bool {
+    for p in [
+        "looprail.spec ", "looprail.spec.rules.", "looprail.spec.schema.", "looprail.spec.tmpl.",
+        "looprail.agent.harness.", "looprail.askhuman.", "looprail.memo.", "looprail.systemone.",
+        "looprail.lrp.", "looprail.bgtask.", "looprail.jq.", "looprail.scripting.",
+        "looprail.spec.tomldoc.",
+    ] {
+        if rest.starts_with(p) {
+            return true
+        }
+    }
+    false
+}
+
+/// The first name LINE uses of a looprail package Go's internal/spec does not
+/// import, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let tail = rest.to_owned()
+        let sub = tail.starts_with("looprail.spec.catalog.") || tail.starts_with("looprail.spec.migrate.")
+        let own = tail.starts_with("looprail.spec.") && !sub && !tail.starts_with("looprail.spec.rules.") && !tail.starts_with("looprail.spec.schema.") && !tail.starts_with("looprail.spec.tmpl.") && !tail.starts_with("looprail.spec.tomldoc.")
+        if !own && !allowed(tail) {
+            return tail
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only the looprail packages Go's spec imports" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        let other = other_package(line)
+                        std.test.assert_msg(other == "", "${entry.name} uses $other")
+                    }
+                }
+            }
+        }
+        assert seen > 0
+        assert other_package("x = looprail.spec.migrate.plan()") != ""
+        assert other_package("looprail.front.model.View") != ""
+        assert other_package("looprail.spec.tmpl.Template, looprail.spec.KIND_AGENT, looprail.lrp.Version") == ""
+    }
+}
+
+/// Whole numbers and their rules read values as Go's wholeNumber and
+/// notWholeRule do, as Go 1.27 gave for the same values, run once by hand.
+/// A message shows a value as the vendored toml's JSON writer writes it.
+test "whole numbers and their rules read values as Go does" {
+    let cases: Vec<(toml.Value, Option<i64>, str)> = [
+        (.DateTime { raw: "1979-05-27T07:32:00Z", kind: .OffsetDateTime }, .None, "whole-number"),
+        (.Float(2.0), .Some(2), "whole-number-range"),
+        (.Float(1e300), .None, "whole-number-range"),
+        (.Float(2.5), .None, "whole-number"),
+        (.Float(0.0 / 0.0), .None, "whole-number"),
+        (.Float(1.0 / 0.0), .None, "whole-number"),
+        (.Float(1e21), .None, "whole-number-range"),
+        (.Float(-0.0), .Some(0), "whole-number-range"),
+        (.Int(-7), .Some(-7), "whole-number"),
+        (.Str("3"), .None, "whole-number"),
+        (.Array([.Int(1)]), .None, "whole-number"),
+    ]
+    for c in cases {
+        assert whole_number(c.0) == c.1
+        if c.1.is_none() {
+            std.test.assert_eq("rule", not_whole_rule(c.0).id, c.2)
+        }
+    }
+    let field = try whole_field(.Float(2.5))
+    let .Err(e) = field else { assert false; return }
+    assert e.text() == "2.5 is not a whole number"
+    assert looprail.spec.rules.of(e) is .Some(r) && r.id == "whole-number"
+    assert whole_field(.Float(3.0))? == 3
+    assert show(.Str("a\"b")) == "\"a\\\"b\""
+}
+
+/// Go's strings.TrimSpace trims what unicode.IsSpace finds, beyond ASCII.
+test "trim space trims as Go's TrimSpace" {
+    let cases: Vec<(str, str)> = [
+        ("", ""), ("  a b  ", "a b"), ("\u{a0}\u{2003}", ""), ("\u{85}x\u{3000}", "x"), ("\t\n\u{b}\u{c}\rx", "x"),
+        ("\u{200b}", "\u{200b}"), ("é ", "é"), ("\u{1680}\u{2028}\u{2029}\u{202f}\u{205f}", ""), ("x\u{200a}", "x"),
+    ]
+    for c in cases {
+        std.test.assert_eq("trim_space", trim_space(c.0), c.1)
+    }
+    provide { std.sys.Host } {
+        let f = File { name: "\u{a0}", steps: [Step { name: "a" }] }
+        let errs = validate(mut f, Options.standard())
+        assert errs.len() == 1 && errs[0].rule == "name-required"
+    }
+}
+
+test "join or and article write as Go does" {
+    let none: Vec<str> = []
+    assert join_or(none) == ""
+    assert join_or(["a"]) == "a"
+    assert join_or(["a", "b"]) == "a or b"
+    assert join_or(["a", "b", "c"]) == "a, b or c"
+    assert article("agent") == "an agent" && article("shell") == "a shell" && article("") == "a "
+}
+
+/// A value nested deeper than Blood's stack would take by recursion.
+test "the conversions walk deep values with stacks of their own" {
+    let v: toml.Value = .Table([toml.Entry { key: "n", value: .Int(2) }, toml.Entry { key: "d", value: .DateTime { raw: "1979-05-27", kind: .LocalDate } }])
+    for _ in 0..5000 {
+        let inner = std.mem.replace(mut v, .Bool(false))
+        v = .Array([.Table([toml.Entry { key: "k", value: inner }])])
+    }
+    let s = to_schema(v)
+    let t = to_tmpl(s)
+    assert t is .List(_)
+    // Unwrap to the bottom by moving each level out, never copying a subtree.
+    let at = s
+    loop {
+        if !(at is .List(_)) {
+            break
+        }
+        let level = std.mem.replace(mut at, .Null)
+        let .List(items) = level else { break }
+        let rows = items
+        let first = rows.pop() ?? .Null
+        let .Object(m) = first else { break }
+        let fields = m
+        at = fields.remove("k") ?? .Null
+    }
+    let .Object(bottom) = at else { assert false; return }
+    assert looprail.spec.schema.sorted_keys(bottom) == ["d", "n"]
+    assert bottom.get_view("n") is .Some(n) && n.to_owned() is .Int(2)
+    assert bottom.get_view("d") is .Some(d) && d.to_owned() is .Str("1979-05-27")
+}
+
+/// Go's TestCheckOutputs.
+test "check outputs takes declared outputs and refuses the rest" {
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    m.insert("type", .Str("string"))
+    m.insert("maxLength", .Int(3))
+    let count = Map.new<str, looprail.spec.schema.Value>()
+    count.insert("type", .Str("integer"))
+    count.insert("minimum", .Int(1))
+    let decls = Map.new<str, Declaration>()
+    decls.insert("m", schema_decl(m))
+    decls.insert("n", type_decl("integer"))
+    decls.insert("count", schema_decl(count))
+    let ok = Map.new<str, looprail.spec.schema.Value>()
+    ok.insert("m", .Str("abc"))
+    ok.insert("n", .Float(2.0))
+    ok.insert("count", .Int(1))
+    let out = check_outputs(decls, ok)?
+    assert out.get_view("n") is .Some(x) && x.to_owned() is .Int(2)
+    let cases: Vec<(Vec<(str, looprail.spec.schema.Value)>, str)> = [
+        ([("m", .Str("a")), ("n", .Int(1)), ("count", .Int(0))], "output count: 0 is below minimum 1"),
+        ([("m", .Str("abcd")), ("n", .Int(1)), ("count", .Int(1))], "output m: \"abcd\" is 4 characters, above maxLength 3"),
+        ([("m", .Str("a")), ("count", .Int(1))], "output n is missing"),
+        ([("m", .Str("a")), ("n", .Int(1)), ("count", .Int(1)), ("x", .Int(1))], "output x is not declared"),
+        ([("m", .Str("a")), ("n", .Str("1")), ("count", .Int(1))], "output n: \"1\" is not a whole number"),
+    ]
+    for c in cases {
+        let values = Map.new<str, looprail.spec.schema.Value>()
+        for kv in c.0 {
+            values.insert(kv.0.clone(), kv.1.clone())
+        }
+        let got = try check_outputs(decls, values)
+        let .Err(e) = got else { assert false; continue }
+        std.test.assert_eq("error", e.text, c.1)
+    }
+}
+
+test "a declaration checks its schema and its default" {
+    let none = Declaration {}
+    assert none.check("inputs.static.x") == [FieldError { field: "inputs.static.x.schema", msg: "is required; declare the value as a JSON Schema, such as schema = { type = \"string\" }", rule: "schema-required" }]
+    assert none.schema.is_some()
+    let typed: toml.Value = .Table([toml.Entry { key: "type", value: .Str("integer") }])
+    let d = Declaration { written: .Some(typed), default: .Some(.Str("x")) }
+    let errs = d.check("state.n")
+    assert errs.len() == 1 && errs[0].field == "state.n.default" && errs[0].rule == "default"
+    let b = Declaration { written: .Some(.Table([toml.Entry { key: "type", value: .Str("strin") }])) }
+    let errs = b.check("x")
+    assert errs.len() == 1 && errs[0].field == "x.schema.type" && errs[0].rule == "schema-type"
+    assert type_words(status_decl().schema ?? empty_schema()) == "one of pending, running, passed, failed, skipped"
+}
+
+/// The pipeline runs in Go's order: with no hook filled, an empty file breaks
+/// name-required and then no-steps.
+test "validate checks the name and the steps first" {
+    provide { std.sys.Host } {
+        let f = File {}
+        let errs = validate(mut f, Options.standard())
+        assert errs == [
+            FieldError { field: "metadata.name", msg: "is required", rule: "name-required" },
+            FieldError { field: "step", msg: "the file has no steps", rule: "no-steps" },
+        ]
+        let g = File { name: "x", steps: [Step { name: "a" }] }
+        assert validate(mut g, Options.standard()).is_empty()
+        assert g.steps[0].out.is_some()
+    }
+}
+
+test "a named agent's rows take what --set pins" {
+    let config = Map.new<str, toml.Value>()
+    config.insert("effort", .Str("low"))
+    let a = NamedAgent {
+        lifetime: "run",
+        llm: [LLM { provider: "claude", model: "opus", config: .Some(config) }, LLM { provider: "codex", command: .Some(["x"]) }],
+    }
+    assert a.reusable() && !a.pinned() && a.rows() == [0, 1]
+    let over = Map.new<str, str>()
+    over.insert("effort", "high")
+    a.set = .Some(AgentSet { provider: .Some("goose"), llm: .Some(1), config: .Some(over) })
+    assert a.pinned() && a.rows() == [1]
+    let row = a.row(1)
+    assert row.provider == "goose" && row.command.is_none()
+    assert row.config is .Some(c) && c.get_view("effort") is .Some(e) && e.to_owned() is .Str("high")
+    let f = File { named_agents: Map.new<str, NamedAgent>() }
+    f.named_agents.insert("x", a.clone())
+    assert f.row_model_at("x", 1, Map.new<str, str>()) == "goose default model"
+    assert f.row_model("nobody", Map.new<str, str>()) == ""
+    assert kind_fields("wait") == .Some(["until"]) && kind_fields("nope").is_none()
+    assert is_gate(KIND_SCRIPT_GATE) && !takes_on_fail(KIND_SCRIPT_GATE, "failed") && takes_on_fail(KIND_SHELL, "failed")
+    assert !offered_providers().contains("pi") && acp_providers().contains("pi")
+}
+
+/// The helpers one batch writes for the others read as Go's do, as Go 1.27
+/// gave for the same values, run once by hand: env_name follows Go's
+/// regexp for ENV_NAME_PATTERN.
+test "the helpers batches share read as Go's" {
+    let names: Vec<(str, bool)> = [
+        ("", false), ("A", true), ("_", true), ("a1", true), ("1a", false), ("A_B", true), ("A-B", false),
+        ("A\n", false), ("\nA", false), ("Ä", false), ("AÄ", false), ("A B", false), ("_9", true), ("9", false),
+        ("a$", false), ("ab\u{0}", false), ("ABC_123_xyz", true),
+    ]
+    for n in names {
+        std.test.assert_msg(env_name(n.0) == n.1, "env_name of ${n.0}")
+    }
+    assert env_reserved("LOOPRAIL_X") && env_reserved("PATH") && !env_reserved("PATHS")
+    assert bad_name("") && bad_name("a\"b") && bad_name("{x") && !bad_name("coder")
+    assert kind_denies(KIND_LOOPRAIL) == common_fields() && kind_denies(KIND_SCRIPT_GATE) == ["state_update"] && kind_denies(KIND_SHELL).is_empty()
+    assert builtin_runtime("jq") && builtin_runtime("starlark") && !builtin_runtime("python")
+    assert parse_duration("30s") == .Some(30000000000) && parse_duration("unlimited").is_none() && parse_duration("").is_none() && parse_duration("0s").is_none() && parse_duration("x").is_none()
+    assert value_type(.Array([])) == "a list" && value_type(.DateTime { raw: "07:32:00", kind: .LocalTime }) == "a date or time" && value_type(.Int(1)) == "an integer"
+    let u = WaitUntil { signal: .Some(true), api: .Some(WaitAPI {}) }
+    assert u.condition() == UNTIL_SIGNAL && WaitUntil {}.condition() == "" && Step {}.until_condition() == ""
+    assert step_decision_model_field("model") == "model belongs on [[decision-models.<name>.llm]], not on a step's decision-model"
+    assert step_decision_model_field("x") == "a step's decision-model has only name"
+    assert provider_problem("") == "is required; use one of ${std.text.join(providers(), ", ")}, or a [decision-providers.<name>] of the file"
+    assert provider_problem("jev").starts_with("\"jev\" is \"${providers()[0]}\" since spec 1.1.0 (LRP-0036)")
+    assert provider_problem("nope").starts_with("\"nope\" is not a provider; use one of ")
+    let t = looprail.spec.tmpl.parse("{{ env.B }} {{ env.A }} {{ inputs.x }} {{ env.A }}")?
+    assert env_refs([t]) == ["A", "B"]
+    let r = try env_ref(Scope {}, ["env", "A"])
+    assert r is .Err(e) && looprail.spec.rules.of(e) is .Some(x) && x.id == "env-ref-place"
+    let r = try env_ref(Scope { env: true }, ["env", "1A"])
+    assert r is .Err(e) && looprail.spec.rules.of(e) is .Some(x) && x.id == "env-ref-form"
+    assert env_ref(Scope { env: true }, ["env", "A"])?.schema is .Some(_)
+    assert is_agent(Step { kind: KIND_AGENT_GATE }) && !is_agent(Step { kind: KIND_SHELL })
+    assert File { steps: [Step { kind: KIND_SHELL }, Step { kind: KIND_LOOPRAIL }] }.runs_looprails() && !File {}.runs_looprails()
+}

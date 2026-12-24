@@ -1,0 +1,46 @@
+namespace looprail.spec
+
+// Batch B4 fills this file: Go's state.go, the run's [state] and each step's
+// state_update.
+
+/// The namespace of a reference to the run's state, as in {{ state.errors }}.
+pub const STATE_NAMESPACE: str = "state"
+
+/// Starts a reference to an output of the step it is written on,
+/// {{ outputs.<output> }}. Only a value of state_update may hold one.
+pub const OUTPUTS_NAMESPACE: str = "outputs"
+
+/// A step's state_update table: which of its outputs go into the run's state
+/// once it ends.
+pub struct StateUpdates {
+    pub set: Option<Map<str, str>> = .None
+    pub append: Option<Vec<Map<str, str>>> = .None
+}
+
+/// One change a step's state_update makes: op, set or append, on the state
+/// entry state of the file the step is written in, with the value of the
+/// step's output output. field names it in errors, as
+/// step.checks.state_update.append[0].failures.
+pub struct StateUpdate {
+    pub op: str = ""
+    pub state: str = ""
+    pub output: str = ""
+    pub field: str = ""
+}
+
+/// Checks [state]. Batch B4 fills it.
+fn Validator.state(mut v: Validator, mut f: File) {
+}
+
+/// The declaration of the state entry the parts of a reference name. Batch B4
+/// fills it.
+fn Validator.state_ref(v: Validator, f: File, p: [str]) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if p.is_empty() {
+        fail looprail.spec.rules.Error.Other("an empty reference")
+    }
+    .None
+}
+
+/// Checks step i's state_update and works out its updates. Batch B4 fills it.
+fn Validator.state_update(mut v: Validator, mut f: File, i: u64) {
+}

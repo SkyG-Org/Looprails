@@ -1,0 +1,84 @@
+namespace looprail.spec
+
+// Batch B4 fills this file: Go's refs.go, the references of each step and of
+// [outputs].
+
+/// What a step's references may see.
+pub struct Scope {
+    /// The index of the step in f.steps.
+    pub step: u64 = 0
+    pub each: bool = false
+    /// What the items of the step's for_each list are known to hold.
+    pub fields: Map<str, Declaration> = Map.new()
+    /// Set when the items hold nothing but fields.
+    pub closed: bool = false
+    /// The schema of an item of the list, when it is known.
+    pub item: Option<looprail.spec.schema.Schema> = .None
+    /// Set in the request fields of an api or mcp step, the only place an env
+    /// reference may go.
+    pub env: bool = false
+}
+
+/// What list_ref finds: the declaration of the list a reference names, and
+/// whether it named one; not_list is set when it named a value that is no
+/// list, where Go calls its notList.
+pub struct ListRef {
+    pub decl: Option<Declaration> = .None
+    pub ok: bool = false
+    pub not_list: bool = false
+}
+
+/// Checks and parses the references of step i. It reads the step's brief,
+/// through Validator.read_brief. Batch B4 fills it.
+fn Validator.refs(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
+    // Reaches the file system as the batch's body will, which blood lint
+    // asks of a needs.
+    let _ = std.sys.Fs.exists(f.dir) ?? false
+}
+
+/// Parses each command of run at field, checking its references. Batch B4
+/// fills it.
+fn Validator.commands(mut v: Validator, mut f: File, sc: Scope, field: str, run: [str]) -> Vec<looprail.spec.tmpl.Template> {
+    []
+}
+
+/// Resolves a reference to a list for step i at field. Batch B4 fills it.
+fn Validator.list_ref(mut v: Validator, f: File, i: u64, field: str, r: looprail.spec.tmpl.Ref) -> ListRef {
+    ListRef {}
+}
+
+/// Parses text at field and checks its references, and adds the template to
+/// the templates of the step sc names, as Go's template does. It gives no
+/// segments for an empty text or one that does not parse, where Go gives nil.
+/// Batch B4 fills it.
+fn Validator.template(mut v: Validator, mut f: File, sc: Scope, field: str, text: str) -> looprail.spec.tmpl.Template {
+    looprail.spec.tmpl.Template { segments: [] }
+}
+
+/// The declaration a reference names, .None for one whose looprail has not
+/// loaded. Batch B4 fills it.
+fn Validator.resolve(v: Validator, f: File, sc: Scope, r: looprail.spec.tmpl.Ref) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if r.parts.is_empty() {
+        fail looprail.spec.rules.Error.Other("an empty reference")
+    }
+    .None
+}
+
+/// The declaration of the input the parts of a reference name. Batch B4 fills
+/// it.
+fn Validator.input(v: Validator, f: File, p: [str]) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if p.is_empty() {
+        fail looprail.spec.rules.Error.Other("an empty reference")
+    }
+    .None
+}
+
+/// The fields the items of the list a reference names are known to hold, and
+/// whether they hold nothing else. Batch B4 fills it.
+fn Validator.item_shape(v: Validator, f: File, r: looprail.spec.tmpl.Ref) -> (Map<str, Declaration>, bool) {
+    (Map.new<str, Declaration>(), false)
+}
+
+/// Checks [outputs]. Batch B4 fills it.
+fn Validator.file_outputs(mut v: Validator, mut f: File) {
+}

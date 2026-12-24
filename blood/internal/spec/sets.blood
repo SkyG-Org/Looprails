@@ -1,0 +1,19 @@
+namespace looprail.spec
+
+// Batch B8 fills this file: Go's sets.go, what --set changes.
+
+/// What one --set changes: on an agent step, its idle_limit and variables of
+/// its env, and on a named agent, @<agent>, its command, model, provider,
+/// llm, the index of the llm row to pin, and config, options of the session.
+/// A field left .None is as the file has it, and env replaces only the
+/// variables it names in the step's env.
+@derive(Eq)
+pub struct AgentSet {
+    pub command: Option<Vec<str>> = .None
+    pub model: Option<str> = .None
+    pub idle_limit: Option<str> = .None
+    pub env: Option<Map<str, str>> = .None
+    pub provider: Option<str> = .None
+    pub llm: Option<i64> = .None
+    pub config: Option<Map<str, str>> = .None
+}

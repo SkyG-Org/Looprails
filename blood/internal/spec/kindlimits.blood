@@ -1,0 +1,4 @@
+namespace looprail.spec
+
+// Batch B3 fills this file: Go's kindlimits.go, the limits on the steps of
+// each kind running at once across every run of one user.

@@ -1,0 +1,37 @@
+namespace looprail.spec
+
+test "every place has a since" {
+    let since = since_table()
+    for p in places() {
+        std.test.assert_msg(since.contains(p), "the place $p has no entry in since_table")
+    }
+    for k in kinds() {
+        std.test.assert_msg(since.contains(kind_place(k)), "the kind $k has no entry in since_table")
+    }
+}
+
+/// The fields spec 1.0.0 removed are no places of the format, though the
+/// loader still names them in its errors.
+test "removed fields are no places" {
+    let since = since_table()
+    let all = places()
+    for p in ["agent.provider", "agent.command", "agent.model", "llm.endpoint", "llm.auth_env"] {
+        std.test.assert_msg(!since.contains(p), "since_table has $p")
+        std.test.assert_msg(!all.contains(p), "places lists $p")
+    }
+}
+
+test "every deprecation is a place" {
+    let known: Set<str> = Set.new()
+    for p in places() {
+        let _ = known.insert(p.clone())
+    }
+    for k in kinds() {
+        let _ = known.insert(kind_place(k))
+    }
+    let table = deprecated_table()
+    for p in table.keys_view() {
+        std.test.assert_msg(known.contains(p), "deprecated_table names $p, which is no place of the format")
+    }
+    assert known.contains("step.kind") && known.contains("kind:shell")
+}

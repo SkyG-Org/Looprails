@@ -1,0 +1,83 @@
+namespace looprail.spec
+
+// Batch B3 fills this file: the checks of Go's validate.go that are not the
+// pipeline, which validate.blood holds: the inputs, the names, each step by
+// its kind, the graph, on_fail and the outputs of each step.
+
+/// Checks the static and derived inputs. Batch B3 fills it.
+fn Validator.inputs(mut v: Validator, mut f: File) {
+}
+
+/// Checks the names of the steps and that no two share one. Batch B3 fills
+/// it.
+fn Validator.names(mut v: Validator, mut f: File) {
+}
+
+/// Checks step i by its kind, and parses what it can. It reads a script
+/// step's file, through Validator.script. Batch B3 fills it.
+fn Validator.step(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
+    // Reaches the file system as the batch's body will, which blood lint
+    // asks of a needs.
+    let _ = std.sys.Fs.exists(f.dir) ?? false
+}
+
+/// Adds description-required at field when desc is blank. Batch B3 fills it.
+fn Validator.description(mut v: Validator, field: str, desc: str) {
+}
+
+/// Checks needs and works out by_name and upstream; false when the graph does
+/// not hold, which stops the checks that need it. Batch B3 fills it.
+fn Validator.graph(mut v: Validator, mut f: File) -> bool {
+    true
+}
+
+/// Checks step i's on_fail, and sets ahead on a gate that sends its rejection
+/// ahead. Batch B3 fills it.
+fn Validator.on_fail(mut v: Validator, mut f: File, i: u64) {
+}
+
+/// Every output step i has, declared or set by its kind, Go's outputs(s).
+/// Batch B3 fills it.
+fn step_outputs(f: File, i: u64) -> Map<str, Declaration> {
+    Map.new<str, Declaration>()
+}
+
+/// The text of the brief at path, relative to the file's folder, which it
+/// keeps in f.briefs, or .None after adding brief-read at field. Batch B3
+/// fills it.
+fn Validator.read_brief(mut v: Validator, mut f: File, field: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    // Reaches the file system as the batch's body will, which blood lint
+    // asks of a needs.
+    let _ = std.sys.Fs.exists(path) ?? false
+    .None
+}
+
+/// p made absolute, with every symbolic link on its way resolved, Go's
+/// Resolved: a file keeps its path once it is removed. Compare paths and key
+/// by them with it, but show and record the path as it was typed. Batch B3
+/// fills it; script.blood calls it.
+pub fn resolved(p: str) -> str needs { std.sys.Fs } {
+    // Reaches the file system as the batch's body will, which blood lint
+    // asks of a needs.
+    let _ = std.sys.Fs.exists(p) ?? false
+    p.clone()
+}
+
+/// The fields every kind may set, besides kind, description, needs, for_each
+/// and state_update, unless kind_denies names them, Go's CommonFields.
+pub fn common_fields() -> Vec<str> {
+    ["when", "cwd", "failover", "on_fail", "max_loops", "max_retries"]
+}
+
+/// The common fields a kind may not set, and state_update on a kind that has
+/// no outputs to put in the state, Go's KindDenies[kind]. state.blood reads
+/// it.
+pub fn kind_denies(kind: str) -> Vec<str> {
+    if kind == KIND_LOOPRAIL {
+        return common_fields()
+    }
+    if kind == KIND_SCRIPT_GATE {
+        return ["state_update"]
+    }
+    []
+}

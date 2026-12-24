@@ -1,0 +1,54 @@
+namespace looprail.spec
+
+// Batch B4 fills this file: Go's request.go, the request of an api or mcp
+// step and the env references it may hold.
+
+/// Starts a reference to a variable of looprail's own environment, as in
+/// {{ env.TOKEN }}.
+pub const ENV_NAMESPACE: str = "env"
+
+/// The variables, sorted, templates take from looprail's environment with
+/// {{ env.<NAME> }}, Go's envRefs. mcpservers.blood and waitapi.blood read
+/// it.
+pub fn env_refs(templates: [looprail.spec.tmpl.Template]) -> Vec<str> {
+    let refs: Set<str> = Set.new()
+    for t in templates {
+        for r in t.refs() {
+            if r.parts.len() == 2 && r.parts[0] == ENV_NAMESPACE {
+                let _ = refs.insert(r.parts[1].clone())
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for name in refs.items_view() {
+        out.push(name.clone())
+    }
+    out.sort()
+    out
+}
+
+/// The declaration of an env reference, whose parts are p: a string, where
+/// sc lets one be, Go's envRef. refs.blood and mcpservers.blood call it.
+pub fn env_ref(sc: Scope, p: [str]) -> Declaration fails { looprail.spec.rules.Error } {
+    if !sc.env {
+        fail RULE_ENV_PLACE.err([])
+    }
+    if p.len() != 2 || !env_name(p[1]) {
+        fail RULE_ENV_FORM.err([])
+    }
+    type_decl("string")
+}
+
+/// Checks the request of step i. Batch B4 fills it.
+fn Validator.request(mut v: Validator, mut f: File, i: u64) {
+}
+
+/// Checks the references of step i's request. Batch B4 fills it.
+fn Validator.request_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+}
+
+/// Parses a request's url and headers at field, checking body's references.
+/// Batch B4 fills it.
+fn Validator.request_templates(mut v: Validator, mut f: File, sc: Scope, field: str, url: str, headers: Map<str, str>, body: Option<toml.Value>) -> (looprail.spec.tmpl.Template, Map<str, looprail.spec.tmpl.Template>) {
+    (looprail.spec.tmpl.Template { segments: [] }, Map.new<str, looprail.spec.tmpl.Template>())
+}

@@ -1,0 +1,348 @@
+namespace looprail.spec
+
+// A value the file writes is Blood's toml.Value, as the vendored toml
+// parser gives it, a JSON file's too. A value a run hands in or out, an
+// input's or an output's, is spec/schema's Value, which its checks read.
+
+/// Whether c is white space as Go's unicode.IsSpace has it, which
+/// strings.TrimSpace trims. Blood's str.trim trims ASCII white space alone.
+pub fn is_space(c: u32) -> bool {
+    match c {
+        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
+        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => c >= 0x2000 && c <= 0x200A,
+    }
+}
+
+/// s without the white space is_space finds at either end, as Go's
+/// strings.TrimSpace. Every check of a blank field uses it.
+pub fn trim_space(s: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !is_space(d.c) {
+            break
+        }
+        start += d.len
+    }
+    let end = s.len()
+    while end > start {
+        let back = s.floor_char_boundary(end - 1)
+        if !is_space(std.text.decode_char(s, back).c) {
+            break
+        }
+        end = back
+    }
+    s[start..end].clone()
+}
+
+/// The names of a map's keys, sorted, as Go's sortedKeys.
+pub fn sorted_keys<V>(m: Map<str, V>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for k in m.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    keys
+}
+
+/// The integer of a whole number, as Go's wholeNumber reads one: an integer,
+/// or a float with no fraction under 2^53.
+pub fn whole_number(v: toml.Value) -> Option<i64> {
+    match v {
+        .Int(n) => .Some(n),
+        .Float(f) => {
+            let abs = if f < 0.0 { 0.0 - f } else { f }
+            if std.f64.is_finite(f) && f == std.f64.trunc(f) && abs < 9007199254740992.0 { .Some(f.to_i64()) } else { .None }
+        }
+        _ => .None,
+    }
+}
+
+/// The tail of the message a field that takes a whole number gives for
+/// another value.
+pub const NOT_WHOLE: str = " is not a whole number"
+
+/// The whole number a field that takes one holds, Go's Int.UnmarshalTOML: a
+/// float such as 2.0 too, because JSON Schema counts 2.0 as an integer. It
+/// fails with the rule not_whole_rule picks.
+pub fn whole_field(v: toml.Value) -> i64 fails { looprail.spec.rules.Error } {
+    if whole_number(v) is .Some(n) {
+        return n
+    }
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(show(v))]
+    fail not_whole_rule(v).err(args)
+}
+
+/// Tells a fraction from a whole number too large to hold exactly, which the
+/// schema lets through.
+pub fn not_whole_rule(v: toml.Value) -> RuleDef {
+    if v is .Float(f) {
+        if std.f64.is_finite(f) && f == std.f64.trunc(f) {
+            return RULE_WHOLE_RANGE
+        }
+    }
+    RULE_WHOLE_NUMBER
+}
+
+/// A value as a message shows it: as the vendored toml's JSON writer writes
+/// it, a date as its text in quotes.
+pub fn show(v: toml.Value) -> str {
+    toml.encode_json(v, false)
+}
+
+/// The children of a toml container, reversed, with a table's keys reversed
+/// beside them, and whether it is a table.
+priv fn children(move v: toml.Value) -> (Vec<toml.Value>, Vec<str>, bool) {
+    match move v {
+        .Array(items) => {
+            let out = items
+            out.reverse()
+            (out, [], false)
+        }
+        .Table(entries) => {
+            let keys: Vec<str> = []
+            let out: Vec<toml.Value> = []
+            for e in move entries {
+                keys.push(e.key)
+                out.push(e.value)
+            }
+            keys.reverse()
+            out.reverse()
+            (out, keys, true)
+        }
+        _ => ([], [], false),
+    }
+}
+
+/// A scalar of the vendored toml as spec/schema's Value: a date as its text,
+/// since schema's Value has no date.
+priv fn schema_leaf(v: toml.Value) -> looprail.spec.schema.Value {
+    match v {
+        .Bool(b) => .Bool(b),
+        .Int(n) => .Int(n),
+        .Float(f) => .Float(f),
+        .Str(s) => .Str(s.clone()),
+        .DateTime { raw, .. } => .Str(raw.clone()),
+        _ => .Null,
+    }
+}
+
+/// v as spec/schema's Value, a table's keys in the order the file writes
+/// them. It walks with stacks of its own, as Blood's stack does not grow.
+pub fn to_schema(v: toml.Value) -> looprail.spec.schema.Value {
+    if !(v is .Array(_) | .Table(_)) {
+        return schema_leaf(v)
+    }
+    let todo: Vec<Vec<toml.Value>> = []
+    let names: Vec<Vec<str>> = []
+    let tables: Vec<bool> = []
+    let lists: Vec<Vec<looprail.spec.schema.Value>> = []
+    let maps: Vec<Map<str, looprail.spec.schema.Value>> = []
+    let keys: Vec<str> = []
+    let (kids, ks, table) = children(v.clone())
+    todo.push(kids)
+    names.push(ks)
+    tables.push(table)
+    lists.push([])
+    maps.push(Map.new<str, looprail.spec.schema.Value>())
+    keys.push("")
+    loop {
+        let n = todo.len()
+        if todo[n - 1].is_empty() {
+            let made: looprail.spec.schema.Value = if tables[n - 1] { .Object(std.mem.take(mut maps[n - 1])) } else { .List(std.mem.take(mut lists[n - 1])) }
+            let key = keys.pop() ?? ""
+            todo.truncate(n - 1)
+            names.truncate(n - 1)
+            tables.truncate(n - 1)
+            lists.truncate(n - 1)
+            maps.truncate(n - 1)
+            if n == 1 {
+                return made
+            }
+            if tables[n - 2] { maps[n - 2].insert(key, made) } else { lists[n - 2].push(made) }
+            continue
+        }
+        let child = todo[n - 1].pop() ?? .Bool(false)
+        let key = if tables[n - 1] { names[n - 1].pop() ?? "" } else { "" }
+        if child is .Array(_) | .Table(_) {
+            let (kids, ks, table) = children(move child)
+            todo.push(kids)
+            names.push(ks)
+            tables.push(table)
+            lists.push([])
+            maps.push(Map.new<str, looprail.spec.schema.Value>())
+            keys.push(key)
+        } else {
+            let leaf = schema_leaf(child)
+            if tables[n - 1] { maps[n - 1].insert(key, leaf) } else { lists[n - 1].push(leaf) }
+        }
+    }
+}
+
+/// The children of a spec/schema container, reversed, as children has them.
+priv fn schema_children(move v: looprail.spec.schema.Value) -> (Vec<looprail.spec.schema.Value>, Vec<str>, bool) {
+    match move v {
+        .List(items) => {
+            let out = items
+            out.reverse()
+            (out, [], false)
+        }
+        .Object(fields) => {
+            let m = fields
+            let ks: Vec<str> = []
+            for k in m.keys_view() {
+                ks.push(k.clone())
+            }
+            ks.reverse()
+            let out: Vec<looprail.spec.schema.Value> = []
+            for k in ks {
+                out.push(m.remove(k) ?? .Null)
+            }
+            (out, ks, true)
+        }
+        _ => ([], [], false),
+    }
+}
+
+priv fn tmpl_leaf(v: looprail.spec.schema.Value) -> looprail.spec.tmpl.Value {
+    match v {
+        .Bool(b) => .Bool(b),
+        .Int(n) => .Int(n),
+        .Float(f) => .Float(f),
+        .Number(t) => .Number(t.clone()),
+        .Str(s) => .Str(s.clone()),
+        _ => .Null,
+    }
+}
+
+/// A spec/schema Value as spec/tmpl's, which a template renders, walked with
+/// stacks of its own.
+pub fn to_tmpl(v: looprail.spec.schema.Value) -> looprail.spec.tmpl.Value {
+    if !(v is .List(_) | .Object(_)) {
+        return tmpl_leaf(v)
+    }
+    let todo: Vec<Vec<looprail.spec.schema.Value>> = []
+    let names: Vec<Vec<str>> = []
+    let tables: Vec<bool> = []
+    let lists: Vec<Vec<looprail.spec.tmpl.Value>> = []
+    let maps: Vec<Map<str, looprail.spec.tmpl.Value>> = []
+    let keys: Vec<str> = []
+    let (kids, ks, table) = schema_children(v.clone())
+    todo.push(kids)
+    names.push(ks)
+    tables.push(table)
+    lists.push([])
+    maps.push(Map.new<str, looprail.spec.tmpl.Value>())
+    keys.push("")
+    loop {
+        let n = todo.len()
+        if todo[n - 1].is_empty() {
+            let made: looprail.spec.tmpl.Value = if tables[n - 1] { .Object(std.mem.take(mut maps[n - 1])) } else { .List(std.mem.take(mut lists[n - 1])) }
+            let key = keys.pop() ?? ""
+            todo.truncate(n - 1)
+            names.truncate(n - 1)
+            tables.truncate(n - 1)
+            lists.truncate(n - 1)
+            maps.truncate(n - 1)
+            if n == 1 {
+                return made
+            }
+            if tables[n - 2] { maps[n - 2].insert(key, made) } else { lists[n - 2].push(made) }
+            continue
+        }
+        let child = todo[n - 1].pop() ?? .Null
+        let key = if tables[n - 1] { names[n - 1].pop() ?? "" } else { "" }
+        if child is .List(_) | .Object(_) {
+            let (kids, ks, table) = schema_children(move child)
+            todo.push(kids)
+            names.push(ks)
+            tables.push(table)
+            lists.push([])
+            maps.push(Map.new<str, looprail.spec.tmpl.Value>())
+            keys.push(key)
+        } else {
+            let leaf = tmpl_leaf(child)
+            if tables[n - 1] { maps[n - 1].insert(key, leaf) } else { lists[n - 1].push(leaf) }
+        }
+    }
+}
+
+/// Checks values against the declared outputs. Every declared output must be
+/// present, and nothing undeclared may be. It gives each value as the check
+/// hands it on, and fails with Go's text.
+pub fn check_outputs(decls: Map<str, Declaration>, values: Map<str, looprail.spec.schema.Value>) -> Map<str, looprail.spec.schema.Value> fails { OutputError } {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    for name in sorted_keys(values) {
+        let .Some(d) = decls.get_view(name) else { fail OutputError { text: "output $name is not declared" } }
+        let schema = d.schema.clone() ?? empty_schema()
+        let v: looprail.spec.schema.Value = if values.get_view(name) is .Some(x) { x.to_owned() } else { .Null }
+        let checked = try schema.check(v)
+        match checked {
+            .Ok(c) => out.insert(name.clone(), c),
+            .Err(e) => fail OutputError { text: "output $name: ${e.text()}" },
+        }
+    }
+    for name in sorted_keys(decls) {
+        if !out.contains(name) {
+            fail OutputError { text: "output $name is missing" }
+        }
+    }
+    out
+}
+
+/// What is wrong with the values check_outputs is given, as Go's error text.
+pub struct OutputError {
+    pub text: str
+}
+
+/// One static input, in the order the file declares them.
+pub struct Input {
+    pub name: str = ""
+    pub decl: Declaration = Declaration {}
+}
+
+/// Names an input that is wrong or missing.
+@derive(Eq)
+pub struct InputError {
+    pub field: str = ""
+    pub msg: str = ""
+    pub missing: bool = false
+}
+
+/// The error as Go's Error() writes it.
+pub fn InputError.text(e: InputError) -> str {
+    "${e.field}: ${e.msg}"
+}
+
+/// Checks the values a caller passed against the static inputs and fills in
+/// defaults. A given null is no value, as Go's nil is.
+pub fn File.check_inputs(f: File, given: Map<str, looprail.spec.schema.Value>) -> (Map<str, looprail.spec.schema.Value>, Vec<InputError>) {
+    let values = Map.new<str, looprail.spec.schema.Value>()
+    let errs: Vec<InputError> = []
+    for input in f.static {
+        let v: looprail.spec.schema.Value = if given.get_view(input.name) is .Some(x) { x.to_owned() } else { .Null }
+        if v is .Null {
+            let .Some(d) = input.decl.default else {
+                errs.push(InputError { field: input.name.clone(), msg: "is required", missing: true })
+                continue
+            }
+            v = to_schema(d)
+        }
+        let schema = input.decl.schema.clone() ?? empty_schema()
+        let checked = try schema.check(v)
+        match checked {
+            .Ok(c) => values.insert(input.name.clone(), c),
+            .Err(e) => errs.push(InputError { field: input.name.clone(), msg: e.text() }),
+        }
+    }
+    for name in sorted_keys(given) {
+        let known = for input in f.static {
+            if input.name == name { break true }
+        } else { false }
+        if !known {
+            errs.push(InputError { field: name.clone(), msg: "is not an input of this looprail" })
+        }
+    }
+    (values, errs)
+}
