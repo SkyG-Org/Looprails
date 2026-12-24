@@ -1,0 +1,42 @@
+/// Package follow is the one call by which a front end follows a run: run,
+/// which follows the runner it started, runs status, which follows a run by
+/// its folder or id, and the MCP server, which follows every run it
+/// reports, each attach their front end through it. A command of
+/// internal/cli reaches it through attachFront in cli/follow.go, and it
+/// follows each run into a model.Run.
+///
+/// Go's Attach takes a Wrap, a func a test passes to wrap each command's
+/// front end and see what it receives. Blood stores no closure, and its
+/// follower is pulled, not handed events, so the simpler design stands:
+/// attach gives a Followed, which carries the command's name beside the
+/// follower. A test that sees what each front end receives pulls the
+/// steps itself, and tells the commands apart by that name.
+namespace looprail.front.follow
+
+/// A run a command follows: the command's name, as Go's Wrap is handed it,
+/// and the follower of the run. It is linear: close stops following.
+pub linear struct Followed {
+    /// The command that follows the run, such as "runs status".
+    pub command: str
+    /// The follower of the run.
+    pub follower: looprail.front.attach.Follower
+}
+
+/// Follows the run in dir for command, whose front end names itself mode
+/// in its replies, as looprail.front.attach.attach does.
+pub fn attach(command: str, dir: str, mode: str) -> Followed
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { looprail.front.attach.Error, std.tasks.Cancelled } {
+    Followed { command: command.clone(), follower: looprail.front.attach.attach(dir, mode)? }
+}
+
+/// The next step of the run, as looprail.front.attach's wait_next gives it.
+pub fn Followed.wait_next(mut f: Followed) -> looprail.front.attach.Step
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { looprail.front.attach.Error, std.tasks.Cancelled } {
+    f.follower.wait_next()?
+}
+
+/// Stops following.
+pub fn Followed.close(move f: Followed) needs { std.os.Libc } {
+    let Followed { follower, .. } = move f
+    follower.close()
+}

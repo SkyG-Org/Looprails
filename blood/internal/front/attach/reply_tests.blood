@@ -1,0 +1,80 @@
+namespace looprail.front.attach
+
+// Go's TestWaitingIsTheLatestSessionsQuestions. It reads the questions of a
+// run whose first session ended with one waiting, and whose second asks
+// again from q1, and finds only those of the second that wait, and no wait
+// step's wait, which takes no answer.
+test "waiting is the latest session's questions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lines: Vec<str> = [
+            "{\"event\":\"run\",\"state\":\"starting\"}",
+            "{\"event\":\"question\",\"id\":\"q1\",\"step\":\"a\",\"ask\":\"?\"}",
+            "{\"event\":\"question\",\"id\":\"q2\",\"step\":\"b\",\"ask\":\"?\"}",
+            "{\"event\":\"closed\",\"id\":\"q1\"}",
+            "{\"event\":\"run\",\"state\":\"starting\"}",
+            "{\"event\":\"run\",\"state\":\"starting\",\"dir\":\"/r\"}",
+            "{\"event\":\"question\",\"id\":\"q1\",\"step\":\"c\",\"ask\":\"?\"}",
+            "{\"event\":\"question\",\"id\":\"q2\",\"step\":\"d\",\"ask\":\"?\"}",
+            "{\"event\":\"question\",\"id\":\"q3\",\"step\":\"e\",\"waiting_on\":\"wait\",\"description\":\"a file\",\"until\":\"file\",\"since\":\"2026-11-09T10:00:00Z\",\"ask\":\"\"}",
+            "{\"event\":\"run\",\"state\":\"running\"}",
+            "{\"event\":\"question\",\"id\":\"q1\",\"step\":\"c\",\"ask\":\"revised\",\"choices\":[\"x\"]}",
+            "{\"event\":\"closed\",\"id\":\"q2\"}",
+        ]
+        std.sys.write_text(looprail.gostd.join(dir, looprail.run.rundir.EVENTS_FILE), "${std.text.join(lines, "\n")}\n")?
+        let w = waiting(dir)?
+        assert w.len() == 1 && w[0].id == "q1" && w[0].step == "c" && w[0].ask == "revised"
+    }
+}
+
+// Go's TestAwaitEndsAtTheReplysOutcome. It appends a reply while a runner
+// holds the folder, and finds the event that names it, then Gone for a
+// reply no event names once the runner is gone, which it goes as the first
+// event is read: the outcome lets the runner's lock go. Go bounds the
+// second wait with a 10 s context; this one has no deadline, which a
+// loaded machine could miss: a follower that never ended times the test
+// out instead.
+test "await ends at the reply's outcome" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_raw(dir)
+        assert lock >= 0
+        let w = looprail.run.rundir.open_events(dir)?
+        defer close_writer(move w)
+        w.write("{\"event\":\"closed\",\"id\":\"q1\",\"reply\":\"other\"}")?
+        let id = new_id()
+        assert id != new_id()
+        assert id.starts_with("r-") && id.len() == 28
+        w.write("{\"event\":\"error\",\"error\":\"not waiting\",\"id\":\"q1\",\"reply\":\"$id\"}")?
+        let got = try {
+            await_reply(dir, "test", "{\"id\":\"$id\",\"answer\":\"q1\",\"text\":\"ok\"}", 0) { l =>
+                let named = if l.value is .Error(e) { e.reply == id } else { false }
+                if named { .Some("refused") } else { .None }
+            }?
+        } catch {
+            Error { text, .. } => "error: $text",
+            std.tasks.Cancelled => "cancelled",
+        }
+        assert got == "refused"
+        let replies = std.sys.Fs.read_text(looprail.gostd.join(dir, looprail.run.rundir.REPLIES_FILE))?
+        assert replies.contains(id)
+
+        let held = lock
+        let gone = try {
+            await_reply(dir, "test", "{\"id\":\"r-none\",\"control\":\"pause\"}", 0) { _l =>
+                let_go(held)
+                held = -1
+                let none: Option<str> = .None
+                none
+            }?
+        } catch {
+            Error { text, kind } => if kind == .Gone { "gone" } else { "error: $text" },
+            std.tasks.Cancelled => "cancelled",
+        }
+        assert held == -1 && gone == "gone"
+    }
+}

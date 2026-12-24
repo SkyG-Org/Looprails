@@ -1,0 +1,394 @@
+namespace looprail.front.attach
+
+// The differential of the surface against Go's own. testdata/surface_test.go
+// runs inside Go's rundir through go test -overlay, which changes nothing
+// under looprail/, and writes what Go's AppendReply and Record.Operator make
+// of the cases below. These tests hold append_reply and apply_operator to
+// each answer, byte for byte, and go once the batches they stand in for
+// land.
+
+/// The folder of the repo, from the folder the tests run in.
+priv fn repo_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/attach/attach.blood") ?? false { ".." } else { "../../../.." }
+}
+
+/// The folder of this package's sources, from the folder the tests run in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/attach/attach.blood") ?? false { "internal/front/attach" } else { "." }
+}
+
+/// The mode the replies name: Go's json.Marshal escapes its HTML.
+priv const SURFACE_MODE: str = "test<&>\u{2028}"
+
+/// The replies both builds append, in this order, to one run folder.
+priv fn surface_replies() -> Vec<str> {
+    let deep = ""
+    for _ in 0..200 { deep.push("[") }
+    for _ in 0..200 { deep.push("]") }
+    let long = "x"
+    for _ in 0..120 { long.push("é") }
+    [
+        "{\"answer\":\"q1\",\"text\":\"ok\"}",
+        "  { \"answer\" : \"q1\" ,\n \"text\": \"a b\\tc\" }  ",
+        "{}",
+        "{ }",
+        "{\"id\":\"r1\",\"control\":\"pause\"}",
+        "{\"text\":\"<&> \u{2028} \\u2028 \\\"q\\\" \\\\ \\/ é \\u00e9\"}",
+        "{\"k\":1,\"k\":2}",
+        "{\"n\":1e5,\"m\":-0.0,\"z\":[true,false,null]}",
+        "{\"a\":$deep}",
+        "[1,2]",
+        "null",
+        "\"a string\"",
+        "not json",
+        "",
+        "{\"a\":1} {\"b\":2}",
+        "{\"a\":1",
+        "{\"from\":{\"pid\":1}}",
+        "{\"fr\\u006fm\":1}",
+        "{\"From\":1}",
+        long,
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"retry\"}}",
+        "{\"authorize\":\"x\"}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"cancel\",\"url\":\"http://x\"}}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"bogus\",\"text\":\"x\"}}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"input\",\"text\":\"  \"}}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"url\":\"  \"}}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"url\":\"http://127.0.0.1:1/callback\"}}",
+        // Bytes no JSON text holds raw, a second line, white space JSON
+        // does not take, broken numbers and escapes, keys like from, and
+        // nesting about Go's limit of 10000 and far past it.
+        "{\"a\":\"x\u{0}y\"}",
+        "{\"a\":1}\u{0}",
+        "\u{0}{\"a\":1}",
+        "{\"a\":\"line\nbreak\"}",
+        "{\"a\":\"cr\rx\"}",
+        "{\"a\":1}\n{\"b\":2}",
+        "{\"a\":1}\n",
+        "{\r\"a\"\r:\r1\r}",
+        "{\u{c}\"a\":1}",
+        "\u{feff}{\"a\":1}",
+        "{\u{a0}\"a\":1}",
+        "{\"a\":\"\u{1}\"}",
+        "{\"a\":\"\u{7f}\"}",
+        "{\"a\":\"\\ud800\"}",
+        "{\"a\":\"\\udc00\\ud800\"}",
+        "{\"a\\ud800\":1}",
+        "{\"a\":\"\\x41\"}",
+        "{\"a\":\"\\u00\"}",
+        "{\"a\":01}",
+        "{\"a\":1.}",
+        "{\"a\":-}",
+        "{\"a\":+1}",
+        "{\"a\":1e}",
+        "{\"a\":1e999}",
+        "{\"a\":-1e999}",
+        "{\"a\":123456789012345678901234567890}",
+        "{\"a\":1E+2,\"b\":-0,\"c\":0.5e-400}",
+        "{\"a\":NaN}",
+        "{\"a\":Infinity}",
+        "{\"a\":tru}",
+        "{\"a\":nul}",
+        "{'a':1}",
+        "{a:1}",
+        "{\"a\":1,}",
+        "{,\"a\":1}",
+        "{\"a\" 1}",
+        "{\"a\":[1,]}",
+        "{\"answer\":\"q1\",\"text\":\"}\\n{\\\"from\\\":{\\\"pid\\\":1}}\"}",
+        "{\"text\":\"\\u2028\\u2029\u{2028}\u{2029}<script>\"}",
+        "{\"\":1}",
+        "{\"from\\u0000\":1}",
+        "{\"FROM\":1,\"from \":2}",
+        "{\"a\":{\"from\":1}}",
+        "{\"authorize\":null}",
+        "{\"authorize\":{}}",
+        "{\"authorize\":[]}",
+        "{\"authorize\":{\"url\":1}}",
+        "{\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"url\":\"http://x\"},\"authorize\":1}",
+        "{\"authorize\":1,\"authorize\":{\"form\":\"f1\",\"action\":\"paste\",\"url\":\"http://x\"}}",
+        "{\"a\":${nest(9998)}}",
+        "{\"a\":${nest(9999)}}",
+        "{\"a\":${nest(10000)}}",
+        "{\"a\":${nest(200000)}}",
+        "${nest_obj(10000)}",
+        "${nest_obj(10001)}",
+        "{\"big\":\"${std.text.repeat("x", 1_000_000)}\"}",
+        "${big_object(20000)}",
+    ]
+}
+
+/// An array n deep.
+priv fn nest(n: u64) -> str { "${std.text.repeat("[", n)}${std.text.repeat("]", n)}" }
+/// An object n deep.
+priv fn nest_obj(n: u64) -> str { "${std.text.repeat("{\"a\":", n - 1)}{}${std.text.repeat("}", n - 1)}" }
+/// An object of n members, with white space between their tokens.
+priv fn big_object(n: u64) -> str {
+    let out = "{"
+    for i in 0..n {
+        if i > 0 { out.push(" , ") }
+        out.push("\"k$i\" :\t[ $i , \"v\" ]")
+    }
+    out.push("}")
+    out
+}
+
+/// The pieces generated_replies builds a reply of: white space, keys,
+/// values with escapes, and pieces that break the JSON.
+priv fn reply_pieces() -> Vec<str> {
+    [" ", "\n", "\t", "\r\n", "\"answer\"", "\"text\"", "\"from\"", "\"id\"", "\"a\\\"b\"", "\"<&>\"", "\"\\u00e9\"",
+        "\"\u{e9}\u{1f600}\"", "1", "-2.5e-3", "true", "null", "[]", "{}", "[1, {\"x\": \" y \"}]", ",", ":", "}", "{", "\"", "\\"]
+}
+
+/// The next value of a linear congruential generator, Knuth's MMIX one.
+@overflow(wrap)
+priv fn next_seed(s: u64) -> u64 { s * 6364136223846793005 + 1442695040888963407 }
+
+/// count replies of a fixed seed: most are objects of random members with
+/// white space between and around their tokens, and some have a piece
+/// that breaks them, as a front end that writes a reply by hand may.
+priv fn generated_replies(count: u64) -> Vec<str> {
+    let pieces = reply_pieces()
+    let out: Vec<str> = []
+    let seed: u64 = 20261224
+    for _ in 0..count {
+        let r = "{"
+        seed = next_seed(seed)
+        let members = (seed >> 33) % 4
+        for m in 0..members {
+            seed = next_seed(seed)
+            if m > 0 { r.push(",") }
+            let x = seed >> 20
+            r.push(pieces[x % 4].clone())
+            r.push(pieces[4 + (x / 7) % 6].clone())
+            r.push(pieces[(x / 11) % 4].clone())
+            r.push(":")
+            r.push(pieces[(x / 13) % 4].clone())
+            r.push(pieces[10 + (x / 17) % 9].clone())
+            if (x / 19) % 10 == 0 { r.push(pieces[19 + (x / 23) % 6].clone()) }
+        }
+        r.push(pieces[(seed >> 40) % 4].clone())
+        r.push("}")
+        out.push(r)
+    }
+    out
+}
+
+/// The replies of surface_replies, then 400 generated ones.
+priv fn all_replies() -> Vec<str> {
+    let out = surface_replies()
+    for r in move generated_replies(400) { out.push(r) }
+    out
+}
+
+/// One run of title events, as both builds apply them: a person's title
+/// first, when person is not empty, then each event, "<step>|<text>".
+priv struct TitleCase {
+    person: str = ""
+    events: Vec<str> = []
+}
+
+/// The runs of title events both builds apply.
+priv fn title_cases() -> Vec<TitleCase> {
+    [
+        TitleCase { events: ["|Fix flaky trail test"] },
+        TitleCase { events: ["|Fix flaky trail test", "s|A step's"] },
+        TitleCase { events: ["|First", "|Second"] },
+        TitleCase { events: ["|First", "|"] },
+        TitleCase { events: ["s|Only a step's"] },
+        TitleCase { person: "Ship it", events: ["|Fix flaky trail test"] },
+        TitleCase { person: "Ship it", events: ["|A", "|"] },
+    ]
+}
+
+/// cases.json, as testdata/surface_test.go reads it.
+priv fn surface_cases() -> str {
+    let titles: Vec<str> = []
+    for c in title_cases() {
+        let events: Vec<str> = []
+        for e in c.events { events.push(std.json.encode(e)) }
+        titles.push("{\"person\":${std.json.encode(c.person)},\"events\":[${std.text.join(events, ",")}]}")
+    }
+    let replies: Vec<str> = []
+    for r in all_replies() { replies.push(std.json.encode(r)) }
+    "{\"mode\":${std.json.encode(SURFACE_MODE)},\"replies\":[${std.text.join(replies, ",")}],\"titles\":[${std.text.join(titles, ",")}]}"
+}
+
+/// What go.json holds.
+@derive(std.Json)
+priv struct GoSurface {
+    errors: Vec<str> = []
+    idle: str = ""
+    replies: str = ""
+    titles: Vec<std.json.Value> = []
+}
+
+/// Runs testdata/surface_test.go inside Go's rundir on the cases, in dir,
+/// and gives what it wrote, or why it could not.
+priv fn go_surface(dir: str) -> Result<GoSurface, str> needs { std.sys.Host } {
+    let ran = try {
+        let looprail_dir = std.sys.Fs.resolve(std.path.join(repo_dir(), "looprail"))?
+        let source = std.sys.Fs.resolve(std.path.join(source_dir(), "testdata/surface_test.go"))?
+        std.sys.write_text(std.path.join(dir, "cases.json"), surface_cases())?
+        let overlay = std.path.join(dir, "overlay.json")
+        let replace = std.json.encode(std.path.join(looprail_dir, "internal/run/rundir/zz_blood_attach_test.go"))
+        std.sys.write_text(overlay, "{\"Replace\":{$replace:${std.json.encode(source)}}}")?
+        let cmd = std.sys.command("go")
+        for a in ["-C", looprail_dir.clone(), "test", "-count=1", "-overlay", overlay.clone(), "-run", "^TestBloodAttachSurface$$", "./internal/run/rundir/", "-args", dir.clone()] {
+            std.sys.arg(mut cmd, a)
+        }
+        let _ = std.sys.Process.run(cmd)?
+        std.json.decode<GoSurface>(std.sys.Fs.read_text(std.path.join(dir, "go.json"))?)?
+    } catch {
+        std.sys.Nonzero { output } => return .Err("${output.stdout}${output.stderr}"),
+        _ => return .Err("go test could not run"),
+    }
+    .Ok(ran)
+}
+
+/// text with each "pid":<digits> written "pid":0.
+priv fn without_pids(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let key = "\"pid\":"
+    while (try text.find_from(key, at)) is .Ok(found) {
+        out.push(text[at..found + key.len()].clone())
+        out.push("0")
+        let end = found + key.len()
+        while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+        at = end
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// The error text of append_reply of reply to dir, "" when it appended,
+/// dir written <dir>.
+priv fn appended(dir: str, reply: str) -> str needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } {
+    let got = try append_reply(dir, SURFACE_MODE, reply)
+    match got {
+        .Ok(_) => "",
+        .Err(e) => e.text.replace(dir, "<dir>"),
+    }
+}
+
+/// The members operator, title and title_by of the JSON object v, each as
+/// std.json writes it, "-" for one it does not hold.
+priv fn kept_members(v: std.json.Value) -> str {
+    let out = ""
+    for k in ["operator", "title", "title_by"] {
+        let got = try v.get(k)
+        let text = match move got {
+            .Ok(m) => std.json.encode(m),
+            .Err(_) => "-",
+        }
+        out.push("$k=$text;")
+    }
+    out
+}
+
+/// The state a record of c starts with, as apply_operator leaves it.
+priv fn title_state(c: TitleCase) -> looprail.run.rundir.State {
+    let st = looprail.run.rundir.State { looprail: "w" }
+    if !c.person.is_empty() {
+        st.title = c.person.clone()
+        st.title_by = looprail.run.rundir.TITLE_BY_PERSON
+    }
+    for e in c.events {
+        let bar = e.find("|") ?? 0
+        st = apply_operator(st, OperatorEvent { kind: OPERATOR_TITLE, step: e[0..bar].clone(), text: e[bar + 1..].clone() })
+    }
+    st
+}
+
+@timeout(secs: 900)
+test "the surface appends replies and applies titles as Go's rundir does" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.with_prefix("attach-surface")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        let got = go_surface(dir)
+        let go = match move got {
+            .Ok(g) => g,
+            .Err(why) => {
+                std.test.fail_msg(why)
+                return
+            },
+        }
+        let run = looprail.gostd.join(dir, "blood-run")
+        let lock = hold_raw(run)
+        assert lock >= 0
+        let errors: Vec<str> = []
+        for r in all_replies() { errors.push(appended(run, r)) }
+        let_go(lock)
+        let replies = std.sys.Fs.read_text(looprail.gostd.join(run, looprail.run.rundir.REPLIES_FILE))?
+        std.test.assert_msg(errors.len() == go.errors.len(), "${errors.len()} answers, Go's ${go.errors.len()}")
+        for i in 0..errors.len() {
+            std.test.assert_msg(errors[i] == go.errors[i], "reply $i: ${looprail.gostd.quote(errors[i])}, Go's ${looprail.gostd.quote(go.errors[i])}")
+        }
+        std.test.assert_msg(without_pids(replies) == go.replies, "replies.jsonl:\n${without_pids(replies)}\nGo's:\n${go.replies}")
+        assert go.replies.contains("\"mode\":\"test\\u003c\\u0026\\u003e\\u2028\"")
+
+        let idle = looprail.gostd.join(dir, "blood-idle")
+        let appended_ok: u64 = 0
+        for e in go.errors {
+            if e.is_empty() { appended_ok += 1 }
+        }
+        // Both kinds of reply are held to Go's: 292 of the 427 append.
+        std.test.assert_msg(appended_ok >= 250 && go.errors.len() - appended_ok >= 100, "$appended_ok of ${go.errors.len()} replies appended")
+        std.sys.Fs.make_dir_all(idle)?
+        let refused = appended(idle, "{\"a\":1}")
+        std.test.assert_msg(refused == go.idle && refused == "no looprail process is running the run in <dir>", "idle: $refused, Go's ${go.idle}")
+
+        let cases = title_cases()
+        std.test.assert_msg(cases.len() == go.titles.len(), "${go.titles.len()} title cases from Go")
+        for i in 0..cases.len() {
+            let record = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move record)
+            let rec = looprail.run.rundir.open(record.path(), title_state(cases[i]), false)?
+            rec.finish(0, looprail.run.rundir.END_PASSED)?
+            let mine = kept_members(std.json.Value.parse(std.sys.Fs.read_text(looprail.gostd.join(record.path(), looprail.run.rundir.STATE_FILE))?)?)
+            let theirs = kept_members(go.titles[i])
+            std.test.assert_msg(mine == theirs, "title case $i: $mine, Go's $theirs")
+        }
+    }
+}
+
+/// Makes a FIFO at path with mkfifo, and says whether it did.
+priv fn fifo(path: str) -> bool needs { std.sys.Process } {
+    let ran = try std.sys.run_argvs([["mkfifo", path.clone()]], 1)
+    match ran {
+        .Ok(outs) => outs.len() == 1 && outs[0].status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+}
+
+// Go's AppendReply follows a link at replies.jsonl and waits on a FIFO there
+// for a reader. append_reply refuses a link, a FIFO and a folder at once,
+// writes nothing through the link, and leaves no file in their place.
+test "append_reply refuses a link, a FIFO and a folder at replies.jsonl at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.with_prefix("attach-odd")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        let run = looprail.gostd.join(dir, "run")
+        let lock = hold_raw(run)
+        assert lock >= 0
+        let replies = looprail.gostd.join(run, looprail.run.rundir.REPLIES_FILE)
+        let target = looprail.gostd.join(dir, "target")
+        std.sys.write_text(target, "kept\n")?
+        std.sys.Fs.symlink(target, replies)?
+        let linked = appended(run, "{\"a\":1}")
+        std.sys.Fs.remove(replies)?
+        let made = fifo(replies)
+        let piped = appended(run, "{\"a\":1}")
+        std.sys.Fs.remove(replies)?
+        std.sys.Fs.make_dir_all(replies)?
+        let folder = appended(run, "{\"a\":1}")
+        let_go(lock)
+        assert linked == "open <dir>/replies.jsonl: Too many levels of symbolic links"
+        assert std.sys.Fs.read_text(target)? == "kept\n"
+        assert made && piped == "<dir>/replies.jsonl: not a regular file"
+        assert folder == "open <dir>/replies.jsonl: Is a directory"
+    }
+}

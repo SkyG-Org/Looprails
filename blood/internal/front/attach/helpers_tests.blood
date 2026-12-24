@@ -1,0 +1,61 @@
+namespace looprail.front.attach
+
+// What the tests of this package share: a runner's lock held as a raw file,
+// which a test, or a closure it passes, lets go where it likes, and a
+// writer closed by a defer.
+
+/// Holds the run lock of dir as a runner does, with this process's PID in
+/// it, and answers its file, -1 when it could not.
+fn hold_raw(dir: str) -> i32 needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } {
+    let _ = (try std.sys.Fs.make_dir_all(dir)).is_ok()
+    let path = looprail.gostd.join(dir, looprail.run.rundir.RUN_LOCK)
+    let opened = try std.os.Libc.open(path, std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC, 0o644u32)
+    let .Ok(fd) = opened else { return -1 }
+    if (try std.os.Libc.flock(fd, std.os.LOCK_EX | std.os.LOCK_NB)).is_err() {
+        std.os.close_quiet(std.os.from_raw(fd))
+        return -1
+    }
+    let f = std.os.from_raw(fd)
+    let _ = (try std.sys.Fs.write_at(f, 0, std.bytes.of_str("${std.sys.FsSys.getpid()}").view_of())).is_ok()
+    std.os.into_raw(move f)
+}
+
+/// Lets the run lock held as fd go, with the PID taken out of it.
+fn let_go(fd: i32) needs { std.sys.Fs, std.os.Libc } {
+    if fd < 0 { return }
+    let f = std.os.from_raw(fd)
+    let _ = (try std.sys.Fs.truncate(f, 0)).is_ok()
+    std.os.close_quiet(move f)
+}
+
+/// Closes w, as a defer does at a test's end.
+fn close_writer(move w: looprail.run.rundir.EventsWriter) needs { std.os.Libc } {
+    let _ = (try w.close()).is_ok()
+}
+
+/// What a test's front end was handed: each line, a newline after it, and
+/// the name of each, or "error: <why>" for a line that did not decode.
+struct Seen {
+    out: str = ""
+    names: Vec<str> = []
+    caught: u64 = 0
+    moved: Vec<str> = []
+}
+
+/// Records step, and says whether it is the end.
+fn Seen.take(mut s: Seen, step: Step) -> bool {
+    match step {
+        .Event { raw, decoded } => {
+            s.out.push("$raw\n")
+            match decoded {
+                .Ok(line) => s.names.push(line.name.clone()),
+                .Err(e) => s.names.push("error: ${e.text()}"),
+            }
+        },
+        .Caught => s.caught += 1,
+        .Moved { dir } => s.moved.push(dir.clone()),
+        .Idle => {},
+        .End => return true,
+    }
+    false
+}

@@ -1,0 +1,65 @@
+namespace looprail.front.attach
+
+/// Writes lines to the events of dir, and says whether it could.
+priv fn write_lines(dir: str, lines: Vec<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let opened = try looprail.run.rundir.open_events(dir)
+    let .Ok(w) = opened else { return false }
+    let ok = true
+    for line in lines {
+        if (try w.write(line)).is_err() { ok = false }
+    }
+    (try w.close()).is_ok() && ok
+}
+
+/// The model of every event of the run in dir, which no runner holds, as a
+/// front that attaches folds it.
+priv fn attached(dir: str) -> looprail.front.model.Run needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } {
+    let m = looprail.front.model.new()
+    let opened: Option<Follower> = try attach(dir, "test")
+    let .Some(f) = opened else { return m }
+    loop {
+        let got: Option<Step> = try f.wait_next()
+        let .Some(step) = got else { break }
+        match move step {
+            .Event { decoded, .. } => {
+                if decoded is .Ok(line) { let _ = m.apply_line(line) }
+            },
+            .End => break,
+            _ => {},
+        }
+    }
+    f.close()
+    m
+}
+
+// Go's TestATitleSetAfterTheEndReachesAFrontThatAttachesLater. A title a
+// person sets on a run that ended goes into its events, so a front that
+// attaches later shows it with the rest of the run as it ended, and one
+// cleared there shows the operator's again. The record opens with the
+// operator's title applied, as Go's Record.Operator applies it, through the
+// surface's apply_operator.
+test "a title set after the end reaches a front that attaches later" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let st = apply_operator(looprail.run.rundir.State { looprail: "w" }, OperatorEvent { kind: OPERATOR_TITLE, text: "Fix flaky trail test" })
+        let rec = looprail.run.rundir.open(dir, st, false)?
+        let wrote = write_lines(dir, [
+            "{\"event\":\"run\",\"state\":\"running\",\"title\":\"Fix flaky trail test\",\"title_by\":\"operator\",\"dir\":\"$dir\",\"resume\":\"\"}",
+            "{\"event\":\"run\",\"state\":\"done\",\"title\":\"Fix flaky trail test\",\"title_by\":\"operator\",\"dir\":\"$dir\",\"resume\":\"looprail run --continue w.toml\"}",
+            "{\"event\":\"done\",\"exit\":1}",
+        ])
+        let finished = try rec.finish(1, looprail.run.rundir.END_FAILED)
+        assert wrote && finished.is_ok()
+
+        let _ = looprail.run.rundir.set_person_title(dir, "Ship the release")?
+        let m = attached(dir)
+        assert m.title == "Ship the release" && m.title_by == looprail.protocol.events.TITLE_BY_PERSON
+        assert m.state == looprail.protocol.events.RUN_DONE && m.exit == .Some(1) && m.resume == "looprail run --continue w.toml" && m.dir == dir
+
+        let _ = looprail.run.rundir.set_person_title(dir, "")?
+        let cleared = attached(dir)
+        assert cleared.title == "Fix flaky trail test" && cleared.title_by == looprail.protocol.events.TITLE_BY_OPERATOR
+    }
+}

@@ -1,0 +1,115 @@
+namespace looprail.front.attach
+
+// Go's TestAttachFollowsTheRunnerIntoTheRunFolder. It writes a runner's
+// events as the runner does, in a starting folder and then in a run folder
+// that holds an earlier session's, and checks the front sees this
+// session's, in order, and replies into the folder it reads. Go runs Attach
+// in a goroutine and waits for the done event; the follower is pulled, so
+// the test takes each step in turn and needs no wait.
+test "attach follows the runner into the run folder" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp_start = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp_start)
+        let tmp_run = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp_run)
+        let start = tmp_start.path()
+        let run = tmp_run.path()
+        std.sys.write_text(looprail.gostd.join(run, looprail.run.rundir.EVENTS_FILE), "{\"event\":\"done\",\"exit\":1}\n")?
+        let start_lock = hold_raw(start)
+        assert start_lock >= 0
+        let w = looprail.run.rundir.open_events(start)?
+        defer close_writer(move w)
+        w.write("{\"event\":\"inputs\",\"fields\":[]}")?
+        let f = attach(start, "test")?
+        defer f.close()
+        f.reply("{\"inputs\":{}}")?
+        let run_lock = hold_raw(run)
+        assert run_lock >= 0
+        w.move_to(run)?
+        w.write("{\"event\":\"step\",\"step\":\"a\",\"status\":\"running\"}")?
+        w.write("{\"event\":\"done\",\"exit\":0}")?
+        let seen = Seen {}
+        while !seen.out.contains("\"exit\":0") {
+            let step = f.wait_next()?
+            assert !seen.take(step)
+        }
+        assert f.dir() == run
+        f.reply("{\"answer\":\"a\",\"text\":\"ok\"}")?
+        let_go(run_lock)
+        let_go(start_lock)
+        loop {
+            let step = f.wait_next()?
+            if seen.take(step) { break }
+        }
+        let want = "{\"event\":\"inputs\",\"fields\":[]}\n{\"event\":\"step\",\"step\":\"a\",\"status\":\"running\"}\n{\"event\":\"done\",\"exit\":0}\n"
+        assert seen.out == want
+        assert std.text.join(seen.names, ",") == "inputs,step,done"
+        assert seen.caught == 1
+        assert seen.moved.len() == 1 && seen.moved[0] == run
+        for (dir, key) in [(start, "inputs"), (run, "answer")] {
+            let text = std.sys.Fs.read_text(looprail.gostd.join(dir, looprail.run.rundir.REPLIES_FILE))?
+            let reply = std.json.Value.parse(looprail.gostd.trim_space(text))?
+            let from = reply.get("from")?
+            assert (try reply.get(key)).is_ok()
+            assert from.get("mode")? == std.json.Value.Str("test")
+        }
+    }
+}
+
+// Go's TestAttachRefusesARunFolderWithNoEvents. It attaches to a run
+// folder an older looprail wrote, a state.json and no events.jsonl, that no
+// runner holds, and checks it fails at once, before the wait a runner gets.
+// Go times the call against moveWait. A deadline already past shows the
+// same with no clock a loaded machine could stretch: a follower that
+// waited would fail with Deadline, not NoEvents.
+test "attach refuses a run folder with no events" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(looprail.gostd.join(dir, looprail.run.rundir.STATE_FILE), "{\"looprail\":\"demo\"}\n")?
+        let got = try {
+            let f = attach(dir, "test")?
+            f.close()
+            "attached"
+        } catch {
+            Error { text, kind } => if kind == .NoEvents { text } else { "kind: $text" },
+            std.tasks.Cancelled => "cancelled",
+        }
+        assert got == "an older looprail wrote this run folder; it has no events.jsonl"
+        assert got == NO_EVENTS
+        let at_once = try {
+            let f = attach_until(dir, "test", std.sys.Clock.now())?
+            f.close()
+            "attached"
+        } catch {
+            Error { text, kind } => if kind == .NoEvents { "no events" } else { "kind: $text" },
+            std.tasks.Cancelled => "cancelled",
+        }
+        assert at_once == "no events"
+    }
+}
+
+// Go has no test of PassThrough of its own: its tests above print through
+// it. This one holds pass_through to the bytes run --std prints.
+test "pass through writes every line as run --std prints it" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lines = "{\"event\":\"run\",\"state\":\"running\"}\nnot json\n{\"event\":\"done\",\"exit\":0}\n"
+        std.sys.write_text(looprail.gostd.join(dir, looprail.run.rundir.EVENTS_FILE), lines)?
+        let path = looprail.gostd.join(dir, "out")
+        let opened = try std.os.Libc.open(path, std.os.O_CREAT | std.os.O_WRONLY | std.os.O_CLOEXEC, 0o644u32)
+        let .Ok(fd) = opened else {
+            assert false
+            return
+        }
+        let f = attach(dir, "test")?
+        let passed: Option<()> = try pass_through(mut f, fd)
+        f.close()
+        std.os.close_quiet(std.os.from_raw(fd))
+        assert passed.is_some()
+        assert std.sys.Fs.read_text(path)? == lines
+    }
+}

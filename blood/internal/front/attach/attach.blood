@@ -1,0 +1,317 @@
+/// Package attach is how a front end follows a run another process, the
+/// runner, runs: it reads the run's events.jsonl from the start, follows it
+/// while the runner holds run.lock, and appends the front end's replies to
+/// replies.jsonl. It gives the front end the content.Reader that reads what
+/// the events point to. A run folder an older looprail wrote has no
+/// events.jsonl, and attach refuses it.
+///
+/// A front end that applies each event to a front/model Run uses an
+/// Adapter, which lives here, so the model never reaches internal/run/
+/// through front/content.
+///
+/// Go's Attach hands each event to a Front, an interface whose methods do
+/// I/O, and runs until the run ends. Blood's traits are pure and a closure
+/// cannot be stored, so the simpler design stands: attach gives a
+/// Follower, which the front end pulls. Follower.wait_next gives each event
+/// in order, Caught once every event written so far was handed on, Moved
+/// when the runner went on in the run folder, and End once the runner is
+/// gone and every line is read. Go's Attached is the follower itself, whose
+/// reply appends a reply and whose reader reads what the events point to,
+/// and Go's Caught option is the Caught step. A cancelled scope ends a wait
+/// as Go's context does.
+namespace looprail.front.attach
+
+/// What an attach error is, as Go's errors.Is tells them apart.
+@derive(std.Eq, Copy)
+pub enum ErrorKind {
+    /// Any other error.
+    Other,
+    /// The run folder an older looprail wrote: Go's ErrNoEvents.
+    NoEvents,
+    /// The runner went before any event was the reply's outcome: Go's
+    /// ErrGone.
+    Gone,
+    /// The deadline passed: Go's context.DeadlineExceeded.
+    Deadline,
+}
+
+/// An attach error: its text, as Go's error reads, and what it is.
+@derive(std.Eq)
+pub struct Error {
+    /// The error's text.
+    pub text: str
+    /// What it is.
+    pub kind: ErrorKind = .Other
+}
+
+/// Whether the error is of kind k, as Go's errors.Is asks.
+pub fn Error.is(e: Error, k: ErrorKind) -> bool { e.kind == k }
+
+/// The text of Go's ErrNoEvents.
+pub const NO_EVENTS: str = "an older looprail wrote this run folder; it has no events.jsonl"
+
+/// The text of Go's ErrGone.
+pub const GONE: str = "the runner is gone"
+
+/// The text of Go's context.DeadlineExceeded.
+pub const DEADLINE: str = "context deadline exceeded"
+
+/// An error that is no more than its text.
+fn other(text: str) -> Error { Error { text: text.clone() } }
+
+/// The error of looprail.run.rundir.
+fn rundir_error(e: looprail.run.rundir.Error) -> Error { other(e.text()) }
+
+/// How long attach waits for the events of a run folder a runner holds
+/// that has a state.json and no events.jsonl yet, Go's moveWait: the runner
+/// writes its record a moment before it moves its events in. 2 seconds.
+pub const MOVE_WAIT_NS: u64 = 2_000_000_000
+
+/// How long a follower waits between two looks at a run that wrote every
+/// line so far: run/rundir's 50 ms, as Go's reader with no inotify.
+pub const POLL_NS: u64 = looprail.run.rundir.POLL_NS
+
+/// What a look at the run gives: one line, Idle while the runner may write
+/// more, Moved once it went on in another folder, End once it is gone.
+enum Look {
+    Line { raw: str },
+    Idle,
+    Moved { dir: str },
+    End,
+}
+
+/// The events of the run in dir, from the first, and on in each run folder
+/// the runner went on in: Go's each and follow. With live it waits for more
+/// while the runner lives; without, it ends at the end of what is written.
+linear struct Stream {
+    dir: str
+    reader: looprail.run.rundir.EventsReader
+    skip: i64
+    n: i64
+    live: bool
+    ended: bool
+}
+
+/// The stream of the events of dir.
+fn stream_of(dir: str, live: bool) -> Stream {
+    Stream { dir: dir.clone(), reader: looprail.run.rundir.read_events(dir), skip: 0, n: 0, live, ended: false }
+}
+
+/// Whether the runner that started in dir went on in another folder. A
+/// moved.json that cannot be read is none, as Go's alive reads it.
+priv fn moved(dir: str) -> bool needs { std.sys.Fs } {
+    (try looprail.run.rundir.read_moved(dir)) is .Ok(.Some(_))
+}
+
+/// Looks at the files once. A line of the run folder that the first
+/// folder's reader read already is skipped, as moved.json counts them.
+fn Stream.look(mut s: Stream) -> Look needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    loop {
+        if s.ended { return .End }
+        let dir = s.dir.clone()
+        let live = s.live
+        let got = try s.reader.next(|| live && looprail.run.rundir.running(dir) && !moved(dir))
+        let next = match move got {
+            .Ok(n) => n,
+            .Err(e) => fail rundir_error(e),
+        }
+        match move next {
+            .Line { text } => {
+                s.n += 1
+                if s.n <= s.skip { continue }
+                return .Line { raw: text }
+            },
+            .Idle => return .Idle,
+            .End => {
+                let read = try looprail.run.rundir.read_moved(dir)
+                let m = match move read {
+                    .Ok(m) => m,
+                    .Err(e) => fail rundir_error(e),
+                }
+                let .Some(to) = m else {
+                    s.ended = true
+                    return .End
+                }
+                let old = std.mem.replace(mut s.reader, looprail.run.rundir.read_events(to.dir))
+                old.close()
+                s.dir = to.dir.clone()
+                s.skip = to.skip
+                s.n = 0
+                return .Moved { dir: to.dir.clone() }
+            },
+        }
+    }
+    .End
+}
+
+/// Stops reading.
+fn Stream.close(move s: Stream) needs { std.os.Libc } {
+    let Stream { reader, .. } = move s
+    reader.close()
+}
+
+/// What a follower hands its front end next.
+pub enum Step {
+    /// One line of the run's events as it was written, without its
+    /// newline, and the line decoded, or why it did not decode.
+    Event { raw: str, decoded: Result<looprail.protocol.events.Line, looprail.protocol.events.DecodeError> },
+    /// Every event written so far was handed on, Go's Caught: given once,
+    /// when the follower first waits for the runner's next line, or before
+    /// End when it read the last.
+    Caught,
+    /// The runner went on in the run folder dir: the follower reads its
+    /// events there, from the line after those it handed on, its replies
+    /// go there and its reader reads there.
+    Moved { dir: str },
+    /// Every line written so far was read, and the runner may write more.
+    /// Only next gives it: wait_next waits.
+    Idle,
+    /// The runner is gone and every line is read.
+    End,
+}
+
+/// A front end's hold on a run another process runs: what Go's Attach hands
+/// its Front. It is linear: close stops reading.
+pub linear struct Follower {
+    priv mode: str
+    priv stream: Stream
+    priv content: looprail.front.content.Reader
+    priv caught: bool
+    priv deadline: u64
+}
+
+/// Whether the file at p is there and is no folder, following a link as
+/// Go's os.Stat does.
+priv fn is_file(p: str) -> bool needs { std.sys.Fs } {
+    let got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))
+    match got {
+        .Ok(s) => !(s.kind is .Dir),
+        .Err(_) => false,
+    }
+}
+
+/// Fails with the deadline's error once the monotonic clock reached it,
+/// unless it is 0.
+priv fn check_deadline(deadline: u64) needs { std.sys.Clock } fails { Error } {
+    if deadline != 0 && std.sys.Clock.now() >= deadline { fail Error { text: DEADLINE, kind: .Deadline } }
+}
+
+/// Fails with NoEvents when dir holds a state.json and no events.jsonl.
+/// While a runner holds dir it waits up to MOVE_WAIT_NS for the runner to
+/// move its events in; else it fails at once.
+priv fn has_events(dir: str, deadline: u64) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    if !is_file(looprail.gostd.join(dir, looprail.run.rundir.STATE_FILE)) { return }
+    let until = std.sys.Clock.now() + MOVE_WAIT_NS
+    while !is_file(looprail.gostd.join(dir, looprail.run.rundir.EVENTS_FILE)) {
+        if !looprail.run.rundir.running(dir) || std.sys.Clock.now() > until {
+            fail Error { text: NO_EVENTS, kind: .NoEvents }
+        }
+        check_deadline(deadline)?
+        std.tasks.sleep(std.time.nanos(POLL_NS))?
+    }
+}
+
+/// Follows the run in dir, from its first event, for a front end that
+/// names itself mode in the replies it appends, as std. When the runner
+/// started in a folder of its own and went on in the run folder, the
+/// follower goes on reading there, so its front end sees one stream. A run
+/// folder an older looprail wrote, with a state.json and no events.jsonl,
+/// fails at once, unless a runner holds it, which gets MOVE_WAIT_NS to move
+/// its events in.
+pub fn attach(dir: str, mode: str) -> Follower
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    attach_until(dir, mode, 0)?
+}
+
+/// attach with a deadline, a time of std.sys.Clock.now, as Go's context
+/// with a deadline: a wait that reaches it fails with Deadline. 0 is none.
+pub fn attach_until(dir: str, mode: str, deadline: u64) -> Follower
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    has_events(dir, deadline)?
+    Follower { mode: mode.clone(), stream: stream_of(dir, true), content: looprail.front.content.open(dir), caught: false, deadline }
+}
+
+/// The mode the follower names in its replies, Go's Front.Mode.
+pub fn Follower.mode(f: Follower) -> str { f.mode.clone() }
+
+/// The run folder the follower reads now, and its replies go to.
+pub fn Follower.dir(f: Follower) -> str { f.stream.dir.clone() }
+
+/// The reader of what the events point to, in the run folder they name,
+/// Go's Attached reader. A Moved step moves it.
+pub fn Follower.reader(f: Follower) -> view looprail.front.content.Reader from { f } { f.content }
+
+/// Appends reply, one JSON object, to the replies of the run in the folder
+/// the follower reads now, naming its mode, as the reply Go's Attached
+/// hands its front end does.
+pub fn Follower.reply(f: Follower, reply: str) needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } fails { Error } {
+    append_reply(f.stream.dir, f.mode, reply)?
+}
+
+/// Looks at the run once, and says what to hand the front end next: Idle
+/// when every line written so far was handed on and the runner may write
+/// more. A front end that waits elsewhere, as for its own input, calls it
+/// when it likes, and waits POLL_NS between two Idle looks.
+pub fn Follower.next(mut f: Follower) -> Step needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Error } {
+    let look = f.stream.look()?
+    match move look {
+        .Line { raw } => {
+            let decoded = try looprail.protocol.events.decode(raw)
+            .Event { raw, decoded }
+        },
+        .Moved { dir } => {
+            f.content.move_to(dir)
+            .Moved { dir }
+        },
+        .Idle => {
+            if f.caught { return .Idle }
+            f.caught = true
+            .Caught
+        },
+        .End => {
+            if f.caught { return .End }
+            f.caught = true
+            .Caught
+        },
+    }
+}
+
+/// The next step, waiting POLL_NS between two looks while the runner may
+/// write more: never Idle. A cancelled scope ends the wait with Cancelled,
+/// and a deadline attach_until set with Deadline.
+pub fn Follower.wait_next(mut f: Follower) -> Step
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    loop {
+        let step = f.next()?
+        if !(step is .Idle) { return step }
+        check_deadline(f.deadline)?
+        std.tasks.sleep(std.time.nanos(POLL_NS))?
+    }
+    .End
+}
+
+/// Stops following.
+pub fn Follower.close(move f: Follower) needs { std.os.Libc } {
+    let Follower { stream, .. } = move f
+    stream.close()
+}
+
+/// Writes every line of the run f follows to the open file out, each with a
+/// newline, as run --std prints them, until the runner is gone and every
+/// line is written: Go's PassThrough. A write that fails is not retried, as
+/// Go's is not.
+pub fn pass_through(mut f: Follower, out: i32)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    loop {
+        let step = f.wait_next()?
+        match move step {
+            .Event { raw, .. } => {
+                let fd = std.os.from_raw(out)
+                let _ = (try std.os.write_all(fd, std.bytes.of_str("$raw\n").view_of())).is_ok()
+                let _ = std.os.into_raw(move fd)
+            },
+            .End => return,
+            _ => {},
+        }
+    }
+}

@@ -1,0 +1,32 @@
+namespace looprail.front.attach
+
+/// What makes a model.Run of the events a follower hands on: Go's Adapter,
+/// which drives a Viewer. It applies each event to its model and gives what
+/// it changed. A line that did not decode, a reply, and an event that
+/// changed nothing give nothing. It lives here, not in front/model, so the
+/// model reaches nothing under run/ through the content reader.
+///
+/// Go's Adapter calls its Viewer's Changed under its lock. Blood's gives the
+/// change back, and the front end reads the model through run until the
+/// next event. A front end that shares it between tasks holds it in a
+/// std.sync.Mutex, which stands for Go's lock and its Read.
+pub struct Adapter {
+    priv run: looprail.front.model.Run
+}
+
+/// An adapter with a model of its own, Go's Adapt.
+pub fn adapt() -> Adapter { Adapter { run: looprail.front.model.new() } }
+
+/// Applies one event of the run, as a follower's Event step holds it
+/// decoded, and gives what it changed in the model, None when it changed
+/// nothing or is no event.
+pub fn Adapter.event(mut a: Adapter, decoded: Result<looprail.protocol.events.Line, looprail.protocol.events.DecodeError>) -> Option<looprail.front.model.Change> {
+    let .Ok(line) = decoded else { return .None }
+    if line.direction != looprail.protocol.events.DIR_EVENT { return .None }
+    let c = a.run.apply(line.value)
+    if c.empty() { return .None }
+    .Some(c)
+}
+
+/// The model, as the events applied so far left it, Go's Read.
+pub fn Adapter.run(a: Adapter) -> view looprail.front.model.Run from { a } { a.run }

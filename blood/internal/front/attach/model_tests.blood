@@ -1,0 +1,37 @@
+namespace looprail.front.attach
+
+// Go's TestTheAdapterHandsOnEachChange. The adapter applies each event and
+// gives the change, and the model it changed, and nothing for a line that
+// did not decode or a reply. Go's also checks the adapter passes its front
+// end the mode, the reply and the reader: here the follower holds them.
+test "the adapter hands on each change" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(looprail.gostd.join(dir, looprail.run.rundir.EVENTS_FILE), "")?
+        let f = attach(dir, "test")?
+        let handed = f.mode() == "test" && f.dir() == dir && f.reader().dir() == looprail.front.content.open(dir).dir()
+        f.close()
+        assert handed
+        let a = adapt()
+        let changes: Vec<looprail.front.model.Change> = []
+        let steps: Vec<u64> = []
+        let raws: Vec<str> = [
+            "{\"event\":\"step\",\"step\":\"code\",\"status\":\"running\",\"loops\":1}",
+            "{\"answer\":\"q1\",\"text\":\"go on\"}",
+            "not json",
+            "{\"event\":\"step\",\"step\":\"check\",\"status\":\"pending\",\"loops\":0}",
+        ]
+        for raw in raws {
+            let decoded = try looprail.protocol.events.decode(raw)
+            if a.event(decoded) is .Some(c) {
+                changes.push(c)
+                steps.push(a.run().steps.len())
+            }
+        }
+        assert changes.len() == 2 && changes[1].steps[0] == "check" && steps[0] == 1 && steps[1] == 2
+        let code = a.run().step("code")
+        assert code is .Some(s) && s.status == looprail.front.model.RUNNING
+    }
+}
