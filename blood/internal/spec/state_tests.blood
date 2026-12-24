@@ -192,16 +192,6 @@ priv fn update_file() -> str {
     UPDATE_FILE_TEXT.replace("VERSION", "${c.major}.${c.minor}.${c.patch}")
 }
 
-/// The outputs the ask step of updateFile has of its kind, a human step's
-/// answer, which batch B6's human_outputs gives.
-priv fn ask_answer() -> Map<str, Map<str, Declaration>> {
-    let out = Map.new<str, Map<str, Declaration>>()
-    let ask = Map.new<str, Declaration>()
-    ask.insert("answer", type_decl("string"))
-    out.insert("ask", ask)
-    out
-}
-
 /// A value of the state as text, each kind named, an object's fields
 /// sorted, so two values compare as Go's reflect.DeepEqual compares them.
 fn b4_value_text(v: looprail.spec.schema.Value) -> str {
@@ -440,9 +430,9 @@ test "a list from a looprail's state knows its items" {
         let _ = parse_at(parent_text, dir, false)?
         let children = Map.new<str, File>()
         children.insert("child", child)
-        let (_, errs) = b4_check_with(parent_text, false, b4_none(), children, dir)
+        let (_, errs) = b4_check_with(parent_text, false, children, dir)
         std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
-        let (_, bad) = b4_check_with(parent_text.replace("each.message", "each.nope"), false, b4_none(), children, dir)
+        let (_, bad) = b4_check_with(parent_text.replace("each.message", "each.nope"), false, children, dir)
         let bad_text = Errors { items: bad }.text()
         std.test.assert_msg(bad_text.contains("the items have no field \"nope\" (they have file, message)"), bad_text)
     }
@@ -486,26 +476,17 @@ priv fn updates_differ(f: File) -> str {
 }
 
 /// Go's TestStateUpdateLoads: each step lists its updates in the order they
-/// apply, and a state_update's reference is none of the step's. The whole
-/// load needs the agent (B5) and the human step's answer (B6).
+/// apply, and a state_update's reference is none of the step's.
 test "a state_update lists its changes in the order they apply" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = b4_dir(tmp)?
-        let (f, errs) = b4_check(update_file(), false, ask_answer(), dir)
-        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
+        let f = parse_at(update_file(), dir, false)?
         let differ = updates_differ(f)
         std.test.assert_msg(differ == "", differ)
         let .Some(ask) = f.step_index("ask") else { std.test.fail_msg("no step ask"); return }
         assert f.steps[ask].refs().is_empty()
-        if b4_landed(["B5", "B6"]) {
-            let whole = parse_at(update_file(), dir, false)?
-            let wd = updates_differ(whole)
-            std.test.assert_msg(wd == "", wd)
-            let .Some(a) = whole.step_index("ask") else { std.test.fail_msg("no step ask"); return }
-            assert whole.steps[a].refs().is_empty()
-        }
     }
 }
 
@@ -517,9 +498,8 @@ test "a state_update loads from JSON" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = b4_dir(tmp)?
         let json = json_form(update_file())?
-        let (from_toml, _) = b4_check(update_file(), false, ask_answer(), dir)
-        let (from_json, errs) = b4_check(json, true, ask_answer(), dir)
-        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
+        let from_toml = parse_at(update_file(), dir, false)?
+        let from_json = parse_at(json, dir, true)?
         for s in from_toml.steps {
             let .Some(i) = from_json.step_index(s.name) else { std.test.fail_msg("no step ${s.name}"); return }
             assert from_json.steps[i].updates == s.updates
@@ -528,14 +508,6 @@ test "a state_update loads from JSON" {
         assert bad != json
         let errs = errors_of(parse_at(bad, dir, true))
         std.test.assert_msg(b4_has(errs, "step.ask.state_update.put", "state-update-key", ""), "JSON with put: ${Errors { items: errs }.text()}, want state-update-key")
-        if b4_landed(["B5", "B6"]) {
-            let whole_toml = parse_at(update_file(), dir, false)?
-            let whole_json = parse_at(json, dir, true)?
-            for s in whole_toml.steps {
-                let .Some(i) = whole_json.step_index(s.name) else { std.test.fail_msg("no step ${s.name}"); return }
-                assert whole_json.steps[i].updates == s.updates
-            }
-        }
     }
 }
 
@@ -550,8 +522,7 @@ priv fn swapped(from: str, to: str) -> str {
 }
 
 /// Go's TestStateUpdateRules: each rule of a state_update, and of an outputs
-/// reference anywhere else. Each case runs through b4_check, and through
-/// the whole load once B5 and B6 have landed.
+/// reference anywhere else.
 test "the rules of a state_update" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
@@ -590,15 +561,9 @@ test "the rules of a state_update" {
         ]
         let wrong: Vec<str> = []
         for c in cases {
-            let (_, errs) = b4_check(c.1, false, ask_answer(), dir)
+            let errs = errors_of(parse_at(c.1, dir, false))
             if !b4_has(errs, c.2, c.3, c.4) {
                 wrong.push("${c.0}: errors\n${Errors { items: errs }.text()}\nwant ${c.2} (${c.3}): ${c.4}")
-            }
-            if b4_landed(["B5", "B6"]) {
-                let errs = errors_of(parse_at(c.1, dir, false))
-                if !b4_has(errs, c.2, c.3, c.4) {
-                    wrong.push("${c.0}: errors\n${Errors { items: errs }.text()}\nwant ${c.2} (${c.3}): ${c.4}")
-                }
             }
         }
         std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
@@ -700,7 +665,7 @@ test "a looprail step's state_update takes its looprail's outputs" {
         let loads = "$head{ set = { failures = \"{{ outputs.failures }}\", count = \"{{ outputs.count }}\" }, append = [{ failures = \"{{ outputs.failures }}\" }] }\n"
         let unloaded = parse_at(loads, dir, false)?
         assert unloaded.steps[0].updates == want
-        let (loaded, lerrs) = b4_check_with(loads, false, b4_none(), children, dir)
+        let (loaded, lerrs) = b4_check_with(loads, false, children, dir)
         std.test.assert_msg(lerrs.is_empty(), Errors { items: lerrs }.text())
         assert loaded.steps[0].updates == want
         let cases: Vec<(str, str, str, str, str)> = [
@@ -709,7 +674,7 @@ test "a looprail step's state_update takes its looprail's outputs" {
             ("a scalar to items", "{ append = [{ failures = \"{{ outputs.count }}\" }] }", "step.child.state_update.append[0].failures", "state-update-append-items", "outputs.count is a whole number"),
         ]
         for k in cases {
-            let (_, errs) = b4_check_with("$head${k.1}\n", false, b4_none(), children, dir)
+            let (_, errs) = b4_check_with("$head${k.1}\n", false, children, dir)
             std.test.assert_msg(b4_has(errs, k.2, k.3, k.4), "${k.0}: errors\n${Errors { items: errs }.text()}\nwant ${k.2} (${k.3}): ${k.4}")
         }
     }
@@ -722,8 +687,7 @@ test "an update applies an output's value to the state" {
         let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = b4_dir(tmp)?
-        let (f, errs) = b4_check(update_file(), false, ask_answer(), dir)
-        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
+        let f = parse_at(update_file(), dir, false)?
         let .Some(t) = f.step_index("tally") else { std.test.fail_msg("no step tally"); return }
         let .Some(a) = f.step_index("ask") else { std.test.fail_msg("no step ask"); return }
         let tally = f.steps[t].updates.clone()

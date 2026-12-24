@@ -1,0 +1,235 @@
+namespace looprail.spec
+
+// The tests of Go's human_test.go. A looprail step's outputs come from the
+// looprail it runs, which batch B8's load_runs loads: until it lands,
+// b4_check_with of refs_tests.blood gives them as load_runs will.
+
+/// The top of each file the tests load, Go's humanTop.
+const HUMAN_TOP: str = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n"
+
+/// The index of the step of the name, which the file must have.
+priv fn human_step(f: File, name: str) -> u64 {
+    f.step_index(name) ?? f.steps.len()
+}
+
+/// The schema of a declaration as Go's json.Marshal of its table writes it,
+/// its keys sorted.
+priv fn human_schema(d: Option<Declaration>) -> str {
+    let .Some(x) = d else { return "none" }
+    let .Some(s) = x.schema else { return "no schema" }
+    looprail.spec.schema.json_text(.Object(s.table().to_owned()))
+}
+
+/// The schema of the output of the step of the name, as human_schema
+/// writes it.
+priv fn human_out(f: File, step: str, output: str) -> str {
+    let outs = f.steps[human_step(f, step)].out.clone() ?? Map.new<str, Declaration>()
+    human_schema(outs.lookup(output))
+}
+
+/// answer's schema follows the input: a string with none, a boolean for a
+/// confirm, an enum of written strings, an object for written objects, the
+/// items of a referenced list, the list of those for a multi_choice, and a
+/// form's schema with one output per field.
+test "a human step's outputs follow its input" {
+    provide { std.sys.Host, GoCheck } {
+        let text = std.text.join([HUMAN_TOP, r#"
+[state.tickets]
+description = "The tickets."
+default = []
+schema = { type = "array", items = { type = "object", required = ["id"], properties = { id = { type = "string" }, number = { type = "integer" } } } }
+
+[[step.plain]]
+kind = "human"
+description = "Asks."
+ask = "Why?"
+
+[[step.ok]]
+kind = "human"
+description = "Confirms."
+ask = "Ship?"
+input = { kind = "confirm" }
+
+[[step.channel]]
+kind = "human"
+description = "Picks a channel."
+ask = "Which?"
+input = { kind = "choice", options = ["stable", "beta"] }
+
+[[step.object]]
+kind = "human"
+description = "Picks an object."
+ask = "Which?"
+input = { kind = "choice", options = [{ id = "a" }] }
+
+[[step.pick]]
+kind = "human"
+description = "Picks tickets from the state."
+ask = "Which?"
+input = { kind = "multi_choice", options = "{{ state.tickets }}" }
+
+[[step.again]]
+kind = "human"
+description = "Picks from the picks."
+needs = ["pick"]
+ask = "Which of those?"
+input = { kind = "choice", options = "{{ steps.pick.outputs.answer }}" }
+
+[[step.work]]
+kind = "shell"
+description = "Works on one."
+needs = ["again", "pick"]
+for_each = "{{ steps.pick.outputs.answer }}"
+run = ["echo {{ each.number }}"]
+
+[[step.plan]]
+kind = "human"
+description = "Fills a form."
+ask = "How?"
+input = { kind = "form", schema = { type = "object", properties = { version = { type = "string", title = "Version", default = "1.0.0" }, notify = { type = "boolean" } } } }
+"#], "")
+        let f = parse_at(text, ".", false)?
+        let got: Vec<str> = []
+        let want: Vec<str> = []
+        for c in [
+            ("plain", "answer", r#"{"type":"string"}"#),
+            ("ok", "answer", r#"{"type":"boolean"}"#),
+            ("channel", "answer", r#"{"enum":["stable","beta"],"type":"string"}"#),
+            ("object", "answer", r#"{"type":"object"}"#),
+            ("pick", "answer", r#"{"items":{"properties":{"id":{"type":"string"},"number":{"type":"integer"}},"required":["id"],"type":"object"},"type":"array"}"#),
+            ("again", "answer", r#"{"properties":{"id":{"type":"string"},"number":{"type":"integer"}},"required":["id"],"type":"object"}"#),
+            ("plan", "version", r#"{"type":"string"}"#),
+            ("plan", "notify", r#"{"type":"boolean"}"#),
+            ("plan", "answer", r#"{"properties":{"notify":{"type":"boolean"},"version":{"type":"string"}},"type":"object"}"#),
+        ] {
+            got.push("${c.0}.${c.1} ${human_out(f, c.0, c.1)}")
+            want.push("${c.0}.${c.1} ${c.2}")
+        }
+        std.test.assert_msg(got == want, std.text.join(got, "\n"))
+        let plan = f.steps[human_step(f, "plan")].input.clone() ?? HumanInput {}
+        let order = plan.schema_json ?? ""
+        let version = (try order.find("\"version\"")).ok() ?? 0
+        let notify = (try order.find("\"notify\"")).ok() ?? 0
+        std.test.assert_msg(version < notify, "the form's fields are not in the file's order: $order")
+    }
+}
+
+/// options that reference no list, or a list whose items cannot be options,
+/// fail at load; options from a looprail step are checked once its looprail
+/// loads, and give answer their items. The looprail step's outputs come from
+/// b4_check_with until batch B8's load_runs lands, and then from a whole load
+/// too.
+test "a human step's options reference a list" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-human")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let list = "\n[[step.list]]\nkind = \"shell\"\ndescription = \"Lists.\"\nrun = [\"true\"]\n\n[step.list.outputs]\nname = { description = \"A name.\", schema = { type = \"string\" } }\nnames = { description = \"The names.\", schema = { type = \"array\", items = { type = \"object\", properties = { label = { type = \"string\" } } } } }\n"
+        let pick = "\n[[step.pick]]\nkind = \"human\"\ndescription = \"Picks.\"\nneeds = [\"list\"]\nask = \"Which?\"\n"
+        let wrong: Vec<str> = []
+        for c in [
+            ("{{ steps.list.outputs.name }}", "{{ steps.list.outputs.name }} is not an array"),
+            ("{{ steps.list.outputs.names }}", "holds objects with no id property"),
+            ("{{ steps.list.outputs.nope }}", "step \"list\" has no output \"nope\""),
+            ("pick {{ steps.list.outputs.names }}", "must be a list, or one reference to a list"),
+        ] {
+            let text = "$HUMAN_TOP$list${pick}input = { kind = \"multi_choice\", options = \"${c.0}\" }\n"
+            let got = errors_text(parse_at(text, dir, false))
+            if !got.contains(c.1) {
+                wrong.push("${c.0}: ${go_quote(got)}, want ${go_quote(c.1)}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+
+        let parent = std.text.join([HUMAN_TOP, r#"
+[[step.child]]
+kind = "looprail"
+description = "Lists in a child."
+looprail = "child.toml"
+
+[[step.pick]]
+kind = "human"
+description = "Picks."
+needs = ["child"]
+ask = "Which?"
+input = { kind = "multi_choice", options = "{{ steps.child.outputs.items }}" }
+
+[[step.use]]
+kind = "shell"
+description = "Uses one."
+needs = ["pick"]
+for_each = "{{ steps.pick.outputs.answer }}"
+run = ["echo {{ each.size }}"]
+"#], "")
+        let child = std.text.join([HUMAN_TOP, r#"
+[[step.list]]
+kind = "shell"
+description = "Lists."
+run = ["true"]
+
+[step.list.outputs]
+items = { description = "The items.", schema = { type = "array", items = { type = "object", required = ["id"], properties = { id = { type = "string" }, size = { type = "integer" } } } } }
+
+[outputs.items]
+description = "The items."
+from = "{{ steps.list.outputs.items }}"
+"#], "")
+        let children = Map.new<str, File>()
+        children.insert("child", parse_at(child, dir, false)?)
+        let (f, errs) = b4_check_with(parent, false, children, dir)
+        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
+        let got = human_out(f, "pick", "answer")
+        std.test.assert_msg(got.contains(r#""size":{"type":"integer"}"#), "pick's answer is $got once the child loaded")
+        // a step that uses pick's answer is checked again against the items
+        // the child gives it.
+        let typo = parent.replace("each.size", "each.sizee")
+        let (_, bad) = b4_check_with(typo, false, children, dir)
+        let bad_text = Errors { items: bad }.text()
+        std.test.assert_msg(bad_text.contains("sizee"), "a typo in each over pick's answer: $bad_text, want an error naming sizee")
+    }
+}
+
+/// The options of a choice parse as Go's ParseOptions reads them: the error
+/// of the first option that fails, counted from 1, and none for an empty
+/// list.
+test "options parse as Go's ParseOptions reads them" {
+    let id: toml.Value = .Table([toml.Entry { key: "id", value: .Str("a") }])
+    let picked: toml.Value = .Table([toml.Entry { key: "id", value: .Str("b") }, toml.Entry { key: "selected", value: .Bool(true) }])
+    let picked_too: toml.Value = .Table([toml.Entry { key: "id", value: .Str("c") }, toml.Entry { key: "selected", value: .Bool(true) }])
+    let long_s = ""
+    std.text.push_scalar(mut long_s, 0x17F)
+    let stop = "${long_s}TOP"
+    let nbsp = ""
+    std.text.push_scalar(mut nbsp, 0xA0)
+    let cases: Vec<(str, Vec<toml.Value>, str)> = [
+        ("choice", [], ""),
+        ("choice", [.Str("a"), .Str("b")], ""),
+        ("choice", [.Str("a"), id.clone()], "option 2 is not of the shape of the first; a list of options is all strings or all objects"),
+        ("choice", [id.clone(), .Str("a")], "option 2 is not of the shape of the first; a list of options is all strings or all objects"),
+        ("choice", [.Int(1)], "option 1 is neither a string nor an object"),
+        ("choice", [.Str("x"), .Str(stop.clone())], "option 2 has the id \"$stop\", which ends the run when it is answered"),
+        ("choice", [.Str(" a")], "option 1 has the id \" a\", which has spaces around it"),
+        ("choice", [.Str(nbsp)], "option 1 has a blank id"),
+        ("choice", [.Str("a"), .Str("a")], "option 2 has the id \"a\", which is listed twice"),
+        ("choice", [picked.clone(), picked_too.clone()], "option 2 is selected, and so is another; a choice has at most one option selected"),
+        ("multi_choice", [picked.clone(), picked_too.clone()], ""),
+        ("choice", [.Table([toml.Entry { key: "label", value: .Str("x") }])], "option 1 has no id"),
+        ("choice", [.Table([toml.Entry { key: "id", value: .Int(1) }])], "option 1 has an id that is no string"),
+        ("choice", [.Table([toml.Entry { key: "id", value: .Str("a") }, toml.Entry { key: "group", value: .Bool(true) }])], "option 1 has a group that is no string"),
+        ("choice", [.Table([toml.Entry { key: "id", value: .Str("a") }, toml.Entry { key: "selected", value: .Str("y") }])], "option 1 has a selected that is no boolean"),
+    ]
+    let got: Vec<str> = []
+    let want: Vec<str> = []
+    for c in cases {
+        let r = try parse_options(c.0, c.1)
+        let text = match r {
+            .Ok(_) => "",
+            .Err(e) => e.text(),
+        }
+        got.push(text)
+        want.push(c.2.clone())
+    }
+    std.test.assert_msg(got == want, std.text.join(got, "\n"))
+    let opts = (try parse_options("choice", [picked.clone()])).ok() ?? []
+    assert opts.len() == 1 && opts[0].id == "b" && opts[0].selected
+}

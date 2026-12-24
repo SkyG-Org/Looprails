@@ -36,9 +36,8 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
         ]),
         // B4, references and the state.
         ("B4", [
-            // A reference to the outputs of a human, wait or looprail step
-            // reads the outputs B6's human_outputs and WaitUntil.decode and
-            // B8's load_runs give.
+            // A reference to the outputs of a looprail step reads the
+            // outputs B8's load_runs gives.
             "no-such-output",
         ]),
         // B5, agents, decision models and MCP servers. The rules left are
@@ -50,29 +49,6 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
         ]),
         // B6, human and wait steps.
         ("B6", [
-            "human-attachments",
-            "human-default",
-            "human-form",
-            "human-input",
-            "human-option",
-            "human-options-kind",
-            "human-options-ref",
-            "human-options-shape",
-            "wait-delete-file",
-            "wait-outputs",
-            "wait-until",
-            "wait-until-command",
-            "wait-until-file",
-            "wait-until-signal",
-            "api-method",
-            "wait-api-poll",
-            "wait-api-request",
-            "wait-api-status",
-            "wait-api-test",
-            "wait-api-test-json",
-            "wait-api-test-status",
-            "wait-api-unanswered",
-            "wait-until-api",
         ]),
         // B7, scripts.
         ("B7", [
@@ -107,27 +83,17 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
             // Go's Briefs adds the briefs of the looprails each step runs,
             // which B8's load_runs loads.
             "briefs",
-            // human_outputs, B6's, and B8's load_runs give what a human
-            // and looprail step's out holds.
+            // B8's load_runs gives what a looprail step's out holds.
             "steps.*.out",
         ]),
         // B4, references and the state.
         ("B4", [
-            // B6's wait_refs adds a wait step's references to what these
-            // list, and file_json writes them once it has.
-            "steps.*.refs",
-            "steps.*.env_refs",
         ]),
         // B5, agents, decision models and MCP servers.
         ("B5", [
         ]),
         // B6, human and wait steps.
         ("B6", [
-            "steps.*.until",
-            "steps.*.input.written",
-            "steps.*.input.options_ref",
-            "steps.*.input.schema_json",
-            "steps.*.input.paths_t",
         ]),
         // B7, scripts.
         ("B7", [
@@ -148,17 +114,17 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
 priv fn compared_at_least() -> Vec<(str, u64)> {
     [
         // B2b, decoding.
-        ("B2b", 684),
+        ("B2b", 731),
         // B3, steps, the graph and [config].
-        ("B3", 684),
+        ("B3", 731),
         // B4, references and the state.
-        ("B4", 684),
+        ("B4", 731),
         // B5, agents, decision models and MCP servers.
-        ("B5", 684),
+        ("B5", 731),
         // B6, human and wait steps.
-        ("B6", 0),
+        ("B6", 731),
         // B7, scripts.
-        ("B7", 684),
+        ("B7", 731),
         // B8, runs and the API after loading.
         ("B8", 0),
     ]
@@ -562,6 +528,7 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
             x.put("kind", js(m.of(h.kind)))
             x.put("options", jvalue(h.options))
             x.put("schema", jvalue_map(h.schema, m))
+            jinput_b6(h, m, mut x)
             x.done()
         }
         .None => "null",
@@ -645,6 +612,119 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.put("url", js(m.of(s.url)))
     o.put("when", js(m.of(s.when)))
     jstep_b4(s, m, mut o)
+    o.put("until", juntil(s.until, m))
+    let refs: Vec<str> = []
+    for r in s.refs() {
+        refs.push(r.text())
+    }
+    o.put("refs", jstrs(refs, m))
+    o.put("env_refs", jstrs(s.env_refs, m))
+    o.done()
+}
+
+/// What batch B6 fills in a human step's input: its written options, the
+/// list its options reference, its form's schema as JSON, the bytes Go's
+/// json.RawMessage dumps, and its attachments' paths.
+priv fn jinput_b6(h: HumanInput, m: Marks, mut x: Obj) {
+    x.put("options_ref", match h.options_ref {
+        .Some(r) => js(m.of(r.text())),
+        .None => "null",
+    })
+    let paths: Vec<str> = []
+    for t in h.paths_t {
+        paths.push(jtemplate(t, m))
+    }
+    x.put("paths_t", jlist(paths))
+    let bytes: Vec<str> = []
+    if h.schema_json is .Some(text) {
+        let b = std.bytes.of_str(text)
+        for i in 0..b.len() {
+            bytes.push("${b[i]}")
+        }
+    }
+    x.put("schema_json", jlist(bytes))
+    let written: Vec<str> = []
+    for o in h.written {
+        let y = Obj {}
+        y.put("description", js(m.of(o.description)))
+        y.put("group", js(m.of(o.group)))
+        y.put("id", js(m.of(o.id)))
+        y.put("label", js(m.of(o.label)))
+        y.put("selected", jbool(o.selected))
+        y.put("value", jvalue(o.value))
+        written.push(y.done())
+    }
+    x.put("written", jlist(written))
+}
+
+priv fn jints(items: Option<Vec<i64>>) -> str {
+    let out: Vec<str> = []
+    for n in items ?? [] {
+        out.push("$n")
+    }
+    jlist(out)
+}
+
+/// A test of until.api, done or fail.
+priv fn jwait_test(t: Option<WaitTest>, m: Marks) -> str {
+    let .Some(x) = t else { return "null" }
+    let values: Vec<str> = []
+    for v in x.in ?? [] {
+        values.push(toml.encode_json(v, false))
+    }
+    let o = Obj {}
+    o.put("in", jlist(values))
+    o.put("json", js(m.of(x.json)))
+    o.put("status", jints(x.status))
+    o.done()
+}
+
+/// A wait step's until, which batch B6 fills.
+priv fn juntil(u: Option<WaitUntil>, m: Marks) -> str {
+    let .Some(x) = u else { return "null" }
+    let o = Obj {}
+    o.put("api", match x.api {
+        .Some(a) => {
+            let y = Obj {}
+            y.put("body", jvalue(a.body))
+            y.put("done", jwait_test(a.done, m))
+            y.put("fail", jwait_test(a.fail, m))
+            y.put("fail_status", jints(a.fail_status))
+            y.put("headers", jtext_map(a.headers, m))
+            let headers_t = Obj {}
+            for k in a.headers_t.keys_view() {
+                if a.headers_t.get_view(k) is .Some(t) {
+                    headers_t.put(m.of(k), jtemplate(t.to_owned(), m))
+                }
+            }
+            y.put("headers_t", headers_t.done())
+            y.put("max_unanswered", "${a.max_unanswered}")
+            y.put("method", js(m.of(a.method)))
+            y.put("poll", js(m.of(a.poll)))
+            y.put("url", js(m.of(a.url)))
+            y.put("urlt", jtemplate(a.url_t, m))
+            y.put("wait_status", jints(a.wait_status))
+            y.done()
+        }
+        .None => "null",
+    })
+    o.put("command", jopt_strs(x.command, m))
+    let commands: Vec<str> = []
+    for t in x.commands {
+        commands.push(jtemplate(t, m))
+    }
+    o.put("commands", jlist(commands))
+    o.put("file", match x.file {
+        .Some(wf) => {
+            let y = Obj {}
+            y.put("delete_file", jopt_strs(wf.delete_file, m))
+            y.put("path", js(m.of(wf.path)))
+            y.put("path_t", jtemplate(wf.path_t, m))
+            y.done()
+        }
+        .None => "null",
+    })
+    o.put("signal", jopt_bool(x.signal))
     o.done()
 }
 

@@ -8,7 +8,7 @@ namespace looprail.spec
 /// Whether the batch of the spec's port has landed, so a case that needs
 /// what it fills runs. A batch adds itself here.
 priv fn servers_landed(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3", "B4", "B5", "B7"].to_vec().contains(batch)
+    ["B1", "B2a", "B2b", "B3", "B4", "B5", "B6", "B7"].to_vec().contains(batch)
 }
 
 priv const MS_TOP: str = "[metadata]\nspec_version = \"1.2.6\"\nname = \"t\"\n"

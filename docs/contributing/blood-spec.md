@@ -102,7 +102,7 @@ Batch B3's files differ from Go's as follows. Only the bounded read of a brief c
 - A duration is an `i64` of nanoseconds, as Go's `time.Duration` is. `parse_limit` and `parse_kind_limit` fail with a `LimitError` that holds Go's text.
 - `File.agent_limit_key` gives "" and `File.decision_limit_keys` skips a row for a pin out of range, where Go would index past the list. Go's `Step.DecisionLimitKeys` reads its step's pointer: Blood's takes the `File`, which finds the model by name.
 
-B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `briefs` waits for B8, since Go's `Briefs` adds the briefs of the looprails a file runs. `steps.*.out` waits for B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. A batch that fills one deletes its line from B3's block.
+B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `briefs` waits for B8, since Go's `Briefs` adds the briefs of the looprails a file runs. `steps.*.out` waits for B8's `load_runs`, which gives a looprail step's outputs. A batch that fills one deletes its line from B3's block.
 
 ### Scripts
 
@@ -126,7 +126,19 @@ Each test that loads a file provides `GoCheck` of `script_tests.blood`, which an
 - A value `change_state` refuses to append is shown as `spec/schema` writes JSON, where Go's `show` quotes a string as `strconv.Quote` does.
 - `item_shape` keeps the shape of each link of a chain of for_each steps in `Validator.shapes`, so it walks a chain once. Go's `itemShape` walks it again from each step, which grows with the square of its length.
 
-B4's blocks of `ground_tests.blood` keep what waits for other batches. `no-such-output` reads the outputs of human, wait and looprail steps, which B6 and B8 give. `steps.*.refs` and `steps.*.env_refs` wait for B6's `wait_refs`, which adds a wait step's references. A batch that fills one deletes its line from B4's block.
+B4's blocks of `ground_tests.blood` keep what waits for other batches. `no-such-output` reads the outputs of looprail steps, which B8 gives. A batch that fills one deletes its line from B4's block.
+
+### Human and wait steps
+
+Batch B6's checks give Go's errors, with Go's texts, in Go's order, on every case of the ground truth and on 12,933 generated files, 1,628 of which load. These differ, by the owner's decisions:
+
+- A date default of a human step reaches `askhuman` as its text, so `human-default` shows `"1979-05-27"` where Go shows the time with the host's zone, `"1979-05-27T00:00:00-05:00"`. The model's `input.default` differs the same way.
+- `input.schema_json` is written by `spec/schema`'s JSON writer, which leaves HTML alone. Go's `json.Marshal` writes `<`, `>` and `&` as `\u003c`, `\u003e` and `\u0026`.
+- A list under `until` written as an array of tables, such as `[[step.w.until.command]]`, is read as the list it is. BurntSushi hands Go a `[]map[string]any`, which `until`'s decoder calls `a list, not a list`. `toml.Value` has one kind of list, so the two cannot be told apart.
+- A form's `pattern` that the vendored `regex` refuses breaks `human-form` with that library's reason, as `schema-pattern` does.
+- A form with no `schema` breaks `human-form`, and one whose `schema` is no table, such as `true` or `[1]`, breaks `toml-type`. Go's loader panics on both, in `humanOutputs`, once the graph holds.
+
+`until.api.poll` takes what Go's does: what `parse_duration` reads, at least `MIN_POLL`, one second, so a looprail cannot poll faster than Go lets it. `wait_tests.blood` holds that, and loads waits of 8,000 keys, which each table's sort keeps linear. Reading a table of many inline tables, such as a form's properties, grows with the square of their number in `tomldoc.parse` and `decode`, batches B2a's and B2b's: 8,000 properties take about 30 seconds.
 
 ## The differential test
 
@@ -149,6 +161,8 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - `unsupported closure: a closure is second-class` at a call of a function means a local of the same name, such as `let load = …`, hides the function: rename the local.
 - A package whose `package.blood` declares no `ffi` cannot `provide { std.os.Libc }`, so the spec's tests cannot start the real script worker. They answer `Check` with Go's answers.
 - `LenderKilled` at a `Map.insert` of `x.to_owned()`, where `x` is a view `get_view` gave, means the key moved while the view lived: take the value with `get_cloned`.
+- `.None has no expected type` in a `match` arm whose other arm gives an `Option`: give the `let` its type, as `let d: Option<Declaration> = match …`.
+- A step's input or until is changed on a copy: take `f.steps[i].input.clone()`, change it, and write it back with `f.steps[i].input = .Some(h)`. A hook such as `Validator.template` that takes `mut f` sees the step as it was last written back.
 - `unbound_name: std.buf` means `buf<T>`, the type of `std.json.Value`'s keys and items, is a prelude name: write `buf<str>`.
 - `convention_mismatch: takes argument 2 by move` on `m.insert(KEY, v)` counts the map as argument 1: a `const` key, or one a `for` over `keys_view` gives, needs `.clone()`.
 - `x.field ?? fallback` on a local's `Option` field is a view of the local, which `view_escapes` refuses to return: write `x.field.clone() ?? fallback`.
@@ -158,7 +172,7 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - Tests that need another batch's part, such as an agent's rules, run under `batch_ported` of `decode_tests.blood`, which the other test files of the package call too.
 - `std.Vec.take` needs `std.Default` of the element. A stack of structs pops with `stack.pop() ?? fallback` instead.
 - A trait method on a generic parameter, as `r.resolve(x)` for `R: looprail.spec.tmpl.Resolver`, is refused as `dot_call` outside the trait's namespace: write `looprail.spec.tmpl.Resolver.resolve(r, x)`.
-- `b4_check` in `refs_tests.blood` runs validate's checks with the outputs B6 will give a human step, and the looprails B8 will load. `b4_landed` switches on the whole loads of B4's tests as those batches land.
+- `b4_check_with` in `refs_tests.blood` runs validate's checks with the looprails B8 will load. `b4_landed` switches on the whole loads of B4's tests as B8 lands.
 
 ## The rules whose text is ours
 

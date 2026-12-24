@@ -1,0 +1,184 @@
+namespace looprail.spec
+
+// The tests of human and wait steps that Go has no test of its own for. Go
+// tests the wait rules only through the spec's examples, which the
+// differential test of ground_tests.blood loads. These hold what an author
+// cannot be allowed to break: an api wait polls no faster than Go lets it,
+// and a hostile file fails with a rule, in time that grows with its size.
+
+/// The top of each file the tests load.
+priv const WAIT_TOP: str = "[metadata]\nspec_version = \"1.2.8\"\nname = \"w\"\n"
+
+/// A wait step on until.api, with the fields of api added to its table.
+priv fn api_wait(api: str) -> str {
+    "$WAIT_TOP\n[[step.w]]\nkind = \"wait\"\ndescription = \"Waits.\"\nuntil = { api = { url = \"https://ci.example.com/b\", wait_status = [404], fail_status = [], $api } }\n"
+}
+
+/// The errors of loading text, each as its field, its rule and its message.
+priv fn wait_errors(text: str) -> Vec<str> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let out: Vec<str> = []
+    for e in errors_of(parse_at(text, ".", false)) {
+        out.push("${e.field} ${e.rule}: ${e.msg}")
+    }
+    out
+}
+
+/// until.api polls at least a second apart, as Go's MinPoll has it, with 30s
+/// when poll is left out; a poll that is no duration, as Go's parseDuration
+/// reads one, fails the file. The messages are Go's.
+test "an api wait polls no faster than once a second" {
+    provide { std.sys.Host, GoCheck } {
+        let cases: Vec<(str, Vec<str>)> = [
+            ("poll = \"1s\"", []),
+            ("poll = \"1000ms\"", []),
+            ("poll = \"2m\"", []),
+            ("poll = \"999ms\"", ["step.w.until.api.poll wait-api-poll: \"999ms\" is under 1s"]),
+            ("poll = \"1s500ms\"", []),
+            ("poll = \"1000000000ns\"", []),
+            ("poll = \"999999999ns\"", ["step.w.until.api.poll wait-api-poll: \"999999999ns\" is under 1s"]),
+            ("poll = \"0.001s\"", ["step.w.until.api.poll wait-api-poll: \"0.001s\" is under 1s"]),
+            ("poll = \"0.5s\"", ["step.w.until.api.poll wait-api-poll: \"0.5s\" is under 1s"]),
+            ("poll = \"0s\"", ["step.w.until.api.poll wait-api-poll: \"0s\" is not a duration such as \"30s\""]),
+            ("poll = \"-5s\"", ["step.w.until.api.poll wait-api-poll: \"-5s\" is not a duration such as \"30s\""]),
+            ("poll = \"+2s\"", ["step.w.until.api.poll wait-api-poll: \"+2s\" is not a duration such as \"30s\""]),
+            ("poll = \"9999999999h\"", ["step.w.until.api.poll wait-api-poll: \"9999999999h\" is not a duration such as \"30s\""]),
+            ("poll = \"\"", ["step.w.until.api.poll wait-api-poll: \"\" is not a duration such as \"30s\""]),
+            ("poll = \"soon\"", ["step.w.until.api.poll wait-api-poll: \"soon\" is not a duration such as \"30s\""]),
+            ("poll = 5", ["step.w.until.api.poll wait-api-poll: is an integer, not a duration such as \"30s\""]),
+            ("max_unanswered = 0", ["step.w.until.api.max_unanswered wait-api-unanswered: is 0; it is at least 1"]),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let got = wait_errors(api_wait(c.0))
+            if got != c.1 {
+                wrong.push("${c.0}: [${std.text.join(got, "; ")}], want [${std.text.join(c.1, "; ")}]")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        let f = parse_at(api_wait("poll = \"1s\", max_unanswered = 2"), ".", false)?
+        let a = (f.steps[0].until ?? WaitUntil {}).api ?? WaitAPI {}
+        assert a.poll_every() == MIN_POLL && a.unanswered() == 2
+        let d = parse_at(api_wait("method = \"GET\""), ".", false)?
+        let b = (d.steps[0].until ?? WaitUntil {}).api ?? WaitAPI {}
+        assert b.poll_every() == DEFAULT_POLL && b.unanswered() == DEFAULT_MAX_UNANSWERED
+    }
+}
+
+/// n TOML pairs of the form k<i> = value, joined by commas.
+priv fn many_pairs(n: u64, value: str) -> str {
+    let parts: Vec<str> = []
+    for i in 0..n {
+        parts.push("k$i = $value")
+    }
+    std.text.join(parts, ", ")
+}
+
+/// A wait's until, its file's table and its api's headers, each with
+/// thousands of keys, and a form's schema with a thousand properties, load
+/// with an error for each key that is wrong, as Go gives them: each table is
+/// sorted once, never scanned once per key. A form is held to fewer, as
+/// decoding a table of many inline tables grows faster than its size, as
+/// blood-spec.md says.
+@timeout(secs: 900)
+test "a wait or a form with many keys fails each key it should" {
+    provide { std.sys.Host, GoCheck } {
+        let n: u64 = 8000
+        let until = errors_of(parse_at("$WAIT_TOP\n[[step.w]]\nkind = \"wait\"\ndescription = \"Waits.\"\nuntil = { signal = true, ${many_pairs(n, "1")} }\n", ".", false))
+        assert until.len() == n && until[0].field == "step.w.until.k0" && until[0].rule == "wait-until"
+        let file = errors_of(parse_at("$WAIT_TOP\n[[step.w]]\nkind = \"wait\"\ndescription = \"Waits.\"\nuntil = { file = { path = \"done\", ${many_pairs(n, "1")} } }\n", ".", false))
+        assert file.len() == n && file[0].rule == "wait-until-file"
+        let headers = errors_of(parse_at(api_wait("headers = { ${many_pairs(n, "1")} }"), ".", false))
+        assert headers.len() == n && headers[0].field == "step.w.until.api.headers.k0" && headers[0].rule == "wait-api-request"
+        let props: Vec<str> = []
+        let n = n / 8
+        for i in 0..n {
+            props.push("p$i = { type = \"string\" }")
+        }
+        let form = parse_at("$WAIT_TOP\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"How?\"\ninput = { kind = \"form\", schema = { type = \"object\", properties = { ${std.text.join(props, ", ")} } } }\n", ".", false)?
+        let outs = form.steps[0].out.clone() ?? Map.new<str, Declaration>()
+        assert outs.len() == n + 1
+        let order = (form.steps[0].input ?? HumanInput {}).schema_json ?? ""
+        let first = (try order.find("\"p0\"")).ok() ?? order.len()
+        let last = (try order.find("\"p${n - 1}\"")).ok() ?? 0
+        std.test.assert_msg(first < last, "the form's fields are not in the file's order")
+    }
+}
+
+/// Many human steps whose options reference the answer of one before them
+/// get their answers in time that grows with their number, upstream first.
+@timeout(secs: 900)
+test "many human steps that pick from each other load" {
+    provide { std.sys.Host, GoCheck } {
+        let n: u64 = 3000
+        let text = "$WAIT_TOP\n[[step.root]]\nkind = \"human\"\ndescription = \"Picks.\"\nask = \"Which?\"\ninput = { kind = \"multi_choice\", options = [\"a\", \"b\"] }\n"
+        for i in 0..n {
+            text.push("\n[[step.s$i]]\nkind = \"human\"\ndescription = \"Picks.\"\nneeds = [\"root\"]\nask = \"Which?\"\ninput = { kind = \"choice\", options = \"{{ steps.root.outputs.answer }}\" }\n")
+        }
+        let f = parse_at(text, ".", false)?
+        let outs = f.steps[n].out.clone() ?? Map.new<str, Declaration>()
+        let answer = outs.lookup("answer") ?? Declaration {}
+        let schema = answer.schema ?? empty_schema()
+        let got = looprail.spec.schema.json_text(.Object(schema.table().to_owned()))
+        std.test.assert_msg(got == r#"{"enum":["a","b"],"type":"string"}"#, got)
+    }
+}
+
+/// A form's schema or a default that is hostile, nested near as deep as TOML
+/// and JSON let it, of the wrong types, or holding a value JSON cannot
+/// write, fails the file with a rule, where Go's loader panics on two such
+/// forms.
+test "a hostile form fails with a rule" {
+    provide { std.sys.Host, GoCheck } {
+        let ask = "$WAIT_TOP\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"How?\"\n"
+        let deep = ""
+        let close = ""
+        for _ in 0..50 {
+            deep.push("{ a = ")
+            close.push(" }")
+        }
+        let deep_json = ""
+        let close_json = ""
+        for _ in 0..100 {
+            deep_json.push("[")
+            close_json.push("]")
+        }
+        let cases: Vec<(str, bool, str)> = [
+            ("${ask}input = { kind = \"form\" }\n", false, "step.h.input.schema human-form: is required; a form needs a schema"),
+            ("${ask}input = { kind = \"form\", schema = { type = \"object\", properties = 1 } }\n", false, "step.h.input.schema human-form: keyword \"properties\" must be an object with at least one property"),
+            ("${ask}input = { kind = \"form\", schema = { type = \"object\", properties = { x = 1 } } }\n", false, "step.h.input.schema.properties.x human-form: must be an object"),
+            ("${ask}input = { kind = \"form\", schema = { type = \"object\", properties = { x = { type = \"number\", minimum = nan } } } }\n", false, "step.h.input.schema human-form: json: unsupported value: NaN"),
+            ("${ask}input = { kind = \"form\", schema = { type = \"object\", properties = { x = { type = \"string\", d = $deep 1$close } } } }\n", false, "step.h.input.schema.properties.x human-form: keyword \"d\" is outside the form subset"),
+            ("${ask}input = { kind = \"form\", schema = { type = \"object\", properties = { x = { type = \"string\" } }, d = $deep 1$close } }\n", false, "step.h.input.schema human-form: keyword \"d\" is outside the form subset"),
+            ("${ask}input = { kind = \"text\", default = $deep 1$close }\n", false, "step.h.input.default human-default: does not fit a text question: a text answer is a string"),
+            ("${ask}input = { kind = \"text\", default = nan }\n", false, "step.h.input.default human-default: does not fit a text question: a text answer is a string"),
+            ("{\"metadata\": {\"spec_version\": \"1.2.8\", \"name\": \"w\"}, \"step\": {\"h\": {\"kind\": \"human\", \"description\": \"Asks.\", \"ask\": \"How?\", \"input\": {\"kind\": \"form\", \"schema\": {\"type\": \"object\", \"properties\": {\"x\": {\"type\": \"array\", \"items\": $deep_json$close_json}}}}}}}", true, "step.h.input.schema.properties.x human-form: keyword \"items\" must be the schema of the items, of type string, number, integer, boolean or object"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let errs = errors_of(parse_at(c.0, ".", c.1))
+            let got = if errs.is_empty() { "none" } else { "${errs[0].field} ${errs[0].rule}: ${errs[0].msg}" }
+            if errs.len() != 1 || got != c.2 {
+                wrong.push("${c.0}: ${Errors { items: errs }.text()}, want ${c.2}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A choice over a list whose items' schema is a boolean answers with the
+/// schema {}, as Go's derivedDecl gives for a schema that is no table.
+test "a human step's answer from a boolean items schema is Go's" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$WAIT_TOP\n[state.flags]\ndescription = \"F.\"\ndefault = []\nschema = { type = \"array\", items = true }\n\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"Which?\"\ninput = { kind = \"choice\", options = \"{{ state.flags }}\" }\n\n[[step.m]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"Which?\"\ninput = { kind = \"multi_choice\", options = \"{{ state.flags }}\" }\n"
+        let f = parse_at(text, ".", false)?
+        let got: Vec<str> = []
+        for i in 0..2 {
+            let outs = f.steps[i].out.clone() ?? Map.new<str, Declaration>()
+            let d = outs.lookup("answer") ?? Declaration {}
+            let s = d.schema ?? empty_schema()
+            let shown = if s.is_bool() is .Some(b) { "$b" } else { looprail.spec.schema.json_text(.Object(s.table().to_owned())) }
+            got.push(shown)
+        }
+        std.test.assert_msg(got == ["{}", r#"{"items":true,"type":"array"}"#], std.text.join(got, " "))
+    }
+}
