@@ -133,6 +133,8 @@ def blood-tests [tsan: bool, run: any, count: any, verbose: bool, json: bool, st
     ...$pkgs
   ]
   let fresh = if $tsan or $count != null { { BLOOD_NO_VERDICT_CACHE: "1" } } else { {} }
+  # Some Blood tests run Go helpers on the Go packages, which need their generated files.
+  if ($top | path join looprail go.mod | path exists) { go-generate $top }
   cd (blood-dir $top)
   with-env ((blood-env $top $top) | merge $fresh) {
     for _ in 1..($count | default 1) {

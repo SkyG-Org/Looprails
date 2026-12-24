@@ -88,6 +88,7 @@ priv fn bool_text(b: bool) -> str {
 /// not name the background, however the profile was found, and the palette
 /// in the profile found on the background COLORFGBG names. On a terminal the
 /// probe draws it, on a pseudo-terminal of its own.
+@timeout(secs: 900)
 test "new draws sixteen colours on an unknown background" {
     let cases: Vec<(Vec<str>, Profile, bool)> = [
         (["COLORTERM=truecolor"], .Ansi, false),

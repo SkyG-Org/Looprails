@@ -796,7 +796,7 @@ export def registry [] {
     security: { tier: push, run: {|c| security $c } }
     blood-build: { tier: push, run: {|c| blood-build $c } }
     # Every Blood test, none from blood's verdict cache, as go test -count=1.
-    blood-test: { tier: push, run: {|c| with-env { BLOOD_NO_VERDICT_CACHE: "1" } { blood-logged $c test } } }
+    blood-test: { tier: push, run: {|c| go-generate-in $c; with-env { BLOOD_NO_VERDICT_CACHE: "1" } { blood-logged $c test } } }
     python-dist: { tier: push, run: {|c| python-dist $c } }
     # The benchmarks, one check per group of nix/dev/bench/benches.toml, gated
     # against nix/dev/bench/baseline.json (docs/contributing/benchmarks.md).

@@ -55,6 +55,8 @@ pkgs.mkShell {
     fish
     # The repo's looprail gates read $LOOPRAIL_STATE with jq.
     jq
+    # The Blood HTTP server's tests drive it with curl.
+    curl
     # looprail-dev bench times the binaries and counts their instructions.
     hyperfine
     # Agent CLIs and ACP harnesses. Logins stay isolated in

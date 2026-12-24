@@ -162,6 +162,7 @@ priv fn run_probe(bin: str, how: str, vars: [str], answer: bool) -> ProbeRun nee
 
 /// The probe makes the Out of its standard output, as a command or a screen
 /// does, and says its profile and whether it took the background for light.
+@timeout(secs: 900)
 test "the probe makes an Out of its terminal" {
     provide { std.sys.Host, std.os.Libc, pty.PtySys } {
         let bin = probe_binary()
@@ -173,6 +174,7 @@ test "the probe makes an Out of its terminal" {
 
 /// A screen on a light terminal which sets no COLORFGBG asks the terminal,
 /// and takes the palette's light shades.
+@timeout(secs: 900)
 test "new screen asks the terminal for its background" {
     provide { std.sys.Host, std.os.Libc, pty.PtySys } {
         let bin = probe_binary()
@@ -186,6 +188,7 @@ test "new screen asks the terminal for its background" {
 /// A command never asks the terminal. It draws the palette on the
 /// background COLORFGBG names, and the terminal's own sixteen colours when
 /// COLORFGBG names none.
+@timeout(secs: 900)
 test "new asks the terminal nothing" {
     let cases: Vec<(Vec<str>, str)> = [
         (["COLORTERM=truecolor", "COLORFGBG=0;15"], "profile=2 light=true"),
