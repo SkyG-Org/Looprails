@@ -86,11 +86,11 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/structure` | 27 | 37 |
 | `internal/systemone` | 41 | 49 |
 | `internal/systemone/systemonetest` | 0 | 4 |
-| `internal/telemetry` | 26 | 0 |
-| `internal/telemetry/telemetrytest` | 0 | 0 |
+| `internal/telemetry` | 26 | 43 |
+| `internal/telemetry/telemetrytest` | 0 | 4 |
 | `internal/text` | 7 | 8 |
 | `internal/update` | 12 | 15 |
-| `internal/userconfig` | 36 | 41 |
+| `internal/userconfig` | 36 | 42 |
 | `internal/waitfor` | 1 | 2 |
 | `lrinfo` | 23 | 0 |
 | `lrp` | 11 | 14 |
@@ -113,4 +113,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 8 |
-| **Total**, 65 of 105 packages ported | 3073 | 1163 |
+| **Total**, 67 of 105 packages ported | 3073 | 1211 |

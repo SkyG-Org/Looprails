@@ -14,6 +14,15 @@ places = [
 ]
 debt = "BS-01"
 
+# Two fake servers' readers of a chunk size. Neither test helper may use
+# the other's package, and std reads no hex number.
+[[function]]
+places = [
+  "internal/agent/acptest/claude.blood parse_hex",
+  "internal/telemetry/telemetrytest/telemetrytest.blood parse_hex",
+]
+debt = "BS-01"
+
 [[function]]
 places = [
   "internal/agent/acptest/play.blood name_byte",

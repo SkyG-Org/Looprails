@@ -1,0 +1,505 @@
+namespace looprail.telemetry
+
+/// Whether the item's data is want: the same members, numbers compared as
+/// Go's float64, at left out.
+priv fn data_is(it: looprail.telemetry.telemetrytest.Item, want: str) -> bool {
+    let .Object { keys, values } = it.data else { return false }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) != "at" { out.push(keys.get(i), values.get(i)) }
+    }
+    same_value(std.json.ObjectBuilder.finish(move out), json(want))
+}
+
+test "a batch arrives in Umami's shape" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let c = on(home, url)
+            c.record(.RunEnd(RunEndEvent { via: VIA_MCP, mode: MODE_FRESH, outcome: OUTCOME_PASSED, ms: 742, steps: counts([("agent", 3), ("agent-gate", 1)]), harnesses: ["codex", "claude"] }))
+            c.record(.Mcp(McpEvent { client: "claude-code", calls: counts([("get_looprail_status", 5)]) }))
+            let want = c.batch()
+            let gate = std.sync.Mutex.new(Sends {})
+            c.start(gate)
+            c.start(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let batches = looprail.telemetry.telemetrytest.batches(s)
+            expect(mut f, batches.len() == 1, "got ${batches.len()} batches, want 1")
+            if batches.len() != 1 { return f }
+            let b = batches[0].clone()
+            expect(mut f, b.method == "POST" && b.path == "/t/v1", "request ${b.method} ${b.path}")
+            expect(mut f, b.header_values("Content-Type") == ["application/json"], "Content-Type ${std.text.join(b.header_values("Content-Type"), ", ")}")
+            // pkg/http writes its own User-Agent, blood, before the caller's.
+            let uas = b.header_values("User-Agent")
+            expect(mut f, uas == ["blood", "looprail/${looprail.telemetry.telemetrytest.VERSION}"], "User-Agent ${std.text.join(uas, ", ")}")
+            expect(mut f, b.header_values(KEY_HEADER) == [KEY], "the key header")
+            expect(mut f, b.body == want, "sent ${b.body} but batch showed $want")
+            expect(mut f, b.items.len() == 2, "got ${b.items.len()} items, want 2")
+            if b.items.len() != 2 { return f }
+            let run = b.items[0].clone()
+            expect(mut f, run.type == "event" && run.website == WEBSITE && run.hostname == "looprail" && run.url == "/run_end" && run.name == "run_end", "the item")
+            let id = c.status().id
+            let want_data = "{\"v\":1,\"id\":\"$id\",\"version\":\"${looprail.telemetry.telemetrytest.VERSION}\",\"os\":\"${os_name()}\",\"arch\":\"${arch_name()}\",\"via\":\"mcp\",\"mode\":\"fresh\",\"outcome\":\"passed\",\"exit\":0,\"ms\":742,\"steps_agent\":3,\"steps_agent_gate\":1,\"harnesses\":\"claude,codex\",\"gate_rejects\":0,\"loops_used\":0,\"loops_exhausted\":false,\"questions\":0,\"wait_ms\":0,\"nested\":0}"
+            expect(mut f, data_is(run, want_data), "data ${std.json.Value.encode(run.data)}")
+            let at = run.text("at")
+            expect(mut f, parse_at(at).is_some() && at.ends_with("Z"), "at $at is no UTC RFC 3339")
+            expect(mut f, b.items[1].number("calls_get_looprail_status") == .Some(5.0), "calls_get_looprail_status")
+            expect(mut f, !has_queue_file(tdir(home)), "queue files remain after a 2xx: ${std.text.join(files_in(tdir(home)), " ")}")
+            f
+        }? == ""
+    }
+}
+
+// What goes on the wire, beside Go's request for the same batch, which a
+// throwaway Go program captured on 2026-12-24: Go writes Host, User-Agent,
+// Content-Length, Content-Type, X-Looprail-Telemetry and Accept-Encoding:
+// gzip. pkg/http writes its own User-Agent: blood and Accept: */* first,
+// then Connection: keep-alive, then the three looprail sets, then
+// Content-Length. Neither sends a cookie, a referrer or anything else.
+test "the request on the wire" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let c = on(home, url)
+            c.record(.Command(CommandEvent { command: "run" }))
+            let gate = std.sync.Mutex.new(Sends {})
+            c.start(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let batches = looprail.telemetry.telemetrytest.batches(s)
+            if batches.len() != 1 { return "got ${batches.len()} batches" }
+            let b = batches[0].clone()
+            let names: Vec<str> = []
+            for h in b.headers { names.push(h.0.clone()) }
+            let want: Vec<str> = ["Host", "User-Agent", "Accept", "Connection", "Content-Type", "User-Agent", KEY_HEADER, "Content-Length"]
+            if names != want { return "headers ${std.text.join(names, ", ")}" }
+            let port = url["http://127.0.0.1:".len()..url.len() - "/t/v1".len()].clone()
+            let lines: Vec<str> = ["POST /t/v1 HTTP/1.1", "Host: 127.0.0.1:$port", "User-Agent: blood", "Accept: */*", "Connection: keep-alive",
+                "Content-Type: application/json", "User-Agent: looprail/${looprail.telemetry.telemetrytest.VERSION}", "$KEY_HEADER: $KEY",
+                "Content-Length: ${b.body.len()}", "", ""]
+            if b.head != std.text.join(lines, "\r\n") { return "the head: ${b.head}" }
+            ""
+        }? == ""
+    }
+}
+
+// A release built from a -dirty tree sends, and reports its whole version,
+// so Umami tells it from the clean release.
+test "a dirty build reports its full version" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let c = on(home, url)
+            let dirty = "${looprail.telemetry.telemetrytest.VERSION}-dirty"
+            c.version = dirty.clone()
+            c.record(.Command(CommandEvent { command: "run" }))
+            let gate = std.sync.Mutex.new(Sends {})
+            c.start(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let batches = looprail.telemetry.telemetrytest.batches(s)
+            expect(mut f, batches.len() == 1 && batches[0].items.len() == 1, "want 1 batch with 1 item")
+            if batches.len() != 1 { return f }
+            let uas = batches[0].header_values("User-Agent")
+            expect(mut f, uas.len() == 2 && uas[1] == "looprail/$dirty", "User-Agent ${std.text.join(uas, ", ")}")
+            expect(mut f, batches[0].items[0].text("version") == dirty, "version")
+            f
+        }? == ""
+    }
+}
+
+/// Runs start in a fork of its own while the collector holds its answer,
+/// records one more event on this task while the send is out, then lets the
+/// answer go. It says what did not hold, or "".
+priv fn held_send(c: Client, s: std.sync.Mutex<looprail.telemetry.telemetrytest.Received>) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.FsSys, std.os.Libc, std.os.UnameSys, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    let gate = std.sync.Mutex.new(Sends {})
+    let recorded = std.sync.Atomic.new(false)
+    let f = ""
+    looprail.telemetry.telemetrytest.hold(s)
+    for i in 0..3 { c.record(.Command(CommandEvent { command: "run", ms: i.to_i64() })) }
+    scope {
+        let t = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { c.start(gate) }
+        }
+        let out = looprail.waitfor.until { => looprail.telemetry.telemetrytest.batches(s).len() == 1 }
+        if out {
+            // The send is out and held: a record does not wait on it.
+            c.record(.Command(CommandEvent { command: "run", ms: 3 }))
+            recorded.store(true, .Release)
+        }
+        looprail.telemetry.telemetrytest.release(s)
+        t.join_ok()
+        expect(mut f, out, "the send never reached the collector")
+    }
+    expect(mut f, recorded.load(.Acquire), "no record during the send")
+    let _ = std.sync.Mutex.into_inner(move gate)
+    let _ = std.sync.Atomic.into_inner(move recorded)
+    f
+}
+
+// The collector holds each answer until a record made while the send is
+// out has returned, so the record cannot have waited on the network. Only
+// the hang is ended by the client's timeout, which "set send timeout
+// bounds a hang" times: the other sends get a timeout they never reach, so
+// their answer alone ends them.
+test "a failed send keeps the events quietly" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let cases: Vec<(str, looprail.telemetry.telemetrytest.Reply, u64)> = [("hang", .Hang, looprail.telemetry.telemetrytest.SEND_TIMEOUT_MS),
+            ("500", .Fail, 60_000), ("garbage", .Garbage, 60_000), ("reset", .Reset, 60_000)]
+        for tc in cases {
+            let home = home_in(root, tc.0)
+            assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+                let c = on(home, url)
+                c.timeout_ms = tc.2
+                looprail.telemetry.telemetrytest.set_reply(s, tc.1)
+                let f = held_send(c, s)
+                let n = looprail.telemetry.telemetrytest.batches(s).len()
+                expect(mut f, n == 1, "${tc.0}: the collector got $n batches, want 1")
+                let q = looprail.telemetry.telemetrytest.queued(home).len()
+                expect(mut f, q == 4, "${tc.0}: $q events are queued, want the 3 sent back and the one recorded since")
+                expect(mut f, !has_claim(tdir(home)), "${tc.0}: a claim remains")
+                f
+            }? == ""
+        }
+    }
+}
+
+// A failed send, then a collector that answers: the events kept arrive
+// exactly once, ahead of the one recorded since.
+test "a failed send delivers on the next working send" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let cases: Vec<(str, looprail.telemetry.telemetrytest.Reply)> = [("hang", .Hang), ("500", .Fail), ("reset", .Reset)]
+        for tc in cases {
+            let home = home_in(root, tc.0)
+            assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+                let f = ""
+                let c = on(home, url)
+                looprail.telemetry.telemetrytest.set_reply(s, tc.1)
+                for i in 0..3 { c.record(.Command(CommandEvent { command: "run", ms: i.to_i64() })) }
+                let gate = std.sync.Mutex.new(Sends {})
+                c.start(gate)
+                expect(mut f, looprail.telemetry.telemetrytest.batches(s).len() == 1, "${tc.0}: want 1 batch")
+                expect(mut f, looprail.telemetry.telemetrytest.queued(home).len() == 3, "${tc.0}: want 3 events back in the queue")
+                expect(mut f, !has_claim(tdir(home)), "${tc.0}: a claim remains")
+                looprail.telemetry.telemetrytest.set_reply(s, .Ok)
+                c.record(.Command(CommandEvent { command: "run", ms: 3 }))
+                c.flush(gate)
+                let _ = std.sync.Mutex.into_inner(move gate)
+                let batches = looprail.telemetry.telemetrytest.batches(s)
+                expect(mut f, batches.len() == 2, "${tc.0}: got ${batches.len()} batches, want 2")
+                if batches.len() == 2 {
+                    let second: Vec<f64> = []
+                    for it in batches[1].items { second.push(it.number("ms") ?? -1.0) }
+                    expect(mut f, second == [0.0, 1.0, 2.0, 3.0], "${tc.0}: the working send carried the wrong events")
+                }
+                expect(mut f, looprail.telemetry.telemetrytest.queued(home).is_empty(), "${tc.0}: events were left in the queue")
+                f
+            }? == ""
+        }
+    }
+}
+
+// Each send is bounded by timeout_ms, Go's http.Client.Timeout of two
+// seconds by default, in each phase and in all: a collector that never
+// answers, one that drips its answer a byte at a time, and one that never
+// accepts the connection each end the send at the timeout, with the event
+// back in the queue. Each collector holds out until the test ends, so the
+// send returning at all shows the timeout ended it; no deadline is timed.
+test "set send timeout bounds a hang" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        assert Client {}.timeout_ms == 2000
+        assert SEND_TIMEOUT_MS == 2000
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let cases: Vec<(str, looprail.telemetry.telemetrytest.Reply)> = [("hang", .Hang), ("drip", .Drip)]
+        for tc in cases {
+            let home = home_in(root, tc.0)
+            assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+                let f = ""
+                looprail.telemetry.telemetrytest.set_reply(s, tc.1)
+                let c = on(home, url)
+                c.timeout_ms = 200
+                c.record(.Command(CommandEvent { command: "run" }))
+                let gate = std.sync.Mutex.new(Sends {})
+                let began = std.time.Timer.start()
+                c.start(gate)
+                let took = began.elapsed_ms()
+                let _ = std.sync.Mutex.into_inner(move gate)
+                expect(mut f, took >= 200, "${tc.0}: the send ended after $took ms, before its 200 ms timeout")
+                expect(mut f, looprail.telemetry.telemetrytest.batches(s).len() == 1, "${tc.0}: want 1 batch")
+                expect(mut f, looprail.telemetry.telemetrytest.queued(home).len() == 1 && !has_claim(tdir(home)), "${tc.0}: the event is not back in the queue")
+                f
+            }? == ""
+        }
+        // A listener nobody accepts on: the kernel takes the connection and
+        // the request, and no answer ever comes.
+        let home = home_in(root, "unaccepted")
+        let deaf = looprail.telemetry.telemetrytest.Collector.start()?
+        let c = on(home, deaf.url())
+        c.timeout_ms = 200
+        c.record(.Command(CommandEvent { command: "run" }))
+        let gate = std.sync.Mutex.new(Sends {})
+        c.start(gate)
+        let _ = std.sync.Mutex.into_inner(move gate)
+        deaf.close()
+        assert looprail.telemetry.telemetrytest.queued(home).len() == 1 && !has_claim(tdir(home))
+    }
+}
+
+// A process that exits drops Go's sender. Here the caller cancels the task
+// that sends: the request ends at once, though its timeout is an hour, so
+// the test ending at all shows the cancel ended it. The claim it leaves
+// goes back to the queue once stale, by the client's injectable clock, and
+// the next send delivers it exactly once.
+test "a hanging collector never delays the exit" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            looprail.telemetry.telemetrytest.set_reply(s, .Hang)
+            let c = on(home, url)
+            c.timeout_ms = 3_600_000
+            c.record(.Command(CommandEvent { command: "run", ms: 7 }))
+            let gate = std.sync.Mutex.new(Sends {})
+            scope {
+                let t = fork {
+                    provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { c.start(gate) }
+                }
+                let out = looprail.waitfor.until { => looprail.telemetry.telemetrytest.batches(s).len() == 1 }
+                expect(mut f, out, "the send never reached the collector")
+                t.cancel()
+            }
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let kept = looprail.telemetry.telemetrytest.queued(home).len()
+            expect(mut f, kept == 1 || has_claim(tdir(home)), "the event was lost")
+            looprail.telemetry.telemetrytest.set_reply(s, .Ok)
+            let next = on(home, url)
+            next.pid = c.pid + 1
+            next.now_ns = .Some(std.time.wall_ns() + STALE_CLAIM_NS + 60_000_000_000)
+            let gate2 = std.sync.Mutex.new(Sends {})
+            next.start(gate2)
+            let _ = std.sync.Mutex.into_inner(move gate2)
+            let batches = looprail.telemetry.telemetrytest.batches(s)
+            let later: u64 = 0
+            for i in 1..batches.len() {
+                for it in batches[i].items {
+                    if it.number("ms") == .Some(7.0) { later += 1 }
+                }
+            }
+            expect(mut f, later == 1, "the event was delivered $later times after the cancel, want 1")
+            expect(mut f, looprail.telemetry.telemetrytest.queued(home).is_empty() && !has_claim(tdir(home)), "events or a claim were left")
+            f
+        }? == ""
+    }
+}
+
+// Go's client follows no redirect: a 3xx is a failed send. With the stack
+// a root provides, the batch never reaches the place a redirect names, and
+// the events stay queued.
+test "a redirect carries the batch nowhere" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { elsewhere, there =>
+            looprail.telemetry.telemetrytest.with_collector { s, url =>
+                let f = ""
+                looprail.telemetry.telemetrytest.set_reply(s, .Redirect)
+                looprail.telemetry.telemetrytest.set_location(s, there)
+                let c = on(home, url)
+                c.record(.Command(CommandEvent { command: "run" }))
+                let gate = std.sync.Mutex.new(Sends {})
+                c.start(gate)
+                let _ = std.sync.Mutex.into_inner(move gate)
+                expect(mut f, looprail.telemetry.telemetrytest.batches(s).len() == 1, "want 1 batch at the collector")
+                expect(mut f, looprail.telemetry.telemetrytest.conns(elsewhere) == 0, "the redirect was followed")
+                expect(mut f, looprail.telemetry.telemetrytest.queued(home).len() == 1, "a 307 dropped the event")
+                f
+            } ?? "the collector could not start"
+        }? == ""
+    }
+}
+
+test "disable stops this version" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            looprail.telemetry.telemetrytest.set_reply(s, .Disable)
+            let c = on(home, url)
+            let gate = std.sync.Mutex.new(Sends {})
+            c.record(.Command(CommandEvent { command: "run" }))
+            c.start(gate)
+            let st = c.status()
+            expect(mut f, !st.on && st.switch == .DisabledVersion, "after disable, status says ${st.switch.name()}")
+            expect(mut f, looprail.telemetry.telemetrytest.queued(home).is_empty(), "the queue was kept")
+            c.record(.Command(CommandEvent { command: "run" }))
+            c.flush(gate)
+            expect(mut f, looprail.telemetry.telemetrytest.queued(home).is_empty() && looprail.telemetry.telemetrytest.batches(s).len() == 1, "a disabled version recorded or sent again")
+            looprail.telemetry.telemetrytest.set_reply(s, .Ok)
+            let newer = "2026.02.01-000000-1111111"
+            c.version = newer.clone()
+            c.record(.Command(CommandEvent { command: "run" }))
+            c.flush(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let items = looprail.telemetry.telemetrytest.items(s)
+            expect(mut f, looprail.telemetry.telemetrytest.batches(s).len() == 2 && items.len() == 2 && items[1].text("version") == newer, "a newer version did not send")
+            f
+        }? == ""
+    }
+}
+
+test "two senders deliver each event once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let a = on(home, url)
+            a.pid = 1001
+            let b = on(home, url)
+            b.pid = 1002
+            let gate_a = std.sync.Mutex.new(Sends {})
+            let gate_b = std.sync.Mutex.new(Sends {})
+            let rounds: i64 = 5
+            let per_round: i64 = 10
+            for r in 0..rounds {
+                for i in 0..per_round { a.record(.Command(CommandEvent { command: "run", ms: r * per_round + i })) }
+                scope {
+                    let ta = fork { provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { a.flush(gate_a) } }
+                    let tb = fork { provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { b.flush(gate_b) } }
+                    ta.join_ok()
+                    tb.join_ok()
+                }
+            }
+            a.flush(gate_a)
+            let _ = std.sync.Mutex.into_inner(move gate_a)
+            let _ = std.sync.Mutex.into_inner(move gate_b)
+            let seen: Vec<u64> = []
+            for _i in 0..(rounds * per_round).to_u64() { seen.push(0) }
+            for it in looprail.telemetry.telemetrytest.items(s) {
+                let ms = (it.number("ms") ?? -1.0)
+                if ms >= 0.0 && ms < (rounds * per_round).to_f64() {
+                    let i = ms.to_u64()
+                    seen[i] = seen[i] + 1
+                }
+            }
+            for i in 0..seen.len() { expect(mut f, seen[i] == 1, "event $i arrived ${seen[i]} times") }
+            expect(mut f, looprail.telemetry.telemetrytest.queued(home).is_empty(), "events were left in the queue")
+            f
+        }? == ""
+    }
+}
+
+/// Writes lines to name in dir with a time age_ns ago.
+priv fn write_aged(dir: str, name: str, age_ns: i64, now: i64, lines: Vec<str>) -> bool needs { std.sys.Fs } {
+    let path = "$dir/$name"
+    if (try std.sys.write_text(path, "${std.text.join(lines, "\n")}\n")).is_err() { return false }
+    let at = std.sys.FileTime.At { value: std.time.Timestamp { ns: now - age_ns } }
+    (try std.sys.Fs.set_times(path, at, at)).is_ok()
+}
+
+test "claims come back by age" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let dir = tdir(home)
+        std.sys.Fs.make_dir_all(dir)?
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let c = on(home, url)
+            let now = std.time.wall_ns()
+            let minute: i64 = 60_000_000_000
+            let day: i64 = 24 * 60 * minute
+            let made = write_aged(dir, "queue.999.sending", 10 * minute, now, [command_line(1, now)])
+                && write_aged(dir, "queue.998.sending", minute, now, [command_line(2, now)])
+                && write_aged(dir, "queue.${c.pid}.sending", 1_000_000_000, now, [command_line(3, now)])
+                && write_aged(dir, "queue.997.sending", 31 * day, now, [command_line(4, now)])
+                && write_aged(dir, "queue.jsonl", 0, now, [command_line(5, now), command_line(6, now - 31 * day)])
+            expect(mut f, made, "the files could not be written")
+            let gate = std.sync.Mutex.new(Sends {})
+            c.start(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let sent: Vec<f64> = []
+            for it in looprail.telemetry.telemetrytest.items(s) { sent.push(it.number("ms") ?? -1.0) }
+            sent.sort_by { (a: f64, b: f64) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+            expect(mut f, sent == [1.0, 3.0, 5.0], "sent the wrong events, want the stale claim, this pid's claim and the fresh queue")
+            let files = files_in(dir)
+            expect(mut f, files.contains("queue.998.sending") && !files.contains("queue.997.sending"), "files ${std.text.join(files, " ")}")
+            f
+        }? == ""
+    }
+}
+
+@timeout(secs: 120)
+test "a body stays under its cap" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let c = on(home, url)
+            // The collector reads and parses a body near the cap before it
+            // answers, which a slow runner takes long over: it answers OK, so
+            // the send never hangs and a long bound costs nothing.
+            c.timeout_ms = 30_000
+            let now = std.time.wall_ns()
+            let lines: Vec<str> = []
+            for i in 0..MAX_QUEUE_LINES - 1 { lines.push(command_line(i.to_i64(), now)) }
+            expect(mut f, write_queue(home, lines), "the queue could not be written")
+            let gate = std.sync.Mutex.new(Sends {})
+            c.start(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            let batches = looprail.telemetry.telemetrytest.batches(s)
+            expect(mut f, batches.len() == 1, "got ${batches.len()} batches, want 1")
+            if batches.len() != 1 { return f }
+            expect(mut f, batches[0].body.len() <= MAX_BODY_BYTES, "the batch is ${batches[0].body.len()} bytes")
+            let sent = batches[0].items.len()
+            let queued = looprail.telemetry.telemetrytest.queued(home)
+            expect(mut f, sent > 0 && queued.len() > 0 && sent + queued.len() == lines.len(), "sent $sent and queued ${queued.len()} of ${lines.len()}")
+            if queued.len() > 0 && sent < lines.len() {
+                expect(mut f, member_text(queued[0], "ms") == member_text(json(lines[sent]), "ms"), "the queue starts at the wrong line")
+            }
+            f
+        }? == ""
+    }
+}
+
+test "start does nothing when off" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let c = on(home, url)
+            let ok = write_queue(home, [command_line(1, std.time.wall_ns())])
+            c.vars.telemetry = "off"
+            let gate = std.sync.Mutex.new(Sends {})
+            c.start(gate)
+            c.flush(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            if ok && looprail.telemetry.telemetrytest.conns(s) == 0 && queue_lines(home).len() == 1 { "" } else { "telemetry off sent the queue" }
+        }? == ""
+    }
+}

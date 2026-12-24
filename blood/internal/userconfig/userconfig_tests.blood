@@ -419,6 +419,27 @@ test "telemetry on repairs a bad state file" {
     }
 }
 
+// The older telemetry file is read as Go's json.Unmarshal reads it into
+// its struct, with Go's answers: a null leaves a member as it was, and a
+// member of the wrong kind fails the decode, and so keeps telemetry off,
+// even when a later member of its name has the right kind.
+test "an older telemetry file is decoded as Go decodes it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let cases: Vec<(str, bool)> = [("{\"off\":true,\"off\":null}", true), ("{\"off\":\"x\",\"off\":false}", true),
+            ("{\"off\":false,\"off\":\"x\"}", true), ("{\"migrated\":1,\"off\":false}", true),
+            ("{\"off\":true,\"migrated\":true,\"migrated\":null}", false), ("{\"x\":1,\"off\":false}", false),
+            ("{\"off\":false,\"off\":true}", true), ("{\"OFF\":true}", true), ("{\"off\":true,\"MIGRATED\":true}", false),
+            ("null", false), ("{\"off\":null}", false), ("{\"off\":[true]}", true), ("{\"migrated\":\"yes\",\"off\":false}", true)]
+        for c in cases {
+            assert write_at(telemetry_json(home), c.0, 0o600)
+            assert telemetry_off(home) == c.1
+        }
+    }
+}
+
 test "two updates at once both land" {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?

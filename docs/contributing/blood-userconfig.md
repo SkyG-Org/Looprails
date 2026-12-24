@@ -90,6 +90,8 @@ A second check the same day ran another Go program and Blood program on 26,000 c
 
 After the merge with `looprail.gostd`, the second check's runs gave the same counts again, and eight TOML 1.1 files loaded with Go's values in both builds.
 
+The merge with `looprail.telemetry` ran telemetry's switches differential through `load`, and found an older file Go reads as off and `load` read as on: `{"off":true,"off":null}`. `go_struct` now reads as Go's `json.Unmarshal` does: a `null` leaves a `bool` or `string` field as it was and sets a `*string` to nil, and a member of the wrong kind fails the decode, even when a later member of its name has the right kind. That holds for the older notify file too.
+
 ## Traps
 
 - `std.sys.Fs.resolve` answers a path whose last part is missing, where Go's `filepath.EvalSymlinks` fails with `ENOENT`. `lstat` what it answers.

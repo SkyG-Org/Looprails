@@ -48,6 +48,7 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - `internal/front/content` and `internal/front/live` read what either build wrote. A link in the run folder, a FIFO and a device are refused, where Go follows a link out and waits on a FIFO. A follow runs on the task that made it, an error is a value with a kind, and `start_state` hands over JSON text. [A run's content and live lines in Blood](blood-content.md) lists each difference and how parity was checked.
 - MCP is `internal/agent/mcp`, on the JSON-RPC connection `internal/agent/rpc` that ACP shares, in place of go-sdk. A session is a loop its caller runs. [The MCP layer in Blood](blood-mcp.md) lists what it covers of go-sdk and each difference.
 - MCP is `internal/agent/mcp`, on the JSON-RPC connection `internal/agent/rpc` that ACP shares, in place of go-sdk. A session is a loop its caller runs, and streamable HTTP is a pump in a task of the caller's. [The MCP layer in Blood](blood-mcp.md) lists what it covers of go-sdk and each difference.
+- `internal/telemetry` keeps Go's switches, members and files, and fails closed where it cannot tell. It reads a queue more strictly than Go and never through a link, and sends `pkg/http`'s `User-Agent: blood` before its own. It reads the config file through `userconfig`, as Go's does. [Telemetry in Blood](blood-telemetry.md) lists each difference.
 
 ### Signing in to MCP servers
 

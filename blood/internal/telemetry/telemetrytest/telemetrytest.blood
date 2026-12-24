@@ -1,0 +1,470 @@
+/// Package telemetrytest is a fake telemetry collector, and the helpers a
+/// test uses to turn telemetry on against it. on gives a Client that sends
+/// to the collector, with each send bounded to half a second.
+///
+/// The collector serves plain HTTP on a loopback port, on the raw sockets
+/// of std.sys.Net, as Go's serves on httptest: pkg/http's server can count
+/// no connections and write no bytes that are not HTTP, which Go's Conns
+/// and Garbage need. Blood tasks cannot outlive their scope, so the test
+/// forks serve with a std.sync.Mutex<Received> and a stop flag, and sets
+/// the flag when it is done. Go's Terminal, ResetForTest and
+/// SetSendTimeoutForTest have no counterpart: a Client is a value, which a
+/// test builds with the timeout and version it wants, and its notice takes
+/// whether the stream is a terminal. Go's variable carries a Go duration;
+/// here a Blood test writes it for a Blood binary, so it carries whole
+/// milliseconds, which std's integer parser reads.
+namespace looprail.telemetry.telemetrytest
+
+/// The release-like version on gives the test.
+pub const VERSION: str = "2026.1.1+0000000"
+
+/// The variable that carries VERSION to a test binary run again as the CLI,
+/// which reads it with apply_env.
+pub const VERSION_ENV: str = "LR_TEST_TELEMETRY_VERSION"
+
+/// The bound on each send of a test that turned telemetry on, so a hanging
+/// collector costs the test half a second instead of two.
+pub const SEND_TIMEOUT_MS: u64 = 500
+
+/// The variable that carries the send timeout to a test binary run again
+/// as the CLI, as a Go duration.
+pub const SEND_TIMEOUT_ENV: str = "LR_TEST_TELEMETRY_SEND_TIMEOUT"
+
+/// The path the collector's URL names, the built-in collector's.
+pub const PATH: str = "/t/v1"
+
+/// How the collector answers.
+@derive(Copy, std.Eq)
+pub enum Reply {
+    /// 200 with Umami's answer.
+    Ok,
+    /// Never: the connection stays open until the client gives up.
+    Hang,
+    /// 500.
+    Fail,
+    /// Bytes that are no HTTP, then the end of the connection.
+    Garbage,
+    /// The end of the connection with no answer. Go's resets it with
+    /// SO_LINGER 0, which std.sys.Net cannot set; to the client both are a
+    /// connection that ended before its answer.
+    Reset,
+    /// 200 with {"disable":true}.
+    Disable,
+    /// 307 to Received.location, which a client that follows redirects
+    /// would post the batch to again.
+    Redirect,
+    /// 200 with a long body, one byte every 50 ms until the client gives
+    /// up, so only the client's total timeout ends the send.
+    Drip,
+}
+
+/// One event of a batch, as the collector reads it.
+pub struct Item {
+    /// Always event.
+    pub type: str = ""
+    /// The payload's website.
+    pub website: str = ""
+    /// The payload's hostname.
+    pub hostname: str = ""
+    /// The payload's url.
+    pub url: str = ""
+    /// The payload's name.
+    pub name: str = ""
+    /// The payload's data, an object.
+    pub data: std.json.Value = std.json.Value.Null
+}
+
+/// The member key of the item's data, when it has one.
+pub fn Item.get(it: Item, key: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = it.data else { return .None }
+    for i in 0..keys.len() {
+        if keys.get(i) == key { return .Some(values.get(i).clone()) }
+    }
+    .None
+}
+
+/// The string member key of the item's data, "" when there is none.
+pub fn Item.text(it: Item, key: str) -> str {
+    if it.get(key) is .Some(.Str { value }) { value.clone() } else { "" }
+}
+
+/// The number member key of the item's data, as Go's json.Unmarshal reads
+/// it into an any: a float64.
+pub fn Item.number(it: Item, key: str) -> Option<f64> {
+    if it.get(key) is .Some(.Number { value }) { return (try std.num.parse_f64(value.text)).ok() }
+    .None
+}
+
+/// One request the collector received: its method, path and header lines
+/// as they came, in order, its body, and the items the body holds.
+pub struct Batch {
+    /// The request's method.
+    pub method: str = ""
+    /// Its path, without a query.
+    pub path: str = ""
+    /// Its head as it came, the request line through the blank line.
+    pub head: str = ""
+    /// Each header line's name and value, in the order they came.
+    pub headers: Vec<(str, str)> = []
+    /// Its body.
+    pub body: str = ""
+    /// The items the body holds.
+    pub items: Vec<Item> = []
+}
+
+/// The values of every header line named name, in any case, in order.
+pub fn Batch.header_values(b: Batch, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let want = std.text.ascii_lower_str(name)
+    for h in b.headers {
+        if std.text.ascii_lower_str(h.0) == want { out.push(h.1.clone()) }
+    }
+    out
+}
+
+/// What the collector has received, and how it answers. A test shares one
+/// with serve behind a std.sync.Mutex.
+pub struct Received {
+    /// How the collector answers from now on.
+    pub reply: Reply = .Ok
+    /// Whether it holds each answer, after it records the request, until
+    /// release, the client giving up, or stop.
+    pub held: bool = false
+    /// The requests received so far.
+    pub batches: Vec<Batch> = []
+    /// The connections opened to it.
+    pub conns: u64 = 0
+    /// Where a Redirect sends the client.
+    pub location: str = ""
+}
+
+/// Sets how the collector answers from now on.
+pub fn set_reply(s: std.sync.Mutex<Received>, r: Reply) { s.with { mut x => x.reply = r } }
+
+/// Sets where a Redirect sends the client.
+pub fn set_location(s: std.sync.Mutex<Received>, url: str) { s.with { mut x => x.location = url.clone() } }
+
+/// Holds the answer to each request from now on until release: the
+/// collector records the request, then waits, and answers as the reply
+/// says once released, unless the client gave up. A test holds the answer
+/// to see what the process does while a send is still out.
+pub fn hold(s: std.sync.Mutex<Received>) { s.with { mut x => x.held = true } }
+
+/// Lets the held answers go.
+pub fn release(s: std.sync.Mutex<Received>) { s.with { mut x => x.held = false } }
+
+/// The requests received so far.
+pub fn batches(s: std.sync.Mutex<Received>) -> Vec<Batch> { s.with { x => x.batches.clone() } }
+
+/// Every event received so far, in order.
+pub fn items(s: std.sync.Mutex<Received>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for b in batches(s) {
+        for it in b.items { out.push(it.clone()) }
+    }
+    out
+}
+
+/// How many connections were opened to the collector.
+pub fn conns(s: std.sync.Mutex<Received>) -> u64 { s.with { x => x.conns } }
+
+/// A collector listening on a free loopback port.
+pub linear struct Collector {
+    priv fd: std.os.Fd
+    /// The port it listens on.
+    pub port: u16
+}
+
+/// Starts listening on a free loopback port.
+pub fn Collector.start() -> Collector needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(fd) ?? 0
+    Collector { fd, port }
+}
+
+/// The raw descriptor it listens on, for serve, which a fork can share.
+pub fn Collector.raw(c: Collector) -> i32 { c.fd.borrow().raw_fd() }
+
+/// The collector's URL, as LOOPRAIL_TELEMETRY_URL names it.
+pub fn Collector.url(c: Collector) -> str { "http://127.0.0.1:${c.port}$PATH" }
+
+/// Stops listening.
+pub fn Collector.close(move c: Collector) needs { std.sys.Net } {
+    let Collector { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// Whether raw has something to read within ms milliseconds, or has ended.
+priv fn ready(raw: i32, ms: i32) -> bool needs { std.os.Libc } {
+    let fds = std.os.poll_batch(raw, std.os.POLLIN)
+    let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms)
+    got is .Ok(n) && n > 0
+}
+
+/// Answers requests, one connection at a time, until stop is set. Each
+/// answer ends its connection. listener is the raw descriptor
+/// Collector.raw gives.
+pub fn serve(listener: i32, s: std.sync.Mutex<Received>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.os.Libc } {
+    while !stop.load(.Acquire) {
+        if !ready(listener, 20) { continue }
+        let l = std.os.from_raw(listener)
+        let conn = try std.sys.Net.accept(l)
+        let _ = std.os.into_raw(move l)
+        match move conn {
+            .Ok(c) => {
+                s.with { mut x => x.conns += 1 }
+                serve_conn(c, s, stop)
+                std.sys.Net.close_quiet(move c)
+            },
+            .Err(_) => (),
+        }
+    }
+}
+
+/// Where in b needle starts, from from.
+priv fn find(b: [u8], from: u64, needle: str) -> Option<u64> {
+    let n = std.bytes.find(b, from, b.len(), std.bytes.of_str(needle).view_of())
+    if n == b.len() { .None } else { .Some(n) }
+}
+
+/// Reads more of c into buf: false when it ended, failed, or stop was set.
+priv fn recv_some(c: std.os.Fd, mut buf: std.bytes.Bytes, stop: std.sync.Atomic<bool>) -> bool needs { std.sys.Net, std.os.Libc } {
+    let raw = c.borrow().raw_fd()
+    loop {
+        if stop.load(.Acquire) { return false }
+        if ready(raw, 20) { break }
+    }
+    let read = try std.sys.Net.recv_upto(c, mut buf, 65536)
+    match read {
+        .Ok(n) => n > 0,
+        .Err(_) => false,
+    }
+}
+
+/// The number the hex digits of s give.
+priv fn parse_hex(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let d: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { return n }
+        n = n * 16 + d
+    }
+    n
+}
+
+/// Reads one request from c, records it, and answers it.
+priv fn serve_conn(c: std.os.Fd, s: std.sync.Mutex<Received>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.os.Libc } {
+    let buf = std.bytes.Bytes.new()
+    let head_end: u64 = 0
+    loop {
+        if find(buf.view_of(), 0, "\r\n\r\n") is .Some(i) {
+            head_end = i + 4
+            break
+        }
+        if !recv_some(c, mut buf, stop) { return }
+    }
+    let b = Batch { head: std.text.from_utf8_lossy(buf.view_of()[0..head_end]) }
+    let lines = b.head.split("\r\n")
+    let first = lines[0].split(" ")
+    b.method = first.get(0) ?? ""
+    let target = first.get(1) ?? ""
+    let q = try target.find("?")
+    b.path = match q {
+        .Ok(i) => target[0..i].clone(),
+        .Err(_) => target.clone(),
+    }
+    let length: u64 = 0
+    let chunked = false
+    for i in 1..lines.len() {
+        let l = lines[i].clone()
+        let colon = try l.find(":")
+        let .Ok(at) = colon else { continue }
+        let name = l[0..at].clone()
+        let value = l[at + 1..].trim()
+        b.headers.push((name.clone(), value.clone()))
+        let lower = std.text.ascii_lower_str(name)
+        if lower == "content-length" {
+            let v: Option<u64> = try std.num.parse_u64(value)
+            length = v ?? 0
+        }
+        if lower == "transfer-encoding" && std.text.ascii_lower_str(value).contains("chunked") { chunked = true }
+    }
+    let body = std.bytes.Bytes.new()
+    if chunked {
+        let at = head_end
+        loop {
+            let .Some(line_end) = find(buf.view_of(), at, "\r\n") else {
+                if !recv_some(c, mut buf, stop) { return }
+                continue
+            }
+            let size = parse_hex(std.text.from_utf8_lossy(buf.view_of()[at..line_end]).trim())
+            let need = line_end + 2 + size + 2
+            while buf.len() < need {
+                if !recv_some(c, mut buf, stop) { return }
+            }
+            if size == 0 { break }
+            body.push_bytes(buf.view_of()[line_end + 2..line_end + 2 + size])
+            at = need
+        }
+    } else {
+        while buf.len() < head_end + length {
+            if !recv_some(c, mut buf, stop) { return }
+        }
+        body.push_bytes(buf.view_of()[head_end..head_end + length])
+    }
+    b.body = std.text.from_utf8_lossy(body.view_of())
+    b.items = items_of(b.body)
+    let held = s.with { mut x =>
+        x.batches.push(b.clone())
+        x.held
+    }
+    if held {
+        let raw = c.borrow().raw_fd()
+        loop {
+            if stop.load(.Acquire) { return }
+            if !(s.with { x => x.held }) { break }
+            // A client that gives up ends the connection.
+            if ready(raw, 20) { return }
+        }
+    }
+    let reply = s.with { x => x.reply }
+    let location = s.with { x => x.location.clone() }
+    let answer = match reply {
+        .Ok => "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{\"processed\":1,\"errors\":0}",
+        .Fail => "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfail\n",
+        .Garbage => "\u{0}\u{1}not http at all\r\n\r\n",
+        .Disable => "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"disable\":true}",
+        .Redirect => "HTTP/1.1 307 Temporary Redirect\r\nLocation: $location\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        .Reset => "",
+        .Drip => {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n"
+            if (try std.sys.Net.send(c, std.bytes.of_str(head).view_of())).is_err() { return }
+            let raw = c.borrow().raw_fd()
+            loop {
+                // The client gives up by ending the connection.
+                if stop.load(.Acquire) || ready(raw, 50) { return }
+                if (try std.sys.Net.send(c, std.bytes.of_str(" ").view_of())).is_err() { return }
+            }
+        },
+        .Hang => {
+            let raw = c.borrow().raw_fd()
+            loop {
+                if stop.load(.Acquire) || ready(raw, 20) { return }
+            }
+        },
+    }
+    if !answer.is_empty() { let _ = (try std.sys.Net.send(c, std.bytes.of_str(answer).view_of())).is_ok() }
+}
+
+/// The items a batch's body holds, as Go's json.Unmarshal into []Item reads
+/// them; none for a body that is no JSON array.
+pub fn items_of(body: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let parsed = try std.json.Value.parse(body)
+    let .Ok(.List { items }) = parsed else { return out }
+    for i in 0..items.len() {
+        let v = items.get(i)
+        let it = Item {}
+        it.type = string_member(v, "type")
+        if member(v, "payload") is .Some(p) {
+            it.website = string_member(p, "website")
+            it.hostname = string_member(p, "hostname")
+            it.url = string_member(p, "url")
+            it.name = string_member(p, "name")
+            it.data = member(p, "data") ?? std.json.Value.Null
+        }
+        out.push(it)
+    }
+    out
+}
+
+/// The last member key of the object v, when it has one.
+fn member(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = v else { return .None }
+    let found: Option<std.json.Value> = .None
+    for i in 0..keys.len() {
+        if keys.get(i) == key { found = .Some(values.get(i).clone()) }
+    }
+    found
+}
+
+/// The string member key of v, "" when there is none.
+fn string_member(v: std.json.Value, key: str) -> str {
+    if member(v, key) is .Some(.Str { value }) { value.clone() } else { "" }
+}
+
+/// Serves a collector on this task's fork while use runs with the
+/// collector's state and URL, then stops it. It returns what use returns:
+/// "" when every step held, else the first that did not. use must not
+/// capture std.test.Asserts: it returns what the test asserts.
+pub fn with_collector(use: (std.sync.Mutex<Received>, str) -> str) -> str needs { std.sys.Net, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError } {
+    let c = Collector.start()?
+    let url = c.url()
+    let s = std.sync.Mutex.new(Received {})
+    let stop = std.sync.Atomic.new(false)
+    let got = scope {
+        let raw = c.raw()
+        let t = fork { serve(raw, s, stop) }
+        let r = use(s, url)
+        stop.store(true, .Release)
+        t.join_ok()
+        r
+    }
+    c.close()
+    let _ = std.sync.Mutex.into_inner(move s)
+    let _ = std.sync.Atomic.into_inner(move stop)
+    got
+}
+
+/// A client with telemetry on for one test: the home home, VERSION, the
+/// collector at url, no switch set outside the test, each send bounded by
+/// SEND_TIMEOUT_MS, and the test's own process ID.
+pub fn on(home: str, url: str) -> looprail.telemetry.Client needs { std.sys.FsSys } {
+    looprail.telemetry.Client {
+        version: VERSION,
+        vars: looprail.telemetry.Vars { home: home.clone(), url: url.clone() },
+        pid: std.sys.FsSys.getpid().to_i64(),
+        timeout_ms: SEND_TIMEOUT_MS,
+    }
+}
+
+/// Gives a test binary run again as the CLI the version and the send
+/// timeout its parent test set: VERSION_ENV and SEND_TIMEOUT_ENV, as
+/// getenv reads them. The timeout is in the form env_of writes, a whole
+/// number of milliseconds and ms; any other text leaves the timeout as it
+/// is.
+pub fn apply_env(mut c: looprail.telemetry.Client, getenv: (str) -> str) {
+    let v = getenv(VERSION_ENV)
+    if !v.is_empty() { c.version = v }
+    let t = getenv(SEND_TIMEOUT_ENV)
+    if t.ends_with("ms") {
+        let ms: Option<u64> = try std.num.parse_u64(t[..t.len() - 2])
+        if ms is .Some(n) { c.timeout_ms = n }
+    }
+}
+
+/// The variables a test sets for a test binary run again as the CLI, so
+/// apply_env gives it c's version and timeout: Go's On sets them.
+pub fn env_of(c: looprail.telemetry.Client) -> Vec<(str, str)> {
+    [(VERSION_ENV, c.version.clone()), (SEND_TIMEOUT_ENV, "${c.timeout_ms}ms")]
+}
+
+/// The events in home's queue, as recorded: each line that is a JSON
+/// object.
+pub fn queued(home: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let out: Vec<std.json.Value> = []
+    let path = looprail.gostd.join(looprail.gostd.join(looprail.gostd.join(home, ".looprail"), "telemetry"), "queue.jsonl")
+    let read = try std.sys.Fs.read_regular_bounded(path, 16_777_216)
+    let .Ok(b) = move read else { return out }
+    let text = std.bytes.Bytes.into_str_lossy(move b)
+    for line in text.split("\n") {
+        let parsed = try std.json.Value.parse(line)
+        if parsed is .Ok(v) {
+            if v is .Object { .. } { out.push(v.clone()) }
+        }
+    }
+    out
+}
+
+/// The member key of the queued event ev, when it has one.
+pub fn field(ev: std.json.Value, key: str) -> Option<std.json.Value> { member(ev, key) }

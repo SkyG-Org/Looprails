@@ -1,0 +1,902 @@
+namespace looprail.telemetry
+
+// The tests send only to telemetrytest's collector on a loopback port, as
+// Go's send only to theirs. A Client a test builds has no built-in
+// collector, so with no URL it sends nothing, as Go's test binary does:
+// "no test reaches the built-in collector" holds every test file of the
+// workspace to that. The collector serves in a fork, and the test's client
+// runs on the test's task through the client a root provides:
+// looprail.httpclient's Guard over http.Client.Reactor.
+
+/// telemetry's folder under home.
+fn tdir(home: str) -> str { "$home/.looprail/telemetry" }
+
+/// The names in dir, sorted; none when it is missing.
+fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return out }
+    for e in entries { out.push(e.name.clone()) }
+    out.sort()
+    out
+}
+
+/// Whether a name in dir is a queue or claim file.
+fn has_queue_file(dir: str) -> bool needs { std.sys.Fs } {
+    for f in files_in(dir) {
+        if f.starts_with("queue.") { return true }
+    }
+    false
+}
+
+/// Whether a claim is left in dir.
+fn has_claim(dir: str) -> bool needs { std.sys.Fs } {
+    for f in files_in(dir) {
+        if f.ends_with(".sending") { return true }
+    }
+    false
+}
+
+/// The lines of home's queue, as Go's queueLines splits them.
+fn queue_lines(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text(queue_path(tdir(home)))
+    let .Some(text) = read else { return [] }
+    let t = if text.ends_with("\n") { text[..text.len() - 1].clone() } else { text }
+    t.split("\n")
+}
+
+/// Writes lines as home's queue, joined by line ends with none after the
+/// last, as Go's writeQueue.
+fn write_queue(home: str, lines: Vec<str>) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.make_dir_all(tdir(home))).is_err() { return false }
+    (try std.sys.write_text(queue_path(tdir(home)), std.text.join(lines, "\n"))).is_ok()
+}
+
+/// A queued command event of ms recorded at at_ns, as Go's commandLine.
+fn command_line(ms: i64, at_ns: i64) -> str {
+    "{\"v\":1,\"id\":\"6f1c0000-0000-4000-8000-000000000000\",\"at\":\"${format_at(at_ns)}\",\"version\":\"${looprail.telemetry.telemetrytest.VERSION}\",\"os\":\"linux\",\"arch\":\"amd64\",\"event\":\"command\",\"command\":\"run\",\"exit\":0,\"ms\":$ms}"
+}
+
+/// Records what into f when ok fails and f holds nothing yet.
+fn expect(mut f: str, ok: bool, what: str) {
+    if !ok && f.is_empty() { f = what.clone() }
+}
+
+/// Whether a and b are one JSON value, numbers compared as the float64 Go
+/// reads them into, and an object's members in any order.
+fn same_value(a: std.json.Value, b: std.json.Value) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool { value } => b is .Bool { value: w } && w == value,
+        .Str { value } => b is .Str { value: w } && w == value,
+        .Number { value } => {
+            let .Number { value: w } = b else { return false }
+            let x: Option<f64> = (try std.num.parse_f64(value.text)).ok()
+            let y: Option<f64> = (try std.num.parse_f64(w.text)).ok()
+            x.is_some() && x == y
+        },
+        .List { items } => {
+            let .List { items: others } = b else { return false }
+            if items.len() != others.len() { return false }
+            for i in 0..items.len() {
+                if !same_value(items.get(i), others.get(i)) { return false }
+            }
+            true
+        },
+        .Object { keys, values } => {
+            let .Object { keys: okeys, values: ovalues } = b else { return false }
+            if keys.len() != okeys.len() { return false }
+            for i in 0..keys.len() {
+                let found = false
+                for j in 0..okeys.len() {
+                    if okeys.get(j) == keys.get(i) && same_value(values.get(i), ovalues.get(j)) { found = true }
+                }
+                if !found { return false }
+            }
+            true
+        },
+    }
+}
+
+/// The JSON text t, or null.
+fn json(t: str) -> std.json.Value { std.json.Value.parse(t) ?? std.json.Value.Null }
+
+/// The member key of ev as JSON text, "" when it has none.
+fn member_text(ev: std.json.Value, key: str) -> str {
+    match looprail.telemetry.telemetrytest.field(ev, key) {
+        .Some(v) => std.json.Value.encode(v),
+        .None => "",
+    }
+}
+
+/// A Map of the counts pairs give.
+fn counts(pairs: Vec<(str, i64)>) -> Map<str, i64> {
+    let m = Map.new<str, i64>()
+    for p in pairs { m.insert(p.0.clone(), p.1) }
+    m
+}
+
+/// A client on for a test against url, with home as its home.
+fn on(home: str, url: str) -> Client needs { std.sys.FsSys } { looprail.telemetry.telemetrytest.on(home, url) }
+
+/// A fresh home folder name under root.
+fn home_in(root: str, name: str) -> str needs { std.sys.Fs } {
+    let home = "$root/$name"
+    let _ = (try std.sys.Fs.make_dir_all(home)).is_ok()
+    home
+}
+
+test "record queues one line and makes the ID" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        c.record(.Command(CommandEvent { command: "validate", exit: 1, ms: 12 }))
+        let events = looprail.telemetry.telemetrytest.queued(home)
+        assert events.len() == 1
+        let st = c.status()
+        assert st.on && st.switch == .Default && st.id != ""
+        let ev = events[0].clone()
+        let want: Vec<(str, str)> = [("v", "1"), ("id", looprail.gostd.quote(st.id)), ("version", looprail.gostd.quote(looprail.telemetry.telemetrytest.VERSION)),
+            ("event", "\"command\""), ("command", "\"validate\""), ("exit", "1"), ("ms", "12")]
+        for w in want { assert member_text(ev, w.0) == w.1 }
+        for k in ["at", "os", "arch"] { assert member_text(ev, k) != "" && member_text(ev, k) != "\"\"" }
+        assert member_text(ev, "os") == looprail.gostd.quote(os_name())
+        assert member_text(ev, "arch") == looprail.gostd.quote(arch_name())
+        assert member_text(ev, "page") == ""
+    }
+}
+
+test "the ID stays and resets when deleted" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        c.record(.Command(CommandEvent { command: "list" }))
+        let first = c.status().id
+        c.record(.Command(CommandEvent { command: "list" }))
+        assert c.status().id == first
+        std.sys.Fs.remove("${tdir(home)}/id")?
+        assert c.status().id == ""
+        c.record(.Command(CommandEvent { command: "list" }))
+        let id = c.status().id
+        assert id != "" && id != first
+        assert is_uuid(id)
+    }
+}
+
+/// Writes body as telemetry's config.json under home.
+fn write_config(home: str, body: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.make_dir_all(tdir(home))).is_err() { return false }
+    (try std.sys.write_text(config_path(tdir(home)), body)).is_ok()
+}
+
+/// Writes body as home's config.toml with mode.
+fn write_toml(home: str, body: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if (try std.sys.Fs.make_dir_all("$home/.looprail")).is_err() { return false }
+    let path = "$home/.looprail/config.toml"
+    if (try std.sys.write_text(path, body)).is_err() { return false }
+    let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+    let .Ok(raw) = opened else { return false }
+    let ok = (try std.os.fchmod(raw, mode)).is_ok()
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+/// One case of the switches: its name and the switch it gives.
+struct SwitchCase {
+    name: str
+    want: Switch
+}
+
+/// Sets case i of the switches up on c and home, as Go's setup does.
+fn switch_setup(i: u64, mut c: Client, home: str, root: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let v = looprail.telemetry.telemetrytest.VERSION
+    let on_toml = "[telemetry]\nenabled = true\n"
+    match i {
+        0 => true,
+        1 => { c.version = "dev"; true },
+        2 => { c.version = ""; true },
+        3 => { c.version = "$v-dirty"; true },
+        4 => { c.version = "2026.1.1-dev+0000000"; true },
+        5 => { c.version = "2026.1.1-dev+0000000-dirty"; true },
+        6 => { c.vars.telemetry = "off"; true },
+        7 => { c.vars.telemetry = "0"; true },
+        8 => { c.vars.telemetry = "false"; true },
+        9 => { c.vars.telemetry = "OFF"; true },
+        10 => { c.vars.telemetry = "False"; true },
+        11 => { c.vars.do_not_track = "1"; true },
+        12 => write_config(home, "{\"off\":true}"),
+        13 => write_config(home, "{\"off\":"),
+        14 => write_toml(home, "[telemetry]\nenabled = false\n", 0o600),
+        15 => write_toml(home, on_toml, 0o600),
+        16 => write_toml(home, on_toml, 0o646),
+        17 => write_toml(home, "[telemetry\n", 0o600),
+        18 => write_config(home, "{\"off\":true}") && write_toml(home, on_toml, 0o600),
+        19 => write_config(home, "{\"off\":true,\"migrated\":true}") && write_toml(home, on_toml, 0o600),
+        20 => write_config(home, "{\"disabled_version\":\"$v\"}"),
+        21 => { c.vars.home = ""; true },
+        22 => { c.vars.home = "$root/gone"; true },
+        23 => { c.version = "dev"; c.vars.telemetry = "off"; true },
+        24 => { c.vars.telemetry = "off"; c.vars.do_not_track = "1"; true },
+        25 => { c.vars.telemetry = "on"; c.vars.do_not_track = "1"; true },
+        26 => { c.vars.do_not_track = "1"; write_config(home, "{\"off\":true}") },
+        27 => write_config(home, "{\"off\":true,\"disabled_version\":\"$v\"}"),
+        28 => write_config(home, "{\"disabled_version\":\"2025.1.1+0000000\"}"),
+        29 => { c.vars.telemetry = " off\t"; true },
+        30 => { c.vars.telemetry = "\u{a0}off\u{a0}"; true },
+        31 => { c.vars.telemetry = "on"; true },
+        32 => { c.vars.do_not_track = "TRUE"; true },
+        33 => { c.vars.do_not_track = " 1 "; true },
+        34 => { c.vars.do_not_track = "0"; true },
+        35 => { c.vars.do_not_track = "yes"; true },
+        36 => write_toml(home, on_toml, 0o600) && chmod_path("$home/.looprail", 0o777),
+        37 => (try std.sys.Fs.make_dir_all("$home/.looprail/config.toml")).is_ok(),
+        38 => (try std.sys.Fs.make_dir_all(config_path(tdir(home)))).is_ok(),
+        39 => (try std.sys.Fs.make_dir_all(tdir(home))).is_ok() && make_fifo(config_path(tdir(home))),
+        40 => { c.vars.home = "$root/afile"; (try std.sys.write_text("$root/afile", "x")).is_ok() },
+        41 => { c.version = " $v-dirty "; true },
+        _ => false,
+    }
+}
+
+/// Sets path's mode, and says whether it did.
+fn chmod_path(path: str, mode: u32) -> bool needs { std.os.Libc } {
+    let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+    let .Ok(raw) = opened else { return false }
+    let ok = (try std.os.fchmod(raw, mode)).is_ok()
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+// The switch status names, and that under each switch that turns telemetry
+// off, recording, flushing and starting with an event already queued
+// writes no file, to the home or to the working folder a missing home
+// could fall back to, and opens no connection. Case "on" also holds Go's
+// rule that sending never waits for the notice: no notice was shown there.
+test "switches" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let cases: Vec<SwitchCase> = [
+            SwitchCase { name: "on", want: .Default }, SwitchCase { name: "version dev", want: .Version },
+            SwitchCase { name: "version empty", want: .Version }, SwitchCase { name: "version dirty", want: .Default },
+            SwitchCase { name: "version dev build", want: .Version }, SwitchCase { name: "version dev build dirty", want: .Version },
+            SwitchCase { name: "env off", want: .Env }, SwitchCase { name: "env 0", want: .Env }, SwitchCase { name: "env false", want: .Env },
+            SwitchCase { name: "env OFF", want: .Env }, SwitchCase { name: "env False", want: .Env },
+            SwitchCase { name: "do not track", want: .DoNotTrack }, SwitchCase { name: "config off", want: .Config },
+            SwitchCase { name: "config malformed", want: .Config }, SwitchCase { name: "config.toml off", want: .Config },
+            SwitchCase { name: "config.toml on", want: .Default }, SwitchCase { name: "config.toml open to others", want: .Config },
+            SwitchCase { name: "config.toml malformed", want: .Config }, SwitchCase { name: "an older off beats config.toml on", want: .Config },
+            SwitchCase { name: "a moved older off gives way to config.toml", want: .Default }, SwitchCase { name: "disabled version", want: .DisabledVersion },
+            SwitchCase { name: "no home", want: .NoHome }, SwitchCase { name: "missing home", want: .NoHome },
+            SwitchCase { name: "version before env", want: .Version }, SwitchCase { name: "env before do not track", want: .Env },
+            SwitchCase { name: "env on does not beat do not track", want: .DoNotTrack }, SwitchCase { name: "do not track before config", want: .DoNotTrack },
+            SwitchCase { name: "config before disabled version", want: .Config }, SwitchCase { name: "an older disabled version", want: .Default },
+            SwitchCase { name: "env off in spaces", want: .Env }, SwitchCase { name: "env off in no-break spaces", want: .Env },
+            SwitchCase { name: "env on", want: .Default }, SwitchCase { name: "do not track TRUE", want: .DoNotTrack },
+            SwitchCase { name: "do not track in spaces", want: .DoNotTrack }, SwitchCase { name: "do not track 0", want: .Default },
+            SwitchCase { name: "do not track yes", want: .Default }, SwitchCase { name: "config.toml in a folder others can write", want: .Config },
+            SwitchCase { name: "config.toml a folder", want: .Config }, SwitchCase { name: "config.json a folder", want: .Config },
+            SwitchCase { name: "config.json a FIFO, which hangs Go", want: .Config }, SwitchCase { name: "home a file", want: .NoHome },
+            SwitchCase { name: "a dirty release in spaces", want: .Default },
+        ]
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let cwd = std.sys.Fs.resolve(".") ?? "."
+            for i in 0..cases.len() {
+                let name = cases[i].name.clone()
+                let home = home_in(root, "$i")
+                let c = on(home, url)
+                c.record(.Command(CommandEvent { command: "queued" }))
+                expect(mut f, switch_setup(i, mut c, home, root), "$name: its setup")
+                let places = [tdir(home), "$cwd/.looprail"]
+                let before: Vec<Vec<str>> = []
+                for p in places { before.push(files_in(p)) }
+                let conns = looprail.telemetry.telemetrytest.conns(s)
+                let items = looprail.telemetry.telemetrytest.items(s).len()
+                let st = c.status()
+                expect(mut f, st.switch == cases[i].want && st.on == (cases[i].want == .Default), "$name: status says ${st.switch.name()}")
+                let gate = std.sync.Mutex.new(Sends {})
+                c.record(.Command(CommandEvent { command: "run" }))
+                c.flush(gate)
+                c.start(gate)
+                let _ = std.sync.Mutex.into_inner(move gate)
+                if st.on {
+                    let sent = looprail.telemetry.telemetrytest.items(s).len() - items
+                    expect(mut f, sent == 2, "$name: sent $sent events, want 2")
+                } else {
+                    for j in 0..places.len() {
+                        expect(mut f, files_in(places[j]) == before[j], "$name: telemetry off wrote files to ${places[j]}")
+                    }
+                    expect(mut f, looprail.telemetry.telemetrytest.conns(s) == conns, "$name: telemetry off opened a connection")
+                }
+            }
+            f
+        }? == ""
+    }
+}
+
+test "set enabled writes the switch" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        c.set_enabled(false)?
+        let off = c.status()
+        assert !off.on && off.switch == .Config
+        c.set_enabled(true)?
+        assert c.status().on
+        c.vars.home = ""
+        let failed = try c.set_enabled(false)
+        assert failed.is_err()
+        if failed is .Err(e) { assert e.text() == "find telemetry's folder: $$HOME is not defined" }
+    }
+}
+
+// looprail.userconfig reads the older telemetry/config.json and moves it,
+// and telemetry only reads it through userconfig, as in Go. An off kept
+// only there holds at each point the move can stop at: before it, once
+// the config file says false, once the older file is marked moved, and
+// after a whole move. Telemetry's own writes under the lock keep off and
+// migrated, even in a file over a MiB, which userconfig reads.
+test "an older opt-out holds through the move" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let steps: Vec<(str, str)> = [("", "{\"off\":true}"), ("[telemetry]\nenabled = true\n", "{\"off\":true}"),
+            ("[telemetry]\nenabled = false\n", "{\"off\":true}"), ("[telemetry]\nenabled = false\n", "{\"off\":true,\"migrated\":true}")]
+        let n: u64 = 0
+        for s in steps {
+            let home = home_in(root, "step${n}")
+            n += 1
+            if !s.0.is_empty() { assert write_toml(home, s.0, 0o600) }
+            assert write_config(home, s.1)
+            let st = on(home, "http://127.0.0.1:9/t/v1").status()
+            assert !st.on && st.switch == .Config
+        }
+        let home = home_in(root, "moved")
+        assert write_toml(home, "[telemetry]\nenabled = true\n", 0o600)
+        assert write_config(home, "{\"off\":true,\"notice_shown\":true}")
+        let said = ""
+        let _ = looprail.userconfig.open(home, mut said)?
+        assert said.contains("telemetry.enabled = false")
+        let st = on(home, "http://127.0.0.1:9/t/v1").status()
+        assert !st.on && st.switch == .Config
+        let cfg = read_config(tdir(home)) ?? Config {}
+        assert cfg.off && cfg.migrated && cfg.notice_shown
+        let kept = home_in(root, "kept")
+        assert write_toml(kept, "[telemetry]\nenabled = true\n", 0o600)
+        let pad = "x"
+        while pad.len() < 2_097_152 { pad.push(pad.clone()) }
+        assert write_config(kept, "{\"pad\":\"$pad\",\"off\":true,\"migrated\":true}")
+        let c = on(kept, "http://127.0.0.1:9/t/v1")
+        assert c.status().on
+        assert c.notice(true) == notice_text()
+        let after = read_config(tdir(kept)) ?? Config {}
+        assert after.off && after.migrated && after.notice_shown
+    }
+}
+
+// A client a test builds never reaches the built-in collector, whatever
+// else is on: with no URL, telemetry is off, as in Go's test binary.
+test "a test binary never dials the built-in endpoint" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert Client {}.builtin.is_empty()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let c = on(home, "")
+            c.pid = 1001
+            let st = c.status()
+            expect(mut f, !st.on && st.switch == .TestBinary, "status says ${st.switch.name()}, want test_binary")
+            let gate = std.sync.Mutex.new(Sends {})
+            c.record(.Command(CommandEvent { command: "run" }))
+            c.start(gate)
+            c.flush(gate)
+            expect(mut f, looprail.telemetry.telemetrytest.conns(s) == 0, "a client with no URL dialled")
+            expect(mut f, files_in(tdir(home)).is_empty(), "telemetry off wrote files")
+            c.vars.url = url.clone()
+            c.record(.Command(CommandEvent { command: "run" }))
+            c.flush(gate)
+            let _ = std.sync.Mutex.into_inner(move gate)
+            expect(mut f, looprail.telemetry.telemetrytest.conns(s) > 0 && looprail.telemetry.telemetrytest.items(s).len() == 1, "with the URL set, no send")
+            f
+        }? == ""
+    }
+}
+
+test "an unusable home drops events quietly" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let readonly = home_in(root, "read-only")
+        let ro = try std.os.Libc.open(readonly, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+        if ro is .Ok(raw) {
+            let _ = (try std.os.fchmod(raw, 0o500)).is_ok()
+            std.os.close_quiet(std.os.from_raw(raw))
+        }
+        // Root writes to a read-only folder, as Go's test skips.
+        let root_user = (std.os.current_euid() ?? 1u32) == 0
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            for home in ["$root/gone", readonly.clone()] {
+                if home == readonly && root_user { continue }
+                let c = on(home, url)
+                let gate = std.sync.Mutex.new(Sends {})
+                c.record(.Command(CommandEvent { command: "run" }))
+                c.start(gate)
+                let _ = std.sync.Mutex.into_inner(move gate)
+                expect(mut f, c.notice(true) == "", "$home: a notice")
+                expect(mut f, c.batch() == "[]", "$home: batch is ${c.batch()}")
+                expect(mut f, looprail.telemetry.telemetrytest.conns(s) == 0, "$home: a connection")
+                expect(mut f, !(std.sys.Fs.exists("$home/.looprail") ?? true), "$home: telemetry wrote to the home")
+            }
+            f
+        }? == ""
+        let back = try std.os.Libc.open(readonly, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+        if back is .Ok(raw) {
+            let _ = (try std.os.fchmod(raw, 0o700)).is_ok()
+            std.os.close_quiet(std.os.from_raw(raw))
+        }
+    }
+}
+
+test "strings are names or invalid" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        c.record(.Error(ErrorEvent { class: "nonsense", r#where: "my file.toml", rule: std.text.repeat("a", 100), kind: "Agent" }))
+        c.record(.RunEnd(RunEndEvent { via: VIA_MCP, outcome: OUTCOME_NOT_STARTED, steps: counts([("agent-gate", 1), ("x y", 2), ("Z", 3)]),
+            harnesses: ["claude", "/tmp/My Harness", "claude"] }))
+        let events = looprail.telemetry.telemetrytest.queued(home)
+        assert events.len() == 2
+        let err = events[0].clone()
+        let run = events[1].clone()
+        assert member_text(err, "class") == "\"invalid\""
+        assert member_text(err, "where") == "\"invalid\""
+        assert member_text(err, "rule") == looprail.gostd.quote(std.text.repeat("a", 64))
+        assert member_text(err, "kind") == "\"invalid\""
+        assert member_text(run, "via") == "\"mcp\"" && member_text(run, "outcome") == "\"not_started\""
+        assert same_value(looprail.telemetry.telemetrytest.field(run, "steps") ?? std.json.Value.Null, json("{\"agent-gate\":1,\"invalid\":5}"))
+        assert same_value(looprail.telemetry.telemetrytest.field(run, "harnesses") ?? std.json.Value.Null, json("[\"claude\",\"invalid\"]"))
+        assert member_text(run, "mode") == ""
+    }
+}
+
+test "events describe every field" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let all = events()
+        assert all.len() == 6
+        // An event of each kind with every field set gives exactly the
+        // members its info names, and the envelope's.
+        let full: Vec<Event> = [
+            .Command(CommandEvent { command: "spec", exit: 1, ms: 2, page: "steps", alias: "ask" }),
+            .RunEnd(RunEndEvent { via: VIA_MCP, mode: MODE_FRESH, outcome: OUTCOME_FAILED, exit: 1, ms: 2, steps: counts([("agent", 1)]), failed_kind: "agent",
+                gate_rejects: 1, loops_used: 1, loops_exhausted: true, questions: 1, wait_ms: 1, nested: 1, harnesses: ["claude"] }),
+            .Error(ErrorEvent { class: CLASS_STEP_FAILED, r#where: "run", rule: "spec/x", kind: "agent" }),
+            .Mcp(McpEvent { client: "claude-code", calls: counts([("a", 1)]), errors: counts([("a", 1)]), pages: counts([("index", 1)]) }),
+            .Install(InstallEvent { scope: SCOPE_PROJECT, harnesses: ["claude"], failed: 1 }),
+        ]
+        let env_names: Vec<str> = []
+        for e in envelope() {
+            assert !e.name.is_empty() && !e.desc.is_empty()
+            env_names.push(e.name.clone())
+        }
+        for i in 0..all.len() {
+            let info = all[i].clone()
+            assert !info.when.is_empty()
+            for fi in info.fields { assert !fi.name.is_empty() && !fi.desc.is_empty() }
+            if info.script {
+                // install.sh sends it, so the binary may neither record nor send it.
+                assert info.name == INSTALL_SCRIPT && !known_event(info.name)
+                continue
+            }
+            let e = full[i].clone()
+            assert e.name() == info.name && known_event(info.name)
+            let line = encode_event(e, "6f1c0000-0000-4000-8000-000000000000", "2026.1.1+0000000", 0, "linux", "amd64")
+            let names: Vec<str> = []
+            if json(line) is .Object { keys, .. } {
+                for k in 0..keys.len() { names.push(keys.get(k).clone()) }
+            }
+            let want: Vec<str> = []
+            for fi in info.fields { want.push(fi.name.clone()) }
+            for n in env_names { want.push(n.clone()) }
+            names.sort()
+            want.sort()
+            assert names == want
+        }
+        let seen: Vec<str> = []
+        for e in site_events() {
+            assert !e.when.is_empty() && !seen.contains(e.name) && (e.key.is_empty() == e.values.is_empty())
+            seen.push(e.name.clone())
+        }
+        let classes: Vec<str> = []
+        for c in error_classes() {
+            assert !c.class.is_empty() && !c.when.is_empty() && !classes.contains(c.class)
+            classes.push(c.class.clone())
+        }
+    }
+}
+
+test "notice text" {
+    let text = notice_text()
+    for want in ["anonymous", "looprail telemetry off", "LOOPRAIL_TELEMETRY=off", DOCS_URL] { assert text.contains(want) }
+}
+
+test "notice prints once to a terminal" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        c.pid = 1001
+        assert c.notice(false) == ""
+        c.vars.telemetry = "off"
+        assert c.notice(true) == ""
+        c.vars.telemetry = ""
+        assert c.notice(true) == notice_text()
+        assert c.notice(true) == ""
+    }
+}
+
+// Go's SetTerminalForTest makes Notice take a writer for a terminal until
+// ResetForTest. Here whether the stream is a terminal is each call's own
+// word, so a client made afresh, as after a reset, takes nothing for one,
+// and the notice goes only where the caller says a terminal is.
+test "set terminal for test is restored by reset" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        assert c.notice(false) == ""
+        let fresh = on(home, "http://127.0.0.1:9/t/v1")
+        assert fresh.notice(false) == ""
+        assert fresh.notice(true) == notice_text()
+    }
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": feature, fsx and userconfig, as Go's telemetry imports, and gostd.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    let prefix = cat("looprail", ".")
+    while (try line.find_from(prefix, at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("${prefix}gostd.") {
+            at = found + 1
+            continue
+        }
+        let ok = false
+        for p in ["telemetry", "feature", "fsx", "userconfig"] {
+            let name = "$prefix$p"
+            if rest.starts_with("$name.") || rest.starts_with("$name ") { ok = true }
+        }
+        if !ok { return rest.to_owned() }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only feature, fsx and userconfig of looprail" {
+    provide { std.sys.Host } {
+        let dir = if std.sys.Fs.exists("internal/telemetry/telemetry.blood") ?? false { "internal/telemetry" } else { "." }
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// a and b, one after the other: a test builds the words it scans for from
+/// parts, so its own source does not hold them.
+priv fn cat(a: str, b: str) -> str { "$a$b" }
+
+/// The sources under dir, its .blood store and vendor/ left out, as paths:
+/// the test files when tests is set, else the others.
+priv fn sources_under(dir: str, tests: bool) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let stack: Vec<str> = [dir.clone()]
+    while !stack.is_empty() {
+        let d = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        let .Ok(entries) = try std.sys.Fs.list(d) else { continue }
+        for e in entries {
+            let path = "$d/${e.name}"
+            if e.kind is .Dir {
+                if e.name != ".blood" && e.name != "vendor" { stack.push(path) }
+            } else if e.name.ends_with(".blood") && e.name.ends_with("_tests.blood") == tests {
+                out.push(path)
+            }
+        }
+    }
+    out
+}
+
+/// The lines of text that name word outside a comment.
+priv fn naming(text: str, word: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if !line.trim().starts_with("//") && line.contains(word) { out.push(line.trim()) }
+    }
+    out
+}
+
+// Go's test binary never reaches the built-in collector: with
+// LOOPRAIL_TELEMETRY_URL empty, testing.Testing() turns telemetry off. Here
+// a Client gets the built-in collector only from the constructor only a
+// root calls. No test file of the workspace names that constructor, the
+// endpoint or the collector's host, or sets the builtin member. No other
+// file but telemetry.blood names the endpoint or sets the member, which
+// closes an alias in a helper, and none but a root under cmd/ calls the
+// constructor. A test that touches telemetry, or sits beside code that
+// does, provides no resolver of host names, so even past all that it could
+// reach no collector off this machine. A test that reaches telemetry
+// through another package must provide none either.
+test "no test reaches the built-in collector" {
+    provide { std.sys.Host } {
+        let root = if std.sys.Fs.exists("internal/telemetry/telemetry.blood") ?? false { "." } else { "../.." }
+        let ctor = cat("for_", "process")
+        let endpoint = cat("END", "POINT")
+        let member = cat("built", "in")
+        let host = cat("looprails", ".io")
+        let tests = sources_under(root, true)
+        assert tests.len() > 10
+        // The folders whose code uses telemetry: their tests touch it too.
+        let users: Vec<str> = []
+        for path in sources_under(root, false) {
+            if std.sys.Fs.read_text(path)?.contains(cat("looprail.", "telemetry")) { users.push(looprail.gostd.dir_of(path)) }
+        }
+        for path in tests {
+            let text = std.sys.Fs.read_text(path)?
+            if users.contains(looprail.gostd.dir_of(path)) { assert !text.contains(cat("http.Dns", "Lookup")) }
+            assert !text.contains(ctor) && !text.contains(host) && !text.contains(cat("telemetry.", endpoint))
+            assert !text.contains("$member:") && !text.contains("$member =") && !text.contains("$member=")
+            if path.contains("/telemetry/") { assert !text.contains(endpoint) }
+            if text.contains(cat("looprail.", "telemetry")) || path.contains("/telemetry/") {
+                assert !text.contains(cat("http.Dns", "Lookup"))
+            }
+        }
+        let others = sources_under(root, false)
+        assert others.len() > 10
+        let home = cat("internal/telemetry/", "telemetry.blood")
+        for path in others {
+            let text = std.sys.Fs.read_text(path)?
+            if path.ends_with(home) {
+                // The constant and the constructor, which alone sets the member
+                // beside its declaration.
+                assert naming(text, endpoint).len() == 2 && naming(text, "$member:").len() == 2
+                assert naming(text, "$member =").is_empty() && naming(text, "$member=").is_empty()
+                assert naming(text, "$ctor(").len() == 1
+                continue
+            }
+            assert naming(text, cat("telemetry.", endpoint)).is_empty() && naming(text, cat(host, "/t/")).is_empty()
+            assert naming(text, "$member:").is_empty() || !path.contains("/telemetry/")
+            if path.contains("/telemetry/") { assert naming(text, endpoint).is_empty() }
+            if !path.contains("/cmd/") { assert naming(text, "$ctor(").is_empty() }
+        }
+    }
+}
+
+// Go's telemetry writes to stderr only through Notice. Here nothing in the
+// package writes to a stream: the notice is a text its caller writes.
+test "telemetry writes nothing to the terminal" {
+    provide { std.sys.Host } {
+        let dir = if std.sys.Fs.exists("internal/telemetry/telemetry.blood") ?? false { "internal/telemetry" } else { "." }
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") {
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for word in [cat("Std", "io"), cat("std.os.", "print"), cat("std.os.", "eprint"), cat("eprint", "ln"), cat("db", "g(")] { assert !text.contains(word) }
+            }
+        }
+    }
+}
+
+// The events Go 1.27's telemetry queues for these events, from a throwaway
+// Go program on 2026-12-24, less id and at: every kind, with every field
+// set, strings to clean and enums that are not valid, then each kind empty.
+priv const GO_LINES: [str; 10] = [
+    r#"{"alias":"invalid","arch":"amd64","command":"spec","event":"command","exit":2,"ms":15,"os":"linux","page":"steps","v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","event":"run_end","exit":1,"failed_kind":"agent-gate","gate_rejects":1,"harnesses":["claude","invalid","pi"],"loops_exhausted":true,"loops_used":2,"mode":"invalid","ms":99,"nested":5,"os":"linux","outcome":"failed","questions":3,"steps":{"agent":2,"invalid":1,"shell":3},"v":1,"version":"2026.1.1+0000000","via":"web","wait_ms":4}"#,
+    r#"{"arch":"amd64","class":"invalid_file","event":"error","kind":"invalid","os":"linux","rule":"spec/steps-unique","v":1,"version":"2026.1.1+0000000","where":"validate"}"#,
+    r#"{"arch":"amd64","calls":{"looprail_<file>":2,"start_looprail":1},"client":"claude-code","errors":{"start_looprail":1},"event":"mcp","os":"linux","pages":{"index":4},"v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","event":"install","failed":1,"harnesses":["claude","codex"],"os":"linux","scope":"global","v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","event":"command","exit":0,"ms":0,"os":"linux","v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","event":"run_end","exit":0,"gate_rejects":0,"loops_exhausted":false,"loops_used":0,"ms":0,"nested":0,"os":"linux","questions":0,"v":1,"version":"2026.1.1+0000000","wait_ms":0}"#,
+    r#"{"arch":"amd64","event":"error","os":"linux","v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","event":"mcp","os":"linux","v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","event":"install","failed":0,"os":"linux","v":1,"version":"2026.1.1+0000000"}"#,
+]
+
+/// The members of the object v with id and at left out, as JSON.
+priv fn without_id_and_at(v: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = v else { return v.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) != "id" && keys.get(i) != "at" { out.push(keys.get(i), values.get(i)) }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+// The set of members sent is exactly Go's: each kind of event serialises
+// to the member names and values Go's queues for it, and no other.
+test "every kind of event serialises as Go's" {
+    let evs: Vec<Event> = [
+        .Command(CommandEvent { command: "spec", exit: 2, ms: 15, page: "steps", alias: "Bad Alias" }),
+        .RunEnd(RunEndEvent { via: VIA_WEB, mode: "resume", outcome: OUTCOME_FAILED, exit: 1, ms: 99, steps: counts([("agent", 2), ("Agent", 1), ("shell", 3)]),
+            failed_kind: "agent-gate", gate_rejects: 1, loops_used: 2, loops_exhausted: true, questions: 3, wait_ms: 4, nested: 5, harnesses: ["pi", "claude", "pi", "/x y"] }),
+        .Error(ErrorEvent { class: CLASS_INVALID_FILE, r#where: "validate", rule: "spec/steps-unique", kind: "x\ny" }),
+        .Mcp(McpEvent { client: "claude-code", calls: counts([("looprail_<file>", 2), ("start_looprail", 1)]), errors: counts([("start_looprail", 1)]), pages: counts([("index", 4)]) }),
+        .Install(InstallEvent { scope: SCOPE_GLOBAL, harnesses: ["codex", "claude"], failed: 1 }),
+        .Command(CommandEvent {}), .RunEnd(RunEndEvent {}), .Error(ErrorEvent {}), .Mcp(McpEvent {}), .Install(InstallEvent {}),
+    ]
+    for i in 0..evs.len() {
+        let line = encode_event(evs[i], "8ab6f425-db42-4172-b5b2-3761ee7d804c", "2026.1.1+0000000", 1798106843_000000000, "linux", "amd64")
+        let got = json(line)
+        assert member_text(got, "id") == "\"8ab6f425-db42-4172-b5b2-3761ee7d804c\""
+        assert member_text(got, "at") == "\"2026-12-24T10:07:23Z\""
+        assert same_value(without_id_and_at(got), json(GO_LINES[i]))
+        // The keys come sorted, as Go's json.Marshal of a map writes them.
+        if got is .Object { keys, .. } {
+            for k in 1..keys.len() { assert keys.get(k - 1) < keys.get(k) }
+        }
+    }
+}
+
+test "the outcomes are the end words" {
+    assert OUTCOME_PASSED == looprail.protocol.events.END_PASSED
+    assert OUTCOME_FAILED == looprail.protocol.events.END_FAILED
+    assert OUTCOME_CANCELLED == looprail.protocol.events.END_CANCELLED
+    assert OUTCOME_INTERRUPTED == looprail.protocol.events.END_INTERRUPTED
+}
+
+// The strings of an event keep "<" and ">", which the key of every
+// looprail's own MCP tool holds, and still turn every other character
+// outside the names into invalid, with the rejected keys of a count folded
+// into one.
+test "clean keeps angles and rejects the rest" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let long = std.text.repeat("<", 70)
+        let kept: Vec<(str, str)> = [("looprail_<file>", "looprail_<file>"), ("<>", "<>"), ("a.b/c-d_e", "a.b/c-d_e"), (long.clone(), long[..64].clone())]
+        let rejected = ["a b", "A", "x:y", "{x}", "a|b", "é", "looprail_<file>\n"]
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        for k in kept { c.record(.Error(ErrorEvent { class: CLASS_MCP_TOOL_ERROR, r#where: k.0.clone() })) }
+        for r in rejected { c.record(.Error(ErrorEvent { class: CLASS_MCP_TOOL_ERROR, r#where: r.clone() })) }
+        let calls = Map.new<str, i64>()
+        let want = std.json.object()
+        for k in kept {
+            calls.insert(k.0.clone(), 1)
+            want.push(k.1, std.json.Value.from_i64(1))
+        }
+        for i in 0..rejected.len() { calls.insert(rejected[i].clone(), (i + 1).to_i64()) }
+        let n = rejected.len().to_i64()
+        want.push("invalid", std.json.Value.from_i64(n * (n + 1) / 2))
+        c.record(.Mcp(McpEvent { client: "test", calls }))
+        let events = looprail.telemetry.telemetrytest.queued(home)
+        assert events.len() == kept.len() + rejected.len() + 1
+        let invalid: u64 = 0
+        for i in 0..events.len() - 1 {
+            let w = member_text(events[i], "where")
+            if i < kept.len() {
+                assert w == looprail.gostd.quote(kept[i].1)
+            } else if w == "\"invalid\"" {
+                invalid += 1
+            }
+        }
+        assert invalid == rejected.len()
+        assert same_value(looprail.telemetry.telemetrytest.field(events[events.len() - 1], "calls") ?? std.json.Value.Null, std.json.ObjectBuilder.finish(move want))
+    }
+}
+
+// The processor is read from uname's machine, so the raw machine name never
+// reaches an event: it becomes one of Go's two GOARCH names this binary is
+// built for, or other.
+test "only three processors are ever named" {
+    provide { std.os.Libc, std.os.UnameSys } {
+        let names: Vec<str> = ["amd64", "arm64", "other"]
+        assert names.contains(arch_name())
+    }
+    let cases: Vec<(str, str)> = [("x86_64", "amd64"), ("amd64", "amd64"), ("aarch64", "arm64"), ("arm64", "arm64"), ("i686", "other"),
+        ("armv7l", "other"), ("riscv64", "other"), ("ppc64le", "other"), ("aarch64_be", "other"), ("X86_64", "other"), ("x86_64 ", "other"),
+        ("", "other"), ("ari-laptop", "other"), ("/home/ari", "other")]
+    for c in cases { assert machine_arch(c.0) == c.1 }
+}
+
+// Counts whose keys clean to one name are summed, and the sum wraps as
+// Go's int does: 2 * MaxInt64 is -2. No count stops the command.
+test "counts that overflow wrap as Go's" {
+    let max: i64 = 9_223_372_036_854_775_807
+    let line = encode_event(.Mcp(McpEvent { client: "x", calls: counts([("A", max), ("B", max)]) }), "id", "v", 0, "linux", "amd64")
+    assert member_text(json(line), "calls") == "{\"invalid\":-2}"
+}
+
+// config.json is read as Go 1.27's json.Unmarshal reads it into its
+// struct, each case Go's answer from a throwaway Go program on 2026-12-24:
+// a member's name matched ignoring case, U+017F as s, the last member of a
+// name winning, a null leaving a field, and a value of another kind, or a
+// text that is no object, an error. A name with - or no _ matches nothing.
+test "config.json is read as Go reads it" {
+    let cases: Vec<(str, bool, bool, bool, str, bool)> = [
+        (r#"{"OFF":true}"#, true, true, false, "", false),
+        (r#"{"Off":true}"#, true, true, false, "", false),
+        (r#"{"off":true,"OFF":false}"#, true, false, false, "", false),
+        (r#"{"OFF":false,"off":true}"#, true, true, false, "", false),
+        (r#"{"diſabled_version":"x"}"#, true, false, false, "x", false),
+        (r#"{"DISABLED_VERSION":"x"}"#, true, false, false, "x", false),
+        (r#"{"disabled-version":"x"}"#, true, false, false, "", false),
+        (r#"{"disabledversion":"x"}"#, true, false, false, "", false),
+        (r#"{"DisabledVersion":"x"}"#, true, false, false, "", false),
+        (r#"{"notice_ſhown":true}"#, true, false, false, "", true),
+        (r#"{"MIGRATED":true}"#, true, false, true, "", false),
+        (r#"{"off":null}"#, true, false, false, "", false),
+        ("null", true, false, false, "", false),
+        ("[]", false, false, false, "", false),
+        (r#""x""#, false, false, false, "", false),
+        ("1", false, false, false, "", false),
+        (r#"{"off":1}"#, false, false, false, "", false),
+        (r#"{"off":true} x"#, false, false, false, "", false),
+        ("{\"off\":true}  ", true, true, false, "", false),
+        (r#"{"off":"true"}"#, false, false, false, "", false),
+        (r#"{"disabled_version":1}"#, false, false, false, "", false),
+        (r#"{"disabled_version":null}"#, true, false, false, "", false),
+        (r#"{"x":{"y":[1,2]},"off":true}"#, true, true, false, "", false),
+        (r#"{"off":tru}"#, false, false, false, "", false),
+        (r#"{"off":true}"#, true, true, false, "", false),
+        (r#"{"off":true,}"#, false, false, false, "", false),
+        (r#"{"off" : true , "migrated":true}"#, true, true, true, "", false),
+    ]
+    for c in cases {
+        let got = go_fields(c.0, ["off", "migrated", "disabled_version", "notice_shown"], [true, true, false, true])
+        assert got.is_some() == c.1
+        if got is .Some(f) {
+            assert bool_field(f[0]) == c.2 && bool_field(f[1]) == c.3 && str_field(f[2]) == c.4 && bool_field(f[3]) == c.5
+        }
+    }
+}
+
+// config.json as Go's json.MarshalIndent writes it, byte for byte, and
+// read back.
+test "config.json is written as Go writes it" {
+    assert config_text(Config {}) == "{}\n"
+    assert config_text(Config { disabled_version: "2026.1.1+0000000" }) == "{\n  \"disabled_version\": \"2026.1.1+0000000\"\n}\n"
+    assert config_text(Config { off: true, migrated: true, disabled_version: "v", notice_shown: true }) == "{\n  \"off\": true,\n  \"migrated\": true,\n  \"disabled_version\": \"v\",\n  \"notice_shown\": true\n}\n"
+}
+
+// Every address a test file of these packages names is a loopback one.
+test "the tests send only to this machine" {
+    provide { std.sys.Host } {
+        let dir = if std.sys.Fs.exists("internal/telemetry/telemetry.blood") ?? false { "internal/telemetry" } else { "." }
+        let files = sources_under(dir, true)
+        assert files.len() >= 4
+        let scheme = cat(":", "//")
+        for path in files {
+            let text = std.sys.Fs.read_text(path)?
+            for piece in text.split(scheme).slice(1, text.split(scheme).len()) {
+                assert piece.starts_with("127.0.0.1")
+            }
+        }
+    }
+}

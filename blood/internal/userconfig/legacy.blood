@@ -23,8 +23,11 @@ priv const LEGACY_LIMIT: u64 = 67_108_864
 /// The members of data that a Go struct with fields decodes, as Go's
 /// json.Unmarshal fills one: each member whose name is a field's, in any
 /// case, the last one written winning, or None when Go's would fail on the
-/// text or on a value that is no object. null fills nothing.
-priv fn go_struct(data: [u8], fields: [str]) -> Option<Map<str, std.json.Value>> {
+/// text, on a value that is no object, or on any member of a field whose
+/// value is not of the field's kind, "bool", "string" or "*string", even
+/// one a later member of its name replaces. null sets a "*string" field to
+/// nil and leaves any other as it was, so {"off":true,"off":null} is off.
+priv fn go_struct(data: [u8], fields: [str], kinds: [str]) -> Option<Map<str, std.json.Value>> {
     let text = (try std.text.from_utf8_slice(data)).ok() ?? ""
     if text.is_empty() && !data.is_empty() {
         return .None
@@ -36,9 +39,31 @@ priv fn go_struct(data: [u8], fields: [str]) -> Option<Map<str, std.json.Value>>
         .Null => .Some(out),
         .Object { keys, values } => {
             for i in 0..keys.len() {
-                for f in fields {
-                    if equal_fold_ascii(keys.get(i), f) {
-                        out.insert(f.clone(), values.get(i).clone())
+                for j in 0..fields.len() {
+                    if !equal_fold_ascii(keys.get(i), fields[j]) {
+                        continue
+                    }
+                    let value = values.get(i)
+                    let kind = kinds[j]
+                    match value {
+                        .Null => {
+                            if kind == "*string" {
+                                out.insert(fields[j].clone(), value.clone())
+                            }
+                        },
+                        .Bool { .. } => {
+                            if kind != "bool" {
+                                return .None
+                            }
+                            out.insert(fields[j].clone(), value.clone())
+                        },
+                        .Str { .. } => {
+                            if kind == "bool" {
+                                return .None
+                            }
+                            out.insert(fields[j].clone(), value.clone())
+                        },
+                        _ => return .None,
                     }
                 }
             }
@@ -90,7 +115,8 @@ priv fn File.read_legacy_telemetry(mut f: File) needs { std.sys.Fs, std.os.Libc 
         },
         .Ok(data) => {
             let fields: Vec<str> = ["off", "migrated"]
-            match go_struct(data.view_of(), fields) {
+            let kinds: Vec<str> = ["bool", "bool"]
+            match go_struct(data.view_of(), fields, kinds) {
                 .None => .None,
                 .Some(m) => {
                     let off = go_bool(m, "off")
@@ -135,9 +161,10 @@ priv fn File.read_legacy_notify(mut f: File) needs { std.sys.Fs, std.os.Libc } {
     }
     let off_value = LegacyValue { value: Value.Bool(false), path: shown.clone() }
     let fields: Vec<str> = ["off", "events", "detail", "command"]
+    let kinds: Vec<str> = ["bool", "*string", "bool", "string"]
     let m: Option<Map<str, std.json.Value>> = .None
     if data is .Some(d) {
-        m = go_struct(d.view_of(), fields)
+        m = go_struct(d.view_of(), fields, kinds)
     }
     let parsed: Option<(bool, Option<str>, bool, str)> = match m {
         .None => .None,

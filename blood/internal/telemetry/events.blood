@@ -1,0 +1,580 @@
+namespace looprail.telemetry
+
+// The five events the binary records, the one install.sh sends, and what
+// the pages of the site send. Go's event structs carry json and desc tags
+// that its docs generator reads by reflection; Blood has no reflection, so
+// events() lists each event's fields, with Go's names and texts, beside the
+// structs, and a test holds the two to the same names.
+
+/// RunEndEvent.via of a run an MCP client drove.
+pub const VIA_MCP: str = "mcp"
+/// RunEndEvent.via of a run the terminal UI drove.
+pub const VIA_TUI: str = "tui"
+/// RunEndEvent.via of a run the web page drove.
+pub const VIA_WEB: str = "web"
+/// RunEndEvent.via of a run --std drove.
+pub const VIA_STD: str = "std"
+
+/// RunEndEvent.mode of a run that started fresh.
+pub const MODE_FRESH: str = "fresh"
+/// RunEndEvent.mode of a run that continued its checkpoint.
+pub const MODE_CONTINUE: str = "continue"
+
+/// RunEndEvent.outcome of a run that passed.
+pub const OUTCOME_PASSED: str = "passed"
+/// RunEndEvent.outcome of a run that failed.
+pub const OUTCOME_FAILED: str = "failed"
+/// RunEndEvent.outcome of a run a signal or the client stopped.
+pub const OUTCOME_CANCELLED: str = "cancelled"
+/// RunEndEvent.outcome of a run whose starting process went away.
+pub const OUTCOME_INTERRUPTED: str = "interrupted"
+/// RunEndEvent.outcome of a run that never started.
+pub const OUTCOME_NOT_STARTED: str = "not_started"
+
+/// ErrorEvent.class: a command, flag, argument, --set or inputs were wrong.
+pub const CLASS_INVALID_INVOCATION: str = "invalid_invocation"
+/// ErrorEvent.class: a looprail file was not valid.
+pub const CLASS_INVALID_FILE: str = "invalid_file"
+/// ErrorEvent.class: a step failed the run.
+pub const CLASS_STEP_FAILED: str = "step_failed"
+/// ErrorEvent.class: an MCP tool call failed.
+pub const CLASS_MCP_TOOL_ERROR: str = "mcp_tool_error"
+/// ErrorEvent.class: runs status could not read a run folder.
+pub const CLASS_RUN_DIR_UNREADABLE: str = "run_dir_unreadable"
+/// ErrorEvent.class: a command panicked.
+pub const CLASS_PANIC: str = "panic"
+/// ErrorEvent.class: any other error.
+pub const CLASS_OTHER: str = "other"
+
+/// InstallEvent.scope of an install into the project.
+pub const SCOPE_PROJECT: str = "project"
+/// InstallEvent.scope of an install into the home.
+pub const SCOPE_GLOBAL: str = "global"
+
+/// InstallScriptEvent.outcome of an install.sh that installed looprail.
+pub const SCRIPT_INSTALLED: str = "installed"
+/// InstallScriptEvent.outcome of an install.sh on a platform it has no build for.
+pub const SCRIPT_UNSUPPORTED_PLATFORM: str = "unsupported_platform"
+/// InstallScriptEvent.outcome of an install.sh whose download failed.
+pub const SCRIPT_DOWNLOAD_FAILED: str = "download_failed"
+/// InstallScriptEvent.outcome of an install.sh whose checksum did not match.
+pub const SCRIPT_CHECKSUM_FAILED: str = "checksum_failed"
+
+/// The name of the event nix/packages/install.sh sends.
+pub const INSTALL_SCRIPT: str = "install_script"
+
+/// The outcomes install.sh sends.
+pub fn script_outcomes() -> Vec<str> {
+    [SCRIPT_INSTALLED, SCRIPT_UNSUPPORTED_PLATFORM, SCRIPT_DOWNLOAD_FAILED, SCRIPT_CHECKSUM_FAILED]
+}
+
+/// Whether v is one of the VIA values, as Go's slices.Contains of them.
+fn via_valid(v: str) -> bool {
+    let vias: Vec<str> = [VIA_MCP, VIA_TUI, VIA_WEB, VIA_STD]
+    vias.contains(v)
+}
+
+/// Whether m is one of the MODE values.
+fn mode_valid(m: str) -> bool { m == MODE_FRESH || m == MODE_CONTINUE }
+
+/// Whether o is one of the OUTCOME values.
+fn outcome_valid(o: str) -> bool {
+    o == OUTCOME_PASSED || o == OUTCOME_FAILED || o == OUTCOME_CANCELLED || o == OUTCOME_INTERRUPTED || o == OUTCOME_NOT_STARTED
+}
+
+/// Whether c is a class error_classes lists.
+fn class_valid(c: str) -> bool {
+    for info in error_classes() {
+        if info.class == c { return true }
+    }
+    false
+}
+
+/// Whether s is one of the SCOPE values.
+fn scope_valid(s: str) -> bool { s == SCOPE_PROJECT || s == SCOPE_GLOBAL }
+
+/// One error class, for the docs.
+pub struct ErrorClassInfo {
+    /// The class.
+    pub class: str
+    /// When an error event carries it.
+    pub when: str
+}
+
+/// The classes an error event can carry.
+pub fn error_classes() -> Vec<ErrorClassInfo> {
+    [
+        ErrorClassInfo { class: CLASS_INVALID_INVOCATION, when: "A command, flag, argument, --set or inputs were wrong, the looprail file could not be read, or run had no terminal for its UI." },
+        ErrorClassInfo { class: CLASS_INVALID_FILE, when: "run or validate found a looprail file not valid, with each spec rule it breaks in rule." },
+        ErrorClassInfo { class: CLASS_STEP_FAILED, when: "A step failed the run, with its kind in kind." },
+        ErrorClassInfo { class: CLASS_MCP_TOOL_ERROR, when: "An MCP tool call failed, once per tool and session, with the tool in where." },
+        ErrorClassInfo { class: CLASS_RUN_DIR_UNREADABLE, when: "runs status could not find or read a run folder." },
+        ErrorClassInfo { class: CLASS_PANIC, when: "A command panicked." },
+        ErrorClassInfo { class: CLASS_OTHER, when: "Any other error, such as run's front end failing to start." },
+    ]
+}
+
+/// Sent when a command exits.
+pub struct CommandEvent {
+    /// The first word of the command's current name.
+    pub command: str = ""
+    /// Its exit code.
+    pub exit: i64 = 0
+    /// How long it ran, in milliseconds.
+    pub ms: i64 = 0
+    /// The spec page it printed, only for spec.
+    pub page: str = ""
+    /// The old name it was called by, only when it was called by one.
+    pub alias: str = ""
+}
+
+/// Sent when a top-level run ends.
+pub struct RunEndEvent {
+    /// How the run was driven, a VIA value.
+    pub via: str = ""
+    /// A MODE value.
+    pub mode: str = ""
+    /// An OUTCOME value.
+    pub outcome: str = ""
+    /// The run's exit code.
+    pub exit: i64 = 0
+    /// How long the run took, in milliseconds.
+    pub ms: i64 = 0
+    /// How many steps of each kind the top-level file has.
+    pub steps: Map<str, i64> = Map.new<str, i64>()
+    /// The kind of the step that failed the run.
+    pub failed_kind: str = ""
+    /// How many times a gate rejected in this invocation.
+    pub gate_rejects: i64 = 0
+    /// How many on_fail loops ran in this invocation.
+    pub loops_used: i64 = 0
+    /// Whether the run failed with a step that had used all its max_loops.
+    pub loops_exhausted: bool = false
+    /// How many questions a person answered.
+    pub questions: i64 = 0
+    /// How long the run's wait steps waited on their condition, in ms.
+    pub wait_ms: i64 = 0
+    /// How many looprail steps the top-level file has.
+    pub nested: i64 = 0
+    /// The harnesses the file's agents start.
+    pub harnesses: Vec<str> = []
+}
+
+/// Sent when something goes wrong that is worth counting.
+pub struct ErrorEvent {
+    /// The kind of error, a CLASS value.
+    pub class: str = ""
+    /// The command or MCP tool it happened in.
+    pub r#where: str = ""
+    /// The spec rule ID, for invalid_file.
+    pub rule: str = ""
+    /// The step kind, for step_failed.
+    pub kind: str = ""
+}
+
+/// Sent when an MCP session ends, and every 10 minutes while it runs.
+pub struct McpEvent {
+    /// The client name from initialize.
+    pub client: str = ""
+    /// How many times each tool was called.
+    pub calls: Map<str, i64> = Map.new<str, i64>()
+    /// How many calls of each tool failed.
+    pub errors: Map<str, i64> = Map.new<str, i64>()
+    /// How many times each spec page was read.
+    pub pages: Map<str, i64> = Map.new<str, i64>()
+}
+
+/// Sent when looprail install ends.
+pub struct InstallEvent {
+    /// A SCOPE value.
+    pub scope: str = ""
+    /// The harnesses install wrote files for, or found already right.
+    pub harnesses: Vec<str> = []
+    /// How many files it failed to write.
+    pub failed: i64 = 0
+}
+
+/// What install.sh sends once per run, with curl, to ENDPOINT. It is no
+/// Event: the binary never records it, and it carries no envelope.
+pub struct InstallScriptEvent {
+    /// The operating system uname -s names: linux, darwin, windows or other.
+    pub os: str = ""
+    /// The processor uname -m names: amd64, arm64 or other.
+    pub arch: str = ""
+    /// A SCRIPT value.
+    pub outcome: str = ""
+}
+
+/// One of the five events the binary records, as Go's Event interface.
+pub enum Event {
+    /// A command exited.
+    Command(CommandEvent),
+    /// A top-level run ended.
+    RunEnd(RunEndEvent),
+    /// Something went wrong that is worth counting.
+    Error(ErrorEvent),
+    /// An MCP session ended, or ran ten minutes more.
+    Mcp(McpEvent),
+    /// looprail install ended.
+    Install(InstallEvent),
+}
+
+/// The event's name.
+pub fn Event.name(e: Event) -> str {
+    match e {
+        .Command(_) => "command",
+        .RunEnd(_) => "run_end",
+        .Error(_) => "error",
+        .Mcp(_) => "mcp",
+        .Install(_) => "install",
+    }
+}
+
+/// One field of an event, for the docs: its JSON name and what it holds.
+pub struct FieldInfo {
+    /// The field's name in the event.
+    pub name: str
+    /// What it holds.
+    pub desc: str
+}
+
+/// One event, for the docs: its name, when it is sent and its fields.
+/// script is set on the event install.sh sends itself, which carries no
+/// envelope.
+pub struct EventInfo {
+    /// The event's name.
+    pub name: str
+    /// When it is sent.
+    pub when: str
+    /// Its fields, in Go's order.
+    pub fields: Vec<FieldInfo>
+    /// Whether install.sh sends it rather than the binary.
+    pub script: bool = false
+}
+
+/// A FieldInfo.
+priv fn field(name: str, desc: str) -> FieldInfo { FieldInfo { name: name.clone(), desc: desc.clone() } }
+
+/// The events telemetry sends: the binary's, then install.sh's.
+pub fn events() -> Vec<EventInfo> {
+    [
+        EventInfo { name: "command", when: "A command exits.", fields: [
+            field("command", "The first word of the command's current name, such as run, validate or spec, even when an old name called it."),
+            field("exit", "Its exit code."),
+            field("ms", "How long it ran, in milliseconds."),
+            field("page", "The spec page it printed, only for spec."),
+            field("alias", "The old name it was called by, such as ask for runs ask, from the alias table, only when it was called by one."),
+        ] },
+        EventInfo { name: "run_end", when: "A top-level run ends.", fields: [
+            field("via", "How the run was driven: mcp, tui, web or std."),
+            field("mode", "fresh, or continue for a run resumed from its checkpoint."),
+            field("outcome", "passed, failed, cancelled, interrupted or not_started."),
+            field("exit", "The run's exit code."),
+            field("ms", "How long the run took, in milliseconds."),
+            field("steps", "How many steps of each kind the top-level file has."),
+            field("failed_kind", "The kind of the step that failed the run, only when outcome is failed."),
+            field("gate_rejects", "How many times a gate rejected in this invocation, a gate that crashed not counting."),
+            field("loops_used", "How many on_fail loops ran in this invocation."),
+            field("loops_exhausted", "Whether the run failed with a step that had used all its max_loops."),
+            field("questions", "How many questions a person answered."),
+            field("wait_ms", "How long the run's wait steps waited on their condition, in milliseconds, summed over the steps: neither time a person was waited on nor time a step worked."),
+            field("nested", "How many looprail steps the top-level file has."),
+            field("harnesses", "The harnesses the file's agents start."),
+        ] },
+        EventInfo { name: "error", when: "Something goes wrong that is worth counting.", fields: [
+            field("class", "The kind of error, from a fixed list."),
+            field("where", "The command or MCP tool it happened in."),
+            field("rule", "The spec rule ID, for invalid_file."),
+            field("kind", "The step kind, for step_failed."),
+        ] },
+        EventInfo { name: "mcp", when: "An MCP session ends, and every 10 minutes while it runs.", fields: [
+            field("client", "The client name from initialize, such as claude-code."),
+            field("calls", "How many times each tool was called."),
+            field("errors", "How many calls of each tool failed."),
+            field("pages", "How many times each spec page was read."),
+        ] },
+        EventInfo { name: "install", when: "looprail install ends.", fields: [
+            field("scope", "project or global."),
+            field("harnesses", "The harnesses install wrote files for, or found already right."),
+            field("failed", "How many files it failed to write."),
+        ] },
+        EventInfo { name: INSTALL_SCRIPT, when: "A run of install.sh ends, once per run. install.sh sends it itself, with only these fields.", script: true, fields: [
+            field("os", "The operating system uname -s names: linux, darwin, windows or other."),
+            field("arch", "The processor uname -m names: amd64, arm64 or other."),
+            field("outcome", "installed, unsupported_platform, download_failed or checksum_failed."),
+        ] },
+    ]
+}
+
+/// The fields every event carries besides its own, in Go's order.
+pub fn envelope() -> Vec<FieldInfo> {
+    [
+        field("v", "The event format's version, 1."),
+        field("id", "The install's random ID, from the id file."),
+        field("at", "When the event was recorded, in UTC, to the second."),
+        field("version", "The looprail release that recorded it."),
+        field("os", "The operating system, such as linux or darwin."),
+        field("arch", "The processor architecture, such as amd64 or arm64."),
+        field("event", "The event's name."),
+    ]
+}
+
+/// Whether name is an event the binary records, so a queued line of any
+/// other name is never sent.
+fn known_event(name: str) -> bool {
+    for e in events() {
+        if e.name == name && !e.script { return true }
+    }
+    false
+}
+
+/// One event the pages of the site send, from site/static/site.js. A page
+/// view has no name. key is its one data field, with the only values it may
+/// take, or "" for none.
+pub struct SiteEvent {
+    /// The event's name, "" for a page view.
+    pub name: str = ""
+    /// When it is sent.
+    pub when: str
+    /// Its one data field, or "".
+    pub key: str = ""
+    /// The values key may take.
+    pub values: Vec<str> = []
+}
+
+/// What the pages send: a page view, then the named events.
+pub fn site_events() -> Vec<SiteEvent> {
+    [
+        SiteEvent { when: "A page loads." },
+        SiteEvent { name: "install_copy", when: "Text is copied from the install command on Home." },
+        SiteEvent { name: "download", when: "A release link on Home is clicked.", key: "file", values: ["linux-amd64", "linux-arm64", "darwin-arm64", "checksums", "releases"] },
+        SiteEvent { name: "hero", when: "A button of Home's hero is clicked.", key: "to", values: ["start", "read"] },
+        SiteEvent { name: "depth", when: "Home is left, once: the last of its sections scrolled into view.", key: "section", values: ["hero", "start", "watch", "read", "why", "spec"] },
+        SiteEvent { name: "demo", when: "Pause or Kill on Home's mock of the run page is pressed, once each per visit.", key: "action", values: ["pause", "kill"] },
+        SiteEvent { name: "outbound", when: "A link to the repository is clicked, on any page.", key: "to", values: ["github"] },
+    ]
+}
+
+/// What a string that is no name the product defines becomes.
+const INVALID: str = "invalid"
+
+/// The last line of defence against content reaching an event: a string is
+/// a name the product defines, or it becomes "invalid". It allows a to z, 0
+/// to 9, ".", "_", "/" and "-", which MCP tool names hold, and "<" and ">",
+/// which the one key every looprail's own MCP tool counts under,
+/// looprail_<file>, holds. A name longer than 64 bytes is cut there.
+fn clean(s: str) -> str {
+    for c in s.chars() {
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '/' || c == '-' || c == '<' || c == '>'
+        if !ok { return INVALID }
+    }
+    if s.len() > 64 { s[..64].clone() } else { s.clone() }
+}
+
+/// An enum's value as Go's fieldValue keeps it: as it is when valid or
+/// empty, else "invalid". An enum is never cleaned.
+fn enum_value(s: str, valid: bool) -> str {
+    if s.is_empty() || valid { s.clone() } else { INVALID }
+}
+
+/// The members of one event, each kept as Go's fieldValue keeps it: a
+/// string that is not empty, a number, a boolean, a map with an entry, a
+/// list with an item. They are sorted by name when the line is built.
+priv struct Members {
+    names: Vec<str> = []
+    values: Vec<std.json.Value> = []
+}
+
+/// Adds a string member, when it is not empty.
+priv fn Members.text(mut m: Members, name: str, s: str) {
+    if s.is_empty() { return }
+    m.names.push(name.clone())
+    m.values.push(std.json.Value.Str(s.clone()))
+}
+
+/// Adds a number member.
+priv fn Members.int(mut m: Members, name: str, n: i64) {
+    m.names.push(name.clone())
+    m.values.push(std.json.Value.from_i64(n))
+}
+
+/// Adds a boolean member.
+priv fn Members.flag(mut m: Members, name: str, b: bool) {
+    m.names.push(name.clone())
+    m.values.push(std.json.Value.Bool(b))
+}
+
+/// Adds a map of counts, each key cleaned and the counts of keys that clean
+/// to one name summed, when it has an entry. The sum wraps, as Go's int
+/// does, so no count can stop the command that records it.
+priv fn Members.counts(mut m: Members, name: str, counts: Map<str, i64>) {
+    let keys: Vec<str> = []
+    let sums: Vec<i64> = []
+    counts.for_each { k, v =>
+        let c = clean(k)
+        if !c.is_empty() {
+            let found = false
+            for i in 0..keys.len() {
+                if keys[i] == c {
+                    sums[i] = std.i64.wrapping_add(sums[i], v)
+                    found = true
+                }
+            }
+            if !found {
+                keys.push(c)
+                sums.push(v)
+            }
+        }
+    }
+    if keys.is_empty() { return }
+    let order = sorted_order(keys)
+    let out = std.json.object()
+    for i in order { out.push(keys[i], std.json.Value.from_i64(sums[i])) }
+    m.names.push(name.clone())
+    m.values.push(std.json.ObjectBuilder.finish(move out))
+}
+
+/// Adds a list of names, each cleaned, once each and sorted, when it has an
+/// item.
+priv fn Members.names_list(mut m: Members, name: str, items: Vec<str>) {
+    let kept: Vec<str> = []
+    for s in items {
+        let c = clean(s)
+        if !c.is_empty() && !kept.contains(c) { kept.push(c) }
+    }
+    if kept.is_empty() { return }
+    kept.sort()
+    let list = std.buf.new<std.json.Value>()
+    for s in kept { list.push(std.json.Value.Str(s.clone())) }
+    m.names.push(name.clone())
+    m.values.push(std.json.Value.List(move list))
+}
+
+/// The indices of names in the order of their names, the first of equal
+/// names first.
+fn sorted_order(names: Vec<str>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..names.len() { order.push(i) }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        if names[a] != names[b] { names[a].cmp(names[b]) } else { a.cmp(b) }
+    }
+    order
+}
+
+/// The event's own members.
+priv fn members_of(e: Event) -> Members {
+    let m = Members {}
+    match e {
+        .Command(c) => {
+            m.text("command", clean(c.command))
+            m.int("exit", c.exit)
+            m.int("ms", c.ms)
+            m.text("page", clean(c.page))
+            m.text("alias", clean(c.alias))
+        },
+        .RunEnd(r) => {
+            m.text("via", enum_value(r.via, via_valid(r.via)))
+            m.text("mode", enum_value(r.mode, mode_valid(r.mode)))
+            m.text("outcome", enum_value(r.outcome, outcome_valid(r.outcome)))
+            m.int("exit", r.exit)
+            m.int("ms", r.ms)
+            m.counts("steps", r.steps)
+            m.text("failed_kind", clean(r.failed_kind))
+            m.int("gate_rejects", r.gate_rejects)
+            m.int("loops_used", r.loops_used)
+            m.flag("loops_exhausted", r.loops_exhausted)
+            m.int("questions", r.questions)
+            m.int("wait_ms", r.wait_ms)
+            m.int("nested", r.nested)
+            m.names_list("harnesses", r.harnesses)
+        },
+        .Error(x) => {
+            m.text("class", enum_value(x.class, class_valid(x.class)))
+            m.text("where", clean(x.r#where))
+            m.text("rule", clean(x.rule))
+            m.text("kind", clean(x.kind))
+        },
+        .Mcp(x) => {
+            m.text("client", clean(x.client))
+            m.counts("calls", x.calls)
+            m.counts("errors", x.errors)
+            m.counts("pages", x.pages)
+        },
+        .Install(x) => {
+            m.text("scope", enum_value(x.scope, scope_valid(x.scope)))
+            m.names_list("harnesses", x.harnesses)
+            m.int("failed", x.failed)
+        },
+    }
+    m
+}
+
+/// The operating system, as Go's runtime.GOOS names it.
+pub fn os_name() -> str {
+    match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "darwin",
+        .Windows => "windows",
+        .Wasm => "wasip1",
+    }
+}
+
+/// The processor, as Go's runtime.GOARCH names the two this binary is
+/// built for: uname's machine x86_64 is amd64, and aarch64 or arm64 is
+/// arm64. Any other machine is "other". Blood names no target processor,
+/// so it is read from uname at run time.
+pub fn arch_name() -> str needs { std.os.UnameSys } {
+    let name: std.os.UtsName = std.os.UtsName { bytes: [0; 1536] }
+    let rc: i32 = std.os.UnameSys.uname(mut name)
+    if rc != 0 { return "other" }
+    let width: u64 = if std.os.linux() { 65 } else { 256 }
+    let at = 4 * width
+    let machine = ""
+    for i in 0..width {
+        let b = name.bytes[at + i]
+        if b == 0 || b >= 128 { break }
+        std.text.push_byte(mut machine, b)
+    }
+    machine_arch(machine)
+}
+
+/// The GOARCH name of uname's machine.
+fn machine_arch(machine: str) -> str {
+    match machine {
+        "x86_64" | "amd64" => "amd64",
+        "aarch64" | "arm64" => "arm64",
+        _ => "other",
+    }
+}
+
+/// The time ns, in nanoseconds since 1970, as Go's
+/// now.UTC().Format(time.RFC3339) writes it: in UTC, to the second.
+fn format_at(ns: i64) -> str {
+    let rem = ((ns % 1_000_000_000) + 1_000_000_000) % 1_000_000_000
+    std.time.format_rfc3339(std.time.Timestamp { ns: ns - rem })
+}
+
+/// One queue line: the event's members and the envelope, sorted by name, as
+/// Go's json.Marshal of its map writes them. An envelope member takes the
+/// place of an event member of its name, as in Go.
+fn encode_event(e: Event, id: str, version: str, now_ns: i64, os: str, arch: str) -> str {
+    let m = members_of(e)
+    let env_names: Vec<str> = ["v", "id", "at", "version", "os", "arch", "event"]
+    let env_values = [std.json.Value.from_i64(1), std.json.Value.Str(id.clone()), std.json.Value.Str(format_at(now_ns)),
+        std.json.Value.Str(version.clone()), std.json.Value.Str(os.clone()), std.json.Value.Str(arch.clone()), std.json.Value.Str(e.name())]
+    let names: Vec<str> = []
+    let values: Vec<std.json.Value> = []
+    for i in 0..m.names.len() {
+        if !env_names.contains(m.names[i]) {
+            names.push(m.names[i].clone())
+            values.push(m.values[i].clone())
+        }
+    }
+    for i in 0..env_names.len() {
+        names.push(env_names[i].clone())
+        values.push(env_values[i].clone())
+    }
+    let out = std.json.object()
+    for i in sorted_order(names) { out.push(names[i], values[i].clone()) }
+    std.json.Value.encode(std.json.ObjectBuilder.finish(move out))
+}
