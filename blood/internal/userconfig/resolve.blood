@@ -1,0 +1,239 @@
+namespace looprail.userconfig
+
+/// What decided a setting, from the first to rank to the last.
+@derive(Copy, Eq, std.Show)
+pub enum SourceKind {
+    Forced,
+    Flag,
+    Env,
+    File,
+    Legacy,
+    Default,
+}
+
+/// The kind's name, as Go's SourceKind says it.
+pub fn SourceKind.text(k: SourceKind) -> str {
+    match k {
+        .Forced => "forced",
+        .Flag => "flag",
+        .Env => "env",
+        .File => "file",
+        .Legacy => "legacy",
+        .Default => "default",
+    }
+}
+
+/// What decided a setting: its kind, and the variable, switch or older
+/// file it names.
+@derive(Eq, std.Show)
+pub struct Source {
+    /// What decided it.
+    pub kind: SourceKind
+    /// The variable, switch or older file, or "".
+    pub name: str = ""
+}
+
+/// The source as a person reads it, such as env LOOPRAIL_NOTIFY.
+pub fn Source.text(s: Source) -> str {
+    if s.name.is_empty() {
+        return s.kind.text()
+    }
+    "${s.kind.text()} ${s.name}"
+}
+
+/// The switch that forces a setting off in a build that is no release.
+pub const FORCED_NOT_RELEASE: str = "not a release build"
+/// The switch that forces a setting off in a test binary.
+pub const FORCED_TEST_BINARY: str = "a test binary"
+
+/// What can outrank the file.
+pub struct Environment {
+    /// The variables, by name; one missing or empty is unset.
+    pub vars: Map<str, str> = Map.new()
+    /// Whether this build is a release, which telemetry and the update
+    /// check need.
+    pub release: bool = false
+    /// Whether this is a test binary, Go's testing.Testing(), which turns
+    /// telemetry and notifications off unless their test variables are set.
+    pub test_binary: bool = false
+}
+
+/// The variable name, with the white space around it cut, or "".
+pub fn Environment.get(e: Environment, name: str) -> str {
+    if name.is_empty() {
+        return ""
+    }
+    looprail.gostd.trim_space(e.vars.lookup(name) ?? "")
+}
+
+/// The variables of this process that any setting reads, for a release
+/// build or not.
+pub fn process_environment(release: bool) -> Environment needs { std.sys.Env } {
+    let e = Environment { release }
+    let wanted: Vec<str> = [ENV_DO_NOT_TRACK, ENV_TELEMETRY, "LOOPRAIL_TELEMETRY_URL", looprail.notify.ENV_NOTIFY, looprail.notify.ENV_TEST_SINK]
+    for k in schema().keys {
+        if !k.env.is_empty() {
+            wanted.push(k.env.clone())
+        }
+    }
+    for name in wanted {
+        if std.sys.Env.var(name) is .Some(v) {
+            e.vars.insert(name.clone(), v)
+        }
+    }
+    e
+}
+
+/// One setting as it stands.
+pub struct Setting {
+    /// The setting's key.
+    pub key: Key
+    /// The value in force; None is the default.
+    pub value: Option<Value> = .None
+    /// What decided the value.
+    pub source: Source
+    /// The file's own value, when something outranks it.
+    pub file: Option<Value> = .None
+    /// Where the file's own value came from, when something outranks it.
+    pub file_source: Option<Source> = .None
+}
+
+/// The value as a person reads it, the default's text for none.
+pub fn Setting.text(s: Setting) -> str {
+    match s.value {
+        .None => s.key.default.clone(),
+        .Some(v) => format(v),
+    }
+}
+
+/// Every setting as it stands in e, in the order of the keys.
+pub fn File.settings(f: File, e: Environment) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for k in f.schema.keys {
+        out.push(f.setting(k, e))
+    }
+    out
+}
+
+/// The setting k as it stands in e: forced, from the environment, from the
+/// file or the default, in that order.
+pub fn File.setting(f: File, k: Key, e: Environment) -> Setting {
+    let s = Setting { key: k.clone(), source: Source { kind: .Default } }
+    let found = f.value(k.name)
+    let file_value: Option<Value> = .None
+    if found is .Some(x) {
+        file_value = .Some(x.value.clone())
+    }
+    if outranking(k, e, file_value) is .Some(over) {
+        s.value = .Some(over.value.clone())
+        s.source = over.source.clone()
+        if found is .Some(x) {
+            s.file = .Some(x.value.clone())
+            s.file_source = .Some(x.source.clone())
+        }
+        return s
+    }
+    if found is .Some(x) {
+        s.value = .Some(x.value.clone())
+        s.source = x.source.clone()
+    }
+    s
+}
+
+priv fn forced(name: str) -> Option<Found> {
+    .Some(Found { value: Value.Bool(false), source: Source { kind: .Forced, name: name.clone() } })
+}
+
+priv fn from_env(k: Key, v: Value) -> Option<Found> {
+    .Some(Found { value: v.clone(), source: Source { kind: .Env, name: k.env.clone() } })
+}
+
+/// The value that outranks the file for k, if any.
+priv fn outranking(k: Key, e: Environment, file_value: Option<Value>) -> Option<Found> {
+    let do_not_track = looprail.feature.do_not_track(e.get(ENV_DO_NOT_TRACK))
+    if k.name == "telemetry.enabled" {
+        if !e.release {
+            return forced(FORCED_NOT_RELEASE)
+        }
+        if looprail.feature.env_off(e.get(ENV_TELEMETRY)) {
+            return from_env(k, Value.Bool(false))
+        }
+        if do_not_track {
+            return forced(ENV_DO_NOT_TRACK)
+        }
+        if file_value == .Some(Value.Bool(false)) {
+            return .None
+        }
+        if e.test_binary && e.get("LOOPRAIL_TELEMETRY_URL").is_empty() {
+            return forced(FORCED_TEST_BINARY)
+        }
+        return .None
+    }
+    if k.name == "update.check" {
+        let parsed = parse_bool(e.get(ENV_UPDATE))
+        if !e.release {
+            return forced(FORCED_NOT_RELEASE)
+        }
+        if parsed == .Some(false) {
+            return from_env(k, Value.Bool(false))
+        }
+        if do_not_track {
+            return forced(ENV_DO_NOT_TRACK)
+        }
+        if parsed == .Some(true) {
+            return from_env(k, Value.Bool(true))
+        }
+        return .None
+    }
+    if k.name == KEY_EMOJI {
+        return match parse_bool(e.get(k.env)) {
+            .Some(true) => from_env(k, Value.Str("on")),
+            .Some(false) => from_env(k, Value.Str("off")),
+            .None => .None,
+        }
+    }
+    if k.name == "notify.enabled" || k.name == "notify.events" {
+        if e.test_binary && e.get(looprail.notify.ENV_TEST_SINK).is_empty() && k.name == "notify.enabled" {
+            return forced(FORCED_TEST_BINARY)
+        }
+        let v = e.get(looprail.notify.ENV_NOTIFY)
+        if v.is_empty() {
+            return .None
+        }
+        if k.name == "notify.enabled" {
+            return from_env(k, Value.Bool(!looprail.feature.env_off(v)))
+        }
+        if !looprail.feature.env_off(v) {
+            return from_env(k, Value.Str(v))
+        }
+        return .None
+    }
+    let v = e.get(k.env)
+    if k.env.is_empty() || v.is_empty() {
+        return .None
+    }
+    if k.type != Type.Bool {
+        return from_env(k, Value.Str(v))
+    }
+    // A variable that is no boolean counts as unset here, and
+    // check_environment refuses it.
+    match parse_bool(v) {
+        .Some(b) => from_env(k, Value.Bool(b)),
+        .None => .None,
+    }
+}
+
+/// The order of the sources of k, first to last, as looprail config get
+/// --verbose prints it.
+pub fn Key.order(k: Key) -> str {
+    let parts: Vec<str> = []
+    if !k.flag.is_empty() {
+        parts.push("flag ${k.flag}")
+    }
+    if !k.env.is_empty() {
+        parts.push("env ${k.env}")
+    }
+    parts.push("file")
+    parts.push("default")
+    std.text.join(parts, " > ")
+}

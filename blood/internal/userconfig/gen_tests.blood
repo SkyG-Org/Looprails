@@ -1,0 +1,36 @@
+namespace looprail.userconfig
+
+test "the Gen settings take the file's values within their bounds" {
+    assert gen_of(.None) == default_gen()
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = write_config(home, "[gen]\nreport_after_updates = 0\nreport_every_minutes = 2\nmax_reports = 3\nredraw_every_minutes = 0\nbatch_seconds = 3\nagent_report_minutes = 0\nquiet_ok_minutes = 7\n", 0o600)
+        let f = load(home)?
+        let want = Gen {
+            report_after_updates: 0,
+            report_every: std.time.Duration { ns: 2 * 60_000_000_000 },
+            max_reports: 3,
+            redraw_every: std.time.Duration { ns: 0 },
+            batch: std.time.Duration { ns: 3_000_000_000 },
+            agent_report: std.time.Duration { ns: 0 },
+            quiet_ok: std.time.Duration { ns: 7 * 60_000_000_000 },
+        }
+        assert f.gen() == want
+    }
+    let batch = lookup(KEY_BATCH_SECONDS) ?? plain_key("", .Bool, "", "")
+    for bad in ["0", "11"] {
+        let got = try batch.parse(bad)
+        assert got is .Err(e) && e.text().contains("from 1 to 10")
+    }
+    let quiet = lookup(KEY_QUIET_OK_MINUTES) ?? plain_key("", .Bool, "", "")
+    for bad in ["0", "16"] {
+        let got = try quiet.parse(bad)
+        assert got is .Err(e) && e.text().contains("from 1 to 15")
+    }
+    let d = default_gen()
+    assert d.max_reports == 60 && d.agent_report == std.time.Duration { ns: 2 * 60_000_000_000 } && d.quiet_ok == std.time.Duration { ns: 5 * 60_000_000_000 }
+    let every = lookup(KEY_REPORT_EVERY_MINUTES) ?? plain_key("", .Bool, "", "")
+    assert (try every.parse("-1")).is_err()
+}

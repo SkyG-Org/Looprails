@@ -1,0 +1,701 @@
+namespace looprail.userconfig
+
+/// Sets the mode of path, a file or a folder, as Go's os.Chmod.
+fn chmod(path: str, mode: u32) -> bool needs { std.os.Libc } {
+    let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+    let .Ok(raw) = opened else { return false }
+    let ok = (try std.os.fchmod(raw, mode)).is_ok()
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+/// Writes text to path at mode, making its folder, as Go's writeLegacy.
+fn write_at(path: str, text: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = looprail.fsx.dir_of(path)
+    if (try looprail.fsx.mkdir_all(dir, 0o700)).is_err() { return false }
+    if (try std.sys.write_text(path, text)).is_err() { return false }
+    chmod(path, mode)
+}
+
+/// Writes home's config file at mode, as Go's writeConfig, and gives its
+/// path.
+fn write_config(home: str, text: str, mode: u32) -> str needs { std.sys.Fs, std.os.Libc } {
+    let path = path_of(home)
+    assert write_at(path, text, mode)
+    path
+}
+
+/// The text of path, or "" when it cannot be read.
+fn read_text(path: str) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text(path)).ok() ?? ""
+}
+
+/// The permission bits of path, following links.
+fn perm_of(path: str) -> u32 needs { std.os.Libc } {
+    let st = try stat_path(path)
+    match st {
+        .Ok(i) => i.mode & 0o777,
+        .Err(_) => 0xFFFF,
+    }
+}
+
+/// Whether path exists, as Go's os.Stat says.
+fn exists(path: str) -> bool needs { std.os.Libc } {
+    (try stat_path(path)).is_ok()
+}
+
+/// An environment of vars.
+fn env_of(vars: Vec<(str, str)>) -> Environment {
+    let e = Environment {}
+    for v in vars {
+        e.vars.insert(v.0.clone(), v.1.clone())
+    }
+    e
+}
+
+/// The text of a failure, or "" for none.
+fn failure(r: Result<File, Error>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+/// Whether the change of r failed.
+fn update_failed(home: str, changes: Vec<Change>) -> bool needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    (try update(home, changes)).is_err()
+}
+
+test "check_file and check_folder say who may use the file" {
+    let cases: Vec<(str, bool, i64, i64, u32, bool, str, str)> = [
+        ("yours 0600", true, 1000, 1000, 0o600, false, "", ""),
+        ("yours 0400", true, 1000, 1000, 0o400, false, "", ""),
+        ("yours 0644", true, 1000, 1000, 0o644, false, "has mode 0644, so other users can read it", "chmod 600 ~/c"),
+        ("yours 0620", true, 1000, 1000, 0o620, false, "has mode 0620, so other users can write it", "chmod 600 ~/c"),
+        ("root 0444", true, 0, 1000, 0o444, true, "", ""),
+        ("root 0644", true, 0, 1000, 0o644, true, "", ""),
+        ("root 0664", true, 0, 1000, 0o664, false, "is owned by root and has mode 0664, so other users can write it", ""),
+        ("another user", true, 1001, 1000, 0o600, false, "is owned by user id 1001, not by you (1000)", "rm ~/c"),
+        ("root's own 0644", true, 0, 0, 0o644, true, "", ""),
+        ("root's own 0664", true, 0, 0, 0o664, false, "has mode 0664, so other users can write it", "chmod 600 ~/c"),
+        ("root's own 0444", true, 0, 0, 0o444, true, "", ""),
+        ("a folder", false, 1000, 1000, 0o700, false, "is not a regular file", "rm ~/c"),
+    ]
+    for c in cases {
+        let got = try check_file("~/c", c.1, c.2, c.3, c.4)
+        match got {
+            .Ok(managed) => {
+                assert c.6.is_empty()
+                assert managed == c.5
+            },
+            .Err(e) => {
+                assert !c.5
+                assert e.problem == c.6
+                assert e.fix.starts_with(c.7)
+            },
+        }
+    }
+    assert (try check_folder("~/c", 1000, 0o700)).is_ok()
+    assert (try check_folder("~/c", 0, 0o777)).is_ok()
+    let open = try check_folder("~/c", 1000, 0o775)
+    assert open.is_err()
+    if open is .Err(e) {
+        assert e.fix.contains("chmod go-w")
+    }
+}
+
+test "load stops on a file others can use" {
+    provide { std.sys.Host, std.os.Libc } {
+        for mode in [0o644u32, 0o660u32, 0o606u32] {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, "[update]\ncheck = false\n", mode)
+            let loaded = try load(home)
+            if my_uid() == 0 && mode & 0o022 == 0 {
+                // Root's own file nobody else can write is managed.
+                assert loaded is .Ok(f) && f.managed
+                continue
+            }
+            match loaded {
+                .Ok(_) => assert false,
+                .Err(e) => {
+                    assert e.is_file()
+                    assert e.with_fix().contains("chmod 600 ~/.looprail/config.toml")
+                },
+            }
+        }
+        if my_uid() != 0 {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, "", 0o600)
+            assert chmod("$home/.looprail", 0o777)
+            assert failure(try load(home)).contains("folder other users can write")
+        }
+    }
+}
+
+test "load reports where the file is wrong" {
+    provide { std.sys.Host, std.os.Libc } {
+        let cases: Vec<(str, str)> = [
+            ("[notify]\nenabled = \n", "config.toml:2:"),
+            ("[notify]\nevnts = \"all\"\n", "config.toml:2:1: notify.evnts is not a setting; did you mean notify.events?"),
+            ("[update]\n  check = \"no\"\n", "config.toml:2:3: update.check takes true or false, not a string"),
+            ("[notfy]\nenabled = true\n", "config.toml:1:1: [notfy] is not a table of the config file; did you mean [notify]?"),
+            ("[notify]\nevents = \"nope\"\n", "config.toml:2:1: notify.events:"),
+            ("[global_limits]\nagent = 0\n", "config.toml:2:1: global_limits.agent: 0 is not"),
+            // A name that starts or ends with a letter beyond ASCII is found
+            // as Go finds it, never cut inside the letter.
+            ("\"ü\".x = 1\n", "config.toml:1:1: [ü] is not a table of the config file; its tables are"),
+            ("[\"é\"]\nx = 1\n", "config.toml:1:1: [é] is not a table"),
+            ("[notify]\n\"évents\" = \"x\"\n", "config.toml:2:1: notify.évents is not a setting; did you mean notify.events?"),
+        ]
+        for c in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, c.0, 0o600)
+            assert failure(try load(home)).contains(c.1)
+        }
+    }
+}
+
+// Go's BurntSushi v1.6 reads TOML 1.1, so Blood reads it too: a setting
+// is on or off in both builds alike. What is not TOML 1.1 loads in
+// neither, which keeps every protective setting off.
+test "the config file is read as TOML 1.1, as Go reads it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let cases: Vec<(str, Option<bool>, Option<str>)> = [
+            ("update = { check = true }\n", .Some(true), .None),
+            ("update = { check = false, }\n", .Some(false), .None),
+            ("update = {\n  check = false # off\n}\n", .Some(false), .None),
+            ("[notify]\ncommand = \"a\\x41b\"\n", .None, .Some("aAb")),
+            ("[notify]\ncommand = \"a\\eb\"\n", .None, .Some("a\u{1b}b")),
+            ("update = { check = false,, }\n", .None, .None),
+            ("[notify]\ncommand = \"a\\qb\"\n", .None, .None),
+        ]
+        for c in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, c.0, 0o600)
+            let loads = c.1.is_some() || c.2.is_some()
+            let loaded = try load(home)
+            match loaded {
+                .Ok(f) => {
+                    assert loads && f.bool("update.check") == c.1
+                    assert c.2.is_none() || f.string("notify.command") == c.2
+                },
+                .Err(_) => {
+                    assert !loads
+                    // An update refuses a file it cannot read, and leaves it.
+                    assert update_failed(home, [Change.Set("telemetry.enabled", Value.Bool(false))])
+                    assert read_text(path_of(home)) == c.0
+                },
+            }
+        }
+    }
+}
+
+// Go skips a UTF-8 byte order mark; Blood's toml refuses one, and the
+// person is told what is wrong in plain words.
+test "a byte order mark is refused in plain words" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = write_config(home, "\u{feff}[update]\ncheck = true\n", 0o600)
+        let text = failure(try load(home))
+        assert text.ends_with("config.toml:1:1: the file starts with a byte order mark, which looprail does not read; save it as UTF-8 without one")
+        assert !text.contains("invalid character")
+    }
+}
+
+test "the config file is read to a bound" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/f"
+        assert write_at(path, "0123456789", 0o600)
+        for c in [(10u64, true), (9u64, false)] {
+            let opened = try std.sys.Fs.open_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadNonBlock)
+            let .Ok(fd) = opened else {
+                assert false
+                continue
+            }
+            let read = read_bounded(fd.borrow(), c.0)
+            std.os.close_quiet(move fd)
+            match read {
+                .Data(d) => assert c.1 && d.len() == 10,
+                .TooLarge => assert !c.1,
+                .Failed(_) => assert false,
+            }
+        }
+    }
+}
+
+/// The example of Go's tests.
+const EXAMPLE: str = "# My settings.\n[telemetry]\nenabled = false # off for me\n\n[notify]\n# the events\nevents = \"needs-input,error,done,-done.passed\"\ndetail = true\ncommand = \"~/bin/looprail-notify.sh\"\n\n[update]\ncheck = false\n\n[run]\ndir = \"~/looprail-runs\"\n\n[global_limits]\nagent = 2\nshell = 20\n"
+
+test "the example loads from the file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = write_config(home, EXAMPLE, 0o600)
+        let f = load(home)?
+        for s in f.settings(Environment { release: true, test_binary: true }) {
+            if s.key.name == "telemetry.enabled" || s.key.name == "notify.enabled" {
+                continue
+            }
+            let set = f.has_key(s.key.name)
+            assert !(set && s.source.kind != SourceKind.File) && !(!set && s.source.kind != SourceKind.Default)
+        }
+        let limits = f.kind_limits()
+        assert limits.lookup("agent") == .Some(2) && limits.lookup("shell") == .Some(20) && limits.len() == 2
+        assert f.run_dir() == std.path.normalize("$home/looprail-runs")
+    }
+}
+
+test "the environment outranks the file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = write_config(home, EXAMPLE, 0o600)
+        let f = load(home)?
+        let e = env_of([("LOOPRAIL_NOTIFY", "error"), ("LOOPRAIL_UPDATE_CHECK", "on"), ("LOOPRAIL_RUN_DIR", "/runs"), ("LOOPRAIL_TELEMETRY", "on")])
+        e.release = true
+        e.test_binary = true
+        let got = Map.new<str, Setting>()
+        for s in f.settings(e) {
+            got.insert(s.key.name.clone(), s.clone())
+        }
+        let events = got.get("notify.events")?
+        assert events.value == .Some(Value.Str("error")) && events.source.text() == "env LOOPRAIL_NOTIFY" && events.file == .Some(Value.Str("needs-input,error,done,-done.passed"))
+        let check = got.get("update.check")?
+        assert check.value == .Some(Value.Bool(true)) && check.source.kind == SourceKind.Env
+        let dir = got.get("run.dir")?
+        assert dir.value == .Some(Value.Str("/runs")) && dir.source.kind == SourceKind.Env
+        // Telemetry on in the environment never beats the file's false.
+        let tel = got.get("telemetry.enabled")?
+        assert tel.value == .Some(Value.Bool(false)) && tel.source.kind == SourceKind.File
+        let dnt = env_of([("DO_NOT_TRACK", "1"), ("LOOPRAIL_UPDATE_CHECK", "on")])
+        dnt.release = true
+        dnt.test_binary = true
+        let ks = keys()
+        assert f.setting(ks[0], dnt).source.text() == "forced DO_NOT_TRACK"
+        let k = lookup("update.check") ?? ks[0].clone()
+        let u = f.setting(k, dnt)
+        assert u.value == .Some(Value.Bool(false)) && u.source.text() == "forced DO_NOT_TRACK"
+        dnt.release = false
+        assert f.setting(ks[0], dnt).source.text() == "forced $FORCED_NOT_RELEASE"
+    }
+}
+
+test "update keeps comments and order" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let path = write_config(home, EXAMPLE, 0o600)
+        let _ = update(home, [Change.Set("notify.detail", Value.Bool(false))])?
+        let _ = update(home, [Change.Set("global_limits.mcp", Value.Int(7))])?
+        let _ = update(home, [Change.Unset("update.check")])?
+        let want = EXAMPLE.replace("detail = true", "detail = false").replace("shell = 20\n", "shell = 20\nmcp = 7\n").replace("check = false\n", "")
+        assert read_text(path) == want
+        assert perm_of(path) == 0o600
+    }
+}
+
+test "update makes the file with its table" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = update(home, [Change.Set("notify.events", Value.Str("error"))])?
+        let text = read_text(path_of(home))
+        assert text.starts_with(HEADER) && text.contains("[notify]\nevents = \"error\"\n")
+        assert update_failed(home, [Change.Set("notify.events", Value.Str("nope"))])
+    }
+}
+
+test "update writes the target of a link" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let other = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move other)
+        let home = tmp.path()
+        let target = "${other.path()}/mine.toml"
+        assert write_at(target, "# mine\n[update]\ncheck = true\n", 0o600)
+        assert (try looprail.fsx.mkdir_all("$home/.looprail", 0o700)).is_ok()
+        std.sys.Fs.symlink(target, path_of(home))?
+        let f = update(home, [Change.Set("update.check", Value.Bool(false))])?
+        let link = try lstat_path(path_of(home))
+        assert link is .Ok(i) && i.symlink()
+        assert read_text(target) == "# mine\n[update]\ncheck = false\n"
+        assert f.bool("update.check") == .Some(false)
+    }
+}
+
+test "a managed file is read and never written" {
+    provide { std.sys.Host, std.os.Libc } {
+        // Only root owns a file it can make managed; any other user checks
+        // what makes one managed, and the error that refuses it.
+        let managed = try check_file("~/c", true, 0, my_uid(), 0o444)
+        assert managed is .Ok(true)
+        assert managed_error(File { schema: schema(), shown: "~/c" }).problem.contains("managed and read-only")
+        if my_uid() == 0 {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let other = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move other)
+            let home = tmp.path()
+            let target = "${other.path()}/managed.toml"
+            assert write_at(target, "[update]\ncheck = false\n", 0o444)
+            assert (try looprail.fsx.mkdir_all("$home/.looprail", 0o700)).is_ok()
+            std.sys.Fs.symlink(target, path_of(home))?
+            let f = load(home)?
+            assert f.managed
+            let refused = try update(home, [Change.Set("update.check", Value.Bool(true))])
+            assert refused is .Err(e) && e.is_file() && e.problem.contains("managed and read-only")
+        }
+    }
+}
+
+test "update never replaces a bad file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let path = write_config(home, "[update\n", 0o600)
+        assert update_failed(home, [Change.Set("update.check", Value.Bool(true))])
+        assert write_at(path, "[update]\ncheck = true\n", 0o644)
+        assert update_failed(home, [Change.Set("update.check", Value.Bool(false))])
+        assert read_text(path) == "[update]\ncheck = true\n"
+    }
+}
+
+test "update never makes the file in an open folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        if my_uid() != 0 {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let dir = "$home/.looprail"
+            assert (try looprail.fsx.mkdir_all(dir, 0o700)).is_ok()
+            assert chmod(dir, 0o777)
+            assert (try load(home)).is_ok()
+            let refused = try update(home, [Change.Set("update.check", Value.Bool(false))])
+            assert failure(refused).contains("folder other users can write")
+            assert (try create(home)).is_err()
+            assert !exists(path_of(home))
+        } else {
+            assert (try check_folder("~/c", 0, 0o777)).is_ok()
+        }
+    }
+}
+
+/// Whether home's telemetry is off, as Go's telemetryOff.
+fn telemetry_off(home: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let loaded = try load(home)
+    match loaded {
+        .Ok(f) => f.bool("telemetry.enabled") == .Some(false),
+        .Err(_) => false,
+    }
+}
+
+test "telemetry on repairs a bad state file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(telemetry_json(home), "{\"off\":", 0o600)
+        assert telemetry_off(home)
+        let _ = update(home, [Change.Set("telemetry.enabled", Value.Bool(true))])?
+        assert !telemetry_off(home)
+    }
+}
+
+test "two updates at once both land" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let oks = scope {
+            let tasks = Vec.new_linear()
+            for kind in ["agent", "shell", "mcp", "api"] {
+                tasks.push_linear(fork { (try update(home, [Change.Set("global_limits.$kind", Value.Int(3))])).is_ok() })
+            }
+            let all: Vec<bool> = []
+            Vec.drain_with(move tasks) { move t => all.push(std.tasks.Task.join_ok(move t)) }
+            all
+        }
+        for ok in oks {
+            assert ok
+        }
+        let f = load(home)?
+        assert f.kind_limits().len() == 4
+    }
+}
+
+/// The JSON object of path's members, read with std.json.
+fn json_member(path: str, name: str) -> str needs { std.sys.Fs } {
+    let parsed = try std.json.Value.parse(read_text(path))
+    let .Ok(v) = parsed else { return "" }
+    let .Object { keys, values } = v else { return "" }
+    for i in 0..keys.len() {
+        if keys.get(i) == name {
+            return std.json.Value.encode(values.get(i))
+        }
+    }
+    ""
+}
+
+test "the move takes telemetry off into the file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let tel = telemetry_json(home)
+        assert write_at(tel, "{\"off\":true,\"notice_shown\":true,\"disabled_version\":\"x\"}", 0o600)
+        assert telemetry_off(home)
+        let out = ""
+        let _ = open(home, mut out)?
+        assert out.contains("moved your settings from ~/.looprail/telemetry/config.json into ~/.looprail/config.toml: telemetry.enabled = false")
+        assert telemetry_off(home)
+        assert json_member(tel, "off") == "true" && json_member(tel, "migrated") == "true" && json_member(tel, "notice_shown") == "true" && json_member(tel, "disabled_version") == "\"x\""
+        let again = ""
+        let _ = open(home, mut again)?
+        assert again.is_empty()
+        let _ = update(home, [Change.Set("telemetry.enabled", Value.Bool(true))])?
+        assert json_member(tel, "off") == "false"
+    }
+}
+
+test "the move stops anywhere" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(telemetry_json(home), "{\"off\":true}", 0o600)
+        assert write_at(notify_json(home), "{\"events\":\"error\",\"detail\":true}", 0o600)
+        let _ = write_config(home, "[telemetry]\nenabled = false\n[notify]\nevents = \"error\"\ndetail = true\n", 0o600)
+        assert telemetry_off(home)
+        let out = ""
+        let _ = open(home, mut out)?
+        assert out.contains(": nothing new") && !out.contains("kept")
+        assert exists("${notify_json(home)}$MOVED_SUFFIX")
+        assert telemetry_off(home)
+    }
+}
+
+test "the move takes the notifier's file into the file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(notify_json(home), "{\"off\":true,\"events\":\"error,done\",\"detail\":true,\"command\":\"notify-me\"}", 0o600)
+        let out = ""
+        let f = open(home, mut out)?
+        let want: Vec<(str, Value)> = [("notify.enabled", Value.Bool(false)), ("notify.events", Value.Str("error,done")), ("notify.detail", Value.Bool(true)), ("notify.command", Value.Str("notify-me"))]
+        for w in want {
+            assert f.value(w.0) == .Some(Found { value: w.1.clone(), source: Source { kind: .File } })
+        }
+        assert !exists(notify_json(home))
+        assert exists("${notify_json(home)}$MOVED_SUFFIX")
+        assert out.contains("notify.enabled = false, notify.events = \"error,done\", notify.detail = true, notify.command = \"notify-me\"")
+    }
+}
+
+test "the move keeps the file's values over the older ones" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(telemetry_json(home), "{\"off\":true}", 0o600)
+        assert write_at(notify_json(home), "{\"events\":\"error\",\"command\":\"theirs\"}", 0o600)
+        let _ = write_config(home, "[telemetry]\nenabled = true\n[notify]\nevents = \"done\"\n", 0o600)
+        assert telemetry_off(home)
+        let out = ""
+        let f = open(home, mut out)?
+        assert f.bool("telemetry.enabled") == .Some(false)
+        assert f.string("notify.events") == .Some("done")
+        assert f.string("notify.command") == .Some("theirs")
+        assert out.split("looprail: kept ").len() == 3
+        assert out.contains("kept notify.events = \"done\" from ~/.looprail/config.toml over \"error\"")
+    }
+}
+
+test "the move drops the notifier's events that are not valid" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(notify_json(home), "{\"events\":\"error,no-such-event\",\"detail\":true}", 0o600)
+        let f = load(home)?
+        let before = f.value("notify.enabled")
+        assert before is .Some(x) && x.value == Value.Bool(false) && x.source.kind == SourceKind.Legacy
+        let env: Vec<str> = ["HOME=$home"]
+        assert (try looprail.notify.resolve(looprail.notify.Flags {}, .Some(env), f.notify(), false)).is_ok()
+        let out = ""
+        f = open(home, mut out)?
+        let after = f.value("notify.enabled")
+        assert after is .Some(y) && y.value == Value.Bool(false) && y.source.kind == SourceKind.File
+        assert f.value("notify.events").is_none()
+        assert f.bool("notify.detail") == .Some(true)
+        assert exists("${notify_json(home)}$MOVED_SUFFIX")
+        assert out.contains("kept notify.events unset, as \"error,no-such-event\" from ~/.looprail/notify/config.json is not valid") && out.contains("notifications stay off")
+
+        let tmp2 = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp2)
+        let home2 = tmp2.path()
+        assert write_at(notify_json(home2), "{\"events\":\"no-such-event\"}", 0o600)
+        let _ = write_config(home2, "[notify]\nevents = \"error\"\n", 0o600)
+        let g = load(home2)?
+        assert g.value("notify.enabled").is_none()
+        let out2 = ""
+        g = open(home2, mut out2)?
+        assert g.string("notify.events") == .Some("error")
+        assert out2.contains("kept notify.events = \"error\" from ~/.looprail/config.toml over \"no-such-event\"")
+    }
+}
+
+test "an insecure notify file is not moved" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(notify_json(home), "{\"command\":\"evil\"}", 0o644)
+        let out = ""
+        let f = open(home, mut out)?
+        assert f.string("notify.command").is_none()
+        assert exists(notify_json(home))
+        assert !f.exists && out.contains("warning: ignoring ~/.looprail/notify/config.json")
+    }
+}
+
+test "moving at once agrees" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_at(telemetry_json(home), "{\"off\":true}", 0o600)
+        assert write_at(notify_json(home), "{\"events\":\"error\"}", 0o600)
+        let outs = scope {
+            let tasks = Vec.new_linear()
+            for _ in 0..4 {
+                tasks.push_linear(fork {
+                    let out = ""
+                    let _ = (try open(home, mut out)).is_ok()
+                    out
+                })
+            }
+            let all: Vec<str> = []
+            Vec.drain_with(move tasks) { move t => all.push(std.tasks.Task.join_ok(move t)) }
+            all
+        }
+        let moved: u64 = 0
+        for o in outs {
+            if o.contains("moved") {
+                moved += 1
+            }
+        }
+        assert moved == 1
+        assert telemetry_off(home)
+    }
+}
+
+test "a read-only home moves nothing" {
+    provide { std.sys.Host, std.os.Libc } {
+        if my_uid() != 0 {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            assert write_at(telemetry_json(home), "{\"off\":true}", 0o600)
+            assert chmod("$home/.looprail", 0o500)
+            let out = ""
+            let opened = try open(home, mut out)
+            assert chmod("$home/.looprail", 0o700)
+            assert opened.is_ok() && out.is_empty()
+            assert telemetry_off(home)
+        } else {
+            assert my_uid() == 0
+        }
+    }
+}
+
+test "set refuses an empty notify value a file may hold" {
+    let cases: Vec<(str, str, str)> = [
+        ("notify.command", "", "config unset notify.command"),
+        ("notify.command", "  ", "config unset notify.command"),
+        ("notify.events", "", "config unset notify.events"),
+        ("notify.events", " , ", "config unset notify.events"),
+        ("notify.events", "\n", "config unset notify.events"),
+        ("notify.events", ",\r", "config unset notify.events"),
+        ("notify.events", "needs-input,error", ""),
+        ("notify.detail", "on", ""),
+        ("notify.detail", "No", ""),
+        ("notify.command", "cat", ""),
+    ]
+    for c in cases {
+        let k = lookup(c.0) ?? plain_key("", .Bool, "", "")
+        let parsed = try k.parse(c.1)
+        match parsed {
+            .Ok(_) => assert c.2.is_empty(),
+            .Err(e) => assert !c.2.is_empty() && e.text().contains(c.2),
+        }
+    }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = write_config(home, "[notify]\nevents = \"\"\ncommand = \"\"\n", 0o600)
+        let f = load(home)?
+        assert f.string("notify.events") == .Some("")
+    }
+}
+
+test "unknown_key names what to use" {
+    let cases: Vec<(str, str)> = [
+        ("notify.evnts", "did you mean notify.events?"),
+        ("LOOPRAIL_TELEMETRY_URL", "only by the environment variable LOOPRAIL_TELEMETRY_URL"),
+        ("models", "only by the environment variable LOOPRAIL_MODELS"),
+        ("frobnicate", "looprail config list"),
+    ]
+    for c in cases {
+        assert unknown_key(c.0).text().contains(c.1)
+    }
+}
+
+/// An environment with LOOPRAIL_WEB_FIRST_PAGE alone.
+fn first_page_env(v: str) -> Environment {
+    env_of([(ENV_FIRST_PAGE, v.clone())])
+}
+
+test "the first page is simple or expert" {
+    let k = lookup("web.first_page") ?? plain_key("", .Bool, "", "")
+    assert k.default == FIRST_PAGE_SIMPLE && k.env == ENV_FIRST_PAGE
+    for v in ["simple", "expert"] {
+        assert (try k.parse(v)).is_ok()
+    }
+    for v in ["fancy", "Expert", " simple"] {
+        let parsed = try k.parse(v)
+        assert parsed is .Err(e) && e.text().contains("web.first_page: takes simple or expert, not ${quote(v)}")
+    }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let none = Environment {}
+        assert (try first_page(home, none)) is .Ok("simple")
+        assert (try looprail.fsx.mkdir_all("$home/.looprail", 0o700)).is_ok()
+        assert write_at("$home/.looprail/config.toml", "[web]\nfirst_page = \"expert\"\n", 0o600)
+        assert (try first_page(home, none)) is .Ok("expert")
+        assert (try first_page(home, first_page_env("simple"))) is .Ok("simple")
+        let fancy = try first_page(home, first_page_env("fancy"))
+        assert fancy is .Err(e) && e.text().contains("takes simple or expert")
+    }
+}

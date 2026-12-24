@@ -419,7 +419,7 @@ test "each switch stops the request" {
                     11 => expect(mut f, write_user_config(home, "[update]\ncheck = false\n", 0o600), "$name: the config file"),
                     12 => expect(mut f, write_user_config(home, "[update]\ncheck = true\n", 0o646), "$name: the config file"),
                     // Go refuses a file it cannot wholly read, which keeps the
-                    // check off; until userconfig lands, so does Blood.
+                    // check off, and so does Blood.
                     13 => expect(mut f, write_user_config(home, "[update]\ncheck = true\n[notfy]\nenabled = true\n", 0o600), "$name: the config file"),
                     14 => expect(mut f, write_user_config(home, "[update]\ncheck = true\nurl = \"https://example.com\"\n", 0o600), "$name: the config file"),
                     _ => {
@@ -437,18 +437,19 @@ test "each switch stops the request" {
     }
 }
 
-test "the config surface reads update.check and refuses all else" {
+test "the config file's update.check is read as Go's userconfig reads it" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let home = tmp.path()
         let cases: Vec<(str, Option<bool>, bool)> = [("", .None, true), ("# a comment\n[update]\n", .None, true),
             ("[update]\ncheck = true\n", .Some(true), true), ("update.check = false\n", .Some(false), true),
-            ("[update]\ncheck = 1\n", .None, false), ("update = 1\n", .None, false), ("[telemetry]\nenabled = true\n", .None, false),
+            ("[telemetry]\nenabled = true\n", .None, true),
+            ("[update]\ncheck = 1\n", .None, false), ("update = 1\n", .None, false), ("[notfy]\nenabled = true\n", .None, false),
             ("[update]\ncheck = true\nchek = true\n", .None, false), ("[update\n", .None, false)]
         for c in cases {
             assert write_user_config(home, c.0, 0o600)
-            let loaded = try userconfig_load(home)
+            let loaded = try looprail.userconfig.load(home)
             match loaded {
                 .Ok(f) => assert c.2 && f.bool("update.check") == c.1,
                 .Err(_) => assert !c.2,
@@ -567,8 +568,7 @@ test "the cache files are Go's, byte for byte, both ways" {
 }
 
 /// The first name line uses of a looprail package this one may not use, or
-/// "": feature and fsx, as Go's update imports, the userconfig surface,
-/// which is this package's own until userconfig lands, and httpclient, the
+/// "": feature, fsx and userconfig, as Go's update imports, and httpclient, the
 /// client the root provides, which stands in for Go's net/http.
 priv fn other_package(line: str) -> str {
     let at: u64 = 0

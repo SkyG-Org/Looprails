@@ -1,0 +1,307 @@
+namespace looprail.userconfig
+
+/// What opens a config file looprail writes first.
+pub const HEADER: str = "# Your own LoopRail settings. Must be readable and writable by you alone (mode 0600).\n# Order for every setting: flag > environment variable > this file > built-in default.\n# Change it by hand, or with: looprail config set <key> <value>\n"
+
+/// One change update makes to the file, in place of the func Go's Update
+/// takes.
+@derive(Eq, std.Show)
+pub enum Change {
+    /// Gives the key the value, Go's Editor.Set.
+    Set(str, Value),
+    /// Takes the key out of the file, Go's Editor.Unset.
+    Unset(str),
+}
+
+/// Changes the text of the config file, key by key, so its comments and
+/// the order of its keys stay as they were.
+pub struct Editor {
+    doc: Doc
+    schema: Schema
+    touched: Vec<str> = []
+}
+
+/// Gives name the value v, adding its table when the file has none.
+pub fn Editor.set(mut e: Editor, name: str, v: Value) fails { Error } {
+    let .Some(k) = e.schema.lookup(name) else {
+        fail e.schema.unknown_key(name)
+    }
+    k.check(v)?
+    let table: Vec<str> = [k.section()]
+    if !e.doc.has(table) {
+        if (try e.doc.insert_table(table)) is .Err(err) {
+            fail plain(err.text)
+        }
+    }
+    let p: Vec<str> = [k.section(), k.field()]
+    if (try e.doc.set(p, v)) is .Err(err) {
+        fail plain(err.text)
+    }
+    e.touched.push(name.clone())
+}
+
+/// Takes name out of the file, when it is there. It takes a retired flag
+/// too, which set refuses.
+pub fn Editor.unset(mut e: Editor, name: str) fails { Error } {
+    let known = e.schema.lookup(name).is_some() || e.schema.retired(name).is_some()
+    if !known {
+        fail e.schema.unknown_key(name)
+    }
+    let (section, field) = cut_dot(name)
+    let p: Vec<str> = [section, field]
+    if !e.doc.has(p) {
+        return
+    }
+    if (try e.doc.remove(p)) is .Err(err) {
+        fail plain(err.text)
+    }
+    e.touched.push(name.clone())
+}
+
+/// The value the file now gives name.
+pub fn Editor.get(e: Editor, name: str) -> Option<toml.Value> {
+    let .Some(k) = e.schema.lookup(name) else { return .None }
+    let p: Vec<str> = [k.section(), k.field()]
+    e.doc.get(p)
+}
+
+/// Applies changes in order, stopping at the first that fails.
+pub fn Editor.apply(mut e: Editor, changes: [Change]) fails { Error } {
+    for c in changes {
+        match c {
+            .Set(name, v) => e.set(name, v)?,
+            .Unset(name) => e.unset(name)?,
+        }
+    }
+}
+
+/// The text of the lock's error, as Go's Update says it.
+priv fn lock_error(home: str, e: Error) -> Error {
+    plain("lock ${std.path.normalize("$home/$DIR_NAME/$LOCK_NAME")}: ${e.text()}")
+}
+
+/// Changes home's config file with changes, holding the lock on
+/// ~/.looprail/config.lock, and returns the file as written. It never
+/// writes a file that fails the owner and mode check, does not parse, or is
+/// managed, and writes the change into the file a link leads to, so the
+/// link stays.
+pub fn update(home: str, changes: [Change]) -> File needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    update_with(home, schema(), changes)?
+}
+
+/// update with the schema s.
+pub fn update_with(home: str, s: Schema, changes: [Change]) -> File needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    if home.is_empty() {
+        fail plain("there is no home folder to keep the config file in")
+    }
+    let taken = try lock(home)
+    let held = match taken {
+        .Ok(l) => l,
+        .Err(e) => fail lock_error(home, e),
+    }
+    let done = try update_then_load(home, s, changes)
+    Lock.unlock(move held)
+    done?
+}
+
+priv fn update_then_load(home: str, s: Schema, changes: [Change]) -> File needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    update_locked(home, s, changes)?
+    load_with(home, s)?
+}
+
+/// Makes home's config file, with its header and at mode 0600, when there
+/// is none, so an editor opens a file only its owner can read. It refuses a
+/// managed file as update does.
+pub fn create(home: str) -> File needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    if home.is_empty() {
+        fail plain("there is no home folder to keep the config file in")
+    }
+    let taken = try lock(home)
+    let held = match taken {
+        .Ok(l) => l,
+        .Err(e) => fail lock_error(home, e),
+    }
+    let made = try create_locked(home)
+    Lock.unlock(move held)
+    made?
+}
+
+priv fn create_locked(home: str) -> File needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    let f = load(home)?
+    if f.managed {
+        fail managed_error(f)
+    }
+    if f.exists {
+        return f
+    }
+    check_new(f)?
+    if (try looprail.fsx.replace(f.resolved, std.bytes.of_str(HEADER), looprail.fsx.Options { dir_mode: 0o700, sync: true })) is .Err(e) {
+        fail plain(e.text())
+    }
+    load(home)?
+}
+
+/// Says a managed file is never written.
+priv fn managed_error(f: File) -> Error {
+    Error { path: f.shown.clone(), problem: "is managed and read-only: root owns it, and looprail never writes it", fix: "change it where it is managed, such as your nix configuration" }
+}
+
+/// update with the lock held.
+priv fn update_locked(home: str, s: Schema, changes: [Change]) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    let f = load_with(home, s)?
+    if f.managed {
+        fail managed_error(f)
+    }
+    let src = if f.exists { f.src.clone() } else { std.bytes.of_str(HEADER) }
+    let parsed = try parse_doc(FILE_NAME, src)
+    let doc = match parsed {
+        .Ok(d) => d,
+        .Err(e) => fail Error { path: f.shown.clone(), problem: e.text },
+    }
+    let e = Editor { doc, schema: s.clone() }
+    e.apply(changes)?
+    if e.touched.is_empty() {
+        return
+    }
+    check_new(f)?
+    let out = e.doc.bytes()
+    let decoded = try decode(s, f.shown, out)
+    let values = match decoded {
+        .Ok(v) => v.0,
+        .Err(err) => {
+            let wrapped = err.clone()
+            wrapped.wrap = "the change would break the file, so it was not written: "
+            fail wrapped
+        },
+    }
+    if (try looprail.fsx.replace(f.resolved, out, looprail.fsx.Options { dir_mode: 0o700, sync: true })) is .Err(err) {
+        fail plain(err.text())
+    }
+    if e.touched.contains("telemetry.enabled") {
+        let enabled = match values.lookup("telemetry.enabled") {
+            .Some(Value.Bool(b)) => b,
+            _ => true,
+        }
+        if (try mirror_telemetry(home, enabled)) is .Err(err) {
+            // An older file telemetry cannot read keeps it off, so say so
+            // rather than report a change that does not hold.
+            let shown = tilde(home, telemetry_json(home))
+            fail Error { path: shown.clone(), problem: "cannot be updated, so telemetry stays as it was: ${err.text()}", fix: "rm $shown, then run this again" }
+        }
+    }
+}
+
+/// The lock every writer of the config file holds, and of telemetry's
+/// state file, which the move and the setter rewrite. unlock lets it go.
+pub linear struct Lock {
+    fd: std.os.Fd
+}
+
+/// Lets the lock go.
+pub fn Lock.unlock(move l: Lock) needs { std.os.Libc } {
+    match l {
+        Lock { fd } => std.os.close_quiet(move fd),
+    }
+}
+
+/// Takes the lock on ~/.looprail/config.lock, making ~/.looprail when
+/// there is none, as Go's Lock does.
+pub fn lock(home: str) -> Lock needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let dir = std.path.normalize("$home/$DIR_NAME")
+    if (try looprail.fsx.mkdir_all(dir, 0o700)) is .Err(e) {
+        fail plain(e.text())
+    }
+    let path = "$dir/$LOCK_NAME"
+    let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadWriteCreate, 0o600)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail plain("open $path: ${kind_reason(e.kind)}"),
+    }
+    let flocked = try std.os.flock(fd, std.os.FlockMode.Exclusive)
+    if flocked is .Err(e) {
+        std.os.close_quiet(move fd)
+        fail plain(errno_reason(e))
+    }
+    Lock { fd }
+}
+
+/// Keeps off in telemetry's state file the same as telemetry.enabled, so an
+/// older looprail stays off, and marks the file moved. A file that does not
+/// parse is written anew, as telemetry on did before the config file, so
+/// the setter can repair it. Its other members stay, one of each name, the
+/// names sorted, as Go's map writes them.
+fn mirror_telemetry(home: str, enabled: bool) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let path = telemetry_json(home)
+    // A regular file alone, of at most LEGACY_LIMIT bytes, where Go's
+    // os.ReadFile reads any size and waits on a FIFO.
+    let read = try std.sys.Fs.read_regular_bounded(path, LEGACY_LIMIT)
+    let keys: Vec<str> = []
+    let values: Vec<std.json.Value> = []
+    match read {
+        .Err(e) => {
+            if !(e.kind is .NotFound) {
+                fail plain("open $path: ${kind_reason(e.kind)}")
+            }
+            if enabled {
+                return
+            }
+        },
+        .Ok(data) => {
+            let text = (try std.text.from_utf8_slice(data.view_of())).ok() ?? ""
+            let parsed = try std.json.Value.parse(text)
+            if parsed is .Ok(v) {
+                if v is .Object { keys: ks, values: vs } {
+                    // Each name once, the last one written winning, as
+                    // Go's map takes them.
+                    let index = Map.new<str, u64>()
+                    for i in 0..ks.len() {
+                        let k = ks.get(i)
+                        match index.lookup(k) {
+                            .Some(j) => values[j] = vs.get(i).clone(),
+                            .None => {
+                                index.insert(k.clone(), keys.len())
+                                keys.push(k.clone())
+                                values.push(vs.get(i).clone())
+                            },
+                        }
+                    }
+                }
+            }
+        },
+    }
+    put_member(mut keys, mut values, "off", std.json.Value.Bool { value: !enabled })
+    put_member(mut keys, mut values, "migrated", std.json.Value.Bool { value: true })
+    let order = sorted_names(keys)
+    let obj = std.json.object()
+    for i in order {
+        obj.push(keys[i], values[i])
+    }
+    let raw = std.json.Value.encode(std.json.ObjectBuilder.finish(move obj))
+    let pretty = try std.json.format_pretty_with(raw, std.json.PrettyOptions { indent: 2 })
+    let .Ok(text) = pretty else { fail plain("cannot write $path") }
+    if (try looprail.fsx.replace(path, std.bytes.of_str("$text\n"), looprail.fsx.Options { dir_mode: 0o700, sync: true })) is .Err(e) {
+        fail plain(e.text())
+    }
+}
+
+/// Sets the member name, adding it when there is none.
+priv fn put_member(mut keys: Vec<str>, mut values: Vec<std.json.Value>, name: str, v: std.json.Value) {
+    for i in 0..keys.len() {
+        if keys[i] == name {
+            values[i] = v.clone()
+            return
+        }
+    }
+    keys.push(name.clone())
+    values.push(v.clone())
+}
+
+/// The indexes of names, in the order of the names, which are unique.
+priv fn sorted_names(names: [str]) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..names.len() {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => names[a].cmp(names[b]) }
+    order
+}

@@ -1,0 +1,66 @@
+namespace looprail.userconfig
+
+// Tests of migrate_surface.blood, the editor of Go's spec/migrate. Each
+// expected text is what Go's migrate.Doc wrote for the same edits on
+// 2026-12-24. When spec/migrate lands, move them to its tests with Doc,
+// parse_doc and each key swapped as the surface's header says.
+
+/// One edit of a Doc: set a key, remove one, or insert a table.
+enum DocEdit {
+    Set(Vec<str>, Value),
+    Remove(Vec<str>),
+    Table(Vec<str>),
+}
+
+/// The text of src after edits, or the first error's text.
+fn edited(src: str, edits: Vec<DocEdit>) -> str {
+    let parsed = try parse_doc("config.toml", std.bytes.of_str(src))
+    let .Ok(d) = parsed else { return "parse failed" }
+    for e in edits {
+        let done = match e {
+            .Set(p, v) => try d.set(p, v),
+            .Remove(p) => try d.remove(p),
+            .Table(p) => try d.insert_table(p),
+        }
+        if done is .Err(err) {
+            return "edit failed: ${err.text}"
+        }
+    }
+    text_of(d.bytes())
+}
+
+test "the editor keeps comments and layout, byte for byte as Go's" {
+    let cases: Vec<(str, Vec<DocEdit>, str)> = [
+        (
+            "# top\n[telemetry] # t\n  enabled = true # e\n# between\n\n[notify]\nevents = \"all\"\n# end\n",
+            [DocEdit.Set(["telemetry", "enabled"], Value.Bool(false)), DocEdit.Set(["notify", "detail"], Value.Bool(true)), DocEdit.Remove(["notify", "events"]),
+                DocEdit.Table(["update"]), DocEdit.Set(["update", "check"], Value.Bool(false))],
+            "# top\n[telemetry] # t\n  enabled = false # e\n# between\n\n[notify]\ndetail = true\n# end\n\n[update]\ncheck = false\n",
+        ),
+        (
+            "[telemetry]\r\nenabled = true\r\n",
+            [DocEdit.Set(["telemetry", "enabled"], Value.Bool(false)), DocEdit.Table(["notify"]), DocEdit.Set(["notify", "command"], Value.Str("say \"hi\" \\ \u{e9}\t\n\u{1}"))],
+            "[telemetry]\r\nenabled = false\r\n\n[notify]\ncommand = \"say \\\"hi\\\" \\\\ \u{e9}\\t\\n\\u0001\"\n",
+        ),
+        (
+            "telemetry.enabled = true\nnotify = { events = \"all\", detail = true }\n",
+            [DocEdit.Set(["telemetry", "enabled"], Value.Bool(false)), DocEdit.Set(["notify", "command"], Value.Str("x")), DocEdit.Remove(["notify", "detail"]),
+                DocEdit.Set(["telemetry", "url"], Value.Str("u"))],
+            "telemetry.enabled = false\nnotify = { events = \"all\", command = \"x\" }\ntelemetry.url = \"u\"\n",
+        ),
+        (
+            "[\"notify\"]\n'command' = '''a\nb'''\n\"events\" = \"\"\"\nall\"\"\"\n[global_limits]\n\tagent = 3",
+            [DocEdit.Set(["notify", "command"], Value.Str("c")), DocEdit.Remove(["notify", "events"]), DocEdit.Set(["global_limits", "shell"], Value.Int(20)),
+                DocEdit.Remove(["global_limits", "agent"])],
+            "[\"notify\"]\n'command' = \"c\"\n[global_limits]\nshell = 20\n",
+        ),
+        (
+            "",
+            [DocEdit.Table(["telemetry"]), DocEdit.Set(["telemetry", "enabled"], Value.Bool(false)), DocEdit.Table(["notify"]), DocEdit.Set(["notify", "enabled"], Value.Bool(false))],
+            "[telemetry]\nenabled = false\n\n[notify]\nenabled = false\n",
+        ),
+    ]
+    for c in cases {
+        assert edited(c.0, c.1) == c.2
+    }
+}

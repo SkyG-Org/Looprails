@@ -24,9 +24,9 @@ On 2026-12-24 a throwaway Go program outside the checkout checked each way. Bloo
 - `measure` walks a temp folder only when it is a folder itself, not a link to one, and never descends a link. Eviction opens the folder with `O_NOFOLLOW`, then each folder below it with `openat` and `O_NOFOLLOW`, and refuses `..`, so a link anywhere stops it.
 - No walk recurses, so a folder 10,000 deep is measured and removed, as a test checks.
 
-## The config file until userconfig lands
+## The config file
 
-`userconfig_surface.blood` understands `[update] check` alone. A file with any other table or key, or a check that is no boolean, turns the background check off. Go turns it off only for a file its schema refuses, so Blood can be off where Go is on, but never on where Go is off. A person's opt-out holds even when another line of their file is wrong.
+`update` reads `update.check` through `looprail.userconfig`, as Go's reads it through `userconfig`. A file that does not load keeps the background check off. [The config file in Blood](blood-userconfig.md) says how that package reads the file.
 
 ## What is ours, and why
 
@@ -34,7 +34,7 @@ On 2026-12-24 a throwaway Go program outside the checkout checked each way. Bloo
 - `tmpdirs` reads a folder with a stack of its own, in Go's `WalkDir` order: depth first, each folder's names in byte order. Eviction removes the oldest files first, and on a tie the one walked first.
 - `update` reads a `Location` as Go's `url.Parse` would, by hand. `std.url` resolves dot segments, keeps percent escapes in the path and splits off the port, and each would accept a release Go refuses, or the reverse.
 - `update` matches `YYYY.M.D` by hand, as `tmpdirs` matches `max_size`. Each is a fixed pattern of ASCII digits.
-- `update`'s `userconfig_surface.blood` and `tmpdirs`'s `spec_surface.blood` hold the few names of packages not yet ported, as each file's header says. Each header says what to swap when the package lands.
+- `tmpdirs`'s `spec_surface.blood` holds the few names of `spec` not yet ported, as its header says, with what to swap when they land.
 
 The rest is std as it is: `std.json` writes `latest.json` with Go's bytes, `std.time` reads and writes RFC 3339, `looprail.fsx` replaces each file, and `pkg/http`, through `looprail.httpclient`, asks GitHub.
 

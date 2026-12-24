@@ -179,11 +179,10 @@ fn Client.enabled(c: Client) -> Option<Pending> needs { std.sys.Fs, std.os.Libc 
     let check = c.vars.check.clone()
     if !release(c.version) || (switched_off { name => c.vars.get(name) }) { return .None }
     let .Some(dir) = c.dir() else { return .None }
-    let (on, set) = userconfig_parse_bool(check)
-    if !set || !on {
+    if looprail.userconfig.parse_bool(check) != .Some(true) {
         // The config file's update.check, under the variable; one that
         // cannot be used keeps the check off.
-        let loaded = try userconfig_load(c.home_dir())
+        let loaded = try looprail.userconfig.load(c.home_dir())
         let .Ok(f) = loaded else { return .None }
         if f.bool("update.check") is .Some(false) { return .None }
     }

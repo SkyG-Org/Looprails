@@ -1,0 +1,64 @@
+namespace looprail.userconfig
+
+test "the look is saved under web" {
+    let looks: Vec<(str, Vec<str>)> = [(KEY_THEME_MODE, theme_modes()), (KEY_THEME_STYLE, theme_styles()), (KEY_COLOR_VISION, color_visions())]
+    for l in looks {
+        let k = lookup(l.0) ?? plain_key("", .Bool, "", "")
+        assert k.default == l.1[0] && k.section() == "web"
+        for v in l.1 {
+            assert (try k.parse(v)).is_ok()
+        }
+        let nope = try k.parse("nope")
+        assert nope is .Err(e) && e.text().contains("${l.0}: takes ${list(l.1)}, not \"nope\"")
+    }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert (try read_theme(home)) is .Ok(t) && t == default_theme()
+        let want = Theme { mode: "dark", style: "moss", vision: "deuteranopia" }
+        save_theme(home, want)?
+        assert read_text(path_of(home)).contains("[web]\ntheme_mode = \"dark\"\ntheme_style = \"moss\"\ncolor_vision = \"deuteranopia\"\n")
+        assert (try read_theme(home)) is .Ok(t) && t == want
+        save_theme(home, Theme { mode: "light", style: "autumn", vision: "none" })?
+        let f = load(home)?
+        assert !f.has_key(KEY_THEME_STYLE) && !f.has_key(KEY_COLOR_VISION) && f.has_key(KEY_THEME_MODE)
+        save_theme(home, default_theme())?
+        assert (try load(home)) is .Ok(g) && !g.has_key(KEY_THEME_MODE)
+
+        let bad = try save_theme(home, Theme { mode: "dark", style: "nope", vision: "none" })
+        assert bad is .Err(e) && e.text().contains("web.theme_style: takes autumn,")
+        assert (try load(home)) is .Ok(h) && !h.has_key(KEY_THEME_MODE)
+
+        // Others can read the file, and its group can write it, which root
+        // refuses too: root's own file nobody else can write is managed.
+        let other = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move other)
+        let open_home = other.path()
+        let path = write_config(open_home, "[web]\nfirst_page = \"simple\"\n", 0o664)
+        assert (try save_theme(open_home, want)).is_err()
+        assert read_text(path) == "[web]\nfirst_page = \"simple\"\n"
+        assert (try read_theme(open_home)).is_err()
+    }
+}
+
+test "emoji is auto, on or off" {
+    let k = lookup(KEY_EMOJI) ?? plain_key("", .Bool, "", "")
+    assert k.default == "auto" && k.env == ENV_EMOJI
+    assert (try k.parse("sometimes")).is_err()
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert emoji_mode(home) == "auto"
+        let _ = update(home, [Change.Set(KEY_EMOJI, Value.Str("off"))])?
+        assert emoji_mode(home) == "off"
+        let f = load(home)?
+        let cases: Vec<(str, str)> = [("1", "on"), ("0", "off"), ("", "off")]
+        for c in cases {
+            let e = env_of([(ENV_EMOJI, c.0.clone())])
+            let s = f.setting(k, e)
+            assert s.value == .Some(Value.Str(c.1.clone()))
+        }
+    }
+}

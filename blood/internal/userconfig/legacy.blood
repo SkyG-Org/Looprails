@@ -1,0 +1,359 @@
+namespace looprail.userconfig
+
+/// telemetry/config.json, the older file of telemetry, which stays as its
+/// state.
+fn telemetry_json(home: str) -> str {
+    std.path.normalize("$home/$DIR_NAME/telemetry/config.json")
+}
+
+/// notify/config.json, the older file of the notifier.
+fn notify_json(home: str) -> str {
+    std.path.normalize("$home/$DIR_NAME/notify/config.json")
+}
+
+/// Ends the name of an older notify file once it is moved. It is kept, and
+/// never read.
+pub const MOVED_SUFFIX: str = ".migrated"
+
+/// The most of an older file read. Go reads any size, and its telemetry
+/// file blocks on a FIFO; this reads a regular file alone, and one larger
+/// counts as unreadable.
+priv const LEGACY_LIMIT: u64 = 67_108_864
+
+/// The members of data that a Go struct with fields decodes, as Go's
+/// json.Unmarshal fills one: each member whose name is a field's, in any
+/// case, the last one written winning, or None when Go's would fail on the
+/// text or on a value that is no object. null fills nothing.
+priv fn go_struct(data: [u8], fields: [str]) -> Option<Map<str, std.json.Value>> {
+    let text = (try std.text.from_utf8_slice(data)).ok() ?? ""
+    if text.is_empty() && !data.is_empty() {
+        return .None
+    }
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(v) = parsed else { return .None }
+    let out = Map.new<str, std.json.Value>()
+    match v {
+        .Null => .Some(out),
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                for f in fields {
+                    if equal_fold_ascii(keys.get(i), f) {
+                        out.insert(f.clone(), values.get(i).clone())
+                    }
+                }
+            }
+            .Some(out)
+        },
+        _ => .None,
+    }
+}
+
+/// A member Go decodes into a bool: false when missing or null, None when
+/// it is no boolean, which fails Go's decode.
+priv fn go_bool(m: Map<str, std.json.Value>, name: str) -> Option<bool> {
+    match m.lookup(name) {
+        .None => .Some(false),
+        .Some(.Null) => .Some(false),
+        .Some(.Bool { value }) => .Some(value),
+        _ => .None,
+    }
+}
+
+/// A member Go decodes into a *string: Some(None) when missing or null,
+/// None when it is no string.
+priv fn go_string(m: Map<str, std.json.Value>, name: str) -> Option<Option<str>> {
+    match m.lookup(name) {
+        .None => .Some(.None),
+        .Some(.Null) => .Some(.None),
+        .Some(.Str { value }) => .Some(.Some(value.clone())),
+        _ => .None,
+    }
+}
+
+/// Reads the older files. Until one is moved its values count as the config
+/// file's, so nothing changes when the move cannot be written.
+fn File.read_legacy(mut f: File) needs { std.sys.Fs, std.os.Libc } {
+    f.read_legacy_telemetry()
+    f.read_legacy_notify()
+}
+
+priv fn File.read_legacy_telemetry(mut f: File) needs { std.sys.Fs, std.os.Libc } {
+    let path = telemetry_json(f.home)
+    let shown = tilde(f.home, path)
+    let read = try std.sys.Fs.read_regular_bounded(path, LEGACY_LIMIT)
+    let decoded: Option<(bool, bool)> = match read {
+        .Err(e) => {
+            if e.kind is .NotFound {
+                return
+            }
+            .None
+        },
+        .Ok(data) => {
+            let fields: Vec<str> = ["off", "migrated"]
+            match go_struct(data.view_of(), fields) {
+                .None => .None,
+                .Some(m) => {
+                    let off = go_bool(m, "off")
+                    let migrated = go_bool(m, "migrated")
+                    if off is .Some(o) && migrated is .Some(mg) { .Some((o, mg)) } else { .None }
+                },
+            }
+        },
+    }
+    match decoded {
+        // A file that cannot be read keeps telemetry off rather than guess.
+        .None => f.legacy.insert("telemetry.enabled", LegacyValue { value: Value.Bool(false), path: shown }),
+        .Some(c) => {
+            if c.0 && !c.1 {
+                f.legacy.insert("telemetry.enabled", LegacyValue { value: Value.Bool(false), path: shown })
+                f.pending.telemetry = true
+            }
+        },
+    }
+}
+
+/// What reading an older notify file gives: its bytes, a file that is not
+/// there, a file that is ignored, with why, or one that cannot be read.
+enum LegacyRead {
+    Data(Vec<u8>),
+    Missing,
+    Insecure(str),
+    Failed,
+}
+
+priv fn File.read_legacy_notify(mut f: File) needs { std.sys.Fs, std.os.Libc } {
+    let path = notify_json(f.home)
+    let shown = tilde(f.home, path)
+    let data = match read_own_legacy(path, shown) {
+        .Missing => return,
+        .Insecure(text) => {
+            f.warnings.push(text)
+            return
+        },
+        .Failed => Option<Vec<u8>>.None,
+        .Data(d) => Option.Some(d.clone()),
+    }
+    let off_value = LegacyValue { value: Value.Bool(false), path: shown.clone() }
+    let fields: Vec<str> = ["off", "events", "detail", "command"]
+    let m: Option<Map<str, std.json.Value>> = .None
+    if data is .Some(d) {
+        m = go_struct(d.view_of(), fields)
+    }
+    let parsed: Option<(bool, Option<str>, bool, str)> = match m {
+        .None => .None,
+        .Some(mm) => {
+            let off = go_bool(mm, "off")
+            let events = go_string(mm, "events")
+            let detail = go_bool(mm, "detail")
+            let command = go_string(mm, "command")
+            if off is .Some(o) && events is .Some(ev) && detail is .Some(dt) && command is .Some(cm) {
+                .Some((o, ev, dt, cm ?? ""))
+            } else {
+                .None
+            }
+        },
+    }
+    let .Some(c) = parsed else {
+        // As before, a file that cannot be read keeps notifications off.
+        f.legacy.insert("notify.enabled", off_value)
+        return
+    }
+    if c.0 {
+        f.legacy.insert("notify.enabled", off_value.clone())
+    }
+    if c.1 is .Some(events) {
+        let checked = try looprail.notify.parse_list(events)
+        match checked {
+            .Err(e) => {
+                // As before, events that are not valid keep notifications
+                // off, unless the config file names its own events.
+                f.pending.bad_events = events.clone()
+                f.pending.bad_events_err = e.text()
+                if !f.values.contains("notify.events") {
+                    f.legacy.insert("notify.enabled", off_value.clone())
+                }
+            },
+            .Ok(_) => f.legacy.insert("notify.events", LegacyValue { value: Value.Str(events.clone()), path: shown.clone() }),
+        }
+    }
+    if c.2 {
+        f.legacy.insert("notify.detail", LegacyValue { value: Value.Bool(true), path: shown.clone() })
+    }
+    if !looprail.gostd.trim_space(c.3).is_empty() {
+        f.legacy.insert("notify.command", LegacyValue { value: Value.Str(c.3.clone()), path: shown.clone() })
+    }
+    f.pending.notify = true
+}
+
+/// An older notify file that is ignored, as it could name a command someone
+/// else wrote: why, and how to fix it.
+priv fn insecure(path: str, why: str, fix: str) -> LegacyRead {
+    LegacyRead.Insecure("ignoring $path, so the default notification settings apply: it $why; $fix")
+}
+
+/// Reads path when it is a regular file, not a symbolic link, owned by this
+/// user and open to nobody else.
+priv fn read_own_legacy(path: str, shown: str) -> LegacyRead needs { std.sys.Fs, std.os.Libc } {
+    let st = try lstat_path(path)
+    let info = match st {
+        .Ok(i) => i,
+        .Err(e) => return if e.code == std.os.ENOENT { LegacyRead.Missing } else { LegacyRead.Failed },
+    }
+    let fix = "remove it, and set it again with looprail config set"
+    if info.symlink() {
+        return insecure(shown, "is a symbolic link", fix)
+    }
+    let opened = try std.sys.Fs.open_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadNonBlockNoFollow)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => return if e.kind is .NotFound { LegacyRead.Missing } else { LegacyRead.Failed },
+    }
+    let fst = try fd.fstat()
+    let checked = match fst {
+        .Err(_) => Option.Some(LegacyRead.Failed),
+        .Ok(s) => {
+            let i = info_of(s)
+            if !i.regular() {
+                Option.Some(insecure(shown, "is not a regular file", fix))
+            } else if i.owner != my_uid() {
+                Option.Some(insecure(shown, "is owned by user id ${i.owner}, not by you", fix))
+            } else if i.mode & 0o077 != 0 {
+                Option.Some(insecure(shown, "has mode ${octal4(i.mode & 0o777)}, open to other users", "run chmod 600 $shown"))
+            } else {
+                Option<LegacyRead>.None
+            }
+        },
+    }
+    if checked is .Some(r) {
+        std.os.close_quiet(move fd)
+        return r
+    }
+    let read = read_bounded(fd.borrow(), LEGACY_LIMIT)
+    std.os.close_quiet(move fd)
+    match read {
+        .Data(data) => LegacyRead.Data(data),
+        // One that cannot be read, or holds more than the limit, keeps
+        // notifications off.
+        _ => LegacyRead.Failed,
+    }
+}
+
+/// load for a command that loads settings: before any setting is read, it
+/// moves what the older files hold into the config file, under the lock,
+/// and says so once on stderr, then says the file's warnings. A move that
+/// cannot be written, as in a read-only home or with a managed file,
+/// changes nothing and says nothing: the older files still count. It
+/// pushes what Go writes to stderr onto stderr.
+pub fn open(home: str, mut stderr: str) -> File needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    let f = load(home)?
+    if f.pending.any() && !f.managed && move_legacy(home, mut stderr) {
+        let again = try load(home)
+        if again is .Ok(g) {
+            f = g
+        }
+    }
+    for w in f.warnings {
+        stderr.push("looprail: warning: $w\n")
+    }
+    f
+}
+
+/// Moves the older files into the config file. It is safe to run twice,
+/// and to stop between any two of its steps: the config file is written
+/// first, then telemetry's file is marked, then notify's renamed.
+priv fn move_legacy(home: str, mut stderr: str) -> bool needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let taken = try lock(home)
+    let .Ok(held) = taken else { return false }
+    let moved = move_locked(home, mut stderr)
+    Lock.unlock(move held)
+    moved
+}
+
+priv fn move_locked(home: str, mut stderr: str) -> bool needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let loaded = try load(home)
+    let .Ok(f) = loaded else { return false }
+    if f.managed || !f.pending.any() {
+        return false
+    }
+    let changes = Map.new<str, Value>()
+    let read: Vec<str> = []
+    let kept: Vec<str> = []
+    if f.pending.telemetry {
+        let from = match f.legacy.lookup("telemetry.enabled") {
+            .Some(l) => l.path.clone(),
+            .None => "",
+        }
+        read.push(from.clone())
+        match f.values.lookup("telemetry.enabled") {
+            .None => changes.insert("telemetry.enabled", Value.Bool(false)),
+            .Some(Value.Bool(true)) => {
+                changes.insert("telemetry.enabled", Value.Bool(false))
+                kept.push("telemetry off from $from over telemetry.enabled = true, as off always wins")
+            },
+            _ => {},
+        }
+    }
+    if f.pending.notify {
+        let path = tilde(home, notify_json(home))
+        read.push(path.clone())
+        for name in ["notify.enabled", "notify.events", "notify.detail", "notify.command"] {
+            let .Some(l) = f.legacy.lookup(name) else { continue }
+            match f.values.lookup(name) {
+                .None => changes.insert(name.clone(), l.value.clone()),
+                .Some(cur) => {
+                    if cur != l.value {
+                        kept.push("$name = ${quoted(cur)} from ${f.shown} over ${quoted(l.value)} from ${l.path}")
+                    }
+                },
+            }
+        }
+        let bad = f.pending.bad_events.clone()
+        if !bad.is_empty() {
+            let why = f.pending.bad_events_err.clone()
+            match f.values.lookup("notify.events") {
+                .Some(cur) => kept.push("notify.events = ${quoted(cur)} from ${f.shown} over ${quoted(Value.Str(bad.clone()))} from $path, which is not valid: $why"),
+                .None => {
+                    let line = "notify.events unset, as ${quoted(Value.Str(bad.clone()))} from $path is not valid: $why"
+                    if changes.lookup("notify.enabled") == .Some(Value.Bool(false)) {
+                        line.push("; notifications stay off until looprail config set notify.events <events> and looprail notify on")
+                    }
+                    kept.push(line)
+                },
+            }
+        }
+    }
+    let ordered: Vec<Change> = []
+    let wrote: Vec<str> = []
+    for k in f.schema.keys {
+        if changes.lookup(k.name) is .Some(v) {
+            ordered.push(Change.Set(k.name.clone(), v.clone()))
+            wrote.push("${k.name} = ${quoted(v)}")
+        }
+    }
+    if (try update_locked(home, f.schema, ordered)).is_err() {
+        return false
+    }
+    if f.pending.telemetry && (try mirror_telemetry(home, false)).is_err() {
+        return false
+    }
+    if f.pending.notify {
+        let from = notify_json(home)
+        if (try std.sys.Fs.rename(from, "$from$MOVED_SUFFIX")).is_err() {
+            return false
+        }
+    }
+    let text = if wrote.is_empty() { "nothing new" } else { std.text.join(wrote, ", ") }
+    stderr.push("looprail: moved your settings from ${std.text.join(read, " and ")} into $SHOWN_PATH: $text\n")
+    for k in kept {
+        stderr.push("looprail: kept $k\n")
+    }
+    true
+}
+
+/// v as the move's lines write it: a string quoted, as Go's %q.
+priv fn quoted(v: Value) -> str {
+    match v {
+        .Str(s) => quote(s),
+        _ => format(v),
+    }
+}
