@@ -38,6 +38,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - A looprail reads as Blood's `toml` and `std.json` read it, by the owner's decision of 2026-12-24, and no code imitates BurntSushi/toml. [Blood's TOML and JSON beside Go's](blood-toml.md) lists every document and value that reads otherwise, for the LRP that must come before the cutover.
 - `internal/spec` owns its parts where Go's File points at them, holds the file's values as `toml.Value`, and matches keys exactly. [Blood's spec beside Go's](blood-spec.md) lists each difference, and which batch owns which file.
 - `internal/front/ui` takes Blood's libraries for widths, escapes, colour depth and styles, where Go's lipgloss, termenv and uniseg differ. [Blood's terminal output beside Go's](blood-ui.md) lists each difference, and what stays ours.
+- A package's embedded files are generated Blood consts and packs, not `go:embed`, as [Embedded files](blood-embed.md) says. A pack is base64 text decoded on each call, and a package that packs a folder, or holds files to theirs in a test, uses `packfs` where Go's imports only `embed`. Every const and pack record equals Go's, checked against the files, `lrp`'s `docs.pack` and both `scripts.pack` files on 2026-12-24. `render`'s `assets/*.*` is its three files by name, and a test fails when the glob matches another.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
@@ -177,10 +178,7 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 
 ## Formats
 
-To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/`, run `blood build looprail.packfs.pack.main -o "$TMPDIR/embed"`, then `LOOPRAIL_BLOOD_EMBED=1 "$TMPDIR/embed" <namespace> <path-to-pack> <path-to-pack_gen.blood> <folder>...`, with the folders of the package's `//go:generate` line. It splits the pack into byte arrays of at most 64 KiB, and writes `packed()`, which joins them, and `packed_roots()`, which lists the folders.
-
-- `lrp` is regenerated so after a proposal or a guide changes: `LOOPRAIL_BLOOD_EMBED=1 "$TMPDIR/embed" looprail.lrp ../looprail/lrp/docs.pack lrp/pack_gen.blood proposals migrations`. Its test `the embedded pack holds the proposals and guides as they are` fails until then.
-- The command builds only when the workspace does, so a new package that calls `packed()` needs a stub `pack_gen.blood` first, with a `packed()` and a `packed_roots()` that return `[]`.
+Blood 0.0.20 embeds no file, as [Embedded files](blood-embed.md) says. `looprail-dev gen` writes each package's `embed_gen.blood` in its place, from the table that page lists.
 
 | Need | Use |
 | ---- | --- |
@@ -207,6 +205,7 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 | Go's `json.Unmarshal` errors | Go 1.27 builds `encoding/json` on `encoding/json/v2`, whose texts differ from older Go's, such as ``invalid escape sequence `\x` in string`` and `cannot unmarshal number into .include.0`. `internal/front/ts/tsbuild`'s `json.blood` holds them for its one struct |
 | Go's `filepath.Clean`, `Join` and `Rel` | `std.path.normalize` and `relative` are not proven equal. `internal/front/ts/tsbuild`'s `path.blood` holds ports. `Rel` cleans what it builds, so `Rel("a", ".")` is `..` |
 | A template | No template engine exists. `http.HtmlBuf` builds escaped HTML |
+| Bytes in source | `b"a\x00c"` is a `[u8; 3]` literal. A `str` const of 200 KB builds, where a byte array over about 128 KiB does not. `std.enc.base64_decode_vec` reads base64 back |
 | Go 1.27's `json.Marshal` | It runs on `encoding/json/v2`: a bad `json.Number` fails with `json: error calling MarshalJSONTo for type *json.Number: cannot parse "x" as JSON number: invalid syntax`, and `""` writes `0`. `spec/tmpl` writes Go's text |
 | Go's `strconv.ParseFloat` | `spec/tmpl`'s `parse_float` reads Go's forms, hexadecimal, underscores, `inf` and `nan` too, and fails where Go's range error does. It hands `std.num.parse_f64` only decimal digits and an exponent |
 | Go's `gzip.NewReader` | `std.compress.gzip.decompress` takes zero bytes after the last member, refuses header flags Go ignores, and keeps none of what it decoded before a failure. `internal/packfs` reads the header and the end as Go does, and decodes a broken stream again with `Decoder` |
@@ -220,6 +219,7 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 - A `fork` body may raise at most one error type. Return a result or catch the failures in the body.
 - Blood 0.0.20 cannot tell whether a binary runs tests as Go's `testing.Testing()` does. Each package that loads a pack calls `packfs.fresh` in a test, never at load. It always checks the pack.
 - A test that reads files needs `provide { std.sys.Host }`.
+- A test that scans sources for `looprail.` also finds it inside a string literal. Build such a string from parts, as `namespace_of` in `internal/packfs/pack` does.
 - A source scan for names ending in `.blood` also finds the `.blood` directory that `blood show` can leave in the package. Skip that directory before reading the files.
 - `std.sys.MemFs` refuses `chmod`, so `fsx.replace` fails in it. A test that writes through `fsx` uses `std.r#test.TempDir`.
 - Use `std.test.TempDir` for a temporary folder, and `std.test.expect(got, "...")` for an inline snapshot, which `blood test --update` rewrites.
@@ -266,6 +266,7 @@ A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdu
 | `undefined symbol: __memcpy_chk` or `__isoc23_strtol` in a `-musl` build | nixpkgs' wrapped clang compiled the C sources against glibc. Use the unwrapped one, as [The Nix build](blood.md#the-nix-build) says |
 | `unsupported construct: provide` | A layer the `provide` block names does not exist |
 | `invalid_const_expression: const bake visit limit` | A `const` over about 128 KiB. Split it at 64 KiB |
+| `syntax_error: expected an unescaped identifier` on `@include_bytes(…)` | Blood 0.0.20 cannot embed a file. Use the generator of [Embedded files](blood-embed.md) |
 | `use_after_move … moved at expr N … at expr N` | An `errdefer` and the normal path both move the value |
 | `view_escapes` on `let s: str = hay[a..b]` | The slice is a view. Add `.clone()` |
 | `unsupported_pattern` for a string constant | A string literal works in a `match` arm. To use a named string constant, compare in a guard |

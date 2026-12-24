@@ -1,11 +1,10 @@
 /// Package lrp holds the looprail spec proposals (LRPs) and the migration
 /// guides of breaking versions, packed so the binary can serve them: the LRPs
 /// in proposals/ and the guides in migrations/ of looprail/lrp, the Go
-/// package's folder. Blood embeds no file, so pack_gen.blood holds the pack
-/// Go's go generate writes as byte arrays, and a test holds it to the files
-/// (looprail.packfs.fresh): after changing one, run looprail-dev gen, then
-/// the pack command with LOOPRAIL_BLOOD_EMBED=1, as
-/// docs/contributing/blood-porting.md says. It also holds the one
+/// package's folder. Blood embeds no file, so embed_gen.blood, which
+/// looprail-dev gen writes, holds the pack as base64 text, and a test holds
+/// it to the files (looprail.packfs.fresh): after changing one, run
+/// looprail-dev gen, as docs/contributing/blood-embed.md says. It also holds the one
 /// spec-version parser and order: Version, parse_version, Version.compare
 /// and compare_version_strings.
 ///

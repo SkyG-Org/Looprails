@@ -40,9 +40,28 @@ def run-generate [steps: list, check: bool] {
   }
 }
 
+# Builds the Blood generator that blood_embed of nix/dev/go-packages.toml
+# names into the checkout's scratch folder and runs it with
+# LOOPRAIL_BLOOD_EMBED=1, which writes the Blood file of each go:embed site of
+# its table: Blood embeds no file. It runs after go generate, which compiles
+# the pages' scripts it packs.
+export def blood-embed [top: path] {
+  require-blood
+  let entry = go-packages $top blood_embed
+  let state = blood-state $top
+  mkdir $state
+  let bin = $state | path join embed
+  cd (blood-dir $top)
+  with-env (blood-env $top $top) {
+    ^blood build $entry -o $bin
+    with-env { LOOPRAIL_BLOOD_EMBED: "1" } { ^$bin }
+  }
+}
+
 # Regenerate every file of nix/dev/generated-files.toml, which lists each with
 # its source: the two JSON Schemas, python/src/looprail/protocol.py,
-# python/src/looprail/looprail_model.py and python/src/looprail/options.py.
+# python/src/looprail/looprail_model.py, python/src/looprail/options.py and
+# the embed_gen.blood of each Blood package that stands in for a go:embed.
 export def "main gen" [
   --check # fail if generating changes any file
 ] {
@@ -51,6 +70,7 @@ export def "main gen" [
   run-generate [
     { name: "go generate", run: { go-generate (root) } }
     { name: "generate", run: { cd (go-dir); ^go run $generator } }
+    { name: "blood embed", run: { blood-embed (root) } }
   ] $check
 }
 

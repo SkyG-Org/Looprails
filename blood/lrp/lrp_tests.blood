@@ -42,13 +42,12 @@ test "it uses only packfs of looprail" {
 }
 
 /// Go's embeddedSet holds its pack to the files as it loads them in a test
-/// binary. Blood cannot tell one, so this test does: run looprail-dev gen,
-/// then the pack command with LOOPRAIL_BLOOD_EMBED=1, after changing a
-/// proposal or a guide.
+/// binary. Blood cannot tell one, so this test does: run looprail-dev gen
+/// after changing a proposal or a guide.
 test "the embedded pack holds the proposals and guides as they are" {
     provide { std.sys.Host, std.sys.FsSys } {
         assert packed_roots() == ["proposals", "migrations"]
-        looprail.packfs.fresh("lrp", packed(), packed_roots()) { _ => true }?
+        looprail.packfs.fresh("lrp", packed(), packed_roots()) { n => packed_keeps(n) }?
     }
 }
 

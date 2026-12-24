@@ -5,7 +5,9 @@
 /// so a command that reads none of it never pays for it. fresh holds a pack
 /// to its files. It takes no test mode and looks for no test binary, as
 /// Blood can tell none: it always checks, only tests call it, and the code
-/// that loads a pack never does.
+/// that loads a pack never does. fresh_files, Blood's own, holds the
+/// files a package carries as generated constants to theirs, since Blood
+/// embeds no file.
 ///
 /// Blood packs with its own level-9 gzip, which gives the same bytes for the
 /// same files on every run, but not Go's bytes. What a pack holds is its

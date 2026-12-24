@@ -25,7 +25,7 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 - A package from outside the workspace with C sources fails to link on NixOS: vendor it as a workspace member instead. No check fetches one.
 - `internal/procgroup/libc` is the one package that declares C symbols of its own, for the calls std binds nowhere. A new one goes there.
 - A `Dep` with a `.Path` source must be a workspace member, so a vendored package is one, under `vendor/*`.
-- No file can be embedded: generate it into byte-array `const`s of at most 64 KiB each. A bigger one passes `blood check` and fails `blood build`, so the `blood-build` check runs too.
+- No file can be embedded: `looprail-dev gen` writes it into `const`s of at most 64 KiB each, as [Embedded files](blood-embed.md) says. A byte array much bigger passes `blood check` and fails `blood build`, so the `blood-build` check runs too.
 
 ## Vendored packages
 

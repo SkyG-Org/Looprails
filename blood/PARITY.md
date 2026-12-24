@@ -4,6 +4,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 
 - A Go count is the `func Test…`, `func Fuzz…`, `func Benchmark…` and `func Example…` of the package's `_test.go` files, without `TestMain`.
 - A Blood count is the `test "…"` blocks of the `.blood` files directly in its folder, 0 for a package not ported yet. `-` is a Blood package with no Go package at its path. A package vendored under `blood/vendor/` is left out.
+- A package counts as ported once its folder holds Blood code: one with only `package.blood`, generated `*_gen.blood` files and tests, such as a package's `embed_gen.blood` before its port, does not.
 
 | Go package | Go tests | Blood tests |
 | ---------- | -------: | ----------: |
@@ -18,7 +19,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/browser` | 0 | 2 |
 | `internal/cli` | 588 | 0 |
 | `internal/docgen/python` | 15 | 0 |
-| `internal/docgen/specdoc` | 38 | 0 |
+| `internal/docgen/specdoc` | 38 | 1 |
 | `internal/feature` | 5 | 7 |
 | `internal/front/attach` | 6 | 0 |
 | `internal/front/confirm` | 10 | 0 |
@@ -26,13 +27,13 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/front/design` | 8 | 0 |
 | `internal/front/follow` | 0 | 0 |
 | `internal/front/gen` | 25 | 0 |
-| `internal/front/icons` | 0 | 0 |
+| `internal/front/icons` | 0 | 1 |
 | `internal/front/live` | 3 | 0 |
-| `internal/front/mcpserver` | 126 | 0 |
+| `internal/front/mcpserver` | 126 | 1 |
 | `internal/front/model` | 45 | 0 |
 | `internal/front/parity` | 40 | 0 |
 | `internal/front/progress` | 9 | 0 |
-| `internal/front/render` | 118 | 0 |
+| `internal/front/render` | 118 | 2 |
 | `internal/front/render/browsertest` | 2 | 0 |
 | `internal/front/std` | 56 | 0 |
 | `internal/front/term` | 14 | 0 |
@@ -42,21 +43,21 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/front/tui` | 175 | 19 |
 | `internal/front/ui` | 16 | 20 |
 | `internal/front/web` | 90 | 0 |
-| `internal/front/web/simple` | 91 | 0 |
+| `internal/front/web/simple` | 91 | 1 |
 | `internal/fsx` | 7 | 9 |
 | `internal/gittest` | 0 | 0 |
 | `internal/harnessauth` | 4 | 0 |
 | `internal/httpx` | 0 | 2 |
 | `internal/install` | 20 | 0 |
-| `internal/install/pi` | 10 | 0 |
+| `internal/install/pi` | 10 | 1 |
 | `internal/jq` | 5 | 0 |
 | `internal/mcpauth` | 15 | 0 |
 | `internal/mcpauth/mcpauthtest` | 0 | 0 |
 | `internal/memo` | 2 | 3 |
 | `internal/nixshell` | 8 | 9 |
 | `internal/notify` | 40 | 0 |
-| `internal/packfs` | 2 | 7 |
-| `internal/packfs/pack` | 0 | 3 |
+| `internal/packfs` | 2 | 9 |
+| `internal/packfs/pack` | 0 | 6 |
 | `internal/procgroup` | 5 | 7 |
 | `internal/procpty` | 4 | 8 |
 | `internal/protocol/events` | 31 | 30 |
@@ -68,7 +69,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/run/kinds` | 187 | 0 |
 | `internal/run/logs` | 39 | 0 |
 | `internal/run/operator` | 37 | 0 |
-| `internal/run/operator/oprun` | 99 | 0 |
+| `internal/run/operator/oprun` | 99 | 1 |
 | `internal/run/operator/optools` | 60 | 0 |
 | `internal/run/rundir` | 62 | 0 |
 | `internal/run/supervisor` | 30 | 0 |
@@ -95,7 +96,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `lrp` | 11 | 14 |
 | `sitegen` | 3 | 0 |
 | `sitegen/build` | 7 | 0 |
-| `sitegen/guide` | 18 | 0 |
+| `sitegen/guide` | 18 | 1 |
 | `sitegen/highlight` | 2 | 3 |
 | `sitegen/linkcheck` | 3 | 0 |
 | `sitegen/sitetest` | 35 | 0 |
@@ -105,4 +106,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 8 |
-| **Total**, 40 of 98 packages ported | 3073 | 529 |
+| **Total**, 40 of 98 packages ported | 3073 | 543 |

@@ -68,7 +68,7 @@ Each command of `looprail` is a node of the registry, `internal/cli/registry.go`
 
 ### The packages looprail-dev runs
 
-`nix/dev/go-packages.toml` holds the Go packages and build targets `looprail-dev` runs: each Go check's packages and filters, the generator, the site generator, the binary's build target, the demo folder, and the packages whose tests read repo files.
+`nix/dev/go-packages.toml` holds the Go packages and build targets `looprail-dev` runs: each Go check's packages and filters, the generator, the Blood generator of embedded files, the site generator, the binary's build target, the demo folder, and the packages whose tests read repo files.
 
 - `looprail-dev` reads it from the checkout on every command. A change that moves a package updates that file and needs no re-entry of the shell.
 - Never write a package path into the `.nu` sources.
@@ -201,6 +201,8 @@ Tests stay small and few. What costs time is what a test starts: each fake agent
 ## Generated files
 
 `looprail-gen` writes the generated files, and `looprail-dev gen` runs it. Run it after a change to a source, commit what it rewrites, and never edit a generated file by hand. The files are `looprail/looprail.schema.json`, `looprail/looprail-std.schema.json`, `python/src/looprail/protocol.py`, `python/src/looprail/looprail_model.py` and `python/src/looprail/options.py`.
+
+`looprail-dev gen` then writes the `embed_gen.blood` of each Blood package that stands in for a Go package's `go:embed`, as [Embedded files in Blood](blood-embed.md) says.
 
 [`nix/dev/generated-files.toml`](../../nix/dev/generated-files.toml) lists each with the source it is generated from. `looprail-dev scope` reads it to refuse a plan that names a generated file, and `looprail-dev gen --help` points to it.
 

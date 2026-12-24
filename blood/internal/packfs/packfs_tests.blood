@@ -152,6 +152,27 @@ test "fresh compares only the named roots with the checkout" {
     }
 }
 
+test "go_embeds leaves out what go:embed of a folder does" {
+    assert go_embeds("pages/a.md")
+    assert go_embeds("pages/sub/a_b.md")
+    assert !go_embeds("pages/.a.md.swp")
+    assert !go_embeds("pages/_draft.md")
+    assert !go_embeds("pages/.git/x")
+    assert !go_embeds("pages/_old/a.md")
+}
+
+test "fresh_files holds each named file to the text a package carries" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        let .Some(root) = checkout() else { assert false; return }
+        let now = std.sys.Fs.read_text(std.path.join(root, "internal/packfs/packfs.go"))?
+        fresh_files("internal/packfs", ["packfs.go"]) { _ => now.clone() }?
+        let .Err(e) = try fresh_files("internal/packfs", ["packfs.go"]) { _ => "" } else { assert false; return }
+        assert e.text == "$NOT_EMBEDDED: internal/packfs/packfs.go changed since the last generation"
+        let .Err(e) = try fresh_files("internal/packfs", ["gone.go"]) { _ => "" } else { assert false; return }
+        assert e.text == "$NOT_EMBEDDED: internal/packfs/gone.go is gone"
+    }
+}
+
 /// The bytes of records/nested/b.bin: every byte once, so its record has a
 /// length of two bytes and data that is no UTF-8.
 priv fn every_byte() -> Vec<u8> {

@@ -54,6 +54,18 @@ export def blood-test-count [top: path, dir: string] {
   } | total
 }
 
+# Whether the Blood package in the folder DIR of TOP's workspace is ported:
+# a .blood file directly in it is code, not package.blood, a test file or a
+# generated file. A package that holds only the generated embed_gen.blood and
+# its tests stands in for a Go package's go:embed until its port lands.
+export def blood-ported [top: path, dir: string] {
+  let folder = blood-dir $top | path join $dir
+  glob ($folder | path join "*.blood") | where {|f| ($f | path type) == file } | any {|f|
+    let name = $f | path basename
+    $name != "package.blood" and not ($name | str ends-with "_tests.blood") and not ($name | str ends-with "_gen.blood")
+  }
+}
+
 # The text of PARITY.md for TOP: one row per Go package, with the Blood
 # package at the same path under blood/ and their test counts, then the
 # totals and any Blood package with no Go package of its path, the
@@ -62,15 +74,15 @@ export def parity-text [top: path] {
   let go = go-test-counts $top
   let rows = $go | each {|g|
     let blood = blood-test-count $top $g.package
-    { package: $g.package, go: $g.go, blood: $blood }
+    { package: $g.package, go: $g.go, blood: $blood, ported: ($blood != null and (blood-ported $top $g.package)) }
   }
   let extra = blood-packages $top | where {|p| $p not-in $go.package and not ($p | str starts-with "vendor/") } | each {|p|
-    { package: $p, go: null, blood: (blood-test-count $top $p) }
+    { package: $p, go: null, blood: (blood-test-count $top $p), ported: (blood-ported $top $p) }
   }
   let all = $rows ++ $extra
   let cell = {|n| if $n == null { "-" } else { $n | into string } }
   let table = $all | each {|r| $"| `($r.package)` | (do $cell $r.go) | ($r.blood | default 0) |" }
-  let ported = $all | where {|r| $r.blood != null } | length
+  let ported = $all | where {|r| $r.ported } | length
   [
     "# Blood test parity"
     ""
@@ -78,6 +90,7 @@ export def parity-text [top: path] {
     ""
     "- A Go count is the `func Test…`, `func Fuzz…`, `func Benchmark…` and `func Example…` of the package's `_test.go` files, without `TestMain`."
     "- A Blood count is the `test \"…\"` blocks of the `.blood` files directly in its folder, 0 for a package not ported yet. `-` is a Blood package with no Go package at its path. A package vendored under `blood/vendor/` is left out."
+    "- A package counts as ported once its folder holds Blood code: one with only `package.blood`, generated `*_gen.blood` files and tests, such as a package's `embed_gen.blood` before its port, does not."
     ""
     "| Go package | Go tests | Blood tests |"
     "| ---------- | -------: | ----------: |"

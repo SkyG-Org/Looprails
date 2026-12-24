@@ -2,7 +2,7 @@
 # list CI's matrix reads, blood's environment, the test results and the
 # parity page. Run by `looprail-dev check tooling`.
 use std/assert
-use shared.nu [blood-env blood-packages blood-binaries blood-state scratch-dir]
+use shared.nu [blood-env blood-packages blood-binaries blood-state scratch-dir go-packages]
 use test.nu *
 use blood.nu *
 
@@ -61,6 +61,11 @@ def blood-members [root: path] {
     | parse --regex '"(?<g>[^"]+)"' | get g
   $members | each {|m| glob ($dir | path join $m package.blood) --exclude ["**/.blood/**"] } | flatten
   | each {|f| $f | path dirname | path relative-to $dir } | uniq | sort
+}
+
+def "test the generator of embedded files that gen builds is a binary of the workspace" [] {
+  let entry = go-packages $top blood_embed
+  assert ((blood-binaries $top | where entry == $entry | length) == 1) $"($entry) is no entry of a package.blood under blood/"
 }
 
 def "test every package of the checkout is a member of its workspace" [] {
@@ -156,10 +161,18 @@ def "test the parity page counts the tests of each Go package beside its Blood p
   put $dir blood/internal/a/package.blood "Package { name: \"looprail.a\" }\n"
   put $dir blood/internal/a/a_tests.blood "namespace looprail.a\n\ntest \"one\" {\n    assert true\n}\n\ntest \"two\" {\n    assert true\n}\n"
   put $dir blood/internal/extra/package.blood "Package { name: \"looprail.extra\" }\n"
+  put $dir blood/internal/extra/extra.blood "namespace looprail.extra\n"
+  put $dir looprail/internal/e/e.go "package e\n"
+  put $dir looprail/internal/e/e_test.go "package e\n\nfunc TestE(t *testing.T) {}\nfunc TestF(t *testing.T) {}\n"
+  put $dir blood/internal/e/package.blood "Package { name: \"looprail.e\" }\n"
+  put $dir blood/internal/e/embed_gen.blood "namespace looprail.e\n"
+  put $dir blood/internal/e/embed_tests.blood "namespace looprail.e\n\ntest \"fresh\" {\n    assert true\n}\n"
   put $dir looprail/bgtask/bgtask.go "package bgtask\n"
   put $dir looprail/bgtask/bgtask_test.go "package bgtask\n\nfunc TestD(t *testing.T) {}\n"
   put $dir blood/bgtask/package.blood "Package { name: \"looprail.bgtask\" }\n"
   put $dir blood/bgtask/bgtask_tests.blood "namespace looprail.bgtask\n\ntest \"d\" {\n    assert true\n}\n"
+  put $dir blood/bgtask/bgtask.blood "namespace looprail.bgtask\n"
+  put $dir blood/internal/a/a.blood "namespace looprail.a\n"
   let text = parity-text $dir
   assert str contains $text "| `bgtask` | 1 | 1 |"
   assert str contains $text "| `cmd/c` | 1 | 0 |"
@@ -167,7 +180,8 @@ def "test the parity page counts the tests of each Go package beside its Blood p
   assert str contains $text "| `internal/b` | 0 | 0 |"
   assert str contains $text "| `internal/extra` | - | 0 |"
   assert not ($text | str contains "testdata")
-  assert str contains $text "| **Total**, 3 of 5 packages ported | 6 | 3 |"
+  assert str contains $text "| `internal/e` | 2 | 1 |"
+  assert str contains $text "| **Total**, 3 of 6 packages ported | 8 | 4 |"
   do { cd $dir; main blood parity }
   assert equal (open --raw ($dir | path join $parity_file)) $text
   do { cd $dir; main blood parity --check }
@@ -181,6 +195,7 @@ def main [] {
   let tests = [
     { name: "the packages are the folders that hold a package.blood, sorted, stores left out", run: { test the packages are the folders that hold a package.blood, sorted, stores left out } }
     { name: "the packages of the checkout include the binary and the text library", run: { test the packages of the checkout include the binary and the text library } }
+    { name: "the generator of embedded files that gen builds is a binary of the workspace", run: { test the generator of embedded files that gen builds is a binary of the workspace } }
     { name: "every package of the checkout is a member of its workspace", run: { test every package of the checkout is a member of its workspace } }
     { name: "the workspace pins the toolchain the dev shell provides", run: { test the workspace pins the toolchain the dev shell provides } }
     { name: "blood keeps its state in the scratch folder, offline, one store per folder", run: { test blood keeps its state in the scratch folder, offline, one store per folder } }

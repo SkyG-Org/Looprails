@@ -49,6 +49,24 @@ def "test a hand-written file is allowed" [] {
   assert equal (generated-problems ["site/mds/" "looprail/lrp/" "looprail/lrp/proposals/0000-spec-proposals.md"] "task 1" $generated) []
 }
 
+def "test a Blood file of a go:embed is refused, naming the table" [] {
+  let generated = generated-files $top
+  let problems = generated-problems ["blood/internal/front/icons/embed_gen.blood"] "task 1" $generated
+  assert equal ($problems | length) 1
+  assert str contains $problems.0 "blood/internal/packfs/pack/embed.blood"
+  assert equal (generated-problems ["blood/internal/front/icons/embed_tests.blood"] "task 1" $generated) []
+}
+
+def "test a broken Blood entry fails, naming the file" [] {
+  let dir = ^mktemp -d -t looprail-scope-test.XXXXXX | str trim
+  mkdir ($dir | path join nix dev)
+  "[[generated]]\npath = \"docs/x.md\"\nsource = \"s\"\n[[blood]]\npath = \"blood/x.blood\"\n" | save ($dir | path join $manifest_file)
+  assert str contains (error-of { generated-files $dir }) "[[blood]] entries, each with a path and a source"
+  "[[generated]]\npath = \"docs/x.md\"\nsource = \"s\"\n" | save --force ($dir | path join $manifest_file)
+  assert equal (generated-files $dir | length) 1
+  rm --recursive --force $dir
+}
+
 def "test a missing or broken manifest fails, naming the file" [] {
   let dir = ^mktemp -d -t looprail-scope-test.XXXXXX | str trim
   assert str contains (error-of { generated-files $dir }) $"($manifest_file) is missing"
@@ -65,6 +83,8 @@ def main [] {
     { name: "a generated file named by its bare name is refused", run: { test a generated file named by its bare name is refused } }
     { name: "protocol.py is refused, naming the schema and the emitter", run: { test protocol.py is refused, naming the schema and the emitter } }
     { name: "a hand-written file is allowed", run: { test a hand-written file is allowed } }
+    { name: "a Blood file of a go:embed is refused, naming the table", run: { test a Blood file of a go:embed is refused, naming the table } }
+    { name: "a broken Blood entry fails, naming the file", run: { test a broken Blood entry fails, naming the file } }
     { name: "a missing or broken manifest fails, naming the file", run: { test a missing or broken manifest fails, naming the file } }
   ]
   let failed = $tests | each {|t|

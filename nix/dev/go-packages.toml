@@ -6,6 +6,10 @@
 # looprail-dev gen runs this package.
 generator = "./cmd/looprail-gen"
 
+# looprail-dev gen then builds this Blood entry, from blood/, and runs it with
+# LOOPRAIL_BLOOD_EMBED=1 to write the Blood files that stand in for go:embed.
+blood_embed = "looprail.packfs.pack.main"
+
 # looprail-dev gen site runs this package, which builds site/ into site/out/.
 site_generator = "./sitegen"
 

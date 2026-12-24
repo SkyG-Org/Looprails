@@ -11,11 +11,12 @@ import (
 
 // oldNameFiles are the files and folders that may name a renamed command by
 // its old name: this test, whose allow-lists quote them, the pi extension,
-// where the answer command is pi's own slash command, and the LRPs, which
-// keep the names of their time.
+// where the answer command is pi's own slash command, the copy of it the
+// Blood build carries, and the LRPs, which keep the names of their time.
 var oldNameFiles = []string{
 	"looprail/internal/cli/oldnames_test.go",
 	"looprail/internal/install/pi/index.ts",
+	"blood/internal/install/pi/embed_gen.blood",
 	"looprail/lrp/",
 }
 
