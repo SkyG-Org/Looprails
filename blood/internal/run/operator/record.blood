@@ -1,0 +1,156 @@
+namespace looprail.run.operator
+
+/// A turn that ended as its session ended it.
+pub const OUTCOME_DONE: str = "done"
+/// A turn a person stopped, running or queued.
+pub const OUTCOME_STOPPED: str = "stopped"
+/// A turn whose caller or run stopped waiting for it.
+pub const OUTCOME_CANCELLED: str = "cancelled"
+/// A turn its time or token budget ended.
+pub const OUTCOME_RAN_OUT: str = "ran_out"
+/// A turn whose session failed.
+pub const OUTCOME_FAILED: str = "failed"
+
+/// What a turn is for and, once it ended, how: turns/<n>/turn.json holds
+/// it. id names the turn while it waits and runs, so a person can stop it;
+/// n is None, Go's 0, for a turn that never started.
+@derive(std.Json, std.Eq)
+pub struct TurnRecord {
+    /// The turn's id while it waits and runs.
+    @std.Json(omit_empty) pub id: str = ""
+    /// The turn's number, None for a turn that never started.
+    @std.Json(omit_empty) pub n: Option<i64> = .None
+    /// What the turn is for.
+    pub kind: str = ""
+    /// The step the turn is about, empty for the run.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The for_each item the turn is about.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// The steps a note turn writes a note on, one each, when it takes
+    /// several at once; step is then the first of them.
+    @std.Json(omit_empty) pub steps: Vec<str> = []
+    /// The id of the operator session that took the turn, the process id of
+    /// looprail and a count: turns/current-<session>.json marked the turn
+    /// while it ran.
+    @std.Json(omit_empty) pub session: str = ""
+    /// The question a person put to the operator.
+    @std.Json(omit_empty) pub ask: str = ""
+    /// When the turn was queued, RFC 3339.
+    pub queued: str = looprail.protocol.events.ZERO_TIME
+    /// When it started, RFC 3339.
+    @std.Json(omit_empty) pub started: Option<str> = .None
+    /// When it ended, RFC 3339.
+    @std.Json(omit_empty) pub ended: Option<str> = .None
+    /// How it ended: one of the OUTCOME_ constants.
+    @std.Json(omit_empty) pub outcome: str = ""
+    /// How an investigation ended, as its operator.investigation event has
+    /// it.
+    @std.Json(omit_empty) pub verdict: str = ""
+    /// What the turn gave: an answer, a reflection, an investigation's what
+    /// happened, or a note's last message.
+    @std.Json(omit_empty) pub result: str = ""
+    /// Why the turn failed.
+    @std.Json(omit_empty) pub error: str = ""
+    /// The id of the --std reply that asked for the turn, as with_reply gave
+    /// it. turn.json leaves it out, as it does id.
+    @std.Json(omit_empty) pub reply: str = ""
+}
+
+/// The turn's number, 0 for a turn that never started.
+pub fn TurnRecord.number(r: TurnRecord) -> i64 {
+    r.n ?? 0
+}
+
+/// What the operator does now and what waits for it: running holds every
+/// turn that runs, or was taken from a queue and waits for the operator's
+/// slot, and queue the turns queued behind them, each oldest first.
+@derive(std.Json, std.Eq)
+pub struct Work {
+    /// The turns that run.
+    @std.Json(omit_empty) pub running: Vec<TurnRecord> = []
+    /// The turns queued behind them.
+    @std.Json(omit_empty) pub queue: Vec<TurnRecord> = []
+}
+
+/// The name of a turn's record.
+const TURN_FILE: str = "turn.json"
+/// The name of a turn's transcript.
+const TRANSCRIPT_FILE: str = "transcript.md"
+
+/// Writes r to turns/<n>/turn.json, with the secrets hidden.
+pub fn Folder.write_turn(f: Folder, r: TurnRecord) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let w = r.clone()
+    w.ask = f.hidden(r.ask)
+    w.result = f.hidden(r.result)
+    w.error = f.hidden(r.error)
+    w.id = ""
+    w.reply = ""
+    replace(join(f.turn_dir(r.number()), TURN_FILE), std.bytes.of_str("${std.json.encode(w)}\n"))?
+}
+
+/// Reads every turns/<n>/turn.json, oldest first. A turn folder with none,
+/// as one an older looprail made, is left out.
+pub fn Folder.turns(f: Folder) -> Vec<TurnRecord> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<TurnRecord> = []
+    for n in numbers(join(f.root, TURNS_DIR), Numbered {})? {
+        let read = try read_text(join(f.turn_dir(n), TURN_FILE))
+        let text = match move read {
+            .Ok(t) => t,
+            .Err(e) => if e.kind is .NotExist { continue } else { fail e },
+        }
+        let decoded: Result<TurnRecord, std.json.Bad> = try std.json.decode<TurnRecord>(text)
+        match move decoded {
+            .Ok(r) => out.push(r),
+            .Err(e) => fail plain("turn $n: ${e.format()}"),
+        }
+    }
+    out
+}
+
+/// Reads turns/<n>/transcript.md.
+pub fn Folder.transcript(f: Folder, n: i64) -> str needs { std.sys.Fs } fails { Error } {
+    read_text(join(f.turn_dir(n), TRANSCRIPT_FILE))?
+}
+
+/// One block of a transcript: its kind and its text.
+@derive(std.Eq)
+pub struct TranscriptLine {
+    /// The block's kind: thought, message, tool or looprail.
+    pub kind: str = ""
+    /// Its text, without the white space around it.
+    pub text: str = ""
+}
+
+/// Whether kind is one of the kinds of block a transcript holds.
+priv fn is_transcript_kind(kind: str) -> bool {
+    kind == "thought" || kind == "message" || kind == "tool" || kind == "looprail"
+}
+
+/// Splits a transcript into its blocks, as the run wrote them: a "### <kind>"
+/// line, a blank line, the text and a blank line. A "### " line in a
+/// block's text that names no kind stays in the text.
+pub fn parse_transcript(text: str) -> Vec<TranscriptLine> {
+    let out: Vec<TranscriptLine> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let end = if (try text.find_from("\n", start)) is .Ok(at) { at + 1 } else { text.len() }
+        let line: str = text[start..end].clone()
+        start = end
+        let bare = line.clone()
+        while bare.ends_with("\n") || bare.ends_with("\r") {
+            bare = bare[..bare.len() - 1].clone()
+        }
+        if bare.starts_with("### ") && is_transcript_kind(bare[4..].clone()) {
+            out.push(TranscriptLine { kind: bare[4..].clone() })
+            continue
+        }
+        if !out.is_empty() {
+            let last = out.len() - 1
+            out[last].text.push(line)
+        }
+    }
+    for l in mut out {
+        l.text = looprail.text.trim_space(l.text)
+    }
+    out
+}

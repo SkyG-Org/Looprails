@@ -1,0 +1,698 @@
+namespace looprail.run.operator
+
+/// Whether r failed with an error of kind k.
+priv fn failed_as<T>(r: Result<T, Error>, k: ErrorKind) -> bool {
+    match r {
+        .Err(e) => e.kind == k,
+        .Ok(_v) => false,
+    }
+}
+
+/// The time the journal test's entries give.
+priv const JOURNAL_AT: str = "2026-11-22T10:00:00Z"
+
+/// The Hide the tests give a folder: s3cret shows as [env.TOKEN].
+priv fn token_hide() -> Hide {
+    Hide.replacing("s3cret", "[env.TOKEN]")
+}
+
+/// s repeated n times.
+priv fn repeat(s: str, n: u64) -> str {
+    let out: str = ""
+    for _i in 0..n {
+        out.push(s)
+    }
+    out
+}
+
+/// What a shell printed, and whether it exited 0.
+priv struct Printed {
+    ok: bool
+    out: str
+}
+
+/// Runs shell -c script with TOKEN set to "the value", as Go's test does.
+priv fn run_shell(shell: str, script: str) -> Printed needs { std.sys.Host } {
+    let cmd = std.sys.command(shell)
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        if k != "TOKEN" {
+            env.push("$k=$v")
+        }
+    }
+    env.push("TOKEN=the value")
+    cmd.env = .Some(env)
+    let ran = try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        child.close_stdin()
+        child.close()?
+    } catch {
+        std.sys.IoError { kind, .. } => return Printed { ok: false, out: kind.message() },
+    }
+    Printed { ok: ran.status is .Code { code: 0 }, out: ran.stdout.clone() }
+}
+
+/// The form schema of TestAQuestionIsWrittenHidden, with description d.
+priv fn token_schema(d: str) -> str {
+    "{\"type\":\"object\",\"properties\":{\"token\":{\"type\":\"string\",\"description\":\"$d\"}}}"
+}
+
+test "opening needs a run folder" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert (try open(join(tmp.path(), "missing"))).is_err()
+        let file = join(tmp.path(), "file")
+        std.sys.write_text(file, "")?
+        let r = try open(file)
+        assert (if r is .Err(e) { e.text == "run folder $file is not a folder" } else { false })
+    }
+}
+
+test "the layout of the folder" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let run = tmp.path()
+        let f = open(run)?
+        let script = f.script_path("count")?
+        let script_run = f.script_run_path("count", 2)?
+        let cases: Vec<(str, str)> = [
+            (f.root(), "operator"),
+            (f.notes_path(), "operator/notes.md"),
+            (f.reflection_path(), "operator/reflection.md"),
+            (f.answer_path(3), "operator/answers/3.md"),
+            (f.proposal_path(1), "operator/proposals/1.toml"),
+            (script, "operator/scripts/count.star"),
+            (script_run, "operator/scripts/count.2.json"),
+            (f.turn_dir(4), "operator/turns/4"),
+        ]
+        for (got, want) in cases {
+            assert got == join(run, want)
+        }
+    }
+}
+
+test "a path outside the folder is refused" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        for rel in ["", ".", "..", "../state.json", "notes/../../state.json", "/etc/passwd"] {
+            assert failed_as(try f.path(rel), .Escapes)
+        }
+        for name in ["", "../x", "a/b", ".hidden", "a.1"] {
+            assert failed_as(try f.script_path(name), .Escapes)
+            assert failed_as(try f.write_script(name, "def main(input): return 1"), .Escapes)
+        }
+        assert f.path("scripts/a.star")? == join(f.root(), "scripts/a.star")
+    }
+}
+
+test "notes round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        assert f.notes()?.is_empty()
+        let want: Vec<Note> = [
+            Note { text: "The run started with issue 12." },
+            Note { step: "code", text: "The coder changed two files.", issues: ["A test was skipped.", "The log has a warning."] },
+            Note { step: "test", text: "## Not a heading. Issues seen: none." },
+            Note { step: "run", text: "A step named run.", issues: ["- dashed"] },
+        ]
+        for n in want {
+            f.append_note(n)?
+        }
+        assert f.notes()? == want
+    }
+}
+
+test "a note is folded onto one paragraph" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.append_note(Note { step: "code\nx", text: "one\n\ntwo", issues: ["a\nb", " "] })?
+        assert f.notes()? == [Note { step: "code x", text: "one two", issues: ["a b"] }]
+        assert (try f.append_note(Note { step: "code", text: " \n" })).is_err()
+    }
+}
+
+test "a title is set, replaced and cut" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        assert f.title()? == ""
+        assert (try f.write_title("  \n ")).is_err()
+        assert f.write_title("  Fix flaky\n trail test ")? == "Fix flaky trail test"
+        assert f.write_title("Issue #123: named agents")? == "Issue #123: named agents"
+        assert std.sys.Fs.read_text(f.title_path())? == "Issue #123: named agents\n"
+        let long = f.write_title(repeat("é", TITLE_LIMIT + 20))?
+        assert std.text.char_count(long) == TITLE_LIMIT
+        assert f.title()? == long
+    }
+}
+
+// A title is given the escape codes an untrusted input could carry, and
+// reads back only its printable text, in what write_title returns, in
+// title.txt and in a title.txt written by hand.
+test "a title drops control characters" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(token_hide())
+        assert f.write_title("\x1b[2J\x1b[HFix\x07 flaky\x00\u{9b}31m test s3\x1bcret")? == "[2J[HFix flaky31m test [env.TOKEN]"
+        let written = std.sys.Fs.read_text(f.title_path())?
+        for c in written.chars() {
+            assert c == '\n' || !(c < 0x20 || (c >= 0x7F && c <= 0x9F))
+        }
+        std.sys.write_text(f.title_path(), "\x1b]0;owned\x07Fix it\r\n")?
+        assert f.title()? == "]0;ownedFix it"
+        assert clean_title("a\x1b[31m\tb") == "a[31m b"
+    }
+}
+
+test "answers round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let texts: Vec<str> = ["The test needs a fixture.", "It is still running.\n"]
+        for i in 0..texts.len() {
+            let (n, path) = f.write_answer(texts[i])?
+            assert n == (i + 1).to_i64()
+            assert path == f.answer_path(n)
+            assert f.read_answer(n)? == with_newline(texts[i])
+        }
+    }
+}
+
+test "the reflection round trips" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        for text in ["# First\n", "# Second\n"] {
+            assert f.write_reflection(text)? == f.reflection_path()
+            assert f.read_reflection()? == text
+        }
+    }
+}
+
+test "proposals round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let want: Vec<Proposal> = [
+            Proposal { kind: PROPOSAL_SHELL, description: "Copy the fixture.", commands: ["cp testdata/fixture.json .tmp/"] },
+            Proposal { kind: PROPOSAL_AGENT, description: "Fix the import.", brief: "Add the missing import to main.go.\n" },
+            Proposal { kind: PROPOSAL_SHELL, description: "Make and fill the folder.", script: "set -e\nmkdir -p .tmp\ncp a .tmp/\n", verify: ["test -f .tmp/a"], reverts: "rm -r .tmp", checked: ["a exists", "cp is on PATH"] },
+        ]
+        for i in 0..want.len() {
+            let n = f.write_proposal(want[i])?
+            assert n == (i + 1).to_i64()
+            assert f.read_proposal(n)? == want[i]
+        }
+        assert f.proposals()? == [1, 2, 3]
+    }
+}
+
+test "a proposal is checked" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let bad: Vec<Proposal> = [
+            Proposal { kind: PROPOSAL_SHELL, commands: ["true"] },
+            Proposal { kind: PROPOSAL_SHELL, description: "d" },
+            Proposal { kind: PROPOSAL_SHELL, description: "d", commands: ["true"], brief: "b" },
+            Proposal { kind: PROPOSAL_AGENT, description: "d" },
+            Proposal { kind: PROPOSAL_AGENT, description: "d", brief: "b", commands: ["true"] },
+            Proposal { kind: PROPOSAL_SHELL, description: "d", commands: ["true"], script: "true" },
+            Proposal { kind: PROPOSAL_AGENT, description: "d", brief: "b", script: "true" },
+            Proposal { kind: PROPOSAL_AGENT, description: "d", brief: "b", verify: ["true"] },
+            Proposal { kind: "api", description: "d", brief: "b" },
+        ]
+        for p in bad {
+            assert (try f.write_proposal(p)).is_err()
+        }
+        assert f.proposals()?.is_empty()
+    }
+}
+
+test "scripts round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let source = "def main(input):\n    return len(input)\n"
+        let path = f.write_script("count", source)?
+        assert path == f.script_path("count")?
+        assert f.read_script("count")? == source
+        let _other = f.write_script("other_one", "def main(input): return 0")?
+        let runs: Vec<ScriptRun> = [
+            ScriptRun { input: "[1,2,3]", result: "3" },
+            ScriptRun { input: r#"{"a":1}"#, error: "main: got dict, want list" },
+        ]
+        for i in 0..runs.len() {
+            let n = f.record_script_run("count", runs[i])?
+            assert n == (i + 1).to_i64()
+            assert f.read_script_run("count", n)? == runs[i]
+        }
+        assert f.scripts()? == [Script { name: "count", runs: [1, 2] }, Script { name: "other_one" }]
+    }
+}
+
+test "scripts with no folder" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert open(tmp.path())?.scripts()?.is_empty()
+    }
+}
+
+/// What one writer of the race test got: its answer's number, its
+/// proposal's plus 1000 and its turn's plus 2000.
+priv fn write_three(f: Folder) -> Vec<i64> needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let (answer, _path) = f.write_answer("a")?
+    let proposal = f.write_proposal(Proposal { kind: PROPOSAL_SHELL, description: "d", commands: ["true"] })?
+    let turn = f.new_turn(TURN_NOTE)?
+    [answer, 1000 + proposal, 2000 + turn.n]
+}
+
+test "two writers get different numbers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let run = tmp.path()
+        let writers: u64 = 16
+        let folders: Vec<Folder> = []
+        for _w in 0..writers {
+            folders.push(open(run)?)
+        }
+        let results = scope {
+            let tasks = Vec.new_linear()
+            for i in 0..writers {
+                tasks.push_linear(fork { try write_three(folders[i]) })
+            }
+            let all: Vec<Result<Vec<i64>, Error>> = []
+            Vec.drain_with(move tasks) { move t => all.push(std.tasks.Task.join_ok(move t)) }
+            all
+        }
+        let got: Vec<i64> = []
+        let failures: Vec<str> = []
+        for r in results {
+            match r {
+                .Ok(ns) => {
+                    for n in ns {
+                        got.push(n)
+                    }
+                }
+                .Err(e) => failures.push(e.text.clone()),
+            }
+        }
+        assert failures.is_empty()
+        got.sort()
+        let want: Vec<i64> = []
+        for base in [0i64, 1000, 2000] {
+            for n in 1..=writers.to_i64() {
+                want.push(base + n)
+            }
+        }
+        assert got == want
+        // Each file written aside was linked into place and removed.
+        for path in files_under(run)? {
+            assert !path.ends_with(".tmp")
+        }
+    }
+}
+
+test "allocate moves past a taken number" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let tried: Vec<str> = []
+        let n = allocate(tmp.path(), Numbered { suffix: ".md" }) { path =>
+            tried.push(looprail.fsx.base_of(path))
+            if tried.len() < 3 { Claimed.Taken } else { Claimed.Done }
+        }?
+        assert n == 3
+        assert tried == ["1.md", "2.md", "3.md"]
+    }
+}
+
+test "numbers follow the highest" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let dir = join(f.root(), ANSWERS_DIR)
+        std.sys.Fs.make_dir_all(dir)?
+        for name in ["4.md", "07.md", "x.md", "9.txt"] {
+            std.sys.write_text(join(dir, name), "")?
+        }
+        let (n, _path) = f.write_answer("a")?
+        assert n == 5
+    }
+}
+
+test "the current turn round trips" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        assert failed_as(try f.current(""), .NoTurn)
+        let kinds = turn_kinds()
+        for i in 0..kinds.len() {
+            let turn = f.new_turn(kinds[i])?
+            assert turn.n == (i + 1).to_i64()
+            assert turn.kind == kinds[i]
+            assert is_dir(f.turn_dir(turn.n))
+            f.set_current("", turn)?
+            assert f.current("")? == turn
+        }
+        assert (try f.new_turn("nap")).is_err()
+        assert (try f.set_current("", Turn { n: 99, kind: TURN_NOTE })).is_err()
+    }
+}
+
+// A turn is marked in each of two sessions, and each reads its own, and a
+// cleared one none, while the other stays.
+test "each session has its own turn" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let note = f.new_turn(TURN_NOTE)?
+        let inv = f.new_turn(TURN_INVESTIGATION)?
+        f.set_current("1-1", note)?
+        f.set_current("1-2", inv)?
+        assert f.current("1-1")? == note
+        assert f.current("1-2")? == inv
+        assert failed_as(try f.current(""), .NoTurn)
+        f.clear_current("1-1")?
+        f.clear_current("1-1")?
+        assert failed_as(try f.current("1-1"), .NoTurn)
+        assert f.current("1-2")? == inv
+        assert (try f.set_current("../x", note)).is_err()
+    }
+}
+
+test "the journal returns only new entries" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let turn = f.new_turn(TURN_INVESTIGATION)?
+        let j = f.journal(turn.n)?
+        let none = j.since(0)
+        assert none.entries.is_empty() && none.next == 0 && none.error.is_none()
+        let first: Vec<Entry> = [
+            Entry { kind: ENTRY_NOTE, time: JOURNAL_AT, note: .Some(Note { step: "test", text: "It failed.", issues: ["No fixture."] }) },
+            Entry { kind: ENTRY_SCRIPT_WRITTEN, time: JOURNAL_AT, script: .Some(ScriptEffect { name: "count" }) },
+            Entry { kind: ENTRY_SCRIPT_RUN, time: JOURNAL_AT, script: .Some(ScriptEffect { name: "count", run: .Some(1) }) },
+            Entry { kind: ENTRY_ANSWER, time: JOURNAL_AT, answer: .Some(Recommendation { choice: "retry", feedback: "Copy it first.", evidence: "log line 12" }) },
+        ]
+        let second: Vec<Entry> = [
+            Entry { kind: ENTRY_FIX_PROPOSAL, time: JOURNAL_AT, proposal: .Some(FixProposal { n: 1 }) },
+            Entry { kind: ENTRY_ACCESS_REQUEST, time: JOURNAL_AT, access: .Some(looprail.protocol.events.AccessRequest { what: "the CI logs", why: "the failure is only on CI" }) },
+            Entry { kind: ENTRY_GIVE_UP, time: JOURNAL_AT, give_up: .Some(GiveUp { looked_at: .Some(["log"]), ruled_out: .Some(["flake"]), would_help: .Some(["CI logs"]) }) },
+            Entry { kind: ENTRY_LOOP_CHANGE, time: JOURNAL_AT, loop_change: .Some(LoopChange { diff: "-a\n+b\n", reason: "faster" }) },
+            Entry { kind: ENTRY_RESPONSE, time: JOURNAL_AT, response: .Some(Response { what_happened: "test failed", likely_cause: "no fixture", how_sure: "sure", answer: "fix", feedback: "f", fix: .Some(1), would_help: "none" }) },
+        ]
+        for e in first {
+            j.append(e)?
+        }
+        let read = j.since(0)
+        assert read.error.is_none()
+        assert read.entries == first
+        let again = j.since(read.next)
+        assert again.entries.is_empty() && again.next == read.next && again.error.is_none()
+        for e in second {
+            j.append(e)?
+        }
+        let later = j.since(read.next)
+        assert later.error.is_none()
+        assert later.entries == second
+        assert std.sys.Fs.stat(j.path())?.len.to_i64() == later.next
+    }
+}
+
+test "the journal leaves a part line" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let turn = f.new_turn(TURN_NOTE)?
+        let j = f.journal(turn.n)?
+        j.append(Entry { kind: ENTRY_SCRIPT_WRITTEN, script: .Some(ScriptEffect { name: "a" }) })?
+        append_file(j.path(), std.bytes.of_str(r#"{"kind":"no"#))?
+        let read = j.since(0)
+        assert read.error.is_none()
+        assert read.entries.len() == 1
+        assert !is_zero_time(read.entries[0].time)
+        assert read.next < std.sys.Fs.stat(j.path())?.len.to_i64()
+    }
+}
+
+test "a journal entry is checked" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let turn = f.new_turn(TURN_NOTE)?
+        let j = f.journal(turn.n)?
+        let bad: Vec<Entry> = [
+            Entry { kind: ENTRY_NOTE },
+            Entry { kind: ENTRY_RESPONSE, note: .Some(Note { text: "x" }) },
+            Entry { kind: "shell", note: .Some(Note { text: "x" }) },
+        ]
+        for e in bad {
+            assert (try j.append(e)).is_err()
+        }
+        assert (try f.journal(42)).is_err()
+    }
+}
+
+test "the tool server is given the secrets" {
+    let secrets: Map<str, str> = Map.new()
+    secrets.insert("B_TOKEN", "b")
+    secrets.insert("A_TOKEN", "a")
+    let got = tool_server(["/bin/looprail"], "/runs/a", secrets, "")
+    assert got.env.lookup("A_TOKEN") == .Some("a")
+    assert got.env.lookup("B_TOKEN") == .Some("b")
+    assert got.env.lookup(SECRETS_ENV) == .Some("A_TOKEN,B_TOKEN")
+    assert secret_names(got.env.lookup(SECRETS_ENV) ?? "") == ["A_TOKEN", "B_TOKEN"]
+    assert secret_names("").is_empty()
+    assert tool_server(["/bin/looprail"], "/runs/a", Map.new(), "").env.len() == 0
+    let session = tool_server(["/bin/looprail"], "/runs/a", Map.new(), "s1")
+    assert session.env.len() == 1
+    assert session.env.lookup(SESSION_ENV) == .Some("s1")
+}
+
+// A secret is written into each file the folder hides, and [env.TOKEN] is
+// read back in its place.
+test "the folder hides what it writes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(token_hide())
+        f.append_note(Note { step: "a", text: "used s3cret", issues: ["leaked s3cret"] })?
+        // The secret ends past the title's cap, so it is hidden before the cut.
+        let _title = f.write_title("${repeat("x", TITLE_LIMIT - 3)} s3cret")?
+        let (_n, answer) = f.write_answer("the token is s3cret")?
+        let _reflection = f.write_reflection("the token is s3cret")?
+        let n = f.write_proposal(Proposal { kind: PROPOSAL_SHELL, description: "Use s3cret.", commands: ["login s3cret"] })?
+        let script = f.write_script("find", "def main(input):\n    return \"s3cret\"\n")?
+        let run = f.record_script_run("find", ScriptRun { input: r#"{"token":"s3cret"}"#, result: r#""s3cret""#, error: "s3cret" })?
+        let record = f.script_run_path("find", run)?
+        let turn = f.new_turn(TURN_INVESTIGATION)?
+        let j = f.journal(turn.n)?
+        let entries: Vec<Entry> = [
+            Entry { kind: ENTRY_RESPONSE, response: .Some(Response { what_happened: "s3cret", likely_cause: "s3cret", how_sure: "s3cret", feedback: "s3cret", would_help: "s3cret" }) },
+            Entry { kind: ENTRY_ANSWER, answer: .Some(Recommendation { choice: "retry", feedback: "s3cret", evidence: "s3cret" }) },
+            Entry { kind: ENTRY_GIVE_UP, give_up: .Some(GiveUp { looked_at: .Some(["s3cret"]), ruled_out: .Some(["s3cret"]), would_help: .Some(["s3cret"]) }) },
+            Entry { kind: ENTRY_ACCESS_REQUEST, access: .Some(looprail.protocol.events.AccessRequest { what: "s3cret", why: "s3cret" }) },
+            Entry { kind: ENTRY_LOOP_CHANGE, loop_change: .Some(LoopChange { diff: "s3cret", reason: "s3cret" }) },
+            Entry { kind: ENTRY_NOTE, note: .Some(Note { text: "s3cret" }) },
+            Entry { kind: ENTRY_TITLE, title: .Some(Title { text: "s3cret" }) },
+            Entry { kind: ENTRY_PROPOSED_ANSWER, proposed: .Some(ProposedAnswer { value: .Str("s3cret"), text: "s3cret", evidence: "s3cret" }) },
+            Entry { kind: ENTRY_PROPOSED_ANSWER, proposed: .Some(ProposedAnswer { value: std.json.Value.parse(r#"{"token":"s3cret","keys":["s3cret"]}"#)? }) },
+        ]
+        for e in entries {
+            j.append(e)?
+        }
+        for path in [f.notes_path(), answer, f.reflection_path(), f.proposal_path(n), script, record, j.path()] {
+            let text = std.sys.Fs.read_text(path)?
+            assert !text.contains("s3cret")
+            assert text.contains("[env.TOKEN]")
+        }
+        let title = std.sys.Fs.read_text(f.title_path())?
+        assert !title.contains("s3c")
+        assert title.ends_with(" [e\n")
+    }
+}
+
+// A choice and a form question are written with a secret in each field a
+// reader sees, and [env.TOKEN] is found in its place.
+test "a question is written hidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(token_hide())
+        let token: Map<str, looprail.spec.schema.Value> = Map.new()
+        token.insert("token", .Str("s3cret"))
+        let hidden_token: Map<str, looprail.spec.schema.Value> = Map.new()
+        hidden_token.insert("token", .Str("[env.TOKEN]"))
+        let cases: Vec<(looprail.askhuman.Request, looprail.askhuman.Request)> = [
+            (
+                looprail.askhuman.Request { prompt: "Use s3cret?", kind: looprail.askhuman.KIND_CHOICE, default: .Str("s3cret"),
+                    options: [looprail.askhuman.ChoiceOption { id: "s3cret", label: "Use s3cret", description: "Logs in with s3cret." }, looprail.askhuman.ChoiceOption { id: "no" }],
+                    attachments: [looprail.askhuman.Attachment { path: "a.txt", label: "s3cret.txt" }] },
+                looprail.askhuman.Request { prompt: "Use [env.TOKEN]?", kind: looprail.askhuman.KIND_CHOICE, default: .Str("[env.TOKEN]"),
+                    options: [looprail.askhuman.ChoiceOption { id: "[env.TOKEN]", label: "Use [env.TOKEN]", description: "Logs in with [env.TOKEN]." }, looprail.askhuman.ChoiceOption { id: "no" }],
+                    attachments: [looprail.askhuman.Attachment { path: "a.txt", label: "[env.TOKEN].txt" }] },
+            ),
+            (
+                looprail.askhuman.Request { prompt: "Which?", kind: looprail.askhuman.KIND_FORM, schema: token_schema("s3cret"), default: .Object(token) },
+                looprail.askhuman.Request { prompt: "Which?", kind: looprail.askhuman.KIND_FORM, schema: token_schema("[env.TOKEN]"), default: .Object(hidden_token) },
+            ),
+        ]
+        for (given, want) in cases {
+            let turn = f.new_turn(TURN_PROPOSAL)?
+            f.write_question(turn.n, given)?
+            assert !std.sys.Fs.read_text(join(f.turn_dir(turn.n), QUESTION_FILE))?.contains("s3cret")
+            let got = f.read_question(turn.n)?
+            assert looprail.askhuman.encode_request(got)? == looprail.askhuman.encode_request(want)?
+        }
+    }
+}
+
+// A run is recorded whose input and result hold a secret in a string and as
+// a bare number, and valid JSON is read back with the secret hidden in each.
+test "a script run stays JSON when a secret is hidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(Hide.replacing("4242", "[env.PIN]"))
+        let n = f.record_script_run("pin", ScriptRun { input: r#"{"pin":"4242"}"#, result: "4242" })?
+        let got = f.read_script_run("pin", n)?
+        assert got.input == r#"{"pin":"[env.PIN]"}"#
+        assert got.result == r#""[env.PIN]""#
+    }
+}
+
+// A shell fix and an agent fix that quote a secret's value and its
+// placeholder read back with commands and a brief that read it from the
+// environment, the description still hidden.
+test "a proposal that quotes a secret runs as saved" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(token_hide())
+        let cases: Vec<(Proposal, Proposal)> = [
+            (
+                Proposal { kind: PROPOSAL_SHELL, description: "Log in with s3cret.", commands: ["login --token s3cret", r#"curl -H "X: [env.API_KEY]" x"#, "echo [env.]"] },
+                Proposal { kind: PROPOSAL_SHELL, description: "Log in with [env.TOKEN].", commands: [r#"login --token ${TOKEN}"#, r#"curl -H "X: ${API_KEY}" x"#, "echo [env.]"] },
+            ),
+            (
+                Proposal { kind: PROPOSAL_SHELL, description: "d", script: "login s3cret\necho [env.API_KEY]", verify: ["check s3cret"], reverts: "logout s3cret", checked: ["s3cret works"] },
+                Proposal { kind: PROPOSAL_SHELL, description: "d", script: "login $${TOKEN}\necho $${API_KEY}", verify: [r#"check ${TOKEN}"#], reverts: "logout [env.TOKEN]", checked: ["[env.TOKEN] works"] },
+            ),
+            (
+                Proposal { kind: PROPOSAL_AGENT, description: "Use s3cret.", brief: "Log in with s3cret." },
+                Proposal { kind: PROPOSAL_AGENT, description: "Use [env.TOKEN].", brief: r#"Log in with ${TOKEN}."# },
+            ),
+            (
+                Proposal { kind: PROPOSAL_SHELL, description: "d", commands: [
+                    r#"curl -H 'Bearer s3cret' -d '[env.API_KEY]' x"#,
+                    r#"curl -H "Bearer s3cret" x"#,
+                    r#"echo it\'s s3cret"#,
+                    r#"echo "it's s3cret""#,
+                    r#"echo 'it\' s3cret"#,
+                    r#"echo 'open s3cret"#,
+                ], verify: [r#"check 's3cret'"#] },
+                Proposal { kind: PROPOSAL_SHELL, description: "d", commands: [
+                    r#"curl -H 'Bearer '"${TOKEN}"'' -d ''"${API_KEY}"'' x"#,
+                    r#"curl -H "Bearer ${TOKEN}" x"#,
+                    r#"echo it\'s ${TOKEN}"#,
+                    r#"echo "it's ${TOKEN}""#,
+                    r#"echo 'it\' ${TOKEN}"#,
+                    r#"echo 'open ${TOKEN}"#,
+                ], verify: [r#"check ''"${TOKEN}"''"#] },
+            ),
+            (
+                Proposal { kind: PROPOSAL_SHELL, description: "d", script: "login 's3cret'\necho 'it is' s3cret" },
+                Proposal { kind: PROPOSAL_SHELL, description: "d", script: "login ''\"$${TOKEN}\"''\necho 'it is' $${TOKEN}" },
+            ),
+        ]
+        for (given, want) in cases {
+            let n = f.write_proposal(given)?
+            assert f.read_proposal(n)? == want
+        }
+    }
+}
+
+// Fix scripts are saved with a secret in single quotes, after a comment or a
+// heredoc that holds an apostrophe, and each runs with sh, which prints what
+// the guide says it does: the secret's value, but the text ${TOKEN} from a
+// quoted heredoc's body.
+test "a quoted secret expands" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(token_hide())
+        let cases: Vec<(str, str)> = [
+            (r#"printf '<%s>' 'Bearer s3cret'"#, "<Bearer the value>"),
+            ("# don't print it twice\nprintf '<%s>' 'tok=[env.TOKEN]'", "<tok=the value>"),
+            ("# it's here\nprintf '<%s>' '[env.TOKEN]' # isn't it", "<the value>"),
+            ("# it's\ncat <<EOF\nit's [env.TOKEN]\nEOF\nprintf '<%s>' '[env.TOKEN]'", "it's the value\n<the value>"),
+            ("cat <<-'EOF' <<\"END\"\n\tit's [env.TOKEN]\n\tEOF\n'[env.TOKEN]'\nEND\nprintf '<%s>' '[env.TOKEN]'", "'$${TOKEN}'\n<the value>"),
+            ("sh <<'EOF'\nprintf '<%s>' \"[env.TOKEN]\"\nEOF", "<the value>"),
+            (r#"printf '<%s>' "$#" 'a#b' "[env.TOKEN]""#, "<0><a#b><the value>"),
+            ("n=3\nprintf '<%s>' $$((1<<2)) $$(( (1 << n) + $$((1)) ))\nprintf '<%s>' 'it[env.TOKEN]\n'", "<4><9><itthe value\n>"),
+        ]
+        for (script, want) in cases {
+            let n = f.write_proposal(Proposal { kind: PROPOSAL_SHELL, description: "d", script: script.clone() })?
+            let p = f.read_proposal(n)?
+            let printed = run_shell("sh", p.script)
+            assert printed.ok
+            assert printed.out == want
+        }
+        // A $'…' string is closed and reopened as a $'…' string, so the shell
+        // expands the secret in it, after an escaped \' too, and the escapes
+        // after it still apply.
+        let n = f.write_proposal(Proposal { kind: PROPOSAL_SHELL, description: "d", commands: [r#"printf '<%s>' $'it\'s [env.TOKEN]\tb'"#] })?
+        let p = f.read_proposal(n)?
+        assert p.commands[0].contains(r#"$'it\'s '"${TOKEN}"$'\tb'"#)
+        let printed = run_shell("bash", p.commands[0])
+        assert printed.ok
+        assert printed.out == "<it's the value\tb>"
+        // In bash's (( … )), << is a shift too, not a heredoc that would hide
+        // the quotes after it.
+        assert shell_referenced("(( x << 3 ))\necho '[env.TOKEN]'").contains(r#"'"${TOKEN}"'"#)
+    }
+}
+
+test "the tool server" {
+    let got = tool_server(["/bin/looprail"], "/runs/a", Map.new(), "")
+    assert got.name == TOOLS_SERVER_NAME
+    assert got.command == "/bin/looprail"
+    assert got.args == [TOOLS_COMMAND, "/runs/a"]
+    let self_cmd: Vec<str> = ["/bin/test", "-test.run=x", "--"]
+    let again = tool_server(self_cmd, "/runs/a", Map.new(), "")
+    assert again.command == "/bin/test"
+    assert again.args == ["-test.run=x", "--", TOOLS_COMMAND, "/runs/a"]
+    assert self_cmd == ["/bin/test", "-test.run=x", "--"]
+}

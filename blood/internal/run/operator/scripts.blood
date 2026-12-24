@@ -1,0 +1,268 @@
+namespace looprail.run.operator
+
+/// The extension of a saved script.
+const SCRIPT_EXT: str = ".star"
+
+/// What a script's name may be: a letter or digit, then letters, digits, -
+/// and _.
+const SCRIPT_NAME: str = "[A-Za-z0-9][A-Za-z0-9_-]*"
+
+/// The vendored regex's matcher of pattern, which is one of this package's
+/// own and always compiles.
+fn matcher(pattern: str) -> Option<regex.Matcher> {
+    let compiled = try regex.Matcher.compile(pattern, regex.CompileOptions {})
+    compiled.ok()
+}
+
+/// Whether the whole of s matches pattern.
+fn whole_match(pattern: str, s: str) -> bool {
+    let .Some(m) = matcher(pattern) else { return false }
+    m.matches(s)
+}
+
+/// Refuses a script name that is not SCRIPT_NAME, and so could leave the
+/// scripts folder.
+fn check_script_name(name: str) fails { Error } {
+    if !whole_match(SCRIPT_NAME, name) {
+        fail Error { text: "script name ${quote(name)}: $ESCAPES: a name is letters, digits, - and _", kind: .Escapes }
+    }
+}
+
+/// The path of scripts/<name>.star.
+pub fn Folder.script_path(f: Folder, name: str) -> str fails { Error } {
+    check_script_name(name)?
+    f.path("$SCRIPTS_DIR/$name$SCRIPT_EXT")?
+}
+
+/// The path of scripts/<name>.<n>.json, the record of the script's run n.
+pub fn Folder.script_run_path(f: Folder, name: str, n: i64) -> str fails { Error } {
+    check_script_name(name)?
+    f.path("$SCRIPTS_DIR/${runs_of(name).name(n)}")?
+}
+
+/// The pattern of the names of the runs of the script name.
+fn runs_of(name: str) -> Numbered {
+    Numbered { prefix: "$name.", suffix: ".json" }
+}
+
+/// Saves a script's source, its secrets hidden, to scripts/<name>.star,
+/// replacing an earlier one of that name, and returns its path.
+/// with_secrets gives the source back to run.
+pub fn Folder.write_script(f: Folder, name: str, source: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let p = f.script_path(name)?
+    let _dir = f.mkdir(SCRIPTS_DIR)?
+    replace(p, std.bytes.of_str(f.hidden(source)))?
+    p
+}
+
+/// A saved script's source with each [env.NAME] whose NAME is one of
+/// secrets replaced by value(NAME), so the script runs with the secret it
+/// was written with while its file keeps it hidden. Any other [env.X] stays
+/// as it is. The value is escaped as the body of a Starlark string literal,
+/// so a placeholder in one, quoted with ' or " and single or triple, holds
+/// the value exactly, whatever quotes, backslashes or line breaks it has; a
+/// raw string (r"…") keeps the escapes as written. The second result names,
+/// once each and in the order they first appear, the secrets put in whose
+/// value is empty or unset, so the script ran without them.
+pub fn with_secrets(source: str, secrets: Vec<str>, value: str -> str) -> (str, Vec<str>) {
+    let empty: Vec<str> = []
+    let src: str = ""
+    let copied: u64 = 0
+    for m in secret_refs(source) {
+        src.push(source[copied..m.from])
+        copied = m.to
+        if !secrets.contains(m.name) {
+            src.push(source[m.from..m.to])
+            continue
+        }
+        let v = value(m.name)
+        if v.is_empty() && !empty.contains(m.name) {
+            empty.push(m.name.clone())
+        }
+        src.push(starlark_escape(v))
+    }
+    src.push(source[copied..])
+    (src, empty)
+}
+
+/// s as the body of a Starlark string literal: a backslash, either quote
+/// and every ASCII control character are escaped, and every other byte is
+/// kept.
+fn starlark_escape(s: str) -> str {
+    let out: str = ""
+    let copied: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '\\' || c == '"' || c == '\'' {
+            out.push(s[copied..i])
+            out.push("\\")
+            out.push(s[i..i + 1])
+            copied = i + 1
+        } else if c < 0x20 || c == 0x7f {
+            out.push(s[copied..i])
+            out.push("\\x")
+            std.text.push_hex_u64(mut out, c.to_u64(), 2)
+            copied = i + 1
+        }
+    }
+    out.push(s[copied..])
+    out
+}
+
+/// Reads scripts/<name>.star.
+pub fn Folder.read_script(f: Folder, name: str) -> str needs { std.sys.Fs } fails { Error } {
+    read_text(f.script_path(name)?)?
+}
+
+/// One run of a script: the input it was given and its result, or the error
+/// that ended it. input and result are JSON.
+@derive(std.Json, std.Eq)
+pub struct ScriptRun {
+    /// The input, JSON.
+    @std.Json(raw) pub input: str = "null"
+    /// The result, JSON, empty when it failed.
+    @std.Json(raw, omit_empty) pub result: str = ""
+    /// The error that ended it.
+    @std.Json(omit_empty) pub error: str = ""
+}
+
+/// Writes a run of the script name, its secrets hidden, to the next
+/// scripts/<name>.<n>.json, and returns n.
+pub fn Folder.record_script_run(f: Folder, name: str, run: ScriptRun) -> i64 needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    check_script_name(name)?
+    let input = f.hidden_json(run.input)
+    let w = ScriptRun { input: if input.is_empty() { "null" } else { input }, result: f.hidden_json(run.result), error: f.hidden(run.error) }
+    let text = "${std.json.encode(w)}\n"
+    let dir = f.mkdir(SCRIPTS_DIR)?
+    create_numbered(dir, runs_of(name), std.bytes.of_str(text))?
+}
+
+/// v, JSON, with the folder's secrets hidden. A secret hidden from a bare
+/// JSON token, such as a number, leaves text that is not JSON: that text is
+/// kept as a JSON string. Empty stays empty.
+///
+/// Go hides the text as written, and finds a secret in a string only in
+/// the forms its encoder escapes one to, which redact.Exact gives the
+/// Hide. Blood's encoder escapes otherwise, as it leaves <, > and & as they
+/// are, so each string the text as written does not hide is hidden as the
+/// text it decodes to, as hide_strings_once says.
+fn Folder.hidden_json(f: Folder, v: str) -> str {
+    if v.is_empty() {
+        return ""
+    }
+    let text = f.hidden(v)
+    if json_problem(v).is_none() {
+        if hide_strings_once(f.hide, v, text) is .Some(r) {
+            if json_problem(r).is_none() {
+                return r
+            }
+        }
+    }
+    if json_problem(text).is_none() {
+        return text
+    }
+    std.json.encode(text)
+}
+
+/// v, valid JSON, hidden as hide.apply(v) is, which hidden is, but with
+/// each string, a member's name too, hidden as hide_string_once says. None
+/// when a secret hidden runs across a string's quotes, where hidden is the
+/// answer.
+fn hide_strings_once(hide: Hide, v: str, hidden: str) -> Option<str> {
+    let out: str = ""
+    let raw: str = ""
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < v.len() {
+        if v.byte(i) != '"' {
+            i += 1
+            continue
+        }
+        let between = hide.apply(v[copied..i].clone())
+        out.push(between)
+        raw.push(between)
+        let end = string_end(v, i)
+        let token: str = v[i..end].clone()
+        let as_written = hide.apply(token)
+        raw.push(as_written)
+        out.push(hide_string_once(hide, token, as_written))
+        i = end
+        copied = end
+    }
+    let rest = hide.apply(v[copied..].clone())
+    out.push(rest)
+    raw.push(rest)
+    if raw != hidden {
+        return .None
+    }
+    .Some(out)
+}
+
+/// The JSON string token hidden: as_written, hide.apply(token), Go's, when
+/// what it decodes to holds no secret; else the text token decodes to,
+/// hidden once. No text is hidden twice.
+priv fn hide_string_once(hide: Hide, token: str, as_written: str) -> str {
+    let shown: Result<str, std.json.Bad> = try std.json.decode<str>(as_written)
+    if shown is .Ok(s) {
+        if hide.apply(s) == s {
+            return as_written.clone()
+        }
+    }
+    let decoded: Result<str, std.json.Bad> = try std.json.decode<str>(token)
+    match move decoded {
+        .Ok(s) => std.json.encode(hide.apply(s)),
+        .Err(_e) => as_written.clone(),
+    }
+}
+
+/// Reads scripts/<name>.<n>.json.
+pub fn Folder.read_script_run(f: Folder, name: str, n: i64) -> ScriptRun needs { std.sys.Fs } fails { Error } {
+    let p = f.script_run_path(name, n)?
+    let text = read_text(p)?
+    let decoded: Result<ScriptRun, std.json.Bad> = try std.json.decode<ScriptRun>(text)
+    match move decoded {
+        .Ok(r) => r,
+        .Err(e) => fail plain("${looprail.fsx.base_of(p)}: ${e.format()}"),
+    }
+}
+
+/// A saved script and the numbers of its recorded runs, in order.
+@derive(std.Json, std.Eq)
+pub struct Script {
+    /// The script's name.
+    pub name: str = ""
+    /// The numbers of its runs.
+    @std.Json(omit_empty) pub runs: Vec<i64> = []
+}
+
+/// Lists the saved scripts by name, each with its runs.
+pub fn Folder.scripts(f: Folder) -> Vec<Script> needs { std.sys.Fs } fails { Error } {
+    let dir = join(f.root, SCRIPTS_DIR)
+    let listed = try std.sys.Fs.list(dir)
+    let entries = match move listed {
+        .Ok(es) => es,
+        .Err(e) => if e.kind is .NotFound { return [] } else { fail io_failed("open", dir, e) },
+    }
+    let names: Vec<str> = []
+    for e in entries {
+        if e.name.ends_with(SCRIPT_EXT) {
+            let name: str = e.name[..e.name.len() - SCRIPT_EXT.len()].clone()
+            if whole_match(SCRIPT_NAME, name) {
+                names.push(name)
+            }
+        }
+    }
+    names.sort()
+    let out: Vec<Script> = []
+    for name in names {
+        let s = Script { name: name.clone() }
+        for e in entries {
+            if runs_of(name).number(e.name) is .Some(n) {
+                s.runs.push(n)
+            }
+        }
+        s.runs.sort()
+        out.push(s)
+    }
+    out
+}

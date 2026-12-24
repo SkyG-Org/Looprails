@@ -1,0 +1,132 @@
+namespace looprail.run.operator
+
+// Adversarial tests of the folder's hiding, beyond Go's own: secrets with
+// JSON's, the shell's and regular expressions' special characters, one a
+// prefix of another, one on two lines, and JSON that Blood's encoder wrote,
+// which leaves <, > and & as they are where Go's escapes them.
+
+/// The quote secret, with a JSON special character and two HTML ones.
+priv const QUOTED: str = "p\"a<s&s"
+/// Go's JSON form of QUOTED, which redact.Exact hides too.
+priv const QUOTED_GO: str = "p\\\"a\\u003cs\\u0026s"
+/// The short secret, a prefix of the long one.
+priv const SHORT: str = "s3cret"
+/// The long secret.
+priv const LONG: str = "s3cret-long"
+/// A secret on two lines.
+priv const LINES: str = "one\ntwo"
+/// A secret of the shell's and regular expressions' special characters.
+priv const META: str = "$(x)*.[y]+"
+
+/// The pairs redact.exact gives these secrets: the longest first, each as it
+/// is and in Go's JSON form where that differs.
+priv fn adversarial_hide() -> Hide {
+    let r = Hide {}
+    for (text, shown) in [
+        (LONG, "[env.LONG]"),
+        (QUOTED_GO, "[env.QUOTED]"),
+        (META, "[env.META]"),
+        ("one\\ntwo", "[env.LINES]"),
+        (QUOTED, "[env.QUOTED]"),
+        (LINES, "[env.LINES]"),
+        (SHORT, "[env.SHORT]"),
+    ] {
+        r.replacements.push(Replacement { text: text.clone(), shown: shown.clone() })
+    }
+    r
+}
+
+/// Every secret, and the forms of QUOTED Blood's encoder writes.
+priv fn adversarial_secrets() -> Vec<str> {
+    [QUOTED, QUOTED_GO, "p\\\"a<s&s", SHORT, LINES, "one\\ntwo", META]
+}
+
+/// The files under dir, at any depth.
+priv fn files_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    let todo: Vec<str> = [dir.clone()]
+    while !todo.is_empty() {
+        let at = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        for e in std.sys.Fs.list(at)? {
+            let p = join(at, e.name)
+            if is_dir(p) { todo.push(p) } else { out.push(p) }
+        }
+    }
+    out
+}
+
+test "a hide replaces as Go's strings.Replacer does" {
+    let h = adversarial_hide()
+    // The longer secret wins where both start, and the text after a match
+    // is searched next, never the text a match put in.
+    assert h.apply("${LONG}${SHORT}") == "[env.LONG][env.SHORT]"
+    assert h.apply("x${SHORT}-lon") == "x[env.SHORT]-lon"
+    assert h.apply("${META}${LINES}") == "[env.META][env.LINES]"
+    let inner = Hide { replacements: [Replacement { text: "[env.X]y", shown: "[env.Z]" }, Replacement { text: "[env.Z]", shown: "no" }] }
+    assert inner.apply("a[env.X]yb") == "a[env.Z]b"
+    // An empty text hides nothing, as redact.Exact never gives one.
+    let empty = Hide { replacements: [Replacement { text: "", shown: "[env.E]" }] }
+    assert empty.apply("abc") == "abc"
+    assert Hide {}.apply("é😀") == "é😀"
+}
+
+test "no secret reaches a file, whatever JSON wrote it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(adversarial_hide())
+        let all = "$QUOTED $SHORT $LONG $LINES $META"
+        // JSON as Blood's encoder writes it: QUOTED's < and & as they are.
+        let value = std.json.Value.parse("{\"k\":${std.json.encode(all)},\"n\":[${std.json.encode(QUOTED)},${std.json.encode("x $LONG")}]}")?
+        let blood_json = std.json.encode(value)
+        assert blood_json.contains("p\\\"a<s&s")
+        // JSON whose one secret Blood's encoder writes in no form the Hide has.
+        let only = std.json.Value.parse("{\"k\":[${std.json.encode(QUOTED)}]}")?
+        let only_json = std.json.encode(only)
+        let _run = f.record_script_run("find", ScriptRun { input: only_json.clone(), result: std.json.encode(all), error: all.clone() })?
+        let schema = "{\"type\":\"object\",\"properties\":{\"token\":{\"type\":\"string\",\"description\":${std.json.encode(all)}}}}"
+        let turn = f.new_turn(TURN_PROPOSAL)?
+        f.write_question(turn.n, looprail.askhuman.Request { prompt: all.clone(), kind: looprail.askhuman.KIND_FORM, schema, default: .Str(QUOTED) })?
+        let j = f.journal(turn.n)?
+        j.append(Entry { kind: ENTRY_PROPOSED_ANSWER, proposed: .Some(ProposedAnswer { value: only.clone(), text: all.clone() }) })?
+        let deep = "${repeat("[", 100)}${std.json.encode(all)}${repeat("]", 100)}"
+        j.append(Entry { kind: ENTRY_REPORT, report: deep.clone() })?
+        let _saved = f.append_report(blood_json)?
+        let _deep = f.append_report(deep)?
+        f.append_note(Note { text: all.clone(), issues: [all.clone()] })?
+        let _answer = f.write_answer(all)?
+        let _reflection = f.write_reflection(all)?
+        let _proposal = f.write_proposal(Proposal { kind: PROPOSAL_SHELL, description: all.clone(), commands: ["echo '$SHORT' \"$LONG\" $$'$META'"] })?
+        let _script = f.write_script("find", "x = \"$all\"")?
+        let c = f.write_command(Command { command: "login $SHORT", cwd: all.clone(), why: all.clone() })?
+        f.write_turn(TurnRecord { n: .Some(turn.n), ask: all.clone(), result: all.clone(), error: all.clone() })?
+        let files = files_under(tmp.path())?
+        assert files.len() == 11
+        for path in files {
+            let text = std.sys.Fs.read_text(path)?
+            for s in adversarial_secrets() {
+                assert !text.contains(s)
+            }
+        }
+        assert c.command == "login $${SHORT}"
+        // A title drops its control characters before it hides, so none
+        // splits a secret, and hides before the cut.
+        let title = f.write_title("${repeat("x", 69)} s3c\u{7}ret-long")?
+        assert title == "${repeat("x", 69)} [env.LONG]"
+    }
+}
+
+test "a journal refuses a report that is no JSON" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(adversarial_hide())
+        let turn = f.new_turn(TURN_REPORT)?
+        let j = f.journal(turn.n)?
+        assert (try j.append(Entry { kind: ENTRY_REPORT, report: "nope $SHORT" })).is_err()
+        assert !std.sys.Fs.exists(j.path())?
+    }
+}

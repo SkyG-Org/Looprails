@@ -1,0 +1,175 @@
+namespace looprail.run.operator
+
+/// The name of the file of the operator's status updates, one JSON line
+/// each, oldest first.
+const STATUS_FILE: str = "status.jsonl"
+
+/// A status update the operator is sure of.
+pub const CONFIDENCE_HIGH: str = "high"
+/// A status update the operator is fairly sure of.
+pub const CONFIDENCE_MEDIUM: str = "medium"
+/// A status update the operator is unsure of.
+pub const CONFIDENCE_LOW: str = "low"
+
+/// The confidences a status update may state in its estimate.
+pub fn confidences() -> Vec<str> {
+    [CONFIDENCE_HIGH, CONFIDENCE_MEDIUM, CONFIDENCE_LOW]
+}
+
+/// What the operator tells a person, unprompted, about the run: a one-line
+/// headline, a detail paragraph, what worries it, one short line each, an
+/// estimate of when the work ends and how confident it is. time is when it
+/// was posted, RFC 3339. The estimate, Go's Estimate, is events.ETA: the
+/// earliest and the latest time, and what it bases them on; a status with
+/// none says the end is unknown.
+@derive(std.Json, std.Eq)
+pub struct Status {
+    /// When it was posted, RFC 3339.
+    pub time: str = looprail.protocol.events.ZERO_TIME
+    /// The update in one line.
+    pub headline: str = ""
+    /// A paragraph on where the run stands.
+    @std.Json(omit_empty) pub detail: str = ""
+    /// What worries the operator.
+    @std.Json(omit_empty) pub worries: Vec<str> = []
+    /// When the work ends, None when that is unknown.
+    @std.Json(omit_empty) pub eta: Option<looprail.protocol.events.ETA> = .None
+    /// How sure the operator is: one of confidences().
+    pub confidence: str = ""
+}
+
+/// Whether t, an RFC 3339 time, is Go's zero time.Time, or unset.
+fn is_zero_time(t: str) -> bool {
+    t.is_empty() || t == looprail.protocol.events.ZERO_TIME
+}
+
+/// The time now, as Go's time.Now().UTC() writes in JSON.
+fn now_text() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+/// s with its headline and worries each on one line, the worries with none
+/// empty, and its detail trimmed.
+fn Status.tidy(s: Status) -> Status {
+    let t = s.clone()
+    t.headline = looprail.text.one_line(s.headline)
+    t.detail = looprail.text.trim_space(s.detail)
+    let worries: Vec<str> = []
+    for w in s.worries {
+        let line = looprail.text.one_line(w)
+        if !line.is_empty() {
+            worries.push(line)
+        }
+    }
+    t.worries = worries
+    if s.eta is .Some(e) {
+        let x = e.clone()
+        x.basis = looprail.text.one_line(e.basis)
+        x.check = looprail.text.one_line(e.check)
+        t.eta = .Some(x)
+    }
+    t
+}
+
+/// The instant of an estimate's time t, or the error that refuses it.
+priv fn instant(t: str) -> i64 fails { Error } {
+    let parsed = try std.time.parse_rfc3339(t)
+    match parsed {
+        .Ok(ts) => ts.ns,
+        .Err(_m) => fail plain("an estimate's time ${quote(t)} is not RFC 3339"),
+    }
+}
+
+/// Checks s as Go's Status.check does.
+fn Status.check(s: Status) fails { Error } {
+    if looprail.text.one_line(s.headline).is_empty() {
+        fail plain("a status update needs a headline")
+    }
+    if !confidences().contains(s.confidence) {
+        fail plain("confidence ${quote(s.confidence)} is none of ${std.text.join(confidences(), ", ")}")
+    }
+    if s.eta is .Some(e) {
+        if is_zero_time(e.from) || is_zero_time(e.to) {
+            fail plain("an estimate needs both its earliest and its latest time")
+        }
+        if instant(e.to)? < instant(e.from)? {
+            fail plain("an estimate's latest time is before its earliest")
+        }
+    }
+}
+
+/// s with hide applied to its text.
+pub fn Status.hidden(s: Status, hide: Hide) -> Status {
+    let t = s.clone()
+    t.headline = hide.apply(s.headline)
+    t.detail = hide.apply(s.detail)
+    t.worries = hide_all(hide, s.worries)
+    if s.eta is .Some(e) {
+        let x = e.clone()
+        x.basis = hide.apply(e.basis)
+        x.check = hide.apply(e.check)
+        t.eta = .Some(x)
+    }
+    t
+}
+
+/// The path of status.jsonl.
+pub fn Folder.status_path(f: Folder) -> str {
+    join(f.root, STATUS_FILE)
+}
+
+/// Checks s, hides its secrets and adds it to the end of status.jsonl,
+/// stamping its time when it has none.
+pub fn Folder.append_status(f: Folder, s: Status) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    s.check()?
+    let t = s.tidy().hidden(f.hide)
+    if is_zero_time(t.time) {
+        t.time = now_text()
+    }
+    let line = "${std.json.encode(t)}\n"
+    mkdir_all(f.root)?
+    // One write, so two processes appending at once do not interleave.
+    append_file(f.status_path(), std.bytes.of_str(line))?
+}
+
+/// The lines of text, as Go's bufio.ScanLines gives them: split at each
+/// line break, a carriage return before it dropped, and no empty line after
+/// a last break.
+fn scan_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let end = if (try text.find_from("\n", start)) is .Ok(at) { at } else { text.len() }
+        let line: str = text[start..end].clone()
+        if line.ends_with("\r") {
+            line = line[..line.len() - 1].clone()
+        }
+        out.push(line)
+        start = end + 1
+    }
+    out
+}
+
+/// Reads every status update in status.jsonl, oldest first. With no
+/// status.jsonl there are none.
+pub fn Folder.statuses(f: Folder) -> Vec<Status> needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(f.status_path())
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => if e.kind is .NotExist { return [] } else { fail e },
+    }
+    let out: Vec<Status> = []
+    let n: u64 = 0
+    for line in scan_lines(text) {
+        n += 1
+        if looprail.text.trim_space(line).is_empty() {
+            continue
+        }
+        let decoded: Result<Status, std.json.Bad> = try std.json.decode<Status>(line)
+        match move decoded {
+            .Ok(s) => out.push(s),
+            .Err(e) => fail plain("$STATUS_FILE: line $n: ${e.format()}"),
+        }
+    }
+    out
+}

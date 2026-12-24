@@ -3,7 +3,10 @@
 /// target, named .<base>.*.tmp, so two writers to one path never share one.
 /// replace's Options set the file's mode, make its folder and fsync it, and
 /// replace_if runs a last check before the rename. Every writer that replaces
-/// a file goes through replace. It uses no other package of looprail.
+/// a file goes through replace. mkdir_all, create_temp_in, dir_of and
+/// base_of are Go's os.MkdirAll, fsx.CreateTemp in a named folder, and
+/// filepath.Dir and Base, for other packages to share. It uses no other
+/// package of looprail.
 namespace looprail.fsx
 
 /// What replace_if fails with when its check says no.
@@ -76,7 +79,7 @@ pub struct Options {
 
 /// The folder of path, as Go's filepath.Dir has it: "." for a bare name, "/"
 /// for the root.
-priv fn dir_of(path: str) -> str {
+pub fn dir_of(path: str) -> str {
     let slash = path.len()
     while slash > 0 && path.byte(slash - 1) != '/' {
         slash -= 1
@@ -89,7 +92,7 @@ priv fn dir_of(path: str) -> str {
 
 /// The last element of path, as Go's filepath.Base has it: "." for "", "/"
 /// for a path of slashes alone.
-priv fn base_of(path: str) -> str {
+pub fn base_of(path: str) -> str {
     if path.is_empty() {
         return "."
     }
@@ -130,7 +133,7 @@ pub fn replace_if(path: str, data: [u8], opts: Options, before: () -> bool) need
 priv fn prepare(path: str, data: [u8], opts: Options) -> str needs { std.sys.Fs, std.sys.Random } fails { Failed } {
     let dir = dir_of(path)
     if opts.dir_mode != 0 {
-        make_dir_all(dir, opts.dir_mode)?
+        mkdir_all(dir, opts.dir_mode)?
     }
     write(dir, base_of(path), data, opts.mode, opts.sync)?
 }
@@ -176,6 +179,12 @@ pub fn create_temp(dir: str, base: str, data: [u8], mode: u32) -> str needs { st
         tmp_dir = "/tmp"
     }
     write(tmp_dir, base, data, mode, false)?
+}
+
+/// create_temp in dir, which is not "": it needs no std.sys.Env, which a
+/// fork cannot reach, so a writer in a fork writes aside through it.
+pub fn create_temp_in(dir: str, base: str, data: [u8], mode: u32) -> str needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    write(dir, base, data, mode, false)?
 }
 
 /// How many names a temp file tries before it gives up, as Go's
@@ -251,31 +260,44 @@ priv fn write(dir: str, base: str, data: [u8], mode: u32, sync: bool) -> str nee
 }
 
 /// Makes path and every folder above it that is missing, each with mode, as
-/// Go's os.MkdirAll does. A path that is a folder already is no failure.
-priv fn make_dir_all(path: str, mode: u32) needs { std.sys.Fs } fails { Failed } {
-    if (try std.sys.Fs.stat(path)) is .Ok(st) {
-        if st.kind is .Dir {
-            return
-        }
-        fail Failed { op: "mkdir", path: path.clone(), kind: .NotDir, reason: reason_of(.NotDir) }
-    }
-    let end = path.len()
-    while end > 0 && path.byte(end - 1) == '/' {
-        end -= 1
-    }
-    let start = end
-    while start > 0 && path.byte(start - 1) != '/' {
-        start -= 1
-    }
-    if start > 1 {
-        make_dir_all(path[..start - 1].clone(), mode)?
-    }
-    if (try std.sys.Fs.create_dir_mode(path, mode)) is .Err(e) {
-        if (try std.sys.Fs.lstat(path)) is .Ok(st) {
+/// Go's os.MkdirAll does: a path that is a folder already, or a link to one,
+/// is no failure, and one a writer beside it makes first is none either. It
+/// walks up, then makes the folders down, with no recursion.
+pub fn mkdir_all(path: str, mode: u32) needs { std.sys.Fs } fails { Failed } {
+    // The folders to make, the deepest first.
+    let missing: Vec<str> = []
+    let at = path.clone()
+    loop {
+        let stat = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))
+        if stat is .Ok(st) {
             if st.kind is .Dir {
-                return
+                break
+            }
+            fail Failed { op: "mkdir", path: at.clone(), kind: .NotDir, reason: reason_of(.NotDir) }
+        }
+        missing.push(at.clone())
+        let end = at.len()
+        while end > 0 && at.byte(end - 1) == '/' {
+            end -= 1
+        }
+        let start = end
+        while start > 0 && at.byte(start - 1) != '/' {
+            start -= 1
+        }
+        if start <= 1 {
+            break
+        }
+        at = at[..start - 1].clone()
+    }
+    while !missing.is_empty() {
+        let next = missing[missing.len() - 1].clone()
+        missing.truncate(missing.len() - 1)
+        if (try std.sys.Fs.create_dir_mode(next, mode)) is .Err(e) {
+            let made = try std.sys.Fs.stat(next)
+            let is_dir = if made is .Ok(st) { st.kind is .Dir } else { false }
+            if !is_dir {
+                fail failed("mkdir", next, e)
             }
         }
-        fail failed("mkdir", path, e)
     }
 }

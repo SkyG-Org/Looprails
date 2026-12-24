@@ -1,0 +1,330 @@
+namespace looprail.run.operator
+
+/// A turn that writes notes.
+pub const TURN_NOTE: str = "note"
+/// A turn that investigates a failure.
+pub const TURN_INVESTIGATION: str = "investigation"
+/// A turn that answers a person's question.
+pub const TURN_ANSWER: str = "answer"
+/// A turn that looks back at the run.
+pub const TURN_REFLECTION: str = "reflection"
+/// A turn that checks whether a step is stuck.
+pub const TURN_STUCK_CHECK: str = "stuck_check"
+/// Proposes an answer to the question a step's agent asks, which
+/// turns/<n>/question.json holds.
+pub const TURN_PROPOSAL: str = "proposal"
+/// Posts a routine status update on the run.
+pub const TURN_STATUS: str = "status"
+/// Writes the progress report of the web page's Gen view.
+pub const TURN_REPORT: str = "report"
+
+/// The kinds of turn, in Go's order.
+pub fn turn_kinds() -> Vec<str> {
+    [TURN_NOTE, TURN_INVESTIGATION, TURN_ANSWER, TURN_REFLECTION, TURN_STUCK_CHECK, TURN_PROPOSAL, TURN_STATUS, TURN_REPORT]
+}
+
+/// Refuses a kind that is none of turn_kinds().
+fn check_turn_kind(k: str) fails { Error } {
+    if !turn_kinds().contains(k) {
+        fail plain("${quote(k)} is no kind of turn")
+    }
+}
+
+/// One turn of the operator: its number, which names turns/<n>/, and its
+/// kind. wrap_up says the turn passed 3/4 of its time or token budget, so
+/// the tools that read close and ask it to respond. fixes_tried is how many
+/// fix steps the failure an investigation is about already ran.
+/// redraw_seconds, on a report turn, is how long after the report that last
+/// changed the picture report.post holds the next change back, the setting
+/// gen.redraw_every_minutes, None for no limit; quiet_seconds is how long a
+/// live agent step may stay quiet when no report says, the setting
+/// gen.quiet_ok_minutes. Each None is Go's zero, which JSON leaves out.
+@derive(std.Json, std.Eq)
+pub struct Turn {
+    /// The turn's number.
+    pub n: i64 = 0
+    /// What it is for: one of turn_kinds().
+    pub kind: str = ""
+    /// Whether it passed 3/4 of its budget.
+    @std.Json(omit_empty) pub wrap_up: Option<bool> = .None
+    /// How many fix steps the failure already ran.
+    @std.Json(omit_empty) pub fixes_tried: Option<i64> = .None
+    /// How long report.post holds the next change back.
+    @std.Json(omit_empty) pub redraw_seconds: Option<i64> = .None
+    /// How long a live agent step may stay quiet.
+    @std.Json(omit_empty) pub quiet_seconds: Option<i64> = .None
+}
+
+/// The marker of the turn in progress of a session that names none;
+/// current-<session>.json marks that of the session named so. The tool
+/// server lives across turns, so the run's process writes a session's
+/// marker before each prompt and a tool reads it, by the session SESSION_ENV
+/// names, to find the turn's journal. Each session has its own, so turns of
+/// several sessions run at once.
+const CURRENT_FILE: str = "current.json"
+
+/// The text of the error current fails with before any turn was marked,
+/// Go's ErrNoTurn.
+pub const NO_TURN: str = "no operator turn is in progress"
+
+/// Makes the next turns/<n>/ for a turn of kind.
+pub fn Folder.new_turn(f: Folder, kind: str) -> Turn needs { std.sys.Fs } fails { Error } {
+    check_turn_kind(kind)?
+    let dir = f.mkdir(TURNS_DIR)?
+    let made = try allocate(dir, Numbered {}) { path =>
+        let r = try std.sys.Fs.create_dir_mode(path, 0o755)
+        match r {
+            .Ok(_d) => Claimed.Done,
+            .Err(e) => if e.kind is .Exists { Claimed.Taken } else { Claimed.Failed { error: io_failed("mkdir", path, e) } },
+        }
+    }
+    match move made {
+        .Ok(n) => Turn { n, kind: kind.clone() },
+        .Err(e) => fail wrapped("turn", e),
+    }
+}
+
+/// Marks t as the turn in progress of session.
+pub fn Folder.set_current(f: Folder, session: str, t: Turn) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    check_turn_kind(t.kind)?
+    let path = f.current_path(session)?
+    if !is_dir(f.turn_dir(t.n)) {
+        fail plain("turn ${t.n} was never made")
+    }
+    replace(path, std.bytes.of_str("${std.json.encode(t)}\n"))?
+}
+
+/// Reads the turn in progress of session.
+pub fn Folder.current(f: Folder, session: str) -> Turn needs { std.sys.Fs } fails { Error } {
+    let path = f.current_path(session)?
+    let read = try read_text(path)
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => if e.kind is .NotExist { fail Error { text: NO_TURN, kind: .NoTurn } } else { fail e },
+    }
+    let decoded: Result<Turn, std.json.Bad> = try std.json.decode<Turn>(text)
+    let t = match move decoded {
+        .Ok(t) => t,
+        .Err(e) => fail plain("${looprail.fsx.base_of(path)}: ${e.format()}"),
+    }
+    if (try check_turn_kind(t.kind)) is .Err(e) {
+        fail wrapped(looprail.fsx.base_of(path), e)
+    }
+    t
+}
+
+/// Removes the marker of session, as the session closes. A marker that is
+/// not there is no error.
+pub fn Folder.clear_current(f: Folder, session: str) needs { std.sys.Fs } fails { Error } {
+    let path = f.current_path(session)?
+    if (try std.sys.Fs.remove(path)) is .Err(e) {
+        if !(e.kind is .NotFound) {
+            fail io_failed("remove", path, e)
+        }
+    }
+}
+
+/// What a session's id may hold, so its marker stays in the turns folder.
+const SESSION_NAME: str = "[A-Za-z0-9_-]{1,64}"
+
+/// The marker of session: current.json for "", else
+/// current-<session>.json.
+fn Folder.current_path(f: Folder, session: str) -> str fails { Error } {
+    if session.is_empty() {
+        return join(f.root, "$TURNS_DIR/$CURRENT_FILE")
+    }
+    if !whole_match(SESSION_NAME, session) {
+        fail plain("${quote(session)} is no operator session's id")
+    }
+    join(f.root, "$TURNS_DIR/current-$session.json")
+}
+
+/// The file of turns/<n>/ that holds the turn's lines as they come, one
+/// TurnLine per line, so a reader follows the current turn there.
+pub const LINES_FILE: str = "lines.jsonl"
+
+/// One line of a turn: its thinking, a message or a tool call. n counts the
+/// turn's lines from 0, and a line written again with the same n replaces
+/// it, as a thought grows. text is the end of the line so far, with the
+/// run's secrets hidden.
+@derive(std.Json, std.Eq)
+pub struct TurnLine {
+    /// The line's number.
+    pub n: i64 = 0
+    /// What it is.
+    pub kind: str = ""
+    /// Its text so far.
+    pub text: str = ""
+}
+
+/// A turn's LINES_FILE, open for append. close closes it.
+pub linear struct TurnLines {
+    priv fd: std.os.Fd
+    priv path: str
+}
+
+/// Opens turns/<n>/lines.jsonl for append, making it.
+pub fn Folder.open_lines(f: Folder, n: i64) -> TurnLines needs { std.sys.Fs } fails { Error } {
+    let path = join(f.turn_dir(n), LINES_FILE)
+    let opened = try std.sys.Fs.open(path, std.sys.OpenHow.Append)
+    match move opened {
+        .Ok(fd) => TurnLines { fd, path },
+        .Err(e) => fail io_failed("open", path, e),
+    }
+}
+
+/// Writes line as one line.
+pub fn TurnLines.append(l: TurnLines, line: TurnLine) needs { std.sys.Fs } fails { Error } {
+    let text = "${std.json.encode(line)}\n"
+    if (try std.sys.Fs.write_all(l.fd, std.bytes.of_str(text))) is .Err(e) {
+        fail io_failed("write", l.path, e)
+    }
+}
+
+/// Closes the file.
+pub fn TurnLines.close(move l: TurnLines) needs { std.sys.Fs } fails { Error } {
+    let TurnLines { fd, path } = move l
+    if (try std.sys.Fs.close(move fd)) is .Err(e) {
+        fail io_failed("close", path, e)
+    }
+}
+
+/// The file of turns/<n>/ the tool server appends a line to for each tool
+/// call of the turn, one ToolCall a line.
+pub const TOOLS_FILE: str = "tools.jsonl"
+
+/// One tool call of a turn, as the tool server answered it: when, RFC 3339,
+/// the tool's served name, the bytes it sent, the bytes of its result before
+/// the result was cut, and whether it failed.
+@derive(std.Json, std.Eq)
+pub struct ToolCall {
+    /// When, RFC 3339.
+    pub at: str = looprail.protocol.events.ZERO_TIME
+    /// The tool's served name.
+    pub tool: str = ""
+    /// The bytes it sent.
+    pub bytes: i64 = 0
+    /// The bytes of its result before the cut.
+    pub full_bytes: i64 = 0
+    /// Whether it failed.
+    pub error: bool = false
+}
+
+/// Appends c as one line of turns/<n>/tools.jsonl, making it.
+pub fn Folder.append_tool_call(f: Folder, n: i64, c: ToolCall) needs { std.sys.Fs } fails { Error } {
+    append_file(join(f.turn_dir(n), TOOLS_FILE), std.bytes.of_str("${std.json.encode(c)}\n"))?
+}
+
+/// Reads turns/<n>/lines.jsonl: each line as it was last written, in the
+/// order of n. A last line still being written is left out.
+pub fn Folder.lines(f: Folder, n: i64) -> Vec<TurnLine> needs { std.sys.Fs } fails { Error } {
+    parse_lines(read_bytes(join(f.turn_dir(n), LINES_FILE))?)
+}
+
+/// Folds the content of a LINES_FILE into its lines, each as it was last
+/// written, in the order of n.
+pub fn parse_lines(b: [u8]) -> Vec<TurnLine> {
+    let by_n: Map<i64, TurnLine> = Map.new()
+    let at: u64 = 0
+    while at < b.len() {
+        let end = at
+        while end < b.len() && b[end] != '\n' {
+            end += 1
+        }
+        if end >= b.len() {
+            break
+        }
+        let line = std.text.from_utf8_lossy(b[at..end])
+        let decoded: Result<TurnLine, std.json.Bad> = try std.json.decode<TurnLine>(line)
+        if decoded is .Ok(l) {
+            by_n.insert(l.n, l.clone())
+        }
+        at = end + 1
+    }
+    let out: Vec<TurnLine> = []
+    by_n.for_each { _n, l => out.push(l.clone()) }
+    out.sort_by { a, b => a.n.cmp(b.n) }
+    out
+}
+
+/// Says whether turn n does what for the first time, and marks it done in
+/// the turn's folder, so the tool server, which outlives turns, does it once
+/// a turn.
+pub fn Folder.once(f: Folder, n: i64, what: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if !whole_match(SESSION_NAME, what) {
+        fail plain("${quote(what)} names no mark")
+    }
+    let path = join(f.turn_dir(n), "$what.done")
+    let opened = try std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => if e.kind is .Exists { return false } else { fail io_failed("open", path, e) },
+    }
+    if (try std.sys.Fs.close(move fd)) is .Err(e) {
+        fail io_failed("close", path, e)
+    }
+    true
+}
+
+/// The file of a proposal turn's folder that holds the agent's question, so
+/// the tool server checks a proposed value against it.
+const QUESTION_FILE: str = "question.json"
+
+/// q with hide applied to each string of its default answer, as Go's
+/// hideValue: the default goes through askhuman's own JSON, which writes and
+/// reads it as Go's encoding/json does. A default with no secret in it stays
+/// as it is. Each string is hidden as the text it decodes to, as hide_value
+/// says.
+priv fn hide_default(hide: Hide, q: looprail.askhuman.Request) -> looprail.askhuman.Request {
+    let out = q.clone()
+    let written = try looprail.askhuman.encode_request(looprail.askhuman.Request { default: q.default.clone() })
+    let .Ok(text) = written else { return out }
+    let hidden = hide_json(hide, text)
+    if hidden == text {
+        return out
+    }
+    let read = try looprail.askhuman.decode_request(hidden)
+    match move read {
+        .Ok(r) => out.default = r.default.clone(),
+        .Err(_e) => out.default = .Str(hide.apply(text)),
+    }
+    out
+}
+
+/// Writes the question a proposal turn n proposes an answer to, with the
+/// secrets hidden from its prompt, options, schema, default and attachment
+/// labels. The tool server checks a proposed value against this hidden
+/// form, which is all it ever sees. Each option keeps its id, label and
+/// description alone, as Go's does.
+pub fn Folder.write_question(f: Folder, n: i64, q: looprail.askhuman.Request) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let h = hide_default(f.hide, q)
+    h.prompt = f.hidden(q.prompt)
+    h.options = []
+    for o in q.options {
+        h.options.push(looprail.askhuman.ChoiceOption { id: f.hidden(o.id), label: f.hidden(o.label), description: f.hidden(o.description) })
+    }
+    h.schema = f.hidden_json(q.schema)
+    for a in mut h.attachments {
+        a.label = f.hidden(a.label)
+    }
+    let written = try looprail.askhuman.encode_request(h)
+    let text = match move written {
+        .Ok(t) => t,
+        .Err(e) => fail plain(e.text()),
+    }
+    replace(join(f.turn_dir(n), QUESTION_FILE), std.bytes.of_str("$text\n"))?
+}
+
+/// Reads the question of proposal turn n.
+pub fn Folder.read_question(f: Folder, n: i64) -> looprail.askhuman.Request needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(join(f.turn_dir(n), QUESTION_FILE))
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => fail wrapped("turn $n holds no question", e),
+    }
+    let decoded = try looprail.askhuman.decode_request(text)
+    match move decoded {
+        .Ok(q) => q,
+        .Err(e) => fail plain("$QUESTION_FILE of turn $n: ${e.text()}"),
+    }
+}

@@ -133,6 +133,16 @@ priv fn after(t: std.time.Timestamp, d: i64) -> Option<std.time.Timestamp> {
     .Some(std.time.Timestamp { ns: t.ns + d })
 }
 
+test "trim_space and fields find white space as Go's unicode.IsSpace does" {
+    assert trim_space("\u{a0}\u{2028} a b\t\u{3000}") == "a b"
+    assert trim_space(" \u{85} ") == ""
+    assert trim_space("é") == "é"
+    let words = fields("\u{2003}a\u{85}bé  c\n")
+    assert words.len() == 3
+    assert words[0] == "a" && words[1] == "bé" && words[2] == "c"
+    assert fields(" \t ").is_empty()
+}
+
 test "elapsed says how long something ran" {
     let start = std.time.Timestamp { ns: 1_767_323_045 * SECOND }
     let zero = std.time.Timestamp { ns: 0 }

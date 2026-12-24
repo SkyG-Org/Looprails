@@ -1,0 +1,51 @@
+namespace looprail.run.operator
+
+test "instead names the tool for a command" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("git log -3 --oneline", ["git_log for git log"]),
+        ("git -C /w status", ["git_status for git status"]),
+        ("cd /w && git diff HEAD~1 | head -50", ["git_diff for git diff", "fs_read for head"]),
+        ("git show abc; git blame main.go", ["git_show for git show", "git_blame for git blame"]),
+        ("git ls-files; git branch -a; git worktree list; git grep foo", ["git_ls_files", "git_branches", "git_worktrees", "git_grep for git grep"]),
+        ("rg -n needle src", ["fs_grep for rg"]),
+        ("grep -rn needle .", ["fs_grep for grep"]),
+        ("find . -name '*.go'", ["fs_glob for find"]),
+        ("fd go", ["fs_glob for fd"]),
+        ("ls -la /tmp", ["fs_tree for ls"]),
+        ("tree -L 2", ["fs_tree for tree"]),
+        ("cat a.txt", ["fs_read for cat"]),
+        ("sed -n '1,20p' a.txt", ["fs_read for sed"]),
+        ("tail -n 100 /var/log/x", ["fs_read for tail"]),
+        ("stat a.txt", ["fs_stat for stat"]),
+        ("ps aux | grep looprail", ["os_processes for ps", "fs_grep for grep"]),
+        ("pgrep -f looprail", ["os_processes for pgrep"]),
+        ("df -h; free -m; uptime", ["os_resources for df", "os_resources for free", "os_resources for uptime"]),
+        ("which go", ["os_which for which"]),
+        ("command -v go", ["os_which for command"]),
+        ("env | sort", ["os_env_names for env"]),
+        ("FOO=1 printenv HOME", ["os_env_names for printenv"]),
+        ("/usr/bin/git status", ["git_status for git status"]),
+    ]
+    for (command, want) in cases {
+        let got = instead(looprail.agent.harness.RefusedCall { kind: "execute", command: command.clone() })
+        for w in want {
+            assert got.contains(w)
+        }
+        assert got.contains("operator_request_command")
+    }
+}
+
+test "instead of anything else" {
+    for command in ["make test", "go test ./...", "git push", "rm -rf /", ""] {
+        assert instead(looprail.agent.harness.RefusedCall { kind: "execute", command: command.clone() }) == GENERAL_INSTEAD
+    }
+    for want in ["fs_read", "fs_grep", "fs_glob", "fs_tree", "git_log", "os_processes", "operator_request_command", TOOLS_SERVER_NAME] {
+        assert GENERAL_INSTEAD.contains(want)
+    }
+    let write = instead(looprail.agent.harness.RefusedCall { kind: "edit", tool: "writing /w/x" })
+    assert write.contains("notes_write") && write.contains("status_post")
+    assert WRITE_INSTEAD.contains(TOOLS_SERVER_NAME)
+    for kind in ["other", "none", "switch_mode"] {
+        assert instead(looprail.agent.harness.RefusedCall { kind: kind.clone() }) == ""
+    }
+}

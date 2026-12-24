@@ -126,6 +126,45 @@ test "temp names end in tmp" {
     }
 }
 
+test "create_temp_in writes aside in its folder at 0600" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let temp = create_temp_in(tmp.path(), "write", std.bytes.of_str("x"), 0)?
+        assert dir_of(temp) == std.path.normalize(tmp.path())
+        assert base_of(temp).starts_with(".write.") && temp.ends_with(".tmp")
+        assert mode_of(temp)? == S_IFREG | 0o600
+    }
+}
+
+test "mkdir_all follows a link to a folder, and refuses a file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let real = tmp.join("real")?
+        std.sys.Fs.make_dir_all(real)?
+        let link = tmp.join("link")?
+        std.sys.Fs.symlink(real, link)?
+        // 300 folders deep, made with no recursion.
+        let deep = link.clone()
+        for _i in 0..300 {
+            deep = std.path.join(deep, "d")
+        }
+        mkdir_all("$deep/", 0o755)?
+        assert mode_of(deep)? == S_IFDIR | 0o755
+        mkdir_all(link, 0o755)?
+        let file = tmp.join("file")?
+        std.sys.write_text(file, "")?
+        let refused = try {
+            mkdir_all(std.path.join(file, "x"), 0o755)?
+            ""
+        } catch {
+            Failed { op, path, reason, .. } => "$op $path: $reason",
+        }
+        assert refused == "mkdir $file: not a directory"
+    }
+}
+
 /// 2026-01-02 00:00:00 UTC, a time in the past to set as a file's time.
 const OLD_NS: i64 = 1_767_312_000_000_000_000
 

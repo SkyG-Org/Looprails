@@ -1,0 +1,168 @@
+namespace looprail.run.operator
+
+/// The folder of the commands the operator asked a person to run.
+const COMMANDS_DIR: str = "commands"
+
+/// A command that waits for a person's answer.
+pub const COMMAND_ASKED: str = "asked"
+/// A command that runs.
+pub const COMMAND_RUNNING: str = "running"
+/// A command that ran to its end or was killed, as exit and error say.
+pub const COMMAND_RAN: str = "ran"
+/// A command a person declined, which ran nothing.
+pub const COMMAND_DECLINED: str = "declined"
+/// A command whose question closed with no answer, as when the run ended,
+/// or that no one could be asked: it ran nothing.
+pub const COMMAND_CLOSED: str = "closed"
+
+/// A command the operator asked a person to run, as commands/<n>.json holds
+/// it: what it asked, and what came of it. The tool server writes it asked;
+/// the run's process writes the rest. Times are RFC 3339.
+@derive(std.Json, std.Eq)
+pub struct Command {
+    /// Its number.
+    pub n: i64 = 0
+    /// The turn that asked.
+    pub turn: i64 = 0
+    /// The command.
+    pub command: str = ""
+    /// Where it runs.
+    pub cwd: str = ""
+    /// Why the operator asks.
+    pub why: str = ""
+    /// When it asked.
+    pub asked: str = looprail.protocol.events.ZERO_TIME
+    /// One of the COMMAND_ states.
+    pub state: str = ""
+    /// The command that ran: the person's own for run_edited.
+    @std.Json(omit_empty) pub ran: str = ""
+    /// Some(true) when a person edited it.
+    @std.Json(omit_empty) pub edited: Option<bool> = .None
+    /// Its exit code, None when it did not exit by itself.
+    @std.Json(omit_empty) pub exit: Option<i64> = .None
+    /// What kept it from running or ended it.
+    @std.Json(omit_empty) pub error: str = ""
+    /// Why a closed one ran nothing.
+    @std.Json(omit_empty) pub closed: str = ""
+    /// When it ended.
+    @std.Json(omit_empty) pub ended: Option<str> = .None
+    /// The size of its output, before cut cut it; None is Go's 0.
+    @std.Json(omit_empty) pub bytes: Option<i64> = .None
+    /// Some(true) when its output was cut.
+    @std.Json(omit_empty) pub cut: Option<bool> = .None
+}
+
+/// Says the command reached its end: it ran, or never will.
+pub fn Command.done(c: Command) -> bool {
+    c.state == COMMAND_RAN || c.state == COMMAND_DECLINED || c.state == COMMAND_CLOSED
+}
+
+/// One line on what came of the command.
+pub fn Command.outcome(c: Command) -> str {
+    if c.state == COMMAND_ASKED {
+        return "waiting for a person's answer"
+    }
+    if c.state == COMMAND_RUNNING {
+        return "running"
+    }
+    if c.state == COMMAND_DECLINED {
+        return "a person declined it; nothing ran"
+    }
+    if c.state == COMMAND_CLOSED {
+        return "nothing ran: ${c.closed}"
+    }
+    let what = if c.edited == .Some(true) { "ran as a person edited it" } else { "ran" }
+    if c.exit is .Some(code) {
+        if !c.error.is_empty() {
+            return "$what, exit $code: ${c.error}"
+        }
+        return "$what, exit $code"
+    }
+    "$what: ${c.error}"
+}
+
+/// c with hide applied to its text, and in what it runs a hidden secret
+/// made ${<NAME>}.
+fn Command.hidden(c: Command, hide: Hide) -> Command {
+    let out = c.clone()
+    out.command = plain_referenced(hide.apply(c.command))
+    out.ran = plain_referenced(hide.apply(c.ran))
+    out.cwd = hide.apply(c.cwd)
+    out.why = hide.apply(c.why)
+    out.error = hide.apply(c.error)
+    out.closed = hide.apply(c.closed)
+    out
+}
+
+/// The path of commands/<n>.json.
+pub fn Folder.command_path(f: Folder, n: i64) -> str {
+    join(f.root, "$COMMANDS_DIR/$n.json")
+}
+
+/// The path of commands/<n>.log, the output of command n, its secrets
+/// hidden.
+pub fn Folder.command_output_path(f: Folder, n: i64) -> str {
+    join(f.root, "$COMMANDS_DIR/$n.log")
+}
+
+/// Writes c, asked, to the next commands/<n>.json, numbered from 1, and
+/// returns it with its number. Its secrets are hidden, and in its command a
+/// hidden secret becomes ${<NAME>}, as in a fix step, so it reads the secret
+/// from the environment it runs in.
+pub fn Folder.write_command(f: Folder, c: Command) -> Command needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    if looprail.text.trim_space(c.command).is_empty() {
+        fail plain("a command to run is needed")
+    }
+    let dir = f.mkdir(COMMANDS_DIR)?
+    let made = try allocate(dir, Numbered { suffix: ".json" }) { path =>
+        let opened = try std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)
+        match move opened {
+            .Ok(fd) => {
+                let closed = try std.sys.Fs.close(move fd)
+                match closed {
+                    .Ok(_c) => Claimed.Done,
+                    .Err(e) => Claimed.Failed { error: io_failed("close", path, e) },
+                }
+            }
+            .Err(e) => if e.kind is .Exists { Claimed.Taken } else { Claimed.Failed { error: io_failed("open", path, e) } },
+        }
+    }
+    let n = match move made {
+        .Ok(n) => n,
+        .Err(e) => fail wrapped("command", e),
+    }
+    let asked = c.clone()
+    asked.n = n
+    asked.state = COMMAND_ASKED
+    if is_zero_time(asked.asked) {
+        asked.asked = now_text()
+    }
+    f.update_command(asked)?
+    asked.hidden(f.hide)
+}
+
+/// Replaces commands/<n>.json with c, its secrets hidden.
+pub fn Folder.update_command(f: Folder, c: Command) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let text = std.json.encode_pretty_with(c.hidden(f.hide), std.json.PrettyOptions { indent: 2 })
+    replace(f.command_path(c.n), std.bytes.of_str("$text\n"))?
+}
+
+/// Reads commands/<n>.json.
+pub fn Folder.read_command(f: Folder, n: i64) -> Command needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(f.command_path(n))
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => fail wrapped("no command $n was asked", e),
+    }
+    let decoded: Result<Command, std.json.Bad> = try std.json.decode<Command>(text)
+    match move decoded {
+        .Ok(c) => c,
+        .Err(e) => fail plain("command $n: ${e.format()}"),
+    }
+}
+
+/// Writes the output of command n, its secrets already hidden, to
+/// commands/<n>.log.
+pub fn Folder.write_command_output(f: Folder, n: i64, text: str) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    replace(f.command_output_path(n), std.bytes.of_str(text))?
+}
