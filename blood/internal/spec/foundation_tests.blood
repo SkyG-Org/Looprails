@@ -15,6 +15,8 @@ priv fn allowed(rest: str) -> bool {
         "looprail.agent.harness.", "looprail.askhuman.", "looprail.memo.", "looprail.systemone.",
         "looprail.lrp.", "looprail.bgtask.", "looprail.jq.", "looprail.scripting.",
         "looprail.spec.tomldoc.", "looprail.scriptworker.",
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        "looprail.gostd.",
     ] {
         if rest.starts_with(p) {
             return true

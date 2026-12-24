@@ -417,23 +417,20 @@ test "an append leaves the list it was given" {
 
 /// Go's TestStateFromAChildsOutputs: a step may take each entry of a list a
 /// looprail it runs hands back from its state, and knows the fields of its
-/// items. The parent loads, its looprail not loaded yet, and its checks hold
-/// with the child's [outputs] as batch B8's load_runs gives them.
+/// items.
 test "a list from a looprail's state knows its items" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
         let child_text = STATE_FILE.replace("name = \"check-fix\"", "name = \"child\"")
         let parent_text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"parent\"\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n\n[[step.use]]\nkind = \"shell\"\ndescription = \"Uses it.\"\nneeds = [\"child\"]\nfor_each = \"{{ steps.child.outputs.errors }}\"\nrun = [\"echo {{ each.message }}\"]\n"
-        let child = parse_at(child_text, dir, false)?
-        let _ = parse_at(parent_text, dir, false)?
-        let children = Map.new<str, File>()
-        children.insert("child", child)
-        let (_, errs) = b4_check_with(parent_text, false, children, dir)
-        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
-        let (_, bad) = b4_check_with(parent_text.replace("each.message", "each.nope"), false, children, dir)
-        let bad_text = Errors { items: bad }.text()
+        let dir = tmp.join("ok")?
+        write_run_files(dir, [("child.toml", child_text.clone()), ("parent.toml", parent_text.clone())])?
+        let r = load_with_runs(dir, "parent.toml")
+        std.test.assert_msg(r.is_ok(), run_errors(r))
+        let bad_dir = tmp.join("bad")?
+        write_run_files(bad_dir, [("child.toml", child_text), ("parent.toml", parent_text.replace("each.message", "each.nope"))])?
+        let bad_text = run_errors(load_with_runs(bad_dir, "parent.toml"))
         std.test.assert_msg(bad_text.contains("the items have no field \"nope\" (they have file, message)"), bad_text)
     }
 }
@@ -644,17 +641,12 @@ from = "{{ steps.check.outputs.count }}"
 
 /// Go's TestStateUpdateOnALooprailStep: a looprail step's state_update takes
 /// the outputs of the looprail it runs. Before that looprail loads, its
-/// updates are listed unchecked; with the looprail loaded, as batch B8's
-/// load_runs loads it and Go's childRefs checks again, its outputs are
-/// checked.
+/// updates are listed unchecked; once load_runs has loaded it, its outputs
+/// are checked, as Go's childRefs checks them again.
 test "a looprail step's state_update takes its looprail's outputs" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
-        let child = parse_at(FAILURES_CHILD, dir, false)?
-        let children = Map.new<str, File>()
-        children.insert("child", child)
         let c = current()
         let head = "[metadata]\nspec_version = \"${c.major}.${c.minor}.${c.patch}\"\nname = \"parent\"\n\n[state.failures]\ndescription = \"The checks that failed.\"\nschema = {\n  type = \"array\",\n  items = { type = \"object\", required = [\"name\"], properties = { name = { type = \"string\" } } }\n}\n\n[state.count]\ndescription = \"How many failed.\"\nschema = { type = \"integer\" }\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the checks.\"\nlooprail = \"child.toml\"\nstate_update = "
         let want: Vec<StateUpdate> = [
@@ -663,19 +655,28 @@ test "a looprail step's state_update takes its looprail's outputs" {
             StateUpdate { op: STATE_APPEND, state: "failures", output: "failures", field: "step.child.state_update.append[0].failures" },
         ]
         let loads = "$head{ set = { failures = \"{{ outputs.failures }}\", count = \"{{ outputs.count }}\" }, append = [{ failures = \"{{ outputs.failures }}\" }] }\n"
-        let unloaded = parse_at(loads, dir, false)?
+        let unloaded = parse_at(loads, tmp.path(), false)?
         assert unloaded.steps[0].updates == want
-        let (loaded, lerrs) = b4_check_with(loads, false, children, dir)
-        std.test.assert_msg(lerrs.is_empty(), Errors { items: lerrs }.text())
+        let dir = tmp.join("loads")?
+        write_run_files(dir, [("child.toml", FAILURES_CHILD), ("parent.toml", loads)])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(loaded) = r else { std.test.fail_msg(run_errors(r)); return }
         assert loaded.steps[0].updates == want
         let cases: Vec<(str, str, str, str, str)> = [
             ("no such output", "{ set = { failures = \"{{ outputs.nope }}\" } }", "step.child.state_update.set.failures", "no-such-output", "step \"child\" has no output \"nope\" (it has count, failures)"),
             ("another type", "{ set = { count = \"{{ outputs.failures }}\" } }", "step.child.state_update.set.count", "state-update-type", "outputs.failures is an array, and state count is a whole number"),
             ("a scalar to items", "{ append = [{ failures = \"{{ outputs.count }}\" }] }", "step.child.state_update.append[0].failures", "state-update-append-items", "outputs.count is a whole number"),
         ]
-        for k in cases {
-            let (_, errs) = b4_check_with("$head${k.1}\n", false, children, dir)
-            std.test.assert_msg(b4_has(errs, k.2, k.3, k.4), "${k.0}: errors\n${Errors { items: errs }.text()}\nwant ${k.2} (${k.3}): ${k.4}")
+        for k in 0..cases.len() {
+            let tc = cases[k].clone()
+            let case_dir = tmp.join("case-$k")?
+            write_run_files(case_dir, [("child.toml", FAILURES_CHILD), ("parent.toml", "$head${tc.1}\n")])?
+            let got = load_with_runs(case_dir, "parent.toml")
+            let errs: Vec<FieldError> = match got {
+                .Ok(_) => [],
+                .Err(e) => e.items.clone(),
+            }
+            std.test.assert_msg(b4_has(errs, tc.2, tc.3, tc.4), "${tc.0}: errors\n${Errors { items: errs }.text()}\nwant ${tc.2} (${tc.3}): ${tc.4}")
         }
     }
 }

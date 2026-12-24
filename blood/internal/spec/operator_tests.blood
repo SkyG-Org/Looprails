@@ -1,11 +1,7 @@
 namespace looprail.spec
 
 // The tests of [operator], ported from Go's operator_test.go. A duration is
-// in nanoseconds. An assertion that needs what a later batch fills, such as
-// the checks of an agent, runs once batch_ported names that batch.
-// TestAChildLooprailWithAnOperatorLoads and
-// TestSetCannotChangeTheOperatorsAgent test load_runs and --set, which batch
-// B8 ports with them.
+// in nanoseconds.
 
 /// A file with the shell step s, Go's opTop.
 priv const OP_TOP: str = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n"
@@ -64,16 +60,14 @@ test "status_every needs spec 1.1.2" {
     provide { std.sys.Host, GoCheck } {
         let without = parse_at(versioned_text("1.1.1", "$SHELL_S$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), ".", false)
         std.test.assert_msg(without.is_ok(), "1.1.1 without status_every: ${errors_text(without)}")
-        if batch_ported("B8") {
-            let errs = errors_of(parse_at(versioned_text("1.1.1", "$SHELL_S${op_status("5m")}"), ".", false))
-            let since: Vec<FieldError> = []
-            for e in errs {
-                if e.rule == "spec-since" {
-                    since.push(e.clone())
-                }
+        let errs = errors_of(parse_at(versioned_text("1.1.1", "$SHELL_S${op_status("5m")}"), ".", false))
+        let since: Vec<FieldError> = []
+        for e in errs {
+            if e.rule == "spec-since" {
+                since.push(e.clone())
             }
-            assert since.len() == 1 && since[0].field == "operator.status_every"
         }
+        assert since.len() == 1 && since[0].field == "operator.status_every"
     }
 }
 
@@ -100,33 +94,30 @@ test "the operator's fields load, its brief with them" {
 test "operator rules" {
     provide { std.sys.Host, GoCheck } {
         let agent = "agent = { name = \"watcher\" }\n"
-        let cases: Vec<(str, str, str, str, str)> = [
-            ("no agent", "stuck_after = \"30m\"\n", "operator.agent", "operator-agent-required", "B3"),
-            ("agent with no name", "agent = {}\n", "operator.agent.name", "agent-name-required", "B5"),
-            ("an inline command", "agent = { command = [\"x\"], model = \"opus\" }\n", "operator.agent.command", "agent-field-removed", "B5"),
-            ("an inline model", "agent = { command = [\"x\"], model = \"opus\" }\n", "operator.agent.model", "agent-field-removed", "B5"),
-            ("no such named agent", "agent = { name = \"nobody\" }\n", "operator.agent.name", "agent-name-missing", "B5"),
-            ("lifetime on the agent", "agent = { name = \"watcher\", lifetime = \"run\" }\n", "operator.agent.lifetime", "agent-lifetime-on-step", "B5"),
-            ("an inline provider", "agent = { provider = \"claude\" }\n", "operator.agent.provider", "agent-field-removed", "B5"),
-            ("missing brief", "${agent}brief = \"nope.md\"\n", "operator.brief", "brief-read", "B3"),
-            ("zero wait", "${agent}stuck_after = \"0s\"\n", "operator.stuck_after", "operator-stuck-after", "B3"),
-            ("unlimited wait", "${agent}stuck_after = \"unlimited\"\n", "operator.stuck_after", "operator-stuck-after", "B3"),
-            ("not a duration", "${agent}stuck_after = \"soon\"\n", "operator.stuck_after", "operator-stuck-after", "B3"),
-            ("zero status", "${agent}status_every = \"0s\"\n", "operator.status_every", "operator-status-every", "B3"),
-            ("status not a duration", "${agent}status_every = \"soon\"\n", "operator.status_every", "operator-status-every", "B3"),
-            ("unlimited status", "${agent}status_every = \"unlimited\"\n", "operator.status_every", "operator-status-every", "B3"),
-            ("status of the wrong type", "${agent}status_every = 10\n", "operator.status_every", "toml-type", "B3"),
-            ("turn below 1", "$agent[operator.budget]\nmax_turn_seconds = 0\n", "operator.budget.max_turn_seconds", "operator-budget-low", "B3"),
-            ("tokens below 1", "$agent[operator.budget]\nmax_tokens_per_investigation = -1\n", "operator.budget.max_tokens_per_investigation", "operator-budget-low", "B3"),
-            ("a fraction", "$agent[operator.budget]\nmax_turn_seconds = 1.5\n", "operator.budget.max_turn_seconds", "whole-number", "B3"),
-            ("unknown field", "${agent}tiers = 2\n", "operator.tiers", "unknown-field", "B3"),
-            ("unknown budget field", "$agent[operator.budget]\nmax_notes = 2\n", "operator.budget.max_notes", "unknown-field", "B3"),
+        let cases: Vec<(str, str, str, str)> = [
+            ("no agent", "stuck_after = \"30m\"\n", "operator.agent", "operator-agent-required"),
+            ("agent with no name", "agent = {}\n", "operator.agent.name", "agent-name-required"),
+            ("an inline command", "agent = { command = [\"x\"], model = \"opus\" }\n", "operator.agent.command", "agent-field-removed"),
+            ("an inline model", "agent = { command = [\"x\"], model = \"opus\" }\n", "operator.agent.model", "agent-field-removed"),
+            ("no such named agent", "agent = { name = \"nobody\" }\n", "operator.agent.name", "agent-name-missing"),
+            ("lifetime on the agent", "agent = { name = \"watcher\", lifetime = \"run\" }\n", "operator.agent.lifetime", "agent-lifetime-on-step"),
+            ("an inline provider", "agent = { provider = \"claude\" }\n", "operator.agent.provider", "agent-field-removed"),
+            ("missing brief", "${agent}brief = \"nope.md\"\n", "operator.brief", "brief-read"),
+            ("zero wait", "${agent}stuck_after = \"0s\"\n", "operator.stuck_after", "operator-stuck-after"),
+            ("unlimited wait", "${agent}stuck_after = \"unlimited\"\n", "operator.stuck_after", "operator-stuck-after"),
+            ("not a duration", "${agent}stuck_after = \"soon\"\n", "operator.stuck_after", "operator-stuck-after"),
+            ("zero status", "${agent}status_every = \"0s\"\n", "operator.status_every", "operator-status-every"),
+            ("status not a duration", "${agent}status_every = \"soon\"\n", "operator.status_every", "operator-status-every"),
+            ("unlimited status", "${agent}status_every = \"unlimited\"\n", "operator.status_every", "operator-status-every"),
+            ("status of the wrong type", "${agent}status_every = 10\n", "operator.status_every", "toml-type"),
+            ("turn below 1", "$agent[operator.budget]\nmax_turn_seconds = 0\n", "operator.budget.max_turn_seconds", "operator-budget-low"),
+            ("tokens below 1", "$agent[operator.budget]\nmax_tokens_per_investigation = -1\n", "operator.budget.max_tokens_per_investigation", "operator-budget-low"),
+            ("a fraction", "$agent[operator.budget]\nmax_turn_seconds = 1.5\n", "operator.budget.max_turn_seconds", "whole-number"),
+            ("unknown field", "${agent}tiers = 2\n", "operator.tiers", "unknown-field"),
+            ("unknown budget field", "$agent[operator.budget]\nmax_notes = 2\n", "operator.budget.max_notes", "unknown-field"),
         ]
         let wrong: Vec<str> = []
         for c in cases {
-            if !batch_ported(c.4) {
-                continue
-            }
             let errs = errors_of(parse_at("$OP_TOP\n[operator]\n${c.1}$WATCHER", ".", false))
             if !holds_error(errs, c.2, c.3) {
                 wrong.push("${c.0}: ${Errors { items: errs }.text()}, want ${c.2} from ${c.3}")
@@ -143,10 +134,8 @@ test "a named agent the operator names is used" {
     provide { std.sys.Host, GoCheck } {
         let used = parse_at("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n", ".", false)
         std.test.assert_msg(used.is_ok(), errors_text(used))
-        if batch_ported("B5") {
-            let unused = errors_text(parse_at("$OP_TOP$WATCHER", ".", false))
-            std.test.assert_msg(unused.contains("no step names the agent \"watcher\""), "an agent nothing names: $unused")
-        }
+        let unused = errors_text(parse_at("$OP_TOP$WATCHER", ".", false))
+        std.test.assert_msg(unused.contains("no step names the agent \"watcher\""), "an agent nothing names: $unused")
     }
 }
 
@@ -165,5 +154,55 @@ test "a brief that is no regular file breaks brief-read" {
             let errs = errors_of(parse_at("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\nbrief = \"$brief\"\n", dir, false))
             std.test.assert_msg(errs.len() == 1 && errs[0].field == "operator.brief" && errs[0].rule == "brief-read", "$brief: ${Errors { items: errs }.text()}")
         }
+    }
+}
+
+/// Go's TestAChildLooprailWithAnOperatorLoads: a looprail a file runs may
+/// have an operator of its own, which is the child's alone.
+test "a child looprail with an operator loads" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-op")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [
+            ("parent.toml", "$OP_TOP\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n"),
+            ("child.toml", "[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n$SHELL_S$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"),
+        ])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        let .Some(c) = f.step_index("c") else { std.test.fail_msg("no step c"); return }
+        let .Some(child) = f.steps[c].child else { std.test.fail_msg("step c has no child"); return }
+        std.test.assert_msg(f.operator.is_none() && child.view().operator.is_some(), "the parent's operator or the child's")
+    }
+}
+
+/// Go's TestSetCannotChangeTheOperatorsAgent: no --set names the operator,
+/// whose named agent --set @<agent> changes.
+test "a --set cannot change the operator's agent" {
+    provide { std.sys.Host, GoCheck } {
+        let bad: Vec<str> = []
+        for text in ["model=haiku", "command=codex-acp", "model=haiku,command=codex-acp", "idle_limit=10m", "env.TOKEN=x"] {
+            let r = try parse_set(OPERATOR_SET, text)
+            match r {
+                .Ok(_) => bad.push("$text: parsed"),
+                .Err(e) => if !e.text.contains("--set @<agent>") { bad.push("$text: ${e.text}") },
+            }
+        }
+        let f = parse(std.bytes.of_str("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), Source { dir: "." })?
+        let op = Sets {}
+        op.items.insert(OPERATOR_SET.clone(), AgentSet { model: .Some("haiku") })
+        let r = try f.apply_sets(op)
+        match r {
+            .Ok(_) => bad.push("a set of the operator applied"),
+            .Err(e) => if !e.text.contains("--set @<agent>") { bad.push("a set of the operator: ${e.text}") },
+        }
+        let set = parse_set("@watcher", "model=haiku")?
+        let sets = Sets {}
+        sets.add("@watcher", set)
+        f.apply_sets(sets)?
+        let .Some(o) = f.operator else { std.test.fail_msg("no operator"); return }
+        let .Some(a) = o.agent else { std.test.fail_msg("no operator agent"); return }
+        std.test.assert_msg(a.name == "watcher", "the operator's agent is ${a.name}")
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
     }
 }

@@ -1,8 +1,34 @@
 namespace looprail.spec
 
-// Batch B8 fills this file: Go's validator.since, from since.go.
+// Go's validator.since, from since.go: the check of each field and kind a
+// file uses against the spec_version it declares. It reads the table of
+// Options.since, as Go's reads SinceTable.
 
 /// Checks every field and kind a file uses against the spec_version it
-/// declares, Go's validator.since. Batch B8 fills it.
+/// declares, Go's validator.since: each that entered the format in a higher
+/// version breaks spec-since. A spec_version that does not parse is the
+/// check of [metadata]'s, and is passed over here.
 fn Validator.since(mut v: Validator, f: File) {
+    let parsed = try parse_version(f.spec_version)
+    let .Ok(declared) = parsed else { return }
+    for u in f.fields {
+        v.since_place(u.field, "", u.place, declared)
+    }
+    for s in f.steps {
+        if kind_fields(s.kind).is_some() {
+            v.since_place("${s.field}.kind", "the kind ${s.kind} ", kind_place(s.kind), declared)
+        }
+    }
+}
+
+/// Adds spec-since at field when the place entered the format in a version
+/// higher than declared. what names a kind in the message, or is "".
+priv fn Validator.since_place(mut v: Validator, field: str, what: str, place: str, declared: looprail.lrp.Version) {
+    let .Some(s) = v.options.since.get_cloned(place) else { return }
+    let read = try parse_version(s.version)
+    let .Ok(need) = read else { return }
+    if need.compare(declared) > 0 {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(what.clone()), .Text(need.text()), .Text(declared.text())]
+        v.add(field, RULE_SPEC_SINCE, args)
+    }
 }

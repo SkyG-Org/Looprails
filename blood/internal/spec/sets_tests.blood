@@ -1,0 +1,311 @@
+namespace looprail.spec
+
+// The tests of Go's sets_test.go: what --set and --set-file parse to, and
+// what apply_sets changes.
+
+/// What parse_set gives, or its error's text.
+priv fn set_of(step: str, text: str) -> Result<AgentSet, str> {
+    let r = try parse_set(step, text)
+    match r {
+        .Ok(a) => .Ok(a),
+        .Err(e) => .Err(e.text),
+    }
+}
+
+/// A map of the pairs.
+priv fn set_map(pairs: [(str, str)]) -> Map<str, str> {
+    let m = Map.new<str, str>()
+    for p in pairs {
+        m.insert(p.0.clone(), p.1.clone())
+    }
+    m
+}
+
+/// Go's TestParseSet.
+test "a --set parses to what it changes" {
+    let ok: Vec<(str, str, AgentSet)> = [
+        ("code", "idle_limit=10m", AgentSet { idle_limit: .Some("10m") }),
+        ("*", "idle_limit=unlimited", AgentSet { idle_limit: .Some("unlimited") }),
+        ("code", "env.TOKEN=a,b", AgentSet { env: .Some(set_map([("TOKEN", "a,b")])) }),
+        ("@coder", "model=opus", AgentSet { model: .Some("opus") }),
+        ("@coder", "command=codex-acp,model=gpt-5.5,llm=1", AgentSet { command: .Some(["codex-acp"]), model: .Some("gpt-5.5"), llm: .Some(1) }),
+        ("@coder", "command=[\"my agent\", \"a,b\"],model=opus", AgentSet { model: .Some("opus"), command: .Some(["my agent", "a,b"]) }),
+        ("@coder", "llm=+007,config.a=x=y,command=a  b,provider=", AgentSet { llm: .Some(7), config: .Some(set_map([("a", "x=y")])), command: .Some(["a", "b"]), provider: .Some("") }),
+        ("@coder", "command=[\"a]\", \"b\\\\\"],model=m", AgentSet { command: .Some(["a]", "b\\"]), model: .Some("m") }),
+        ("code", "idle_limit=1h,env.X=a=b,c", AgentSet { idle_limit: .Some("1h"), env: .Some(set_map([("X", "a=b,c")])) }),
+    ]
+    let bad: Vec<(str, str, str)> = [
+        ("@coder", "command=[]", "command is empty"),
+        ("@coder", "model=a,model=b", "model is given twice"),
+        ("", "model=opus", "name a step"),
+        ("code", "opus", "write it as idle_limit=<limit> or env.<NAME>=<value>"),
+        ("code", "temperature=1", "\"temperature\" is not a key; use idle_limit or env.<NAME>"),
+        ("code", "model=opus", "a step has no model: the named agent it uses holds it; set it with --set @<agent>"),
+        ("*", "model=opus", "--set @<agent>"),
+        ("code", "command=codex-acp", "a step has no command: the named agent it uses holds it; set it with --set @<agent>"),
+        ("code", "idle_limit=10m,model=opus", "--set @<agent>"),
+        (OPERATOR_SET, "model=opus", "the operator runs on a named agent; set its model, provider or command with --set @<agent>"),
+        (OPERATOR_SET, "command=codex-acp", "--set @<agent>"),
+        (OPERATOR_SET, "idle_limit=10m", "--set @<agent>"),
+        ("code", "idle_limit=soon", "\"soon\" is not a duration such as 30m or 2h, or unlimited"),
+        ("code", "idle_limit=0s", "is not a duration"),
+        ("code", "idle_limit=1h,idle_limit=2h", "idle_limit is given twice"),
+        // More than Go's table holds: what parse_agent_set and parse_command refuse.
+        ("@coder", "llm=-1", "llm is \"-1\"; give the index of an llm row, from 0"),
+        ("@coder", "llm=9223372036854775808", "give the index of an llm row"),
+        ("@coder", "config.a=1,config.a=2", "config.a is given twice"),
+        ("@coder", "command=a,command=b", "command is given twice"),
+        ("@coder", "command=[\"a\"]x", "command: a comma must follow the array"),
+        ("@coder", "command=[\"a\"", "command is not a JSON array of strings"),
+        ("@coder", "command=[\"a\", 1]", "command is not a JSON array of strings"),
+        ("@coder", "command=[null]", "command holds an empty argument"),
+        ("@coder", "command=  ,model=x", "command is empty"),
+        ("@coder", "model=x,", "write it as model=<model>"),
+    ]
+    let wrong: Vec<str> = []
+    for c in ok {
+        match set_of(c.0, c.1) {
+            .Ok(a) => if a != c.2 { wrong.push("${c.0} ${c.1}: another set") },
+            .Err(e) => wrong.push("${c.0} ${c.1}: $e"),
+        }
+    }
+    for c in bad {
+        match set_of(c.0, c.1) {
+            .Ok(_) => wrong.push("${c.0} ${c.1}: parsed"),
+            .Err(e) => if !e.contains(c.2) || !e.starts_with("--set ${c.0} ${c.1}: ") { wrong.push("${c.0} ${c.1}: $e, want ${c.2}") },
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+/// A --set walks its text once: a text of 300,000 options parses at once,
+/// where taking the rest of the text for each key, as Go's strings.Cut
+/// does, and copying the options for each, as Go's mergeEnv does, grow
+/// with the square of their number.
+test "a --set of many options parses in one pass" {
+    let parts: Vec<str> = []
+    for k in 0..300_000 {
+        parts.push("config.k$k=v")
+    }
+    let a = parse_set("@coder", std.text.join(parts, ","))?
+    let config = a.config ?? Map.new<str, str>()
+    std.test.assert_msg(config.len() == 300_000 && config.get_cloned("k299999") == .Some("v"), "${config.len()} options")
+}
+
+/// Go's TestParseSetFile.
+test "a --set-file parses to the sets of each step" {
+    let text = "{\n\t\t\"*\": [\"env.TOKEN=star\", \"env.TOKEN=star-again,with a comma\"],\n\t\t\"code\": [\"idle_limit=10m\", \"env.URL=http://relay/u/a,b\"],\n\t\t\"@coder\": [\"llm=1\", \"model=opus,command=[\\\"my agent\\\"]\"],\n\t\t\"none\": []\n\t}"
+    let got = try parse_set_file(std.bytes.of_str(text))
+    let want = Sets {}
+    want.items.insert("*", AgentSet { env: .Some(set_map([("TOKEN", "star-again,with a comma")])) })
+    want.items.insert("code", AgentSet { idle_limit: .Some("10m"), env: .Some(set_map([("URL", "http://relay/u/a,b")])) })
+    want.items.insert("@coder", AgentSet { llm: .Some(1), model: .Some("opus"), command: .Some(["my agent"]) })
+    match got {
+        .Ok(s) => {
+            assert s.items.len() == 3
+            for k in want.items.keys_view() {
+                std.test.assert_msg(s.items.get_cloned(k) == want.items.get_cloned(k), "the set of $k")
+            }
+        }
+        .Err(e) => std.test.fail_msg(e.text),
+    }
+    let bad: Vec<(str, str)> = [
+        ("{\"code\": [\"env.SECRET-VALUE\"]", "not JSON, at byte"),
+        ("{\"code\": \"env.A=SECRET-VALUE\"}", "write it as a JSON object of a step to a list of its settings"),
+        ("[\"env.A=SECRET-VALUE\"]", "write it as a JSON object"),
+        ("{\"code\": [\"env.A=x\"]} SECRET-VALUE", "not JSON, at byte"),
+        ("{\"code\": [\"env.PATH=SECRET-VALUE\"]}", "--set code env.PATH: PATH is reserved"),
+        ("{\"code\": [\"bogus=1,env.A=SECRET-VALUE\"]}", "\"bogus\" is not a key"),
+        ("{\"\": [\"idle_limit=1h\"]}", "name a step"),
+        ("{\"code\": [\"model=x\"]}", "--set @<agent>"),
+    ]
+    let wrong: Vec<str> = []
+    for c in bad {
+        let r = try parse_set_file(std.bytes.of_str(c.0))
+        match r {
+            .Ok(_) => wrong.push("${c.0}: parsed"),
+            .Err(e) => if !e.text.contains(c.1) || e.text.contains("SECRET-VALUE") { wrong.push("${c.0}: ${e.text}, want ${c.1}") },
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+/// The files of Go's setsFixture.
+priv fn sets_files() -> Vec<(str, str)> {
+    let parent = "[metadata]\nspec_version = \"1.0.0\"\nname = \"p\"\n[[step.code]]\nkind = \"agent\"\ndescription = \"Runs code.\"\nagent = { name = \"coder\" }\nbrief = \"brief.md\"\n\n[[step.review]]\nkind = \"agent-gate\"\ndescription = \"Runs review.\"\nagent = { name = \"reviewer\" }\nbrief = \"brief.md\"\naccept = \"ok\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n\n[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"child.toml\"\n[[step.run.override]]\nmatch = { label = \"needs-evidence\" }\nagent = { name = \"fast\" }\n\n[agents.coder]\nlifetime = \"run\"\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"opus\"\n\n[agents.reviewer]\nlifetime = \"step\"\n[[agents.reviewer.llm]]\nprovider = \"claude\"\nmodel = \"sonnet\"\n\n[agents.fast]\nlifetime = \"step\"\n[[agents.fast.llm]]\nprovider = \"codex\"\nmodel = \"gpt-5.5\"\n"
+    let child = "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n[[step.fix]]\nkind = \"agent\"\ndescription = \"Runs fix.\"\nagent = { name = \"fixer\" }\nbrief = \"brief.md\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n\n[agents.fixer]\nlifetime = \"step\"\n[[agents.fixer.llm]]\nprovider = \"claude\"\nmodel = \"haiku\"\n"
+    [("brief.md", "do it"), ("parent.toml", parent), ("child.toml", child)]
+}
+
+/// Go's setsFixture: a file of agent steps that runs one with one more.
+priv fn sets_fixture(tmp: std.r#test.TempDir, name: str) -> File needs { std.sys.Fs, looprail.scriptworker.Check, std.test.Asserts } fails { std.sys.IoError } {
+    let dir = tmp.join(name)?
+    write_run_files(dir, sets_files())?
+    let r = load_with_runs(dir, "parent.toml")
+    match r {
+        .Ok(f) => f,
+        .Err(e) => {
+            std.test.fail_msg(e.text())
+            File {}
+        }
+    }
+}
+
+/// The sets the pairs of a step and a --set parse to, added in turn.
+priv fn sets_from(pairs: [(str, str)]) -> Sets fails { SetError } {
+    let sets = Sets {}
+    for p in pairs {
+        let a = parse_set(p.0, p.1)?
+        sets.add(p.0, a)
+    }
+    sets
+}
+
+/// Step name of f.
+priv fn set_step(f: File, name: str) -> Step {
+    match f.step_index(name) {
+        .Some(i) => f.steps[i].clone(),
+        .None => Step {},
+    }
+}
+
+/// The looprail step name of f runs.
+priv fn set_child(f: File, name: str) -> File {
+    match set_step(f, name).child {
+        .Some(c) => c.view().to_owned(),
+        .None => File {},
+    }
+}
+
+priv const SET_MINUTES: i64 = 60_000_000_000
+
+/// Go's TestApplySets.
+test "apply_sets changes the agents of the steps the sets name" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-sets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = sets_fixture(tmp, "a")?
+        let sets = sets_from([("*", "idle_limit=5m"), ("code", "idle_limit=10m"), ("run/fix", "env.A=1"), ("@coder", "command=codex-acp,model=gpt-5.5"), ("@fixer", "model=fable")])?
+        f.apply_sets(sets)?
+        assert set_step(f, "code").idle_wait() == 10 * SET_MINUTES
+        assert set_step(f, "review").idle_wait() == 5 * SET_MINUTES
+        let child = set_child(f, "run")
+        assert (set_step(child, "fix").env ?? Map.new<str, str>()).get_cloned("A") == .Some("1")
+        let .Some(coder) = f.named_agent("coder") else { std.test.fail_msg("no coder"); return }
+        let row = coder.row(0)
+        std.test.assert_msg(row.model == "gpt-5.5" && row.command == .Some(["codex-acp"]), "the coder's row ${row.model}")
+        std.test.assert_eq("the coder's limit key", f.agent_limit_key(coder), "agent.codex-acp")
+        let .Some(fixer) = child.named_agent("fixer") else { std.test.fail_msg("no fixer"); return }
+        let frow = fixer.row(0)
+        assert frow.model == "fable" && frow.command.is_none()
+        let .Some(over) = set_step(f, "run").with_overrides(run_item([("label", "needs-evidence")])) else { std.test.fail_msg("no looprail"); return }
+        let fix = set_step(over, "fix")
+        assert run_agent(over, "fix") == "fast" && (fix.env ?? Map.new<str, str>()).get_cloned("A") == .Some("1")
+    }
+}
+
+/// Go's TestApplySetsIdleLimit.
+test "apply_sets sets idle_limit, unlimited too" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-sets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = sets_fixture(tmp, "a")?
+        let sets = sets_from([("*", "idle_limit=unlimited"), ("code", "idle_limit=10m")])?
+        assert set_step(f, "code").idle_wait() == looprail.bgtask.DEFAULT_IDLE_LIMIT
+        f.apply_sets(sets)?
+        assert set_step(f, "code").idle_wait() == 10 * SET_MINUTES
+        assert set_step(f, "review").idle_wait() == 0
+        let .Some(over) = set_step(f, "run").with_overrides(run_item([("label", "needs-evidence")])) else { std.test.fail_msg("no looprail"); return }
+        assert set_step(over, "fix").idle_wait() == 0
+    }
+}
+
+/// Go's TestApplySetsErrors.
+test "apply_sets refuses a step that is none or no agent step" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-sets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cases: Vec<(str, str)> = [
+            ("nope", "--set nope: no step is named \"nope\"; the agent steps are code, review, run/fix"),
+            ("s", "--set s: s is a shell step; only agent and agent-gate steps take --set"),
+            ("run", "--set run: run is a looprail step; name its steps as run/<step>; only agent and agent-gate steps take --set"),
+            ("run/s", "--set run/s: run/s is a shell step"),
+        ]
+        let wrong: Vec<str> = []
+        for k in 0..cases.len() {
+            let c = cases[k].clone()
+            let f = sets_fixture(tmp, "case-$k")?
+            let sets = Sets {}
+            sets.items.insert(c.0.clone(), AgentSet { idle_limit: .Some("1m") })
+            let r = try f.apply_sets(sets)
+            match r {
+                .Ok(_) => wrong.push("${c.0}: applied"),
+                .Err(e) => if !e.text.contains(c.1) { wrong.push("${c.0}: ${e.text}, want ${c.1}") },
+            }
+            if set_step(f, "code").idle_limit != "" {
+                wrong.push("${c.0}: a failed --set changed the file")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        let f = parse(std.bytes.of_str("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n"), Source { path: "test.toml", dir: "." })?
+        let all = Sets {}
+        all.items.insert(ALL_STEPS.clone(), AgentSet { idle_limit: .Some("1m") })
+        let r = try f.apply_sets(all)
+        match r {
+            .Ok(_) => std.test.fail_msg("* on a file with no agent applied"),
+            .Err(e) => std.test.assert_msg(e.text.contains("has no agent or agent-gate step"), e.text),
+        }
+    }
+}
+
+/// Go's TestApplySetsRefusesAModelAndACommandOnAStep.
+test "apply_sets refuses a model and a command on a step" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-sets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cases: Vec<(str, AgentSet)> = [
+            ("code", AgentSet { model: .Some("opus") }),
+            ("*", AgentSet { command: .Some(["codex-acp"]) }),
+            (OPERATOR_SET, AgentSet { model: .Some("opus") }),
+        ]
+        let wrong: Vec<str> = []
+        for k in 0..cases.len() {
+            let c = cases[k].clone()
+            let f = sets_fixture(tmp, "case-$k")?
+            let sets = Sets {}
+            sets.items.insert(c.0.clone(), c.1.clone())
+            let r = try f.apply_sets(sets)
+            match r {
+                .Ok(_) => wrong.push("${c.0}: applied"),
+                .Err(e) => if !e.text.contains("--set @<agent>") { wrong.push("${c.0}: ${e.text}") },
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A --set @<agent> reaches the copies of the agent the looprails a file
+/// runs inherit, as Go's reaches them through the pointer they share, and
+/// defined keeps the sets of the agents the file still has.
+test "apply_sets reaches the agents a looprail inherits" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-sets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let parent = "[metadata]\nspec_version = \"1.0.0\"\nname = \"p\"\n\n[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"child.toml\"\n\n[agents.coder]\nlifetime = \"step\"\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"opus\"\n[[agents.coder.llm]]\nprovider = \"codex\"\nmodel = \"gpt-5\"\n"
+        let child = "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n\n[[step.code]]\nkind = \"agent\"\ndescription = \"Codes.\"\nagent = { name = \"coder\" }\nbrief = \"brief.md\"\n"
+        write_run_files(dir, [("brief.md", "do it"), ("parent.toml", parent), ("child.toml", child)])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        let sets = sets_from([("@coder", "model=fable,llm=1"), ("@gone", "model=x")])?
+        let kept = f.defined(sets)
+        assert kept.items.len() == 1 && kept.items.contains("@coder")
+        f.apply_sets(kept)?
+        let .Some(a) = set_child(f, "run").named_agent("coder") else { std.test.fail_msg("the child finds no coder"); return }
+        assert a.rows() == [1] && a.row(1).model == "fable"
+        f.pin_agent("coder", .None)?
+        let .Some(b) = set_child(f, "run").named_agent("coder") else { std.test.fail_msg("the child finds no coder"); return }
+        assert b.rows() == [0, 1] && b.row(0).model == "fable"
+        std.test.assert_eq("agent steps", std.text.join(f.agent_steps(), " "), "run/code")
+    }
+}

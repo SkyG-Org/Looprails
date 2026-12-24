@@ -151,11 +151,9 @@ test "an llm row resolves its harness and limit key" {
                 wrong.push("${c.0}: the step takes the limit $key itself, but a named agent's harness counts")
             }
         }
-        if batch_ported("B5") {
-            let empty = errors_text(parse_at(coder_file("provider = \"mine\"", "\n[harnesses.mine]\ncommand = []\n"), dir, false))
-            if !empty.contains("harnesses.mine.command: is required") {
-                wrong.push("empty harness: $empty")
-            }
+        let empty = errors_text(parse_at(coder_file("provider = \"mine\"", "\n[harnesses.mine]\ncommand = []\n"), dir, false))
+        if !empty.contains("harnesses.mine.command: is required") {
+            wrong.push("empty harness: $empty")
         }
         let report = std.text.join(wrong, "\n")
         std.test.assert_msg(report == "", report)

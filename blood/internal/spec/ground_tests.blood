@@ -36,16 +36,9 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
         ]),
         // B4, references and the state.
         ("B4", [
-            // A reference to the outputs of a looprail step reads the
-            // outputs B8's load_runs gives.
-            "no-such-output",
         ]),
-        // B5, agents, decision models and MCP servers. The rules left are
-        // raised only by child_agents and child_decision_models, which B8's
-        // load_runs calls.
+        // B5, agents, decision models and MCP servers.
         ("B5", [
-            "agents-redefine",
-            "decision-models-redefine",
         ]),
         // B6, human and wait steps.
         ("B6", [
@@ -55,16 +48,6 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
         ]),
         // B8, runs and the API after loading.
         ("B8", [
-            "looprail-invalid",
-            "looprail-nested",
-            "looprail-override-no-agent",
-            "looprail-path",
-            "looprail-self",
-            "env-name",
-            "env-nul",
-            "env-reserved",
-            "idle-limit",
-            "spec-since",
         ]),
     ]
 }
@@ -80,11 +63,6 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
     [
         // B3, steps, the graph and [config].
         ("B3", [
-            // Go's Briefs adds the briefs of the looprails each step runs,
-            // which B8's load_runs loads.
-            "briefs",
-            // B8's load_runs gives what a looprail step's out holds.
-            "steps.*.out",
         ]),
         // B4, references and the state.
         ("B4", [
@@ -100,9 +78,6 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
         ]),
         // B8, runs and the API after loading.
         ("B8", [
-            "files",
-            "deprecations",
-            "steps.*.child",
         ]),
     ]
 }
@@ -126,7 +101,7 @@ priv fn compared_at_least() -> Vec<(str, u64)> {
         // B7, scripts.
         ("B7", 731),
         // B8, runs and the API after loading.
-        ("B8", 0),
+        ("B8", 755),
     ]
 }
 
@@ -559,6 +534,15 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
         }
     }
     o.put("outputs", outs.done())
+    let out = Obj {}
+    if s.out is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(d) {
+                out.put(m.of(k), jdecl(d.to_owned(), .None, true, m))
+            }
+        }
+    }
+    o.put("out", out.done())
     let overrides: Vec<str> = []
     for ov in s.override ?? [] {
         let x = Obj {}
@@ -619,6 +603,10 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     }
     o.put("refs", jstrs(refs, m))
     o.put("env_refs", jstrs(s.env_refs, m))
+    o.put("child", match s.child {
+        .Some(c) => file_json(c.view().to_owned(), m),
+        .None => "null",
+    })
     o.done()
 }
 
@@ -979,6 +967,13 @@ priv fn file_json(f: File, m: Marks) -> str {
     }
     o.put("runtimes", runtimes.done())
     o.put("scripts", jtext_map(.Some(f.scripts_read()), m))
+    o.put("briefs", jtext_map(.Some(f.briefs_read()), m))
+    o.put("files", jtext_map(.Some(f.files_read()), m))
+    let deprecations: Vec<str> = []
+    for d in f.deprecations() {
+        deprecations.push(js(m.of(d.text())))
+    }
+    o.put("deprecations", jlist(deprecations))
     o.put("spec_version", js(m.of(f.spec_version)))
     let state: Vec<str> = []
     for s in f.state {
@@ -1034,8 +1029,21 @@ priv fn member_text(v: std.json.Value, key: str) -> str {
 }
 
 /// Whether path matches one of the patterns, part for part, * matching any
-/// part.
+/// part. The looprail a step runs is a model of its own, so a path under
+/// steps.<i>.child is matched as the child's own path too.
 priv fn dropped(path: [str], patterns: [Vec<str>]) -> bool {
+    let start: u64 = 0
+    while path.len() > start + 3 && path[start] == "steps" && path[start + 2] == "child" {
+        start += 3
+        if dropped_from(path[start..], patterns) {
+            return true
+        }
+    }
+    dropped_from(path, patterns)
+}
+
+/// dropped for the path as it is.
+priv fn dropped_from(path: [str], patterns: [Vec<str>]) -> bool {
     for p in patterns {
         if p.len() != path.len() {
             continue
@@ -1158,8 +1166,18 @@ priv fn errors_differ(go: std.json.Value, ours: std.json.Value, at: str) -> str 
         let .Some(g) = go.at_view(i) else { return "" }
         let .Some(o) = ours.at_view(i) else { return "" }
         let rule = member_text(g, "rule")
+        // The message of a looprail step whose looprail does not load holds
+        // its looprail's errors after its first line, which nested holds
+        // too: a library's text there is compared as nested compares it.
+        let own_line = (rule == RULE_RUN_INVALID.id || rule == RULE_RUN_NESTED.id) && nests_library(g, library)
         for key in ["field", "rule", "looprail", "msg"] {
             if key == "msg" && library.contains(rule) {
+                continue
+            }
+            if key == "msg" && own_line {
+                if first_line(member_text(g, key)) != first_line(member_text(o, key)) {
+                    return "${at}error $i: msg ${js(member_text(g, key))} in Go, ${js(member_text(o, key))} here"
+                }
                 continue
             }
             if member_text(g, key) != member_text(o, key) {
@@ -1177,6 +1195,32 @@ priv fn errors_differ(go: std.json.Value, ours: std.json.Value, at: str) -> str 
         }
     }
     ""
+}
+
+/// Whether an error of e's nested, at any depth, breaks one of library.
+priv fn nests_library(e: std.json.Value, library: Vec<str>) -> bool {
+    let rules: Vec<str> = []
+    if e.get_view("nested") is .Some(n) {
+        rules_of(n.to_owned(), mut rules)
+    }
+    for r in rules {
+        if library.contains(r) {
+            return true
+        }
+    }
+    false
+}
+
+/// s up to its first line break.
+priv fn first_line(s: str) -> str {
+    let found = try s.find("\n")
+    match found {
+        .Ok(i) => {
+            let head: view str = s[..i]
+            head.to_owned()
+        }
+        .Err(_) => s.clone(),
+    }
 }
 
 /// Where Blood's answer differs from one Go answer, an object with errors or
@@ -1276,13 +1320,33 @@ priv fn load_case(input: std.json.Value, dir: str) -> Result<File, Errors> needs
         let path = std.path.join(dir, rel)
         let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
         let text = member_text(input, "text")
-        return try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: go_dir(path), json })
+        let parsed = try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: go_dir(path), json })
+        let f = match parsed {
+            .Ok(f) => f,
+            .Err(e) => return .Err(e),
+        }
+        let ran = try f.load_runs(dir)
+        return match ran {
+            .Ok(_) => .Ok(f),
+            .Err(e) => .Err(e),
+        }
     }
     if how == "missing" {
         return try load(std.path.join(dir, rel))
     }
     let files = Files.new()
-    try files.load("../$rel")
+    let loaded = try files.load("../$rel")
+    let f = match loaded {
+        .Ok(f) => f,
+        .Err(e) => return .Err(e),
+    }
+    // Go loads the looprails a repo case runs from the repo's root made
+    // absolute, so its messages name them by their absolute paths.
+    let ran = try files.load_runs(mut f, go_join(resolved(".."), member_text(input, "base")))
+    match ran {
+        .Ok(_) => .Ok(f),
+        .Err(e) => .Err(e),
+    }
 }
 
 /// The key of a builtin runtime's check of text in dump_check_answers.

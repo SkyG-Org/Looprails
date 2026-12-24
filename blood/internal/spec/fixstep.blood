@@ -1,3 +1,66 @@
 namespace looprail.spec
 
-// Batch B8 fills this file: Go's fixstep.go, the step an agent's fix runs.
+// Go's fixstep.go: the fix step the operator proposes after a step failed
+// (LRP-0025). Go's FixStep takes seven arguments; fix_step takes the five
+// that describe the fix in a FixSpec.
+
+/// A fix the operator proposed and a person chose to run: its name, its kind,
+/// shell or agent, its description, and the commands a shell fix runs or the
+/// brief an agent fix gives.
+pub struct FixSpec {
+    pub name: str = ""
+    pub kind: str = ""
+    pub description: str = ""
+    pub commands: Vec<str> = []
+    pub brief: str = ""
+}
+
+/// Why a fix step cannot be made, in Go's text.
+pub struct FixError {
+    pub text: str
+}
+
+/// The fix step of spec after the step failed failed, Go's FixStep: a step of
+/// this run only, outside the file and its needs, as LRP-0025 specifies. A
+/// shell fix runs its commands and an agent fix gives its brief to agent.
+/// Both run in failed's working folder with its env. Their text is taken as
+/// written: a {{ }} in it is no reference.
+pub fn fix_step(spec: FixSpec, failed: Step, agent: Option<Agent>) -> Step fails { FixError } {
+    let name = spec.name.clone()
+    let s = Step {
+        kind: spec.kind.clone(),
+        description: spec.description.clone(),
+        name: name.clone(),
+        field: "step.$name",
+        cwd: failed.cwd.clone(),
+        cwd_t: failed.cwd_t.clone(),
+        env: failed.env.clone(),
+        env_refs: failed.env_refs.clone(),
+    }
+    if spec.kind == KIND_SHELL {
+        if spec.commands.is_empty() {
+            fail FixError { text: "the fix step $name has no command" }
+        }
+        s.run = .Some(spec.commands.clone())
+        for c in spec.commands {
+            s.commands.push(verbatim(c))
+        }
+        return s
+    }
+    if spec.kind == KIND_AGENT {
+        if spec.brief == "" {
+            fail FixError { text: "the fix step $name has no brief" }
+        }
+        let .Some(a) = agent else { fail FixError { text: "the fix step $name has no agent to run it" } }
+        s.agent = .Some(a.clone())
+        s.brief_text = spec.brief.clone()
+        s.brief_t = verbatim(spec.brief)
+        return s
+    }
+    fail FixError { text: "the fix step $name is a ${looprail.gostd.quote(spec.kind)} step; a fix step is a shell or an agent step" }
+}
+
+/// A template of text alone, whose {{ }} are no references.
+priv fn verbatim(text: str) -> looprail.spec.tmpl.Template {
+    looprail.spec.tmpl.Template { segments: [looprail.spec.tmpl.Segment { text: text.clone(), reference: .None }] }
+}

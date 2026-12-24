@@ -1,0 +1,273 @@
+namespace looprail.spec
+
+// The tests of Go's pin_test.go and fixstep_test.go: the rows a person may
+// pin, and the fix step the operator proposes.
+
+/// Go's TestLLMLabelNamesTheModelAndNeverTheCommand.
+test "an llm row's label names its model and never its command" {
+    let cases: Vec<(LLM, str)> = [
+        (LLM { provider: "claude", model: "opus-5-5" }, "claude opus-5-5"),
+        (LLM { provider: "claude" }, "claude (default model)"),
+        (LLM { command: .Some(["my-agent", "--key=secret"]), model: "m" }, "my-agent m"),
+        (LLM { provider: "pi", model: "openrouter/llama" }, "pi openrouter/llama"),
+        (LLM { model: "bare" }, "bare"),
+        (LLM {}, "(default model)"),
+    ]
+    let wrong: Vec<str> = []
+    for c in cases {
+        let got = c.0.label()
+        if got != c.1 {
+            wrong.push("$got, want ${c.1}")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+/// Go's pinnable: a file whose agent coder has two llm rows.
+priv const PINNABLE: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "pin"
+
+[agents.coder]
+lifetime = "run"
+
+[[agents.coder.llm]]
+provider = "claude"
+model = "opus"
+
+[[agents.coder.llm]]
+provider = "codex"
+model = "gpt-5"
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+brief = "brief.md"
+agent = { name = "coder" }
+"#
+
+/// Go's TestPinAgentPinsAndUnpinsAndKeepsTheRestOfASet.
+test "pin_agent pins, unpins and keeps the rest of a set" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-pin")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(std.path.join(dir, "brief.md"), "Do it.\n")?
+        let f = parse(std.bytes.of_str(PINNABLE), Source { path: "pin.toml", dir })?
+        let choices = f.agent_choices()
+        assert choices == [AgentChoice { name: "coder", models: ["claude opus", "codex gpt-5"] }]
+        f.pin_agent("coder", .Some(1))?
+        assert f.agent_choices()[0].pinned == .Some(1)
+        let .Some(a) = f.named_agent("coder") else { std.test.fail_msg("no coder"); return }
+        assert a.rows() == [1]
+        let set = a.set ?? AgentSet {}
+        set.config = .Some(set_map([("effort", "high")]))
+        a.set = .Some(set)
+        f.named_agents.insert("coder", a)
+        f.pin_agent("coder", .None)?
+        let .Some(b) = f.named_agent("coder") else { std.test.fail_msg("no coder"); return }
+        let .Some(kept) = b.set else { std.test.fail_msg("Failover dropped what --set kept"); return }
+        assert (kept.config ?? Map.new<str, str>()).get_cloned("effort") == .Some("high") && kept.llm.is_none()
+        f.pin_agent("coder", .Some(1))?
+        let nobody = try f.pin_agent("nobody", .Some(1))
+        std.test.assert_msg(nobody.is_err(), "an agent that is none was pinned")
+        let two = try f.pin_agent("coder", .Some(2))
+        match two {
+            .Ok(_) => std.test.fail_msg("a row the agent does not have was pinned"),
+            .Err(e) => std.test.assert_eq("two", e.text, "llm=2, but the agent has 2 llm rows, from 0 to 1"),
+        }
+        f.pin_agent("coder", .None)?
+        let .Some(c) = f.named_agent("coder") else { std.test.fail_msg("no coder"); return }
+        assert c.set.is_some()
+    }
+}
+
+/// Go's TestAFixStepRunsInTheFailedStepsFolderAndEnv.
+test "a fix step runs in the failed step's folder and env" {
+    let cwd_t = looprail.spec.tmpl.parse("{{ inputs.dir }}")?
+    let failed = Step { name: "code", kind: KIND_AGENT, cwd: "{{ inputs.dir }}", cwd_t: cwd_t.clone(), env: .Some(set_map([("CI", "1")])), env_refs: ["TOKEN"] }
+    let s = fix_step(FixSpec { name: "fix-1", kind: KIND_SHELL, description: "Copies it.", commands: ["echo {{ not a ref }}"] }, failed, .None)?
+    assert s.cwd_t.segments.len() == cwd_t.segments.len() && s.cwd == failed.cwd && s.env == failed.env && s.env_refs == ["TOKEN"] && s.name == "fix-1"
+    for k in 0..cwd_t.segments.len() {
+        let got = s.cwd_t.segments[k].clone()
+        let want = cwd_t.segments[k].clone()
+        let same_ref = match (got.reference, want.reference) {
+            (.Some(x), .Some(y)) => x.text() == y.text(),
+            (.None, .None) => true,
+            _ => false,
+        }
+        std.test.assert_msg(got.text == want.text && same_ref, "segment $k of the fix step's cwd_t")
+    }
+    assert s.field == "step.fix-1" && s.kind == KIND_SHELL && s.description == "Copies it."
+    s.env = .Some(set_map([("CI", "2")]))
+    std.test.assert_msg((failed.env ?? Map.new<str, str>()).get_cloned("CI") == .Some("1"), "the fix step shares the failed step's env")
+    let line = s.commands[0].shell(Plain {})?
+    assert line == "echo {{ not a ref }}" && s.run == .Some([line])
+    let agent = Agent { name: "coder" }
+    let a = fix_step(FixSpec { name: "fix-2", kind: KIND_AGENT, description: "Adds it.", brief: "Add {{ it }}." }, failed, .Some(agent.clone()))?
+    assert a.brief_t.plain(Plain {})? == "Add {{ it }}." && a.brief_text == "Add {{ it }}." && a.agent == .Some(agent)
+}
+
+/// A resolver that knows no reference, Go's nil.
+@derive(Copy)
+priv struct Plain {}
+
+impl looprail.spec.tmpl.Resolver for Plain {
+    fn resolve(r: Plain, reference: looprail.spec.tmpl.Ref) -> Option<looprail.spec.tmpl.Value> fails { looprail.spec.rules.Error } {
+        .None
+    }
+}
+
+/// Go's TestAFixStepNeedsWhatItsKindRuns.
+test "a fix step needs what its kind runs" {
+    let failed = Step { name: "ci", kind: KIND_SHELL }
+    let cases: Vec<(FixSpec, Option<Agent>, str)> = [
+        (FixSpec { name: "fix-1", kind: KIND_SHELL }, .None, "the fix step fix-1 has no command"),
+        (FixSpec { name: "fix-1", kind: KIND_AGENT }, .Some(Agent { name: "coder" }), "the fix step fix-1 has no brief"),
+        (FixSpec { name: "fix-1", kind: KIND_AGENT, brief: "b" }, .None, "the fix step fix-1 has no agent to run it"),
+        (FixSpec { name: "fix-1", kind: KIND_HUMAN }, .None, "the fix step fix-1 is a \"human\" step; a fix step is a shell or an agent step"),
+    ]
+    let wrong: Vec<str> = []
+    for c in cases {
+        let r = try fix_step(c.0, failed, c.1)
+        match r {
+            .Ok(_) => wrong.push("${c.0.kind}: made"),
+            .Err(e) => if e.text != c.2 { wrong.push("${c.0.kind}: ${e.text}, want ${c.2}") },
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+/// The tables of Go's deprecate: entries in place of this looprail's.
+priv fn deprecations_of(entries: [(str, Deprecated)]) -> Map<str, Deprecated> {
+    let m = Map.new<str, Deprecated>()
+    for e in entries {
+        m.insert(e.0.clone(), e.1.clone())
+    }
+    m
+}
+
+/// The shell step a, Go's metaStep.
+priv const DEP_STEP: str = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+
+/// The agent step b, Go's namedStep.
+priv const NAMED_STEP: str = "\n[[step.b]]\nkind = \"agent\"\ndescription = \"Runs b.\"\nbrief = \"briefs/intake.md\"\n"
+
+/// The warnings of the file text, by table, Go's deprecationLines.
+priv fn deprecation_texts(text: str, table: Map<str, Deprecated>, dir: str) -> Vec<str> needs { std.sys.Fs, looprail.scriptworker.Check, std.test.Asserts } {
+    let r = parse_at(text, dir, false)
+    let out: Vec<str> = []
+    match r {
+        .Ok(f) => {
+            for d in f.deprecations_in(table) {
+                out.push(d.text())
+            }
+        }
+        .Err(e) => std.test.fail_msg(e.text()),
+    }
+    out
+}
+
+/// Go's TestDeprecationsListWhatAFileSets.
+test "deprecations list what a file sets" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-dep")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_test_dir(dir, [])?
+        let table = deprecations_of([
+            ("step.when", Deprecated { version: "0.1.0", lrp: 7, use: "needs" }),
+            ("step.retries", Deprecated { version: "0.1.0", lrp: 8 }),
+            (kind_place(KIND_SHELL), Deprecated { version: "0.1.0", lrp: 9, use: "the kind agent" }),
+            ("step.cwd", Deprecated { version: "0.1.0", lrp: 7 }),
+        ])
+        let text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${DEP_STEP}when = \"{{ true }}\"\n\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nrun = [\"true\"]\nretries = 1\n"
+        let got = deprecation_texts(text, table, dir)
+        let want: Vec<str> = [
+            "step.a.when is deprecated since 0.1.0 (LRP-0007); use needs",
+            "step.b.retries is deprecated since 0.1.0 (LRP-0008)",
+            "step.a.kind is deprecated since 0.1.0 (LRP-0009); use the kind agent",
+            "step.b.kind is deprecated since 0.1.0 (LRP-0009); use the kind agent",
+        ]
+        std.test.assert_eq("deprecations", std.text.join(got, "\n"), std.text.join(want, "\n"))
+    }
+}
+
+/// Go's TestNothingIsDeprecatedAt100.
+test "nothing is deprecated at 1.0.0" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-dep")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_test_dir(dir, [])?
+        std.test.assert_msg(deprecated_table().is_empty(), "deprecated_table holds ${std.text.join(sorted_keys(deprecated_table()), ", ")}, but spec $VERSION deprecates nothing")
+        let text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$DEP_STEP${NAMED_STEP}agent = { name = \"x\" }\n\n[agents.x]\nlifetime = \"step\"\n\n[[agents.x.llm]]\nprovider = \"claude\"\nmodel = \"opus\"\n"
+        let r = parse_at(text, dir, false)
+        let .Ok(f) = r else { std.test.fail_msg(errors_text(r)); return }
+        assert f.deprecations().is_empty() && f.deprecation_lines().is_empty()
+    }
+}
+
+/// A file whose agent x has a row of each model, Go's rows.
+priv fn dep_rows(models: [str]) -> str {
+    let b = ""
+    for m in models {
+        b.push("\n[[agents.x.llm]]\nprovider = \"claude\"\nmodel = \"$m\"\n")
+    }
+    "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$DEP_STEP${NAMED_STEP}agent = { name = \"x\" }\n\n[agents.x]\nlifetime = \"step\"\n$b"
+}
+
+/// Go's TestADeprecatedRowFieldIsReportedOnItsRowAlone.
+test "a deprecated row field is reported on its row alone" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-dep")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_test_dir(dir, [])?
+        let table = deprecations_of([
+            ("llm.model", Deprecated { version: "1.1.0", lrp: 40, only: "a model that ends in .old", use: "a newer model", row: .Some(RowTest.ModelSuffix { suffix: ".old", detail: "" }) }),
+        ])
+        let old = deprecation_texts(dep_rows(["opus", "m.old"]), table, dir)
+        std.test.assert_eq("old", std.text.join(old, "\n"), "agents.x.llm[1].model is deprecated since 1.1.0 (LRP-0040); use a newer model")
+        assert deprecation_texts(dep_rows(["opus", "sonnet"]), table, dir).is_empty()
+    }
+}
+
+/// deprecation_lines warns of each looprail a file runs once, naming its
+/// file, after the file's own warnings.
+test "deprecation lines name the looprail they warn of" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-dep")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let child = "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n$DEP_STEP"
+        let parent = "[metadata]\nspec_version = \"1.0.0\"\nname = \"p\"\n$DEP_STEP\n[[step.r1]]\nkind = \"looprail\"\ndescription = \"Runs.\"\nlooprail = \"c.toml\"\n\n[[step.r2]]\nkind = \"looprail\"\ndescription = \"Runs.\"\nlooprail = \"c.toml\"\n"
+        write_run_files(dir, [("c.toml", child), ("p.toml", parent)])?
+        let r = load_with_runs(dir, "p.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        let table = deprecations_of([(kind_place(KIND_SHELL), Deprecated { version: "1.0.0", lrp: 8 })])
+        std.test.assert_eq("lines", std.text.join(f.deprecation_lines_in(table), "\n"), "step.a.kind is deprecated since 1.0.0 (LRP-0008)\nc.toml: step.a.kind is deprecated since 1.0.0 (LRP-0008)")
+    }
+}
+
+/// The limit keys, the choices of the named agents and decision models and
+/// the agent steps of a file that runs a looprail, as Go's LimitKeys,
+/// DecisionModelChoices, AgentChoices and AgentSteps give them for it.
+test "limit keys and choices reach the looprails a file runs" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-pin")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [("b.md", "Do it.\n"), ("p.toml", "[metadata]\nspec_version = \"1.1.0\"\nname = \"p\"\n\n[[step.code]]\nkind = \"agent\"\ndescription = \"Codes.\"\nbrief = \"b.md\"\nagent = { name = \"coder\" }\n\n[[step.d]]\nkind = \"decision-model\"\ndescription = \"Decides.\"\nstate = \"s\"\ndecision-model = { name = \"triage\" }\n\n[step.d.questions.ok]\ntype = \"yes-no\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"c.toml\"\n\n[agents.coder]\nlifetime = \"run\"\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"opus\"\n[[agents.coder.llm]]\ncommand = [\"my-agent\", \"--x\"]\n\n[decision-models.triage]\n[[decision-models.triage.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.14.0\"\n[[decision-models.triage.llm]]\nprovider = \"google\"\nmodel = \"gemini-decision-1\"\n"), ("c.toml", "[metadata]\nspec_version = \"1.1.0\"\nname = \"c\"\n\n[[step.fix]]\nkind = \"agent-gate\"\ndescription = \"Fixes.\"\nbrief = \"b.md\"\naccept = \"ok\"\nagent = { name = \"fixer\" }\n\n[[step.again]]\nkind = \"agent\"\ndescription = \"Again.\"\nbrief = \"b.md\"\nagent = { name = \"coder\" }\n\n[agents.fixer]\nlifetime = \"step\"\n[[agents.fixer.llm]]\nprovider = \"codex\"\n")])?
+        let r = load_with_runs(dir, "p.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        std.test.assert_eq("limit keys", std.text.join(f.limit_keys(), " "), "agent.claude-agent-acp agent.codex-acp decision-model.google decision-model.typesafe shell")
+        assert f.decision_model_choices() == [AgentChoice { name: "triage", models: ["typesafe jev-1.14.0", "google gemini-decision-1"] }]
+        assert f.agent_choices() == [
+            AgentChoice { name: "coder", models: ["claude opus", "my-agent (default model)"] },
+            AgentChoice { name: "fixer", models: ["codex (default model)"] },
+        ]
+        std.test.assert_eq("agent steps", std.text.join(f.agent_steps(), " "), "code c/fix c/again")
+    }
+}

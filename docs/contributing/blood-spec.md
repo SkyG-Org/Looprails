@@ -16,7 +16,7 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 | B5, agents, decision models and MCP servers | `agents.blood`, `decisionmodels.blood`, `mcpservers.blood` |
 | B6, human and wait steps | `human.blood`, `wait.blood`, `waitapi.blood` |
 | B7, scripts | `script.blood` |
-| B8, runs and the API after loading | `runs.blood`, `sets.blood`, `pin.blood`, `fixstep.blood`, `deprecated.blood`, `sincecheck.blood` |
+| B8, runs and the API after loading | `runs.blood`, `sets.blood`, `pin.blood`, `fixstep.blood`, `deprecated.blood`, `sincecheck.blood` and their tests |
 
 - Each stub holds its area's types, ported whole from Go, and its hooks: one function per Go validator method that another area or the pipeline calls, with an empty body.
 - A helper or table one area's Go file holds and another's reads, such as `bad_name`, `env_name`, `value_type`, `parse_duration` or `kind_denies`, is in its owner's file too: ported when it is a few lines, a stub otherwise. `Files.load_runs` goes with `File.load_runs_in` in `runs.blood`, so B2b calls nothing of B8's.
@@ -102,8 +102,6 @@ Batch B3's files differ from Go's as follows. Only the bounded read of a brief c
 - A duration is an `i64` of nanoseconds, as Go's `time.Duration` is. `parse_limit` and `parse_kind_limit` fail with a `LimitError` that holds Go's text.
 - `File.agent_limit_key` gives "" and `File.decision_limit_keys` skips a row for a pin out of range, where Go would index past the list. Go's `Step.DecisionLimitKeys` reads its step's pointer: Blood's takes the `File`, which finds the model by name.
 
-B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `briefs` waits for B8, since Go's `Briefs` adds the briefs of the looprails a file runs. `steps.*.out` waits for B8's `load_runs`, which gives a looprail step's outputs. A batch that fills one deletes its line from B3's block.
-
 ### Scripts
 
 A builtin runtime's check, Go's `checkStarlark` and `checkJQ`, is the service `looprail.scriptworker.Check`, as [The script worker](blood-scriptworker.md) defines it. Every load needs it, from `Validator.step` through `validate`, `parse_in`, `parse`, `parse_with`, `load`, `Files.load` and `Files.load_with`. A root provides `looprail.scriptworker.ViaWorker`, and the spec starts no process. Batch B7's files differ from Go's as follows:
@@ -113,7 +111,7 @@ A builtin runtime's check, Go's `checkStarlark` and `checkJQ`, is the service `l
 - A script file is read only when it is a regular file of at most 64 MiB, as a brief is. A FIFO or a larger file breaks `script-source`, where Go waits on a FIFO for a writer and reads any size. An author sees this, so the owner decides it.
 - `script-source` says why a file cannot be read as `std.sys` does, as `file-read` does. Like Go, it says `read` for a folder and `open` otherwise.
 - `runtimes-unused` gathers the runtimes the steps name once, where Go scans the steps for each runtime.
-- `File.scripts_read`, `File.use_scripts` and `File.continued_scripts` recurse once per looprail in a chain of looprails that run each other, as Go's do. Go bounds that chain by nothing but the files, so batch B8's `load_runs` must bound it or walk it with a stack.
+- `File.scripts_read`, `File.use_scripts` and `File.continued_scripts` recurse once per looprail in a chain of looprails that run each other, as Go's do. `load_runs` bounds that chain at `MAX_RUN_DEPTH`, as "Runs, --set and the API after loading" says.
 
 Each test that loads a file provides `GoCheck` of `script_tests.blood`, which answers with Go's answers to the texts the tests check, and fails on any other. `ground_tests.blood` provides `DumpCheck`, which answers each case's builtin scripts with the problems of Go's `script-source` errors for it. The test then compares every rule, field, message and order, but not the name a check is given, which `GoCheck` holds.
 
@@ -125,8 +123,6 @@ Each test that loads a file provides `GoCheck` of `script_tests.blood`, which an
 - `File.change_state`, `apply_update`, `initial_state` and `derive` take and give `spec/schema`'s `Value`, and fail with a `StateError` that holds Go's text. A list the caller holds is its own, so an append never writes into it.
 - A value `change_state` refuses to append is shown as `spec/schema` writes JSON, where Go's `show` quotes a string as `strconv.Quote` does.
 - `item_shape` keeps the shape of each link of a chain of for_each steps in `Validator.shapes`, so it walks a chain once. Go's `itemShape` walks it again from each step, which grows with the square of its length.
-
-B4's blocks of `ground_tests.blood` keep what waits for other batches. `no-such-output` reads the outputs of looprail steps, which B8 gives. A batch that fills one deletes its line from B4's block.
 
 ### Human and wait steps
 
@@ -140,6 +136,26 @@ Batch B6's checks give Go's errors, with Go's texts, in Go's order, on every cas
 
 `until.api.poll` takes what Go's does: what `parse_duration` reads, at least `MIN_POLL`, one second, so a looprail cannot poll faster than Go lets it. `wait_tests.blood` holds that, and loads waits of 8,000 keys, which each table's sort keeps linear. Reading a table of many inline tables, such as a form's properties, grows with the square of their number in `tomldoc.parse` and `decode`, batches B2a's and B2b's: 8,000 properties take about 30 seconds.
 
+### Runs, --set and the API after loading
+
+Batch B8's files differ from Go's as follows. The bounds, the refused reads and the wording of a `--set` error change what an author or a user sees, so the owner decides them:
+
+- `load_runs` loads at most `MAX_RUNS`, 10,000, looprails for one file, each run of a looprail counted, and none more than `MAX_RUN_DEPTH`, 1,000, below it. The step that would pass a bound breaks `looprail-invalid`, nested in the `looprail-nested` of each looprail above it. Its message ends `it is more than 1000 looprails below the file loaded, through looprails that run each other`, or `the file loaded and the looprails it runs run more than 10000 looprails in all`.
+- Go has no bound. A few files that each run the next from two steps make it load 2^n looprails. Each level of a chain copies the chain above it, so a chain of 10,000 files takes Go 5 seconds and 1.7 GB, and one of 100,000 runs it out of memory.
+- A looprail a step runs is read only when it is a regular file of at most 64 MiB. A FIFO, a device or a folder breaks `file-read` at once. Go waits on a FIFO, reads `/dev/null` as an empty file, which breaks `metadata-required`, and reads `/dev/zero` until memory runs out.
+- A `--set-file` is read with `std.json`: "not JSON, at byte <n>" counts as `std.json` does, and a file nested over 128 deep is not JSON. A JSON command of `--set @<agent> command=[…]` is read from its `[` to the `]` that closes it, and the reason after "command is not a JSON array of strings: " is ours. Both refuse what Go refuses.
+- `load_runs` walks the chain with a stack of its own, and gathers the names the steps of the looprails use once, where Go walks them again for each file. A looprail no names are passed to is parsed once per load, and each step gets a copy.
+- A relative path resolves against the folder `load_runs` is given at every level, never the folder of the file that names it, as in Go. The chain holds each path made absolute and cleaned with its links kept, as Go's does, so a cycle through a link is reported at its second turn. Blood starts from `std.sys.Fs.resolve(".")` where Go's `filepath.Abs` starts from `Getwd`, which differ only as `resolved` does.
+- `briefs_read`, `files_read`, `child_limits`, `all_named_agents` and the other walks recurse once per looprail, as Go's do, within `MAX_RUN_DEPTH`.
+- `InheritedNames` holds copies, so `apply_sets` and `pin_agent` change each copy in every looprail the file runs.
+- Go's `Sets` is a map type, Blood's a struct that holds one. `FixStep` takes a `FixSpec`, and `Deprecations` reads `deprecated_table()`, where `deprecations_in` takes a table, as a test swaps Go's.
+- `ground_tests.blood` matches a path under `steps.<i>.child` as the child's own, so each unported path holds at every level.
+- `parse_set` walks its text once, where Go's `mergeEnv` copies the map for each option, so 160,000 options take Go 89 seconds.
+
+The review checked 24,520 generated `--set`, `--set-file` and `apply_sets` cases against Go: Blood refused none that Go takes and took none that Go refuses, and each it took gave Go's sets. Only the wording of an error both refuse differs, as above. Of 12,500 generated trees of looprail files, through `TestSpecDump`, each gave Go's errors or model but for about 40 whose JSON child gives its `fields` in its own order, as "Decoding a looprail" says.
+
+The message of `looprail-invalid` and `looprail-nested` holds the looprail's own errors after its first line. When one of them breaks a rule of the table below, the differential test compares that first line, and the rest through `nested`.
+
 ## The differential test
 
 `ground_tests.blood` runs Go's specdump, as "The spec's ground truth" in [Porting a Go package to Blood](blood-porting.md) says, and loads every case with this package. Three lists hold what is not ported yet, each entry on a line of its own in its batch's block:
@@ -149,6 +165,8 @@ Batch B6's checks give Go's errors, with Go's texts, in Go's order, on every cas
 - `expected_differences`: each case that differs by the owner's decisions, with why. One that stops differing fails the test.
 
 A batch deletes its own lines as it ports, and keeps its block's head and comment even when empty, so parallel batches never change neighbouring lines. It sets its own line of `compared_at_least` to the cases it compares whole: the test fails below the greatest, and below `CASES_AT_LEAST` cases in all.
+
+With batch B8 every block of `unported_rules` and `unported_model` is empty, and the test compares all 755 cases whole. Five differ, each listed in `expected_differences`: `whole-number-range`'s number and two keys in another case, B2b's, and two texts of the vendored `regex`, B4's.
 
 To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `inputs/lrp.jsonl` in a folder outside the checkout. Then run `go test -count=1 -run '^TestSpecDump$' ./internal/spec/` in `looprail/`, with `LOOPRAIL_SPEC_DUMP` set to that folder, and hand the folder to `compare_dump`.
 
@@ -169,10 +187,12 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - `std.r#test.TempDir.path()` gives a `str`, which takes `.clone()`, not `.to_owned()`.
 - A list of tuples of float literals is `untyped_literal` until its `let` names its type, as `Vec<(str, f64)>`.
 - `blood lint` advises `for x in mut v` over an index loop that changes `v` element by element.
-- Tests that need another batch's part, such as an agent's rules, run under `batch_ported` of `decode_tests.blood`, which the other test files of the package call too.
 - `std.Vec.take` needs `std.Default` of the element. A stack of structs pops with `stack.pop() ?? fallback` instead.
 - A trait method on a generic parameter, as `r.resolve(x)` for `R: looprail.spec.tmpl.Resolver`, is refused as `dot_call` outside the trait's namespace: write `looprail.spec.tmpl.Resolver.resolve(r, x)`.
-- `b4_check_with` in `refs_tests.blood` runs validate's checks with the looprails B8 will load. `b4_landed` switches on the whole loads of B4's tests as B8 lands.
+- `test` and `loop` are words of Blood and cannot name a local: write `rt` or `looped`.
+- A variant of several fields is matched with braces, as `.ModelSuffix { suffix, detail }` and `std.json.Value.Object { keys, values }`. A variant of one field takes `.Str(s)` too.
+- `std.test.assert_eq` prints its label alone. Use `assert_msg` with the values when the failure must show them.
+- A chain of 1,000 owned `Box<File>`s builds, clones and drops within Blood's stack, natively and under `--tsan`, so `MAX_RUN_DEPTH` bounds the walks that recurse per looprail.
 
 ## The rules whose text is ours
 

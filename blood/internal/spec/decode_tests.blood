@@ -2,15 +2,7 @@ namespace looprail.spec
 
 // The tests of decoding and building a File, ported from Go's
 // plain_test.go, metadata_test.go, files_test.go, keywalk_test.go and the
-// decoding tests of looprail_test.go. A few assertions check what a later
-// batch fills, such as a schema or a limit: each runs once batch_ported names
-// its batch, which a batch adds itself to when it lands.
-
-/// Whether the batch of the spec's port has landed, so a test runs the
-/// assertions that need what it fills. A batch adds itself here.
-fn batch_ported(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3", "B4", "B5", "B6", "B7"].to_vec().contains(batch)
-}
+// decoding tests of looprail_test.go.
 
 /// changeTOML of Go's looprail_test.go, as it is written there.
 const CHANGE_TOML: str = r#"
@@ -336,17 +328,14 @@ kind = "shell"
 description = "Runs a."
 run = ["true"]
 "#
-        let cases: Vec<(str, bool, str, str)> = [
-            ("[metadata]\nspec_version = \"1.0.0\"\nname = 3\n$shell", false, "metadata.name: line 3: is a whole number, but must be a string", "B2b"),
-            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[inputs.static]\nn = { description = \"The n.\", schema = { type = \"integer\", minimum = \"low\" } }\n$shell", false, "inputs.static.n.schema.minimum: minimum must be a number", "B3"),
-            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[step]\na = 1\n", false, "step.a: line 5: is a whole number, but must be a list", "B2b"),
-            (r#"["x"]"#, true, "the file is not a JSON object: it is an array", "B2b"),
-            (r#"{"metadata":{"spec_version":"1.0.0","name":"x"},"inputs":[1],"step":{"a":{"kind":"shell","description":"Runs a.","run":["true"]}}}"#, true, "inputs: is an array, but must be an object", "B2b"),
+        let cases: Vec<(str, bool, str)> = [
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = 3\n$shell", false, "metadata.name: line 3: is a whole number, but must be a string"),
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[inputs.static]\nn = { description = \"The n.\", schema = { type = \"integer\", minimum = \"low\" } }\n$shell", false, "inputs.static.n.schema.minimum: minimum must be a number"),
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[step]\na = 1\n", false, "step.a: line 5: is a whole number, but must be a list"),
+            (r#"["x"]"#, true, "the file is not a JSON object: it is an array"),
+            (r#"{"metadata":{"spec_version":"1.0.0","name":"x"},"inputs":[1],"step":{"a":{"kind":"shell","description":"Runs a.","run":["true"]}}}"#, true, "inputs: is an array, but must be an object"),
         ]
         for c in cases {
-            if !batch_ported(c.3) {
-                continue
-            }
             let got = error_text(c.0, c.1)
             std.test.assert_eq(c.0, got, c.2)
             std.test.assert_msg(!got.contains("Go ") && !got.contains("slice") && !got.contains("int64"), "$got names a Go type")
@@ -520,27 +509,22 @@ test "whole floats" {
         let f = parse(std.bytes.of_str("$head$shell,\"on_fail\":\"a\",\"max_loops\":2.0}},\"limits\":{\"shell\":{\"max_parallel\":4.0}}}"), Source { json: true })?
         let .Some(a) = f.step_index("a") else { std.test.fail_msg("no step a"); return }
         assert f.steps[a].max_loops == .Some(2)
-        if batch_ported("B3") {
-            assert f.limits.get_view("shell") is .Some(n) && n.to_owned() == 4
-            let .Some(schema) = f.static[0].decl.schema else { std.test.fail_msg("no schema"); return }
-            assert (try schema.check(.Str(""))).is_err()
-            assert (try schema.check(.Str("abcd"))).is_err()
-            assert (try schema.check(.Str("abc"))).is_ok()
-        }
+        assert f.limits.get_view("shell") is .Some(n) && n.to_owned() == 4
+        let .Some(schema) = f.static[0].decl.schema else { std.test.fail_msg("no schema"); return }
+        assert (try schema.check(.Str(""))).is_err()
+        assert (try schema.check(.Str("abcd"))).is_err()
+        assert (try schema.check(.Str("abc"))).is_ok()
         let g = parse(std.bytes.of_str("$head\"kind\":\"shell-gate\",\"description\":\"Runs a.\",\"run\":[\"true\"],\"accept_exit\":[0,1.0]}}}"), Source { json: true })?
         assert g.steps[0].accept_exit == .Some([0, 1])
-        let cases: Vec<(str, str, str, str, str)> = [
-            ("max_loops", "$shell,\"on_fail\":\"a\",\"max_loops\":2.5", "", "step.a.max_loops: 2.5 is not a whole number", "B2b"),
-            ("max_loops string", "$shell,\"on_fail\":\"a\",\"max_loops\":\"2\"", "", "step.a.max_loops: \"2\" is not a whole number", "B2b"),
-            ("accept_exit", "\"kind\":\"shell-gate\",\"description\":\"Runs a.\",\"run\":[\"true\"],\"accept_exit\":[0,1.5]", "", "step.a.accept_exit: 1.5 is not a whole number", "B2b"),
-            ("max_parallel", shell.clone(), ",\"limits\":{\"shell\":{\"max_parallel\":2.5}}", "limits.shell.max_parallel: 2.5 is not a whole number", "B2b"),
-            ("output maxLength", "$shell,\"outputs\":{\"o\":{\"description\":\"O.\",\"schema\":{\"type\":\"string\",\"maxLength\":2.5}}}", "", "step.a.outputs.o.schema.maxLength: maxLength must be a whole number of 0 or more", "B3"),
-            ("huge", "$shell,\"on_fail\":\"a\",\"max_loops\":1e300", "", "step.a.max_loops: 1e300 is not a whole number", "B2b"),
+        let cases: Vec<(str, str, str, str)> = [
+            ("max_loops", "$shell,\"on_fail\":\"a\",\"max_loops\":2.5", "", "step.a.max_loops: 2.5 is not a whole number"),
+            ("max_loops string", "$shell,\"on_fail\":\"a\",\"max_loops\":\"2\"", "", "step.a.max_loops: \"2\" is not a whole number"),
+            ("accept_exit", "\"kind\":\"shell-gate\",\"description\":\"Runs a.\",\"run\":[\"true\"],\"accept_exit\":[0,1.5]", "", "step.a.accept_exit: 1.5 is not a whole number"),
+            ("max_parallel", shell.clone(), ",\"limits\":{\"shell\":{\"max_parallel\":2.5}}", "limits.shell.max_parallel: 2.5 is not a whole number"),
+            ("output maxLength", "$shell,\"outputs\":{\"o\":{\"description\":\"O.\",\"schema\":{\"type\":\"string\",\"maxLength\":2.5}}}", "", "step.a.outputs.o.schema.maxLength: maxLength must be a whole number of 0 or more"),
+            ("huge", "$shell,\"on_fail\":\"a\",\"max_loops\":1e300", "", "step.a.max_loops: 1e300 is not a whole number"),
         ]
         for c in cases {
-            if !batch_ported(c.4) {
-                continue
-            }
             std.test.assert_eq(c.0, error_text("$head${c.1}}}${c.2}}", true), c.3)
         }
         for v in ["nan", "inf", "-inf"] {

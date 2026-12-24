@@ -3,24 +3,6 @@ namespace looprail.spec
 // The tests of batch B4, references and the state, ported from Go's
 // refs_test.go; request_tests.blood and state_tests.blood hold those of
 // request_test.go and state_test.go. The helpers below are theirs too.
-//
-// A Go test that loads a whole file may need the looprails a looprail step
-// runs (B8). Each such test runs its whole-file assertions once b4_landed
-// names every batch it needs, and asserts the same of batch B4's checks now
-// through b4_check_with, which runs validate's checks with those looprails
-// given as B8 will give them.
-
-/// Whether the batch of the spec's port has landed, so a test of batch B4
-/// runs the assertions that need what it fills. A batch adds itself here.
-fn b4_landed(batches: [str]) -> bool {
-    let landed: Vec<str> = ["B1", "B2a", "B2b", "B3", "B4", "B5", "B6", "B7"]
-    for b in batches {
-        if !landed.contains(b) {
-            return false
-        }
-    }
-    true
-}
 
 /// Whether errs holds an error at field of the rule whose message holds msg.
 fn b4_has(errs: [FieldError], field: str, rule: str, msg: str) -> bool {
@@ -30,69 +12,6 @@ fn b4_has(errs: [FieldError], field: str, rule: str, msg: str) -> bool {
         }
     }
     false
-}
-
-/// Parses text as test.toml in dir, as parse_with does, with the looprails
-/// the looprail steps run, by step, loaded as batch B8's load_runs loads
-/// them: each such step's outputs are the [outputs] of its looprail, as Go's
-/// childRefs checks them again. The checks run in validate's order. It
-/// returns the file and the errors.
-fn b4_check_with(text: str, json: bool, children: Map<str, File>, dir: str) -> (File, Vec<FieldError>) needs { std.sys.Fs, looprail.scriptworker.Check } {
-    let options = Options.standard()
-    let decoded = try decode(std.bytes.of_str(text), json, options)
-    let d = match decoded {
-        .Ok(d) => d,
-        .Err(e) => return (File {}, e.items.clone()),
-    }
-    let f = File { path: "test.toml", dir: dir.clone() }
-    let (errs, ok) = f.read_metadata(d.metadata, d.doc.value, options)
-    if !ok {
-        return (f, errs)
-    }
-    for e in move undecoded(d.unknown, d.scripts) {
-        errs.push(e)
-    }
-    f.build(d.doc.value, mut errs)
-    if !errs.is_empty() {
-        return (f, errs)
-    }
-    let v = Validator { options }
-    v.since(f)
-    v.inputs(mut f)
-    v.names(mut f)
-    v.state(mut f)
-    v.named_agents(mut f)
-    v.decision_models(mut f)
-    v.operator(mut f)
-    v.tmpdirs(mut f)
-    v.mcp_servers(mut f)
-    v.runtimes(mut f)
-    for i in 0..f.steps.len() {
-        v.step(mut f, i)
-    }
-    v.unused(mut f)
-    v.unused_servers(mut f)
-    v.unused_runtimes(mut f)
-    if !v.graph(mut f) {
-        return (f, std.mem.take(mut v.errs))
-    }
-    v.sessions(mut f)
-    for i in 0..f.steps.len() {
-        v.on_fail(mut f, i)
-        f.steps[i].out = .Some(step_outputs(f, i))
-        if children.get_view(f.steps[i].name) is .Some(child) {
-            let c = child.to_owned()
-            f.steps[i].out = .Some(c.output_decls())
-            f.steps[i].child = .Some(Box.new(c))
-        }
-    }
-    v.option_outputs(mut f)
-    for i in 0..f.steps.len() {
-        v.refs(mut f, i)
-        v.state_update(mut f, i)
-    }
-    v.file_outputs(mut f)
-    (f, std.mem.take(mut v.errs))
 }
 
 /// A folder in tmp holding the briefs Go's writeDir writes, as the tests of
@@ -245,9 +164,8 @@ priv fn refs_wanted() -> Vec<(str, Vec<str>)> {
 
 /// Go's TestStepRefs: each step lists the references of its templates, its
 /// when expression and its for_each, the request's and the brief's too.
-/// The child's step is held to its references as its own load gives them,
-/// which Go reads after LoadRuns; batch B8's test of load_runs holds that it
-/// keeps them.
+/// The child's step is held to its references as load_runs gives them, as
+/// Go reads them after LoadRuns.
 test "each step lists the references it holds" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
@@ -257,8 +175,8 @@ test "each step lists the references it holds" {
         std.sys.write_text(std.path.join(dir, "child.toml"), REFS_CHILD)?
         std.sys.write_text(std.path.join(dir, "review.md"), "Review {{ steps.gate.accepted }} at {{ inputs.dir }}.\n")?
         std.sys.write_text(std.path.join(dir, "child.md"), "Work on {{ inputs.name }}.\n")?
-        let files = Files.new()
-        let whole = files.load(std.path.join(dir, "refs.toml"))?
+        let loaded = load_with_runs(dir, "refs.toml")
+        let .Ok(whole) = loaded else { std.test.fail_msg(run_errors(loaded)); return }
         let missing: Vec<str> = []
         for w in refs_wanted() {
             let .Some(i) = whole.step_index(w.0) else { missing.push("no step ${w.0}"); continue }
@@ -268,8 +186,11 @@ test "each step lists the references it holds" {
             }
         }
         std.test.assert_msg(missing.is_empty(), std.text.join(missing, "\n"))
-        let child = files.load(std.path.join(dir, "child.toml"))?
-        std.test.assert_eq("child", std.text.join(b4_ref_strings(child.steps[0]), " "), "inputs.name")
+        let .Some(e) = whole.step_index("each") else { std.test.fail_msg("no step each"); return }
+        let .Some(child) = whole.steps[e].child else { std.test.fail_msg("each runs no looprail"); return }
+        let c = child.view().to_owned()
+        let .Some(a) = c.step_index("a") else { std.test.fail_msg("no step a in the child"); return }
+        std.test.assert_eq("child", std.text.join(b4_ref_strings(c.steps[a]), " "), "inputs.name")
     }
 }
 

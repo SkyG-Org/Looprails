@@ -1,8 +1,6 @@
 namespace looprail.spec
 
-// The tests of Go's human_test.go. A looprail step's outputs come from the
-// looprail it runs, which batch B8's load_runs loads: until it lands,
-// b4_check_with of refs_tests.blood gives them as load_runs will.
+// The tests of Go's human_test.go.
 
 /// The top of each file the tests load, Go's humanTop.
 const HUMAN_TOP: str = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n"
@@ -116,9 +114,7 @@ input = { kind = "form", schema = { type = "object", properties = { version = { 
 
 /// options that reference no list, or a list whose items cannot be options,
 /// fail at load; options from a looprail step are checked once its looprail
-/// loads, and give answer their items. The looprail step's outputs come from
-/// b4_check_with until batch B8's load_runs lands, and then from a whole load
-/// too.
+/// loads, and give answer their items.
 test "a human step's options reference a list" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-human")?
@@ -174,17 +170,18 @@ items = { description = "The items.", schema = { type = "array", items = { type 
 description = "The items."
 from = "{{ steps.list.outputs.items }}"
 "#], "")
-        let children = Map.new<str, File>()
-        children.insert("child", parse_at(child, dir, false)?)
-        let (f, errs) = b4_check_with(parent, false, children, dir)
-        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
+        let ok_dir = tmp.join("ok")?
+        write_run_files(ok_dir, [("child.toml", child.clone()), ("parent.toml", parent.clone())])?
+        let r = load_with_runs(ok_dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
         let got = human_out(f, "pick", "answer")
         std.test.assert_msg(got.contains(r#""size":{"type":"integer"}"#), "pick's answer is $got once the child loaded")
         // a step that uses pick's answer is checked again against the items
         // the child gives it.
         let typo = parent.replace("each.size", "each.sizee")
-        let (_, bad) = b4_check_with(typo, false, children, dir)
-        let bad_text = Errors { items: bad }.text()
+        let bad_dir = tmp.join("typo")?
+        write_run_files(bad_dir, [("child.toml", child), ("parent.toml", typo)])?
+        let bad_text = run_errors(load_with_runs(bad_dir, "parent.toml"))
         std.test.assert_msg(bad_text.contains("sizee"), "a typo in each over pick's answer: $bad_text, want an error naming sizee")
     }
 }

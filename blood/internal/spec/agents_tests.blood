@@ -1,16 +1,6 @@
 namespace looprail.spec
 
-// The tests of Go's agents_test.go. A case that needs a check another batch
-// of the port fills, such as the check of each step that calls
-// Validator.agent, runs once agents_landed names that batch, which the batch
-// adds when it lands. TestParseAgentSet tests ParseSet of Go's sets.go,
-// which batch B8 ports with its test.
-
-/// Whether the batch of the spec's port has landed, so a case that needs
-/// what it fills runs. A batch adds itself here.
-priv fn agents_landed(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3", "B4", "B5", "B6", "B7"].to_vec().contains(batch)
-}
+// The tests of Go's agents_test.go.
 
 /// What load_agents gives: the file, when it loads, and the errors, none
 /// when it loads.
@@ -20,11 +10,8 @@ pub struct LoadedAgents {
 }
 
 /// Go's loadAgents: parses text as x.toml in a folder of its own that holds
-/// files and b.md, then loads the looprails its looprail steps run, as Go's
-/// LoadRuns does. Until batch B8's load_runs lands, it loads them one level
-/// deep with the part of LoadRuns this batch's helpers make: each looprail
-/// parsed with the names the file passes it, checked with child_agents and
-/// child_decision_models, then the file's unused agents and decision models.
+/// files and b.md, then loads the looprails its looprail steps run from that
+/// folder, as Go's LoadRuns does.
 pub fn load_agents(text: str, files: [(str, str)]) -> LoadedAgents needs { std.sys.Env, std.sys.Fs, looprail.scriptworker.Check } fails { std.sys.IoError } {
     let tmp = std.r#test.TempDir.with_prefix("spec-agents")?
     defer std.r#test.TempDir.close_quiet(move tmp)
@@ -38,35 +25,11 @@ pub fn load_agents(text: str, files: [(str, str)]) -> LoadedAgents needs { std.s
         .Ok(f) => f,
         .Err(e) => return LoadedAgents { errs: e.items.clone() },
     }
-    let errs: Vec<FieldError> = []
-    for i in 0..f.steps.len() {
-        let s = f.steps[i].clone()
-        if s.kind != KIND_LOOPRAIL {
-            continue
-        }
-        let child_path = tmp.join(s.looprail)?
-        let data = std.sys.Fs.read(child_path)?
-        let inherited = InheritedNames { agents: f.passed_agents(), models: f.passed_decision_models() }
-        let loaded = try parse_in(data, Source { path: child_path.clone(), dir: tmp.path() }, inherited, Options.standard())
-        let child = match loaded {
-            .Ok(c) => c,
-            .Err(e) => {
-                errs.push(FieldError { field: "${s.field}.looprail", rule: "looprail-invalid", looprail: s.looprail.clone(), nested: e.items.clone() })
-                continue
-            }
-        }
-        errs.append_move(f.child_agents(s, child))
-        errs.append_move(f.child_decision_models(s, child))
-        f.steps[i].child = .Some(Box.new(child))
+    let ran = try f.load_runs(tmp.path())
+    match ran {
+        .Ok(_) => LoadedAgents { file: .Some(f) },
+        .Err(e) => LoadedAgents { errs: e.items.clone() },
     }
-    if errs.is_empty() && f.runs_looprails() {
-        errs.append_move(f.unused_agents())
-        errs.append_move(f.unused_decision_models(f.decision_model_names()))
-    }
-    if errs.is_empty() {
-        return LoadedAgents { file: .Some(f) }
-    }
-    LoadedAgents { errs }
 }
 
 /// The errors as Go's Errors.Error() writes them.
@@ -114,49 +77,46 @@ test "named agent rules" {
         let none: Vec<(str, str)> = []
         let item = agents_box("\"item\"", CLAUDE_ROW)
         let step = "\"step\""
-        // name, text, the files beside it, the rule, the batch it needs.
-        let cases: Vec<(str, str, Vec<(str, str)>, str, str)> = [
-            ("named", "${agents_uses()}${agents_box(step, CLAUDE_ROW)}", none.clone(), "", "B5"),
-            ("inline", "${AGENTS_TOP}agent = { command = [\"claude-agent-acp\"] }\n", none.clone(), "agent-field-removed", "B3"),
-            ("inline provider", "${AGENTS_TOP}agent = { provider = \"claude\", model = \"opus\" }\n", none.clone(), "agent-field-removed", "B3"),
-            ("no name", "${AGENTS_TOP}agent = {}\n", none.clone(), "agent-name-required", "B3"),
-            ("config", "${agents_uses()}${agents_box("\"run\"", "\n[[agents.coder.llm]]\nprovider = \"codex\"\nconfig = { effort = \"high\", ultrafast = true, budget = 3 }\n")}", none.clone(), "", "B5"),
-            ("claude version", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n")}", none.clone(), "", "B5"),
-            ("claude short version", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"opus-5-5\"\n")}", none.clone(), "", "B5"),
-            ("claude command version", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\ncommand = [\"claude-agent-acp\"]\nmodel = \"claude-sonnet-5-5\"\n")}", none.clone(), "", "B5"),
-            ("claude unknown family", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"claude-foo-1-0\"\n")}", none.clone(), "llm-claude-family", "B5"),
-            ("claude unknown family by command", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\ncommand = [\"/usr/bin/claude-agent-acp\"]\nmodel = \"foo-1-0\"\n")}", none.clone(), "llm-claude-family", "B5"),
-            ("versioned id on another harness", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"codex\"\nmodel = \"claude-foo-1-0\"\n")}", none.clone(), "", "B5"),
-            ("config with a table", "${agents_uses()}${agents_box("\"run\"", "\n[[agents.coder.llm]]\nprovider = \"codex\"\nconfig = { effort = { level = \"high\" } }\n")}", none.clone(), "llm-config-value", "B5"),
-            ("lifetime missing", "${agents_uses()}${agents_box("", CLAUDE_ROW)}", none.clone(), "agents-lifetime-required", "B5"),
-            ("lifetime empty", "${agents_uses()}${agents_box("\"\"", CLAUDE_ROW)}", none.clone(), "agents-lifetime-required", "B5"),
-            ("lifetime other", "${agents_uses()}${agents_box("\"forever\"", CLAUDE_ROW)}", none.clone(), "agents-lifetime-required", "B5"),
-            ("llm missing", "${agents_uses()}${agents_box(step, "")}", none.clone(), "agents-llm-empty", "B5"),
-            ("llm empty", "${agents_uses()}${agents_box(step, "llm = []\n")}", none.clone(), "agents-llm-empty", "B5"),
-            ("model with name", "${AGENTS_TOP}agent = { name = \"coder\", model = \"opus\" }\n${agents_box(step, CLAUDE_ROW)}", none.clone(), "agent-field-removed", "B3"),
-            ("lifetime on step", "${AGENTS_TOP}agent = { name = \"coder\", lifetime = \"step\" }\n${agents_box(step, CLAUDE_ROW)}", none.clone(), "agent-lifetime-on-step", "B3"),
-            ("unknown name", agents_uses(), none.clone(), "agent-name-missing", "B3"),
-            ("unused", "${AGENTS_TOP}agent = { name = \"other\" }\n${agents_box(step, CLAUDE_ROW)}\n[agents.other]\nlifetime = \"step\"\n\n[[agents.other.llm]]\nprovider = \"claude\"\n", none.clone(), "agents-unused", "B5"),
-            ("removed provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\nmodel = \"gemma4\"\n")}", none.clone(), "llm-provider-removed", "B5"),
-            ("every removed provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\n\n[[agents.coder.llm]]\nprovider = \"openai\"\n\n[[agents.coder.llm]]\nprovider = \"openrouter\"\n\n[[agents.coder.llm]]\nprovider = \"openai-compatible\"\n\n[[agents.coder.llm]]\nprovider = \"commandcode\"\n\n[[agents.coder.llm]]\nprovider = \"goinfer\"\nmodel = \"models/q.gguf\"\n")}", none.clone(), "llm-provider-removed", "B5"),
-            ("removed provider with a harness of its name", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\n")}\n[harnesses.ollama]\ncommand = [\"ollama-acp\"]\n", none.clone(), "", "B5"),
-            ("removed provider as a label", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"openai\"\ncommand = [\"my-acp\"]\n")}", none.clone(), "", "B5"),
-            ("gguf model", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nmodel = \"models/q.gguf\"\n")}", none.clone(), "", "B5"),
-            ("endpoint", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nendpoint = \"https://api.anthropic.com\"\n")}", none.clone(), "llm-field-removed", "B5"),
-            ("auth_env", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nauth_env = \"KEY\"\n")}", none.clone(), "llm-field-removed", "B5"),
-            ("endpoint on an extra harness", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\nendpoint = \"http://h/v1\"\n")}\n[harnesses.ollama]\ncommand = [\"ollama-acp\"]\n", none.clone(), "llm-field-removed", "B5"),
-            ("unknown provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"acme\"\n")}", none.clone(), "llm-provider", "B5"),
-            ("unknown provider with command", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"acme\"\ncommand = [\"acme-acp\"]\n")}", none.clone(), "", "B5"),
-            ("extra harness provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"amp\"\n")}\n[harnesses.amp]\ncommand = [\"amp-acp\"]\n", none.clone(), "", "B5"),
-            ("child names the parent's agent", agents_runs(item), [("c.toml", agents_child())], "", "B5"),
-            ("child defines it the same", agents_runs(item), [("c.toml", "${agents_child()}$item")], "", "B5"),
-            ("override with a name", agents_runs("\n[[step.c.override]]\nmatch = { hard = true }\nagent = { name = \"coder\" }\n$item"), [("c.toml", agents_child())], "", "B5"),
+        // name, text, the files beside it, the rule.
+        let cases: Vec<(str, str, Vec<(str, str)>, str)> = [
+            ("named", "${agents_uses()}${agents_box(step, CLAUDE_ROW)}", none.clone(), ""),
+            ("inline", "${AGENTS_TOP}agent = { command = [\"claude-agent-acp\"] }\n", none.clone(), "agent-field-removed"),
+            ("inline provider", "${AGENTS_TOP}agent = { provider = \"claude\", model = \"opus\" }\n", none.clone(), "agent-field-removed"),
+            ("no name", "${AGENTS_TOP}agent = {}\n", none.clone(), "agent-name-required"),
+            ("config", "${agents_uses()}${agents_box("\"run\"", "\n[[agents.coder.llm]]\nprovider = \"codex\"\nconfig = { effort = \"high\", ultrafast = true, budget = 3 }\n")}", none.clone(), ""),
+            ("claude version", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n")}", none.clone(), ""),
+            ("claude short version", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"opus-5-5\"\n")}", none.clone(), ""),
+            ("claude command version", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\ncommand = [\"claude-agent-acp\"]\nmodel = \"claude-sonnet-5-5\"\n")}", none.clone(), ""),
+            ("claude unknown family", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"claude-foo-1-0\"\n")}", none.clone(), "llm-claude-family"),
+            ("claude unknown family by command", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\ncommand = [\"/usr/bin/claude-agent-acp\"]\nmodel = \"foo-1-0\"\n")}", none.clone(), "llm-claude-family"),
+            ("versioned id on another harness", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"codex\"\nmodel = \"claude-foo-1-0\"\n")}", none.clone(), ""),
+            ("config with a table", "${agents_uses()}${agents_box("\"run\"", "\n[[agents.coder.llm]]\nprovider = \"codex\"\nconfig = { effort = { level = \"high\" } }\n")}", none.clone(), "llm-config-value"),
+            ("lifetime missing", "${agents_uses()}${agents_box("", CLAUDE_ROW)}", none.clone(), "agents-lifetime-required"),
+            ("lifetime empty", "${agents_uses()}${agents_box("\"\"", CLAUDE_ROW)}", none.clone(), "agents-lifetime-required"),
+            ("lifetime other", "${agents_uses()}${agents_box("\"forever\"", CLAUDE_ROW)}", none.clone(), "agents-lifetime-required"),
+            ("llm missing", "${agents_uses()}${agents_box(step, "")}", none.clone(), "agents-llm-empty"),
+            ("llm empty", "${agents_uses()}${agents_box(step, "llm = []\n")}", none.clone(), "agents-llm-empty"),
+            ("model with name", "${AGENTS_TOP}agent = { name = \"coder\", model = \"opus\" }\n${agents_box(step, CLAUDE_ROW)}", none.clone(), "agent-field-removed"),
+            ("lifetime on step", "${AGENTS_TOP}agent = { name = \"coder\", lifetime = \"step\" }\n${agents_box(step, CLAUDE_ROW)}", none.clone(), "agent-lifetime-on-step"),
+            ("unknown name", agents_uses(), none.clone(), "agent-name-missing"),
+            ("unused", "${AGENTS_TOP}agent = { name = \"other\" }\n${agents_box(step, CLAUDE_ROW)}\n[agents.other]\nlifetime = \"step\"\n\n[[agents.other.llm]]\nprovider = \"claude\"\n", none.clone(), "agents-unused"),
+            ("removed provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\nmodel = \"gemma4\"\n")}", none.clone(), "llm-provider-removed"),
+            ("every removed provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\n\n[[agents.coder.llm]]\nprovider = \"openai\"\n\n[[agents.coder.llm]]\nprovider = \"openrouter\"\n\n[[agents.coder.llm]]\nprovider = \"openai-compatible\"\n\n[[agents.coder.llm]]\nprovider = \"commandcode\"\n\n[[agents.coder.llm]]\nprovider = \"goinfer\"\nmodel = \"models/q.gguf\"\n")}", none.clone(), "llm-provider-removed"),
+            ("removed provider with a harness of its name", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\n")}\n[harnesses.ollama]\ncommand = [\"ollama-acp\"]\n", none.clone(), ""),
+            ("removed provider as a label", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"openai\"\ncommand = [\"my-acp\"]\n")}", none.clone(), ""),
+            ("gguf model", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nmodel = \"models/q.gguf\"\n")}", none.clone(), ""),
+            ("endpoint", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"claude\"\nendpoint = \"https://api.anthropic.com\"\n")}", none.clone(), "llm-field-removed"),
+            ("auth_env", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nauth_env = \"KEY\"\n")}", none.clone(), "llm-field-removed"),
+            ("endpoint on an extra harness", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\nendpoint = \"http://h/v1\"\n")}\n[harnesses.ollama]\ncommand = [\"ollama-acp\"]\n", none.clone(), "llm-field-removed"),
+            ("unknown provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"acme\"\n")}", none.clone(), "llm-provider"),
+            ("unknown provider with command", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"acme\"\ncommand = [\"acme-acp\"]\n")}", none.clone(), ""),
+            ("extra harness provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"amp\"\n")}\n[harnesses.amp]\ncommand = [\"amp-acp\"]\n", none.clone(), ""),
+            ("child names the parent's agent", agents_runs(item), [("c.toml", agents_child())], ""),
+            ("child defines it the same", agents_runs(item), [("c.toml", "${agents_child()}$item")], ""),
+            ("override with a name", agents_runs("\n[[step.c.override]]\nmatch = { hard = true }\nagent = { name = \"coder\" }\n$item"), [("c.toml", agents_child())], ""),
         ]
         let bad: Vec<str> = []
         for c in cases {
-            if !agents_landed(c.4) {
-                continue
-            }
             let got = load_agents(c.1, c.2)?
             if c.3 == "" {
                 if !got.errs.is_empty() {
@@ -197,25 +157,22 @@ test "removed agents and providers fail in the LRP's words" {
         let override = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"c.toml\"\nfor_each = \"{{ steps.p.outputs.items }}\"\nneeds = [\"p\"]\n\n[[step.c.override]]\nmatch = { hard = true }\nagent = { model = \"opus\" }\n\n[[step.p]]\nkind = \"shell\"\ndescription = \"Plans.\"\nrun = [\"true\"]\n\n[step.p.outputs]\nitems = { description = \"Items.\", schema = { type = \"array\" } }\n"
         let none: Vec<(str, str)> = []
         let step = "\"step\""
-        // name, text, the files beside it, what the errors hold, the batch it needs.
-        let cases: Vec<(str, str, Vec<(str, str)>, str, str)> = [
-            ("step provider", "${AGENTS_TOP}agent = { provider = \"claude\" }\n", none.clone(), "step.code.agent.provider: provider$agent_gone", "B3"),
-            ("step command", "${AGENTS_TOP}agent = { command = [\"claude-agent-acp\"] }\n", none.clone(), "step.code.agent.command: command$agent_gone", "B3"),
-            ("step model", "${AGENTS_TOP}agent = { model = \"opus\" }\n", none.clone(), "step.code.agent.model: model$agent_gone", "B3"),
-            ("override model", override, [("c.toml", "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n$META_STEP")], "step.c.override[0].agent.model: model$agent_gone", "B3"),
-            ("operator command", "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$META_STEP\n[operator]\nagent = { command = [\"x\"] }\n", none.clone(), "operator.agent.command: command$agent_gone", "B3"),
-            ("no name", "${AGENTS_TOP}agent = {}\n", none.clone(), "step.code.agent.name: is required; an agent is { name = \"<agent>\" }", "B3"),
-            ("no operator agent", "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$META_STEP\n[operator]\n", none.clone(), "operator.agent: is required; the operator runs on a named agent, { name = \"<agent>\" }", "B3"),
-            ("removed provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\n")}", none.clone(), "agents.coder.llm[0].provider: \"ollama\" is no longer a provider; spec 1.0.0 runs ACP harnesses only (LRP-0031); use goose, a [harnesses.<name>] of the file, or set command", "B5"),
-            ("endpoint", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nendpoint = \"http://h/v1\"\n")}", none.clone(), "agents.coder.llm[0].endpoint: endpoint$llm_gone", "B5"),
-            ("auth_env", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nauth_env = \"KEY\"\n")}", none.clone(), "agents.coder.llm[0].auth_env: auth_env$llm_gone", "B5"),
-            ("unknown provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"acme\"\n")}", none.clone(), "agents.coder.llm[0].provider: \"acme\" is not a provider; use one of claude, codex, grok, goose, a [harnesses.<name>] of the file, or set command", "B5"),
+        // name, text, the files beside it, what the errors hold.
+        let cases: Vec<(str, str, Vec<(str, str)>, str)> = [
+            ("step provider", "${AGENTS_TOP}agent = { provider = \"claude\" }\n", none.clone(), "step.code.agent.provider: provider$agent_gone"),
+            ("step command", "${AGENTS_TOP}agent = { command = [\"claude-agent-acp\"] }\n", none.clone(), "step.code.agent.command: command$agent_gone"),
+            ("step model", "${AGENTS_TOP}agent = { model = \"opus\" }\n", none.clone(), "step.code.agent.model: model$agent_gone"),
+            ("override model", override, [("c.toml", "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n$META_STEP")], "step.c.override[0].agent.model: model$agent_gone"),
+            ("operator command", "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$META_STEP\n[operator]\nagent = { command = [\"x\"] }\n", none.clone(), "operator.agent.command: command$agent_gone"),
+            ("no name", "${AGENTS_TOP}agent = {}\n", none.clone(), "step.code.agent.name: is required; an agent is { name = \"<agent>\" }"),
+            ("no operator agent", "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n$META_STEP\n[operator]\n", none.clone(), "operator.agent: is required; the operator runs on a named agent, { name = \"<agent>\" }"),
+            ("removed provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"ollama\"\n")}", none.clone(), "agents.coder.llm[0].provider: \"ollama\" is no longer a provider; spec 1.0.0 runs ACP harnesses only (LRP-0031); use goose, a [harnesses.<name>] of the file, or set command"),
+            ("endpoint", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nendpoint = \"http://h/v1\"\n")}", none.clone(), "agents.coder.llm[0].endpoint: endpoint$llm_gone"),
+            ("auth_env", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"pi\"\nauth_env = \"KEY\"\n")}", none.clone(), "agents.coder.llm[0].auth_env: auth_env$llm_gone"),
+            ("unknown provider", "${agents_uses()}${agents_box(step, "\n[[agents.coder.llm]]\nprovider = \"acme\"\n")}", none.clone(), "agents.coder.llm[0].provider: \"acme\" is not a provider; use one of claude, codex, grok, goose, a [harnesses.<name>] of the file, or set command"),
         ]
         let bad: Vec<str> = []
         for c in cases {
-            if !agents_landed(c.4) {
-                continue
-            }
             let got = load_agents(c.1, c.2)?
             let text = agents_errors_text(got.errs)
             if !text.contains(c.3) {
@@ -264,4 +221,27 @@ test "the agent of a step names a named agent and nothing else" {
         assert f.names_agent("coder") && !f.names_agent("other")
         assert f.unused_agents().is_empty()
     }
+}
+
+/// Go's TestParseAgentSet.
+test "a --set of a named agent parses" {
+    let a = parse_set("@coder", "model=opus,provider=claude,config.effort=high,llm=1,command=claude-agent-acp")?
+    assert a.model == .Some("opus") && a.provider == .Some("claude") && a.llm == .Some(1) && a.command == .Some(["claude-agent-acp"])
+    assert (a.config ?? Map.new<str, str>()).get_cloned("effort") == .Some("high")
+    let cases: Vec<(str, str)> = [
+        ("llm=x", "give the index of an llm row"),
+        ("idle_limit=10m", "\"idle_limit\" is not a key of a named agent"),
+        ("config.=x", "name the option"),
+        ("model=a,model=b", "model is given twice"),
+    ]
+    let bad: Vec<str> = []
+    for c in cases {
+        let r = try parse_set("@coder", c.0)
+        match r {
+            .Ok(_) => bad.push("${c.0}: parsed"),
+            .Err(e) => if !e.text.contains(c.1) { bad.push("${c.0}: ${e.text}, want ${c.1}") },
+        }
+    }
+    std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    std.test.assert_msg((try parse_set("code", "llm=1")).is_err(), "a step's --set took llm")
 }

@@ -4,8 +4,7 @@ namespace looprail.spec
 // script_test.go and scriptgate_test.go.
 //
 // Batch B3's Validator.step calls Validator.script, and B4's Validator.refs
-// calls Validator.script_refs. An assertion of a rule another batch raises
-// runs once batch_ported names that batch.
+// calls Validator.script_refs.
 //
 // A builtin runtime's check is the service looprail.scriptworker.Check.
 // GoCheck answers it with what Go's checkStarlark and checkJQ give for the
@@ -143,13 +142,12 @@ priv const SCRIPT_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription 
 priv const SCRIPT_HELPER: str = "\n[runtimes.helper]\ncommand = [\"python3\", \"-I\"]\n"
 
 /// A case of a table of load rules: its name, the text, the rule and its
-/// field, and the batch whose hooks raise it, "" for this one's.
+/// field.
 priv struct ScriptCase {
     name: str
     text: str
     rule: str
     field: str
-    batch: str = ""
 }
 
 /// Each load rule of LRP-0047 fails a file that breaks it, at its field.
@@ -165,8 +163,8 @@ test "each load rule of LRP-0047 fails a file that breaks it" {
             ScriptCase { name: "unread file", text: "$SCRIPT_TOP${SCRIPT_STEP}file = \"scripts/missing\"\n$SCRIPT_HELPER", rule: "script-source", field: "step.count.file" },
             ScriptCase { name: "no such runtime", text: "$SCRIPT_TOP\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"anything\"\nscript = \"x\"\n", rule: "script-runtime", field: "step.count.runtime" },
             ScriptCase { name: "env in input", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = { a = [\"{{ env.TOKEN }}\"] }\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input.a[0]" },
-            ScriptCase { name: "unknown input", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = \"{{ inputs.nope }}\"\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input", batch: "B4" },
-            ScriptCase { name: "unneeded step", text: "$SCRIPT_TOP$shell_a${SCRIPT_STEP}script = \"x\"\ninput = { s = \"{{ steps.a.status }}\" }\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input.s", batch: "B4" },
+            ScriptCase { name: "unknown input", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = \"{{ inputs.nope }}\"\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input" },
+            ScriptCase { name: "unneeded step", text: "$SCRIPT_TOP$shell_a${SCRIPT_STEP}script = \"x\"\ninput = { s = \"{{ steps.a.status }}\" }\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input.s" },
             ScriptCase { name: "runtime name", text: "$SCRIPT_TOP\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"a}\"\nscript = \"x\"\n\n[runtimes.\"a}\"]\ncommand = [\"x\"]\n", rule: "runtimes-name", field: "runtimes.\"a}\"" },
             ScriptCase { name: "no command", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\n\n[runtimes.helper]\n", rule: "runtimes-table", field: "runtimes.helper.command" },
             ScriptCase { name: "other key", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\n${SCRIPT_HELPER}cwd = \"/\"\n", rule: "runtimes-table", field: "runtimes.helper.cwd" },
@@ -176,9 +174,6 @@ test "each load rule of LRP-0047 fails a file that breaks it" {
         ]
         let wrong: Vec<str> = []
         for c in cases {
-            if c.batch != "" && !batch_ported(c.batch) {
-                continue
-            }
             let why = script_only(c.name, script_errors_in(c.text, "."), c.rule, c.field, "")
             if why != "" {
                 wrong.push(why)
@@ -218,11 +213,9 @@ test "a script needs spec 1.2.7" {
         let old = SCRIPT_TOP.replace("1.2.7", "1.2.6")
         let errs = script_parse_errors("$old\n[limits.shell]\nmax_parallel = 2\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n")
         std.test.assert_msg(errs.is_empty(), "a 1.2.6 file: ${Errors { items: errs }.text()}")
-        if batch_ported("B8") {
-            let text = Errors { items: script_parse_errors("$old\n[limits.script]\nmax_parallel = 2\n${SCRIPT_STEP}script = \"x\"\n$SCRIPT_HELPER") }.text()
-            for field in ["step.count.kind", "step.count.runtime", "runtimes", "limits.script"] {
-                std.test.assert_msg(text.contains("$field: ") && text.contains("needs spec_version 1.2.7"), "got $text, want $field to need 1.2.7")
-            }
+        let text = Errors { items: script_parse_errors("$old\n[limits.script]\nmax_parallel = 2\n${SCRIPT_STEP}script = \"x\"\n$SCRIPT_HELPER") }.text()
+        for field in ["step.count.kind", "step.count.runtime", "runtimes", "limits.script"] {
+            std.test.assert_msg(text.contains("$field: ") && text.contains("needs spec_version 1.2.7"), "got $text, want $field to need 1.2.7")
         }
     }
 }
@@ -416,10 +409,8 @@ test "a script-gate loads" {
         std.test.assert_msg(s.kind_limit() == KIND_LIMIT_SCRIPT && s.limit_key() == "script" && !s.starts_process() && s.attempts() == 3, "kind limit ${s.kind_limit()}, limit key ${s.limit_key()}, starts a process ${s.starts_process()}, attempts ${s.attempts()}")
         let table = if s.script_input is .Some(.Table { .. }) { true } else { false }
         std.test.assert_msg(table && s.script_text == ".sizes | all(. <= 1000)", "input ${jvalue(s.script_input)}, text ${s.script_text}")
-        if batch_ported("B8") {
-            let text = Errors { items: script_parse_errors("${GATE_TOP.replace("1.2.8", "1.2.7")}$GATE_STEPS$GATE_BUDGET") }.text()
-            std.test.assert_msg(text.contains("step.budget.kind: ") && text.contains("needs spec_version 1.2.8"), "got $text, want step.budget.kind to need 1.2.8")
-        }
+        let text = Errors { items: script_parse_errors("${GATE_TOP.replace("1.2.8", "1.2.7")}$GATE_STEPS$GATE_BUDGET") }.text()
+        std.test.assert_msg(text.contains("step.budget.kind: ") && text.contains("needs spec_version 1.2.8"), "got $text, want step.budget.kind to need 1.2.8")
     }
 }
 
@@ -444,7 +435,7 @@ test "each load rule of LRP-0048 fails a script-gate that breaks it" {
         let state = "\n[state.n]\ndescription = \"N.\"\nschema = { type = \"integer\" }\n"
         let cases: Vec<ScriptCase> = [
             ScriptCase { name: "outputs", text: "$jq\n[step.g.outputs]\nn = { description = \"N.\", schema = { type = \"integer\" } }\n", rule: "kind-has-no", field: "step.g.outputs" },
-            ScriptCase { name: "state_update", text: "${jq}state_update = { set = { n = \"{{ outputs.n }}\" } }\n$state", rule: "kind-has-no", field: "step.g.state_update", batch: "B4" },
+            ScriptCase { name: "state_update", text: "${jq}state_update = { set = { n = \"{{ outputs.n }}\" } }\n$state", rule: "kind-has-no", field: "step.g.state_update" },
             ScriptCase { name: "accept_exit", text: "${jq}accept_exit = [0]\n", rule: "kind-has-no", field: "step.g.accept_exit" },
             ScriptCase { name: "accept", text: "${jq}accept = \"ok\"\n", rule: "kind-has-no", field: "step.g.accept" },
             ScriptCase { name: "agent", text: "${jq}agent = { name = \"coder\" }\n", rule: "kind-has-no", field: "step.g.agent" },
@@ -461,9 +452,6 @@ test "each load rule of LRP-0048 fails a script-gate that breaks it" {
         ]
         let wrong: Vec<str> = []
         for c in cases {
-            if c.batch != "" && !batch_ported(c.batch) {
-                continue
-            }
             let text = "$GATE_TOP${c.text}"
             let errs = script_errors_in(text, ".")
             if !script_has(errs, c.rule, c.field) {
