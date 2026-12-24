@@ -203,7 +203,7 @@ fn run_command(command: str, payload: [u8], timeout_ns: i64, stop: std.sync.Atom
             break
         }
         if std.sys.Clock.now() >= deadline {
-            why = "no exit in ${go_duration(timeout_ns)}, killed"
+            why = "no exit in ${looprail.gostd.duration_text(timeout_ns)}, killed"
             break
         }
         if !read {
@@ -228,7 +228,7 @@ fn run_command(command: str, payload: [u8], timeout_ns: i64, stop: std.sync.Atom
         why = match exit {
             .Some(.Code(0)) => "",
             .Some(.Code(c)) => "exit status $c",
-            .Some(.Signal(s)) => "signal: ${signal_name(s)}",
+            .Some(.Signal(s)) => "signal: ${looprail.gostd.signal_name(s.to_u64())}",
             _ => "exit status unknown",
         }
     }
@@ -268,43 +268,6 @@ priv fn drain(mut child: std.sys.IoChild, mut tail: Tail, timeout_ns: u64) -> bo
     }
 }
 
-/// Go's name of the signal number, as its os/exec error says it.
-priv fn signal_name(n: u8) -> str {
-    match n {
-        1 => "hangup",
-        2 => "interrupt",
-        3 => "quit",
-        4 => "illegal instruction",
-        5 => "trace/breakpoint trap",
-        6 => "aborted",
-        7 => "bus error",
-        8 => "floating point exception",
-        9 => "killed",
-        10 => "user defined signal 1",
-        11 => "segmentation fault",
-        12 => "user defined signal 2",
-        13 => "broken pipe",
-        14 => "alarm clock",
-        15 => "terminated",
-        16 => "stack fault",
-        17 => "child exited",
-        18 => "continued",
-        19 => "stopped (signal)",
-        20 => "stopped",
-        21 => "stopped (tty input)",
-        22 => "stopped (tty output)",
-        23 => "urgent I/O condition",
-        24 => "CPU time limit exceeded",
-        25 => "file size limit exceeded",
-        26 => "virtual timer expired",
-        27 => "profiling timer expired",
-        28 => "window changed",
-        29 => "I/O possible",
-        30 => "power failure",
-        31 => "bad system call",
-        _ => "signal $n",
-    }
-}
 
 /// The notify command's sh: /bin/sh, else sh from PATH.
 fn shell() -> str needs { std.sys.Fs } {

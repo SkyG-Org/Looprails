@@ -55,7 +55,7 @@ fn post(c: looprail.systemone.Client, body: str) -> Reply needs { looprail.syste
     headers.insert("authorization", "Bearer ${c.key}")
     let req = looprail.systemone.Post { endpoint: c.endpoint.clone(), headers, body: body.clone(), limit: 4096 }
     let .Ok(r) = try looprail.systemone.Transport.post(req, stop.token()) else { return Reply { status: 0 } }
-    Reply { status: r.status, body: looprail.systemone.go_text(r.body.view_of()) }
+    Reply { status: r.status, body: looprail.gostd.go_text(r.body.view_of()) }
 }
 
 test "custom models and a malformed OpenAI level" {

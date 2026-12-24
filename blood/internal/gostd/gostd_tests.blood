@@ -543,3 +543,38 @@ test "it uses no package of looprail" {
         assert seen > 0
     }
 }
+
+test "duration_text gives Go's time.Duration.String" {
+    provide { std.sys.Host } {
+        let lines = cases("duration_text")?
+        assert lines.len() >= 200
+        for line in lines {
+            let c = std.json.decode<TextCase>(line)?
+            let ns = std.text.parse_i64(c.input) ?? 0
+            std.r#test.assert_eq(c.input, duration_text(ns), c.out)
+        }
+    }
+}
+
+test "signal_name gives Go's syscall.Signal.String on Linux" {
+    provide { std.sys.Host } {
+        let lines = cases("signal_name")?
+        assert lines.len() == 71
+        for line in lines {
+            let c = std.json.decode<TextCase>(line)?
+            let n = std.text.parse_u64(c.input) ?? 0
+            std.r#test.assert_eq(c.input, signal_name(n), c.out)
+        }
+    }
+}
+
+test "go_text reads bytes as Go's range over a string does" {
+    provide { std.sys.Host } {
+        let lines = cases("go_text")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<BytesCase>(line)?
+            std.r#test.assert_eq(c.in_hex, go_text(unhex(c.in_hex).view_of()), c.out)
+        }
+    }
+}

@@ -84,18 +84,8 @@ priv fn launch(path: str, wait: bool) needs { std.sys.Env, std.sys.Process, Reap
     }
     match status {
         .Code { code } => if code != 0 { fail Failed { text: "$program: exit status $code" } },
-        .Signal { number } => fail Failed { text: "$program: signal: ${signal_name(number)}" },
+        .Signal { number } => fail Failed { text: "$program: signal: ${looprail.gostd.signal_name(number.to_u64())}" },
         .Unknown => fail Failed { text: "$program: exit status -1" },
     }
 }
 
-/// The name Go gives the signal n on Linux.
-priv fn signal_name(n: u8) -> str {
-    let names: Vec<str> = ["", "hangup", "interrupt", "quit", "illegal instruction", "trace/breakpoint trap",
-        "aborted", "bus error", "floating point exception", "killed", "user defined signal 1",
-        "segmentation fault", "user defined signal 2", "broken pipe", "alarm clock", "terminated",
-        "stack fault", "child exited", "continued", "stopped (signal)", "stopped", "stopped (tty input)",
-        "stopped (tty output)", "urgent I/O condition", "CPU time limit exceeded", "file size limit exceeded",
-        "virtual timer expired", "profiling timer expired", "window changed", "I/O possible", "power failure", "bad system call"]
-    names.get(n.to_u64()) ?? "signal $n"
-}

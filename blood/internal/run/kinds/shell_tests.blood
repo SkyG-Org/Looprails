@@ -1,0 +1,421 @@
+namespace looprail.run.kinds
+
+// The shell and shell-gate kinds, test for test with Go's kinds_test.go:
+// each test runs the file's units through the engine's seam, as the rig
+// says.
+
+test "shell runs commands in order in cwd" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let o = test_options([])
+        provide { Registry(o) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"echo one > f\", \"echo two >> f\", \"cat f\", \"echo to-stderr >&2\"]\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            assert r.code == 0
+            assert read_file(std.path.join(work.path(), "f")) == "one\ntwo\n"
+            assert Desk.written() == "one\ntwo\nto-stderr\n"
+            let recs = records_of(runs.path(), "a~1")
+            let got = lines_of(recs, false)
+            let want: Vec<str> = [
+                "call echo one > f {\"index\":0}", "result exit 0 {\"index\":0,\"exit\":0}",
+                "call echo two >> f {\"index\":1}", "result exit 0 {\"index\":1,\"exit\":0}",
+                "call cat f {\"index\":2}", "result exit 0 {\"index\":2,\"exit\":0}",
+                "call echo to-stderr >&2 {\"index\":3}", "result exit 0 {\"index\":3,\"exit\":0}",
+            ]
+            assert got == want
+            // Each call's block is its seq, and its result's block the call's.
+            let block = ""
+            for rec in recs {
+                if rec.kind == looprail.run.logs.KIND_CALL {
+                    block = rec.block.clone()
+                    assert block == "${rec.seq}"
+                } else {
+                    assert rec.block == block
+                }
+            }
+            assert !shell_files_left(runs.path())
+            let commands: Vec<str> = ["echo one > f", "echo two >> f", "cat f", "echo to-stderr >&2"]
+            assert (r.commands.lookup("a") ?? []) == commands
+        }
+    }
+}
+
+test "shell stops at first failure" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"true\", \"exit 3\", \"touch ran\"]\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            assert r.code == 1
+            assert !(std.sys.Fs.exists(std.path.join(work.path(), "ran")) ?? true)
+            std.r#test.assert_eq("error", step_of(r, "a").error, "run[1] (exit 3) exited 3")
+            assert !shell_files_left(runs.path())
+        }
+    }
+}
+
+test "a failed command's error ends with its output" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"seq 1 200; echo boom >&2; exit 1\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let got = step_of(r, "a").error
+            let lines = got.split("\n")
+            assert lines.len() == 81 && lines[0] == "run[0] (seq 1 200; echo boom >&2; exit 1) exited 1" && lines[1] == "122" && lines[80] == "boom"
+            assert !got.contains(runs.path())
+            let again = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move again) ?? ()
+            let long = "[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"head -c 20000 /dev/zero | tr '\\\\0' x; echo; echo end; exit 1\"]\n"
+            let r2 = run_file(again.path(), long, Map.new())?
+            let cut = step_of(r2, "a").error
+            assert cut.len() <= 8192 + 200 && cut.ends_with("\nend") && !cut.contains("\nxxx")
+        }
+    }
+}
+
+test "shell keeps the whole output of a failed command" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo fine\", \"seq 1 5000; exit 2\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let recs = records_of(runs.path(), "a~1")
+            let kinds: Vec<str> = []
+            let text_out: str = ""
+            let block = ""
+            for rec in recs {
+                assert rec.source == looprail.run.logs.SOURCE_SHELL
+                if kinds.is_empty() || kinds[kinds.len() - 1] != rec.kind { kinds.push(rec.kind.clone()) }
+                if rec.kind != looprail.run.logs.KIND_OUTPUT { continue }
+                if block.is_empty() { block = rec.block.clone() }
+                assert rec.block == block && rec.data == "{\"index\":1}"
+                text_out.push(rec.text)
+            }
+            let want_kinds: Vec<str> = ["call", "result", "call", "result", "output"]
+            assert kinds == want_kinds
+            let want: str = ""
+            for i in 1..5001u64 { want.push("$i\n") }
+            assert want.len() > TAIL_BYTES && text_out == want
+            assert recs[3].text == "exit 2" && recs[3].data == "{\"index\":1,\"exit\":2}"
+            assert step_of(r, "a").error.ends_with("\n5000")
+            assert !shell_files_left(runs.path())
+        }
+    }
+}
+
+test "shell keeps the output of a killed command" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo dying; kill -9 $$$$\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let got = lines_of(records_of(runs.path(), "a~1"), false)
+            let want: Vec<str> = ["call echo dying; kill -9 $$$$ {\"index\":0}", "result killed: signal: killed {\"index\":0,\"exit\":-1}", "output dying\n {\"index\":0}"]
+            assert got == want
+            assert !shell_files_left(runs.path())
+        }
+    }
+}
+
+test "shell-gate keeps the output of a rejected command only" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell-gate\"\ndescription = \"Checks a.\"\naccept_exit = [0, 1]\nrun = [\"echo accepted; exit 1\", \"echo rejected; exit 3\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let out: Vec<str> = []
+            for rec in records_of(runs.path(), "a~1") {
+                if rec.kind == looprail.run.logs.KIND_OUTPUT { out.push(rec.text.clone()) }
+            }
+            let want: Vec<str> = ["rejected\n"]
+            assert out == want
+        }
+    }
+}
+
+/// The list step of the for_each tests, which lists the items a and b.
+fn list_step() -> str {
+    "\n[[step.list]]\nkind = \"shell\"\ndescription = \"Lists.\"\nrun = [\"echo listing; echo '{\\\"items\\\": [{\\\"name\\\": \\\"a\\\"}, {\\\"name\\\": \\\"b\\\"}]}' > \\\"$$LOOPRAIL_OUTPUTS\\\"\"]\n\n[step.list.outputs]\nitems = {\n  description = \"The items.\",\n  schema = {\n    type = \"array\",\n    items = { type = \"object\", required = [\"name\"], properties = { name = { type = \"string\" } } }\n  }\n}\n"
+}
+
+test "shell log of a failed for_each item is the item's folder" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${list_step()}\n[[step.each]]\nkind = \"shell\"\ndescription = \"Runs each.\"\nneeds = [\"list\"]\nfor_each = \"{{ steps.list.outputs.items }}\"\nrun = [\"echo item {{ each.name }}; test {{ each.name }} = a\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let dir = std.path.join(runs.path(), "logs/0001/each~1~1")
+            let b = r.items.lookup("each[1]") ?? StepEnd {}
+            std.r#test.assert_eq("the failure's log", b.failure.log, dir)
+            assert !b.error.contains(dir)
+            assert (r.items.lookup("each[0]") ?? StepEnd {}).status == looprail.run.engine.PASSED
+            let out: Vec<str> = []
+            for rec in records_of(runs.path(), "each~1~1") {
+                if rec.kind == looprail.run.logs.KIND_OUTPUT { out.push(rec.text.clone()) }
+            }
+            let want: Vec<str> = ["item b\n"]
+            assert out == want
+            assert !shell_files_left(runs.path())
+        }
+    }
+}
+
+test "tail drops a line cut short however the output arrives" {
+    let long: str = ""
+    for _i in 0..3 * TAIL_BYTES { long.push("x") }
+    let cases: Vec<Vec<str>> = [
+        ["$long\nend\n"],
+        [long.clone(), "\nend\n"],
+        [long[0..2 * TAIL_BYTES + 1].clone(), "${long[2 * TAIL_BYTES + 1..long.len()]}\nend\n"],
+    ]
+    for writes in cases {
+        let w = Tail {}
+        for s in writes { w.write(std.bytes.of_str(s).view_of()) }
+        assert w.text() == "end"
+    }
+}
+
+test "shell gate" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let cases: Vec<(str, str, i64, bool)> = [
+                ("\"exit 1\", \"exit 0\"", "[0, 1]", 0, true),
+                ("\"exit 0\"", "[1]", 1, false),
+                ("\"exit 2\"", "[0]", 1, false),
+            ]
+            for (run, accept, code, accepted) in cases {
+                let runs = std.r#test.TempDir.with_prefix("run")?
+                defer std.r#test.TempDir.close(move runs) ?? ()
+                let text = "[[step.g]]\nkind = \"shell-gate\"\ndescription = \"Runs g.\"\nrun = [$run]\naccept_exit = $accept\n"
+                let r = run_file(runs.path(), text, Map.new())?
+                assert r.code == code && step_of(r, "g").accepted == accepted
+            }
+        }
+    }
+}
+
+/// The outputs of the TestShellOutputs file, after run.
+fn outputs_file(run: str) -> str {
+    "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [$run]\n\n[step.a.outputs]\nmsg = { description = \"The msg.\", schema = { type = \"string\", maxLength = 5 } }\nn = { description = \"The n.\", schema = { type = \"integer\" } }\nlabels = { description = \"The labels.\", schema = { type = \"array\" } }\n"
+}
+
+test "shell outputs" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            // Each case: its commands, the error it fails with or "", and
+            // the outputs it gives as JSON.
+            let cases: Vec<(str, str, str)> = [
+                ("\"echo msg=hello >> $$LOOPRAIL_OUTPUTS\", \"echo n=3 >> $$LOOPRAIL_OUTPUTS\", \"echo labels= >/dev/null\"", "output labels is missing", ""),
+                ("\"printf '%s' '{\\\"msg\\\":\\\"hi\\\",\\\"n\\\":3,\\\"labels\\\":[\\\"a\\\",\\\"b\\\"]}' > $$LOOPRAIL_OUTPUTS\"", "", "{\"labels\":[\"a\",\"b\"],\"msg\":\"hi\",\"n\":3}"),
+                ("\"printf '%s' '{\\\"msg\\\":\\\"far too long\\\",\\\"n\\\":3,\\\"labels\\\":[]}' > $$LOOPRAIL_OUTPUTS\"", "output msg: \"far too long\" is 12 characters, above maxLength 5", ""),
+                ("\"echo other=1 > $$LOOPRAIL_OUTPUTS\"", "output other is not declared", ""),
+                ("\"echo n=three > $$LOOPRAIL_OUTPUTS\"", "output n: \"three\" is not a whole number", ""),
+                ("\"echo labels=a > $$LOOPRAIL_OUTPUTS\"", "output labels: \"a\" is not an array", ""),
+            ]
+            for (run, err, want) in cases {
+                let runs = std.r#test.TempDir.with_prefix("run")?
+                defer std.r#test.TempDir.close(move runs) ?? ()
+                let r = run_file(runs.path(), outputs_file(run), Map.new())?
+                let a = step_of(r, "a")
+                if !err.is_empty() {
+                    assert r.code == 1 && a.error.contains(err)
+                    continue
+                }
+                assert r.code == 0
+                let got = match a.outputs {
+                    .Some(o) => json_of(.Object(o)),
+                    .None => "",
+                }
+                std.r#test.assert_eq("outputs", got, want)
+            }
+        }
+    }
+}
+
+test "shell quotes values and repeats list flags" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.src]]\nkind = \"shell\"\ndescription = \"Runs src.\"\nrun = [\"\"\"printf '%s' '{\"labels\":[\"bug\",\"it'\"'\"'s; rm -rf /\"]}' > $$LOOPRAIL_OUTPUTS\"\"\"]\n\n[step.src.outputs]\nlabels = { description = \"The labels.\", schema = { type = \"array\" } }\n\n[[step.use]]\nkind = \"shell\"\ndescription = \"Runs use.\"\nneeds = [\"src\"]\ncwd = \"{{ inputs.work }}\"\nrun = [\n  \"printf '%s\\n' --label {{ steps.src.outputs.labels }} --title {{ inputs.title }} > args\",\n  \"case $$LOOPRAIL_CURRENT_RUN_DIR in /*) test -d $$LOOPRAIL_CURRENT_RUN_DIR/steps ;; *) exit 9 ;; esac\",\n]\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path()), ("title", "'; touch pwned; echo '")]))?
+            assert r.code == 0
+            std.r#test.assert_eq("args", read_file(std.path.join(work.path(), "args")), "--label\nbug\n--label\nit's; rm -rf /\n--title\n'; touch pwned; echo '\n")
+            assert !(std.sys.Fs.exists(std.path.join(work.path(), "pwned")) ?? true)
+        }
+    }
+}
+
+test "shell keeps the output of every command in output.log" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo one; echo err-one >&2\", \"echo two\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            std.r#test.assert_eq("output.log", output_log(runs.path(), "a"), "$$ echo one; echo err-one >&2\none\nerr-one\n$$ echo two\ntwo\n")
+        }
+    }
+}
+
+test "shell output.log holds the whole output of a failed command and every retry" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nretries = 1\nrun = [\"echo fine\", \"seq 1 5000; exit 2\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let seq: str = ""
+            for i in 1..5001u64 { seq.push("$i\n") }
+            let want = "looprail: attempt 1 of 2\n$$ echo fine\nfine\n$$ seq 1 5000; exit 2\n${seq}looprail: attempt 2 of 2\n$$ echo fine\nfine\n$$ seq 1 5000; exit 2\n$seq"
+            let got = output_log(runs.path(), "a")
+            assert got.len() == want.len() && got == want
+            let out: str = ""
+            for rec in records_of(runs.path(), "a~1") {
+                if rec.kind == looprail.run.logs.KIND_OUTPUT { out.push(rec.text) }
+            }
+            assert out == "$seq$seq"
+            assert step_of(r, "a").error.ends_with("\n5000")
+        }
+    }
+}
+
+test "shell output.log grows while a command runs" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let gates = std.r#test.TempDir.with_prefix("gate")?
+            defer std.r#test.TempDir.close(move gates) ?? ()
+            let gate = std.path.join(gates.path(), "gate")
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let run_dir = runs.path()
+            let f = load_with("\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo first; while [ ! -f $gate ]; do sleep 0.02; done; echo last\"]\n", Map.new())?
+            let seen = ""
+            let code = scope {
+                let job = fork { plan_code(run_dir, f) }
+                looprail.waitfor.wait_for("first in output.log") {
+                    seen = output_log(run_dir, "a")
+                    seen.contains("first\n")
+                }
+                let _ = (try std.sys.write_text(gate, "")).is_ok()
+                job.join_ok()
+            }
+            assert code == 0
+            assert seen.ends_with("first\n")
+            assert output_log(run_dir, "a").ends_with("first\nlast\n")
+        }
+    }
+}
+
+/// Runs every step of f in run_dir, and answers the run's code, 2 when it
+/// could not run.
+fn plan_code(run_dir: str, f: looprail.spec.File) -> i64 needs { looprail.run.engine.Kinds, std.sys.Fs, std.sys.Clock, std.os.Libc, std.tasks.Tasks } {
+    let got = try run_plan(run_dir, f, Map.new(), every_step(f), .None)
+    match got {
+        .Ok(o) => o.code,
+        .Err(_) => 2,
+    }
+}
+
+test "shell output.log hides secrets" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let secret = "s3cr3t-token-value"
+        let o = test_options(["LOOPRAIL_TEST_TOKEN=$secret", "$MCP_SERVERS_ENV=[{\"name\":\"srv\",\"command\":\"srv-mcp\",\"env\":[\"LOOPRAIL_TEST_TOKEN\"]}]"])
+        provide { Registry(o) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"printf 'token %s, ' \\\"$$LOOPRAIL_TEST_TOKEN\\\"; sleep 0.1; echo \\\"again $$LOOPRAIL_TEST_TOKEN\\\"; exit 3\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let got = output_log(runs.path(), "a")
+            assert !got.contains(secret) && got.contains("token [env.LOOPRAIL_TEST_TOKEN], again [env.LOOPRAIL_TEST_TOKEN]\n")
+            for rec in records_of(runs.path(), "a~1") {
+                assert !rec.text.contains(secret) && !rec.data.contains(secret)
+            }
+        }
+    }
+}
+
+// Go's TestAStepEventNamesTheLogAndTheOutputLogOfItsRun holds the events
+// of a whole run, which the engine's run loop writes, a later batch's. Its
+// kind's half is here: each unit that ran, the step's and each item's, has
+// its log folder with records and its output.log with what it wrote, both
+// inside the run folder.
+test "a step event names the log and the output.log of its run" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${list_step()}\n[[step.each]]\nkind = \"shell\"\ndescription = \"Runs each.\"\nneeds = [\"list\"]\nfor_each = \"{{ steps.list.outputs.items }}\"\nrun = [\"echo item {{ each.name }}\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            let want: Vec<(str, StepEnd, str)> = [
+                ("list", step_of(r, "list"), "listing\n"),
+                ("each[0]", r.items.lookup("each[0]") ?? StepEnd {}, "item a\n"),
+                ("each[1]", r.items.lookup("each[1]") ?? StepEnd {}, "item b\n"),
+            ]
+            for (_key, e, said) in want {
+                assert e.log.starts_with("${runs.path()}/logs/") && e.dir.starts_with("${runs.path()}/steps/")
+                let listed = std.sys.Fs.list(e.log) ?? []
+                let jsonl = false
+                for entry in listed {
+                    if entry.name.ends_with(".jsonl") { jsonl = true }
+                }
+                assert jsonl
+                assert read_file(std.path.join(e.dir, OUTPUT_LOG)).ends_with(said)
+            }
+        }
+    }
+}
+
+test "shell text outputs are read by schema" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            // Each case: the line, the error or "", and the value as JSON.
+            let cases: Vec<(str, str, str)> = [
+                ("ok=true", "", "true"),
+                ("ok=false", "", "false"),
+                ("ok=1", "output ok: 1 is not true or false", ""),
+                ("ok=TRUE", "output ok: \"TRUE\" is not true or false", ""),
+                ("n=2.0", "", "2"),
+                ("n=0", "output n: 0 is below minimum 1", ""),
+            ]
+            for (line, err, want) in cases {
+                let name = line[0..(line.find("=") ?? 0)].clone()
+                let schema = if name == "ok" { "type = \"boolean\"" } else { "type = \"integer\", minimum = 1" }
+                let runs = std.r#test.TempDir.with_prefix("run")?
+                defer std.r#test.TempDir.close(move runs) ?? ()
+                let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo $line > $$LOOPRAIL_OUTPUTS\"]\n\n[step.a.outputs]\n$name = { description = \"The value.\", schema = { $schema } }\n"
+                let r = run_file(runs.path(), text, Map.new())?
+                let a = step_of(r, "a")
+                if !err.is_empty() {
+                    assert r.code == 1 && a.error.contains(err)
+                    continue
+                }
+                assert r.code == 0
+                std.r#test.assert_eq(line, output_json(a, name), want)
+            }
+        }
+    }
+}

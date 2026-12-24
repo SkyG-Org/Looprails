@@ -648,7 +648,7 @@ fn sink_call(cfg: Config, mut sink: Opened, s: SinkState, n: Notification, close
                 return 0
             }
             if sink.block && !h.release.wait_timeout(cfg.timeout.to_u64()) {
-                fail .Other { message: "no answer in ${go_duration(cfg.timeout)}" }
+                fail .Other { message: "no answer in ${looprail.gostd.duration_text(cfg.timeout)}" }
             }
             let _ = h.memory.try_send(.Call { index: sink.index }).is_ok()
             if sink.fail != "" {

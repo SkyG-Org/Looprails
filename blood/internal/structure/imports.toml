@@ -137,6 +137,11 @@ uses = ["internal/httpclient"]
 why = "Go's harnessauth delivers a pasted link with net/http, where every outbound request of Blood goes through looprail.httpclient's Guard"
 
 [[allow]]
+path = "internal/run/kinds"
+uses = ["internal/run/tmpdirs", "internal/spec/rules", "internal/spec/schema"]
+why = "a step's outputs and the state are spec/schema's Value, where Go holds an any; a command's template fails with spec/rules' Error, where Go's returns an error; and a unit's temp folders are a run/tmpdirs Set, which Go reaches through the engine's Task"
+
+[[allow]]
 path = "internal/run/engine"
 uses = ["internal/spec/schema", "internal/spec/rules"]
 why = "the run's state, a step's outputs and a state op's value are spec/schema's Value, the type spec checks them in, where Go holds them in an any; and a unit's scope is a spec/tmpl Resolver, which fails with spec/rules' Error, where Go's returns an error"

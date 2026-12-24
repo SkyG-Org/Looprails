@@ -125,25 +125,12 @@ fn merged_raw(n: std.json.DocNode, key: str) -> Option<Map<str, str>> {
     out
 }
 
-/// b as Go reads it into a string: each byte that starts no character, as
-/// utf8.DecodeRune finds them, becomes U+FFFD.
-pub fn go_text(b: [u8]) -> str {
-    if (try std.text.from_utf8_slice(b)) is .Ok(s) { return s.clone() }
-    let out = ""
-    let at: u64 = 0
-    while at < b.len() {
-        let r = looprail.gostd.decode_rune(b, at)
-        std.text.push_scalar(mut out, r.c)
-        at += r.len
-    }
-    out
-}
 
 /// raw as Go reads it, once Go's syntax check passes: each byte that
 /// starts no character becomes U+FFFD.
 pub fn checked(raw: [u8]) -> str fails { Invalid } {
     check_valid(raw)?
-    go_text(raw)
+    looprail.gostd.go_text(raw)
 }
 
 /// Reads JSON as Go does: its syntax errors and a nesting limit of 10000.

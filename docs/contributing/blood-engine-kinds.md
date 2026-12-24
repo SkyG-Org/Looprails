@@ -46,7 +46,7 @@ Go's `run/kinds` hands the engine a map of `Runner` values. Blood has no interfa
 - Each hook is a method of `Task` that takes the `Unit`, as `t.spent(u, s)`. Spending, changes, waiting, the model, a session's renewal and the checkpoint's command records are `Note`s in the run's `Inbox`.
 - Live lines go to the `Observer` from the unit's task, as Go's `LiveObserver` hears them, and output goes to `Output`, line by line to the observer first.
 - A change to the state is `t.change_state(u, ops, cmd)`, which waits for the run's answer, as Go's `changer` does.
-- A layer is called from many tasks at once, so it keeps any state behind a lock of its own. A fork reaches only a shareable service.
+- A layer is called from many tasks at once, so it keeps any state behind a lock of its own. [What a unit's task may use](#what-a-units-task-may-use) says what else it may reach.
 
 A trivial kind, written in `looprail.run.kinds` against the seam, says hello:
 
@@ -73,6 +73,27 @@ fn hello(t: looprail.run.engine.Task, u: looprail.run.engine.Unit) -> looprail.r
 ```
 
 `FakeKinds` in `fakes_tests.blood` is such a layer, and `kind_tests.blood` runs it on tasks under a scope, as the run's workers do.
+
+## What a unit's task may use
+
+The run forks each unit, and a forked task runs on a thread of the pool. Two checks of the compiler decide what a kind may call, and `blood build` holds both, as `blood test` does. The review of K1 found them on 2026-12-24, with binaries built for each service.
+
+- A fork must not reach an `extern service` that is not `shareable`, or it is refused as `worker_violation`. The check follows the layer the root provides, even into a branch never taken. Of `std.sys.Host`, `SystemEnv` reads `getenv` and `Tty.Live` its own C calls: those two are refused. `Fs`, `Clock`, `Process`, `Net`, `Unix`, `Dns`, `Poll`, `Signals`, `Stdio`, `Random` and `TlsRoots` pass, as do `std.os.Libc` and `std.sys.ProcSys`.
+- A layer of a `shareable service`, as `Kinds`, that needs `std.sys.Env`, `Unix`, `Signals` or `Tty` is refused as `layer_service_mismatch`: none of them is `shareable`. `std.tasks.Tasks` and the shareable services pass, so `Registry` needs those alone.
+- A function that needs `std.sys.Host` needs `Tty` too, so no fork may call it. Name the services it uses instead.
+- A function may provide a layer of its own, such as one of `std.sys.Env`, around what it calls, even in a fork. A host layer of std, as `std.sys.Env.Snapshot`, is provided only at a root.
+- A plain `service Kinds` could need `std.sys.Env` too, with `std.sys.Env.Snapshot` provided at the root: a built binary did so. `Kinds` stays `shareable`, so no root of the engine must remember that layer, and no package outside `run/kinds` changes.
+
+So a kind reads the environment through one layer, provided around each unit:
+
+- `run_step` provides `looprail.run.kinds.UnitEnv` around the kind, built from `Options.environ()` at each step. It answers `var`, `var_bytes` and `vars_bytes` from those entries, and calls no C.
+- So `procgroup.new` and `join`, `gostd.look_path`, `getwd` and `abs`, `scriptworker.start` and `run/rundir` keep their `needs { std.sys.Env }`, and look up `PATH` and `PWD` at each step, as Go does.
+- `Options.env` is looprail's environment as its steps get it. The root fills it, less the variables Go unsets before a step runs: `LOOPRAIL_VIA` and `LOOPRAIL_KILL_AFTER`. `.None` reads the process's own through `std.sys.ProcSys`.
+- What a kind shares with other tasks is in the `Unit` or a shareable service, whose layer locks a `std.sync.Mutex` in free functions.
+- `agent/harness.start`, and `harnessauth`, need `std.sys.Host`: K5 names the services they use, `Env` among them, before the agent kind can start a harness from a unit.
+- A root that ignored `SIGCHLD` when it started loses its children's exits to the kernel. Go's runtime catches `SIGCHLD` whatever it inherited, so the run's root sets it to its default first.
+
+`blood/internal/run/kinds/kinds.blood` holds the layer. A binary built with `blood build`, its root providing `std.sys.Host` alone, ran a shell step through `run_kind` from a forked unit and gave Go's environment, folder, argv, umask, group and signal dispositions.
 
 ## What a real kind needs
 

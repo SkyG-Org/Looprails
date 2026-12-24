@@ -1,12 +1,15 @@
 /// Holds the few functions of Go's standard library that looprail's own
 /// logic reads and Blood's std does not give with Go's results, once, for
-/// every package to share: strings.TrimSpace, Fields and EqualFold against
-/// an ASCII name, strconv.IsPrint, Quote, QuoteRune and FormatFloat's
-/// shortest 'g' and 'f', utf8.DecodeRune, encoding/json's text of a string
-/// and of a float64, path/filepath's Dir, Base, Ext, Join, Rel and Abs on
-/// Unix, os.Getwd, os/exec's LookPath, environment and error texts, and
-/// url.PathEscape and PathUnescape. It has no Go package of its own: it stands with std, so
-/// any package may use it, whatever its Go package imports.
+/// every package to share: strings.TrimSpace, Trim, TrimRight,
+/// LastIndexAny, Fields and EqualFold against an ASCII name,
+/// strconv.IsPrint, Quote, QuoteRune and FormatFloat's shortest 'g' and
+/// 'f', utf8.DecodeRune and the text Go's range reads of bytes,
+/// encoding/json's text of a string and of a float64, path/filepath's Dir,
+/// Base, Ext, Join, Rel and Abs on Unix, os.Getwd, os/exec's LookPath,
+/// environment and error texts, url.PathEscape and PathUnescape,
+/// time.ParseDuration and Duration's Round and String, and the names
+/// syscall.Signal.String gives. It has no Go package of its own: it stands
+/// with std, so any package may use it, whatever its Go package imports.
 ///
 /// Nothing goes in it that std can do. std.text.is_whitespace is Go's
 /// unicode.IsSpace, std.path.normalize is filepath.Clean and std.path.is_abs

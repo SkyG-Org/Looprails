@@ -508,6 +508,15 @@ priv fn wire_actions(mut actions: std.sys.SpawnActions, wires: Vec<Wire>, dir: s
     0
 }
 
+/// The signals a child starts with at their default, as a child of Go's
+/// starts: Go's runtime catches every signal at start, and exec gives a
+/// caught one its default, but for SIGHUP and SIGINT when looprail was
+/// started ignoring them, the job control signals SIGCONT, SIGTSTP, SIGTTIN
+/// and SIGTTOU, which it catches only when asked, and SIGKILL, SIGSTOP and
+/// the C library's 32 and 33, which nothing catches. So a signal looprail
+/// inherited as ignored, as SIGTERM, is not ignored by its commands.
+priv const GO_RESETS: u64 = 0xFFFF_FFFE_7FC1_FEFC
+
 /// posix_spawn of path with actions into pgroup: the pid, or the errno
 /// negated.
 priv fn spawn_with(path: str, argv: Vec<str>, env: Vec<str>, actions: std.sys.SpawnActions, pgroup: i32) -> i32 needs { std.sys.ProcSys } {
@@ -518,10 +527,9 @@ priv fn spawn_with(path: str, argv: Vec<str>, env: Vec<str>, actions: std.sys.Sp
         std.sys.WatchedSpawn.release(move held)
         return 0 - init
     }
-    let pipe_bit: u64 = 1u64 << (std.sys.SIGPIPE - 1).to_u64()
     let flags = std.sys.SPAWN_SETPGROUP | std.sys.SPAWN_SETSIGDEF | (if held.unblock != 0 { std.sys.SPAWN_SETSIGMASK } else { 0i16 })
     let defaults = std.sys.SigSet { words: [0; 16] }
-    defaults.words[0] = held.sigdef | pipe_bit
+    defaults.words[0] = held.sigdef | GO_RESETS
     let rc = std.sys.ProcSys.attrs_flags(mut attrs, flags)
     if rc == 0 {
         rc = std.sys.ProcSys.attrs_pgroup(mut attrs, pgroup)

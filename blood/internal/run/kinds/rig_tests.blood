@@ -1,0 +1,440 @@
+namespace looprail.run.kinds
+
+// The rig the kinds' tests run units on. The engine's run loop is a later
+// batch's, so the rig runs a file's steps one unit at a time, in the order
+// a test plans, each on a task of its own as the run's workers do, through
+// looprail.run.engine.run_kind and the Registry. A second task is the run's
+// loop: it takes each unit's notes and answers each change to the state,
+// with the engine's change_state, as Go's run loop does. A step's state
+// passes on to the steps after, as Go's scope gives them.
+
+/// The spec's check of a script step, which the files here have none of.
+layer NoScripts: looprail.scriptworker.Check {
+    fn check(_runtime: str, _name: str, _text: str) -> Vec<str> { [] }
+}
+
+/// What the observer and the output heard, which the desk keeps.
+struct DeskState {
+    lives: Vec<str> = []
+    out: Vec<u8> = []
+}
+
+/// The desk the observer, the output and the tests meet at.
+shareable service Desk {
+    /// Keeps a live line, and gives them all.
+    fn live(line: str)
+    fn lives() -> Vec<str>
+    /// Keeps what the run wrote, and gives it as text.
+    fn out(data: [u8])
+    fn written() -> str
+    fn written_bytes() -> Vec<u8>
+}
+
+/// The desk of a test.
+layer FakeDesk: Desk {
+    let st: std.sync.Mutex<DeskState> = std.sync.Mutex.new(DeskState {})
+    fn live(line: str) { desk_live(st, line) }
+    fn lives() -> Vec<str> { desk_lives(st) }
+    fn out(data: [u8]) { desk_out(st, data) }
+    fn written() -> str { std.text.from_utf8_lossy(desk_bytes(st).view_of()) }
+    fn written_bytes() -> Vec<u8> { desk_bytes(st) }
+}
+
+/// Keeps a live line on the desk.
+fn desk_live(st: std.sync.Mutex<DeskState>, line: str) {
+    st.with { mut s => s.lives.push(line.clone()) }
+}
+
+/// The live lines the desk keeps.
+fn desk_lives(st: std.sync.Mutex<DeskState>) -> Vec<str> {
+    st.with { s => s.lives.clone() }
+}
+
+/// Keeps what the run wrote on the desk.
+fn desk_out(st: std.sync.Mutex<DeskState>, data: [u8]) {
+    st.with { mut s => for b in data { s.out.push(b) } }
+}
+
+/// What the run wrote, as the desk keeps it.
+fn desk_bytes(st: std.sync.Mutex<DeskState>) -> Vec<u8> {
+    st.with { s => s.out.clone() }
+}
+
+/// An observer that keeps each live line at the desk: the step, the item
+/// when there is one, the kind and the text.
+layer Heard: looprail.run.engine.Observer needs { Desk } {
+    fn changed(_ev: looprail.run.engine.Event, _steps: Vec<looprail.run.engine.StepState>) {}
+    fn hears_live() -> bool { true }
+    fn live(step: str, item: Option<i64>, kind: str, text: str) {
+        let at = match item {
+            .Some(i) => "[$i]",
+            .None => "",
+        }
+        Desk.live("$step$at $kind $text")
+    }
+}
+
+/// An output that keeps what the run writes at the desk.
+layer Captured: looprail.run.engine.Output needs { Desk } {
+    fn write(data: [u8]) { Desk.out(data) }
+}
+
+/// One unit a test plans: its step, loop and item, the commands the
+/// checkpoint says passed and the outputs file they left.
+struct Planned {
+    step: str = ""
+    /// Whether the plan goes on after the unit failed, as on_fail does.
+    go_on: bool = false
+    r#loop: i64 = 1
+    done: Vec<i64> = []
+    prefill: str = ""
+}
+
+/// What the run's loop keeps: the state, and the checkpoint's records and
+/// changes as the notes came, one line each.
+struct Loop {
+    state: Map<str, looprail.spec.schema.Value> = Map.new()
+    records: Vec<str> = []
+    commands: Map<str, Vec<str>> = Map.new()
+}
+
+/// What a step ended with, as the tests read it.
+struct StepEnd {
+    status: str = ""
+    error: str = ""
+    accepted: bool = false
+    rejected: bool = false
+    outputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    /// The failure the run would ask about.
+    failure: looprail.protocol.events.Failure = looprail.protocol.events.Failure {}
+    /// The unit's folder and log folder.
+    dir: str = ""
+    log: str = ""
+}
+
+/// What a planned run gave.
+struct Outcome {
+    /// 0 when every planned unit passed, else 1.
+    code: i64 = 0
+    /// Each step's last unit.
+    steps: Map<str, StepEnd> = Map.new()
+    /// Each item of a for_each step, by step[index].
+    items: Map<str, StepEnd> = Map.new()
+    /// The run's state at its end.
+    state: Map<str, looprail.spec.schema.Value> = Map.new()
+    /// The checkpoint's records, in the order the loop took them.
+    records: Vec<str> = []
+    /// The commands each step's Changed notes named.
+    commands: Map<str, Vec<str>> = Map.new()
+}
+
+/// The file text loads, with the static inputs names, each a string, from
+/// a folder of its own, which holds brief.md.
+fn load(text: str, inputs: Vec<str>) -> looprail.spec.File needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Error } {
+    let dir = try std.r#test.TempDir.with_prefix("kinds")
+    let .Ok(d) = dir else { fail Error { text: "no temp folder" } }
+    defer std.r#test.TempDir.close(move d) ?? ()
+    let brief = d.join("brief.md") ?? ""
+    let _ = (try std.sys.write_text(brief, "Fix it.\n")).is_ok()
+    let decls: str = ""
+    for k in inputs { decls.push("$k = { description = \"The $k.\", schema = { type = \"string\" } }\n") }
+    let top = "[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"t\"\n[inputs.static]\n$decls"
+    let loaded = try looprail.spec.parse(std.bytes.of_str("$top$text"), looprail.spec.Source { dir: d.path() })
+    match loaded {
+        .Ok(f) => f,
+        .Err(e) => fail Error { text: e.text() },
+    }
+}
+
+/// The index in f of the step name.
+fn step_index(f: looprail.spec.File, name: str) -> u64 {
+    for i in 0..f.steps.len() {
+        if f.steps[i].name == name { return i }
+    }
+    0
+}
+
+/// The run's loop: it takes each note and answers each change to the
+/// state, until the inbox ends.
+fn serve(f: looprail.spec.File, inbox: std.sync.Mutex<looprail.run.engine.Inbox>, l: std.sync.Mutex<Loop>) needs { std.tasks.Tasks, std.sys.Clock } {
+    loop {
+        let seen = looprail.run.engine.inbox_generation(inbox)
+        let ended = looprail.run.engine.inbox_ended(inbox)
+        for p in looprail.run.engine.take_notes(inbox) {
+            let name = f.steps[p.node].name.clone()
+            match p.note {
+                .State { ask, id } => {
+                    let applied = l.with { mut s => take_change(f, mut s, name, ask) }
+                    looprail.run.engine.answer_state(inbox, id, applied)
+                },
+                .CommandDone { i, outputs } => l.with { mut s => s.records.push("done $name $i ${looprail.gostd.trim_space(outputs)}") },
+                .CommandsReset => l.with { mut s => s.records.push("reset $name") },
+                .Changed { change, .. } => l.with { mut s =>
+                    let have = s.commands.lookup(name) ?? []
+                    for c in change.commands { have.push(c.clone()) }
+                    s.commands.insert(name.clone(), have)
+                },
+                _ => (),
+            }
+        }
+        if ended { return }
+        if (try looprail.run.engine.wait_inbox(inbox, seen)).is_err() { return }
+    }
+}
+
+/// Applies the change ask of step name to the loop's state, keeps a record
+/// of it, and answers what it applied.
+fn take_change(f: looprail.spec.File, mut s: Loop, name: str, ask: looprail.run.engine.StateChangeAsk) -> looprail.run.engine.Applied needs { std.sys.Clock } {
+    let ch = looprail.run.engine.change_state(f, mut s.state, name, ask)
+    let line = "state $name ${ch.applied.n} ${looprail.run.engine.state_json(s.state)}"
+    if ch.command is .Some(c) { line.push(" with done ${c.i}") }
+    s.records.push(line)
+    ch.applied.clone()
+}
+
+/// The scope of a unit of step s: the inputs, the steps before it as they
+/// ended, the state, and the unit's hold.
+fn scope_of(inputs: Map<str, str>, steps: Map<str, StepEnd>, state: Map<str, looprail.spec.schema.Value>, hold: looprail.run.engine.State) -> looprail.run.engine.Scope {
+    let ins = Map.new<str, looprail.spec.schema.Value>()
+    inputs.for_each { k, v => ins.insert(k.clone(), .Str(v.clone())) }
+    let sts = Map.new<str, looprail.run.engine.StepState>()
+    steps.for_each { k, e => sts.insert(k.clone(), looprail.run.engine.StepState { name: k.clone(), status: e.status.clone(), accepted: e.accepted, outputs: e.outputs.clone() }) }
+    looprail.run.engine.Scope { inputs: ins, steps: sts, state: state.clone(), unit: hold.clone() }
+}
+
+/// Runs the units plan names, one after another, each on a task of its own,
+/// as the run would, in the run folder run_dir, for the file f with the
+/// static inputs, starting from the state start, or the file's own. A unit
+/// that fails ends the plan, as the run ends with nobody to ask, unless
+/// its plan says to go on. A for_each
+/// step runs a unit for each item of its list.
+fn run_plan(run_dir: str, f: looprail.spec.File, inputs: Map<str, str>, plan: Vec<Planned>, start: Option<Map<str, looprail.spec.schema.Value>>) -> Outcome
+    needs { looprail.run.engine.Kinds, std.sys.Fs, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { Error } {
+    let opened = try looprail.run.logs.open(run_dir, false, looprail.run.logs.Options {})
+    let log = match move opened {
+        .Ok(l) => l,
+        .Err(e) => fail Error { text: e.text() },
+    }
+    defer looprail.run.logs.release(move log)
+    let inbox = looprail.run.engine.new_inbox()
+    defer looprail.run.engine.close_inbox(move inbox)
+    let slots = looprail.run.engine.new_slots(Map.new())
+    defer looprail.run.engine.close_slots(move slots)
+    let signals = looprail.run.engine.none_signals()
+    defer looprail.run.engine.close_signals(move signals)
+    let pool = looprail.run.engine.new_pool()
+    defer looprail.run.engine.free_pool(move pool)
+    let first = start.clone() ?? looprail.run.engine.initial_state(f, .None)
+    let l = std.sync.Mutex.new(Loop { state: first })
+    let out = Outcome {}
+    scope {
+        let served = fork { serve(f, inbox, l) }
+        for p in plan {
+            let i = step_index(f, p.step)
+            let s = f.steps[i].clone()
+            let state = l.with { st => st.state.clone() }
+            let base = "$run_dir/steps/${looprail.gostd.path_escape(s.name)}/${p.r#loop}"
+            let items: Vec<Option<looprail.spec.schema.Value>> = [.None]
+            if s.for_each_ref is .Some(r) {
+                // steps.<step>.outputs.<name>, the one form the tests use.
+                items = []
+                let from = out.steps.lookup(r.parts[1]) ?? StepEnd {}
+                if from.outputs is .Some(o) && o.lookup(r.parts[3]) is .Some(.List(list)) {
+                    for v in list { items.push(.Some(v.clone())) }
+                }
+            }
+            let failed = false
+            for k in 0..items.len() {
+                let item = items[k].clone()
+                let dir = unit_dir(base, item.is_some(), k)
+                let made = try std.sys.Fs.make_dir_all(dir)
+                if made.is_err() {
+                    failed = true
+                    break
+                }
+                let idx: Option<i64> = if item.is_some() { .Some(k.to_i64()) } else { .None }
+                let w = looprail.run.logs.step(log, s.name, p.r#loop, idx, looprail.run.logs.Hide {})
+                let hold = looprail.run.engine.State.of(state, looprail.run.engine.changes_state(s.kind), w)
+                let sc = scope_of(inputs, out.steps, state, hold)
+                if item is .Some(v) { sc = sc.with_each(v, k.to_i64()) }
+                let cwd = s.cwd_t.plain(sc) ?? ""
+                let _ = (try looprail.run.engine.write_start_state(f, dir, hold)).is_ok()
+                let t = looprail.run.engine.Task {
+                    node: i, item: item.clone(), index: k.to_i64(), r#loop: p.r#loop, scope: sc, state: hold, dir: dir.clone(), run_dir: run_dir.clone(), cwd: cwd.clone(),
+                    abs_cwd: cwd, key: if item.is_some() { "$k" } else { "step" }, done: p.done.clone(), prefill: p.prefill.clone(), log: w.clone(),
+                }
+                let res = scope {
+                    let job = fork { unit_result(f, i, t, log, inbox, slots, signals, pool) }
+                    job.join_ok()
+                }
+                w.close(log)
+                let e = ended_of(res, s.kind, dir, w.dir())
+                if item.is_some() { out.items.insert("${s.name}[$k]", e.clone()) }
+                if e.status != looprail.run.engine.PASSED { failed = true }
+                out.steps.insert(s.name.clone(), e.clone())
+                // The step's state_update applies once it passed, or a gate
+                // was rejected, with the outputs it ended with.
+                if e.outputs is .Some(o) {
+                    if e.status == looprail.run.engine.PASSED || e.rejected {
+                        let units: Vec<looprail.run.engine.UnitOutputs> = [looprail.run.engine.UnitOutputs { item: idx, outputs: o }]
+                        let _ = l.with { mut st => apply_updates(f, mut st, s.updates, units) }
+                    }
+                }
+            }
+            if failed {
+                out.code = 1
+                if !p.go_on { break }
+            }
+        }
+        looprail.run.engine.end_inbox(inbox)
+        served.join_ok()
+    }
+    let kept = std.sync.Mutex.into_inner(move l)
+    out.state = kept.state
+    out.records = kept.records
+    out.commands = kept.commands
+    out
+}
+
+/// The folder of unit k of a step whose loop's folder is base.
+fn unit_dir(base: str, item: bool, k: u64) -> str {
+    if item { "$base/items/$k" } else { base.clone() }
+}
+
+/// Runs the unit t of step i of f through its kind, as the run's worker
+/// does.
+fn unit_result(f: looprail.spec.File, i: u64, t: looprail.run.engine.Task, log: std.sync.Mutex<looprail.run.logs.Log>, inbox: std.sync.Mutex<looprail.run.engine.Inbox>,
+    slots: std.sync.Mutex<looprail.run.engine.Slots>, signals: std.sync.Mutex<looprail.run.engine.Signals>, pool: std.sync.Mutex<looprail.run.engine.Pool>) -> looprail.run.engine.StepResult
+    needs { looprail.run.engine.Kinds, std.sys.Fs, std.os.Libc } {
+    let u = looprail.run.engine.Unit { file: f, step: f.steps[i], log, inbox, slots, signals, pool }
+    looprail.run.engine.run_kind(t, u)
+}
+
+/// Applies a step's state_update to the loop's state, and says whether it
+/// held.
+fn apply_updates(f: looprail.spec.File, mut st: Loop, updates: Vec<looprail.spec.StateUpdate>, units: Vec<looprail.run.engine.UnitOutputs>) -> bool {
+    (try looprail.run.engine.update(f, mut st.state, updates, units)).is_ok()
+}
+
+/// What a unit's result says, as the run records it.
+fn ended_of(res: looprail.run.engine.StepResult, kind: str, dir: str, log: str) -> StepEnd {
+    let e = StepEnd { dir: dir.clone(), log: log.clone(), outputs: res.outputs.clone(), rejected: res.rejected }
+    match res.err {
+        .Some(err) => {
+            e.status = looprail.run.engine.FAILED
+            e.error = err.text.clone()
+            e.failure = looprail.run.engine.failure_of(err)
+        },
+        .None => {
+            e.status = looprail.run.engine.PASSED
+            e.accepted = res.accepted
+        },
+    }
+    if looprail.spec.is_gate(kind) && res.err.is_none() && !res.accepted { e.status = looprail.run.engine.FAILED }
+    e
+}
+
+/// Each step of f once, in order: the plan of Go's runLooprail.
+fn every_step(f: looprail.spec.File) -> Vec<Planned> {
+    let plan: Vec<Planned> = []
+    for s in f.steps { plan.push(Planned { step: s.name.clone() }) }
+    plan
+}
+
+/// The file text loads, with the static inputs, each a string.
+fn load_with(text: str, inputs: Map<str, str>) -> looprail.spec.File needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Error } {
+    let names: Vec<str> = []
+    inputs.for_each { k, _ => names.push(k.clone()) }
+    load(text, names)?
+}
+
+/// Runs every step of text once, in order, in run_dir, as Go's
+/// runLooprail runs the file.
+fn run_file(run_dir: str, text: str, inputs: Map<str, str>) -> Outcome
+    needs { looprail.run.engine.Kinds, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks, looprail.scriptworker.Check } fails { Error } {
+    let f = load_with(text, inputs)?
+    run_plan(run_dir, f, inputs, every_step(f), .None)?
+}
+
+/// The inputs of a test, each name to its value.
+fn inputs_of(pairs: Vec<(str, str)>) -> Map<str, str> {
+    let m = Map.new<str, str>()
+    for (k, v) in pairs { m.insert(k.clone(), v.clone()) }
+    m
+}
+
+/// The records of the producer folder producer, as a~1, in the run folder
+/// dir, Go's shellRecords.
+fn records_of(dir: str, producer: str) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs } {
+    looprail.run.logs.tail(dir, 1_000_000, looprail.run.logs.ReadOptions { producer: producer.clone(), flat: true }) ?? []
+}
+
+/// Each record as its kind, text and data, Go's shellLines with the text
+/// trimmed when trim says.
+fn lines_of(recs: Vec<looprail.run.logs.Record>, trim: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in recs {
+        let text = if trim { looprail.gostd.trim_space(r.text) } else { r.text.clone() }
+        out.push("${r.kind} $text ${r.data}")
+    }
+    out
+}
+
+/// Whether a run-*.log or a command's output file is left anywhere in the
+/// run folder dir, Go's noShellFiles.
+fn shell_files_left(dir: str) -> bool needs { std.sys.Fs } {
+    let todo: Vec<str> = [dir.clone()]
+    while !todo.is_empty() {
+        let d = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        let listed = try std.sys.Fs.list(d)
+        let .Ok(entries) = listed else { continue }
+        for e in entries {
+            let p = std.path.join(d, e.name)
+            if e.kind is .Dir {
+                todo.push(p)
+            } else if e.name.starts_with("run-") && e.name.ends_with(".log") || e.name.starts_with("output-") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The text of the file at path, "" when it cannot be read.
+fn read_file(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+/// The output.log of loop 1 of step in the run folder dir.
+fn output_log(dir: str, step: str) -> str needs { std.sys.Fs } {
+    read_file("$dir/steps/$step/1/$OUTPUT_LOG")
+}
+
+/// The Options of a test: this process's, with env over its environment.
+fn test_options(env: Vec<str>) -> Options needs { std.sys.ProcSys } {
+    let o = Options {}
+    if !env.is_empty() {
+        let all = std.sys.inherited_env()
+        for kv in env { all.push(kv.clone()) }
+        o.env = .Some(all)
+    }
+    o
+}
+
+/// A value's JSON, to compare: schema.Value has no Eq.
+fn json_of(v: looprail.spec.schema.Value) -> str {
+    looprail.spec.schema.json_text(v)
+}
+
+/// The output name of a step's outputs as JSON, "" when it has none.
+fn output_json(e: StepEnd, name: str) -> str {
+    let .Some(o) = e.outputs else { return "" }
+    let .Some(v) = o.lookup(name) else { return "" }
+    json_of(v)
+}
+
+/// The step name of o, or an empty one.
+fn step_of(o: Outcome, name: str) -> StepEnd {
+    o.steps.lookup(name) ?? StepEnd {}
+}

@@ -404,28 +404,12 @@ priv fn exited(status: pty.ExitStatus, dumped: bool) -> Option<Failed> {
         .Exited(code) => if code == 0 { .None } else { .Some(Failed { message: "exit status $code" }) },
         .Signaled(sig) => {
             let core = if dumped { " (core dumped)" } else { "" }
-            .Some(Failed { message: "signal: ${signal_name(sig)}$core" })
+            .Some(Failed { message: "signal: ${looprail.gostd.signal_name(sig.to_u64())}$core" })
         },
         .Unknown => .Some(Failed { message: "wait: no child processes" }),
     }
 }
 
-/// The name Go gives the signal sig on Linux.
-priv fn signal_name(sig: u32) -> str {
-    let names: Vec<str> = [
-        "hangup", "interrupt", "quit", "illegal instruction", "trace/breakpoint trap", "aborted", "bus error",
-        "floating point exception", "killed", "user defined signal 1", "segmentation fault", "user defined signal 2",
-        "broken pipe", "alarm clock", "terminated", "stack fault", "child exited", "continued", "stopped (signal)",
-        "stopped", "stopped (tty input)", "stopped (tty output)", "urgent I/O condition", "CPU time limit exceeded",
-        "file size limit exceeded", "virtual timer expired", "profiling timer expired", "window changed",
-        "I/O possible", "power failure", "bad system call",
-    ]
-    if sig >= 1 && sig.to_u64() <= names.len() {
-        names[sig.to_u64() - 1].clone()
-    } else {
-        "signal $sig"
-    }
-}
 
 /// Whether s is all white space, as Go's strings.TrimSpace leaves it empty.
 priv fn is_blank(s: str) -> bool {

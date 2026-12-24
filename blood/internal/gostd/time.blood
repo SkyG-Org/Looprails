@@ -1,6 +1,8 @@
 namespace looprail.gostd
 
-// Go's time.Duration arithmetic, on an i64 of nanoseconds.
+// Go's time.Duration arithmetic and text, on an i64 of nanoseconds, and the
+// names syscall.Signal.String gives the signals on Linux, which Go's exec
+// errors read.
 
 /// d rounded to the nearest multiple of m, halfway away from zero, as Go's
 /// Duration.Round: d itself when m is 0 or less, and the largest or the
@@ -157,4 +159,52 @@ priv fn duration_unit(u: str) -> Option<u64> {
 @overflow(wrap)
 priv fn wrapping_add(a: u64, b: u64) -> u64 {
     a + b
+}
+
+/// ns as Go's time.Duration.String writes it, such as 300ms, 1.5s, 2m0s
+/// and 1h2m3s.
+pub fn duration_text(ns: i64) -> str {
+    if ns == 0 { return "0s" }
+    let sign = if ns < 0 { "-" } else { "" }
+    // The size of ns, which for the least i64 its negation cannot hold.
+    let u: u64 = if ns < 0 { (0 - (ns + 1)).to_u64() + 1 } else { ns.to_u64() }
+    if u < 1_000 { return "$sign${u}ns" }
+    if u < 1_000_000 { return "$sign${decimal(u, 1_000)}µs" }
+    if u < 1_000_000_000 { return "$sign${decimal(u, 1_000_000)}ms" }
+    let hours = u / 3_600_000_000_000
+    let minutes = u / 60_000_000_000 % 60
+    let seconds = decimal(u % 60_000_000_000, 1_000_000_000)
+    if hours > 0 { return "$sign${hours}h${minutes}m${seconds}s" }
+    if minutes > 0 { return "$sign${minutes}m${seconds}s" }
+    "$sign${seconds}s"
+}
+
+/// n / unit with the digits of its fraction, its trailing zeros cut.
+priv fn decimal(n: u64, unit: u64) -> str {
+    let whole = n / unit
+    let rest = n % unit
+    if rest == 0 { return "$whole" }
+    let digits: str = ""
+    let place = unit / 10
+    while rest > 0 {
+        digits.push("${rest / place}")
+        rest = rest % place
+        place = place / 10
+    }
+    "$whole.$digits"
+}
+
+/// The name Go's syscall.Signal.String gives the signal n on Linux, such
+/// as killed, and signal 40 for one it has no name for.
+pub fn signal_name(n: u64) -> str {
+    let names: Vec<str> = [
+        "hangup", "interrupt", "quit", "illegal instruction", "trace/breakpoint trap", "aborted", "bus error",
+        "floating point exception", "killed", "user defined signal 1", "segmentation fault", "user defined signal 2",
+        "broken pipe", "alarm clock", "terminated", "stack fault", "child exited", "continued", "stopped (signal)",
+        "stopped", "stopped (tty input)", "stopped (tty output)", "urgent I/O condition", "CPU time limit exceeded",
+        "file size limit exceeded", "virtual timer expired", "profiling timer expired", "window changed",
+        "I/O possible", "power failure", "bad system call",
+    ]
+    if n >= 1 && n <= names.len() { return names[n - 1].clone() }
+    "signal $n"
 }

@@ -1,0 +1,245 @@
+namespace looprail.run.kinds
+
+// JSON as Go 1.27's encoding/json reads what a step's commands write: a
+// Decoder that takes the first value of a text, its numbers as json.Number,
+// and json.Unmarshal of a whole text, with their error texts. The value
+// itself is read by looprail.spec.schema, once the syntax holds. Containers
+// nest on a stack of this function's own, not on the call stack, since Go
+// reads a value nested 10000 deep.
+
+/// The deepest a value may nest, as Go's decoder has it.
+priv const JSON_DEPTH: u64 = 10000
+
+/// What Go's Decoder says of a text that ends inside a value.
+pub const UNEXPECTED_EOF: str = "unexpected EOF"
+
+/// What Go's Unmarshal says of a text that ends inside a value.
+pub const UNEXPECTED_END: str = "unexpected end of JSON input"
+
+/// A text that is not JSON, with Go's error for it.
+@derive(std.Eq)
+pub struct JsonError {
+    /// The error as Go's encoding/json says it.
+    pub text: str
+}
+
+/// Go's error for the byte at b[at], where it was not expected, place
+/// saying where that was.
+priv fn unexpected(b: [u8], at: u64, place: str) -> JsonError {
+    let shown = looprail.gostd.quote_first_rune(b[at..])
+    let text = "invalid character $shown"
+    if !place.is_empty() { text.push(" $place") }
+    JsonError { text }
+}
+
+/// Go's error for an escape sequence that is not one, the bytes seq.
+priv fn bad_sequence(seq: [u8]) -> JsonError {
+    let plain = true
+    let i: u64 = 0
+    while i < seq.len() {
+        let r = looprail.gostd.decode_rune(seq, i)
+        if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { plain = false }
+        i += r.len
+    }
+    let shown = if plain { "`${std.text.from_utf8_lossy(seq)}`" } else { looprail.gostd.quote_bytes(seq) }
+    JsonError { text: "invalid escape sequence $shown in string" }
+}
+
+/// Whether c is an ASCII digit.
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Whether c is an ASCII hex digit.
+priv fn hex_digit(c: u8) -> bool { digit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+
+/// The offset after the white space JSON skips at b[at].
+priv fn skip_white(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') { i += 1 }
+    i
+}
+
+/// The offset after the string that opens at b[at], or Go's error, short
+/// the text that ends inside it.
+priv fn after_string(b: [u8], at: u64, short: str) -> u64 fails { JsonError } {
+    let i = at + 1
+    while i < b.len() {
+        let c = b[i]
+        if c == '"' { return i + 1 }
+        if c == '\\' {
+            if i + 1 >= b.len() { fail JsonError { text: short.clone() } }
+            let e = b[i + 1]
+            if e == 'u' {
+                let have = b.len() - i
+                if have < 6 {
+                    // A \u cut short by the end is the end, else no escape.
+                    let cut = true
+                    for k in 2..have {
+                        if !hex_digit(b[i + k]) { cut = false }
+                    }
+                    if cut { fail JsonError { text: short.clone() } }
+                    fail bad_sequence(b[i..b.len()])
+                }
+                for k in 2..6u64 {
+                    if !hex_digit(b[i + k]) { fail bad_sequence(b[i..i + 6]) }
+                }
+                i += 6
+            } else if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
+                i += 2
+            } else {
+                fail bad_sequence(b[i..i + 2])
+            }
+        } else if c < ' ' {
+            fail unexpected(b, i, "in string")
+        } else {
+            i += looprail.gostd.decode_rune(b, i).len
+        }
+    }
+    fail JsonError { text: short.clone() }
+}
+
+/// The offset after the number that starts at b[at], or Go's error. A
+/// number that runs to the end of the text ends there.
+priv fn after_number(b: [u8], at: u64, short: str) -> u64 fails { JsonError } {
+    let i = at
+    if b[i] == '-' {
+        i += 1
+        if i >= b.len() { fail JsonError { text: short.clone() } }
+    }
+    if b[i] == '0' {
+        i += 1
+    } else if digit(b[i]) {
+        while i < b.len() && digit(b[i]) { i += 1 }
+    } else {
+        fail unexpected(b, i, "in numeric literal")
+    }
+    if i < b.len() && b[i] == '.' {
+        i += 1
+        if i >= b.len() { fail JsonError { text: short.clone() } }
+        if !digit(b[i]) { fail unexpected(b, i, "in numeric literal") }
+        while i < b.len() && digit(b[i]) { i += 1 }
+    }
+    if i < b.len() && (b[i] == 'e' || b[i] == 'E') {
+        i += 1
+        if i < b.len() && (b[i] == '+' || b[i] == '-') { i += 1 }
+        if i >= b.len() { fail JsonError { text: short.clone() } }
+        if !digit(b[i]) { fail unexpected(b, i, "in numeric literal") }
+        while i < b.len() && digit(b[i]) { i += 1 }
+    }
+    i
+}
+
+/// The offset after the literal word that starts at b[at], or Go's error.
+priv fn after_literal(b: [u8], at: u64, word: str, short: str) -> u64 fails { JsonError } {
+    for k in 0..word.len() {
+        if at + k >= b.len() { fail JsonError { text: short.clone() } }
+        if b[at + k] != word.byte(k) {
+            let want: Vec<u8> = [word.byte(k)]
+            fail unexpected(b, at + k, "in literal $word (expecting ${looprail.gostd.quote_first_rune(want.view_of())})")
+        }
+    }
+    at + word.len()
+}
+
+/// The offset after the one JSON value that starts after the white space
+/// at b[from], as Go's decoder reads it, or Go's error for it, short the
+/// error of a text that ends inside it.
+pub fn json_value_end(b: [u8], from: u64, short: str) -> u64 fails { JsonError } {
+    // The containers the value is inside, each its opening byte.
+    let open: Vec<u8> = []
+    let i = skip_white(b, from)
+    // Whether a value is due at i, else a comma or a closing byte.
+    let due = true
+    loop {
+        if !due && open.is_empty() { return i }
+        if i >= b.len() { fail JsonError { text: short.clone() } }
+        if due {
+            let c = b[i]
+            if c == '{' || c == '[' {
+                if open.len() + 1 > JSON_DEPTH { fail JsonError { text: "exceeded max depth" } }
+                open.push(c)
+                i = skip_white(b, i + 1)
+                if i >= b.len() { fail JsonError { text: short.clone() } }
+                let close: u8 = if c == '{' { '}' } else { ']' }
+                if b[i] == close {
+                    open.truncate(open.len() - 1)
+                    i += 1
+                    due = false
+                } else if c == '{' {
+                    i = after_key(b, i, short)?
+                }
+                continue
+            }
+            if c == '"' {
+                i = after_string(b, i, short)?
+            } else if c == '-' || digit(c) {
+                i = after_number(b, i, short)?
+            } else if c == 't' {
+                i = after_literal(b, i, "true", short)?
+            } else if c == 'f' {
+                i = after_literal(b, i, "false", short)?
+            } else if c == 'n' {
+                i = after_literal(b, i, "null", short)?
+            } else {
+                fail unexpected(b, i, "looking for beginning of value")
+            }
+            due = false
+            continue
+        }
+        i = skip_white(b, i)
+        if i >= b.len() { fail JsonError { text: short.clone() } }
+        let object = open[open.len() - 1] == '{'
+        let close: u8 = if object { '}' } else { ']' }
+        if b[i] == close {
+            open.truncate(open.len() - 1)
+            i += 1
+        } else if b[i] == ',' {
+            i = skip_white(b, i + 1)
+            if i >= b.len() { fail JsonError { text: short.clone() } }
+            if object { i = after_key(b, i, short)? }
+            due = true
+        } else if object {
+            fail unexpected(b, i, "after object key:value pair")
+        } else {
+            fail unexpected(b, i, "after array element")
+        }
+    }
+}
+
+/// The offset of the value after the object key at b[at] and its colon.
+priv fn after_key(b: [u8], at: u64, short: str) -> u64 fails { JsonError } {
+    if b[at] != '"' { fail unexpected(b, at, "looking for beginning of object key string") }
+    let i = skip_white(b, after_string(b, at, short)?)
+    if i >= b.len() { fail JsonError { text: short.clone() } }
+    if b[i] != ':' { fail unexpected(b, i, "after object key") }
+    let v = skip_white(b, i + 1)
+    if v >= b.len() { fail JsonError { text: short.clone() } }
+    v
+}
+
+
+/// The first JSON value of b, as Go's Decoder.Decode with UseNumber reads it
+/// into an any, each number its text, and the offset after it. A text of
+/// white space alone fails EOF, and one that ends inside the value
+/// UNEXPECTED_EOF.
+pub fn decode_first(b: [u8]) -> (looprail.spec.schema.Value, u64) fails { JsonError } {
+    let start = skip_white(b, 0)
+    if start >= b.len() { fail JsonError { text: "EOF" } }
+    let end = json_value_end(b, start, UNEXPECTED_EOF)?
+    let .Some(v) = looprail.spec.schema.decode_json(looprail.gostd.go_text(b[start..end])) else { fail JsonError { text: "the JSON value does not decode" } }
+    (v, end)
+}
+
+/// Whether more than white space follows at b[at], at the top of the text,
+/// as Go's Decoder.More says it: a closing byte says no.
+pub fn json_more(b: [u8], at: u64) -> bool {
+    let i = skip_white(b, at)
+    i < b.len() && b[i] != ']' && b[i] != '}'
+}
+
+/// Checks text as Go's json.Unmarshal does before it decodes: one value with
+/// white space around it.
+pub fn check_unmarshal(text: str) fails { JsonError } {
+    let b = std.bytes.of_str(text)
+    let end = skip_white(b.view_of(), json_value_end(b.view_of(), 0, UNEXPECTED_END)?)
+    if end < b.len() { fail unexpected(b.view_of(), end, "after top-level value") }
+}

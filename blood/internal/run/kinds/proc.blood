@@ -1,0 +1,253 @@
+namespace looprail.run.kinds
+
+// One command run in a process group, its output read on the task that
+// runs it: what Go's exec.Cmd with its Cancel and WaitDelay, and the
+// stopper's goroutine, do between them. The task reads the command's
+// output a slice at a time, and between reads looks whether the command
+// exited, whether the unit was cancelled, and whether the attempt ran past
+// its time limit.
+
+/// How long one wait for output lasts before the task looks around again,
+/// in milliseconds.
+priv const SLICE_MS: i32 = 10
+
+/// How much output one read takes.
+priv const READ_SIZE: u64 = 32_768
+
+/// Go's error when output stays open past WaitDelay.
+pub const WAIT_DELAY_EXPIRED: str = "exec: WaitDelay expired before I/O complete"
+
+/// A command to run: its program, which looprail.procgroup.join looks up
+/// in looprail's PATH as Go's exec.Command does, its arguments after the
+/// program's name, its folder, "" for looprail's, its whole environment,
+/// and how it stops.
+pub struct Command {
+    pub program: str = ""
+    pub args: Vec<str> = []
+    pub cwd: str = ""
+    pub env: Vec<str> = []
+    /// The time between SIGTERM and SIGKILL when the attempt's time limit
+    /// stops the command, Go's grace of stopGroup: zero kills the group at
+    /// once, whatever stops it.
+    pub grace_ns: i64 = 0
+    /// How long output may stay open after the command exited or was
+    /// stopped, Go's WaitDelay.
+    pub wait_ns: i64 = 0
+}
+
+/// How one command ended, Go's exec error and the context's state after
+/// Run returned.
+pub struct Ended {
+    /// How it exited, .None when it never started.
+    pub exit: Option<std.sys.Exit> = .None
+    /// Whether the signal that killed it dumped core.
+    pub dumped: bool = false
+    /// The error Run gave that is no exit status, "" for none: why it did
+    /// not start, the context's when it stopped the command, or
+    /// WAIT_DELAY_EXPIRED.
+    pub err: str = ""
+    /// Whether the attempt ran past its time limit, and whether the unit was
+    /// cancelled, once Run returned.
+    pub timed_out: bool = false
+    pub cancelled: bool = false
+    /// Whether SIGKILL followed SIGTERM after the grace, Go's
+    /// killedAfterGrace, or because the unit stopped during it.
+    pub killed_after_grace: bool = false
+    pub killed_on_stop: bool = false
+}
+
+/// The exit as Go's ProcessState.String writes it, for an exit that is an
+/// error: "exit status 3" or "signal: killed".
+pub fn Ended.exit_text(e: Ended) -> str {
+    match e.exit {
+        .Some(.Code { code }) => "exit status $code",
+        .Some(.Signal { number }) => {
+            let core = if e.dumped { " (core dumped)" } else { "" }
+            "signal: ${looprail.gostd.signal_name(number.to_u64())}$core"
+        },
+        _ => "unknown",
+    }
+}
+
+/// The code a command exited with, Go's ExitCode: -1 when a signal killed
+/// it or it did not exit.
+pub fn Ended.code(e: Ended) -> i64 {
+    match e.exit {
+        .Some(.Code { code }) => code.to_i64(),
+        _ => -1,
+    }
+}
+
+
+/// Runs c in the group g, its stdout and stderr one pipe, as Go's exec
+/// gives a command whose Stdout and Stderr are one writer, and no stdin.
+/// Each piece of output goes to sink as it comes. The attempt a's time limit
+/// and the unit's cancel stop it: a cancel, or a limit with no grace, kills
+/// the group at once; a limit with a grace sends SIGTERM, then SIGKILL once
+/// the grace passed or the unit was cancelled, and SIGKILL to what of the
+/// group is left once the command's output closed. Output that stays open
+/// wait_ns after the command exited or was stopped is closed, and a command
+/// still running then gets SIGKILL, as Go's WaitDelay has it.
+pub fn run_in_group(g: std.sync.Mutex<looprail.procgroup.Group>, c: Command, mut a: Attempt, sink: ([u8]) -> ()) -> Ended
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, std.sys.Env } {
+    let out = Ended {}
+    let cmd = std.sys.command(c.program)
+    for arg in c.args { std.sys.arg(mut cmd, arg) }
+    cmd.cwd = c.cwd.clone()
+    cmd.env = .Some(c.env.clone())
+    cmd.stdout = .Capture
+    cmd.stderr = .MergeStdout
+    let joined = try looprail.procgroup.join(g, cmd, .Null)
+    let m = match move joined {
+        .Ok(m) => m,
+        .Err(e) => {
+            out.err = e.text()
+            return out
+        },
+    }
+    let fd = match move m.take_stdout() {
+        .Some(f) => std.os.into_raw(move f),
+        .None => -1,
+    }
+    let pid = m.pid()
+    let eof = fd < 0
+    let exited_at: Option<u64> = .None
+    let stopped_at: Option<u64> = .None
+    let termed_at: Option<u64> = .None
+    let stopper_done = false
+    let child_killed = false
+    let pipes_closed = false
+    // Why the wait for the command failed, as when looprail inherited
+    // SIGCHLD ignored and the kernel reaped it: "" while it has not.
+    let wait_err = ""
+    let buf = std.bytes.Bytes.zeroed(READ_SIZE)
+    loop {
+        if !eof {
+            let fds = std.os.poll_batch(fd, std.os.POLLIN)
+            let polled = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), SLICE_MS)
+            let ready = match polled {
+                .Ok(n) => n > 0 && fds.items[0].revents != 0i16,
+                .Err(_) => false,
+            }
+            if ready {
+                let read = try std.os.Libc.read(fd, mut buf.slice_mut(0, READ_SIZE))
+                match read {
+                    .Ok(n) => {
+                        if n <= 0 {
+                            eof = true
+                        } else {
+                            sink(buf.view_of()[0..n.to_u64()])
+                        }
+                    },
+                    .Err(e) => if e.code != std.os.EINTR && e.code != std.os.EAGAIN { eof = true },
+                }
+            }
+        } else if out.exit.is_none() && wait_err.is_empty() {
+            let _ = (try std.tasks.sleep(std.time.millis(1))).is_ok()
+        }
+        if out.exit.is_none() && wait_err.is_empty() {
+            let dumped = dumped_core(pid)
+            let waited = try m.try_wait()
+            match waited {
+                .Ok(.Some(e)) => {
+                    out.exit = .Some(e)
+                    out.dumped = dumped
+                    exited_at = .Some(std.sys.Clock.now())
+                },
+                .Ok(.None) => (),
+                .Err(e) => {
+                    wait_err = e.text()
+                    exited_at = .Some(std.sys.Clock.now())
+                },
+            }
+        }
+        let gone = out.exit.is_some() || !wait_err.is_empty()
+        if gone && eof { break }
+        let now = std.sys.Clock.now()
+        // The context ends while the command runs: Go's exec calls Cancel.
+        if !gone && stopped_at.is_none() {
+            if cancelled() {
+                out.cancelled = true
+            } else if a.expired() {
+                out.timed_out = true
+            }
+            if out.cancelled || out.timed_out {
+                stopped_at = .Some(now)
+                if c.grace_ns == 0 || !out.timed_out {
+                    let _ = (try looprail.procgroup.kill(g)).is_ok()
+                } else {
+                    termed_at = .Some(now)
+                    if (try looprail.procgroup.term(g)).is_err() { stopper_done = true }
+                }
+            }
+        }
+        // The stopper's grace, until Run returns.
+        if termed_at is .Some(t0) && !stopper_done {
+            if now >= t0 + c.grace_ns.to_u64() {
+                stopper_done = true
+                if (try looprail.procgroup.kill(g)).is_ok() { out.killed_after_grace = true }
+            } else if cancelled() {
+                stopper_done = true
+                if (try looprail.procgroup.kill(g)).is_ok() { out.killed_on_stop = true }
+            }
+        }
+        // Go's WaitDelay, from the first of the exit and the stop.
+        let from = earliest(exited_at, stopped_at)
+        if from is .Some(t0) {
+            if now >= t0 + c.wait_ns.to_u64() {
+                if out.exit.is_none() && wait_err.is_empty() && !child_killed {
+                    child_killed = true
+                    let _ = (try std.sys.ProcSys.send_signal(pid, std.sys.SIGKILL)).is_ok()
+                }
+                if !eof {
+                    eof = true
+                    pipes_closed = true
+                    std.os.close_quiet(std.os.from_raw(fd))
+                    fd = -1
+                }
+            }
+        }
+    }
+    if fd >= 0 { std.os.close_quiet(std.os.from_raw(fd)) }
+    let _ = (try m.wait()).is_ok()
+    // The stopper's end: what of a termed group outlived the command goes.
+    if termed_at.is_some() { let _ = (try looprail.procgroup.kill(g)).is_ok() }
+    if !out.timed_out && a.expired() { out.timed_out = true }
+    if !out.cancelled && cancelled() { out.cancelled = true }
+    let failed = match out.exit {
+        .Some(.Code { code }) => code != 0,
+        .Some(_) => true,
+        .None => false,
+    }
+    if !failed {
+        if !wait_err.is_empty() {
+            out.err = wait_err
+        } else if stopped_at.is_some() {
+            out.err = if out.timed_out { "context deadline exceeded" } else { CONTEXT_CANCELED }
+        } else if pipes_closed {
+            out.err = WAIT_DELAY_EXPIRED
+        }
+    }
+    out
+}
+
+/// The earlier of two times, either of which may be unset.
+priv fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match a {
+        .Some(x) => match b {
+            .Some(y) => .Some(std.num.min(x, y)),
+            .None => .Some(x),
+        },
+        .None => b,
+    }
+}
+
+/// Whether the child pid has exited from a signal that dumped core, which
+/// std.sys.Exit does not say and Go's error does: it looks without reaping.
+priv fn dumped_core(pid: i32) -> bool needs { std.sys.ProcSys } {
+    let info = std.sys.WaitSigInfo.zero()
+    let flags = std.sys.WEXITED | std.sys.WNOHANG | std.sys.WNOWAIT
+    let waited = try std.sys.ProcSys.waitid(std.sys.P_PID, pid.to_u32(), mut info, flags)
+    if waited.is_err() { return false }
+    info.code == std.sys.CLD_DUMPED
+}

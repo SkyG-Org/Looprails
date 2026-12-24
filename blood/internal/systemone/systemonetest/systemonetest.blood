@@ -267,7 +267,7 @@ fn enter(s: std.sync.Mutex<Server>, req: http.Request) -> u64 {
     let all = req.body_bytes()
     let truncated = all.len() > looprail.systemone.MAX_REQUEST_BODY
     let kept = if truncated { all[..looprail.systemone.MAX_REQUEST_BODY] } else { all }
-    let text = looprail.systemone.go_text(kept)
+    let text = looprail.gostd.go_text(kept)
     let model = if (try looprail.systemone.document(text)) is .Ok(doc) { looprail.systemone.text_field(doc.root(), "model") } else { "" }
     let headers = headers_of(req)
     s.with { mut server =>

@@ -37,3 +37,19 @@ pub fn quote_first_rune(b: [u8]) -> str {
     out.push("'")
     out
 }
+
+/// b as Go reads it into a string where it becomes text: each byte that
+/// starts no character, as utf8.DecodeRune finds them, a U+FFFD, as Go's
+/// range and its JSON encoder read them. std.text.from_utf8_lossy writes
+/// one for each broken sequence instead.
+pub fn go_text(b: [u8]) -> str {
+    if (try std.text.from_utf8_slice(b)) is .Ok(s) { return s.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < b.len() {
+        let r = decode_rune(b, at)
+        std.text.push_scalar(mut out, r.c)
+        at += r.len
+    }
+    out
+}

@@ -1,0 +1,173 @@
+/// Package kinds holds the runners for each step kind.
+///
+/// Registry is the layer of looprail.run.engine.Kinds that runs them, Go's
+/// Runners map: it matches on the step's kind. It is ported batch by batch,
+/// as docs/contributing/blood-kinds.md plans: this batch holds the parts
+/// every kind shares and the shell and shell-gate kinds, and every other
+/// kind fails, as Go's NotImplemented does, until its batch lands.
+///
+/// Blood has no stored closure, no package variable and no task that
+/// outlives the function that starts it, so the design is simpler than
+/// Go's where Go keeps one:
+///
+/// - A unit runs on a task a fork starts, where std.sys.Env's machine
+///   layer, which calls getenv, is refused. run_step provides UnitEnv
+///   around the kind instead, which answers from looprail's environment as
+///   Options gives it at each step, so the packages a kind calls keep their
+///   needs of std.sys.Env: sh is found in PATH and a path made absolute at
+///   each step, as Go does.
+/// - What Go reads of looprail's environment as a step runs, os.Environ and
+///   os.LookupEnv, comes from Options.env, which is the process's own when
+///   it is .None, read through std.sys.ProcSys at each step, as Go reads it.
+///   A test sets it, where Go's tests call t.Setenv.
+/// - Go's Shell{grace, within} fields are Options.grace_ns and
+///   Options.limit_after, which a test sets: an attempt's time limit counts
+///   from the moment the file limit_after names exists, as Go's afterReady
+///   makes it.
+/// - An attempt's context is the unit's scope, whose cancel is Go's
+///   ctx.Err, and a deadline read on std.sys.Clock, as the seam says a kind
+///   keeps its own. A command's process is watched by the task that runs
+///   it, which does what Go's exec.Cmd, its Cancel and WaitDelay, and the
+///   stopper's goroutine do, between its reads of the command's output.
+/// - Go's secrets.and takes a func that gives the values that grow mid-step;
+///   Secrets.grow is handed them each time they may have.
+namespace looprail.run.kinds
+
+/// Why something the package does failed, as Go's error reads.
+@derive(std.Eq)
+pub struct Error {
+    /// The error as it reads.
+    pub text: str
+}
+
+/// What the kinds read of looprail's process, which Go reads where it needs
+/// it, and the knobs Go's tests set on a kind's struct.
+pub struct Options {
+    /// looprail's environment, as KEY=value entries, Go's os.Environ: .None
+    /// reads the process's own at each step.
+    pub env: Option<Vec<str>> = .None
+    /// How long a timed-out command's process group has between SIGTERM and
+    /// SIGKILL, in nanoseconds, Go's Shell.grace: zero is TERM_GRACE_NS.
+    pub grace_ns: i64 = 0
+    /// A file whose appearance starts each attempt's time limit, Go's
+    /// afterReady for a test, so an attempt cannot time out before its
+    /// command wrote it: "" starts it as the attempt starts.
+    pub limit_after: str = ""
+}
+
+/// looprail's environment as o has it, Go's os.Environ.
+pub fn Options.environ(o: Options) -> Vec<str> needs { std.sys.ProcSys } {
+    match o.env {
+        .Some(e) => e.clone(),
+        .None => std.sys.inherited_env(),
+    }
+}
+
+/// The value of the variable name in looprail's environment, Go's
+/// os.LookupEnv: the last entry of it wins, as Go's does.
+pub fn Options.lookup(o: Options, name: str) -> Option<str> needs { std.sys.ProcSys } {
+    let found: Option<str> = .None
+    let prefix = "$name="
+    for kv in o.environ() {
+        if kv.starts_with(prefix) { found = .Some(kv[prefix.len()..].clone()) }
+    }
+    found
+}
+
+/// The value of name, "" when it is unset, Go's os.Getenv.
+pub fn Options.getenv(o: Options, name: str) -> str needs { std.sys.ProcSys } {
+    o.lookup(name) ?? ""
+}
+
+/// p made absolute against looprail's folder, cleaned, as Go's
+/// filepath.Abs makes it, or Go's error when the folder cannot be read.
+pub fn abs(p: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let made = try looprail.gostd.abs(p)
+    match made {
+        .Ok(a) => a,
+        .Err(e) => fail Error { text: e.text() },
+    }
+}
+
+/// std.sys.Env as a unit's task reads it: the entries env holds, the last
+/// of a name winning, as Go's os.Getenv reads them, and no arguments. A
+/// task a fork starts cannot reach std.sys.Env's machine layer, which calls
+/// getenv, so run_step provides this one around the kind.
+pub layer UnitEnv(env: Vec<str>): std.sys.Env {
+    fn var(name: str) -> Option<str> { env_value(env, name) }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> {
+        match env_value(env, name) {
+            .Some(v) => .Some(std.bytes.Bytes.from_vec(std.bytes.of_str(v))),
+            .None => .None,
+        }
+    }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { env_entries(env) }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.Denied, "hostname") }
+}
+
+/// The value of name in env, the last entry of it winning.
+fn env_value(env: Vec<str>, name: str) -> Option<str> {
+    if name.is_empty() || name.contains("=") { return .None }
+    let found: Option<str> = .None
+    let prefix = "$name="
+    for kv in env {
+        if kv.starts_with(prefix) { found = .Some(kv[prefix.len()..].clone()) }
+    }
+    found
+}
+
+/// The entries of env as raw pairs, split at their first =, those with no
+/// = or no name left out.
+fn env_entries(env: Vec<str>) -> Vec<std.sys.EnvEntryBytes> {
+    let out: Vec<std.sys.EnvEntryBytes> = []
+    for kv in env {
+        let at = try kv.find("=")
+        if at is .Ok(i) && i > 0 {
+            out.push(std.sys.EnvEntryBytes { key: std.bytes.Bytes.from_vec(std.bytes.of_str(kv[..i])), value: std.bytes.Bytes.from_vec(std.bytes.of_str(kv[i + 1..])) })
+        }
+    }
+    out
+}
+
+/// The kinds of step looprail runs, Go's Runners: every kind of the spec,
+/// each through the runner its batch ports, and the ones not ported yet
+/// failing as Go's NotImplemented does.
+pub layer Registry(o: Options): looprail.run.engine.Kinds
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.ProcSys, std.os.Libc, std.sys.Process } {
+    fn runs(kind: str) -> bool { is_kind(kind) }
+    fn fails_over(_kind: str) -> bool { false }
+    fn run(t: looprail.run.engine.Task, u: looprail.run.engine.Unit) -> looprail.run.engine.StepResult { run_step(o, t, u) }
+    fn failover(_t: looprail.run.engine.Task, _u: looprail.run.engine.Unit, failure: looprail.run.engine.StepError) -> looprail.run.engine.StepResult {
+        looprail.run.engine.StepResult { err: .Some(failure.clone()) }
+    }
+}
+
+/// Whether kind is one Go's Runners map holds: every kind of the spec.
+pub fn is_kind(kind: str) -> bool {
+    looprail.spec.kinds().contains(kind)
+}
+
+/// Runs one unit of a step through its kind's runner, with std.sys.Env
+/// read from looprail's environment as o gives it now.
+pub fn run_step(o: Options, t: looprail.run.engine.Task, u: looprail.run.engine.Unit) -> looprail.run.engine.StepResult
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.ProcSys, std.os.Libc, std.sys.Process } {
+    let env = o.environ()
+    provide { UnitEnv(env) } { run_kind_of(o, t, u) }
+}
+
+/// Runs one unit of a step through its kind's runner, Go's Runners lookup.
+fn run_kind_of(o: Options, t: looprail.run.engine.Task, u: looprail.run.engine.Unit) -> looprail.run.engine.StepResult
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env } {
+    let kind = u.step.kind.clone()
+    if kind == looprail.spec.KIND_SHELL || kind == looprail.spec.KIND_SHELL_GATE { return run_shell(o, t, u) }
+    if kind == looprail.spec.KIND_LOOPRAIL { return not_implemented("running another looprail") }
+    not_implemented("the $kind kind in Blood")
+}
+
+/// The result of a unit whose kind is not implemented, Go's
+/// NotImplemented.Run: what names it.
+pub fn not_implemented(what: str) -> looprail.run.engine.StepResult {
+    looprail.run.engine.failed_with("$what is not implemented")
+}

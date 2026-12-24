@@ -67,8 +67,8 @@ Each keeps Go's member names and presence rules, but for the two booleans of `Se
 | ---- | --- |
 | `quote.blood` | Go's `%q` of a word `parse_list` refuses. A copy of `packfs`'s, with the same tables |
 | `base` and `ext` | Go's `filepath.Base` and `Ext`, for the run's id and the looprail's name. Go's notify does not import `fsx` |
-| `go_duration` | Go's `Duration.String`, for `no answer in 2s` and `no exit in 10s, killed` |
-| `signal_name` | Go's names of the signals a command can die of |
+
+Go's `Duration.String` and the names of the signals a command can die of are `looprail.gostd`'s `duration_text` and `signal_name`.
 
 ## Traps
 

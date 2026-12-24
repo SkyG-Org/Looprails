@@ -1,0 +1,355 @@
+namespace looprail.run.kinds
+
+// A step's attempts, its retries, timeouts and the stop of a timed-out
+// command's process group, test for test with the shell tests of Go's
+// attempts_test.go. Its api tests go with the api kind's batch.
+
+/// A command that counts its runs in the file n of its cwd, and exits 0 from
+/// the run numbered pass on, 1 before it, Go's countTo.
+fn count_to(pass: i64) -> str {
+    "n=$$(cat n 2>/dev/null || echo 0); n=$$((n+1)); echo $$n > n; echo run $$n; [ $$n -ge $pass ]"
+}
+
+/// The data of each call record of lines, as lines_of writes them.
+fn calls_of(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        if l.starts_with("call ") {
+            let at: u64 = 0
+            for i in 0..l.len() {
+                if l.byte(i) == ' ' { at = i }
+            }
+            out.push(l[at + 1..l.len()].clone())
+        }
+    }
+    out
+}
+
+test "shell retries a failed attempt until one passes" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"echo first\", \"${count_to(3)}\"]\nretries = 3\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            assert r.code == 0 && step_of(r, "a").status == looprail.run.engine.PASSED
+            let got = lines_of(records_of(runs.path(), "a~1"), true)
+            let want: Vec<str> = [
+                "{\"index\":0,\"attempt\":1}", "{\"index\":1,\"attempt\":1}", "{\"index\":0,\"attempt\":2}",
+                "{\"index\":1,\"attempt\":2}", "{\"index\":0,\"attempt\":3}", "{\"index\":1,\"attempt\":3}",
+            ]
+            assert calls_of(got) == want
+            assert got.contains("output run 1 {\"index\":1,\"attempt\":1}") && got.contains("result exit 1 {\"index\":1,\"exit\":1,\"attempt\":2}")
+            let out = Desk.written()
+            assert out.contains("a attempt 1 of 4 failed; trying again\n") && out.contains("a attempt 2 of 4 failed; trying again\n")
+            assert !shell_files_left(runs.path())
+        }
+    }
+}
+
+test "shell fails as its last attempt failed once the retries run out" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"${count_to(99)}\"]\nretries = 2\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            let a = step_of(r, "a")
+            assert r.code == 1 && a.status == looprail.run.engine.FAILED
+            std.r#test.assert_eq("runs", read_file(std.path.join(work.path(), "n")), "3\n")
+            assert a.error.ends_with("exited 1\nrun 3")
+        }
+    }
+}
+
+test "a step without retries runs once and logs no attempt" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let r = run_file(runs.path(), "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"exit 4\"]\n", Map.new())?
+            assert r.code == 1
+            let want: Vec<str> = ["call exit 4 {\"index\":0}", "result exit 4 {\"index\":0,\"exit\":4}"]
+            assert lines_of(records_of(runs.path(), "a~1"), true) == want
+            assert !Desk.written().contains("trying again")
+        }
+    }
+}
+
+test "shell-gate retries a rejection and keeps the last attempt's" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.g]]\nkind = \"shell-gate\"\ndescription = \"Checks g.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"${count_to(2)} && echo 'ok=yes' > \\\"$$LOOPRAIL_OUTPUTS\\\"\"]\naccept_exit = [0]\nretries = 1\n\n[step.g.outputs]\nok = { description = \"Whether it passed.\", schema = { type = \"string\" } }\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            let g = step_of(r, "g")
+            assert r.code == 0 && g.status == looprail.run.engine.PASSED && g.accepted && output_json(g, "ok") == "\"yes\""
+        }
+    }
+}
+
+test "shell-gate rejects when its last attempt is rejected" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.g]]\nkind = \"shell-gate\"\ndescription = \"Checks g.\"\nrun = [\"exit 3\"]\naccept_exit = [0]\nretries = 1\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            let g = step_of(r, "g")
+            assert r.code == 1 && g.rejected
+        }
+    }
+}
+
+/// The nanoseconds of the day an RFC 3339 time in UTC names, for times of
+/// one day: 2026-12-24T10:11:12.5Z gives 10:11:12.5.
+fn day_ns(at: str) -> u64 {
+    let t = try at.find("T")
+    let .Ok(i) = t else { return 0 }
+    let h = std.num.parse_u64(at[i + 1..i + 3]) ?? 0
+    let m = std.num.parse_u64(at[i + 4..i + 6]) ?? 0
+    let s = std.num.parse_u64(at[i + 7..i + 9]) ?? 0
+    let ns: u64 = ((h * 60 + m) * 60 + s) * 1_000_000_000
+    if at.byte(i + 9) == '.' {
+        let place: u64 = 100_000_000
+        let k = i + 10
+        while k < at.len() && at.byte(k) >= '0' && at.byte(k) <= '9' {
+            ns += (at.byte(k) - '0').to_u64() * place
+            place = place / 10
+            k += 1
+        }
+    }
+    ns
+}
+
+test "retry delay pauses before each retry" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"exit 1\"]\nretries = 1\nretry_delay = \"300ms\"\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 1
+            let first: u64 = 0
+            let second: u64 = 0
+            for rec in records_of(runs.path(), "a~1") {
+                if rec.kind == looprail.run.logs.KIND_RESULT && first == 0 {
+                    first = day_ns(rec.at)
+                } else if rec.kind == looprail.run.logs.KIND_CALL && first != 0 {
+                    second = day_ns(rec.at)
+                }
+            }
+            assert second >= first + 300_000_000
+            assert Desk.written().contains("a attempt 1 of 2 failed; trying again in 300ms\n")
+        }
+    }
+}
+
+/// Waits until the process whose pid the file path holds has exited, Go's
+/// gone, and says whether it did.
+fn gone(path: str) -> bool needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+    let pid: u64 = 0
+    let read = looprail.waitfor.until() {
+        pid = std.num.parse_u64(looprail.gostd.trim_space(read_file(path))) ?? 0
+        pid > 0
+    }
+    read && looprail.waitfor.until() { looprail.waitfor.exited(pid.to_u32()) }
+}
+
+test "a timed-out command's group gets SIGTERM" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let work = std.r#test.TempDir.with_prefix("work")?
+        defer std.r#test.TempDir.close(move work) ?? ()
+        let o = test_options([])
+        o.limit_after = std.path.join(work.path(), "ready")
+        provide { Registry(o) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let start = std.sys.Clock.now()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"trap 'echo got TERM; exit 3' TERM; sleep 30 & echo $$! > child; touch ready; wait\", \"touch after\"]\ntimeout = \"300ms\"\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            let a = step_of(r, "a")
+            assert r.code == 1 && a.status == looprail.run.engine.FAILED
+            assert std.sys.Clock.now() - start < 10_000_000_000
+            assert gone(std.path.join(work.path(), "child"))
+            assert !(std.sys.Fs.exists(std.path.join(work.path(), "after")) ?? true)
+            assert a.error.starts_with("run[0] (trap 'echo got TERM; exit 3' TERM; sleep 30 & echo $$! > child; touch ready; wait) timed out after 300ms\ngot TERM") && !a.error.contains("log: ")
+            let got = lines_of(records_of(runs.path(), "a~1"), true)
+            assert got.len() == 3 && got[1] == "result timed out after 300ms {\"index\":0,\"exit\":-1}" && got[2] == "output got TERM {\"index\":0}"
+        }
+    }
+}
+
+test "a timed-out group that ignores SIGTERM gets SIGKILL after the grace" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let work = std.r#test.TempDir.with_prefix("work")?
+        defer std.r#test.TempDir.close(move work) ?? ()
+        let o = test_options([])
+        o.grace_ns = 300_000_000
+        o.limit_after = std.path.join(work.path(), "ready")
+        provide { Registry(o) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let start = std.sys.Clock.now()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"{{ inputs.work }}\"\nrun = [\"trap '' TERM; sleep 30 & echo $$! > child; touch ready; wait\"]\ntimeout = \"200ms\"\n"
+            let r = run_file(runs.path(), text, inputs_of([("work", work.path())]))?
+            assert r.code == 1
+            let took = std.sys.Clock.now() - start
+            assert took >= 500_000_000 && took < 10_000_000_000
+            assert gone(std.path.join(work.path(), "child"))
+            let got = lines_of(records_of(runs.path(), "a~1"), true)
+            assert got.len() >= 2 && got[1] == "result timed out after 200ms; SIGKILL after 300ms, as SIGTERM did not stop it {\"index\":0,\"exit\":-1}"
+        }
+    }
+}
+
+test "a stop during the grace kills the group at once" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let work = std.r#test.TempDir.with_prefix("work")?
+        defer std.r#test.TempDir.close(move work) ?? ()
+        let o = test_options([])
+        o.grace_ns = 120_000_000_000
+        o.limit_after = std.path.join(work.path(), "ready")
+        provide { Registry(o) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let run_dir = runs.path()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"${work.path()}\"\nrun = [\"trap 'touch termed' TERM; (trap '' TERM; exec sleep 30) & echo $$! > child; touch ready; wait; wait\"]\ntimeout = \"200ms\"\n"
+            let f = load_with(text, Map.new())?
+            let termed = std.path.join(work.path(), "termed")
+            let stopped: u64 = 0
+            scope {
+                let job = fork { plan_code(run_dir, f) }
+                looprail.waitfor.wait_for("the timed-out command's SIGTERM") { std.sys.Fs.exists(termed) ?? false }
+                stopped = std.sys.Clock.now()
+                job.cancel()
+            }
+            assert std.sys.Clock.now() - stopped < 10_000_000_000
+            assert gone(std.path.join(work.path(), "child"))
+            let got = lines_of(records_of(run_dir, "a~1"), true)
+            assert got.len() >= 2 && got[1] == "result timed out after 200ms {\"index\":0,\"exit\":-1}"
+        }
+    }
+}
+
+test "a timed-out gate fails and is not accepted by its exit" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.g]]\nkind = \"shell-gate\"\ndescription = \"Checks g.\"\nrun = [\"trap 'exit 0' TERM; sleep 30 & wait\"]\naccept_exit = [0, 1, 143]\ntimeout = \"200ms\"\nretries = 1\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            let g = step_of(r, "g")
+            assert r.code == 1 && g.status == looprail.run.engine.FAILED && !g.rejected
+            let calls: u64 = 0
+            for rec in records_of(runs.path(), "g~1") {
+                if rec.kind == looprail.run.logs.KIND_CALL { calls += 1 }
+            }
+            assert calls == 2
+        }
+    }
+}
+
+/// The parts of a run a unit outside the rig reaches.
+fn parts_unit_output(f: looprail.spec.File, runs: u64) -> (i64, bool) needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Clock } {
+    let _ = runs
+    let log = looprail.run.logs.none()
+    defer looprail.run.logs.release(move log)
+    let inbox = looprail.run.engine.new_inbox()
+    defer looprail.run.engine.close_inbox(move inbox)
+    let slots = looprail.run.engine.new_slots(Map.new())
+    defer looprail.run.engine.close_slots(move slots)
+    let signals = looprail.run.engine.none_signals()
+    defer looprail.run.engine.close_signals(move signals)
+    let pool = looprail.run.engine.new_pool()
+    defer looprail.run.engine.free_pool(move pool)
+    let u = looprail.run.engine.Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+    let t = looprail.run.engine.Task {}
+    let tries = attempts_of(u.step, Options {})
+    let ran: i64 = 0
+    let last = scope {
+        loop {
+            let _ = tries.next()
+            ran += 1
+            // The run stops as the attempt fails, as Go's test cancels it.
+            std.tasks.scope_token().cancel()
+            if tries.done(mut t, u, looprail.run.engine.failed_with("failed"), true) is .Some(res) { break res }
+        }
+    }
+    (ran, last.err.is_some())
+}
+
+test "a stop during the retry delay stops at once" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let f = load_with("\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"false\"]\nretries = 5\nretry_delay = \"1h\"\n", Map.new())?
+        let start = std.sys.Clock.now()
+        let (runs, failed) = scope {
+            let job = fork { parts_unit_output(f, 0) }
+            job.join_ok()
+        }
+        assert runs == 1 && failed
+        assert std.sys.Clock.now() - start < 30_000_000_000
+    }
+}
+
+/// The attempts of f's step a, each waiting for its time limit, as each
+/// saw it: its number, and whether it timed out.
+fn timed_attempts(f: looprail.spec.File) -> (Vec<str>, bool) needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Clock, std.sys.Fs } {
+    let log = looprail.run.logs.none()
+    defer looprail.run.logs.release(move log)
+    let inbox = looprail.run.engine.new_inbox()
+    defer looprail.run.engine.close_inbox(move inbox)
+    let slots = looprail.run.engine.new_slots(Map.new())
+    defer looprail.run.engine.close_slots(move slots)
+    let signals = looprail.run.engine.none_signals()
+    defer looprail.run.engine.close_signals(move signals)
+    let pool = looprail.run.engine.new_pool()
+    defer looprail.run.engine.free_pool(move pool)
+    let u = looprail.run.engine.Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+    let t = looprail.run.engine.Task {}
+    let tries = attempts_of(u.step, Options {})
+    let seen: Vec<str> = []
+    let last = loop {
+        let a = tries.next()
+        let expired = looprail.waitfor.until() { a.expired() }
+        seen.push("${a.n} $expired")
+        if tries.done(mut t, u, looprail.run.engine.failed_with("timed out"), true) is .Some(res) { break res }
+    }
+    (seen, last.err.is_some())
+}
+
+test "a timed-out attempt is retried with a timeout of its own" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        let f = load_with("\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"false\"]\ntimeout = \"100ms\"\nretries = 1\n", Map.new())?
+        let (seen, failed) = scope {
+            let job = fork { timed_attempts(f) }
+            job.join_ok()
+        }
+        let want: Vec<str> = ["1 true", "2 true"]
+        assert failed && seen == want
+    }
+}
+
+test "a retry has the checkpoint forget the commands of earlier attempts" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let work = std.r#test.TempDir.with_prefix("work")?
+            defer std.r#test.TempDir.close(move work) ?? ()
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\ncwd = \"${work.path()}\"\nrun = [\"n=$$(cat n 2>/dev/null || echo 0); echo x=$$n > \\\"$$LOOPRAIL_OUTPUTS\\\"\", \"${count_to(2)}\"]\nretries = 1\n\n[step.a.outputs]\nx = { description = \"The run it was written in.\", schema = { type = \"string\" } }\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            // Go's checkpoint went [0] x=0, none, [0] x=1, [0 1] x=1.
+            let want: Vec<str> = ["done a 0 x=0", "reset a", "done a 0 x=1", "done a 1 x=1"]
+            assert r.records == want
+        }
+    }
+}

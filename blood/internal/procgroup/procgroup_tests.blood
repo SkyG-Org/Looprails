@@ -162,6 +162,41 @@ test "join sets PWD to the command's folder" {
     }
 }
 
+/// A signal looprail ignores is at its default in a command, as in a
+/// command of Go's, whose runtime catches it: SIGUSR2 here, which nothing
+/// else in the tests uses. SIGHUP stays ignored, as Go keeps it.
+test "join gives a command Go's signal dispositions" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let usr2 = std.sys.ProcSys.signal(12, 1u64)
+        let hup = std.sys.ProcSys.signal(1, 1u64)
+        defer {
+            let _ = std.sys.ProcSys.signal(12, usr2)
+            let _ = std.sys.ProcSys.signal(1, hup)
+        }
+        let g = new()?
+        defer close(move g)
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let out = dir.join("ign")?
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "m=0x$$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/$$$$/status); echo $$(( (m >> 11) & 1 ))$$(( m & 1 )) > ign")
+        cmd.cwd = dir.path()
+        cmd.stdout = .Null
+        cmd.stderr = .Null
+        let m = try join(g, cmd, .Null)
+        match move m {
+            .Ok(m) => {
+                let exit = try m.wait()
+                assert exit is .Ok(.Code { code: 0 })
+            },
+            .Err(e) => std.r#test.fail_msg(e.text()),
+        }
+        // SIGUSR2 at its default, SIGHUP still ignored.
+        std.r#test.assert_eq("dispositions", std.sys.Fs.read_text(out)?, "01\n")
+    }
+}
+
 /// The folder of this package's sources: blood/internal/procgroup from the
 /// workspace's folder, where looprail-dev runs blood, or the package's own. A
 /// test runs in the folder blood was started in.

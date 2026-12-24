@@ -1,0 +1,103 @@
+namespace looprail.run.kinds
+
+/// How long a timed-out command's process group has to exit after SIGTERM
+/// before it gets SIGKILL, in nanoseconds, Go's termGrace.
+pub const TERM_GRACE_NS: i64 = 5_000_000_000
+
+/// How long a command's output may stay open after its process exited, or
+/// after the unit's end or its timeout stopped it, before the wait for it
+/// stops, in nanoseconds, Go's killWait.
+pub const KILL_WAIT_NS: i64 = 5_000_000_000
+
+/// One run of a shell, shell-gate, api, wait, script or script-gate step,
+/// Go's attempt: its number from 1, of how many the step may make, and the
+/// step's timeout. Go's attempt context is the unit's scope, whose cancel
+/// stops it, and the time limit expired reads on the clock.
+pub struct Attempt {
+    /// Its number, from 1, and how many the step may make.
+    pub n: i64 = 1
+    pub of: i64 = 1
+    /// The step's timeout as written, "" for none.
+    pub timeout: str = ""
+    /// The step's time limit, in nanoseconds, 0 for none.
+    pub limit_ns: i64 = 0
+    /// A file whose appearance starts the limit, Options.limit_after.
+    pub after: str = ""
+    /// When the limit started counting, once started says it has.
+    priv start_ns: u64 = 0
+    priv started: bool = false
+}
+
+/// The attempt's number for the log, Go's logged: .None on a step with no
+/// retries, so its records stay as they were.
+pub fn Attempt.logged(a: Attempt) -> Option<i64> {
+    if a.of == 1 { .None } else { .Some(a.n) }
+}
+
+/// Whether the attempt ran past its time limit, Go's timedOut of its
+/// context. A limit that counts from a file starts once the file exists.
+pub fn Attempt.expired(mut a: Attempt) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    if a.limit_ns <= 0 { return false }
+    let now = std.sys.Clock.now()
+    if !a.started {
+        if !a.after.is_empty() && !(std.sys.Fs.exists(a.after) ?? false) { return false }
+        a.started = true
+        a.start_ns = now
+    }
+    now - a.start_ns >= a.limit_ns.to_u64()
+}
+
+/// Whether the unit's scope is cancelled: Go's ctx.Err() != nil.
+pub fn cancelled() -> bool needs { std.tasks.Tasks } {
+    (try std.tasks.sleep(std.time.nanos(0))).is_err()
+}
+
+/// The attempts of one unit's step, Go's attempts: one after another, each
+/// under the step's timeout, until one passes, one fails in a way its runner
+/// says no retry mends, or the step's retries run out, pausing retry_delay
+/// before each retry. The last attempt's result is the step's. A runner
+/// calls next for each attempt and done with what it gave.
+pub struct Attempts {
+    priv a: Attempt = Attempt {}
+    priv pause_ns: i64 = 0
+    priv delay: str = ""
+    priv name: str = ""
+}
+
+/// The attempts of the step s, as o sets their time limits.
+pub fn attempts_of(s: looprail.spec.Step, o: Options) -> Attempts {
+    let a = Attempt { n: 0, of: s.attempts(), timeout: s.timeout.clone(), limit_ns: s.time_limit(), after: o.limit_after.clone() }
+    Attempts { a, pause_ns: s.retry_pause(), delay: s.retry_delay.clone(), name: s.name.clone() }
+}
+
+/// The next attempt, its time limit counting from now.
+pub fn Attempts.next(mut as: Attempts) -> Attempt needs { std.sys.Clock } {
+    as.a.n += 1
+    let a = as.a.clone()
+    if a.after.is_empty() {
+        a.started = true
+        a.start_ns = std.sys.Clock.now()
+    }
+    a
+}
+
+/// What the attempt gave, res, and whether a retry may mend its failure:
+/// the step's result once there is no other attempt, else .None, after it
+/// said so and paused, for the next. A cancel during the pause ends it with
+/// the context's error.
+pub fn Attempts.done(as: Attempts, mut t: looprail.run.engine.Task, u: looprail.run.engine.Unit, res: looprail.run.engine.StepResult, retry: bool) -> Option<looprail.run.engine.StepResult>
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks } {
+    let a = as.a
+    if res.err.is_none() || !retry || a.n >= a.of || cancelled() { return .Some(res.clone()) }
+    let wait = if as.pause_ns > 0 { " in ${as.delay}" } else { "" }
+    t.output(u, std.bytes.of_str("looprail: ${as.name} attempt ${a.n} of ${a.of} failed; trying again$wait\n").view_of())
+    if as.pause_ns > 0 {
+        let slept = try std.tasks.sleep(std.time.nanos(as.pause_ns.to_u64()))
+        if slept.is_err() { return .Some(looprail.run.engine.failed_with(CONTEXT_CANCELED)) }
+    }
+    .None
+}
+
+/// Go's context.Canceled, as its error reads.
+pub const CONTEXT_CANCELED: str = "context canceled"
+

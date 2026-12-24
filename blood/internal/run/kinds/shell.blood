@@ -1,0 +1,448 @@
+namespace looprail.run.kinds
+
+/// The file in a shell step's folder that holds the output of all the
+/// commands it ran, appended as they write.
+pub const OUTPUT_LOG: str = looprail.run.engine.OUTPUT_LOG
+
+/// The end of a failed command's output its error carries: its last lines,
+/// in at most this many bytes.
+pub const TAIL_LINES: u64 = 80
+pub const TAIL_BYTES: u64 = 8192
+
+/// Runs shell and shell-gate steps, Go's Shell.Run: each command in order
+/// through sh -c, stopping at the first that fails, and all of them again
+/// for each retry the step has.
+pub fn run_shell(o: Options, t: looprail.run.engine.Task, u: looprail.run.engine.Unit) -> looprail.run.engine.StepResult
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env } {
+    let gate = u.step.kind == looprail.spec.KIND_SHELL_GATE
+    let task = t.clone()
+    let plan = ShellPlan { list: CommandList { field: "run", texts: u.step.run.clone() ?? [] }, grace_ns: o.grace_ns, gate, changes: !gate }
+    let made = try new_shell_run(o, mut task, u, plan)
+    let r = match made {
+        .Ok(r) => r,
+        .Err(e) => return looprail.run.engine.failed_with(e.text),
+    }
+    let tries = attempts_of(u.step, o)
+    let res = loop {
+        let a = tries.next()
+        let (got, retry) = r.run_all(mut task, u, a, a.n == 1)
+        if tries.done(mut task, u, got, retry) is .Some(last) { break last }
+    }
+    r.close()
+    res
+}
+
+/// The commands a step runs in order through sh -c, Go's commandList: the
+/// field that holds them, as messages name it, such as run, the commands as
+/// written, and, for commands rendered already, what each renders to: .None
+/// renders command i of the step under the shell quoting rules.
+pub struct CommandList {
+    pub field: str = ""
+    pub texts: Vec<str> = []
+    pub lines: Option<Vec<str>> = .None
+}
+
+/// Command i of the list rendered, Go's render.
+pub fn CommandList.render(l: CommandList, t: looprail.run.engine.Task, u: looprail.run.engine.Unit, i: u64) -> str fails { Error } {
+    if l.lines is .Some(lines) { return lines[i].clone() }
+    let rendered = try u.step.commands[i].shell(t.scope)
+    match rendered {
+        .Ok(line) => line,
+        .Err(e) => fail Error { text: e.text() },
+    }
+}
+
+/// What every attempt of a step that runs a CommandList shares, Go's
+/// shellRun: a shell or shell-gate step, or a wait on until.command.
+pub struct ShellRun {
+    pub list: CommandList = CommandList {}
+    /// The outputs file, absolute.
+    pub out_file: str = ""
+    /// The environment of the commands.
+    pub env: Vec<str> = []
+    /// The grace of a timed-out command.
+    pub grace_ns: i64 = TERM_GRACE_NS
+    /// Whether the step is a gate, which accepts the exits of accept_exit.
+    pub gate: bool = false
+    /// The state as the step started, and the file the commands write their
+    /// changes to, "" for a step that changes no state.
+    pub state_file: str = ""
+    pub updates: str = ""
+    /// The unit's output.log, open to append, and its path.
+    pub log_fd: i32 = -1
+    pub log_path: str = ""
+    /// What hides the values of the variables the step is given in
+    /// output.log, .None for none.
+    pub secrets: Option<Secrets> = .None
+}
+
+/// What a step that runs a CommandList runs, Go's newShellRun's
+/// arguments: the list, the grace of a timed-out command, zero for
+/// TERM_GRACE_NS, whether the step is a gate, and whether it may change the
+/// state.
+pub struct ShellPlan {
+    pub list: CommandList = CommandList {}
+    pub grace_ns: i64 = 0
+    pub gate: bool = false
+    pub changes: bool = false
+}
+
+/// Prepares t's step to run the plan's list, Go's newShellRun: its outputs file, its
+/// state file, its output.log and the environment of its commands. A gate
+/// accepts the exits its accept_exit lists, and any other step 0 alone. A
+/// step that changes the state gets STATE_UPDATES_ENV; any other gets none,
+/// not even one looprail inherited from a step of another run. Close what
+/// it returns once the step is through.
+pub fn new_shell_run(o: Options, mut t: looprail.run.engine.Task, u: looprail.run.engine.Unit, plan: ShellPlan) -> ShellRun
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env } fails { Error } {
+    let gate = plan.gate
+    let grace_ns = plan.grace_ns
+    let out_file = abs(looprail.gostd.join(t.dir, "outputs"))?
+    let run_dir = abs(t.run_dir)?
+    let (state_file, updates) = state_files(t, u, plan.changes)?
+    let servers = mcp_servers_from_env(o)?
+    let sec = step_secrets(o, u.step, servers)
+    if sec is .Some(s) { t.log.hide(u.log, s.log_hide()) }
+    let log_path = looprail.gostd.join(t.dir, OUTPUT_LOG)
+    let opened = try std.os.Libc.open(log_path, std.os.O_RDWR | std.os.O_CREAT | std.os.O_APPEND | std.os.O_CLOEXEC, 420u32)
+    let log_fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail Error { text: "open $log_path: ${lower_first(e.message())}" },
+    }
+    // A run started by another run's shell step inherits that step's
+    // STATE_UPDATES_ENV, which a step that changes no state must not get.
+    let inherited: Vec<str> = []
+    for kv in o.environ() {
+        if !kv.starts_with("$STATE_UPDATES_ENV=") { inherited.push(kv.clone()) }
+    }
+    let env = looprail.agent.harness.merge_env(inherited, t.tmpdirs.env())
+    env.push("$OUTPUTS_ENV=$out_file")
+    env.push("$CURRENT_RUN_DIR_ENV=$run_dir")
+    env.push("$STATE_ENV=$state_file")
+    if !updates.is_empty() { env.push("$STATE_UPDATES_ENV=$updates") }
+    ShellRun {
+        list: plan.list.clone(), out_file, env, grace_ns: if grace_ns == 0 { TERM_GRACE_NS } else { grace_ns },
+        gate, state_file, updates, log_fd, log_path, secrets: sec,
+    }
+}
+
+/// Closes the run's output.log.
+pub fn ShellRun.close(mut r: ShellRun) needs { std.os.Libc } {
+    if r.log_fd >= 0 { std.os.close_quiet(std.os.from_raw(r.log_fd)) }
+    r.log_fd = -1
+}
+
+/// What writes into output.log: a writer that hides the step's secrets,
+/// which close_log flushes, or writes the bytes as they are when it has
+/// none.
+priv fn ShellRun.log_writer(r: ShellRun) -> HidingWriter {
+    match r.secrets {
+        .Some(s) => hiding_writer(s.log_hide()),
+        .None => hiding_writer(looprail.run.logs.Hide {}),
+    }
+}
+
+/// Writes data into output.log through w.
+priv fn ShellRun.write_log(r: ShellRun, mut w: HidingWriter, data: [u8]) needs { std.os.Libc } {
+    let ready = w.write(data)
+    if !ready.is_empty() { let _ = write_all(r.log_fd, ready.view_of()) }
+}
+
+/// Writes what w holds into output.log, Go's closeLog.
+priv fn ShellRun.close_log(r: ShellRun, mut w: HidingWriter) needs { std.os.Libc } {
+    let rest = w.close()
+    if !rest.is_empty() { let _ = write_all(r.log_fd, rest.view_of()) }
+}
+
+/// Writes a line of looprail's own into output.log, Go's note.
+pub fn ShellRun.note(r: ShellRun, line: str) needs { std.os.Libc } {
+    let w = r.log_writer()
+    r.write_log(mut w, std.bytes.of_str("$line\n").view_of())
+    r.close_log(mut w)
+}
+
+/// How big output.log is now, Go's Seek to its end.
+priv fn ShellRun.log_size(r: ShellRun) -> u64 needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat(r.log_path)
+    match st {
+        .Ok(s) => s.len,
+        .Err(_) => 0,
+    }
+}
+
+/// Whether the step accepts the exit code, Go's accept.
+pub fn ShellRun.accept(r: ShellRun, u: looprail.run.engine.Unit, code: i64) -> bool {
+    if r.gate {
+        for c in u.step.accept_exit ?? [] {
+            if c == code { return true }
+        }
+        return false
+    }
+    code == 0
+}
+
+/// Runs the commands once, in order, stopping at the first that fails, and
+/// says whether a retry may mend a failure, Go's runAll: a command that
+/// failed may pass next time, a template that does not render will not.
+/// With keep it skips the commands the checkpoint says passed, from the
+/// outputs file they left; without, it runs them all, from a fresh outputs
+/// file, and has the checkpoint forget the commands earlier attempts
+/// passed.
+pub fn ShellRun.run_all(r: ShellRun, mut t: looprail.run.engine.Task, u: looprail.run.engine.Unit, a: Attempt, keep: bool) -> (looprail.run.engine.StepResult, bool)
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env } {
+    let prefill = t.prefill.clone()
+    let done = t.done.clone()
+    if !keep {
+        prefill = ""
+        done = []
+        t.commands_reset(u)
+        // A failed command may have left changes behind; a retry starts
+        // with none, as it starts with a fresh outputs file.
+        if !r.updates.is_empty() {
+            let wrote = try write_file(r.updates, [])
+            if wrote is .Err(e) { return (looprail.run.engine.failed_with(e.text), false) }
+        }
+    }
+    let wrote = try write_file(r.out_file, std.bytes.of_str(prefill).view_of())
+    if wrote is .Err(e) { return (looprail.run.engine.failed_with(e.text), false) }
+    if a.of > 1 { r.note("looprail: attempt ${a.n} of ${a.of}") }
+    let field = r.list.field.clone()
+    for i in 0..r.list.texts.len() {
+        let text = r.list.texts[i].clone()
+        let n = i.to_i64()
+        if done.contains(n) {
+            t.output(u, std.bytes.of_str("looprail: ${u.step.name} $field[$i] exited 0 before the checkpoint; not running it again\n").view_of())
+            r.note("looprail: $field[$i] exited 0 before the checkpoint; not running it again")
+            continue
+        }
+        let rendered = try r.list.render(t, u, i)
+        let line = match rendered {
+            .Ok(l) => l,
+            .Err(e) => return (looprail.run.engine.failed_with("$field[$i]: ${e.text}"), false),
+        }
+        let c = r.command(mut t, u, a, n, line)
+        if !c.timed_out.is_empty() {
+            let msg = "$field[$i] ($text) ${c.timed_out}"
+            return (looprail.run.engine.StepResult { err: .Some(looprail.run.engine.CommandError { msg, output: c.tail, log: t.log.dir() }.error()) }, true)
+        }
+        if !c.err.is_empty() {
+            return (looprail.run.engine.failed_with("$field[$i] ($text): ${c.err}"), true)
+        }
+        if !r.accept(u, c.code) {
+            let msg = "$field[$i] ($text) exited ${c.code}"
+            let outputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+            if r.gate {
+                msg.push(", not in accept_exit ${exits_text(u.step.accept_exit ?? [])}")
+                // A rejection keeps the outputs written so far, when they
+                // check out.
+                let kept = try read_outputs(r.out_file, u.step.out ?? Map.new())
+                if kept is .Ok(v) { outputs = v }
+            }
+            let failed = looprail.run.engine.CommandError { msg, output: c.tail, log: t.log.dir() }.error()
+            return (looprail.run.engine.StepResult { err: .Some(failed), rejected: r.gate, outputs }, true)
+        }
+        if c.code == 0 {
+            let recorded = try r.command_done(mut t, u, n)
+            if recorded is .Err(e) { return (looprail.run.engine.failed_with("$field[$i] ($text): ${e.text}"), false) }
+        }
+    }
+    let read = try read_outputs(r.out_file, u.step.out ?? Map.new())
+    match read {
+        .Ok(outputs) => (looprail.run.engine.StepResult { outputs, accepted: r.gate }, false),
+        .Err(e) => (looprail.run.engine.failed_with(e.text), false),
+    }
+}
+
+/// A list of exit codes as Go's %v writes it: [0 1].
+pub fn exits_text(codes: Vec<i64>) -> str {
+    let parts: Vec<str> = []
+    for c in codes { parts.push("$c") }
+    "[${std.text.join(parts, " ")}]"
+}
+
+/// The end of what is written to it, Go's tail.
+pub struct Tail {
+    priv buf: Vec<u8> = []
+}
+
+/// Keeps the end of data, Go's tail.Write: one byte over TAIL_BYTES, so
+/// text still sees that the start was cut.
+pub fn Tail.write(mut w: Tail, data: [u8]) {
+    for b in data { w.buf.push(b) }
+    let n = w.buf.len()
+    if n > 2 * TAIL_BYTES {
+        w.buf = w.buf.slice(n - TAIL_BYTES - 1, n)
+    }
+}
+
+/// The last TAIL_LINES lines, in at most TAIL_BYTES, without a line cut
+/// short at the start, Go's tail.String.
+pub fn Tail.text(w: Tail) -> str {
+    let start: u64 = 0
+    let n = w.buf.len()
+    if n > TAIL_BYTES {
+        start = n - TAIL_BYTES
+        let nl = std.bytes.find_byte(w.buf.view_of(), start, n, '\n')
+        if nl < n { start = nl + 1 }
+    }
+    let end = n
+    while end > start && w.buf[end - 1] == '\n' { end -= 1 }
+    // The start of the last TAIL_LINES lines.
+    let lines: u64 = 1
+    let at = end
+    while at > start {
+        if w.buf[at - 1] == '\n' {
+            if lines == TAIL_LINES { break }
+            lines += 1
+        }
+        at -= 1
+    }
+    looprail.gostd.go_text(w.buf.view_of()[at..end])
+}
+
+/// How one command ended, Go's ran: its exit code, the end of its output
+/// when it failed, the error that kept it from exiting by itself, or, when
+/// its attempt timed out, what the log says of that.
+pub struct Ran {
+    pub code: i64 = 0
+    pub tail: str = ""
+    pub err: str = ""
+    pub timed_out: str = ""
+}
+
+/// Runs one command, Go's command. Its output goes to the task's output and
+/// to the unit's output.log, after a line that names the command, and the
+/// task's log gets a call record before it and a result record after. When
+/// the command fails, by an exit accept refuses, a kill, a timeout or the
+/// end of the unit, its whole output, as output.log holds it, goes into the
+/// log as one block of output records. The command runs in a process group,
+/// which dies with looprail.
+pub fn ShellRun.command(r: ShellRun, mut t: looprail.run.engine.Task, u: looprail.run.engine.Unit, a: Attempt, i: i64, line: str) -> Ran
+    needs { looprail.run.engine.Observer, looprail.run.engine.Output, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env } {
+    let made = try looprail.procgroup.new()
+    let g = match move made {
+        .Ok(g) => g,
+        .Err(e) => return Ran { code: 0, err: e.text() },
+    }
+    let call = looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_SHELL, kind: looprail.run.logs.KIND_CALL, text: line.clone(),
+        data: std.json.encode(looprail.run.logs.ShellCallData { index: i, attempt: a.logged() }),
+    }
+    let block = t.log.start(u.log, call)
+    t.hear(u, call)
+    t.changed(u, looprail.run.engine.Change { commands: [line.clone()] })
+    r.note("$$ $line")
+    let start = r.log_size()
+    let w = r.log_writer()
+    let end = Tail {}
+    let grace: i64 = if a.timeout.is_empty() { 0 } else { r.grace_ns }
+    let c = Command {
+        program: "sh",
+        args: ["-c", line.clone()], cwd: t.cwd.clone(), env: r.env.clone(), grace_ns: grace, wait_ns: KILL_WAIT_NS + grace,
+    }
+    let attempt = a.clone()
+    let ended = run_in_group(g, c, mut attempt) { data =>
+        r.write_log(mut w, data)
+        t.output(u, data)
+        end.write(data)
+    }
+    looprail.procgroup.close(move g)
+    r.close_log(mut w)
+    let res = Ran {}
+    let text = "exit 0"
+    if ended.timed_out {
+        res.code = -1
+        res.timed_out = "timed out after ${a.timeout}"
+        text = res.timed_out.clone()
+        if ended.killed_after_grace { text.push("; SIGKILL after ${looprail.gostd.duration_text(r.grace_ns)}, as SIGTERM did not stop it") }
+    } else if ended.cancelled {
+        res.code = -1
+        res.err = CONTEXT_CANCELED
+        text = "killed"
+    } else if ended.code() > 0 || ended.code() == 0 && ended.err.is_empty() {
+        res.code = ended.code()
+        text = "exit ${res.code}"
+    } else if ended.exit.is_some() && ended.code() < 0 {
+        res.code = -1
+        res.err = ended.exit_text()
+        text = "killed: ${res.err}"
+    } else if !ended.err.is_empty() {
+        res.code = -1
+        res.err = ended.err.clone()
+        text = "failed: ${res.err}"
+    }
+    t.log.write(u.log, looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_SHELL, kind: looprail.run.logs.KIND_RESULT, block, text,
+        data: std.json.encode(looprail.run.logs.ShellResultData { index: i, exit: res.code, attempt: a.logged() }),
+    })
+    if res.err.is_empty() && res.timed_out.is_empty() && r.accept(u, res.code) { return res }
+    let finish = r.log_size()
+    let section = read_section(r.log_fd, start, finish)
+    let entry = looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_SHELL, data: std.json.encode(looprail.run.logs.ShellOutputData { index: i, attempt: a.logged() }),
+    }
+    t.log.output(u.log, entry, section.view_of())
+    if res.err.is_empty() { res.tail = end.text() }
+    res
+}
+
+/// The bytes of the file raw holds from start to finish.
+priv fn read_section(raw: i32, start: u64, finish: u64) -> Vec<u8> needs { std.os.Libc } {
+    if finish <= start { return [] }
+    let n = finish - start
+    let buf = std.bytes.Bytes.zeroed(n)
+    let got: u64 = 0
+    while got < n {
+        let read = try std.os.Libc.pread(raw, mut buf.slice_mut(got, n), (start + got).to_i64())
+        match read {
+            .Ok(k) => {
+                if k <= 0 { break }
+                got += k.to_u64()
+            },
+            .Err(e) => if e.code != std.os.EINTR { break },
+        }
+    }
+    buf.view_of()[0..got].to_vec()
+}
+
+/// Applies the lines command i wrote to the updates file, in order, and
+/// records that it exited 0 with the outputs it left, Go's commandDone. The
+/// checkpoint saves both in one write, so a continued run never runs the
+/// command again on the state it changed. It empties the updates file and
+/// writes the state file again, so the commands after see the change. A
+/// line that fails stops there, naming its line, the state and the rule:
+/// the lines before it hold, and the command is not recorded.
+pub fn ShellRun.command_done(r: ShellRun, mut t: looprail.run.engine.Task, u: looprail.run.engine.Unit, i: i64) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { Error } {
+    let read = try std.sys.Fs.read(r.out_file)
+    let written = match read {
+        .Ok(d) => looprail.gostd.go_text(d.view_of()),
+        .Err(e) => fail Error { text: read_file_text(r.out_file, e) },
+    }
+    let up = Updates {}
+    if !r.updates.is_empty() {
+        // A file that cannot be read or emptied is a bad update too.
+        let read = try read_updates(u.file, r.updates)
+        up = match read {
+            .Ok(got) => got,
+            .Err(e) => Updates { bad: e.text.clone() },
+        }
+    }
+    let bad = up.bad.clone()
+    if up.ops.is_empty() && bad.is_empty() {
+        t.command_done(u, i, written)
+        return
+    }
+    if !up.ops.is_empty() {
+        let cmd: Option<looprail.run.engine.RanCommand> = if bad.is_empty() { .Some(looprail.run.engine.RanCommand { i, outputs: written }) } else { .None }
+        let applied = t.change_state(u, up.ops, cmd)
+        // Go's scope reads the unit's hold through its pointer; Blood's
+        // scope holds a copy, which takes the change too.
+        t.scope = t.scope.with_state(t.state)
+        if applied.err is .Some(e) {
+            let at = std.num.min(applied.n, up.lines.len() - 1)
+            bad = "line ${up.lines[at]}: $e"
+        }
+    }
+    write_state_file(t.state, u.file, r.state_file)?
+    if !bad.is_empty() { fail Error { text: "$STATE_UPDATES_ENV: $bad" } }
+}

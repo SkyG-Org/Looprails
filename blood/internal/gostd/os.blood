@@ -12,6 +12,34 @@ pub struct GetwdError {
     pub kind: std.sys.IoKind
 }
 
+/// The error as Go's reads: what failed, then why, as Go's syscall.Errno
+/// says it.
+pub fn GetwdError.text(e: GetwdError) -> str {
+    "${e.op}: ${io_reason(e.kind)}"
+}
+
+/// Why a call failed with kind, as Go's syscall.Errno says it: the C
+/// library's text, its first letter lower case.
+pub fn io_reason(kind: std.sys.IoKind) -> str {
+    let code = match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .Invalid => std.os.EINVAL,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .WouldBlock => std.os.EAGAIN,
+        .UnexpectedEof => std.os.EIO,
+        .Other { code } => code,
+    }
+    let text = std.os.Errno { code }.message()
+    if text.is_empty() || text.byte(0) < 'A' || text.byte(0) > 'Z' { return text }
+    "${std.text.lower(text[0..1])}${text[1..]}"
+}
+
 /// The process's folder, as Go's os.Getwd gives it: PWD when it is absolute
 /// and names the folder ".", after its links, which keeps the links it went
 /// through, or else the folder's real path.

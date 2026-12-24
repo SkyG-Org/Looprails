@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -75,7 +76,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: gen [-n N] [-seed S] <dir>")
 		os.Exit(2)
 	}
-	dir := flag.Arg(0)
+	// The table of filepath.Abs moves the working directory, so the tables
+	// after it are written to dir made absolute first.
+	dir, err := filepath.Abs(flag.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	r := rand.New(rand.NewSource(*seed))
 
 	texts := append([]string{}, textEdges...)
@@ -138,6 +145,37 @@ func main() {
 	write(dir, "join", pairs, func(s string) map[string]any {
 		a, b, _ := strings.Cut(s, "\x00")
 		return map[string]any{"a": a, "b": b, "out": filepath.Join(a, b)}
+	})
+	// Durations, signals and text from a source of their own, so the
+	// tables above stay as they were.
+	r3 := rand.New(rand.NewSource(*seed + 3))
+	nanos := []string{"0", "1", "-1", "999", "1000", "1500", "999999", "1000000", "300000000", "1000000000", "1500000000", "59999999999", "60000000000",
+		"3599999999999", "3600000000000", "3723000000000", "9223372036854775807", "-9223372036854775808", "-1500000000"}
+	for i := 0; i < *n; i++ {
+		d := r3.Int63n(1 << uint(1+r3.Intn(62)))
+		if r3.Intn(4) == 0 {
+			d = -d
+		}
+		nanos = append(nanos, strconv.FormatInt(d, 10))
+	}
+	write(dir, "duration_text", nanos, func(s string) map[string]any {
+		d, _ := strconv.ParseInt(s, 10, 64)
+		return map[string]any{"in": s, "out": time.Duration(d).String()}
+	})
+	signals := []string{}
+	for i := 0; i <= 70; i++ {
+		signals = append(signals, strconv.Itoa(i))
+	}
+	write(dir, "signal_name", signals, func(s string) map[string]any {
+		n, _ := strconv.Atoi(s)
+		return map[string]any{"in": s, "out": syscall.Signal(n).String()}
+	})
+	write(dir, "go_text", raw, func(s string) map[string]any {
+		var b strings.Builder
+		for _, c := range s {
+			b.WriteRune(c)
+		}
+		return map[string]any{"in_hex": hex.EncodeToString([]byte(s)), "out": b.String()}
 	})
 	unescapes(dir, rand.New(rand.NewSource(*seed+2)), *n, raw)
 	more(dir, rand.New(rand.NewSource(*seed+1)), *n, texts, raw, pairs)

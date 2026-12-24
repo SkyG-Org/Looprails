@@ -733,21 +733,11 @@ pub fn Session.state(s: Session) -> str {
 pub fn exit_text(e: std.sys.Exit) -> str {
     match e {
         .Code { code } => "exit status $code",
-        .Signal { number } => "signal: ${signal_name(number)}",
+        .Signal { number } => "signal: ${looprail.gostd.signal_name(number.to_u64())}",
         .Unknown => "exit status -1",
     }
 }
 
-/// A signal's name, as Go's syscall.Signal.String gives it on Linux.
-priv fn signal_name(n: u8) -> str {
-    let names: [str; 32] = ["", "hangup", "interrupt", "quit", "illegal instruction", "trace/breakpoint trap", "aborted", "bus error",
-        "floating point exception", "killed", "user defined signal 1", "segmentation fault", "user defined signal 2", "broken pipe",
-        "alarm clock", "terminated", "stack fault", "child exited", "continued", "stopped (signal)", "stopped", "stopped (tty input)",
-        "stopped (tty output)", "urgent I/O condition", "CPU time limit exceeded", "file size limit exceeded", "virtual timer expired",
-        "profiling timer expired", "window changed", "I/O possible", "power failure", "bad system call"]
-    let i = n.to_u64()
-    if i > 0 && i < 32 { names[i].clone() } else { "signal $n" }
-}
 
 /// Changes Spec.idle_limit for the turns to come, for a session that
 /// serves more than one step.
