@@ -38,9 +38,14 @@ var packed = packfs.Open(builtPack)
 // shared modules of ../ts/common/ it uses, then its own scripts, each by
 // its path under builtDir, and its own sheets, after render.Tokens.
 var (
-	shared  = []string{"common/escape.js", "common/theme.js"}
-	scripts = []string{"linemap/data.js", "linemap/syntax.js", "linemap/address.js", "linemap/app.js"}
-	sheets  = []string{"linemap.css"}
+	shared  = []string{"common/escape.js", "common/markup.js", "common/kit.js", "common/theme.js"}
+	scripts = []string{
+		"linemap/data.js", "linemap/syntax.js", "linemap/address.js",
+		"linemap/layout.js", "linemap/words.js", "linemap/marks.js",
+		"linemap/map-wide.js", "linemap/map-narrow.js", "linemap/legend.js", "linemap/map.js",
+		"linemap/app.js",
+	}
+	sheets = []string{"linemap.css"}
 )
 
 // asset is the packed file name, or a panic that says to build it.

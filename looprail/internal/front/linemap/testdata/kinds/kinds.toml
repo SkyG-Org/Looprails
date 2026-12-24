@@ -1,0 +1,123 @@
+# One step of each kind of spec.Kinds, which
+# TestEveryKindHasAStepInTheKindsFixture holds this file to.
+[metadata]
+spec_version = "1.3.0"
+name = "Every kind"
+description = "One step of each kind, one after another."
+
+[inputs.static.topic]
+description = "What it is about."
+schema = { type = "string" }
+
+[[step.build]]
+kind = "shell"
+description = "Builds."
+run = ["echo {{ inputs.topic }} > $LOOPRAIL_OUTPUTS"]
+
+[step.build.outputs.text]
+description = "What it built."
+schema = { type = "string" }
+
+[[step.test]]
+kind = "shell-gate"
+description = "Tests."
+needs = ["build"]
+run = ["true"]
+accept_exit = [0]
+
+[[step.write]]
+kind = "agent"
+description = "Writes."
+needs = ["test"]
+brief_text = "Write it."
+agent = { name = "writer" }
+
+[[step.review]]
+kind = "agent-gate"
+description = "Reviews."
+needs = ["write"]
+accept = "ok"
+brief_text = "Review it."
+agent = { name = "writer" }
+
+[[step.sort]]
+kind = "decision-model"
+description = "Sorts."
+needs = ["review"]
+state = "the review"
+decision-model = { name = "sorter" }
+
+[step.sort.questions.ok]
+type = "yes-no"
+
+[[step.ask]]
+kind = "human"
+description = "Asks."
+needs = ["sort"]
+ask = "Go on?"
+input = { kind = "confirm" }
+
+[[step.post]]
+kind = "api"
+description = "Posts."
+needs = ["ask"]
+url = "https://hooks.example.com/post"
+method = "POST"
+
+[[step.look]]
+kind = "mcp"
+description = "Looks it up."
+needs = ["post"]
+command = ["tool-server", "--stdio"]
+tool = "search"
+
+[[step.nest]]
+kind = "looprail"
+description = "Runs the leaf."
+needs = ["look"]
+looprail = "leaf.toml"
+
+[[step.hold]]
+kind = "wait"
+description = "Holds for a signal."
+needs = ["nest"]
+until = { signal = true }
+
+[[step.tally]]
+kind = "script"
+description = "Tallies."
+needs = ["hold"]
+runtime = "starlark"
+script = """
+def main(input):
+    return {}
+"""
+
+[[step.judge]]
+kind = "script-gate"
+description = "Judges."
+needs = ["tally"]
+runtime = "starlark"
+script = """
+def main(input):
+    return True
+"""
+
+[outputs.done]
+description = "What it did."
+from = "{{ steps.build.outputs.text }}"
+
+[agents.writer]
+lifetime = "step"
+
+[[agents.writer.llm]]
+provider = "claude"
+
+[[decision-models.sorter.llm]]
+provider = "local"
+model = "small"
+
+[decision-providers.local]
+format = "system-one"
+endpoint = "http://localhost:8080/v1/systemone"
+auth_env = "LOCAL_KEY"

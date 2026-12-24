@@ -270,6 +270,10 @@ var markupCalls = map[string]int{
 	"ts/expert/trail/live-trail-episodes.ts": 1,
 	"ts/expert/trail/live-trail-flat.ts":     2,
 	"ts/expert/trail/live-trail.ts":          3,
+	"ts/linemap/legend.ts":                   1,
+	"ts/linemap/map-narrow.ts":               2,
+	"ts/linemap/map-wide.ts":                 2,
+	"ts/linemap/map.ts":                      3,
 	"ts/simple/page.ts":                      2,
 }
 

@@ -34,7 +34,12 @@ The Line view shows how the steps run. The Setup view shows their configuration.
 The feature flag [`features.enable_new_render`](configuration.md#feature-flags), off by default, switches the page `looprail render` writes, for a file and for a folder. On, it writes the new page, the looprail's definition as a line map, with the looprails it runs to dive into. Off, it writes the page this guide describes.
 
 - Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
-- The new page is still being built. For now it draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, which are still empty, the Theme button, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
+- The new page is still being built. It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
+- The Line map draws the line from `inputs` to `outputs`, one stop per step, under a bar that sums it up, as "8 steps in 6 stages · up to 4 at once · 2 gates". A folded Key to the map under it names each shape and mark.
+  - It runs left to right when it fits its box, and top to bottom when it does not, such as on a phone. The page itself never scrolls sideways.
+  - Steps that run at once sit side by side, a [gate](glossary.md#gate) has a bar across the line, and a step with a [`when`](glossary.md#when) a dashed ring. A dashed arrow goes back to the step its [`on_fail`](glossary.md#on_fail) names.
+  - A [`for_each`](glossary.md#for_each) step fans into thin tracks, as many as it runs at once, or three when the file does not say; a `for_each` looprail step has a second ring instead.
+  - Each stop is a button: the arrow keys walk the line, Home and End go to its ends, and pressing a stop picks it, which the address keeps.
 - It changes nothing on the live pages of `run --web` and `runs status --web`.
 
 ## The live pages

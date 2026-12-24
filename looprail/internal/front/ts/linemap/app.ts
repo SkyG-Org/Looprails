@@ -87,8 +87,28 @@ namespace looprail.linemap.app {
     }
     head();
     pages();
+    if (place.page === 'map') looprail.linemap.map.draw(document.getElementById('lm-page-map')!);
+    stick();
     if (again && zone && !zone.contains(document.activeElement)) zone.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
     if (!keep) write(false);
+  }
+
+  // B1: stick keeps the bar over the map under the header where the header
+  // sticks, and at the top of the window where it does not.
+  function stick(): void {
+    const top = document.querySelector<HTMLElement>('.lm-head');
+    const bar = document.getElementById('lm-bar');
+    if (top && bar) bar.style.setProperty('--stick', (getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0) + 'px');
+  }
+
+  // pick puts the stop of key, the steps it sits in and its name joined
+  // by /, in the spotlight, or ends the spotlight for null. What a pick
+  // shows is drawn from place.sel.
+  export function pick(key: string | null): void {
+    place.sel = key;
+    place.card = false;
+    if (key) place.touch = null;
+    render();
   }
 
   // write puts place in the address: as a new entry of the history when

@@ -1,0 +1,13 @@
+[metadata]
+spec_version = "1.3.0"
+name = "No output"
+description = "Gives nothing back."
+
+[inputs.static.word]
+description = "A word."
+schema = { type = "string" }
+
+[[step.say]]
+kind = "shell"
+description = "Says the word."
+run = ["echo {{ inputs.word }}"]
