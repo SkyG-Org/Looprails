@@ -666,11 +666,6 @@ func tomlKeys(t reflect.Type) []string {
 	return keys
 }
 
-// BareKeyChar tells whether c may stand in a bare key of TOML.
-func BareKeyChar(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
-}
-
 // joinOr lists names as "a, b or c".
 func joinOr(names []string) string {
 	if len(names) < 2 {

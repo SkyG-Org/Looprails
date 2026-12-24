@@ -110,6 +110,9 @@ type OutputDef struct {
 	SourceSpan  *Span  `json:"source_span,omitempty"`
 }
 
+// LimitDef is a limit of the file, resolved against the looprails it runs:
+// a key the file sets, or else the largest any of those sets, or 0 for a
+// key its steps count against that nothing caps. Steps count against it.
 type LimitDef struct {
 	Key         string   `json:"key"`
 	MaxParallel int      `json:"max_parallel"`
@@ -253,8 +256,9 @@ var pathKeys = []string{"cwd", "file"}
 // Tables lists one by one.
 var namedTables = []string{"agents", "harnesses", "decision-models", "decision-providers", "mcp-servers", "runtimes"}
 
-// fieldTables are the top-level tables that fields of FileDef show.
-var fieldTables = []string{"inputs", "outputs", "state", "step"}
+// fieldTables are the top-level tables that fields of FileDef show, which
+// Tables leaves out.
+var fieldTables = []string{"inputs", "outputs", "state", "step", "limits", "agents", "operator"}
 
 // ancestor is a file that runs the one being built, nearest last.
 type ancestor struct {
@@ -265,6 +269,14 @@ type ancestor struct {
 type builder struct {
 	base  string
 	files map[string]*FileDef
+	// sources and limits are, by key, each file's text and its limits
+	// resolved against the looprails it runs, which no visit changes.
+	sources map[string]*source
+	limits  map[string]map[string]int
+}
+
+func newBuilder(base string, files map[string]*FileDef) *builder {
+	return &builder{base: base, files: files, sources: map[string]*source{}, limits: map[string]map[string]int{}}
 }
 
 func newDefinition() *Definition {
@@ -284,27 +296,22 @@ func (b *builder) key(path string) string {
 	return filepath.ToSlash(filepath.Clean(path))
 }
 
+// file adds f and every looprail it runs to the document, and gives its
+// key. A file is in Files once, however many looprail steps run it. spec
+// loads it once for each, with the agents and the decision models of the
+// looprail that runs it, so what those decide is merged from every visit:
+// the agents it takes from a looprail that runs it, the limits its steps
+// count against and its rows of env. finish completes what depends on
+// every visit.
 func (b *builder) file(f *spec.File, chain []ancestor) string {
 	key := b.key(f.Path)
-	if _, ok := b.files[key]; ok {
-		return key
+	src, seen := b.sources[key]
+	if !seen {
+		src = newSource(f)
+		b.sources[key] = src
+		b.limits[key] = spec.ResolveLimits(f.Limits, f.ChildLimits(), nil)
 	}
-	fd := &FileDef{Path: filepath.ToSlash(f.Path), Name: f.Name, Description: f.Description, SpecVersion: f.SpecVersion, Format: "toml"}
-	b.files[key] = fd
-	isJSON := strings.EqualFold(filepath.Ext(f.Path), ".json")
-	text := string(f.Data)
-	nodes, err := scanTOML(text)
-	if isJSON {
-		fd.Format = "json"
-		nodes, err = scanJSON(text)
-	}
-	scanned := err == nil
-	if !scanned {
-		nodes = nil
-	}
-	var hidden [][]string
-	fd.Source, hidden = masked(text, nodes, scanned, secrets(f))
-	src := &source{nodes: nodes, lines: strings.Split(fd.Source, "\n"), hidden: hidden}
+	fd := &FileDef{Path: filepath.ToSlash(f.Path), Name: f.Name, Description: f.Description, SpecVersion: f.SpecVersion, Format: src.format, Source: src.text}
 	chain = append(slices.Clone(chain), ancestor{key: key, f: f})
 	children := map[*spec.Step]string{}
 	for _, s := range f.Steps {
@@ -314,19 +321,76 @@ func (b *builder) file(f *spec.File, chain []ancestor) string {
 	}
 	fb := &fileBuilder{f: f, src: src, fd: fd, chain: chain, children: children}
 	fb.build()
-	for _, s := range f.Steps {
-		if k, ok := children[s]; ok && len(b.files[k].Env) > 0 {
-			fd.EnvBelow = append(fd.EnvBelow, EnvBelow{Step: s.Name, File: k, Names: len(b.files[k].Env)})
-		}
+	if prev := b.files[key]; prev != nil {
+		prev.merge(fd)
+	} else {
+		b.files[key] = fd
 	}
 	return key
 }
 
-// source is a file's masked text and the nodes of its walk.
+// finish fills, once every file is in, what a file's FileDef takes from
+// every visit of it and of the looprails it runs: its limits, and how many
+// rows of env each looprail it runs has.
+func (b *builder) finish() {
+	for key, fd := range b.files {
+		fd.Limits = limitRows(b.limits[key], fd.Steps)
+		fd.EnvBelow = nil
+		for _, s := range fd.Steps {
+			if s.Runs == nil {
+				continue
+			}
+			if n := len(b.files[s.Runs.File].Env); n > 0 {
+				fd.EnvBelow = append(fd.EnvBelow, EnvBelow{Step: s.Name, File: s.Runs.File, Names: n})
+			}
+		}
+	}
+}
+
+// merge adds to fd what another visit of its file gives it.
+func (fd *FileDef) merge(o *FileDef) {
+	for i, d := range fd.Steps {
+		for _, k := range o.Steps[i].LimitKeys {
+			if !slices.Contains(d.LimitKeys, k) {
+				d.LimitKeys = append(d.LimitKeys, k)
+			}
+		}
+	}
+	for _, a := range o.Agents {
+		if !slices.ContainsFunc(fd.Agents, func(x AgentDef) bool { return x.Name == a.Name && x.DefinedIn == a.DefinedIn }) {
+			fd.Agents = append(fd.Agents, a)
+		}
+	}
+	slices.SortStableFunc(fd.Agents, func(x, y AgentDef) int { return strings.Compare(x.Name, y.Name) })
+	fd.Env = mergeEnv(fd.Env, o.Env, fd.Steps)
+}
+
+// source is a file's masked text, the nodes of its walk and the tables
+// the masking hid whole.
 type source struct {
+	format string
+	text   string
 	nodes  []node
 	lines  []string
 	hidden [][]string
+}
+
+func newSource(f *spec.File) *source {
+	src := &source{format: "toml"}
+	text := string(f.Data)
+	nodes, err := scanTOML(text)
+	if strings.EqualFold(filepath.Ext(f.Path), ".json") {
+		src.format = "json"
+		nodes, err = scanJSON(text)
+	}
+	ps, known := maskedPlaces()
+	scanned := err == nil && known
+	if !scanned {
+		nodes = nil
+	}
+	src.text, src.hidden = masked(text, nodes, scanned, ps, secrets(f, ps))
+	src.nodes, src.lines = nodes, strings.Split(src.text, "\n")
+	return src
 }
 
 func (s *source) span(path ...string) *Span {
@@ -390,7 +454,6 @@ func (b *fileBuilder) build() {
 	b.inputs()
 	b.state()
 	b.fileOutputs()
-	b.limits()
 	b.agents()
 	b.tables()
 	b.fd.Env = envRows(b.f, b.chain)
@@ -807,16 +870,30 @@ func (b *fileBuilder) fileOutputs() {
 	}
 }
 
-func (b *fileBuilder) limits() {
-	for _, key := range sortedNames(b.f.Limits) {
-		l := LimitDef{Key: key, MaxParallel: b.f.Limits[key], Steps: []string{}}
-		for _, d := range b.fd.Steps {
+// limitRows lists the limits of a file: each key its limits, resolved
+// against the looprails it runs, cap, and each its steps count against that
+// nothing caps, with a MaxParallel of 0.
+func limitRows(resolved map[string]int, steps []*StepDef) []LimitDef {
+	keys := slices.Collect(maps.Keys(resolved))
+	for _, d := range steps {
+		for _, k := range d.LimitKeys {
+			if !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
+		}
+	}
+	slices.Sort(keys)
+	var out []LimitDef
+	for _, key := range keys {
+		l := LimitDef{Key: key, MaxParallel: resolved[key], Steps: []string{}}
+		for _, d := range steps {
 			if slices.Contains(d.LimitKeys, key) {
 				l.Steps = append(l.Steps, d.Name)
 			}
 		}
-		b.fd.Limits = append(b.fd.Limits, l)
+		out = append(out, l)
 	}
+	return out
 }
 
 // agents lists the file's named agents, and those of the looprails that

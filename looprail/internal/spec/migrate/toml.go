@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 
@@ -60,14 +58,16 @@ func numbers(v any) any {
 // tomlScan finds where each key of a TOML file is. It runs only on a file
 // that decodes, so it checks nothing.
 type tomlScan struct {
-	src      []byte
+	src []byte
+	// text is src, for the lexer of spec.
+	text     string
 	pos      int
 	root     *node
 	sections []*section
 }
 
 func parseTOML(src []byte) (*node, []*section) {
-	p := &tomlScan{src: src, root: &node{index: -1}}
+	p := &tomlScan{src: src, text: string(src), root: &node{index: -1}}
 	sec := &section{node: p.root}
 	p.root.defs = append(p.root.defs, &def{kind: defHeader, sec: sec})
 	cur := p.root
@@ -167,33 +167,13 @@ type keySeg struct {
 }
 
 func (p *tomlScan) key() []keySeg {
-	var segs []keySeg
-	for {
-		p.skipSpace()
-		start := p.pos
-		var name string
-		switch {
-		case p.pos >= len(p.src):
-			return append(segs, keySeg{"", span{start, start}})
-		case p.src[p.pos] == '"':
-			p.str()
-			name = unescape(string(p.src[start+1 : p.pos-1]))
-		case p.src[p.pos] == '\'':
-			p.str()
-			name = string(p.src[start+1 : p.pos-1])
-		default:
-			for p.pos < len(p.src) && spec.BareKeyChar(p.src[p.pos]) {
-				p.pos++
-			}
-			name = string(p.src[start:p.pos])
-		}
-		segs = append(segs, keySeg{name, span{start, p.pos}})
-		p.skipSpace()
-		if p.pos >= len(p.src) || p.src[p.pos] != '.' {
-			return segs
-		}
-		p.pos++
+	parts, end, _ := spec.TOMLKey(p.text, p.pos)
+	p.pos = end
+	segs := make([]keySeg, len(parts))
+	for i, k := range parts {
+		segs[i] = keySeg{k.Name, span{k.From, k.To}}
 	}
+	return segs
 }
 
 func (p *tomlScan) value(n *node) (span, *list) {
@@ -254,35 +234,7 @@ func (p *tomlScan) comma(it item) item {
 }
 
 func (p *tomlScan) str() {
-	q := p.src[p.pos]
-	triple := bytes.Repeat([]byte{q}, 3)
-	if bytes.HasPrefix(p.src[p.pos:], triple) {
-		p.pos += 3
-		for p.pos < len(p.src) {
-			switch {
-			case q == '"' && p.src[p.pos] == '\\':
-				p.pos += 2
-			case bytes.HasPrefix(p.src[p.pos:], triple):
-				n := 3
-				for n < 5 && p.pos+n < len(p.src) && p.src[p.pos+n] == q {
-					n++
-				}
-				p.pos += n
-				return
-			default:
-				p.pos++
-			}
-		}
-		return
-	}
-	p.pos++
-	for p.pos < len(p.src) && p.src[p.pos] != q {
-		if q == '"' && p.src[p.pos] == '\\' {
-			p.pos++
-		}
-		p.pos++
-	}
-	p.pos++
+	_, p.pos, _ = spec.TOMLString(p.text, p.pos)
 }
 
 // scalar skips a number, a boolean or a date, whose date and time may be
@@ -342,49 +294,4 @@ func (p *tomlScan) endLine() {
 	if p.pos < len(p.src) && p.src[p.pos] == '\n' {
 		p.pos++
 	}
-}
-
-// unescape reads the body of a TOML basic string.
-func unescape(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' || i+1 >= len(s) {
-			b.WriteByte(s[i])
-			continue
-		}
-		i++
-		switch c := s[i]; c {
-		case 'b':
-			b.WriteByte('\b')
-		case 't':
-			b.WriteByte('\t')
-		case 'n':
-			b.WriteByte('\n')
-		case 'f':
-			b.WriteByte('\f')
-		case 'r':
-			b.WriteByte('\r')
-		case 'e':
-			b.WriteByte(0x1b)
-		case 'x', 'u', 'U':
-			size := map[byte]int{'x': 2, 'u': 4, 'U': 8}[c]
-			if i+size >= len(s) {
-				b.WriteString(s[i-1:])
-				return b.String()
-			}
-			r, err := strconv.ParseUint(s[i+1:i+1+size], 16, 32)
-			if err != nil || !utf8.ValidRune(rune(r)) {
-				b.WriteString(s[i-1 : i+1+size])
-			} else {
-				b.WriteRune(rune(r))
-			}
-			i += size
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
 }

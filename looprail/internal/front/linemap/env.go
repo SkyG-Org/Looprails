@@ -288,3 +288,36 @@ func (t *envTable) provided() {
 		}
 	}
 }
+
+// mergeEnv adds to rows those of another visit of their file: a row of a
+// name, or for set and request of a place, that rows has takes its places
+// and steps, and any other is added. steps are the file's, whose order
+// used_by keeps.
+func mergeEnv(rows, more []*EnvDef, steps []*StepDef) []*EnvDef {
+	for _, m := range more {
+		i := slices.IndexFunc(rows, func(r *EnvDef) bool {
+			return r.Group == m.Group && r.Name == m.Name && (r.Group != groupSet && r.Group != groupRequest || r.At[0] == m.At[0])
+		})
+		if i < 0 {
+			rows = append(rows, m)
+			continue
+		}
+		for _, at := range m.At {
+			if !slices.Contains(rows[i].At, at) {
+				rows[i].At = append(rows[i].At, at)
+			}
+		}
+		rows[i].use(m.UsedBy...)
+	}
+	number := map[string]int{}
+	for _, d := range steps {
+		number[d.Name] = d.Number
+	}
+	slices.SortStableFunc(rows, func(a, b *EnvDef) int {
+		return slices.Index(groups, a.Group) - slices.Index(groups, b.Group)
+	})
+	for _, r := range rows {
+		slices.SortStableFunc(r.UsedBy, func(a, b string) int { return number[a] - number[b] })
+	}
+	return rows
+}

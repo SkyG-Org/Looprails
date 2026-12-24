@@ -46,9 +46,25 @@ func TestDefinitionShape(t *testing.T) {
 		{Name: "last", Description: "The last item.", Schema: map[string]any{"type": "string"}, Default: "", SourceSpan: &Span{18, 21},
 			SetBy: []string{"list"}, AppendedBy: []string{}, ReadBy: []string{"short", "long"}, FileReadBy: []string{"list"}, Outputs: []string{"last"}},
 	})
-	check("outputs", a.Outputs, []OutputDef{{Name: "last", Description: "The last item.", From: "{{ state.last }}", SourceSpan: &Span{94, 96}}})
-	check("limits", a.Limits, []LimitDef{{Key: "shell", MaxParallel: 4, Steps: []string{"list", "short", "long"}}})
-	check("tables", a.Tables, []TableDef{{Name: "metadata", SourceSpan: Span{1, 4}}, {Name: "limits", SourceSpan: Span{23, 24}}, {Name: "config", SourceSpan: Span{26, 30}}})
+	check("outputs", a.Outputs, []OutputDef{{Name: "last", Description: "The last item.", From: "{{ state.last }}", SourceSpan: &Span{108, 110}}})
+	check("limits: its own, one b sets, and one nothing caps", a.Limits, []LimitDef{
+		{Key: "agent.claude-agent-acp", MaxParallel: 0, Steps: []string{"code"}},
+		{Key: "script", MaxParallel: 2, Steps: []string{"script"}},
+		{Key: "shell", MaxParallel: 4, Steps: []string{"list", "short", "long"}},
+	})
+	check("tables", a.Tables, []TableDef{
+		{Name: "metadata", SourceSpan: Span{1, 4}}, {Name: "config", SourceSpan: Span{26, 30}},
+	})
+	coder := AgentDef{Name: "coder", Lifetime: "step", LLM: []LLMDef{{Provider: "claude", Model: "opus"}}, Steps: []string{"code"}, Operator: true}
+	check("agents", a.Agents, []AgentDef{coder})
+	check("operator", a.Operator, &OperatorDef{Agent: "coder"})
+	check("env_below", a.EnvBelow, []EnvBelow{{Step: "each", File: "b.toml", Names: 1}})
+	bf := d.Files["b.toml"]
+	coder.Steps, coder.Operator, coder.DefinedIn = []string{"review"}, false, "a.toml"
+	check("b's agents, of a", bf.Agents, []AgentDef{coder})
+	check("b's limits", bf.Limits, []LimitDef{
+		{Key: "agent.claude-agent-acp", Steps: []string{"review"}}, {Key: "script", MaxParallel: 2, Steps: []string{}}, {Key: "shell", Steps: []string{"show"}},
+	})
 
 	steps := map[string]*StepDef{}
 	for i, s := range a.Steps {
@@ -79,7 +95,10 @@ func TestDefinitionShape(t *testing.T) {
 		{Key: "runtime", Role: roleTemplate, Text: "starlark"},
 		{Key: "file", Role: rolePath, Text: "tally.star", Content: "def main(input):\n    return {\"tally\": \"{{ not a template }}\"}\n"},
 	}})
-	if a.Env == nil || d.Files["b.toml"].Steps[0].Name != "show" {
+	wait, code := steps["wait"], steps["code"]
+	check("wait", []any{wait.Until, wait.Timeout, wait.LimitKeys, *wait.SourceSpan}, []any{&UntilDef{Condition: "command", Text: `until = { command = ["test -s tally.txt"] }`}, "10m", []string{}, Span{94, 99}})
+	check("code", []any{code.Agent, code.Brief, code.LimitKeys}, []any{"coder", &BriefDef{Text: "Code it."}, []string{"agent.claude-agent-acp"}})
+	if a.Env == nil || bf.Steps[0].Name != "show" {
 		t.Error("the child is not in the document")
 	}
 }
@@ -118,8 +137,43 @@ func TestNestedFilesOnce(t *testing.T) {
 			}
 		}
 	}
-	if d.Files["end.json"].Format != "json" {
+	end := d.Files["end.json"]
+	if end.Format != "json" {
 		t.Error("end.json is not JSON")
+	}
+	if got := []any{*end.Steps[0].SourceSpan, end.Tables}; !reflect.DeepEqual(got, []any{Span{3, 3}, []TableDef{{Name: "metadata", SourceSpan: Span{2, 2}}}}) {
+		t.Errorf("end.json spans %v", got)
+	}
+}
+
+// TestSharedFileMergesEveryVisit checks a looprail two others run, each
+// with an agent and a decision provider of its own: it is in files once,
+// with what each gives it.
+func TestSharedFileMergesEveryVisit(t *testing.T) {
+	_, d := document(t, "testdata/shared/root.toml")
+	s := d.Files["shared.toml"]
+	agent := func(provider, in string) AgentDef {
+		return AgentDef{Name: "coder", Lifetime: "step", LLM: []LLMDef{{Provider: provider}}, Steps: []string{"code"}, DefinedIn: in}
+	}
+	if want := []AgentDef{agent("claude", "p1.toml"), agent("codex", "p2.toml")}; !reflect.DeepEqual(s.Agents, want) {
+		t.Errorf("agents %+v", s.Agents)
+	}
+	if want := []string{"agent.claude-agent-acp", "agent.codex-acp"}; !slices.Equal(s.Steps[0].LimitKeys, want) {
+		t.Errorf("code counts against %v", s.Steps[0].LimitKeys)
+	}
+	if len(s.Limits) != 3 || !slices.Equal(s.Limits[1].Steps, []string{"code"}) {
+		t.Errorf("limits %+v", s.Limits)
+	}
+	row := func(name, file string) *EnvDef {
+		return &EnvDef{Group: groupEnvironment, Name: name, At: []EnvAt{{Table: "decision-providers.local", Key: "auth_env", File: file}}, UsedBy: []string{"judge"}}
+	}
+	if want := []*EnvDef{row("P1_KEY", "p1.toml"), row("P2_KEY", "p2.toml")}; !reflect.DeepEqual(s.Env, want) {
+		t.Errorf("env %+v", s.Env)
+	}
+	for _, p := range []string{"p1.toml", "p2.toml"} {
+		if below := d.Files[p].EnvBelow; !reflect.DeepEqual(below, []EnvBelow{{Step: "run", File: "shared.toml", Names: 2}}) {
+			t.Errorf("%s: env_below %+v", p, below)
+		}
 	}
 }
 
@@ -189,6 +243,7 @@ func TestCommandVars(t *testing.T) {
 		{`read -r line other; echo "$line $other $rest"`, []string{"rest"}},
 		{`cat "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"`, []string{"LOOPRAIL_STATE", "LOOPRAIL_OUTPUTS"}},
 		{`echo $(date) $HOME $HOME`, []string{"HOME"}},
+		{`echo "$HOME…" $VARé`, []string{"HOME", "VAR"}},
 	} {
 		if got := commandVars(tt.cmd); !slices.Equal(got, tt.want) {
 			t.Errorf("%s reads %v, want %v", tt.cmd, got, tt.want)

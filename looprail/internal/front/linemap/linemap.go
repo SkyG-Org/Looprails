@@ -71,14 +71,15 @@ func FolderDocument(path, base string, entries []Entry) ([]byte, error) {
 
 func build(f *spec.File) *Definition {
 	d := newDefinition()
-	b := &builder{base: ".", files: d.Files}
+	b := newBuilder(".", d.Files)
 	d.Root = b.file(f, nil)
+	b.finish()
 	return d
 }
 
 func buildFolder(path, base string, entries []Entry) *Definition {
 	d := newDefinition()
-	b := &builder{base: base, files: d.Files}
+	b := newBuilder(base, d.Files)
 	d.Folder = &FolderDef{Path: path, Entries: []EntryDef{}}
 	for _, e := range entries {
 		en := EntryDef{Path: e.Path, Errors: e.Errors}
@@ -87,5 +88,6 @@ func buildFolder(path, base string, entries []Entry) *Definition {
 		}
 		d.Folder.Entries = append(d.Folder.Entries, en)
 	}
+	b.finish()
 	return d
 }

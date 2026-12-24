@@ -6,7 +6,17 @@ name = "B"
 description = "The item."
 schema = { type = "integer" }
 
+[limits.script]
+max_parallel = 2
+
 [[step.show]]
 kind = "shell"
 description = "Shows the item."
-run = ["echo {{ inputs.n }}"]
+run = ["echo {{ inputs.n }} in $HOME"]
+
+[[step.review]]
+kind = "agent"
+description = "Reviews the item."
+needs = ["show"]
+brief_text = "Review it."
+agent = { name = "coder" }

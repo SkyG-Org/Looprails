@@ -1,0 +1,19 @@
+[metadata]
+spec_version = "1.3.0"
+name = "Shared"
+
+[[step.code]]
+kind = "agent"
+description = "Codes with the agent of the looprail that runs it."
+brief_text = "Code it."
+agent = { name = "coder" }
+
+[[step.judge]]
+kind = "decision-model"
+description = "Judges with the model of the looprail that runs it."
+needs = ["code"]
+state = "the code"
+decision-model = { name = "triage" }
+
+[step.judge.questions.ok]
+type = "yes-no"

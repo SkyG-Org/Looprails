@@ -1,0 +1,14 @@
+[metadata]
+spec_version = "1.3.0"
+name = "Root"
+
+[[step.first]]
+kind = "looprail"
+description = "Runs the first parent."
+looprail = "p1.toml"
+
+[[step.second]]
+kind = "looprail"
+description = "Runs the second parent."
+needs = ["first"]
+looprail = "p2.toml"

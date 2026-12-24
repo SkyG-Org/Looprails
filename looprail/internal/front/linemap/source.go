@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
@@ -141,41 +139,17 @@ func (p *scanner) keyValue(prefix []string) error {
 }
 
 func (p *scanner) key() ([]string, error) {
-	var parts []string
-	for {
-		p.space(false, false)
-		if p.i >= len(p.s) {
-			return nil, p.fail()
-		}
-		switch p.s[p.i] {
-		case '"':
-			text, err := p.basic()
-			if err != nil {
-				return nil, err
-			}
-			parts = append(parts, text)
-		case '\'':
-			text, err := p.literal()
-			if err != nil {
-				return nil, err
-			}
-			parts = append(parts, text)
-		default:
-			from := p.i
-			for p.i < len(p.s) && spec.BareKeyChar(p.s[p.i]) {
-				p.i++
-			}
-			if p.i == from {
-				return nil, p.fail()
-			}
-			parts = append(parts, p.s[from:p.i])
-		}
-		p.space(false, false)
-		if !p.peek(".") {
-			return parts, nil
-		}
-		p.i++
+	parts, end, ok := spec.TOMLKey(p.s, p.i)
+	p.line += strings.Count(p.s[p.i:end], "\n")
+	p.i = end
+	if !ok {
+		return nil, p.fail()
 	}
+	names := make([]string, len(parts))
+	for i, k := range parts {
+		names[i] = k.Name
+	}
+	return names, nil
 }
 
 func (p *scanner) tomlValue(n *node) error {
@@ -185,20 +159,11 @@ func (p *scanner) tomlValue(n *node) error {
 	switch p.s[p.i] {
 	case '"', '\'':
 		n.from = p.i
-		var text string
-		var err error
-		switch {
-		case p.peek(`"""`):
-			text, err = p.multiBasic()
-		case p.peek("'''"):
-			text, err = p.multiLiteral()
-		case p.s[p.i] == '"':
-			text, err = p.basic()
-		default:
-			text, err = p.literal()
-		}
-		if err != nil {
-			return err
+		text, end, ok := spec.TOMLString(p.s, p.i)
+		p.line += strings.Count(p.s[p.i:end], "\n")
+		p.i = end
+		if !ok {
+			return p.fail()
 		}
 		n.str, n.text, n.to = true, text, p.i
 		return nil
@@ -251,147 +216,6 @@ func (p *scanner) tomlValue(n *node) error {
 	if strings.TrimSpace(p.s[from:p.i]) == "" {
 		return p.fail()
 	}
-	return nil
-}
-
-func (p *scanner) basic() (string, error) {
-	p.i++
-	var b strings.Builder
-	for p.i < len(p.s) {
-		switch c := p.s[p.i]; c {
-		case '"':
-			p.i++
-			return b.String(), nil
-		case '\n':
-			return "", p.fail()
-		case '\\':
-			if err := p.escape(&b); err != nil {
-				return "", err
-			}
-		default:
-			b.WriteByte(c)
-			p.i++
-		}
-	}
-	return "", p.fail()
-}
-
-func (p *scanner) literal() (string, error) {
-	p.i++
-	from := p.i
-	for p.i < len(p.s) {
-		switch p.s[p.i] {
-		case '\'':
-			p.i++
-			return p.s[from : p.i-1], nil
-		case '\n':
-			return "", p.fail()
-		}
-		p.i++
-	}
-	return "", p.fail()
-}
-
-// skipFirstNewline drops the newline right after the opening quotes of a
-// multi-line string, which is no part of its text.
-func (p *scanner) skipFirstNewline() {
-	switch {
-	case p.peek("\r\n"):
-		p.i += 2
-		p.line++
-	case p.peek("\n"):
-		p.i++
-		p.line++
-	}
-}
-
-// closing reads the quotes that end a multi-line string, up to two of which
-// may still belong to its text.
-func (p *scanner) closing(b *strings.Builder, quote byte) {
-	n := 0
-	for p.i+n < len(p.s) && p.s[p.i+n] == quote && n < 5 {
-		n++
-	}
-	for range n - 3 {
-		b.WriteByte(quote)
-	}
-	p.i += n
-}
-
-func (p *scanner) multiBasic() (string, error) {
-	p.i += 3
-	p.skipFirstNewline()
-	var b strings.Builder
-	for p.i < len(p.s) {
-		switch c := p.s[p.i]; {
-		case p.peek(`"""`):
-			p.closing(&b, '"')
-			return b.String(), nil
-		case c == '\\' && p.lineEnd():
-			p.i++
-			p.space(true, false)
-		case c == '\\':
-			if err := p.escape(&b); err != nil {
-				return "", err
-			}
-		default:
-			if c == '\n' {
-				p.line++
-			}
-			b.WriteByte(c)
-			p.i++
-		}
-	}
-	return "", p.fail()
-}
-
-// lineEnd tells whether the backslash at the scanner ends its line, with
-// only white space after it.
-func (p *scanner) lineEnd() bool {
-	rest := p.s[p.i+1:]
-	end := strings.IndexByte(rest, '\n')
-	return end >= 0 && strings.TrimRight(rest[:end], " \t\r") == ""
-}
-
-func (p *scanner) multiLiteral() (string, error) {
-	p.i += 3
-	p.skipFirstNewline()
-	var b strings.Builder
-	for p.i < len(p.s) {
-		if p.peek("'''") {
-			p.closing(&b, '\'')
-			return b.String(), nil
-		}
-		if p.s[p.i] == '\n' {
-			p.line++
-		}
-		b.WriteByte(p.s[p.i])
-		p.i++
-	}
-	return "", p.fail()
-}
-
-func (p *scanner) escape(b *strings.Builder) error {
-	if p.i+1 >= len(p.s) {
-		return p.fail()
-	}
-	c := p.s[p.i+1]
-	p.i += 2
-	simple := map[byte]string{'b': "\b", 't': "\t", 'n': "\n", 'f': "\f", 'r': "\r", '"': `"`, '\\': `\`, 'e': "\x1b"}
-	if s, ok := simple[c]; ok {
-		b.WriteString(s)
-		return nil
-	}
-	digits := map[byte]int{'x': 2, 'u': 4, 'U': 8}[c]
-	if digits == 0 || p.i+digits > len(p.s) {
-		return p.fail()
-	}
-	n, err := strconv.ParseUint(p.s[p.i:p.i+digits], 16, 32)
-	if err != nil || !utf8.ValidRune(rune(n)) {
-		return p.fail()
-	}
-	p.i += digits
-	b.WriteRune(rune(n))
 	return nil
 }
 

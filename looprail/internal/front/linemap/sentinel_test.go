@@ -88,7 +88,7 @@ func TestNoSecretReachesThePage(t *testing.T) {
 	loaded := map[string]*spec.File{}
 	walk(root, loaded)
 	for key, fd := range d.Files {
-		for _, s := range secrets(loaded[key]) {
+		for _, s := range secrets(loaded[key], mustPlaces(t)) {
 			name := s.path[len(s.path)-1]
 			if !slices.ContainsFunc(fd.Env, func(r *EnvDef) bool { return r.Name == name || r.Name == strings.Join(s.path[2:], ".") }) {
 				t.Errorf("%s: no row of env names %s", key, strings.Join(s.path, "."))
@@ -125,7 +125,7 @@ func TestUnmatchedValueHidesItsTable(t *testing.T) {
 	if !strings.Contains(src.Source, `"https://hooks.example.com/{{ env.HOOK_PATH }}"`) {
 		t.Error("a table with nothing to hide is hidden too")
 	}
-	unread, _ := masked("a = \"b\"\nnot toml at all", nil, false, nil)
+	unread, _ := masked("a = \"b\"\nnot toml at all", nil, false, nil, nil)
 	if unread != hiddenLine+"\n"+hiddenLine {
 		t.Errorf("a text the walk cannot read reads %q", unread)
 	}
@@ -155,18 +155,33 @@ func buildOne(t *testing.T, f *spec.File) (*Definition, *FileDef) {
 	return d, d.Files[d.Root]
 }
 
+// mustPlaces is the places the page masks.
+func mustPlaces(t *testing.T) []place {
+	t.Helper()
+	ps, ok := maskedPlaces()
+	if !ok {
+		t.Fatal("places names a key the builder cannot read")
+	}
+	return ps
+}
+
 // TestMaskedPlacesCoverTheFormat holds places to the keys of the format: a
-// key named like an environment value or a secret needs a decision.
+// key named like an environment value or a secret needs a decision, and
+// every key the page masks is one the builder reads and masks.
 func TestMaskedPlacesCoverTheFormat(t *testing.T) {
-	for table, typ := range map[string]reflect.Type{
+	types := map[string]reflect.Type{
 		"step":                    reflect.TypeFor[spec.Step](),
 		"step.until.api":          reflect.TypeFor[spec.WaitAPI](),
 		"mcp-servers":             reflect.TypeFor[spec.MCPServer](),
 		"mcp-servers.auth.client": reflect.TypeFor[spec.MCPClient](),
 		"decision-providers":      reflect.TypeFor[spec.DecisionProvider](),
-	} {
+	}
+	for table, typ := range types {
+		if !slices.ContainsFunc(placeTables, func(p placeTable) bool { return p.name == table && p.typ == typ }) {
+			t.Errorf("the builder cannot find the %s tables of a file", table)
+		}
 		for i := range typ.NumField() {
-			key, _, _ := strings.Cut(typ.Field(i).Tag.Get("toml"), ",")
+			key := tomlKey(typ.Field(i))
 			if key != "env" && key != "headers" && key != "secret" && !strings.HasSuffix(key, "_env") {
 				continue
 			}
@@ -174,6 +189,37 @@ func TestMaskedPlacesCoverTheFormat(t *testing.T) {
 				t.Errorf("%s.%s may hold an environment value or a secret, and places has no decision for it", table, key)
 			}
 		}
+	}
+	for key, mask := range places {
+		if _, ok := placeOf(key); mask && !ok {
+			t.Errorf("places masks %s, which the builder cannot read", key)
+		}
+	}
+	// Every place the page masks has a secret in the sentinel fixture.
+	root := load(t, "testdata/sentinel/root.toml")
+	loaded := map[string]*spec.File{}
+	walk(root, loaded)
+	for _, p := range mustPlaces(t) {
+		found := false
+		for _, f := range loaded {
+			found = found || slices.ContainsFunc(secrets(f, []place{p}), func(s *secret) bool { return strings.HasPrefix(s.value, "zqx") || strings.Contains(s.value, " zqx") })
+		}
+		if !found {
+			t.Errorf("the sentinel fixture writes no secret at %s.%s", p.table.name, tomlKey(p.field))
+		}
+	}
+}
+
+// TestPlacesDriveTheMasking checks that a key places marks to mask is
+// masked, with nothing else to change: auth_env, if it held a value.
+func TestPlacesDriveTheMasking(t *testing.T) {
+	const key = "decision-providers.auth_env"
+	was := places[key]
+	places[key] = true
+	t.Cleanup(func() { places[key] = was })
+	_, fd := buildOne(t, load(t, "testdata/env/env.toml"))
+	if strings.Contains(fd.Source, `"LOCAL_KEY"`) || !strings.Contains(fd.Source, `auth_env = "`+Hidden+`"`) {
+		t.Errorf("auth_env is not masked:\n%s", fd.Source)
 	}
 }
 

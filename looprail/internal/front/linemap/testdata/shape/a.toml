@@ -91,6 +91,30 @@ needs = ["short", "long"]
 runtime = "starlark"
 file = "tally.star"
 
+[[step.wait]]
+kind = "wait"
+description = "Waits for the tally."
+needs = ["script"]
+timeout = "10m"
+until = { command = ["test -s tally.txt"] }
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+needs = ["wait"]
+brief_text = "Code it."
+agent = { name = "coder" }
+
 [outputs.last]
 description = "The last item."
 from = "{{ state.last }}"
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "claude"
+model = "opus"
+
+[operator]
+agent = { name = "coder" }

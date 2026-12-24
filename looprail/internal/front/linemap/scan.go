@@ -1,15 +1,11 @@
 package linemap
 
 import (
-	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
-
-var envName = regexp.MustCompile(spec.EnvNamePattern)
 
 // commandVars lists, in order and each once, the variables a shell command
 // reads as $NAME or ${NAME…} outside single quotes, but for a name it
@@ -55,13 +51,19 @@ func varAt(rest string) string {
 		rest = strings.TrimLeft(rest[1:], "#!")
 	}
 	end := 0
-	for end < len(rest) && (rest[end] == '_' || unicode.IsLetter(rune(rest[end])) || unicode.IsDigit(rune(rest[end]))) {
+	for end < len(rest) && isNameByte(rest[end]) {
 		end++
 	}
-	if name := rest[:end]; envName.MatchString(name) {
+	if name := rest[:end]; spec.IsEnvName(name) {
 		return name
 	}
 	return ""
+}
+
+// isNameByte says c may be part of a variable's name: an ASCII letter, an
+// ASCII digit or _, the bytes spec.EnvNamePattern allows.
+func isNameByte(c byte) bool {
+	return c == '_' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
 }
 
 // word is one word of a command, outside quotes, and where it ends.
@@ -119,7 +121,7 @@ func words(cmd string) []word {
 func assignments(cmd string) map[string]int {
 	out := map[string]int{}
 	set := func(name string, at int) {
-		if _, ok := out[name]; !ok && envName.MatchString(name) {
+		if _, ok := out[name]; !ok && spec.IsEnvName(name) {
 			out[name] = at
 		}
 	}
