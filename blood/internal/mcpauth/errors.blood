@@ -1,0 +1,120 @@
+namespace looprail.mcpauth
+
+/// What a sign-in failed with.
+@derive(std.Eq)
+pub enum Error {
+    /// A sign-in nobody can be asked for: Go's NeedError. servers names
+    /// each server, with its address.
+    Need { servers: Vec<str> },
+    /// A person cancelled the sign-in: Go's ErrDeclined.
+    Declined,
+    /// The Asker could not ask: nobody answers the form, as when the front
+    /// end went away. Go's AskError.
+    Ask { cause: str },
+    /// The Context ended the work, with its words.
+    Stopped { cause: str },
+    /// Any other failure, its text hidden as Go hides it.
+    Failed { text: str },
+}
+
+/// The text of the failure, as Go's error says it.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Need { servers } => "the run is unattended, so nobody can sign in to ${std.text.join(servers, ", ")}: sign in from looprail list, or run it attended",
+        .Declined => DECLINED,
+        .Ask { cause } => "nobody can answer the sign-in: $cause",
+        .Stopped { cause } => cause.clone(),
+        .Failed { text } => text.clone(),
+    }
+}
+
+/// The text of Error.Declined.
+pub const DECLINED: str = "a person cancelled the sign-in"
+
+/// The Context's words when it was cancelled, as Go's context.Canceled.
+pub const CANCELED: str = "context canceled"
+/// The Context's words when its deadline passed, as Go's
+/// context.DeadlineExceeded.
+pub const DEADLINE_EXCEEDED: str = "context deadline exceeded"
+
+/// The Context ended the work, with its words.
+@derive(std.Eq)
+pub struct Stopped {
+    /// CANCELED or DEADLINE_EXCEEDED.
+    pub text: str
+}
+
+/// What an Asker fails with when nobody can answer the form.
+@derive(std.Eq)
+pub struct AskFailed {
+    /// Why, such as stdin is closed.
+    pub text: str
+}
+
+/// What a step of a sign-in failed with, kept in kinds the sign-in tells
+/// apart, as Go tells its errors apart with errors.Is and errors.As.
+enum Fault {
+    /// A person asked for a new link: Go's errRetry.
+    Retry,
+    Declined,
+    Ask { cause: str },
+    Stopped { cause: str },
+    /// The authorization server sent the browser back with an error: Go's
+    /// answeredError.
+    Answered { code: str, text: str },
+    /// A token endpoint refused: oauth2's RetrieveError, after prefix, the
+    /// context Go wraps it in.
+    Token { prefix: str, status: u16, code: str, description: str, uri: str, body: str },
+    /// A status other than 200 where JSON was asked for: go-sdk's
+    /// httpStatusError.
+    Status { code: u16 },
+    Other { text: str },
+}
+
+/// The text of the fault, as Go's error says it.
+fn Fault.text(f: Fault) -> str {
+    match f {
+        .Retry => "a new link was asked for",
+        .Declined => DECLINED,
+        .Ask { cause } => "nobody can answer the sign-in: $cause",
+        .Stopped { cause } => cause.clone(),
+        .Answered { text, .. } => "the authorization server answered $text",
+        .Token { prefix, status, code, description, uri, body } => {
+            let out = prefix.clone()
+            if !code.is_empty() {
+                out.push("oauth2: ${quote(code)}")
+                if !description.is_empty() { out.push(" ${quote(description)}") }
+                if !uri.is_empty() { out.push(" ${quote(uri)}") }
+            } else {
+                out.push("oauth2: cannot fetch token: ${status_text(status)}\nResponse: $body")
+            }
+            out
+        },
+        .Status { code } => "bad status $code",
+        .Other { text } => text.clone(),
+    }
+}
+
+/// The fault with context before it, as Go's fmt.Errorf("%s: %w") wraps
+/// an error, keeping what it is.
+fn Fault.wrap(move f: Fault, context: str) -> Fault {
+    match move f {
+        .Token { prefix, status, code, description, uri, body } =>
+            Fault.Token { prefix: "$context: $prefix", status, code, description, uri, body },
+        .Answered { code, text } => Fault.Answered { code, text: text },
+        other => Fault.Other { text: "$context: ${other.text()}" },
+    }
+}
+
+/// The failure a caller sees of a fault that ends a sign-in.
+fn Fault.error(f: Fault) -> Error {
+    match f {
+        .Declined => Error.Declined,
+        .Ask { cause } => Error.Ask { cause: cause.clone() },
+        .Stopped { cause } => Error.Stopped { cause: cause.clone() },
+        // What a token endpoint said may hold anything: only its status and
+        // error code are named, as say names them.
+        .Token { prefix, status, code, .. } => Error.Failed { text: "$prefix${answered(status, code)}" },
+        other => Error.Failed { text: other.text() },
+    }
+}

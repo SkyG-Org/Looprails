@@ -1,0 +1,262 @@
+namespace looprail.mcpauth
+
+// Tests of this port's own: the checks go-sdk makes of what a server
+// sends, the listener's rules, the grant file both builds read, and the
+// package's imports. Go's expectations come from go-sdk v1.8.0's code, and
+// the parity run in docs/contributing/blood-mcpauth.md held each to Go.
+
+/// The folder of this package's sources, from the workspace's folder,
+/// where looprail-dev runs blood, or the package's own.
+fn mcpauth_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/mcpauth/session.blood") ?? false { "internal/mcpauth" } else { "." }
+}
+
+/// The first name line uses of a looprail package outside allowed, or "".
+fn outside(line: str, allowed: [str]) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let ok = false
+        for p in allowed {
+            if rest.starts_with("$p.") || rest.starts_with("$p ") { ok = true }
+        }
+        if !ok { return rest.to_owned() }
+        at = found + 1
+    }
+    ""
+}
+
+/// The names of looprail packages the sources in dir use that allowed
+/// lacks, "" for none, and how many sources it read.
+fn uses_outside(dir: str, allowed: [str]) -> (str, u64) needs { std.sys.Fs } {
+    let bad = ""
+    let seen: u64 = 0
+    for entry in std.sys.Fs.list(dir) ?? [] {
+        if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+            seen += 1
+            let text = std.sys.Fs.read_text(std.path.join(dir, entry.name)) ?? ""
+            for line in text.lines() {
+                let t = line.trim()
+                if t.starts_with("//") || t.starts_with("namespace ") { continue }
+                let o = outside(line, allowed)
+                if !o.is_empty() { bad.push("${entry.name}: $o; ") }
+            }
+        }
+    }
+    (bad, seen)
+}
+
+// Go's mcpauth imports fsx, httpx, protocol/events, redact, spec and
+// spec/tmpl; httpclient stands for net/http, and text for strings.Fields.
+// mcpauthtest imports mcpauth and protocol/events; httpd and httpclient
+// stand for net/http/httptest and net/http.
+test "it uses only the looprail packages Go's mcpauth and mcpauthtest import" {
+    provide { std.sys.Host } {
+        let dir = mcpauth_dir()
+        let base = "looprail"
+        let own = ["$base.mcpauth", "$base.fsx", "$base.httpx", "$base.httpclient", "$base.protocol.events", "$base.redact",
+            "$base.spec", "$base.text"]
+        let (bad, seen) = uses_outside(dir, own)
+        assert bad == ""
+        assert seen >= 8
+        let fake = ["$base.mcpauth", "$base.protocol.events", "$base.httpd", "$base.httpclient"]
+        let (bad2, seen2) = uses_outside(std.path.join(dir, "mcpauthtest"), fake)
+        assert bad2 == ""
+        assert seen2 >= 2
+    }
+}
+
+test "go-sdk's checks of an endpoint's address" {
+    // checkHTTPSOrLoopback, with util.IsLoopback and IsPrivateOrReserved.
+    let cases: Vec<(str, bool)> = [
+        ("", true), ("https://login.example.com/authorize", true), ("http://login.example.com/authorize", false),
+        ("http://127.0.0.1:8080/token", true), ("http://localhost/token", true), ("http://[::1]:9/x", true),
+        ("https://10.0.0.1/x", false), ("https://172.16.0.1/x", false), ("https://192.168.1.1/x", false),
+        ("https://169.254.0.1/x", false), ("https://224.0.0.1/x", false), ("https://0.0.0.0/x", false),
+        ("https://100.64.0.1/x", false), ("https://100.128.0.1/x", true), ("https://[fd00::1]/x", false),
+        ("https://[fe80::1]/x", false), ("https://[ff02::1]/x", false), ("https://[::ffff:10.0.0.1]/x", false),
+        ("https://8.8.8.8/x", true), ("ftp://login.example.com/x", false),
+        // Stricter than go-sdk: a host pkg/http would not dial as written.
+        ("http://127.1/x", false), ("https://user@login.example.com/x", false),
+        // Go's url.Parse refuses an escape of an ASCII byte in a host, which
+        // pkg/http's parser takes: 10%2e0.0.1 must not pass as a name.
+        ("https://ex%61mple.com/x", false), ("https://10%2e0.0.1/x", false), ("https://[v1.x]/x", false), ("https://a.com:x/x", false),
+    ]
+    for (addr, ok) in cases {
+        let got = (try check_https_or_loopback(addr)).is_ok()
+        let named = if got == ok { "" } else { addr.clone() }
+        assert named == ""
+    }
+    // checkURLScheme.
+    for (u, ok) in [("javascript:alert(1)", false), ("DATA:text/plain,x", false), ("vbscript:x", false), ("https://x", true), ("", true), ("/relative", true),
+        ("https://ex%61mple.com/", false), ("//[::1]x:/", false), ("https://h:1:2/", false)] {
+        let got = (try check_url_scheme(u)).is_ok()
+        let named = if got == ok { "" } else { u.clone() }
+        assert named == ""
+    }
+    // authutil.IssuersEqual.
+    assert issuers_equal("https://issuer.example.com/", "https://issuer.example.com")
+    assert issuers_equal("https://issuer.example.com/tenant/", "https://issuer.example.com/tenant")
+    assert !issuers_equal("https://issuer.example.com/a", "https://issuer.example.com/b")
+    assert issuers_equal("", "")
+}
+
+test "go-sdk's reading of metadata answers" {
+    // getJSON's media type, as mime.ParseMediaType reads it.
+    for (ct, ok) in [("application/json", true), ("Application/JSON; charset=utf-8", true), ("application/json;charset=\"utf-8\"", true),
+        ("text/json", false), ("application/json-seq", false), ("", false), ("application/json; =x", false), ("application/json; a", false),
+        ("application/json; a=b; A=c", false)] {
+        let named = if is_json_type(ct) == ok { "" } else { ct.clone() }
+        assert named == ""
+    }
+    // authorizationServerMetadataURLs.
+    assert std.text.join(server_meta_urls("https://a.example.com"), " ") == "https://a.example.com/.well-known/oauth-authorization-server https://a.example.com/.well-known/openid-configuration"
+    assert std.text.join(server_meta_urls("https://a.example.com/t/"), " ") == "https://a.example.com/.well-known/oauth-authorization-server/t/ https://a.example.com/.well-known/openid-configuration/t/ https://a.example.com/t/.well-known/openid-configuration"
+    // protectedResourceMetadataURLs keeps the query, and looprail's own
+    // look leaves it out.
+    let sdk = sdk_meta_urls("", "https://m.example.com/mcp?key=k")
+    assert sdk.len() == 2
+    assert sdk[0].url == "https://m.example.com/.well-known/oauth-protected-resource/mcp?key=k" && sdk[0].resource == "https://m.example.com/mcp?key=k"
+    assert sdk[1].url == "https://m.example.com/.well-known/oauth-protected-resource?key=k" && sdk[1].resource == "https://m.example.com?key=k"
+    let own = resource_metadata_urls([], "https://m.example.com/mcp?key=k")
+    assert own.len() == 2
+    assert own[0].url == "https://m.example.com/.well-known/oauth-protected-resource/mcp" && own[1].resource == "https://m.example.com"
+    // inferApplicationType.
+    assert application_type(["http://127.0.0.1:33418/callback"]) == "native"
+    assert application_type(["https://app.example.com/cb"]) == "web"
+    assert application_type(["https://app.example.com/cb", "http://localhost/cb"]) == ""
+}
+
+test "go-sdk's reading of WWW-Authenticate" {
+    let one = parse_www_authenticate([r#"Bearer resource_metadata="https://m.example.com/.well-known/oauth-protected-resource/mcp", scope="a b""#])?
+    assert one.len() == 1 && one[0].scheme == "bearer"
+    assert (one[0].params.lookup("resource_metadata") ?? "") == "https://m.example.com/.well-known/oauth-protected-resource/mcp"
+    assert bearer_param(one, "scope") == "a b"
+    let two = parse_www_authenticate([r#"Basic realm="x", Bearer error="insufficient_scope", scope=c"#])?
+    assert two.len() == 2 && two[0].scheme == "basic" && bearer_param(two, "error") == "insufficient_scope" && bearer_param(two, "scope") == "c"
+    let escaped = parse_www_authenticate([r#"Bearer realm="a\"b""#])?
+    assert (escaped[0].params.lookup("realm") ?? "") == "a\"b"
+    for bad in [r#""Bearer""#, r#"Bearer realm="x"#, "Bearer =x", "Bearer realm=", r#"Bearer realm="x" y"#] {
+        let named = if (try parse_www_authenticate([bad.clone()])).is_err() { "" } else { bad.clone() }
+        assert named == ""
+    }
+    assert parse_www_authenticate(["Bearer"])?[0].params.len() == 0
+}
+
+test "the S256 challenge and the link a person opens" {
+    // As Go's oauth2.S256ChallengeFromVerifier gives it.
+    assert s256_challenge("dBjftJeZ4CVP-mJ92K1E3sLLBwRwP2uN-jD7zFzvsnsm") == "_JZwJIWSpTY9g1EKT-qPbwgywLsLbCkCA8KMchbgPJQ"
+    let link = auth_code_url("https://a.example.com/authorize", "c 1", "http://127.0.0.1:33418/callback", ["a", "b"], "st", "dBjftJeZ4CVP-mJ92K1E3sLLBwRwP2uN-jD7zFzvsnsm", "https://m.example.com/mcp")
+    assert link.starts_with("https://a.example.com/authorize?")
+    let q = query_values(link[link.find("?")? + 1..].clone())
+    assert (q.lookup("client_id") ?? "") == "c 1" && (q.lookup("scope") ?? "") == "a b" && (q.lookup("state") ?? "") == "st"
+    assert (q.lookup("code_challenge_method") ?? "") == "S256" && (q.lookup("code_challenge") ?? "") == "_JZwJIWSpTY9g1EKT-qPbwgywLsLbCkCA8KMchbgPJQ"
+    assert (q.lookup("resource") ?? "") == "https://m.example.com/mcp" && (q.lookup("response_type") ?? "") == "code"
+    assert (q.lookup("redirect_uri") ?? "") == "http://127.0.0.1:33418/callback"
+    assert auth_code_url("https://a.example.com/authorize?x=1", "c", "", [], "", "v", "r").starts_with("https://a.example.com/authorize?x=1&")
+}
+
+test "the browser's return and the redirect address" {
+    let cb = callback_of("code=c%20d&state=s&iss=https%3A%2F%2Fa&code=other")
+    assert cb.code == "c d" && cb.state == "s" && cb.iss == "https://a" && cb.err.is_empty()
+    let refused = callback_of("error=access_denied&error_description=nope&state=s")
+    assert refused.err == "access_denied: nope" && refused.err_code == "access_denied"
+    assert callback_of("error=access_denied").err == "access_denied"
+    // A pair Go's url.ParseQuery refuses is dropped, the rest kept.
+    let dropped = callback_of("code=%zz&state=s;x&state=t")
+    assert dropped.code.is_empty() && dropped.state == "t"
+    assert same_state("abc", "abc") && !same_state("abd", "abc") && !same_state("", "") && !same_state("ab", "abc")
+    assert listen_addr("http://127.0.0.1:33418/callback")?.2 == "/callback"
+    assert listen_addr("http://localhost:9/cb")?.1 == 9
+    for bad in ["https://127.0.0.1:1/cb", "http://0.0.0.0:1/cb", "http://192.168.1.2:1/cb", "http://[::1]:1/cb", "http://example.com/cb"] {
+        let named = if (try listen_addr(bad)).is_err() { "" } else { bad.clone() }
+        assert named == ""
+    }
+    assert page_title("<h1>A &amp; B</h1>", "x") == "A & B"
+    assert page_title("nothing", "409 Conflict") == "409 Conflict"
+}
+
+/// A grant as Go's Store.Save writes it: MarshalIndent with two spaces, a
+/// time in the local zone with nanoseconds, and & escaped.
+const GO_GRANT: str = r#"{
+  "url": "https://mcp.example.com/mcp?a=1&b=2",
+  "issuer": "https://login.example.com",
+  "token_url": "https://login.example.com/token",
+  "auth_style": 1,
+  "scopes": [
+    "issues:read"
+  ],
+  "token": {
+    "access": "access-1",
+    "refresh": "refresh-1",
+    "type": "Bearer",
+    "expiry": "2026-12-24T11:30:00.123456789+01:00"
+  },
+  "registered": {
+    "client_id": "client-1",
+    "redirect_url": "http://127.0.0.1:33418/callback"
+  }
+}
+"#
+
+test "a grant either build keeps reads in the other" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let store = Store { dir: std.path.join(tmp.path(), "auth") }
+        std.sys.Fs.make_dir_all(store.dir)?
+        std.sys.write_text(store.file("k"), GO_GRANT)?
+        let .Some(g) = store.load("k")? else { fail std.Malformed { at: 0 } }
+        assert g.url == "https://mcp.example.com/mcp?a=1&b=2" && g.auth_style == .Some(AUTH_STYLE_PARAMS) && g.scopes == ["issues:read"]
+        assert g.token.r#type == "Bearer" && g.client.is_empty()
+        let .Some(exp) = expiry_of(g.token.expiry) else { fail std.Malformed { at: 1 } }
+        assert std.time.format_rfc3339(exp) == "2026-12-24T10:30:00.123456789Z"
+        assert (g.registered ?? Registration {}).client_id == "client-1"
+        store.save("k", g)?
+        assert std.sys.Fs.read_text(store.file("k"))? == r#"{
+  "url": "https://mcp.example.com/mcp?a=1&b=2",
+  "issuer": "https://login.example.com",
+  "token_url": "https://login.example.com/token",
+  "auth_style": 1,
+  "scopes": [
+    "issues:read"
+  ],
+  "token": {
+    "access": "access-1",
+    "refresh": "refresh-1",
+    "type": "Bearer",
+    "expiry": "2026-12-24T11:30:00.123456789+01:00"
+  },
+  "registered": {
+    "client_id": "client-1",
+    "redirect_url": "http://127.0.0.1:33418/callback"
+  }
+}
+"#
+        assert mode_of(store.file("k")) == 0o600 && mode_of(store.dir) == 0o700
+        // A grant with no expiry, an auth style of 0 and no registration
+        // leaves each out, as Go's omitempty and omitzero do.
+        store.save("z", Grant { url: "u", issuer: "i", token_url: "t", auth_style: .Some(0), client: "c", token: Token { access: "a" } })?
+        assert std.sys.Fs.read_text(store.file("z"))? == "{\n  \"url\": \"u\",\n  \"client\": \"c\",\n  \"issuer\": \"i\",\n  \"token_url\": \"t\",\n  \"token\": {\n    \"access\": \"a\"\n  }\n}\n"
+        std.sys.write_text(store.file("bad"), r#"{"url":"u","token":{"access":"a","expiry":"soon"}}"#)?
+        assert (try store.load("bad")).is_err()
+        assert store.load("missing")?.is_none()
+        assert Server { url: "https://m.example.com/mcp", client: .Some(Client { id: "c1" }) }.key() == Server { url: "https://m.example.com/mcp", client: .Some(Client { id: "c1", secret: "s" }) }.key()
+        assert Server { url: "https://m.example.com/mcp" }.key().len() == 32
+    }
+}
+
+test "a token answer is read as oauth2 reads it" {
+    // expires_in as a number or a string, clamped to 2^31-1.
+    let v = std.json.Value.parse(r#"{"access_token":"a","expires_in":"3600","scope":"x y"}"#)?
+    assert expires_member(v) == .Some(3600) && string_member(v, "access_token") == .Some("a") && string_member(v, "scope") == .Some("x y")
+    assert expires_member(std.json.Value.parse(r#"{"expires_in":99999999999}"#)?) == .Some(2147483647)
+    assert expires_member(std.json.Value.parse(r#"{"expires_in":1.5}"#)?).is_none()
+    assert string_member(std.json.Value.parse(r#"{"access_token":7}"#)?, "access_token").is_none()
+    assert string_member(std.json.Value.parse(r#"{"access_token":null}"#)?, "access_token") == .Some("")
+    let form = parse_query_first("access_token=a&token_type=bearer&access_token=b") ?? Map.new()
+    assert (form.lookup("access_token") ?? "") == "a"
+    assert parse_query_first("a=1;b=2").is_none()
+    assert answered(400, "invalid_grant") == "the token endpoint answered 400 Bad Request invalid_grant"
+    assert answered(401, "made_up") == "the token endpoint answered 401 Unauthorized"
+}

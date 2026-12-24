@@ -1,0 +1,1278 @@
+namespace looprail.mcpauth
+
+// Custom code, kept because Blood v0.0.20 has no OAuth package: the parts
+// of go-sdk v1.8.0's auth and oauthex packages and of
+// golang.org/x/oauth2 v0.35.0 that a sign-in runs. Each check go-sdk makes
+// of what a server sends is here, in the order go-sdk makes it, and
+// docs/contributing/blood-mcpauth.md lists them. Where Blood's url and
+// json read more loosely than Go's, the check here is the stricter one.
+
+/// The most of a metadata document, a registration answer or a token
+/// answer that is read, as go-sdk and oauth2 bound them: 1 MiB.
+pub const MAX_ANSWER_BYTES: u64 = 1_048_576
+
+/// How long a request of a sign-in may take in all, as Go's client's
+/// Timeout of a minute.
+pub const REQUEST_MS: u64 = 60_000
+
+/// An answer a server sent: its status, headers and at most
+/// MAX_ANSWER_BYTES of its body.
+struct Answer {
+    status: u16
+    headers: http.ClientHeaders
+    body: Vec<u8>
+    /// Whether the body went past MAX_ANSWER_BYTES and was cut.
+    cut: bool
+}
+
+/// The text of an answer's body, each part that is no UTF-8 as U+FFFD.
+fn Answer.text(a: Answer) -> str {
+    std.text.from_utf8_lossy(a.body.view_of())
+}
+
+/// The status as Go's Response.Status writes it, such as 400 Bad Request.
+fn status_text(status: u16) -> str {
+    let reason = http.reason(status)
+    if reason.is_empty() { "$status" } else { "$status $reason" }
+}
+
+/// What pkg/http says of a failure, after the method and URL it names.
+fn cause(e: http.ClientError) -> str {
+    let text = e.describe()
+    match e {
+        .Request { method, url, .. } | .Response { method, url, .. } => {
+            let prefix = "${http.method_name(method)} $url: "
+            if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text }
+        },
+    }
+}
+
+/// s quoted, for an error text.
+fn quote(s: str) -> str {
+    let out = ""
+    std.text.push_quoted(mut out, s)
+    out
+}
+
+/// Sends req through looprail.httpclient's Guard, which this provides over
+/// the root's http.Client, so plain HTTP goes to this machine alone
+/// whatever the root provides. It follows no redirect, gives up after
+/// REQUEST_MS and reads at most MAX_ANSWER_BYTES of the body, or none when
+/// read_body is false. A failure is Go's *url.Error text: the method, the
+/// URL and pkg/http's cause.
+fn send(req: http.ClientRequest, read_body: bool) -> Answer needs { http.Client } fails { Fault } {
+    send_within(req, read_body, REQUEST_MS)?
+}
+
+/// send, giving up after ms milliseconds in all.
+fn send_within(req: http.ClientRequest, read_body: bool, ms: u64) -> Answer needs { http.Client } fails { Fault } {
+    let r = req.clone()
+    r.timeout = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+    r.max_response_bytes = MAX_ANSWER_BYTES + 1
+    let method = http.method_name(r.method)
+    provide { looprail.httpclient.Guard } {
+        let opened = try http.Client.open(r)
+        let (status, headers, body) = match move opened {
+            .Ok(o) => o.into_parts(),
+            .Err(e) => fail Fault.Other { text: "${title_method(method)} ${quote(r.url)}: ${cause(e)}" },
+        }
+        let bytes: Vec<u8> = []
+        let cut = false
+        if read_body {
+            loop {
+                if bytes.len() > MAX_ANSWER_BYTES { cut = true; break }
+                let chunk = try http.Client.read_body(mut body, MAX_ANSWER_BYTES + 1 - bytes.len())
+                match move chunk {
+                    .Ok(c) => {
+                        for b in c.data { bytes.push(b) }
+                        if c.done { break }
+                    },
+                    .Err(e) => {
+                        http.Client.close_body_quiet(move body)
+                        fail Fault.Other { text: "${title_method(method)} ${quote(r.url)}: reading the answer: ${cause(e)}" }
+                    },
+                }
+            }
+            if bytes.len() > MAX_ANSWER_BYTES {
+                cut = true
+                bytes.truncate(MAX_ANSWER_BYTES)
+            }
+        }
+        http.Client.close_body_quiet(move body)
+        Answer { status, headers, body: bytes, cut }
+    }
+}
+
+/// A method as Go's *url.Error names it, such as Get or Post.
+fn title_method(m: str) -> str {
+    if m.is_empty() { return m.clone() }
+    let out = m[0..1].clone()
+    out.push(std.text.lower(m[1..].clone()))
+    out
+}
+
+/// A URL split as Go's url.URL holds it, as written: what parse_link
+/// reads with std.url.parse_view, the strict RFC 3986 parser.
+@derive(std.Eq)
+struct Link {
+    scheme: str
+    /// The host and port as written, with brackets for IPv6.
+    authority: str
+    path: str
+    /// The query, without its ?, None with none.
+    query: Option<str>
+    fragment: Option<str>
+}
+
+/// raw split into its parts, or why not. What Go's url.Parse refuses fails
+/// too, so no address is built from one Go would build none from.
+fn parse_link(raw: str) -> Link fails { Fault } {
+    let _ = parse_link_any(raw)?
+    let parsed = try std.url.parse_view(raw)
+    let v = match move parsed {
+        .Ok(v) => v,
+        .Err(e) => fail Fault.Other { text: "parse ${quote(raw)}: invalid URL at byte ${e.at}" },
+    }
+    let authority: str = v.host.to_owned()
+    if v.port is .Some(p) { authority.push(":$p") }
+    let path: str = v.path.to_owned()
+    // parse_view gives / for an authority with nothing after it, where
+    // Go's url.URL holds an empty path.
+    if path == "/" && !raw_has_path(raw) { path = "" }
+    let query: Option<str> = if v.query is .Some(q) { .Some(q.to_owned()) } else { .None }
+    let fragment: Option<str> = if v.fragment is .Some(f) { .Some(f.to_owned()) } else { .None }
+    Link { scheme: std.text.lower(v.scheme.to_owned()), authority, path, query, fragment }
+}
+
+/// Whether raw, a URL with an authority, has a path after it.
+fn raw_has_path(raw: str) -> bool {
+    let .Ok(start) = try raw.find("://") else { return false }
+    let i = start + 3
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '/' { return true }
+        if b == '?' || b == '#' { return false }
+        i += 1
+    }
+    false
+}
+
+/// The URL l names, as Go's URL.String writes it.
+fn Link.text(l: Link) -> str {
+    let out = "${l.scheme}://${l.authority}${l.path}"
+    if l.query is .Some(q) { out.push("?$q") }
+    if l.fragment is .Some(f) { out.push("#$f") }
+    out
+}
+
+/// The host of l, with no port and no brackets, as Go's URL.Hostname has
+/// it.
+fn Link.hostname(l: Link) -> str {
+    let a = l.authority.clone()
+    if a.starts_with("[") {
+        let .Ok(end) = try a.find("]") else { return a }
+        return a[1..end].clone()
+    }
+    if (try a.find(":")) is .Ok(colon) { return a[0..colon].clone() }
+    a
+}
+
+/// s with every leading slash cut, as Go's strings.TrimLeft(s, "/").
+fn trim_left_slashes(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && s.byte(i) == '/' { i += 1 }
+    s[i..].clone()
+}
+
+/// s with every slash at each end cut, as Go's strings.Trim(s, "/").
+fn trim_slashes(s: str) -> str {
+    let a = trim_left_slashes(s)
+    let end = a.len()
+    while end > 0 && a.byte(end - 1) == '/' { end -= 1 }
+    a[0..end].clone()
+}
+
+/// Whether two issuers are the same but for a trailing slash, as go-sdk's
+/// authutil.IssuersEqual compares them.
+pub fn issuers_equal(a: str, b: str) -> bool {
+    let x = if a.ends_with("/") { a[0..a.len() - 1].clone() } else { a.clone() }
+    let y = if b.ends_with("/") { b[0..b.len() - 1].clone() } else { b.clone() }
+    x == y
+}
+
+/// Whether u is a URL whose scheme go-sdk refuses for any endpoint:
+/// javascript, data or vbscript, its checkURLScheme. An empty u passes. A
+/// URL Go's url.Parse refuses fails too, and so, stricter than Go, does
+/// one with a scheme that std.url.parse_view, the strict RFC 3986 parser,
+/// refuses, or one with a control byte or a bad escape anywhere.
+fn check_url_scheme(u: str) fails { Fault } {
+    if u.is_empty() { return }
+    let scheme = parse_link_any(u)?
+    if scheme == "javascript" || scheme == "data" || scheme == "vbscript" {
+        fail Fault.Other { text: "URL has disallowed scheme ${quote(scheme)}" }
+    }
+}
+
+/// The scheme of any URL, lower case, as Go's url.Parse reads it: the
+/// letters before the first colon, when they make a scheme, else "". It
+/// fails where Go's url.Parse fails, and where it reads more loosely than
+/// the strict parsers here.
+fn parse_link_any(u: str) -> str fails { Fault } {
+    let bad = Fault.Other { text: "parse ${quote(u)}: invalid URL" }
+    for i in 0..u.len() {
+        let b = u.byte(i)
+        if b < 32 || b == 127 { fail bad }
+        if b == '%' {
+            if i + 2 >= u.len() || !is_hex(u.byte(i + 1)) || !is_hex(u.byte(i + 2)) { fail bad }
+        }
+    }
+    let i: u64 = 0
+    while i < u.len() {
+        let b = u.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        let other = (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.'
+        if b == ':' {
+            if i == 0 { fail Fault.Other { text: "parse ${quote(u)}: missing protocol scheme" } }
+            if (try std.url.parse_view(u)).is_err() { fail bad }
+            let scheme = std.text.lower(u[0..i].clone())
+            go_authority(u, i + 1, scheme)?
+            return scheme
+        }
+        if !letter && !(i > 0 && other) { break }
+        i += 1
+    }
+    // No scheme: Go refuses a first segment that holds a colon.
+    for j in 0..u.len() {
+        let b = u.byte(j)
+        if b == '/' || b == '?' || b == '#' { break }
+        if b == ':' { fail Fault.Other { text: "parse ${quote(u)}: first path segment in URL cannot contain colon" } }
+    }
+    go_authority(u, 0, "")?
+    ""
+}
+
+/// Fails where Go's url.Parse refuses the authority of u, whose scheme,
+/// lower case, ends before byte from: the userinfo, the host and the port,
+/// as its parseAuthority and parseHost read them. std.url.parse_view takes
+/// some that Go refuses: an escape of an ASCII byte in the host, an
+/// IP-literal that is no IPv6 address, a port that is no number, and a
+/// second colon in an http or https host.
+fn go_authority(u: str, from: u64, scheme: str) fails { Fault } {
+    let end = u.len()
+    for k in from..u.len() {
+        let b = u.byte(k)
+        if b == '?' || b == '#' { end = k; break }
+    }
+    let rest: str = u[from..end].clone()
+    if !rest.starts_with("//") || (scheme.is_empty() && rest.starts_with("///")) { return }
+    let auth: str = rest[2..].clone()
+    if (try auth.find("/")) is .Ok(slash) { auth = auth[0..slash].clone() }
+    let bad = Fault.Other { text: "parse ${quote(u)}: invalid authority" }
+    let host = auth.clone()
+    if (try auth.rfind("@")) is .Ok(at) {
+        for b in std.bytes.of_str(auth[0..at].clone()) {
+            let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 0x80
+            if !ok {
+                match b {
+                    '-' | '.' | '_' | ':' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=' | '%' | '@' => (),
+                    _ => fail bad,
+                }
+            }
+        }
+        host = auth[at + 1..].clone()
+    }
+    let bracket = host.rfind("[") ?? host.len()
+    if bracket < host.len() && bracket > 0 { fail bad }
+    if host.starts_with("[") {
+        let .Ok(close) = try host.rfind("]") else { fail bad }
+        if !valid_port(host[close + 1..].clone()) { fail bad }
+        let inner = host[1..close].clone()
+        let addr = if (try inner.find("%25")) is .Ok(z) { inner[0..z].clone() } else { inner }
+        if (try std.sys.Ipv6Addr.parse(addr)).is_err() { fail bad }
+        return
+    }
+    if (try host.find(":")) is .Ok(first) {
+        let last = host.rfind(":") ?? first
+        if first != last && (scheme == "http" || scheme == "https") { fail bad }
+        if !valid_port(host[last..].clone()) { fail bad }
+    }
+    let k: u64 = 0
+    while k < host.len() {
+        let b = host.byte(k)
+        if b == '%' {
+            // Only a byte past ASCII, or %25, may be escaped in a host.
+            if k + 2 >= host.len() || !is_hex(host.byte(k + 1)) || !is_hex(host.byte(k + 2)) { fail bad }
+            let hi = host.byte(k + 1)
+            let past_ascii = (hi >= '8' && hi <= '9') || (hi >= 'a' && hi <= 'f') || (hi >= 'A' && hi <= 'F')
+            if !past_ascii && host[k..k + 3] != "%25" { fail bad }
+            k += 3
+            continue
+        }
+        if b < 0x80 && !host_byte(b) { fail bad }
+        k += 1
+    }
+}
+
+/// Whether b may stand in a host as Go's url.Parse reads it.
+fn host_byte(b: u8) -> bool {
+    if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { return true }
+    match b {
+        '-' | '_' | '.' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=' | ':' | '[' | ']' | '<' | '>' | '"' => true,
+        _ => false,
+    }
+}
+
+/// Go's validOptionalPort: empty, or a colon and digits.
+fn valid_port(p: str) -> bool {
+    if p.is_empty() { return true }
+    if p.byte(0) != ':' { return false }
+    for b in std.bytes.of_str(p[1..].clone()) {
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+/// Whether b is a hex digit.
+fn is_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// The host of raw as written, with no port and no brackets, as Go's
+/// util.IsLoopback reads URL.Host; "" when std.url.parse_view refuses raw.
+fn written_host(raw: str) -> str {
+    let .Ok(v) = try std.url.parse_view(raw) else { return "" }
+    let h: str = v.host.to_owned()
+    if h.starts_with("[") && h.ends_with("]") { return h[1..h.len() - 1].clone() }
+    h
+}
+
+/// Whether host names this machine, as go-sdk's util.IsLoopback reads it:
+/// localhost, or a loopback IP address, IPv4 mapped into IPv6 too.
+fn is_loopback(host: str) -> bool {
+    looprail.httpx.loopback(host)
+}
+
+/// go-sdk's checkHTTPSOrLoopback: addr is https, or reaches this machine,
+/// and names no private or reserved IP address. An empty addr passes.
+///
+/// Stricter than go-sdk: addr is read by http.parse_url, the parser the
+/// request is dialled by, so the host checked is the host reached, and a
+/// URL it refuses, such as one with userinfo, fails here where Go's
+/// url.Parse takes it. A loopback IP literal counts only in the form
+/// pkg/http dials without DNS, as looprail.httpclient's Guard reads it,
+/// and only as Go reads the host as written.
+fn check_https_or_loopback(addr: str) fails { Fault } {
+    if addr.is_empty() { return }
+    let parsed = try http.parse_url(addr)
+    let u = match move parsed {
+        .Ok(u) => u,
+        .Err(_) => fail Fault.Other { text: "URL ${quote(addr)} is not an http or https URL looprail can reach" },
+    }
+    // What Go's url.Parse refuses in the authority is refused too, such as
+    // an escape in the host that pkg/http's parser may take.
+    // http.parse_url took addr, so its scheme ends at its first colon.
+    let colon = addr.find(":") ?? 0
+    if (try go_authority(addr, colon + 1, std.text.lower(addr[0..colon].clone()))).is_err() {
+        fail Fault.Other { text: "URL ${quote(addr)} is not an http or https URL looprail can reach" }
+    }
+    let host = if u.host.starts_with("[") && u.host.ends_with("]") { u.host[1..u.host.len() - 1].clone() } else { u.host.clone() }
+    let https = u.scheme is http.Scheme.Https
+    // The host must be this machine both as pkg/http dials it and as Go
+    // reads it as written, so LOCALHOST, which Go refuses, is refused.
+    let loopback = is_loopback(host) && is_loopback(written_host(addr))
+    if !loopback && !https {
+        fail Fault.Other { text: "URL ${quote(addr)} does not use HTTPS or is not a loopback address" }
+    }
+    if private_or_reserved(host) {
+        fail Fault.Other { text: "URL ${quote(addr)} refers to a non-public address" }
+    }
+}
+
+/// Whether host is an IP address go-sdk's util.IsPrivateOrReserved
+/// refuses: private, link-local unicast, multicast, unspecified or in
+/// 100.64.0.0/10, IPv4 mapped into IPv6 read as IPv4. A name is none.
+fn private_or_reserved(host: str) -> bool {
+    if (try std.sys.Ipv4Addr.parse(host)) is .Ok(ip) {
+        return private_v4(ip.octets())
+    }
+    let .Ok(ip6) = try std.sys.Ipv6Addr.parse(host) else { return false }
+    let b = ip6.octets()
+    let mapped = for i in 0..10 {
+        if b[i] != 0 { break false }
+    } else { b[10] == 255 && b[11] == 255 }
+    if mapped { return private_v4([b[12], b[13], b[14], b[15]]) }
+    let zero = for i in 0..16 {
+        if b[i] != 0 { break false }
+    } else { true }
+    // fc00::/7 private, fe80::/10 link-local, ff00::/8 multicast, ::.
+    zero || (b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || b[0] == 0xff
+}
+
+/// private_or_reserved of the IPv4 address o.
+fn private_v4(o: [u8; 4]) -> bool {
+    o[0] == 10 || (o[0] == 172 && (o[1] & 0xf0) == 16) || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 169 && o[1] == 254) || (o[0] >= 224 && o[0] <= 239)
+        || (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0)
+        || (o[0] == 100 && (o[1] & 0xc0) == 64)
+}
+
+/// Whether a Content-Type names application/json, as Go's
+/// mime.ParseMediaType reads it: the type, in any case, then parameters
+/// that are each a token, = and a token or quoted string, no name twice.
+fn is_json_type(ct: str) -> bool {
+    let parts = ct.split(";")
+    if parts.is_empty() || std.text.lower(parts[0].trim()) != "application/json" { return false }
+    let names: Vec<str> = []
+    for i in 1..parts.len() {
+        let p = parts[i].trim()
+        if p.is_empty() && i == parts.len() - 1 { continue }
+        let .Ok(eq) = try p.find("=") else { return false }
+        if !is_token(p[0..eq].clone()) { return false }
+        let name = std.text.lower(p[0..eq].clone())
+        if names.contains(name) { return false }
+        names.push(name)
+        let v = p[eq + 1..].clone()
+        if !(is_token(v) || (v.len() >= 2 && v.starts_with("\"") && v.ends_with("\""))) { return false }
+    }
+    true
+}
+
+/// Whether s is an RFC 2045 token.
+fn is_token(s: str) -> bool {
+    if s.is_empty() { return false }
+    for b in std.bytes.of_str(s) {
+        if b <= 32 || b >= 127 { return false }
+        match b {
+            '(' | ')' | '<' | '>' | '@' | ',' | ';' | ':' | '\\' | '"' | '/' | '[' | ']' | '?' | '=' => return false,
+            _ => (),
+        }
+    }
+    true
+}
+
+/// go-sdk's getJSON: GETs url, and gives its body when it answered 200
+/// with a JSON Content-Type, at most MAX_ANSWER_BYTES of it. A status
+/// other than 200 is Status, whose code a caller reads.
+fn get_json(url: str) -> str needs { http.Client } fails { Fault } {
+    let a = send(http.ClientRequest.get(url), true)?
+    if a.status != 200 { fail Fault.Status { code: a.status } }
+    let ct = a.headers.get("Content-Type") ?? ""
+    if !is_json_type(ct) { fail Fault.Other { text: "bad content type ${quote(ct)}" } }
+    if a.cut { fail Fault.Other { text: "the answer of ${quote(url)} is longer than $MAX_ANSWER_BYTES bytes" } }
+    let .Ok(text) = try std.text.from_utf8(a.body) else { fail Fault.Other { text: "the answer of ${quote(url)} is not UTF-8" } }
+    text
+}
+
+/// A protected resource's metadata (RFC 9728), the members looprail reads.
+@derive(std.Json)
+struct ResourceMeta {
+    resource: str = ""
+    authorization_servers: Vec<str> = []
+    scopes_supported: Vec<str> = []
+}
+
+/// An authorization server's metadata (RFC 8414), the members go-sdk
+/// checks and looprail reads.
+@derive(std.Json, std.Eq)
+struct ServerMeta {
+    issuer: str = ""
+    authorization_endpoint: str = ""
+    token_endpoint: str = ""
+    jwks_uri: str = ""
+    registration_endpoint: str = ""
+    scopes_supported: Vec<str> = []
+    token_endpoint_auth_methods_supported: Vec<str> = []
+    service_documentation: str = ""
+    op_policy_uri: str = ""
+    op_tos_uri: str = ""
+    revocation_endpoint: str = ""
+    introspection_endpoint: str = ""
+    code_challenge_methods_supported: Vec<str> = []
+    authorization_response_iss_parameter_supported: bool = false
+}
+
+/// text decoded as T, or why not. A member of null reads as its default,
+/// as Go leaves a field it is given null for.
+fn decode<T: std.Json>(text: str) -> T fails { Fault } {
+    let cleaned = without_nulls(text)
+    let decoded = try std.json.decode<T>(cleaned)
+    match move decoded {
+        .Ok(v) => v,
+        .Err(e) => fail Fault.Other { text: e.format() },
+    }
+}
+
+/// text with each object member of null at its top level left out, so a
+/// typed decode reads it as Go does. Text that is no JSON object comes
+/// back as it is, for the decode to refuse.
+fn without_nulls(text: str) -> str {
+    let .Ok(v) = try std.json.Value.parse(text) else { return text.clone() }
+    let .Object { keys, values } = v else { return text.clone() }
+    let o = std.json.object()
+    for i in 0..keys.len() {
+        if !(values[i] is .Null) { o.push(keys[i], values[i].clone()) }
+    }
+    std.json.Value.encode(o.finish())
+}
+
+/// go-sdk's oauthex.GetProtectedResourceMetadata: the metadata at url of
+/// the resource resource, checked as go-sdk checks it.
+fn resource_meta(url: str, resource: str) -> ResourceMeta needs { http.Client } fails { Fault } {
+    let checked = try resource_meta_checked(url, resource)
+    match move checked {
+        .Ok(prm) => prm,
+        .Err(f) => fail Fault.Other { text: "GetProtectedResourceMetadata(${quote(url)}): ${f.text()}" },
+    }
+}
+
+fn resource_meta_checked(url: str, resource: str) -> ResourceMeta needs { http.Client } fails { Fault } {
+    if (try check_https_or_loopback(url)) is .Err(e) {
+        fail Fault.Other { text: "metadataURL: ${e.text()}" }
+    }
+    let prm = decode<ResourceMeta>(get_json(url)?)?
+    if prm.resource != resource {
+        fail Fault.Other { text: "got metadata resource ${quote(prm.resource)}, want ${quote(resource)}" }
+    }
+    for i in 0..prm.authorization_servers.len() {
+        let u = prm.authorization_servers[i].clone()
+        if (try check_url_scheme(u)) is .Err(e) { fail Fault.Other { text: "authorization_servers[$i]: ${e.text()}" } }
+        if (try check_https_or_loopback(u)) is .Err(e) { fail Fault.Other { text: "authorization_servers[$i]: ${e.text()}" } }
+    }
+    prm
+}
+
+/// go-sdk's oauthex.GetAuthServerMeta: the metadata at url of the
+/// authorization server issuer, None when url answered 4xx.
+fn server_meta_at(url: str, issuer: str) -> Option<ServerMeta> needs { http.Client } fails { Fault } {
+    if (try check_https_or_loopback(url)) is .Err(e) {
+        fail Fault.Other { text: "metadataURL: ${e.text()}" }
+    }
+    let fetched = try get_json(url)
+    let text = match move fetched {
+        .Ok(t) => t,
+        .Err(f) => {
+            if f is .Status { code } {
+                if code >= 400 && code < 500 { return .None }
+                fail Fault.Other { text: "bad status $code" }
+            }
+            fail f
+        },
+    }
+    let asm = decode<ServerMeta>(text)?
+    if !issuers_equal(asm.issuer, issuer) {
+        fail Fault.Other { text: "metadata issuer ${quote(asm.issuer)} does not match issuer URL ${quote(issuer)}" }
+    }
+    if asm.code_challenge_methods_supported.is_empty() {
+        fail Fault.Other { text: "authorization server at $issuer does not implement PKCE" }
+    }
+    validate_server_urls(asm)?
+    .Some(asm)
+}
+
+/// go-sdk's validateAuthServerMetaURLs: no endpoint has a scheme go-sdk
+/// refuses, and each that a client calls is https or on this machine.
+fn validate_server_urls(asm: ServerMeta) fails { Fault } {
+    let named: Vec<(str, str)> = [
+        ("authorization_endpoint", asm.authorization_endpoint.clone()), ("token_endpoint", asm.token_endpoint.clone()),
+        ("jwks_uri", asm.jwks_uri.clone()), ("registration_endpoint", asm.registration_endpoint.clone()),
+        ("service_documentation", asm.service_documentation.clone()), ("op_policy_uri", asm.op_policy_uri.clone()),
+        ("op_tos_uri", asm.op_tos_uri.clone()), ("revocation_endpoint", asm.revocation_endpoint.clone()),
+        ("introspection_endpoint", asm.introspection_endpoint.clone()),
+    ]
+    for (name, value) in named {
+        if (try check_url_scheme(value)) is .Err(e) { fail Fault.Other { text: "$name: ${e.text()}" } }
+    }
+    let called: Vec<(str, str)> = [
+        ("authorization_endpoint", asm.authorization_endpoint.clone()), ("token_endpoint", asm.token_endpoint.clone()),
+        ("registration_endpoint", asm.registration_endpoint.clone()), ("introspection_endpoint", asm.introspection_endpoint.clone()),
+    ]
+    for (name, value) in called {
+        if (try check_https_or_loopback(value)) is .Err(e) { fail Fault.Other { text: "$name: ${e.text()}" } }
+    }
+}
+
+/// go-sdk's authorizationServerMetadataURLs: where the metadata of the
+/// authorization server issuer may be, in the order it tries them.
+fn server_meta_urls(issuer: str) -> Vec<str> {
+    let .Ok(base) = try parse_link(issuer) else { return [] }
+    let out: Vec<str> = []
+    if base.path.is_empty() {
+        for p in ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"] {
+            let u = base.clone()
+            u.path = p.clone()
+            out.push(u.text())
+        }
+        return out
+    }
+    let original = base.path.clone()
+    for p in ["/.well-known/oauth-authorization-server/${trim_left_slashes(original)}",
+        "/.well-known/openid-configuration/${trim_left_slashes(original)}",
+        "/${trim_slashes(original)}/.well-known/openid-configuration"] {
+        let u = base.clone()
+        u.path = p.clone()
+        out.push(u.text())
+    }
+    out
+}
+
+/// go-sdk's auth.GetAuthServerMetadata: the metadata of the authorization
+/// server issuer, None when none of its addresses has it.
+fn server_meta(issuer: str) -> Option<ServerMeta> needs { http.Client } fails { Fault } {
+    for url in server_meta_urls(issuer) {
+        if server_meta_at(url, issuer)? is .Some(asm) { return .Some(asm) }
+    }
+    .None
+}
+
+/// One challenge of a WWW-Authenticate header: its scheme, lower case, and
+/// its parameters, each name lower case.
+@derive(std.Eq)
+struct Challenge {
+    scheme: str
+    params: Map<str, str>
+}
+
+/// go-sdk's oauthex.ParseWWWAuthenticate: the challenges of the
+/// WWW-Authenticate headers, in order.
+fn parse_www_authenticate(headers: [str]) -> Vec<Challenge> fails { Fault } {
+    let out: Vec<Challenge> = []
+    for h in headers {
+        for cs in split_challenges(h)? {
+            if cs.trim().is_empty() { continue }
+            let parsed = try parse_challenge(cs)
+            match move parsed {
+                .Ok(c) => out.push(c),
+                .Err(e) => fail Fault.Other { text: "failed to parse challenge ${quote(cs)}: ${e.text()}" },
+            }
+        }
+    }
+    out
+}
+
+/// go-sdk's splitChallenges: header cut at each comma, outside quotes,
+/// that starts no parameter.
+fn split_challenges(header: str) -> Vec<str> fails { Fault } {
+    let out: Vec<str> = []
+    let in_quotes = false
+    let start: u64 = 0
+    for i in 0..header.len() {
+        let b = header.byte(i)
+        if b == '"' {
+            if i > 0 && header.byte(i - 1) != '\\' {
+                in_quotes = !in_quotes
+            } else if i == 0 {
+                fail Fault.Other { text: "challenge begins with '\"'" }
+            }
+        } else if b == ',' && !in_quotes {
+            let lookahead = header[i + 1..].clone().trim()
+            let is_param = if (try lookahead.find("=")) is .Ok(eq) {
+                eq > 0 && !has_space(lookahead[0..eq].clone())
+            } else { false }
+            if !is_param {
+                out.push(header[start..i].clone())
+                start = i + 1
+            }
+        }
+    }
+    out.push(header[start..].clone())
+    out
+}
+
+/// Whether s holds white space, ASCII or the other spaces Go's
+/// unicode.IsSpace names.
+fn has_space(s: str) -> bool {
+    for c in s.chars() {
+        if c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680
+            || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 {
+            return true
+        }
+    }
+    false
+}
+
+/// go-sdk's parseSingleChallenge.
+fn parse_challenge(raw: str) -> Challenge fails { Fault } {
+    let s = raw.trim()
+    if s.is_empty() { fail Fault.Other { text: "empty challenge string" } }
+    let .Ok(sp) = try s.find(" ") else { return Challenge { scheme: std.text.lower(s), params: Map.new() } }
+    let scheme = std.text.lower(s[0..sp].clone())
+    let rest = s[sp + 1..].clone()
+    let params: Map<str, str> = Map.new()
+    while !rest.is_empty() {
+        let key_end = rest.find("=") ?? 0
+        if key_end == 0 {
+            fail Fault.Other { text: "malformed auth parameter: expected key=value, but got ${quote(rest)}" }
+        }
+        let key = rest[0..key_end].clone().trim()
+        rest = rest[key_end + 1..].clone().trim()
+        let value = ""
+        if rest.starts_with("\"") {
+            rest = rest[1..].clone()
+            let i: u64 = 0
+            let closed = false
+            while i < rest.len() {
+                let b = rest.byte(i)
+                if b == '\\' && i + 1 < rest.len() {
+                    let n = std.text.decode_char(rest, i + 1)
+                    value.push(rest[i + 1..i + 1 + n.len].clone())
+                    i += 1 + n.len
+                    continue
+                }
+                if b == '"' { closed = true; break }
+                let n = std.text.decode_char(rest, i)
+                value.push(rest[i..i + n.len].clone())
+                i += n.len
+            }
+            if !closed { fail Fault.Other { text: "unterminated quoted string in auth parameter" } }
+            rest = rest[i + 1..].clone().trim()
+        } else if (try rest.find(",")) is .Ok(comma) {
+            value = rest[0..comma].clone().trim()
+            rest = rest[comma..].clone().trim()
+        } else {
+            value = rest.clone()
+            rest = ""
+        }
+        if value.is_empty() { fail Fault.Other { text: "no value for auth param ${quote(key)}" } }
+        params.insert(std.text.lower(key), value)
+        if rest.starts_with(",") {
+            rest = rest[1..].clone().trim()
+        } else if !rest.is_empty() {
+            fail Fault.Other { text: "malformed auth parameter: expected comma after value, but got ${quote(rest)}" }
+        }
+    }
+    Challenge { scheme, params }
+}
+
+/// The value of the parameter name of the first Bearer challenge that has
+/// one, as go-sdk's scopesFromChallenges and errorFromChallenges read it.
+fn bearer_param(cs: [Challenge], name: str) -> str {
+    for c in cs {
+        if c.scheme == "bearer" {
+            let v = c.params.lookup(name) ?? ""
+            if !v.is_empty() { return v }
+        }
+    }
+    ""
+}
+
+/// The resource_metadata of the first challenge that names one.
+fn resource_metadata_of(cs: [Challenge]) -> str {
+    for c in cs {
+        let v = c.params.lookup("resource_metadata") ?? ""
+        if !v.is_empty() { return v }
+    }
+    ""
+}
+
+/// An address protected resource metadata may be at, and the resource it
+/// must name there.
+@derive(std.Eq)
+struct MetaUrl {
+    url: str
+    resource: str
+}
+
+/// go-sdk's protectedResourceMetadataURLs: where the go-sdk flow looks
+/// for a server's metadata. The query of the server's address stays on
+/// each, as go-sdk keeps it.
+fn sdk_meta_urls(metadata_url: str, resource_url: str) -> Vec<MetaUrl> {
+    let out: Vec<MetaUrl> = []
+    if !metadata_url.is_empty() { out.push(MetaUrl { url: metadata_url.clone(), resource: resource_url.clone() }) }
+    let .Ok(ru) = try parse_link(resource_url) else { return out }
+    let mu = ru.clone()
+    mu.path = "/.well-known/oauth-protected-resource/${trim_left_slashes(ru.path)}"
+    out.push(MetaUrl { url: mu.text(), resource: resource_url.clone() })
+    mu.path = "/.well-known/oauth-protected-resource"
+    let root = ru.clone()
+    root.path = ""
+    out.push(MetaUrl { url: mu.text(), resource: root.text() })
+    out
+}
+
+/// Where the protected resource metadata the go-sdk flow found says to
+/// sign in, as go-sdk's getProtectedResourceMetadata gives it: the first
+/// address that has it, else, as the 2025-03-26 specification falls back
+/// to, the server's root.
+fn sdk_resource_meta(challenges: [Challenge], server_url: str) -> ResourceMeta needs { http.Client } fails { Fault } {
+    for m in sdk_meta_urls(resource_metadata_of(challenges), server_url) {
+        let .Ok(prm) = try resource_meta(m.url, m.resource) else { continue }
+        if prm.authorization_servers.is_empty() {
+            fail Fault.Other { text: "protected resource metadata has no authorization servers specified" }
+        }
+        return prm
+    }
+    let parsed = try parse_link(server_url)
+    let u = match move parsed {
+        .Ok(u) => u,
+        .Err(e) => fail Fault.Other { text: "failed to parse MCP server URL: ${e.text()}" },
+    }
+    u.path = ""
+    ResourceMeta { authorization_servers: [u.text()], resource: server_url.clone() }
+}
+
+/// How a client authenticates at the token endpoint, as go-sdk's
+/// selectTokenAuthMethod picks it from what the server supports.
+fn select_auth_style(supported: Vec<str>) -> i64 {
+    for m in ["client_secret_post", "client_secret_basic"] {
+        if supported.contains(m) { return method_style(m) }
+    }
+    AUTH_STYLE_AUTO
+}
+
+/// go-sdk's authMethodToStyle.
+fn method_style(method: str) -> i64 {
+    if method == "client_secret_post" || method == "none" { AUTH_STYLE_PARAMS } else { AUTH_STYLE_HEADER }
+}
+
+/// The client a flow signs in as.
+@derive(std.Eq)
+struct Resolved {
+    id: str
+    secret: str
+    style: i64
+}
+
+/// How a flow gets its client: one registered ahead of time, with the
+/// issuer it was registered at, empty for any, or one it registers.
+enum ClientChoice {
+    Preregistered { id: str, secret: str, issuer: str },
+    Register { redirect: str },
+}
+
+/// The metadata of a dynamic client registration (RFC 7591) looprail
+/// sends.
+@derive(std.Json)
+struct RegistrationMeta {
+    redirect_uris: Vec<str>
+    @std.Json(omit_empty) token_endpoint_auth_method: str = ""
+    @std.Json(omit_empty) grant_types: Vec<str> = []
+    @std.Json(omit_empty) response_types: Vec<str> = []
+    @std.Json(omit_empty) client_name: str = ""
+    @std.Json(omit_empty) application_type: str = ""
+}
+
+/// The members of a registration answer looprail reads and go-sdk checks.
+@derive(std.Json)
+struct RegistrationAnswer {
+    client_id: str = ""
+    client_secret: str = ""
+    token_endpoint_auth_method: str = ""
+    redirect_uris: Vec<str> = []
+    client_uri: str = ""
+    logo_uri: str = ""
+    tos_uri: str = ""
+    policy_uri: str = ""
+    jwks_uri: str = ""
+}
+
+/// The error answer of a registration.
+@derive(std.Json)
+struct RegistrationRefusal {
+    error: str = ""
+    error_description: str = ""
+}
+
+/// go-sdk's inferApplicationType: native for a redirect address on this
+/// machine or of another scheme, web for one on another host.
+fn application_type(redirects: [str]) -> str {
+    let native = false
+    let web = false
+    for r in redirects {
+        let .Ok(u) = try parse_link(r) else { return "" }
+        if u.scheme == "http" || u.scheme == "https" {
+            if is_loopback(u.hostname()) { native = true } else { web = true }
+        } else {
+            native = true
+        }
+    }
+    if native && web { return "" }
+    if native { "native" } else { "web" }
+}
+
+/// go-sdk's oauthex.RegisterClient: registers looprail at endpoint.
+fn register_client(endpoint: str, meta: RegistrationMeta) -> RegistrationAnswer needs { http.Client } fails { Fault } {
+    let req = http.ClientRequest.post(endpoint)
+    let headed = try req.headers.set("Content-Type", "application/json")
+    let accepted = try req.headers.set("Accept", "application/json")
+    if headed.is_err() || accepted.is_err() { fail Fault.Other { text: "failed to create registration request" } }
+    req.body = http.ClientBody.Json { data: std.json.encode(meta) }
+    let sent = try send(req, true)
+    let a = match move sent {
+        .Ok(a) => a,
+        .Err(e) => fail Fault.Other { text: "registration request failed: ${e.text()}" },
+    }
+    let body = a.text()
+    if a.status == 201 || a.status == 200 {
+        let decoded = try decode<RegistrationAnswer>(body)
+        let r = match move decoded {
+            .Ok(r) => r,
+            // Go adds the body, which may hold the client's new secret:
+            // it is left out.
+            .Err(e) => fail Fault.Other { text: "failed to decode successful registration response: ${e.text()}" },
+        }
+        if r.client_id.is_empty() { fail Fault.Other { text: "registration response is missing required 'client_id' field" } }
+        for i in 0..r.redirect_uris.len() {
+            if (try check_url_scheme(r.redirect_uris[i])) is .Err(e) { fail Fault.Other { text: "redirect_uris[$i]: ${e.text()}" } }
+        }
+        let named: Vec<(str, str)> = [("client_uri", r.client_uri.clone()), ("logo_uri", r.logo_uri.clone()), ("tos_uri", r.tos_uri.clone()),
+            ("policy_uri", r.policy_uri.clone()), ("jwks_uri", r.jwks_uri.clone())]
+        for (name, value) in named {
+            if (try check_url_scheme(value)) is .Err(e) { fail Fault.Other { text: "$name: ${e.text()}" } }
+        }
+        return r
+    }
+    if a.status == 400 {
+        let decoded = try decode<RegistrationRefusal>(body)
+        let r = match move decoded {
+            .Ok(r) => r,
+            .Err(e) => fail Fault.Other { text: "failed to decode registration error response: ${e.text()} ($body)" },
+        }
+        fail Fault.Other { text: "registration failed: ${r.error} (${r.error_description})" }
+    }
+    fail Fault.Other { text: "registration failed with status ${status_text(a.status)}: $body" }
+}
+
+/// go-sdk's handleRegistration: the client a flow signs in as at the
+/// authorization server asm.
+fn resolve_client(asm: ServerMeta, choice: ClientChoice) -> Resolved needs { http.Client } fails { Fault } {
+    match choice {
+        .Preregistered { id, secret, issuer } => {
+            if id.is_empty() { fail Fault.Other { text: "invalid PreregisteredClient configuration: ClientID is required" } }
+            if !issuer.is_empty() && !issuers_equal(issuer, asm.issuer) {
+                fail Fault.Other { text: "authorization server issuer ${quote(asm.issuer)} does not match pre-registered credentials issuer ${quote(issuer)}" }
+            }
+            Resolved { id: id.clone(), secret: secret.clone(), style: select_auth_style(asm.token_endpoint_auth_methods_supported) }
+        },
+        .Register { redirect } => {
+            if asm.registration_endpoint.is_empty() {
+                fail Fault.Other { text: "no configured client registration methods are supported by the authorization server" }
+            }
+            let meta = RegistrationMeta {
+                redirect_uris: [redirect.clone()], client_name: "looprail", grant_types: ["authorization_code", "refresh_token"],
+                response_types: ["code"], token_endpoint_auth_method: "none", application_type: application_type([redirect.clone()]),
+            }
+            let registered = try register_client(asm.registration_endpoint, meta)
+            let r = match move registered {
+                .Ok(r) => r,
+                .Err(e) => fail Fault.Other { text: "failed to register client: ${e.text()}" },
+            }
+            Resolved { id: r.client_id.clone(), secret: r.client_secret.clone(), style: method_style(r.token_endpoint_auth_method) }
+        },
+    }
+}
+
+/// n bytes of the operating system's random source, never a seeded
+/// generator: std.sys.Random.Live, which this provides over whatever the
+/// root gives, XORed with the root's own Random, so a root that provides a
+/// fixed one, as a test may, still gets bytes no one can predict.
+fn os_random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Fault } {
+    let theirs = std.sys.Random.bytes(n) ?? []
+    let live = provide { std.sys.Random.Live } { try std.sys.Random.bytes(n) }
+    let ours = match move live {
+        .Ok(b) => b,
+        .Err(e) => fail Fault.Other { text: "the random source failed: ${e.message()}" },
+    }
+    if ours.len() != n { fail Fault.Other { text: "the random source gave too few bytes" } }
+    let out: Vec<u8> = []
+    for i in 0..n {
+        let t = if i < theirs.len() { theirs[i] } else { 0u8 }
+        out.push(ours[i] ^ t)
+    }
+    out
+}
+
+/// A PKCE code verifier, as oauth2's GenerateVerifier makes it: 32 random
+/// bytes in unpadded base64url.
+fn new_verifier() -> str needs { std.sys.Random } fails { Fault } {
+    std.enc.base64_str(os_random(32)?.view_of(), std.enc.Base64.UrlNoPad)
+}
+
+/// A state, as crypto/rand's Text makes it: 128 random bits in base32.
+fn new_state() -> str needs { std.sys.Random } fails { Fault } {
+    std.enc.base32_str(os_random(16)?.view_of(), std.enc.Base32.StandardNoPad)
+}
+
+/// The S256 code challenge of verifier (RFC 7636).
+pub fn s256_challenge(verifier: str) -> str {
+    let sum = std.crypto.sha256(std.bytes.of_str(verifier).view_of())
+    std.enc.base64_str(sum[0..32], std.enc.Base64.UrlNoPad)
+}
+
+/// Form-encodes pairs, sorted by key as Go's url.Values.Encode sorts them.
+fn encode_form(pairs: [(str, str)]) -> str {
+    let sorted: Vec<(str, str)> = []
+    for p in pairs { sorted.push(p.clone()) }
+    sorted.sort_by { a, b => a.0.cmp(b.0) }
+    let out = ""
+    for (k, v) in sorted {
+        if !out.is_empty() { out.push("&") }
+        std.url.encode_form(mut out, k)
+        out.push("=")
+        std.url.encode_form(mut out, v)
+    }
+    out
+}
+
+/// oauth2's AuthCodeURL with S256ChallengeOption and the resource
+/// parameter of RFC 8707: the link a person opens to sign in.
+fn auth_code_url(endpoint: str, client_id: str, redirect: str, scopes: [str], state: str, verifier: str, resource: str) -> str {
+    let pairs: Vec<(str, str)> = [("response_type", "code"), ("client_id", client_id.clone())]
+    if !redirect.is_empty() { pairs.push(("redirect_uri", redirect.clone())) }
+    if !scopes.is_empty() {
+        let s: Vec<str> = []
+        for x in scopes { s.push(x.clone()) }
+        pairs.push(("scope", std.text.join(s, " ")))
+    }
+    if !state.is_empty() { pairs.push(("state", state.clone())) }
+    pairs.push(("code_challenge_method", "S256"))
+    pairs.push(("code_challenge", s256_challenge(verifier)))
+    pairs.push(("resource", resource.clone()))
+    let sep = if endpoint.contains("?") { "&" } else { "?" }
+    "$endpoint$sep${encode_form(pairs)}"
+}
+
+/// go-sdk's validateIssuerResponse (RFC 9207): the iss the browser came
+/// back with is the expected issuer, and comes only from a server that
+/// says it sends one.
+fn validate_iss(iss: str, expected: str, supported: bool) fails { Fault } {
+    if supported {
+        if iss.is_empty() {
+            fail Fault.Other { text: "authorization server advertises RFC 9207 iss parameter support but none was received in the authorization response" }
+        }
+        if iss != expected {
+            fail Fault.Other { text: "authorization response issuer ${quote(iss)} does not match expected issuer ${quote(expected)}" }
+        }
+        return
+    }
+    if iss.is_empty() { return }
+    if iss != expected {
+        fail Fault.Other { text: "authorization response issuer ${quote(iss)} does not match expected issuer ${quote(expected)}" }
+    }
+    fail Fault.Other { text: "authorization server does not advertise RFC 9207 iss parameter support but iss was received in the authorization response" }
+}
+
+/// A token a token endpoint gave, as oauth2's Token holds it.
+@derive(std.Eq)
+struct Tok {
+    access: str
+    refresh: str
+    r#type: str
+    /// When it expires, in nanoseconds since 1970, 0 for never.
+    expiry_ns: i64
+    /// The scope the answer named, empty with none.
+    scope: str
+}
+
+/// The values of a form-encoded body, the first of each name, as Go's
+/// url.Values.Get reads them; None when Go's url.ParseQuery fails.
+fn parse_query_first(q: str) -> Option<Map<str, str>> {
+    let out: Map<str, str> = Map.new()
+    let ok = true
+    for part in q.split("&") {
+        if part.is_empty() { continue }
+        if part.contains(";") { ok = false; continue }
+        let (k, v) = if (try part.find("=")) is .Ok(eq) { (part[0..eq].clone(), part[eq + 1..].clone()) } else { (part.clone(), "") }
+        let key = ""
+        let value = ""
+        if (try std.url.decode_component(k, mut key)).is_err() { ok = false; continue }
+        if (try std.url.decode_component(v, mut value)).is_err() { ok = false; continue }
+        if !out.contains(key) { out.insert(key, value) }
+    }
+    if ok { .Some(out) } else { .None }
+}
+
+/// A member of a token answer that must be a string, or null, which reads
+/// as empty; None when it is neither.
+fn string_member(v: std.json.Value, key: str) -> Option<str> {
+    let .Object { keys, values } = v else { return .Some("") }
+    let found: Option<str> = .Some("")
+    for i in 0..keys.len() {
+        if keys[i] == key {
+            found = match values[i].clone() {
+                .Str { value } => .Some(value),
+                .Null => .Some(""),
+                _ => .None,
+            }
+        }
+    }
+    found
+}
+
+/// The expires_in of a token answer, as oauth2's expirationTime reads it:
+/// a whole number, or a string that holds one, at most 2^31-1, and then
+/// an int32 as Go converts it; None when it is no such thing.
+fn expires_member(v: std.json.Value) -> Option<i64> {
+    let .Object { keys, values } = v else { return .Some(0) }
+    let found: Option<i64> = .Some(0)
+    for i in 0..keys.len() {
+        if keys[i] == "expires_in" {
+            let text = match values[i].clone() {
+                .Number { value } => value.text.clone(),
+                .Str { value } => value,
+                .Null => "0",
+                _ => "",
+            }
+            let n: Option<i64> = try std.num.parse_i64(text)
+            found = if n is .Some(x) { .Some(go_int32(if x > 2147483647 { 2147483647 } else { x })) } else { .None }
+        }
+    }
+    found
+}
+
+/// x converted to Go's int32, which keeps its low 32 bits.
+fn go_int32(x: i64) -> i64 {
+    let m = x % 4_294_967_296
+    let u = if m < 0 { m + 4_294_967_296 } else { m }
+    if u >= 2_147_483_648 { u - 4_294_967_296 } else { u }
+}
+
+/// The expires_in of a form-encoded token answer, as Go's strconv.Atoi
+/// gives it to oauth2: a number past the range of i64 is held to its end,
+/// and anything else that is no number is 0.
+fn form_expires(text: str) -> i64 {
+    try { std.num.parse_i64(text)? } catch {
+        std.Overflow { .. } => if text.starts_with("-") { -9_223_372_036_854_775_807 - 1 } else { 9_223_372_036_854_775_807 },
+        std.Malformed { .. } => 0,
+    }
+}
+
+/// When a token that lasts secs seconds from now_ns expires, as oauth2
+/// reckons it: secs times a second as a Go time.Duration, which wraps,
+/// added to now_ns, held to the range of i64. A server's expires_in never
+/// traps.
+@overflow(wrap)
+fn expiry_after(now_ns: i64, secs: i64) -> i64 {
+    let d = secs * 1_000_000_000
+    let sum = now_ns + d
+    if now_ns >= 0 && d >= 0 && sum < 0 { return 9_223_372_036_854_775_807 }
+    if now_ns < 0 && d < 0 && sum >= 0 { return -9_223_372_036_854_775_807 - 1 }
+    sum
+}
+
+/// oauth2's doTokenRoundTrip: sends req, and reads the token, or the
+/// RetrieveError, it answers with. now is the wall clock's reading, in
+/// nanoseconds.
+fn token_round_trip(req: http.ClientRequest, now_ns: i64) -> Tok needs { http.Client } fails { Fault } {
+    let a = send(req, true)?
+    read_token(a.status, a.headers.get("Content-Type") ?? "", a.text(), now_ns)?
+}
+
+/// The token, or the RetrieveError, of a token endpoint's answer, as
+/// oauth2's doTokenRoundTrip reads it.
+fn read_token(status: u16, ct: str, body: str, now_ns: i64) -> Tok fails { Fault } {
+    let failure = status < 200 || status > 299
+    let media = std.text.lower((ct.split(";")[0]).trim())
+    let tok = Tok { access: "", refresh: "", r#type: "", expiry_ns: 0, scope: "" }
+    let code = ""
+    let description = ""
+    let uri = ""
+    if media == "application/x-www-form-urlencoded" || media == "text/plain" {
+        let .Some(vals) = parse_query_first(body) else {
+            if failure { fail retrieve(status, Refusal {}, body) }
+            fail Fault.Other { text: "oauth2: cannot parse response" }
+        }
+        code = vals.lookup("error") ?? ""
+        description = vals.lookup("error_description") ?? ""
+        uri = vals.lookup("error_uri") ?? ""
+        tok.access = vals.lookup("access_token") ?? ""
+        tok.r#type = vals.lookup("token_type") ?? ""
+        tok.refresh = vals.lookup("refresh_token") ?? ""
+        tok.scope = vals.lookup("scope") ?? ""
+        let secs = form_expires(vals.lookup("expires_in") ?? "")
+        if secs != 0 { tok.expiry_ns = expiry_after(now_ns, secs) }
+    } else {
+        let parsed = try std.json.Value.parse(body)
+        let fields: Option<(str, str, str, str, str, str, i64, str)> = match move parsed {
+            .Ok(v) => {
+                let access = string_member(v, "access_token")
+                let ttype = string_member(v, "token_type")
+                let refresh = string_member(v, "refresh_token")
+                let ec = string_member(v, "error")
+                let ed = string_member(v, "error_description")
+                let eu = string_member(v, "error_uri")
+                let exp = expires_member(v)
+                let scope = string_member(v, "scope") ?? ""
+                if access.is_none() || ttype.is_none() || refresh.is_none() || ec.is_none() || ed.is_none() || eu.is_none() || exp.is_none() || !(v is .Object { .. }) {
+                    .None
+                } else {
+                    .Some((access ?? "", ttype ?? "", refresh ?? "", ec ?? "", ed ?? "", eu ?? "", exp ?? 0, scope))
+                }
+            },
+            .Err(_) => .None,
+        }
+        let .Some(f) = fields else {
+            if failure { fail retrieve(status, Refusal {}, body) }
+            fail Fault.Other { text: "oauth2: cannot parse json" }
+        }
+        tok.access = f.0.clone()
+        tok.r#type = f.1.clone()
+        tok.refresh = f.2.clone()
+        code = f.3.clone()
+        description = f.4.clone()
+        uri = f.5.clone()
+        if f.6 != 0 { tok.expiry_ns = expiry_after(now_ns, f.6) }
+        tok.scope = f.7.clone()
+    }
+    if failure || !code.is_empty() { fail retrieve(status, Refusal { code, description, uri }, body) }
+    if tok.access.is_empty() { fail Fault.Other { text: "oauth2: server response missing access_token" } }
+    tok
+}
+
+/// What a token endpoint's error answer names, as RFC 6749 has it.
+struct Refusal {
+    code: str = ""
+    description: str = ""
+    uri: str = ""
+}
+
+/// oauth2's RetrieveError.
+fn retrieve(status: u16, r: Refusal, body: str) -> Fault {
+    Fault.Token { prefix: "", status, code: r.code.clone(), description: r.description.clone(), uri: r.uri.clone(), body: body.clone() }
+}
+
+/// oauth2's newTokenRequest: a POST of values to url, with the client in
+/// the form or in a Basic header, as style says.
+fn token_request(url: str, id: str, secret: str, values: [(str, str)], style: i64) -> http.ClientRequest fails { Fault } {
+    let pairs: Vec<(str, str)> = []
+    for v in values { pairs.push(v.clone()) }
+    if style == AUTH_STYLE_PARAMS {
+        if !id.is_empty() { pairs.push(("client_id", id.clone())) }
+        if !secret.is_empty() { pairs.push(("client_secret", secret.clone())) }
+    }
+    let req = http.ClientRequest.post(url)
+    req.body = http.ClientBody.Text { data: encode_form(pairs) }
+    let typed = try req.headers.set("Content-Type", "application/x-www-form-urlencoded")
+    if typed.is_err() { fail Fault.Other { text: "oauth2: invalid token request" } }
+    if style == AUTH_STYLE_HEADER {
+        let user = ""
+        std.url.encode_form(mut user, id)
+        let pass = ""
+        std.url.encode_form(mut pass, secret)
+        let basic = std.enc.base64_str(std.bytes.of_str("$user:$pass").view_of(), std.enc.Base64.Standard)
+        let authed = try req.headers.set("Authorization", "Basic $basic")
+        if authed.is_err() { fail Fault.Other { text: "oauth2: invalid client credentials" } }
+    }
+    req
+}
+
+/// oauth2's RetrieveToken: asks the token endpoint url for a token, with
+/// the client sent as style says, or, with AUTH_STYLE_AUTO, in a header
+/// and then, after a failure, in the form.
+fn retrieve_token(url: str, id: str, secret: str, values: [(str, str)], style: i64, now_ns: i64) -> Tok needs { http.Client } fails { Fault } {
+    let probe = style == AUTH_STYLE_AUTO
+    let first = if probe { AUTH_STYLE_HEADER } else { style }
+    let got = try token_round_trip(token_request(url, id, secret, values, first)?, now_ns)
+    let tok = match move got {
+        .Ok(t) => t,
+        .Err(e) => {
+            if !probe { fail e }
+            token_round_trip(token_request(url, id, secret, values, AUTH_STYLE_PARAMS)?, now_ns)?
+        },
+    }
+    if tok.refresh.is_empty() {
+        for (k, v) in values {
+            if k == "refresh_token" { tok.refresh = v.clone(); break }
+        }
+    }
+    tok
+}

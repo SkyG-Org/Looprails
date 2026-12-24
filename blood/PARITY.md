@@ -51,8 +51,8 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/install` | 20 | 0 |
 | `internal/install/pi` | 10 | 12 |
 | `internal/jq` | 5 | 0 |
-| `internal/mcpauth` | 15 | 0 |
-| `internal/mcpauth/mcpauthtest` | 0 | 0 |
+| `internal/mcpauth` | 15 | 28 |
+| `internal/mcpauth/mcpauthtest` | 0 | 1 |
 | `internal/memo` | 2 | 3 |
 | `internal/nixshell` | 8 | 9 |
 | `internal/notify` | 40 | 44 |
@@ -113,4 +113,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 8 |
-| **Total**, 60 of 105 packages ported | 3073 | 997 |
+| **Total**, 62 of 105 packages ported | 3073 | 1026 |

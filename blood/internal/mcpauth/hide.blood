@@ -1,0 +1,45 @@
+namespace looprail.mcpauth
+
+/// The most of a failure the form and the events show.
+pub const MAX_SAID: u64 = 300
+
+/// The error codes of RFC 6749 an authorization server answers with,
+/// which a failure names. It names no other text the server sent, which
+/// may hold anything.
+fn error_codes() -> Vec<str> {
+    ["invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type",
+     "invalid_scope", "access_denied", "unsupported_response_type", "server_error", "temporarily_unavailable"]
+}
+
+/// What a token endpoint answered, as a failure names it: its status and
+/// its error code, when that is one of RFC 6749's.
+fn answered(status: u16, code: str) -> str {
+    let msg = "the token endpoint answered ${status_text(status)}"
+    if error_codes().contains(code) { msg.push(" $code") }
+    msg
+}
+
+/// The failure f as the form, the events and the logs may show it: what a
+/// token endpoint answered cut to its status and error code, the entry's
+/// secrets hidden, text that looks like a secret too, and no longer than
+/// MAX_SAID.
+fn Session.say(s: Session, i: u64, f: Fault) -> str {
+    let msg = match f {
+        .Token { prefix, status, code, .. } => "$prefix${answered(status, code)}",
+        other => other.text(),
+    }
+    let hide = s.hiding(i)
+    msg = looprail.redact.text(msg, { t => hide.replace(t) })
+    if msg.len() <= MAX_SAID { return msg }
+    let cut = MAX_SAID
+    while cut > 0 && !msg.is_char_boundary(cut) { cut -= 1 }
+    "${msg[0..cut]}…"
+}
+
+/// What hides entry i's secrets: the values of the variables its server
+/// takes, as [env.NAME], and its client's secret and the tokens it held,
+/// as secrets labels them, each in every form redact.exact hides.
+fn Session.hiding(s: Session, i: u64) -> looprail.redact.Replacer {
+    let (r, _) = looprail.redact.exact(s.entries[i].server.secrets, s.secrets_of(i))
+    r
+}

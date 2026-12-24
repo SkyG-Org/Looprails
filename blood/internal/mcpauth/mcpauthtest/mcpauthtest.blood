@@ -1,0 +1,576 @@
+/// Package mcpauthtest is an MCP server that demands OAuth, with the
+/// authorization server it trusts, and a person who signs in to it, for
+/// the tests of the packages that sign in to MCP servers (LRP-0046). It
+/// uses mcpauth, protocol/events, httpd and httpclient of looprail.
+///
+/// Go's server runs go-sdk's MCP server behind RequireBearerToken on an
+/// httptest.Server. Blood has neither, so the fake answers the MCP calls
+/// a test makes, initialize and tools/call of search, as JSON, behind the
+/// same bearer check and challenge, on looprail.httpd's pkg/http. Blood
+/// tasks cannot outlive their scope, so with_server serves while the test
+/// runs in a fork. Go's test starts a second server as another
+/// authorization server; here the fake hosts that one too, at the issuer
+/// other_issuer gives, with its own count of secrets.
+namespace looprail.mcpauth.mcpauthtest
+
+/// What shapes the server.
+@derive(std.Eq)
+pub struct Options {
+    /// When set, with client_secret, the one client the authorization
+    /// server knows, registered ahead of time; unset, clients register
+    /// themselves.
+    pub client_id: str = ""
+    /// The secret of the client registered ahead of time.
+    pub client_secret: str = ""
+    /// Ends the issuer the authorization server's metadata names with a
+    /// slash, which the address it is found at lacks.
+    pub issuer_slash: bool = false
+    /// Does so from the second fetch of the metadata on.
+    pub issuer_slash_later: bool = false
+    /// The scopes the server asks for and needs.
+    pub scopes: Vec<str> = []
+    /// How long an access token lasts, in seconds; 0 is an hour.
+    pub token_life_s: i64 = 0
+    /// Gives no refresh token.
+    pub no_refresh: bool = false
+    /// From the second fetch of its metadata on, the server names the
+    /// other authorization server, at other_issuer.
+    pub moves_to_other: bool = false
+    /// When set, what the token endpoint says as it refuses every code, as
+    /// its error_description.
+    pub refuse: str = ""
+    /// Has the authorize endpoint sign in any client, so only the token
+    /// endpoint refuses one the server does not know.
+    pub late_client_check: bool = false
+    /// Moves every address, as Go's http.RedirectHandler with 307, to
+    /// /followed, which counts the requests that followed.
+    pub moved: bool = false
+    /// When set, the token endpoint the metadata names, as a hostile
+    /// authorization server would name one; {base} stands for the
+    /// server's address, {host} for its host and port, and {port} for
+    /// its port.
+    pub token_endpoint: str = ""
+    /// When set, the registration endpoint the metadata names, as
+    /// token_endpoint.
+    pub registration_endpoint: str = ""
+    /// When set, the iss the browser is sent back with (RFC 9207), {base}
+    /// standing for the server's address.
+    pub iss: str = ""
+    /// Says in the metadata that the server sends iss.
+    pub iss_supported: bool = false
+    /// When set, the state the browser is sent back with, in place of the
+    /// one the link holds.
+    pub state: str = ""
+}
+
+/// A code the authorize endpoint gave.
+struct Code {
+    client: str
+    redirect: str
+    challenge: str
+    scope: str
+}
+
+/// The server's state, which the test reads through the functions below.
+pub struct Fake {
+    priv opts: Options
+    priv base: str = ""
+    priv registrations: u64 = 0
+    priv refreshes: u64 = 0
+    priv sign_ins: u64 = 0
+    priv calls: u64 = 0
+    priv secrets: u64 = 0
+    priv other_secrets: u64 = 0
+    priv fetches: u64 = 0
+    priv meta_fetches: u64 = 0
+    priv followed: u64 = 0
+    priv exchanges: u64 = 0
+    priv verifiers_elsewhere: u64 = 0
+    /// The redirect addresses of each client, by id: None for the client
+    /// registered ahead of time, which may use any.
+    priv clients: Map<str, Option<Vec<str>>> = Map.new()
+    priv codes: Map<str, Code> = Map.new()
+    /// Each access token, to when it expires, in wall-clock nanoseconds.
+    priv access: Map<str, i64> = Map.new()
+    priv refresh: Set<str> = Set.new()
+    /// The headers of the tool calls the server answered.
+    priv headers: Vec<Map<str, str>> = []
+}
+
+/// The MCP server's address.
+pub fn url(s: std.sync.Mutex<Fake>) -> str { s.with { f => "${f.base}/mcp" } }
+/// The authorization server's address, its issuer.
+pub fn issuer(s: std.sync.Mutex<Fake>) -> str { s.with { f => f.base.clone() } }
+/// The other authorization server's issuer.
+pub fn other_issuer(s: std.sync.Mutex<Fake>) -> str { s.with { f => "${f.base}/other" } }
+/// The clients that registered themselves.
+pub fn registrations(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.registrations } }
+/// The tokens renewed.
+pub fn refreshes(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.refreshes } }
+/// The codes given.
+pub fn sign_ins(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.sign_ins } }
+/// The tool calls the server answered.
+pub fn calls(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.calls } }
+/// The requests to the authorization server that carried the client's
+/// secret.
+pub fn secrets(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.secrets } }
+/// The requests to the other authorization server that carried it.
+pub fn other_secrets(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.other_secrets } }
+/// The requests that followed a move, with moved.
+pub fn followed(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.followed } }
+/// The codes the token endpoint was asked to exchange.
+pub fn exchanges(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.exchanges } }
+/// The requests to an address other than a token endpoint that carried a
+/// PKCE code verifier.
+pub fn verifiers_elsewhere(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.verifiers_elsewhere } }
+/// The headers of the tool calls the server answered, lower case.
+pub fn headers(s: std.sync.Mutex<Fake>) -> Vec<Map<str, str>> { s.with { f => f.headers.clone() } }
+
+/// Forgets every client that registered itself.
+pub fn forget(s: std.sync.Mutex<Fake>) {
+    s.with { mut f =>
+        let keep: Map<str, Option<Vec<str>>> = Map.new()
+        f.clients.for_each { id, redirects => if redirects.is_none() { keep.insert(id.clone(), .None) } }
+        f.clients = keep
+    }
+}
+
+/// Forgets every token the server gave.
+pub fn revoke(s: std.sync.Mutex<Fake>) {
+    s.with { mut f =>
+        f.access = Map.new()
+        f.refresh = Set.new()
+    }
+}
+
+/// Has every access token expire; the refresh tokens still renew.
+pub fn expire(s: std.sync.Mutex<Fake>) needs { std.sys.Clock } {
+    let past = std.sys.Clock.wall().ns - 60_000_000_000
+    s.with { mut f =>
+        let next: Map<str, i64> = Map.new()
+        f.access.for_each { tok, _exp => next.insert(tok.clone(), past) }
+        f.access = next
+    }
+}
+
+/// Runs use_server with the server, which serves on this task while
+/// use_server runs in a fork, and gives what use_server returned: a test
+/// returns what it found wrong, "" for nothing, as a fork cannot assert.
+pub fn with_server(opts: Options, use_server: std.sync.Mutex<Fake> -> str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    let config = http.ServerConfig { config: http.Config { max_body: 1_048_576 }, drain_ms: 100u64 }
+    let (bound, handle) = http.BoundServer.bind(looprail.httpd.ticking(config))?
+    let base = looprail.httpd.base_url(handle)
+    handle.release()
+    let fake = Fake { opts: opts.clone(), base }
+    if !opts.client_id.is_empty() { fake.clients.insert(opts.client_id.clone(), .None) }
+    let s = std.sync.Mutex.new(fake)
+    defer { let _ = std.sync.Mutex.into_inner(move s) }
+    let stop = std.sync.Atomic.new(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    serve(s, stop, move bound, use_server)?
+}
+
+/// Serves bound with the fake on s on this task, while use_server runs in
+/// a fork, then stops the server gracefully through stop.
+fn serve(s: std.sync.Mutex<Fake>, stop: std.sync.Atomic<bool>, move bound: http.BoundServer, use_server: std.sync.Mutex<Fake> -> str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { Routes(s), http.SseHub.None, looprail.httpd.StopWhen(stop), http.WorkerLane.None, http.PipeLane.None } {
+        scope {
+            let task = fork {
+                let out = use_server(s)
+                stop.store(true, .Release)
+                out
+            }
+            let failure: Option<std.sys.IoError> = .None
+            let conflict: Option<str> = .None
+            try { bound.run()? } catch {
+                std.sys.IoError { kind, path } => failure = .Some(std.sys.io(kind, path)),
+                other => conflict = .Some(std.text.show(other)),
+            }
+            let out = std.tasks.Task.join_ok(move task)
+            if failure is .Some(e) { fail e }
+            if conflict is .Some(c) { fail std.sys.io(std.sys.IoKind.Invalid, "the fake's routes conflict: $c") }
+            out
+        }
+    }
+}
+
+/// The routes of the fake.
+const R_RESOURCE: u32 = 1
+const R_META: u32 = 2
+const R_OTHER_META: u32 = 3
+const R_AUTHORIZE: u32 = 4
+const R_OTHER_AUTHORIZE: u32 = 5
+const R_TOKEN: u32 = 6
+const R_OTHER_TOKEN: u32 = 7
+const R_REGISTER: u32 = 8
+const R_MCP: u32 = 9
+const R_ANY: u32 = 10
+
+priv layer Routes(s: std.sync.Mutex<Fake>): http.Exchange needs { std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/.well-known/oauth-protected-resource/mcp", R_RESOURCE)?
+        b.add(http.Method.Get, "/.well-known/oauth-authorization-server", R_META)?
+        b.add(http.Method.Get, "/.well-known/oauth-authorization-server/other", R_OTHER_META)?
+        b.add(http.Method.Get, "/authorize", R_AUTHORIZE)?
+        b.add(http.Method.Get, "/other/authorize", R_OTHER_AUTHORIZE)?
+        b.add(http.Method.Post, "/token", R_TOKEN)?
+        b.add(http.Method.Post, "/other/token", R_OTHER_TOKEN)?
+        b.add(http.Method.Post, "/register", R_REGISTER)?
+        b.add(http.Method.Post, "/mcp", R_MCP)?
+        // The rest of what a sign-in asks a moved server, which only moved
+        // answers, each with an id of its own from R_ANY on.
+        b.add(http.Method.Get, "/", R_ANY)?
+        b.add(http.Method.Post, "/", R_ANY + 1)?
+        b.add(http.Method.Get, "/followed", R_ANY + 2)?
+        b.add(http.Method.Post, "/followed", R_ANY + 3)?
+        b.add(http.Method.Get, "/.well-known/oauth-protected-resource", R_ANY + 4)?
+        b.add(http.Method.Get, "/.well-known/openid-configuration", R_ANY + 5)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let id = req.route_id()
+        let (moved, base) = s.with { f => (f.opts.moved, f.base.clone()) }
+        if moved {
+            let path = std.text.from_utf8_lossy(req.path())
+            if path == "/followed" {
+                s.with { mut f => f.followed += 1 }
+                return http.Outcome.Reply(http.Response.text(200u16, ""))
+            }
+            return http.Outcome.Reply(http.Response.status(307u16).with_header("Location", "$base/followed"))
+        }
+        count_secret(s, req, id == R_OTHER_TOKEN || id == R_OTHER_AUTHORIZE)
+        if id != R_TOKEN && id != R_OTHER_TOKEN {
+            let sent = "${std.text.from_utf8_lossy(req.query())}&${std.text.from_utf8_lossy(req.body_bytes())}"
+            if sent.contains("code_verifier") { s.with { mut f => f.verifiers_elsewhere += 1 } }
+        }
+        let r = match id {
+            R_RESOURCE => resource(s),
+            R_META => metadata(s, false),
+            R_OTHER_META => metadata(s, true),
+            R_AUTHORIZE => authorize(s, req, ""),
+            R_OTHER_AUTHORIZE => authorize(s, req, "/other"),
+            R_TOKEN => token(s, req),
+            R_OTHER_TOKEN => token(s, req),
+            R_REGISTER => register(s, req),
+            R_MCP => mcp(s, req),
+            _ => if id >= R_ANY { http.Response.text(404u16, "404 page not found\n") } else { http.unmatched_response(req) ?? http.Response.status(404u16) },
+        }
+        http.Outcome.Reply(r)
+    }
+}
+
+/// The values of a query or a form body, the first of each name.
+fn values(q: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for part in q.split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let k = part[0..at].clone()
+        let v = if at < part.len() { part[at + 1..].clone() } else { "" }
+        let key = ""
+        let value = ""
+        if (try std.url.decode_component(k, mut key)).is_err() { continue }
+        if (try std.url.decode_component(v, mut value)).is_err() { continue }
+        if !out.contains(key) { out.insert(key, value) }
+    }
+    out
+}
+
+/// The user and password of a Basic Authorization header, as Go's
+/// Request.BasicAuth reads them.
+fn basic_auth(req: http.Request) -> Option<(str, str)> {
+    let h = req.header("Authorization") ?? ""
+    if h.len() < 6 || std.text.lower(h[0..6].clone()) != "basic " { return .None }
+    let .Ok(raw) = try std.enc.base64_decode_vec(std.bytes.of_str(h[6..].clone()).view_of(), std.enc.Base64.Standard) else { return .None }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    let .Ok(colon) = try text.find(":") else { return .None }
+    let user = text[0..colon].clone()
+    let pass = text[colon + 1..].clone()
+    .Some((user, pass))
+}
+
+/// The form of a request's body.
+fn form(req: http.Request) -> Map<str, str> {
+    values(std.text.from_utf8_lossy(req.body_bytes()))
+}
+
+/// Counts a request that carries the client's secret, at the other
+/// authorization server when other.
+fn count_secret(s: std.sync.Mutex<Fake>, req: http.Request, other: bool) {
+    let secret = s.with { f => f.opts.client_secret.clone() }
+    if secret.is_empty() { return }
+    let basic = if basic_auth(req) is .Some((_, p)) { p } else { "" }
+    let posted = form(req).lookup("client_secret") ?? ""
+    if basic == secret || posted == secret {
+        s.with { mut f => if other { f.other_secrets += 1 } else { f.secrets += 1 } }
+    }
+}
+
+/// A JSON answer.
+fn json(status: u16, text: str) -> http.Response {
+    http.Response.text(status, "$text\n").with_content_type("application/json")
+}
+
+/// A JSON object of string members, in order.
+fn object(members: [(str, str)]) -> str {
+    let o = std.json.object()
+    for (k, v) in members { o.push(k, std.json.Value.Str { value: v.clone() }) }
+    std.json.Value.encode(o.finish())
+}
+
+/// A JSON list of strings.
+fn list(items: [str]) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for i in items { out.push(std.json.Value.Str { value: i.clone() }) }
+    std.json.Value.List { items: out.items }
+}
+
+/// The server's protected resource metadata.
+fn resource(s: std.sync.Mutex<Fake>) -> http.Response {
+    let (issuer, url, scopes) = s.with { mut f =>
+        f.fetches += 1
+        let is = if f.fetches > 1 && f.opts.moves_to_other { "${f.base}/other" } else { f.base.clone() }
+        (is, "${f.base}/mcp", f.opts.scopes.clone())
+    }
+    let o = std.json.object()
+    o.push("resource", std.json.Value.Str { value: url })
+    o.push("authorization_servers", list([issuer]))
+    if !scopes.is_empty() { o.push("scopes_supported", list(scopes)) }
+    json(200u16, std.json.Value.encode(o.finish())).with_header("Access-Control-Allow-Origin", "*")
+}
+
+/// The authorization server's metadata, or the other's.
+fn metadata(s: std.sync.Mutex<Fake>, other: bool) -> http.Response {
+    let (base, issuer, scopes, register, opts, root) = s.with { mut f =>
+        f.meta_fetches += 1
+        let n = f.meta_fetches
+        let base = if other { "${f.base}/other" } else { f.base.clone() }
+        let issuer = if !other && (f.opts.issuer_slash || (f.opts.issuer_slash_later && n > 1)) { "$base/" } else { base.clone() }
+        (base, issuer, f.opts.scopes.clone(), f.opts.client_id.is_empty(), f.opts.clone(), f.base.clone())
+    }
+    let token_at = if opts.token_endpoint.is_empty() { "$base/token" } else { placed(opts.token_endpoint, root) }
+    let register_at = if opts.registration_endpoint.is_empty() { "$root/register" } else { placed(opts.registration_endpoint, root) }
+    let o = std.json.object()
+    o.push("issuer", std.json.Value.Str { value: issuer })
+    o.push("authorization_endpoint", std.json.Value.Str { value: "$base/authorize" })
+    o.push("token_endpoint", std.json.Value.Str { value: token_at })
+    if register { o.push("registration_endpoint", std.json.Value.Str { value: register_at }) }
+    if opts.iss_supported { o.push("authorization_response_iss_parameter_supported", std.json.Value.Bool { value: true }) }
+    if !scopes.is_empty() { o.push("scopes_supported", list(scopes)) }
+    o.push("response_types_supported", list(["code"]))
+    o.push("grant_types_supported", list(["authorization_code", "refresh_token"]))
+    o.push("token_endpoint_auth_methods_supported", list(["client_secret_post", "none"]))
+    o.push("code_challenge_methods_supported", list(["S256"]))
+    json(200u16, std.json.Value.encode(o.finish()))
+}
+
+/// at with {base} the server's address root, {host} its host and port,
+/// and {port} its port.
+fn placed(at: str, root: str) -> str {
+    let host = if root.starts_with("http://") { root[7..].clone() } else { root.clone() }
+    let port = if (try host.rfind(":")) is .Ok(c) { host[c + 1..].clone() } else { "" }
+    at.replace("{base}", root).replace("{host}", host).replace("{port}", port)
+}
+
+/// count random bytes, in hex.
+fn random_text(count: u64) -> str needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(count) ?? []
+    std.enc.hex_str(b.view_of())
+}
+
+/// Registers a client.
+fn register(s: std.sync.Mutex<Fake>, req: http.Request) -> http.Response needs { std.sys.Random } {
+    let text = std.text.from_utf8_lossy(req.body_bytes())
+    let redirects: Vec<str> = []
+    if (try std.json.Value.parse(text)) is .Ok(v) {
+        if v is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if keys[i] == "redirect_uris" {
+                    if values[i] is .List { items } {
+                        for j in 0..items.len() {
+                            if items[j] is .Str { value } { redirects.push(value.clone()) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if redirects.is_empty() { return json(400u16, object([("error", "invalid_client_metadata")])) }
+    let id = "client-${random_text(4)}"
+    s.with { mut f =>
+        f.clients.insert(id.clone(), .Some(redirects.clone()))
+        f.registrations += 1
+    }
+    let o = std.json.object()
+    o.push("client_id", std.json.Value.Str { value: id })
+    o.push("redirect_uris", list(redirects))
+    o.push("token_endpoint_auth_method", std.json.Value.Str { value: "none" })
+    json(201u16, std.json.Value.encode(o.finish()))
+}
+
+/// Signs the person in at once: it sends the browser back to the redirect
+/// address with a code.
+fn authorize(s: std.sync.Mutex<Fake>, req: http.Request, prefix: str) -> http.Response needs { std.sys.Random } {
+    let q = values(std.text.from_utf8_lossy(req.query()))
+    let client = q.lookup("client_id") ?? ""
+    let redirect = q.lookup("redirect_uri") ?? ""
+    let ok = s.with { f =>
+        let known = f.clients.contains(client) || f.opts.late_client_check
+        let allowed = match f.clients.lookup(client) {
+            .Some(r) => if r is .Some(list) { list.contains(redirect) } else { true },
+            .None => f.opts.late_client_check,
+        }
+        known && allowed && (q.lookup("code_challenge_method") ?? "") == "S256"
+    }
+    if !ok { return http.Response.text(400u16, "unknown client or redirect\n") }
+    let code = "code-${random_text(16)}"
+    s.with { mut f =>
+        f.codes.insert(code.clone(), Code { client: client.clone(), redirect: redirect.clone(), challenge: q.lookup("code_challenge") ?? "", scope: q.lookup("scope") ?? "" })
+        f.sign_ins += 1
+    }
+    let back = redirect.clone()
+    back.push(if back.contains("?") { "&" } else { "?" })
+    back.push("code=")
+    std.url.encode_form(mut back, code)
+    let (state, iss) = s.with { f => (f.opts.state.clone(), f.opts.iss.replace("{base}", f.base)) }
+    back.push("&state=")
+    std.url.encode_form(mut back, if state.is_empty() { q.lookup("state") ?? "" } else { state })
+    if !iss.is_empty() {
+        back.push("&iss=")
+        std.url.encode_form(mut back, iss)
+    }
+    let _ = prefix
+    http.Response.status(302u16).with_header("Location", back)
+}
+
+/// The token endpoint.
+fn token(s: std.sync.Mutex<Fake>, req: http.Request) -> http.Response needs { std.sys.Clock, std.sys.Random } {
+    let v = form(req)
+    let (client, secret) = match basic_auth(req) {
+        .Some(p) => p,
+        .None => (v.lookup("client_id") ?? "", v.lookup("client_secret") ?? ""),
+    }
+    let opts = s.with { f => f.opts.clone() }
+    if !opts.client_id.is_empty() && (client != opts.client_id || secret != opts.client_secret) {
+        return json(401u16, object([("error", "invalid_client")]))
+    }
+    let now = std.sys.Clock.wall().ns
+    let life = if opts.token_life_s == 0 { 3600 } else { opts.token_life_s }
+    let access = "access-${random_text(16)}"
+    let refresh = "refresh-${random_text(16)}"
+    let grant_type = v.lookup("grant_type") ?? ""
+    let fresh = Fresh { access, refresh, expiry: now + life * 1_000_000_000, life }
+    s.with { mut f => answer_token(mut f, v, client, grant_type, fresh) }
+}
+
+/// The tokens a token answer gives, and when the access token expires.
+struct Fresh {
+    access: str
+    refresh: str
+    expiry: i64
+    life: i64
+}
+
+/// What the token endpoint answers, with f locked.
+fn answer_token(mut f: Fake, v: Map<str, str>, client: str, grant_type: str, t: Fresh) -> http.Response {
+    let access = t.access.clone()
+    let refresh = t.refresh.clone()
+    let expiry = t.expiry
+    let life = t.life
+    if !f.clients.contains(client) { return json(401u16, object([("error", "invalid_client")])) }
+    let scope = std.text.join(f.opts.scopes, " ")
+    if grant_type == "authorization_code" {
+        f.exchanges += 1
+        if !f.opts.refuse.is_empty() {
+            return json(400u16, object([("error", "invalid_grant"), ("error_description", f.opts.refuse.clone())]))
+        }
+        let c = v.lookup("code") ?? ""
+        let got = f.codes.remove(c)
+        let verifier = v.lookup("code_verifier") ?? ""
+        let .Some(g) = got else { return json(400u16, object([("error", "invalid_grant")])) }
+        if g.client != client || looprail.mcpauth.s256_challenge(verifier) != g.challenge {
+            return json(400u16, object([("error", "invalid_grant")]))
+        }
+        if !g.scope.is_empty() { scope = g.scope.clone() }
+    } else if grant_type == "refresh_token" {
+        let r = v.lookup("refresh_token") ?? ""
+        if !f.refresh.contains(r) { return json(400u16, object([("error", "invalid_grant")])) }
+        let _ = f.refresh.remove(r)
+        f.refreshes += 1
+    } else {
+        return json(400u16, object([("error", "unsupported_grant_type")]))
+    }
+    f.access.insert(access.clone(), expiry)
+    let o = std.json.object()
+    o.push("access_token", std.json.Value.Str { value: access.clone() })
+    o.push("token_type", std.json.Value.Str { value: "Bearer" })
+    o.push("expires_in", std.json.Value.Number { value: std.json.Number { text: "$life" } })
+    o.push("scope", std.json.Value.Str { value: scope })
+    if !f.opts.no_refresh {
+        let _ = f.refresh.insert(refresh.clone())
+        o.push("refresh_token", std.json.Value.Str { value: refresh.clone() })
+    }
+    json(200u16, std.json.Value.encode(o.finish()))
+}
+
+/// The lower-case headers of a request.
+fn headers_of(req: http.Request) -> Map<str, str> {
+    let span = req.head.headers
+    let off = span.off.to_u64()
+    let text = std.text.from_utf8_lossy(req.rx.view_of()[off..off + span.len.to_u64()])
+    let out = Map.new<str, str>()
+    for line in text.split("\r\n") {
+        if (try line.find(":")) is .Ok(k) {
+            out.insert(std.text.ascii_lower_str(line[..k].clone()), line[k + 1..].clone().trim())
+        }
+    }
+    out
+}
+
+/// The MCP endpoint, behind the bearer check go-sdk's RequireBearerToken
+/// makes: no valid token answers 401 with where to sign in.
+fn mcp(s: std.sync.Mutex<Fake>, req: http.Request) -> http.Response needs { std.sys.Clock } {
+    let h = req.header("Authorization") ?? ""
+    let fields = h.split(" ")
+    let now = std.sys.Clock.wall().ns
+    let (ok, challenge) = s.with { f =>
+        let tok = if fields.len() == 2 && std.text.lower(fields[0]) == "bearer" { fields[1].clone() } else { "" }
+        let valid = if f.access.lookup(tok) is .Some(exp) { now <= exp } else { false }
+        let params = "resource_metadata=${quoted("${f.base}/.well-known/oauth-protected-resource/mcp")}"
+        if !f.opts.scopes.is_empty() { params.push(", scope=${quoted(std.text.join(f.opts.scopes, " "))}") }
+        (valid, "Bearer $params")
+    }
+    if !ok {
+        let why = if h.is_empty() { "no bearer token" } else { "invalid token" }
+        return http.Response.text(401u16, "$why\n").with_header("WWW-Authenticate", challenge)
+    }
+    let body = std.text.from_utf8_lossy(req.body_bytes())
+    let .Ok(v) = try std.json.Value.parse(body) else { return json(400u16, object([("error", "parse error")])) }
+    let method = if (try v.get("method")) is .Ok(m) { if m is .Str { value } { value } else { "" } } else { "" }
+    let id = if (try v.get("id")) is .Ok(i) { std.json.Value.encode(i) } else { "null" }
+    if method == "initialize" {
+        return json(200u16, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"tracker\",\"version\":\"1\"}}}")
+    }
+    if method == "tools/call" {
+        let query = if (try v.get("params")) is .Ok(p) {
+            if (try p.get("arguments")) is .Ok(a) {
+                if (try a.get("query")) is .Ok(q) { if q is .Str { value } { value } else { "" } } else { "" }
+            } else { "" }
+        } else { "" }
+        let headers = headers_of(req)
+        s.with { mut f =>
+            f.calls += 1
+            f.headers.push(headers.clone())
+        }
+        let text = std.json.Value.encode(std.json.Value.Str { value: "found $query" })
+        return json(200u16, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":$text}]}}")
+    }
+    http.Response.status(202u16)
+}
+
+/// s as Go's %q quotes a plain string.
+fn quoted(s: str) -> str {
+    "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}

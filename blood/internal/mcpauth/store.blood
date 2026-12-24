@@ -1,0 +1,264 @@
+namespace looprail.mcpauth
+
+/// What a sign-in to a server leaves: its tokens, the scopes they were
+/// granted for, the authorization server that granted them, and, for a
+/// client looprail registered itself, that registration. Its JSON is the
+/// file Go's mcpauth writes, member for member, so a grant either build
+/// keeps the other reads.
+@derive(std.Json, std.Eq)
+pub struct Grant {
+    /// The server's address.
+    pub url: str = ""
+    /// The id of the client the file names, empty when looprail
+    /// registered itself.
+    @std.Json(omit_empty) pub client: str = ""
+    /// The authorization server that gave the grant.
+    pub issuer: str = ""
+    /// Where a token is renewed.
+    pub token_url: str = ""
+    /// How the client is sent to token_url, as oauth2's AuthStyle numbers
+    /// it: AUTH_STYLE_AUTO, AUTH_STYLE_PARAMS or AUTH_STYLE_HEADER. None is
+    /// Go's 0, which Go leaves out.
+    @std.Json(omit_empty) pub auth_style: Option<i64> = .None
+    /// The scopes granted.
+    @std.Json(omit_empty) pub scopes: Vec<str> = []
+    /// The tokens.
+    pub token: Token = Token {}
+    /// The client looprail registered itself, kept for the next sign-in.
+    @std.Json(omit_empty) pub registered: Option<Registration> = .None
+}
+
+/// oauth2's AuthStyleAutoDetect: the header is tried first, then the
+/// form.
+pub const AUTH_STYLE_AUTO: i64 = 0
+/// oauth2's AuthStyleInParams: the client goes in the form.
+pub const AUTH_STYLE_PARAMS: i64 = 1
+/// oauth2's AuthStyleInHeader: the client goes in a Basic header.
+pub const AUTH_STYLE_HEADER: i64 = 2
+
+/// A grant's tokens.
+@derive(std.Json, std.Eq)
+pub struct Token {
+    /// The access token.
+    pub access: str = ""
+    /// The refresh token, empty with none.
+    @std.Json(omit_empty) pub refresh: str = ""
+    /// The token type, such as Bearer.
+    @std.Json(omit_empty) pub r#type: str = ""
+    /// When the access token expires, as RFC 3339 text; empty when it does
+    /// not, Go's zero time, which Go leaves out.
+    @std.Json(omit_empty) pub expiry: str = ""
+}
+
+/// A client looprail registered itself.
+@derive(std.Json, std.Eq)
+pub struct Registration {
+    /// The id the authorization server gave.
+    pub client_id: str = ""
+    /// The secret it gave, empty with none.
+    @std.Json(omit_empty) pub client_secret: str = ""
+    /// The redirect address the client was registered with.
+    pub redirect_url: str = ""
+}
+
+/// How long before its expiry a token counts as expired, as oauth2 has it.
+pub const EXPIRY_DELTA_NS: i64 = 10_000_000_000
+
+/// The instant an expiry text names, None for no expiry or a text that is
+/// no RFC 3339 time, which load refuses.
+pub fn expiry_of(text: str) -> Option<std.time.Timestamp> {
+    if text.is_empty() { return .None }
+    let .Ok(t) = try std.time.parse_rfc3339(text) else { return .None }
+    .Some(t)
+}
+
+/// The expiry text of the instant ns, which Go reads back.
+pub fn expiry_text(ns: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns })
+}
+
+/// Whether the access token is there and not about to expire at now.
+pub fn Token.valid(t: Token, now: std.time.Timestamp) -> bool {
+    if t.access.is_empty() { return false }
+    let .Some(exp) = expiry_of(t.expiry) else { return true }
+    now.ns + EXPIRY_DELTA_NS < exp.ns
+}
+
+/// Whether the grant was given for every scope of scopes. No scopes, those
+/// the server asks for, are covered by any grant.
+pub fn Grant.covers(g: Grant, scopes: [str]) -> bool {
+    for s in scopes {
+        if !g.scopes.contains(s) { return false }
+    }
+    true
+}
+
+/// Whether the grant was given by the authorization server issuer,
+/// compared exactly, as auth.client.issuer is: with no issuer, any grant
+/// was.
+pub fn Grant.from(g: Grant, issuer: str) -> bool {
+    issuer.is_empty() || g.issuer == issuer
+}
+
+/// Whether the grant can be sent: its token is valid, or it can be
+/// renewed.
+pub fn Grant.usable(g: Grant, now: std.time.Timestamp) -> bool {
+    g.token.valid(now) || !g.token.refresh.is_empty()
+}
+
+/// covers of an optional grant: none covers nothing.
+fn covers_of(g: Option<Grant>, scopes: [str]) -> bool {
+    if g is .Some(x) { x.covers(scopes) } else { false }
+}
+
+/// from of an optional grant: none is from no server.
+fn from_of(g: Option<Grant>, issuer: str) -> bool {
+    if g is .Some(x) { x.from(issuer) } else { false }
+}
+
+/// usable of an optional grant: none is not usable.
+fn usable_of(g: Option<Grant>, now: std.time.Timestamp) -> bool {
+    if g is .Some(x) { x.usable(now) } else { false }
+}
+
+/// The grants folder: one file per grant, readable by the owner only.
+@derive(std.Eq)
+pub struct Store {
+    /// The folder.
+    pub dir: str
+}
+
+/// The file the grant key is kept in.
+pub fn Store.file(s: Store, key: str) -> str {
+    std.path.join(s.dir, "$key.json")
+}
+
+/// The lock file of the grant key.
+fn Store.lock_file(s: Store, key: str) -> str {
+    std.path.join(s.dir, "$key.lock")
+}
+
+/// What reading, keeping or locking a grant failed with, as Go's error
+/// says it.
+@derive(std.Eq)
+pub struct StoreError {
+    /// The text.
+    pub text: str
+}
+
+/// The failure of op on path with e, as Go's *fs.PathError says it.
+fn store_error(op: str, path: str, e: std.sys.IoError) -> StoreError {
+    StoreError { text: "$op $path: ${reason(e.kind)}" }
+}
+
+/// Why kind failed, as Go's error for its errno says it.
+fn reason(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() { return text }
+    let first = text.byte(0)
+    if first < 'A' || first > 'Z' { return text }
+    let out: str = ""
+    std.text.push_byte(mut out, first + 32)
+    out.push(text[1..])
+    out
+}
+
+/// Reads the grant key, None when there is none. A grant that does not
+/// decode, or whose expiry is no time, fails naming its file.
+pub fn Store.load(s: Store, key: str) -> Option<Grant> needs { std.sys.Fs } fails { StoreError } {
+    let path = s.file(key)
+    let read = try std.sys.Fs.read(path)
+    let bytes = match move read {
+        .Ok(b) => b,
+        .Err(e) => {
+            if e.kind is .NotFound { return .None }
+            fail store_error("open", path, e)
+        },
+    }
+    let .Ok(text) = try std.text.from_utf8(bytes) else {
+        fail StoreError { text: "the grant in $path: invalid UTF-8" }
+    }
+    let decoded = try std.json.decode<Grant>(text)
+    let g = match move decoded {
+        .Ok(g) => g,
+        .Err(e) => fail StoreError { text: "the grant in $path: ${e.format()}" },
+    }
+    if !g.token.expiry.is_empty() && expiry_of(g.token.expiry).is_none() {
+        fail StoreError { text: "the grant in $path: expiry ${g.token.expiry} is no RFC 3339 time" }
+    }
+    .Some(g)
+}
+
+/// Keeps g as the grant key: a file of mode 0600, in a folder of mode
+/// 0700, replaced whole and flushed to disk, as Go keeps it.
+pub fn Store.save(s: Store, key: str, g: Grant) needs { std.sys.Fs, std.sys.Random } fails { StoreError } {
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(normal(g), std.json.PrettyOptions { indent: 2 }, mut out)
+    out.push_str("\n")
+    s.mkdir()?
+    let path = s.file(key)
+    if (try looprail.fsx.replace(path, out.view_of(), looprail.fsx.Options { mode: 0o600, sync: true })) is .Err(e) {
+        fail StoreError { text: e.text() }
+    }
+}
+
+/// g as it is written: an auth style of 0 left out, as Go leaves it.
+fn normal(g: Grant) -> Grant {
+    let out = g.clone()
+    if out.auth_style == .Some(AUTH_STYLE_AUTO) { out.auth_style = .None }
+    out
+}
+
+/// Makes the folder, readable by the owner only, and makes one that is
+/// there so.
+fn Store.mkdir(s: Store) needs { std.sys.Fs } fails { StoreError } {
+    if (try looprail.fsx.mkdir_all(s.dir, 0o700)) is .Err(e) {
+        fail StoreError { text: e.text() }
+    }
+    let opened = try std.sys.Fs.open(s.dir, std.sys.OpenHow.Read)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail store_error("chmod", s.dir, e),
+    }
+    let changed = try std.sys.set_file_mode(fd, 0o700)
+    std.sys.close_quiet(move fd)
+    if changed is .Err(e) { fail store_error("chmod", s.dir, e) }
+}
+
+/// How often, in milliseconds, a lock another process holds is tried
+/// again.
+pub const LOCK_POLL_MS: i64 = 100
+
+/// Takes the lock of the grant key at once: the open lock file, which
+/// closing lets go, or None while another process holds it.
+pub fn Store.try_lock(s: Store, key: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { StoreError } {
+    s.mkdir()?
+    let path = s.lock_file(key)
+    let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadWriteCreate, 0o600)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail store_error("open", path, e),
+    }
+    let locked = try std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)
+    match locked {
+        .Ok(_) => .Some(fd),
+        .Err(e) => {
+            std.sys.close_quiet(move fd)
+            if e.kind is .WouldBlock { return .None }
+            fail StoreError { text: "flock $path: ${reason(e.kind)}" }
+        },
+    }
+}
+
+/// Takes the lock of the grant key, waiting while another process holds
+/// it, until the Context ends. Closing the descriptor it gives lets it go.
+pub fn Store.lock(s: Store, key: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Clock, Context } fails { StoreError, Stopped } {
+    loop {
+        match move s.try_lock(key)? {
+            .Some(fd) => return fd,
+            .None => (),
+        }
+        if Context.done() is .Some(why) { fail Stopped { text: why } }
+        std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
+    }
+}

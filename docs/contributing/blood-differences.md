@@ -49,6 +49,18 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - MCP is `internal/agent/mcp`, on the JSON-RPC connection `internal/agent/rpc` that ACP shares, in place of go-sdk. A session is a loop its caller runs. [The MCP layer in Blood](blood-mcp.md) lists what it covers of go-sdk and each difference.
 - MCP is `internal/agent/mcp`, on the JSON-RPC connection `internal/agent/rpc` that ACP shares, in place of go-sdk. A session is a loop its caller runs, and streamable HTTP is a pump in a task of the caller's. [The MCP layer in Blood](blood-mcp.md) lists what it covers of go-sdk and each difference.
 
+### Signing in to MCP servers
+
+[Signing in to MCP servers in Blood](blood-mcpauth.md) lists each check go-sdk makes that `mcpauth` ports, and the code that is ours. What differs:
+
+- The `Asker` is a service whose answers the sign-in polls, the `Context` a service that says when to stop, and a `Session` a value its caller passes as `mut`. Go takes callbacks, a `context.Context` and a session its steps share.
+- A step asks `Session.token` and calls `Session.refused`, where Go hands go-sdk's transport an `OAuthHandler`. A form's id holds a random number, where Go counts the forms of a process.
+- The listener binds a loopback IPv4 address alone, takes `GET` on its one path, and is bound only while a link is out. Go listens wherever the redirect address names, takes any method, and holds the address from before the first look.
+- Every request goes through `Guard`, which `mcpauth` provides itself. An address with userinfo, of another scheme or of none, or one pkg/http's reader refuses, such as a port past 65535, fails go-sdk's address check here, where go-sdk takes it. None passes here that fails in Go.
+- A JSON answer of a server must be one whole document of at most 1 MiB and 128 levels, its members matched by case. A body that may hold a new client secret is left out of a failure, where Go adds it.
+- A path with an escaped slash is kept as written in a metadata address, where Go decodes it. Scopes are asked in the order the file and the server name them, where go-sdk's union of them comes in a random order.
+- A failure names a token endpoint's status with pkg/http's reason phrase, where Go names the server's. The grant file keeps Go's format: Blood writes an expiry in UTC, and `&`, `<` and `>` unescaped.
+
 ### The temp folders and the update check
 
 [The temp folders and the update check in Blood](blood-run-files.md) says which files each leaves, how both builds read them, and what code is ours. What differs:

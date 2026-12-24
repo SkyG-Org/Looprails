@@ -1,0 +1,295 @@
+namespace looprail.mcpauth
+
+/// The address on this machine the browser comes back to. It stays the
+/// same from run to run: a client looprail registered itself keeps it, and
+/// a client registered ahead of time must allow it.
+pub const DEFAULT_REDIRECT: str = "http://127.0.0.1:33418/callback"
+
+/// What the browser brought back.
+@derive(std.Eq)
+struct Callback {
+    code: str
+    state: str
+    iss: str
+    /// The authorization server's error, with its description, and
+    /// err_code the error alone.
+    err: str
+    err_code: str
+}
+
+/// What the listener and the watch of one sign-in share: the state it
+/// waits for, what came back, and why the wait ended otherwise.
+struct Waiting {
+    /// The path of the redirect address, the one path the listener takes.
+    path: str
+    /// The state of the sign-in that waits.
+    want: str
+    /// The form a person answers meanwhile.
+    form: str
+    got: Option<Callback> = .None
+    /// A retry or cancel the person chose, the Asker's failure or the
+    /// Context's words.
+    choice: str = ""
+    ask_failed: Option<str> = .None
+    stopped: Option<str> = .None
+}
+
+/// The values of a query, the first of each name, as Go's url.Values.Get
+/// reads what url.ParseQuery keeps: a pair that does not decode, or holds
+/// a semicolon, is dropped.
+fn query_values(q: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for part in q.split("&") {
+        if part.is_empty() || part.contains(";") { continue }
+        let (k, v) = if (try part.find("=")) is .Ok(eq) { (part[0..eq].clone(), part[eq + 1..].clone()) } else { (part.clone(), "") }
+        let key = ""
+        let value = ""
+        if (try std.url.decode_component(k, mut key)).is_err() { continue }
+        if (try std.url.decode_component(v, mut value)).is_err() { continue }
+        if !out.contains(key) { out.insert(key, value) }
+    }
+    out
+}
+
+/// What a query of the browser's return holds.
+fn callback_of(q: str) -> Callback {
+    let v = query_values(q)
+    let cb = Callback { code: v.lookup("code") ?? "", state: v.lookup("state") ?? "", iss: v.lookup("iss") ?? "", err: "", err_code: "" }
+    let e = v.lookup("error") ?? ""
+    if !e.is_empty() {
+        cb.err_code = e.clone()
+        let text = "$e: ${v.lookup("error_description") ?? ""}".trim()
+        cb.err = if text.ends_with(":") { text[0..text.len() - 1].clone() } else { text }
+    }
+    cb
+}
+
+/// Whether a state the browser brought equals the one that waits,
+/// compared in constant time.
+fn same_state(got: str, want: str) -> bool {
+    !want.is_empty() && std.crypto.ct_eq(std.bytes.of_str(got).view_of(), std.bytes.of_str(want).view_of())
+}
+
+/// The name the pages call looprail by, kept apart so that no source line
+/// names a package of looprail by accident.
+const LOOPRAIL: str = "looprail"
+
+/// A page of the listener: an HTML document with a title and a line,
+/// each escaped by pkg/http's HtmlBuf, so nothing of the query a page
+/// shows can open a tag.
+fn page(status: u16, title: str, text: str) -> http.Outcome {
+    let b = http.HtmlBuf.new()
+    b.raw("<!doctype html><meta charset=utf-8><title>")
+    b.text(title)
+    b.raw("</title><h1>")
+    b.text(title)
+    b.raw("</h1><p>")
+    b.text(text)
+    b.raw("</p>\n")
+    let body = http.SafeHtml.into_str(http.HtmlBuf.finish(move b))
+    let r = http.Response.text(status, body).with_content_type("text/html; charset=utf-8").with_header("Cache-Control", "no-store")
+    http.Outcome.Reply(r)
+}
+
+/// s with what HtmlBuf.text writes read back, as Go's html.UnescapeString
+/// reads the pages this package serves.
+fn unescape(s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'").replace("&#34;", "\"").replace("&quot;", "\"").replace("&amp;", "&")
+}
+
+/// The listener at the redirect address: it takes the one path, answers
+/// the browser and keeps the first answer whose state is the one that
+/// waits, as Go's listener does.
+priv layer Listener(w: std.sync.Mutex<Waiting>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let path = w.with { x => x.path.clone() }
+        b.add(http.Method.Get, path, 1u32)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.route_id() != 1u32 { return http.Outcome.Reply(http.unmatched_response(req) ?? http.Response.status(404u16)) }
+        let q = std.text.from_utf8_lossy(req.query())
+        let cb = callback_of(q)
+        let verdict: u64 = w.with { mut x =>
+            if !same_state(cb.state, x.want) {
+                1
+            } else if cb.err.is_empty() && cb.code.is_empty() {
+                2
+            } else if x.got.is_some() {
+                3
+            } else {
+                x.got = .Some(cb.clone())
+                0
+            }
+        }
+        match verdict {
+            1 => page(409u16, "Looprail is not waiting for this sign-in", "This address belongs to a sign-in that has ended or is not this one. Open the newest link the run shows."),
+            2 => page(400u16, "No sign-in in this address", "The address holds no code from the authorization server."),
+            3 => page(409u16, "Looprail already has this sign-in", "Go back to ${LOOPRAIL}."),
+            _ => if !cb.err.is_empty() {
+                page(200u16, "The sign-in failed", "The authorization server answered ${cb.err}. Go back to looprail to try again.")
+            } else {
+                page(200u16, "Signed in", "Looprail has the sign-in. You can close this page and go back to ${LOOPRAIL}.")
+            },
+        }
+    }
+}
+
+/// The watch of the listener: it stops the server at the next tick once
+/// the browser came back, the person retried or cancelled, nobody can
+/// answer, or the Context ended.
+priv layer Watch(w: std.sync.Mutex<Waiting>): http.Ticker needs { Asker, Context } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        let (done, form) = w.with { x => (x.got.is_some(), x.form.clone()) }
+        if done { return http.TickAction.Stop }
+        if Context.done() is .Some(why) {
+            w.with { mut x => x.stopped = .Some(why.clone()) }
+            return http.TickAction.Stop
+        }
+        let answered = try Asker.answer(form)
+        match move answered {
+            .Ok(c) => {
+                if c is .Some(choice) {
+                    if choice.action == looprail.protocol.events.AUTHORIZE_CANCEL || choice.action == looprail.protocol.events.AUTHORIZE_RETRY {
+                        w.with { mut x => x.choice = choice.action.clone() }
+                        return http.TickAction.Stop
+                    }
+                }
+                http.TickAction.Continue
+            },
+            .Err(e) => {
+                w.with { mut x => x.ask_failed = .Some(e.text.clone()) }
+                http.TickAction.Stop
+            },
+        }
+    }
+}
+
+/// How often, in milliseconds, the listener's watch looks.
+const WATCH_MS: u64 = 5
+
+/// The address and port a redirect address is listened at: a loopback
+/// IPv4 address, or localhost, read as 127.0.0.1.
+fn listen_addr(redirect: str) -> (u32, u16, str) fails { Fault } {
+    let parsed = try http.parse_url(redirect)
+    let u = match move parsed {
+        .Ok(u) => u,
+        .Err(_) => fail Fault.Other { text: "parse ${quote(redirect)}: the redirect address is no http URL" },
+    }
+    if !(u.scheme is http.Scheme.Http) { fail Fault.Other { text: "the redirect address ${quote(redirect)} is not http on this machine" } }
+    let host = if u.host == "localhost" { "127.0.0.1" } else { u.host.clone() }
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(host) else {
+        fail Fault.Other { text: "the redirect address ${quote(redirect)} is not on a loopback IPv4 address" }
+    }
+    if ip.octets()[0] != 127 { fail Fault.Other { text: "the redirect address ${quote(redirect)} is not on a loopback IPv4 address" } }
+    let path = if (try u.target.find("?")) is .Ok(q) { u.target[0..q].clone() } else { u.target.clone() }
+    (ip.bits(), u.port, path)
+}
+
+/// Binds the listener of redirect: the server, or None while another
+/// process listens there.
+fn bind(redirect: str) -> Option<http.BoundServer> needs { std.sys.Net } fails { Fault } {
+    let (addr, port, _path) = listen_addr(redirect)?
+    let config = http.ServerConfig { addr, port, tick_ms: .Some(WATCH_MS), config: http.Config { max_body: 4096u64 }, drain_ms: 100u64 }
+    let bound = try http.BoundServer.bind(config)
+    match move bound {
+        .Ok((server, handle)) => {
+            handle.release()
+            .Some(server)
+        },
+        .Err(e) => {
+            if e.kind is .Other { code } {
+                if code == std.os.EADDRINUSE { return .None }
+            }
+            fail Fault.Other { text: "listen tcp ${redirect}: ${reason(e.kind)}" }
+        },
+    }
+}
+
+/// Serves server at redirect until the browser comes back with state, the
+/// person retries or cancels the form, nobody can answer it, or the
+/// Context ends.
+fn serve(move server: http.BoundServer, path: str, state: str, form: str) -> Callback
+    needs { Asker, Context, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Fault } {
+    let w = std.sync.Mutex.new(Waiting { path: path.clone(), want: state.clone(), form: form.clone() })
+    let failure = run_listener(w, move server)
+    let x = std.sync.Mutex.into_inner(move w)
+    if x.got is .Some(cb) { return cb }
+    if failure is .Some(f) { fail Fault.Other { text: f } }
+    if x.ask_failed is .Some(a) { fail Fault.Ask { cause: a } }
+    if x.stopped is .Some(s) { fail Fault.Stopped { cause: s } }
+    if x.choice == looprail.protocol.events.AUTHORIZE_CANCEL { fail Fault.Declined }
+    fail Fault.Retry
+}
+
+/// Runs server with the listener and the watch on w, and gives why it
+/// failed, None when it stopped as the watch asked.
+fn run_listener(w: std.sync.Mutex<Waiting>, move server: http.BoundServer) -> Option<str>
+    needs { Asker, Context, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let failure: Option<str> = .None
+    provide { Listener(w), Watch(w), http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        try { server.run()? } catch {
+            std.sys.IoError { kind, .. } => failure = .Some("serving the redirect address: ${reason(kind)}"),
+            other => failure = .Some("serving the redirect address: ${std.text.show(other)}"),
+        }
+    }
+    failure
+}
+
+/// What a pasted address failed with.
+@derive(std.Eq)
+pub struct DeliverError {
+    /// The text.
+    pub text: str
+}
+
+/// The scheme, host, port and path of an http URL, None when it is none.
+fn place_of(raw: str) -> Option<(str, str, u16, str, str)> {
+    let .Ok(u) = try http.parse_url(raw) else { return .None }
+    let scheme = if u.scheme is http.Scheme.Https { "https" } else { "http" }
+    let target = u.target.clone()
+    let qi = target.find("?") ?? target.len()
+    let path = target[0..qi].clone()
+    let query = if qi < target.len() { target[qi + 1..].clone() } else { "" }
+    .Some((scheme, u.host.clone(), u.port, path, query))
+}
+
+/// Hands pasted, the address a browser ended on, to redirect, the redirect
+/// address on this machine the sign-in waits at, as the browser would
+/// have. It fails when pasted is not at redirect, its scheme, host, port
+/// and path alike, or holds no query, or when no sign-in waits there for
+/// it: no other address of this machine is ever asked.
+pub fn deliver(redirect: str, pasted: str) needs { http.Client } fails { DeliverError } {
+    let not_it = DeliverError { text: "the address is not the one the browser ended on: it starts with $redirect" }
+    let .Some(want) = place_of(redirect) else { fail not_it }
+    let text = pasted.trim()
+    let .Some(got) = place_of(text) else { fail not_it }
+    if got.0 != want.0 || got.1 != want.1 || got.2 != want.2 || got.3 != want.3 { fail not_it }
+    if got.4.is_empty() {
+        fail DeliverError { text: "the address holds no answer of the authorization server: copy the whole address, with what follows ?" }
+    }
+    // Ten seconds, as Go's Deliver waits.
+    let sent = try send_within(http.ClientRequest.get(text), true, 10_000)
+    let a = match move sent {
+        .Ok(a) => a,
+        .Err(_) => fail DeliverError { text: "no looprail sign-in waits at $redirect" },
+    }
+    if a.status != 200 {
+        let body = a.text()
+        let cut = if body.len() > 4096 { body[0..std.text.floor_char_boundary(body, 4096)].clone() } else { body }
+        fail DeliverError { text: "looprail did not take the address: ${page_title(cut, status_text(a.status))}" }
+    }
+}
+
+/// The title of a page this package served, else fallback.
+fn page_title(body: str, fallback: str) -> str {
+    let .Ok(at) = try body.find("<h1>") else { return fallback.clone() }
+    let rest = body[at + 4..].clone()
+    let title = if (try rest.find("</h1>")) is .Ok(end) { rest[0..end].clone() } else { rest }
+    unescape(title)
+}
+
+/// The error the authorization server sent the browser back with.
+fn answered_error(cb: Callback) -> Fault {
+    Fault.Answered { code: cb.err_code.clone(), text: cb.err.clone() }
+}

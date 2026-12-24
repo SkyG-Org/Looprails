@@ -1,0 +1,255 @@
+/// Package mcpauth signs in to the MCP servers of a looprail file that set
+/// auth (LRP-0046), and keeps the grants. Before the steps of a file
+/// start, open resolves each such server its steps name, asks a person to
+/// sign in to each with no grant that covers its scopes, through the
+/// authorize form the Asker shows, and hands the steps the Handler that
+/// authorizes their calls. The grant of a server is kept in a file of its
+/// own in the auth folder beside the runs folder, readable by the owner
+/// only, in the format Go's mcpauth writes, and renewed under a lock two
+/// processes share.
+///
+/// Go takes the OAuth flow from go-sdk's auth and oauthex packages and from
+/// golang.org/x/oauth2. Blood v0.0.20 has no OAuth package, so oauth.blood
+/// holds the parts of them looprail runs, with every check go-sdk makes of
+/// what a server sends: the protected resource metadata, the authorization
+/// server metadata, dynamic client registration, PKCE with S256, the
+/// authorization code and its exchange, and the refresh. Every request
+/// goes through looprail.httpclient's Guard, which this package provides
+/// over the root's http.Client itself, follows no redirect and reads a
+/// bounded answer. The browser comes back to a listener of pkg/http, on
+/// this machine.
+///
+/// Blood has no goroutine, no stored closure and no context.Context, so
+/// three Go mechanisms take a simpler design. The Asker is a service the
+/// caller provides, whose show puts up a form and whose answer is polled.
+/// The Context is a service that says when the work must stop. A Session
+/// is a value its caller owns and passes as mut, where Go's is shared by
+/// the steps behind mutexes.
+///
+/// It uses fsx, httpx, httpclient, protocol/events, redact, spec and text
+/// of looprail, and nothing under run/ or front/.
+namespace looprail.mcpauth
+
+/// The folder the grants are kept in, beside the runs folder.
+pub const DIR_NAME: str = "auth"
+
+/// The grants folder of the runs folder runs.
+pub fn dir(runs: str) -> str {
+    std.path.join(looprail.fsx.dir_of(runs), DIR_NAME)
+}
+
+/// A server with auth of a file, resolved for one run.
+@derive(std.Eq)
+pub struct Server {
+    /// The server's name in the file.
+    pub name: str = ""
+    /// The server's address.
+    pub url: str = ""
+    /// The headers the file gives it, by name.
+    pub headers: Map<str, str> = Map.new()
+    /// The scopes asked for, None for those the server asks for.
+    pub scopes: Option<Vec<str>> = .None
+    /// The client registered ahead of time, None when looprail registers
+    /// itself.
+    pub client: Option<Client> = .None
+    /// The values of the variables the server takes from looprail's
+    /// environment, by name.
+    pub secrets: Map<str, str> = Map.new()
+}
+
+/// A server's auth.client, resolved.
+@derive(std.Eq)
+pub struct Client {
+    /// The client's id.
+    pub id: str = ""
+    /// The client's secret, empty with none.
+    pub secret: str = ""
+    /// The authorization server auth.client.issuer names, empty with none.
+    pub issuer: str = ""
+}
+
+/// The authorization server the server's auth.client.issuer names, empty
+/// when it names none.
+pub fn Server.issuer(s: Server) -> str {
+    if s.client is .Some(c) { c.issuer.clone() } else { "" }
+}
+
+/// The grant the server's sign-in is kept as: one per url and client, the
+/// first 16 bytes of the SHA-256 of both, in hex.
+pub fn Server.key(s: Server) -> str {
+    let client = if s.client is .Some(c) { c.id.clone() } else { "" }
+    let sum = std.crypto.sha256(std.bytes.of_str("${s.url}\n$client").view_of())
+    std.enc.hex_str(sum[0..16])
+}
+
+/// The scopes the server asks for, empty for those the server asks for.
+fn Server.asked(s: Server) -> Vec<str> {
+    s.scopes.clone() ?? []
+}
+
+/// What resolving a server failed with, as Go's error says it.
+@derive(std.Eq)
+pub struct ResolveError {
+    /// The text.
+    pub text: str
+}
+
+/// Renders each server with auth that a step of f names, with the file's
+/// inputs, derived ones included, and env, which looks up a variable of
+/// looprail's environment. A variable that is not set fails, naming each
+/// one.
+pub fn resolve(f: looprail.spec.File, inputs: Map<str, looprail.spec.tmpl.Value>, env: str -> Option<str>) -> Vec<Server> fails { ResolveError } {
+    let out: Vec<Server> = []
+    let missing: Vec<str> = []
+    for s in f.auth_servers() {
+        let values: Map<str, str> = Map.new()
+        for n in s.env_refs {
+            match env(n) {
+                .Some(v) => values.insert(n.clone(), v),
+                .None => missing.push("$$$n (server ${s.name})"),
+            }
+        }
+        if !missing.is_empty() { continue }
+        out.push(resolve_server_with(s, inputs, values)?)
+    }
+    if !missing.is_empty() { fail not_set(missing) }
+    out
+}
+
+/// Renders one server with auth, as resolve does, with inputs, which may
+/// be empty.
+pub fn resolve_server(s: looprail.spec.MCPServer, inputs: Map<str, looprail.spec.tmpl.Value>, env: str -> Option<str>) -> Server fails { ResolveError } {
+    let values: Map<str, str> = Map.new()
+    let missing: Vec<str> = []
+    for n in s.env_refs {
+        match env(n) {
+            .Some(v) => values.insert(n.clone(), v),
+            .None => missing.push("$$$n (server ${s.name})"),
+        }
+    }
+    if !missing.is_empty() { fail not_set(missing) }
+    resolve_server_with(s, inputs, values)?
+}
+
+/// The failure of the variables missing, which are not set.
+fn not_set(missing: [str]) -> ResolveError {
+    let names: Vec<str> = []
+    for m in missing { names.push(m.clone()) }
+    ResolveError { text: "${std.text.join(names, ", ")} not set in looprail's environment" }
+}
+
+/// What a server's templates may reference: inputs, and env, the values of
+/// the variables it takes.
+struct Scope {
+    inputs: Map<str, looprail.spec.tmpl.Value>
+    env: Map<str, str>
+}
+
+impl looprail.spec.tmpl.Resolver for Scope {
+    fn resolve(r: Self, reference: looprail.spec.tmpl.Ref) -> Option<looprail.spec.tmpl.Value> fails { looprail.spec.rules.Error } {
+        if reference.parts.len() == 2 && reference.parts[0] == "inputs" {
+            return r.inputs.lookup(reference.parts[1])
+        }
+        if reference.parts.len() == 2 && reference.parts[0] == looprail.spec.ENV_NAMESPACE {
+            let .Some(v) = r.env.lookup(reference.parts[1]) else { return .None }
+            return .Some(looprail.spec.tmpl.Value.Str { value: v })
+        }
+        fail looprail.spec.rules.Error.Other("${reference.text()} is no input and no variable")
+    }
+}
+
+/// t rendered as plain text in sc, or the failure at field.
+fn plain(t: looprail.spec.tmpl.Template, sc: Scope, field: str) -> str fails { ResolveError } {
+    let rendered = try t.plain(sc)
+    match move rendered {
+        .Ok(v) => v,
+        .Err(e) => fail ResolveError { text: "$field: ${e.text()}" },
+    }
+}
+
+/// s rendered with inputs and env, the values of the variables it takes.
+fn resolve_server_with(s: looprail.spec.MCPServer, inputs: Map<str, looprail.spec.tmpl.Value>, env: Map<str, str>) -> Server fails { ResolveError } {
+    let sc = Scope { inputs: inputs.clone(), env: env.clone() }
+    let name = looprail.spec.tmpl.quote_name(s.name)
+    let r = Server { name: s.name.clone(), secrets: env.clone() }
+    r.url = plain(s.url_t, sc, "mcp-servers.$name.url")?
+    let header_names: Vec<str> = []
+    for h in s.headers_t.keys_view() { header_names.push(h.clone()) }
+    for h in header_names {
+        let t = s.headers_t.lookup(h) ?? looprail.spec.tmpl.Template { segments: [] }
+        let v = plain(t, sc, "mcp-servers.$name.headers.${looprail.spec.tmpl.quote_name(h)}")?
+        r.headers.insert(h.clone(), v)
+    }
+    if s.auth is .Some(a) {
+        if a.scopes is .Some(scopes) {
+            if !scopes.is_empty() { r.scopes = .Some(scopes.clone()) }
+        }
+        if a.client is .Some(c) {
+            let id = plain(c.id_t, sc, "mcp-servers.$name.auth.client.id")?
+            let secret = plain(c.secret_t, sc, "mcp-servers.$name.auth.client.secret")?
+            r.client = .Some(Client { id, secret, issuer: c.issuer.clone() })
+        }
+    }
+    r
+}
+
+/// Whether a server's address and headers are known before a run's
+/// inputs: they reference no input.
+pub fn is_static(s: looprail.spec.MCPServer) -> bool {
+    for h in s.headers_t.keys_view() {
+        let t = s.headers_t.lookup(h) ?? looprail.spec.tmpl.Template { segments: [] }
+        if refs_inputs(t) { return false }
+    }
+    !refs_inputs(s.url_t)
+}
+
+/// Whether t references an input.
+fn refs_inputs(t: looprail.spec.tmpl.Template) -> bool {
+    for r in t.refs() {
+        if r.parts.len() > 0 && r.parts[0] == "inputs" { return true }
+    }
+    false
+}
+
+/// Whether s's url or client id comes from the inputs.
+fn from_inputs(s: looprail.spec.MCPServer) -> bool {
+    if refs_inputs(s.url_t) { return true }
+    if s.auth is .Some(a) {
+        if a.client is .Some(c) { return refs_inputs(c.id_t) }
+    }
+    false
+}
+
+/// The scopes s's auth asks for.
+fn auth_scopes(s: looprail.spec.MCPServer) -> Vec<str> {
+    if s.auth is .Some(a) { a.scopes.clone() ?? [] } else { [] }
+}
+
+/// Whether store keeps a usable grant that covers s's scopes for its
+/// address and client. One whose address or client comes from the inputs
+/// never counts: each address has a grant of its own, and which one a run
+/// takes only its inputs say. With a variable it takes that is not set,
+/// none counts, and with auth.client.issuer, only one that issuer gave.
+pub fn kept(store: Store, s: looprail.spec.MCPServer, env: str -> Option<str>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let values: Map<str, str> = Map.new()
+    for n in s.env_refs {
+        let .Some(v) = env(n) else { return false }
+        values.insert(n.clone(), v)
+    }
+    if from_inputs(s) { return false }
+    let issuer = ""
+    let srv = Server {}
+    let sc = Scope { inputs: Map.new(), env: values }
+    let .Ok(url) = try plain(s.url_t, sc, "url") else { return false }
+    srv.url = url
+    if s.auth is .Some(a) {
+        if a.client is .Some(c) {
+            issuer = c.issuer.clone()
+            let .Ok(id) = try plain(c.id_t, sc, "id") else { return false }
+            srv.client = .Some(Client { id })
+        }
+    }
+    let .Ok(loaded) = try store.load(srv.key()) else { return false }
+    let .Some(g) = loaded else { return false }
+    g.from(issuer) && g.covers(auth_scopes(s)) && g.usable(std.sys.Clock.wall())
+}
