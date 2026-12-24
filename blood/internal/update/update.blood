@@ -1,0 +1,330 @@
+/// Package update says when a newer looprail release is out. Client.start
+/// records a check in a cache and hands back the request for the caller to
+/// run in the background; Client.cached, Client.notice and the front ends
+/// read only that cache, so nothing here can slow a command, change its exit
+/// code or print anything but the notice. Client.check alone asks at once,
+/// for looprail version --check. It also holds the check's switches. The
+/// guide's Installing looprail page, site/mds/install.md, says what a person
+/// sees.
+///
+/// Go keeps one client in a package variable and asks in a goroutine that
+/// outlives Start. Blood has neither a package variable nor a task that
+/// outlives the function that starts it, so the design is simpler. The
+/// caller holds a Client, an options struct whose fields stand for Go's
+/// SetVersion and the test hooks; start returns a Pending that the caller
+/// runs in a fork of its own, or drops, as a process that exits drops Go's
+/// goroutine. Go's in-process "checking" guard is gone: start writes the
+/// asking entry before it returns, which holds off every other start for a
+/// minute. Blood cannot tell a test binary from looprail, so the endpoint
+/// Go uses outside tests is Client.latest_url, which a test sets to "" to
+/// turn the background check off where Go's test binary does. notice
+/// returns the line to write rather than taking a writer, and the caller
+/// says whether its stream is a terminal, as looprail.feature.terminal
+/// tells.
+///
+/// The request goes through the http.Client the root provides:
+/// looprail.httpclient's Guard over http.Client.Reactor, which verifies TLS
+/// and sends plain HTTP only to this machine. The root must not provide
+/// http.Client.Redirects: the check reads the redirect itself.
+namespace looprail.update
+
+/// The variable whose off, 0 or false turns the checks off, and whose on
+/// turns the release check on over the config file.
+pub const ENV_CHECK: str = "LOOPRAIL_UPDATE_CHECK"
+/// The variable that names the address to ask in place of LATEST_URL.
+pub const ENV_URL: str = "LOOPRAIL_UPDATE_URL"
+/// The variable whose 1 or true turns the checks off.
+pub const ENV_DO_NOT_TRACK: str = "DO_NOT_TRACK"
+
+/// Redirects to the latest release, whose tag its Location names. It needs
+/// no token and has no API rate limit.
+pub const LATEST_URL: str = "https://github.com/SkyG-Org/LoopRail/releases/latest"
+
+/// Installs the latest release.
+pub const INSTALL_COMMAND: str = "curl -fsSL https://looprails.io/install.sh | sh"
+
+const RELEASE_PATH: str = "/skyg-org/looprail/releases/tag/"
+const TAG_URL: str = "https://github.com/SkyG-Org/LoopRail/releases/tag/"
+const TAG_PREFIX: str = "looprail-"
+const USER_AGENT: str = "looprail-update-check"
+/// How much of an answer's body the check reads, and drops.
+const BODY_LIMIT: u64 = 65536
+
+/// How this build compares with the latest release the cache or a check
+/// knows.
+pub struct Status {
+    /// This build's version.
+    pub version: str
+    /// The latest release, such as 2026.12.3, empty when unknown.
+    pub latest: str = ""
+    /// Whether the build is dated before latest.
+    pub outdated: bool = false
+}
+
+/// The Status of a build of version against the release latest.
+fn status_of(version: str, latest: str) -> Status {
+    let s = Status { version: version.clone() }
+    let .Some(built) = build_date(version) else { return s }
+    let .Some(newest) = parse_date(latest) else { return s }
+    s.latest = latest.clone()
+    s.outdated = built.before(newest)
+    s
+}
+
+/// The latest release's page, empty when it is unknown.
+pub fn Status.url(s: Status) -> str {
+    if s.latest.is_empty() { "" } else { release_url(s.latest) }
+}
+
+/// The notice for an outdated build, one line naming both versions, the
+/// release and how to install it, and empty otherwise.
+pub fn Status.text(s: Status) -> str {
+    if !s.outdated { return "" }
+    "looprail ${s.latest} is out, and this is ${s.version}. Install it with $INSTALL_COMMAND, or however you installed it: ${s.url()}"
+}
+
+/// Why a check found no latest release, in Go's words where looprail
+/// chooses them, and pkg/http's where the request failed.
+pub struct Error {
+    /// The error's text.
+    pub text: str
+}
+
+/// The error's text.
+pub fn Error.text(e: Error) -> str { e.text.clone() }
+
+/// The variables the check reads, read once: Blood cannot change its own
+/// environment, so reading them at each call, as Go does, reads the same.
+pub struct Vars {
+    /// LOOPRAIL_UPDATE_CHECK.
+    pub check: str = ""
+    /// LOOPRAIL_UPDATE_URL.
+    pub url: str = ""
+    /// DO_NOT_TRACK.
+    pub do_not_track: str = ""
+    /// HOME, where Go's os.UserHomeDir finds the home folder.
+    pub home: str = ""
+}
+
+/// The variables the check reads, from the environment.
+pub fn vars() -> Vars needs { std.sys.Env } {
+    Vars { check: env(ENV_CHECK), url: env(ENV_URL), do_not_track: env(ENV_DO_NOT_TRACK), home: env("HOME") }
+}
+
+/// One process's check: Go's client and its package variable, as options.
+pub struct Client {
+    /// This build's version, as Go's SetVersion sets it.
+    pub version: str = "dev"
+    /// The variables the check reads, as vars() gives them.
+    pub vars: Vars = Vars {}
+    /// The home folder, or none for vars.home.
+    pub home: Option<str> = .None
+    /// The time, in nanoseconds since 1970, or none for the clock's.
+    pub now_ns: Option<i64> = .None
+    /// How long a request may take, as Go's http.Client.Timeout.
+    pub timeout_ms: u64 = 2000
+    /// The address the background check asks when LOOPRAIL_UPDATE_URL is
+    /// empty; "" turns it off, as Go's testing.Testing does.
+    pub latest_url: str = LATEST_URL
+}
+
+/// A check start recorded and has not run: the folder of its cache and the
+/// address to ask.
+pub struct Pending {
+    dir: str
+    endpoint: str
+}
+
+/// The time the client reads.
+fn Client.now(c: Client) -> i64 needs { std.sys.Clock } { c.now_ns ?? std.time.wall_ns() }
+
+/// The variable name, "" when it is not set.
+fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// Whether the variables getenv reads turn the checks off:
+/// LOOPRAIL_UPDATE_CHECK=off, 0 or false, or DO_NOT_TRACK=1 or true. They
+/// turn off the install check too, which unlike the release check runs in
+/// every build.
+pub fn switched_off(getenv: (str) -> str) -> bool {
+    looprail.feature.env_off(getenv(ENV_CHECK)) || looprail.feature.do_not_track(getenv(ENV_DO_NOT_TRACK))
+}
+
+/// The variable name of vars.
+fn Vars.get(v: Vars, name: str) -> str {
+    if name == ENV_CHECK { return v.check.clone() }
+    if name == ENV_URL { return v.url.clone() }
+    if name == ENV_DO_NOT_TRACK { return v.do_not_track.clone() }
+    if name == "HOME" { return v.home.clone() }
+    ""
+}
+
+/// The home folder the client reads.
+fn Client.home_dir(c: Client) -> str {
+    if c.home is .Some(h) { h.clone() } else { c.vars.home.clone() }
+}
+
+/// The folder that holds the cache, ~/.looprail/update, or none for a home
+/// that cannot hold it.
+fn Client.dir(c: Client) -> Option<str> needs { std.os.Libc } {
+    let home = c.home_dir()
+    if home.is_empty() { return .None }
+    let .Ok(st) = try std.os.stat_bytes(std.bytes.of_str(home)) else { return .None }
+    if std.sys.stat_mode(st) & 0o170000 != 0o040000 { return .None }
+    .Some(std.path.join(std.path.join(home, ".looprail"), "update"))
+}
+
+/// The cache's folder and the address to ask, or none when a switch turns
+/// the background check off.
+fn Client.enabled(c: Client) -> Option<Pending> needs { std.sys.Fs, std.os.Libc } {
+    let check = c.vars.check.clone()
+    if !release(c.version) || (switched_off { name => c.vars.get(name) }) { return .None }
+    let .Some(dir) = c.dir() else { return .None }
+    let (on, set) = userconfig_parse_bool(check)
+    if !set || !on {
+        // The config file's update.check, under the variable; one that
+        // cannot be used keeps the check off.
+        let loaded = try userconfig_load(c.home_dir())
+        let .Ok(f) = loaded else { return .None }
+        if f.bool("update.check") is .Some(false) { return .None }
+    }
+    let endpoint = c.vars.url.clone()
+    if endpoint.is_empty() {
+        if c.latest_url.is_empty() { return .None }
+        endpoint = c.latest_url.clone()
+    }
+    .Some(Pending { dir, endpoint })
+}
+
+/// Records the check as asking before it asks, so the runs that start
+/// while it waits do not ask too, and returns the request for the caller to
+/// run with Client.run, when the check is on and the cache is stale. The
+/// answer or the failure replaces the entry. A quick command such as
+/// install can exit before either comes; its entry then holds off the next
+/// runs for only a minute, so a person who runs only quick commands still
+/// gets an answer. A home it cannot write to asks nothing, as no answer
+/// could be kept. It drops every failure.
+pub fn Client.start(c: Client) -> Option<Pending> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let .Some(p) = c.enabled() else { return .None }
+    let prev = read_cache(p.dir)
+    let now = c.now()
+    if prev.fresh(now) { return .None }
+    if !write_cache(p.dir, CacheEntry { checked: .Some(now), asking: true, latest: prev.latest.clone() }) { return .None }
+    .Some(p)
+}
+
+/// Runs the request start recorded, and drops its failure.
+pub fn Client.run(c: Client, p: Pending) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = c.ask(.Some(p.dir.clone()), p.endpoint)
+}
+
+/// Asks endpoint for the latest release, and replaces the cache with the
+/// answer. A failure keeps the latest release the cache knew. With no dir,
+/// for a home it cannot use, it reads and writes no cache.
+fn Client.ask(c: Client, dir: Option<str>, endpoint: str) -> Result<str, Error> needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let latest = c.fetch(endpoint)
+    let .Some(d) = dir else { return latest }
+    let entry = CacheEntry { checked: .Some(c.now()) }
+    match latest {
+        .Ok(l) => {
+            entry.ok = true
+            entry.latest = l.clone()
+        },
+        .Err(_) => entry.latest = read_cache(d).latest,
+    }
+    let _ = write_cache(d, entry)
+    latest
+}
+
+/// The text Go's %q gives s, as std.text quotes it.
+fn quoted(s: str) -> str {
+    let out = ""
+    std.text.push_quoted(mut out, s)
+    out
+}
+
+/// Asks endpoint and reads the release its redirect names.
+fn Client.fetch(c: Client, endpoint: str) -> Result<str, Error> needs { http.Client } {
+    let built = try http.ClientRequest.get(endpoint).with_header("User-Agent", USER_AGENT)
+    let .Ok(req) = built else { return .Err(Error { text: "Get ${quoted(endpoint)}: invalid User-Agent" }) }
+    req.timeout = http.ClientTimeout { connect_ms: c.timeout_ms, headers_ms: c.timeout_ms, total_ms: c.timeout_ms, idle_ms: c.timeout_ms }
+    req.max_response_bytes = BODY_LIMIT
+    let opened = try http.Client.open(req)
+    let (status, headers, body) = match move opened {
+        .Ok(r) => r.into_parts(),
+        .Err(e) => return .Err(Error { text: "Get ${quoted(endpoint)}: ${cause(e)}" }),
+    }
+    // The body is read and dropped, at most BODY_LIMIT of it, so the
+    // connection ends cleanly.
+    let read: u64 = 0
+    loop {
+        if read >= BODY_LIMIT { break }
+        let chunk = try http.Client.read_body(mut body, BODY_LIMIT - read)
+        match move chunk {
+            .Ok(part) => {
+                read += part.data.len()
+                if part.done { break }
+            },
+            .Err(_) => break,
+        }
+    }
+    http.Client.close_body_quiet(move body)
+    if status < 300 || status > 399 {
+        return .Err(Error { text: "$endpoint answered $status ${http.reason(status)}, not a redirect to the latest release" })
+    }
+    // Go reads a Location's bytes as they are. A byte that is no UTF-8 can
+    // only be where Go's answer does not depend on it, so it reads as U+FFFD.
+    let location = if headers.get_bytes("Location") is .Some(raw) { std.text.from_utf8_lossy(raw) } else { "" }
+    let .Some(latest) = latest_of(location) else {
+        return .Err(Error { text: "$endpoint redirected to ${quoted(location)}, not a looprail release of SkyG-Org/LoopRail" })
+    }
+    .Ok(latest)
+}
+
+/// What pkg/http says of a failure, after the method and URL it names.
+fn cause(e: http.ClientError) -> str {
+    let text = e.describe()
+    match e {
+        .Request { method, url, .. } | .Response { method, url, .. } => {
+            let prefix = "${http.method_name(method)} $url: "
+            if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text }
+        },
+    }
+}
+
+/// What the cache knows, with latest empty when the check is off or the
+/// cache has no answer.
+pub fn Client.cached(c: Client) -> Status needs { std.sys.Fs, std.os.Libc } {
+    let .Some(p) = c.enabled() else { return Status { version: c.version.clone() } }
+    status_of(c.version, read_cache(p.dir).latest)
+}
+
+/// Asks for the latest release at once, whatever the switches and the
+/// cache say, and keeps the answer in the cache. A build that is no release
+/// returns its Status with no error and asks nothing.
+pub fn Client.check(c: Client) -> Status needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, http.Client } fails { Error } {
+    if !release(c.version) { return Status { version: c.version.clone() } }
+    let endpoint = c.vars.url.clone()
+    if endpoint.is_empty() { endpoint = LATEST_URL }
+    let asked = c.ask(c.dir(), endpoint)
+    match asked {
+        .Ok(latest) => status_of(c.version, latest),
+        .Err(e) => fail e,
+    }
+}
+
+/// The notice to write, at most once a day, when the cache says this build
+/// is outdated and the stream it goes to is a terminal; "" otherwise. It
+/// marks the notice as shown before it returns it, so a home it cannot
+/// write to never shows it on every run.
+pub fn Client.notice(c: Client, terminal: bool) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    if !terminal { return "" }
+    let s = c.cached()
+    if !s.outdated { return "" }
+    let .Some(dir) = c.dir() else { return "" }
+    let now = c.now()
+    if read_shown(dir) is .Some(shown) {
+        if now - shown >= 0 && now - shown < NOTICE_EVERY_NS { return "" }
+    }
+    if !write_shown(dir, now) { return "" }
+    "looprail: ${s.text()}\n"
+}

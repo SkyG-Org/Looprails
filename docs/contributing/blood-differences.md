@@ -46,6 +46,28 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - Markdown is read by Blood's `md`, and `internal/mdx` renders its events as `lrinfo.MD` does, with `anchor.slug`'s heading ids. [Blood's Markdown beside Go's](blood-markdown.md) lists what a reader sees otherwise, and the code that stays ours.
 - MCP is `internal/agent/mcp`, on the JSON-RPC connection `internal/agent/rpc` that ACP shares, in place of go-sdk. A session is a loop its caller runs. [The MCP layer in Blood](blood-mcp.md) lists what it covers of go-sdk and each difference.
 
+### The temp folders and the update check
+
+[The temp folders and the update check in Blood](blood-run-files.md) says which files each leaves, how both builds read them, and what code is ours. What differs:
+
+- `tmpdirs`' `Set.none()` stands for Go's nil `*Set`, and `open` takes it as a top run's parent. A folder's eviction holds a `flock` on the folder, where Go holds a `sync.Mutex`, so it also keeps out another process. Go's test swaps `measure`, and Blood's passes a watch to `check_watched`.
+- `tmpdirs` opens a folder and each path inside it without following any symlink, where Go's `os.OpenRoot` follows a link in the folder's place and `os.Root` one that stays inside. Neither walk lists a file through a link, so the two differ only when a step swaps a folder for a link while eviction runs: Blood leaves that folder's files to the next check.
+- `tmpdirs` makes a folder writable through `fchmod` of the opened folder, as `std.os` binds no `chmod` by path. A folder it cannot read, such as one of mode `0300`, keeps its mode, and its files stay, where Go reaches them.
+- `tmpdirs` and `update`'s config check compare an owner with the effective user, where Go compares the real one. They differ only in a set-uid program.
+- A removal that fails names the run's folder, where Go names the entry that failed. Each errno reads as the C library's text with a lower case start.
+- `tmpdirs`' test of a killed run lets go of its lock's descriptor, as the kernel does for a dead process. Go runs its own test binary as the run and kills it, and Blood cannot tell a test binary from looprail.
+- `update` keeps no package variable. The caller holds a `Client`, whose fields stand for Go's `SetVersion`, its test hooks and the variables `vars()` reads once. `start` returns a `Pending` for the caller to run in a fork, and `notice` returns the line to write.
+- `update`'s `Client.latest_url` is the address Go uses outside tests. A test sets it to `""`, which turns the background check off as Go's test binary does.
+- `update` drops Go's in-process `checking` guard. `start` writes the asking entry before it returns, which holds off every other start for a minute.
+- `update` asks through `pkg/http`, which reads no proxy variable and dials IPv4 alone, where Go's transport honours `HTTPS_PROXY`. `pkg/http` sends `User-Agent: blood` before `looprail-update-check`.
+- A failed request reads `Get "<url>": ` and `pkg/http`'s cause. A Location in an error is quoted by `std.text.push_quoted`, not Go's `%q`.
+- `update` reads a time with `std.time`, which takes a lower case `t` or `z` and refuses a one-digit hour, a `+24:00` offset and a year outside 1678 to 2261, each the other way from Go. Of 1,000 generated times, 12 differ, all of those kinds. Neither build writes any of them.
+- A `latest.json` member must match its name's case, and `"ok": null` empties the entry, where Go folds case and leaves `ok` false.
+- `update`'s config check is a surface of `userconfig`, which reads `[update] check` alone. A file with any other table or key turns the check off, as Go does for a file its `Load` refuses, but Go keeps the check on for a file whose other settings it takes.
+- `update` reads `latest.json`, `notice` and the config file only as a regular file it opened, of at most 1 MiB, 1 MiB and 16 MiB. A FIFO in a file's place cannot hang a command, where Go's `os.ReadFile` of the cache waits on one.
+- Go's tests time `start` against a server that never answers, and keep the first run's request waiting. Blood's `start` sends nothing, so its tests assert what it recorded, and leave the first request unsent, as a process that exits leaves it.
+- Of 2,000 generated sizes, 2,000 versions and 1,500 Locations, `parse_size`, `release` and `latest_of` give Go's answer for each.
+
 ### System One
 
 - `systemone.Transport` supplies a single POST, and `HttpClient` sends it through `looprail.httpclient`, Blood's `pkg/http` client with its unaudited TLS, which the owner chose on 2026-12-24. Plain HTTP goes to this machine alone. [HTTP in Blood](blood-http.md) lists what that client lacks beside Go's, such as proxies and IPv6.

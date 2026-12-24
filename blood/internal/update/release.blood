@@ -1,0 +1,164 @@
+namespace looprail.update
+
+// Which version is a release, and which Location names one. These are
+// looprail's own decisions, so they are held to Go's case by case. A
+// Location is read as Go's net/url reads it, by hand: std.url resolves dot
+// segments, keeps percent escapes in the path and splits off the port,
+// each of which would let through a Location Go refuses or the reverse.
+
+/// A release's date, from YYYY.M.D.
+@derive(Copy)
+struct Date { year: i64, month: i64, day: i64 }
+
+/// Whether a is before b.
+fn Date.before(a: Date, b: Date) -> bool {
+    if a.year != b.year { return a.year < b.year }
+    if a.month != b.month { return a.month < b.month }
+    a.day < b.day
+}
+
+/// Whether b is an ASCII digit.
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The number of the ASCII digits s[from..to].
+priv fn number(s: str, from: u64, to: u64) -> i64 {
+    let n: i64 = 0
+    for i in from..to { n = n * 10 + (s.byte(i) - '0').to_i64() }
+    n
+}
+
+/// Reads YYYY.M.D as integers, so 2026.9.30 is before 2026.12.2, as Go
+/// matches ^(\d{4})\.(\d{1,2})\.(\d{1,2})$ with ASCII digits.
+fn parse_date(s: str) -> Option<Date> {
+    if s.len() < 8 || s.len() > 10 { return .None }
+    for i in 0..4u64 { if !digit(s.byte(i)) { return .None } }
+    if s.byte(4) != '.' { return .None }
+    let at: u64 = 5
+    while at < s.len() && digit(s.byte(at)) { at += 1 }
+    let month_end = at
+    if month_end == 5 || month_end > 7 || month_end >= s.len() || s.byte(month_end) != '.' { return .None }
+    at = month_end + 1
+    while at < s.len() && digit(s.byte(at)) { at += 1 }
+    if at != s.len() || at == month_end + 1 || at - month_end - 1 > 2 { return .None }
+    let d = Date { year: number(s, 0, 4), month: number(s, 5, month_end), day: number(s, month_end + 1, s.len()) }
+    if d.month < 1 || d.month > 12 || d.day < 1 || d.day > 31 { return .None }
+    .Some(d)
+}
+
+/// The date of a release build's version, such as 2026.12.2+e67c989. dev, a
+/// -dev pre-release and a -dirty tree are no release.
+fn build_date(version: str) -> Option<Date> {
+    if !looprail.feature.release(version) { return .None }
+    let v = trim_space(version)
+    let core: str = if (try v.find("+")) is .Ok(plus) { v[..plus].clone() } else { v.clone() }
+    parse_date(core)
+}
+
+/// Whether version is a release build's, the only kind the check compares.
+pub fn release(version: str) -> bool { build_date(version).is_some() }
+
+/// The page of the release of version latest, such as 2026.12.3.
+pub fn release_url(latest: str) -> str { "$TAG_URL$TAG_PREFIX$latest" }
+
+/// The value of the hexadecimal digit b, or 16 for none.
+priv fn unhex(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { return b - '0' }
+    if b >= 'a' && b <= 'f' { return b - 'a' + 10 }
+    if b >= 'A' && b <= 'F' { return b - 'A' + 10 }
+    16
+}
+
+/// s with each %XX decoded, as Go's url.unescape decodes a path, or none
+/// for a % not followed by two hexadecimal digits.
+fn unescape(s: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '%' {
+            if i + 2 >= s.len() { return .None }
+            let hi = unhex(s.byte(i + 1))
+            let lo = unhex(s.byte(i + 2))
+            if hi > 15 || lo > 15 { return .None }
+            out.push(hi * 16 + lo)
+            i += 3
+        } else {
+            out.push(b)
+            i += 1
+        }
+    }
+    .Some(out)
+}
+
+/// Whether s holds only what Go's url.validUserinfo takes.
+priv fn valid_userinfo(s: str) -> bool {
+    for b in std.bytes.of_str(s) {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || digit(b) { continue }
+        if b >= 128 { return false }
+        let ok = match b {
+            '-' | '.' | '_' | ':' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=' | '%' | '@' => true,
+            _ => false,
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Whether s starts with prefix, an ASCII lower case text, in any case.
+priv fn has_prefix_fold(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        if std.text.ascii_lower(s.byte(i)) != prefix.byte(i) { return false }
+    }
+    true
+}
+
+/// The version of the release a Location names: only a looprail-YYYY.M.D
+/// tag of this repository on GitHub. It reads the Location as Go's
+/// url.Parse does, and refuses what that refuses: a control byte, a bad
+/// percent escape, a bad userinfo.
+fn latest_of(location: str) -> Option<str> {
+    for b in std.bytes.of_str(location) {
+        if b < 0x20 || b == 0x7f { return .None }
+    }
+    let hash = try location.find("#")
+    let (rest0, fragment) = match hash {
+        .Ok(at) => (location[..at].clone(), location[at + 1..].clone()),
+        .Err(_) => (location.clone(), ""),
+    }
+    if unescape(fragment).is_none() { return .None }
+    // Go lower-cases the scheme it reads, which must be https.
+    // Byte by byte: a Location may hold a character across byte 6.
+    if !has_prefix_fold(rest0, "https:") { return .None }
+    let rest = rest0[6..].clone()
+    if (try rest.find("?")) is .Ok(q) { rest = rest[..q].clone() }
+    if !rest.starts_with("//") { return .None }
+    let after = rest[2..].clone()
+    let found = try after.find("/")
+    let slash = match found {
+        .Ok(at) => at,
+        .Err(_) => after.len(),
+    }
+    let authority = after[..slash].clone()
+    let raw_path = after[slash..].clone()
+    let host = authority.clone()
+    let at = authority.len()
+    while at > 0 && authority.byte(at - 1) != '@' { at -= 1 }
+    if at > 0 {
+        let userinfo = authority[..at - 1].clone()
+        if !valid_userinfo(userinfo) || unescape(userinfo).is_none() { return .None }
+        host = authority[at..].clone()
+    }
+    if !std.text.eq_ignore_ascii_case(host, "github.com") { return .None }
+    let .Some(path) = unescape(raw_path) else { return .None }
+    let prefix = std.bytes.of_str(RELEASE_PATH)
+    if path.len() <= prefix.len() { return .None }
+    for i in 0..prefix.len() {
+        if std.text.ascii_lower(path[i]) != prefix[i] { return .None }
+    }
+    let .Ok(tag) = try std.text.from_utf8_slice(path.view_of()[prefix.len()..]) else { return .None }
+    if !tag.starts_with(TAG_PREFIX) { return .None }
+    let latest = tag[TAG_PREFIX.len()..].clone()
+    if parse_date(latest).is_none() { return .None }
+    .Some(latest)
+}
