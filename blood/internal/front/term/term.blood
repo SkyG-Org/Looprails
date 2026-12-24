@@ -1,0 +1,143 @@
+/// The terminal text helpers: the step table, the compact line, the
+/// operator's response as lines, and the painting and layout they share
+/// with the terminal front end. The painting is the output package's,
+/// looprail.front.ui: its palette and its escapes. It is the text of
+/// looprail watch and the TUI's shared helpers, draws looprail.front.model
+/// steps, and uses nothing under run/ but looprail.run.logs, as Go's package
+/// imports them: front/live, front/model, front/ui, protocol/events, run/logs
+/// and text.
+///
+/// It reads nothing from a terminal and never sets one raw: is_terminal
+/// only asks whether a file descriptor is one.
+///
+/// Where Go differs, and what a caller does instead:
+/// - Go's *ui.Out is nil for plain: here a ui.Out that does not colour,
+///   ui.Out {}, is.
+/// - Go's Painter returns a function; painter returns a Painter, whose
+///   paint is that function, as no closure is stored.
+/// - Go's steps are []*model.Step: here a Vec of views of the run's steps,
+///   steps_of's, or of steps a caller holds.
+/// - Go's Marks and StateSymbols are maps: mark_of and state_symbol look a
+///   status up in them.
+/// - A step's times are the RFC 3339 texts its events carry: one std cannot
+///   read, outside the years 1678 to 2261, shows as not started, "-".
+/// - value_text writes a value that is no string with std.json: an object's
+///   members in the order the value holds them, and HTML characters as they
+///   are, where Go's json.Marshal sorts the members and escapes HTML.
+/// - record_line writes a record's time in the local zone std.time.local
+///   reads, and in UTC when it cannot read one; Go's reads TZ as its time
+///   package does.
+namespace looprail.front.term
+
+/// How many characters cut keeps of a line, before its ellipsis.
+pub const LINE_WIDTH: u64 = 160
+
+/// Whether the file descriptor fd is a terminal: whether it has a
+/// terminal's settings. A character device that is no terminal, as
+/// /dev/null, is not one.
+pub fn is_terminal(fd: i32) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.is_tty(fd)
+}
+
+/// The two-character mark of a step status, a passed step's the plain form
+/// of the output package's PASS, as Go's Marks holds it: "" for a status it
+/// holds none of.
+pub fn mark_of(status: str) -> str {
+    if status == looprail.front.model.PENDING { return "  " }
+    if status == looprail.front.model.RUNNING { return ".." }
+    if status == looprail.front.model.PASSED { return looprail.front.ui.PASS.plain.clone() }
+    if status == looprail.front.model.FAILED { return "!!" }
+    if status == looprail.front.model.SKIPPED { return "--" }
+    if status == looprail.front.model.WAITING { return "~~" }
+    ""
+}
+
+/// The output package's symbol of a step status, whose emoji takes the two
+/// cells of its mark, as Go's StateSymbols holds it: None for a status it
+/// holds none of.
+pub fn state_symbol(status: str) -> Option<looprail.front.ui.Symbol> {
+    if status == looprail.front.model.PENDING { return .Some(looprail.front.ui.NOT_STARTED) }
+    if status == looprail.front.model.RUNNING { return .Some(looprail.front.ui.RUNNING) }
+    if status == looprail.front.model.PASSED { return .Some(looprail.front.ui.PASS) }
+    if status == looprail.front.model.FAILED { return .Some(looprail.front.ui.FAIL) }
+    if status == looprail.front.model.SKIPPED { return .Some(looprail.front.ui.SKIP) }
+    if status == looprail.front.model.WAITING { return .Some(looprail.front.ui.ON_HOLD) }
+    if status == looprail.front.model.ASKING { return .Some(looprail.front.ui.NEEDS) }
+    .None
+}
+
+/// The mark of a step status: its emoji with emoji, else its two-character
+/// mark, two spaces for a status with neither.
+pub fn mark(status: str, emoji: bool) -> str {
+    if emoji {
+        if state_symbol(status) is .Some(s) {
+            return s.emoji.clone()
+        }
+    }
+    let m = mark_of(status)
+    if m != "" || status == looprail.front.model.PENDING {
+        return m
+    }
+    "  "
+}
+
+/// A step's name with its loop, items, accepted, limited and failover
+/// notes, without the error of a failed step.
+fn step_label(s: looprail.front.model.Step) -> str {
+    let line = s.name.clone()
+    if s.loops > 1 {
+        line.push("  loop ${s.loops}")
+    }
+    if !s.items.is_empty() {
+        let done: u64 = 0
+        for it in s.items {
+            if it.status == looprail.front.model.PASSED || it.status == looprail.front.model.SKIPPED {
+                done += 1
+            }
+        }
+        line.push("  $done/${s.items.len()} items")
+    }
+    if s.accepted ?? false {
+        line.push("  accepted")
+    }
+    if s.outcome == looprail.front.model.OUTCOME_LIMITED || s.outcome == looprail.front.model.OUTCOME_REJECTED {
+        line.push("  ${s.outcome}")
+    }
+    if s.failover != "" {
+        line.push("  failover ${s.failover}")
+    }
+    line
+}
+
+/// s on one line, cut to LINE_WIDTH characters and an ellipsis.
+pub fn cut(s: str) -> str {
+    looprail.text.clip_hard(clean(s), LINE_WIDTH + 1)
+}
+
+/// Text with each of its lines cleaned as clean cleans s: it keeps its
+/// newlines and draws no escape.
+pub fn clean_lines(s: str) -> str {
+    let lines: Vec<str> = []
+    for l in s.split("\n") {
+        lines.push(clean(l))
+    }
+    std.text.join(lines, "\n")
+}
+
+/// s with tabs and newlines turned into spaces and other control characters
+/// dropped, the escape among them, as Go's unicode.IsControl finds them: C0,
+/// DEL and C1. Text an agent wrote stays on one line and cannot move the
+/// cursor or repaint the terminal.
+pub fn clean(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == 0x09 || c == 0x0A {
+            out.push(" ")
+        } else if looprail.gostd.is_control(c) {
+            continue
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}

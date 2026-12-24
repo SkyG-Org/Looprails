@@ -146,7 +146,7 @@ test "trim_space and fields find white space as Go's unicode.IsSpace does" {
 test "elapsed says how long something ran" {
     let start = std.time.Timestamp { ns: 1_767_323_045 * SECOND }
     let zero = std.time.Timestamp { ns: 0 }
-    let cases = [
+    let cases: Vec<Span> = [
         Span { start: .None, end: .None, now: start, want: "-" },
         Span { start: .Some(start), end: after(start, 12 * SECOND), now: zero, want: "12s" },
         Span { start: .Some(start), end: after(start, 400_000_000), now: zero, want: "0s" },
@@ -155,6 +155,15 @@ test "elapsed says how long something ran" {
         Span { start: .Some(start), end: .None, now: std.time.Timestamp { ns: start.ns + 42 * SECOND }, want: "42s" },
         Span { start: .Some(start), end: after(start, -60 * SECOND), now: zero, want: "0s" },
     ]
+    // Times further apart than a duration holds saturate, as Go's Sub and
+    // Round do, where a plain difference would trap.
+    let first = std.time.Timestamp { ns: std.i64.MIN }
+    let last = std.time.Timestamp { ns: std.i64.MAX }
+    let near = std.time.Timestamp { ns: std.i64.MAX - 400_000_000 }
+    cases.push(Span { start: .Some(first), end: .Some(last), now: zero, want: "2562047h47m" })
+    cases.push(Span { start: .Some(last), end: .Some(first), now: zero, want: "0s" })
+    cases.push(Span { start: .Some(first), end: .None, now: near, want: "2562047h47m" })
+    cases.push(Span { start: .Some(zero), end: .Some(last), now: zero, want: "2562047h47m" })
     for c in cases {
         assert elapsed(c.start, c.end, c.now) == c.want
     }

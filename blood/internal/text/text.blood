@@ -127,8 +127,10 @@ const ZERO: std.text.Char = '0'
 pub fn elapsed(start: Option<std.time.Timestamp>, end: Option<std.time.Timestamp>, now: std.time.Timestamp) -> str {
     let .Some(from) = start else { return "-" }
     let to = end ?? now
-    let ns = to.ns - from.ns
-    let secs = if ns <= 0 { 0 } else { (ns + NS_PER_SECOND / 2) / NS_PER_SECOND }
+    // Go's time.Sub saturates, and its Duration.Round saturates too, so
+    // times centuries apart give the largest duration, not a trap.
+    let ns = looprail.gostd.duration_round(std.num.max(to.ns.saturating_sub(from.ns), 0), NS_PER_SECOND)
+    let secs = ns / NS_PER_SECOND
     let out: str = ""
     if secs >= 3600 {
         std.text.push_i64(mut out, secs / 3600)

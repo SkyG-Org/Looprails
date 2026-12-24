@@ -214,7 +214,7 @@ pub fn Wait.left(w: Wait, now: std.time.Timestamp) -> Option<i64> {
 /// included, zero when the event said not since when.
 pub fn Wait.waited(w: Wait, now: std.time.Timestamp) -> i64 {
     let .Some(since) = w.since else { return 0 }
-    std.num.max(sub_sat(now.ns, ns_of(since)), 0)
+    std.num.max(now.ns.saturating_sub(ns_of(since)), 0)
 }
 
 /// What a front end says of the wait at now, besides its description, its
@@ -331,7 +331,7 @@ priv fn ints(ns: Vec<i64>) -> str {
 
 /// d, in nanoseconds, as a person reads a wait's times: 45s, 12m, 1h05m.
 pub fn wait_time(d: i64) -> str {
-    let r = round_second(d)
+    let r = looprail.gostd.duration_round(d, SECOND)
     if r < MINUTE {
         return "${r / SECOND}s"
     }
@@ -341,29 +341,6 @@ pub fn wait_time(d: i64) -> str {
     let m = (r / MINUTE) % 60
     let pad = if m < 10 { "0" } else { "" }
     "${r / HOUR}h$pad${m}m"
-}
-
-/// d rounded to the second, halves away from zero, as Go's Duration.Round
-/// does, saturating at the bounds.
-priv fn round_second(d: i64) -> i64 {
-    let r = d % SECOND
-    if d < 0 {
-        let neg = 0 - r
-        if neg + neg < SECOND {
-            return d + neg
-        }
-        if d >= MIN_DURATION + SECOND - neg {
-            return d - SECOND + neg
-        }
-        return MIN_DURATION
-    }
-    if r + r < SECOND {
-        return d - r
-    }
-    if d <= MAX_DURATION - (SECOND - r) {
-        return d + SECOND - r
-    }
-    MAX_DURATION
 }
 
 /// n of one, or of many.

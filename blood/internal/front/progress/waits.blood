@@ -1,0 +1,302 @@
+namespace looprail.front.progress
+
+/// How soon after a reader began following a run an event still counts as
+/// part of the replay of what the run wrote before: a span that opened and
+/// closed in it was not seen happen.
+priv const REPLAY_BURST: i64 = 2 * SECOND
+
+/// How long before the reader began following the run something may start
+/// and still count as seen: a page starts just before its run.
+priv const LATE_SLACK: i64 = 5 * SECOND
+
+/// How long one question waited for a person, or, when wait is set, how
+/// long one wait step waited on its condition (LRP-0041): to is None while
+/// it is open.
+pub struct Span {
+    /// The question's or the wait's id.
+    pub id: str
+    /// The step it is about.
+    pub step: str = ""
+    /// When it opened.
+    pub from: std.time.Timestamp
+    /// When it closed, None while it is open.
+    pub to: Option<std.time.Timestamp> = .None
+    /// Says it is a wait step's wait, not a question.
+    pub wait: bool = false
+}
+
+/// When an item of a for_each step that runs no looprail settled: its
+/// step's loop path, as loop_of names it, and its index from 0. The loop
+/// path tells apart the runs of a step in two loops of a looprail step
+/// above it, which share the step's name in the events.
+pub struct Settle {
+    /// The step's loop path.
+    pub r#loop: str
+    /// The item, from 0.
+    pub item: i64
+    /// When it settled.
+    pub at: std.time.Timestamp
+}
+
+/// A span as Waits keeps it: its times in nanoseconds, to ZERO while it is
+/// open.
+priv struct Kept {
+    id: str
+    step: str
+    from: i64
+    to: i64
+    wait: bool
+}
+
+/// What no event times: when each question and each wait step's wait
+/// opened and closed, when each item of a for_each step that runs no
+/// looprail settled, and when the run ended. A reader that follows the run
+/// live fills it with observe; a reader of a run folder builds it with
+/// recorded. Go's is not safe for concurrent use; this one is a plain value,
+/// and .clone() is Go's Clone.
+pub struct Waits {
+    /// When the reader began following the run, ZERO for a record.
+    since: i64
+    spans: Vec<Kept> = []
+    /// The open spans, by id and step, as id\x00step.
+    open: Map<str, u64> = Map.new<str, u64>()
+    /// When each item was first seen settled, by its key, as loop#item, loop
+    /// as loop_of names its step.
+    items: Map<str, i64> = Map.new<str, i64>()
+    /// When the run ended, ZERO while it goes.
+    ended: i64 = ZERO
+}
+
+/// Waits that start watching at now. Go's New takes a nil Waits as these.
+pub fn new_waits(now: std.time.Timestamp) -> Waits {
+    Waits { since: now.ns }
+}
+
+/// The waits of a run whose record holds it from its start: the spans of
+/// its questions and waits, when its items settled, and when it ended, None
+/// while it goes. A span still open has no to.
+pub fn recorded(spans: Vec<Span>, settles: Vec<Settle>, ended: Option<std.time.Timestamp>) -> Waits {
+    let w = Waits { since: ZERO, ended: ns_or_zero(ended) }
+    for s in spans {
+        let to = ns_or_zero(s.to)
+        if to == ZERO {
+            w.open.insert(span_key(s.id, s.step), w.spans.len())
+        }
+        w.spans.push(Kept { id: s.id.clone(), step: s.step.clone(), from: s.from.ns, to, wait: s.wait })
+    }
+    for s in settles {
+        w.items.insert(item_key(s.r#loop, s.item), s.at.ns)
+    }
+    w
+}
+
+/// The key of a span, by its id and step.
+priv fn span_key(id: str, step: str) -> str {
+    "$id\u{0}$step"
+}
+
+/// The key of an item, as loop#item.
+priv fn item_key(r#loop: str, item: i64) -> str {
+    "${r#loop}#$item"
+}
+
+/// The loop path a Settle and item_end name step by: its loop_path, as
+/// w@2/fan, or its name in the events when it has none, as a step of the
+/// run itself does.
+pub fn loop_of(step: looprail.front.model.Step) -> str {
+    if step.loop_path != "" {
+        return step.loop_path.clone()
+    }
+    step.name.clone()
+}
+
+/// Opens the span id of step from from, once, and marks it seen.
+priv fn Waits.open_span(mut w: Waits, mut seen: std.Set<str>, id: str, step: str, from: i64, wait: bool) {
+    let key = span_key(id, step)
+    if !w.open.contains(key) {
+        w.open.insert(key.clone(), w.spans.len())
+        w.spans.push(Kept { id: id.clone(), step: step.clone(), from, to: ZERO, wait })
+    }
+    let _ = seen.insert(key)
+}
+
+/// Takes the model as it stands at now.
+pub fn Waits.observe(mut w: Waits, run: looprail.front.model.Run, now: std.time.Timestamp) {
+    let seen = std.Set.new<str>()
+    for r in run.requests {
+        if r.kind == looprail.front.model.KIND_QUESTION {
+            w.open_span(mut seen, r.id, r.step, now.ns, false)
+        }
+    }
+    for wt in run.waits {
+        let from = if wt.since is .Some(t) { instant(t) } else { now.ns }
+        w.open_span(mut seen, wt.id, wt.step, from, true)
+    }
+    let gone: Vec<str> = []
+    for key in w.open.keys_view() {
+        if !seen.contains(key) {
+            gone.push(key.clone())
+        }
+    }
+    let burst = w.burst(now.ns)
+    for key in gone {
+        let i = w.open.remove(key) ?? 0
+        if burst && w.spans[i].from.saturating_sub(w.since) < REPLAY_BURST {
+            w.spans[i].to = w.spans[i].from
+            continue
+        }
+        w.spans[i].to = now.ns
+    }
+    for s in run.steps {
+        if s.items.is_empty() {
+            continue
+        }
+        let r#loop = loop_of(s)
+        for it in s.items {
+            if looprail.front.model.settled(it.status) {
+                let key = item_key(r#loop, it.index)
+                if !w.items.contains(key) {
+                    w.items.insert(key, now.ns)
+                }
+            }
+        }
+    }
+    if run.state == looprail.protocol.events.RUN_DONE && w.ended == ZERO {
+        w.ended = now.ns
+    }
+}
+
+/// Whether now is still in the replay of what the run wrote before the
+/// reader began following it.
+priv fn Waits.burst(w: Waits, now: i64) -> bool {
+    now.saturating_sub(w.since) < REPLAY_BURST
+}
+
+/// When the reader began following the run: None for the waits of a
+/// record.
+pub fn Waits.since(w: Waits) -> Option<std.time.Timestamp> {
+    stamp(w.since)
+}
+
+/// Whether what started at t started before the reader began following the
+/// run: questions that opened and closed since then are not in waited, and
+/// the reader has only the run's record of it.
+pub fn Waits.unseen(w: Waits, t: std.time.Timestamp) -> bool {
+    w.unseen_ns(t.ns)
+}
+
+fn Waits.unseen_ns(w: Waits, t: i64) -> bool {
+    w.since != ZERO && t < w.since.saturating_sub(LATE_SLACK)
+}
+
+/// How long questions waited for a person within [from, to], only those of
+/// the step named step when it is not empty. A question still open counts
+/// until now. Questions open at the same time count once: it is the time
+/// the run waited, which grows as a clock does while any of them is open. A
+/// wait step's wait is no question: held counts it.
+pub fn Waits.waited(w: Waits, from: std.time.Timestamp, to: std.time.Timestamp, now: std.time.Timestamp, step: str) -> i64 {
+    w.within(from.ns, to.ns, now.ns, step, .Questions)
+}
+
+/// How long wait steps waited on their condition within [from, to], as
+/// waited counts the questions: neither time waiting for a person nor time
+/// at work.
+pub fn Waits.held(w: Waits, from: std.time.Timestamp, to: std.time.Timestamp, now: std.time.Timestamp, step: str) -> i64 {
+    w.within(from.ns, to.ns, now.ns, step, .Waits)
+}
+
+/// Which spans within counts.
+@derive(Copy, std.Eq)
+enum Pick {
+    Questions,
+    Waits,
+    All,
+}
+
+/// How long the spans pick takes were open within [from, to], those open at
+/// the same time once.
+fn Waits.within(w: Waits, from: i64, to: i64, now: i64, step: str, pick: Pick) -> i64 {
+    let cuts: Vec<(i64, i64)> = []
+    for s in w.spans {
+        if step != "" && s.step != step {
+            continue
+        }
+        if pick == .Questions && s.wait || pick == .Waits && !s.wait {
+            continue
+        }
+        let end = if s.to == ZERO { now } else { s.to }
+        let a = std.num.max(s.from, from)
+        let b = std.num.min(end, to)
+        if b > a {
+            cuts.push((a, b))
+        }
+    }
+    cuts.sort_by { (x: (i64, i64), y: (i64, i64)) -> std.Ordering => x.0.cmp(y.0) }
+    let total: i64 = 0
+    let up_to = ZERO
+    for c in cuts {
+        let a = std.num.max(c.0, up_to)
+        if c.1 > a {
+            total = total.wrapping_add(c.1.saturating_sub(a))
+            up_to = c.1
+        }
+    }
+    total
+}
+
+/// How long the run waited within [from, to], for a person or on a wait
+/// step's condition: the time no work counts.
+fn Waits.idle(w: Waits, from: i64, to: i64, now: i64, step: str) -> i64 {
+    w.within(from, to, now, step, .All)
+}
+
+/// When the question, or wait, id of step opened, None when it is not open
+/// or was not seen.
+pub fn Waits.open_since(w: Waits, id: str, step: str) -> Option<std.time.Timestamp> {
+    let .Some(i) = w.open.lookup(span_key(id, step)) else { return .None }
+    stamp(w.spans[i].from)
+}
+
+/// Whether a question waits now.
+pub fn Waits.any_open(w: Waits) -> bool {
+    w.any(false)
+}
+
+/// Whether a wait step waits on its condition now.
+pub fn Waits.any_held(w: Waits) -> bool {
+    w.any(true)
+}
+
+priv fn Waits.any(w: Waits, wait: bool) -> bool {
+    for i in w.open.values_view() {
+        if w.spans[i].wait == wait {
+            return true
+        }
+    }
+    false
+}
+
+/// When item of the step whose loop path is r#loop settled, r#loop as
+/// loop_of names it, None when it was not seen to, and whether that was
+/// seen happen rather than replayed. Go's gives a zero time for none.
+pub fn Waits.item_end(w: Waits, r#loop: str, item: i64) -> (Option<std.time.Timestamp>, bool) {
+    let (at, seen) = w.item_end_ns(r#loop, item)
+    (stamp(at), seen)
+}
+
+fn Waits.item_end_ns(w: Waits, r#loop: str, item: i64) -> (i64, bool) {
+    let .Some(at) = w.items.lookup(item_key(r#loop, item)) else { return (ZERO, false) }
+    (at, w.seen(at))
+}
+
+/// When the run ended, None while it goes, and whether that was seen
+/// happen.
+pub fn Waits.end(w: Waits) -> (Option<std.time.Timestamp>, bool) {
+    (stamp(w.ended), w.ended != ZERO && w.seen(w.ended))
+}
+
+/// Whether what happened at t was seen happen, not replayed: the waits of a
+/// record saw everything.
+priv fn Waits.seen(w: Waits, t: i64) -> bool {
+    w.since == ZERO || t.saturating_sub(w.since) >= REPLAY_BURST
+}

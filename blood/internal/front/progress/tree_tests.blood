@@ -1,0 +1,93 @@
+namespace looprail.front.progress
+
+/// An item is named by its whole value from the list when the list is
+/// known, and the value its event holds, cut to 300 characters, never
+/// shows: with no list the item is item i, its value marked cut.
+test "an item is named by its whole value" {
+    let commit = ""
+    for _i in 0..5 {
+        commit.push("c76f7b70")
+    }
+    let task = ""
+    for _i in 0..20 {
+        task.push("main-checks.yml failed ")
+    }
+    // As Go's json.Marshal writes the map: its keys sorted.
+    let whole = "{\"commit\":\"$commit\",\"task\":\"$task\"}"
+    let list = std.json.decode<std.json.Value>("[$whole,\"dns\"]")?
+    let cut = ""
+    let n: u64 = 0
+    for c in whole.chars() {
+        if n < looprail.protocol.events.LINE_MAX.to_u64() {
+            std.text.push_scalar(mut cut, c)
+        }
+        n += 1
+    }
+    cut.push("…")
+    for known in [true, false] {
+        let run = looprail.front.model.new()
+        let _ = run.apply(.Design { value: looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some([
+            looprail.protocol.events.DesignStep { step: "fixes", kind: "agent", for_each: "{{ inputs.items }}" },
+        ]) } })
+        let r = looprail.protocol.events.Run { event: "run", state: looprail.protocol.events.RUN_RUNNING }
+        if known {
+            let vals: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+            vals.insert("items", list.clone())
+            r.inputs.insert("", .Some(vals))
+        }
+        let _ = run.apply(.Run { value: r })
+        let _ = run.apply(.Step { value: ev("fixes", looprail.front.model.RUNNING, 1, at(0), .None) })
+        let item = ev("fixes", looprail.front.model.RUNNING, 1, .None, .None)
+        item.item = .Some(0)
+        item.label = cut.clone()
+        let _ = run.apply(.Step { value: item })
+        let w = new_waits(ts(0))
+        let s = new(run, w, ts(1), Options {})
+        let items = s.tree.nodes[s.tree.frames[s.root].nodes[0]].items.clone()
+        assert !items.is_empty()
+        let it = s.tree.items[items[0]]
+        if known {
+            assert it.name == "item 1 of 2 · main-checks.yml failed…"
+            assert it.raw == whole
+            assert !it.cut
+            assert items.len() == 2
+            assert s.tree.items[items[1]].name == "item 2 of 2 · dns"
+            assert s.tree.items[items[1]].label == "dns"
+        } else {
+            assert it.name == "item 1"
+            assert it.label == "item 1"
+            assert it.raw == ""
+            assert it.cut
+        }
+    }
+}
+
+/// A Tree holds indices into the run it was built from, as no view: read
+/// with a run that changed since, a question, a wait or a design step it
+/// names that is gone gives none, and no read traps out of bounds.
+test "a tree read with a run that changed since does not trap" {
+    let run = looprail.front.model.new()
+    let _ = run.apply(.Design { value: looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some([
+        looprail.protocol.events.DesignStep { step: "plan", kind: "agent" },
+        looprail.protocol.events.DesignStep { step: "rail", kind: "looprail" },
+        looprail.protocol.events.DesignStep { step: "rail/inner", kind: "wait" },
+    ]) } })
+    let _ = run.apply(running())
+    let _ = run.apply(.Step { value: ev("plan", looprail.front.model.RUNNING, 1, at(0), .None) })
+    let _ = run.apply(.Step { value: ev("rail", looprail.front.model.RUNNING, 1, at(1), .None) })
+    let _ = run.apply(.Question { value: looprail.protocol.events.Question { event: "question", id: "q1", step: "plan", ask: "Go on?" } })
+    let t = new_tree(run)
+    let plan = t.nodes[t.frames[t.root].nodes[0]]
+    let .Some(q) = plan.q else { assert false; return }
+    assert t.request(run, q) is .Some(_)
+    // The run as it stands after the question closed, with no design.
+    let later = looprail.front.model.new()
+    let _ = later.apply(running())
+    assert t.request(later, q).is_none()
+    assert t.wait(later, 0).is_none()
+    assert t.step(later, plan).is_none()
+    let f = t.design_frame(later, "rail", "rail", "rail@1")
+    assert t.frames[f].design
+    let focus = t.focus_of(later, t.root, "plan")
+    assert focus.is_some()
+}

@@ -1,0 +1,62 @@
+namespace looprail.front.term
+
+test "steps_of leaves out the steps of a looprail step" {
+    let run = looprail.front.model.new()
+    let evs: Vec<looprail.protocol.events.Step> = [
+        looprail.protocol.events.Step { event: "step", step: "review", status: "passed", loops: 2, accepted: .Some(true),
+            tokens: .Some(looprail.protocol.events.Tokens { r#in: 1200 }) },
+        looprail.protocol.events.Step { event: "step", step: "checks", status: "running", loops: 1 },
+        looprail.protocol.events.Step { event: "step", step: "checks", item: .Some(0), status: "passed", loops: 1 },
+        looprail.protocol.events.Step { event: "step", step: "checks[0]/probe", status: "passed", loops: 1 },
+    ]
+    for e in evs {
+        let _ = run.apply(.Step { value: e.clone() })
+    }
+    let steps = steps_of(run)
+    let lines: Vec<str> = []
+    for i in steps.pick {
+        let s = steps.steps[i]
+        lines.push("${s.status}  ${step_label(s)}")
+    }
+    let want: Vec<str> = ["passed  review  loop 2  accepted", "running  checks  1/1 items"]
+    assert lines == want
+    let tokens = steps.steps[steps.pick[0]].tokens ?? looprail.protocol.events.Tokens {}
+    assert tokens.r#in == 1200
+}
+
+test "response lines of a question event" {
+    let r = looprail.protocol.events.OperatorResponse { verdict: "answer", what_happened: "The test could not open testdata/x.\nMore.",
+        recommended: .Some(looprail.protocol.events.Recommendation { choice: "retry" }) }
+    assert std.text.join(response_lines(.Some(r.clone())), "\n").contains("  Recommended answer: retry")
+    assert response_line(r) == "The test could not open testdata/x.; it recommends retry"
+    assert response_lines(.None).is_empty()
+}
+
+test "a stopped investigation's line says so" {
+    let r = looprail.protocol.events.OperatorResponse { verdict: "stopped", what_happened: "A person stopped the operator before it answered." }
+    assert response_line(r) == "the operator was stopped before it answered"
+}
+
+/// tokens_text writes what agents spent, and nothing for none, where the
+/// table writes "-".
+test "tokens text is empty for none" {
+    assert tokens_text(looprail.protocol.events.Tokens {}) == ""
+    assert tokens_text(looprail.protocol.events.Tokens { r#in: 850, out: 12300 }) == "850 in / 12.3k out"
+    assert tokens_text(looprail.protocol.events.Tokens { unknown: .Some(true), context: .Some(1240000) }) == "unknown (cut off), 1.24M context"
+}
+
+/// A log record's line is its time of day, its step or "-", its source and
+/// kind, and its summary, as Go's RecordLine writes it.
+test "a record's line names its time, step, source and kind" {
+    let r = looprail.run.logs.Record { at: "2026-12-06T10:00:07Z", source: "agent", kind: "message", text: "hello\nmore" }
+    provide { std.sys.Host } {
+        let line = record_line(r)
+        assert line.len() > 8
+        let clock: view str = line[..8]
+        assert clock.byte(2) == ':' && clock.byte(5) == ':'
+        assert clock.ends_with(":07")
+        assert line[8..] == "  -  agent message  ${looprail.front.live.summary(r)}"
+        r.step = "code"
+        assert record_line(r).ends_with("  code  agent message  ${looprail.front.live.summary(r)}")
+    }
+}

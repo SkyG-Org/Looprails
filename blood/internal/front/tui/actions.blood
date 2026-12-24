@@ -436,19 +436,10 @@ pub fn mark_lines(width: u64, emoji: bool) -> Vec<SheetLine> {
     lines
 }
 
-/// The emoji of a step's state, as front/term's Mark gives it with emoji.
-/// Surface of front/term, TU2.
+/// The emoji of a step's state, as front/term's mark gives it with emoji,
+/// a pending step's for none, as Go's stateEmoji asks it.
 pub fn state_emoji(status: str) -> str {
-    let s = match status {
-        "running" => looprail.front.ui.RUNNING,
-        "passed" => looprail.front.ui.PASS,
-        "failed" => looprail.front.ui.FAIL,
-        "skipped" => looprail.front.ui.SKIP,
-        "waiting" => looprail.front.ui.ON_HOLD,
-        "asking" => looprail.front.ui.NEEDS,
-        _ => looprail.front.ui.NOT_STARTED,
-    }
-    s.emoji
+    looprail.front.term.mark(if status == "" { PENDING } else { status }, true)
 }
 
 /// The cells a mark and its word take in a row of `mark_rows`.

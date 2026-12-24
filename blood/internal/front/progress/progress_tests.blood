@@ -1,0 +1,320 @@
+namespace looprail.front.progress
+
+/// The time the tests start at: 2026-12-06 10:00 UTC.
+fn t0() -> i64 {
+    if looprail.front.model.time_of("2026-12-06T10:00:00Z") is .Some(t) { t.ns } else { 0 }
+}
+
+/// The time min minutes after t0.
+fn ts(min: i64) -> std.time.Timestamp {
+    std.time.Timestamp { ns: t0() + min * MINUTE }
+}
+
+/// The same as an event writes it.
+fn at(min: i64) -> Option<str> {
+    .Some(std.time.format_rfc3339(ts(min)))
+}
+
+/// A step event of step, as the tests' events.Step literals write them.
+fn ev(step: str, status: str, loops: i64, started: Option<str>, finished: Option<str>) -> looprail.protocol.events.Step {
+    looprail.protocol.events.Step { event: "step", step: step.clone(), status: status.clone(), loops, started_at: started.clone(), finished_at: finished.clone() }
+}
+
+/// The run event of a running run.
+fn running() -> looprail.protocol.events.LineValue {
+    .Run { value: looprail.protocol.events.Run { event: "run", state: looprail.protocol.events.RUN_RUNNING } }
+}
+
+/// A run of the steps named, each an agent step, that went through evs.
+priv fn run_of(steps: Vec<str>, evs: Vec<looprail.protocol.events.Step>) -> looprail.front.model.Run {
+    let run = looprail.front.model.new()
+    let d = looprail.protocol.events.Design { event: "design", looprail: "demo" }
+    let list: Vec<looprail.protocol.events.DesignStep> = []
+    for s in steps {
+        list.push(looprail.protocol.events.DesignStep { step: s.clone(), kind: "agent" })
+    }
+    d.steps = .Some(list)
+    let _ = run.apply(.Design { value: d })
+    let _ = run.apply(running())
+    for e in evs {
+        let _ = run.apply(.Step { value: e.clone() })
+    }
+    run
+}
+
+/// plan, which passed in a minute, and three passes of code: the first 20
+/// minutes long, with a question open for 5 of them, the second 10 minutes
+/// long, and the third running since minute 32.
+priv fn passes() -> Vec<looprail.protocol.events.Step> {
+    let failed = looprail.front.model.FAILED
+    let running = looprail.front.model.RUNNING
+    [
+        ev("plan", looprail.front.model.PASSED, 1, at(0), at(1)),
+        ev("code", running, 1, at(0), .None),
+        ev("code", failed, 1, at(0), at(20)),
+        ev("code", running, 2, at(21), .None),
+        ev("code", failed, 2, at(21), at(31)),
+        ev("code", running, 3, at(32), .None),
+    ]
+}
+
+/// The question q1 of code, open from minute 5 to 10.
+priv fn asked() -> Vec<Span> {
+    [Span { id: "q1", step: "code", from: ts(5), to: .Some(ts(10)) }]
+}
+
+/// A question open across a pass is left out of its sample, and so out of
+/// the range.
+test "a wait is left out of the pass" {
+    let run = run_of(["plan", "code"], passes())
+    let w = recorded(asked(), [], .None)
+    let s = new(run, w, ts(35), Options {})
+    let tm = s.timing()
+    assert tm.steps.len() == 2
+    assert tm.steps[1].passes.len() == 2
+    assert tm.steps[0].finished
+    let p = tm.steps[1].passes[0]
+    assert p.took == 15 * MINUTE
+    assert p.waited == 5 * MINUTE
+    assert tm.elapsed == 35 * MINUTE
+    assert tm.waited == 5 * MINUTE
+    let want = Estimate { kind: .Range, step: "code", key: "code", lo: 7 * MINUTE, hi: 12 * MINUTE, basis: Basis {
+        from: PASSES, samples: [15 * MINUTE, 10 * MINUTE], fastest: 10 * MINUTE, slowest: 15 * MINUTE, r#in: 3 * MINUTE } }
+    assert s.estimate() == want
+    // The run's estimate is the step's: nothing else is left.
+    assert s.run_estimate() == want
+    let pr = s.progress()
+    assert pr.step == "code"
+    assert pr.state == RUNNING
+    assert pr.done == 1
+    assert pr.total == 2
+    assert pr.rounds == [Round { step: "code", key: "code", round: 3 }]
+}
+
+/// A wait step's wait on its condition is held time: neither time waited
+/// for a person nor work, and no estimate is made while the step waits.
+test "a wait step's wait is held apart" {
+    let held = asked()
+    held.push(Span { id: "q2", step: "code", from: ts(22), to: .Some(ts(26)), wait: true })
+    let run = run_of(["plan", "code"], passes())
+    let w = recorded(held, [], .None)
+    let s = new(run, w, ts(35), Options {})
+    let tm = s.timing()
+    let p = tm.steps[1].passes[1]
+    assert p.took == 6 * MINUTE
+    assert p.waited == 0
+    assert p.held == 4 * MINUTE
+    assert tm.waited == 5 * MINUTE
+    assert tm.held == 4 * MINUTE
+
+    let run2 = run_of(["plan", "code"], passes())
+    let _ = run2.apply(.Question { value: looprail.protocol.events.Question { event: "question", id: "q3", step: "code",
+        waiting_on: looprail.protocol.events.WAITING_ON_WAIT, description: "the file", since: at(33) } })
+    let none = recorded([], [], .None)
+    let s2 = new(run2, none, ts(35), Options {})
+    assert s2.progress().state == WAITING
+    let e = s2.estimate()
+    assert e.kind == .Unknown
+    assert e.why == HOLDING
+}
+
+/// The run's estimate is unknown while a step is left that no sample
+/// covers.
+test "the run's estimate leaves no step out" {
+    let run = run_of(["plan", "code", "review"], passes())
+    let w = recorded(asked(), [], .None)
+    let s = new(run, w, ts(35), Options {})
+    assert s.estimate().kind == .Range
+    let e = s.run_estimate()
+    assert e.kind == .Unknown
+    assert e.why == MORE_LEFT
+    assert e.key == "code"
+}
+
+/// A first pass of a step not seen to end gives no estimate, and nor does
+/// a run with too little work.
+test "a first pass is unknown" {
+    let run = run_of(["code"], [ev("code", looprail.front.model.RUNNING, 1, at(0), .None)])
+    let cases: Vec<(i64, str)> = [(10, NO_SAMPLES), (3, LITTLE_WORK)]
+    for c in cases {
+        let w = new_waits(ts(c.0))
+        let e = new(run, w, ts(c.0), Options {}).estimate()
+        assert e.kind == .Unknown
+        assert e.why == c.1
+        assert e.lo == 0
+        assert e.hi == 0
+    }
+}
+
+/// Waits a reader saw live and waits of a record take the same time out,
+/// but only a live reader's may have missed what came before it.
+test "waits live and recorded" {
+    let run = looprail.front.model.new()
+    let _ = run.apply(.Question { value: looprail.protocol.events.Question { event: "question", id: "q1", step: "code", ask: "Which?" } })
+    let live = new_waits(ts(4))
+    live.observe(run, ts(5))
+    assert live.any_open()
+    assert live.open_since("q1", "code") == .Some(ts(5))
+    let _ = run.apply(.Closed { value: looprail.protocol.events.Closed { event: "closed", id: "q1" } })
+    live.observe(run, ts(10))
+    let rec = recorded(asked(), [], .None)
+    for w in [live.clone(), rec.clone()] {
+        assert w.waited(ts(0), ts(30), ts(30), "code") == 5 * MINUTE
+        assert !w.any_open()
+    }
+    // Only the live waits began after minute 0.
+    assert live.unseen(ts(0))
+    assert !rec.unseen(ts(0))
+}
+
+/// Work in further than the fastest sample took leaves a lo of zero, never
+/// below it.
+test "lo is never below zero" {
+    let running = looprail.front.model.RUNNING
+    let failed = looprail.front.model.FAILED
+    let run = run_of(["plan", "code"], [
+        ev("plan", looprail.front.model.PASSED, 1, at(0), at(1)),
+        ev("code", running, 1, at(0), .None),
+        ev("code", failed, 1, at(0), at(10)),
+        ev("code", running, 2, at(11), .None),
+        ev("code", failed, 2, at(11), at(31)),
+        ev("code", running, 3, at(32), .None),
+    ])
+    let w = recorded([], [], .None)
+    let e = new(run, w, ts(44), Options {}).estimate()
+    assert e.kind == .Range
+    assert e.lo == 0
+    assert e.hi == 8 * MINUTE
+    assert e.basis.r#in == 12 * MINUTE
+}
+
+/// The event of the step w/fan of the loop path loop_path, its item item
+/// when it is not None.
+priv fn fan(loop_path: str, item: Option<i64>, status: str, started: Option<str>, finished: Option<str>) -> looprail.protocol.events.Step {
+    let e = ev("w/fan", status, 1, started, finished)
+    e.loop_path = loop_path.clone()
+    e.item = item
+    e
+}
+
+/// A for_each step in the second loop of the looprail step above it times
+/// its items from that loop's settles, not the first loop's, which share
+/// its name in the events: live and recorded waits alike.
+test "a second loop's items are timed from their own settles" {
+    let run = looprail.front.model.new()
+    let d = looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some([
+        looprail.protocol.events.DesignStep { step: "w", kind: "looprail" },
+        looprail.protocol.events.DesignStep { step: "w/fan", kind: "agent", for_each: "{{ inputs.items }}" },
+    ]) }
+    let _ = run.apply(.Design { value: d })
+    let _ = run.apply(running())
+    let live = new_waits(ts(0))
+    let settles: Vec<Settle> = []
+    let running = looprail.front.model.RUNNING
+    let passed = looprail.front.model.PASSED
+    let steps: Vec<(i64, looprail.protocol.events.Step)> = [
+        (0, ev("w", running, 1, at(0), .None)),
+        (1, fan("w@1/fan", .None, running, at(1), .None)),
+        (3, fan("w@1/fan", .Some(0), passed, .None, .None)),
+        (4, fan("w@1/fan", .Some(1), passed, .None, .None)),
+        (5, fan("w@1/fan", .Some(2), passed, .None, .None)),
+        (5, fan("w@1/fan", .None, passed, at(1), at(5))),
+        (6, ev("w", passed, 1, at(0), at(6))),
+        (6, ev("w", looprail.front.model.PENDING, 1, .None, .None)),
+        (10, ev("w", running, 2, at(10), .None)),
+        (11, fan("w@2/fan", .None, running, at(11), .None)),
+        (13, fan("w@2/fan", .Some(0), passed, .None, .None)),
+        (15, fan("w@2/fan", .Some(1), passed, .None, .None)),
+        (16, fan("w@2/fan", .Some(2), running, .None, .None)),
+    ]
+    for k in 0..steps.len() {
+        let min = steps[k].0
+        let e = steps[k].1.clone()
+        let _ = run.apply(.Step { value: e.clone() })
+        live.observe(run, ts(min))
+        if e.item is .Some(i) {
+            if e.status == passed {
+                settles.push(Settle { r#loop: e.loop_path.clone(), item: i, at: ts(min) })
+            }
+        }
+    }
+    let want = Estimate { why: OVERRAN, step: "fan", key: "w/fan", basis: Basis { from: ITEMS,
+        samples: [2 * MINUTE, 4 * MINUTE], fastest: 2 * MINUTE, slowest: 4 * MINUTE, of: 3, r#in: 6 * MINUTE } }
+    let rec = recorded([], settles, .None)
+    for w in [live.clone(), rec.clone()] {
+        let s = new(run, w, ts(17), Options {})
+        assert s.estimate() == want
+        let took: Vec<i64> = []
+        for st in s.timing().steps {
+            if st.key == "w/fan" {
+                for it in st.items {
+                    took.push(it.took)
+                }
+            }
+        }
+        assert took == want.basis.samples
+    }
+}
+
+/// A gate's failure counts as a send-back only when its on_fail takes it: a
+/// script-gate's rejection does, its error asks a person and shows as
+/// stopped, and a shell-gate's timeout does (LRP-0048, LRP-0026).
+test "only a failure on_fail takes is sent back" {
+    let failed = looprail.front.model.FAILED
+    let rejected = ev("g", failed, 1, at(1), at(2))
+    rejected.outcome = looprail.front.model.OUTCOME_REJECTED
+    rejected.error = "the jq filter gave false"
+    let errored = ev("g", failed, 1, at(1), at(2))
+    errored.error = "the jq filter timed out after 1s"
+    let timed_out = ev("g", failed, 1, at(1), at(2))
+    timed_out.outcome = looprail.front.model.OUTCOME_TIMED_OUT
+    timed_out.error = "timed out after 1s"
+    let errored_again = ev("g", failed, 2, at(4), at(5))
+    errored_again.error = "the jq filter timed out after 1s"
+    let again_errored: Vec<looprail.protocol.events.Step> = [
+        rejected.clone(),
+        ev("trim", looprail.front.model.PENDING, 1, .None, .None),
+        ev("g", looprail.front.model.PENDING, 1, .None, .None),
+        ev("trim", looprail.front.model.RUNNING, 2, at(3), .None),
+        ev("trim", looprail.front.model.PASSED, 2, at(3), at(4)),
+        ev("g", looprail.front.model.RUNNING, 2, at(4), .None),
+        errored_again,
+    ]
+    let cases: Vec<(str, str, Vec<looprail.protocol.events.Step>, i64, str)> = [
+        ("script-gate error", "script-gate", [errored.clone()], 0, STOPPED),
+        ("script-gate rejection", "script-gate", [rejected.clone()], 1, SENT),
+        ("script-gate error after a rejection", "script-gate", again_errored, 1, STOPPED),
+        ("shell-gate timeout", "shell-gate", [timed_out.clone()], 1, SENT),
+        ("shell-gate rejection", "shell-gate", [rejected.clone()], 1, SENT),
+    ]
+    for c in cases {
+        let run = looprail.front.model.new()
+        let _ = run.apply(.Design { value: looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some([
+            looprail.protocol.events.DesignStep { step: "trim", kind: "shell" },
+            looprail.protocol.events.DesignStep { step: "g", kind: c.1.clone(), needs: ["trim"], on_fail: "trim" },
+        ]) } })
+        let _ = run.apply(running())
+        let _ = run.apply(.Step { value: ev("trim", looprail.front.model.PASSED, 1, at(0), at(1)) })
+        for e in c.2 {
+            let _ = run.apply(.Step { value: e.clone() })
+        }
+        let w = new_waits(ts(10))
+        let s = new(run, w, ts(10), Options {})
+        let g = s.tree.nodes[s.tree.frames[s.root].nodes[1]]
+        assert c.0 != "" && g.rej == c.3
+        assert g.st == c.4
+        let want: Vec<Back> = if c.3 > 0 { [Back { step: "g", key: "g", times: c.3 }] } else { [] }
+        assert s.progress().sent_back == want
+        let (n, _) = s.tree.sent_back(s.tree.frames[s.root].nodes)
+        assert n == c.3
+    }
+}
+
+/// A loop path loses the loop of each looprail step, as Go's `@\d+`
+/// replaced by nothing does, and keeps an @ with no digit after it.
+test "loopless drops each loop" {
+    assert loopless("a@1/b@22[3]/c") == "a/b[3]/c"
+    assert loopless("a@/b@x") == "a@/b@x"
+    assert loopless("") == ""
+    assert loopless("@1@2") == ""
+}

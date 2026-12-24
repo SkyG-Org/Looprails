@@ -41,6 +41,31 @@ pub fn trim_space(s: str) -> str {
     s[from..to].clone()
 }
 
+/// s without the characters of cutset at its end, as Go's
+/// strings.TrimRight.
+pub fn trim_right(s: str, cutset: str) -> str {
+    let end = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        let c = std.text.decode_char(s, at).c
+        let cut = false
+        for x in cutset.chars() {
+            cut = cut || x == c
+        }
+        if !cut {
+            break
+        }
+        end = at
+    }
+    s[..end].clone()
+}
+
+/// Whether c is a control character, as Go's unicode.IsControl: C0, DEL
+/// and C1.
+pub fn is_control(c: u32) -> bool {
+    c < 0x20 || c >= 0x7F && c < 0xA0
+}
+
 /// The words of s, split at runs of white space, as Go's strings.Fields,
 /// where std.text.split_whitespace splits at ASCII white space alone.
 pub fn fields(s: str) -> Vec<str> {

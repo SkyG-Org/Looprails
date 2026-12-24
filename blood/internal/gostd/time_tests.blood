@@ -1,0 +1,33 @@
+namespace looprail.gostd
+
+/// Go's Duration.Round, each case as Go 1.27 gives it: halves away from
+/// zero, an m of 0 or less leaving d, and the bounds where it would
+/// overflow.
+test "duration_round rounds as Go's Duration.Round" {
+    let s: i64 = 1_000_000_000
+    let cases: Vec<(i64, i64, i64)> = [
+        (1_499_999_999, s, s),
+        (1_500_000_000, s, 2 * s),
+        (0 - 1_500_000_000, s, 0 - 2 * s),
+        (0 - 1_499_999_999, s, 0 - s),
+        (7, 0, 7),
+        (7, 0 - 3, 7),
+        (25 * s, 10 * s, 30 * s),
+        (0 - 25 * s, 10 * s, 0 - 30 * s),
+        (std.i64.MAX, s, std.i64.MAX),
+        (std.i64.MIN, s, std.i64.MIN),
+        (std.i64.MAX, std.i64.MAX, std.i64.MAX),
+        (std.i64.MIN, std.i64.MAX, std.i64.MIN + 1),
+        (std.i64.MAX - 1, 2, std.i64.MAX - 1),
+        (std.i64.MIN + 1, 2, std.i64.MIN),
+        (std.i64.MIN, 1, std.i64.MIN),
+        (0, s, 0),
+        (std.i64.MAX - 1, 4, std.i64.MAX),
+        (std.i64.MIN + 2, 4, std.i64.MIN),
+        (std.i64.MAX - 3, 10, std.i64.MAX - 7),
+        (std.i64.MIN + 3, 10, std.i64.MIN),
+    ]
+    for c in cases {
+        assert duration_round(c.0, c.1) == c.2
+    }
+}

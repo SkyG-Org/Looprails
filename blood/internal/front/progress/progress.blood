@@ -1,0 +1,478 @@
+/// How far a run is, how long its finished work took and how long its
+/// running work has left, from the model of the run, the waits no event
+/// times and a time. The Simple page of run --web draws it, and the
+/// operator reads it from a run folder, so the two never disagree. It holds
+/// numbers, never words: each reader says them its own way. It holds the
+/// tree of steps and items, the place that runs now and the waits for a
+/// person; optools.RunProgress reads it from a run folder.
+///
+/// It uses looprail.front.model, looprail.protocol.events and
+/// looprail.spec, as Go's package imports them, and nothing under run/.
+///
+/// Where Go differs, and what a reader does instead:
+/// - Go's frames, nodes and items point at each other, and a Node points at
+///   its model.Step. Here a Tree holds each kind in a list, names them by
+///   index, and the run's steps, requests and waits by where they are in it:
+///   Tree.step, item_of, request and wait give what Go's pointers point at,
+///   from the run they take. A Snapshot holds a view of the run and of the
+///   waits, so it ends before the run's next apply.
+/// - Go's New takes a nil *Waits as waits that begin at now: here the
+///   caller passes new_waits(now).
+/// - A time.Time is a std.time.Timestamp, an Option of one where Go's may
+///   be zero, and a time.Duration an i64 of nanoseconds. An event's time
+///   std cannot read, outside the years 1678 to 2261, is placed as the
+///   model places it.
+/// - Go's Each takes a function: Tree.each gives the steps in the order it
+///   calls it. Go's walks recurse over the frames; these use stacks of
+///   their own.
+namespace looprail.front.progress
+
+/// Options narrow how a snapshot reads a run.
+pub struct Options {
+    /// The loop path of the step or item the focus keeps to; empty for none.
+    pub pin: str = ""
+    /// Says the run ended, though the model holds no exit.
+    pub ended: bool = false
+}
+
+/// A run read at a time: its tree, the place that runs now, and the run's
+/// clock.
+pub struct Snapshot {
+    /// The run it reads.
+    pub run: view looprail.front.model.Run
+    /// The waits it reads.
+    pub waits: view Waits
+    /// The time it is read at.
+    pub now: std.time.Timestamp
+    /// The tree of the run.
+    pub tree: Tree
+    /// The frame of the run itself, in the tree.
+    pub root: u64
+    /// The place that runs now; None when no step started or the run is
+    /// done.
+    pub focus: Option<Focus> = .None
+    /// When the run's first step started, None before one did.
+    pub start: Option<std.time.Timestamp> = .None
+    /// The run's clock: from start to now, or to the run's end once it
+    /// ended.
+    pub elapsed: i64 = 0
+    /// Says the run ended.
+    pub ended: bool = false
+    /// The earlier steps of each step, by its name in the events, as
+    /// indices into the run's earlier: Go scans them all for each step.
+    earlier: Lists = Lists {}
+}
+
+/// Reads run at now, with the waits w: Go's nil w is new_waits(now).
+pub fn new(run: looprail.front.model.Run, w: Waits, now: std.time.Timestamp, o: Options) -> Snapshot from { run, w } {
+    let tree = new_tree(run)
+    let root = tree.root
+    let focus = tree.focus_of(run, root, o.pin)
+    let s = Snapshot { run, waits: w, now, tree, root, focus }
+    s.ended = run.exit.is_some() || o.ended
+    let (first, last) = run_bounds(run)
+    s.start = stamp(first)
+    let end = now.ns
+    if s.ended {
+        end = last
+        let (at, seen) = w.end()
+        if seen {
+            end = ns_or_zero(at)
+        }
+    }
+    if first != ZERO {
+        s.elapsed = std.num.max(end.saturating_sub(first), 0)
+    }
+    for i in 0..run.earlier.len() {
+        s.earlier.add(loopless(run.earlier[i].name), i)
+    }
+    s
+}
+
+/// The run's first step's start, ZERO for none.
+priv fn Snapshot.start_ns(s: Snapshot) -> i64 {
+    ns_or_zero(s.start)
+}
+
+/// How long the run waited for a person, within its clock.
+pub fn Snapshot.waited(s: Snapshot) -> i64 {
+    s.clocked(.Questions)
+}
+
+/// How long the run's wait steps waited on their condition, within its
+/// clock.
+pub fn Snapshot.held(s: Snapshot) -> i64 {
+    s.clocked(.Waits)
+}
+
+/// What pick counts within the run's clock.
+priv fn Snapshot.clocked(s: Snapshot, pick: Pick) -> i64 {
+    let start = s.start_ns()
+    if start == ZERO {
+        return s.waits.within(s.waits.since, s.now.ns, s.now.ns, "", pick)
+    }
+    let end = s.now.ns
+    if s.ended {
+        end = start.saturating_add(s.elapsed)
+    }
+    s.waits.within(start, end, s.now.ns, "", pick)
+}
+
+/// Whether the waits began after the run started, so they hold none of the
+/// time it waited for a person before then.
+pub fn Snapshot.late(s: Snapshot) -> bool {
+    let start = s.start_ns()
+    start != ZERO && s.waits.unseen_ns(start)
+}
+
+/// How far a run is.
+@derive(std.Eq)
+pub struct Progress {
+    /// Counts the steps of the run itself that passed or were skipped.
+    pub done: i64 = 0
+    /// Counts the steps of the run itself.
+    pub total: i64 = 0
+    /// The step that runs now, by its own name; empty when none runs.
+    pub step: str = ""
+    /// Its name in the events.
+    pub key: str = ""
+    /// Its state.
+    pub state: str = ""
+    /// Counts the other steps live now.
+    pub others: i64 = 0
+    /// Where the place that runs now is in each for_each step on the way to
+    /// it, outermost first.
+    pub items: Vec<Place> = []
+    /// The steps on the way that run a round after their first.
+    pub rounds: Vec<Round> = []
+    /// The gates that sent the run back, at any depth.
+    pub sent_back: Vec<Back> = []
+}
+
+/// Where the place that runs now is in a for_each step: item item of of,
+/// from 1, with its label; item is 0 for the step that runs now, whose
+/// items run side by side. passed counts the items that passed.
+@derive(std.Eq)
+pub struct Place {
+    /// The step's own name.
+    pub step: str
+    /// Its name in the events.
+    pub key: str
+    /// The item, from 1; 0 for the step that runs now.
+    pub item: i64 = 0
+    /// The item's label.
+    pub label: str = ""
+    /// Counts the items that passed.
+    pub passed: i64 = 0
+    /// Counts the items.
+    pub of: i64 = 0
+}
+
+/// A step that runs its round round, from 1.
+@derive(std.Eq)
+pub struct Round {
+    /// The step's own name.
+    pub step: str
+    /// Its name in the events.
+    pub key: str
+    /// The round, from 1.
+    pub round: i64
+}
+
+/// A gate that sent the run back times times, at least that many when
+/// more; max is its max_loops when it is known.
+@derive(std.Eq)
+pub struct Back {
+    /// The step's own name.
+    pub step: str
+    /// Its name in the events.
+    pub key: str
+    /// How many times.
+    pub times: i64
+    /// Says at least that many.
+    pub more: bool = false
+    /// Its max_loops, or 0.
+    pub max: i64 = 0
+}
+
+/// How far the run is.
+pub fn Snapshot.progress(s: Snapshot) -> Progress {
+    let t = s.tree
+    let roots = t.frames[s.root].nodes.clone()
+    let p = Progress { done: t.passed_count(roots), total: roots.len().to_i64() }
+    if s.focus is .Some(f) {
+        for k in f.chain {
+            let n = t.nodes[k.node]
+            if k.item is .Some(it) {
+                if n.items.len() > 1 {
+                    p.items.push(Place { step: n.name.clone(), key: n.key.clone(), item: t.items[it].index + 1, label: t.items[it].label.clone(),
+                        passed: t.items_passed(n.items), of: n.items.len().to_i64() })
+                }
+            }
+            if t.step(s.run, n) is .Some(st) {
+                if st.loops > 1 {
+                    p.rounds.push(Round { step: n.name.clone(), key: n.key.clone(), round: st.loops })
+                }
+            }
+        }
+        if f.leaf is .Some(l) {
+            let n = t.nodes[l]
+            p.step = n.name.clone()
+            p.key = n.key.clone()
+            p.state = n.st.clone()
+            p.others = f.others
+            if n.items.len() > 1 {
+                p.items.push(Place { step: n.name.clone(), key: n.key.clone(), passed: t.items_passed(n.items), of: n.items.len().to_i64() })
+            }
+            if t.step(s.run, n) is .Some(st) {
+                if st.loops > 1 && !gate(n.d.kind, st) {
+                    p.rounds.push(Round { step: n.name.clone(), key: n.key.clone(), round: st.loops })
+                }
+            }
+        }
+    }
+    for x in t.each(s.root) {
+        let n = t.nodes[x]
+        if n.rej > 0 {
+            p.sent_back.push(Back { step: n.name.clone(), key: n.key.clone(), times: n.rej, more: n.more, max: n.max })
+        }
+    }
+    p
+}
+
+/// How long a run's finished work took. Every duration leaves out the time
+/// the run waited for a person in it, which waited holds, and the time its
+/// wait steps waited on their condition, which held holds.
+@derive(std.Eq)
+pub struct Timing {
+    /// The run's clock.
+    pub elapsed: i64 = 0
+    /// The time in it the run waited for a person.
+    pub waited: i64 = 0
+    /// The time its wait steps waited.
+    pub held: i64 = 0
+    /// The steps with a finished pass or item, in the design's order, the
+    /// steps of a looprail step after it.
+    pub steps: Vec<StepTiming> = []
+}
+
+/// How long a step took: its last pass once it finished, its earlier
+/// passes, and its items that passed.
+@derive(std.Eq)
+pub struct StepTiming {
+    /// The step's own name.
+    pub step: str
+    /// Its name in the events.
+    pub key: str
+    /// Says its last pass finished.
+    pub finished: bool = false
+    /// How long its last pass took.
+    pub took: i64 = 0
+    /// How long it waited for a person.
+    pub waited: i64 = 0
+    /// How long it waited on its condition.
+    pub held: i64 = 0
+    /// Its earlier passes.
+    pub passes: Vec<Pass> = []
+    /// Its items that passed.
+    pub items: Vec<ItemTiming> = []
+}
+
+/// One finished pass of a step: an attempt, or a loop before.
+@derive(Copy, std.Eq)
+pub struct Pass {
+    /// When it started.
+    pub started: std.time.Timestamp
+    /// When it finished.
+    pub finished: std.time.Timestamp
+    /// How long it took.
+    pub took: i64 = 0
+    /// How long it waited for a person.
+    pub waited: i64 = 0
+    /// How long it waited on its condition.
+    pub held: i64 = 0
+}
+
+/// How long after its for_each step started an item passed, its index from
+/// 0: items run side by side.
+@derive(std.Eq)
+pub struct ItemTiming {
+    /// The item, from 0.
+    pub item: i64
+    /// Its label.
+    pub label: str = ""
+    /// How long it took.
+    pub took: i64 = 0
+    /// How long it waited for a person.
+    pub waited: i64 = 0
+    /// How long it waited on its condition.
+    pub held: i64 = 0
+}
+
+/// How long the run's finished work took.
+pub fn Snapshot.timing(s: Snapshot) -> Timing {
+    let t = Timing { elapsed: s.elapsed, waited: s.waited(), held: s.held() }
+    for x in s.tree.each(s.root) {
+        let n = s.tree.nodes[x]
+        let .Some(step) = s.tree.step(s.run, n) else { continue }
+        let st = StepTiming { step: n.name.clone(), key: n.key.clone(), passes: s.passes(step) }
+        if s.pass(instant_of(step.started), instant_of(step.finished), step.name) is .Some(p) {
+            if looprail.front.model.settled(step.status) {
+                st.finished = true
+                st.took = p.took
+                st.waited = p.waited
+                st.held = p.held
+            }
+        }
+        if step.started is .Some(from) {
+            st.items = s.item_times(x, instant(from))
+        }
+        if st.finished || !st.passes.is_empty() || !st.items.is_empty() {
+            t.steps.push(st)
+        }
+    }
+    t
+}
+
+/// The finished earlier passes of step: its attempts, and its loops before.
+fn Snapshot.passes(s: Snapshot, step: looprail.front.model.Step) -> Vec<Pass> {
+    let out: Vec<Pass> = []
+    for a in step.attempts {
+        if s.pass(instant_of(a.started), instant_of(a.finished), step.name) is .Some(p) {
+            out.push(p)
+        }
+    }
+    let list = s.earlier.of(step.name)
+    for k in 0..list.len() {
+        let e = s.run.earlier[list[k]]
+        if s.pass(instant_of(e.started), instant_of(e.finished), step.name) is .Some(p) {
+            out.push(p)
+        }
+    }
+    out
+}
+
+/// The pass of the step named step from st to fin, the time its questions
+/// waited for a person and it waited on its condition left out; None when
+/// it did not finish.
+priv fn Snapshot.pass(s: Snapshot, st: i64, fin: i64, step: str) -> Option<Pass> {
+    if st == ZERO || fin == ZERO || fin <= st {
+        return .None
+    }
+    let now = s.now.ns
+    .Some(Pass {
+        started: std.time.Timestamp { ns: st },
+        finished: std.time.Timestamp { ns: fin },
+        took: fin.saturating_sub(st).wrapping_sub(s.waits.idle(st, fin, now, step)),
+        waited: s.waits.within(st, fin, now, step, .Questions),
+        held: s.waits.within(st, fin, now, step, .Waits),
+    })
+}
+
+/// The items of the step n that passed after from, each timed from from,
+/// the time the run waited for a person or on a wait step left out.
+fn Snapshot.item_times(s: Snapshot, n: u64, from: i64) -> Vec<ItemTiming> {
+    let out: Vec<ItemTiming> = []
+    let now = s.now.ns
+    for it in s.tree.nodes[n].items {
+        if s.tree.items[it].st != PASSED {
+            continue
+        }
+        let (end, ok) = s.item_end(n, it)
+        if ok && end > from {
+            out.push(ItemTiming {
+                item: s.tree.items[it].index,
+                label: s.tree.items[it].label.clone(),
+                took: end.saturating_sub(from).wrapping_sub(s.waits.idle(from, end, now, "")),
+                waited: s.waits.within(from, end, now, "", .Questions),
+                held: s.waits.within(from, end, now, "", .Waits),
+            })
+        }
+    }
+    out
+}
+
+/// When the item it of the step n finished: its run's last step, for a
+/// looprail step's item, else when the waits saw it settle.
+priv fn Snapshot.item_end(s: Snapshot, n: u64, it: u64) -> (i64, bool) {
+    if s.tree.items[it].frame is .Some(fr) {
+        let end = ZERO
+        for x in s.tree.each(fr) {
+            if s.tree.step(s.run, s.tree.nodes[x]) is .Some(st) {
+                let fin = instant_of(st.finished)
+                if fin != ZERO && fin > end {
+                    end = fin
+                }
+            }
+        }
+        return (end, end != ZERO)
+    }
+    let .Some(st) = s.tree.step(s.run, s.tree.nodes[n]) else { return (ZERO, false) }
+    s.waits.item_end_ns(loop_of(st), s.tree.items[it].index)
+}
+
+/// The for_each step with two items or more the focus is in, the
+/// outermost, or the focus itself when it runs per item.
+pub fn Snapshot.each_step(s: Snapshot) -> Option<u64> {
+    let .Some(f) = s.focus else { return .None }
+    if f.tiles is .Some(k) {
+        return .Some(k.node)
+    }
+    if f.leaf is .Some(l) {
+        if s.tree.nodes[l].items.len() > 1 {
+            return .Some(l)
+        }
+    }
+    .None
+}
+
+/// A loop path without the loop of each looprail step: the name the step's
+/// events give it. It drops what Go's `@\d+` matches, an @ and the ASCII
+/// digits after it.
+pub fn loopless(loop_path: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < loop_path.len() {
+        if loop_path.byte(i) == '@' && i + 1 < loop_path.len() && std.text.is_ascii_digit(loop_path.byte(i + 1)) {
+            out.push(loop_path[start..i])
+            let j = i + 1
+            while j < loop_path.len() && std.text.is_ascii_digit(loop_path.byte(j)) {
+                j += 1
+            }
+            i = j
+            start = j
+            continue
+        }
+        i += 1
+    }
+    out.push(loop_path[start..])
+    out
+}
+
+/// When the run's first step started and its last one finished, or
+/// started, ZERO for none.
+priv fn run_bounds(run: looprail.front.model.Run) -> (i64, i64) {
+    let first = ZERO
+    let last = ZERO
+    bounds_of(run.steps, mut first, mut last)
+    bounds_of(run.earlier, mut first, mut last)
+    (first, last)
+}
+
+/// Widens first and last to the steps.
+priv fn bounds_of(steps: Vec<looprail.front.model.Step>, mut first: i64, mut last: i64) {
+    for s in steps {
+        let st = instant_of(s.started)
+        let fin = instant_of(s.finished)
+        if st != ZERO && (first == ZERO || st < first) {
+            first = st
+        }
+        if fin != ZERO && fin > last {
+            last = fin
+        }
+        if st != ZERO && st > last {
+            last = st
+        }
+    }
+}

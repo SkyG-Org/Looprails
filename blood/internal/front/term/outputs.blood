@@ -1,0 +1,54 @@
+namespace looprail.front.term
+
+/// An output's value whole: a string as it is, anything else as JSON,
+/// written by std.json.
+pub fn value_text(v: std.json.Value) -> str {
+    if v is .Str { value } {
+        return value.clone()
+    }
+    std.json.encode(v)
+}
+
+/// What a run that ended shows of its outputs, as lines: a table of each
+/// name and its value on one line, and under it each value the table had to
+/// shorten, whole. The table says which: its value ends in "…" and the line
+/// under it names the output. Empty when there are none.
+pub fn outputs(values: Map<str, std.json.Value>, o: looprail.front.ui.Out) -> Vec<str> {
+    if values.is_empty() {
+        return []
+    }
+    let p = painter(o)
+    let k = inks_of(o)
+    let rows: Vec<Vec<Cell>> = [[Cell { text: "OUTPUT", code: k.bold.clone() }, Cell { text: "VALUE", code: k.bold.clone() }]]
+    let whole: Vec<str> = []
+    let names: Vec<str> = []
+    for name in values.keys_view() {
+        names.push(name.clone())
+    }
+    names.sort()
+    for name in names {
+        let value = value_text(values.lookup(name) ?? std.json.Value.Null)
+        let short = cut(value)
+        if short != value {
+            whole.push(name.clone())
+            if !short.ends_with(looprail.text.ELLIPSIS) {
+                short.push(looprail.text.ELLIPSIS)
+            }
+        }
+        rows.push([Cell { text: name.clone(), code: k.active.clone() }, Cell { text: short, code: k.good.clone() }])
+    }
+    let (table, _) = grid(rows, o)
+    let lines: Vec<str> = [p.paint(k.bold, "  Outputs")]
+    for l in table {
+        lines.push(l.clone())
+    }
+    for name in whole {
+        lines.push("")
+        lines.push("  ${p.paint(k.active, name)}, whole:")
+        let text = value_text(values.lookup(name) ?? std.json.Value.Null)
+        for l in looprail.gostd.trim_right(text, "\n").split("\n") {
+            lines.push("    $l")
+        }
+    }
+    lines
+}

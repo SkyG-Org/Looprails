@@ -1,0 +1,82 @@
+namespace looprail.front.term
+
+/// The operator's response to a failure question, as a question event
+/// carries it, in its sections and marked as the operator's: what happened,
+/// the likely cause and how sure it is, the recommended answer with its
+/// text, the fix step with its full command or brief, the access it did not
+/// have and what would help. A response that found no answer says what it
+/// looked at and ruled out instead, and an investigation a person stopped
+/// says only that. None has no lines.
+pub fn response_lines(response: Option<looprail.protocol.events.OperatorResponse>) -> Vec<str> {
+    let .Some(r) = response else { return [] }
+    let out: Vec<str> = []
+    if r.verdict == looprail.protocol.events.VERDICT_STOPPED {
+        return ["The operator was stopped before it answered."]
+    }
+    if r.verdict == looprail.protocol.events.VERDICT_GIVE_UP {
+        out.push("The operator found no answer.")
+        add(mut out, "What happened", r.what_happened)
+        add(mut out, "What it looked at", std.text.join(r.looked_at, "; "))
+        add(mut out, "What it ruled out", std.text.join(r.ruled_out, "; "))
+        add(mut out, "What would help", std.text.join(r.would_help, "; "))
+        return out
+    }
+    out.push("The operator's response:")
+    add(mut out, "What happened", r.what_happened)
+    let cause = "Likely cause"
+    if r.confidence != "" {
+        cause.push(" (${r.confidence} confidence)")
+    }
+    add(mut out, cause, r.likely_cause)
+    if r.recommended is .Some(rec) {
+        if rec.choice != "" {
+            let answer = rec.choice.clone()
+            if rec.text != "" {
+                answer.push(", with: ${rec.text}")
+            }
+            add(mut out, "Recommended answer", answer)
+            add(mut out, "Evidence", rec.evidence)
+        }
+    }
+    if r.fix is .Some(f) {
+        add(mut out, "Fix step fix-${f.number} (${f.kind})", f.description)
+        if f.script ?? false {
+            out.push("    one script, run as one command:")
+            block(mut out, "    ", std.text.join(f.commands, "\n"))
+        } else {
+            for c in f.commands {
+                out.push("    $$ $c")
+            }
+        }
+        let brief = looprail.gostd.trim_right(f.brief, "\n")
+        if brief != "" {
+            block(mut out, "    ", brief)
+        }
+        if !f.verify.is_empty() {
+            out.push("    then verifies, in the same step:")
+            for c in f.verify {
+                out.push("    $$ $c")
+            }
+        }
+        add(mut out, "To revert it", f.reverts)
+        add(mut out, "What it checked", std.text.join(f.checked, "; "))
+    }
+    add(mut out, "Access it did not have", std.text.join(looprail.protocol.events.missing_access(.Some(r.clone())), "; "))
+    add(mut out, "What would help", std.text.join(r.would_help, "; "))
+    out
+}
+
+/// Adds the section label with text on one line, cleaned, when it has any.
+priv fn add(mut out: Vec<str>, label: str, text: str) {
+    let t = looprail.gostd.trim_space(text)
+    if t != "" {
+        out.push("  $label: ${std.text.join(looprail.gostd.fields(clean(t)), " ")}")
+    }
+}
+
+/// Adds each line of text, its newlines at the end dropped, after prefix.
+priv fn block(mut out: Vec<str>, prefix: str, text: str) {
+    for l in looprail.gostd.trim_right(text, "\n").split("\n") {
+        out.push("$prefix$l")
+    }
+}

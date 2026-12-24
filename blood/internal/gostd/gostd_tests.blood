@@ -109,6 +109,25 @@ test "fields gives Go's strings.Fields" {
     }
 }
 
+test "trim_right gives Go's strings.TrimRight" {
+    assert trim_right("ab\n\n", "\n") == "ab"
+    assert trim_right("\n\n", "\n") == ""
+    assert trim_right("a b  ", " ") == "a b"
+    assert trim_right("añéé", "é") == "añ"
+    assert trim_right("x日本", "本日") == "x"
+    assert trim_right("abc", "") == "abc"
+    assert trim_right("", "x") == ""
+}
+
+test "is_control gives Go's unicode.IsControl" {
+    for c in [0x00u32, 0x09, 0x0A, 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9B, 0x9F] {
+        assert is_control(c)
+    }
+    for c in [0x20u32, 0x7E, 0xA0, 0xAD, 0x200B, 0x2028, 0xFEFF, 0x1F600] {
+        assert !is_control(c)
+    }
+}
+
 test "quote gives Go's strconv.Quote" {
     provide { std.sys.Host } {
         check_text("quote") { s => quote(s) }?

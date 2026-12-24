@@ -1,0 +1,38 @@
+namespace looprail.gostd
+
+// Go's time.Duration arithmetic, on an i64 of nanoseconds.
+
+/// d rounded to the nearest multiple of m, halfway away from zero, as Go's
+/// Duration.Round: d itself when m is 0 or less, and the largest or the
+/// smallest duration when the result would overflow.
+pub fn duration_round(d: i64, m: i64) -> i64 {
+    if m <= 0 {
+        return d
+    }
+    let r = d % m
+    if d < 0 {
+        let neg = 0 - r
+        if less_than_half(neg, m) {
+            return d + neg
+        }
+        if d >= std.i64.MIN + (m - neg) {
+            return d - (m - neg)
+        }
+        return std.i64.MIN
+    }
+    if less_than_half(r, m) {
+        return d - r
+    }
+    if d <= std.i64.MAX - (m - r) {
+        return d + (m - r)
+    }
+    std.i64.MAX
+}
+
+/// Whether x is less than half of y, as Go's lessThanHalf compares them as
+/// unsigned.
+@overflow(wrap)
+priv fn less_than_half(x: i64, y: i64) -> bool {
+    let ux = x.to_u64()
+    ux + ux < y.to_u64()
+}

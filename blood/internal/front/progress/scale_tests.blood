@@ -1,0 +1,169 @@
+namespace looprail.front.progress
+
+// The tests that hold a snapshot's cost in line with the size of the run,
+// by its allocations, which count the same on every run, and its walks to
+// any depth of looprail steps.
+
+/// The design steps of a frame of n steps: a shell step, then gates that
+/// each send the run back to it, and agent steps, every third a for_each
+/// one over the run's items.
+priv fn wide_design(n: u64) -> Vec<looprail.protocol.events.DesignStep> {
+    let out: Vec<looprail.protocol.events.DesignStep> = [looprail.protocol.events.DesignStep { step: "s0", kind: "shell" }]
+    for i in 1..n {
+        if i % 2 == 0 {
+            out.push(looprail.protocol.events.DesignStep { step: "s$i", kind: "shell-gate", on_fail: "s0" })
+        } else if i % 3 == 0 {
+            out.push(looprail.protocol.events.DesignStep { step: "s$i", kind: "agent", for_each: "{{ inputs.items }}" })
+        } else {
+            out.push(looprail.protocol.events.DesignStep { step: "s$i", kind: "agent" })
+        }
+    }
+    out
+}
+
+/// A run of wide_design(n) whose steps all ran, the gates rejected once
+/// each, with a question and a wait open on every fifth step and four
+/// items.
+priv fn wide_run(n: u64) -> looprail.front.model.Run {
+    let run = looprail.front.model.new()
+    let _ = run.apply(.Design { value: looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some(wide_design(n)) } })
+    let r = looprail.protocol.events.Run { event: "run", state: looprail.protocol.events.RUN_RUNNING }
+    let vals: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    vals.insert("items", std.json.decode<std.json.Value>("[1, 2, 3, 4]") ?? std.json.Value.Null)
+    r.inputs.insert("", .Some(vals))
+    let _ = run.apply(.Run { value: r })
+    for i in 0..n {
+        let name = "s$i"
+        let start = (i * 10).to_i64()
+        let _ = run.apply(.Step { value: ev(name, looprail.front.model.RUNNING, 1, at(start), .None) })
+        if i % 2 == 0 && i > 0 {
+            let e = ev(name, looprail.front.model.FAILED, 1, at(start), at(start + 5))
+            e.outcome = looprail.front.model.OUTCOME_REJECTED
+            let _ = run.apply(.Step { value: e })
+            let _ = run.apply(.Step { value: ev(name, looprail.front.model.RUNNING, 2, at(start + 6), .None) })
+        }
+        if i % 5 == 0 {
+            let _ = run.apply(.Question { value: looprail.protocol.events.Question { event: "question", id: "q$i", step: name.clone(), ask: "?" } })
+            let _ = run.apply(.Question { value: looprail.protocol.events.Question { event: "question", id: "w$i", step: name.clone(),
+                waiting_on: looprail.protocol.events.WAITING_ON_WAIT, since: at(start) } })
+        } else if i % 5 != 1 {
+            let _ = run.apply(.Step { value: ev(name, looprail.front.model.PASSED, 2, at(start + 6), at(start + 9)) })
+        }
+    }
+    run
+}
+
+/// The allocations of a snapshot of run and every reading of it.
+priv fn snapshot_allocs(run: looprail.front.model.Run) -> u64 {
+    let w = new_waits(ts(0))
+    w.observe(run, ts(1))
+    let before = std.perf.heap_allocs()
+    let s = new(run, w, ts(100000), Options {})
+    let p = s.progress()
+    let tm = s.timing()
+    let e = s.run_estimate()
+    let pinned = new(run, w, ts(100000), Options { pin: "s7" })
+    let after = std.perf.heap_allocs()
+    if p.total == 0 || tm.steps.is_empty() || e.why == "" && e.kind == .Unknown || !pinned.focus.is_some() {
+        return 0
+    }
+    after - before
+}
+
+/// A snapshot of a frame four times as wide allocates at most six times as
+/// much: four times for a reading in line with the run, sixteen for one
+/// that grows with its square, as Go's question, wait and earlier lookups
+/// scanning the run for each step would.
+test "a snapshot grows in line with the run" {
+    let small = snapshot_allocs(wide_run(150))
+    let large = snapshot_allocs(wide_run(600))
+    let _ = dbg("a snapshot's allocations: $small, then $large")
+    assert small > 0
+    assert large <= 6 * small
+}
+
+/// A run of n items of one for_each step, all passed, each seen to settle.
+priv fn items_run(n: u64, mut w: Waits) -> looprail.front.model.Run {
+    let run = looprail.front.model.new()
+    let _ = run.apply(.Design { value: looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some([
+        looprail.protocol.events.DesignStep { step: "fan", kind: "agent", for_each: "{{ inputs.items }}" },
+    ]) } })
+    let _ = run.apply(running())
+    let _ = run.apply(.Step { value: ev("fan", looprail.front.model.RUNNING, 1, at(0), .None) })
+    for i in 0..n {
+        let e = ev("fan", looprail.front.model.PASSED, 1, .None, .None)
+        e.item = .Some(i.to_i64())
+        let _ = run.apply(.Step { value: e })
+        w.observe(run, ts(1 + i.to_i64()))
+    }
+    run
+}
+
+/// The allocations of a snapshot of the items run of n items.
+priv fn items_allocs(n: u64) -> u64 {
+    let w = new_waits(ts(0))
+    let run = items_run(n, mut w)
+    let before = std.perf.heap_allocs()
+    let s = new(run, w, ts(n.to_i64() + 10), Options {})
+    let tm = s.timing()
+    let p = s.progress()
+    let after = std.perf.heap_allocs()
+    if tm.steps.is_empty() || tm.steps[0].items.len() != n || p.total != 1 {
+        return 0
+    }
+    after - before
+}
+
+/// A for_each step's items are found and timed in time in line with their
+/// count.
+test "a for_each step's items cost in line with their count" {
+    let small = items_allocs(200)
+    let large = items_allocs(800)
+    let _ = dbg("the items' allocations: $small, then $large")
+    assert small > 0
+    assert large <= 6 * small
+}
+
+/// A design of looprail steps nested depth deep, each run once, its
+/// deepest an agent step that runs.
+priv fn deep_run(depth: u64) -> looprail.front.model.Run {
+    let run = looprail.front.model.new()
+    let steps: Vec<looprail.protocol.events.DesignStep> = []
+    let name = ""
+    for i in 0..depth {
+        name = if i == 0 { "l0" } else { "$name/l$i" }
+        steps.push(looprail.protocol.events.DesignStep { step: name.clone(), kind: "looprail" })
+    }
+    let leaf = "$name/work"
+    steps.push(looprail.protocol.events.DesignStep { step: leaf.clone(), kind: "agent" })
+    let _ = run.apply(.Design { value: looprail.protocol.events.Design { event: "design", looprail: "demo", steps: .Some(steps) } })
+    let _ = run.apply(running())
+    let key = ""
+    for i in 0..depth {
+        key = if i == 0 { "l0" } else { "$key/l$i" }
+        let _ = run.apply(.Step { value: ev(key, looprail.front.model.RUNNING, 1, at(i.to_i64()), .None) })
+    }
+    let _ = run.apply(.Step { value: ev(leaf, looprail.front.model.RUNNING, 1, at(depth.to_i64()), .None) })
+    run
+}
+
+/// Looprail steps nested far deeper than any file nests them build, walk
+/// and find the step that runs with stacks of their own, where Go's
+/// recursion would take a stack as deep.
+@timeout(secs: 900)
+test "a design nested thousands deep does not overflow the stack" {
+    let depth: u64 = 3000
+    let run = deep_run(depth)
+    let w = new_waits(ts(0))
+    let s = new(run, w, ts(depth.to_i64() + 5), Options {})
+    assert s.tree.leaves.len() == 1
+    assert s.tree.leaves[0].chain.len() == depth
+    let p = s.progress()
+    assert p.step == "work"
+    assert p.state == RUNNING
+    assert s.tree.frame_state(s.root) == RUNNING
+    assert s.tree.each(s.root).len() == depth + 1
+    assert s.run_estimate().why == NO_SAMPLES
+    let pinned = new(run, w, ts(depth.to_i64() + 5), Options { pin: s.tree.nodes[s.tree.leaves[0].node].r#loop.clone() })
+    assert pinned.focus.is_some()
+}

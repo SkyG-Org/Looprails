@@ -91,18 +91,9 @@ fn ns_of(t: str) -> i64 {
 /// t less now, as Go's t.Sub(now): saturated at the largest and smallest
 /// duration.
 fn sub_time(t: str, now: std.time.Timestamp) -> i64 {
-    sub_sat(ns_of(t), now.ns)
+    ns_of(t).saturating_sub(now.ns)
 }
 
-/// a less b, saturated as Go's time.Sub saturates.
-fn sub_sat(a: i64, b: i64) -> i64 {
-    if b < 0 {
-        if a > MAX_DURATION + b { return MAX_DURATION }
-    } else if a < MIN_DURATION + b {
-        return MIN_DURATION
-    }
-    a - b
-}
 
 /// Whether now is before the time t.
 fn now_before(now: std.time.Timestamp, t: str) -> bool {
