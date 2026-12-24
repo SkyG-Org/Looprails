@@ -123,7 +123,7 @@ test "the hash is the one Go gives the same files" {
         // Go's tsbuild.Hash of the page, and of its sources by name.
         assert hash(dir)? == "dc3bac17c3387657e9a01b329de992af1266417b97d10ab730fa28ad0aa91116"
         let names: Vec<str> = []
-        for f in read(dir)?.sources()? { names.push(rel(tmp.path(), f)?) }
+        for f in read(dir)?.sources()? { names.push(looprail.gostd.rel(tmp.path(), f)?) }
         assert names == ["ts/page/tsconfig.json", "ts/common/c.ts", "ts/page/a.ts", "ts/page/sub/b.ts"]
     }
 }

@@ -25,13 +25,6 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/agent/acptest/play.blood name_byte",
-  "internal/mdx/html.blood is_word",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/agent/acptest/serve.blood append_text",
   "internal/notify/dbus.blood write_file",
 ]
@@ -58,33 +51,8 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/agent/harness/godecode.blood is_ws",
-  "internal/askhuman/json.blood is_json_space",
-  "internal/run/operator/report.blood is_json_space",
-  "internal/spec/schema/json.blood is_json_space",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/agent/harness/godecode.blood skip_ws",
-  "lrp/lrp.blood skip_re_space",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/agent/harness/session.blood Canceller.new",
   "internal/scriptworker/worker.blood Canceller.new",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/agent/mcp/uritemplate.blood holds_at",
-  "internal/redact/redact.blood has_at",
-  "internal/run/operator/folder.blood holds_at",
-  "internal/spec/tmpl/shell.blood has_at",
 ]
 debt = "BS-01"
 
@@ -105,14 +73,6 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/askhuman/gojson.blood names",
-  "internal/front/ts/tsbuild/json.blood names",
-  "internal/systemone/json.blood names_field",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/askhuman/gojson.blood unquote",
   "internal/front/ts/tsbuild/json.blood unquote",
 ]
@@ -122,52 +82,6 @@ debt = "BS-01"
 places = [
   "internal/askhuman/gojson.blood unquote_end",
   "internal/front/ts/tsbuild/json.blood unquote_end",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood children_of",
-  "internal/spec/schema/tree.blood children_of",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood close_opened",
-  "internal/spec/schema/json.blood close_opened",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood decimal_of",
-  "internal/spec/schema/json.blood decimal_of",
-  "internal/spec/tmpl/number.blood decimal_of",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood format_g",
-  "internal/spec/schema/json.blood format_g",
-  "internal/systemone/numbers.blood format_g",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood format_json_float",
-  "internal/spec/schema/json.blood format_json_float",
-  "internal/spec/tmpl/number.blood format_json_float",
-  "internal/systemone/numbers.blood format_json_float",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood hex_value",
-  "internal/spec/schema/json.blood hex_value",
 ]
 debt = "BS-01"
 
@@ -187,37 +101,6 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/askhuman/json.blood push_e",
-  "internal/spec/schema/json.blood push_e",
-  "internal/systemone/numbers.blood push_e",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood push_f",
-  "internal/spec/schema/json.blood push_f",
-  "internal/spec/tmpl/number.blood push_f",
-  "internal/systemone/numbers.blood push_f",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood push_json_string",
-  "internal/spec/tmpl/value.blood push_json_string",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood read_key",
-  "internal/spec/schema/json.blood read_key",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/askhuman/json.blood read_scalar",
   "internal/spec/schema/json.blood read_scalar",
 ]
@@ -225,52 +108,8 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/askhuman/json.blood read_string",
-  "internal/spec/schema/json.blood read_string",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood skip_digits",
-  "internal/spec/schema/json.blood skip_digits",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood skip_space",
-  "internal/spec/schema/json.blood skip_space",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/json.blood u4",
-  "internal/spec/schema/json.blood u4",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/askhuman/json.blood write_tree",
   "internal/spec/schema/tree.blood write_tree",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/quote.blood quote_rune",
-  "internal/front/ts/tsbuild/quote.blood quote_rune",
-  "internal/systemone/quote.blood quote_rune",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/askhuman/quote.blood rune_at",
-  "internal/front/ts/tsbuild/quote.blood rune_at",
-  "internal/systemone/quote.blood rune_at",
 ]
 debt = "BS-01"
 
@@ -292,20 +131,6 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/front/ts/stamp/path.blood rel",
-  "internal/front/ts/tsbuild/path.blood rel",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/front/ts/tsbuild/json.blood ws",
-  "internal/systemone/json.blood ws",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/install/formats.blood toml_array",
   "internal/run/operator/files.blood toml_strings",
 ]
@@ -320,72 +145,8 @@ debt = "BS-01"
 
 [[function]]
 places = [
-  "internal/nixshell/nixshell.blood abs_path",
-  "internal/procgroup/procgroup.blood abs",
-  "internal/procpty/exec.blood abs",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood dedup",
-  "internal/procpty/exec.blood dedup",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood environ",
-  "internal/procpty/exec.blood environ",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood exec_error",
-  "internal/procpty/exec.blood exec_error",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood executable",
-  "internal/procpty/exec.blood executable",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood getwd",
-  "internal/procpty/exec.blood getwd",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood has_nul",
-  "internal/procpty/exec.blood has_nul",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/procgroup/procgroup.blood look_path",
-  "internal/procpty/exec.blood look_path",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
   "internal/procgroup/procgroup.blood reason",
   "internal/procpty/exec.blood reason",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/run/tmpdirs/spec_surface.blood letter",
-  "sitegen/highlight/highlight.blood letter",
 ]
 debt = "BS-01"
 
@@ -419,23 +180,6 @@ places = [
 debt = "BS-01"
 
 # Each group of structs with the same fields in two or more packages.
-
-[[struct]]
-places = [
-  "internal/askhuman/json.blood Decimal",
-  "internal/spec/schema/json.blood Decimal",
-  "internal/spec/tmpl/number.blood Decimal",
-  "internal/systemone/numbers.blood Decimal",
-]
-debt = "BS-01"
-
-[[struct]]
-places = [
-  "internal/askhuman/quote.blood Rune",
-  "internal/front/ts/tsbuild/quote.blood Rune",
-  "internal/systemone/quote.blood Rune",
-]
-debt = "BS-01"
 
 [[struct]]
 places = [

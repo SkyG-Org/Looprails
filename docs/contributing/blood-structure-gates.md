@@ -36,8 +36,8 @@ A function counts when `blood map --outline` gives it 12 expressions or more. Tw
 ```toml
 [[function]]
 places = [
-  "internal/procgroup/procgroup.blood look_path",
-  "internal/procpty/exec.blood look_path",
+  "internal/procgroup/procgroup.blood reason",
+  "internal/procpty/exec.blood reason",
 ]
 debt = "BS-01"
 ```

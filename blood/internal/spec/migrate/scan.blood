@@ -454,11 +454,5 @@ fn key_end(src: [u8], start: u64) -> u64 {
 }
 
 fn JsonScan.space(mut p: JsonScan, src: [u8]) {
-    while p.pos < src.len() {
-        let c = src[p.pos]
-        if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-            return
-        }
-        p.pos += 1
-    }
+    p.pos = std.json.skip_ws(src, p.pos)
 }

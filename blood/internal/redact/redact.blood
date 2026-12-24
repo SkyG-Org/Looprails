@@ -29,19 +29,6 @@ pub fn looks(s: str) -> str {
     assigned(key_shapes(pem_blocks(s)))
 }
 
-/// Whether s holds lit at the byte at, which need not start a character.
-priv fn has_at(s: str, at: u64, lit: str) -> bool {
-    if at + lit.len() > s.len() {
-        return false
-    }
-    for i in 0..lit.len() {
-        if s.byte(at + i) != lit.byte(i) {
-            return false
-        }
-    }
-    true
-}
-
 /// Whether b is one of the bytes of set.
 priv fn in_set(b: u8, set: str) -> bool {
     for i in 0..set.len() {
@@ -63,7 +50,7 @@ priv fn is_label(b: u8) -> bool {
 /// so it is the whole run and must end with PRIVATE KEY or PRIVATE KEY
 /// BLOCK.
 priv fn pem_marker(s: str, at: u64, head: str) -> Option<u64> {
-    if !has_at(s, at, head) {
+    if !std.text.matches_at(s, at, head) {
         return .None
     }
     let start = at + head.len()
@@ -75,7 +62,7 @@ priv fn pem_marker(s: str, at: u64, head: str) -> Option<u64> {
     if !label.ends_with("PRIVATE KEY") && !label.ends_with("PRIVATE KEY BLOCK") {
         return .None
     }
-    if !has_at(s, end, "-----") {
+    if !std.text.matches_at(s, end, "-----") {
         return .None
     }
     .Some(end + 5)
@@ -172,7 +159,7 @@ priv fn exactly(s: str, at: u64, run: Run, n: u64) -> Option<u64> {
 /// .None.
 priv fn head_one_of(s: str, at: u64, head: str, set: str, tail: str) -> Option<u64> {
     let mid = at + head.len()
-    if !has_at(s, at, head) || mid >= s.len() || !in_set(s.byte(mid), set) || !has_at(s, mid + 1, tail) {
+    if !std.text.matches_at(s, at, head) || mid >= s.len() || !in_set(s.byte(mid), set) || !std.text.matches_at(s, mid + 1, tail) {
         return .None
     }
     .Some(mid + 1 + tail.len())
@@ -181,15 +168,15 @@ priv fn head_one_of(s: str, at: u64, head: str, set: str, tail: str) -> Option<u
 /// The end of the JWT at s[at], eyJ, 8 or more of A-Za-z0-9_-, a dot, eyJ,
 /// 8 or more, a dot and 8 or more, or .None.
 priv fn jwt_at(s: str, at: u64) -> Option<u64> {
-    if !has_at(s, at, "eyJ") {
+    if !std.text.matches_at(s, at, "eyJ") {
         return .None
     }
     let .Some(header) = at_least(s, at + 3, .Word, 8) else { return .None }
-    if !has_at(s, header, ".eyJ") {
+    if !std.text.matches_at(s, header, ".eyJ") {
         return .None
     }
     let .Some(payload) = at_least(s, header + 4, .Word, 8) else { return .None }
-    if !has_at(s, payload, ".") {
+    if !std.text.matches_at(s, payload, ".") {
         return .None
     }
     at_least(s, payload + 1, .Word, 8)
@@ -199,27 +186,27 @@ priv fn jwt_at(s: str, at: u64) -> Option<u64> {
 /// first of the formats, in Go's order, that matches there. They are
 /// provider API keys, GitHub, Slack, AWS and Google keys, and JWTs.
 priv fn key_at(s: str, at: u64) -> Option<u64> {
-    if has_at(s, at, "sk-") && at + 3 < s.len() && is_alnum(s.byte(at + 3)) {
+    if std.text.matches_at(s, at, "sk-") && at + 3 < s.len() && is_alnum(s.byte(at + 3)) {
         if at_least(s, at + 4, .Word, 19) is .Some(end) {
             return .Some(end)
         }
     }
-    if has_at(s, at, "xai-") {
+    if std.text.matches_at(s, at, "xai-") {
         if at_least(s, at + 4, .Alnum, 20) is .Some(end) {
             return .Some(end)
         }
     }
-    if has_at(s, at, "gsk_") {
+    if std.text.matches_at(s, at, "gsk_") {
         if at_least(s, at + 4, .Alnum, 20) is .Some(end) {
             return .Some(end)
         }
     }
-    if has_at(s, at, "AIza") {
+    if std.text.matches_at(s, at, "AIza") {
         if exactly(s, at + 4, .Word, 35) is .Some(end) {
             return .Some(end)
         }
     }
-    if has_at(s, at, "AKIA") || has_at(s, at, "ASIA") {
+    if std.text.matches_at(s, at, "AKIA") || std.text.matches_at(s, at, "ASIA") {
         if exactly(s, at + 4, .Upper, 16) is .Some(end) {
             return .Some(end)
         }
@@ -229,7 +216,7 @@ priv fn key_at(s: str, at: u64) -> Option<u64> {
             return .Some(end)
         }
     }
-    if has_at(s, at, "github_pat_") {
+    if std.text.matches_at(s, at, "github_pat_") {
         if at_least(s, at + 11, .Under, 22) is .Some(end) {
             return .Some(end)
         }
@@ -239,12 +226,12 @@ priv fn key_at(s: str, at: u64) -> Option<u64> {
             return .Some(end)
         }
     }
-    if has_at(s, at, "xapp-") {
+    if std.text.matches_at(s, at, "xapp-") {
         if at_least(s, at + 5, .Dash, 10) is .Some(end) {
             return .Some(end)
         }
     }
-    if has_at(s, at, "hf_") {
+    if std.text.matches_at(s, at, "hf_") {
         if at_least(s, at + 3, .Alnum, 30) is .Some(end) {
             return .Some(end)
         }

@@ -8,7 +8,7 @@ namespace looprail.askhuman
 /// Reads one record at bytes[at], nested in depth containers, with walk,
 /// and moves at past it.
 fn read_at(bytes: [u8], mut at: u64, depth: u64, expected: str) -> u64 fails { std.json.Bad } {
-    let start = ws(bytes, at)
+    let start = std.json.skip_ws(bytes, at)
     let checked = try value_end(bytes, at, depth)
     match move checked {
         .Ok(end) => {
@@ -59,7 +59,7 @@ fn compact_schema(raw: str) -> str {
     let quoted = false
     let escaped = false
     for c in raw.chars() {
-        if !quoted && c < 128 && is_json_space(c.to_u8()) { continue }
+        if !quoted && c < 128 && std.json.is_ws(c.to_u8()) { continue }
         if !escaped && c == '"' { quoted = !quoted }
         escaped = !escaped && c == '\\'
         if c == '<' || c == '>' || c == '&' || c == 0x2028 || c == 0x2029 {

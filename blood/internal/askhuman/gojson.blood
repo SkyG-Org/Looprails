@@ -18,20 +18,13 @@ priv struct Invalid {
     text: str
 }
 
-/// The offset of the first byte of b from at that is not JSON white space.
-priv fn ws(b: [u8], at: u64) -> u64 {
-    let i = at
-    while i < b.len() && is_json_space(b[i]) { i += 1 }
-    i
-}
-
 priv fn invalid(at: u64, text: str) -> Invalid {
     Invalid { at, text: text.clone() }
 }
 
 /// Go's error for the character at b[at], where it was not expected.
 priv fn bad_char(b: [u8], at: u64, where: str) -> Invalid {
-    invalid(at, "invalid character ${quote_rune(b[at..])} $where")
+    invalid(at, "invalid character ${looprail.gostd.quote_first_rune(b[at..])} $where")
 }
 
 /// Go's error for the escape sequence what, at at.
@@ -39,16 +32,12 @@ priv fn bad_escape(what: [u8], at: u64) -> Invalid {
     let escape = false
     let i: u64 = 0
     while i < what.len() {
-        let r = rune_at(what, i)
+        let r = looprail.gostd.decode_rune(what, i)
         if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { escape = true }
         i += r.len
     }
     let shown = if escape { looprail.gostd.quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
     invalid(at, "invalid escape sequence $shown in string")
-}
-
-priv fn is_hex(c: u8) -> bool {
-    hex_value(c).is_some()
 }
 
 /// Whether b could be the start of a \uXXXX escape cut short, as Go's
@@ -57,7 +46,7 @@ priv fn escape_prefix(b: [u8]) -> bool {
     for i in 0..b.len() {
         if i == 0 && b[i] != '\\' { return false }
         if i == 1 && b[i] != 'u' { return false }
-        if i >= 2 && i < 6 && !is_hex(b[i]) { return false }
+        if i >= 2 && i < 6 && !std.text.is_ascii_hexdigit(b[i]) { return false }
     }
     true
 }
@@ -82,7 +71,7 @@ priv fn string_end(b: [u8], at: u64) -> u64 fails { Invalid } {
                     fail bad_escape(b[n..], n)
                 }
                 for i in 2..6 {
-                    if !is_hex(b[n + i]) { fail bad_escape(b[n..n + 6], n) }
+                    if !std.text.is_ascii_hexdigit(b[n + i]) { fail bad_escape(b[n..n + 6], n) }
                 }
                 n += 6
             } else {
@@ -92,7 +81,7 @@ priv fn string_end(b: [u8], at: u64) -> u64 fails { Invalid } {
             fail bad_char(b, n, "in string")
         } else {
             // A character of UTF-8, or a byte that starts none, which is let be.
-            n += rune_at(b, n).len
+            n += looprail.gostd.decode_rune(b, n).len
         }
     }
 }
@@ -131,7 +120,7 @@ priv fn literal_end(b: [u8], at: u64, lit: str) -> u64 fails { Invalid } {
         if at + i >= b.len() { fail invalid(at + i, END) }
         if b[at + i] != lit.byte(i) {
             let want = std.bytes.of_str(lit[i..i + 1])
-            fail bad_char(b, at + i, "in literal $lit (expecting ${quote_rune(want)})")
+            fail bad_char(b, at + i, "in literal $lit (expecting ${looprail.gostd.quote_first_rune(want)})")
         }
     }
     at + lit.len()
@@ -141,10 +130,10 @@ priv fn literal_end(b: [u8], at: u64, lit: str) -> u64 fails { Invalid } {
 /// after it, at the value that follows.
 priv fn name_end(b: [u8], at: u64) -> u64 fails { Invalid } {
     if b[at] != '"' { fail bad_char(b, at, "looking for beginning of object key string") }
-    let n = ws(b, string_end(b, at)?)
+    let n = std.json.skip_ws(b, string_end(b, at)?)
     if n >= b.len() { fail invalid(n, END) }
     if b[n] != ':' { fail bad_char(b, n, "after object key") }
-    let v = ws(b, n + 1)
+    let v = std.json.skip_ws(b, n + 1)
     if v >= b.len() { fail invalid(v, END) }
     v
 }
@@ -155,7 +144,7 @@ priv fn name_end(b: [u8], at: u64) -> u64 fails { Invalid } {
 priv fn value_end(b: [u8], from: u64, depth: u64) -> u64 fails { Invalid } {
     // The open containers, each { or [.
     let open: Vec<u8> = []
-    let at = ws(b, from)
+    let at = std.json.skip_ws(b, from)
     if at >= b.len() { fail invalid(at, END) }
     let value = true
     loop {
@@ -165,7 +154,7 @@ priv fn value_end(b: [u8], from: u64, depth: u64) -> u64 fails { Invalid } {
             if c == '{' || c == '[' {
                 if depth + open.len() + 1 > MAX_DEPTH { fail invalid(at, "exceeded max depth") }
                 open.push(c)
-                at = ws(b, at + 1)
+                at = std.json.skip_ws(b, at + 1)
                 if at >= b.len() { fail invalid(at, END) }
                 let close: u8 = if c == '{' { '}' } else { ']' }
                 if b[at] == close {
@@ -193,12 +182,12 @@ priv fn value_end(b: [u8], from: u64, depth: u64) -> u64 fails { Invalid } {
             }
         } else {
             if open.is_empty() { return at }
-            at = ws(b, at)
+            at = std.json.skip_ws(b, at)
             if at >= b.len() { fail invalid(at, END) }
             let in_object = open[open.len() - 1] == '{'
             let close: u8 = if in_object { '}' } else { ']' }
             if b[at] == ',' {
-                at = ws(b, at + 1)
+                at = std.json.skip_ws(b, at + 1)
                 if at >= b.len() { fail invalid(at, END) }
                 if in_object { at = name_end(b, at)? }
                 value = true
@@ -217,7 +206,7 @@ priv fn value_end(b: [u8], from: u64, depth: u64) -> u64 fails { Invalid } {
 /// Checks that b is one JSON value with white space around it, nested in
 /// depth containers, and fails with Go's syntax error.
 priv fn check_document(b: [u8], depth: u64) fails { Invalid } {
-    let end = ws(b, value_end(b, 0, depth)?)
+    let end = std.json.skip_ws(b, value_end(b, 0, depth)?)
     if end < b.len() { fail bad_char(b, end, "after top-level value") }
 }
 
@@ -233,8 +222,8 @@ priv fn hex4(b: [u8], at: u64) -> Option<u32> {
     if at + 4 > b.len() { return .None }
     let v: u32 = 0
     for i in 0..4 {
-        let .Some(h) = hex_value(b[at + i]) else { return .None }
-        v = v * 16 + h
+        let .Some(h) = std.enc.hex_nibble(b[at + i]) else { return .None }
+        v = v * 16 + h.to_u32()
     }
     .Some(v)
 }
@@ -274,7 +263,7 @@ priv fn unquote(b: [u8], at: u64) -> Text {
                 n += 2
             }
         } else {
-            let r = rune_at(b, n)
+            let r = looprail.gostd.decode_rune(b, n)
             std.text.push_scalar(mut out, r.c)
             n += r.len
         }
@@ -311,25 +300,8 @@ priv fn skip(b: [u8], at: u64) -> u64 {
         }
     }
     let n = at
-    while n < b.len() && b[n] != ',' && b[n] != '}' && b[n] != ']' && !is_json_space(b[n]) { n += 1 }
+    while n < b.len() && b[n] != ',' && b[n] != '}' && b[n] != ']' && !std.json.is_ws(b[n]) { n += 1 }
     n
-}
-
-/// Whether key names the field name, as Go's strings.EqualFold matches
-/// them: name is ASCII, and k and s also match the Kelvin sign and the long s.
-priv fn names(key: str, name: str) -> bool {
-    let at: u64 = 0
-    for i in 0..name.len() {
-        if at >= key.len() { return false }
-        let d = std.text.decode_char(key, at)
-        at += d.len
-        let c = name.byte(i).to_u32()
-        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
-        let upper = if c >= 'a' && c <= 'z' { c - 32 } else { c }
-        let same = d.c == lower || d.c == upper || (lower == 'k' && d.c == 0x212A) || (lower == 's' && d.c == 0x17F)
-        if !same { return false }
-    }
-    at == key.len()
 }
 
 /// The kind of the value at b[at], as Go's type error names it.
@@ -400,11 +372,11 @@ priv fn decode_any(b: [u8], from: u64, base: str) -> looprail.spec.schema.Value 
     let frames: Vec<Frame> = []
     let at = from
     loop {
-        at = ws(b, at)
+        at = std.json.skip_ws(b, at)
         let c = b[at]
         let value = looprail.spec.schema.Value.Null
         if c == '{' || c == '[' {
-            at = ws(b, at + 1)
+            at = std.json.skip_ws(b, at + 1)
             if b[at] == '}' || b[at] == ']' {
                 at += 1
                 value = if c == '[' { looprail.spec.schema.Value.List([]) } else { looprail.spec.schema.Value.object() }
@@ -413,7 +385,7 @@ priv fn decode_any(b: [u8], from: u64, base: str) -> looprail.spec.schema.Value 
                 if c == '{' {
                     let key = unquote(b, at)
                     frame.key = key.text
-                    at = ws(b, key.end) + 1
+                    at = std.json.skip_ws(b, key.end) + 1
                 }
                 frames.push(frame)
                 continue
@@ -446,16 +418,16 @@ priv fn decode_any(b: [u8], from: u64, base: str) -> looprail.spec.schema.Value 
         loop {
             let n = frames.len()
             if n == 0 { return value }
-            at = ws(b, at)
+            at = std.json.skip_ws(b, at)
             let d = b[at]
             at += 1
             if frames[n - 1].object {
                 let key = frames[n - 1].key.clone()
                 frames[n - 1].fields.insert(key, value)
                 if d == ',' {
-                    let next = unquote(b, ws(b, at))
+                    let next = unquote(b, std.json.skip_ws(b, at))
                     frames[n - 1].key = next.text
-                    at = ws(b, next.end) + 1
+                    at = std.json.skip_ws(b, next.end) + 1
                     break
                 }
             } else {
@@ -472,13 +444,13 @@ priv fn decode_any(b: [u8], from: u64, base: str) -> looprail.spec.schema.Value 
 /// value, in the order the text lists them.
 priv fn members(b: [u8], at: u64) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
-    let n = ws(b, at + 1)
+    let n = std.json.skip_ws(b, at + 1)
     while b[n] != '}' {
         let key = unquote(b, n)
-        let v = ws(b, ws(b, key.end) + 1)
+        let v = std.json.skip_ws(b, std.json.skip_ws(b, key.end) + 1)
         out.push((key.text, v))
-        n = ws(b, skip(b, v))
-        if b[n] == ',' { n = ws(b, n + 1) }
+        n = std.json.skip_ws(b, skip(b, v))
+        if b[n] == ',' { n = std.json.skip_ws(b, n + 1) }
     }
     out
 }
@@ -486,11 +458,11 @@ priv fn members(b: [u8], at: u64) -> Vec<(str, u64)> {
 /// The offset of each element of the list at b[at], in order.
 priv fn elements(b: [u8], at: u64) -> Vec<u64> {
     let out: Vec<u64> = []
-    let n = ws(b, at + 1)
+    let n = std.json.skip_ws(b, at + 1)
     while b[n] != ']' {
         out.push(n)
-        n = ws(b, skip(b, n))
-        if b[n] == ',' { n = ws(b, n + 1) }
+        n = std.json.skip_ws(b, skip(b, n))
+        if b[n] == ',' { n = std.json.skip_ws(b, n + 1) }
     }
     out
 }
@@ -498,15 +470,15 @@ priv fn elements(b: [u8], at: u64) -> Vec<u64> {
 priv fn walk_option(mut o: ChoiceOption, b: [u8], at: u64, path: str) fails { Mistyped } {
     for (key, v) in members(b, at) {
         let p = if path == "" { key.clone() } else { "$path.$key" }
-        if names(key, "id") {
+        if looprail.gostd.equal_fold_ascii(key, "id") {
             put_str(mut o.id, b, v, p, "string")?
-        } else if names(key, "label") {
+        } else if looprail.gostd.equal_fold_ascii(key, "label") {
             put_str(mut o.label, b, v, p, "string")?
-        } else if names(key, "description") {
+        } else if looprail.gostd.equal_fold_ascii(key, "description") {
             put_str(mut o.description, b, v, p, "string")?
-        } else if names(key, "group") {
+        } else if looprail.gostd.equal_fold_ascii(key, "group") {
             put_str(mut o.group, b, v, p, "string")?
-        } else if names(key, "selected") {
+        } else if looprail.gostd.equal_fold_ascii(key, "selected") {
             let c = b[v]
             if c == 't' || c == 'f' {
                 o.selected = c == 't'
@@ -520,13 +492,13 @@ priv fn walk_option(mut o: ChoiceOption, b: [u8], at: u64, path: str) fails { Mi
 priv fn walk_attachment(mut a: Attachment, b: [u8], at: u64, path: str) fails { Mistyped } {
     for (key, v) in members(b, at) {
         let p = if path == "" { key.clone() } else { "$path.$key" }
-        if names(key, "path") {
+        if looprail.gostd.equal_fold_ascii(key, "path") {
             put_str(mut a.path, b, v, p, "string")?
-        } else if names(key, "label") {
+        } else if looprail.gostd.equal_fold_ascii(key, "label") {
             put_str(mut a.label, b, v, p, "string")?
-        } else if names(key, "type") {
+        } else if looprail.gostd.equal_fold_ascii(key, "type") {
             put_str(mut a.r#type, b, v, p, "string")?
-        } else if names(key, "size") {
+        } else if looprail.gostd.equal_fold_ascii(key, "size") {
             let c = b[v]
             if c == '-' || is_digit(c) {
                 let text = std.text.from_utf8_lossy(b[v..skip(b, v)])
@@ -603,17 +575,17 @@ priv fn record_at(b: [u8], at: u64, top: str) -> bool fails { Mistyped } {
 priv fn walk_request(mut r: Request, b: [u8], at: u64) fails { Mistyped } {
     if !record_at(b, at, "askhuman.Request")? { return }
     for (key, v) in members(b, at) {
-        if names(key, "prompt") {
+        if looprail.gostd.equal_fold_ascii(key, "prompt") {
             put_str(mut r.prompt, b, v, key, "string")?
-        } else if names(key, "kind") {
+        } else if looprail.gostd.equal_fold_ascii(key, "kind") {
             put_str(mut r.kind, b, v, key, "askhuman.Kind")?
-        } else if names(key, "options") {
+        } else if looprail.gostd.equal_fold_ascii(key, "options") {
             walk_options(mut r.options, b, v, key)?
-        } else if names(key, "schema") {
+        } else if looprail.gostd.equal_fold_ascii(key, "schema") {
             r.schema = raw_at(b, v)
-        } else if names(key, "default") {
+        } else if looprail.gostd.equal_fold_ascii(key, "default") {
             r.default = decode_any(b, v, key)?
-        } else if names(key, "attachments") {
+        } else if looprail.gostd.equal_fold_ascii(key, "attachments") {
             walk_attachments(mut r.attachments, b, v, key)?
         }
     }
@@ -622,11 +594,11 @@ priv fn walk_request(mut r: Request, b: [u8], at: u64) fails { Mistyped } {
 priv fn walk_answer(mut a: Answer, b: [u8], at: u64) fails { Mistyped } {
     if !record_at(b, at, "askhuman.Answer")? { return }
     for (key, v) in members(b, at) {
-        if names(key, "action") {
+        if looprail.gostd.equal_fold_ascii(key, "action") {
             put_str(mut a.action, b, v, key, "string")?
-        } else if names(key, "text") {
+        } else if looprail.gostd.equal_fold_ascii(key, "text") {
             put_str(mut a.text, b, v, key, "string")?
-        } else if names(key, "values") {
+        } else if looprail.gostd.equal_fold_ascii(key, "values") {
             a.values = decode_any(b, v, key)?
         }
     }
@@ -635,15 +607,15 @@ priv fn walk_answer(mut a: Answer, b: [u8], at: u64) fails { Mistyped } {
 priv fn walk_result(mut res: ToolResult, b: [u8], at: u64) fails { Mistyped } {
     if !record_at(b, at, "askhuman.Result")? { return }
     for (key, v) in members(b, at) {
-        if names(key, "status") {
+        if looprail.gostd.equal_fold_ascii(key, "status") {
             put_str(mut res.status, b, v, key, "askhuman.Status")?
-        } else if names(key, "value") {
+        } else if looprail.gostd.equal_fold_ascii(key, "value") {
             res.value = decode_any(b, v, key)?
-        } else if names(key, "text") {
+        } else if looprail.gostd.equal_fold_ascii(key, "text") {
             put_str(mut res.text, b, v, key, "string")?
-        } else if names(key, "guidance") {
+        } else if looprail.gostd.equal_fold_ascii(key, "guidance") {
             put_str(mut res.guidance, b, v, key, "string")?
-        } else if names(key, "files") {
+        } else if looprail.gostd.equal_fold_ascii(key, "files") {
             let c = b[v]
             if c == 'n' {
                 res.files = []
@@ -683,7 +655,7 @@ pub fn decode_request(text: str) -> Request fails { Error } {
     let b = std.bytes.of_str(text)
     if syntax(b) is .Some(why) { fail .Message(why) }
     let r = Request {}
-    let walked = try walk_request(mut r, b, ws(b, 0))
+    let walked = try walk_request(mut r, b, std.json.skip_ws(b, 0))
     if walked is .Err(m) { fail .Message(m.text("Request", "askhuman.Request")) }
     r
 }
@@ -694,7 +666,7 @@ pub fn decode_answer(text: str) -> Answer fails { Error } {
     let b = std.bytes.of_str(text)
     if syntax(b) is .Some(why) { fail .Message(why) }
     let a = Answer {}
-    let walked = try walk_answer(mut a, b, ws(b, 0))
+    let walked = try walk_answer(mut a, b, std.json.skip_ws(b, 0))
     if walked is .Err(m) { fail .Message(m.text("Answer", "askhuman.Answer")) }
     a
 }
@@ -705,7 +677,7 @@ pub fn decode_result(text: str) -> ToolResult fails { Error } {
     let b = std.bytes.of_str(text)
     if syntax(b) is .Some(why) { fail .Message(why) }
     let res = ToolResult { status: "" }
-    let walked = try walk_result(mut res, b, ws(b, 0))
+    let walked = try walk_result(mut res, b, std.json.skip_ws(b, 0))
     if walked is .Err(m) { fail .Message(m.text("Result", "askhuman.Result")) }
     res
 }
@@ -720,7 +692,7 @@ priv fn unwritable(v: looprail.spec.schema.Value, depth: u64) -> Option<str> {
         if is_container(x) {
             if d + 1 > MAX_DEPTH { return .Some("exceeded max depth") }
             // The children come last first, an object's in name order.
-            let (children, _) = children_of(move x)
+            let (children, _) = looprail.spec.schema.children_of(move x)
             for child in move children { todo.push((child, d + 1)) }
             continue
         }

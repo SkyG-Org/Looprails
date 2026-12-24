@@ -1,16 +1,22 @@
-namespace looprail.systemone
+namespace looprail.gostd
 
-// As in spec/schema, for fmt.Sprint in validation locations and bad
-// probability keys, and for json.Marshal of the floats Go decodes.
+// Go's float text: strconv.FormatFloat's 'g' and 'f' forms with the
+// shortest digits, and encoding/json's form of a float64. Each is held to
+// Go's answers in testdata/.
+
 /// The shortest digits that read back as f, as Go's strconv finds them: f is
-/// 0.digits times ten to dp. Zero has no digits. f is finite.
-struct Decimal {
-    neg: bool
-    digits: str
-    dp: i64
+/// 0.digits times ten to dp, and neg is its sign bit. Zero has no digits.
+pub struct Decimal {
+    /// Whether f's sign bit is set, as for -0 too.
+    pub neg: bool
+    /// The digits, with no leading or trailing zero.
+    pub digits: str
+    /// Where the point goes: f is 0.digits times ten to dp.
+    pub dp: i64
 }
 
-fn decimal_of(f: f64) -> Decimal {
+/// The shortest digits of a finite f, as Go's strconv finds them.
+pub fn decimal_of(f: f64) -> Decimal {
     let text = ""
     std.text.push_f64_shortest(mut text, f)
     let neg = std.f64.to_bits(f) >> 63 == 1
@@ -26,7 +32,7 @@ fn decimal_of(f: f64) -> Decimal {
         } else if b == 'e' || b == 'E' {
             exp = std.num.parse_i64(text[i + 1..]) ?? 0
             break
-        } else if b >= '0' && b <= '9' {
+        } else if std.text.is_ascii_digit(b) {
             digits.push(text[i..i + 1])
             seen += 1
         }
@@ -51,13 +57,17 @@ fn decimal_of(f: f64) -> Decimal {
 }
 
 /// The %e form of d, with Go's exponent of at least two digits.
-fn push_e(mut out: str, d: Decimal) {
+priv fn push_e(mut out: str, d: Decimal) {
+    if d.digits.is_empty() {
+        out.push("0e+00")
+        return
+    }
     out.push(d.digits[0..1])
     if d.digits.len() > 1 {
         out.push(".")
         out.push(d.digits[1..])
     }
-    let exp = if d.digits.is_empty() { 0 } else { d.dp - 1 }
+    let exp = d.dp - 1
     out.push(if exp < 0 { "e-" } else { "e+" })
     let x = if exp < 0 { 0 - exp } else { exp }
     if x < 10 {
@@ -67,7 +77,7 @@ fn push_e(mut out: str, d: Decimal) {
 }
 
 /// The %f form of d, with as many decimals as its digits need.
-fn push_f(mut out: str, d: Decimal) {
+priv fn push_f(mut out: str, d: Decimal) {
     let nd = d.digits.len().to_i64()
     if d.dp > 0 {
         let i: i64 = 0
@@ -88,14 +98,19 @@ fn push_f(mut out: str, d: Decimal) {
     }
 }
 
-/// f as Go's strconv.FormatFloat(f, 'g', -1, 64) writes it, and so as fmt's
-/// %v does: NaN, +Inf and -Inf for those.
-fn format_g(f: f64) -> str {
+/// The text of a float that is not finite, as Go's strconv writes it.
+priv fn not_finite(f: f64) -> str {
     if std.f64.is_nan(f) {
         return "NaN"
     }
-    if std.f64.is_infinite(f) {
-        return if f > 0.0 { "+Inf" } else { "-Inf" }
+    if f > 0.0 { "+Inf" } else { "-Inf" }
+}
+
+/// f as Go's strconv.FormatFloat(f, 'g', -1, 64) writes it, and so as fmt's
+/// %v does: NaN, +Inf and -Inf for those.
+pub fn format_g(f: f64) -> str {
+    if !std.f64.is_finite(f) {
+        return not_finite(f)
     }
     let d = decimal_of(f)
     let out = if d.neg { "-" } else { "" }
@@ -108,6 +123,16 @@ fn format_g(f: f64) -> str {
     out
 }
 
+/// f as Go's strconv.FormatFloat(f, 'f', -1, 64) writes it.
+pub fn format_f(f: f64) -> str {
+    if !std.f64.is_finite(f) {
+        return not_finite(f)
+    }
+    let d = decimal_of(f)
+    let out = if d.neg { "-" } else { "" }
+    push_f(mut out, d)
+    out
+}
 
 /// A finite float as Go's JSON encoder writes it: %f, or %e below 1e-6 and
 /// from 1e21 on, with no leading zero in a negative exponent.

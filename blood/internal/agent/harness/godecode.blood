@@ -41,20 +41,6 @@ priv struct Tree {
     nodes: Vec<Node> = []
 }
 
-/// Whether b is white space to JSON.
-priv fn is_ws(b: u8) -> bool {
-    b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
-/// The first index at or after at that is not white space.
-priv fn skip_ws(s: str, at: u64) -> u64 {
-    let i = at
-    while i < s.len() && is_ws(s.byte(i)) {
-        i += 1
-    }
-    i
-}
-
 /// Whether b is an ASCII hex digit.
 priv fn is_hex(b: u8) -> bool {
     (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
@@ -239,14 +225,14 @@ priv fn scan_name(s: str, at: u64) -> Scan {
     if !name.err.is_empty() {
         return name
     }
-    let n = skip_ws(s, name.at)
+    let n = std.json.skip_ws(s, name.at)
     if n >= s.len() {
         return Scan { at: n, err: UNEXPECTED_END }
     }
     if s.byte(n) != ':' {
         return Scan { at: n, err: char_error(s, n, "after object key") }
     }
-    let v = skip_ws(s, n + 1)
+    let v = std.json.skip_ws(s, n + 1)
     if v >= s.len() {
         return Scan { at: v, err: UNEXPECTED_END }
     }
@@ -257,7 +243,7 @@ priv fn scan_name(s: str, at: u64) -> Scan {
 /// error, or .None when s is JSON Go reads.
 priv fn syntax_error(s: str) -> Option<str> {
     let objects: Vec<bool> = []
-    let at = skip_ws(s, 0)
+    let at = std.json.skip_ws(s, 0)
     let want_value = true
     loop {
         if want_value {
@@ -270,7 +256,7 @@ priv fn syntax_error(s: str) -> Option<str> {
                 if objects.len() > MAX_DEPTH {
                     return .Some("exceeded max depth")
                 }
-                at = skip_ws(s, at + 1)
+                at = std.json.skip_ws(s, at + 1)
                 if at >= s.len() {
                     return .Some(UNEXPECTED_END)
                 }
@@ -309,7 +295,7 @@ priv fn syntax_error(s: str) -> Option<str> {
             want_value = false
             continue
         }
-        at = skip_ws(s, at)
+        at = std.json.skip_ws(s, at)
         if objects.is_empty() {
             if at < s.len() {
                 return .Some(char_error(s, at, "after top-level value"))
@@ -322,7 +308,7 @@ priv fn syntax_error(s: str) -> Option<str> {
         let c = s.byte(at)
         let object = objects[objects.len() - 1]
         if c == ',' {
-            at = skip_ws(s, at + 1)
+            at = std.json.skip_ws(s, at + 1)
             if at >= s.len() {
                 return .Some(UNEXPECTED_END)
             }
@@ -431,7 +417,7 @@ priv fn parse_tree(s: str) -> Tree {
     let key: str = ""
     let at: u64 = 0
     loop {
-        at = skip_ws(s, at)
+        at = std.json.skip_ws(s, at)
         if at >= s.len() {
             break
         }

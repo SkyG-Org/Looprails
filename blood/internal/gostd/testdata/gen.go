@@ -14,9 +14,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -136,6 +138,217 @@ func main() {
 		a, b, _ := strings.Cut(s, "\x00")
 		return map[string]any{"a": a, "b": b, "out": filepath.Join(a, b)}
 	})
+	more(dir, rand.New(rand.NewSource(*seed+1)), *n, texts, raw, pairs)
+}
+
+// more writes the tables added after the first ones, from a source of its
+// own, so the first tables stay as they were.
+func more(dir string, r *rand.Rand, n int, texts, raw, pairs []string) {
+	bits := floatBits(r, n)
+	write(dir, "format_g", bits, func(s string) map[string]any {
+		f := math.Float64frombits(mustBits(s))
+		return map[string]any{"bits": s, "out": strconv.FormatFloat(f, 'g', -1, 64)}
+	})
+	write(dir, "format_f", bits, func(s string) map[string]any {
+		f := math.Float64frombits(mustBits(s))
+		return map[string]any{"bits": s, "out": strconv.FormatFloat(f, 'f', -1, 64)}
+	})
+	finite := []string{}
+	for _, s := range bits {
+		f := math.Float64frombits(mustBits(s))
+		if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			finite = append(finite, s)
+		}
+	}
+	write(dir, "format_json_float", finite, func(s string) map[string]any {
+		b, err := json.Marshal(math.Float64frombits(mustBits(s)))
+		if err != nil {
+			panic(err)
+		}
+		return map[string]any{"bits": s, "out": string(b)}
+	})
+	write(dir, "decimal_of", finite, func(s string) map[string]any {
+		// Go's shortest digits are those of its 'e' form: d.ddde±x.
+		f := math.Float64frombits(mustBits(s))
+		e := strconv.FormatFloat(math.Abs(f), 'e', -1, 64)
+		mant, exp, _ := strings.Cut(e, "e")
+		x, _ := strconv.Atoi(exp)
+		digits := strings.TrimRight(strings.Replace(mant, ".", "", 1), "0")
+		dp := x + 1
+		if digits == "" {
+			dp = 0
+		}
+		return map[string]any{"bits": s, "neg": math.Signbit(f), "digits": digits, "dp": dp}
+	})
+	write(dir, "json_string", texts, func(s string) map[string]any {
+		b, err := json.Marshal(s)
+		if err != nil {
+			panic(err)
+		}
+		return map[string]any{"in": s, "out": string(b)}
+	})
+	folds := []string{}
+	names := []string{"", "k", "s", "K", "S", "id", "Kind", "keys", "mask", "SKU", "a_b", "x1", "name"}
+	foldPieces := []string{"k", "K", "\u212a", "s", "S", "\u017f", "i", "I", "\u0130", "\u0131", "d", "D", "e", "\u00e9", "_", "1", "a", "A", "m", "M", "n", "N", "u", "U", "x"}
+	for _, nm := range names {
+		folds = append(folds, nm+"\x00"+nm, nm+"\x00"+strings.ToUpper(nm), nm+"\x00"+strings.ToLower(nm))
+	}
+	for i := 0; i < n; i++ {
+		nm := names[r.Intn(len(names))]
+		key := ""
+		for _, c := range nm {
+			switch r.Intn(4) {
+			case 0:
+				key += strings.ToUpper(string(c))
+			case 1:
+				key += foldPieces[r.Intn(len(foldPieces))]
+			default:
+				key += string(c)
+			}
+		}
+		if r.Intn(5) == 0 {
+			key += foldPieces[r.Intn(len(foldPieces))]
+		}
+		folds = append(folds, key+"\x00"+nm)
+	}
+	write(dir, "equal_fold", folds, func(s string) map[string]any {
+		a, b, _ := strings.Cut(s, "\x00")
+		return map[string]any{"a": a, "b": b, "out": strings.EqualFold(a, b)}
+	})
+	nonEmpty := []string{}
+	for _, s := range raw {
+		if s != "" {
+			nonEmpty = append(nonEmpty, s)
+		}
+	}
+	write(dir, "decode_rune", nonEmpty, func(s string) map[string]any {
+		c, size := utf8.DecodeRuneInString(s)
+		return map[string]any{"in_hex": hex.EncodeToString([]byte(s)), "c": c, "len": size, "ok": !(c == utf8.RuneError && size == 1)}
+	})
+	write(dir, "quote_first_rune", nonEmpty, func(s string) map[string]any {
+		return map[string]any{"in_hex": hex.EncodeToString([]byte(s)), "out": jsonwireQuoteRune([]byte(s))}
+	})
+	write(dir, "rel", pairs, func(s string) map[string]any {
+		a, b, _ := strings.Cut(s, "\x00")
+		out, err := filepath.Rel(a, b)
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		return map[string]any{"a": a, "b": b, "out": out, "err": msg}
+	})
+	envs := envCases(r, n)
+	write(dir, "dedup_env", envs, func(s string) map[string]any {
+		env := strings.Split(s, "\x01")
+		if s == "" {
+			env = []string{}
+		}
+		cmd := exec.Command("/nonexistent/looprail-gen")
+		cmd.Env = env
+		out := cmd.Environ()
+		msg := ""
+		if strings.Contains(s, "\x00") {
+			// Environ drops the error; Start gives it before it starts anything.
+			msg = cmd.Start().Error()
+			out = []string{}
+		}
+		if out == nil {
+			out = []string{}
+		}
+		return map[string]any{"env": env, "out": out, "err": msg}
+	})
+	execNames := []string{"", "a", "prog", "a b", "\"q\"", "\u00e9", "\x00", "x\ty", ".", ".."}
+	execs := []string{}
+	for _, nm := range execNames {
+		execs = append(execs, nm+"\x00nf", nm+"\x00dot")
+	}
+	write(dir, "exec_error", execs, func(s string) map[string]any {
+		nm, which, _ := strings.Cut(s, "\x00")
+		err := exec.ErrNotFound
+		if which == "dot" {
+			err = exec.ErrDot
+		}
+		return map[string]any{"name": nm, "why": err.Error(), "out": (&exec.Error{Name: nm, Err: err}).Error()}
+	})
+	abs := []string{}
+	for _, cwd := range []string{"/", "/tmp"} {
+		for _, p := range pathEdges {
+			abs = append(abs, cwd+"\x00"+p)
+		}
+		for i := 0; i < n/2; i++ {
+			abs = append(abs, cwd+"\x00"+compose(r, pathPieces, 1+r.Intn(5), false))
+		}
+	}
+	write(dir, "abs_in", abs, func(s string) map[string]any {
+		cwd, p, _ := strings.Cut(s, "\x00")
+		if err := os.Chdir(cwd); err != nil {
+			panic(err)
+		}
+		os.Setenv("PWD", cwd)
+		out, err := filepath.Abs(p)
+		if err != nil {
+			panic(err)
+		}
+		return map[string]any{"cwd": cwd, "dir": p, "out": out}
+	})
+}
+
+// jsonwireQuoteRune is QuoteRune of encoding/json/internal/jsonwire, which
+// no program outside the standard library may import, as go1.27.5 has it.
+func jsonwireQuoteRune(b []byte) string {
+	r, n := utf8.DecodeRune(b)
+	if r == utf8.RuneError && n == 1 {
+		return `'\x` + strconv.FormatUint(uint64(b[0]), 16) + `'`
+	}
+	return strconv.QuoteRune(r)
+}
+
+// floatBits are the bits of the floats the float functions are asked about,
+// as decimal text: the edges of each form, then random bits and random
+// short decimals.
+func floatBits(r *rand.Rand, n int) []string {
+	edges := []float64{0, math.Copysign(0, -1), 1, -1, 0.1, 0.5, 1.5, 100, 1e5, 123456, 999999, 1e6, 1234567, 1e-4, 1e-5, 0.0001234,
+		1e-6, 9.99e-7, 1e-7, 1e20, 1e21, 9.999e20, 1.5e21, 1e22, 1e100, 1e-100, 1e308, math.MaxFloat64, math.SmallestNonzeroFloat64,
+		2.2250738585072014e-308, 5e-324, 1 << 53, 1<<53 + 2, 1 << 63, 0.3, 2.5, 1.0 / 3, 2.0 / 3, -123.456, 1e15, 1e16, 1e17,
+		math.NaN(), math.Inf(1), math.Inf(-1)}
+	out := []string{}
+	for _, f := range edges {
+		out = append(out, strconv.FormatUint(math.Float64bits(f), 10))
+	}
+	for i := 0; i < n; i++ {
+		out = append(out, strconv.FormatUint(r.Uint64(), 10))
+		digits := strconv.FormatInt(r.Int63n(1_000_000_000), 10)
+		f, _ := strconv.ParseFloat(digits+"e"+strconv.Itoa(r.Intn(60)-30), 64)
+		if r.Intn(2) == 0 {
+			f = -f
+		}
+		out = append(out, strconv.FormatUint(math.Float64bits(f), 10))
+	}
+	return out
+}
+
+func mustBits(s string) uint64 {
+	b, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// envCases are environments, each joined with \x01: repeated keys, keys
+// that start with =, entries with no =, empty entries and a NUL now and then.
+func envCases(r *rand.Rand, n int) []string {
+	pieces := []string{"A=1", "A=2", "B=x", "a=3", "=C=1", "=C=2", "=", "==", "NOEQ", "", "PATH=/bin", "A=", "B=y=z", "K=\u00e9", "\x00=1", "N=\x00"}
+	out := []string{"", "A=1", "A=1\x01A=2", "=C=1\x01=C=2", "NOEQ\x01NOEQ", "\x01", "A=1\x01N=\x00"}
+	for i := 0; i < n; i++ {
+		k := r.Intn(7)
+		parts := []string{}
+		for j := 0; j < k; j++ {
+			parts = append(parts, pieces[r.Intn(len(pieces))])
+		}
+		out = append(out, strings.Join(parts, "\x01"))
+	}
+	return out
 }
 
 // compose joins k pieces picked at random, with a random character among

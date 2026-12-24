@@ -84,15 +84,15 @@ fn decide(s: Server, call: Call) -> Reply {
     while it.next(root) is .Some(f) {
         let key = f.key_str()
         let v = f.value
-        if looprail.systemone.names_field(key, "model") {
+        if looprail.gostd.equal_fold_ascii(key, "model") {
             if !v.is_str() && !v.is_null() {
                 return malformed(format, looprail.systemone.type_error(v, "struct field $owner.$key of type string").message)
             }
-        } else if looprail.systemone.names_field(key, subject) {
+        } else if looprail.gostd.equal_fold_ascii(key, subject) {
             let any: Vec<looprail.systemone.GoType> = [looprail.systemone.go_type(.Any, "interface {}")]
             let checked = try looprail.systemone.check_types(v.raw_bytes(), any, owner, ".${pointer(key)}")
             if checked is .Err(e) { return malformed(format, e.message) }
-        } else if looprail.systemone.names_field(key, "questions") {
+        } else if looprail.gostd.equal_fold_ascii(key, "questions") {
             if oa {
                 let checked = try looprail.systemone.check_types(v.raw_bytes(), open_types(), "", ".${pointer(key)}")
                 if checked is .Err(e) { return malformed(format, e.message) }

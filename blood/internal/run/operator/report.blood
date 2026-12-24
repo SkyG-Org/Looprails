@@ -16,11 +16,6 @@ fn json_problem(text: str) -> Option<str> {
     }
 }
 
-/// Whether b is white space between JSON tokens.
-priv fn is_json_space(b: u8) -> bool {
-    b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
 /// Whether b may be in a JSON number.
 priv fn is_number_byte(b: u8) -> bool {
     std.text.is_ascii_digit(b) || b == '-' || b == '+' || b == '.' || b == 'e' || b == 'E'
@@ -56,7 +51,7 @@ fn hide_json(hide: Hide, text: str) -> str {
     let i: u64 = 0
     while i < text.len() {
         let b = text.byte(i)
-        if is_json_space(b) {
+        if std.json.is_ws(b) {
             i += 1
             continue
         }
@@ -64,7 +59,7 @@ fn hide_json(hide: Hide, text: str) -> str {
             let end = string_end(text, i)
             let token: str = text[i..end].clone()
             let next = end
-            while next < text.len() && is_json_space(text.byte(next)) {
+            while next < text.len() && std.json.is_ws(text.byte(next)) {
                 next += 1
             }
             if next < text.len() && text.byte(next) == ':' {
@@ -147,7 +142,7 @@ priv fn number_end(text: str, at: u64) -> u64 {
 fn first_value(text: str) -> (u64, u64) {
     let n = text.len()
     let start: u64 = 0
-    while start < n && is_json_space(text.byte(start)) {
+    while start < n && std.json.is_ws(text.byte(start)) {
         start += 1
     }
     if start >= n {
@@ -182,7 +177,7 @@ fn first_value(text: str) -> (u64, u64) {
         return (start, number_end(text, start))
     }
     for lit in ["true", "false", "null"] {
-        if holds_at(text, start, lit) {
+        if std.text.matches_at(text, start, lit) {
             return (start, start + lit.len())
         }
     }

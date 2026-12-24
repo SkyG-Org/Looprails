@@ -93,8 +93,8 @@ pub fn start(argv: [str], env: Option<Vec<str>>, dir: str) -> Proc needs { pty.P
     if name.is_empty() {
         fail Failed { message: "exec: no command" }
     }
-    let path = if name.contains("/") { name.clone() } else { look_path(name)? }
-    let vars = environ(env, dir)?
+    let path = if name.contains("/") { name.clone() } else { try { looprail.gostd.look_path(name)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text } } }
+    let vars = try { looprail.gostd.environ(env, dir)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text }, looprail.gostd.GetwdError { op, kind } => fail Failed { message: "$op: ${reason_of(kind)}" } }
     let pairs: Vec<(str, str)> = []
     for kv in vars {
         // pty takes a key and its value: an entry with no key, which Go

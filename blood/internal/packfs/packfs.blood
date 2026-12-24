@@ -258,6 +258,7 @@ pub fn pack(dir: str, roots: [str], keep: str -> bool) -> Vec<u8> needs { std.sy
 
 /// Why kind failed, as Go's error for its errno says it: the C library's
 /// text, in lower case at its start.
+// Not looprail.gostd's: it says std's IoKind texts, so TimedOut reads "operation timed out" and UnexpectedEof "unexpected end of file", not Go's errno texts.
 priv fn reason(kind: std.sys.IoKind) -> str {
     let text = kind.message()
     if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }

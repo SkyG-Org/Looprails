@@ -338,7 +338,7 @@ fn fingerprint(v: Value) -> str {
 
 fn push_fingerprint_number(mut out: str, f: f64) {
     out.push("#")
-    out.push(format_g(if f == 0.0 { 0.0 } else { f }))
+    out.push(looprail.gostd.format_g(if f == 0.0 { 0.0 } else { f }))
 }
 
 fn has(o: Map<str, Value>, name: str) -> bool {
@@ -703,7 +703,7 @@ fn rat_of(v: Value) -> Option<Rat> {
             if !std.f64.is_finite(f) {
                 return .None
             }
-            let d = decimal_of(f)
+            let d = looprail.gostd.decimal_of(f)
             if d.digits.is_empty() {
                 return .Some(Rat { digits: 0, exp: 0 })
             }

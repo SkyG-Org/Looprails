@@ -112,7 +112,7 @@ priv fn deep_equal(a: Value, b: Value) -> bool {
 priv fn shown(value: Value) -> str {
     match value {
         .Int(n) => "int64($n)",
-        .Float(f) => "float64(${format_g(f)})",
+        .Float(f) => "float64(${looprail.gostd.format_g(f)})",
         _ => json_text(value),
     }
 }

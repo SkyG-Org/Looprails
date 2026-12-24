@@ -290,32 +290,6 @@ pub fn sections() -> Vec<str> {
     schema().sections()
 }
 
-/// Whether a and b are equal under Unicode's simple case folding, as Go's
-/// strings.EqualFold, where b is ASCII: only U+017F and U+212A fold to an
-/// ASCII letter, s and k.
-priv fn equal_fold_ascii(a: str, b: str) -> bool {
-    let at: u64 = 0
-    let i: u64 = 0
-    while at < a.len() {
-        if i >= b.len() {
-            return false
-        }
-        let d = std.text.decode_char(a, at)
-        let want = b.byte(i)
-        let lw: u32 = if want >= 65 && want <= 90 { want.to_u32() + 32 } else { want.to_u32() }
-        let c = d.c
-        let cu: u32 = c
-        let lc = if cu >= 65 && cu <= 90 { cu + 32 } else { cu }
-        let same = lc == lw || (cu == 0x017F && lw == 115) || (cu == 0x212A && lw == 107)
-        if !same {
-            return false
-        }
-        at += d.len
-        i += 1
-    }
-    i == b.len()
-}
-
 /// Says that name is no setting, and what to use instead: the environment
 /// variable of an env-only setting, how to remove a retired flag, or the
 /// nearest key.
@@ -325,7 +299,7 @@ pub fn Schema.unknown_key(s: Schema, name: str) -> Error {
     }
     let lower = std.text.lower(name)
     for pair in env_only() {
-        if lower == pair.0 || equal_fold_ascii(name, pair.1) {
+        if lower == pair.0 || looprail.gostd.equal_fold_ascii(name, pair.1) {
             return plain("$name is set only by the environment variable ${pair.1}, never in the file")
         }
     }

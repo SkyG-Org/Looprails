@@ -118,6 +118,7 @@ pub fn Session.check_session<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H) -> Op
 }
 
 /// Why kind failed, as Go's error for its errno says it.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
 pub fn io_reason(kind: std.sys.IoKind) -> str {
     let code = match kind {
         .NotFound => std.os.ENOENT,

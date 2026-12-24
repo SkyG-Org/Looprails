@@ -89,19 +89,17 @@ fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError 
 /// The real path of the working folder, which a relative path is made
 /// absolute against, or "".
 fn working_dir() -> str needs { std.sys.Fs } {
+    // Unlike looprail.gostd.getwd, it never gives $PWD: a folder reached through a link is its real path.
     std.sys.Fs.resolve(".") ?? ""
 }
 
 /// path made absolute against cwd and cleaned, Go's filepath.Abs, or path
 /// when there is no cwd.
 fn abs_path(path: str, cwd: str) -> str {
-    if path.starts_with("/") {
-        return std.path.normalize(path)
-    }
-    if cwd.is_empty() {
+    if cwd.is_empty() && !path.starts_with("/") {
         return path.clone()
     }
-    looprail.gostd.join(cwd, path)
+    looprail.gostd.abs_in(cwd, path)
 }
 
 /// Plans the file at target, or every looprail file under the folder

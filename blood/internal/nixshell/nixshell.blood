@@ -105,6 +105,7 @@ priv struct Failed {
 }
 
 /// dir made absolute against looprail's folder, as Go's filepath.Abs does.
+// Not looprail.gostd.abs: it goes through this package's getwd, which differs from Go's.
 priv fn abs_path(dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
     if dir.starts_with("/") {
         return std.path.normalize(dir)
@@ -117,6 +118,7 @@ priv fn abs_path(dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Fail
 /// and names the folder ".", after its links, which keeps the links it went
 /// through, or else the folder's real path. It fails with Go's texts, and
 /// as Go does when "." cannot be read, whatever PWD holds.
+// Not looprail.gostd.getwd: it stats "." first, where Go's os.Getwd does only when PWD is absolute.
 priv fn getwd() -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
     let here = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))? } catch {
         std.sys.IoError { kind, .. } => fail Failed { message: "stat .: ${reason_of(kind)}" },

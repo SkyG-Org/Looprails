@@ -90,11 +90,11 @@ pub fn decode_question(n: std.json.DocNode) -> Question fails { Invalid } {
 /// Renders one answer in System One field order.
 pub fn encode_answer(a: Answer) -> str {
     let parts: Vec<str> = [pair("type", string_json(a.kind))]
-    if a.kind == TYPE_NOUL { parts.push(pair("noul", format_json_float(a.noul))) }
+    if a.kind == TYPE_NOUL { parts.push(pair("noul", looprail.gostd.format_json_float(a.noul))) }
     if a.kind == TYPE_CHOICE || a.kind == TYPE_SCORE {
         if a.kind == TYPE_CHOICE { parts.push(pair("choice", string_json(a.choice))) }
-        else { parts.push(pair("score", format_json_float(a.score))) }
-        parts.push(pair("confidence", format_json_float(a.confidence)))
+        else { parts.push(pair("score", looprail.gostd.format_json_float(a.score))) }
+        parts.push(pair("confidence", looprail.gostd.format_json_float(a.confidence)))
         if a.kind == TYPE_SCORE {
             let legend = "null"
             if a.legend is .Some(m) {
@@ -107,7 +107,7 @@ pub fn encode_answer(a: Answer) -> str {
         let probs = "null"
         if a.probabilities is .Some(m) {
             let values: Vec<str> = []
-            for k in names(m) { values.push(pair(k, format_json_float(m.lookup(k) ?? 0.0))) }
+            for k in names(m) { values.push(pair(k, looprail.gostd.format_json_float(m.lookup(k) ?? 0.0))) }
             probs = object(values)
         }
         parts.push(pair("probabilities", probs))
@@ -305,7 +305,7 @@ fn read_response(c: Client, req: Request, raw: [u8]) -> Response fails { Failure
     if root.is_object() {
         let it = root.fields()
         while it.next(root) is .Some(f) {
-            if !names_field(f.key_str(), "usage") || !f.value.is_object() { continue }
+            if !looprail.gostd.equal_fold_ascii(f.key_str(), "usage") || !f.value.is_object() { continue }
             let u = f.value
             if set_field(u, "input_tokens") is .Some(v) { res.usage.input_tokens = v.as_i64() ?? 0 }
             if set_field(u, "output_tokens") is .Some(v) { res.usage.output_tokens = v.as_i64() ?? 0 }

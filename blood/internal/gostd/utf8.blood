@@ -1,20 +1,22 @@
-namespace looprail.askhuman
+namespace looprail.gostd
 
-// The UTF-8 reading and the rune quoting of Go's encoding/json errors.
-// Go's strconv.Quote and IsPrint are looprail.gostd's quote_bytes and
-// is_print.
+// Go's utf8.DecodeRune, and the rune quoting of Go's encoding/json errors.
 
 /// The scalar at b[at], how many bytes it takes, and whether they are
 /// UTF-8, as Go's utf8.DecodeRune reads them: a byte that starts no
 /// character is U+FFFD of one byte.
 @derive(Copy)
-priv struct Rune {
-    c: u32
-    len: u64
-    ok: bool
+pub struct Rune {
+    /// The scalar, or U+FFFD.
+    pub c: u32
+    /// How many bytes it takes.
+    pub len: u64
+    /// Whether the bytes are UTF-8.
+    pub ok: bool
 }
 
-priv fn rune_at(b: [u8], at: u64) -> Rune {
+/// The scalar at b[at] as Go's utf8.DecodeRune reads it. at is inside b.
+pub fn decode_rune(b: [u8], at: u64) -> Rune {
     let step = try std.bytes.utf8_step(b, at)
     let .Ok(n) = step else { return Rune { c: 0xFFFD, len: 1, ok: false } }
     let lead = b[at].to_u32()
@@ -26,9 +28,10 @@ priv fn rune_at(b: [u8], at: u64) -> Rune {
 /// The first character of b in single quotes, as encoding/json's QuoteRune
 /// writes it: a byte that starts no character as '\xhh', where Go's
 /// strconv.QuoteRune would write U+FFFD, and any other as QuoteRune does.
-priv fn quote_rune(b: [u8]) -> str {
-    let r = rune_at(b, 0)
-    if r.ok { return looprail.gostd.quote_rune(r.c) }
+/// b is not empty.
+pub fn quote_first_rune(b: [u8]) -> str {
+    let r = decode_rune(b, 0)
+    if r.ok { return quote_rune(r.c) }
     let out = "'\\x"
     std.text.push_hex_u64(mut out, b[0].to_u64(), 2)
     out.push("'")

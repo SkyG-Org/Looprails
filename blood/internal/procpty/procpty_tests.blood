@@ -177,18 +177,14 @@ priv fn package_dir(name: str) -> str needs { std.sys.Fs } {
     if std.sys.Fs.exists("internal/$name") ?? false { "internal/$name" } else { "../$name" }
 }
 
-/// exec.blood copies how Go's os/exec finds a program and builds an
-/// environment from looprail.procgroup, as procpty may use no package of
-/// looprail but looprail.gostd, which quotes for both: the two copies stay
-/// the same.
+/// exec.blood copies the errno texts of Go's os/exec from
+/// looprail.procgroup, as procpty may use no package of looprail but
+/// looprail.gostd: the two copies stay the same.
 test "its exec rules are procgroup's" {
     provide { std.sys.Host } {
         let ours = std.sys.Fs.read_text(std.path.join(package_dir("procpty"), "exec.blood"))?
         let theirs = std.sys.Fs.read_text(std.path.join(package_dir("procgroup"), "procgroup.blood"))?
-        let names: Vec<str> = [
-            "NOT_FOUND", "DOT", "look_path", "executable", "exec_error", "environ", "abs", "getwd",
-            "dedup", "has_nul", "reason", "reason_of",
-        ]
+        let names: Vec<str> = ["reason", "reason_of"]
         for n in names {
             let a = definition(ours, n)
             assert !a.is_empty()

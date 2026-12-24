@@ -26,24 +26,6 @@ pub fn string_json(s: str) -> str {
     std.json.encode(s).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
 }
 
-/// Whether key names the struct field name, as Go's strings.EqualFold
-/// matches them: name is ASCII, and k and s also match the Kelvin sign and
-/// the long s.
-pub fn names_field(key: str, name: str) -> bool {
-    let at: u64 = 0
-    for i in 0..name.len() {
-        if at >= key.len() { return false }
-        let d = std.text.decode_char(key, at)
-        at += d.len
-        let c = name.byte(i).to_u32()
-        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
-        let upper = if c >= 'a' && c <= 'z' { c - 32 } else { c }
-        let same = d.c == lower || d.c == upper || (lower == 'k' && d.c == 0x212A) || (lower == 's' && d.c == 0x17F)
-        if !same { return false }
-    }
-    at == key.len()
-}
-
 /// The last value of the struct field key, null too, as Go fills a pointer,
 /// an interface or a slice. Map keys are not struct fields.
 pub fn field(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
@@ -51,7 +33,7 @@ pub fn field(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n
     if !n.is_object() { return found }
     let it = n.fields()
     while it.next(n) is .Some(f) {
-        if names_field(f.key_str(), key) { found = .Some(f.value) }
+        if looprail.gostd.equal_fold_ascii(f.key_str(), key) { found = .Some(f.value) }
     }
     found
 }
@@ -63,7 +45,7 @@ pub fn set_field(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from
     if !n.is_object() { return found }
     let it = n.fields()
     while it.next(n) is .Some(f) {
-        if names_field(f.key_str(), key) && !f.value.is_null() { found = .Some(f.value) }
+        if looprail.gostd.equal_fold_ascii(f.key_str(), key) && !f.value.is_null() { found = .Some(f.value) }
     }
     found
 }
@@ -88,7 +70,7 @@ fn merged_numbers(n: std.json.DocNode, key: str) -> Option<Map<str, f64>> {
     if !n.is_object() { return out }
     let it = n.fields()
     while it.next(n) is .Some(f) {
-        if !names_field(f.key_str(), key) { continue }
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), key) { continue }
         let v = f.value
         if v.is_null() {
             out = .None
@@ -109,7 +91,7 @@ fn merged_values(n: std.json.DocNode, key: str) -> Option<Map<str, str>> {
     if !n.is_object() { return out }
     let it = n.fields()
     while it.next(n) is .Some(f) {
-        if !names_field(f.key_str(), key) { continue }
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), key) { continue }
         let v = f.value
         if v.is_null() {
             out = .None
@@ -129,7 +111,7 @@ fn merged_raw(n: std.json.DocNode, key: str) -> Option<Map<str, str>> {
     if !n.is_object() { return out }
     let it = n.fields()
     while it.next(n) is .Some(f) {
-        if !names_field(f.key_str(), key) { continue }
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), key) { continue }
         let v = f.value
         if v.is_null() {
             out = .None
@@ -150,7 +132,7 @@ pub fn go_text(b: [u8]) -> str {
     let out = ""
     let at: u64 = 0
     while at < b.len() {
-        let r = rune_at(b, at)
+        let r = looprail.gostd.decode_rune(b, at)
         std.text.push_scalar(mut out, r.c)
         at += r.len
     }
@@ -179,16 +161,9 @@ priv const END: str = "unexpected end of JSON input"
 /// How deep containers nest before Go's decoder refuses them.
 priv const MAX_DEPTH: u64 = 10000
 
-/// The offset of the first byte of b from at that is not JSON white space.
-priv fn ws(b: [u8], at: u64) -> u64 {
-    let i = at
-    while i < b.len() && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') { i += 1 }
-    i
-}
-
 /// Go's error for the character at b[at], where it was not expected.
 priv fn bad_char(b: [u8], at: u64, where: str) -> Invalid {
-    Invalid { message: "invalid character ${quote_rune(b[at..])} $where" }
+    Invalid { message: "invalid character ${looprail.gostd.quote_first_rune(b[at..])} $where" }
 }
 
 /// Go's error for the escape sequence what.
@@ -196,7 +171,7 @@ priv fn bad_escape(what: [u8]) -> Invalid {
     let escape = false
     let at: u64 = 0
     while at < what.len() {
-        let r = rune_at(what, at)
+        let r = looprail.gostd.decode_rune(what, at)
         if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { escape = true }
         at += r.len
     }
@@ -251,7 +226,7 @@ priv fn string_end(b: [u8], at: u64) -> u64 fails { Invalid } {
             fail bad_char(b, n, "in string")
         } else {
             // A character of UTF-8, or a byte that starts none, which is let be.
-            n += rune_at(b, n).len
+            n += looprail.gostd.decode_rune(b, n).len
         }
     }
 }
@@ -290,7 +265,7 @@ priv fn literal_end(b: [u8], at: u64, lit: str) -> u64 fails { Invalid } {
         if at + i >= b.len() { fail Invalid { message: END } }
         if b[at + i] != lit.byte(i) {
             let want = std.bytes.of_str(lit[i..i + 1])
-            fail bad_char(b, at + i, "in literal $lit (expecting ${quote_rune(want)})")
+            fail bad_char(b, at + i, "in literal $lit (expecting ${looprail.gostd.quote_first_rune(want)})")
         }
     }
     at + lit.len()
@@ -300,10 +275,10 @@ priv fn literal_end(b: [u8], at: u64, lit: str) -> u64 fails { Invalid } {
 /// after it, at the value that follows.
 priv fn name_end(b: [u8], at: u64) -> u64 fails { Invalid } {
     if b[at] != '"' { fail bad_char(b, at, "looking for beginning of object key string") }
-    let n = ws(b, string_end(b, at)?)
+    let n = std.json.skip_ws(b, string_end(b, at)?)
     if n >= b.len() { fail Invalid { message: END } }
     if b[n] != ':' { fail bad_char(b, n, "after object key") }
-    let v = ws(b, n + 1)
+    let v = std.json.skip_ws(b, n + 1)
     if v >= b.len() { fail Invalid { message: END } }
     v
 }
@@ -313,7 +288,7 @@ priv fn name_end(b: [u8], at: u64) -> u64 fails { Invalid } {
 priv fn check_valid(b: [u8]) fails { Invalid } {
     // The open containers, each { or [.
     let open: Vec<u8> = []
-    let at = ws(b, 0)
+    let at = std.json.skip_ws(b, 0)
     if at >= b.len() { fail Invalid { message: END } }
     let value = true
     loop {
@@ -323,7 +298,7 @@ priv fn check_valid(b: [u8]) fails { Invalid } {
             if c == '{' || c == '[' {
                 if open.len() + 1 > MAX_DEPTH { fail Invalid { message: "exceeded max depth" } }
                 open.push(c)
-                at = ws(b, at + 1)
+                at = std.json.skip_ws(b, at + 1)
                 if at >= b.len() { fail Invalid { message: END } }
                 let close: u8 = if c == '{' { '}' } else { ']' }
                 if b[at] == close {
@@ -350,7 +325,7 @@ priv fn check_valid(b: [u8]) fails { Invalid } {
                 value = false
             }
         } else {
-            at = ws(b, at)
+            at = std.json.skip_ws(b, at)
             if open.is_empty() {
                 if at < b.len() { fail bad_char(b, at, "after top-level value") }
                 return
@@ -359,7 +334,7 @@ priv fn check_valid(b: [u8]) fails { Invalid } {
             let in_object = open[open.len() - 1] == '{'
             let close: u8 = if in_object { '}' } else { ']' }
             if b[at] == ',' {
-                at = ws(b, at + 1)
+                at = std.json.skip_ws(b, at + 1)
                 if at >= b.len() { fail Invalid { message: END } }
                 if in_object { at = name_end(b, at)? }
                 value = true
@@ -520,7 +495,7 @@ pub fn check_types(text: [u8], types: Vec<GoType>, root: str, path: str) fails {
                 let child = "${visit.path}.${pointer_token(name)}"
                 if ty.shape == Shape.Struct {
                     for k in 0..ty.fields.len() {
-                        if names_field(name, ty.fields[k]) {
+                        if looprail.gostd.equal_fold_ascii(name, ty.fields[k]) {
                             kids.push(Visit { token: j + 1, kind: ty.kinds[k], path: child.clone() })
                             break
                         }
@@ -643,7 +618,7 @@ fn render(n: std.json.DocNode, style: Style) -> str {
             out.push(match style { .Sprint => "<nil>", .Detail => "", _ => "null" })
         } else if t.kind is .Number && style != Style.Number {
             let f: f64 = std.json.decode_bytes<f64>(raw) ?? 0.0
-            out.push(if style == Style.Sprint { format_g(f) } else { format_json_float(f) })
+            out.push(if style == Style.Sprint { looprail.gostd.format_g(f) } else { looprail.gostd.format_json_float(f) })
         } else {
             out.push((std.text.from_utf8_slice(raw) ?? "").trim())
         }

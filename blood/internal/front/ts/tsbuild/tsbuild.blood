@@ -54,6 +54,7 @@ pub struct Config {
 
 /// Why kind failed, as Go's error for its errno says it: the C library's
 /// text, in lower case at its start.
+// Not looprail.gostd's: it says std's IoKind texts, so TimedOut reads "operation timed out" and UnexpectedEof "unexpected end of file", not Go's errno texts.
 priv fn reason(kind: std.sys.IoKind) -> str {
     let text = kind.message()
     if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }
@@ -145,7 +146,7 @@ pub fn hash(dir: str) -> str needs { std.sys.Fs } fails { Failed } {
     let h = std.crypto.Sha256.new()
     for f in files {
         let b = read_file(f)?
-        let name = rel(c.root(), f)?
+        let name = try { looprail.gostd.rel(c.root(), f)? } catch { looprail.gostd.RelError { text } => fail Failed { text } }
         h.update(std.bytes.of_str("$name\u{0}${b.len()}\u{0}"))
         h.update(b)
     }

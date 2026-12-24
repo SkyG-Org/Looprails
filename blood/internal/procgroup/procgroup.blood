@@ -79,8 +79,8 @@ pub fn new() -> std.sync.Mutex<Group> needs { std.sys.ProcSys, std.os.Libc, std.
     }
     let started: Result<i32, str> = try {
         let program = shell()
-        let path = if program.contains("/") { program.clone() } else { look_path(program)? }
-        let env = environ(.None, "/")?
+        let path = if program.contains("/") { program.clone() } else { try { looprail.gostd.look_path(program)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text } } }
+        let env = try { looprail.gostd.environ(.None, "/")? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text }, looprail.gostd.GetwdError { op, kind } => fail Failed { message: "$op: ${reason_of(kind)}" } }
         let wires: Vec<Wire> = [.Dup { from: input.read }, .Dup { from: ready.write }, .Null]
         .Ok(spawn(path, [program, "-c", GUARD_SCRIPT], env, wires, "/", 0)?)
     } catch {
@@ -118,7 +118,7 @@ pub fn join(g: std.sync.Mutex<Group>, cmd: std.sys.Command, stdin: std.sys.Stdin
     if cmd.program.is_empty() {
         fail Failed { message: "exec: no command" }
     }
-    let path = if cmd.program.contains("/") { cmd.program.clone() } else { look_path(cmd.program)? }
+    let path = if cmd.program.contains("/") { cmd.program.clone() } else { try { looprail.gostd.look_path(cmd.program)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text } } }
     if cmd.stdout is .MergeStdout {
         fail Failed { message: "exec: Stdout cannot be MergeStdout" }
     }
@@ -141,7 +141,7 @@ pub fn join(g: std.sync.Mutex<Group>, cmd: std.sys.Command, stdin: std.sys.Stdin
         fail Failed { message }
     }
     let started: Result<i32, str> = try {
-        let env = environ(cmd.env, cmd.cwd)?
+        let env = try { looprail.gostd.environ(cmd.env, cmd.cwd)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text }, looprail.gostd.GetwdError { op, kind } => fail Failed { message: "$op: ${reason_of(kind)}" } }
         let argv: Vec<str> = [cmd.program.clone()]
         for a in cmd.args {
             argv.push(a.clone())
@@ -324,6 +324,7 @@ priv fn signal(pid: i32, sig: i32) -> i32 needs { std.sys.ProcSys } {
 
 /// Why code failed, as Go's syscall.Errno says it: the C library's text, in
 /// lower case at its start.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
 priv fn reason(code: i32) -> str {
     let text = std.os.Errno { code }.message()
     if text.is_empty() {
@@ -460,11 +461,11 @@ priv fn stream_wire(s: std.sys.Stream, fd: u64, mut keep: Vec<i32>, mut lend: Ve
 /// answers its pid. As Go's exec does, the child gets SIGPIPE back to its
 /// default, and none of the signals std's watchers hold back blocked.
 priv fn spawn(path: str, argv: Vec<str>, env: Vec<str>, wires: Vec<Wire>, dir: str, pgroup: i32) -> i32 needs { std.sys.ProcSys } fails { Failed } {
-    if has_nul(path) || has_nul(dir) {
+    if path.contains("\x00") || dir.contains("\x00") {
         fail Failed { message: "fork/exec $path: ${reason(std.os.EINVAL)}" }
     }
     for a in argv {
-        if has_nul(a) {
+        if a.contains("\x00") {
             fail Failed { message: "fork/exec $path: ${reason(std.os.EINVAL)}" }
         }
     }
@@ -550,159 +551,10 @@ priv fn spawn_with(path: str, argv: Vec<str>, env: Vec<str>, actions: std.sys.Sp
     if rc != 0 { 0 - rc } else { pid.value }
 }
 
-priv fn has_nul(s: str) -> bool {
-    for i in 0..s.len() {
-        if s.byte(i) == 0 {
-            return true
-        }
-    }
-    false
-}
-
 /// The guard's sh: /bin/sh, so a PATH that holds no sh, as a step or a test
 /// may set, still starts it, and sh from PATH where there is none.
 priv fn shell() -> str needs { std.sys.Fs } {
     if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/bin/sh"))) is .Ok(_) { "/bin/sh" } else { "sh" }
-}
-
-priv const NOT_FOUND: str = "executable file not found in $$PATH"
-priv const DOT: str = "cannot run executable found relative to current directory"
-
-/// The path of the program file, a name with no slash, from looprail's
-/// PATH, as Go's exec.LookPath finds it.
-///
-/// Go asks the kernel whether looprail may run a file, with eaccess, and
-/// Blood binds no eaccess: a file counts when any of its execute bits is
-/// set, as Go falls back to where eaccess is missing.
-priv fn look_path(file: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
-    if file == "." || file == ".." {
-        fail exec_error(file, NOT_FOUND)
-    }
-    let path = std.sys.Env.var("PATH") ?? ""
-    if path.is_empty() {
-        fail exec_error(file, NOT_FOUND)
-    }
-    for dir in path.split(":") {
-        let d = if dir.is_empty() { "." } else { dir.clone() }
-        let cand = std.path.normalize("$d/$file")
-        if executable(cand) {
-            if !cand.starts_with("/") {
-                fail exec_error(file, DOT)
-            }
-            return cand
-        }
-    }
-    fail exec_error(file, NOT_FOUND)
-}
-
-/// Whether path is a file, after its links, that is no folder and has an
-/// execute bit.
-priv fn executable(path: str) -> bool needs { std.sys.Fs } {
-    let st = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch { std.sys.IoError { .. } => return false }
-    if st.kind is .Dir {
-        return false
-    }
-    (st.mode & 73u16) != 0u16
-}
-
-/// Go's *exec.Error for name.
-priv fn exec_error(name: str, why: str) -> Failed {
-    Failed { message: "exec: ${looprail.gostd.quote(name)}: $why" }
-}
-
-/// The environment a command starts with, as Go's exec.Cmd builds it: env,
-/// or looprail's own with PWD set to dir when dir is set, each key once, the
-/// last of it winning. It fails as Go's does when dir cannot be made absolute.
-priv fn environ(env: Option<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.ProcSys, std.sys.Fs, std.sys.Env } fails { Failed } {
-    let all = match env {
-        .Some(e) => e.clone(),
-        .None => {
-            let e = std.sys.inherited_env()
-            if !dir.is_empty() {
-                let pwd = abs(dir)?
-                e.push("PWD=$pwd")
-            }
-            e
-        },
-    }
-    dedup(all)?
-}
-
-/// dir made absolute against looprail's folder, as Go's filepath.Abs does.
-priv fn abs(dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
-    if dir.starts_with("/") {
-        return std.path.normalize(dir)
-    }
-    let cwd = getwd()?
-    std.path.normalize("$cwd/$dir")
-}
-
-/// looprail's folder, as Go's os.Getwd gives it: PWD when it is absolute
-/// and names the folder ".", after its links, which keeps the links it went
-/// through, or else the folder's real path. It fails with Go's texts.
-priv fn getwd() -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
-    if std.sys.Env.var("PWD") is .Some(pwd) && pwd.starts_with("/") {
-        let here = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))? } catch {
-            std.sys.IoError { kind, .. } => fail Failed { message: "stat .: ${reason_of(kind)}" },
-        }
-        let there = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(pwd))
-        if there is .Ok(st) && st.file_id() is .Some(a) && here.file_id() is .Some(b) && a == b {
-            return pwd
-        }
-    }
-    try { std.sys.Fs.resolve(".")? } catch {
-        std.sys.IoError { kind, .. } => fail Failed { message: "getwd: ${reason_of(kind)}" },
-    }
-}
-
-/// env with each key once, the last of it winning, in the order of the
-/// entries kept, as Go's dedupEnv does. An entry with a NUL fails it.
-priv fn dedup(env: Vec<str>) -> Vec<str> fails { Failed } {
-    let out: Vec<str> = []
-    let saw: Set<str> = Set.new()
-    let nul = false
-    let n = env.len()
-    while n > 0 {
-        n -= 1
-        let kv = env[n]
-        if has_nul(kv) {
-            nul = true
-            continue
-        }
-        let at = try kv.find("=")
-        let key: Option<str> = match at {
-            .Ok(i) => {
-                if i == 0 {
-                    let rest = try kv.find_from("=", 1)
-                    match rest {
-                        .Ok(j) => .Some(kv[..j].clone()),
-                        .Err(_) => .Some(""),
-                    }
-                } else {
-                    .Some(kv[..i].clone())
-                }
-            },
-            .Err(_) => .None,
-        }
-        match key {
-            .None => {
-                if !kv.is_empty() {
-                    out.push(kv.clone())
-                }
-            },
-            .Some(k) => {
-                if !saw.contains(k) {
-                    let _ = saw.insert(k)
-                    out.push(kv.clone())
-                }
-            },
-        }
-    }
-    if nul {
-        fail Failed { message: "exec: environment variable contains NUL" }
-    }
-    out.reverse()
-    out
 }
 
 /// Why kind failed, as Go's error for its errno says it. std fails with an
@@ -710,6 +562,7 @@ priv fn dedup(env: Vec<str>) -> Vec<str> fails { Failed } {
 /// to its errno, so its text is the C library's for it, as Go's is. Denied
 /// stands for EPERM and EACCES both, and reads as EACCES, the one an exec
 /// fails with.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
 priv fn reason_of(kind: std.sys.IoKind) -> str {
     let code = match kind {
         .NotFound => std.os.ENOENT,

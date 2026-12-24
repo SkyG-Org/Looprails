@@ -170,7 +170,7 @@ fn toml_text(v: Value) -> str fails { Failed } {
         .Bool(b) => if b { "true" } else { "false" },
         .Int(i) => "$i",
         .Float(f) => {
-            let s = looprail.spec.schema.format_g(f)
+            let s = looprail.gostd.format_g(f)
             let plain = for i in 0..s.len() {
                 let c = s.byte(i)
                 if c == '.' || c == 'e' || c == 'I' || c == 'N' {
@@ -234,8 +234,9 @@ fn write_json(mut out: str, v: Value) fails { Failed } {
         .Int(i) => std.text.push_i64(mut out, i),
         .Float(f) => {
             if std.f64.is_nan(f) || std.f64.is_infinite(f) {
-                fail failed("json: unsupported value: ${looprail.spec.schema.format_g(f)}")
+                fail failed("json: unsupported value: ${looprail.gostd.format_g(f)}")
             }
+            // Unlike looprail.gostd.format_json_float, std.json writes 100 as 100.0 and 1e20 as 1e+20.
             out.push(std.json.encode(f))
         },
         .Date { raw, .. } => out.push(json_string(raw)),

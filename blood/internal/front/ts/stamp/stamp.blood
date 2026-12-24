@@ -142,6 +142,7 @@ priv fn abs(cwd: str, p: str) -> str {
 
 /// Why kind failed, as Go's error for its errno says it: the C library's
 /// text, in lower case at its start.
+// Not looprail.gostd's: it says std's IoKind texts, so TimedOut reads "operation timed out" and UnexpectedEof "unexpected end of file", not Go's errno texts.
 priv fn reason(kind: std.sys.IoKind) -> str {
     let text = kind.message()
     if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }
@@ -165,7 +166,7 @@ priv fn run(here: str, cwd: str, args: [str], pkg: str, mut printed: str) needs 
     let c = try { looprail.front.ts.tsbuild.read(at(here, dir))? } catch {
         looprail.front.ts.tsbuild.Failed { text } => fail Failed { text },
     }
-    let out = rel(cwd, abs(cwd, c.out()))?
+    let out = try { looprail.gostd.rel(cwd, abs(cwd, c.out()))? } catch { looprail.gostd.RelError { text } => fail Failed { text } }
     prune(here, c.root(), out)?
     let hash = try { looprail.front.ts.tsbuild.hash(at(here, dir))? } catch {
         looprail.front.ts.tsbuild.Failed { text } => fail Failed { text },
@@ -270,7 +271,7 @@ priv fn from_module(cwd: str, dir: str) -> str needs { std.sys.Fs, std.sys.FsSys
     let root = try { looprail.packfs.module_root(a)? } catch {
         looprail.packfs.Failed { text } => fail Failed { text },
     }
-    rel(root, a)?
+    try { looprail.gostd.rel(root, a)? } catch { looprail.gostd.RelError { text } => fail Failed { text } }
 }
 
 /// Removes each .js of out that no .ts of root compiles to, as tsc lays them
@@ -298,7 +299,7 @@ priv fn prune(here: str, root: str, out: str) needs { std.sys.Fs } fails { Faile
             continue
         }
         if !p.ends_with(".js") { continue }
-        let r = rel(out, p)?
+        let r = try { looprail.gostd.rel(out, p)? } catch { looprail.gostd.RelError { text } => fail Failed { text } }
         let ts = looprail.gostd.join(root, "${r[..r.len() - 3]}.ts")
         let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at(here, ts)))
         if found is .Err(e) {

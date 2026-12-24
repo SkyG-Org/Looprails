@@ -12,7 +12,7 @@ fn is_container(v: Value) -> bool {
 
 /// The children of a container, reversed, and an object's keys, reversed
 /// with them, in the order of their names.
-fn children_of(move v: Value) -> (Vec<Value>, Vec<str>) {
+pub fn children_of(move v: Value) -> (Vec<Value>, Vec<str>) {
     match move v {
         .List(items) => {
             let out = items
@@ -185,12 +185,12 @@ fn write_leaf(mut out: str, v: Value, style: Style) -> bool {
             if style == Style.Fingerprint {
                 push_fingerprint_number(mut out, f)
             } else if style == Style.Sprint {
-                out.push(format_g(f))
+                out.push(looprail.gostd.format_g(f))
             } else {
                 if !std.f64.is_finite(f) {
                     return false
                 }
-                out.push(format_json_float(f))
+                out.push(looprail.gostd.format_json_float(f))
             }
         }
         .Number(text) => out.push(if style == Style.Fingerprint { "?" } else { text }),

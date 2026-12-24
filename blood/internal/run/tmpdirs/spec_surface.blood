@@ -31,9 +31,6 @@ priv fn unit_bytes(unit: str) -> f64 {
 /// Whether b is an ASCII digit.
 priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
 
-/// Whether b is an ASCII letter.
-priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
-
 /// 2^63 as a float, the first value past Go's math.MaxInt64 as float64.
 priv const TWO_TO_63: f64 = 9223372036854775808.0
 
@@ -52,7 +49,7 @@ pub fn parse_size(s: str) -> Option<i64> {
         if at == frac { return .None }
     }
     let number_end = at
-    while at < s.len() && letter(s.byte(at)) { at += 1 }
+    while at < s.len() && std.text.is_ascii_alpha(s.byte(at)) { at += 1 }
     if at != s.len() || at == number_end { return .None }
     let unit = unit_bytes(s[number_end..].clone())
     if unit == 0.0 { return .None }

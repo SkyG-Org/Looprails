@@ -457,7 +457,7 @@ fn format(v: Value) -> str {
     if v is .Int(i) {
         return "$i"
     }
-    format_g(float_of(v))
+    looprail.gostd.format_g(float_of(v))
 }
 
 /// A number's value as a float, NaN and the infinities too, and 0 for any

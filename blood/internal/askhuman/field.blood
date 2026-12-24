@@ -103,9 +103,9 @@ fn list_number(text: str) -> Option<f64> {
             if b == '_' {
                 if !digit || i + 1 == text.len() { return .None }
                 let next = text.byte(i + 1)
-                if !is_digit(next) && !(in_hex && hex_value(next).is_some()) { return .None }
+                if !is_digit(next) && !(in_hex && std.enc.hex_nibble(next).is_some()) { return .None }
             }
-            digit = is_digit(b) || (in_hex && hex_value(b).is_some())
+            digit = is_digit(b) || (in_hex && std.enc.hex_nibble(b).is_some())
         }
     }
     let s = text.replace("_", "")
@@ -131,7 +131,7 @@ fn hex_float(s: str, start: u64) -> Option<f64> {
             point = true
             continue
         }
-        let .Some(n) = hex_value(b) else { return .None }
+        let .Some(n) = std.enc.hex_nibble(b) else { return .None }
         digits = true
         for j in 0..4 {
             let bit = (n.to_u64() >> (3 - j)) & 1

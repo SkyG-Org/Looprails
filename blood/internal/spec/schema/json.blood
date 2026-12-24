@@ -13,14 +13,8 @@ struct Reader {
     at: u64
 }
 
-fn is_json_space(b: u8) -> bool {
-    b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
 fn skip_space(mut r: Reader) {
-    while r.at < r.text.len() && is_json_space(r.text.byte(r.at)) {
-        r.at += 1
-    }
+    r.at = std.json.skip_ws(r.text, r.at)
 }
 
 /// Reads text that is one JSON value and white space around it, as a Go
@@ -53,7 +47,7 @@ fn decode_json(text: str) -> Option<Value> {
             } else {
                 let key = ""
                 if b == '{' {
-                    let .Some(k) = read_key(mut r) else { return .None }
+                    let .Some(k) = read_key_at(r.text, mut r.at) else { return .None }
                     key = k
                 }
                 open.object.push(b == '{')
@@ -85,7 +79,7 @@ fn decode_json(text: str) -> Option<Value> {
                 let key = open.keys[n - 1].clone()
                 open.maps[n - 1].insert(key, value)
                 if c == ',' {
-                    let .Some(k) = read_key(mut r) else { return .None }
+                    let .Some(k) = read_key_at(r.text, mut r.at) else { return .None }
                     open.keys[n - 1] = k
                     break
                 }
@@ -106,18 +100,22 @@ fn decode_json(text: str) -> Option<Value> {
     }
 }
 
-/// The arrays and objects decode_json is inside, innermost last: whether
+/// The arrays and objects a JSON reader is inside, innermost last: whether
 /// each is an object, what each holds so far, and the key of an object's
 /// value being read.
-struct Opened {
-    object: Vec<bool>
-    lists: Vec<Vec<Value>>
-    maps: Vec<Map<str, Value>>
-    keys: Vec<str>
+pub struct Opened {
+    /// Whether each is an object.
+    pub object: Vec<bool>
+    /// What each array holds so far.
+    pub lists: Vec<Vec<Value>>
+    /// What each object holds so far.
+    pub maps: Vec<Map<str, Value>>
+    /// The key of each object's value being read.
+    pub keys: Vec<str>
 }
 
 /// Closes the innermost container, and gives it as a value.
-fn close_opened(mut open: Opened) -> Value {
+pub fn close_opened(mut open: Opened) -> Value {
     let object = open.object.pop() ?? false
     let items = open.lists.pop() ?? []
     let fields = open.maps.pop() ?? Map.new<str, Value>()
@@ -125,19 +123,19 @@ fn close_opened(mut open: Opened) -> Value {
     if object { .Object(fields) } else { .List(items) }
 }
 
-/// An object's key and the colon after it, the reader at the white space
-/// before the key.
-fn read_key(mut r: Reader) -> Option<str> {
-    skip_space(mut r)
-    if r.at >= r.text.len() || r.text.byte(r.at) != '"' {
+/// An object's key and the colon after it, at the white space before the
+/// key in text, as Go's encoding/json reads it. at ends after the colon.
+pub fn read_key_at(text: str, mut at: u64) -> Option<str> {
+    at = std.json.skip_ws(text, at)
+    if at >= text.len() || text.byte(at) != '"' {
         return .None
     }
-    let .Some(key) = read_string(mut r) else { return .None }
-    skip_space(mut r)
-    if r.at >= r.text.len() || r.text.byte(r.at) != ':' {
+    let .Some(key) = read_string_at(text, mut at) else { return .None }
+    at = std.json.skip_ws(text, at)
+    if at >= text.len() || text.byte(at) != ':' {
         return .None
     }
-    r.at += 1
+    at += 1
     .Some(key)
 }
 
@@ -145,7 +143,7 @@ fn read_key(mut r: Reader) -> Option<str> {
 fn read_scalar(mut r: Reader) -> Option<Value> {
     let b = r.text.byte(r.at)
     if b == '"' {
-        let .Some(s) = read_string(mut r) else { return .None }
+        let .Some(s) = read_string_at(r.text, mut r.at) else { return .None }
         return .Some(.Str(s))
     }
     if b == '-' || (b >= '0' && b <= '9') {
@@ -170,12 +168,13 @@ fn is_digit(b: u8) -> bool {
     b >= '0' && b <= '9'
 }
 
-fn skip_digits(mut r: Reader) -> u64 {
-    let start = r.at
-    while r.at < r.text.len() && is_digit(r.text.byte(r.at)) {
-        r.at += 1
+/// How many ASCII digits text has from at, which ends after them.
+pub fn skip_digits_at(text: str, mut at: u64) -> u64 {
+    let start = at
+    while at < text.len() && is_digit(text.byte(at)) {
+        at += 1
     }
-    r.at - start
+    at - start
 }
 
 /// A number as JSON's grammar has it: a minus, an integer with no leading
@@ -190,12 +189,12 @@ fn read_number(mut r: Reader) -> Option<Value> {
     }
     if r.text.byte(r.at) == '0' {
         r.at += 1
-    } else if skip_digits(mut r) == 0 {
+    } else if skip_digits_at(r.text, mut r.at) == 0 {
         return .None
     }
     if r.at < r.text.len() && r.text.byte(r.at) == '.' {
         r.at += 1
-        if skip_digits(mut r) == 0 {
+        if skip_digits_at(r.text, mut r.at) == 0 {
             return .None
         }
     }
@@ -204,23 +203,11 @@ fn read_number(mut r: Reader) -> Option<Value> {
         if r.at < r.text.len() && (r.text.byte(r.at) == '+' || r.text.byte(r.at) == '-') {
             r.at += 1
         }
-        if skip_digits(mut r) == 0 {
+        if skip_digits_at(r.text, mut r.at) == 0 {
             return .None
         }
     }
     .Some(.Number(r.text[start..r.at].clone()))
-}
-
-fn hex_value(b: u8) -> Option<u32> {
-    if b >= '0' && b <= '9' {
-        .Some((b - '0').to_u32())
-    } else if b >= 'a' && b <= 'f' {
-        .Some((b - 'a').to_u32() + 10)
-    } else if b >= 'A' && b <= 'F' {
-        .Some((b - 'A').to_u32() + 10)
-    } else {
-        .None
-    }
 }
 
 /// The four hex digits of a \u escape at at, or None.
@@ -230,47 +217,48 @@ fn u4(text: str, at: u64) -> Option<u32> {
     }
     let v: u32 = 0
     for i in 2..6 {
-        let .Some(h) = hex_value(text.byte(at + i)) else { return .None }
-        v = v * 16 + h
+        let .Some(h) = std.enc.hex_nibble(text.byte(at + i)) else { return .None }
+        v = v * 16 + h.to_u32()
     }
     .Some(v)
 }
 
-/// A string at the reader's quote, its escapes read as Go reads them: a lone
-/// surrogate is U+FFFD.
-fn read_string(mut r: Reader) -> Option<str> {
-    r.at += 1
+/// The JSON string at the quote at at in text, its escapes read as Go's
+/// encoding/json reads them: a lone surrogate is U+FFFD. at ends after its
+/// closing quote.
+pub fn read_string_at(text: str, mut at: u64) -> Option<str> {
+    at += 1
     let out = ""
-    let run = r.at
-    while r.at < r.text.len() {
-        let b = r.text.byte(r.at)
+    let run = at
+    while at < text.len() {
+        let b = text.byte(at)
         if b == '"' {
-            out.push(r.text[run..r.at])
-            r.at += 1
+            out.push(text[run..at])
+            at += 1
             return .Some(out)
         }
         if b < 0x20 {
             return .None
         }
         if b != '\\' {
-            r.at += 1
+            at += 1
             continue
         }
-        out.push(r.text[run..r.at])
-        if r.at + 1 >= r.text.len() {
+        out.push(text[run..at])
+        if at + 1 >= text.len() {
             return .None
         }
-        let e = r.text.byte(r.at + 1)
+        let e = text.byte(at + 1)
         if e == 'u' {
-            let .Some(c) = u4(r.text, r.at) else { return .None }
-            r.at += 6
+            let .Some(c) = u4(text, at) else { return .None }
+            at += 6
             if c >= 0xD800 && c < 0xE000 {
-                let pair = if c < 0xDC00 { u4(r.text, r.at) } else { Option<u32>.None }
+                let pair = if c < 0xDC00 { u4(text, at) } else { Option<u32>.None }
                 if pair is .Some(lo) {
                     if lo >= 0xDC00 && lo < 0xE000 {
-                        r.at += 6
+                        at += 6
                         std.text.push_scalar(mut out, 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00))
-                        run = r.at
+                        run = at
                         continue
                     }
                 }
@@ -298,9 +286,9 @@ fn read_string(mut r: Reader) -> Option<str> {
             } else {
                 return .None
             }
-            r.at += 2
+            at += 2
         }
-        run = r.at
+        run = at
     }
     .None
 }
@@ -346,132 +334,6 @@ fn push_json_string(mut out: str, s: str) {
         }
     }
     out.push("\"")
-}
-
-/// The shortest digits that read back as f, as Go's strconv finds them: f is
-/// 0.digits times ten to dp. Zero has no digits. f is finite.
-struct Decimal {
-    neg: bool
-    digits: str
-    dp: i64
-}
-
-fn decimal_of(f: f64) -> Decimal {
-    let text = ""
-    std.text.push_f64_shortest(mut text, f)
-    let neg = std.f64.to_bits(f) >> 63 == 1
-    let digits = ""
-    let point: i64 = -1
-    let exp: i64 = 0
-    let seen: i64 = 0
-    let i: u64 = 0
-    while i < text.len() {
-        let b = text.byte(i)
-        if b == '.' {
-            point = seen
-        } else if b == 'e' || b == 'E' {
-            exp = std.num.parse_i64(text[i + 1..]) ?? 0
-            break
-        } else if is_digit(b) {
-            digits.push(text[i..i + 1])
-            seen += 1
-        }
-        i += 1
-    }
-    if point < 0 {
-        point = seen
-    }
-    // Leading zeros move the point; trailing ones are dropped.
-    let lead: u64 = 0
-    while lead < digits.len() && digits.byte(lead) == '0' {
-        lead += 1
-    }
-    let end = digits.len()
-    while end > lead && digits.byte(end - 1) == '0' {
-        end -= 1
-    }
-    if lead == end {
-        return Decimal { neg, digits: "", dp: 0 }
-    }
-    Decimal { neg, digits: digits[lead..end].clone(), dp: point - lead.to_i64() + exp }
-}
-
-/// The %e form of d, with Go's exponent of at least two digits.
-fn push_e(mut out: str, d: Decimal) {
-    out.push(d.digits[0..1])
-    if d.digits.len() > 1 {
-        out.push(".")
-        out.push(d.digits[1..])
-    }
-    let exp = if d.digits.is_empty() { 0 } else { d.dp - 1 }
-    out.push(if exp < 0 { "e-" } else { "e+" })
-    let x = if exp < 0 { 0 - exp } else { exp }
-    if x < 10 {
-        out.push("0")
-    }
-    std.text.push_i64(mut out, x)
-}
-
-/// The %f form of d, with as many decimals as its digits need.
-fn push_f(mut out: str, d: Decimal) {
-    let nd = d.digits.len().to_i64()
-    if d.dp > 0 {
-        let i: i64 = 0
-        while i < d.dp {
-            if i < nd { out.push(d.digits[i.to_u64()..i.to_u64() + 1]) } else { out.push("0") }
-            i += 1
-        }
-    } else {
-        out.push("0")
-    }
-    if nd > d.dp {
-        out.push(".")
-        let i: i64 = d.dp
-        while i < nd {
-            if i < 0 { out.push("0") } else { out.push(d.digits[i.to_u64()..i.to_u64() + 1]) }
-            i += 1
-        }
-    }
-}
-
-/// f as Go's strconv.FormatFloat(f, 'g', -1, 64) writes it, and so as fmt's
-/// %v does: NaN, +Inf and -Inf for those.
-fn format_g(f: f64) -> str {
-    if std.f64.is_nan(f) {
-        return "NaN"
-    }
-    if std.f64.is_infinite(f) {
-        return if f > 0.0 { "+Inf" } else { "-Inf" }
-    }
-    let d = decimal_of(f)
-    let out = if d.neg { "-" } else { "" }
-    let exp = d.dp - 1
-    if !d.digits.is_empty() && (exp < -4 || exp >= 6) {
-        push_e(mut out, d)
-    } else {
-        push_f(mut out, d)
-    }
-    out
-}
-
-/// A finite float as Go's JSON encoder writes it: %f, or %e below 1e-6 and
-/// from 1e21 on, with no leading zero in a negative exponent.
-fn format_json_float(f: f64) -> str {
-    let d = decimal_of(f)
-    let out = if d.neg { "-" } else { "" }
-    let abs = if f < 0.0 { 0.0 - f } else { f }
-    if abs != 0.0 && (abs < 1e-6 || abs >= 1e21) {
-        push_e(mut out, d)
-        let n = out.len()
-        if n >= 4 && out.byte(n - 4) == 'e' && out.byte(n - 3) == '-' && out.byte(n - 2) == '0' {
-            let last = out[n - 1..].clone()
-            out = out[0..n - 2].clone()
-            out.push(last)
-        }
-    } else {
-        push_f(mut out, d)
-    }
-    out
 }
 
 /// A value as Go's fmt.Sprint writes it: a string bare, a list as [a b] and

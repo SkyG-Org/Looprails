@@ -1,9 +1,12 @@
 /// Holds the few functions of Go's standard library that looprail's own
 /// logic reads and Blood's std does not give with Go's results, once, for
-/// every package to share: strings.TrimSpace and Fields, strconv.IsPrint,
-/// Quote and QuoteRune, path/filepath's Dir, Base, Ext and Join on Unix,
-/// and url.PathEscape. It has no Go package of its own: it stands with std,
-/// so any package may use it, whatever its Go package imports.
+/// every package to share: strings.TrimSpace, Fields and EqualFold against
+/// an ASCII name, strconv.IsPrint, Quote, QuoteRune and FormatFloat's
+/// shortest 'g' and 'f', utf8.DecodeRune, encoding/json's text of a string
+/// and of a float64, path/filepath's Dir, Base, Ext, Join, Rel and Abs on
+/// Unix, os.Getwd, os/exec's LookPath, environment and error texts, and
+/// url.PathEscape. It has no Go package of its own: it stands with std, so
+/// any package may use it, whatever its Go package imports.
 ///
 /// Nothing goes in it that std can do. std.text.is_whitespace is Go's
 /// unicode.IsSpace, std.path.normalize is filepath.Clean and std.path.is_abs
@@ -127,6 +130,51 @@ pub fn join(a: str, b: str) -> str {
     std.path.normalize("$a/$b")
 }
 
+/// Why Go's filepath.Rel finds no path between two, as its error says it.
+pub struct RelError { pub text: str }
+
+/// A path to targ_path from base_path, as Go's filepath.Rel has it on Unix,
+/// or the error it fails with.
+pub fn rel(base_path: str, targ_path: str) -> str fails { RelError } {
+    let b = std.path.normalize(base_path)
+    let t = std.path.normalize(targ_path)
+    if t == b { return "." }
+    if b == "." { b = "" }
+    let base_slashed = !b.is_empty() && b.byte(0) == '/'
+    let targ_slashed = !t.is_empty() && t.byte(0) == '/'
+    let cannot = RelError { text: "Rel: can't make $targ_path relative to $base_path" }
+    if base_slashed != targ_slashed { fail cannot }
+    let bl = b.len()
+    let tl = t.len()
+    let b0: u64 = 0
+    let bi: u64 = 0
+    let t0: u64 = 0
+    let ti: u64 = 0
+    loop {
+        while bi < bl && b.byte(bi) != '/' { bi += 1 }
+        while ti < tl && t.byte(ti) != '/' { ti += 1 }
+        if t[t0..ti] != b[b0..bi] { break }
+        if bi < bl { bi += 1 }
+        if ti < tl { ti += 1 }
+        b0 = bi
+        t0 = ti
+        // Go's loop ends here too once both are used up: they would be equal.
+        if b0 >= bl && t0 >= tl { break }
+    }
+    if b[b0..bi] == ".." { fail cannot }
+    if b0 != bl {
+        let seps: u64 = 0
+        for i in b0..bl {
+            if b.byte(i) == '/' { seps += 1 }
+        }
+        let out = ".."
+        for _ in 0..seps { out.push("/..") }
+        if t0 != tl { out.push("/${t[t0..]}") }
+        return std.path.normalize(out)
+    }
+    t[t0..].clone()
+}
+
 /// Whether Go's url.PathEscape leaves the byte b as it is: A-Z, a-z, 0-9,
 /// -, _, ., ~, $, &, +, :, = and @.
 priv fn path_safe(b: u8) -> bool {
@@ -152,4 +200,22 @@ pub fn path_escape(s: str) -> str {
         }
     }
     out
+}
+
+/// Whether s and the ASCII name are equal as Go's strings.EqualFold finds
+/// them: under simple case folding, where k and s also match the Kelvin sign
+/// and the long s. Go's encoding/json matches an object key to a field so.
+pub fn equal_fold_ascii(s: str, name: str) -> bool {
+    let at: u64 = 0
+    for i in 0..name.len() {
+        if at >= s.len() { return false }
+        let d = std.text.decode_char(s, at)
+        at += d.len
+        let c = name.byte(i).to_u32()
+        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        let upper = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        let same = d.c == lower || d.c == upper || (lower == 'k' && d.c == 0x212A) || (lower == 's' && d.c == 0x17F)
+        if !same { return false }
+    }
+    at == s.len()
 }

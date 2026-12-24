@@ -65,8 +65,7 @@ priv fn byte(s: str, i: u64) -> u8 {
 }
 
 priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
-priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
-priv fn word(b: u8) -> bool { letter(b) || digit(b) || b == '_' }
+priv fn word(b: u8) -> bool { std.text.is_ascii_alpha(b) || digit(b) || b == '_' }
 priv fn space(b: u8) -> bool { b == ' ' || b == 9 || b == 12 || b == 13 }
 
 priv fn spaces(s: str, start: u64) -> u64 {
@@ -116,7 +115,7 @@ priv fn quoted(s: str, start: u64) -> u64 {
 
 priv fn key_end(s: str, start: u64, dotted: bool) -> u64 {
     let b = byte(s, start)
-    if !letter(b) && b != '_' { return start }
+    if !std.text.is_ascii_alpha(b) && b != '_' { return start }
     let i = start + 1
     while word(byte(s, i)) || byte(s, i) == '-' || (dotted && byte(s, i) == '.') {
         i += 1
@@ -144,7 +143,7 @@ priv fn variable(s: str, start: u64) -> u64 {
     if b == '{' {
         if (try s.find_from("}", start + 2)) is .Ok(end) { return end + 1 }
     }
-    if letter(b) || b == '_' {
+    if std.text.is_ascii_alpha(b) || b == '_' {
         let i = start + 2
         while word(byte(s, i)) { i += 1 }
         return i
@@ -187,7 +186,7 @@ priv fn shell_token(mut out: str, s: str, i: u64, mut command: bool) -> u64 {
     let flag = if space(b) { i + 1 } else { i }
     if (i == 0 || space(b)) && byte(s, flag) == '-' {
         let first = if byte(s, flag + 1) == '-' { flag + 2 } else { flag + 1 }
-        if letter(byte(s, first)) || digit(byte(s, first)) {
+        if std.text.is_ascii_alpha(byte(s, first)) || digit(byte(s, first)) {
             let end = first + 1
             while word(byte(s, end)) || byte(s, end) == '-' { end += 1 }
             out.push(spaced("k", s[i..end]))

@@ -1,0 +1,36 @@
+namespace looprail.gostd
+
+// The text of a string in Go's encoding/json.
+
+/// s as Go's encoding/json writes a string, with HTML escaped as
+/// json.Marshal does: a quote, a backslash and the control characters
+/// escaped, and <, >, &, U+2028 and U+2029 too.
+pub fn push_json_string(mut out: str, s: str) {
+    out.push("\"")
+    for c in s.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == 0x08 {
+            out.push("\\b")
+        } else if c == 0x0C {
+            out.push("\\f")
+        } else if c == 0x0A {
+            out.push("\\n")
+        } else if c == 0x0D {
+            out.push("\\r")
+        } else if c == 0x09 {
+            out.push("\\t")
+        } else if c < 0x20 || c == '<' || c == '>' || c == '&' {
+            out.push("\\u00")
+            std.text.push_hex_u64(mut out, c.to_u64(), 2)
+        } else if c == 0x2028 || c == 0x2029 {
+            out.push("\\u202")
+            std.text.push_hex_u64(mut out, (c & 0xF).to_u64(), 1)
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out.push("\"")
+}

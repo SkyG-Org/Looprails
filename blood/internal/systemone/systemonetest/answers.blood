@@ -32,7 +32,7 @@ fn default_answer(q: looprail.systemone.Question) -> looprail.systemone.Answer {
 fn open_answer(name: str, a: looprail.systemone.Answer, q: looprail.systemone.Question) -> str {
     let key = json(name)
     if a.kind == "noul" {
-        return "{\"name\":$key,\"probability\":${looprail.systemone.format_json_float(a.noul)},\"type\":\"predicate\"}"
+        return "{\"name\":$key,\"probability\":${looprail.gostd.format_json_float(a.noul)},\"type\":\"predicate\"}"
     }
     let kind = json(a.kind)
     if a.kind != "choice" && a.kind != "score" { return "{\"name\":$key,\"type\":$kind}" }
@@ -40,21 +40,21 @@ fn open_answer(name: str, a: looprail.systemone.Answer, q: looprail.systemone.Qu
     if a.probabilities is .Some(p) {
         if a.kind == "choice" {
             for value in looprail.systemone.names(p) {
-                let prob = looprail.systemone.format_json_float(p.lookup(value) ?? 0.0)
+                let prob = looprail.gostd.format_json_float(p.lookup(value) ?? 0.0)
                 parts.push("{\"probability\":$prob,\"value\":${json(value)}}")
             }
         } else {
             for i in 0..p.len() {
                 let label = if i < q.levels.len() { "\"label\":${json(q.levels[i])}," } else { "" }
-                let prob = looprail.systemone.format_json_float(p.lookup("$i") ?? 0.0)
+                let prob = looprail.gostd.format_json_float(p.lookup("$i") ?? 0.0)
                 parts.push("{$label\"probability\":$prob,\"value\":$i}")
             }
         }
     }
     let probs = if parts.is_empty() { "null" } else { "[${std.text.join(parts, ",")}]" }
-    let core = "\"confidence\":${looprail.systemone.format_json_float(a.confidence)},\"name\":$key,\"probabilities\":$probs"
+    let core = "\"confidence\":${looprail.gostd.format_json_float(a.confidence)},\"name\":$key,\"probabilities\":$probs"
     if a.kind == "choice" { return "{\"choice\":${json(a.choice)},$core,\"type\":$kind}" }
-    "{$core,\"score\":${looprail.systemone.format_json_float(a.score)},\"type\":$kind}"
+    "{$core,\"score\":${looprail.gostd.format_json_float(a.score)},\"type\":$kind}"
 }
 
 fn encodable(a: looprail.systemone.Answer, oa: bool) -> bool {
@@ -87,7 +87,7 @@ fn answer(s: Server, model: str, questions: Map<str, looprail.systemone.Question
         }
         if oa { parts.push(open_answer(name, a, q)) }
         else if gemini && a.kind == "noul" {
-            parts.push("${json(name)}:{\"confidence\":0.8731,\"noul\":${looprail.systemone.format_json_float(a.noul)},\"type\":\"noul\"}")
+            parts.push("${json(name)}:{\"confidence\":0.8731,\"noul\":${looprail.gostd.format_json_float(a.noul)},\"type\":\"noul\"}")
         } else {
             parts.push("${json(name)}:${looprail.systemone.encode_answer(a)}")
         }

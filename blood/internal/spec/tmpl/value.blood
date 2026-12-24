@@ -40,7 +40,7 @@ pub fn text(v: Value) -> str fails { looprail.spec.rules.Error } {
         .Str(s) => s.clone(),
         .Bool(b) => if b { "true" } else { "false" },
         .Int(n) => "$n",
-        .Float(f) => format_f(f),
+        .Float(f) => looprail.gostd.format_f(f),
         .Number(t) => t.clone(),
         _ => fail looprail.spec.rules.Error.Other("a ${type_name(v)} is not a single value"),
     }
@@ -116,7 +116,7 @@ priv fn write_value(mut out: str, move root: Value, style: Style) -> str {
         let item = stack[n].items.pop() ?? Item { key: "", value: .Null }
         if stack[n].object {
             if style == Style.Json {
-                push_json_string(mut out, item.key)
+                looprail.gostd.push_json_string(mut out, item.key)
             } else {
                 out.push(item.key)
             }
@@ -172,11 +172,11 @@ priv fn leaf(mut out: str, v: Value, style: Style) -> str {
         .Int(n) => std.text.push_i64(mut out, n),
         .Float(f) => {
             if style == Style.Sprint {
-                out.push(format_g(f))
+                out.push(looprail.gostd.format_g(f))
             } else if !std.f64.is_finite(f) {
-                return "json: unsupported value: ${format_g(f)}"
+                return "json: unsupported value: ${looprail.gostd.format_g(f)}"
             } else {
-                out.push(format_json_float(f))
+                out.push(looprail.gostd.format_json_float(f))
             }
         }
         .Number(t) => {
@@ -192,7 +192,7 @@ priv fn leaf(mut out: str, v: Value, style: Style) -> str {
         }
         .Str(s) => {
             if style == Style.Json {
-                push_json_string(mut out, s)
+                looprail.gostd.push_json_string(mut out, s)
             } else {
                 out.push(s)
             }
@@ -200,36 +200,4 @@ priv fn leaf(mut out: str, v: Value, style: Style) -> str {
         _ => {}
     }
     ""
-}
-
-/// A string as Go's json.Marshal writes it: a quote, a backslash and the
-/// control characters escaped, and <, >, &, U+2028 and U+2029 too.
-priv fn push_json_string(mut out: str, s: str) {
-    out.push("\"")
-    for c in s.chars() {
-        if c == '"' {
-            out.push("\\\"")
-        } else if c == '\\' {
-            out.push("\\\\")
-        } else if c == 0x08 {
-            out.push("\\b")
-        } else if c == 0x0C {
-            out.push("\\f")
-        } else if c == 0x0A {
-            out.push("\\n")
-        } else if c == 0x0D {
-            out.push("\\r")
-        } else if c == 0x09 {
-            out.push("\\t")
-        } else if c < 0x20 || c == '<' || c == '>' || c == '&' {
-            out.push("\\u00")
-            std.text.push_hex_u64(mut out, c.to_u64(), 2)
-        } else if c == 0x2028 || c == 0x2029 {
-            out.push("\\u202")
-            std.text.push_hex_u64(mut out, (c & 0xF).to_u64(), 1)
-        } else {
-            std.text.push_scalar(mut out, c)
-        }
-    }
-    out.push("\"")
 }

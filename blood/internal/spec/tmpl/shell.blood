@@ -79,19 +79,6 @@ priv fn is_boundary(c: u8) -> bool {
     is_blank(c) || c == ';' || c == '|' || c == '&' || c == '<' || c == '>' || c == '(' || c == ')'
 }
 
-/// Whether s holds at i the bytes of p.
-priv fn has_at(s: str, i: u64, p: str) -> bool {
-    if i + p.len() > s.len() {
-        return false
-    }
-    for j in 0..p.len() {
-        if s.byte(i + j) != p.byte(j) {
-            return false
-        }
-    }
-    true
-}
-
 priv fn Lexer.segment(mut l: Lexer, s: str) {
     l.word_at = -1
     l.last_start = -1
@@ -134,7 +121,7 @@ priv fn Lexer.step(mut l: Lexer, s: str, i: u64) {
         if !is_blank(c) {
             l.blank_after = false
         }
-        if has_at(s, i, "<<") && !has_at(s, i, "<<<") && (i == 0 || s.byte(i - 1) != '<') {
+        if std.text.matches_at(s, i, "<<") && !std.text.matches_at(s, i, "<<<") && (i == 0 || s.byte(i - 1) != '<') {
             l.heredoc = true
         }
     } else {

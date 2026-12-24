@@ -92,7 +92,7 @@ fn clean_bytes(c: Client, text: [u8]) -> str {
     let out = ""
     let at: u64 = 0
     while at < b.len() {
-        let r = rune_at(b.view_of(), at)
+        let r = looprail.gostd.decode_rune(b.view_of(), at)
         if r.ok { std.text.push_scalar(mut out, r.c) }
         at += r.len
     }
@@ -267,7 +267,7 @@ fn trim_space(b: [u8]) -> [u8] from { b } {
     let end: u64 = 0
     let i: u64 = 0
     while i < b.len() {
-        let r = rune_at(b, i)
+        let r = looprail.gostd.decode_rune(b, i)
         if !(r.ok && std.text.is_whitespace(std.text.Char(r.c))) {
             start = std.num.min(i, start)
             end = i + r.len

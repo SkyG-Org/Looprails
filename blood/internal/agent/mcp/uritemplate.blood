@@ -95,19 +95,6 @@ priv fn var_step(uri: str, at: u64, reserved: bool) -> u64 {
     0
 }
 
-/// Whether uri holds text at at, byte for byte.
-priv fn holds_at(uri: str, at: u64, text: str) -> bool {
-    if at + text.len() > uri.len() {
-        return false
-    }
-    for i in 0..text.len() {
-        if uri.byte(at + i) != text.byte(i) {
-            return false
-        }
-    }
-    true
-}
-
 /// Whether uri matches the template of parts, whole. An expression costs
 /// one pass over uri, as the regular expression go-sdk compiles does: the
 /// character it takes at a place does not depend on where it began, so
@@ -121,7 +108,7 @@ pub fn template_matches(parts: Vec<UriPart>, uri: str) -> bool {
         match part {
             .Literal { text } => {
                 for p in 0..n + 1 {
-                    if at[p] && holds_at(uri, p, text) {
+                    if at[p] && std.text.matches_at(uri, p, text) {
                         next.items[p + text.len()] = true
                     }
                 }

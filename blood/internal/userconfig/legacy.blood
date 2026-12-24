@@ -40,7 +40,7 @@ priv fn go_struct(data: [u8], fields: [str], kinds: [str]) -> Option<Map<str, st
         .Object { keys, values } => {
             for i in 0..keys.len() {
                 for j in 0..fields.len() {
-                    if !equal_fold_ascii(keys.get(i), fields[j]) {
+                    if !looprail.gostd.equal_fold_ascii(keys.get(i), fields[j]) {
                         continue
                     }
                     let value = values.get(i)

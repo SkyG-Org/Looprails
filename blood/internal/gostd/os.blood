@@ -1,0 +1,49 @@
+namespace looprail.gostd
+
+// Go's os.Getwd and filepath.Abs on Unix. Their effects are the caller's:
+// each needs the file system and the environment it reads.
+
+/// Why getwd failed: what Go's error names, "stat ." or "getwd", and the
+/// kind of the failure, which the caller says as Go's syscall.Errno does.
+pub struct GetwdError {
+    /// What failed, as Go's error starts.
+    pub op: str
+    /// Why it failed.
+    pub kind: std.sys.IoKind
+}
+
+/// The process's folder, as Go's os.Getwd gives it: PWD when it is absolute
+/// and names the folder ".", after its links, which keeps the links it went
+/// through, or else the folder's real path.
+pub fn getwd() -> str needs { std.sys.Fs, std.sys.Env } fails { GetwdError } {
+    if std.sys.Env.var("PWD") is .Some(pwd) && pwd.starts_with("/") {
+        let here = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))? } catch {
+            std.sys.IoError { kind, .. } => fail GetwdError { op: "stat .", kind },
+        }
+        let there = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(pwd))
+        if there is .Ok(st) && st.file_id() is .Some(a) && here.file_id() is .Some(b) && a == b {
+            return pwd
+        }
+    }
+    try { std.sys.Fs.resolve(".")? } catch {
+        std.sys.IoError { kind, .. } => fail GetwdError { op: "getwd", kind },
+    }
+}
+
+/// dir made absolute against the folder cwd, as Go's filepath.Abs does when
+/// os.Getwd gives cwd.
+pub fn abs_in(cwd: str, dir: str) -> str {
+    if dir.starts_with("/") {
+        return std.path.normalize(dir)
+    }
+    std.path.normalize("$cwd/$dir")
+}
+
+/// dir made absolute against the process's folder, as Go's filepath.Abs
+/// does.
+pub fn abs(dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { GetwdError } {
+    if dir.starts_with("/") {
+        return std.path.normalize(dir)
+    }
+    abs_in(getwd()?, dir)
+}

@@ -191,7 +191,7 @@ priv fn mcp_expand(a: Agent, s: str) -> str {
             .Err(_) => break,
         }
         let end = start + 5
-        while end < s.len() && name_byte(s.byte(end)) {
+        while end < s.len() && (std.text.is_ascii_alnum(s.byte(end)) || s.byte(end) == '_') {
             end += 1
         }
         if end > start + 5 && end < s.len() && s.byte(end) == '}' {
@@ -205,8 +205,4 @@ priv fn mcp_expand(a: Agent, s: str) -> str {
     }
     out.push(s[at..])
     out
-}
-
-priv fn name_byte(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }

@@ -123,6 +123,7 @@ pub fn is_string(v: toml.Value) -> bool {
 /// Tells whether s equals stop with case folded, as Go's strings.EqualFold
 /// has it: s also folds from U+017F, the long s.
 priv fn folds_to_stop(s: str) -> bool {
+    // looprail.gostd.equal_fold_ascii(s, "stop") gives the same, but spec's import test admits no gostd.
     let folded = ""
     for c in s.chars() {
         if c == 0x17F {
