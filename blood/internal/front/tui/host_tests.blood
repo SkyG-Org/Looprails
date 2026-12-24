@@ -1,0 +1,256 @@
+namespace looprail.front.tui
+
+// The loop on a real terminal: the test builds the probe, which runs `run`
+// on the terminal its process controls, starts it under a shell on a
+// pseudo-terminal, presses keys once the frame shows what they answer, and
+// reads what the probe says when it leaves. Once the probe ends, by a key
+// or a signal, the shell's stty says how it left the terminal. Each wait is
+// for bytes the probe or the shell writes, not for a time.
+
+/// The folders whose sources the probe is built from.
+priv const PROBE_SOURCES: [str; 15] = [
+    "internal/front/tui", "internal/front/tui/probe", "internal/front/ui", "internal/text", "internal/protocol/events",
+    "internal/spec", "vendor/tui", "vendor/tui/engine", "vendor/tui/kit", "vendor/terminal", "vendor/terminal/input",
+    "vendor/ansi", "vendor/ui-tokens", "vendor/ui-doc", "vendor/fuzzy",
+]
+
+/// FNV-1a of the bytes, on top of h.
+@overflow(wrap)
+priv fn fnv(h: u64, b: [u8]) -> u64 {
+    let out = h
+    for i in 0..b.len() {
+        out = (out ^ b[i].to_u64()) * 1099511628211u64
+    }
+    out
+}
+
+/// A hash of the probe's sources, in hex.
+priv fn probe_hash() -> str needs { std.sys.Fs } {
+    let h: u64 = 14695981039346656037u64
+    for dir in PROBE_SOURCES {
+        let names: Vec<str> = []
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+        for e in entries {
+            if e.name.ends_with(".blood") { names.push(e.name.clone()) }
+        }
+        names.sort()
+        for n in names {
+            h = fnv(h, std.bytes.of_str("$dir/$n"))
+            let data: Vec<u8> = std.sys.Fs.read(std.path.join(dir, n)) ?? []
+            h = fnv(h, data.view_of())
+        }
+    }
+    let hex = "0123456789abcdef"
+    let out = ""
+    for i in 0..16 {
+        let nib = (h >> ((15 - i) * 4)) & 15u64
+        out.push(hex[nib..nib + 1])
+    }
+    out
+}
+
+/// The path of the probe's binary, which it builds with blood build unless a
+/// build of the same sources is there already, under TMPDIR, or "" when the
+/// build fails. One test builds it. A build writes a file named by its
+/// process and renames it into place, so runs of the tests at once never
+/// wait for each other: the last to end replaces the binary with one of the
+/// same sources.
+priv fn probe_binary() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let dir = std.path.join(tmp, "looprail-tui-probe-${probe_hash()}")
+    let bin = std.path.join(dir, "probe")
+    if std.sys.Fs.exists(bin) ?? false { return bin }
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() { return "" }
+    let part = std.path.join(dir, "probe.part-${std.sys.Process.pid()}")
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "build")
+    std.sys.arg(mut cmd, "looprail.front.tui.probe.main")
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, part)
+    let built: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if built.is_none() || (try std.sys.Fs.rename(part, bin)).is_err() {
+        let _ = (try std.sys.Fs.remove(part)).is_ok()
+    }
+    if std.sys.Fs.exists(bin) ?? false { bin } else { "" }
+}
+
+/// Reads p into got until got holds want or p ends, and says whether it
+/// holds it.
+priv fn read_for(mut p: pty.Pty, mut got: std.bytes.Bytes, want: str) -> bool needs { pty.PtySys, std.os.Libc } {
+    while !std.text.from_utf8_lossy(got.view_of()).contains(want) {
+        if p.is_eof() { return false }
+        if (try p.read_some(mut got)).is_err() { return false }
+    }
+    true
+}
+
+/// How many times s holds part.
+priv fn occurrences(s: str, part: str) -> u64 {
+    let n = 0u64
+    let at = 0u64
+    while (try s.find_from(part, at)) is .Ok(found) {
+        n += 1
+        at = found + part.len()
+    }
+    n
+}
+
+/// The script the probe runs under: a shell starts it in the background,
+/// with the terminal as its input, says its pid, waits for it, says how it
+/// ended, then lists how the terminal is set, as `stty -a` says it.
+priv const UNDER: str = "\"$0\" \"$@\" <&0 & echo \"probe-pid=$!.\"; wait $!; echo \"probe-gone=$?.\"; stty -a; echo stty-done."
+
+/// The probe at bin, with args, under UNDER on a pseudo-terminal of 24 by
+/// 80, with the PATH of the test so the shell finds stty.
+priv fn spawn_probe(bin: str, args: Vec<str>) -> Option<pty.Pty> needs { pty.PtySys, std.sys.Env } {
+    let opts = pty.SpawnOptions.new(pty.WinSize.new(24, 80))
+    opts.env = .Clear([("TERM", "xterm-256color"), ("PATH", std.sys.Env.var("PATH") ?? "")])
+    let argv: Vec<str> = ["-c", UNDER, bin.clone()]
+    for a in args { argv.push(a.clone()) }
+    let spawned = try pty.Pty.spawn("/bin/sh", argv, opts)
+    match move spawned {
+        .Ok(p) => .Some(p),
+        .Err(_) => .None,
+    }
+}
+
+/// Reads p to its end into got.
+priv fn read_all(mut p: pty.Pty, mut got: std.bytes.Bytes) needs { pty.PtySys, std.os.Libc } {
+    while !p.is_eof() {
+        if (try p.read_some(mut got)).is_err() { break }
+    }
+}
+
+/// The pid the shell said, "" when it said none.
+priv fn probe_pid(text: str) -> str {
+    let .Ok(at) = try text.find_from("probe-pid=", 0) else { return "" }
+    let from = at + "probe-pid=".len()
+    let .Ok(end) = try text.find_from(".", from) else { return "" }
+    text[from..end].clone()
+}
+
+/// Whether the terminal was left as a shell needs it, as `stty -a` said it
+/// after the probe ended: canonical input and echo on, no raw mode.
+priv fn cooked(text: str) -> bool {
+    let .Ok(at) = try text.find_from("probe-gone=", 0) else { return false }
+    let words = std.text.split(text[at..].clone().replace("\r", " ").replace("\n", " ").replace(";", " "), " ")
+    words.contains("icanon") && words.contains("echo") && words.contains("isig") && !words.contains("-icanon") && !words.contains("-echo")
+}
+
+/// Whether what the probe wrote after from puts the terminal back: the
+/// alternate screen left, the cursor shown, and each Kitty keyboard mode it
+/// pushed popped.
+priv fn restored(text: str, from: u64) -> bool {
+    let tail: str = text[from..].clone()
+    tail.contains("\u{1b}[?1049l") && tail.contains("\u{1b}[?25h")
+        && occurrences(text, "\u{1b}[>31u") == occurrences(text, "\u{1b}[<u")
+}
+
+/// The probe's fake child, the kill confirm and q: the host opens twice,
+/// with no mouse mode, and is put back each time.
+priv fn keys_and_back(bin: str) needs { pty.PtySys, std.os.Libc, std.sys.Env } {
+    let .Some(p) = spawn_probe(bin, []) else {
+        assert false
+        return
+    }
+    let got = std.bytes.Bytes.new()
+    let framed = read_for(mut p, mut got, "q leave")
+    let confirmed = framed && (try p.write_all(b"K")).is_ok() && read_for(mut p, mut got, "Kill the run?")
+    let left = confirmed && (try p.write_all(b"1q")).is_ok() && read_for(mut p, mut got, "stty-done.")
+    read_all(mut p, mut got)
+    let status = p.close()
+    let text = std.text.from_utf8_lossy(got.view_of())
+    assert framed
+    assert confirmed
+    assert left
+    assert status.is_success()
+    assert text.contains("probe: left=true ran=sign-in --now returned=probe exited 7 status=0")
+    assert text.contains("probe-gone=0.")
+    // The host opened twice: before the child and after it.
+    assert occurrences(text, "\u{1b}[?1049h") == 2
+    assert occurrences(text, "\u{1b}[?1049l") == 2
+    // No mouse mode, so the terminal's own selection keeps working.
+    for mode in ["\u{1b}[?1000h", "\u{1b}[?1002h", "\u{1b}[?1003h", "\u{1b}[?1006h"] {
+        assert !text.contains(mode)
+    }
+    let .Ok(kill) = try text.find_from("Kill the run?", 0) else { return }
+    assert restored(text, kill)
+    assert cooked(text)
+}
+
+/// A real child gets the terminal as a shell has it, and how it ended,
+/// by its code, a signal or a failure to start, comes back to the screen.
+priv fn real_children(bin: str) needs { pty.PtySys, std.os.Libc, std.sys.Env } {
+    // Each case: the probe's arguments, whether its child waits for a
+    // line, and how the screen says it ended.
+    let cases: Vec<(Vec<str>, bool, str)> = [
+        (["child", "/bin/sh", "-c", "stty -a; echo child-ready.; read x; exit 3"], true, "returned=probe exited 3 "),
+        (["child", "/bin/sh", "-c", "kill -KILL $$$$"], false, "returned=probe signal 9 "),
+        (["child", "/nonexistent/looprail-probe-child"], false, "returned=probe failed "),
+    ]
+    for c in cases {
+        let .Some(p) = spawn_probe(bin, c.0) else {
+            assert false
+            return
+        }
+        let got = std.bytes.Bytes.new()
+        let waits = c.1
+        let ready = !waits || read_for(mut p, mut got, "child-ready.")
+        let child = std.text.from_utf8_lossy(got.view_of())
+        let back = ready && (!waits || (try p.write_all(b"\n")).is_ok()) && read_for(mut p, mut got, "q leave")
+        let left = back && (try p.write_all(b"q")).is_ok() && read_for(mut p, mut got, "stty-done.")
+        read_all(mut p, mut got)
+        let _ = p.close()
+        let text = std.text.from_utf8_lossy(got.view_of())
+        if !left || !text.contains(c.2) { let _ = dbg(text.clone()) }
+        assert left
+        assert text.contains(c.2)
+        assert cooked(text)
+        if waits {
+            // The screen left the alternate screen and raw mode before
+            // the child ran, as the child's own stty says.
+            assert child.contains("\u{1b}[?1049l")
+            let words = std.text.split(child.replace("\r", " ").replace("\n", " ").replace(";", " "), " ")
+            assert words.contains("icanon") && words.contains("echo") && !words.contains("-icanon")
+        }
+    }
+}
+
+/// SIGTERM and SIGHUP end the screen and leave the terminal as it was.
+priv fn signals(bin: str) needs { pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Process } {
+    for sig in ["TERM", "HUP"] {
+        let .Some(p) = spawn_probe(bin, []) else {
+            assert false
+            return
+        }
+        let got = std.bytes.Bytes.new()
+        let framed = read_for(mut p, mut got, "q leave")
+        let text0 = std.text.from_utf8_lossy(got.view_of())
+        let pid = probe_pid(text0)
+        let cmd = std.sys.command("kill")
+        std.sys.arg(mut cmd, "-$sig")
+        std.sys.arg(mut cmd, pid)
+        let ran: Option<std.sys.Output> = if framed && !pid.is_empty() { try std.sys.Process.run(cmd) } else { .None }
+        let killed = ran.is_some()
+        let gone = killed && read_for(mut p, mut got, "stty-done.")
+        read_all(mut p, mut got)
+        let _ = p.close()
+        let text = std.text.from_utf8_lossy(got.view_of())
+        if !gone || !cooked(text) || !restored(text, text0.len()) { let _ = dbg("$sig: ${text.clone()}") }
+        assert gone
+        assert !text.contains("status=")
+        assert restored(text, text0.len())
+        assert cooked(text)
+    }
+}
+
+@timeout(secs: 900)
+test "the loop runs on a terminal, hands it to a child and back, and always puts it back" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        let bin = probe_binary()
+        assert bin != ""
+        keys_and_back(bin)
+        real_children(bin)
+        signals(bin)
+    }
+}

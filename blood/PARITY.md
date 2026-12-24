@@ -40,7 +40,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/front/termquery` | 0 | 2 |
 | `internal/front/ts/stamp` | 0 | 3 |
 | `internal/front/ts/tsbuild` | 2 | 6 |
-| `internal/front/tui` | 175 | 19 |
+| `internal/front/tui` | 175 | 53 |
 | `internal/front/ui` | 16 | 20 |
 | `internal/front/web` | 90 | 0 |
 | `internal/front/web/simple` | 91 | 1 |
@@ -104,6 +104,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/agent/acptest/fake` | - | 1 |
 | `internal/agent/mcp` | - | 28 |
 | `internal/agent/rpc` | - | 8 |
+| `internal/front/tui/probe` | - | 2 |
 | `internal/front/ui/probe` | - | 1 |
 | `internal/httpclient` | - | 10 |
 | `internal/httpd` | - | 9 |
@@ -111,4 +112,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 8 |
-| **Total**, 53 of 103 packages ported | 3073 | 782 |
+| **Total**, 54 of 104 packages ported | 3073 | 818 |

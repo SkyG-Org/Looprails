@@ -29,15 +29,15 @@ On 2026-12-24 the owner chose to rewrite the screen on Blood's libraries rather 
 | A pane's `View(st, w, h) string`, cut with `MaxWidth` and `MaxHeight` | A draw function into a `v.col_keyed` with `width: .Fill` and `height: .Fill`. `tui` clips to the box |
 | `lipgloss.JoinHorizontal`, the Steps view's two columns and its faint rule | `v.row` with the two columns and a `v.divider` |
 | The dock's rounded box, its border in the active or the border colour | `tui.Box { border: .Rounded, border_color }`, the colour from the theme's `border_focus` or `border` |
-| The tab line, the footer's key help | `tui.kit.tabs` and `tui.kit.key_hints` |
-| The key sheet and the action list, with their typed filter | A `v.overlay` with `tui.kit.modal`, filtered with `tui.filter_commands` |
-| The leave dialog | `tui.kit.confirm_dialog`, or a `modal` with three rows for its three choices |
+| The tab line, the footer's key help | A `v.row` of spans, and one faint `v.text` of the footer's line, which looprail fits as Go does |
+| The key sheet and the action list, with their typed filter | The view's rows, drawn in its place as Go's are. The action list keeps Go's match of a part of the name, not `tui.filter_commands`' fuzzy one: which actions a filter leaves is looprail's |
+| The kill confirm, the leave dialog and the signal confirms | A `ChoiceList` in the dock's rounded box, as Go's dialog is drawn in the box of what the run asks |
 | `tea.WindowSizeMsg` | `terminal.Event.Resize`, which the runtime takes |
-| `changedMsg` from the attach goroutine, through `p.Send` | A fork in the screen's scope sends each change on a `std.sync.Channel<Msg>`, then wakes the loop with a `terminal.WakeChannel` waker |
-| `tea.Tick` for the clock and the 800 ms key guard | A deadline in the screen's loop |
-| `tea.Batch`, `tea.Cmd` | A command is data the update returns. The loop runs each that needs I/O in a fork, and its result comes back on the channel |
-| `WithAltScreen`, `WithInput`, `WithOutput` | `tui.RunConfig { alt_screen: true, mouse: false }`, and `terminal.host_open_fds` for other descriptors. Go's screen takes no mouse, so the terminal's own selection and wheel keep working: `RunConfig`'s `mouse` is on unless the screen turns it off |
-| `WithoutSignalHandler`, Ctrl-C | Raw mode makes Ctrl-C a key, which the action table answers with `leave`. SIGTERM and SIGHUP come through `std.sys.Signals` in the loop |
+| `changedMsg`, `attachedMsg` and `overMsg` from the attach goroutine, through `p.Send` | `Msg.Changed`, `Msg.Attached` and `Msg.Over` on the `std.sync.Channel<Msg>` that `run` drains after a `terminal.WakeChannel` wakes it |
+| `tea.Tick` for the clock and the 800 ms key guard | A deadline of the loop's own, on the host's clock: `App.deadline` and `App.advance` |
+| `tea.Batch`, `tea.Cmd` | An `Effect` the screen queues in `App.effects`: `Quit`, `Reply` and `Exec`. The loop carries each out after the key |
+| `WithAltScreen`, `WithInput`, `WithOutput` | `LoopOptions { config: tui.RunConfig { mouse: false } }`. Go's screen takes no mouse, so the terminal's own selection and wheel keep working: `RunConfig`'s `mouse` is on unless the screen turns it off |
+| `WithoutSignalHandler`, Ctrl-C | Raw mode makes Ctrl-C a key, which the action table answers with `leave`. SIGTERM and SIGHUP stay the caller's, as Go's cli cancels the screen's context on them: TU7's follow ends `run` with a message on its channel |
 | A terminal left broken by a crash | `terminal`'s exit cleanup restores it, which Go's screen does not do |
 
 ## Keys
@@ -48,6 +48,8 @@ Go's `key()` routes in this order: Ctrl-C, the key sheet, the action list, a dia
 - `Runtime.route_event` moves focus on Tab too, so the loop hands it only the mouse and resizes, never a key.
 - A key arrives as `terminal.Event.Key { code, mods }`. A letter is its scalar, an arrow or Enter a `terminal.KEY_*`, and Ctrl a `terminal.MOD_CTRL` bit. A pane matches Ctrl-D as `d` with Ctrl or as its legacy byte, 0x04.
 - A pane takes its keys in a `key` function the screen calls, since Blood stores no closure. It returns whether it took the key, as Go's action table's `when` does.
+- `App.key` routes as Go's `key()` does. `key_name` names a `terminal.Event.Key` as bubbletea's `KeyMsg.String` does, so the table binds Go's strings: `j`, `K`, `enter`, `shift+tab`, `ctrl+p`. A Kitty release has no name and does nothing.
+- The table is `action_table`, in Go's order. Each row names an `ActionId`, which `App.applies` and `App.act` answer for, as Go's `when` and `do` closures do.
 
 ## Text inputs
 
@@ -55,9 +57,9 @@ Go's `key()` routes in this order: Ctrl-C, the key sheet, the action list, a dia
 | -- | ------- |
 | `textinput.Model`: prompt, placeholder, value, cursor | `tui.TextInputState.single_line()` with `tui.text_input`. The prompt is a `v.text` before it, and the placeholder `text_input`'s own |
 | `textarea.Model`: height 1 to 5, newline on Alt-Enter or Ctrl-J | `TextInputState.multiline()`, its height `.fixed(n)` for n lines up to 5. Shift-Enter, Alt-Enter and Ctrl-J insert a newline |
-| `EchoPassword` for a secret choice or a sign-in code | No echo mode. A layer draws the mask, as [Gaps](#gaps) says |
+| `EchoPassword` for a secret choice or a sign-in code | No echo mode. `hidden_input` draws one `•` for each grapheme where Go draws one `*` for each rune, as [Gaps](#gaps) says |
 | The steps' and the action list's hand-made filter lines | `TextInputState` too, so a filter edits as every other input does |
-| A paste, which bubbletea hands over as typed runes | `terminal.Event.Paste`, whose bytes the loop reads from `rt.rx` and hands to the input's `paste`, which drops control sequences |
+| A paste, which bubbletea hands over as typed runes | `terminal.Event.Paste`, whose bytes the loop reads from `rt.rx` and hands to `App.paste`. It goes where a key would: it closes the key sheet, and the line typed takes it with no control sequence |
 | A form's validation and errors | Looprail's own, as in Go, drawn under the field |
 
 - `TextInputState.handle_key` answers `Submit` on Enter and `Cancel` on Esc, and edits on the rest: Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-U, Ctrl-W, the arrows, Home, End, Backspace and Delete. Ctrl-Z undoes.
@@ -98,8 +100,9 @@ Go walks goldmark's tree: headings, paragraphs, lists, quotes, code, rules, tabl
 
 Go's authorize step runs a harness's sign-in full screen with `tea.ExecProcess`, then retries the sign-in when the child ends.
 
-- `tui` has no way to suspend its host. The screen's loop leaves instead: it closes the `terminal.Host`, which restores the terminal, and runs the child with the terminal as its stdio.
-- When the child ends, the loop opens a new host and a fresh `Runtime`, as `tui.run`'s comment asks, and sends the result as a message. The pane says "Back from the full-screen sign-in" and retries, as in Go.
+- `tui` has no way to suspend its host. On an `Effect.Exec`, `run` closes the `terminal.Host`, which restores the terminal, and runs the child with the process's stdin, stdout and stderr, the terminal, through `std.sys.run_raw_inherit`.
+- When the child ends, the loop opens a new host and a fresh `Runtime`, as `tui.run`'s comment asks, and hands the screen `Msg.Returned` with how it ended. TU7's pane says "Back from the full-screen sign-in" and retries, as in Go.
+- `Children` runs the child, or for a test a fake that records the argv and ends with a code it is given, as Go's tests swap `fullScreen`.
 
 ## Tests
 
@@ -108,6 +111,11 @@ Go's authorize step runs a harness's sign-in full screen with `tea.ExecProcess`,
 - `TestApp.row` and `text` read the screen as text. `terminal.cell_style` on `TestApp.rt.grid` reads a cell's colours and attributes, against the theme's inks.
 - `TestApp.new_mono` is a terminal with no colour, as `NO_COLOR` gives.
 - `testdata/script-detail.golden` holds Go's bytes. Its Blood test keeps a golden of its own, compared with `tui.golden_diff`.
+- `loop_tests.blood` holds the loop's driver, which the other tests of the package use: `drive` and `follows` stand for Go's `drive` and `testApp`. A `Driven` takes keys by Go's names, bytes as a terminal sends them, resizes and a virtual clock, carries out the effects as `run` does, and gives the frame as text.
+- `host_tests.blood` runs `run` itself on a pseudo-terminal: it builds `internal/front/tui/probe` and starts it under a shell, which runs `stty -a` once the probe ends. It presses keys once the frame shows what they answer.
+- It runs a fake child, a real one, one killed and one that cannot start, and ends the probe with SIGTERM and SIGHUP. Each time the alternate screen is left, the cursor shown, and `stty` finds the terminal cooked.
+- A build of the probe writes a file named by its process and renames it into place, so two runs of the tests at once never wait for each other.
+- To compare with Go, a throwaway `_test.go` in a scratch folder joins Go's package with `go test -overlay`, which names it at a path in the package and writes nothing in the checkout. The overlay also names the files `looprail-dev gen` writes, which a fresh worktree lacks.
 
 ## Gaps
 
@@ -115,17 +123,17 @@ Each is something a person needs that `tui` cannot do, with the smallest layer t
 
 | Gap | Layer |
 | --- | ----- |
-| 1. `tui.run` takes Tab and Enter for focus, and lends the runtime to no key handler | The screen's own loop, the custom loop `tui`'s README describes: `poll_host`, `step_bytes`, `route_event` for the mouse and resizes, `render` and `flush`. Keys go to the action table first. About 200 lines |
-| 2. No echo mode, for a password or a sign-in code | Draw `v.input_box` with one `•` for each grapheme, and the caret's column counted the same way, from the `TextInputState` that holds the text. About 40 lines |
-| 3. No way to suspend the host for a child | Close the host, run the child, open a new host and runtime, as above. About 60 lines |
+| 1. `tui.run` takes Tab and Enter for focus, and lends the runtime to no key handler | `run` in `loop.blood`, the custom loop `tui`'s README describes: `poll_host`, `step_bytes`, `route_event` for all but keys, `render` and `flush`. `App.dispatch` gives keys to `App.key`. Done in TU1 |
+| 2. No echo mode, for a password or a sign-in code | `hidden_input` in `hidden.blood`: a `v.input_box` of one `•` for each grapheme, the caret's column counted the same way, from the `TextInputState` that holds the text. Done in TU1 |
+| 3. No way to suspend the host for a child | `Effect.Exec` in `run`: close the host, run the child, open a new host and runtime, as above. Done in TU1 |
 | 4. No Markdown leaf, and `md` renders text with escapes | Walk `md`'s events into `v.rich` spans, as above. About 400 lines, after I6 |
-| 5. `RunConfig.tick_ms` redraws but sends no message | The loop's own deadlines, for the clock, the key guard and the failure notice's eight seconds |
+| 5. `RunConfig.tick_ms` redraws but sends no message | `App.deadline` and `App.advance`: the clock each second, the key guard's 800 ms and the notice's eight seconds. Done in TU1 |
 
 Text from a run cannot drive the terminal in any case: `tui`'s grid holds no control character. It drops only the character, though, so the rest of a sequence, such as `[2J`, would show. A pane runs a line of a run's text through `terminal.push_sanitized`, as the steps pane's `clean` does, which drops the whole sequence and makes a line end a space.
 
 ## The steps pane
 
-`blood/internal/front/tui` holds the steps pane so far, the proof of this page. It reads `StepsRun`, a stand-in for front/model's Run, and its tests drive it through `tui.TestApp`.
+`blood/internal/front/tui` holds the steps pane, the first pane of this page. It reads `StepsRun`, a stand-in for front/model's Run, and its tests drive it through `tui.TestApp`. The screen hosts it, as [The loop and the action table](#the-loop-and-the-action-table) says, and its keys come from the action table.
 
 - It does what Go's does: the tree, the marks and words, the folds of a long for_each list, the on_fail note, the filter, a paste into it, and j, k, the arrows, PgUp, PgDn, Ctrl-D, Ctrl-U, Enter, o, / and Esc.
 - It looks different in these ways:
@@ -138,16 +146,65 @@ Text from a run cannot drive the terminal in any case: `tui`'s grid holds no con
 - Also still to come, as the model derives them: a looprail step's items from the steps its runs ran, the item labels, the send-backs, the `+` of dropped ones, and a fold that stays open while a loop back sent a run back inside.
 - Of Go's 12 tests of the pane, 6 have their Blood test, and one more half of one: the retry over the run. The follower's, the two waits', the failed tool call's and the script gate's note wait for those packages.
 
+## The loop and the action table
+
+TU1 added the screen's loop and what it routes keys through, beside the steps pane. Its files are these.
+
+| File | Holds | Go |
+| ---- | ----- | -- |
+| `loop.blood` | `run`, `Effect`, `Msg`, `Children`, the deadlines, `App.dispatch` | bubbletea's program, `tea.ExecProcess`, `tea.Tick` |
+| `app.blood` | `App`: key routing, the box's settling and key guard, the overlays, the views, focus | `app.go`, less `View` |
+| `actions.blood` | The action table, the footer, the key sheet and the action list | `actions.go` |
+| `controls.blood` | The controls pane: pause, resume, kill, and its line | `controls.go` |
+| `choices.blood` | `ChoiceList`, and the kill, leave and signal dialogs | `choices.go`'s list and dialogs |
+| `keys.blood`, `hidden.blood`, `view.blood` | Key names, the hidden input, and the frame | bubbletea's key names, `EchoPassword`, `View` |
+| `surface.blood` | Stand-ins for front/model, front/attach and the panes of TU2 to TU6 | `model`, `attach`, `detail.go`, `trail.go`, `oppane.go`, `requests.go` |
+
+- Each stand-in in `surface.blood` names the batch that replaces it. `ShellRun`, `Request`, `Wait` and `RunError` give way to front/model's types, and `signal_place` to front/attach's. `DetailStandIn`, `TrailStandIn`, `OperatorStandIn` and `BoxStandIn` give way to the panes.
+- A stand-in holds the answer the real pane would give, which a test sets, or records in `App.calls` what it was asked to do. Where Go's pane changes what the table reads, the stand-in does the same, such as the trail's flat view and search. The trail's scope ends its search, and a reflection sent offers no other.
+- The operator's stand-in has no rows: Enter opens the question's line while the run may be asked, where Go's pane opens the row selected, as the reflection. TU5's pane brings the rows.
+- A control reply goes out as `Effect.Reply`, the JSON of `events.ControlReply`, `{"id":"tui<pid>-<n>","control":"pause"}`, as Go writes it. A reply the loop cannot append comes back as `Msg.ReplyFailed`, and the controls line says Go's `could not send the pause: <why>`. The caller of `run` sets `App.pid`.
+- The loop takes at most `MSG_BATCH` messages from its channel before it draws, then reads input without waiting, so a flood of them never holds back a frame or a key.
+- Custom code it keeps, each for want of a `tui` part: the loop and its deadlines, the hidden input, the suspend, `key_name`, which gives the table Go's key strings, and `cut_cells`, which cuts the footer with no `…`, as lipgloss's `MaxWidth` does.
+- The frame is the least TU2 builds on: the controls' line, the tab line, the steps beside the detail's stand-in, the overlays, the dock and the footer.
+
+The table was held to Go's by running both, as [Tests](#tests) says, outside the tests.
+
+- The footer at seven widths, the actions that apply, the action list's matches, the view, the focus and the dialog, for 16 of Go's screens, and the key sheet at eight widths with and without emoji: 192 of 192 alike.
+- 1,000 random sequences of up to 16 keys, on the run of Go's tests and on a signal wait: the view, the focus, the overlay, the dialog, the step opened and selected, leaving, the replies sent, the filters and the footer after each, 2,000 of 2,000 alike.
+- The review's own, 7,500 sequences of up to 40 keys on eight runs, with pastes, resizes, the clock and changes of the run between keys: the same, the actions that apply and the box's answers after each. All alike but two, where the operator's stand-in has no rows.
+- The arrows, Home, End, Delete, Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-U, Ctrl-W and Alt with a letter edit a line as `tui`'s input does, as below, so the review left them out while a line is typed. It left Ctrl-J out but for one run, which found the difference below.
+- Of Go's 10 tests in `actions_test.go`, 8 have their Blood test. Of its cases of the footer, those of a failure and of the inputs' button wait for TU6. The screen never taller than the terminal waits for the header and the dock's cut, TU2, and Release and Fail through the run's folder for TU4.
+- Of Go's 8 tests in `controls_test.go`, all 8 have theirs.
+
+It differs from Go's in these ways.
+
+- A secret's mask is one `•` for each grapheme, where Go's is one `*` for each rune.
+- The clock, the key guard and the notice run on the host's monotonic clock, so a change of the wall clock cannot stretch the guard. The wall time is read only at each tick of the clock.
+- The notice ends eight seconds after it is said, where Go's ends at the eighth tick of the clock after, which can come up to a second sooner.
+- Kitty's keyboard protocol is on where the terminal answers its query, as `tui` sets it, so a lone Esc needs no wait. There Ctrl-J is `ctrl+j`, as in Go.
+- Without the protocol, as in tmux, the Linux console or a terminal over ssh that lacks it, Ctrl-J is the byte of a line end, which `terminal`'s decoder reads as Enter. It opens, confirms and answers, where Go's Ctrl-J does nothing outside a line typed.
+- A reply is appended after the key that made it, by the loop, where Go's pane appends it within the key.
+- The action list's filter and a choice's line are `tui` inputs, which edit as every input does.
+- The dock is not cut in its middle when it is taller than its room: TU2 ports that with the header.
+
+Blood traps met here:
+
+- `fail` is a word of Blood: a variable or field named `fail` is a `syntax_error` far from it. The signal dialog's field is `failing`.
+- A `match` arm takes several cases joined with `|`, as `.Release | .Fail =>`, not with commas.
+- A `priv fn` of one test file clashes with one of the same name in another file of the namespace: `duplicate_definition`.
+- An `Option` field read with `if a.f is .Some(d)` lends `d`: putting it back is `view_escapes`. Take it with `std.mem.take(mut a.f)`, change it, and put it back.
+
 ## The batch plan
 
 Each batch ports its Go files' tests to `TestApp`, one Blood test for each Go test.
 
 | Batch | Builds | Needs |
 | ----- | ------ | ----- |
-| TU1 | The screen's loop and the layers of gaps 1, 2, 3 and 5 | nothing |
-| TU2 | The shell of `app.go`, `pane.go`, `palette.go`, `actions.go` and `controls.go`: header, tab line, the two columns, dock, footer, action table, key sheet, action list, leave dialog; the status, controls and setup panes; the rest of the steps pane | front/model, front/content, front/live, front/ui, front/term, spec, protocol/events and an attach surface |
+| TU1, done | The screen's loop and the layers of gaps 1, 2, 3 and 5; `actions.go` and `controls.go`, the key routing of `app.go`, and `choices.go`'s list and dialogs, as [The loop and the action table](#the-loop-and-the-action-table) says | nothing |
+| TU2 | The rest of `app.go`, `pane.go` and `palette.go`: the header, the dock's cut, `View`'s heights, the status and setup panes and the rest of the steps pane. It swaps `ShellRun` and the model's stand-ins for front/model, and builds on `App`, `run`, the driver and the table as they are | front/model, front/content, front/live, front/term and an attach surface |
 | TU3 | The Markdown walker, gap 4, which the detail, the operator, the asks and the failure draw with | TU1, I6, front/ui |
 | TU4 | `detail.go` and `tail.go` on `VList` | TU2, TU3, front/attach |
 | TU5 | `trail.go` and `oppane.go` | TU4, run/logs |
-| TU6 | The dock: `requests.go`, `choices.go`, `ask.go`, `confirm.go`, `migrate.go` and `failure.go` | TU5, askhuman, front/confirm, spec/schema |
-| TU7 | `authorize.go` and `signin.go`, with gap 3; `end.go`, `print.go`, `follow.go` and `headless.go`; then cli's picker, runs, list and config screens on `tui.kit.table` | TU6, browser, harnessauth, mcpauth |
+| TU6 | The dock: `requests.go`, `choices.go`'s revise, `ask.go`, `confirm.go`, `migrate.go` and `failure.go`, in place of `BoxStandIn`; `failure.go` says its notice with `App.say` | TU5, askhuman, front/confirm, spec/schema |
+| TU7 | `authorize.go` and `signin.go`, with `Effect.Exec` and `Msg.Returned`; `end.go`, `print.go`, `follow.go` and `headless.go`; then cli's picker, runs, list and config screens on `tui.kit.table` | TU6, browser, harnessauth, mcpauth |

@@ -1,0 +1,111 @@
+namespace looprail.front.tui
+
+/// The name of a key as bubbletea's KeyMsg.String gives it, which Go's
+/// action table binds: the text a key types, as `j`, `K` or `?`, a space as
+/// " ", a named key as `enter`, `tab`, `shift+tab`, `esc`, `up`, `pgdown`,
+/// `home` or `backspace`, and `ctrl+` or `alt+` before what they change, as
+/// `ctrl+p` and `alt+enter`. A release, which only the Kitty protocol
+/// reports, has no name: it is "". Shift on a key that types text is in the
+/// text already, as `K` is shift and k.
+pub fn key_name(ev: terminal.Event) -> str {
+    let terminal.Event.Key { code, mods, kind, key: _, us_key: _ } = ev else { return "" }
+    if kind == terminal.KEY_RELEASE { return "" }
+    let ctrl = (mods & terminal.MOD_CTRL) != 0
+    let alt = (mods & terminal.MOD_ALT) != 0
+    let shift = (mods & terminal.MOD_SHIFT) != 0
+    let base = named_key(code)
+    let name = ""
+    if !base.is_empty() {
+        if ctrl { name.push("ctrl+") }
+        if alt { name.push("alt+") }
+        if shift && code == terminal.KEY_TAB {
+            name.push("shift+tab")
+            return name
+        }
+        if shift { name.push("shift+") }
+        name.push(base)
+        return name
+    }
+    if code == 32 {
+        if ctrl { return "ctrl+@" }
+        if alt { return "alt+ " }
+        return " "
+    }
+    if ctrl {
+        name.push("ctrl+")
+        if alt { name.push("alt+") }
+        // ctrl+a and ctrl+A are one key, as the terminal sends them.
+        let lower = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+        push_scalar(mut name, lower)
+        return name
+    }
+    if alt { name.push("alt+") }
+    push_scalar(mut name, code)
+    name
+}
+
+/// The name of a key as Go's inputs match it, by its type, which Alt does
+/// not change: Alt-Enter is `enter` here, where `key_name` says
+/// `alt+enter`. A key with Ctrl or Shift keeps its full name.
+pub fn plain_key(ev: terminal.Event) -> str {
+    let terminal.Event.Key { code, mods, kind, key, us_key } = ev else { return "" }
+    key_name(terminal.Event.Key { code, mods: mods & ~terminal.MOD_ALT, kind, key, us_key })
+}
+
+/// The name of a key that types nothing, "" for one that types text.
+priv fn named_key(code: u32) -> str {
+    if code == terminal.KEY_ENTER { return "enter" }
+    if code == terminal.KEY_TAB { return "tab" }
+    if code == terminal.KEY_ESCAPE { return "esc" }
+    if code == terminal.KEY_BACKSPACE { return "backspace" }
+    if code == terminal.KEY_DELETE { return "delete" }
+    if code == terminal.KEY_INSERT { return "insert" }
+    if code == terminal.KEY_UP { return "up" }
+    if code == terminal.KEY_DOWN { return "down" }
+    if code == terminal.KEY_LEFT { return "left" }
+    if code == terminal.KEY_RIGHT { return "right" }
+    if code == terminal.KEY_PAGE_UP { return "pgup" }
+    if code == terminal.KEY_PAGE_DOWN { return "pgdown" }
+    if code == terminal.KEY_HOME { return "home" }
+    if code == terminal.KEY_END { return "end" }
+    ""
+}
+
+/// Appends the scalar c.
+priv fn push_scalar(mut out: str, c: u32) {
+    std.text.push_scalar(mut out, c)
+}
+
+/// The key event named name, as Go's tests' press makes a tea.KeyMsg: a
+/// named key, `ctrl+` a letter, or the text of one scalar. A name of more
+/// than one scalar that names no key is its first scalar.
+pub fn key_event(name: str) -> terminal.Event {
+    let press = terminal.KEY_PRESS
+    let named: Vec<(str, u32, u8)> = [
+        ("enter", terminal.KEY_ENTER, 0u8), ("alt+enter", terminal.KEY_ENTER, terminal.MOD_ALT),
+        ("tab", terminal.KEY_TAB, 0u8), ("shift+tab", terminal.KEY_TAB, terminal.MOD_SHIFT),
+        ("esc", terminal.KEY_ESCAPE, 0u8), ("up", terminal.KEY_UP, 0u8), ("down", terminal.KEY_DOWN, 0u8),
+        ("left", terminal.KEY_LEFT, 0u8), ("right", terminal.KEY_RIGHT, 0u8),
+        ("pgup", terminal.KEY_PAGE_UP, 0u8), ("pgdown", terminal.KEY_PAGE_DOWN, 0u8),
+        ("home", terminal.KEY_HOME, 0u8), ("end", terminal.KEY_END, 0u8),
+        ("backspace", terminal.KEY_BACKSPACE, 0u8), ("delete", terminal.KEY_DELETE, 0u8),
+    ]
+    for n in named {
+        if n.0 == name { return terminal.Event.Key { code: n.1, mods: n.2, kind: press } }
+    }
+    if name.starts_with("ctrl+") && name.len() > 5 {
+        let d = std.text.decode_char(name, 5)
+        return terminal.Event.Key { code: d.c, mods: terminal.MOD_CTRL, kind: press }
+    }
+    if name.is_empty() { return terminal.Event.Key { code: 0, mods: 0, kind: press } }
+    let d = std.text.decode_char(name, 0)
+    terminal.Event.Key { code: d.c, mods: 0, kind: press }
+}
+
+/// How a key is shown: the arrows up and down as ↑ and ↓, and every other
+/// key by its name.
+pub fn key_text(k: str) -> str {
+    if k == "down" { return "↓" }
+    if k == "up" { return "↑" }
+    k.clone()
+}

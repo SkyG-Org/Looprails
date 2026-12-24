@@ -1,0 +1,130 @@
+namespace looprail.front.tui
+
+// The tests of Go's controls_test.go, on the loop's driver, which records
+// the replies the screen appends as Go's followed does.
+
+/// Go's running: the run goes and takes controls.
+fn running() -> ShellRun {
+    ShellRun { controls: true }
+}
+
+/// Go's pausing: the run is paused.
+fn pausing() -> ShellRun {
+    ShellRun { controls: true, pause: "paused" }
+}
+
+/// What the controls pane draws, "" when it is not open, as Go's shows.
+fn Driven.shows_controls(d: Driven) -> str {
+    if !d.a.controls_open() { return "" }
+    d.a.controls.line(d.a.run)
+}
+
+/// The title of the dialog open, "" for none.
+fn Driven.dialog_title(d: Driven) -> str {
+    match d.a.dialog {
+        .Some(dl) => dl.title.clone(),
+        .None => "",
+    }
+}
+
+test "p appends a pause and once the paused state is known a resume" {
+    let f = follows(running())
+    f.press(["p"])
+    f.feed(pausing())
+    f.press(["p"])
+    assert f.controls_sent() == ["pause", "resume"]
+    let screen = f.screen()
+    assert screen.contains("p resume")
+    assert !screen.contains("p pause")
+}
+
+test "K then kill in the choices appends a kill" {
+    let cases: Vec<Vec<str>> = [["K", "2"], ["K", "down", "enter"]]
+    for keys in cases {
+        let f = follows(running())
+        f.press(keys)
+        assert f.controls_sent() == ["kill"]
+        assert f.a.dialog.is_none()
+    }
+}
+
+test "the confirm says the run keeps its checkpoint and selects cancel" {
+    let f = follows(running())
+    f.press(["K"])
+    assert f.replies.is_empty()
+    let screen = f.screen()
+    assert screen.contains("Kill the run?")
+    assert screen.contains("The run keeps its checkpoint")
+    assert screen.contains("▸ 1  Cancel")
+    assert screen.contains("  2  Kill the run now")
+}
+
+test "K then cancelling appends nothing" {
+    for other in ["esc", "enter", "1"] {
+        let f = follows(running())
+        f.press(["K", other.clone()])
+        assert f.replies.is_empty()
+        assert f.a.dialog.is_none()
+    }
+    let f = follows(running())
+    f.press(["K", "p", "j", "q"])
+    assert f.replies.is_empty()
+    assert f.a.dialog.is_some()
+}
+
+test "the control keys do nothing on a run that ended or one not offered" {
+    let cases: Vec<(str, ShellRun)> = [
+        ("ended", ShellRun { controls: true, exit: .Some(0) }),
+        ("no controls", ShellRun {}),
+        ("not followed", ShellRun { controls: true, exit: .Some(1) }),
+        ("no run at all", ShellRun {}),
+    ]
+    for c in cases {
+        let f = follows(c.1.clone())
+        f.press(["p", "K", "y"])
+        assert f.replies.is_empty()
+        let screen = f.screen()
+        assert f.shows_controls() == ""
+        assert !screen.contains("pause")
+        assert !screen.contains("kill the run")
+    }
+}
+
+test "the control keys do nothing on a run no runner runs" {
+    let f = follows(running())
+    f.a.on_msg(Msg.Over { err: "" })
+    f.press(["p", "K", "y"])
+    assert f.replies.is_empty()
+}
+
+test "the footer lists the control keys while the run takes them" {
+    let f = follows(running())
+    let screen = f.screen()
+    assert screen.contains("p pause")
+    assert screen.contains("K kill")
+}
+
+test "a refusal shows on the controls line" {
+    let f = follows(pausing())
+    f.press(["p"])
+    assert f.replies.len() == 1
+    let sent = try std.json.decode<looprail.protocol.events.ControlReply>(f.replies[0])
+    let id = match sent {
+        .Ok(c) => c.id.clone(),
+        .Err(_) => "",
+    }
+    assert !id.is_empty()
+    let refused = pausing()
+    refused.errors.push(RunError { error: "refused", message: "the run is ending", reply: id })
+    f.feed(move refused)
+    assert f.shows_controls().contains("refused: the run is ending")
+    assert f.screen().contains("refused: the run is ending")
+}
+
+test "a reply that cannot be appended says why on the controls line" {
+    let f = follows(running())
+    f.reply_err = "the run's folder is gone"
+    f.press(["p"])
+    assert f.replies.is_empty()
+    assert f.shows_controls() == "could not send the pause: the run's folder is gone"
+}

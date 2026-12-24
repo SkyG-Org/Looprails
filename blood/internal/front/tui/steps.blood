@@ -229,7 +229,7 @@ priv fn strip_run_prefix(s: str) -> str {
 /// character, but it drops only the character, so the rest of a sequence,
 /// as `[2J`, would show, and a line end would cut the row. This drops each
 /// whole sequence and makes a line end a space, with `terminal`'s sanitizer.
-priv fn clean(s: str) -> str {
+fn clean(s: str) -> str {
     if !terminal.has_term_hazard(s) { return s.clone() }
     let out = std.bytes.Bytes.with_capacity(s.len())
     terminal.push_sanitized(mut out, s, false)
@@ -445,6 +445,57 @@ priv fn StepsPane.open(mut p: StepsPane, run: StepsRun, mut st: State) {
 /// Whether the steps' filter takes every key, as a typer does in Go.
 pub fn StepsPane.is_typing(p: StepsPane) -> bool { p.typing }
 
+/// Opens the filter's line, as the action table's / does.
+pub fn StepsPane.search(mut p: StepsPane) {
+    p.typing = true
+}
+
+/// Takes a key while the filter is typed: Enter keeps the filter, Esc
+/// clears it, and the input edits on the rest.
+pub fn StepsPane.typed(mut p: StepsPane, ev: terminal.Event) {
+    let terminal.Event.Key { code, mods, kind, key: _, us_key: _ } = ev else { return }
+    let act = p.filter.handle_key(tui.KeyEvent { code, mods, kind })
+    if act == tui.InputAction.Cancel {
+        p.typing = false
+        p.filter.clear()
+    } else if act == tui.InputAction.Submit {
+        p.typing = false
+    }
+}
+
+/// Moves the selection by rows, down for a positive count, as the action
+/// table's j and k do.
+pub fn StepsPane.move_rows(mut p: StepsPane, run: StepsRun, by: i64) {
+    p.move_by(run, by)
+}
+
+/// Moves the selection a page, down for a positive count, as the action
+/// table's PgDn and PgUp do.
+pub fn StepsPane.page(mut p: StepsPane, run: StepsRun, by: i64) {
+    let rows: i64 = if p.height > 3 { (p.height - 2).to_i64() } else { 1i64 }
+    p.move_by(run, by * rows)
+}
+
+/// Whether Enter opens anything: the pane has a row.
+pub fn StepsPane.opens(p: StepsPane, run: StepsRun) -> bool {
+    !p.rows(run).is_empty()
+}
+
+/// Opens the fold selected, or the step of the row selected.
+pub fn StepsPane.open_selected(mut p: StepsPane, run: StepsRun, mut st: State) {
+    p.open(run, mut st)
+}
+
+/// Whether Esc goes back: a filter is kept.
+pub fn StepsPane.backs(p: StepsPane) -> bool {
+    !p.filter_text().is_empty()
+}
+
+/// Clears the filter kept, as Esc does.
+pub fn StepsPane.back(mut p: StepsPane) {
+    p.filter.clear()
+}
+
 /// Takes the text of a `terminal.Event.Paste`, which the screen reads out of
 /// the runtime's input, and says whether the pane took it. The filter takes
 /// it while it is typed, as Go's takes pasted runes, with no control
@@ -520,7 +571,7 @@ pub struct Piece {
 }
 
 /// The mark of each state a step's path shows.
-priv fn step_mark(status: str) -> str {
+fn step_mark(status: str) -> str {
     match status {
         "running" => "..",
         "passed" => "ok",
@@ -533,7 +584,7 @@ priv fn step_mark(status: str) -> str {
 }
 
 /// The word of each state, as the page says it.
-priv fn step_word(status: str) -> str {
+fn step_word(status: str) -> str {
     match status {
         "running" => "running",
         "passed" => "passed",

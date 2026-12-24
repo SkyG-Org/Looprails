@@ -402,12 +402,17 @@ priv fn source_dir() -> str needs { std.sys.Fs } {
 }
 
 /// The first name line uses of a looprail package other than this one and
-/// internal/text, which Go's front/tui imports too, or "".
+/// those Go's front/tui imports that are ported: internal/text,
+/// internal/front/ui, internal/protocol/events and internal/spec. "" when
+/// it uses none.
 priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
-        if !rest.starts_with("looprail.front.tui") && !rest.starts_with("looprail.text.") {
+        let allowed = rest.starts_with("looprail.front.tui") || rest.starts_with("looprail.text.")
+            || rest.starts_with("looprail.front.ui.") || rest.starts_with("looprail.protocol.events.")
+            || rest.starts_with("looprail.spec.")
+        if !allowed {
             return rest.to_owned()
         }
         at = found + 1
@@ -415,7 +420,7 @@ priv fn other_package(line: str) -> str {
     ""
 }
 
-test "it uses no package of looprail but internal/text" {
+test "it uses only the looprail packages that Go's front/tui imports" {
     provide { std.sys.Host } {
         let dir = source_dir()
         let seen: u64 = 0

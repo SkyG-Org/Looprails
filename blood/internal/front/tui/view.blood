@@ -1,0 +1,214 @@
+namespace looprail.front.tui
+
+// The frame of the screen, as Go's app.View lays it out: the header, the
+// tab line, the view or an overlay, the dock above the footer, and the
+// footer. TU2 fills in the header's status, the detail and the views; this
+// draws what TU1 has: the controls' line, the steps pane, the overlays, the
+// dialogs and the box of what the run asks.
+
+/// The rows of the view the dock leaves above it.
+pub const BODY_ROWS: u64 = 4
+
+/// What a person waits on, in words, after the mark: 1 needs you, or n
+/// need you.
+pub fn count_text(n: u64) -> str {
+    if n == 1 { "1 needs you" } else { "$n need you" }
+}
+
+/// The mark of what waits on a person: its emoji with emoji, else its
+/// glyph.
+pub fn need_mark(emoji: bool) -> str {
+    if emoji { looprail.front.ui.NEEDS.emoji } else { looprail.front.ui.NEEDS.glyph }
+}
+
+/// The rows the dock takes in width, borders included, at most room.
+pub fn App.dock_rows(mut a: App, width: u64, room: u64) -> u64 {
+    if room == 0 { return 0 }
+    let inner = std.num.max(width.to_i64() - 4, 10i64).to_u64()
+    let most = std.num.max(std.num.min(room, std.num.max(room.to_i64() - BODY_ROWS.to_i64(), 3i64).to_u64()).to_i64() - 2, 1i64).to_u64()
+    let lines = if a.dialog is .Some(d) {
+        d.head_rows(inner) + d.list.rows(inner)
+    } else if a.current() is .Some(r) {
+        if a.boxed {
+            let i = a.box.list_of(r)
+            1 + a.box.lists[i].list.rows(inner)
+        } else {
+            1u64
+        }
+    } else if !a.run.waits.is_empty() {
+        1 + 2 * a.run.waits.len()
+    } else if !a.notice.text.is_empty() {
+        return 1
+    } else {
+        return 0
+    }
+    std.num.min(lines, most) + 2
+}
+
+/// Declares the whole screen into v.
+pub fn screen_view<Msg>(mut v: tui.View<Msg>, mut a: App) {
+    let th = v.theme()
+    let faint = tint_style(th, .Faint)
+    let width = a.width
+    let height = a.height
+    v.col_keyed("screen", width: .Fill, height: .Fill) { mut v =>
+        let head = 1u64
+        if a.controls_open() {
+            let line = a.controls.line(a.run)
+            if !line.is_empty() {
+                let bad = tint_style(th, .Bad)
+                v.text_untrusted(line, foreground: bad.foreground, attributes: bad.attributes, width: .Fill)
+                head += 1
+            }
+        }
+        tab_line(mut v, a)
+        let room = if height > head + 1 { height - head - 1 } else { 0u64 }
+        let dock = a.dock_rows(width, room)
+        let body = if room > dock { room - dock } else { 0u64 }
+        v.col_keyed("body", width: .Fill, height: .fixed(body.to_u16())) { mut v =>
+            if a.overlay == Overlay.Keys {
+                let sheet = a.sheet(width)
+                let most = if sheet.len() > body { sheet.len() - body } else { 0u64 }
+                if a.top > most { a.top = most }
+                for i in a.top..sheet.len() {
+                    let l = sheet[i]
+                    match l.tint {
+                        .Title => v.text(l.text, bold: true),
+                        .Faint => v.text(l.text, foreground: faint.foreground, attributes: faint.attributes),
+                        .Plain => v.text(l.text),
+                    }
+                }
+            } else if a.overlay == Overlay.Actions {
+                palette_view(mut v, mut a, body)
+            } else {
+                body_view(mut v, mut a, width, body)
+            }
+        }
+        if dock > 0 { dock_view(mut v, mut a, width) }
+        v.text(a.footer(width), foreground: faint.foreground, attributes: faint.attributes, width: .Fill)
+    }
+}
+
+/// Declares the tab line: the views, the one shown marked, and how many
+/// requests wait on a person.
+pub fn tab_line<Msg>(mut v: tui.View<Msg>, a: App) {
+    let th = v.theme()
+    let faint = tint_style(th, .Faint)
+    let warn = tint_style(th, .Warn)
+    v.row_keyed("tabs", width: .Fill, height: .fixed(1)) { mut v =>
+        v.rich() { mut v =>
+            let views = a.views()
+            for i in 0..views.len() {
+                if i > 0 { v.span(" ") }
+                if views[i] == a.view && a.overlay == Overlay.None {
+                    v.span(" ${views[i]} ", tui.Style { reverse: true, bold: true })
+                } else {
+                    v.span(" ${views[i]} ", faint)
+                }
+            }
+        }
+        let n = a.run.requests.len()
+        if n > 0 {
+            v.spacer(.Fill, .fixed(1))
+            v.rich() { mut v =>
+                v.span("${need_mark(a.emoji)} ", warn)
+                v.span(count_text(n), warn)
+            }
+        }
+    }
+}
+
+/// Declares the view shown, in width by height: the steps and the detail
+/// beside them, or a view pane.
+pub fn body_view<Msg>(mut v: tui.View<Msg>, mut a: App, width: u64, height: u64) {
+    if height == 0 { return }
+    let th = v.theme()
+    let faint = tint_style(th, .Faint)
+    if a.view != STEPS_VIEW {
+        // The view panes are TU5's and TU2's; the stand-in names its view.
+        v.text(a.view, foreground: faint.foreground, attributes: faint.attributes)
+        return
+    }
+    if !a.detail_open() {
+        steps_view(mut v, mut a.steps, a.run.steps, a.st, height.to_u16())
+        return
+    }
+    let main = std.num.max(width * 2 / 5, std.num.min(30u64, width))
+    if main >= width {
+        steps_view(mut v, mut a.steps, a.run.steps, a.st, height.to_u16())
+        return
+    }
+    v.row_keyed("columns", width: .Fill, height: .Fill) { mut v =>
+        v.col_keyed("left", width: .fixed(main.to_u16()), height: .Fill) { mut v =>
+            steps_view(mut v, mut a.steps, a.run.steps, a.st, height.to_u16())
+        }
+        v.text(" ")
+        v.divider(axis: .Vertical, foreground: th.faint.foreground)
+        v.text(" ")
+        v.col_keyed("detail", width: .Fill, height: .Fill) { mut v =>
+            // The detail is TU4's; the stand-in names the step it shows.
+            let step = if a.st.opened.is_empty() { a.st.selected.clone() } else { a.st.opened.clone() }
+            v.text_untrusted(step, bold: true)
+        }
+    }
+}
+
+/// Declares the dock: a dialog of the screen, or what the run asks, bright
+/// while it has the keys and one dim line while it does not. With nothing
+/// asked it lists, dim, the wait steps waiting on their condition, which
+/// no answer ends; with none, it is the notice, if there is one.
+pub fn dock_view<Msg>(mut v: tui.View<Msg>, mut a: App, width: u64) {
+    let th = v.theme()
+    let faint = tint_style(th, .Faint)
+    let warn = tint_style(th, .Warn)
+    let inner = std.num.max(width.to_i64() - 4, 10i64).to_u64()
+    let box_on = tui.Box { width: .Fill, border: .Rounded, border_color: th.accent.foreground, padding: tui.Insets.x(1) }
+    let box_off = tui.Box { border_color: th.border, ..box_on }
+    if a.dialog is .Some(_) {
+        v.col_keyed("dock", box_on) { mut v =>
+            let taken = std.mem.take(mut a.dialog)
+            if taken is .Some(d) {
+                let shown = d.clone()
+                dialog_view(mut v, mut shown, inner, a.emoji)
+                a.dialog = .Some(shown)
+            }
+        }
+        return
+    }
+    if a.current() is .Some(r) {
+        if a.boxed {
+            let i = a.box.list_of(r)
+            v.col_keyed("dock", box_on) { mut v =>
+                v.text_untrusted(r.title, foreground: warn.foreground, attributes: warn.attributes, bold: true)
+                choice_list_view(mut v, "choices", mut a.box.lists[i].list, inner, !a.guarded())
+            }
+            return
+        }
+        v.col_keyed("dock", box_off) { mut v =>
+            v.rich(width: .Fill) { mut v =>
+                v.span("${need_mark(a.emoji)} ", warn)
+                v.span(clean(r.title), warn)
+                v.span("  ·  answer later: a answers", faint)
+                if a.run.requests.len() > 1 { v.span(" · ${count_text(a.run.requests.len())}", faint) }
+            }
+        }
+        return
+    }
+    if !a.run.waits.is_empty() {
+        // The wait list is TU2's; the stand-in says what each waits for.
+        v.col_keyed("dock", box_off) { mut v =>
+            let n = a.run.waits.len()
+            let head = if n == 1 { "1 step waits on its condition" } else { "$n steps wait on their condition" }
+            v.text("$head · no answer ends a wait", foreground: faint.foreground, attributes: faint.attributes)
+            for w in a.run.waits {
+                v.text_untrusted("  ${signal_place(w.step, w.item)}  waiting for: ${w.description}")
+                v.text("    until.${w.until}", foreground: faint.foreground, attributes: faint.attributes)
+            }
+        }
+        return
+    }
+    if !a.notice.text.is_empty() {
+        let mark = if a.emoji { "${looprail.front.ui.NOTICE.emoji} " } else { "" }
+        v.text_untrusted("$mark${a.notice.text}", foreground: warn.foreground, attributes: warn.attributes, width: .Fill)
+    }
+}

@@ -1,0 +1,67 @@
+/// The process the screen's loop test starts on a pseudo-terminal of its
+/// own: the loop opens the terminal its process controls, which a test's
+/// process cannot hand it, and Blood cannot run a test binary again as a
+/// process of its own, so this is a binary the test builds. It runs the
+/// screen over a run of two steps that takes controls, with a full-screen
+/// child asked for before the first frame, and once the screen leaves it
+/// writes what came of it on its standard error. With no argument the child
+/// goes to a fake that ends with code 7; with `child` and an argv after it,
+/// that argv runs on the terminal.
+namespace looprail.front.tui.probe
+
+/// The argv of the fake full-screen child.
+pub const CHILD: str = "sign-in --now"
+
+/// The line the probe writes once the screen leaves: whether a person
+/// left, the children the fake ran, how each ended, and the loop's status.
+pub fn said(a: looprail.front.tui.App, ran: Vec<Vec<str>>, status: i32) -> str {
+    let runs: Vec<str> = []
+    for r in ran { runs.push(std.text.join(r, " ")) }
+    let ends: Vec<str> = []
+    for r in a.returned {
+        let end = match r.end {
+            .Exited { code } => "exited $code",
+            .Signalled { number } => "signal $number",
+            .Failed { err } => "failed $err",
+        }
+        ends.push("${r.tag} $end")
+    }
+    "probe: left=${a.left} ran=${std.text.join(runs, ",")} returned=${std.text.join(ends, ",")} status=$status"
+}
+
+/// The screen the probe runs, which asks the loop to run argv on the
+/// terminal before its first frame.
+pub fn screen(move argv: Vec<str>) -> looprail.front.tui.App {
+    let a = looprail.front.tui.App.new()
+    a.on_msg(looprail.front.tui.Msg.Attached)
+    let steps = looprail.front.tui.StepsRun {
+        steps: [looprail.front.tui.RunStep { path: "approve", kind: "human" }, looprail.front.tui.RunStep { path: "ci", kind: "shell" }],
+    }
+    a.on_msg(looprail.front.tui.Msg.Changed { run: looprail.front.tui.ShellRun { steps, controls: true } })
+    a.effects.push(looprail.front.tui.Effect.Exec { argv, tag: "probe" })
+    a
+}
+
+/// Runs the screen on the terminal, then says what came of it.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.ExitCleanup } {
+        let args = std.os.args()
+        let real = !args.is_empty() && args[0] == "child"
+        let argv: Vec<str> = []
+        if real {
+            for i in 1..args.len() { argv.push(args[i].clone()) }
+        } else {
+            argv = std.text.split(CHILD, " ")
+        }
+        let a = screen(move argv)
+        let opts = looprail.front.tui.LoopOptions { children: looprail.front.tui.Children { fake: !real, code: 7 } }
+        let caps = terminal.caps_from_env()
+        let wch = terminal.WakeChannel.open()
+        let rx = std.sync.Channel.new<looprail.front.tui.Msg>(0)
+        let status = looprail.front.tui.run(mut a, mut opts, caps, ui.tokens.Theme.Dark, wch, rx) { _text => "" }
+        std.sync.Channel.release(move rx)
+        terminal.WakeChannel.close(move wch)
+        std.sys.Stdio.eprintln(said(a, opts.children.ran, status))
+    }
+    0
+}

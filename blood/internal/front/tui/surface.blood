@@ -1,0 +1,226 @@
+namespace looprail.front.tui
+
+// The surface: the names of packages not ported yet, and of the panes the
+// later batches of docs/contributing/blood-tui.md write, that the screen's
+// shell and its action table read. Each says what replaces it. Nothing
+// here decides anything Go's code decides: a stand-in holds the answer
+// the real one would give, as a test sets it, or records what it was
+// asked to do.
+
+/// An error event of the run, as front/model's Run.Errors holds it: the
+/// error, its message and the id of the reply it answers. Surface of
+/// front/model, TU2.
+pub struct RunError {
+    error: str,
+    message: str = "",
+    reply: str = "",
+}
+
+/// What the run asks a person, as front/model's Request gives the shell:
+/// its id, the step it waits on, the title the dock's dim line shows, and
+/// for a question its choices. Surface of front/model, TU2; requests.go,
+/// TU6, draws and answers it.
+pub struct Request {
+    id: str,
+    path: str = "",
+    title: str = "",
+    choices: Vec<str> = [],
+}
+
+/// A wait step, or item, that waits on its condition, as front/model's
+/// Wait: the step, the item's index, what it waits for, its until, and
+/// whether a signal can end it now. Surface of front/model, TU2.
+pub struct Wait {
+    step: str,
+    item: Option<u64> = .None,
+    description: str = "",
+    until: str = "",
+    takes_signal: bool = false,
+}
+
+/// Whether a person may release or fail the wait with a signal now, as
+/// front/model's Wait.Signalled.
+pub fn Wait.signalled(w: Wait) -> bool {
+    w.until == "signal" && w.takes_signal
+}
+
+/// The run as the screen reads it, a stand-in for front/model's Run: its
+/// steps, whether it takes controls, its exit, its pause, whether it has an
+/// operator and may be asked, whether its design or its counts give the
+/// Setup view, the run's errors, its requests and its waits. Surface of
+/// front/model, TU2.
+pub struct ShellRun {
+    steps: StepsRun = StepsRun {},
+    controls: bool = false,
+    exit: Option<i64> = .None,
+    pause: str = "",
+    operator: bool = false,
+    ask: bool = false,
+    setup: bool = false,
+    errors: Vec<RunError> = [],
+    requests: Vec<Request> = [],
+    waits: Vec<Wait> = [],
+}
+
+/// The request of id, as front/model's Run.Request.
+pub fn ShellRun.request(run: ShellRun, id: str) -> Option<Request> {
+    if id.is_empty() { return .None }
+    for r in run.requests {
+        if r.id == id { return .Some(r.clone()) }
+    }
+    .None
+}
+
+/// The wait of the step, or item, as front/model's Run.WaitOf.
+pub fn ShellRun.wait_of(run: ShellRun, step: str, item: Option<u64>) -> Option<Wait> {
+    for w in run.waits {
+        if w.step == step && w.item == item { return .Some(w.clone()) }
+    }
+    .None
+}
+
+/// Where a signal goes, as front/attach's SignalPlace: a step's name, or
+/// `<step>[<index>]` for an item. Surface of front/attach, TU4.
+pub fn signal_place(step: str, item: Option<u64>) -> str {
+    match item {
+        .Some(i) => "$step[$i]",
+        .None => step.clone(),
+    }
+}
+
+/// The detail pane beside the steps, as the action table reads it: Go's
+/// detail moves and pages its scroll, and its back closes the step opened.
+/// It holds the scroll, and whether a signal it sent waits for the run's
+/// answer, which offers no other until it comes. Surface of detail.go, TU4.
+@derive(Copy)
+pub struct DetailStandIn {
+    top: u64 = 0,
+    sending: bool = false,
+}
+
+/// The Trail view's pane, as the action table reads it: whether it reads
+/// the run's records yet, shows them flat, a search's query, the scope it
+/// narrows to, whether a record is opened whole, its rows, and whether its
+/// search line, find, is typed. Surface of trail.go, TU5.
+pub struct TrailStandIn {
+    ready: bool = true,
+    flat: bool = false,
+    query: str = "",
+    scope: str = "",
+    whole: bool = false,
+    rows: u64 = 0,
+    typing: bool = false,
+    find: tui.TextInputState = tui.TextInputState.single_line(),
+}
+
+/// Shows the records of the step at path, or of the whole run for "", as
+/// Go's trail does when a step opens: the search and a record opened whole
+/// end.
+pub fn TrailStandIn.scope_to(mut t: TrailStandIn, path: str) {
+    t.scope = path.clone()
+    t.query = ""
+    t.typing = false
+    t.whole = false
+}
+
+/// Opens the search's line on the query kept, as Go's trail search does.
+pub fn TrailStandIn.search(mut t: TrailStandIn) {
+    if !t.ready { return }
+    t.whole = false
+    t.typing = true
+    t.find.set_text(t.query.clone())
+}
+
+/// Takes a key while the search's line is typed: Enter searches for what
+/// it holds, or ends the search when it holds nothing, and Esc leaves the
+/// line, keeping the query.
+pub fn TrailStandIn.typed(mut t: TrailStandIn, ev: terminal.Event) {
+    let name = plain_key(ev)
+    if name == "enter" {
+        t.typing = false
+        t.query = looprail.front.ui.trim_space(t.find.text())
+        return
+    }
+    if name == "esc" {
+        t.typing = false
+        return
+    }
+    let terminal.Event.Key { code, mods, kind, key: _, us_key: _ } = ev else { return }
+    let _ = t.find.handle_key(tui.KeyEvent { code, mods, kind })
+}
+
+/// Closes the record opened whole, else the search.
+pub fn TrailStandIn.back(mut t: TrailStandIn) {
+    if t.whole {
+        t.whole = false
+        return
+    }
+    t.query = ""
+}
+
+/// The Operator view's pane, as the action table reads it: whether the
+/// row selected opens, whether it is unfolded, whether the pane offers a
+/// reflection, whether its turn selected can be stopped, and whether a
+/// question to the operator is typed. While the run may be asked, Go's
+/// pane has an ask row, which opens the line a question is typed on.
+/// Surface of oppane.go, TU5.
+@derive(Copy)
+pub struct OperatorStandIn {
+    opens: bool = false,
+    unfolded: bool = false,
+    reflect_offered: bool = false,
+    stoppable: bool = false,
+    typing: bool = false,
+}
+
+/// The box of what the run asks, a stand-in for the requests pane: it
+/// answers a question with its choice list, as requests.go does, and keeps
+/// what it sent for each request. Surface of requests.go, TU6.
+pub struct BoxStandIn {
+    lists: Vec<BoxList> = [],
+    sent: Vec<(str, str)> = [],
+}
+
+/// The choice list of one request.
+pub struct BoxList {
+    id: str,
+    list: ChoiceList,
+}
+
+/// The index of the list of request r in b, made from r's choices the
+/// first time.
+pub fn BoxStandIn.list_of(mut b: BoxStandIn, r: Request) -> u64 {
+    for i in 0..b.lists.len() {
+        if b.lists[i].id == r.id { return i }
+    }
+    let choices: Vec<Choice> = []
+    for c in r.choices { choices.push(Choice { label: c.clone() }) }
+    b.lists.push(BoxList { id: r.id.clone(), list: ChoiceList.new(move choices) })
+    b.lists.len() - 1
+}
+
+/// What the box sent for the request id, "" for nothing.
+pub fn BoxStandIn.sent_for(b: BoxStandIn, id: str) -> str {
+    for s in b.sent {
+        if s.0 == id { return s.1.clone() }
+    }
+    ""
+}
+
+/// Takes a key of the box for request r: it says whether Esc left the
+/// box, and records the choice a pick sent.
+pub fn BoxStandIn.key(mut b: BoxStandIn, r: Request, ev: terminal.Event) -> bool {
+    let i = b.list_of(r)
+    let m = b.lists[i].list.key(ev)
+    if m.back { return true }
+    if m.pick is .Some(p) {
+        b.sent.push((r.id.clone(), r.choices[p].clone()))
+    }
+    false
+}
+
+/// Whether the box types a line for request r.
+pub fn BoxStandIn.typing(mut b: BoxStandIn, r: Request) -> bool {
+    let i = b.list_of(r)
+    b.lists[i].list.typing
+}

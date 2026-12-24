@@ -1,0 +1,307 @@
+namespace looprail.front.tui
+
+// The screen's own loop, gaps 1, 3 and 5 of docs/contributing/blood-tui.md,
+// on the custom-loop pieces `tui`'s README describes: `poll_host`,
+// `step_bytes`, `route_event`, `render` and `flush`. `tui.run` would move
+// focus on Tab and activate on Enter, which are the action table's, so
+// every key goes to `App.key` and `route_event` gets only what is no key.
+// Mouse tracking stays off, so a person can still select text with their
+// terminal. The loop keeps its own deadlines, on the clock of the host it
+// runs on, for the clock, the key guard and the notice, and suspends the
+// host while a full-screen child has the terminal, as Go's
+// tea.ExecProcess does.
+
+/// How often the clock moves: once a second.
+pub const CLOCK_NS: u64 = 1_000_000_000
+
+/// How long the screen says a notice: eight seconds, as Go's failure pane
+/// counts eight ticks of its clock.
+pub const NOTICE_NS: u64 = 8_000_000_000
+
+/// The most messages the loop takes from its channel before it draws, so a
+/// flood of them never keeps a frame or a key waiting. What is left waits
+/// for the next turn, which then does not wait for input.
+pub const MSG_BATCH: u64 = 256
+
+/// What the screen asks the loop to do, as data: Go's commands are
+/// closures, which Blood cannot store.
+pub enum Effect {
+    /// Leave the screen.
+    Quit,
+    /// Append a reply to the run: its id, what it does in words, as "pause",
+    /// and its JSON.
+    Reply { id: str, what: str, text: str },
+    /// Suspend the screen and run argv on the whole terminal; tag names what
+    /// for, in the Returned that follows.
+    Exec { argv: Vec<str>, tag: str },
+}
+
+/// How a full-screen child ended: the code it exited with, the signal
+/// that ended it, or why it could not start.
+@derive(std.Eq)
+pub enum ChildEnd {
+    Exited { code: u8 },
+    Signalled { number: u8 },
+    Failed { err: str },
+}
+
+/// A child the loop ran on the whole terminal, and how it ended.
+pub struct Returned {
+    tag: str,
+    end: ChildEnd,
+}
+
+/// What reaches the screen from outside its keys, on the loop's channel.
+pub enum Msg {
+    /// The model after an event changed it, a copy the screen owns.
+    Changed { run: ShellRun },
+    /// Attach can append replies now.
+    Attached,
+    /// Attach ended: every event is read and no runner runs the run, or
+    /// reading failed with err.
+    Over { err: str },
+    /// A reply could not be appended.
+    ReplyFailed { id: str, what: str, err: str },
+    /// A full-screen child ended.
+    Returned { tag: str, end: ChildEnd },
+}
+
+/// A notice the screen says for a while, as Go's failure pane says that a
+/// failure closed: its words, and until when on the loop's clock.
+pub struct Notice {
+    text: str = "",
+    until: u64 = 0,
+}
+
+/// The loop's clock deadline: when the clock moves next, 0 before it
+/// starts.
+@derive(Copy)
+pub struct Clock {
+    next: u64 = 0,
+}
+
+/// Starts the screen at now_ns on the loop's clock, wall the time then:
+/// the clock moves a second later, as Go's Init asks.
+pub fn App.start(mut a: App, now_ns: u64, wall: std.time.Timestamp) {
+    a.now_ns = now_ns
+    a.st.now = wall
+    a.clock.next = now_ns + CLOCK_NS
+    a.keyed()
+    a.settle()
+}
+
+/// Says words in the dock for NOTICE_NS.
+pub fn App.say(mut a: App, words: str) {
+    a.notice = Notice { text: words.clone(), until: a.now_ns + NOTICE_NS }
+}
+
+/// The next deadline on the loop's clock, 0 for none: the clock's, the end
+/// of the key guard, or the end of the notice.
+pub fn App.deadline(a: App) -> u64 {
+    let d = a.clock.next
+    if a.guarded() {
+        if a.took is .Some(t) { d = earliest(d, t + a.guard_ns) }
+    }
+    if !a.notice.text.is_empty() { d = earliest(d, a.notice.until) }
+    d
+}
+
+/// The earlier of two deadlines, where 0 is none.
+pub fn earliest(a: u64, b: u64) -> u64 {
+    if a == 0 { b } else if b == 0 { a } else if a < b { a } else { b }
+}
+
+/// Moves the screen to now_ns on the loop's clock, wall the time then, and
+/// fires what is due: the clock moves the panes' time, the notice ends,
+/// and the key guard's end only redraws, as Go's guardMsg does. It says
+/// whether anything fired.
+pub fn App.advance(mut a: App, now_ns: u64, wall: std.time.Timestamp) -> bool {
+    let was = a.guarded()
+    a.now_ns = now_ns
+    let fired = was && !a.guarded()
+    if !a.notice.text.is_empty() && now_ns >= a.notice.until {
+        a.notice = Notice {}
+        fired = true
+    }
+    if a.clock.next != 0 && now_ns >= a.clock.next {
+        a.st.now = wall
+        a.clock.next = now_ns + CLOCK_NS
+        a.keyed()
+        a.settle()
+        fired = true
+    }
+    fired
+}
+
+/// Takes a message from outside the keys.
+pub fn App.on_msg(mut a: App, move msg: Msg) {
+    match move msg {
+        Msg.Changed { run } => a.run = run,
+        Msg.Attached => a.st.attached = true,
+        Msg.Over { err } => {
+            a.st.over = true
+            a.err = err
+            if a.until_over { a.effects.push(Effect.Quit) }
+        },
+        Msg.ReplyFailed { id, what, err } => a.controls.reply_failed(id, what, err),
+        Msg.Returned { tag, end } => a.returned.push(Returned { tag, end }),
+    }
+    a.keyed()
+    a.settle()
+}
+
+/// Hands one decoded event to the screen. A key goes to the action table's
+/// routing and never to `route_event`, which would move focus on Tab. A
+/// paste goes to the line being typed, its text read out of the runtime's
+/// input before the next decode. Everything else, as a resize, the
+/// terminal's colours and a mouse event, goes to `route_event`, whose
+/// widget message the screen has no use for.
+pub fn App.dispatch(mut a: App, mut rt: tui.Runtime<u8>, ev: terminal.Event) {
+    if ev is terminal.Event.Key { code: _, mods: _, kind: _, key: _, us_key: _ } {
+        a.key(ev)
+        return
+    }
+    if ev is terminal.Event.Paste { span } {
+        a.paste(std.text.from_utf8_lossy(rt.rx.view_span(span)))
+        return
+    }
+    let _ = rt.route_event(ev)
+}
+
+/// Who runs a full-screen child: the system, or for a test a fake that
+/// records what it was asked to run and ends with code.
+pub struct Children {
+    fake: bool = false,
+    code: u8 = 0,
+    ran: Vec<Vec<str>> = [],
+}
+
+/// Runs argv with the terminal as its stdin, stdout and stderr, and says
+/// how it ended.
+pub fn Children.run(mut c: Children, argv: Vec<str>) -> ChildEnd needs { std.sys.Process } {
+    if c.fake { return c.run_fake(argv) }
+    if argv.is_empty() { return .Failed { err: "no command to run" } }
+    let words: Vec<std.bytes.Bytes> = []
+    for w in argv {
+        let b = std.bytes.Bytes.new()
+        b.push_str(w)
+        words.push(b)
+    }
+    let cmd = std.sys.RawCommand.new(move words)
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let got = try std.sys.run_raw_inherit(cmd, opts)
+    match got {
+        .Ok(exit) => match exit {
+            .Code { code } => .Exited { code },
+            .Signal { number } => .Signalled { number },
+            .Unknown => .Failed { err: "the child ended in a way the system did not name" },
+        },
+        .Err(e) => .Failed { err: std.text.show(e) },
+    }
+}
+
+/// Runs argv on the fake: it records argv and ends with the code set.
+pub fn Children.run_fake(mut c: Children, argv: Vec<str>) -> ChildEnd {
+    c.ran.push(argv.clone())
+    .Exited { code: c.code }
+}
+
+/// How the loop meets the terminal: the runtime's config, with the mouse
+/// off so the terminal's own selection and wheel keep working, and who
+/// runs a full-screen child.
+pub struct LoopOptions {
+    config: tui.RunConfig = tui.RunConfig { mouse: false },
+    children: Children = Children {},
+}
+
+/// A runtime for a host of size ws, in the theme mode and with the
+/// terminal's caps.
+pub fn new_runtime(ws: terminal.Winsize, mode: ui.tokens.Theme, caps: terminal.Caps, config: tui.RunConfig) -> tui.Runtime<u8> {
+    let cols = if ws.ws_col > 0 { ws.ws_col } else { 80u16 }
+    let rows = if ws.ws_row > 0 { ws.ws_row } else { 24u16 }
+    tui.Runtime.new<u8>(cols, rows, mode, caps, config)
+}
+
+/// The wall clock now.
+priv fn wall_now() -> std.time.Timestamp needs { std.sys.Clock } {
+    std.time.Timestamp { ns: std.time.wall_ns() }
+}
+
+/// Runs the screen on the terminal until a person leaves or the terminal
+/// goes: it takes the messages rx_ch brings, after wch wakes it, draws the
+/// frame, waits for input or the next deadline, and hands each event to
+/// the screen. reply appends a reply's JSON to the run and gives the error,
+/// "" when it worked. An Exec closes the host, which restores the
+/// terminal, runs the child on it, then opens a new host and a fresh
+/// runtime, as `tui.run`'s comment asks, and hands the screen how the
+/// child ended. It gives the host's close status.
+pub fn run(
+    mut a: App,
+    mut opts: LoopOptions,
+    caps: terminal.Caps,
+    mode: ui.tokens.Theme,
+    wch: terminal.WakeChannel,
+    rx_ch: std.sync.Channel<Msg>,
+    reply: |str| -> str,
+) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Process, std.sys.Clock } {
+    let h = tui.open_host(opts.config)
+    if !h.is_tty() { return terminal.Host.close(move h) }
+    let rt = new_runtime(h.size(), mode, caps, opts.config)
+    let scratch: [u8; 4096] = [0; 4096]
+    let events = Vec.with_capacity<terminal.Event>(64u64)
+    a.start(h.now(), wall_now())
+    let status = 0i32
+    let quit = false
+    while !quit && h.is_tty() {
+        let taken = 0u64
+        while taken < MSG_BATCH {
+            match move rx_ch.try_recv() {
+                .Ok(msg) => a.on_msg(move msg),
+                .Err(_) => break,
+            }
+            taken += 1
+        }
+        let effects = std.mem.take(mut a.effects)
+        for e in move effects {
+            match move e {
+                Effect.Quit => quit = true,
+                Effect.Reply { id, what, text } => {
+                    let err = reply(text)
+                    if !err.is_empty() { a.on_msg(Msg.ReplyFailed { id, what, err }) }
+                },
+                Effect.Exec { argv, tag } => {
+                    let _ = terminal.Host.close(move h)
+                    let end = opts.children.run(argv)
+                    h = tui.open_host(opts.config)
+                    rt = new_runtime(h.size(), mode, caps, opts.config)
+                    a.on_msg(Msg.Returned { tag, end })
+                },
+            }
+        }
+        if quit || !h.is_tty() { break }
+        a.width = rt.cols.to_u64()
+        a.height = rt.rows.to_u64()
+        a.width_method = rt.caps.width_method
+        let _ = rt.render(h.now()) { mut v => screen_view(mut v, mut a) }
+        if !rt.flush(mut h) {
+            status = 1
+            break
+        }
+        rt.compact_rx()
+        // With messages left on the channel the wait ends at once, and only
+        // reads what input is there.
+        let wait = if taken == MSG_BATCH { std.num.max(h.now(), 1u64) } else { rt.keys.wait_deadline(a.deadline()) }
+        let ready = rt.poll_host(mut h, wch, wait, mut scratch)
+        if ready < 0 {
+            status = 1
+            break
+        }
+        let now = h.now()
+        events.clear()
+        rt.step_bytes(b"", now, mut events)
+        for ev in events { a.dispatch(mut rt, ev) }
+        let _ = a.advance(now, wall_now())
+    }
+    let hc = terminal.Host.close(move h)
+    if hc != 0 { hc } else { status }
+}

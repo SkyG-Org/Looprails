@@ -1,0 +1,529 @@
+namespace looprail.front.tui
+
+/// What an action does, which `App.applies` and `App.act` answer for it.
+/// Go keeps a `when` and a `do` closure in each row of its table; Blood
+/// cannot store a closure, so each row names its action here.
+@derive(Copy, std.Eq)
+pub enum ActionId {
+    Answer, Release, Fail, Down, Up, PageDown, PageUp, Open, Back, Search,
+    EarlierAttempt, LaterAttempt, PreviousItem, NextItem,
+    Oldest, Newest, Fold, NextHit, PreviousHit, Flat, Widen,
+    AskOperator, Reflect, StopTurn,
+    NextView, PreviousView, Pause, Resume, Kill, Leave, Keys, Actions,
+    /// Shows the view the action's `view` names.
+    ShowView,
+}
+
+/// One thing a person can do outside the box of what the run asks: its
+/// name, the keys that do it, the first of them the one shown, where it
+/// applies, and the words the footer says it in, "" to leave it off. The
+/// table of them is the only place a key outside the box is bound: the key
+/// handling, the footer, the key sheet (?) and the action list (ctrl+p) are
+/// all drawn from it. An action with no key is reached through the action
+/// list. view is the view a ShowView action shows.
+pub struct Action {
+    id: ActionId,
+    name: str,
+    keys: Vec<str> = [],
+    r#where: str,
+    hint: str = "",
+    view: str = "",
+}
+
+/// Where an action applies, as the key sheet groups them: anywhere.
+pub const WHERE_ANYWHERE: str = "Anywhere"
+/// In a view.
+pub const WHERE_VIEW: str = "In a view"
+/// In a step opened from the steps.
+pub const WHERE_STEP: str = "In a step opened from the steps"
+/// In the Trail.
+pub const WHERE_TRAIL: str = "In the Trail"
+/// In the Operator.
+pub const WHERE_OPERATOR: str = "In the Operator"
+/// On a wait step that takes a signal.
+pub const WHERE_WAIT: str = "On a wait step that takes a signal, selected or opened"
+
+/// The order the key sheet lists the places in.
+pub fn where_order() -> Vec<str> {
+    [WHERE_ANYWHERE, WHERE_VIEW, WHERE_STEP, WHERE_WAIT, WHERE_TRAIL, WHERE_OPERATOR]
+}
+
+/// The keys the box of what the run asks takes while it is open, which the
+/// key sheet lists first, each with what it does.
+pub fn box_keys() -> Vec<(str, str)> {
+    [
+        ("↑/↓ tab", "move between the choices, or the fields"),
+        ("enter", "confirm a choice, go to the next field, send"),
+        ("1-9", "pick a choice by its number, or tick an agent's option"),
+        ("y/n", "answer an agent's yes or no question"),
+        ("u/d/c", "update the files before the run, show their diff, or cancel"),
+        (KEY_DECLINE, "let the agent decide its question"),
+        (KEY_PROPOSAL, "answer an agent's question with the operator's proposal"),
+        (KEY_ADD_FILE, "add a file to send with an agent's answer"),
+        ("←/→", "pick an input's value, or a failure's evidence"),
+        ("alt+enter", "a new line in a text field, as ctrl+j"),
+        ("pgup/pgdn", "scroll a failure's evidence"),
+        ("x", "stop the operator's investigation of a failure"),
+        ("ctrl+n", "show the next request, when several wait"),
+        ("esc", "answer later, or leave the line typed"),
+    ]
+}
+
+/// The key that lets an agent decide its question, as ask.go binds it.
+/// Surface of ask.go, TU6.
+pub const KEY_DECLINE: str = "ctrl+g"
+/// The key that answers with the operator's proposal. Surface of ask.go.
+pub const KEY_PROPOSAL: str = "ctrl+o"
+/// The key that adds a file to an agent's answer. Surface of ask.go.
+pub const KEY_ADD_FILE: str = "ctrl+l"
+
+/// A row of the table.
+priv fn row(id: ActionId, name: str, move keys: Vec<str>, w: str, hint: str) -> Action {
+    Action { id, name: name.clone(), keys, r#where: w.clone(), hint: hint.clone() }
+}
+
+/// Every action outside the box but the ones that show each view, which
+/// `App.actions` adds from the views the screen has. A key does the first
+/// action that has it and applies, so Enter brings back the box of what
+/// the run asks while it waits dimmed, and opens what is selected
+/// otherwise, as o always does.
+pub fn action_table() -> Vec<Action> {
+    [
+        row(.Answer, "Answer what the run asks", ["a", "enter"], WHERE_ANYWHERE, "a answer"),
+        row(.Release, "Release the wait step", ["R"], WHERE_WAIT, "R release"),
+        row(.Fail, "Fail the wait step", ["F"], WHERE_WAIT, "F fail"),
+        row(.Down, "Move down", ["down", "j"], WHERE_VIEW, "↑/↓ move"),
+        row(.Up, "Move up", ["up", "k"], WHERE_VIEW, ""),
+        row(.PageDown, "Page down", ["pgdown", "ctrl+d"], WHERE_VIEW, ""),
+        row(.PageUp, "Page up", ["pgup", "ctrl+u"], WHERE_VIEW, ""),
+        row(.Open, "Open what is selected", ["enter", "o"], WHERE_VIEW, "enter open"),
+        row(.Back, "Go back", ["esc"], WHERE_VIEW, "esc back"),
+        row(.Search, "Search or filter this view", ["/"], WHERE_VIEW, "/ search"),
+        row(.EarlierAttempt, "Show the earlier attempt", ["["], WHERE_STEP, "[/] attempt"),
+        row(.LaterAttempt, "Show the later attempt", ["]"], WHERE_STEP, ""),
+        row(.PreviousItem, "Show the previous execution or item", ["<"], WHERE_STEP, "</> item"),
+        row(.NextItem, "Show the next execution or item", [">"], WHERE_STEP, ""),
+        row(.Oldest, "Go to the oldest record", ["g", "home"], WHERE_TRAIL, ""),
+        row(.Newest, "Go to the newest record and follow it", ["G", "end"], WHERE_TRAIL, "G newest"),
+        row(.Fold, "Fold or unfold the episode", ["z"], WHERE_TRAIL, "z fold"),
+        row(.NextHit, "Show the next hit, an older one", ["n"], WHERE_TRAIL, "n/N hits"),
+        row(.PreviousHit, "Show the previous hit, a newer one", ["N"], WHERE_TRAIL, ""),
+        row(.Flat, "Show the records flat, or in episodes", ["v"], WHERE_TRAIL, "v flat"),
+        row(.Widen, "Widen the trail to the whole run", ["w"], WHERE_TRAIL, "w whole run"),
+        row(.AskOperator, "Ask the operator about the run", [], WHERE_OPERATOR, ""),
+        row(.Reflect, "Have the operator reflect on the run", ["r"], WHERE_OPERATOR, "r reflect"),
+        row(.StopTurn, "Stop the operator's turn selected", ["x"], WHERE_OPERATOR, "x stop the turn"),
+        row(.NextView, "Show the next view", ["tab"], WHERE_ANYWHERE, "tab view"),
+        row(.PreviousView, "Show the previous view", ["shift+tab"], WHERE_ANYWHERE, ""),
+        row(.Pause, "Pause the run", ["p"], WHERE_ANYWHERE, "p pause"),
+        row(.Resume, "Resume the run", ["p"], WHERE_ANYWHERE, "p resume"),
+        row(.Kill, "Kill the run", ["K"], WHERE_ANYWHERE, "K kill"),
+        row(.Leave, "Leave this screen", ["q", "ctrl+c"], WHERE_ANYWHERE, "q leave"),
+        row(.Keys, "Show every key", ["?"], WHERE_ANYWHERE, ""),
+        row(.Actions, "List every action", ["ctrl+p"], WHERE_ANYWHERE, ""),
+    ]
+}
+
+/// The table and an action that shows each view.
+pub fn App.actions(a: App) -> Vec<Action> {
+    let out = action_table()
+    for v in a.views() {
+        out.push(Action { id: .ShowView, name: "Show $v", r#where: WHERE_ANYWHERE, view: v.clone() })
+    }
+    out
+}
+
+/// Whether act applies now, as the row's `when` says in Go.
+pub fn App.applies(a: App, act: Action) -> bool {
+    match act.id {
+        .Answer => !a.run.requests.is_empty() && !a.boxed,
+        .Release | .Fail => a.signal_wait().is_some(),
+        .Down | .Up | .PageDown | .PageUp => a.nav() != PaneName.None,
+        .Open => a.nav() != PaneName.None && a.nav_opens(),
+        .Back => a.nav() != PaneName.None && a.nav_backs(),
+        .Search => a.focused() == PaneName.Steps || a.focused() == PaneName.Trail,
+        .EarlierAttempt | .LaterAttempt | .PreviousItem | .NextItem => a.focused() == PaneName.Detail,
+        .Oldest | .Newest | .Flat => a.trail_keys(),
+        .Fold => a.trail_keys() && !a.trail.flat,
+        .NextHit | .PreviousHit => a.trail_keys() && !a.trail.query.is_empty(),
+        .Widen => a.trail_keys() && !a.trail.scope.is_empty(),
+        .AskOperator => a.focused() == PaneName.Operator && a.run.ask,
+        .Reflect => a.focused() == PaneName.Operator && a.operator.reflect_offered,
+        .StopTurn => a.focused() == PaneName.Operator && a.operator.stoppable,
+        .NextView | .PreviousView => a.views().len() > 1,
+        .Pause => a.controls_open() && a.run.pause.is_empty(),
+        .Resume => a.controls_open() && !a.run.pause.is_empty(),
+        .Kill => a.controls_open(),
+        .Leave | .Keys | .Actions => true,
+        .ShowView => a.view != act.view && a.views().contains(act.view),
+    }
+}
+
+/// Does act, as the row's `do` says in Go. What a pane of a later batch
+/// would do is recorded in `App.calls` by its stand-in.
+pub fn App.act(mut a: App, act: Action) {
+    match act.id {
+        .Answer => {
+            a.boxed = true
+            a.pending = false
+        },
+        .Release | .Fail => {
+            if a.signal_wait() is .Some(w) { a.dialog = .Some(signal_dialog(w, act.id == ActionId.Fail)) }
+        },
+        .Down => a.nav_move(1),
+        .Up => a.nav_move(-1),
+        .PageDown => a.nav_page(1),
+        .PageUp => a.nav_page(-1),
+        .Open => a.nav_open(),
+        .Back => a.nav_back(),
+        .Search => {
+            if a.focused() == PaneName.Steps {
+                a.steps.search()
+            } else {
+                a.trail.search()
+            }
+        },
+        .EarlierAttempt => a.calls.push("detail.attempts -1"),
+        .LaterAttempt => a.calls.push("detail.attempts 1"),
+        .PreviousItem => a.calls.push("detail.step -1"),
+        .NextItem => a.calls.push("detail.step 1"),
+        .Oldest => a.calls.push("trail.to_top"),
+        .Newest => a.calls.push("trail.to_bottom"),
+        .Fold => a.calls.push("trail.fold"),
+        .NextHit => a.calls.push("trail.next 1"),
+        .PreviousHit => a.calls.push("trail.next -1"),
+        .Flat => {
+            a.trail.flat = !a.trail.flat
+            a.calls.push("trail.flip")
+        },
+        .Widen => a.trail.scope_to(""),
+        .AskOperator => {
+            a.operator.typing = true
+            a.calls.push("operator.ask")
+        },
+        .Reflect => {
+            // Go's pane offers no other reflection until the run answers
+            // the one it sent.
+            a.operator.reflect_offered = false
+            a.calls.push("operator.reflect_now")
+        },
+        .StopTurn => a.calls.push("operator.stop"),
+        .NextView => a.cycle(1),
+        .PreviousView => a.cycle(-1),
+        .Pause | .Resume => a.controls.toggle(a.run, a.st, a.pid, mut a.effects),
+        .Kill => a.dialog = .Some(kill_dialog()),
+        .Leave => a.leave(),
+        .Keys => a.open_overlay(.Keys),
+        .Actions => a.open_overlay(.Actions),
+        .ShowView => a.view = act.view.clone(),
+    }
+}
+
+/// Does the first action that key does and that applies.
+pub fn App.do_key(mut a: App, key: str) {
+    for act in a.actions() {
+        if act.keys.contains(key) && a.applies(act) {
+            a.act(act)
+            return
+        }
+    }
+}
+
+/// The footer's end, how to see every key.
+pub const SUFFIX: str = "? keys · ctrl+p actions"
+/// The footer's end while a line is typed, which takes ?.
+pub const TYPING_SUFFIX: str = "ctrl+p actions"
+
+/// The few keys that matter now, in one line of width, always ending with
+/// how to see them all.
+pub fn App.footer(mut a: App, width: u64) -> str {
+    let m = a.width_method
+    if a.overlay == Overlay.Keys {
+        return fit(["↑/↓ scroll", "any other key closes"], "", width, m)
+    }
+    if a.overlay == Overlay.Actions {
+        return fit(["type to filter", "↑/↓ choose", "enter does it", "esc closes"], "", width, m)
+    }
+    if a.dialog is .Some(d) {
+        let hints = list_hints(d.list)
+        if d.list.typing { return fit(hints, TYPING_SUFFIX, width, m) }
+        let first: Vec<str> = hints.slice(0, 3)
+        first.push("esc cancels")
+        return fit(first, SUFFIX, width, m)
+    }
+    if a.boxed {
+        if a.current() is .Some(r) {
+            if a.guarded() {
+                return fit(["the run asks something: the keys answer it in a moment"], "", width, m)
+            }
+            let i = a.box.list_of(r)
+            let hints = list_hints(a.box.lists[i].list)
+            if a.run.requests.len() > 1 { hints.push("ctrl+n next request") }
+            if a.box.lists[i].list.typing { return fit(hints, TYPING_SUFFIX, width, m) }
+            return fit(hints, SUFFIX, width, m)
+        }
+    }
+    if a.typing() {
+        return fit(["enter confirms", "esc cancels"], TYPING_SUFFIX, width, m)
+    }
+    let hints: Vec<str> = []
+    let kept: Vec<str> = []
+    let taken: Vec<str> = []
+    for act in a.actions() {
+        if !a.applies(act) { continue }
+        let hint = free_hint(act, taken)
+        if !hint.is_empty() && !hints.contains(hint) {
+            if act.r#where == WHERE_ANYWHERE { kept.push(hint.clone()) }
+            hints.push(hint)
+        }
+        for k in act.keys { taken.push(k.clone()) }
+    }
+    fit_keeping(hints, kept, SUFFIX, width, m)
+}
+
+/// act's hint, naming its first key no earlier action that applies has
+/// taken, as o open while Enter answers; "" when it has none.
+pub fn free_hint(act: Action, taken: Vec<str>) -> str {
+    if act.hint.is_empty() || act.keys.is_empty() || !taken.contains(act.keys[0]) { return act.hint.clone() }
+    let lead = "${key_text(act.keys[0])} "
+    if !act.hint.starts_with(lead) { return act.hint.clone() }
+    let words: str = act.hint[lead.len()..].clone()
+    for i in 1..act.keys.len() {
+        if !taken.contains(act.keys[i]) { return "${key_text(act.keys[i])} $words" }
+    }
+    ""
+}
+
+/// hints, then end, joined, dropping the last hints until the line fits
+/// width.
+pub fn fit(hints: Vec<str>, end: str, width: u64, method: ui.tokens.WidthMethod) -> str {
+    fit_keeping(hints, [], end, width, method)
+}
+
+/// fit, dropping the last hint not kept first, so the keys that apply
+/// anywhere, as tab and q, outlast those of the view. A line that cannot
+/// fit even with no hint is cut at width.
+pub fn fit_keeping(hints: Vec<str>, kept: Vec<str>, end: str, width: u64, method: ui.tokens.WidthMethod) -> str {
+    let left = hints.clone()
+    loop {
+        let parts = left.clone()
+        if !end.is_empty() { parts.push(end.clone()) }
+        let line = std.text.join(parts, " · ")
+        if ui.tokens.str_width_with(line, method) <= width || left.is_empty() {
+            return cut_cells(line, width, method)
+        }
+        let drop = left.len() - 1
+        let i = left.len()
+        while i > 0 {
+            i -= 1
+            if !kept.contains(left[i]) {
+                drop = i
+                break
+            }
+        }
+        let _ = left.remove(drop) ?? ""
+    }
+}
+
+/// s cut to width cells, with no mark where it is cut, as lipgloss's
+/// MaxWidth cuts.
+pub fn cut_cells(s: str, width: u64, method: ui.tokens.WidthMethod) -> str {
+    if ui.tokens.str_width_with(s, method) <= width { return s.clone() }
+    let at = 0u64
+    let cols = 0u64
+    while at < s.len() {
+        let c = std.text.cluster_bounded(s, at, s.len())
+        let w = ui.tokens.cluster_width_with(s, at, c.end, method)
+        if cols + w > width { break }
+        cols += w
+        at = if c.end > at { c.end } else { at + 1 }
+    }
+    s[0..at].clone()
+}
+
+/// How a line of the key sheet is drawn.
+@derive(Copy, std.Eq)
+pub enum SheetTint { Plain, Title, Faint }
+
+/// A line of the key sheet.
+pub struct SheetLine {
+    text: str,
+    tint: SheetTint = .Plain,
+}
+
+/// The key sheet, laid out to width: the box's keys, then every key of
+/// the table by where it applies, then the marks.
+pub fn App.sheet(a: App, width: u64) -> Vec<SheetLine> {
+    let lines: Vec<SheetLine> = [
+        SheetLine { text: "Every key", tint: .Title },
+        SheetLine { text: "" },
+        SheetLine { text: "When the run asks something, its box takes the keys:", tint: .Faint },
+    ]
+    for k in box_keys() {
+        for l in key_row(k.0, k.1, width) { lines.push(SheetLine { text: l.clone() }) }
+    }
+    let acts = a.actions()
+    for w in where_order() {
+        lines.push(SheetLine { text: "" })
+        lines.push(SheetLine { text: "$w:", tint: .Faint })
+        for act in acts {
+            if act.r#where != w || act.keys.is_empty() { continue }
+            let keys: Vec<str> = []
+            for k in act.keys { keys.push(key_text(k)) }
+            for l in key_row(std.text.join(keys, " "), act.name, width) { lines.push(SheetLine { text: l.clone() }) }
+        }
+    }
+    for l in mark_lines(width, a.emoji) { lines.push(l.clone()) }
+    lines.push(SheetLine { text: "" })
+    for l in looprail.front.ui.wrap("ctrl+p lists every action that applies here, those with no key among them.", width.to_i64()) {
+        lines.push(SheetLine { text: l.clone(), tint: .Faint })
+    }
+    lines
+}
+
+/// The column the words of the key sheet start at.
+const KEY_COLUMN: i64 = 17
+
+/// A line of the key sheet, keys and what they do, the words wrapped to
+/// width beside the keys' column.
+pub fn key_row(keys: str, does: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let wrapped = looprail.front.ui.wrap(does, std.num.max(width.to_i64() - KEY_COLUMN, 20i64))
+    for i in 0..wrapped.len() {
+        let line = "  "
+        std.text.push_pad_end(mut line, if i == 0 { keys } else { "" }, 14, PAD)
+        line.push(" ")
+        line.push(wrapped[i])
+        out.push(line)
+    }
+    out
+}
+
+/// What the key sheet says of the marks, laid out to width: each state's
+/// mark and, with emoji, each kind's emoji, the gate kinds' once, and the
+/// screen's other emoji.
+pub fn mark_lines(width: u64, emoji: bool) -> Vec<SheetLine> {
+    let states: Vec<(str, str)> = []
+    for s in [PASSED, RUNNING, FAILED, ASKING, PENDING, WAITING, SKIPPED] {
+        let m = if emoji { state_emoji(s) } else { step_mark(s) }
+        states.push((m, step_word(s)))
+    }
+    let lines: Vec<SheetLine> = [SheetLine { text: "" }, SheetLine { text: "The marks of a step's state:", tint: .Faint }]
+    for l in mark_rows(states, width) { lines.push(SheetLine { text: l.clone() }) }
+    if !emoji { return lines }
+    let kinds: Vec<(str, str)> = []
+    let gate = false
+    for k in looprail.spec.kinds() {
+        let name = k.replace("-", " ")
+        if k.ends_with("-gate") {
+            if gate { continue }
+            gate = true
+            name = "gate"
+        }
+        kinds.push((looprail.front.ui.kind_emoji(k), name))
+    }
+    let others: Vec<(str, str)> = [
+        (looprail.front.ui.STARTING.emoji, "starting"), (looprail.front.ui.WATCHER.emoji, "the operator"),
+        (looprail.front.ui.PARTY.emoji, "the run passed"), (looprail.front.ui.KEY.emoji, "sign-in"),
+        (looprail.front.ui.STOP.emoji, "cannot be undone"), (looprail.front.ui.NOTICE.emoji, "notice"),
+    ]
+    lines.push(SheetLine { text: "" })
+    lines.push(SheetLine { text: "The kind of a step, before its name:", tint: .Faint })
+    for l in mark_rows(kinds, width) { lines.push(SheetLine { text: l.clone() }) }
+    lines.push(SheetLine { text: "" })
+    lines.push(SheetLine { text: "And:", tint: .Faint })
+    for l in mark_rows(others, width) { lines.push(SheetLine { text: l.clone() }) }
+    lines
+}
+
+/// The emoji of a step's state, as front/term's Mark gives it with emoji.
+/// Surface of front/term, TU2.
+pub fn state_emoji(status: str) -> str {
+    let s = match status {
+        "running" => looprail.front.ui.RUNNING,
+        "passed" => looprail.front.ui.PASS,
+        "failed" => looprail.front.ui.FAIL,
+        "skipped" => looprail.front.ui.SKIP,
+        "waiting" => looprail.front.ui.ON_HOLD,
+        "asking" => looprail.front.ui.NEEDS,
+        _ => looprail.front.ui.NOT_STARTED,
+    }
+    s.emoji
+}
+
+/// The cells a mark and its word take in a row of `mark_rows`.
+const MARK_ENTRY: u64 = 22
+
+/// Lays marks and their words out as many to a line as width holds, one at
+/// least and three at most.
+pub fn mark_rows(marks: Vec<(str, str)>, width: u64) -> Vec<str> {
+    let fits = if width > 1 { (width - 1) / MARK_ENTRY } else { 0u64 }
+    let per = std.num.max(1u64, std.num.min(3u64, fits))
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < marks.len() {
+        let line = " "
+        for j in i..std.num.min(i + per, marks.len()) {
+            line.push(" ${marks[j].0} ")
+            std.text.push_pad_end(mut line, marks[j].1, 18, PAD)
+        }
+        out.push(std.text.trim_end(line))
+        i += per
+    }
+    out
+}
+
+/// The actions that apply now whose name holds the filter, but the one
+/// that lists them.
+pub fn App.matches(a: App) -> Vec<Action> {
+    let want = std.text.lower(a.filter.text())
+    let out: Vec<Action> = []
+    for act in a.actions() {
+        if act.name != "List every action" && a.applies(act) && std.text.lower(act.name).contains(want) {
+            out.push(act.clone())
+        }
+    }
+    out
+}
+
+/// Declares the action list into v, height rows tall: its filter line,
+/// then each action that applies, the one selected marked.
+pub fn palette_view<Msg>(mut v: tui.View<Msg>, mut a: App, height: u64) {
+    let th = v.theme()
+    let faint = tint_style(th, .Faint)
+    let accent = tint_style(th, .ActiveBold)
+    v.col_keyed("actions", width: .Fill, height: .Fill) { mut v =>
+        v.row(width: .Fill, height: .fixed(1)) { mut v =>
+            v.text("Actions", bold: true)
+            v.text("  > ")
+            tui.text_input(mut v, "filter", mut a.filter, "")
+        }
+        v.text("")
+        let list = a.matches()
+        if list.is_empty() {
+            v.text("  No action that applies here matches.", foreground: faint.foreground, attributes: faint.attributes)
+            return
+        }
+        let room = if height > 2 { height - 2 } else { 1u64 }
+        let top = if a.pal + 1 > room { a.pal + 1 - room } else { 0u64 }
+        let most = if list.len() > room { list.len() - room } else { 0u64 }
+        if top > most { top = most }
+        for i in top..std.num.min(list.len(), top + room) {
+            let act = list[i]
+            let key = if act.keys.is_empty() { "" } else { key_text(act.keys[0]) }
+            let name = ""
+            std.text.push_pad_end(mut name, act.name, 44, PAD)
+            v.indexed(i) { mut v =>
+                v.rich(width: .Fill) { mut v =>
+                    if i == a.pal {
+                        v.span("▸ ", accent)
+                        v.span(name, tui.Style { bold: true, reverse: true })
+                    } else {
+                        v.span("  $name")
+                    }
+                    v.span(" $key", faint)
+                }
+            }
+        }
+    }
+}

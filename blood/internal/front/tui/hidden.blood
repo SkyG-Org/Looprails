@@ -1,0 +1,44 @@
+namespace looprail.front.tui
+
+// The hidden-echo input, gap 2 of docs/contributing/blood-tui.md: `tui` has
+// no echo mode, so a password or a sign-in code is held in a
+// `tui.TextInputState`, which edits it as every input does, and drawn here
+// as a mask. Go's textinput.EchoPassword draws one `*` for each rune; this
+// draws one MASK for each grapheme, with the caret counted the same way.
+
+/// What a hidden input shows for each grapheme typed.
+pub const MASK: str = "•"
+
+/// The graphemes of s from the byte from to the byte to.
+pub fn graphemes(s: str, from: u64, to: u64) -> u64 {
+    let n = 0u64
+    let at = from
+    while at < to {
+        let c = std.text.cluster_bounded(s, at, to)
+        at = if c.end > at { c.end } else { at + 1 }
+        n += 1
+    }
+    n
+}
+
+/// The mask of what state holds, one MASK for each of its graphemes.
+pub fn masked(state: tui.TextInputState) -> str {
+    let text = state.text()
+    let out = ""
+    for _ in 0..graphemes(text, 0, text.len()) { out.push(MASK) }
+    out
+}
+
+/// Declares a one-line input that shows a mask in place of what state
+/// holds, with the terminal's cursor on the mask at the caret. It takes its
+/// keys as a `tui.text_input` does: the caller hands each to
+/// `state.handle_key`.
+pub fn hidden_input<Msg>(mut v: tui.View<Msg>, key: str, mut state: tui.TextInputState) {
+    let text = state.text()
+    let caret = std.num.min(state.caret(), text.len())
+    v.input_box(key, masked(state), tui.InputOptions {
+        width: .Fill,
+        cursor_col: graphemes(text, 0, caret).to_u32(),
+        is_placeholder: false,
+    })
+}
