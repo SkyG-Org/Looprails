@@ -21,3 +21,8 @@ a38d834c2007b3cb62564068024a486942701546:looprail/internal/mcpauth/mcpauth_test.
 a38d834c2007b3cb62564068024a486942701546:looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:402
 looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:394
 looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:402
+# Made-up values in the Blood port of the MCP sign-in tests, the ones Go's tests hold.
+b3c08b71a9fe161cac557d5c3b246ba1ce35c46d:blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:560
+blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:560
+b3c08b71a9fe161cac557d5c3b246ba1ce35c46d:blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:576
+blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:576

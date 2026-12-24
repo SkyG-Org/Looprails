@@ -83,6 +83,21 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - Go's tests time `start` against a server that never answers, and keep the first run's request waiting. Blood's `start` sends nothing, so its tests assert what it recorded, and leave the first request unsent, as a process that exits leaves it.
 - Of 2,000 generated sizes, 2,000 versions and 1,500 Locations, `parse_size`, `release` and `latest_of` give Go's answer for each.
 
+### The install
+
+[The install in Blood](blood-install.md) says how each config is written, what code is ours and how parity was checked. What differs:
+
+- goose's `config.yaml` is held until the owner chooses how to edit YAML. A global install reports it failed with `GOOSE_NOT_PORTED` and leaves it as it was, and `check` finds it outdated or missing.
+- A Codex, Grok or `tombi.toml` file is read by the vendored `toml`, with its byte order mark cut for the reader alone. One whose inline table a dotted key extends, which Go reads and Codex refuses, is reported failed and left as it was, where Go edits it.
+- A file install reads that is a FIFO, a device or a socket, or over 256 MiB, is refused and left as it is, where Go's read waits or reads without end.
+- A skill or extension file the manifest lists is deleted only at a clean absolute path whose folder is reached through no link, where Go deletes one at any path, as [What install deletes](blood-install.md#what-install-deletes) says.
+- A JSON file that is not UTF-8 is still edited, but a looprail folder's file whose name is not UTF-8 is never deleted: `std.sys.Fs.list` leaves it out.
+- A refusal's text after `it is not valid JSON:` or `it is not valid TOML:` is the reader's own: JSON's names a byte offset, and TOML's a line and column.
+- `tombi.toml`'s `schemas`, `path` and `include`, and the manifest's members, are matched in their case, where Go's decoders fold it.
+- A date or time in a Codex entry's `command` or `args` is hashed as its text, where Go hashes the `time.Time` it decodes. Neither is an entry install writes.
+- Go's `Getenv` func is `Options.env`, and its `Harnesses` variable the function `harnesses()`. A relative `CODEX_HOME` is made absolute from the working folder with its links followed, where Go's `filepath.Abs` keeps them.
+- `Report.json`, the manifest, `config.json` and `notice.json` are written by `std.json`, so `<`, `>` and `&` stay as they are, where Go escapes them. Each build reads the other's files, which 200 cases checked both ways. `Report.text` returns the text Go's `WriteText` writes.
+
 ### System One
 
 - `systemone.Transport` supplies a single POST, and `HttpClient` sends it through `looprail.httpclient`, Blood's `pkg/http` client with its unaudited TLS, which the owner chose on 2026-12-24. Plain HTTP goes to this machine alone. [HTTP in Blood](blood-http.md) lists what that client lacks beside Go's, such as proxies and IPv6.

@@ -1,0 +1,550 @@
+namespace looprail.install
+
+/// The MCP registration: the stdio command and its arguments.
+pub struct Entry {
+    pub command: str
+    pub args: Vec<str> = []
+}
+
+/// How install merges the registration into one kind of config file's
+/// bytes, Go's Format func: merge gives old itself when the file already
+/// holds it.
+@derive(Copy, Eq)
+pub enum Format {
+    /// mcp_servers_json.
+    McpServersJson,
+    /// pi_mcp_json.
+    PiMcpJson,
+    /// codex_toml.
+    CodexToml,
+    /// goose_yaml, which is not ported yet.
+    GooseYaml,
+}
+
+/// The registration e merged into old, as the format writes it.
+pub fn Format.merge(f: Format, old: [u8], e: Entry) -> Vec<u8> fails { Refused } {
+    match f {
+        .McpServersJson => mcp_servers_json(old, e)?,
+        .PiMcpJson => pi_mcp_json(old, e)?,
+        .CodexToml => codex_toml(old, e)?,
+        .GooseYaml => goose_yaml(old, e)?,
+    }
+}
+
+/// How install reads and writes its entry in one kind of harness config
+/// file, Go's ConfigFormat: its merge, how its entry reads back as the
+/// fields install owns, the fields merge writes, and where the marker is.
+@derive(Copy, Eq)
+pub enum ConfigFormat {
+    /// Claude Code's "mcpServers" object.
+    McpServers,
+    /// pi's mcp.json.
+    PiMcp,
+    /// Codex's and Grok's [mcp_servers.looprail] table.
+    Codex,
+    /// goose's extensions map.
+    Goose,
+}
+
+/// The format that writes the entry, with its marker when the file holds
+/// comments.
+pub fn ConfigFormat.merge_format(f: ConfigFormat) -> Format {
+    match f {
+        .McpServers => .McpServersJson,
+        .PiMcp => .PiMcpJson,
+        .Codex => .CodexToml,
+        .Goose => .GooseYaml,
+    }
+}
+
+/// The entry in data, as the canonical JSON of the fields install owns, and
+/// none when data has no entry.
+fn ConfigFormat.part(f: ConfigFormat, data: [u8]) -> Option<str> fails { Refused } {
+    match f {
+        .McpServers | .PiMcp => json_part(data)?,
+        .Codex => codex_part(data)?,
+        .Goose => goose_part(data)?,
+    }
+}
+
+/// The canonical JSON of the fields merge writes for e.
+fn ConfigFormat.want(f: ConfigFormat, e: Entry) -> str {
+    match f {
+        .Goose => goose_want(e),
+        _ => mcp_want(e),
+    }
+}
+
+/// Whether the file holds comments, and so a marker beside the entry.
+fn ConfigFormat.has_marker(f: ConfigFormat) -> bool {
+    f is .Codex | .Goose
+}
+
+/// The checksum the marker beside the entry names, "" for none, and false
+/// when the entry is written in a form that cannot hold the marker, so the
+/// manifest holds it. Only for a format that has_marker.
+fn ConfigFormat.marker(f: ConfigFormat, data: [u8]) -> (str, bool) {
+    match f {
+        .Goose => goose_marker(data),
+        _ => codex_marker(data),
+    }
+}
+
+/// The canonical JSON of the fields of an MCP entry install owns: the
+/// command and its arguments. Every other key, such as env or pi's
+/// exposure, is the user's.
+fn mcp_want(e: Entry) -> str {
+    map_text([("command", .Some(json_string(e.command))), ("args", .Some(json_strings(e.args)))])
+}
+
+/// Whether each key of want has the same value in have, once both are
+/// decoded the same way: the same canonical text.
+fn matches(have: Vec<(str, Option<str>)>, want: Vec<(str, str)>) -> bool {
+    for w in want {
+        let found = false
+        for h in have {
+            if h.0 == w.0 {
+                if h.1 is .Some(text) {
+                    found = text == w.1
+                }
+            }
+        }
+        if !found {
+            return false
+        }
+    }
+    true
+}
+
+/// The decoded values of an object's keys, none for a key it lacks.
+fn picked(o: Object, keys: Vec<str>) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    for k in keys {
+        out.push((k.clone(), o.decoded(k)))
+    }
+    out
+}
+
+fn json_part(data: [u8]) -> Option<str> fails { Refused } {
+    let top = parse_object(data)?
+    let servers = top.child("mcpServers")?
+    let .Some(raw) = servers.get(SERVER_NAME) else { return .None }
+    if is_null(raw) {
+        return .None
+    }
+    let parsed = try parse_object(raw)
+    let .Ok(entry) = parsed else { fail Refused { text: "mcpServers.$SERVER_NAME is not a JSON object" } }
+    .Some(map_text(picked(entry, ["command", "args"])))
+}
+
+/// The "mcpServers" object that Claude Code (.mcp.json, ~/.claude.json)
+/// reads. Every other key keeps its place and value; the file is written
+/// with two-space indents.
+pub fn mcp_servers_json(old: [u8], e: Entry) -> Vec<u8> fails { Refused } {
+    merge_mcp_servers(old, e, [])?
+}
+
+/// pi's mcp.json (.pi/mcp.json, ~/.pi/agent/mcp.json): the same
+/// "mcpServers" object, with the tools declared to the model ("exposure":
+/// "direct") unless the entry already sets an exposure.
+pub fn pi_mcp_json(old: [u8], e: Entry) -> Vec<u8> fails { Refused } {
+    merge_mcp_servers(old, e, [("exposure", json_string("direct"))])?
+}
+
+/// The entry merged, and each key of defaults, sorted, that the entry does
+/// not have yet.
+fn merge_mcp_servers(old: [u8], e: Entry, defaults: Vec<(str, str)>) -> Vec<u8> fails { Refused } {
+    let top = parse_object(old)?
+    let servers = top.child("mcpServers")?
+    let entry = servers.child(SERVER_NAME) ?? Object { members: [] }
+    let want: Vec<(str, str)> = [("command", json_string(e.command)), ("args", json_strings(e.args))]
+    let keys: Vec<str> = ["command", "args"]
+    let added: Vec<(str, str)> = []
+    for d in defaults {
+        if entry.decoded(d.0).is_none() {
+            want.push((d.0.clone(), d.1.clone()))
+            added.push((d.0.clone(), d.1.clone()))
+        }
+        keys.push(d.0.clone())
+    }
+    if matches(picked(entry, keys), want) {
+        return old.to_vec()
+    }
+    entry.set("command", json_string(e.command))
+    entry.set("args", json_strings(e.args))
+    added.sort_by { a, b => a.0.cmp(b.0) }
+    for d in added {
+        entry.set(d.0, d.1)
+    }
+    servers.set(SERVER_NAME, compact(entry.marshal()))
+    top.set("mcpServers", compact(servers.marshal()))
+    top.indented()
+}
+
+/// Whether c is white space as Go's regexp \s has it: [\t\n\f\r ].
+fn is_re_space(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == 0x0C || c == '\r'
+}
+
+fn skip_re_space(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len && is_re_space(b[i]) {
+        i += 1
+    }
+    i
+}
+
+/// Whether the rest of line from at is \s*(#.*)?$.
+fn ends_line(line: [u8], at: u64) -> bool {
+    let i = skip_re_space(line, at)
+    i == line.len || line[i] == '#'
+}
+
+/// Whether line is a [mcp_servers.looprail] header: Go's
+/// ^\s*\[\s*mcp_servers\s*\.\s*(looprail|"looprail"|'looprail')\s*\]\s*(#.*)?$.
+fn codex_header(line: [u8]) -> bool {
+    let i = skip_re_space(line, 0)
+    if !holds_at(line, i, "[") {
+        return false
+    }
+    i = skip_re_space(line, i + 1)
+    if !holds_at(line, i, "mcp_servers") {
+        return false
+    }
+    i = skip_re_space(line, i + 11)
+    if !holds_at(line, i, ".") {
+        return false
+    }
+    i = skip_re_space(line, i + 1)
+    if holds_at(line, i, SERVER_NAME) {
+        i += SERVER_NAME.len()
+    } else if holds_at(line, i, "\"$SERVER_NAME\"") || holds_at(line, i, "'$SERVER_NAME'") {
+        i += SERVER_NAME.len() + 2
+    } else {
+        return false
+    }
+    i = skip_re_space(line, i)
+    if !holds_at(line, i, "]") {
+        return false
+    }
+    ends_line(line, i + 1)
+}
+
+/// Whether line opens a table: Go's ^\s*\[.
+fn toml_header(line: [u8]) -> bool {
+    holds_at(line, skip_re_space(line, 0), "[")
+}
+
+/// Whether line sets a key install owns: Go's ^\s*(command|args)\s*=.
+fn codex_own_key(line: [u8]) -> bool {
+    let i = skip_re_space(line, 0)
+    if holds_at(line, i, "command") {
+        i += 7
+    } else if holds_at(line, i, "args") {
+        i += 4
+    } else {
+        return false
+    }
+    holds_at(line, skip_re_space(line, i), "=")
+}
+
+/// The lines of text, split at each \n, as Go's strings.Split gives them.
+fn split_lines(text: str) -> Vec<str> {
+    text.split("\n")
+}
+
+fn codex_part(data: [u8]) -> Option<str> fails { Refused } {
+    let lf = crlf_to_lf(data)
+    let .Some(have) = codex_entry(lf)? else { return .None }
+    .Some(toml_part(have))
+}
+
+/// The marker among the lines of the [mcp_servers.looprail] table, and
+/// false when the entry is not written as that table, such as an inline
+/// table or dotted keys, which hold no marker.
+fn codex_marker(data: [u8]) -> (str, bool) {
+    let lines = byte_lines(data)
+    for i in 0..lines.len() {
+        let l = lines[i].clone()
+        let bare = if l.len() > 0 && l[l.len() - 1] == '\r' { l.slice(0, l.len() - 1) } else { l.clone() }
+        if !codex_header(bare) {
+            continue
+        }
+        for j in i + 1..lines.len() {
+            if toml_header(lines[j]) {
+                break
+            }
+            if marker_of(lines[j]) is .Some(sum) {
+                return (sum, true)
+            }
+        }
+        return ("", true)
+    }
+    ("", false)
+}
+
+/// The lines of b, split at each \n.
+fn byte_lines(b: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    loop {
+        let end = b.find_byte(start, b.len, '\n')
+        out.push(b[start..end].to_vec())
+        if end == b.len {
+            return out
+        }
+        start = end + 1
+    }
+}
+
+/// b with each CR LF made LF.
+fn crlf_to_lf(b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '\r' && i + 1 < b.len && b[i + 1] == '\n' {
+            i += 1
+            continue
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// b with each LF made CR LF.
+fn lf_to_crlf(b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(b.len + b.len / 16)
+    for c in b {
+        if c == '\n' {
+            out.push_byte('\r')
+        }
+        out.push_byte(c)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The format f of old with its CRLF line ends made LF, given old's line end
+/// back: CRLF when its first line ends so.
+fn keep_line_ending(old: [u8], e: Entry, f: LfFormat) -> Vec<u8> fails { Refused } {
+    let lf = crlf_to_lf(old)
+    let out = match f {
+        .Codex => codex_toml_lf(lf, e)?,
+        .Tombi => tombi_toml_lf(lf)?,
+    }
+    if std.bytes.eq(out, lf) {
+        return old.to_vec()
+    }
+    let nl = old.find_byte(0, old.len, '\n')
+    if nl > 0 && nl < old.len && old[nl - 1] == '\r' {
+        return lf_to_crlf(out)
+    }
+    out
+}
+
+/// The formats keep_line_ending runs.
+@derive(Copy, Eq)
+enum LfFormat {
+    Codex,
+    Tombi,
+}
+
+/// Codex's [mcp_servers.<name>] table in config.toml. The file is edited as
+/// text, so its comments, layout and line ends stay: a missing table is
+/// added at the end, and an existing one has its command and args lines
+/// replaced.
+pub fn codex_toml(old: [u8], e: Entry) -> Vec<u8> fails { Refused } {
+    keep_line_ending(old, e, .Codex)?
+}
+
+fn codex_toml_lf(old: [u8], e: Entry) -> Vec<u8> fails { Refused } {
+    let want: Vec<(str, str)> = [("command", json_string(e.command)), ("args", json_strings(e.args))]
+    let sum = checksum_of(mcp_want(e))
+    let found = codex_entry(old)?
+    let (marker, table) = codex_marker(old)
+    if found is .Some(have) {
+        if toml_matches(have, want) && (marker == sum || !table) {
+            return old.to_vec()
+        }
+    }
+    // codex_entry read old, so it is UTF-8.
+    let text = std.text.from_utf8_lossy(old)
+    let own: Vec<str> = [marker_text("config.toml", sum), "command = ${toml_string(e.command)}", "args = ${toml_array(e.args)}"]
+    let out = ""
+    if found.is_none() {
+        out = text.clone()
+        if !out.is_empty() && !out.ends_with("\n") {
+            out.push("\n")
+        }
+        if !out.is_empty() {
+            out.push("\n")
+        }
+        out.push("[mcp_servers.$SERVER_NAME]\n${std.text.join(own, "\n")}\n")
+    } else {
+        let lines = split_lines(text)
+        let at = lines.len()
+        for i in 0..lines.len() {
+            if codex_header(lines[i]) {
+                at = i
+                break
+            }
+        }
+        if at == lines.len() {
+            fail Refused { text: "mcp_servers.$SERVER_NAME is not written as a [mcp_servers.$SERVER_NAME] table, so it cannot be updated here: change its command to ${toml_string(e.command)} and its args to ${toml_array(e.args)} by hand" }
+        }
+        let kept: Vec<str> = lines.slice(0, at + 1)
+        for o in own {
+            kept.push(o.clone())
+        }
+        let i = at + 1
+        while i < lines.len() && !toml_header(lines[i]) {
+            if !codex_own_key(lines[i]) && marker_of(lines[i]).is_none() {
+                kept.push(lines[i].clone())
+            }
+            i += 1
+        }
+        while i < lines.len() {
+            kept.push(lines[i].clone())
+            i += 1
+        }
+        out = std.text.join(kept, "\n")
+    }
+    let again = try codex_entry(out)
+    let ok = if again is .Ok(.Some(have)) { toml_matches(have, want) } else { false }
+    if !ok {
+        fail Refused { text: "its [mcp_servers.$SERVER_NAME] table could not be updated as text: set its command to ${toml_string(e.command)} and its args to ${toml_array(e.args)} by hand" }
+    }
+    std.bytes.of_str(out)
+}
+
+/// The entries of the mcp_servers.looprail table b holds, or none.
+fn codex_entry(b: [u8]) -> Option<Vec<toml.Entry>> fails { Refused } {
+    let doc = parse_toml(b)?
+    let .Some(servers) = doc.get("mcp_servers") else { return .None }
+    let .Some(entry) = servers.get(SERVER_NAME) else { return .None }
+    if entry is .Table { entries } {
+        return .Some(entries.clone())
+    }
+    .None
+}
+
+/// b read as TOML, or why it is not, in Go's words before Blood's.
+fn parse_toml(b: [u8]) -> toml.Value fails { Refused } {
+    let parsed = try toml.parse_bytes(b[bom_len(b)..])
+    match parsed {
+        .Ok(v) => v,
+        .Err(e) => fail Refused { text: "it is not valid TOML: ${toml_error(e)}" },
+    }
+}
+
+/// The length of the UTF-8 byte order mark b starts with, which an editor
+/// on Windows may write, or 0. BurntSushi/toml and Codex's own reader skip
+/// it, and Blood's toml refuses it, so the reader is given b without it,
+/// and the text install edits keeps it, as Go's does.
+fn bom_len(b: [u8]) -> u64 {
+    if b.len >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { 3 } else { 0 }
+}
+
+/// A TOML error, as Blood's toml reports it.
+fn toml_error(e: toml.Error) -> str {
+    "line ${e.line}, column ${e.col}: ${e.msg}"
+}
+
+/// The values of a table's keys as canonical JSON, none for a key it lacks,
+/// and false when one is a value Go's encoder cannot write.
+fn toml_picked(entries: Vec<toml.Entry>, keys: Vec<str>) -> (Vec<(str, Option<str>)>, bool) {
+    let out: Vec<(str, Option<str>)> = []
+    let ok = true
+    for k in keys {
+        let text: Option<str> = .None
+        for en in entries {
+            if en.key == k {
+                let j = toml_json(en.value)
+                if j.is_none() {
+                    ok = false
+                }
+                text = j
+            }
+        }
+        out.push((k.clone(), text))
+    }
+    (out, ok)
+}
+
+/// The canonical JSON of the fields of a TOML entry install owns, "" when
+/// Go's encoder cannot write one, as Go's checksumOf then hashes nothing.
+fn toml_part(entries: Vec<toml.Entry>) -> str {
+    let (pairs, ok) = toml_picked(entries, ["command", "args"])
+    if ok { map_text(pairs) } else { "" }
+}
+
+/// Whether a TOML entry holds want.
+fn toml_matches(entries: Vec<toml.Entry>, want: Vec<(str, str)>) -> bool {
+    let (pairs, _) = toml_picked(entries, ["command", "args"])
+    matches(pairs, want)
+}
+
+/// A TOML value as Go's encoder writes what BurntSushi/toml decodes it to,
+/// none for a NaN or an infinity, which it cannot write. A date or time is
+/// written as its text, where Go writes its time.Time.
+fn toml_json(value: toml.Value) -> Option<str> {
+    match value {
+        .Str { v } => .Some(json_string(v)),
+        .Int { v } => .Some("$v"),
+        .Float { v } => {
+            if std.f64.is_nan(v) || std.f64.is_infinite(v) {
+                return .None
+            }
+            .Some(number_text(v))
+        }
+        .Bool { v } => .Some(if v { "true" } else { "false" }),
+        .DateTime { raw, .. } => .Some(json_string(raw)),
+        .Array { items } => {
+            let out = "["
+            for i in 0..items.len() {
+                if i > 0 {
+                    out.push(",")
+                }
+                out.push(toml_json(items[i])?)
+            }
+            out.push("]")
+            .Some(out)
+        }
+        .Table { entries } => {
+            let pairs: Vec<(str, str)> = []
+            for en in entries {
+                pairs.push((en.key.clone(), toml_json(en.value)?))
+            }
+            .Some(object_text(pairs))
+        }
+    }
+}
+
+/// s as a TOML basic string, as Go's tomlString writes it.
+fn toml_string(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '"' || c == '\\' {
+            out.push("\\")
+            std.text.push_scalar(mut out, c)
+        } else if c < 0x20 || c == 0x7f {
+            out.push("\\u")
+            let hex = ""
+            std.text.push_hex_u64(mut hex, c.to_u64(), 4)
+            out.push(std.text.upper(hex))
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// ss as a TOML array of basic strings on one line.
+fn toml_array(ss: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for s in ss {
+        parts.push(toml_string(s))
+    }
+    "[${std.text.join(parts, ", ")}]"
+}

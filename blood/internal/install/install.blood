@@ -1,0 +1,925 @@
+/// Package install writes the looprail skill and MCP registration for each
+/// harness it knows, and the pi extension, into a project folder or the
+/// home directory, and, when a project opts in, the looprail schema's entry
+/// into its tombi.toml.
+///
+/// Go's Harness and ConfigFormat hold funcs, and its Options a Getenv func:
+/// Blood stores no closure, so the design is simpler. A harness names its
+/// formats as enums whose methods do what Go's funcs do, Found is an enum,
+/// and Options.env holds the variables Getenv would read. A file install
+/// writes is an Item whose kind says how it is merged and read back. The
+/// options struct is the seam Go's tests use: they point dir, home, path and
+/// env at temp folders, and so do Blood's.
+///
+/// Every file is written as Go writes it, through write: a symlink is
+/// followed to its target, the file keeps its mode, and it is replaced
+/// through a temp file and a rename only while it still has the size and
+/// time it had when read, three times at most. A file install cannot read
+/// is left untouched and reported failed. JSON is read and written by
+/// json.blood, as std.json would refuse or reformat what Go keeps; TOML is
+/// read by the vendored toml and edited as text, as Go does; the line
+/// patterns Go matches with regexps are matched by hand, as their \s is
+/// ASCII. goose's YAML is held: goose_surface.blood is its seam.
+namespace looprail.install
+
+/// The name the MCP server and the skill are registered under.
+pub const SERVER_NAME: str = "looprail"
+
+const DESCRIPTION: str = "Run, watch, answer, stop and resume looprails."
+
+/// Why install cannot merge its entry into a file, in Go's words.
+pub struct Refused {
+    pub text: str
+}
+
+/// How install finds a harness on this machine.
+pub enum Found {
+    /// Always: install writes for the harness wherever it runs.
+    Always,
+    /// By its command on PATH, or by its folder.
+    As { command: str },
+}
+
+/// Where one harness reads MCP servers, skills and extensions. Project
+/// paths and skills are relative to the project folder or the home
+/// directory; global_config and global_extensions are relative to the
+/// harness's own folder. An empty project_config means the harness has no
+/// project config file.
+pub struct Harness {
+    pub name: str
+    pub project_config: str = ""
+    /// The harness's folder, relative to the home directory. home_env, when
+    /// it is set, is the variable that names it instead.
+    pub global_dir: str = ""
+    pub home_env: str = ""
+    pub global_config: str = ""
+    pub format: ConfigFormat
+    pub skills: str = ""
+    /// When set, the skills folder of a global install, relative to the
+    /// harness's own folder, in place of skills in the home directory: it
+    /// moves with home_env.
+    pub global_skills: str = ""
+    /// The files of an extension install writes into a folder named
+    /// looprail under project_extensions or global_extensions, each its
+    /// path and its text; none for no extension.
+    pub extension: Vec<(str, str)> = []
+    pub project_extensions: str = ""
+    pub global_extensions: str = ""
+    /// A settings file, relative to the project folder or the harness's
+    /// folder, that settings_format merges a progress hook and a status line
+    /// into; empty for none.
+    pub settings: str = ""
+    pub settings_format: SettingsFormat = .Claude
+    /// Whether the harness is on this machine. Install writes nothing for a
+    /// harness it does not find.
+    pub found: Found = .Always
+}
+
+/// Every harness install writes for. A new harness is one entry.
+pub fn harnesses() -> Vec<Harness> {
+    [
+        Harness { name: "Claude Code", project_config: ".mcp.json", global_config: ".claude.json", format: .McpServers, skills: ".claude/skills", settings: ".claude/settings.json", settings_format: .Claude },
+        Harness { name: "Codex", project_config: ".codex/config.toml", global_dir: ".codex", home_env: "CODEX_HOME", global_config: "config.toml", format: .Codex, skills: ".agents/skills" },
+        Harness { name: "Grok", project_config: ".grok/config.toml", global_dir: ".grok", home_env: "GROK_HOME", global_config: "config.toml", format: .Codex, skills: ".grok/skills", global_skills: "skills", found: .As { command: "grok" } },
+        Harness { name: "goose", global_dir: ".config/goose", global_config: "config.yaml", format: .Goose, skills: ".agents/skills" },
+        Harness { name: "pi", project_config: ".pi/mcp.json", global_dir: ".pi/agent", home_env: "PI_CODING_AGENT_DIR", global_config: "mcp.json", format: .PiMcp, skills: ".agents/skills", extension: pi_files(), project_extensions: ".pi/extensions", global_extensions: "extensions", found: .As { command: "pi" } },
+    ]
+}
+
+/// pi's extension, its files in the order Go's fs.WalkDir reads them.
+fn pi_files() -> Vec<(str, str)> {
+    let files = looprail.install.pi.files()
+    files.sort_by { a, b => a.0.cmp(b.0) }
+    files
+}
+
+/// Whether install finds the harness h.
+fn found(o: Options, h: Harness) -> bool needs { std.sys.Fs } {
+    match h.found {
+        .Always => true,
+        .As { command } => {
+            if on_path(o.path, command) {
+                return true
+            }
+            let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(global_dir(o, h)))
+            if st is .Ok(s) { s.kind is .Dir } else { false }
+        }
+    }
+}
+
+/// The value of the variable name in o's environment, "" when unset.
+fn getenv(o: Options, name: str) -> str {
+    for kv in o.env {
+        if kv.0 == name {
+            return kv.1.clone()
+        }
+    }
+    ""
+}
+
+/// The harness's folder: the one its home_env names, with a leading ~ for
+/// the home directory, or global_dir in the home directory. A relative one
+/// is made absolute from the working folder with its links followed, where
+/// Go's filepath.Abs keeps them.
+fn global_dir(o: Options, h: Harness) -> str needs { std.sys.Fs } {
+    let dir = if h.home_env.is_empty() { "" } else { getenv(o, h.home_env) }
+    if dir.is_empty() {
+        return join(o.home, h.global_dir)
+    }
+    if dir == "~" || dir.starts_with("~/") {
+        return join(o.home, dir[1..].clone())
+    }
+    if dir.starts_with("/") {
+        return std.path.normalize(dir)
+    }
+    let wd = std.sys.Fs.resolve(".") ?? ""
+    if wd.is_empty() {
+        return dir
+    }
+    join(wd, dir)
+}
+
+/// a and b joined and cleaned, as Go's filepath.Join: an empty one is left
+/// out.
+fn join(a: str, b: str) -> str {
+    if a.is_empty() {
+        return if b.is_empty() { "" } else { std.path.normalize(b) }
+    }
+    if b.is_empty() {
+        return std.path.normalize(a)
+    }
+    std.path.normalize("$a/$b")
+}
+
+/// Whether a and b are the same place once the symlinks in the longest
+/// existing prefix of each are followed, so a path that does not exist yet
+/// compares as it will once it is made. It is how install, and its callers,
+/// tell that a project is the home directory.
+pub fn same_path(a: str, b: str) -> bool needs { std.sys.Fs } {
+    resolve(a) == resolve(b)
+}
+
+/// p with the symlinks in its longest existing prefix followed.
+fn resolve(p: str) -> str needs { std.sys.Fs } {
+    // The last elements, the deepest first, that do not exist.
+    let tail: Vec<str> = []
+    let at = p.clone()
+    loop {
+        if eval_symlinks(at) is .Some(r) {
+            at = r
+            break
+        }
+        let parent = looprail.fsx.dir_of(at)
+        if parent == at {
+            break
+        }
+        tail.push(looprail.fsx.base_of(at))
+        at = parent
+    }
+    let i = tail.len()
+    while i > 0 {
+        i -= 1
+        at = join(at, tail[i])
+    }
+    at
+}
+
+/// path with every symlink in it followed, and none when it, or a folder on
+/// its way, does not exist or cannot be read: Go's filepath.EvalSymlinks.
+fn eval_symlinks(path: str) -> Option<str> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_err() {
+        return .None
+    }
+    let r = try std.sys.Fs.resolve(path)
+    r.ok()
+}
+
+/// Whether name is a program in one of the folders of path.
+fn on_path(path: str, name: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() {
+        return false
+    }
+    for dir in path.split(":") {
+        if dir.is_empty() {
+            continue
+        }
+        let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(join(dir, name)))
+        if st is .Ok(s) {
+            if !(s.kind is .Dir) && (s.mode & 0o111u16) != 0u16 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The SKILL.md install writes.
+pub const SKILL: str = "---\nname: looprail\ndescription: When anything to do with looprails comes up, use the looprail MCP tools; if they are not available, run looprail install and restart the session.\n---\n\nWhen anything to do with looprails comes up, use the looprail MCP tools; if they are not available, run `looprail install` and restart the session.\n\nCall `get_looprail_guide` before you find, start, follow, answer, stop or resume a run, and before you write or change a looprail. It says how, and each tool's argument table gives the values its arguments take.\n\nBefore you call a `looprail` command you have not used, read its schema first. Call `get_looprail_cli` with that command, or run `looprail help --json <command>` when the MCP tools are not available. It gives the command's arguments, flags, exit codes and the shape of its `--json` output.\n\n## While a run goes\n\n`start_looprail` returns long before the run ends, so the run is yours to follow and report. Do not go quiet until it ends.\n\n- Tell the user the run started: the looprail, its `run_id` and its inputs.\n- A status answer is data: the run's state, its steps, what it waits for under `pending` and `next`, the one call to make next. Show the user that data in the way that suits them.\n- Follow the run with `get_looprail_status` often, with a short `wait_seconds` and `since` the last cursor, so each change reaches the user soon.\n- After each wait, say in a line or two what changed. Show the steps once more when the run ends; on a failure name the failed step and its last output, and after a limited step say when to resume.\n- When the run asks for something, say what it asks. Answer with `provide_looprail_input` only if the user has already given you the answer; otherwise ask them.\n- That tool answers a run another process runs too. The user can also answer it in that process, or with the `looprail runs answer` command the request's `terminal` shows.\n- Report only what the status says; never guess at a step's result.\n"
+
+/// A harness config file.
+pub const KIND_MCP: str = "mcp"
+/// A skill's SKILL.md.
+pub const KIND_SKILL: str = "skill"
+/// A file of an extension.
+pub const KIND_EXTENSION: str = "extension"
+/// A settings file with the hook and the status line.
+pub const KIND_SETTINGS: str = "settings"
+/// ~/.looprail/install/manifest.json, reported only when install cannot
+/// write it.
+pub const KIND_MANIFEST: str = "manifest"
+
+/// A file install made.
+pub const CREATED: str = "created"
+/// A file install changed.
+pub const UPDATED: str = "updated"
+/// A file install left as it was.
+pub const UNCHANGED: str = "unchanged"
+/// A file install could not write.
+pub const FAILED: str = "failed"
+/// A file an older build wrote that this one no longer writes, which
+/// install deleted.
+pub const REMOVED: str = "removed"
+/// With check, a file that is not as this build writes it.
+pub const OUTDATED: str = "outdated"
+/// With check, a file that is not there.
+pub const MISSING: str = "missing"
+/// With check, a file install would delete.
+pub const TO_REMOVE: str = "to remove"
+
+/// Why check finds a file outdated: another build wrote it.
+pub const REASON_OLDER: str = "written by another looprail build"
+/// Why check finds a file outdated: a person changed it.
+pub const REASON_EDITED: str = "changed by hand"
+/// Why check finds a file outdated: it has no marker.
+pub const REASON_NO_MARKER: str = "has no install marker"
+
+/// Where to install and what the registration runs.
+pub struct Options {
+    /// The project folder, an absolute path.
+    pub dir: str = ""
+    pub home: str = ""
+    pub global: bool = false
+    /// The PATH a harness's command is looked for in.
+    pub path: str = ""
+    /// The variables that move a harness's folder, such as CODEX_HOME, each
+    /// a name and its value, as Go's Getenv reads them; empty reads none.
+    pub env: Vec<(str, str)> = []
+    /// Starts looprail: the binary and any arguments before "mcp". In
+    /// project scope it is run with no --dir, so from the folder the harness
+    /// starts it in: the project.
+    pub command: Vec<str> = []
+    /// Whether a project install writes the [[schemas]] entry for the
+    /// looprail schema into tombi.toml. A global install never does.
+    pub tombi: Tombi = .Keep
+}
+
+/// One file install wrote or left as it was, or with check one that is not
+/// as this build writes it.
+@derive(std.Json)
+pub struct File {
+    pub path: str
+    pub kind: str
+    pub harnesses: Vec<str> = []
+    /// created, updated, unchanged, removed or failed; with check outdated,
+    /// missing or to remove.
+    pub status: str = ""
+    @std.Json(omit_empty)
+    pub error: str = ""
+    /// With check, why an outdated file is: written by another looprail
+    /// build, changed by hand, or has no install marker.
+    @std.Json(omit_empty)
+    pub reason: str = ""
+}
+
+/// What install did, or with check what it would change.
+@derive(std.Json)
+pub struct Report {
+    pub scope: str
+    /// The folder of the install: the project, or the home directory.
+    pub dir: str
+    pub command: str
+    pub args: Vec<str> = []
+    pub files: Vec<File> = []
+    /// The harnesses install did not find, and wrote nothing for.
+    pub skipped: Vec<str> = []
+    pub notes: Vec<str> = []
+    /// With check, whether a harness config registers looprail here or the
+    /// manifest lists files install wrote here.
+    @std.Json(omit_empty)
+    pub installed: Option<bool> = .None
+    /// With check, whether the install is not what this build writes: files
+    /// lists what differs.
+    @std.Json(omit_empty)
+    pub outdated: Option<bool> = .None
+    /// With check, the command that updates it.
+    @std.Json(omit_empty)
+    pub update: str = ""
+}
+
+/// Whether a file failed.
+pub fn Report.failed(r: Report) -> bool {
+    for f in r.files {
+        if f.status == FAILED {
+            return true
+        }
+    }
+    false
+}
+
+/// The report as indented JSON, with a line end.
+pub fn Report.json(r: Report) -> str {
+    "${std.json.encode_pretty_with(r.clone(), std.json.PrettyOptions { indent: 2 })}\n"
+}
+
+/// The report as text: a line per file, then the notes.
+pub fn Report.text(r: Report) -> str {
+    let out = ""
+    for f in r.files {
+        let what = f.what()
+        if f.status == FAILED {
+            out.push("failed ${f.path}, $what: ${f.error}\n")
+            continue
+        }
+        out.push("${f.status} ${f.path}: $what\n")
+    }
+    for n in r.notes {
+        out.push("$n\n")
+    }
+    out
+}
+
+/// Names what the file holds for whom, as the skill for Claude Code.
+pub fn File.what(f: File) -> str {
+    let what = if f.kind == KIND_SKILL {
+        "the skill"
+    } else if f.kind == KIND_EXTENSION {
+        "the extension"
+    } else if f.kind == KIND_SETTINGS {
+        "the progress hook and status line"
+    } else if f.kind == KIND_MANIFEST {
+        "the install manifest"
+    } else if f.kind == KIND_TOMBI {
+        "the looprail schema for editors"
+    } else {
+        "the MCP registration"
+    }
+    if f.harnesses.len() > 0 {
+        return "$what for ${join_names(f.harnesses)}"
+    }
+    what
+}
+
+fn join_names(names: Vec<str>) -> str {
+    if names.len() < 2 {
+        return std.text.join(names, "")
+    }
+    "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}"
+}
+
+/// How one file install writes is merged and read back.
+enum ItemKind {
+    /// A file install writes whole, with content, stamped with its marker
+    /// when the file holds comments.
+    Text { content: Vec<u8>, stamps: bool },
+    /// The registration e in a harness's config file.
+    Config { format: ConfigFormat, e: Entry },
+    /// The [[schemas]] entry in the project's tombi.toml. The file holds no
+    /// marker, so its tombi.toml stays as a person writes one: the manifest
+    /// holds the checksum.
+    Tombi,
+    /// The hook and status line in a settings file. global is the
+    /// harness's global settings file, whose status line a project's hides.
+    Settings { format: SettingsFormat, command: str, add_line: bool, global: str },
+}
+
+/// One file install writes, and how its part of the file is read back and
+/// compared with what this build writes.
+struct Item {
+    file: File
+    kind: ItemKind
+}
+
+/// A file install writes whole, with content.
+fn text_item(path: str, kind: str, content: [u8]) -> Item {
+    let (_, _, ok) = comment_style(path)
+    Item { file: File { path: path.clone(), kind: kind.clone() }, kind: .Text { content: content.to_vec(), stamps: ok } }
+}
+
+/// The registration e in a harness's config file.
+fn config_item(path: str, format: ConfigFormat, e: Entry) -> Item {
+    Item { file: File { path: path.clone(), kind: KIND_MCP }, kind: .Config { format, e: e.clone() } }
+}
+
+/// What the item writes into old. A settings file whose status line is
+/// left as it is adds the file that holds it to kept_line.
+fn Item.merge(it: Item, old: [u8], mut kept_line: Vec<str>) -> Vec<u8> fails { Refused } {
+    match it.kind {
+        .Text { content, stamps } => if stamps { stamp(it.file.path, content) } else { content.clone() },
+        .Config { format, e } => format.merge_format().merge(old, e)?,
+        .Tombi => tombi_toml(old)?,
+        .Settings { format, command, add_line, global } => {
+            let s = format.merge(old, command, add_line)?
+            if s.kept {
+                kept_line.push(it.file.path.clone())
+            } else if !add_line {
+                kept_line.push(global.clone())
+            }
+            s.out
+        }
+    }
+}
+
+/// The checksum of install's part of data, and none when data has none.
+fn Item.sum(it: Item, data: [u8]) -> Option<str> fails { Refused } {
+    match it.kind {
+        .Text { .. } => .Some(checksum(strip_marker(data))),
+        .Config { format, .. } => {
+            let .Some(part) = format.part(data)? else { return .None }
+            .Some(checksum_of(part))
+        }
+        .Tombi => {
+            let .Some(part) = tombi_part(data)? else { return .None }
+            .Some(checksum_of(part))
+        }
+        .Settings { command, .. } => {
+            let .Some(part) = settings_part(data, command)? else { return .None }
+            .Some(checksum_of(part))
+        }
+    }
+}
+
+/// The checksum of the part this build writes into data.
+fn Item.want(it: Item, data: [u8]) -> str {
+    match it.kind {
+        .Text { content, .. } => checksum(content),
+        .Config { format, e } => checksum_of(format.want(e)),
+        .Tombi => checksum_of(tombi_want()),
+        .Settings { command, add_line, .. } => checksum_of(settings_want(data, command, add_line)),
+    }
+}
+
+/// Whether the file holds comments, and so its own marker. The manifest
+/// holds the checksum of a file without one.
+fn Item.has_marker(it: Item) -> bool {
+    match it.kind {
+        .Text { stamps, .. } => stamps,
+        .Config { format, .. } => format.has_marker(),
+        _ => false,
+    }
+}
+
+/// The checksum the file's own marker names, and false when the entry's
+/// form holds no marker. Only for an item that has_marker.
+fn Item.marker(it: Item, data: [u8]) -> (str, bool) {
+    match it.kind {
+        .Config { format, .. } => format.marker(data),
+        _ => (read_marker(data), true),
+    }
+}
+
+/// Whether the file is a harness's config, which registers looprail when
+/// it holds the entry.
+fn Item.config(it: Item) -> bool {
+    it.kind is .Config { .. }
+}
+
+/// Every file install writes in one scope, with what install says of the
+/// harnesses it skips and the configs it leaves alone.
+struct Plan {
+    o: Options
+    report: Report
+    /// The manifest's name for it: global, or the project folder.
+    scope: str
+    items: Vec<Item>
+    /// The files install cannot plan, such as an extension it cannot read.
+    failed: Vec<File>
+    /// The folders install alone writes into: each skill's and extension's
+    /// looprail folder.
+    dirs: Vec<str>
+    kept_line: Vec<str>
+    no_project: Vec<str>
+    shared: Vec<str>
+}
+
+/// Adds it to the plan for harness, or harness to the item already planned
+/// at its path.
+fn Plan.add(mut p: Plan, harness: str, move it: Item) {
+    for i in 0..p.items.len() {
+        if p.items[i].file.path == it.file.path {
+            p.items[i].file.harnesses.push(harness.clone())
+            return
+        }
+    }
+    it.file.harnesses = [harness.clone()]
+    p.items.push(it)
+}
+
+fn Plan.add_dir(mut p: Plan, dir: str) {
+    if !p.dirs.contains(dir) {
+        p.dirs.push(dir.clone())
+    }
+}
+
+fn new_plan(o: Options) -> Plan needs { std.sys.Fs } {
+    let base = if o.global { o.home.clone() } else { o.dir.clone() }
+    let args: Vec<str> = o.command.slice(1, o.command.len())
+    args.push("mcp")
+    if o.global {
+        args.push("--global")
+    }
+    let e = Entry { command: o.command[0].clone(), args: args.clone() }
+    let p = Plan {
+        o: o.clone(),
+        report: Report { scope: if o.global { "global" } else { "project" }, dir: base.clone(), command: e.command.clone(), args },
+        scope: if o.global { "global" } else { o.dir.clone() },
+        items: [],
+        failed: [],
+        dirs: [],
+        kept_line: [],
+        no_project: [],
+        shared: [],
+    }
+    let all: Vec<Harness> = []
+    for h in move harnesses() {
+        if !found(o, h) {
+            p.report.skipped.push(h.name.clone())
+            continue
+        }
+        all.push(h)
+    }
+    for h in all {
+        let global = join(global_dir(o, h), h.global_config)
+        let path = global.clone()
+        if !o.global {
+            if h.project_config.is_empty() {
+                p.no_project.push(h.name.clone())
+                continue
+            }
+            path = join(o.dir, h.project_config)
+            if same_path(path, global) {
+                p.shared.push("${h.name}'s $global")
+                continue
+            }
+        }
+        p.add(h.name, config_item(path, h.format, e))
+    }
+    for h in all {
+        let dir = join(base, h.skills)
+        if o.global && !h.global_skills.is_empty() {
+            dir = join(global_dir(o, h), h.global_skills)
+        }
+        p.add_dir(join(dir, SERVER_NAME))
+        p.add(h.name, text_item(join(join(dir, SERVER_NAME), "SKILL.md"), KIND_SKILL, SKILL))
+    }
+    for h in all {
+        if h.extension.is_empty() {
+            continue
+        }
+        let dir = if o.global { join(global_dir(o, h), h.global_extensions) } else { join(o.dir, h.project_extensions) }
+        p.add_dir(join(dir, SERVER_NAME))
+        for f in h.extension {
+            p.add(h.name, text_item(join(join(dir, SERVER_NAME), f.0), KIND_EXTENSION, f.1))
+        }
+    }
+    if !o.global && (o.tombi == .Yes || o.tombi == .Keep && tombi_opted_in(o)) {
+        p.items.push(Item { file: File { path: tombi_path(o), kind: KIND_TOMBI }, kind: .Tombi })
+    }
+    for h in all {
+        if h.settings.is_empty() {
+            continue
+        }
+        let global = join(global_dir(o, h), h.settings)
+        let path = global.clone()
+        if !o.global {
+            path = join(o.dir, h.settings)
+            if same_path(path, global) {
+                p.shared.push("${h.name}'s $global")
+                continue
+            }
+        }
+        let command = shell_command(o.command)
+        let add_line = true
+        if !o.global {
+            // Project settings win over the global file, so a status line
+            // set only there would be hidden by the one install adds.
+            if (try read_file(global, READ_LIMIT, false)) is .Ok(data) {
+                if (try h.settings_format.merge(data, command, false)) is .Ok(s) {
+                    if s.kept {
+                        add_line = false
+                    }
+                }
+            }
+        }
+        p.add(h.name, Item { file: File { path, kind: KIND_SETTINGS }, kind: .Settings { format: h.settings_format, command, add_line, global } })
+    }
+    p
+}
+
+/// What install says after the files: the status lines it left, the
+/// harnesses it skipped and the configs it left to another scope.
+fn Plan.notes(p: Plan) -> Vec<str> {
+    let o = p.o.clone()
+    let notes: Vec<str> = []
+    if !p.kept_line.is_empty() {
+        let cmd = shell_command(o.command)
+        notes.push("${p.kept_line[p.kept_line.len() - 1]} already sets a status line, so it was left as it is. To show the active looprail runs in it, have your status line script pass the JSON it reads on stdin to `$cmd statusline` too and print that line after its own, for example: input=$$(cat); echo \"$$(printf '%s' \"$$input\" | your-script) $$(printf '%s' \"$$input\" | $cmd statusline)\"")
+    }
+    for name in p.report.skipped {
+        notes.push("$name not found, skipped. Install it, then run looprail install again.")
+    }
+    if !p.no_project.is_empty() {
+        notes.push("${join_names(p.no_project)} has no project config file, so it is not registered here: looprail install --global registers it in the home directory.")
+    }
+    if p.shared.len() == 1 {
+        notes.push("This project is the home directory, so ${p.shared[0]} is the global config: it is left to looprail install --global, and not registered for the project.")
+    } else if p.shared.len() > 1 {
+        notes.push("This project is the home directory, so ${join_names(p.shared)} are the global configs: they are left to looprail install --global, and not registered for the project.")
+    }
+    if !o.global {
+        notes.push("The project registration runs looprail from PATH, so it needs to be on PATH wherever the harness starts it.")
+        notes.push("A harness may ask you to trust the project before it starts a server from a project config file.")
+    }
+    notes.push("Restart the harness sessions to load the tools and the skill.")
+    notes
+}
+
+/// Writes the registration, the skill and the extension for every harness
+/// it finds, each with its marker or its manifest entry, removes the files
+/// an older build wrote that this one no longer writes, and reports each
+/// file. A file that cannot be merged is left as it was and reported
+/// failed; the others are still written.
+pub fn install(o: Options) -> Report needs { std.sys.Fs, std.sys.Random } {
+    let p = new_plan(o)
+    let r = p.report.clone()
+    for f in p.failed {
+        r.files.push(f.clone())
+    }
+    let stamps: Vec<(str, ManifestEntry)> = []
+    let kept_line: Vec<str> = []
+    for it in mut p.items {
+        let out: Vec<u8> = []
+        let (status, error) = write(it.file.path) { old =>
+            let merged = try it.merge(old, mut kept_line)
+            match merged {
+                .Ok(b) => {
+                    out = b.clone()
+                    .Ok(b)
+                }
+                .Err(e) => {
+                    out = []
+                    .Err(e.text)
+                }
+            }
+        }
+        it.file.status = status
+        it.file.error = error
+        if it.file.status != FAILED {
+            if (try it.sum(out)) is .Ok(.Some(sum)) {
+                stamps.push((it.file.path.clone(), ManifestEntry { sum, kind: it.file.kind.clone(), scope: p.scope.clone(), harnesses: it.file.harnesses.clone() }))
+            }
+        }
+        r.files.push(it.file.clone())
+    }
+    p.kept_line = kept_line
+    let m = read_manifest(o.home)
+    // The manifest entries this build no longer writes that install drops:
+    // a file gone, a file it removes, a config it leaves.
+    let forget: Vec<str> = []
+    let left = p.left_configs(m)
+    for l in left {
+        forget.push(l.clone())
+    }
+    if !o.global && o.tombi == .No {
+        forget.push(tombi_path(o))
+    }
+    for re in p.retired(m) {
+        let st = try std.sys.Fs.lstat(re.0)
+        if st is .Err(e) {
+            if e.kind is .NotFound {
+                forget.push(re.0.clone())
+            }
+        }
+    }
+    for f in move p.stale(m) {
+        let removed = try std.sys.Fs.remove(f.path)
+        let gone = if removed is .Err(e) { e.kind is .NotFound } else { true }
+        if gone {
+            f.status = REMOVED
+            forget.push(f.path.clone())
+            let _ = (try std.sys.Fs.remove(looprail.fsx.dir_of(f.path))).is_ok()
+        } else if removed is .Err(e) {
+            f.status = FAILED
+            f.error = os_error("remove", f.path, e.kind)
+        }
+        r.files.push(f)
+    }
+    let saved = try save_manifest(o.home) { mut m =>
+        for s in stamps {
+            m.files.insert(s.0.clone(), s.1.clone())
+        }
+        for path in forget {
+            let _ = m.files.shift_remove(path)
+        }
+    }
+    if saved is .Err(e) {
+        // Without the manifest the JSON files still count as outdated, so
+        // install has failed: an auto-update says so once a day, rather
+        // than updating again on every command.
+        r.files.push(File { path: manifest_path(o.home), kind: KIND_MANIFEST, status: FAILED, error: "${e.text()}, so the JSON files will count as outdated" })
+    }
+    for n in move left_notes(left) {
+        r.notes.push(n)
+    }
+    for n in move p.notes() {
+        r.notes.push(n)
+    }
+    r
+}
+
+/// An operation on path that failed with kind, as Go's error says it, such
+/// as "open /x: permission denied": the C library's text, in lower case at
+/// its start.
+fn os_error(op: str, path: str, kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    let out = "$op $path: "
+    if text.is_empty() {
+        return out
+    }
+    let first = text.byte(0)
+    if first >= 'A' && first <= 'Z' {
+        std.text.push_byte(mut out, first + 32)
+        out.push(text[1..])
+    } else {
+        out.push(text)
+    }
+    out
+}
+
+/// The most install reads of one file, 256 MiB, where Go's os.ReadFile
+/// reads any size: a longer file is refused and left as it is.
+const READ_LIMIT: u64 = 268435456
+
+/// Why read_file could not read a file: its text, as Go's error says it,
+/// and whether the file is not there.
+struct ReadFailed {
+    text: str
+    not_found: bool = false
+}
+
+/// The bytes of the file at path, its links followed, as Go's os.ReadFile
+/// reads them, but bounded. A folder fails as Go's read of one does. A
+/// FIFO, a device or a socket is refused and never read, where Go's read
+/// waits on a FIFO and reads a device without end. A file longer than limit
+/// fails, unless head is set, when its first limit bytes are the answer.
+fn read_file(path: str, limit: u64, head: bool) -> Vec<u8> needs { std.sys.Fs } fails { ReadFailed } {
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    match st {
+        .Ok(s) => {
+            if s.kind is .Dir {
+                fail ReadFailed { text: os_error("read", path, .IsDir) }
+            }
+            if !(s.kind is .File) {
+                fail ReadFailed { text: not_regular(path) }
+            }
+        }
+        .Err(e) => fail ReadFailed { text: os_error("open", path, e.kind), not_found: e.kind is .NotFound },
+    }
+    // Opened without blocking, so a FIFO put in its place since the stat
+    // does not wait for a writer, and checked again once open.
+    let opened = try std.sys.Fs.open(path, .ReadNonBlock)
+    let fd = match opened {
+        .Ok(f) => f,
+        .Err(e) => fail ReadFailed { text: os_error("open", path, e.kind), not_found: e.kind is .NotFound },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let now = try std.sys.Fs.stat_fd(fd)
+    match now {
+        .Ok(s) => {
+            if s.kind is .Dir {
+                fail ReadFailed { text: os_error("read", path, .IsDir) }
+            }
+            if !(s.kind is .File) {
+                fail ReadFailed { text: not_regular(path) }
+            }
+        }
+        .Err(e) => fail ReadFailed { text: os_error("read", path, e.kind) },
+    }
+    let out = std.bytes.Bytes.new()
+    loop {
+        let left = limit + 1 - out.len()
+        if left == 0 {
+            break
+        }
+        let got = try std.sys.Fs.read_some_max(fd, mut out, left)
+        match got {
+            .Ok(0) => break,
+            .Ok(_) => {}
+            .Err(e) => fail ReadFailed { text: os_error("read", path, e.kind) },
+        }
+    }
+    if out.len() > limit {
+        if !head {
+            fail ReadFailed { text: "read $path: it is over 256 MiB, more than looprail reads" }
+        }
+        out.truncate(limit)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Why read_file refuses a file that is no regular file or folder.
+fn not_regular(path: str) -> str {
+    "read $path: it is not a regular file, so looprail does not read it"
+}
+
+/// How many times write merges again into a file that changed while it
+/// was writing, as ~/.claude.json does under a running session.
+const WRITE_TRIES: u64 = 3
+
+/// Why one write failed: its text, and whether the file changed under it.
+struct WriteFailed {
+    text: str
+    changed: bool = false
+}
+
+/// Merges into the file at path and writes the result only when it
+/// differs, and says what it did and why it failed. The file is replaced
+/// only while it still has the size and mtime it had when it was read.
+fn write(path: str, merge: [u8] -> Result<Vec<u8>, str>) -> (str, str) needs { std.sys.Fs, std.sys.Random } {
+    let at = eval_symlinks(path) ?? path.clone()
+    let tries: u64 = 1
+    loop {
+        let wrote = try write_once(at) { old => merge(old) }
+        match wrote {
+            .Ok(status) => return (status, ""),
+            .Err(e) => {
+                if !e.changed {
+                    return (FAILED, e.text)
+                }
+                if tries == WRITE_TRIES {
+                    return (FAILED, "${e.text}, $WRITE_TRIES times: close the sessions that use it and run looprail install again")
+                }
+            }
+        }
+        tries += 1
+    }
+}
+
+fn write_once(path: str, merge: [u8] -> Result<Vec<u8>, str>) -> str needs { std.sys.Fs, std.sys.Random } fails { WriteFailed } {
+    let before: Option<std.sys.Stat> = .None
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    match st {
+        .Ok(s) => before = .Some(s),
+        .Err(e) => {
+            if !(e.kind is .NotFound) {
+                fail WriteFailed { text: os_error("stat", path, e.kind) }
+            }
+        }
+    }
+    let old: Vec<u8> = []
+    let exists = false
+    let read = try read_file(path, READ_LIMIT, false)
+    match read {
+        .Ok(b) => {
+            old = b
+            exists = true
+        }
+        .Err(e) => {
+            if !e.not_found {
+                fail WriteFailed { text: e.text }
+            }
+        }
+    }
+    let merged = merge(old)
+    let data = match merged {
+        .Ok(d) => d,
+        .Err(text) => fail WriteFailed { text },
+    }
+    if exists && std.bytes.eq(data, old) {
+        return UNCHANGED
+    }
+    let mode: u32 = 0o644
+    if before is .Some(s) {
+        mode = (s.mode & 0o777u16).to_u32()
+    }
+    let problem: Option<WriteFailed> = try {
+        looprail.fsx.replace_if(path, data, looprail.fsx.Options { mode, dir_mode: 0o755 }) { => same_stat(path, before) }?
+        .None
+    } catch {
+        looprail.fsx.Changed { .. } => .Some(WriteFailed { text: looprail.fsx.CHANGED, changed: true }),
+        looprail.fsx.Failed { op, path: p, to, kind, reason } => .Some(WriteFailed { text: (looprail.fsx.Failed { op, path: p, to, kind, reason }).text() }),
+    }
+    if problem is .Some(e) {
+        fail e.clone()
+    }
+    if exists { UPDATED } else { CREATED }
+}
+
+/// Whether the file at path still has the size and mtime of before, or is
+/// still missing when before is none.
+fn same_stat(path: str, before: Option<std.sys.Stat>) -> bool needs { std.sys.Fs } {
+    let now = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    match before {
+        .None => if now is .Err(e) { e.kind is .NotFound } else { false },
+        .Some(b) => if now is .Ok(n) { n.len == b.len && n.modified == b.modified } else { false },
+    }
+}

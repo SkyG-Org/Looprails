@@ -1,0 +1,263 @@
+namespace looprail.install
+
+// The tests of Go's formats_test.go, and the bytes Go writes for a few
+// files of the differential that checked this port against Go's.
+
+priv fn entry() -> Entry {
+    Entry { command: "looprail", args: ["mcp"] }
+}
+
+/// Whether running f again on its own output gives the output back.
+priv fn stable(f: Format, out: [u8]) -> bool {
+    let again = try f.merge(out, entry())
+    if again is .Ok(b) { std.bytes.eq(b, out) } else { false }
+}
+
+/// Whether b holds a line that ends in LF alone: Go's [^\r]\n|^\n.
+priv fn bare_lf(b: [u8]) -> bool {
+    for i in 0..b.len {
+        if b[i] == '\n' && (i == 0 || b[i - 1] != '\r') {
+            return true
+        }
+    }
+    false
+}
+
+/// The checksum Go's checksumOf gives goose's entry for entry().
+const GOOSE_WANT_SUM: str = "sha256:b2ea4bdcb1fcac2ae4b559caf04049e777260ee1ccb4c67fece1df9650801eb1"
+
+/// What Go's GooseYAML gives for an entry with enabled false and timeout
+/// 60: both kept, and cmd looprail.
+const GOOSE_KEPT: str = "extensions:\n  # looprail-install: $GOOSE_WANT_SUM\n  looprail:\n    enabled: false\n    type: stdio\n    name: looprail\n    cmd: looprail\n    args:\n      - mcp\n    timeout: 60\n    description: Run, watch, answer, stop and resume looprails.\n"
+
+/// What Go's GooseYAML gives for an entry with neither: enabled true and
+/// timeout 300.
+const GOOSE_DEFAULTS: str = "extensions:\n  # looprail-install: $GOOSE_WANT_SUM\n  looprail:\n    cmd: looprail\n    enabled: true\n    type: stdio\n    name: looprail\n    description: Run, watch, answer, stop and resume looprails.\n    args:\n      - mcp\n    timeout: 300\n"
+
+/// The entry Go adds below a file of comments alone, with LF line ends.
+const GOOSE_ADDED: str = "extensions:\n  # looprail-install: $GOOSE_WANT_SUM\n  looprail:\n    enabled: true\n    type: stdio\n    name: looprail\n    description: Run, watch, answer, stop and resume looprails.\n    cmd: looprail\n    args:\n      - mcp\n    timeout: 300\n"
+
+/// Whether goose_yaml gives want for old, or, while the seam holds it,
+/// fails as the seam says and so leaves the file as it was.
+priv fn goose_gives(old: str, want: str) -> bool {
+    let got = try goose_yaml(old, entry())
+    if GOOSE_HELD {
+        return if got is .Err(e) { e.text == GOOSE_NOT_PORTED } else { false }
+    }
+    if got is .Ok(b) { std.bytes.eq(b, want) && stable(.GooseYaml, b) } else { false }
+}
+
+test "goose keeps enabled and timeout" {
+    // The part install owns, which the check hashes, is Go's while the
+    // edit is held too.
+    assert checksum_of(goose_want(entry())) == GOOSE_WANT_SUM
+    let old = "extensions:\n  looprail:\n    enabled: false\n    type: stdio\n    name: looprail\n    cmd: /old/looprail\n    args: [mcp]\n    timeout: 60\n"
+    assert goose_gives(old, GOOSE_KEPT)
+    assert goose_gives("extensions:\n  looprail:\n    cmd: /old/looprail\n", GOOSE_DEFAULTS)
+}
+
+test "goose comment only files" {
+    let cases: Vec<(str, str, str)> = [
+        ("plain", "# a\n\n# b\n", "# a\n\n# b\n$GOOSE_ADDED"),
+        ("crlf", "# a\r\n# b\r\n", "# a\r\n# b\r\n${GOOSE_ADDED.replace("\n", "\r\n")}"),
+        ("indented", "   # x\n# y\n", "   # x\n# y\n$GOOSE_ADDED"),
+        ("marker", "# a\n---\n# b\n", "# a\n---\n# b\n$GOOSE_ADDED"),
+        ("bare ---", "---\n", "---\n$GOOSE_ADDED"),
+        ("empty", "", GOOSE_ADDED),
+    ]
+    for c in cases {
+        let ok = goose_gives(c.1, c.2)
+        if !ok {
+            let _ = dbg(c.0.clone())
+        }
+        assert ok
+        if !GOOSE_HELD && c.1.contains("\r\n") {
+            assert !bare_lf(c.2)
+        }
+    }
+    let two = try goose_yaml("# a\n---\n# b\n---\n", entry())
+    let refused = if two is .Err(e) { if GOOSE_HELD { e.text == GOOSE_NOT_PORTED } else { e.text.contains("more than one YAML document") } } else { false }
+    assert refused
+}
+
+test "codex keeps CRLF" {
+    let cases: Vec<(str, str)> = [
+        ("added", "model = \"o3\"\r\n"),
+        ("updated", "model = \"o3\"\r\n\r\n[mcp_servers.looprail]\r\ncommand = \"/old\"\r\nargs = []\r\nstartup_timeout_sec = 20\r\n"),
+    ]
+    for c in cases {
+        let out = codex_toml(c.1, entry())?
+        assert !bare_lf(out)
+        assert std.text.from_utf8_lossy(out).contains("command = \"looprail\"\r\nargs = [\"mcp\"]\r\n")
+        assert stable(.CodexToml, out)
+    }
+    let out = codex_toml("model = \"o3\"\n", entry())?
+    assert !std.text.from_utf8_lossy(out).contains("\r")
+}
+
+// It stands in for a harness that writes its config, as Claude Code does
+// ~/.claude.json, between install's read and its replace: install merges
+// into the new content instead of losing it.
+test "write merges again when file changes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("config")?
+        looprail.fsx.replace(path, std.bytes.of_str("a\n"), looprail.fsx.Options { mode: 0o600 })?
+        let calls: u64 = 0
+        let (status, msg) = write(path) { old =>
+            calls += 1
+            let theirs = if calls == 1 { (try looprail.fsx.replace(path, std.bytes.of_str("a\nb\n"), looprail.fsx.Options { mode: 0o600 })).is_ok() } else { true }
+            if !theirs {
+                return .Err("could not write their change")
+            }
+            let out = old.to_vec()
+            out.append_copy(std.bytes.of_str("added\n"))
+            .Ok(out)
+        }
+        assert status == UPDATED && msg == ""
+        assert calls == 2
+        assert std.sys.Fs.read_text(path)? == "a\nb\nadded\n"
+        assert (std.sys.Fs.stat(path)?.mode & 0o777u16) == 0o600u16
+    }
+}
+
+test "write gives up on a file that keeps changing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("config")?
+        let theirs = ""
+        let (status, msg) = write(path) { old =>
+            theirs.push("x")
+            if (try looprail.fsx.replace(path, std.bytes.of_str(theirs), looprail.fsx.Options { mode: 0o644 })).is_err() {
+                return .Err("could not write their change")
+            }
+            let out = old.to_vec()
+            out.append_copy(std.bytes.of_str("added"))
+            .Ok(out)
+        }
+        assert status == FAILED && msg.contains("changed while looprail was writing it, 3 times")
+        assert std.sys.Fs.read_text(path)? == theirs
+        assert std.sys.Fs.list(tmp.path())?.len() == 1
+    }
+}
+
+/// A file of the differential, its entry, and the bytes Go wrote, in hex.
+priv struct GoBytes {
+    name: str
+    format: str
+    command: str
+    args: Vec<str>
+    old: str
+    want: str
+}
+
+/// What the port writes for the case, in hex, or its error.
+priv fn written(c: GoBytes) -> str {
+    let old = std.enc.hex_decode_vec(c.old) ?? []
+    let e = Entry { command: c.command.clone(), args: c.args.clone() }
+    let got: Result<Vec<u8>, Refused> = if c.format == "mcp" {
+        try mcp_servers_json(old, e)
+    } else if c.format == "pi" {
+        try pi_mcp_json(old, e)
+    } else if c.format == "codex" {
+        try codex_toml(old, e)
+    } else {
+        let s = try claude_settings(old, shell_command([c.command.clone()]), true)
+        match s {
+            .Ok(settled) => .Ok(settled.out),
+            .Err(err) => .Err(err),
+        }
+    }
+    match got {
+        .Ok(b) => std.enc.hex_str(b),
+        .Err(err) => "error: ${err.text}",
+    }
+}
+
+// A few of the files the differential ran through Go and this port, with
+// the bytes Go wrote: HTML escaped in a key Go marshals again, U+2028
+// escaped where a value goes through Go's encoder, bytes that are not
+// UTF-8 kept, pi's exposure added, a file left as it is, a hook moved to a
+// group of its own, and Codex's CRLF and update in place.
+test "the formats write the bytes Go writes" {
+    let cases: Vec<GoBytes> = [
+        GoBytes { name: "key-html", format: "mcp", command: "looprail", args: ["--dir", "/x y", "mcp"], old: "7b0a09226d637053657276657273223a207b2022783c793e223a207b22636f6d6d616e64223a226e7078222c2261726773223a5b222d79222c202278225d7d207d0a7d20200a", want: "7b0a2020226d637053657276657273223a207b0a2020202022785c7530303363795c7530303365223a207b0a20202020202022636f6d6d616e64223a20226e7078222c0a2020202020202261726773223a205b0a2020202020202020222d79222c0a20202020202020202278220a2020202020205d0a202020207d2c0a20202020226c6f6f707261696c223a207b0a20202020202022636f6d6d616e64223a20226c6f6f707261696c222c0a2020202020202261726773223a205b0a2020202020202020222d2d646972222c0a2020202020202020222f782079222c0a2020202020202020226d6370220a2020202020205d0a202020207d0a20207d0a7d0a" },
+        GoBytes { name: "u2028", format: "settings-true", command: "pre\u{2028}post\u{2029}", args: ["mcp"], old: "7b2241524753223a5b5b5d5d2c226d637053657276657273223a7b0d0a20202020226c6f6f707261696c223a207b22636f6d6d616e64223a22707265e280a8706f7374e280a9222c22636f6d6d616e64223a22647570222c2261726773223a5b226d6370225d7d0d0a20207d2c22c3a9223a5b223c623e26616d703b225d7d", want: "7b0a20202241524753223a205b0a202020205b5d0a20205d2c0a2020226d637053657276657273223a207b0a20202020226c6f6f707261696c223a207b0a20202020202022636f6d6d616e64223a2022707265e280a8706f7374e280a9222c0a20202020202022636f6d6d616e64223a2022647570222c0a2020202020202261726773223a205b0a2020202020202020226d6370220a2020202020205d0a202020207d0a20207d2c0a202022c3a9223a205b0a20202020223c623e26616d703b220a20205d2c0a202022686f6f6b73223a207b0a2020202022506f7374546f6f6c557365223a205b0a2020202020207b0a2020202020202020226d617463686572223a20226d63705f5f6c6f6f707261696c5f5f2873746172745f6c6f6f707261696c7c726573756d655f6c6f6f707261696c7c63616e63656c5f6c6f6f707261696c7c6765745f6c6f6f707261696c5f7374617475737c70726f766964655f6c6f6f707261696c5f696e7075747c6c6f6f707261696c5f2e2b29222c0a202020202020202022686f6f6b73223a205b0a202020202020202020207b0a20202020202020202020202022636f6d6d616e64223a2022277072655c7532303238706f73745c75323032392720686f6f6b20706f73742d746f6f6c2d757365222c0a2020202020202020202020202274797065223a2022636f6d6d616e64220a202020202020202020207d0a20202020202020205d0a2020202020207d0a202020205d0a20207d2c0a2020227374617475734c696e65223a207b0a2020202022636f6d6d616e64223a2022277072655c7532303238706f73745c753230323927207374617475736c696e65222c0a202020202274797065223a2022636f6d6d616e64220a20207d0a7d0a" },
+        GoBytes { name: "raw-bad-utf8", format: "mcp", command: "looprail", args: ["--dir", "/x y", "mcp"], old: "7b0a0922ff783c79223a202d302c0a09226578706f73757265223a207b0a202020202020226e616d65223a207b7d0a202020207d2c0a09226d637053657276657273223a207b0d0a20202020226c6f6f707261696c223a207b2022636f6d6d616e64223a20226c6f6f707261696c222c202261726773223a205b222d2d646972222c20222f782079222c20226d6370225d2c20226578706f73757265223a20226c617a7922207d0d0a20207d0a7d", want: "7b0a0922ff783c79223a202d302c0a09226578706f73757265223a207b0a202020202020226e616d65223a207b7d0a202020207d2c0a09226d637053657276657273223a207b0d0a20202020226c6f6f707261696c223a207b2022636f6d6d616e64223a20226c6f6f707261696c222c202261726773223a205b222d2d646972222c20222f782079222c20226d6370225d2c20226578706f73757265223a20226c617a7922207d0d0a20207d0a7d" },
+        GoBytes { name: "pi-exposure", format: "pi", command: "/opt/bin/looprail", args: ["mcp", "--global"], old: "7b226d637053657276657273223a7b226c6f6f707261696c223a7b22636f6d6d616e64223a226c6f6f707261696c222c2261726773223a5b226d6370225d2c226578706f73757265223a22646972656374227d7d7d", want: "7b0a2020226d637053657276657273223a207b0a20202020226c6f6f707261696c223a207b0a20202020202022636f6d6d616e64223a20222f6f70742f62696e2f6c6f6f707261696c222c0a2020202020202261726773223a205b0a2020202020202020226d6370222c0a2020202020202020222d2d676c6f62616c220a2020202020205d2c0a202020202020226578706f73757265223a2022646972656374220a202020207d0a20207d0a7d0a" },
+        GoBytes { name: "unchanged", format: "mcp", command: "looprail", args: ["mcp"], old: "7b226d637053657276657273223a7b226c6f6f707261696c223a7b22636f6d6d616e64223a226c6f6f707261696c222c2261726773223a5b226d6370225d7d7d7d", want: "7b226d637053657276657273223a7b226c6f6f707261696c223a7b22636f6d6d616e64223a226c6f6f707261696c222c2261726773223a5b226d6370225d7d7d7d" },
+        GoBytes { name: "hook-moved", format: "settings-true", command: "\u{e9}\u{1f600}", args: ["\u{fc}"], old: "7b0a202022686f6f6b73223a207b2022507265546f6f6c557365223a205b5d2c2022506f7374546f6f6c557365223a205b7b0a2020202020202020226d617463686572223a202242617368222c0a202020202020202022686f6f6b73223a205b7b202274797065223a2022636f6d6d616e64222c2022636f6d6d616e64223a20225c75303065395c75643833645c756465303020686f6f6b20706f73742d746f6f6c2d75736522207d2c20355d0a2020202020207d2c207b226d617463686572223a226d63705f5f6c6f6f707261696c5f5f2873746172745f6c6f6f707261696c7c726573756d655f6c6f6f707261696c7c63616e63656c5f6c6f6f707261696c7c6765745f6c6f6f707261696c5f7374617475737c70726f766964655f6c6f6f707261696c5f696e7075747c6c6f6f707261696c5f2e2b29222c22686f6f6b73223a5b5d7d2c207b20226d617463686572223a20226d63705f5f6c6f6f707261696c5f5f2873746172745f6c6f6f707261696c7c726573756d655f6c6f6f707261696c7c63616e63656c5f6c6f6f707261696c7c6765745f6c6f6f707261696c5f7374617475737c70726f766964655f6c6f6f707261696c5f696e7075747c6c6f6f707261696c5f2e2b29222c2022686f6f6b73223a205b5d207d5d207d2c0a202022783c79223a20225c75303034315c2f222c0a202022783c79223a207b207d0a7d", want: "7b0a202022686f6f6b73223a207b0a2020202022507265546f6f6c557365223a205b5d2c0a2020202022506f7374546f6f6c557365223a205b0a2020202020207b0a2020202020202020226d617463686572223a202242617368222c0a202020202020202022686f6f6b73223a205b0a202020202020202020207b0a2020202020202020202020202274797065223a2022636f6d6d616e64222c0a20202020202020202020202022636f6d6d616e64223a20225c75303065395c75643833645c756465303020686f6f6b20706f73742d746f6f6c2d757365220a202020202020202020207d2c0a20202020202020202020350a20202020202020205d0a2020202020207d2c0a2020202020207b0a2020202020202020226d617463686572223a20226d63705f5f6c6f6f707261696c5f5f2873746172745f6c6f6f707261696c7c726573756d655f6c6f6f707261696c7c63616e63656c5f6c6f6f707261696c7c6765745f6c6f6f707261696c5f7374617475737c70726f766964655f6c6f6f707261696c5f696e7075747c6c6f6f707261696c5f2e2b29222c0a202020202020202022686f6f6b73223a205b5d0a2020202020207d2c0a2020202020207b0a2020202020202020226d617463686572223a20226d63705f5f6c6f6f707261696c5f5f2873746172745f6c6f6f707261696c7c726573756d655f6c6f6f707261696c7c63616e63656c5f6c6f6f707261696c7c6765745f6c6f6f707261696c5f7374617475737c70726f766964655f6c6f6f707261696c5f696e7075747c6c6f6f707261696c5f2e2b29222c0a202020202020202022686f6f6b73223a205b5d0a2020202020207d2c0a2020202020207b0a2020202020202020226d617463686572223a20226d63705f5f6c6f6f707261696c5f5f2873746172745f6c6f6f707261696c7c726573756d655f6c6f6f707261696c7c63616e63656c5f6c6f6f707261696c7c6765745f6c6f6f707261696c5f7374617475737c70726f766964655f6c6f6f707261696c5f696e7075747c6c6f6f707261696c5f2e2b29222c0a202020202020202022686f6f6b73223a205b0a202020202020202020207b0a20202020202020202020202022636f6d6d616e64223a202227c3a9f09f98802720686f6f6b20706f73742d746f6f6c2d757365222c0a2020202020202020202020202274797065223a2022636f6d6d616e64220a202020202020202020207d0a20202020202020205d0a2020202020207d0a202020205d0a20207d2c0a202022785c753030336379223a20225c75303034315c2f222c0a202022785c753030336379223a207b7d2c0a2020227374617475734c696e65223a207b0a2020202022636f6d6d616e64223a202227c3a9f09f988027207374617475736c696e65222c0a202020202274797065223a2022636f6d6d616e64220a20207d0a7d0a" },
+        GoBytes { name: "codex-crlf", format: "codex", command: "looprail", args: ["mcp"], old: "6d6f64656c203d20226f33220d0a", want: "6d6f64656c203d20226f33220d0a0d0a5b6d63705f736572766572732e6c6f6f707261696c5d0d0a23206c6f6f707261696c2d696e7374616c6c3a207368613235363a373466316331656564643263363362613838643463663763616132626530393933663465386562313830326566323131393038616535616539633630326463360d0a636f6d6d616e64203d20226c6f6f707261696c220d0a61726773203d205b226d6370225d0d0a" },
+        GoBytes { name: "codex-update", format: "codex", command: "a\"b\\c", args: ["m\"cp"], old: "6d6f64656c203d20226f33220a5b6d63705f736572766572732e6f746865725d0a636f6d6d616e64203d20226e7078220a61726773203d205b222d79222c202278225d0a5b70726f66696c65732e666173745d0a6d6f64656c203d20226f342d6d696e69220a5b206d63705f73657276657273202e20226c6f6f707261696c22205d202023206d696e650a0a636f6d6d616e64203d20222f6f6c642f6c6f6f707261696c220a61726773203d205b226d6370225d0a", want: "6d6f64656c203d20226f33220a5b6d63705f736572766572732e6f746865725d0a636f6d6d616e64203d20226e7078220a61726773203d205b222d79222c202278225d0a5b70726f66696c65732e666173745d0a6d6f64656c203d20226f342d6d696e69220a5b206d63705f73657276657273202e20226c6f6f707261696c22205d202023206d696e650a23206c6f6f707261696c2d696e7374616c6c3a207368613235363a343566303162383838316137666161363131643263633032343832353732346432383862316163343838363662656163666237393961666130656337616634650a636f6d6d616e64203d2022615c22625c5c63220a61726773203d205b226d5c226370225d0a0a" },
+    ]
+    for c in cases {
+        let got = written(c)
+        if got != c.want {
+            let _ = dbg(c.name.clone())
+        }
+        assert got == c.want
+    }
+}
+
+// Go's decoder reads a value nested 10000 deep, the object around it
+// counted, and refuses one deeper.
+test "json reads Go's depth" {
+    for n in [9999u64, 10000u64] {
+        let text = "{\"a\":"
+        for _ in 0..n {
+            text.push("[")
+        }
+        for _ in 0..n {
+            text.push("]")
+        }
+        text.push("}")
+        let got = try mcp_servers_json(text, entry())
+        if n == 9999 {
+            assert got.is_ok()
+        } else {
+            assert if got is .Err(e) { e.text.starts_with("it is not valid JSON: ") } else { false }
+        }
+    }
+}
+
+// A Codex config.toml saved by an editor on Windows starts with a byte
+// order mark, which Go's reader and Codex's skip. The mark stays.
+test "codex keeps a byte order mark" {
+    let bom = "\u{feff}"
+    for old in ["${bom}model = \"o3\"\n", "${bom}model = \"o3\"\n\n[mcp_servers.looprail]\ncommand = \"/old\"\nargs = []\n"] {
+        let out = codex_toml(old, entry())?
+        let text = std.text.from_utf8_lossy(out)
+        assert text.starts_with("${bom}model = \"o3\"\n") && text.contains("command = \"looprail\"\nargs = [\"mcp\"]\n")
+        assert stable(.CodexToml, out)
+        assert codex_part(out)?.is_some()
+    }
+    let out = tombi_toml("${bom}toml-version = \"v1.1.0\"\n")?
+    assert std.text.from_utf8_lossy(out).starts_with("${bom}toml-version")
+    assert std.bytes.eq(tombi_toml(out)?, out)
+}
+
+// A table a dotted key extends after it is written inline is not TOML, and
+// Codex's own reader refuses it as Blood's does, where Go's reads it. The
+// file is left as it was, and the report says why.
+test "a refused config is left as it was" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("config.toml")?
+        let old = "mcp_servers.looprail = { command = \"x\" }\nmcp_servers.looprail.args = []\n"
+        looprail.fsx.replace(path, std.bytes.of_str(old), looprail.fsx.Options { mode: 0o600 })?
+        let (status, msg) = write(path) { b =>
+            let merged = try codex_toml(b, entry())
+            match merged {
+                .Ok(out) => .Ok(out),
+                .Err(e) => .Err(e.text),
+            }
+        }
+        assert status == FAILED && msg.starts_with("it is not valid TOML: ")
+        assert std.sys.Fs.read_text(path)? == old
+        assert (std.sys.Fs.stat(path)?.mode & 0o777u16) == 0o600u16
+        assert std.sys.Fs.list(tmp.path())?.len() == 1
+    }
+}

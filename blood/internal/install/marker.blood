@@ -1,0 +1,179 @@
+namespace looprail.install
+
+// The ownership marker is a comment line that names the checksum of what
+// install wrote: <!-- looprail-install: sha256:... --> in Markdown,
+// // looprail-install: sha256:... in TypeScript and
+// # looprail-install: sha256:... in TOML and YAML. A file that cannot hold
+// a comment, JSON, is listed in the manifest instead.
+
+const MARKER_TAG: str = "looprail-install: "
+
+/// The checksum of b, as a marker names it.
+fn checksum(b: [u8]) -> str {
+    "sha256:${std.enc.hex_32(std.crypto.sha256(b))}"
+}
+
+/// The checksum of a value's canonical JSON, with its object keys sorted,
+/// for an entry install merges into a config file: Go's checksumOf, given
+/// the text its encoder writes.
+fn checksum_of(text: str) -> str {
+    checksum(text)
+}
+
+/// The extension of name's last element, as Go's filepath.Ext gives it.
+fn ext_of(name: str) -> str {
+    let i = name.len()
+    while i > 0 {
+        let c = name.byte(i - 1)
+        if c == '/' {
+            return ""
+        }
+        if c == '.' {
+            return name[i - 1..].clone()
+        }
+        i -= 1
+    }
+    ""
+}
+
+/// How a file named name writes the marker, as its opening and closing,
+/// and false when it holds no comments.
+fn comment_style(name: str) -> (str, str, bool) {
+    let ext = ext_of(name)
+    if ext == ".md" {
+        return ("<!-- ", " -->", true)
+    }
+    if ext == ".ts" || ext == ".js" || ext == ".mjs" {
+        return ("// ", "", true)
+    }
+    if ext == ".toml" || ext == ".yaml" || ext == ".yml" {
+        return ("# ", "", true)
+    }
+    ("", "", false)
+}
+
+/// The marker line for sum, in the comment of a file named name, without
+/// its line end.
+fn marker_text(name: str, sum: str) -> str {
+    let (open, close, _) = comment_style(name)
+    "$open$MARKER_TAG$sum$close"
+}
+
+fn is_blank(c: u8) -> bool {
+    c == ' ' || c == '\t'
+}
+
+fn is_lower_hex(c: u8) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+}
+
+/// The checksum a marker line names, and none when line is no marker line:
+/// Go's ^[ \t]*(?:<!--|//|#)[ \t]*looprail-install: (sha256:[0-9a-f]{64})
+/// [ \t]*(?:-->)?[ \t]*\r?$, matched by hand, as line may not be UTF-8.
+fn marker_of(line: [u8]) -> Option<str> {
+    let i: u64 = 0
+    while i < line.len && is_blank(line[i]) {
+        i += 1
+    }
+    if holds_at(line, i, "<!--") {
+        i += 4
+    } else if holds_at(line, i, "//") {
+        i += 2
+    } else if holds_at(line, i, "#") {
+        i += 1
+    } else {
+        return .None
+    }
+    while i < line.len && is_blank(line[i]) {
+        i += 1
+    }
+    if !holds_at(line, i, "${MARKER_TAG}sha256:") {
+        return .None
+    }
+    let start = i + MARKER_TAG.len()
+    i = start + 7
+    for _ in 0..64 {
+        if i >= line.len || !is_lower_hex(line[i]) {
+            return .None
+        }
+        i += 1
+    }
+    let end = i
+    while i < line.len && is_blank(line[i]) {
+        i += 1
+    }
+    if holds_at(line, i, "-->") {
+        i += 3
+    }
+    while i < line.len && is_blank(line[i]) {
+        i += 1
+    }
+    if i < line.len && line[i] == '\r' {
+        i += 1
+    }
+    if i != line.len {
+        return .None
+    }
+    .Some(std.text.from_utf8_lossy(line[start..end]))
+}
+
+/// The checksum the first marker line of b names, and "" when b has none.
+fn read_marker(b: [u8]) -> str {
+    let start: u64 = 0
+    while start <= b.len {
+        let end = b.find_byte(start, b.len, '\n')
+        if marker_of(b[start..end]) is .Some(sum) {
+            return sum
+        }
+        start = end + 1
+    }
+    ""
+}
+
+/// b without its marker lines.
+fn strip_marker(b: [u8]) -> Vec<u8> {
+    let tag: [u8] = MARKER_TAG
+    if b.find(0, b.len, tag) == b.len {
+        return b.to_vec()
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    let start: u64 = 0
+    while start < b.len {
+        let end = b.find_byte(start, b.len, '\n')
+        let next = if end < b.len { end + 1 } else { end }
+        if marker_of(b[start..end]).is_none() {
+            out.push_bytes(b[start..next])
+        }
+        start = next
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// What install writes for a file named name whose content is content:
+/// content with its marker, when the file holds comments.
+pub fn stamped(name: str, content: [u8]) -> Vec<u8> {
+    let (_, _, ok) = comment_style(name)
+    if !ok {
+        return content.to_vec()
+    }
+    stamp(name, content)
+}
+
+/// content with the marker of its checksum: after the front matter of a
+/// Markdown file that opens with one, which must stay first, and as the
+/// first line otherwise.
+fn stamp(name: str, content: [u8]) -> Vec<u8> {
+    let line = "${marker_text(name, checksum(content))}\n"
+    let at: u64 = 0
+    if ext_of(name) == ".md" && holds_at(content, 0, "---\n") {
+        let end = content.find(4, content.len, b"\n---\n")
+        if end < content.len {
+            at = end + 5
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(content.len + line.len())
+    out.push_bytes(content[..at])
+    out.push_str(line)
+    out.push_bytes(content[at..])
+    std.bytes.Bytes.into_vec(move out)
+}
