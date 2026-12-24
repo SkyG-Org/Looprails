@@ -1,0 +1,221 @@
+namespace looprail.redact
+
+// Tests of exact beyond Go's own: that every form in which Blood's std.json
+// or Go's encoding/json writes a secret is hidden, and that Go's forms are
+// hidden as Go's Exact hides them.
+
+/// exact of the one variable NAME set to v.
+priv fn one(v: str) -> Replacer {
+    let values: Map<str, str> = Map.new()
+    values.insert("NAME", v.clone())
+    let (r, _longest) = exact(values, Map.new())
+    r
+}
+
+/// The text std.json writes of s, without its quotes.
+priv fn blood_form(s: str) -> str {
+    let e = std.json.encode(s)
+    e[1..e.len() - 1].clone()
+}
+
+test "exact hides a secret in std.json's form and in Go's" {
+    // std.json writes <, >, &, U+2028 and U+2029 as they are, where Go
+    // escapes them; both escape ", \ and the control characters alike.
+    let v = "p\"a<s&s>\u{2028}\u{2029}\\\u{7}\n\u{7F}é😀"
+    assert blood_form(v) == "p\\\"a<s&s>\u{2028}\u{2029}\\\\\\u0007\\n\u{7F}é😀"
+    let go = "p\\\"a\\u003cs\\u0026s\\u003e\\u2028\\u2029\\\\\\u0007\\n\u{7F}é😀"
+    let r = one(v)
+    assert r.replace("{\"k\":${std.json.encode(v)}}") == "{\"k\":\"[env.NAME]\"}"
+    // Go's Exact gives this result for Go's form too.
+    assert r.replace("{\"k\":\"$go\"}") == "{\"k\":\"[env.NAME]\"}"
+    assert r.replace(v) == "[env.NAME]"
+    // JSON text held in a JSON string, as either encoder writes it.
+    assert r.replace(std.json.encode(std.json.encode(v))) == "\"\\\"[env.NAME]\\\"\""
+    assert r.replace(std.json.encode("\"$go\"")) == "\"\\\"[env.NAME]\\\"\""
+}
+
+test "exact keeps Go's forms" {
+    // Go's Exact gives the same text and longest for these values.
+    let values: Map<str, str> = Map.new()
+    values.insert("A", "a b/c")
+    values.insert("B", "x<y")
+    let labelled: Map<str, str> = Map.new()
+    labelled.insert("a b/c", "ignored")
+    labelled.insert("s3cret", "label")
+    let (r, longest) = exact(values, labelled)
+    assert r.replace("a b/c a+b%2Fc a%20b%2Fc x<y x\\u003cy x%3Cy s3cret") == "[env.A] [env.A] [env.A] [env.B] [env.B] [env.B] [label]"
+    assert longest == 9
+    let (none, zero) = exact(Map.new(), Map.new())
+    assert none.replace("abc") == "abc" && zero == 0
+}
+
+/// The characters a generated secret is made of. None is a character of a
+/// mark, [env.K0] to [env.K2] and [K3], or one of JSON's {, }, [, ], : and
+/// ",", and no letter is one a JSON escape names. So hiding can neither
+/// make a mark or the text beside it read as a secret, nor leave text that
+/// is no JSON.
+priv fn alphabet() -> Vec<str> {
+    [
+        "\"", "\\", "<", ">", "&", "/", "%", "+", " ", "'", "$", "#", "!", "?", "=", "-", "_", "~", "*", "@", "^", "|", "`",
+        "\u{0}", "\u{1}", "\u{7}", "\u{8}", "\u{9}", "\n", "\u{B}", "\u{C}", "\r", "\u{1B}", "\u{1F}", "\u{7F}",
+        "é", "ü", "\u{85}", "\u{A0}", "\u{2028}", "\u{2029}", "\u{FEFF}", "\u{FFFD}", "中",
+        "😀", "\u{1D11E}", "\u{10FFFF}",
+        "a", "c", "d", "g", "h", "i", "j", "o", "p", "q", "s", "w", "x", "y", "z",
+    ]
+}
+
+/// The letters a generated secret starts and ends with, the last ones of
+/// alphabet, so that neither end is a quote or a backslash.
+priv fn letters() -> Vec<str> {
+    ["a", "c", "d", "g", "h", "i", "j", "o", "p", "q", "s", "w", "x", "y", "z"]
+}
+
+/// The next number of a linear congruential generator, so the secrets are
+/// the same on every run.
+@overflow(wrap)
+priv fn next(mut seed: u64) -> u64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407
+    seed >> 33
+}
+
+/// n secrets: a letter, one to ten characters of alphabet with at least
+/// one that is no letter, and a letter. Each fifth, from the fifth, is the
+/// one before it with more after it, so it has that one as a prefix, and
+/// each one after such a secret starts with it and a line break.
+priv fn secrets(n: u64) -> Vec<str> {
+    let chars = alphabet()
+    let ends = letters()
+    let seed: u64 = 20261224
+    let out: Vec<str> = []
+    while out.len() < n {
+        let s: str = ""
+        let i = out.len()
+        if i % 5 == 4 {
+            s = out[i - 1].clone()
+        } else if i % 5 == 0 && i > 0 {
+            s = "${out[i - 1]}\n"
+        }
+        s.push(ends[next(mut seed) % ends.len()])
+        let middle = 1 + next(mut seed) % 10
+        let special = next(mut seed) % middle
+        for k in 0..middle {
+            let pick = if k == special { next(mut seed) % (chars.len() - ends.len()) } else { next(mut seed) % chars.len() }
+            s.push(chars[pick])
+        }
+        s.push(ends[next(mut seed) % ends.len()])
+        out.push(s)
+    }
+    out
+}
+
+/// One JSON text that holds each of group: as a value, as a member's name,
+/// nested, inside longer strings, twice in one string, and as JSON text
+/// held in a JSON string, as std.json writes them.
+priv fn document(group: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for s in group {
+        let e = std.json.encode(s)
+        let nested = "{\"a\":[{\"b\":[$e,{\"c\":$e}]}],$e:{$e:[1,$e]}}"
+        parts.push("{\"value\":$e}")
+        parts.push("{$e:1}")
+        parts.push(nested.clone())
+        parts.push(std.json.encode("head $s tail"))
+        parts.push(std.json.encode("<$s\"$s&"))
+        parts.push(std.json.encode(nested))
+        parts.push(std.json.encode("[${std.json.encode("x$s")}]"))
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// Where the JSON string token that starts at text[at] ends, past its
+/// closing quote.
+priv fn token_end(text: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\\' {
+            i += 2
+        } else if b == '"' {
+            return i + 1
+        } else {
+            i += 1
+        }
+    }
+    text.len()
+}
+
+/// Every string in the JSON text text, member names too, decoded, and the
+/// strings of each that is JSON text, at any depth. A stack holds the texts
+/// to read, so no depth recurses.
+priv fn strings_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let todo: Vec<str> = [text.clone()]
+    while !todo.is_empty() {
+        let t = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        let i: u64 = 0
+        while i < t.len() {
+            if t.byte(i) != '"' {
+                i += 1
+                continue
+            }
+            let end = token_end(t, i)
+            let decoded: Result<str, std.json.Bad> = try std.json.decode<str>(t[i..end].clone())
+            assert decoded.is_ok()
+            if decoded is .Ok(s) {
+                if (try std.json.Value.parse(s)).is_ok() {
+                    todo.push(s.clone())
+                }
+                out.push(s.clone())
+            }
+            i = end
+        }
+    }
+    out
+}
+
+/// Every form either encoder writes s in, as JSON or as JSON in JSON.
+priv fn written_forms(s: str) -> Vec<str> {
+    let blood = blood_form(s)
+    let go = json_escape(s, true)
+    [s.clone(), blood.clone(), blood_form(blood), go.clone(), blood_form(go), json_escape(go, true), json_escape(blood, true)]
+}
+
+test "exact hides every secret std.json writes, whatever it holds" {
+    let all = secrets(400)
+    let checked: u64 = 0
+    let at: u64 = 0
+    while at < all.len() {
+        let group: Vec<str> = []
+        let values: Map<str, str> = Map.new()
+        let labelled: Map<str, str> = Map.new()
+        for k in 0..4u64 {
+            if at + k < all.len() {
+                let s = all[at + k].clone()
+                group.push(s.clone())
+                if k == 3 { labelled.insert(s.clone(), "K${k}") } else { values.insert("K${k}", s.clone()) }
+            }
+        }
+        // Groups overlap by one, so a prefix and the secret after it share one.
+        at += 3
+        let (r, _longest) = exact(values, labelled)
+        let text = document(group)
+        let value = std.json.Value.parse(text)?
+        for written in [text.clone(), std.json.encode(value), std.json.format_pretty(text)?] {
+            let hidden = r.replace(written)
+            // Hiding leaves JSON, whose strings, decoded, hold no secret.
+            assert (try std.json.Value.parse(hidden)).is_ok()
+            let decoded = strings_in(hidden)
+            for s in group {
+                for f in written_forms(s) {
+                    assert !hidden.contains(f)
+                }
+                for d in decoded {
+                    assert !d.contains(s)
+                }
+                checked += 1
+            }
+        }
+    }
+    assert checked >= 1200
+}

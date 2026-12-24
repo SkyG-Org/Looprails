@@ -48,9 +48,12 @@ priv fn push_hex(mut out: str, b: u8, digits: str) {
     out.push(digits[i % 16..i % 16 + 1])
 }
 
-/// v as Go's json.Marshal writes it inside its quotes: with ", \ and the
-/// control characters escaped, and <, >, &, U+2028 and U+2029 too.
-priv fn json_escape(v: str) -> str {
+/// v as a JSON encoder writes it inside its quotes. Go's json.Marshal and
+/// std.json both escape ", \ and the control characters, \b, \t, \n, \f and
+/// \r by letter and the others as \u00xx in lower-case hex, and write DEL
+/// and every other character as it is. With go, it is Go's form, which
+/// escapes <, >, &, U+2028 and U+2029 too, as std.json does not.
+priv fn json_escape(v: str, go: bool) -> str {
     let out: str = ""
     for c in v.chars() {
         match c {
@@ -61,10 +64,10 @@ priv fn json_escape(v: str) -> str {
             0x0A => out.push("\\n"),
             0x0D => out.push("\\r"),
             0x09 => out.push("\\t"),
-            0x2028 => out.push("\\u2028"),
-            0x2029 => out.push("\\u2029"),
+            0x2028 => out.push(if go { "\\u2028" } else { "\u{2028}" }),
+            0x2029 => out.push(if go { "\\u2029" } else { "\u{2029}" }),
             _ => {
-                if c < 0x20 || c == '<' || c == '>' || c == '&' {
+                if c < 0x20 || (go && (c == '<' || c == '>' || c == '&')) {
                     out.push("\\u00")
                     push_hex(mut out, c.to_u8(), LOWER_HEX)
                 } else {
@@ -115,18 +118,32 @@ priv fn path_escape(v: str) -> str {
     out
 }
 
-/// Adds v, shown as [shown], to forms, as it is and in each form JSON, a
-/// query and a path escape it to that differs from it. An empty v hides
-/// nothing.
+/// Adds v, shown as [shown], to forms, as it is and in each form Go's JSON,
+/// a query and a path escape it to that differs from it, as Go's Exact
+/// does. Then it adds the forms Go has not: std.json's, and each of the two
+/// JSON forms escaped again by either encoder, as JSON text held in a JSON
+/// string writes it. An empty v hides nothing.
 priv fn add_forms(mut forms: Vec<Form>, v: str, shown: str) {
     if v.is_empty() {
         return
     }
     let mark = "[$shown]"
     forms.push(Form { text: v.clone(), shown: mark.clone() })
-    for f in [json_escape(v), query_escape(v), path_escape(v)] {
+    let go = json_escape(v, true)
+    for f in [go.clone(), query_escape(v), path_escape(v)] {
         if f != v {
             forms.push(Form { text: f.clone(), shown: mark.clone() })
+        }
+    }
+    let blood = json_escape(v, false)
+    let seen: Set<str> = Set.new()
+    for f in [v.clone(), go.clone(), query_escape(v), path_escape(v)] {
+        let _ = seen.insert(f.clone())
+    }
+    for f in [blood.clone(), json_escape(go, true), json_escape(go, false), json_escape(blood, true), json_escape(blood, false)] {
+        if !seen.contains(f) {
+            forms.push(Form { text: f.clone(), shown: mark.clone() })
+            let _ = seen.insert(f.clone())
         }
     }
 }
@@ -138,6 +155,12 @@ priv fn add_forms(mut forms: Vec<Form>, v: str, shown: str) {
 /// it to, so text that repeats it escaped hides it too. A value of both is
 /// hidden as the variable. A longer text is hidden first, so a value that
 /// holds another is hidden whole.
+///
+/// Go's Exact hides the JSON form Go's encoder writes, which escapes <, >,
+/// &, U+2028 and U+2029. exact hides that form, so text a Go binary wrote is
+/// hidden as Go hides it, and std.json's form too, which writes those five
+/// as they are, and each JSON form escaped once more. So it hides more than
+/// Go, and the longest text can be longer than Go's.
 pub fn exact(values: Map<str, str>, labelled: Map<str, str>) -> (Replacer, u64) {
     let forms: Vec<Form> = []
     let env: Set<str> = Set.new()
