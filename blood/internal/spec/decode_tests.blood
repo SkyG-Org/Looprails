@@ -9,7 +9,7 @@ namespace looprail.spec
 /// Whether the batch of the spec's port has landed, so a test runs the
 /// assertions that need what it fills. A batch adds itself here.
 fn batch_ported(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3"].to_vec().contains(batch)
+    ["B1", "B2a", "B2b", "B3", "B5"].to_vec().contains(batch)
 }
 
 /// changeTOML of Go's looprail_test.go, as it is written there.

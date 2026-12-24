@@ -54,6 +54,28 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 - `check_inputs` and `check_outputs` take `spec/schema`'s `Value`. Go's `Normalize` is `spec/schema`'s `numbers`, which keeps `3.0` a float.
 - A derived `==` on a recursive enum recurses, and overflows the stack on a value nested about 5,000 deep.
 
+### Agents, decision models and MCP servers
+
+Batch B5 reads a decision model's `endpoint`, a decision provider's `endpoint` and an MCP server's `auth.client.issuer` with Blood's `std.url`, a WHATWG reader, where Go uses `net/url`. `std.url` alone takes texts Go refuses, such as `http:a` or `https://a.com\x`, which can name another host than the author meant. So `strict_url` adds looprail's own rules, and a URL that breaks one breaks `decision-endpoint` or `mcp-servers-auth`:
+
+- It holds no space, control byte or `\`.
+- Each `%` starts an escape of two hex digits.
+- Its scheme is followed by `//`.
+- Its host, after any user and before any port of digits, is a name of ASCII letters, digits, `-`, `.`, `_` and `~`, or an IPv6 address in brackets.
+- `std.url` reads that host as it is written, in lower case. It reads `127.1`, `0x7f.0.0.1` and `2130706433` as `127.0.0.1`.
+
+Of 33,839 generated URLs, Blood took none that Go refuses. Of those it took, Blood's HTTP client, `http.parse_url`, read each it does not refuse with the host and port `std.url` gives. Blood refuses some URLs Go takes, which an author sees:
+
+- A space or a control byte in the path, the query or the fragment, a bad escape in the query, and a host with `%`, a sub-delimiter such as `!` or `=`, a letter outside ASCII, or no name before its port, as in `https://:80`.
+- What `std.url` refuses: a port above 65535, and an IPv6 zone, as in `http://[fe80::1%25en0]`.
+- A shorthand IPv4 address, such as `127.1`.
+
+A list of tables written as `[[mcp-servers.<name>.auth.scopes]]` breaks `mcp-servers-auth` at each item, as `auth.scopes[0]`, where Go's breaks it at `auth.scopes`. BurntSushi gives such a list as a `[]map[string]any`, which Go's `decodeScopes` does not take for a list, and `toml.Value` has one kind of list.
+
+A message shows a URL with the password of its user as `xxxxx`, as Go's `url.URL.Redacted` writes it. Go's message shows the password, but only of a URL Go refuses, and Blood refuses more.
+
+Go records the agents and decision models the steps name as the checks of each step run. So do B3's checks of the steps, the overrides and the operator, through `Validator.agent` and `Validator.step_decision_model`, and `Validator.unused` reads the names they record. A step's decision model and an mcp step's server are found by name, and the dump writes them so.
+
 ### Decoding a looprail
 
 `decode.blood` walks a file's tree against the field table, where Go's BurntSushi decodes into structs. All but the memo and the keys of `Files` change what an author sees, so the LRP that specifies the format must record them before the cutover:
@@ -80,7 +102,7 @@ Batch B3's files differ from Go's as follows. Only the bounded read of a brief c
 - A duration is an `i64` of nanoseconds, as Go's `time.Duration` is. `parse_limit` and `parse_kind_limit` fail with a `LimitError` that holds Go's text.
 - `File.agent_limit_key` gives "" and `File.decision_limit_keys` skips a row for a pin out of range, where Go would index past the list. Go's `Step.DecisionLimitKeys` reads its step's pointer: Blood's takes the `File`, which finds the model by name.
 
-B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `brief-read` and `briefs` wait for B4's `refs`, which reads each step's brief, and `description-required` for B4's `state`. `question-output-name` reads B5's `Question.outputs`. `steps.*.out` waits for B5's `Question.outputs`, B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. The paths of templates wait for B4. A batch that fills one deletes its line from B3's block.
+B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `brief-read` and `briefs` wait for B4's `refs`, which reads each step's brief, and `description-required` for B4's `state`. `steps.*.out` waits for B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. The paths of templates wait for B4. A batch that fills one deletes its line from B3's block.
 
 ## The differential test
 
@@ -97,6 +119,9 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 ## Notes from the port
 
 - A failed `assert` ends the test. A test over many cases collects what differs and asserts once, with the list as its message, as the differential test does.
+- A `priv` item is private to its file, but its name is the package's: two `priv` items of one name in two files are a `duplicate_definition`. Name a private helper after its file's area, such as `server_entries`, so parallel batches do not collide.
+- The test that the package uses only the looprail packages Go's imports finds `looprail.` in a field read too, such as `s.looprail.clone()`: write `"${s.looprail}"`.
+- A tuple literal of a loop's binding passed as an argument, as in `f([("c.toml", c.2)])`, can be refused with `BorrowedWrite`: bind a typed `Vec` first.
 - `unsupported closure: a closure is second-class` at a call of a function means a local of the same name, such as `let load = …`, hides the function: rename the local.
 - `unbound_name: std.buf` means `buf<T>`, the type of `std.json.Value`'s keys and items, is a prelude name: write `buf<str>`.
 - `convention_mismatch: takes argument 2 by move` on `m.insert(KEY, v)` counts the map as argument 1: a `const` key, or one a `for` over `keys_view` gives, needs `.clone()`.

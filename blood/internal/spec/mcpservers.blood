@@ -1,7 +1,27 @@
 namespace looprail.spec
 
-// Batch B5 fills this file: Go's mcpservers.go, the [mcp-servers] table
-// (LRP-0046).
+// Go's mcpservers.go: the [mcp-servers] table (LRP-0046), the servers the
+// file's mcp steps name. An issuer is read with Blood's std.url, as an
+// endpoint of a decision model is in decisionmodels.blood.
+
+/// The one type of a server's auth (LRP-0046): a person signs in through
+/// OAuth, and looprail keeps the grant.
+pub const AUTH_OAUTH: str = "oauth"
+
+/// The fields of an [mcp-servers.<name>] table (LRP-0046).
+pub fn mcp_server_keys() -> Vec<str> {
+    ["url", "headers", "auth"]
+}
+
+/// The fields of a server's auth.
+pub fn mcp_auth_keys() -> Vec<str> {
+    ["type", "scopes", "client"]
+}
+
+/// The fields of a server's auth.client.
+pub fn mcp_client_keys() -> Vec<str> {
+    ["id", "secret", "issuer"]
+}
 
 /// An [mcp-servers.<name>] table (LRP-0046): an MCP server reached over
 /// streamable HTTP, which mcp steps of the file name with server. It decodes
@@ -42,22 +62,407 @@ pub struct MCPClient {
     pub secret_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
 }
 
+/// Tells whether looprail signs in to the server.
+pub fn MCPServer.oauth(s: MCPServer) -> bool {
+    match s.auth {
+        .Some(a) => a.type == AUTH_OAUTH,
+        .None => false,
+    }
+}
+
+/// The servers with auth that steps of the file name, by name, sorted.
+pub fn File.auth_servers(f: File) -> Vec<MCPServer> {
+    let named: Set<str> = Set.new()
+    for st in f.steps {
+        let _ = named.insert(st.server.clone())
+    }
+    let out: Vec<MCPServer> = []
+    for name in sorted_keys(f.mcp_servers) {
+        let .Some(view_s) = f.mcp_servers.get_view(name) else { continue }
+        let s = view_s.to_owned()
+        if s.oauth() && named.contains(name) {
+            out.push(s)
+        }
+    }
+    out
+}
+
+/// The texts as the arguments of a rule's format.
+priv fn server_texts(items: Vec<str>) -> Vec<looprail.spec.rules.Arg> {
+    let out: Vec<looprail.spec.rules.Arg> = []
+    for s in items {
+        out.push(.Text(s.clone()))
+    }
+    out
+}
+
+/// Keeps what is wrong with the server's shape at key, under the rule r.
+priv fn MCPServer.problem(mut s: MCPServer, key: str, r: RuleDef, msg: str) {
+    s.problems.push(WaitProblem { key: key.clone(), rule: .Some(r.clone()), msg: msg.clone() })
+}
+
+/// The entries of a table, sorted by key, as Go's sortedKeys walks a map,
+/// or .None for a value that is no table. A table's keys are unique, so
+/// sorting the places of its entries puts each once, where a search by key
+/// would cost the square of a large table of headers.
+priv fn server_entries(v: toml.Value) -> Option<Vec<toml.Entry>> {
+    let .Table(entries) = v else { return .None }
+    let order: Vec<u64> = []
+    for i in 0..entries.len() {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => entries[a].key.cmp(entries[b].key) }
+    let out: Vec<toml.Entry> = []
+    for i in order {
+        out.push(entries[i].clone())
+    }
+    .Some(out)
+}
+
+/// Tells whether the table v holds key.
+priv fn server_holds_key(entries: [toml.Entry], key: str) -> bool {
+    for e in entries {
+        if e.key == key {
+            return true
+        }
+    }
+    false
+}
+
 /// The server a value of [mcp-servers] decodes to, Go's
 /// MCPServer.UnmarshalTOML: what does not fit is kept in problems for
-/// validation, so decoding never fails. decode.blood calls it. Batch B5 fills
-/// it.
+/// validation, so decoding never fails. decode.blood calls it.
 pub fn MCPServer.decode(v: toml.Value) -> MCPServer {
-    MCPServer {}
+    let s = MCPServer {}
+    let .Some(entries) = server_entries(v) else {
+        s.problem("", RULE_MCP_SERVERS_TABLE, "is ${value_type(v)}, not a table; a server is a table with url, and headers and auth")
+        return s
+    }
+    for e in entries {
+        let k = e.key.clone()
+        if mcp_server_keys().contains(k) {
+            s.set.push(k.clone())
+        }
+        if k == "url" {
+            match e.value {
+                .Str(text) => s.url = text.clone(),
+                _ => s.problem(k, RULE_MCP_SERVERS_TABLE, "is ${value_type(e.value)}, not a string"),
+            }
+        } else if k == "headers" {
+            s.decode_headers(e.value)
+        } else if k == "auth" {
+            s.auth = .Some(MCPAuth {})
+            s.decode_auth(e.value)
+        } else {
+            s.problem(looprail.spec.tmpl.quote_name(k), RULE_MCP_SERVERS_TABLE, "${go_quote(k)} is not a field of a server; use ${join_or(mcp_server_keys())}")
+        }
+    }
+    s
 }
 
-/// Checks [mcp-servers]. Batch B5 fills it.
+/// Decodes the server's headers, a table of header names to values.
+priv fn MCPServer.decode_headers(mut s: MCPServer, x: toml.Value) {
+    let .Some(entries) = server_entries(x) else {
+        s.problem("headers", RULE_MCP_SERVERS_TABLE, "is ${value_type(x)}, not a table of header names to values")
+        return
+    }
+    let headers = Map.new<str, str>()
+    for e in entries {
+        match e.value {
+            .Str(text) => headers.insert(e.key.clone(), text.clone()),
+            _ => s.problem("headers.${looprail.spec.tmpl.quote_name(e.key)}", RULE_MCP_SERVERS_TABLE, "is ${value_type(e.value)}, not a string"),
+        }
+    }
+    s.headers = .Some(headers)
+}
+
+/// A value as a message shows it: a string quoted, else its type, Go's
+/// shownString.
+priv fn server_shown(v: toml.Value) -> str {
+    if v is .Str(text) {
+        return go_quote(text)
+    }
+    value_type(v)
+}
+
+/// Decodes the server's auth into s.auth, which holds an empty auth already.
+priv fn MCPServer.decode_auth(mut s: MCPServer, x: toml.Value) {
+    let .Some(entries) = server_entries(x) else {
+        s.problem("auth", RULE_MCP_SERVERS_AUTH, "is ${value_type(x)}, not a table; auth is { type = \"oauth\" }, with scopes and client")
+        return
+    }
+    let a = MCPAuth {}
+    if !server_holds_key(entries, "type") {
+        s.problem("auth.type", RULE_MCP_SERVERS_AUTH, "is required; set type = \"oauth\"")
+    }
+    for e in entries {
+        let k = e.key.clone()
+        let at = "auth.${looprail.spec.tmpl.quote_name(k)}"
+        if k == "type" {
+            let text = match e.value {
+                .Str(t) => t.clone(),
+                _ => "",
+            }
+            if text != AUTH_OAUTH {
+                s.problem(at, RULE_MCP_SERVERS_AUTH, "is ${server_shown(e.value)}; the only type is \"oauth\"")
+                continue
+            }
+            a.type = text
+        } else if k == "scopes" {
+            a.scopes = s.decode_scopes(at, e.value)
+        } else if k == "client" {
+            a.client = .Some(s.decode_client(at, e.value))
+        } else {
+            s.problem(at, RULE_MCP_SERVERS_AUTH, "${go_quote(k)} is not a field of auth; use ${join_or(mcp_auth_keys())}")
+        }
+    }
+    s.auth = .Some(a)
+}
+
+/// Decodes auth.scopes, at at: the scopes that are strings and not blank.
+priv fn MCPServer.decode_scopes(mut s: MCPServer, at: str, x: toml.Value) -> Option<Vec<str>> {
+    let .Array(items) = x else {
+        s.problem(at, RULE_MCP_SERVERS_AUTH, "is ${value_type(x)}, not a list of scopes")
+        return .None
+    }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let item = items[i].clone()
+        match item {
+            .Str(text) => {
+                if trim_space(text) == "" {
+                    s.problem("$at[$i]", RULE_MCP_SERVERS_AUTH, "is blank; a scope is a name such as \"issues:read\"")
+                } else {
+                    out.push(text.clone())
+                }
+            }
+            _ => s.problem("$at[$i]", RULE_MCP_SERVERS_AUTH, "is ${value_type(item)}, not a string"),
+        }
+    }
+    .Some(out)
+}
+
+/// Decodes auth.client, at at.
+priv fn MCPServer.decode_client(mut s: MCPServer, at: str, x: toml.Value) -> MCPClient {
+    let c = MCPClient {}
+    let .Some(entries) = server_entries(x) else {
+        s.problem(at, RULE_MCP_SERVERS_AUTH, "is ${value_type(x)}, not a table; client is { id = \"...\" }, with secret and issuer")
+        return c
+    }
+    if !server_holds_key(entries, "id") {
+        s.problem("$at.id", RULE_MCP_SERVERS_AUTH, "is required: the id of the client registered with the authorization server")
+    }
+    for e in entries {
+        let k = e.key.clone()
+        let field = "$at.${looprail.spec.tmpl.quote_name(k)}"
+        let text = match e.value {
+            .Str(t) => t.clone(),
+            _ => "",
+        }
+        let is_string = e.value is .Str(_)
+        if mcp_client_keys().contains(k) && !is_string {
+            s.problem(field, RULE_MCP_SERVERS_AUTH, "is ${value_type(e.value)}, not a string")
+            continue
+        }
+        if k == "id" {
+            if trim_space(text) == "" {
+                s.problem(field, RULE_MCP_SERVERS_AUTH, "is blank; it is the id of the client registered with the authorization server")
+            }
+            c.id = text
+        } else if k == "secret" {
+            c.secret = text
+        } else if k == "issuer" {
+            let msg = issuer_problem(text)
+            if msg != "" {
+                s.problem(field, RULE_MCP_SERVERS_AUTH, msg)
+            }
+            c.issuer = text
+        } else {
+            s.problem(field, RULE_MCP_SERVERS_AUTH, "${go_quote(k)} is not a field of client; use ${join_or(mcp_client_keys())}")
+        }
+    }
+    c
+}
+
+/// What is wrong with an issuer, or "" when it is an https URL with a host
+/// and neither a query nor a fragment. strict_url reads it, and the message
+/// shows it as url_shown does.
+fn issuer_problem(s: str) -> str {
+    let shown = go_quote(url_shown(s))
+    let .Some(u) = strict_url(s) else { return "$shown is not an https URL with a host" }
+    if u.scheme != "https" || u.host == "" {
+        return "$shown is not an https URL with a host"
+    }
+    if u.query.is_some() {
+        return "$shown has a query; an issuer has none"
+    }
+    if u.fragment.is_some() || s.contains("#") {
+        return "$shown has a fragment; an issuer has none"
+    }
+    ""
+}
+
+/// Tells whether a header's name is Authorization in any case, as Go's
+/// strings.EqualFold holds it: no letter of the name has a fold outside
+/// ASCII, so ASCII case decides.
+priv fn server_auth_header(h: str) -> bool {
+    let want = "authorization"
+    if h.len() != want.len() {
+        return false
+    }
+    for i in 0..h.len() {
+        let b = h.byte(i)
+        let lower = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if lower != want.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+/// Checks each [mcp-servers.<name>] of the file, by name, sorted, and parses
+/// its templates.
 fn Validator.mcp_servers(mut v: Validator, mut f: File) {
+    for name in sorted_keys(f.mcp_servers) {
+        let .Some(view_s) = f.mcp_servers.get_view(name) else { continue }
+        let s = view_s.to_owned()
+        let field = "mcp-servers.${looprail.spec.tmpl.quote_name(name)}"
+        if name == "" || name.contains("\"") || name.contains("{") || name.contains("}") {
+            v.add0(field, RULE_MCP_SERVERS_NAME)
+        }
+        let whole = false
+        let at_url = false
+        for p in s.problems {
+            let tail = if p.key == "" { "" } else { ".${p.key}" }
+            v.add("$field$tail", p.rule ?? RULE_MCP_SERVERS_TABLE, server_texts([p.msg.clone()]))
+            if p.key == "" {
+                whole = true
+            }
+            if p.key == "url" {
+                at_url = true
+            }
+        }
+        if whole {
+            continue
+        }
+        if !s.set.contains("url") {
+            v.add("$field.url", RULE_MCP_SERVERS_TABLE, server_texts(["is required: the server's address"]))
+        } else if trim_space(s.url) == "" && !at_url {
+            v.add("$field.url", RULE_MCP_SERVERS_TABLE, server_texts(["is blank; it is the server's address"]))
+        }
+        if s.auth.is_some() {
+            for h in sorted_keys(s.headers.clone() ?? Map.new<str, str>()) {
+                if server_auth_header(h) {
+                    v.add0("$field.headers.${looprail.spec.tmpl.quote_name(h)}", RULE_MCP_SERVERS_AUTH_HDR)
+                }
+            }
+        }
+        v.server_templates(f, field, mut s)
+        f.mcp_servers.insert(name.clone(), s)
+    }
 }
 
-/// Checks the server step i names. Batch B5 fills it.
+/// Parses text at field as a template of a server, checking its references,
+/// and adds it to all. It gives no segments for an empty text or one that
+/// does not parse.
+priv fn Validator.server_template(mut v: Validator, f: File, field: str, text: str, inputs: bool, mut all: Vec<looprail.spec.tmpl.Template>) -> looprail.spec.tmpl.Template {
+    let none = looprail.spec.tmpl.Template { segments: [] }
+    if text == "" {
+        return none
+    }
+    let parsed = try looprail.spec.tmpl.parse(text)
+    let t = match parsed {
+        .Ok(t) => t,
+        .Err(e) => {
+            v.errs.push(at_err(field, "", e))
+            return none
+        }
+    }
+    for r in t.refs() {
+        v.server_ref(f, field, r, inputs)
+    }
+    all.push(t.clone())
+    t
+}
+
+/// Parses a server's url and headers, which may reference env and inputs,
+/// and its client's id and secret, which may reference env.
+priv fn Validator.server_templates(mut v: Validator, f: File, field: str, mut s: MCPServer) {
+    let all: Vec<looprail.spec.tmpl.Template> = []
+    s.url_t = v.server_template(f, "$field.url", s.url, true, mut all)
+    if s.headers is .Some(headers) {
+        let parsed = Map.new<str, looprail.spec.tmpl.Template>()
+        for name in sorted_keys(headers) {
+            let .Some(text) = headers.get_view(name) else { continue }
+            let t = v.server_template(f, "$field.headers.${looprail.spec.tmpl.quote_name(name)}", text.to_owned(), true, mut all)
+            parsed.insert(name.clone(), t)
+        }
+        s.headers_t = parsed
+    }
+    if s.auth is .Some(a) {
+        if a.client is .Some(c) {
+            let client = c.clone()
+            client.id_t = v.server_template(f, "$field.auth.client.id", client.id, false, mut all)
+            client.secret_t = v.server_template(f, "$field.auth.client.secret", client.secret, false, mut all)
+            let auth = a.clone()
+            auth.client = .Some(client)
+            s.auth = .Some(auth)
+        }
+    }
+    s.env_refs = env_refs(all)
+}
+
+/// Checks one reference of a server at field: env always, and inputs where
+/// inputs is set.
+priv fn Validator.server_ref(mut v: Validator, f: File, field: str, r: looprail.spec.tmpl.Ref, inputs: bool) {
+    let p = r.parts.clone()
+    let head = if p.is_empty() { "" } else { p[0].clone() }
+    if head == ENV_NAMESPACE {
+        let sc = Scope { env: true }
+        let checked = try env_ref(sc, p)
+        if checked is .Err(e) {
+            v.errs.push(at_err(field, "{{ ${r.text()} }}: ", e))
+        }
+    } else if head == "inputs" && inputs {
+        let checked = try v.input(f, p)
+        if checked is .Err(e) {
+            v.errs.push(at_err(field, "{{ ${r.text()} }}: ", e))
+        }
+    } else if inputs {
+        v.add(field, RULE_MCP_SERVERS_REFS, server_texts([r.text(), "a server's url and headers may only reference env and inputs"]))
+    } else {
+        v.add(field, RULE_MCP_SERVERS_REFS, server_texts([r.text(), "a client's id and secret may only reference env"]))
+    }
+}
+
+/// Checks the server step i, an mcp step, names.
 fn Validator.step_server(mut v: Validator, mut f: File, i: u64) {
+    let s = f.steps[i].clone()
+    if s.server == "" {
+        return
+    }
+    if !f.mcp_servers.contains(s.server) {
+        v.add("${s.field}.server", RULE_MCP_STEP_SERVER, server_texts(["no server is named ${go_quote(s.server)}; name an [mcp-servers.<name>] of the file"]))
+    }
+    if s.headers.is_some() {
+        v.add("${s.field}.headers", RULE_MCP_STEP_SERVER, server_texts(["headers go on the server the step names, not on the step"]))
+    }
+    if s.env.is_some() {
+        v.add("${s.field}.env", RULE_MCP_STEP_SERVER, server_texts(["env goes with command; a server of the file is reached at its url"]))
+    }
 }
 
-/// Adds mcp-servers-unused for each server no step names. Batch B5 fills it.
+/// Adds mcp-servers-unused for each server no mcp step of the file names.
 fn Validator.unused_servers(mut v: Validator, mut f: File) {
+    let named: Set<str> = Set.new()
+    for s in f.steps {
+        if s.kind == KIND_MCP {
+            let _ = named.insert(s.server.clone())
+        }
+    }
+    for name in sorted_keys(f.mcp_servers) {
+        if !named.contains(name) {
+            v.add("mcp-servers.${looprail.spec.tmpl.quote_name(name)}", RULE_MCP_SERVERS_UNUSED, server_texts([name.clone()]))
+        }
+    }
 }

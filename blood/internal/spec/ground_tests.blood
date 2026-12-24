@@ -38,8 +38,6 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
             // B4's state checks each state entry's description with
             // Validator.description.
             "description-required",
-            // It checks the outputs B5's Question.outputs gives.
-            "question-output-name",
         ]),
         // B4, references and the state.
         ("B4", [
@@ -116,50 +114,13 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
             "shell-backslash",
             "shell-dollar",
         ]),
-        // B5, agents, decision models and MCP servers.
+        // B5, agents, decision models and MCP servers. The rules left are
+        // raised only by hooks other batches call: step_server from B4's
+        // request, and child_agents and child_decision_models from B8's
+        // load_runs.
         ("B5", [
-            "agent-field-removed",
-            "agent-lifetime-on-step",
-            "agent-name-missing",
-            "agent-name-required",
-            "agents-lifetime-required",
-            "agents-llm-empty",
-            "agents-name",
             "agents-redefine",
-            "agents-unused",
-            "command-empty-arg",
-            "command-required",
-            "harnesses-command",
-            "harnesses-name",
-            "lifetime-cwd-env",
-            "llm-claude-family",
-            "llm-config-value",
-            "llm-field-removed",
-            "llm-harness",
-            "llm-provider",
-            "llm-provider-removed",
-            "decision-endpoint",
-            "decision-model-name-missing",
-            "decision-model-name-required",
-            "decision-models-agent-name",
-            "decision-models-llm-empty",
-            "decision-models-llm-model",
-            "decision-models-llm-provider",
-            "decision-models-name",
             "decision-models-redefine",
-            "decision-models-unused",
-            "decision-providers-auth-env",
-            "decision-providers-endpoint-required",
-            "decision-providers-format",
-            "decision-providers-name",
-            "decision-providers-unused",
-            "questions-provider-cap",
-            "mcp-servers-auth",
-            "mcp-servers-auth-header",
-            "mcp-servers-name",
-            "mcp-servers-refs",
-            "mcp-servers-table",
-            "mcp-servers-unused",
             "mcp-step-server",
         ]),
         // B6, human and wait steps.
@@ -228,9 +189,8 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
             // f.briefs holds the operator's brief, and B4's refs reads the
             // steps' briefs into it, as Go's refs.go does.
             "briefs",
-            // human_outputs, B6's, Question.outputs, B5's, and B8's
-            // load_runs give what a human, decision-model and looprail
-            // step's out holds.
+            // human_outputs, B6's, and B8's load_runs give what a human
+            // and looprail step's out holds.
             "steps.*.out",
             // B4's refs.go fills these, through the hooks refs and request.
             "steps.*.brief_t",
@@ -256,10 +216,6 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
         ]),
         // B5, agents, decision models and MCP servers.
         ("B5", [
-            "mcp_servers",
-            "decision_models.*.llm.*.custom",
-            "steps.*.decision_model.model",
-            "steps.*.mcp_server",
         ]),
         // B6, human and wait steps.
         ("B6", [
@@ -299,7 +255,7 @@ priv fn compared_at_least() -> Vec<(str, u64)> {
         // B4, references and the state.
         ("B4", 0),
         // B5, agents, decision models and MCP servers.
-        ("B5", 0),
+        ("B5", 470),
         // B6, human and wait steps.
         ("B6", 0),
         // B7, scripts.
@@ -570,7 +526,77 @@ priv fn jagent(a: Option<Agent>, m: Marks) -> str {
     o.done()
 }
 
-priv fn jstep(s: Step, m: Marks) -> str {
+/// A decision model, its llm rows with the provider of the file each names.
+priv fn jdecision_model(dm: DecisionModel, m: Marks) -> str {
+    let x = Obj {}
+    let rows: Vec<str> = []
+    for l in dm.llm {
+        let y = Obj {}
+        let custom = match l.custom {
+            .Some(p) => {
+                let z = Obj {}
+                z.put("auth_env", js(m.of(p.auth_env)))
+                z.put("endpoint", js(m.of(p.endpoint)))
+                z.put("format", js(m.of(p.format)))
+                z.put("name", js(m.of(p.name)))
+                z.done()
+            }
+            .None => "null",
+        }
+        y.put("custom", custom)
+        y.put("endpoint", js(m.of(l.endpoint)))
+        y.put("model", js(m.of(l.model)))
+        y.put("provider", js(m.of(l.provider)))
+        rows.push(y.done())
+    }
+    x.put("llm", jlist(rows))
+    x.put("name", js(m.of(dm.name)))
+    x.put("pin", jopt_int(dm.pin))
+    x.done()
+}
+
+/// An [mcp-servers.<name>], as Go's dump writes its exported fields.
+priv fn jserver(s: MCPServer, m: Marks) -> str {
+    let x = Obj {}
+    let auth = match s.auth {
+        .Some(a) => {
+            let y = Obj {}
+            let client = match a.client {
+                .Some(c) => {
+                    let z = Obj {}
+                    z.put("id", js(m.of(c.id)))
+                    z.put("idt", jtemplate(c.id_t, m))
+                    z.put("issuer", js(m.of(c.issuer)))
+                    z.put("secret", js(m.of(c.secret)))
+                    z.put("secret_t", jtemplate(c.secret_t, m))
+                    z.done()
+                }
+                .None => "null",
+            }
+            y.put("client", client)
+            y.put("scopes", jopt_strs(a.scopes, m))
+            y.put("type", js(m.of(a.type)))
+            y.done()
+        }
+        .None => "null",
+    }
+    x.put("auth", auth)
+    x.put("env_refs", jstrs(s.env_refs, m))
+    x.put("headers", jtext_map(s.headers, m))
+    let headers_t = Obj {}
+    for k in s.headers_t.keys_view() {
+        if s.headers_t.get_view(k) is .Some(t) {
+            headers_t.put(m.of(k), jtemplate(t.to_owned(), m))
+        }
+    }
+    x.put("headers_t", headers_t.done())
+    x.put("name", js(m.of(s.name)))
+    x.put("url", js(m.of(s.url)))
+    x.put("urlt", jtemplate(s.url_t, m))
+    x.done()
+}
+
+priv fn jstep(s: Step, f: File, m: Marks) -> str {
     let o = Obj {}
     o.put("accept", js(m.of(s.accept)))
     let codes: Vec<str> = []
@@ -591,6 +617,11 @@ priv fn jstep(s: Step, m: Marks) -> str {
     let dm = match s.decision_model {
         .Some(d) => {
             let x = Obj {}
+            let model: Option<DecisionModel> = if s.kind == KIND_DECISION_MODEL && d.name != "" { f.decision_model(d.name) } else { .None }
+            x.put("model", match model {
+                .Some(dm) => jdecision_model(dm, m),
+                .None => "null",
+            })
             x.put("name", js(m.of(d.name)))
             x.done()
         }
@@ -628,6 +659,13 @@ priv fn jstep(s: Step, m: Marks) -> str {
     o.put("looprail", js(m.of(s.looprail)))
     o.put("max_loops", jopt_int(s.max_loops))
     o.put("max_retries", jopt_int(s.max_retries))
+    let server = if s.server == "" { "null" } else {
+        match f.mcp_servers.get_cloned(s.server) {
+            .Some(srv) => jserver(srv, m),
+            .None => "null",
+        }
+    }
+    o.put("mcp_server", server)
     o.put("method", js(m.of(s.method)))
     o.put("name", js(m.of(s.name)))
     o.put("needs", jstrs(s.needs, m))
@@ -716,22 +754,17 @@ priv fn file_json(f: File, m: Marks) -> str {
     let models = Obj {}
     for k in f.decision_models.keys_view() {
         if f.decision_models.get_view(k) is .Some(dm) {
-            let x = Obj {}
-            let rows: Vec<str> = []
-            for l in dm.llm {
-                let y = Obj {}
-                y.put("endpoint", js(m.of(l.endpoint)))
-                y.put("model", js(m.of(l.model)))
-                y.put("provider", js(m.of(l.provider)))
-                rows.push(y.done())
-            }
-            x.put("llm", jlist(rows))
-            x.put("name", js(m.of(dm.name)))
-            x.put("pin", jopt_int(dm.pin))
-            models.put(m.of(k), x.done())
+            models.put(m.of(k), jdecision_model(dm.to_owned(), m))
         }
     }
     o.put("decision_models", models.done())
+    let servers = Obj {}
+    for k in f.mcp_servers.keys_view() {
+        if f.mcp_servers.get_view(k) is .Some(srv) {
+            servers.put(m.of(k), jserver(srv.to_owned(), m))
+        }
+    }
+    o.put("mcp_servers", servers.done())
     let providers = Obj {}
     for k in f.decision_providers.keys_view() {
         if f.decision_providers.get_view(k) is .Some(p) {
@@ -856,7 +889,7 @@ priv fn file_json(f: File, m: Marks) -> str {
     o.put("static", jlist(static))
     let steps: Vec<str> = []
     for s in f.steps {
-        steps.push(jstep(s, m))
+        steps.push(jstep(s, f, m))
     }
     o.put("steps", jlist(steps))
     o.done()

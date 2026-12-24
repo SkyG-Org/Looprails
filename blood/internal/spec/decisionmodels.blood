@@ -1,10 +1,78 @@
 namespace looprail.spec
 
-// Batch B5 fills this file: Go's decisionmodels.go, the decision models,
-// their providers and the outputs of a question.
+// Go's decisionmodels.go: the decision models, their providers and the
+// outputs of a question. The helpers on File after step_decision_model are
+// those load_runs, of runs.blood, checks the looprails a file runs with.
+//
+// An endpoint and an issuer are read with Blood's std.url, where Go reads
+// them with net/url, and keep strict_url's own rules on top, so that none is
+// taken that Go refuses. "Where Blood differs from Go" in
+// docs/contributing/blood-spec.md lists what Go takes and Blood refuses.
 
 /// What the typesafe preset was called before spec 1.1.0.
 pub const RENAMED_PROVIDER: str = "jev"
+
+/// The texts as the arguments of a rule's format.
+priv fn model_texts(items: Vec<str>) -> Vec<looprail.spec.rules.Arg> {
+    let out: Vec<looprail.spec.rules.Arg> = []
+    for s in items {
+        out.push(.Text(s.clone()))
+    }
+    out
+}
+
+/// Checks [decision-providers] and [decision-models], each table by its
+/// name, sorted, and gives each llm row that names a provider of the file a
+/// copy of it. A named agent that shares its name with a decision model of
+/// a looprail that runs the file breaks decision-models-agent-name too.
+fn Validator.decision_models(mut v: Validator, mut f: File) {
+    v.decision_providers(f)
+    for name in sorted_keys(f.decision_models) {
+        let .Some(view_m) = f.decision_models.get_view(name) else { continue }
+        let m = view_m.to_owned()
+        let field = "decision-models.${looprail.spec.tmpl.quote_name(name)}"
+        if bad_name(name) {
+            v.add0(field, RULE_DECISION_MODELS_NAME)
+        }
+        if f.named_agent(name).is_some() {
+            v.add(field, RULE_DECISION_MODELS_AGENT, model_texts([name.clone()]))
+        }
+        if m.llm.is_empty() {
+            v.add0("$field.llm", RULE_DECISION_MODELS_LLM_EMPTY)
+        }
+        for i in 0..m.llm.len() {
+            let row = m.llm[i].clone()
+            v.decision_llm(mut f, "$field.llm[$i]", mut row)
+            m.llm[i] = row
+        }
+        f.decision_models.insert(name.clone(), m)
+    }
+    for name in sorted_keys(f.named_agents) {
+        if !f.decision_models.contains(name) && f.inherited.models.contains(name) {
+            v.add("agents.${looprail.spec.tmpl.quote_name(name)}", RULE_DECISION_MODELS_AGENT, model_texts([name.clone()]))
+        }
+    }
+    v.unused_decision_providers(f)
+}
+
+/// Checks one llm row of a decision model at field, and gives it the
+/// provider of the file it names.
+priv fn Validator.decision_llm(mut v: Validator, mut f: File, field: str, mut l: DecisionLLM) {
+    let custom: Option<DecisionProvider> = if l.provider == "" { .None } else { f.decision_providers.get_cloned(l.provider) }
+    if providers().contains(l.provider) {
+    } else if custom.is_some() {
+        l.custom = custom
+        let _ = f.named_providers.insert(l.provider.clone())
+    } else {
+        v.add("$field.provider", RULE_DECISION_MODELS_PROVIDER, model_texts([provider_problem(l.provider)]))
+    }
+    if trim_space(l.model) == "" {
+        v.add0("$field.model", RULE_DECISION_MODELS_MODEL)
+    }
+    if l.endpoint != "" {
+        v.decision_endpoint("$field.endpoint", l.endpoint)
+    }
+}
 
 /// What is wrong with the provider of a decision model's llm row, or of a
 /// decision-model limit, that is not one, Go's providerProblem. limits.blood
@@ -14,12 +82,259 @@ pub fn provider_problem(provider: str) -> str {
     if provider == "" {
         return "is required; use one of $known"
     }
-    let quoted = toml.encode_json(toml.Value.Str(provider.clone()), false)
+    let quoted = go_quote(provider)
     if provider == RENAMED_PROVIDER {
-        let first = toml.encode_json(toml.Value.Str(providers()[0].clone()), false)
-        return "$quoted is $first since spec 1.1.0 (LRP-0036), as the migration guide to 1.1.0 says; or use one of $known"
+        return "$quoted is ${go_quote(providers()[0])} since spec 1.1.0 (LRP-0036), as the migration guide to 1.1.0 says; or use one of $known"
     }
     "$quoted is not a provider; use one of $known"
+}
+
+/// Tells whether b is a hex digit.
+priv fn url_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// The URL std.url, a WHATWG reader, reads text as, when text keeps
+/// looprail's own rules of a URL with a host, which std.url does not ask: it
+/// holds no space, control byte or backslash; each % starts an escape of two
+/// hex digits; its scheme is followed by //; its host, after any user and
+/// before any port of digits, is a name of ASCII letters, digits, -, ., _ and
+/// ~, or an IPv6 address in brackets; and std.url reads that name as it is
+/// written, in lower case, as it does not 127.1 or 0x7f.0.0.1. Go's net/url
+/// refuses every text std.url and these rules refuse but a few, which
+/// docs/contributing/blood-spec.md lists. It is .None otherwise.
+fn strict_url(text: str) -> Option<std.url.Url> {
+    let n = text.len()
+    for i in 0..n {
+        let b = text.byte(i)
+        if b <= ' ' || b == 127 || b == '\\' {
+            return .None
+        }
+        if b == '%' && !(i + 2 < n && url_hex(text.byte(i + 1)) && url_hex(text.byte(i + 2))) {
+            return .None
+        }
+    }
+    let colon = text.find(":") ?? return .None
+    if !(colon + 2 < n && text.byte(colon + 1) == '/' && text.byte(colon + 2) == '/') {
+        return .None
+    }
+    let start = colon + 3
+    let end = start
+    while end < n && text.byte(end) != '/' && text.byte(end) != '?' && text.byte(end) != '#' {
+        end += 1
+    }
+    let host = start
+    for i in start..end {
+        if text.byte(i) == '@' {
+            host = i + 1
+        }
+    }
+    let i = host
+    let bracket = i < end && text.byte(i) == '['
+    if bracket {
+        i += 1
+        while i < end && (url_hex(text.byte(i)) || text.byte(i) == ':' || text.byte(i) == '.') {
+            i += 1
+        }
+        if i == host + 1 || i >= end || text.byte(i) != ']' {
+            return .None
+        }
+        i += 1
+    } else {
+        while i < end {
+            let b = text.byte(i)
+            let name = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~'
+            if !name {
+                break
+            }
+            i += 1
+        }
+        if i == host {
+            return .None
+        }
+    }
+    let written = std.text.lower(text[host..i])
+    if i < end {
+        if text.byte(i) != ':' {
+            return .None
+        }
+        i += 1
+        while i < end {
+            let b = text.byte(i)
+            if b < '0' || b > '9' {
+                return .None
+            }
+            i += 1
+        }
+    }
+    let parsed = try std.url.parse(text)
+    let .Ok(u) = parsed else { return .None }
+    if !bracket && u.host != written {
+        return .None
+    }
+    .Some(u)
+}
+
+/// Tells whether text reads as an http or https URL with a host, as
+/// decision-endpoint asks of an endpoint: strict_url reads it.
+fn http_url(text: str) -> bool {
+    let .Some(u) = strict_url(text) else { return false }
+    (u.scheme == "http" || u.scheme == "https") && u.host != ""
+}
+
+/// A URL as a message shows it: the password of any user before its host is
+/// written xxxxx, as Go's url.URL.Redacted writes it, so that no message
+/// holds it. Go's messages show the URL as it is, but take some URLs these
+/// rules refuse.
+fn url_shown(text: str) -> str {
+    let n = text.len()
+    let colon = text.find(":") ?? return text.clone()
+    let start = colon + 1
+    while start < n && (text.byte(start) == '/' || text.byte(start) == '\\') {
+        start += 1
+    }
+    let end = start
+    while end < n && text.byte(end) != '/' && text.byte(end) != '\\' && text.byte(end) != '?' && text.byte(end) != '#' {
+        end += 1
+    }
+    let at = start
+    for i in start..end {
+        if text.byte(i) == '@' {
+            at = i
+        }
+    }
+    // Without an @ there is no user, and at stays at start.
+    for i in start..at {
+        if text.byte(i) == ':' {
+            return "${text[0..i + 1]}xxxxx${text[at..n]}"
+        }
+    }
+    text.clone()
+}
+
+/// Adds decision-endpoint at field unless endpoint is an http or https URL
+/// with a host.
+priv fn Validator.decision_endpoint(mut v: Validator, field: str, endpoint: str) {
+    if !http_url(endpoint) {
+        v.add(field, RULE_DECISION_ENDPOINT, model_texts([url_shown(endpoint)]))
+    }
+}
+
+/// Checks [decision-providers], each table by its name, sorted.
+priv fn Validator.decision_providers(mut v: Validator, f: File) {
+    let formats = std.text.join(decision_formats(), ", ")
+    for name in sorted_keys(f.decision_providers) {
+        let .Some(view_p) = f.decision_providers.get_view(name) else { continue }
+        let p = view_p.to_owned()
+        let field = "decision-providers.${looprail.spec.tmpl.quote_name(name)}"
+        if bad_name(name) {
+            v.add(field, RULE_DECISION_PROVIDERS_NAME, model_texts(["a decision provider's name must not be empty or hold \", { or }"]))
+        } else if providers().contains(name) {
+            v.add(field, RULE_DECISION_PROVIDERS_NAME, model_texts(["${go_quote(name)} is a preset; give the decision provider another name"]))
+        }
+        if p.format == "" {
+            v.add("$field.format", RULE_DECISION_PROVIDERS_FORMAT, model_texts(["is required; use one of $formats"]))
+        } else if !decision_formats().contains(p.format) {
+            v.add("$field.format", RULE_DECISION_PROVIDERS_FORMAT, model_texts(["${go_quote(p.format)} is not a format; use one of $formats"]))
+        }
+        if p.endpoint == "" {
+            v.add0("$field.endpoint", RULE_DECISION_PROVIDERS_ENDPOINT)
+        } else {
+            v.decision_endpoint("$field.endpoint", p.endpoint)
+        }
+        if p.auth_env != "" && !env_name(p.auth_env) {
+            v.add("$field.auth_env", RULE_DECISION_PROVIDERS_AUTH_ENV, model_texts([p.auth_env.clone()]))
+        }
+    }
+}
+
+/// Adds decision-providers-unused for each provider of the file no llm row
+/// names.
+priv fn Validator.unused_decision_providers(mut v: Validator, f: File) {
+    for name in sorted_keys(f.decision_providers) {
+        if !f.named_providers.contains(name) && !providers().contains(name) {
+            v.add("decision-providers.${looprail.spec.tmpl.quote_name(name)}", RULE_DECISION_PROVIDERS_UNUSED, model_texts([name.clone()]))
+        }
+    }
+}
+
+/// Checks step i's questions against the caps of the provider of every llm
+/// row its decision model may fall over to. It reads the decision model the
+/// step names, as Validator.step_decision_model finds it.
+fn Validator.question_caps(mut v: Validator, mut f: File, i: u64) {
+    let s = f.steps[i].clone()
+    if s.kind != KIND_DECISION_MODEL {
+        return
+    }
+    let .Some(d) = s.decision_model else { return }
+    if d.name == "" {
+        return
+    }
+    let .Some(m) = f.decision_model(d.name) else { return }
+    let questions = s.questions.clone() ?? Map.new<str, Question>()
+    let seen: Set<str> = Set.new()
+    for l in m.llm {
+        let .Some(b) = l.backend() else { continue }
+        if seen.contains(l.provider) {
+            continue
+        }
+        let _ = seen.insert(l.provider.clone())
+        if b.max_questions > 0 && questions.len() > b.max_questions {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(l.provider.clone()), .Int(b.max_questions.to_i64()), .Text("questions"), .Int(questions.len().to_i64())]
+            v.add("${s.field}.questions", RULE_QUESTIONS_CAP, args)
+        }
+        if b.max_choices == 0 {
+            continue
+        }
+        for name in sorted_keys(questions) {
+            let .Some(q) = questions.get_view(name) else { continue }
+            let n = match q.to_owned().criteria {
+                .Some(c) => c.len(),
+                .None => 0,
+            }
+            if n > b.max_choices {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text(l.provider.clone()), .Int(b.max_choices.to_i64()), .Text("criteria"), .Int(n.to_i64())]
+                v.add("${s.field}.questions.${looprail.spec.tmpl.quote_name(name)}.criteria", RULE_QUESTIONS_CAP, args)
+            }
+        }
+    }
+}
+
+/// Where the row's requests go and how: its preset, or its
+/// [decision-providers.<name>], with the row's endpoint in place of the URL.
+/// It is .None for a row whose provider is neither.
+pub fn DecisionLLM.backend(l: DecisionLLM) -> Option<looprail.systemone.Backend> {
+    let found = looprail.systemone.lookup(l.provider)
+    let b = match l.custom {
+        .Some(c) => looprail.systemone.Backend { endpoint: c.endpoint.clone(), auth_env: c.auth_env.clone(), format: c.format.clone() },
+        .None => {
+            let .Some(preset) = found else { return .None }
+            preset
+        }
+    }
+    if l.endpoint != "" {
+        b.endpoint = l.endpoint.clone()
+    }
+    .Some(b)
+}
+
+/// Finds the decision model step i names, and records that the step uses it.
+/// The step's model is File.decision_model of its name.
+fn Validator.step_decision_model(mut v: Validator, mut f: File, i: u64) {
+    let s = f.steps[i].clone()
+    if s.kind != KIND_DECISION_MODEL {
+        return
+    }
+    let .Some(d) = s.decision_model else { return }
+    let field = "${s.field}.decision-model.name"
+    if d.name == "" {
+        v.add0(field, RULE_DECISION_MODEL_NAME)
+        return
+    }
+    let _ = f.named_models.insert(d.name.clone())
+    if f.decision_model(d.name).is_none() {
+        v.add(field, RULE_DECISION_MODEL_MISSING, model_texts([d.name.clone()]))
+    }
 }
 
 /// What is wrong with a key of a step's decision-model other than name, Go's
@@ -31,22 +346,165 @@ pub fn step_decision_model_field(key: str) -> str {
     "a step's decision-model has only name"
 }
 
+/// The decision models a looprail this one runs may name: those it
+/// inherited, and its own in their place. load_runs passes them on.
+pub fn File.passed_decision_models(f: File) -> Map<str, DecisionModel> {
+    let out = f.inherited.models.clone()
+    for k in f.decision_models.keys_view() {
+        if f.decision_models.get_view(k) is .Some(m) {
+            out.insert(k.clone(), m.to_owned())
+        }
+    }
+    out
+}
+
+/// Checks the decision models of child, the looprail step s runs, against
+/// this file's: each it defines with other llm rows breaks
+/// decision-models-redefine.
+pub fn File.child_decision_models(f: File, s: Step, child: File) -> Vec<FieldError> {
+    let errs: Vec<FieldError> = []
+    for name in sorted_keys(child.decision_models) {
+        let .Some(theirs) = child.decision_models.get_view(name) else { continue }
+        if f.decision_model(name) is .Some(m) {
+            if m.llm != theirs.to_owned().llm {
+                errs.push(at("${s.field}.looprail", RULE_MODELS_REDEFINE, model_texts(["${s.looprail}", name.clone()])))
+            }
+        }
+    }
+    errs
+}
+
+/// Every decision model the steps of the file, and of the looprails it runs,
+/// name. It walks the looprails with a stack of its own.
+pub fn File.decision_model_names(f: File) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let stack: Vec<File> = [f.clone()]
+    while !stack.is_empty() {
+        let g = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        for name in g.named_models.items_view() {
+            let _ = out.insert(name.clone())
+        }
+        for s in g.steps {
+            if s.child is .Some(c) {
+                stack.push(c.get().clone())
+            }
+        }
+    }
+    out
+}
+
+/// The decision-models-unused errors of the file: each decision model used
+/// does not hold.
+pub fn File.unused_decision_models(f: File, used: Set<str>) -> Vec<FieldError> {
+    let errs: Vec<FieldError> = []
+    for name in sorted_keys(f.decision_models) {
+        if !used.contains(name) {
+            errs.push(at("decision-models.${looprail.spec.tmpl.quote_name(name)}", RULE_DECISION_MODELS_UNUSED, model_texts([name.clone()])))
+        }
+    }
+    errs
+}
+
+/// Tells whether the question sets <q>_probabilities.
+pub fn Question.has_probabilities(q: Question) -> bool {
+    q.probabilities == .Some(true)
+}
+
 /// The outputs the question named name sets: the one of its name, and for a
 /// choice or a score its confidence and, when it asks for them, its
-/// probabilities. steps.blood reads it. Batch B5 fills it.
+/// probabilities. steps.blood reads it.
 pub fn Question.outputs(q: Question, name: str) -> Map<str, Declaration> {
-    Map.new<str, Declaration>()
+    let out = Map.new<str, Declaration>()
+    out.insert(name.clone(), q.decl())
+    if q.type == QUESTION_YES_NO {
+        return out
+    }
+    out.insert("$name$CONFIDENCE_SUFFIX", question_unit_decl())
+    if q.has_probabilities() {
+        let table = Map.new<str, looprail.spec.schema.Value>()
+        table.insert("items", .Object(q.probability_items()))
+        table.insert("type", .Str("array"))
+        out.insert("$name$PROBABILITIES_SUFFIX", schema_decl(table))
+    }
+    out
 }
 
-/// Checks [decision-models] and [decision-providers]. Batch B5 fills it.
-fn Validator.decision_models(mut v: Validator, mut f: File) {
+/// The declaration of the output of the question's own name.
+priv fn Question.decl(q: Question) -> Declaration {
+    if q.type == QUESTION_CHOICE {
+        return schema_decl(q.choice_schema())
+    }
+    if q.type == QUESTION_SCORE {
+        return schema_decl(q.score_schema("number"))
+    }
+    question_unit_decl()
 }
 
-/// Checks step i's questions against the providers of its decision model.
-/// Batch B5 fills it.
-fn Validator.question_caps(mut v: Validator, mut f: File, i: u64) {
+/// The schema of an item of <q>_probabilities.
+priv fn Question.probability_items(q: Question) -> Map<str, looprail.spec.schema.Value> {
+    let score = q.type == QUESTION_SCORE
+    let first = if score { "level" } else { "value" }
+    let first_schema = if score { q.score_schema("integer") } else { q.choice_schema() }
+    let properties = Map.new<str, looprail.spec.schema.Value>()
+    if score {
+        properties.insert(first.clone(), .Object(first_schema))
+        properties.insert("probability", .Object(question_unit_schema()))
+    } else {
+        properties.insert("probability", .Object(question_unit_schema()))
+        properties.insert(first.clone(), .Object(first_schema))
+    }
+    let required: Vec<looprail.spec.schema.Value> = [.Str(first.clone()), .Str("probability")]
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    out.insert("properties", .Object(properties))
+    out.insert("required", .List(required))
+    out.insert("type", .Str("object"))
+    out
 }
 
-/// Checks step i's decision-model. Batch B5 fills it.
-fn Validator.step_decision_model(mut v: Validator, mut f: File, i: u64) {
+/// The schema of a choice's answer: one of its criteria, by name.
+priv fn Question.choice_schema(q: Question) -> Map<str, looprail.spec.schema.Value> {
+    let names = sorted_keys(q.criteria.clone() ?? Map.new<str, str>())
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    if names.is_empty() {
+        // A choice with no criteria fails to load; it has no values to list.
+        out.insert("type", .Str("string"))
+        return out
+    }
+    let values: Vec<looprail.spec.schema.Value> = []
+    for n in names {
+        values.push(.Str(n.clone()))
+    }
+    out.insert("enum", .List(values))
+    out.insert("type", .Str("string"))
+    out
+}
+
+/// The schema of a score's answer, a level by its index, of JSON Schema type
+/// typ.
+priv fn Question.score_schema(q: Question, typ: str) -> Map<str, looprail.spec.schema.Value> {
+    let levels = match q.levels {
+        .Some(l) => l.len().to_i64(),
+        .None => 0,
+    }
+    let top = if levels > 1 { levels - 1 } else { 0 }
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    out.insert("maximum", .Int(top))
+    out.insert("minimum", .Int(0))
+    out.insert("type", .Str(typ.clone()))
+    out
+}
+
+/// The schema of a number from 0 to 1.
+priv fn question_unit_schema() -> Map<str, looprail.spec.schema.Value> {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    out.insert("maximum", .Int(1))
+    out.insert("minimum", .Int(0))
+    out.insert("type", .Str("number"))
+    out
+}
+
+/// The declaration of a number from 0 to 1, a confidence.
+priv fn question_unit_decl() -> Declaration {
+    schema_decl(question_unit_schema())
 }
