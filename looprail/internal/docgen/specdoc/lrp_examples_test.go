@@ -601,3 +601,55 @@ func TestLRP0044ExamplesLoad(t *testing.T) {
 		})
 	}
 }
+
+// LRP-0050's file loads as written, and so do its JSON step and its step
+// pair put in place of its step, while the step that sets both fails.
+func TestLRP0050ExamplesLoad(t *testing.T) {
+	var files []string
+	var jsonStep string
+	for _, p := range embeddedLRPs(t).Proposals() {
+		if p.Number != 50 {
+			continue
+		}
+		// Its files declare their values as spec 1.0.0 does, so they are
+		// read as written, moved only to the spec this looprail reads.
+		for _, m := range tomlBlockRe.FindAllStringSubmatch(p.Body, -1) {
+			files = append(files, atCurrentSpec(m[1]))
+		}
+		if m := regexp.MustCompile("(?s)```json\n(.*?)```").FindStringSubmatch(p.Body); m != nil {
+			jsonStep = m[1]
+		}
+	}
+	if len(files) != 3 || jsonStep == "" {
+		t.Fatalf("LRP-0050 has %d TOML examples and JSON %q, want the file, the pair, the step that sets both and the JSON step", len(files), jsonStep)
+	}
+	file, pair, both := files[0], files[1], files[2]
+	head, step, ok := strings.Cut(file, "[[step.code]]")
+	if !ok {
+		t.Fatal("the file has no step code")
+	}
+	_, outputs, _ := strings.Cut(step, "[step.code.outputs]")
+	asJSON := `{
+  "metadata": { "name": "Fix", "description": "Fixes one issue.", "spec_version": "` + spec.Version + `" },
+  "inputs": { "static": { "issue": { "description": "The issue to fix.", "schema": { "type": "integer", "minimum": 1 } } } },
+  "agents": { "coder": { "lifetime": "step", "llm": [{ "provider": "claude" }] } },
+  "step": { "code": ` + jsonStep + ` }
+}
+`
+	code := map[string]string{"briefs/code.md": "Fix issue {{ inputs.issue }}.\n"}
+	got, err := checkExamples([]example{
+		{Name: "file", TOML: "\n" + file},
+		{Name: "json", TOML: "\n" + asJSON, JSON: true},
+		{Name: "pair", TOML: "\n" + head + strings.TrimPrefix(pair, "\n"), Files: code},
+		{
+			Name: "both", TOML: "\n" + head + strings.TrimPrefix(both, "\n") + "\n[step.code.outputs]" + outputs, Files: code,
+			Rule: "brief-source", Err: "step.code.brief_text: an agent step sets brief or brief_text, not both",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Errorf("failures %v, want the step that sets both", got)
+	}
+}

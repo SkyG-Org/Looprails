@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
@@ -140,5 +141,82 @@ func TestForceNeedsContinue(t *testing.T) {
 	var stderr bytes.Buffer
 	if _, err := parseRunArgs([]string{"--force", "wf.toml"}, &stderr); err == nil || !strings.Contains(err.Error(), "--force goes with --continue") {
 		t.Errorf("err %v", err)
+	}
+}
+
+// mixedBriefLooprail is briefLooprail with a second agent step, note, whose
+// brief is inline (LRP-0050): wf and the brief file, its checkpoint path.
+func mixedBriefLooprail(t *testing.T) (wf, brief string) {
+	t.Helper()
+	wf, brief = briefLooprail(t)
+	b, err := os.ReadFile(wf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(b), `spec_version = "1.0.0"`, `spec_version = "`+spec.Version+`"`, 1) + `
+[[step.note]]
+kind = "agent"
+description = "Notes the change."
+needs = ["code"]
+agent = { name = "coder" }
+brief_text = """
+Note the change in {{ inputs.work }}.
+Say it in one line.
+"""
+
+[step.note.outputs]
+message = { description = "The message.", schema = { type = "string" } }
+`
+	writeBrief(t, wf, text)
+	return wf, brief
+}
+
+// A run whose steps give their briefs both ways continues when neither
+// changed, its checkpoint naming only the brief file.
+func TestContinueWithFileAndInlineBriefs(t *testing.T) {
+	wf, brief := mixedBriefLooprail(t)
+	sp := stopFileMidway(t, wf)
+	c, err := rundir.ReadCheckpoint(sp.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Briefs) != 1 || c.Briefs[brief] == "" {
+		t.Errorf("the checkpoint's briefs %v, want only %s", c.Briefs, brief)
+	}
+
+	s := start(t, nil, "run", "--std", "--continue", "--dir", sp.dir, sp.wf, sp.inputs)
+	wantContinued(t, s, sp.work)
+	if steps := s.steps(); steps["note"] != "passed" {
+		t.Errorf("steps %v", steps)
+	}
+}
+
+// Editing a step's brief_text changes the looprail file, so the run is
+// refused as one whose file changed; editing the brief file of the other
+// step is refused naming that brief.
+func TestContinueRefusedWhenEitherBriefChanged(t *testing.T) {
+	wf, brief := mixedBriefLooprail(t)
+	sp := stopFileMidway(t, wf)
+	b, err := os.ReadFile(wf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	writeBrief(t, wf, strings.Replace(text, "Say it in one line.", "Say it in two lines.", 1))
+	s := start(t, nil, "run", "--std", "--continue", "--dir", sp.dir, sp.wf, sp.inputs)
+	wantRefused(t, s, "the looprail file changed since the checkpoint")
+	if strings.Contains(s.stderr.String(), "the brief ") {
+		t.Errorf("an inline brief's change named a brief file: %s", s.stderr)
+	}
+
+	writeBrief(t, wf, text)
+	writeBrief(t, brief, "Change it differently.\n")
+	s = start(t, nil, "run", "--std", "--continue", "--dir", sp.dir, sp.wf, sp.inputs)
+	wantRefused(t, s, fmt.Sprintf("the brief %s changed since the checkpoint", brief))
+	if strings.Contains(s.stderr.String(), "looprail file changed") {
+		t.Errorf("a brief file's change named the looprail file: %s", s.stderr)
+	}
+	if got := readLog(t, filepath.Join(sp.work, "log")); got != "a\n" {
+		t.Errorf("log %q", got)
 	}
 }

@@ -198,12 +198,12 @@ A checkpoint is the run's record of what finished. An interrupted run continues 
 
 - the looprail's hash and `spec_version`,
 - the hashes and spec versions of the files it runs,
-- the hashes of the [briefs](glossary.md#brief) it reads,
+- the hashes of the [brief](glossary.md#brief) files it reads; a step's `brief_text` is part of the looprail's hash instead,
 - the [static inputs](glossary.md#static-input),
 - what finished in each step,
 - the run's [state](glossary.md#run-state), as its last change left it. A shell command's changes are saved in the same write as the record that it exited 0, so `--continue` never runs it again on the state it changed.
 
-A brief is hashed by its absolute path with its symlinks resolved, so a project opened through a symlink continues from either path. A checkpoint an older looprail saved through the symlink still loads. A changed hash refuses `--continue`, naming each: `the brief <path> changed since the checkpoint`. A checkpoint from before briefs were hashed is refused: `the checkpoint was saved by an older looprail that did not record briefs, so use --fresh`.
+A brief is hashed by its absolute path with its symlinks resolved, so a project opened through a symlink continues from either path. A checkpoint an older looprail saved through the symlink still loads. A changed hash refuses `--continue`, naming each: `the brief <path> changed since the checkpoint`. A checkpoint from before briefs were hashed is refused: `the checkpoint was saved by an older looprail that did not record briefs, so use --fresh`. A changed `brief_text` changes the looprail, so it refuses `--continue` as `the looprail file changed since the checkpoint`.
 
 | Flag of `run` | What it does |
 | ------------- | ------------ |

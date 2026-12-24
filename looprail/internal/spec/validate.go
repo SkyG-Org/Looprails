@@ -116,8 +116,8 @@ func (v *validator) names() {
 var KindFields = map[string][]string{
 	KindShell:         {"run"},
 	KindShellGate:     {"run", "accept_exit"},
-	KindAgent:         {"agent", "brief"},
-	KindAgentGate:     {"agent", "brief", "accept"},
+	KindAgent:         {"agent"},
+	KindAgentGate:     {"agent", "accept"},
 	KindDecisionModel: {"decision-model", "state", "questions"},
 	KindHuman:         {"ask"},
 	KindAPI:           {"url"},
@@ -133,8 +133,8 @@ var KindFields = map[string][]string{
 var KindOptional = map[string][]string{
 	KindShell:      AttemptFields,
 	KindShellGate:  AttemptFields,
-	KindAgent:      {"env", "idle_limit"},
-	KindAgentGate:  {"env", "idle_limit"},
+	KindAgent:      {"brief", "brief_text", "env", "idle_limit"},
+	KindAgentGate:  {"brief", "brief_text", "env", "idle_limit"},
 	KindAPI:        append([]string{"method", "headers", "body"}, AttemptFields...),
 	KindMCP:        {"url", "headers", "command", "server", "env", "arguments"},
 	KindLooprail:   {"override"},
@@ -143,6 +143,17 @@ var KindOptional = map[string][]string{
 	KindScript:     append([]string{"script", "file", "input"}, AttemptFields...),
 	KindScriptGate: append([]string{"script", "file", "input"}, AttemptFields...),
 }
+
+// KindOneOf lists, for a kind, the fields of which it needs exactly one,
+// besides KindFields. Each is also in KindOptional.
+var KindOneOf = map[string][]string{
+	KindAgent:     BriefFields,
+	KindAgentGate: BriefFields,
+}
+
+// BriefFields are the two ways an agent or agent-gate step gives its brief:
+// the path of a file, or its text (LRP-0050).
+var BriefFields = []string{"brief", "brief_text"}
 
 // CommonFields are the fields every kind may set, besides kind,
 // description, needs, for_each and state_update, unless KindDenies names
@@ -193,6 +204,7 @@ func setFields(s *Step) []string {
 		{"agent", s.Agent != nil},
 		{"env", s.Env != nil},
 		{"brief", s.Brief != ""},
+		{"brief_text", s.InlineBrief != nil},
 		{"accept", s.Accept != ""},
 		{"idle_limit", s.IdleLimit != ""},
 		{"decision-model", s.DecisionModel != nil},
@@ -284,6 +296,9 @@ func (v *validator) step(s *Step) {
 	}
 	if s.RunsScript() {
 		v.script(s)
+	}
+	if isAgent(s) {
+		v.briefSource(s)
 	}
 	for _, f := range set {
 		if f == "provider" && s.Kind == KindDecisionModel {
@@ -512,6 +527,23 @@ func outputs(s *Step) map[string]*Declaration {
 		out[name] = typeDecl(typ)
 	}
 	return out
+}
+
+// briefSource checks that an agent or agent-gate step sets exactly one of
+// brief and brief_text, counting a brief written as "", and that its
+// brief_text is not blank.
+func (v *validator) briefSource(s *Step) {
+	file, inline := s.hasBrief || s.Brief != "", s.InlineBrief != nil
+	switch {
+	case !file && !inline:
+		v.add(s.Field+".brief", ruleBriefSource, article(s.Kind)+" step needs brief, the path of a file that holds its brief, or brief_text, the brief's text")
+	case file && inline:
+		v.add(s.Field+".brief_text", ruleBriefSource, article(s.Kind)+" step sets brief or brief_text, not both")
+	case file && s.Brief == "":
+		v.add(s.Field+".brief", ruleBriefSource, "is empty; give the path of a file that holds the brief, or set brief_text")
+	case inline && strings.TrimSpace(*s.InlineBrief) == "":
+		v.add(s.Field+".brief_text", ruleBriefSource, "is blank")
+	}
 }
 
 // readBrief reads the brief at path, relative to the looprail file, and

@@ -86,6 +86,34 @@ func TestBlankBriefsSayTheBriefIsEmpty(t *testing.T) {
 	}
 }
 
+// An inline brief shows its text, every line of it, with no path and no
+// word of a brief file.
+func TestAnInlineBriefShowsItsText(t *testing.T) {
+	dir := t.TempDir()
+	text := strings.Replace(briefLooprail, "1.0.0", "1.3.0", 1) + "[[step.inline]]\nkind = \"agent\"\ndescription = \"Has its brief inline.\"\nneeds = [\"real\"]\nagent = { name = \"worker\" }\nbrief_text = \"\"\"\nFirst line.\nSecond line.\n\"\"\"\n"
+	for name, body := range map[string]string{"briefs.toml": text, "empty.md": "", "blank.md": " ", "real.md": "Real.\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := spec.Load(filepath.Join(dir, "briefs.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := HTML(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(out)
+	sec := briefSection(t, page, cardID(t, page, "inline"))
+	if !strings.Contains(sec, "<pre class=\"brieftext\">First line.\nSecond line.\n</pre>") || strings.Contains(sec, `class="path"`) || strings.Contains(sec, `class="empty"`) {
+		t.Errorf("the inline brief does not show its text alone: %s", sec)
+	}
+	if sec := briefSection(t, page, cardID(t, page, "real")); !strings.Contains(sec, `<p class="path">real.md</p>`) {
+		t.Errorf("the brief file lost its path: %s", sec)
+	}
+}
+
 // cardID is the id of the step's card, read from its entry in the step list.
 func cardID(t *testing.T, page, step string) string {
 	t.Helper()

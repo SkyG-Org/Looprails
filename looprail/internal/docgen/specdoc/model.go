@@ -386,7 +386,7 @@ func codeList(items []string, last string) string {
 }
 
 // kindRules adds to the step schema what each kind needs and may not set,
-// from spec.KindFields and KindOptional. The loader reads an empty string as unset, so a
+// from spec.KindFields, KindOneOf and KindOptional. The loader reads an empty string as unset, so a
 // kind's string fields must not be empty, and another kind's may be.
 func kindRules() []any {
 	own := append(kindOwnFields(), "outputs")
@@ -416,9 +416,21 @@ func kindRules() []any {
 				props[f] = false
 			}
 		}
+		then := map[string]any{"required": fields, "properties": props}
+		if either := spec.KindOneOf[k]; len(either) > 0 {
+			var one []any
+			for _, f := range either {
+				one = append(one, map[string]any{"required": []string{f}})
+				if stepFieldKind(f) == reflect.String {
+					props[f] = map[string]any{"minLength": 1}
+				}
+			}
+			// Exactly one: at least one, and not all of them.
+			then["anyOf"], then["not"] = one, map[string]any{"required": either}
+		}
 		out = append(out, map[string]any{
 			"if":   map[string]any{"properties": map[string]any{"kind": map[string]any{"const": k}}, "required": []string{"kind"}},
-			"then": map[string]any{"required": fields, "properties": props},
+			"then": then,
 		})
 	}
 	return out

@@ -1,11 +1,24 @@
-A brief is the file that holds an agent step's prompt.
+A brief is an agent or agent-gate step's prompt. The step sets exactly one of two keys for it:
 
-- `brief` is a path relative to the looprail file.
-- It is read at load, and its references are checked like any template's.
-- A missing brief, or an unresolved reference in one, fails the file.
+- `brief` is the path of a file that holds it, relative to the looprail file.
+- `brief_text` is its text, written in the looprail file itself. It may not be blank.
 
-A brief is part of the looprail: a run whose brief changed since it stopped cannot be resumed as it was, and is refused, naming the brief.
+Either way the brief is the same:
+
+- It is a template. Its references are checked at load, by the same rules, and its text, rendered as plain text, is the prompt, its lines kept as written.
+- A missing brief file, or an unresolved reference in either, fails the file. An error in `brief_text` names `step.<name>.brief_text`.
+- The step runs the same: the same note on its outputs, the same asking again, the same failover and the same hand-over to another llm row.
+- One file may give each step's brief its own way.
+
+A brief is part of the looprail: a run whose brief changed since it stopped cannot be resumed as it was, and is refused.
+
+- A changed brief file is refused naming the brief.
+- `brief_text` reads no file, and adds no brief to the ones a resume compares. A change to it is a change to the looprail file, which is refused as one.
+
+`[operator]` takes no `brief_text`: its `brief` is a path. See [Operator](#operator).
+
+{% examples "briefs" %}
 
 {% rulesOf "briefs" %}
 
-{% lrps 16 %}
+{% lrps 16 50 %}
