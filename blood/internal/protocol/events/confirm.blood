@@ -1,0 +1,217 @@
+namespace looprail.protocol.events
+
+/// The confirm event: everything a run is about to start with, resolved,
+/// for a person to confirm or change.
+@derive(std.Json, std.Eq)
+pub struct Confirm {
+    /// Always confirm.
+    pub event: str = ""
+    /// The looprail's path, "-" for stdin.
+    @std.Json(omit_empty) pub file: str = ""
+    /// The static inputs, with the value the run would take.
+    @std.Json(omit_empty) pub inputs: Vec<ConfirmInput> = []
+    /// The named agents with more than one model.
+    @std.Json(omit_empty) pub agents: Vec<ConfirmAgent> = []
+    /// The limits that cap the run's steps.
+    @std.Json(omit_empty) pub limits: Vec<ConfirmLimit> = []
+    /// The kind limits.
+    @std.Json(omit_empty) pub kinds: Vec<ConfirmLimit> = []
+}
+
+/// An input the command line gave.
+pub const SOURCE_GIVEN: str = "given"
+/// An input that takes its default.
+pub const SOURCE_DEFAULT: str = "default"
+/// An input nothing gave and that has no default.
+pub const SOURCE_REQUIRED: str = "required"
+
+/// A cap the looprail's own [limits] sets.
+pub const LIMIT_FILE: str = "file"
+/// A cap only a looprail it runs sets.
+pub const LIMIT_NESTED: str = "nested"
+/// A cap --limit or --kind-limit sets.
+pub const LIMIT_FLAG: str = "flag"
+/// A kind limit's built-in value.
+pub const LIMIT_DEFAULT: str = "default"
+/// A key no cap holds.
+pub const LIMIT_NONE: str = "none"
+
+/// One static input of the confirm event, with the value the run would
+/// take.
+@derive(std.Json, std.Eq)
+pub struct ConfirmInput {
+    /// The input's name.
+    pub name: str = ""
+    /// What the input is for.
+    @std.Json(omit_empty) pub description: str = ""
+    /// The value an empty answer takes; None when required.
+    @std.Json(omit_empty) pub default: Option<std.json.Value> = .None
+    /// The input's JSON Schema.
+    @std.Json(omit_empty) pub schema: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// The value the run would take; None when nothing gave one.
+    @std.Json(omit_empty) pub value: Option<std.json.Value> = .None
+    /// Where value comes from: SOURCE_GIVEN, SOURCE_DEFAULT or
+    /// SOURCE_REQUIRED.
+    pub source: str = ""
+}
+
+/// The input as the inputs event shows it.
+pub fn ConfirmInput.field(c: ConfirmInput) -> Field {
+    Field { name: c.name.clone(), description: c.description.clone(), default: c.default.clone(), schema: c.schema.clone() }
+}
+
+/// A named agent with more than one model of its own, the choices of how
+/// the run uses them.
+@derive(std.Json, std.Eq)
+pub struct ConfirmAgent {
+    /// The agent's name.
+    pub name: str = ""
+    /// Each of the agent's configured models, in its order; None is Go's
+    /// nil, written null.
+    pub models: Option<Vec<str>> = .None
+    /// The index of the model the run is pinned to; None when the agent
+    /// fails over in its order.
+    @std.Json(omit_empty) pub pinned: Option<i64> = .None
+}
+
+/// One limit's cap and where it comes from.
+@derive(std.Json, std.Eq)
+pub struct ConfirmLimit {
+    /// The limit's key.
+    pub key: str = ""
+    /// The cap; None when no cap holds, as Go omits 0.
+    @std.Json(omit_empty) pub max: Option<i64> = .None
+    /// Where the cap comes from.
+    pub source: str = ""
+}
+
+/// The text of the error of a confirmation a person declined.
+pub const ERR_DECLINED: str = "cancelled at the confirmation, before any step ran"
+
+/// The text of the error of an inputs event a person declined.
+pub const ERR_INPUTS_DECLINED: str = "cancelled at its inputs, before any step ran"
+
+/// The confirm reply: a person's choice on a confirm event.
+@derive(std.Json, std.Eq)
+pub struct ConfirmReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// The choice; None is Go's nil, written null.
+    pub confirm: Option<ConfirmChoice> = .None
+}
+
+/// What a confirm reply holds.
+@derive(std.Json, std.Eq)
+pub struct ConfirmChoice {
+    /// True to start the run, false to cancel it.
+    pub start: bool = false
+    /// Values for the inputs, by name.
+    @std.Json(omit_empty) pub inputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// By agent name, the index of the model to pin the run to, or None to
+    /// use the agent's models in order.
+    @std.Json(omit_empty) pub models: Map<str, Option<i64>> = Map.new<str, Option<i64>>()
+    /// By limit key, the cap on this run.
+    @std.Json(omit_empty) pub limits: Map<str, i64> = Map.new<str, i64>()
+    /// By kind, the cap across every run.
+    @std.Json(omit_empty) pub kinds: Map<str, i64> = Map.new<str, i64>()
+}
+
+/// The field prefix of a bad input error about an agent's models.
+pub const CONFIRM_MODELS: str = "models."
+/// The field prefix of a bad input error about a limit.
+pub const CONFIRM_LIMITS: str = "limits."
+/// The field prefix of a bad input error about a kind limit.
+pub const CONFIRM_KINDS: str = "kinds."
+
+fn register_confirm(mut t: Vec<Entry>) fails { Twice } {
+    let models = Map.new<str, Option<i64>>()
+    models.insert("coder", .Some(3))
+    let limits = Map.new<str, i64>()
+    limits.insert("shell", 4)
+    register(mut t, Entry {
+        order: 8, name: "confirm", direction: DIR_EVENT,
+        summary: "Before anything runs, only for a new run a person starts with --web or the terminal UI.",
+        details: [
+            "Never with --std or --detach, for a run an MCP server starts, for one that continues from a checkpoint, or with --yes.",
+            "The run waits for the confirm reply: start true starts it, false cancels it.",
+            "A wrong value gets a bad input error, with field an input's name, or models.<agent>, limits.<key> or kinds.<kind>, and the run waits again.",
+            "It replaces the inputs event: a required input is asked for here.",
+        ],
+        example: .Confirm(Confirm {
+            event: "confirm", file: "looprail.toml",
+            inputs: [
+                ConfirmInput { name: "slug", description: "A short name for the branch.", schema: object("{\"type\":\"string\"}"), value: .Some(json("\"fix-login\"")), source: SOURCE_GIVEN },
+                ConfirmInput { name: "count", default: .Some(json("2")), schema: object("{\"type\":\"integer\",\"minimum\":1}"), value: .Some(json("2")), source: SOURCE_DEFAULT },
+            ],
+            agents: [ConfirmAgent { name: "coder", models: .Some(["claude opus-5-5", "codex gpt-5"]), pinned: .Some(3) }],
+            limits: [ConfirmLimit { key: "agent.claude-agent-acp", max: .Some(2), source: LIMIT_FILE }, ConfirmLimit { key: "shell", source: LIMIT_NONE }],
+            kinds: [ConfirmLimit { key: "agent", max: .Some(30), source: LIMIT_DEFAULT }],
+        }),
+        fields: docs_of([
+            ("event", "string", "Always confirm."),
+            ("file", "string", "The looprail's path, or - when it comes on stdin."),
+            ("inputs", "array", "One entry per static input, in the file's order, with the value the run would take."),
+            ("inputs.name", "string", "The input's name."),
+            ("inputs.description", "string", "What the input is for."),
+            ("inputs.default", "any", "The value an empty answer takes. Absent means the input is required."),
+            ("inputs.schema", "object", "The input's JSON Schema: its type and bounds."),
+            ("inputs.value", "any", "The value the run would take: the one the command line gave, else the default. Absent for a required input nothing gave."),
+            ("inputs.source", "string", "Where value comes from: given, default or required."),
+            ("agents", "array", "One entry per named agent, in name order. An agent with one model is shown, and not changed."),
+            ("agents.name", "string", "The agent's name."),
+            ("agents.models", "array of string", "The agent's configured models, each as its provider and model, in the order the agent tries them."),
+            ("agents.pinned", "integer", "The index in models of the one model the run is pinned to, which it never fails over from. Absent when the agent uses its models in order."),
+            ("limits", "array", "The limits that cap this run's steps, one per key a step counts against."),
+            ("limits.key", "string", "The limit's key: shell, script, agent.<command> or decision-model.<provider>."),
+            ("limits.max", "integer", "The cap on steps of the key running at once in this run. Absent when no cap holds."),
+            ("limits.source", "string", "Where the cap comes from: file, nested (only a looprail it runs sets it), flag or none."),
+            ("kinds", "array", "The kind limits, which cap the steps of a kind across every run of your home."),
+            ("kinds.key", "string", "The kind: agent, shell, mcp, api or script."),
+            ("kinds.max", "integer", "The cap on steps of the kind running at once across every run."),
+            ("kinds.source", "string", "Where the cap comes from: default or flag."),
+        ]),
+    })?
+    register(mut t, Entry {
+        order: 5, name: "confirm", direction: DIR_REPLY, key: "confirm",
+        summary: "Answers a confirm event: start true starts the run with the choices, false cancels it before any step.",
+        details: ["An absent input, limit or model keeps what the confirm event showed."],
+        example: .ConfirmReply(ConfirmReply { confirm: .Some(ConfirmChoice { start: true, inputs: object("{\"slug\":\"fix-login\"}"), models, limits }) }),
+        fields: docs_of([
+            ("confirm", "object", "The choice."),
+            ("confirm.start", "boolean", "True starts the run, false cancels it."),
+            ("confirm.inputs", "object", "Values for the inputs, by name."),
+            ("confirm.models", "object", "By agent name, the index of the model to pin the run to, or null to use the agent's models in order."),
+            ("confirm.limits", "object", "By limit key, the cap on this run."),
+            ("confirm.kinds", "object", "By kind, the cap across every run of your home."),
+        ]),
+    })?
+}
+
+/// Whether field names an input, an agent's models or a limit of the
+/// confirm event, as the field of a bad input error does.
+pub fn Confirm.has(c: Confirm, field: str) -> bool {
+    if field.starts_with(CONFIRM_MODELS) {
+        for a in c.agents {
+            if "$CONFIRM_MODELS${a.name}" == field { return true }
+        }
+        return false
+    }
+    if field.starts_with(CONFIRM_LIMITS) {
+        for l in c.limits {
+            if "$CONFIRM_LIMITS${l.key}" == field { return true }
+        }
+        return false
+    }
+    if field.starts_with(CONFIRM_KINDS) {
+        for l in c.kinds {
+            if "$CONFIRM_KINDS${l.key}" == field { return true }
+        }
+        return false
+    }
+    for i in c.inputs {
+        if i.name == field { return true }
+    }
+    false
+}

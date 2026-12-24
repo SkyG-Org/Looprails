@@ -1,0 +1,41 @@
+namespace looprail.protocol.events
+
+/// The signal event: the run took a signal reply, or kept it for a step
+/// that was waiting when the run stopped.
+@derive(std.Json, std.Eq)
+pub struct Signal {
+    /// Always signal.
+    pub event: str = ""
+    /// The step, or <step>[<index>], the signal named.
+    pub signal: str = ""
+    /// SIGNAL_TAKEN, SIGNAL_KEPT or SIGNAL_REPLACED.
+    pub outcome: str = ""
+    /// The id the signal reply carried.
+    @std.Json(omit_empty) pub reply: str = ""
+}
+
+/// The waiting step took the signal.
+pub const SIGNAL_TAKEN: str = "taken"
+/// The step keeps the signal until the run resumes.
+pub const SIGNAL_KEPT: str = "kept"
+/// As kept, in place of a signal kept before.
+pub const SIGNAL_REPLACED: str = "replaced"
+
+fn register_signal(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 57, name: "signal", direction: DIR_EVENT,
+        summary: "The run took a signal reply, or kept it for a step that was waiting when the run stopped.",
+        details: [
+            "taken: the waiting step took the signal, which settles it; its step event follows.",
+            "kept: the step was waiting when the run stopped, and applies the signal once the run resumes. replaced: as kept, in place of a signal kept before.",
+            "A signal the run refuses gets an error event instead: not waiting when it came before the step waits, and refused otherwise.",
+        ],
+        example: .Signal(Signal { event: "signal", signal: "deploy-ready", outcome: SIGNAL_TAKEN, reply: "r5" }),
+        fields: docs_of([
+            ("event", "string", "Always signal."),
+            ("signal", "string", "The step the signal named, or <step>[<index>] for an item of a for_each step."),
+            ("outcome", "string", "taken, kept or replaced."),
+            ("reply", "string", "The id the signal reply carried. Absent when it carried none."),
+        ]),
+    })?
+}

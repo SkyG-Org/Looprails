@@ -1,0 +1,33 @@
+namespace looprail.protocol.events
+
+/// The operator_turn event: a turn of the run's operator ended, or left the
+/// queue without starting.
+@derive(std.Json, std.Eq)
+pub struct OperatorTurn {
+    /// Always operator_turn.
+    pub event: str = ""
+    /// The turn, with how it ended.
+    pub turn: Turn = Turn {}
+}
+
+fn register_operator_turn(mut t: Vec<Entry>) fails { Twice } {
+    let fields = docs_of([
+            ("event", "string", "Always operator_turn."),
+            ("turn", "object", "The turn, as operator_work showed it, with how it ended."),
+    ])
+    turn_docs("turn").for_each(|k, d| fields.insert(k.clone(), d.clone()))
+    register(mut t, Entry {
+        order: 64, name: "operator_turn", direction: DIR_EVENT,
+        summary: "Only a run with an operator: a turn ended, or a person stopped it while it waited.",
+        details: [
+            "A run sends one first for each turn its operator folder already holds, so a continued run's history shows.",
+            "The outcome of an operator reply that asks or has the operator reflect is the operator_turn of the turn it made, whose reply is the reply's id.",
+            "The answer or the reflection is in the turn's dir, as turn.json's result.",
+        ],
+        example: .OperatorTurn(OperatorTurn { event: "operator_turn", turn: Turn {
+            id: "t4", kind: "answer", ask: "Why does the login test need a fixture?",
+            queued: EXAMPLE_SAVED, started: .Some(EXAMPLE_STARTED), ended: .Some(EXAMPLE_LATER), outcome: "done", dir: "operator/turns/4", reply: "r3",
+        } }),
+        fields,
+    })?
+}

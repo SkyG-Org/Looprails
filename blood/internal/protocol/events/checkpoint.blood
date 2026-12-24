@@ -1,0 +1,31 @@
+namespace looprail.protocol.events
+
+/// The checkpoint event: it asks whether to continue a run the folder
+/// already started.
+@derive(std.Json, std.Eq)
+pub struct Checkpoint {
+    /// Always checkpoint.
+    pub event: str = ""
+    /// The run folder.
+    pub dir: str = ""
+    /// When the checkpoint was saved, RFC 3339.
+    pub saved: str = ZERO_TIME
+    /// The steps the checkpoint marks finished; None is Go's nil, written
+    /// null.
+    pub finished: Option<Vec<str>> = .None
+}
+
+fn register_checkpoint(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 30, name: "checkpoint", direction: DIR_EVENT,
+        summary: "Before any step, when the run folder holds a checkpoint and neither --continue nor --fresh was passed.",
+        details: ["Nothing runs until the reply comes."],
+        example: .Checkpoint(Checkpoint { event: "checkpoint", dir: "/work/.tmp/agents/looprail/runs/change-ab12cd34", saved: EXAMPLE_SAVED, finished: .Some(["branch"]) }),
+        fields: docs_of([
+            ("event", "string", "Always checkpoint."),
+            ("dir", "string", "The run folder."),
+            ("saved", "string", "When the checkpoint was saved, RFC 3339."),
+            ("finished", "array of string", "The steps the checkpoint marks finished."),
+        ]),
+    })?
+}

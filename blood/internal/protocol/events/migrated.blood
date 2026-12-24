@@ -1,0 +1,54 @@
+namespace looprail.protocol.events
+
+/// The migrated event: what an update of the files of an older spec major
+/// wrote.
+@derive(std.Json, std.Eq)
+pub struct Migrated {
+    /// Always migrated.
+    pub event: str = ""
+    /// The looprail the run was started on.
+    pub file: str = ""
+    /// The spec version the files were updated to.
+    @std.Json(rename: "to_version") pub to: str = ""
+    /// The files the update wrote; None is Go's nil, written null.
+    pub files: Option<Vec<MigratedFile>> = .None
+    /// The places of every file left by hand: the run starts only when it
+    /// is 0.
+    pub by_hand: i64 = 0
+}
+
+/// One file an update wrote.
+@derive(std.Json, std.Eq)
+pub struct MigratedFile {
+    /// The file's path.
+    pub path: str = ""
+    /// The copy of the file as it was, empty when it got none.
+    @std.Json(omit_empty) pub backup: str = ""
+    /// The file's places left by hand.
+    pub by_hand: i64 = 0
+}
+
+fn register_migrated(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 7, name: "migrated", direction: DIR_EVENT,
+        summary: "After the run updated the files of an older spec major and before it loads them again: once a migrate reply with update true wrote them, or --migrate auto did.",
+        details: [
+            "When by_hand is 0 the run goes on to the confirm event when it sends one, as with --web or the terminal UI, and to the inputs event or the first step otherwise, as with --std.",
+            "Otherwise it ends before any step, and each place left by hand is the migrate event's.",
+        ],
+        example: .Migrated(Migrated { event: "migrated", file: "looprail.toml", to: "1.0.0", by_hand: 1, files: .Some([
+            MigratedFile { path: "looprail.toml" },
+            MigratedFile { path: "review.toml", backup: "review.toml.0.9.0.bak", by_hand: 1 },
+        ]) }),
+        fields: docs_of([
+            ("event", "string", "Always migrated."),
+            ("file", "string", "The looprail the run was started on."),
+            ("to_version", "string", "The spec version the files were updated to."),
+            ("by_hand", "integer", "The count of the places of every file left by hand. The run starts only when it is 0."),
+            ("files", "array", "One entry per file the update wrote, the looprail first."),
+            ("files.path", "string", "The file's path."),
+            ("files.backup", "string", "The path of the copy of the file as it was, which a file git does not track gets. Absent when it got none."),
+            ("files.by_hand", "integer", "The count of the file's places left by hand."),
+        ]),
+    })?
+}

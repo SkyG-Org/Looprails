@@ -1,0 +1,247 @@
+namespace looprail.protocol.events
+
+/// The step event: one change of a step's state, or of one of its items
+/// when item is set.
+@derive(std.Json, std.Eq)
+pub struct Step {
+    /// Always step.
+    pub event: str = ""
+    /// The step's name.
+    pub step: str = ""
+    /// Set on a step of a looprail step's run: step with the loop of each
+    /// looprail step above it, as w@3[0]/ci for w[0]/ci.
+    @std.Json(omit_empty) pub loop_path: str = ""
+    /// The for_each item.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// pending, running, passed, failed or skipped.
+    pub status: str = ""
+    /// How many times the step has run.
+    pub loops: i64 = 0
+    /// Set on a gate only.
+    @std.Json(omit_empty) pub accepted: Option<bool> = .None
+    /// Why a failed step failed.
+    @std.Json(omit_empty) pub error: str = ""
+    /// limited, rejected or timed_out.
+    @std.Json(omit_empty) pub outcome: str = ""
+    /// When the step started, RFC 3339.
+    @std.Json(omit_empty) pub started_at: Option<str> = .None
+    /// When the step ended, RFC 3339.
+    @std.Json(omit_empty) pub finished_at: Option<str> = .None
+    /// The harness and model of an agent step.
+    @std.Json(omit_empty) pub model: str = ""
+    /// The absolute path of an agent step's brief.
+    @std.Json(omit_empty) pub brief: str = ""
+    /// One line on what the step is given.
+    @std.Json(omit_empty) pub input: str = ""
+    /// One line on what the step produced.
+    @std.Json(omit_empty) pub output: str = ""
+    /// What the step's agents spent.
+    @std.Json(omit_empty) pub tokens: Option<Tokens> = .None
+    /// What the step's agents changed and read.
+    @std.Json(omit_empty) pub changes: Option<Changes> = .None
+    /// The whole run's changes so far.
+    @std.Json(omit_empty) pub run_changes: Option<Changes> = .None
+    /// The files the step's agents read and edited and its commands.
+    @std.Json(omit_empty) pub files: Option<Files> = .None
+    /// What a running agent step waits for.
+    @std.Json(omit_empty) pub waiting: str = ""
+    /// Which retry of its loop the step runs; None before any, as Go omits
+    /// 0.
+    @std.Json(omit_empty) pub retry: Option<i64> = .None
+    /// What the person who asked for the retry said.
+    @std.Json(omit_empty) pub feedback: str = ""
+    /// Why the named agent got a new session.
+    @std.Json(omit_empty) pub session: str = ""
+    /// The folder of the step run's log records, relative to the run folder.
+    @std.Json(omit_empty) pub log: str = ""
+    /// A shell, shell-gate, script or script-gate step's output.log.
+    @std.Json(omit_empty) pub output_log: str = ""
+    /// The state the step run started with.
+    @std.Json(omit_empty) pub start_state: str = ""
+    /// What the step, or the item, wrote, once it ended.
+    @std.Json(omit_empty) pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// A for_each item's value, as JSON.
+    @std.Json(omit_empty) pub label: str = ""
+    /// On an item of a looprail step, the title of the item's run.
+    @std.Json(omit_empty) pub title: str = ""
+    /// The tool calls the step's agents started; None before the first.
+    @std.Json(omit_empty) pub tools: Option<i64> = .None
+    /// The operator's latest note on the step, cut to LINE_MAX.
+    @std.Json(omit_empty) pub note: str = ""
+    /// How a failure of the step was handled when on_fail did not apply.
+    @std.Json(omit_empty) pub failover: str = ""
+}
+
+/// How many characters --std keeps of the text of an operator event, and
+/// of a step's note and label: a longer one is cut to LINE_MAX characters
+/// plus an ellipsis.
+pub const LINE_MAX: i64 = 300
+
+/// What a step's agents read and edited and the commands the step ran, over
+/// all its loops: the files once each, in the order first touched, relative
+/// to the step's working directory when inside it, and the commands in the
+/// order run. Each list keeps its first 200 entries and counts the rest it
+/// dropped.
+@derive(std.Json, std.Eq)
+pub struct Files {
+    /// The files read.
+    @std.Json(omit_empty) pub read: Vec<str> = []
+    /// Files read past the first 200; None for none.
+    @std.Json(omit_empty) pub read_dropped: Option<i64> = .None
+    /// The files edited.
+    @std.Json(omit_empty) pub edited: Vec<str> = []
+    /// Files edited past the first 200; None for none.
+    @std.Json(omit_empty) pub edited_dropped: Option<i64> = .None
+    /// The commands run.
+    @std.Json(omit_empty) pub commands: Vec<str> = []
+    /// Commands run past the first 200; None for none.
+    @std.Json(omit_empty) pub commands_dropped: Option<i64> = .None
+}
+
+fn register_step(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 40, name: "step", direction: DIR_EVENT,
+        summary: "A step, or one item of a for_each step, changed state.",
+        details: [
+            "It goes out, status unchanged, when a harness reports a turn's context size, waiting changes, a tool call that changed or read files or ran a command finished, or a shell step starts a command.",
+            "The first step event of a run comes with one for every other step of the file, in the file's order, the pending ones included, so a reader knows all the steps before any runs.",
+            "A continued run starts the token count and the changes again, and sends a step its checkpoint marks finished once, as passed or skipped, as it starts.",
+            "What an agent thinks, the tool calls it makes and what a shell step's commands write are not sent: a reader follows them in the folder log names and the file output_log names while the step runs.",
+        ],
+        example: .Step(Step {
+            event: "step", step: "check", status: "passed", loops: 1, accepted: .Some(true),
+            item: .Some(2), started_at: .Some(EXAMPLE_SAVED), finished_at: .Some(EXAMPLE_LATER), model: "claude-agent-acp opus",
+            brief: "/w/briefs/check.md", input: "brief check.md", output: "verdict=pass",
+            log: "logs/0001/check~1~2", outputs: object("{\"verdict\":\"pass\"}"), label: "\"internal/check\"", tools: .Some(14),
+            tokens: .Some(Tokens { r#in: 120400, out: 6100 }),
+            changes: .Some(Changes { added: 231, removed: 23, files_edited: .Some(3), files_read: 12 }),
+            run_changes: .Some(Changes { added: 1231, removed: 123, files_edited: .Some(17), files_read: 42 }),
+            files: .Some(Files { read: ["go.mod", "internal/check/check.go"], edited: ["internal/check/check.go"], commands: ["go test ./internal/check"] }),
+        }),
+        // full lists the step's fields. Its changes leave files_edited out,
+        // as the protocol reference always has, so the descriptions of
+        // changes.files_edited and run_changes.files_edited are not shown.
+        full: .Some(.Step(Step {
+            event: "step", step: "check", loop_path: "l", status: "failed", loops: 2, accepted: .Some(true),
+            error: "boom", outcome: "limited", item: .Some(2), started_at: .Some(EXAMPLE_SAVED), finished_at: .Some(EXAMPLE_LATER),
+            model: "m", brief: "b", input: "i", output: "o", tokens: .Some(Tokens { r#in: 1, out: 2, context: .Some(3), unknown: .Some(true) }), waiting: "w", retry: .Some(1),
+            feedback: "Run the tests with -count=1.", session: "a new coder session: the step's cwd differs from the live session's",
+            changes: .Some(Changes { added: 1, removed: 2, files_read: 3 }), run_changes: .Some(Changes { added: 4, removed: 5, files_read: 6 }),
+            files: .Some(Files { read: ["a"], read_dropped: .Some(1), edited: ["b"], edited_dropped: .Some(2), commands: ["c"], commands_dropped: .Some(3) }),
+            log: "l", output_log: "o", start_state: "s", outputs: object("{\"<name>\":\"v\"}"), label: "l", tools: .Some(1), note: "n", failover: "f",
+        })),
+        fields: docs_of([
+            ("event", "string", "Always step."),
+            ("step", "string", "The step's name, or <looprail step>[<item>]/<step> for a step of a looprail step."),
+            ("loop_path", "string", "On a looprail step's run, whose loops' steps share step: step with @<loop> from 1 after each looprail step, as wave@1[0]/w@3[0]/ci for wave[0]/w[0]/ci in w's 3rd loop. Absent on the run's own steps."),
+            ("item", "integer", "The for_each item, from 0. Absent for a step that does not run per item."),
+            ("status", "string", "The step's status: pending, running, passed, failed or skipped."),
+            ("loops", "integer", "How many times the step has run, counting the one in flight."),
+            ("accepted", "boolean", "Set on a gate: whether it accepted."),
+            ("error", "string", "Why a failed step failed. A wait step passed when its condition held; failed with no outcome, its condition reported this failure, such as a status or a failure signal's text."),
+            ("outcome", "string", "limited for a usage limit or a 4xx or 5xx API error, rejected for a gate whose verdict or exit was not accepted, timed_out for a wait step whose timeout ran out. Absent otherwise."),
+            ("started_at", "string", "When the step started, RFC 3339."),
+            ("finished_at", "string", "When the step ended, RFC 3339. Absent while it runs."),
+            ("model", "string", "The harness and model of an agent step. A named agent shows its live llm row, a Claude row with its pinned version, such as `claude-agent-acp claude-opus-5-5`."),
+            ("brief", "string", "The absolute path of an agent step's brief."),
+            ("input", "string", "One line on what the step is given."),
+            ("output", "string", "One line on what the step produced."),
+            ("tokens", "object", "What the step's agents spent over every loop so far."),
+            ("tokens.in", "integer", "Input tokens of the turns that ended, cached tokens included."),
+            ("tokens.out", "integer", "Output tokens of the turns that ended."),
+            ("tokens.context", "integer", "The context size of a turn still running."),
+            ("tokens.unknown", "boolean", "Present and true when a turn was cut off, such as by a stop, and its harness did not report what it spent: in and out then leave that turn out."),
+            ("changes", "object", "What the step's agents changed and read over every loop so far, counted from their finished tool calls, not from git. Absent before they changed or read anything."),
+            ("changes.added", "integer", "Lines the step's edits added: the lines of a diff's newText outside its common lines with oldText, every line of a new file."),
+            ("changes.removed", "integer", "Lines the step's edits removed: the lines of a diff's oldText outside its common lines with newText."),
+            ("changes.files_edited", "integer", "Distinct files the step's edit tool calls changed. Left out when none."),
+            ("changes.files_read", "integer", "Distinct files the step's read tool calls named."),
+            ("run_changes", "object", "The whole run's changes so far, those of its looprail steps included, on every step event once the run's agents changed or read anything. Each count only grows."),
+            ("run_changes.added", "integer", "Lines the run's edits added so far."),
+            ("run_changes.removed", "integer", "Lines the run's edits removed so far."),
+            ("run_changes.files_edited", "integer", "Distinct files the run's agents edited so far, each counted once whichever step edited it. Left out when none."),
+            ("run_changes.files_read", "integer", "Distinct files the run's agents read so far, each counted once whichever step read it."),
+            ("files", "object", "The files the step's agents read and edited and the commands it ran, over every loop, each list its first 200. Sent when a list or the step's status changed, else absent: keep the last one sent."),
+            ("files.read", "array of string", "Distinct files the step's read tool calls named, in the order first read, relative to the step's working directory when inside it."),
+            ("files.read_dropped", "integer", "Files read past the first 200, not listed. Left out when none."),
+            ("files.edited", "array of string", "Distinct files the step's edit tool calls changed, in the order first edited, relative to the step's working directory when inside it."),
+            ("files.edited_dropped", "integer", "Files edited past the first 200, not listed. Left out when none."),
+            ("files.commands", "array of string", "The commands the step ran, in order, repeats included: an agent's execute tool calls, failed ones included, and each command of a shell step's run."),
+            ("files.commands_dropped", "integer", "Commands run past the first 200, not listed. Left out when none."),
+            ("waiting", "string", "What a running agent step waits for once its agent's turn ended, such as 2 background tasks: looprail-dev test affected, sleep 60. Absent when it waits for nothing, and on a step that ended."),
+            ("retry", "integer", "Which retry of its loop the step runs, after a person answered its failure with the action retry or feedback: 1 for the first. Absent before any retry. Retries do not count in loops."),
+            ("feedback", "string", "What the person who asked for the retry said, in a retry or a feedback answer, absent when they said nothing. The step event of each retry carries its own."),
+            ("log", "string", "Run-folder-relative JSONL log folder of the step's or item's latest run. Absent on a for_each step's own events, and on a step this session did not run, as one a resumed run's checkpoint finished."),
+            ("output_log", "string", "The run-folder-relative output.log of a shell, shell-gate, script or script-gate step's latest run, an until.command wait's, or the item's: its output. Absent for other steps and wherever log is."),
+            ("start_state", "string", "The start-state.json, relative to the run folder, holding as a JSON object the run's [state] as the step's latest run, or the item's, saw it at its start. Absent with no [state] and wherever log is."),
+            ("outputs", "object", "What the step or item wrote once it ended, a looprail step's steps too: its outputs, or a for_each step's entries, each an item's fields and outputs added for it. Absent while running or if none."),
+            ("outputs.<name>", "any", "One output, by its name, as the step wrote it."),
+            ("label", "string", "On a for_each item's event: the item's value from the list the step runs over, as JSON, cut to 300 characters."),
+            ("title", "string", "On a looprail step's item's event: the title of the item's run, a person's, else the one the run's operator set, which names the item in place of its index, as single-ticket[#1563] for single-ticket[2]. Absent while it has none."),
+            ("tools", "integer", "How many tool calls the step's agents started over every loop so far, each sending no event of its own; on an item's event, the item's. Absent before the first."),
+            ("note", "string", "The run's operator's latest note on the step, cut to 300 characters as its operator event's text is. Absent before it wrote one."),
+            ("failover", "string", "How a failure of the step was handled when on_fail did not apply and the step passed on: what its agent did once it took the failure over, or a person skipped the failure. Absent when nothing did."),
+            ("session", "string", "Why the named agent got a new session: the harness exited, the row hit a usage limit or an API error, or its cwd, env, MCP servers or temp folder differ. Absent on reuse or a first session."),
+        ]),
+    })?
+}
+
+/// name, a step's name in the events, as run-waves[0]/single-ticket[2]/code,
+/// with each for_each item of a looprail step in it named by its run's
+/// title where title gives one, as run-waves[wave 3]/single-ticket[#1563]/code.
+/// title takes the name of an item's run, as run-waves[0] or
+/// run-waves[0]/single-ticket[2], and returns "" for a run with no title,
+/// which keeps its index.
+pub fn shown_name(name: str, title: |str| -> str) -> str {
+    let parts = name.split("/")
+    let shown: Vec<str> = []
+    let path = ""
+    for i in 0..parts.len() {
+        let p = parts[i].clone()
+        if i > 0 { path.push("/") }
+        path.push(p)
+        let open = try p.find("[")
+        let out = p.clone()
+        if open is .Ok(at) {
+            if p.ends_with("]") {
+                let t = title(path)
+                if t != "" { out = "${p[0..at]}[${t}]" }
+            }
+        }
+        shown.push(out)
+    }
+    std.text.join(shown, "/")
+}
+
+/// Splits the name of a for_each item's run, as
+/// run-waves[0]/single-ticket[2], into its step's name in the events,
+/// run-waves[0]/single-ticket, and its item, 2. None for a name that ends in
+/// no item.
+pub fn item_run(name: str) -> Option<(str, i64)> {
+    let head = ""
+    let last = name.clone()
+    let slash: Option<u64> = .None
+    for i in 0..name.len() {
+        if name.byte(i) == '/' { slash = .Some(i) }
+    }
+    if slash is .Some(i) {
+        head = name[0..i + 1].clone()
+        last = name[i + 1..].clone()
+    }
+    let open = try last.find("[")
+    let .Ok(at) = open else { return .None }
+    let base = last[0..at].clone()
+    let rest = last[at + 1..].clone()
+    if !rest.ends_with("]") || base == "" { return .None }
+    let digits = rest[0..rest.len() - 1].clone()
+    let n: Option<i64> = try std.num.parse_i64(digits)
+    let .Some(n) = n else { return .None }
+    if n < 0 || "$n" != digits { return .None }
+    .Some(("$head$base", n))
+}
+
+/// The name of the run of item of the for_each step step, as item_run
+/// splits it.
+pub fn item_run_name(step: str, item: i64) -> str {
+    "${step}[${item}]"
+}

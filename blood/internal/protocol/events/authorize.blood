@@ -1,0 +1,359 @@
+namespace looprail.protocol.events
+
+/// The authorize event (LRP-0046): the servers with auth of a looprail file
+/// a person signs in to before its steps start, or the one whose grant
+/// stopped working while a step called it, with where each stands and the
+/// link to open. A form of the agent harnesses a file's agents run on holds
+/// harnesses instead, and intake.
+@derive(std.Json, std.Eq)
+pub struct Authorize {
+    /// Always authorize.
+    pub event: str = ""
+    /// The form's id.
+    pub id: str = ""
+    /// The looprail file the servers are of.
+    @std.Json(omit_empty) pub file: str = ""
+    /// The looprail step a nested file runs under, as checks[1], or the mcp
+    /// step whose grant stopped working; empty for the run's own file
+    /// before its steps.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The servers to sign in to; None is Go's nil, written null.
+    pub servers: Option<Vec<AuthorizeServer>> = .None
+    /// The agent harnesses to sign in to, on a form of harnesses, whose
+    /// servers is empty.
+    @std.Json(omit_empty) pub harnesses: Vec<AuthorizeHarness> = []
+    /// The address on this machine the browser comes back to.
+    pub redirect: str = ""
+    /// The address on this machine that takes a paste or an input for a
+    /// harness, on a form of harnesses.
+    @std.Json(omit_empty) pub intake: str = ""
+}
+
+/// One agent harness of the authorize event: the command that starts it,
+/// and how it signs in.
+@derive(std.Json, std.Eq)
+pub struct AuthorizeHarness {
+    /// The harness as a person knows it: the provider, or the first word of
+    /// its command.
+    pub name: str = ""
+    /// The command that starts it; None is Go's nil, written null.
+    pub command: Option<Vec<str>> = .None
+    /// The named agents that run on it.
+    @std.Json(omit_empty) pub agents: Vec<str> = []
+    /// Where it stands.
+    pub state: str = ""
+    /// The ways the harness offers to sign in.
+    @std.Json(omit_empty) pub methods: Vec<AuthorizeMethod> = []
+    /// The id of the method being signed in with.
+    @std.Json(omit_empty) pub method: str = ""
+    /// The address to open in a browser, once the harness gave one.
+    @std.Json(omit_empty) pub link: str = ""
+    /// The address on this machine the link's browser comes back to, when
+    /// it is one: a paste then goes to it, through intake.
+    @std.Json(omit_empty) pub redirect: str = ""
+    /// The last lines a terminal method printed.
+    @std.Json(omit_empty) pub terminal: Vec<str> = []
+    /// How to sign in outside looprail.
+    @std.Json(omit_empty) pub hint: str = ""
+    /// Some(true) when the agents have another llm row to run on instead.
+    @std.Json(omit_empty) pub skippable: Option<bool> = .None
+    /// Why the sign-in failed.
+    @std.Json(omit_empty) pub error: str = ""
+}
+
+/// One way a harness offers to sign in.
+@derive(std.Json, std.Eq)
+pub struct AuthorizeMethod {
+    /// The method's id.
+    pub id: str = ""
+    /// The method's name.
+    pub name: str = ""
+    /// What the method does.
+    @std.Json(omit_empty) pub description: str = ""
+    /// METHOD_AGENT, where the harness signs in itself, or METHOD_TERMINAL,
+    /// where looprail runs its login command.
+    pub r#type: str = ""
+    /// What a terminal method runs after the first word of the harness's
+    /// command.
+    @std.Json(omit_empty) pub args: Vec<str> = []
+}
+
+/// A method the harness signs in with itself.
+pub const METHOD_AGENT: str = "agent"
+/// A method whose login command looprail runs.
+pub const METHOD_TERMINAL: str = "terminal"
+
+/// One server, or servers with one url and client, of the authorize event.
+@derive(std.Json, std.Eq)
+pub struct AuthorizeServer {
+    /// The server as the file names it, or the servers that share the url
+    /// and client, joined by commas.
+    pub name: str = ""
+    /// The server's address.
+    pub url: str = ""
+    /// The server's authorization server.
+    @std.Json(omit_empty) pub issuer: str = ""
+    /// The scopes asked for.
+    @std.Json(omit_empty) pub scopes: Vec<str> = []
+    /// Where the server stands.
+    pub state: str = ""
+    /// The address to open in a browser to sign in, while state is open.
+    @std.Json(omit_empty) pub link: str = ""
+    /// Why the sign-in failed.
+    @std.Json(omit_empty) pub error: str = ""
+}
+
+/// A server whose sign-in comes after the one open.
+pub const AUTHORIZE_PENDING: str = "pending"
+/// A server another looprail process signs in to, or holds the redirect
+/// address for: this run waits for it.
+pub const AUTHORIZE_WAITING: str = "waiting"
+/// The server being signed in to: its link is out.
+pub const AUTHORIZE_OPEN: str = "open"
+/// A server whose sign-in failed; a retry makes a new link.
+pub const AUTHORIZE_FAILED: str = "failed"
+/// A server with a grant that covers its scopes.
+pub const AUTHORIZE_SIGNED_IN: str = "signed-in"
+/// A harness that offers more than one method: the person picks one.
+pub const AUTHORIZE_CHOOSE: str = "choose"
+/// A harness a person skipped: its agents run on another llm row.
+pub const AUTHORIZE_SKIPPED: str = "skipped"
+
+/// Signs in again, with a new link, to the server whose link is out or
+/// whose sign-in failed.
+pub const AUTHORIZE_RETRY: str = "retry"
+/// Ends the run, or fails the step, with no sign-in.
+pub const AUTHORIZE_CANCEL: str = "cancel"
+/// Hands over the address the browser ended on.
+pub const AUTHORIZE_PASTE: str = "paste"
+/// Picks the method a harness signs in with.
+pub const AUTHORIZE_METHOD_PICK: str = "method"
+/// Types a line into a harness's terminal sign-in.
+pub const AUTHORIZE_INPUT: str = "input"
+/// Skips a harness whose agents have another llm row.
+pub const AUTHORIZE_SKIP: str = "skip"
+
+/// The actions an authorize reply may take.
+pub fn authorize_actions() -> Vec<str> {
+    [AUTHORIZE_RETRY, AUTHORIZE_CANCEL, AUTHORIZE_PASTE, AUTHORIZE_METHOD_PICK, AUTHORIZE_INPUT, AUTHORIZE_SKIP]
+}
+
+/// The text of the error of an authorize event a person cancelled.
+pub const ERR_AUTHORIZE_DECLINED: str = "cancelled at the sign-in, before any step ran"
+
+/// The authorize reply: a person's answer to the authorize event.
+@derive(std.Json, std.Eq)
+pub struct AuthorizeReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// The answer; None is Go's nil, written null.
+    pub authorize: Option<AuthorizeChoice> = .None
+}
+
+/// What an authorize reply holds.
+@derive(std.Json, std.Eq)
+pub struct AuthorizeChoice {
+    /// The id of the authorize event it answers.
+    pub form: str = ""
+    /// One of authorize_actions.
+    pub action: str = ""
+    /// The address the browser ended on, with a paste.
+    @std.Json(omit_empty) pub url: str = ""
+    /// The id of the method picked, with method.
+    @std.Json(omit_empty) pub method: str = ""
+    /// The line typed, with input.
+    @std.Json(omit_empty) pub text: str = ""
+}
+
+/// What is wrong with an authorize reply, naming the field of it that is
+/// wrong.
+@derive(std.Eq)
+pub struct AuthorizeRefusal {
+    /// authorize.action, authorize.url, authorize.method or authorize.text.
+    pub field: str
+    /// Why.
+    pub reason: str
+}
+
+/// The refusal as Go's error reads.
+pub fn AuthorizeRefusal.text(r: AuthorizeRefusal) -> str {
+    "${r.field}: ${r.reason}"
+}
+
+priv fn refusal(field: str, reason: str) -> Option<AuthorizeRefusal> {
+    .Some(AuthorizeRefusal { field: field.clone(), reason: reason.clone() })
+}
+
+/// s with the line ends at its end cut off, as Go's
+/// strings.TrimRight(s, "\r\n") does.
+priv fn trim_line_ends(s: str) -> str {
+    let end = s.len()
+    while end > 0 && (s.byte(end - 1) == '\r' || s.byte(end - 1) == '\n') { end -= 1 }
+    s[0..end].clone()
+}
+
+/// What is wrong with c as the answer to an authorize form, the rule every
+/// front end applies: its action is one of authorize_actions, a paste
+/// carries the address the browser ended on, a method the id of one and an
+/// input its text. It trims the address and the id, and drops each from any
+/// other action, so that only a paste delivers an address and only an input
+/// a text.
+pub fn AuthorizeChoice.check(mut c: AuthorizeChoice) -> Option<AuthorizeRefusal> {
+    if !authorize_actions().contains(c.action) {
+        return refusal("authorize.action", "action is ${std.text.join(authorize_actions(), ", ")}")
+    }
+    c.url = c.url.trim()
+    c.method = c.method.trim()
+    c.text = trim_line_ends(c.text)
+    if c.action != AUTHORIZE_PASTE { c.url = "" }
+    if c.action != AUTHORIZE_METHOD_PICK { c.method = "" }
+    if c.action != AUTHORIZE_INPUT { c.text = "" }
+    if c.action == AUTHORIZE_PASTE && c.url == "" {
+        return refusal("authorize.url", "paste the whole address the browser ended on")
+    }
+    if c.action == AUTHORIZE_METHOD_PICK && c.method == "" {
+        return refusal("authorize.method", "name the id of one of the harness's methods")
+    }
+    if c.action == AUTHORIZE_INPUT && c.text.trim() == "" {
+        return refusal("authorize.text", "type the text the harness's sign-in asks for")
+    }
+    .None
+}
+
+/// Says c carries what never goes into replies.jsonl: a pasted address or a
+/// typed text.
+pub fn AuthorizeChoice.secret(c: AuthorizeChoice) -> bool {
+    c.url != "" || c.text != ""
+}
+
+fn register_authorize(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 36, name: "authorize", direction: DIR_EVENT,
+        summary: "Before a file's steps start, when a server with auth one of them names has no grant that covers its scopes, and when a grant stops working mid-run.",
+        details: [
+            "Nothing of the file runs until every server is signed in. Each change of a server's state sends the event again with the same id, and the event that ends it is closed, with that id.",
+            "The browser comes back to redirect, on this machine, where looprail takes the answer itself.",
+            "Elsewhere, an authorize reply with paste hands over the address the browser ended on. It goes to redirect, and never into replies.jsonl.",
+            "A run nobody watches, with --unattended or --detach, never sends it: the run, or the looprail step, fails naming each server.",
+            "A form of agent harnesses holds harnesses, and servers is empty: each harness the file's agents run on that is not signed in, or the one that refused a step's start or prompt, under that step.",
+            "A paste or an input for a harness goes to intake, and never into replies.jsonl.",
+        ],
+        example: .Authorize(Authorize {
+            event: "authorize", id: "authorize-1", file: "triage.toml", redirect: "http://127.0.0.1:33418/callback",
+            servers: .Some([
+                AuthorizeServer { name: "tracker", url: "https://mcp.example.com/mcp", issuer: "https://login.example.com", scopes: ["issues:read"], state: AUTHORIZE_OPEN, link: "https://login.example.com/authorize?client_id=c1&state=s1" },
+                AuthorizeServer { name: "notes", url: "https://notes.example.com/mcp", state: AUTHORIZE_PENDING },
+            ]),
+        }),
+        fields: docs_of([
+            ("event", "string", "Always authorize."),
+            ("id", "string", "The form's id, which a reply names in form and the closed event that ends it carries."),
+            ("file", "string", "The looprail file whose servers these are."),
+            ("step", "string", "The looprail step a nested file runs under, as checks[1], or the mcp step whose grant stopped working. Absent for the run's own file before its steps."),
+            ("redirect", "string", "The address on this machine the browser comes back to."),
+            ("servers", "array", "One entry per server to sign in to, or per servers that share a url and client."),
+            ("servers.name", "string", "The server's name in the file, or the names of the servers that share it, joined by commas."),
+            ("servers.url", "string", "The server's address."),
+            ("servers.issuer", "string", "The server's authorization server, once looprail found it."),
+            ("servers.scopes", "array of string", "The scopes asked for. Absent, those the server asks for."),
+            ("servers.state", "string", "Where the server stands: pending, waiting (another looprail process signs in), open (its link is out), failed or signed-in."),
+            ("servers.link", "string", "The address to open in a browser to sign in, while state is open."),
+            ("servers.error", "string", "Why the sign-in failed, while state is failed, or what the run waits for, while it is waiting."),
+            ("intake", "string", "On a form of harnesses, the address on this machine that takes a paste or an input, as a front end hands it over."),
+            ("harnesses", "array", "On a form of harnesses, one entry per agent harness to sign in to. Absent on a form of servers."),
+            ("harnesses.name", "string", "The harness as a person knows it: the provider, or the first word of its command."),
+            ("harnesses.command", "array of string", "The command that starts the harness."),
+            ("harnesses.agents", "array of string", "The named agents that run on it."),
+            ("harnesses.state", "string", "Where the harness stands: pending, waiting (another looprail process signs in to it), choose (a method is to be picked), open (its sign-in runs), failed, signed-in or skipped."),
+            ("harnesses.methods", "array", "The ways the harness offers to sign in."),
+            ("harnesses.methods.id", "string", "The method's id, which a reply with method names."),
+            ("harnesses.methods.name", "string", "The method's name."),
+            ("harnesses.methods.description", "string", "What the method does, as the harness says it."),
+            ("harnesses.methods.type", "string", "agent, where the harness signs in itself, or terminal, where looprail runs its login command."),
+            ("harnesses.methods.args", "array of string", "What a terminal method runs after the first word of command, as a front end may run it in a terminal of its own."),
+            ("harnesses.method", "string", "The id of the method being signed in with."),
+            ("harnesses.link", "string", "The address to open in a browser, once the harness gave one."),
+            ("harnesses.redirect", "string", "The address on this machine the link's browser comes back to, when it is one: paste the address the browser ended on."),
+            ("harnesses.terminal", "array of string", "The last lines a terminal method printed. What an input typed never shows."),
+            ("harnesses.hint", "string", "How to sign in to the harness outside looprail."),
+            ("harnesses.skippable", "boolean", "Set when the agents have another llm row, so skip may leave this harness out."),
+            ("harnesses.error", "string", "Why the sign-in failed, while state is failed, or what the run waits for, while it is waiting."),
+        ]),
+    })?
+    register(mut t, Entry {
+        order: 25, name: "authorize", direction: DIR_REPLY, key: "authorize",
+        summary: "Answers an authorize event: hands over the address the browser ended on, signs in again, or cancels; for a harness, picks a method, types a line or skips it.",
+        details: [
+            "paste hands url to the run's redirect address, as the browser would have. It goes to redirect, and never into replies.jsonl.",
+            "retry signs in again, with a new link, to the server whose state is open or failed; the link that was out no longer ends the sign-in. cancel ends the run before any step, or fails the step that asked.",
+            "A reply whose form is no open authorize event gets not waiting.",
+            "On a form of harnesses, method picks the method of the harness in state choose, by its id in method. input types text, one line, into its terminal sign-in.",
+            "skip leaves out a skippable harness, for the agents' other llm rows. A harness's paste or input goes to intake, never into replies.jsonl, and the terminal lines hide an input.",
+            "A paste with no url is refused on authorize.url, a method with no method on authorize.method, an input with no text on authorize.text.",
+        ],
+        example: .AuthorizeReply(AuthorizeReply { authorize: .Some(AuthorizeChoice { form: "authorize-1", action: AUTHORIZE_PASTE, url: "http://127.0.0.1:33418/callback?code=c2&state=s1" }) }),
+        fields: docs_of([
+            ("authorize", "object", "The answer."),
+            ("authorize.form", "string", "The id of the authorize event it answers."),
+            ("authorize.action", "string", "paste, retry or cancel; on a form of harnesses also method, input or skip."),
+            ("authorize.url", "string", "The address the browser ended on. Required with paste."),
+            ("authorize.method", "string", "The id of the method picked. Required with method."),
+            ("authorize.text", "string", "The line to type into the harness's terminal sign-in. Required with input."),
+        ]),
+    })?
+}
+
+/// The server of the form a person acts on, and its index: the one whose
+/// link is out, or that failed or waits, else the first not signed in;
+/// None when every server is signed in, as on a form of harnesses, whose
+/// acting_harness says.
+pub fn Authorize.acting(a: Authorize) -> Option<(AuthorizeServer, u64)> {
+    let servers = a.servers.clone() ?? []
+    for i in 0..servers.len() {
+        let s = servers[i].state.clone()
+        if s == AUTHORIZE_OPEN || s == AUTHORIZE_FAILED || s == AUTHORIZE_WAITING { return .Some((servers[i].clone(), i)) }
+    }
+    for i in 0..servers.len() {
+        if servers[i].state != AUTHORIZE_SIGNED_IN { return .Some((servers[i].clone(), i)) }
+    }
+    .None
+}
+
+/// The harness of the form a person acts on, and its index: the one whose
+/// sign-in runs, whose method is to be picked, or that failed or waits,
+/// else the first not settled; None when every harness is signed in or
+/// skipped, as on a form of servers.
+pub fn Authorize.acting_harness(a: Authorize) -> Option<(AuthorizeHarness, u64)> {
+    for i in 0..a.harnesses.len() {
+        let s = a.harnesses[i].state.clone()
+        if s == AUTHORIZE_OPEN || s == AUTHORIZE_CHOOSE || s == AUTHORIZE_FAILED || s == AUTHORIZE_WAITING { return .Some((a.harnesses[i].clone(), i)) }
+    }
+    for i in 0..a.harnesses.len() {
+        let s = a.harnesses[i].state.clone()
+        if s != AUTHORIZE_SIGNED_IN && s != AUTHORIZE_SKIPPED { return .Some((a.harnesses[i].clone(), i)) }
+    }
+    .None
+}
+
+/// The actions a person may take on h, the acting harness of a form: retry
+/// and cancel always, and the others as h's state and methods allow.
+pub fn harness_actions(h: AuthorizeHarness) -> Vec<str> {
+    let out: Vec<str> = []
+    if h.state == AUTHORIZE_CHOOSE || (h.methods.len() > 1 && h.state == AUTHORIZE_FAILED) { out.push(AUTHORIZE_METHOD_PICK.clone()) }
+    if h.state == AUTHORIZE_OPEN && h.redirect != "" { out.push(AUTHORIZE_PASTE.clone()) }
+    if h.state == AUTHORIZE_OPEN && h.method != "" && method_type(h) == METHOD_TERMINAL { out.push(AUTHORIZE_INPUT.clone()) }
+    if h.skippable ?? false { out.push(AUTHORIZE_SKIP.clone()) }
+    out.push(AUTHORIZE_RETRY.clone())
+    out.push(AUTHORIZE_CANCEL.clone())
+    out
+}
+
+/// The type of the method h signs in with, empty with none.
+priv fn method_type(h: AuthorizeHarness) -> str {
+    for m in h.methods {
+        if m.id == h.method { return m.r#type.clone() }
+    }
+    ""
+}

@@ -1,0 +1,21 @@
+namespace looprail.protocol.events
+
+// SpecInput stands in for spec.Input, the one type of looprail/internal/spec
+// that the Go package uses, until the Blood port of spec lands. When it
+// does, delete this file, make fields take looprail.spec's Input, and read
+// its name, its declaration's description and default, and its schema's
+// table there, each turned into the std.json.Value that Field holds.
+
+/// One static input of a looprail file, as spec.Input holds what fields
+/// reads of it.
+@derive(std.Eq)
+pub struct SpecInput {
+    /// The input's name.
+    pub name: str
+    /// What the input is for.
+    pub description: str = ""
+    /// The value an empty answer takes; None when the input is required.
+    pub default: Option<std.json.Value> = .None
+    /// The input's JSON Schema, as its checked schema's table holds it.
+    pub schema: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+}

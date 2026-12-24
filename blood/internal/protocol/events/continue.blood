@@ -1,0 +1,38 @@
+namespace looprail.protocol.events
+
+/// The continue reply: whether to continue from a checkpoint, as the
+/// question it names asks.
+@derive(std.Json, std.Eq)
+pub struct ContinueReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// The answer; None is Go's nil, written null.
+    pub r#continue: Option<bool> = .None
+    /// The event the reply answers, QUESTION_CHECKPOINT or QUESTION_PROCEED.
+    /// Empty, it answers whichever of the two is open.
+    @std.Json(omit_empty) pub question: str = ""
+}
+
+/// The question the checkpoint event asks.
+pub const QUESTION_CHECKPOINT: str = "checkpoint"
+/// The question the proceed event asks.
+pub const QUESTION_PROCEED: str = "proceed"
+
+fn register_continue(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 20, name: "continue", direction: DIR_REPLY, key: "continue",
+        summary: "Answers a checkpoint or proceed event.",
+        details: [
+            "Anything other than true or false gets bad input with field continue.",
+            "The first reply answers the open question and closes it. Any reply read while none is open, as one more before the next question's event, gets not waiting.",
+            "A reply that names no question answers the open one. One that names a question answers only it, so a late or repeated reply naming checkpoint never answers the proceed event after it.",
+        ],
+        example: .ContinueReply(ContinueReply { r#continue: .Some(true), question: QUESTION_CHECKPOINT }),
+        fields: docs_of([
+            ("continue", "boolean", "To a checkpoint event, true continues from the checkpoint and false starts from the first step. To a proceed event, true continues anyway and false ends the run."),
+            ("question", "string", "The event the reply answers, checkpoint or proceed. Absent, the reply answers the question that is open. Named, it gets not waiting while the other one waits. Any other value gets bad input."),
+        ]),
+    })?
+}

@@ -1,0 +1,43 @@
+namespace looprail.protocol.events
+
+/// The operator reply: ask the run's operator a question, have it reflect
+/// on the run, or stop one of its turns.
+@derive(std.Json, std.Eq)
+pub struct OperatorReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// OPERATOR_ASK, OPERATOR_REFLECT or OPERATOR_STOP.
+    pub operator: str = ""
+    /// For ask, the question.
+    @std.Json(omit_empty) pub question: str = ""
+    /// For stop, the id of the turn.
+    @std.Json(omit_empty) pub turn: str = ""
+}
+
+/// Asks the operator a question.
+pub const OPERATOR_ASK: str = "ask"
+/// Has the operator reflect on a run that ended.
+pub const OPERATOR_REFLECT: str = "reflect"
+/// Stops one of the operator's turns.
+pub const OPERATOR_STOP: str = "stop"
+
+fn register_reply_operator(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 50, name: "operator", direction: DIR_REPLY, key: "operator",
+        summary: "Puts a person's question to the run's operator, has it reflect on a run that ended, or stops a turn by its id.",
+        details: [
+            "Only once the run has an operator, as the run event's operator says, and the run never waits for it.",
+            "The outcome of ask and reflect is the operator_turn event of the turn they made, whose reply is this reply's id; a stop's is the operator_turn of the turn it stopped.",
+            "Any other action, or an ask with no question or a stop with no turn, gets bad input with field operator; one while the run has no operator gets not waiting.",
+            "One the operator would not do, such as a reflect while the run goes or a stop of no turn it runs or queues, gets refused.",
+        ],
+        example: .OperatorReply(OperatorReply { id: "r3", operator: OPERATOR_ASK, question: "Why does the login test need a fixture?" }),
+        fields: docs_of([
+            ("operator", "string", "ask, reflect or stop."),
+            ("question", "string", "For ask, the question."),
+            ("turn", "string", "For stop, the id of the turn, as operator_work or operator_turn showed it."),
+        ]),
+    })?
+}

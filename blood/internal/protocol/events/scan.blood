@@ -1,0 +1,16 @@
+namespace looprail.protocol.events
+
+/// The longest line of the --std protocol every reader accepts.
+pub const MAX_LINE_BYTES: u64 = 16 << 20
+
+/// The options of a reader of protocol lines, up to MAX_LINE_BYTES a line:
+/// a longer line fails with std.io.TooLong.
+pub fn line_options() -> std.io.Options {
+    std.io.Options.bounded(MAX_LINE_BYTES)
+}
+
+/// Reads fd one protocol line at a time, up to MAX_LINE_BYTES a line, as
+/// Go's NewScanner reads an io.Reader. label names fd in its errors.
+pub fn new_scanner(move fd: std.os.Fd, label: str) -> std.io.FdLineReader {
+    std.io.FdLineReader.new(fd, label, line_options())
+}

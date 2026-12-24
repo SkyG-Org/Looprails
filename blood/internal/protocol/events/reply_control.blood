@@ -1,0 +1,36 @@
+namespace looprail.protocol.events
+
+/// The control reply: pause, resume or kill the run.
+@derive(std.Json, std.Eq)
+pub struct ControlReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// CONTROL_PAUSE, CONTROL_RESUME or CONTROL_KILL.
+    pub control: str = ""
+}
+
+/// Pauses the run.
+pub const CONTROL_PAUSE: str = "pause"
+/// Resumes a paused run.
+pub const CONTROL_RESUME: str = "resume"
+/// Kills the run.
+pub const CONTROL_KILL: str = "kill"
+
+fn register_reply_control(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 40, name: "control", direction: DIR_REPLY, key: "control",
+        summary: "Pauses, resumes or kills the run, once it takes controls, as the run event's controls says.",
+        details: [
+            "A pause lets the units already running finish and starts no other, and the run event says pausing and then paused.",
+            "resume lets the run go on; kill ends it at once, and done follows.",
+            "Any other action gets bad input with field control, and a control while the run takes none gets not waiting.",
+            "One the run would not do, such as a pause of a paused run, gets refused.",
+        ],
+        example: .ControlReply(ControlReply { id: "r2", control: CONTROL_PAUSE }),
+        fields: docs_of([
+            ("control", "string", "pause, resume or kill."),
+        ]),
+    })?
+}

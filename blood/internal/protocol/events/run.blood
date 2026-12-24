@@ -1,0 +1,110 @@
+namespace looprail.protocol.events
+
+/// The run event: the run's own state, as a whole, each time a part of it
+/// changes.
+@derive(std.Json, std.Eq)
+pub struct Run {
+    /// Always run.
+    pub event: str = ""
+    /// RUN_STARTING, RUN_RUNNING or RUN_DONE.
+    pub state: str = ""
+    /// The run's title.
+    @std.Json(omit_empty) pub title: str = ""
+    /// Who set title: TITLE_BY_OPERATOR or TITLE_BY_PERSON.
+    @std.Json(omit_empty) pub title_by: str = ""
+    /// The run folder; logs and checkpoint are relative to it.
+    @std.Json(omit_empty) pub dir: str = ""
+    /// The run's log folder.
+    @std.Json(omit_empty) pub logs: str = ""
+    /// The run's checkpoint.
+    @std.Json(omit_empty) pub checkpoint: str = ""
+    /// Each run's input values, by the prefix its steps show under: None
+    /// for a run whose values are Go's nil map, which writes null.
+    @std.Json(omit_empty) pub inputs: Map<str, Option<Map<str, std.json.Value>>> = Map.new<str, Option<Map<str, std.json.Value>>>()
+    /// pausing or paused.
+    @std.Json(omit_empty) pub pause: str = ""
+    /// Some(true) while the run takes a control reply.
+    @std.Json(omit_empty) pub controls: Option<bool> = .None
+    /// Some(true) while the run has an operator.
+    @std.Json(omit_empty) pub operator: Option<bool> = .None
+    /// The command that continues the run.
+    @std.Json(omit_empty) pub resume: str = ""
+    /// On the last run event of a stopped run, the steps on until.signal
+    /// that keep a signal sent now.
+    @std.Json(omit_empty) pub signals: Vec<SignalKeeper> = []
+}
+
+/// A step, or an item of it, that was waiting on until.signal when its run
+/// stopped, and so keeps a signal sent to it, which it applies once the run
+/// resumes: its step and item, and the signal kept, None while none is.
+@derive(std.Json, std.Eq)
+pub struct SignalKeeper {
+    /// The step.
+    pub step: str = ""
+    /// The for_each item.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// The signal kept.
+    @std.Json(omit_empty) pub kept: Option<KeptSignal> = .None
+}
+
+/// A signal kept with a stopped run: a release, or with fail a failure,
+/// with its text.
+@derive(std.Json, std.Eq)
+pub struct KeptSignal {
+    /// Some(true) for a failure.
+    @std.Json(omit_empty) pub fail: Option<bool> = .None
+    /// The signal's one line of text.
+    @std.Json(omit_empty) pub message: str = ""
+}
+
+/// A title the run's operator set.
+pub const TITLE_BY_OPERATOR: str = "operator"
+/// A title a person set.
+pub const TITLE_BY_PERSON: str = "person"
+
+/// A run whose looprail is loaded.
+pub const RUN_STARTING: str = "starting"
+/// A run whose steps started.
+pub const RUN_RUNNING: str = "running"
+/// A run about to send its done event.
+pub const RUN_DONE: str = "done"
+
+fn register_run(mut t: Vec<Entry>) fails { Twice } {
+    let inputs = Map.new<str, Option<Map<str, std.json.Value>>>()
+    inputs.insert("", .Some(object("{\"slug\":\"fix-login\"}")))
+    inputs.insert("checks[1]/", .Some(object("{\"target\":\"unit\"}")))
+    register(mut t, Entry {
+        order: 5, name: "run", direction: DIR_EVENT,
+        summary: "The run's own state, whole, each time a part of it changes.",
+        details: [
+            "Each session of a run, the first and each --continue, starts again at starting, so a reader of the run folder's events.jsonl knows where a session begins.",
+            "A title a person sets once the run ended appends the run's last run event to events.jsonl again, after the done event, with that title, so a front that reads the events later shows it.",
+            "A signal sent to a stopped run, to a step its signals lists, appends the run's last run event to events.jsonl again, after the done event, with the signal under kept.",
+            "A file that does not load sends none.",
+        ],
+        example: .Run(Run {
+            event: "run", state: RUN_RUNNING, title: "Fix the login fixture", title_by: TITLE_BY_PERSON, dir: "/work/.tmp/agents/looprail/runs/change-ab12cd34", logs: "logs", checkpoint: "checkpoint.json",
+            inputs, pause: "paused", controls: .Some(true), operator: .Some(true),
+        }),
+        fields: docs_of([
+            ("event", "string", "Always run."),
+            ("state", "string", "starting once the looprail is loaded, running once its steps start, after the inputs and the checkpoint question, and done just before the done event."),
+            ("title", "string", "The run's title, once a person or its operator set one: a person's, set with the title reply, wins over the operator's. Absent before."),
+            ("title_by", "string", "Who set title: operator or person. Absent with title."),
+            ("dir", "string", "The run folder, absolute, once the run knows it: after the inputs are in. Absent before."),
+            ("logs", "string", "The run's log folder, relative to dir: logs. Absent with dir."),
+            ("checkpoint", "string", "The run's checkpoint, relative to dir: checkpoint.json, which exists while the run has something to continue from. Absent with dir."),
+            ("inputs", "object", "Each run's input values, the derived ones included, by the prefix its steps show under: the empty key for the run itself, and as checks[1]/ for a looprail step's run. Absent before the run starts."),
+            ("pause", "string", "pausing while the units that started before a pause finish, paused once they did. Absent while the run goes."),
+            ("controls", "boolean", "Set while the run takes a control reply: pause, resume or kill."),
+            ("operator", "boolean", "Set while the run has an operator an operator reply can ask, have reflect, or stop a turn of."),
+            ("resume", "string", "On the last run event, the command that continues the run, when it stopped with its checkpoint kept. Absent otherwise."),
+            ("signals", "array", "On the last run event of a stopped run, the steps on until.signal that keep a signal sent now. A signal kept later appends the event again, with it under kept. Else absent."),
+            ("signals.step", "string", "The step, as a signal names it."),
+            ("signals.item", "integer", "The for_each item, from 0. Absent for a step with no for_each."),
+            ("signals.kept", "object", "The signal kept, the last one sent winning. Absent while none is."),
+            ("signals.kept.fail", "boolean", "Set for a failure signal. Absent for a release."),
+            ("signals.kept.message", "string", "The signal's one line of text. Absent when it has none."),
+        ]),
+    })?
+}

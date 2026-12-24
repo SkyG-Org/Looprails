@@ -1,0 +1,34 @@
+namespace looprail.protocol.events
+
+// Every reply lists id and from beside its own fields, and a reply decodes
+// with its id and from.
+test "every reply documents its id and from" {
+    for e in sorted() {
+        let docs = e.docs()
+        let has = docs.contains("id") && docs.contains("from") && docs.contains("from.pid") && docs.contains("from.mode")
+        if e.direction == DIR_REPLY { assert has }
+        if e.direction == DIR_EVENT { assert !docs.contains("from") }
+    }
+    let line = decode("{\"control\":\"kill\",\"id\":\"r7\",\"from\":{\"pid\":42,\"mode\":\"web\"}}")?
+    assert line.value == .ControlReply(ControlReply { id: "r7", from: .Some(From { pid: 42, mode: "web" }), control: CONTROL_KILL })
+    let answer = decode("{\"answer\":\"q1\",\"text\":\"go\",\"id\":\"r8\"}")?
+    let .AnswerReply(a) = answer.value else { assert false; return }
+    assert a.id == "r8"
+}
+
+// operator_work lists a turn's fields but those of how it ended, which
+// only operator_turn carries.
+test "operator work lists no end" {
+    let work = entry_of(DIR_EVENT, "operator_work") ?? sorted()[0].clone()
+    let .Some(full) = work.full else { assert false; return }
+    let fields = json_paths(encode(full))
+    for k in ["current.dir", "current.reply", "current.started", "queue"] {
+        assert fields.contains(k)
+    }
+    assert !fields.contains("current.outcome")
+    let turn = entry_of(DIR_EVENT, "operator_turn") ?? sorted()[0].clone()
+    let docs = turn.docs()
+    for k in ["turn.dir", "turn.reply", "turn.outcome", "turn.ended"] {
+        assert docs.contains(k)
+    }
+}

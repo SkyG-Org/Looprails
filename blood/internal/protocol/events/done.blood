@@ -1,0 +1,64 @@
+namespace looprail.protocol.events
+
+/// The done event, the last line of a run.
+@derive(std.Json, std.Eq)
+pub struct Done {
+    /// Always done.
+    pub event: str = ""
+    /// The run's exit code.
+    pub exit: i64 = 0
+    /// How the run ended: passed, failed, cancelled or interrupted.
+    @std.Json(omit_empty) pub end: str = ""
+    /// What the run's agents changed and read.
+    @std.Json(omit_empty) pub changes: Option<Changes> = .None
+    /// The values of the looprail's [outputs] that have one, by name.
+    @std.Json(omit_empty) pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// How long the session's wait steps waited on their condition, in
+    /// milliseconds, summed over the steps; None for 0, as Go omits it.
+    @std.Json(omit_empty) pub wait_ms: Option<i64> = .None
+}
+
+fn register_done(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 90, name: "done", direction: DIR_EVENT,
+        summary: "Always the last line of a session, but for a run event that carries a title a person set once the run ended.",
+        details: [
+            "end says how the run ended, which exit alone does not: a run stopped by a signal and a run whose step failed both exit non-zero.",
+            "end is interrupted when the process that started the run went away: its server, or, with run --std --stop-with-parent, its parent or its stdin's end.",
+        ],
+        example: .Done(Done { event: "done", exit: 0, end: END_PASSED, changes: .Some(Changes { added: 1231, removed: 123, files_edited: .Some(17), files_read: 42 }), outputs: object("{\"artifact\":\"out/app\"}"), wait_ms: .Some(2700000) }),
+        fields: docs_of([
+            ("event", "string", "Always done."),
+            ("exit", "integer", "The run's exit code: 0 passed, 1 a step failed, 2 the invocation or the file was wrong."),
+            ("end", "string", "How the run ended: passed, failed (a person's stop after a failure included), cancelled when a signal or the client stopped it, or interrupted. Absent from older producers."),
+            ("changes", "object", "What the whole run's agents changed and read, those of its looprail steps included, as the last step event's run_changes. Absent when they changed and read nothing."),
+            ("changes.added", "integer", "Lines the run's edits added."),
+            ("changes.removed", "integer", "Lines the run's edits removed."),
+            ("changes.files_edited", "integer", "Distinct files the run's agents edited. Left out when none."),
+            ("changes.files_read", "integer", "Distinct files the run's agents read."),
+            ("outputs", "object", "The top-level [outputs] whose step passed, a failed run's too, typed as its step's JSON; a valueless one is left out. Absent if the file declares none, none has a value, or on a looprail step's run."),
+            ("wait_ms", "integer", "How long the session's wait steps waited on their condition, in milliseconds, summed over the steps: apart from time waiting for a person and time at work. Absent when none waited."),
+        ]),
+    })?
+}
+
+/// A run that passed.
+pub const END_PASSED: str = "passed"
+/// A run that failed.
+pub const END_FAILED: str = "failed"
+/// A run a signal or the client stopped.
+pub const END_CANCELLED: str = "cancelled"
+/// A run whose starting process went away.
+pub const END_INTERRUPTED: str = "interrupted"
+
+/// How a run ended: end when it is one of the END values, else, as for a
+/// producer or a record that sends no end, passed for exit 0 and failed for
+/// another exit. It is empty while the run goes, with exit None.
+pub fn end_of(end: str, exit: Option<i64>) -> str {
+    if end == END_PASSED || end == END_FAILED || end == END_CANCELLED || end == END_INTERRUPTED { return end.clone() }
+    match exit {
+        .None => "",
+        .Some(0) => END_PASSED,
+        .Some(_) => END_FAILED,
+    }
+}

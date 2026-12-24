@@ -1,0 +1,261 @@
+namespace looprail.protocol.events
+
+/// The migrate event: the offer to update a looprail of an older spec
+/// major, and every file the run would load, to the spec this looprail
+/// reads, before anything runs.
+@derive(std.Json, std.Eq)
+pub struct Migrate {
+    /// Always migrate.
+    pub event: str = ""
+    /// The looprail the run was started on.
+    pub file: str = ""
+    /// The oldest spec version among the files to update.
+    @std.Json(rename: "from_version") pub from: str = ""
+    /// The spec version they would be updated to.
+    @std.Json(rename: "to_version") pub to: str = ""
+    /// The files the run would load; None is Go's nil, written null.
+    pub files: Option<Vec<MigrateFile>> = .None
+    /// The files the run loads that the update does not make load: those it
+    /// leaves as they are, and those that still fail once updated. A file
+    /// of files may have one.
+    @std.Json(omit_empty) pub warnings: Vec<MigrateWarning> = []
+}
+
+/// A file of a spec above the one the files go to, which no migrator takes
+/// back.
+pub const WARN_NEWER: str = "newer"
+/// A file that could not be read or planned.
+pub const WARN_FAILED: str = "failed"
+/// A file the update rewrites that still does not load once updated.
+pub const WARN_DOES_NOT_LOAD: str = "does_not_load"
+
+/// A file the run loads that will not load once the files are updated, and
+/// why.
+@derive(std.Json, std.Eq)
+pub struct MigrateWarning {
+    /// The file's path.
+    pub path: str = ""
+    /// The step that runs the file, empty for the file the run was started
+    /// on.
+    @std.Json(omit_empty) pub step: str = ""
+    /// WARN_NEWER, WARN_FAILED or WARN_DOES_NOT_LOAD.
+    pub kind: str = ""
+    /// The spec version the file declares, when it was read.
+    @std.Json(omit_empty) pub version: str = ""
+    /// Why; None is Go's nil, written null.
+    pub messages: Option<Vec<str>> = .None
+}
+
+/// One file the run would load, and what updating it does.
+@derive(std.Json, std.Eq)
+pub struct MigrateFile {
+    /// The file's path.
+    pub path: str = ""
+    /// The spec version it declares.
+    pub version: str = ""
+    /// The step that runs the file, empty for the file the run was started
+    /// on.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The count of its automatic steps.
+    pub automatic: i64 = 0
+    /// The count of its steps left by hand.
+    pub by_hand: i64 = 0
+    /// The unified diff of the automatic steps.
+    @std.Json(omit_empty) pub diff: str = ""
+    /// Whether git tracks it; None when the run will not write the files.
+    @std.Json(omit_empty) pub tracked: Option<bool> = .None
+    /// Whether it has changes git has not committed; None as tracked.
+    @std.Json(omit_empty) pub dirty: Option<bool> = .None
+    /// The copy it would get before it is written.
+    @std.Json(omit_empty) pub backup: str = ""
+    /// Whether it can be written; None as tracked.
+    @std.Json(omit_empty) pub writable: Option<bool> = .None
+    /// The places left by hand.
+    @std.Json(omit_empty) pub places: Vec<MigratePlace> = []
+}
+
+/// One place of a file left by hand.
+@derive(std.Json, std.Eq)
+pub struct MigratePlace {
+    /// The fix id of the guide's step.
+    pub fix: str = ""
+    /// That step's text.
+    pub text: str = ""
+    /// The field of the place.
+    @std.Json(omit_empty) pub field: str = ""
+    /// The line of the place; None for none, as Go omits 0.
+    @std.Json(omit_empty) pub line: Option<i64> = .None
+}
+
+/// The migrate reply: a person's answer to a migrate event.
+@derive(std.Json, std.Eq)
+pub struct MigrateReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// The answer; None is Go's nil, written null.
+    pub migrate: Option<MigrateChoice> = .None
+}
+
+/// What a migrate reply holds.
+@derive(std.Json, std.Eq, Copy)
+pub struct MigrateChoice {
+    /// True to update the files, false to cancel the run.
+    pub update: bool = false
+}
+
+/// The update action of a migrate event.
+pub const MIGRATE_UPDATE: str = "update"
+/// The action that shows the diff.
+pub const MIGRATE_DIFF: str = "diff"
+/// The action that cancels the run.
+pub const MIGRATE_CANCEL: str = "cancel"
+
+/// One choice a migrate event offers: its id, the key the text prompt and
+/// the terminal UI take for it, and its label.
+@derive(std.Eq)
+pub struct MigrateAction {
+    /// MIGRATE_UPDATE, MIGRATE_DIFF or MIGRATE_CANCEL.
+    pub id: str
+    /// The key that picks it.
+    pub key: str
+    /// What it says.
+    pub label: str
+}
+
+/// The line of counts of the file, as 14 automatic, 0 by hand.
+pub fn MigrateFile.counts(f: MigrateFile) -> str {
+    "${f.automatic} automatic, ${f.by_hand} by hand"
+}
+
+/// Says git tracks the file and it has changes git has not committed, as
+/// far as the event says.
+pub fn MigrateFile.uncommitted(f: MigrateFile) -> bool {
+    (f.tracked ?? false) && (f.dirty ?? false)
+}
+
+/// Says the file was found not to be writable. A file the event says
+/// nothing of is not.
+pub fn MigrateFile.unwritable(f: MigrateFile) -> bool {
+    !(f.writable ?? true)
+}
+
+/// The line a front end shows for the warning, as the text offer of
+/// looprail validate words it: the file, the step that runs it, and why. A
+/// file that does not load has listed under it.
+pub fn MigrateWarning.line(w: MigrateWarning) -> str {
+    let by = step_suffix(w.step)
+    let why = std.text.join(w.messages.clone() ?? [], "; ")
+    if w.kind == WARN_NEWER { return "${w.path} is spec ${w.version}$by, $why" }
+    if w.kind == WARN_FAILED { return "${w.path}$by cannot be updated: $why" }
+    "${w.path}$by does not load once updated:"
+}
+
+/// What follows a file's path to name the step that runs it, as
+/// " (run by step build)", or empty with no step.
+pub fn step_suffix(step: str) -> str {
+    if step == "" { "" } else { " (run by step $step)" }
+}
+
+/// The lines a front end shows under line: each load error of a file that
+/// does not load, and none for another warning.
+pub fn MigrateWarning.listed(w: MigrateWarning) -> Vec<str> {
+    if w.kind != WARN_DOES_NOT_LOAD { return [] }
+    w.messages.clone() ?? []
+}
+
+/// Says a step of any file is left by hand, so the run cannot start once
+/// the files are updated.
+pub fn Migrate.by_hand(m: Migrate) -> bool {
+    for f in m.files.clone() ?? [] {
+        if f.by_hand > 0 || !f.places.is_empty() { return true }
+    }
+    false
+}
+
+/// The choices the event offers, in the order every front end shows them:
+/// update, show the diff, cancel.
+pub fn Migrate.actions(m: Migrate) -> Vec<MigrateAction> {
+    let update = if m.by_hand() { "update what is automatic and stop" } else { "update the files and start the run" }
+    [
+        MigrateAction { id: MIGRATE_UPDATE, key: "u", label: update },
+        MigrateAction { id: MIGRATE_DIFF, key: "d", label: "show the diff" },
+        MigrateAction { id: MIGRATE_CANCEL, key: "c", label: "cancel" },
+    ]
+}
+
+/// The fields of the migrate event, which the error of a run of an older
+/// spec major holds as its migrate field too.
+fn migrate_docs() -> Map<str, Doc> {
+    docs_of([
+            ("event", "string", "Always migrate."),
+            ("file", "string", "The looprail the run was started on."),
+            ("from_version", "string", "The oldest spec version among the files to update."),
+            ("to_version", "string", "The spec version the files would be updated to."),
+            ("files", "array", "One entry per file the run would load, the looprail first."),
+            ("files.path", "string", "The file's path."),
+            ("files.version", "string", "The spec version the file declares."),
+            ("files.step", "string", "The step that runs the file, as its path such as code/review. Absent for the looprail the run was started on."),
+            ("files.automatic", "integer", "The count of the file's automatic steps, which updating it writes."),
+            ("files.by_hand", "integer", "The count of the file's steps left by hand, which updating it leaves untouched."),
+            ("files.diff", "string", "The unified diff of the automatic steps. Absent when none changes the file."),
+            ("files.tracked", "boolean", "True when git tracks the file. Absent when the run will not write the files."),
+            ("files.dirty", "boolean", "True when the file has changes git has not committed. Absent when the run will not write the files."),
+            ("files.backup", "string", "The path of the copy the file would get before it is written. Absent when it would get none, or when the run will not write the files."),
+            ("files.writable", "boolean", "True when the file can be written. Absent when the run will not write the files."),
+            ("files.places", "array", "One entry per place of the file left by hand."),
+            ("files.places.fix", "string", "The fix id of the guide's step."),
+            ("files.places.text", "string", "The text of the guide's step."),
+            ("files.places.field", "string", "The field of the place."),
+            ("files.places.line", "integer", "The line of the place in the file."),
+            ("warnings", "array", "One entry per file the run loads that will still not load once updated. A file the update leaves as it is is not in files. Absent when there is none."),
+            ("warnings.path", "string", "The file's path."),
+            ("warnings.step", "string", "The step that runs the file, as its path such as code/review. Absent for the looprail the run was started on."),
+            ("warnings.kind", "string", "newer: above the spec the files go to, which no migrator takes back; failed: could not be read or planned; does_not_load: rewritten, and still fails to load."),
+            ("warnings.version", "string", "The spec version the file declares. Absent when it could not be read."),
+            ("warnings.messages", "array", "Why: the reason of a newer or failed file, each load error of a file that does not load."),
+    ])
+}
+
+fn register_migrate(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 7, name: "migrate", direction: DIR_EVENT,
+        summary: "Before the confirm event, the inputs event and anything that runs, when the looprail, or a looprail it runs, declares an older spec major.",
+        details: [
+            "Only for a new run a person starts with --web or the terminal UI, or with --std when the program driving it passes --offer-migrate.",
+            "Never with plain --std, with --detach or --yes, for a run an MCP server starts, or for one that continues from a checkpoint: such a run fails before any step with an error event of error older spec.",
+            "That error's migrate field holds this event.",
+            "The run waits for the migrate reply: false cancels the run, and update true writes the automatic steps of every file and sends the migrated event.",
+            "The run then goes on to the confirmation with --web or the terminal UI, or to the inputs event or the first step with --std, or, when a step is left by hand, ends, naming each place.",
+            "An update that fails gets an error event naming the reply, and the run waits again.",
+        ],
+        example: .Migrate(Migrate {
+            event: "migrate", file: "looprail.toml", from: "0.9.0", to: "1.0.0",
+            files: .Some([
+                MigrateFile {
+                    path: "looprail.toml", version: "0.9.0", automatic: 14,
+                    diff: "--- looprail.toml\n+++ looprail.toml\n@@ -1 +1 @@\n-spec_version = \"0.9.0\"\n+spec_version = \"1.0.0\"\n",
+                    tracked: .Some(true), dirty: .Some(false), writable: .Some(true),
+                },
+                MigrateFile {
+                    path: "review.toml", version: "0.9.0", step: "code/review", automatic: 6, by_hand: 1,
+                    diff: "--- review.toml\n+++ review.toml\n@@ -1 +1 @@\n-spec_version = \"0.9.0\"\n+spec_version = \"1.0.0\"\n",
+                    tracked: .Some(false), dirty: .Some(false), backup: "review.toml.bak", writable: .Some(true),
+                    places: [MigratePlace { fix: "llm-removed-provider", text: "Replace an llm row of a removed provider with a harness and a model.", field: "agents.reviewer.llm[0].provider", line: .Some(12) }],
+                },
+            ]),
+            warnings: [MigrateWarning { path: "deploy.toml", step: "ship", kind: WARN_NEWER, version: "2.0.0", messages: .Some(["above 1.0.0: no migrator takes a file back"]) }],
+        }),
+        fields: migrate_docs(),
+    })?
+    register(mut t, Entry {
+        order: 3, name: "migrate", direction: DIR_REPLY, key: "migrate",
+        summary: "Answers a migrate event: update true updates the files, false cancels the run before any step.",
+        example: .MigrateReply(MigrateReply { migrate: .Some(MigrateChoice { update: true }) }),
+        fields: docs_of([
+            ("migrate", "object", "The answer."),
+            ("migrate.update", "boolean", "True updates the files, false cancels the run."),
+        ]),
+    })?
+}

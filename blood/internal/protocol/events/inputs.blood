@@ -1,0 +1,39 @@
+namespace looprail.protocol.events
+
+/// The inputs event: the static inputs still to ask for.
+@derive(std.Json, std.Eq)
+pub struct Inputs {
+    /// Always inputs.
+    pub event: str = ""
+    /// The inputs still to ask for; None is Go's nil, written null.
+    pub fields: Option<Vec<Field>> = .None
+}
+
+/// How the inputs event shows the inputs.
+pub fn fields(inputs: Vec<SpecInput>) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for i in inputs {
+        out.push(Field { name: i.name.clone(), description: i.description.clone(), default: i.default.clone(), schema: i.schema.clone() })
+    }
+    out
+}
+
+fn register_inputs(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 10, name: "inputs", direction: DIR_EVENT,
+        summary: "Before anything runs, only when a static input is missing or wrong.",
+        details: ["An input with no default is required."],
+        example: .Inputs(Inputs { event: "inputs", fields: .Some([
+            Field { name: "slug", description: "A short name for the branch.", schema: object("{\"type\":\"string\",\"minLength\":1}") },
+            Field { name: "count", description: "How many to make.", default: .Some(json("2")), schema: object("{\"type\":\"integer\",\"minimum\":1}") },
+        ]) }),
+        fields: docs_of([
+            ("event", "string", "Always inputs."),
+            ("fields", "array", "One entry per static input still to ask for, in the file's order."),
+            ("fields.name", "string", "The input's name."),
+            ("fields.description", "string", "What the input is for."),
+            ("fields.default", "any", "The value an empty answer takes. Absent means the input is required."),
+            ("fields.schema", "object", "The input's JSON Schema: its type and bounds."),
+        ]),
+    })?
+}

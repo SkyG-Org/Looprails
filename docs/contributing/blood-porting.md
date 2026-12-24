@@ -55,6 +55,21 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `askhuman.decode_request`, `encode_request` and their kin give Go's `encoding/json` results and error texts. The `std.Json` codec, for a record inside another, reads the same way but fails with a `std.json.Bad`, and writes `null` where Go's `json.Marshal` fails.
 - Go's `ParseForm` panics when a property repeats and the first copy's object item lists other column names than the last. `askhuman` lists those columns by name instead.
 
+### The --std protocol's events
+
+`internal/protocol/events` uses Blood's `std.json` with `@derive(std.Json)`, by the owner's decision of 2026-12-24. Its lines keep Go's member names, nesting, value kinds and presence rules, and decode then encode each golden example and each line of the bench fixture to the same JSON value. What differs:
+
+- A map's members come in the order the map holds them, where Go sorts them. A struct's come in Go's order.
+- A float64 field writes a whole number with `.0`, as `3.0`. HTML characters, U+2028 and U+2029 are written as they are, where Go escapes them as `\u003c` and the like.
+- A Go `omitempty` integer or boolean is an `Option`: `omit_empty` refuses a plain one. A producer writes `.None` for Go's zero, since `.Some(0)` and `.Some(false)` are written. A line read with such a member at 0 or false writes it back, where Go drops it.
+- A slice or map Go always writes is an `Option`, so `.None` writes Go's `null` and `.Some([])` writes `[]`. So is the value of a run event's `inputs`, which Go writes as `null` for a run with no values.
+- A time is its RFC 3339 text, unchecked and written back as read, where Go refuses one it cannot parse and writes `.000000000Z` as `Z`. Go's zero time is `ZERO_TIME`.
+- A decode refuses `null` for a string, number, boolean, list or map field that is no `Option`, which Go leaves as it was. It refuses a repeated member and matches names by case, where Go keeps the last and folds case. Its errors are std.json's. No client of the repo sends such a reply. Only `optools`' progress test writes one such event, a design with `"limits":null`, which Go never writes.
+- A line nests at most 128 levels, its own object counted, where Go reads 10,000. A deeper one fails as not a JSON object.
+- A new line's type is a new `LineValue` variant and a branch of `decode_as`: Blood has no reflection to decode a type an entry holds.
+- `table` builds the table on each call, since Blood has no package variable or init. The walk of each type's fields, `Protocol` and the JSON Schema are left for the second batch.
+- `new_scanner` reads a line of exactly `MAX_LINE_BYTES`, where Go's `bufio.Scanner` takes at most one byte less, and two less before `\r\n`.
+
 ### Regular expressions
 
 LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `regexp` reads. `internal/spec/schema` reads them with the vendored `regex` instead, by the owner's decision of 2026-12-23, so a pattern can load, match and fail otherwise than in Go. The LRP that specifies this change must come before the cutover.
@@ -121,6 +136,8 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - `move` is a word of Blood: a method named `move` is a `syntax_error`. A fill such as `std.text.push_pad_end`'s takes a `std.text.Char`: a bare `' '` is a `u32`, so name it in a `const` of that type.
 - A member that uses the vendored `tui` names it in a `Dep` with `caps: [.Env]` and `allow_ffi: true`. Without the caps the test run is refused.
 - `blood lint` calls a function of eight `str` parameters `swappable_str_params`: pass them in a struct.
+- `std.json.Value`'s variants are matched by name, as `.Object { keys, values }`, and their `buf` fields are walked by index: `for` refuses a `buf`.
+- A closure passed to a function is written `{ a, b => ... }` or `|a, b| ...`; `std.ord` does not exist, and `a.cmp(b)` compares.
 - `internal/spec/schema`'s `parse` overflows the stack on a schema nested about 1,400 levels deep, and `check` recurses over a schema too, where Go's walk any depth. A schema from TOML nests at most 64 levels, as the vendored `toml` caps a document.
 
 ## Processes, signals and terminals
@@ -160,6 +177,7 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 | Need | Use |
 | ---- | --- |
 | A typed JSON codec | `@derive(std.Json)`, with `rename`, `omit_empty`, `default`, `flatten`, `tag` and `deny_unknown_fields` |
+| Go's `omitempty`, `null` and member names with `std.json` | `@std.Json(omit_empty)` on a `str`, `Vec`, `Map` or `Option`, and `@std.Json(rename: "to_version")` with a colon. `r#continue` writes `continue`. `flatten` refuses a field default. `std.json.Value` holds a Go `any`, as `internal/protocol/events` does |
 | Go's `omitempty` for a boolean or integer | `omit_empty` refuses a plain `bool` or `i64`. Use an `Option` or write the member conditionally. Keep a typed answer of `false` even when the same value omits an option's `selected`, as `internal/askhuman` does |
 | `json.RawMessage` | `@std.Json(raw)` on a `str` field checks depth even when writing. Beyond 128 levels a read fails and a write emits `null`. For deeper values, use explicit stacks to read and write, as `internal/askhuman` does |
 | Go's `strconv.ParseFloat` on list items | `std.num.parse_f64` misses digit separators and hexadecimal floats. See `list_number` in `internal/askhuman` for both, including rounding a subnormal |

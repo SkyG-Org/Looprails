@@ -1,0 +1,381 @@
+namespace looprail.protocol.events
+
+/// The question event: a human step, a failover or a step's agent asks a
+/// person.
+@derive(std.Json, std.Eq)
+pub struct Question {
+    /// Always question.
+    pub event: str = ""
+    /// The question's id.
+    pub id: str = ""
+    /// The step that asks.
+    pub step: str = ""
+    /// The for_each item.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// The question as the step asked it.
+    pub ask: str = ""
+    /// The answer's actions.
+    @std.Json(omit_empty) pub choices: Vec<str> = []
+    /// Set when the question is about a failed step.
+    @std.Json(omit_empty) pub failure: Option<Failure> = .None
+    /// Set on a question about no step: ABOUT_OPERATOR_QUEUE for the
+    /// question of the turns the operator has queued when the run ended,
+    /// ABOUT_OPERATOR_COMMAND for a command it asks a person to run, which
+    /// command holds.
+    @std.Json(omit_empty) pub about: str = ""
+    /// The command an operator_command question asks a person to run.
+    @std.Json(omit_empty) pub command: Option<CommandAsk> = .None
+    /// SOURCE_AGENT for a question a step's agent asks.
+    @std.Json(omit_empty) pub source: str = ""
+    /// The shape of the answer a typed question wants.
+    @std.Json(omit_empty) pub kind: str = ""
+    /// The options of a choice or multi_choice question.
+    @std.Json(omit_empty) pub options: Vec<QuestionOption> = []
+    /// The JSON Schema of a form question's answer, as JSON.
+    @std.Json(raw, omit_empty) pub schema: str = ""
+    /// The answer an empty reply takes.
+    @std.Json(omit_empty) pub default: Option<std.json.Value> = .None
+    /// The files the question shows.
+    @std.Json(omit_empty) pub attachments: Vec<Attachment> = []
+    /// The answer the run's operator proposes.
+    @std.Json(omit_empty) pub proposal: Option<Proposal> = .None
+    /// What the run waits on: WAITING_ON_HUMAN for a question for a person,
+    /// WAITING_ON_WAIT for a wait step waiting on its condition. Kind is
+    /// already the kind of an agent's question, so this field has its own
+    /// name.
+    @std.Json(omit_empty) pub waiting_on: str = ""
+    /// On a WAITING_ON_WAIT entry, the step's description (LRP-0041).
+    @std.Json(omit_empty) pub description: str = ""
+    /// On a WAITING_ON_WAIT entry, the condition it waits on.
+    @std.Json(omit_empty) pub until: str = ""
+    /// On a WAITING_ON_WAIT entry, when it began to wait, RFC 3339.
+    @std.Json(omit_empty) pub since: Option<str> = .None
+    /// On a WAITING_ON_WAIT entry, the attempt under way; None for 0.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+    /// On a WAITING_ON_WAIT entry, how many attempts it may make; None for
+    /// 0.
+    @std.Json(omit_empty) pub attempts: Option<i64> = .None
+    /// On a WAITING_ON_WAIT entry, the step's timeout as written.
+    @std.Json(omit_empty) pub timeout: str = ""
+    /// When the attempt's timeout runs out, RFC 3339.
+    @std.Json(omit_empty) pub timeout_at: Option<str> = .None
+    /// When the next attempt starts to wait, RFC 3339.
+    @std.Json(omit_empty) pub retry_at: Option<str> = .None
+    /// Some(true) while the step takes a signal.
+    @std.Json(omit_empty) pub takes_signal: Option<bool> = .None
+    /// The command that runs now, on until.command.
+    @std.Json(omit_empty) pub runs: str = ""
+    /// What the requests of a wait on until.api met.
+    @std.Json(omit_empty) pub api: Option<WaitAPI> = .None
+}
+
+/// What the requests of a wait on until.api met in the attempt under way.
+@derive(std.Json, std.Eq)
+pub struct WaitAPI {
+    /// How many requests the attempt sent.
+    pub requests: i64 = 0
+    /// The status code of the last answer; None before the first.
+    @std.Json(omit_empty) pub status: Option<i64> = .None
+    /// How many requests in a row got no answer.
+    pub unanswered: i64 = 0
+    /// The step's max_unanswered.
+    pub max_unanswered: i64 = 0
+    /// When the next request is sent, RFC 3339.
+    @std.Json(omit_empty) pub next_at: Option<str> = .None
+}
+
+/// A question that waits on a person's answer.
+pub const WAITING_ON_HUMAN: str = "human"
+/// A wait step waiting on its condition (LRP-0041), shown as waiting and not
+/// as a question for a person.
+pub const WAITING_ON_WAIT: str = "wait"
+
+/// The source of a question a step's agent asks.
+pub const SOURCE_AGENT: str = "agent"
+
+/// One option of a choice or multi_choice question: Go's Option, a word
+/// Blood's prelude takes.
+@derive(std.Json, std.Eq)
+pub struct QuestionOption {
+    /// The option's id.
+    pub id: str = ""
+    /// What it says.
+    @std.Json(omit_empty) pub label: str = ""
+    /// More about it.
+    @std.Json(omit_empty) pub description: str = ""
+    /// The heading it shows under.
+    @std.Json(omit_empty) pub group: str = ""
+    /// Some(true) when it starts picked.
+    @std.Json(omit_empty) pub selected: Option<bool> = .None
+}
+
+/// A file a question shows.
+@derive(std.Json, std.Eq)
+pub struct Attachment {
+    /// The file's absolute path.
+    pub path: str = ""
+    /// What the file is.
+    @std.Json(omit_empty) pub label: str = ""
+    /// The file's size in bytes; None for 0, as Go omits it.
+    @std.Json(omit_empty) pub size: Option<i64> = .None
+    /// The file's media type.
+    @std.Json(omit_empty) pub r#type: str = ""
+}
+
+/// The answer the run's operator proposes to an agent's question.
+@derive(std.Json, std.Eq)
+pub struct Proposal {
+    /// The proposed answer.
+    @std.Json(omit_empty) pub value: Option<std.json.Value> = .None
+    /// A note to answer with.
+    @std.Json(omit_empty) pub text: str = ""
+    /// What the proposal rests on.
+    @std.Json(omit_empty) pub evidence: str = ""
+}
+
+/// The about of the question the run's operator asks once the run ended
+/// while it still had turns queued.
+pub const ABOUT_OPERATOR_QUEUE: str = "operator_queue"
+
+/// The about of the question the run's operator asks when it asks a person
+/// to run a command, answered run, run_edited with the command to run as
+/// its text, or decline.
+pub const ABOUT_OPERATOR_COMMAND: str = "operator_command"
+
+/// Leaves an agent's question to the agent.
+pub const ACTION_DECLINE: str = "decline"
+/// Runs an operator_command question's command.
+pub const COMMAND_RUN: str = "run"
+/// Runs the answer's text in place of the command.
+pub const COMMAND_RUN_EDITED: str = "run_edited"
+/// Runs nothing.
+pub const COMMAND_DECLINE: str = "decline"
+
+/// The command an operator_command question asks a person to run: its
+/// text, the folder it runs in, and why the operator asks.
+@derive(std.Json, std.Eq)
+pub struct CommandAsk {
+    /// The command, as sh -c runs it.
+    pub run: str = ""
+    /// The absolute folder it runs in.
+    pub cwd: str = ""
+    /// Why the operator asks.
+    @std.Json(omit_empty) pub why: str = ""
+}
+
+/// What a failed step left, for the person who decides what happens next.
+@derive(std.Json, std.Eq)
+pub struct Failure {
+    /// The step's error, without the output tail.
+    pub error: str = ""
+    /// The end of the failed command's output.
+    @std.Json(omit_empty) pub output: str = ""
+    /// The absolute path of the failed step run's log folder,
+    /// logs/<session>/<step>~<loop>[~<item>]/.
+    @std.Json(omit_empty) pub log: str = ""
+    /// What failed and the likely cause, as the live session of an agent
+    /// that saw the work wrote it; empty when none saw it.
+    @std.Json(omit_empty) pub summary: str = ""
+    /// What the agent's live session answered the person's last ask.
+    @std.Json(omit_empty) pub reply: str = ""
+    /// Why the last ask or feedback to the agent's live session, or the fix
+    /// before a retry, failed or timed out.
+    @std.Json(omit_empty) pub session_error: str = ""
+    /// The operator's response once it investigated.
+    @std.Json(omit_empty) pub operator: Option<OperatorResponse> = .None
+}
+
+/// An investigation the operator answered with its sections.
+pub const VERDICT_ANSWER: str = "answer"
+/// An investigation that found no answer.
+pub const VERDICT_GIVE_UP: str = "give_up"
+/// An investigation a person stopped.
+pub const VERDICT_STOPPED: str = "stopped"
+
+/// The run's operator's response once it investigated the failure, in the
+/// fixed sections of LRP-0025.
+@derive(std.Json, std.Eq)
+pub struct OperatorResponse {
+    /// VERDICT_ANSWER, VERDICT_GIVE_UP or VERDICT_STOPPED.
+    pub verdict: str = ""
+    /// What happened.
+    pub what_happened: str = ""
+    /// The likely cause.
+    @std.Json(omit_empty) pub likely_cause: str = ""
+    /// How sure the operator is.
+    @std.Json(omit_empty) pub confidence: str = ""
+    /// The answer the operator recommends.
+    @std.Json(omit_empty) pub recommended: Option<Recommendation> = .None
+    /// The fix step the operator proposes.
+    @std.Json(omit_empty) pub fix: Option<FixProposal> = .None
+    /// The access the operator did not have.
+    @std.Json(omit_empty) pub access_missing: Vec<AccessRequest> = []
+    /// What else would help.
+    @std.Json(omit_empty) pub would_help: Vec<str> = []
+    /// What the operator looked at.
+    @std.Json(omit_empty) pub looked_at: Vec<str> = []
+    /// What the operator ruled out.
+    @std.Json(omit_empty) pub ruled_out: Vec<str> = []
+}
+
+/// The "access I did not have" section, one line per request, which always
+/// appears: "none" when the operator asked for none.
+pub fn missing_access(response: Option<OperatorResponse>) -> Vec<str> {
+    let .Some(o) = response else { return ["none"] }
+    if o.access_missing.is_empty() { return ["none"] }
+    let out: Vec<str> = []
+    for a in o.access_missing {
+        if a.why != "" { out.push("${a.what}: ${a.why}") } else { out.push(a.what.clone()) }
+    }
+    out
+}
+
+/// The answer the operator recommends.
+@derive(std.Json, std.Eq)
+pub struct Recommendation {
+    /// One of the question's choices.
+    pub choice: str = ""
+    /// The feedback text to answer with.
+    @std.Json(omit_empty) pub text: str = ""
+    /// What the recommendation rests on.
+    @std.Json(omit_empty) pub evidence: str = ""
+}
+
+/// A fix step the operator proposes, written to
+/// operator/proposals/<number>.toml: a shell step with commands or an agent
+/// step with brief. Answering fix runs it as the step fix-<number> of this
+/// run only. Script says commands is one multi-line script, run as one
+/// command, as a person's edit of it is. A shell step runs verify after
+/// commands, in the same step. Reverts and checked are only shown.
+@derive(std.Json, std.Eq)
+pub struct FixProposal {
+    /// The proposal's number.
+    pub number: i64 = 0
+    /// shell or agent.
+    pub kind: str = ""
+    /// What the fix step does.
+    pub description: str = ""
+    /// The commands a shell fix step runs.
+    @std.Json(omit_empty) pub commands: Vec<str> = []
+    /// Some(true) when commands is one multi-line script.
+    @std.Json(omit_empty) pub script: Option<bool> = .None
+    /// The commands that check the fix worked.
+    @std.Json(omit_empty) pub verify: Vec<str> = []
+    /// The brief an agent fix step runs.
+    @std.Json(omit_empty) pub brief: str = ""
+    /// How to undo the fix step.
+    @std.Json(omit_empty) pub reverts: str = ""
+    /// What the operator checked before proposing it.
+    @std.Json(omit_empty) pub checked: Vec<str> = []
+}
+
+/// One thing the operator could not reach, and why it would have helped.
+@derive(std.Json, std.Eq)
+pub struct AccessRequest {
+    /// What it could not reach.
+    pub what: str = ""
+    /// Why it would have helped.
+    @std.Json(omit_empty) pub why: str = ""
+}
+
+fn register_question(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 50, name: "question", direction: DIR_EVENT,
+        summary: "A human step, a failover or a step's agent asks a person, or a wait step begins to wait on its condition.",
+        details: [
+            "A failover's question carries failure and the choices retry, skip and stop, or skip and stop alone once the step spent its max_retries, and fix once the operator proposed a fix step.",
+            "feedback, while retries are left, and ask follow them when the failed step is a gate and the named agent of its on_fail target, or its own, has a live session.",
+            "An answer to a failover that names no offered action is refused and the question asked again.",
+            "A question whose id already waits replaces it, and an answer is checked against the choices of the latest one; a client that keeps only the first still gets an answer accepted, but not fix.",
+            "The run's operator sends a failure's question again with its response in failure.operator and, when it proposes a fix step, the choice fix.",
+            "about operator_queue comes once the run ended and its result was recorded, before the done event; unless answered finish in its wait, 30s by default, the operator closes as with no question.",
+        ],
+        example: .Question(Question {
+            event: "question", id: "q3", step: "ci", ask: "Step ci failed: run[0] (sh ci.sh) exited 1\nFAIL TestLogin. Continue, or stop?",
+            choices: ["retry", "skip", "stop", "feedback", "ask"],
+            failure: .Some(Failure { error: "run[0] (sh ci.sh) exited 1", output: "FAIL TestLogin", log: "/w/.tmp/agents/looprail/runs/x/logs/0001/ci~1", summary: "TestLogin fails", reply: "The login fixture is missing from testdata." }),
+            waiting_on: WAITING_ON_HUMAN,
+        }),
+        fields: docs_of([
+            ("event", "string", "Always question."),
+            ("id", "string", "The question's id, q1, q2, ... in the order the run asks, unique within the run."),
+            ("step", "string", "The step that asks, named as in a step event. Empty when about is set."),
+            ("about", "string", "What a question about no step is about: operator_queue, whether to finish the operator's queued turns as the run ended (finish or close); operator_command, a command it asks you to run. Else absent."),
+            ("command", "object", "The command an operator_command question asks a person to run: run runs it, run_edited the answer's text in its place, decline nothing. The run never waits for it. Absent otherwise."),
+            ("command.run", "string", "The command, in full, as sh -c runs it."),
+            ("command.cwd", "string", "The absolute folder it runs in."),
+            ("command.why", "string", "Why the operator asks."),
+            ("item", "integer", "The for_each item, when the step runs per item."),
+            ("ask", "string", "The question as the step asked it, which a client that reads neither failure nor choices answers with text: a failover's ends in Continue, or stop? An agent's question fills ask and choices as well."),
+            ("choices", "array of string", "The answer's actions: a failure's skip, stop, retry with retries left, ask with a live agent, feedback with both, fix if proposed; a human step's; finish, close; run, run_edited, decline. Else absent."),
+            ("failure", "object", "Set when a step failed and asks whether to go on."),
+            ("failure.error", "string", "The step's error, without the output tail."),
+            ("failure.output", "string", "The end of the failed command's output: its last 80 lines, at most about 8 KB. Absent when the failure was not a command's."),
+            ("failure.log", "string", "The failed run's absolute log folder, `logs/<session>/<step>~<loop>[~<item>]/`: the failed command's whole output, a failed api or mcp call's records, or the agent's thoughts, messages and tool calls."),
+            ("failure.summary", "string", "Up to four sentences on what failed and its likely cause, by a live session of an agent that saw the work; a fixed one if limited; could not generate summary after 10s. Absent if none saw it."),
+            ("failure.reply", "string", "What the agent's live session answered the last ask. The question is asked again with it after each ask. Absent before any."),
+            ("failure.session_error", "string", "Why the last ask or feedback to the agent's live session, or the fix before a non-agent step's feedback retry, failed or timed out; asked again with it, the step not rerun. Absent if the last worked."),
+            ("failure.operator", "object", "The run's operator's response once it investigated the failure, in the fixed sections of LRP-0025. It recommends; a person decides. Absent with no operator and before its response."),
+            ("failure.operator.verdict", "string", "answer when the operator responded with its sections, give_up when it found no answer, stopped when a person stopped it from the web page; neither of the last two counts as resolved."),
+            ("failure.operator.what_happened", "string", "What happened, in the operator's words."),
+            ("failure.operator.likely_cause", "string", "The likely cause. Absent when the operator gave up."),
+            ("failure.operator.confidence", "string", "How sure the operator is of the likely cause: high, medium or low."),
+            ("failure.operator.recommended", "object", "The answer the operator recommends. Absent when it recommends none."),
+            ("failure.operator.recommended.choice", "string", "One of the question's choices."),
+            ("failure.operator.recommended.text", "string", "The feedback text to answer with. Absent when none."),
+            ("failure.operator.recommended.evidence", "string", "What the recommendation rests on, such as log lines."),
+            ("failure.operator.fix", "object", "A fix step the operator proposes, which the choice fix runs as the step fix-<number> of this run only. Absent when it proposes none."),
+            ("failure.operator.fix.number", "integer", "The proposal's number, as in operator/proposals/<number>.toml."),
+            ("failure.operator.fix.kind", "string", "shell for a step that runs commands, agent for one that runs a brief."),
+            ("failure.operator.fix.description", "string", "What the fix step does."),
+            ("failure.operator.fix.commands", "array of string", "The commands a shell fix step runs, one after another, before verify; with script, one multi-line script. An answer fix with text replaces them. Absent for an agent fix step."),
+            ("failure.operator.fix.script", "boolean", "true when commands holds one multi-line script, run as one command, as the text of an answer fix that replaces it is. Absent otherwise."),
+            ("failure.operator.fix.verify", "array of string", "The commands that check a shell fix step worked, run after its commands in the same step, so a fix that did not work fails it. An answer fix with text keeps them. Absent when none."),
+            ("failure.operator.fix.brief", "string", "The brief an agent fix step runs. Absent for a shell fix step."),
+            ("failure.operator.fix.reverts", "string", "How to undo the fix step, in the operator's words. Absent when it gave none."),
+            ("failure.operator.fix.checked", "array of string", "What the operator checked before proposing the fix step, such as that a path exists. Absent when it gave none."),
+            ("failure.operator.access_missing", "array", "The access the operator did not have, one entry per request. Absent when it had all it needed, which shows as none."),
+            ("failure.operator.access_missing.what", "string", "What the operator could not reach."),
+            ("failure.operator.access_missing.why", "string", "Why it would have helped."),
+            ("failure.operator.would_help", "array of string", "What else would help find the cause."),
+            ("failure.operator.looked_at", "array of string", "What the operator looked at, when it gave up."),
+            ("failure.operator.ruled_out", "array of string", "What the operator ruled out, when it gave up."),
+            ("source", "string", "agent for a question a step's agent asks. Absent for a failover's, a human step's and the operator's: a human step's question with kind is typed too, but has no decline, files or proposal."),
+            ("kind", "string", "The shape of the answer a typed question wants, an agent's or a human step's with input: text, confirm, choice, multi_choice or form. Absent for any other question, which takes no values."),
+            ("options", "array", "The options of a choice or multi_choice question, in order. Absent for other kinds."),
+            ("options.id", "string", "The option's id, which an answer's values names."),
+            ("options.label", "string", "What the option says. Absent when the id says it."),
+            ("options.description", "string", "More about the option. Absent when none."),
+            ("options.group", "string", "The heading the option shows under, with the others that name it, groups in the order each first appears and options with none first. Absent when none."),
+            ("options.selected", "boolean", "true when the option starts picked: the default of a human step's choice or multi_choice is its selected options. Absent when false."),
+            ("schema", "object", "The JSON Schema of a form question's answer: an object of flat fields. Absent for other kinds."),
+            ("default", "any", "The answer an empty reply takes, in the shape of values: the agent's suggestion, or a human step's default or selected option ids. Absent when none."),
+            ("attachments", "array", "The files the question shows, which looprail carries by path, not by content. Absent when none."),
+            ("attachments.path", "string", "The file's absolute path."),
+            ("attachments.label", "string", "What the file is. Absent when none."),
+            ("attachments.size", "integer", "The file's size in bytes."),
+            ("attachments.type", "string", "The file's media type, such as text/plain."),
+            ("proposal", "object", "The answer the run's operator proposes to an agent's question, sent again under the same id once it has one. It proposes; a person decides. Absent with no operator and before its proposal."),
+            ("proposal.value", "any", "The proposed answer, in the shape of values. Absent when the operator proposes only a text."),
+            ("proposal.text", "string", "A note to answer with. Absent when none."),
+            ("proposal.evidence", "string", "What the proposal rests on."),
+            ("waiting_on", "string", "What the run waits on: human, a person's answer; or wait, a wait step waiting on its condition (LRP-0041), which no answer ends and a closed event ends. Absent from older producers: human."),
+            ("description", "string", "On a waiting_on wait entry, the wait step's description, which a front end shows as waiting for: <description>. Such an entry carries step and item, and no ask or choices. Else absent."),
+            ("until", "string", "On a waiting_on wait entry, the condition the step waits on: file, command, signal or api. Else absent."),
+            ("since", "string", "On a waiting_on wait entry, when the attempt under way began to wait, its retry_delay included, as RFC 3339. Else absent."),
+            ("attempt", "integer", "On a waiting_on wait entry, the attempt under way, from 1. The entry is sent again under its id as it changes: a change of counts and times alone at most every 10s. Else absent."),
+            ("attempts", "integer", "On a waiting_on wait entry, how many attempts the step may make: its retries and its first. Else absent."),
+            ("timeout", "string", "On a waiting_on wait entry, the step's timeout as written, such as 90m, which caps each attempt. Absent with none."),
+            ("timeout_at", "string", "On a waiting_on wait entry, when the attempt's timeout runs out, as RFC 3339; a resume carries the time it waited on. Absent with no timeout, and with retry_at."),
+            ("retry_at", "string", "On a waiting_on wait entry, set while the step is in its retry_delay: when its next attempt starts to wait, as RFC 3339. It waits on nothing, and takes no signal, until then."),
+            ("takes_signal", "boolean", "On a waiting_on wait entry on until.signal, true while the step takes a signal: a front end may offer release and fail, which send the signal reply. Absent when it takes none."),
+            ("runs", "string", "On a waiting_on wait entry on until.command, the command that runs now, rendered, its {{ env.NAME }} values hidden. Its output is in the step event's output_log. Else absent."),
+            ("api", "object", "On a waiting_on wait entry on until.api, what its requests met in the attempt under way. Else absent."),
+            ("api.requests", "integer", "How many requests the attempt sent, the one under way included."),
+            ("api.status", "integer", "The status code of the last answer, such as 503. Absent before the first answer."),
+            ("api.unanswered", "integer", "How many requests in a row got no answer. Any answer sets it back to 0."),
+            ("api.max_unanswered", "integer", "The step's max_unanswered: how many requests in a row may get no answer before the attempt fails."),
+            ("api.next_at", "string", "When the next request is sent, as RFC 3339. Absent while a request is under way."),
+        ]),
+    })?
+}
