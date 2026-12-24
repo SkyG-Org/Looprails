@@ -1,0 +1,21 @@
+namespace looprail.docgen.specdoc
+
+// SURFACE: the four names Go's markdown.go reads from internal/run/kinds,
+// which has no Blood port yet. Batch SD4's page templates show them. Swap
+// each for looprail.run.kinds' own once that package lands, and delete this
+// file.
+
+/// Names the file a shell step's commands write their outputs to, as
+/// KEY=value lines or one JSON object: Go's kinds.OutputsEnv.
+pub const OUTPUTS_ENV: str = "LOOPRAIL_OUTPUTS"
+
+/// Names the run folder: Go's kinds.CurrentRunDirEnv.
+pub const CURRENT_RUN_DIR_ENV: str = "LOOPRAIL_CURRENT_RUN_DIR"
+
+/// Names the file holding the run's state as one JSON object: Go's
+/// kinds.StateEnv.
+pub const STATE_ENV: str = "LOOPRAIL_STATE"
+
+/// Names the file a shell step's commands write their changes of the state
+/// to, as KEY=value and KEY+=value lines: Go's kinds.StateUpdatesEnv.
+pub const STATE_UPDATES_ENV: str = "LOOPRAIL_STATE_UPDATES"

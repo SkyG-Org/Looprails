@@ -296,7 +296,7 @@ pub fn read_string_at(text: str, mut at: u64) -> Option<str> {
 /// A value as JSON, a string quoted, as Go's jsonText writes it. A value that
 /// holds a float JSON cannot write, NaN or an infinity, is written as Go's
 /// fmt.Sprint writes it.
-fn json_text(v: Value) -> str {
+pub fn json_text(v: Value) -> str {
     let out = ""
     if !write_tree(mut out, v, Style.Json) {
         return sprint(v)

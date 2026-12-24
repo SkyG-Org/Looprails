@@ -1,0 +1,210 @@
+namespace looprail.docgen.specdoc
+
+/// The name of the page that lists the proposals.
+pub const PROPOSALS_NAME: str = "proposals"
+/// The name of the changelog's page.
+pub const CHANGELOG_NAME: str = "changelog"
+/// Where the LRPs' files are, from the repo's root.
+priv const LRP_SOURCE: str = "looprail/lrp/"
+
+/// A proposal's heading, as LRP-0001: Spec versioning.
+fn proposal_title(p: looprail.lrp.Proposal) -> str {
+    "${looprail.lrp.id(p.number)}: ${p.title}"
+}
+
+/// The heading of the guide to version.
+fn migration_title(version: str) -> str {
+    "Migrating to $version"
+}
+
+/// n as Go's %04d writes it, the number of looprail.lrp.id.
+priv fn proposal_number(n: i64) -> str {
+    let id = looprail.lrp.id(n)
+    id["LRP-".len()..].clone()
+}
+
+/// A link to the proposal n, or its id alone when there is none.
+fn proposal_link(by_number: Map<i64, looprail.lrp.Proposal>, n: i64) -> str {
+    let .Some(p) = by_number.lookup(n) else { return looprail.lrp.id(n) }
+    "[${looprail.lrp.id(n)}](#${looprail.anchor.slug(proposal_title(p))})"
+}
+
+/// A link to the guide to version.
+fn migration_link(version: str) -> str {
+    "[${migration_title(version)}](#${looprail.anchor.slug(migration_title(version))})"
+}
+
+/// The record pages of the LRPs built into the binary. A set that fails to
+/// load has none here; the pages report why. Go builds it once and shares
+/// it; Blood keeps no package variable, so each call builds it again.
+pub fn embedded_records() -> Vec<PageDef> {
+    let s = try looprail.lrp.embedded()
+    let .Ok(set) = s else { return [] }
+    record_defs(set)
+}
+
+/// The proposals of s, by number.
+priv fn by_number_of(s: looprail.lrp.Set) -> Map<i64, looprail.lrp.Proposal> {
+    let by_number = Map.new<i64, looprail.lrp.Proposal>()
+    for p in s.proposals() {
+        by_number.insert(p.number, p.clone())
+    }
+    by_number
+}
+
+/// The pages of the proposals, their migration guides and the changelog,
+/// in the order of the index.
+pub fn record_defs(s: looprail.lrp.Set) -> Vec<PageDef> {
+    let by_number = by_number_of(s)
+    let out: Vec<PageDef> = [PageDef {
+        page: Page {
+            name: PROPOSALS_NAME, path: "proposals/README.md", title: "Proposals",
+            summary: "Every proposal to change the format, an LRP, with its status, and the migration guides of the breaking versions.",
+        },
+        body: proposal_index(s, by_number),
+    }]
+    for p in s.proposals() {
+        let name = "proposals/${proposal_number(p.number)}"
+        out.push(PageDef {
+            page: Page { name: name.clone(), path: "$name.md", title: proposal_title(p), summary: proposal_summary(p) },
+            body: proposal_page(p, by_number),
+        })
+    }
+    for m in s.migrations() {
+        let name = "migrations/${m.to}"
+        out.push(PageDef {
+            page: Page { name: name.clone(), path: "$name.md", title: migration_title(m.to), summary: migration_summary(m) },
+            body: migration_page(m, by_number),
+        })
+    }
+    out.push(PageDef {
+        page: Page {
+            name: CHANGELOG_NAME, path: "CHANGELOG.md", title: "Changelog",
+            summary: "The LRPs each version of the spec implemented, the newest first.",
+        },
+        body: changelog(s.changelog(), by_number),
+    })
+    out
+}
+
+/// The summary of a migration guide's page.
+fn migration_summary(m: looprail.lrp.Migration) -> str {
+    "How to move a file from ${m.from} to ${m.to}, each step marked automatic or by hand."
+}
+
+/// The summary of a proposal's page.
+fn proposal_summary(p: looprail.lrp.Proposal) -> str {
+    let s = "${an_or_a(p.status)} ${p.status} ${p.kind} proposal"
+    if p.since != "" {
+        s.push(", since ${p.since}")
+    }
+    "$s."
+}
+
+/// The article before word.
+fn an_or_a(word: str) -> str {
+    if word != "" && "aeiou".contains(word[0..1].clone()) {
+        return "An"
+    }
+    "A"
+}
+
+/// The body of the page that lists the proposals and the guides.
+fn proposal_index(s: looprail.lrp.Set, by_number: Map<i64, looprail.lrp.Proposal>) -> str {
+    let b = "Every change to the format is a proposal, an LRP, numbered from 0000 up. ${proposal_link(by_number, 0)} sets out how one is written, accepted and implemented. Each breaking version has a migration guide, and the [changelog](#${looprail.anchor.slug("Changelog")}) lists the LRPs each version implemented. `looprail spec <page>` prints each of them.\n\n"
+    b.push("| LRP | Title | Status | Type | Since | `page` |\n|---|---|---|---|---|---|\n")
+    for p in s.proposals() {
+        b.push("| ${proposal_link(by_number, p.number)} | ${cell(p.title)} | ${p.status} | ${p.kind} | ${p.since} | `proposals/${proposal_number(p.number)}` |\n")
+    }
+    b.push("\n## Migration guides\n\nA file moves to a new major version by the guide of each breaking version between its own and the one it moves to. A guide marks each step automatic, which a migrator makes, or by hand, which the author makes.\n\n")
+    if s.migrations().is_empty() {
+        b.push("No version has a guide yet.\n")
+        return b
+    }
+    b.push("| Guide | From | To | LRPs | `page` |\n|---|---|---|---|---|\n")
+    for m in s.migrations() {
+        b.push("| ${migration_link(m.to)} | ${m.from} | ${m.to} | ${proposal_links(by_number, m.lrps)} | `migrations/${m.to}` |\n")
+    }
+    b
+}
+
+/// A link to each of the proposals ns, joined by commas.
+fn proposal_links(by_number: Map<i64, looprail.lrp.Proposal>, ns: Vec<i64>) -> str {
+    let out: Vec<str> = []
+    for n in ns {
+        out.push(proposal_link(by_number, n))
+    }
+    std.text.join(out, ", ")
+}
+
+/// The body of a proposal's page: a table of its fields, then its text.
+fn proposal_page(p: looprail.lrp.Proposal, by_number: Map<i64, looprail.lrp.Proposal>) -> str {
+    let b = "| Field | Value |\n|---|---|\n"
+    let rows: Vec<(str, str)> = [
+        ("LRP", proposal_number(p.number)),
+        ("Author", cell(p.author)),
+        ("Status", p.status.clone()),
+        ("Type", p.kind.clone()),
+        ("Since", p.since.clone()),
+        ("Supersedes", proposal_links(by_number, p.supersedes)),
+    ]
+    if p.migration != "" {
+        rows.push(("Migration", migration_link(p.migration)))
+    }
+    rows.push(("Source", "`$LRP_SOURCE${p.file}`"))
+    for r in rows {
+        if r.1 != "" {
+            b.push("| ${r.0} | ${r.1} |\n")
+        }
+    }
+    b.push("\n${suffix_headings(p.body, "(${looprail.lrp.id(p.number)})")}")
+    b
+}
+
+/// The body of a migration guide's page: a table of what it moves, then
+/// its text.
+fn migration_page(m: looprail.lrp.Migration, by_number: Map<i64, looprail.lrp.Proposal>) -> str {
+    let b = "| From | To | LRPs | Source |\n|---|---|---|---|\n"
+    b.push("| ${m.from} | ${m.to} | ${proposal_links(by_number, m.lrps)} | `$LRP_SOURCE${m.file}` |\n\n")
+    b.push(suffix_headings(m.body, "(to ${m.to})"))
+    b
+}
+
+/// The body of the changelog: the LRPs each version implemented.
+fn changelog(releases: Vec<looprail.lrp.Release>, by_number: Map<i64, looprail.lrp.Proposal>) -> str {
+    let _ = by_number
+    let b = "The LRPs each version of the spec implemented, the newest version first. [Proposals](#${looprail.anchor.slug("Proposals")}) lists every LRP, whatever its status.\n"
+    if releases.is_empty() {
+        b.push("\nNo LRP is implemented yet.\n")
+    }
+    for r in releases {
+        b.push("\n## Version ${r.version}\n\n")
+        for p in r.proposals {
+            b.push("- [${proposal_title(p)}](#${looprail.anchor.slug(proposal_title(p))}), ${p.kind}")
+            if p.migration != "" {
+                b.push(", with the guide ${migration_link(p.migration)}")
+            }
+            b.push(".\n")
+        }
+    }
+    b
+}
+
+/// A heading, its text up to the blanks at its end in group 1.
+priv const BODY_HEADING_PATTERN: str = r#"(?m)^(#+ .+?)[ \t]*$"#
+
+/// md with suffix after each heading of a proposal's or a guide's body, so
+/// that a heading every proposal has, such as Motivation, has an anchor no
+/// other page has.
+fn suffix_headings(md: str, suffix: str) -> str {
+    let parts = md.split("```")
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        if i % 2 == 0 {
+            out.push(replace_group(BODY_HEADING_PATTERN, parts[i], Around { before: "", after: " $suffix" }))
+        } else {
+            out.push(parts[i].clone())
+        }
+    }
+    std.text.join(out, "```")
+}

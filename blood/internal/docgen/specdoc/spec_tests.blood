@@ -1,0 +1,283 @@
+namespace looprail.docgen.specdoc
+
+/// The schema Go's generator commits, from blood/, where looprail-dev runs
+/// the tests.
+priv const COMMITTED_SCHEMA: str = "../looprail/looprail.schema.json"
+
+// The schema is the bytes Go's generator writes to looprail.schema.json.
+test "the schema is the one Go writes" {
+    provide { std.sys.Host } {
+        let want = std.sys.Fs.read_text(COMMITTED_SCHEMA)?
+        let got = json_schema()?
+        assert got == want
+        assert got.ends_with("}\n")
+    }
+}
+
+// Go's TestOutputIsDeterministic, for the schema: three more generations
+// write the same bytes.
+test "the schema is the same on every generation" {
+    let a = json_schema()?
+    for _ in 0..3 {
+        assert json_schema()? == a
+    }
+}
+
+// An any field takes any value, so its schema has no type, and marks a
+// table there as open for strict-mode tools such as tombi.
+test "an any field is open" {
+    let c = load_checker()?
+    let defs = member(c.root, "$$defs")
+    for def in ["input", "state-value"] {
+        let field = member(member(member(defs, def), "properties"), "default")
+        std.test.assert_msg(member(field, "additionalProperties") is .Bool(true), "$$defs.$def.properties.default: additionalProperties is ${shown(member(field, "additionalProperties"))}, want true")
+        std.test.assert_msg(!has_member(field, "type"), "$$defs.$def.properties.default: has a type, want none")
+    }
+}
+
+// What the schema must reject, with the error its checker gives.
+test "the schema rejects what it must" {
+    let c = load_checker()?
+    let top = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n"
+    let shell = "[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+    let cases: Vec<(str, str, str)> = [
+        ("no name", "[metadata]\nspec_version = \"1.0.0\"\n$shell", "name is required"),
+        ("no steps", top.clone(), "step is required"),
+        ("bad kind", "$top[[step.a]]\nkind = \"bash\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n", "is not one of"),
+        ("an empty enum", "$top[inputs.static]\nm = { description = \"The m.\", schema = { type = \"string\", enum = [] } }\n$shell", "has fewer than 1 items"),
+        ("a keyword the schema does not allow", "$top[inputs.static]\nn = { description = \"The n.\", schema = { type = \"integer\", format = \"uri\" } }\n$shell", "format: not allowed"),
+        ("choice without criteria", "$top[[step.d]]\nkind = \"decision-model\"\ndescription = \"Runs d.\"\ndecision-model = { name = \"t\" }\nstate = \"s\"\n[step.d.questions.q]\ntype = \"choice\"\n", "criteria is required"),
+        ("score without levels", "$top[[step.d]]\nkind = \"decision-model\"\ndescription = \"Runs d.\"\ndecision-model = { name = \"t\" }\nstate = \"s\"\n[step.d.questions.q]\ntype = \"score\"\n", "levels is required"),
+        ("a step-level provider", "$top[[step.d]]\nkind = \"decision-model\"\ndescription = \"Runs d.\"\nprovider = \"typesafe\"\nstate = \"s\"\n[step.d.questions.q]\ntype = \"yes-no\"\n", "decision-model is required"),
+        ("two elements", "$top$shell$shell", "matches none of anyOf"),
+        ("zero limit", "$top[limits.shell]\nmax_parallel = 0\n$shell", "is below 1"),
+    ]
+    let wrong: Vec<str> = []
+    for tt in cases {
+        let errs = std.text.join(c.check(c.root, toml_as_json(tt.1)?, "file"), "\n")
+        if !errs.contains(tt.2) {
+            wrong.push("${tt.0}: want ${looprail.gostd.quote(tt.2)}, got ${looprail.gostd.quote(errs)}")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+// A step written in JSON as an object, not a list of one, matches.
+test "JSON steps match the schema" {
+    let c = load_checker()?
+    let read = looprail.spec.schema.decode_json("{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"hello\"}, \"step\": {\"hello\": {\"kind\": \"shell\", \"description\": \"Says hello.\", \"run\": [\"echo hello\"]}}}")
+    assert read.is_some()
+    let errs = c.check(c.root, looprail.spec.schema.numbers(read ?? .Null), "file")
+    std.test.assert_msg(errs.is_empty(), std.text.join(errs, "\n"))
+}
+
+/// looprail.scriptworker.Check for files with no script step: any call is
+/// a problem, so a test that reaches one fails.
+layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["this test checks no script, but was asked to check ${looprail.gostd.quote(name)} of $runtime: $text"]
+    }
+}
+
+// The schema and the loader agree on each file: both take it, or both
+// refuse it, written as TOML and as JSON.
+@timeout(secs: 600)
+test "the schema agrees with the loader" {
+    let c = load_checker()?
+    let top = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n"
+    let shell = "[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+    let agent = "[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = { name = \"a\" }\n"
+    let gate = "[[step.a]]\nkind = \"agent-gate\"\ndescription = \"Runs a.\"\nagent = { name = \"a\" }\n"
+    let human = "[[step.a]]\nkind = \"human\"\ndescription = \"Runs a.\"\n"
+    let run = "[[step.r]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"c.toml\"\n"
+    let sgate = "[[step.a]]\nkind = \"shell-gate\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+    let s = "[inputs.static.s]\ndescription = \"The s.\"\n"
+    let model = "[[decision-models.t.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-latest\"\n"
+    let dm = "[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = { name = \"t\" }\nstate = \"s\"\n"
+    let yes_no = "[step.a.questions.q]\ntype = \"yes-no\"\n"
+    let score = "[step.a.questions.q]\ntype = \"score\"\n"
+    let pick = "[step.a.questions.q]\ntype = \"choice\"\ncriteria = { a = \"An a.\" }\n"
+    let defs = "[agents.a]\nlifetime = \"step\"\n\n[[agents.a.llm]]\nprovider = \"claude\"\n"
+    let wtop = "[metadata]\nspec_version = \"1.2.2\"\nname = \"x\"\n"
+    let wait = "[[step.w]]\nkind = \"wait\"\ndescription = \"A file.\"\n"
+    let ctop = "[metadata]\nspec_version = \"1.2.3\"\nname = \"x\"\n"
+    let agent_model: str = agent[0..agent.len() - 3].clone()
+    let cases: Vec<(str, str, bool)> = [
+        ("shell", "$top$shell", true),
+        ("shell with empty other-kind strings", "$top${shell}brief = \"\"\naccept = \"\"\nstate = \"\"\nask = \"\"\n", true),
+        ("shell with an empty provider", "$top${shell}provider = \"\"\n", false),
+        ("shell with a decision-model", "$top$model${shell}decision-model = { name = \"t\" }\n", false),
+        ("shell with brief", "$top${shell}brief = \"b.md\"\n", false),
+        ("shell with a bad provider", "$top${shell}provider = \"nope\"\n", false),
+        ("empty optional strings", "$top${shell}when = \"\"\ncwd = \"\"\non_fail = \"\"\nfor_each = \"\"\nfailover = \"\"\n", true),
+        ("shell failover human", "$top${shell}failover = \"human\"\n", true),
+        ("shell failover agent", "$top${shell}failover = \"agent\"\n", false),
+        ("bad failover", "$top${shell}failover = \"nobody\"\n", false),
+        ("max_loops with on_fail", "$top${shell}on_fail = \"a\"\nmax_loops = 1\n", true),
+        ("max_loops with empty on_fail", "$top${shell}on_fail = \"\"\nmax_loops = 1\n", false),
+        ("max_loops with no on_fail", "$top${shell}max_loops = 1\n", false),
+        ("max_loops below 1", "$top${shell}on_fail = \"a\"\nmax_loops = 0\n", false),
+        ("agent", "$top${agent}brief = \"b.md\"\n$defs", true),
+        ("agent failover empty", "$top${agent}brief = \"b.md\"\nfailover = \"\"\n$defs", true),
+        ("agent failover agent", "$top${agent}brief = \"b.md\"\nfailover = \"agent\"\n$defs", true),
+        ("agent with empty brief", "$top${agent}brief = \"\"\n$defs", false),
+        ("agent with no brief", "$top$agent$defs", false),
+        ("agent with a model", "$top$agent_model, model = \"\" }\nbrief = \"b.md\"\n$defs", false),
+        ("agent with an empty command", "$top[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = { command = [\"\"] }\nbrief = \"b.md\"\n", false),
+        ("agent with a provider", "$top[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = { name = \"a\", provider = \"claude\" }\nbrief = \"b.md\"\n$defs", false),
+        ("agent with no name", "$top[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = {}\nbrief = \"b.md\"\n$defs", false),
+        ("an llm row with an endpoint", "$top${agent}brief = \"b.md\"\n${defs}endpoint = \"http://h/v1\"\n", false),
+        ("an llm row with an auth_env", "$top${agent}brief = \"b.md\"\n${defs}auth_env = \"KEY\"\n", false),
+        ("agent env", "$top${agent}brief = \"b.md\"\nenv = { A_1 = \"x\", _B = \"\" }\n$defs", true),
+        ("agent empty env", "$top${agent}brief = \"b.md\"\nenv = {}\n$defs", true),
+        ("agent-gate env", "$top${gate}brief = \"b.md\"\naccept = \"ok\"\nenv = { A = \"x\" }\n$defs", true),
+        ("env PATH", "$top${agent}brief = \"b.md\"\nenv = { PATH = \"/bin\" }\n$defs", false),
+        ("env PWD", "$top${agent}brief = \"b.md\"\nenv = { PWD = \"/\" }\n$defs", false),
+        ("env LOOPRAIL_CURRENT_RUN_DIR", "$top${agent}brief = \"b.md\"\nenv = { LOOPRAIL_CURRENT_RUN_DIR = \"/tmp\" }\n$defs", false),
+        ("env LOOPRAIL_ANY", "$top${agent}brief = \"b.md\"\nenv = { LOOPRAIL_ANY = \"x\" }\n$defs", false),
+        ("env LOOPRAILX", "$top${agent}brief = \"b.md\"\nenv = { LOOPRAILX = \"x\" }\n$defs", true),
+        ("env name with a digit first", "$top${agent}brief = \"b.md\"\nenv = { 1A = \"x\" }\n$defs", false),
+        ("env name with a dash", "$top${agent}brief = \"b.md\"\nenv = { A-B = \"x\" }\n$defs", false),
+        ("env value with a NUL", "$top${agent}brief = \"b.md\"\nenv = { A = \"x\\u0000y\" }\n$defs", false),
+        ("env value not a string", "$top${agent}brief = \"b.md\"\nenv = { A = 1 }\n$defs", false),
+        ("shell env", "$top${shell}env = { A = \"x\" }\n", false),
+        ("human env", "$top${human}ask = \"Go?\"\nenv = { A = \"x\" }\n", false),
+        ("agent-gate", "$top${gate}brief = \"b.md\"\naccept = \"ok\"\n$defs", true),
+        ("agent-gate with empty accept", "$top${gate}brief = \"b.md\"\naccept = \"\"\n$defs", false),
+        ("agent-gate with empty brief", "$top${gate}brief = \"\"\naccept = \"ok\"\n$defs", false),
+        ("decision-model", "$top$model$dm$yes_no", true),
+        ("decision-model with a model", "$top[[decision-models.t.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.14.0\"\n$dm$yes_no", true),
+        ("decision-model with its header", "$top[decision-models.t]\n$model$dm$yes_no", true),
+        ("decision-model with no decision-model", "$top[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\nstate = \"s\"\n$yes_no", false),
+        ("decision-model with a provider", "$top$model${dm}provider = \"typesafe\"\n$yes_no", false),
+        ("decision-model with an empty provider", "$top$model${dm}provider = \"\"\n$yes_no", false),
+        ("decision-model with empty state", "$top$model[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = { name = \"t\" }\nstate = \"\"\n$yes_no", false),
+        ("decision-model naming a provider", "$top$model[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = { name = \"t\", provider = \"typesafe\" }\nstate = \"s\"\n$yes_no", false),
+        ("decision-model with no name", "$top$model[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = {}\nstate = \"s\"\n$yes_no", false),
+        ("decision model with no rows", "$top[decision-models.t]\n$dm$yes_no", false),
+        ("decision model with a lifetime", "$top[decision-models.t]\nlifetime = \"run\"\n$model$dm$yes_no", false),
+        ("decision model row with no provider", "$top[[decision-models.t.llm]]\nmodel = \"m\"\n$dm$yes_no", false),
+        ("decision model row with a bad provider", "$top[[decision-models.t.llm]]\nprovider = \"gpt\"\n$dm$yes_no", false),
+        ("decision model row with a command", "$top${model}command = [\"a\"]\n$dm$yes_no", false),
+        ("score with two levels", "$top$model$dm${score}levels = [\"a\", \"b\"]\n", true),
+        ("score with ten levels", "$top$model$dm${score}levels = [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\"]\n", true),
+        ("score with probabilities", "$top$model$dm${score}levels = [\"a\", \"b\"]\nprobabilities = true\n", true),
+        ("score with no levels", "$top$model$dm$score", false),
+        ("score with one level", "$top$model$dm${score}levels = [\"a\"]\n", false),
+        ("score with eleven levels", "$top$model$dm${score}levels = [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\"]\n", false),
+        ("choice with probabilities", "$top$model$dm${pick}probabilities = false\n", true),
+        ("choice with levels", "$top$model$dm${pick}levels = [\"a\", \"b\"]\n", false),
+        ("yes-no with levels", "$top$model$dm${yes_no}levels = [\"a\", \"b\"]\n", false),
+        ("yes-no with probabilities", "$top$model$dm${yes_no}probabilities = true\n", false),
+        ("yes-no with probabilities false", "$top$model$dm${yes_no}probabilities = false\n", false),
+        ("human", "$top${human}ask = \"Go?\"\n", true),
+        ("human with empty ask", "$top${human}ask = \"\"\n", false),
+        ("human with empty brief", "$top${human}ask = \"Go?\"\nbrief = \"\"\n", true),
+        ("looprail", "$top$run", true),
+        ("looprail with an override", "$top$run[[step.r.override]]\nmatch = { hard = true }\nagent = { name = \"a\" }\n$defs", true),
+        ("looprail with empty looprail", "$top[[step.r]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"\"\n", false),
+        ("looprail with no looprail", "$top[[step.r]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\n", false),
+        ("looprail with when", "$top${run}when = \"{{ inputs.x }}\"\n", false),
+        ("looprail with on_fail", "$top${run}on_fail = \"r\"\n", false),
+        ("looprail with failover human", "$top${run}failover = \"human\"\n", false),
+        ("looprail with run", "$top${run}run = [\"true\"]\n", false),
+        ("looprail with outputs", "$top$run[step.r.outputs]\no = { description = \"An o.\", schema = { type = \"string\" } }\n", false),
+        ("looprail with for_each and needs", "$top$shell[step.a.outputs]\nl = { description = \"The l.\", schema = { type = \"array\" } }\n${run}needs = [\"a\"]\nfor_each = \"{{ steps.a.outputs.l }}\"\n", true),
+        ("shell with an override", "$top$shell[[step.a.override]]\nmatch = { hard = true }\nagent = { command = [\"a\"] }\n", false),
+        ("shell with looprail", "$top${shell}looprail = \"c.toml\"\n", false),
+        ("a top-level run", "run = \"c.toml\"\n$top$shell", false),
+        ("empty step name", "$top[[step.\"\"]]\nkind = \"shell\"\nrun = [\"true\"]\n", false),
+        ("blank name", "[metadata]\nspec_version = \"1.0.0\"\nname = \" \"\n$shell", false),
+        ("no spec_version", "[metadata]\nname = \"x\"\n$shell", false),
+        ("a name at the top level", "name = \"x\"\n$shell", false),
+        ("a name at the top level and in [metadata]", "name = \"x\"\n$top$shell", false),
+        ("no steps", top.clone(), false),
+        ("step = {}", "step = {}\n$top", false),
+        ("max_loops 2.0", "$top${shell}on_fail = \"a\"\nmax_loops = 2.0\n", true),
+        ("max_loops 2.5", "$top${shell}on_fail = \"a\"\nmax_loops = 2.5\n", false),
+        ("accept_exit [1.0]", "$top${sgate}accept_exit = [0, 1.0]\n", true),
+        ("accept_exit [1.5]", "$top${sgate}accept_exit = [0, 1.5]\n", false),
+        ("max_parallel 2.0", "$top$shell[limits.shell]\nmax_parallel = 2.0\n", true),
+        ("max_parallel 2.5", "$top$shell[limits.shell]\nmax_parallel = 2.5\n", false),
+        ("minLength 1.0", "$top${s}schema = { type = \"string\", minLength = 1.0, maxLength = 3.0 }\n$shell", true),
+        ("minLength 1.5", "$top${s}schema = { type = \"string\", minLength = 1.5 }\n$shell", false),
+        ("maxLength 2.5", "$top${s}schema = { type = \"string\", maxLength = 2.5 }\n$shell", false),
+        ("output max_length 2.0", "$top$shell[step.a.outputs.o]\ndescription = \"The o.\"\nschema = { type = \"string\", maxLength = 2.0 }\n", true),
+        ("output max_length 2.5", "$top$shell[step.a.outputs.o]\ndescription = \"The o.\"\nschema = { type = \"string\", maxLength = 2.5 }\n", false),
+        ("int input bounds and default 2.0", "$top[inputs.static.i]\ndescription = \"The i.\"\nschema = { type = \"integer\", minimum = 1.0, maximum = 3.0 }\ndefault = 2.0\n$shell", true),
+        ("wait on a path", "$wtop${wait}until = { file = \"done\" }\n", true),
+        ("wait on a table", "$wtop${wait}until = { file = { path = \"done\", delete_file = [\"on_retry\", \"on_success\"] } }\n", true),
+        ("wait on a blank path", "$wtop${wait}until = { file = \" \" }\n", false),
+        ("wait on a table with no path", "$wtop${wait}until = { file = { delete_file = [] } }\n", false),
+        ("wait removing twice", "$wtop${wait}until = { file = { path = \"done\", delete_file = [\"on_retry\", \"on_retry\"] } }\n", false),
+        ("wait on a number", "$wtop${wait}until = { file = 1 }\n", false),
+        ("wait with no until", "$wtop$wait", false),
+        ("wait on commands", "$ctop${wait}until = { command = [\"sh ci-wait.sh\", \"true\"] }\n", true),
+        ("wait on no command", "$ctop${wait}until = { command = [] }\n", false),
+        ("wait on a command alone", "$ctop${wait}until = { command = \"sh ci-wait.sh\" }\n", false),
+        ("wait on a blank command", "$ctop${wait}until = { command = [\" \"] }\n", false),
+        ("wait on a command and a file", "$ctop${wait}until = { command = [\"true\"], file = \"done\" }\n", false),
+        ("wait with retries", "$wtop${wait}until = { file = \"done\" }\ntimeout = \"1h\"\nretries = 2\nretry_delay = \"1m\"\n", true),
+        ("wait with an idle_limit", "$wtop${wait}until = { file = \"done\" }\nidle_limit = \"1h\"\n", false),
+        ("wait with run", "$wtop${wait}until = { file = \"done\" }\nrun = [\"true\"]\n", false),
+        ("shell with until", "$wtop${shell}until = { file = \"done\" }\n", false),
+    ]
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("specdoc-agree")?
+        defer tmp.close()?
+        let dir = tmp.path()
+        std.sys.write_text(std.path.join(dir, "b.md"), "Do it.")?
+        let wrong: Vec<str> = []
+        provide { looprail.scriptworker.Check = NoScripts } {
+            for tt in cases {
+                let errs = c.check(c.root, toml_as_json(tt.1)?, "file")
+                let json = toml_to_json_text(tt.1)?
+                for as_json in [false, true] {
+                    let data = if as_json { std.bytes.of_str(json) } else { std.bytes.of_str(tt.1) }
+                    let parsed = try looprail.spec.parse(data, looprail.spec.Source { dir: dir.clone(), json: as_json })
+                    let says = if parsed is .Err(e) { e.text() } else { "it loads" }
+                    if parsed.is_ok() != tt.2 {
+                        wrong.push("${tt.0} (JSON $as_json): want valid=${tt.2}, the loader says $says")
+                    } else if errs.is_empty() != tt.2 {
+                        wrong.push("${tt.0}: the loader says valid=${tt.2}, the schema says ${std.text.join(errs, "; ")}")
+                    }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// An example as a validator reads it, or .None for one that is no TOML or
+/// JSON at all: Go's document.
+priv fn example_document(e: Example) -> Option<looprail.spec.schema.Value> {
+    if !e.json {
+        let parsed = try toml.parse(e.toml)
+        let .Ok(v) = parsed else { return .None }
+        return .Some(looprail.spec.to_schema(v))
+    }
+    let .Some(v) = looprail.spec.schema.decode_json(e.toml) else { return .None }
+    .Some(looprail.spec.schema.numbers(v))
+}
+
+// Each example that loads matches the schema, and an example that fails
+// to load matches it unless it sets schema_rejects: Go's
+// TestExamplesMatchTheSchema, on the examples of this batch.
+test "the examples match the schema" {
+    let c = load_checker()?
+    let wrong: Vec<str> = []
+    for e in section_examples() {
+        if e.missing != "" {
+            continue
+        }
+        let errs: Vec<str> = if example_document(e) is .Some(v) { c.check(c.root, v, e.name) } else { ["not a document"] }
+        if e.valid() && !errs.is_empty() {
+            wrong.push("${e.name} loads, but the schema rejects it:\n${std.text.join(errs, "\n")}")
+        } else if e.schema_rejects && errs.is_empty() {
+            wrong.push("${e.name} fails to load, and the schema should reject it too")
+        } else if !e.valid() && !e.schema_rejects && !errs.is_empty() {
+            wrong.push("${e.name} is rejected by the schema too; set schema_rejects:\n${std.text.join(errs, "\n")}")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}

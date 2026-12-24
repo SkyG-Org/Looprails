@@ -1,0 +1,551 @@
+/// Package specdoc generates the looprail file spec, the pages looprail spec
+/// serves, and its JSON Schema from the field table of looprail.spec, the
+/// descriptions in fields.blood and the examples in examples.blood. Every
+/// field must be described and every example must load as it says, or the
+/// generation fails. The pages' templates are in pages/, which
+/// embed_gen.blood packs, and the site's Spec page shows the pages.
+///
+/// It puts each LRP and migration guide of looprail.lrp into the pages.
+/// Beside two LRPs with one number, an unknown status or type, an
+/// implemented LRP with no since, a breaking LRP with no migration guide and
+/// a guide that names an LRP that does not exist, it fails on:
+///
+///   - a field or kind with no since entry in looprail.spec.since_table;
+///   - a since that names an LRP that is missing, or is neither implemented
+///     nor accepted;
+///   - a since whose version differs from the LRP's since;
+///   - a looprail.spec.VERSION lower than the highest since;
+///   - an LRP that supersedes itself, or names in supersedes an LRP whose
+///     status is not superseded;
+///   - a superseded LRP that no LRP names in supersedes;
+///   - a breaking LRP whose guide does not list it;
+///   - a guide that lists an LRP that is not breaking, or whose migration is
+///     another version;
+///   - a guide whose from is not below its to;
+///   - a guide with no "## Steps" section, or whose "## Steps" lists no step;
+///   - a step with no fix id, or a fix id that is not lowercase words and
+///     digits joined by "-";
+///   - a step with no mark, no colon after its mark, or a mark that is
+///     neither "automatic" nor "by hand";
+///   - two steps of one guide with the same fix id.
+///
+/// Go builds the model by reflection over the spec's structs and their
+/// tags. Blood has none at run time, so build walks looprail.spec's
+/// field_tables, the table the loader decodes by, which a test of the spec
+/// holds equal to the one Go derives: no list of fields is kept here.
+/// docs/contributing/blood-specdoc.md says what is ported and how it is
+/// held to Go.
+namespace looprail.docgen.specdoc
+
+/// What the generator fails with: Go's error text, which starts "spec: ".
+pub struct Failed {
+    pub text: str
+}
+
+/// One row of a table of fields, as a page shows it.
+pub struct Row {
+    pub key: str
+    /// The field's key in fields() and looprail.spec.since_table.
+    pub place: str
+    pub type: str
+    pub required: bool
+    pub desc: str
+    pub not: str
+    pub rules: Vec<str>
+}
+
+/// A table of fields: its name in tables(), its title and where it is
+/// written, and its rows in field order.
+pub struct Table {
+    pub name: str
+    pub title: str
+    pub where: str
+    pub rows: Vec<Row>
+}
+
+/// The anchor of the table's heading on its page.
+pub fn Table.anchor(t: Table) -> str {
+    looprail.anchor.slug("${t.title} fields")
+}
+
+/// The model of the format: every table a walk of the field table reaches
+/// from the top level, in the order it reaches them, and the JSON Schema of
+/// each.
+pub struct Model {
+    fields: Map<str, Field>
+    tables: Map<str, TableInfo>
+    /// The field table walked: its tables, by name.
+    types: Vec<looprail.spec.TableDef>
+    used: Set<str>
+    /// The tables, in the order the walk reaches them.
+    pub order: Vec<Table>
+    /// The index in order of each table, by name.
+    by_name: Map<str, u64>
+    root: looprail.spec.schema.Value
+    defs: Map<str, looprail.spec.schema.Value>
+    errs: Vec<str>
+}
+
+/// The table of the name, or .None.
+pub fn Model.table(m: Model, name: str) -> Option<Table> {
+    let .Some(i) = m.by_name.lookup(name) else { return .None }
+    .Some(m.order[i].clone())
+}
+
+/// The descriptions the model was built from, by place.
+pub fn Model.field_places(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in m.fields.keys_view() {
+        out.push(k.clone())
+    }
+    out.sort()
+    out
+}
+
+priv fn Model.fail(mut m: Model, text: str) {
+    m.errs.push(text.clone())
+}
+
+/// The model of the tables of types reached from the table root, each
+/// field described by fields and each table by tables. It fails on a field
+/// with no description, a description no field has, and a table no field
+/// leads to.
+pub fn build(root: str, types: Vec<looprail.spec.TableDef>, fields: Map<str, Field>, tables: Map<str, TableInfo>) -> Model fails { Failed } {
+    let m = Model {
+        fields: fields.clone(), tables: tables.clone(), types: types.clone(), used: Set.new<str>(),
+        order: [], by_name: Map.new<str, u64>(), root: .Null, defs: Map.new<str, looprail.spec.schema.Value>(), errs: [],
+    }
+    m.root = object(mut m, root, "", "")
+    let field_keys: Vec<str> = []
+    for k in fields.keys_view() {
+        field_keys.push(k.clone())
+    }
+    field_keys.sort()
+    for k in field_keys {
+        if !m.used.contains(k) {
+            m.fail("fields.go describes $k, which the schema has no field for; remove it")
+        }
+    }
+    let table_keys: Vec<str> = []
+    for k in tables.keys_view() {
+        table_keys.push(k.clone())
+    }
+    table_keys.sort()
+    for k in table_keys {
+        let is_base = false
+        for t in table_keys {
+            if tables.get_view(t) is .Some(info) && info.base == k {
+                is_base = true
+            }
+        }
+        if !m.by_name.contains(k) && !is_base {
+            m.fail("fields.go has a table ${looprail.gostd.quote(k)} that no field leads to; remove it")
+        }
+    }
+    if !m.errs.is_empty() {
+        fail Failed { text: "spec: ${std.text.join(m.errs, "\n")}" }
+    }
+    m
+}
+
+/// The table of types named name, as Go's struct type: no fields for a
+/// name the table does not have.
+priv fn type_fields(types: Vec<looprail.spec.TableDef>, name: str) -> Vec<looprail.spec.FieldDef> {
+    for t in types {
+        if t.name == name {
+            return t.fields.clone()
+        }
+    }
+    []
+}
+
+/// The description of key in the table name, or of the base it takes
+/// descriptions from: its place and the field, marked used.
+priv fn Model.lookup(mut m: Model, name: str, key: str) -> Option<(str, Field)> {
+    let n = name.clone()
+    loop {
+        let path = if n == "" { key.clone() } else { "$n.$key" }
+        if m.fields.lookup(path) is .Some(f) {
+            let _ = m.used.insert(path.clone())
+            return .Some((path, f))
+        }
+        let base = if m.tables.get_view(n) is .Some(info) { info.base.clone() } else { "" }
+        if base == "" {
+            return .None
+        }
+        n = base
+    }
+}
+
+/// The schema of the table of fields typ, named name and written at where,
+/// which it adds to the model's tables with a row per field.
+priv fn object(mut m: Model, typ: str, name: str, where: str) -> looprail.spec.schema.Value {
+    let info = m.tables.lookup(name) ?? TableInfo {}
+    if !m.tables.contains(name) {
+        m.fail("the table ${show(name)} has no entry in tables in fields.go")
+    }
+    let at = m.order.len()
+    m.order.push(Table { name: name.clone(), title: info.title.clone(), where: info.where.clone(), rows: [] })
+    m.by_name.insert(name.clone(), at)
+    let props = Map.new<str, looprail.spec.schema.Value>()
+    let required: Vec<str> = []
+    for fd in type_fields(m.types, typ) {
+        if fd.removed {
+            continue
+        }
+        let key = fd.key.clone()
+        let .Some(found) = m.lookup(name, key) else {
+            m.fail("the field ${show(join(name, key))} has no description; add ${looprail.gostd.quote(join(name, key))} to fields in fields.go")
+            continue
+        }
+        let path = found.0
+        let f = found.1
+        if f.desc == "" {
+            m.fail("the field $path has an empty description in fields.go")
+        }
+        let r = Row {
+            key: key.clone(), place: path.clone(), type: "", required: f.required,
+            desc: if f.cell != "" { f.cell.clone() } else { f.desc.clone() }, not: f.not.clone(), rules: [],
+        }
+        if f.not != "" {
+            m.order[at].rows.push(r)
+            continue
+        }
+        let valued = value(mut m, fd.shape, fd.table, f, join(where, key))
+        let s = valued.0
+        copy_members(mut s, f.schema)
+        r.type = if f.type != "" { f.type.clone() } else { valued.1 }
+        let rules = schema_rules(f.schema)
+        for x in f.rules {
+            rules.push(x.clone())
+        }
+        if f.blank {
+            blank(mut s)
+            rules.push("Empty means unset.")
+        }
+        if !members_of(f.elem).is_empty() {
+            for x in prefix_rules("Each entry: ", schema_rules(f.elem)) {
+                rules.push(x.clone())
+            }
+        }
+        if f.or_string {
+            s = or_string(s)
+            r.type = "string or ${r.type}"
+            rules.push("A string must not be blank.")
+        }
+        r.rules = rules
+        m.order[at].rows.push(r)
+        props.insert(key.clone(), s)
+        if f.required {
+            required.push(key.clone())
+        }
+    }
+    let s = kw_obj([("type", kw_str("object")), ("properties", .Object(props)), ("additionalProperties", kw_bool(false))])
+    if info.desc != "" {
+        set_member(mut s, "description", kw_str(info.desc))
+    }
+    if !required.is_empty() {
+        set_member(mut s, "required", kw_strs(required))
+    }
+    s
+}
+
+/// Lets a field's table also be written as a string that is not blank,
+/// keeping the field's description beside both.
+priv fn or_string(s: looprail.spec.schema.Value) -> looprail.spec.schema.Value {
+    let table = s.clone()
+    let out = empty_obj()
+    if has_member(table, "description") {
+        set_member(mut out, "description", member(table, "description"))
+        delete_member(mut table, "description")
+    }
+    set_member(mut out, "anyOf", kw_list([kw_obj([("type", kw_str("string")), ("pattern", kw_str(r#"\S"#))]), table]))
+    out
+}
+
+/// Lets "" through a string's enum or pattern, for an optional string the
+/// loader reads as unset when empty.
+priv fn blank(mut s: looprail.spec.schema.Value) {
+    let sub = empty_obj()
+    for k in ["enum", "pattern"] {
+        if has_member(s, k) {
+            set_member(mut sub, k, member(s, k))
+            delete_member(mut s, k)
+        }
+    }
+    set_member(mut s, "anyOf", kw_list([kw_obj([("const", kw_str(""))]), sub]))
+}
+
+/// a.b, or b at the top level.
+fn join(a: str, b: str) -> str {
+    if a == "" { b.clone() } else { "$a.$b" }
+}
+
+/// The name of a table, (top level) for the top level's.
+fn show(name: str) -> str {
+    if name == "" { "(top level)" } else { name.clone() }
+}
+
+/// The schema of a field of the shape, and its type as the spec names it.
+/// table names the table of fields the shape holds; where is the field's
+/// place in the file, as in step.<name>.agent.
+priv fn value(mut m: Model, shape: looprail.spec.Shape, table: str, f: Field, where: str) -> (looprail.spec.schema.Value, str) {
+    let s = empty_obj()
+    if f.desc != "" {
+        set_member(mut s, "description", kw_str(f.desc))
+    }
+    match shape {
+        .Map(of) => {
+            let key = "<${f.key}>"
+            let shown = "`$key`"
+            if f.key == "" {
+                m.fail("the table field $where needs a Key in fields.go to name its keys")
+            }
+            let inner = Field { def: f.def.clone() }
+            let elem = empty_obj()
+            let typ = ""
+            let inner_shape = of.get().clone()
+            if f.single && inner_shape is .List(item) {
+                let e = value(mut m, item.get().clone(), table, inner, "$where.$key")
+                elem = kw_obj([("anyOf", kw_list([e.0.clone(), kw_obj([("type", kw_str("array")), ("items", e.0.clone()), ("minItems", kw_int(1)), ("maxItems", kw_int(1))])]))])
+                typ = e.1
+            } else {
+                let e = value(mut m, inner_shape, table, inner, "$where.$key")
+                elem = e.0
+                typ = e.1
+            }
+            copy_members(mut elem, f.elem)
+            set_member(mut s, "type", kw_str("object"))
+            set_member(mut s, "additionalProperties", elem)
+            (s, "table of $shown to $typ")
+        },
+        .List(of) => {
+            let e = value(mut m, of.get().clone(), table, Field { def: f.def.clone(), key: f.key.clone() }, "$where[]")
+            let elem = e.0
+            copy_members(mut elem, f.elem)
+            set_member(mut s, "type", kw_str("array"))
+            set_member(mut s, "items", elem)
+            (s, "list of ${plural(e.1)}")
+        },
+        .Table => {
+            let name = if f.def != "" { f.def.clone() } else { where.clone() }
+            if !m.by_name.contains(name) {
+                let obj = object(mut m, table, name, where)
+                if f.def == "" {
+                    copy_members(mut s, obj)
+                    return (s, link(m, name))
+                }
+                m.defs.insert(name.clone(), obj)
+            }
+            set_member(mut s, "$$ref", kw_str("#/$$defs/$name"))
+            (s, link(m, name))
+        },
+        .Str => {
+            set_member(mut s, "type", kw_str("string"))
+            (s, "string")
+        },
+        .Bool => {
+            set_member(mut s, "type", kw_str("boolean"))
+            (s, "true or false")
+        },
+        .Int => {
+            set_member(mut s, "type", kw_str("integer"))
+            (s, "whole number")
+        },
+        .Whole => {
+            set_member(mut s, "type", kw_str("integer"))
+            (s, "whole number")
+        },
+        .Float => {
+            set_member(mut s, "type", kw_str("number"))
+            (s, "number")
+        },
+        .Any => {
+            // additionalProperties applies only to objects, so it accepts no
+            // more files; it tells strict-mode tools such as tombi that a
+            // table here is open.
+            set_member(mut s, "additionalProperties", kw_bool(true))
+            (s, "any value")
+        },
+    }
+}
+
+/// A link to the table of the name, by its title in lower case.
+priv fn link(m: Model, name: str) -> str {
+    let .Some(t) = m.table(name) else { return "" }
+    "[${std.text.lower(t.title)}](#${t.anchor()})"
+}
+
+/// The plural of a type's name, as a list of it is shown.
+fn plural(typ: str) -> str {
+    match typ {
+        "string" => "strings",
+        "whole number" => "whole numbers",
+        _ => typ.clone(),
+    }
+}
+
+/// What the keywords kw say, in words, by keyword in sorted order.
+fn schema_rules(kw: looprail.spec.schema.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let members = members_of(kw)
+    for k in looprail.spec.schema.sorted_keys(members) {
+        let v = members.lookup(k) ?? .Null
+        match v {
+            .Bool(b) => {
+                if k == "uniqueItems" && b {
+                    out.push("No entry may be listed twice.")
+                }
+            },
+            .Int(n) => {
+                if k == "minimum" {
+                    out.push("At least $n.")
+                } else if k == "minLength" || k == "minItems" || k == "minProperties" {
+                    if n > 1 { out.push("At least $n entries.") } else { out.push("Must not be empty.") }
+                } else if k == "maxItems" {
+                    out.push("At most $n entries.")
+                }
+            },
+            .List(_) => {
+                if k == "enum" && is_strings(v) {
+                    out.push("Must be ${one_of(strings_of(v))}.")
+                }
+            },
+            .Object(_) => {
+                if k == "propertyNames" {
+                    let e = member(v, "enum")
+                    if is_strings(e) {
+                        out.push("Each key must be ${one_of(strings_of(e))}.")
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+/// Each rule with prefix before it and its first letter in lower case.
+fn prefix_rules(prefix: str, rs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rs {
+        let head: str = r[0..1].clone()
+        let tail: str = r[1..].clone()
+        out.push("$prefix${std.text.lower(head)}$tail")
+    }
+    out
+}
+
+/// The items as code, `a` alone or one of `a`, `b` or `c`.
+fn one_of(items: Vec<str>) -> str {
+    if items.len() == 1 {
+        return "`${items[0]}`"
+    }
+    "one of ${code_list(items, "or")}"
+}
+
+/// The items as code, joined by commas and last before the last one.
+fn code_list(items: Vec<str>, last: str) -> str {
+    let quoted: Vec<str> = []
+    for it in items {
+        quoted.push("`$it`")
+    }
+    if quoted.len() < 2 {
+        return std.text.join(quoted, "")
+    }
+    "${std.text.join(quoted.slice(0, quoted.len() - 1), ", ")} $last ${quoted[quoted.len() - 1]}"
+}
+
+/// The fields a kind needs, as looprail.spec.kind_fields gives them.
+priv fn needed_fields(kind: str) -> Vec<str> {
+    looprail.spec.kind_fields(kind) ?? []
+}
+
+/// Adds to the step schema what each kind needs and may not set, from
+/// looprail.spec's kind fields and kind_optional. The loader reads an empty
+/// string as unset, so a kind's string fields must not be empty, and
+/// another kind's may be.
+fn kind_rules() -> Vec<looprail.spec.schema.Value> {
+    let own = kind_own_fields()
+    own.push("outputs")
+    let out: Vec<looprail.spec.schema.Value> = []
+    for k in looprail.spec.kinds() {
+        let fields = needed_fields(k)
+        let optional = looprail.spec.kind_optional(k)
+        let props = empty_obj()
+        for f in own {
+            let is_string = step_field_is_string(f)
+            if fields.contains(f) && is_string {
+                set_member(mut props, f, kw_obj([("minLength", kw_int(1))]))
+            } else if fields.contains(f) || optional.contains(f) || f == "outputs" && looprail.spec.has_outputs(k) {
+            } else if is_string {
+                set_member(mut props, f, kw_obj([("const", kw_str(""))]))
+            } else {
+                set_member(mut props, f, kw_bool(false))
+            }
+        }
+        if !fields.contains("agent") {
+            set_member(mut props, "failover", kw_obj([("enum", kw_strs(["", looprail.spec.FAILOVER_HUMAN]))]))
+        }
+        for f in looprail.spec.kind_denies(k) {
+            if step_field_is_string(f) {
+                set_member(mut props, f, kw_obj([("const", kw_str(""))]))
+            } else {
+                set_member(mut props, f, kw_bool(false))
+            }
+        }
+        out.push(kw_obj([
+            ("if", kw_obj([("properties", kw_obj([("kind", kw_obj([("const", kw_str(k))]))])), ("required", kw_strs(["kind"]))])),
+            ("then", kw_obj([("required", kw_strs(fields)), ("properties", props)])),
+        ]))
+    }
+    out
+}
+
+/// Whether the step's field of the TOML key holds a string, as Go's
+/// stepFieldKind is reflect.String. Go reads the field's own type, so its
+/// one *string, provider, is no string there: kind_rules never asks of it,
+/// since no kind lists it, which a test holds.
+fn step_field_is_string(key: str) -> bool {
+    let .Some(t) = looprail.spec.field_table("step") else { return false }
+    for fd in t.fields {
+        if !fd.removed && fd.key == key {
+            return fd.shape == .Str
+        }
+    }
+    false
+}
+
+/// The fields any kind needs or may set, in the order of the kinds.
+fn kind_own_fields() -> Vec<str> {
+    let own: Vec<str> = []
+    for k in looprail.spec.kinds() {
+        let all = needed_fields(k)
+        for f in looprail.spec.kind_optional(k) {
+            all.push(f.clone())
+        }
+        for f in all {
+            if !own.contains(f) {
+                own.push(f.clone())
+            }
+        }
+    }
+    own
+}
+
+/// A rule of the question schema: when its type is typ, then.
+priv fn question_rule(typ: str, then: looprail.spec.schema.Value) -> looprail.spec.schema.Value {
+    kw_obj([
+        ("if", kw_obj([("properties", kw_obj([("type", kw_obj([("const", kw_str(typ))]))])), ("required", kw_strs(["type"]))])),
+        ("then", then.clone()),
+    ])
+}
+
+/// What each type of question needs and may not set.
+fn question_rules() -> Vec<looprail.spec.schema.Value> {
+    [
+        question_rule(looprail.spec.QUESTION_CHOICE, kw_obj([("required", kw_strs(["criteria"])), ("properties", kw_obj([("levels", kw_bool(false))]))])),
+        question_rule(looprail.spec.QUESTION_YES_NO, kw_obj([("properties", kw_obj([("criteria", kw_bool(false)), ("levels", kw_bool(false)), ("probabilities", kw_bool(false))]))])),
+        question_rule(looprail.spec.QUESTION_SCORE, kw_obj([("required", kw_strs(["levels"])), ("properties", kw_obj([("criteria", kw_bool(false))]))])),
+    ]
+}

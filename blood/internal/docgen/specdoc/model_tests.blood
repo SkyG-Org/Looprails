@@ -1,0 +1,236 @@
+namespace looprail.docgen.specdoc
+
+// A field with no description, and a description with no field, fail the
+// model; a complete description builds it.
+test "every field needs a description" {
+    let types: Vec<looprail.spec.TableDef> = [
+        looprail.spec.TableDef { name: "file", fields: [
+            looprail.spec.FieldDef { key: "name", shape: .Str },
+            looprail.spec.FieldDef { key: "extra", shape: .Str },
+            looprail.spec.FieldDef { key: "items", shape: .Map(Box.new(.Table)), table: "inner" },
+            looprail.spec.FieldDef { key: "skip", shape: .Str, removed: true },
+        ] },
+        looprail.spec.TableDef { name: "inner", fields: [looprail.spec.FieldDef { key: "a", shape: .Str }] },
+    ]
+    let tabs = Map.new<str, TableInfo>()
+    tabs.insert("", TableInfo { title: "Top" })
+    tabs.insert("item", TableInfo { title: "Item" })
+    let fs = Map.new<str, Field>()
+    fs.insert("name", Field { desc: "The name." })
+    fs.insert("items", Field { desc: "Items.", key: "item", def: "item" })
+    fs.insert("item.a", Field { desc: "A." })
+    let first = try build("file", types, fs, tabs)
+    assert first is .Err(e) && e.text.contains("the field extra has no description; add \"extra\"")
+
+    fs.insert("extra", Field { desc: "Extra." })
+    fs.insert("item.b", Field { desc: "B." })
+    let second = try build("file", types, fs, tabs)
+    assert second is .Err(e) && e.text.contains("describes item.b, which the schema has no field for")
+
+    let _ = fs.remove("item.b")
+    let third = try build("file", types, fs, tabs)
+    assert third.is_ok()
+}
+
+// A description with no text, a table no field leads to, and a table field
+// with no key each fail the model too, with Go's texts.
+test "an empty description, a lone table and a keyless table fail" {
+    let types: Vec<looprail.spec.TableDef> = [
+        looprail.spec.TableDef { name: "file", fields: [
+            looprail.spec.FieldDef { key: "name", shape: .Str },
+            looprail.spec.FieldDef { key: "items", shape: .Map(Box.new(.Str)) },
+        ] },
+    ]
+    let tabs = Map.new<str, TableInfo>()
+    tabs.insert("", TableInfo { title: "Top" })
+    tabs.insert("lone", TableInfo { title: "Lone" })
+    let fs = Map.new<str, Field>()
+    fs.insert("name", Field {})
+    fs.insert("items", Field { desc: "Items." })
+    let got = try build("file", types, fs, tabs)
+    let .Err(e) = got else {
+        assert false
+        return
+    }
+    assert e.text == "spec: the field name has an empty description in fields.go\nthe table field items needs a Key in fields.go to name its keys\nfields.go has a table \"lone\" that no field leads to; remove it"
+}
+
+// The model's tables and rows, as Go's newModel builds them: the order of
+// the tables, and a row of each kind of field.
+test "the model is the one Go builds" {
+    let m = new_model()?
+    assert m.order.len() == 35
+    let names: Vec<str> = []
+    for t in m.order {
+        names.push(t.name.clone())
+    }
+    assert names.slice(0, 6) == ["", "metadata", "inputs", "input", "named-agent", "llm"]
+    let rows: u64 = 0
+    for t in m.order {
+        rows += t.rows.len()
+    }
+    assert rows == 153
+    let step = m.table("step") ?? Table { name: "", title: "", where: "", rows: [] }
+    assert step.title == "Step"
+    assert step.anchor() == "step-fields"
+    let kind = step.rows[0]
+    assert kind.key == "kind" && kind.place == "step.kind" && kind.required
+    assert kind.rules == ["Must be one of `agent`, `shell`, `agent-gate`, `shell-gate`, `decision-model`, `human`, `api`, `mcp`, `looprail`, `wait`, `script` or `script-gate`."]
+    let top = m.table("") ?? Table { name: "", title: "", where: "", rows: [] }
+    let found = false
+    for r in top.rows {
+        if r.key == "step" {
+            found = true
+            assert r.type == "table of `<name>` to [step](#step-fields)"
+            assert r.rules == ["Must not be empty.", "A name must not be empty or hold `\"`, `{` or `}`."]
+        }
+    }
+    assert found
+    for r in step.rows {
+        if r.key == "provider" {
+            assert r.not == looprail.spec.STEP_PROVIDER_MSG
+            assert r.type == ""
+        }
+        if r.key == "timeout" {
+            assert r.desc.starts_with("How long one attempt may take.")
+            assert r.rules[r.rules.len() - 1] == "Empty means unset."
+        }
+    }
+}
+
+// The helpers that put keywords into words, as Go's give them.
+test "keywords read as Go words them" {
+    assert schema_rules(kw_obj([("minItems", kw_int(1)), ("maxItems", kw_int(10)), ("uniqueItems", kw_bool(true))])) == ["At most 10 entries.", "Must not be empty.", "No entry may be listed twice."]
+    assert schema_rules(kw_obj([("maxItems", kw_int(10)), ("minItems", kw_int(2))])) == ["At most 10 entries.", "At least 2 entries."]
+    assert schema_rules(kw_obj([("minItems", kw_int(1))])) == ["Must not be empty."]
+    assert schema_rules(kw_obj([("minimum", kw_int(0)), ("uniqueItems", kw_bool(false))])) == ["At least 0."]
+    assert schema_rules(kw_obj([("enum", kw_strs(["a"]))])) == ["Must be `a`."]
+    assert schema_rules(kw_obj([("propertyNames", kw_obj([("enum", kw_strs(["a", "b", "c"]))]))])) == ["Each key must be one of `a`, `b` or `c`."]
+    assert schema_rules(kw_obj([("enum", kw_list([kw_int(1)])), ("pattern", kw_str("x"))])).is_empty()
+    assert schema_rules(.Null).is_empty()
+    assert prefix_rules("Each entry: ", ["Must not be blank."]) == ["Each entry: must not be blank."]
+    assert code_list([], "or") == ""
+    assert code_list(["a"], "or") == "`a`"
+    assert code_list(["a", "b"], "and") == "`a` and `b`"
+    assert one_of(["a", "b", "c"]) == "one of `a`, `b` or `c`"
+    assert plural("string") == "strings" && plural("whole number") == "whole numbers" && plural("number") == "number"
+    assert join("", "b") == "b" && join("a", "b") == "a.b"
+    assert show("") == "(top level)" && show("step") == "step"
+}
+
+// Every kind, provider and rule group has a description, and every
+// description names one.
+test "every kind, provider and rule group needs a description" {
+    let more = looprail.spec.kinds()
+    more.push("new-kind")
+    let a = try described("kind", more, kind_descs())
+    assert a is .Err(e) && e.text.contains("the kind new-kind has no description")
+    let fewer = looprail.spec.kinds().slice(1, looprail.spec.kinds().len())
+    let b = try described("kind", fewer, kind_descs())
+    assert b is .Err(e) && e.text.contains("which the code does not list")
+    described("kind", looprail.spec.kinds(), kind_descs())?
+    described("provider", looprail.spec.providers(), provider_descs())?
+    let ids: Vec<str> = []
+    for g in looprail.spec.rules.GROUPS {
+        ids.push(g.id.clone())
+    }
+    described("rule group", ids, group_descs())?
+    ids.push("new-group")
+    let c = try described("rule group", ids, group_descs())
+    assert c is .Err(e) && e.text.contains("the rule group new-group has no description")
+}
+
+/// One field of a table of Go's fields.json.
+@derive(std.Json)
+priv struct GoField {
+    key: str
+    shape: str
+    place: str
+    removed: bool
+    go_type: str
+}
+
+/// One table of Go's fields.json.
+@derive(std.Json)
+priv struct GoTable {
+    fields: Vec<GoField>
+}
+
+/// What this package reads of Go's fields.json: the field table Go derives
+/// by reflection over the spec's structs.
+@derive(std.Json)
+priv struct GoFields {
+    tables: Map<str, GoTable>
+}
+
+/// Runs Go's specdump into dir and reads its fields.json, as "The spec's
+/// ground truth" in docs/contributing/blood-porting.md says.
+priv fn go_fields(dir: str) -> GoFields needs { std.sys.Process, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let cmd = std.sys.command("go")
+    for a in ["-C", "../looprail", "run", "./internal/spec/testdata/specdump", dir.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    let ran = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return GoFields { tables: Map.new() } },
+        _ => ?,
+    }
+    let _ = ran
+    std.json.decode<GoFields>(std.sys.Fs.read_text(std.path.join(dir, "fields.json"))?)?
+}
+
+// The model has a row for every field of Go's spec structs, and none
+// more: a field added to a struct and not to looprail.spec's field table,
+// or to fields(), fails here. Go reads a step field's own type, so a
+// *string field of a step is no string to kind_rules: none such may be in
+// a kind's lists, where Blood, whose shapes have no pointers, would call it
+// one.
+@timeout(secs: 900)
+test "the model holds every field of Go's structs" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("specdoc-fields")?
+        defer tmp.close()?
+        let go = go_fields(tmp.path())?
+        let theirs = Set.new<str>()
+        for t in go.tables.keys_view() {
+            let .Some(gt) = go.tables.get_view(t) else { continue }
+            for f in gt.fields {
+                if !f.removed {
+                    let _ = theirs.insert(f.place.clone())
+                }
+            }
+        }
+        let ours = Set.new<str>()
+        for t in new_model()?.order {
+            for r in t.rows {
+                let _ = ours.insert(r.place.clone())
+            }
+        }
+        let wrong: Vec<str> = []
+        for p in theirs.items_view() {
+            if !ours.contains(p) {
+                wrong.push("Go's structs have the field $p, which the model has no row for")
+            }
+        }
+        for p in ours.items_view() {
+            if !theirs.contains(p) {
+                wrong.push("the model has a row for $p, which Go's structs have no field for")
+            }
+        }
+        let listed = kind_own_fields()
+        listed.push("outputs")
+        for k in looprail.spec.kinds() {
+            for f in looprail.spec.kind_denies(k) {
+                listed.push(f.clone())
+            }
+        }
+        let step = go.tables.get_cloned("step") ?? GoTable { fields: [] }
+        assert !step.fields.is_empty()
+        for f in step.fields {
+            if f.go_type.starts_with("*") && f.shape == "string" && listed.contains(f.key) {
+                wrong.push("the step field ${f.key} is a ${f.go_type}, which Go's stepFieldKind calls no string, and a kind lists it")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        assert theirs.len() == ours.len()
+    }
+}

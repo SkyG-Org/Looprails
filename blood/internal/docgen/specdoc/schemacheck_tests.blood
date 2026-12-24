@@ -1,0 +1,328 @@
+namespace looprail.docgen.specdoc
+
+// A checker that validates an instance against a draft 2020-12 schema, for
+// the keywords looprail.schema.json uses, as Go's schemacheck_test.go does.
+// It fails on any other keyword, so a misspelt or new keyword cannot pass
+// unchecked. Go decodes the instance with encoding/json, so every number is
+// a float64: a number here is an Int or a Float, and a Float with no
+// fraction is an integer, as Go's math.Trunc test has it.
+
+/// The schema's root, which $ref resolves against.
+struct Checker {
+    root: looprail.spec.schema.Value
+}
+
+/// The keywords that check nothing.
+priv fn check_annotations() -> Vec<str> {
+    ["$$schema", "$$id", "$$comment", "$$defs", "title", "description"]
+}
+
+/// The checker of the schema the generator writes.
+fn load_checker() -> Checker fails { Failed } {
+    let text = json_schema()?
+    let .Some(root) = looprail.spec.schema.decode_json(text) else { fail Failed { text: "the schema is not JSON" } }
+    Checker { root: looprail.spec.schema.numbers(root) }
+}
+
+/// The value as Go's %v writes it.
+fn shown(v: looprail.spec.schema.Value) -> str {
+    looprail.spec.schema.sprint(v)
+}
+
+/// The number v holds, as Go's float64, or .None for a value that is none.
+priv fn number_of(v: looprail.spec.schema.Value) -> Option<f64> {
+    match v {
+        .Int(n) => .Some(n.to_f64()),
+        .Float(f) => .Some(f),
+        _ => .None,
+    }
+}
+
+/// Whether a and b are equal once decoded as Go's encoding/json decodes
+/// them, as reflect.DeepEqual compares them: a number by its value.
+priv fn same_value(a: looprail.spec.schema.Value, b: looprail.spec.schema.Value) -> bool {
+    if number_of(a) is .Some(x) {
+        return number_of(b) is .Some(y) && x == y
+    }
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => b is .Bool(y) && x == y,
+        .Str(x) => b is .Str(y) && x == y,
+        .List(xs) => {
+            let .List(ys) = b else { return false }
+            if xs.len() != ys.len() {
+                return false
+            }
+            for i in 0..xs.len() {
+                if !same_value(xs[i], ys[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        .Object(xs) => {
+            let .Object(ys) = b else { return false }
+            if xs.len() != ys.len() {
+                return false
+            }
+            for k in xs.keys_view() {
+                let .Some(y) = ys.lookup(k) else { return false }
+                if !same_value(xs.lookup(k) ?? .Null, y) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Whether v is of the JSON Schema type t.
+priv fn has_type(t: str, v: looprail.spec.schema.Value) -> bool {
+    match t {
+        "object" => v is .Object(_),
+        "array" => v is .List(_),
+        "string" => v is .Str(_),
+        "boolean" => v is .Bool(_),
+        "number" => number_of(v).is_some(),
+        "integer" => match v {
+            .Int(_) => true,
+            .Float(f) => f == f.trunc(),
+            _ => false,
+        },
+        "null" => v is .Null,
+        _ => false,
+    }
+}
+
+/// The errors of v against the schema s, at path.
+fn Checker.check(c: Checker, s: looprail.spec.schema.Value, v: looprail.spec.schema.Value, path: str) -> Vec<str> {
+    match s {
+        .Bool(b) => if b { [] } else { ["$path: not allowed"] },
+        .Object(_) => c.object(s, v, path),
+        _ => ["$path: the schema ${shown(s)} is neither an object nor a boolean"],
+    }
+}
+
+/// Appends more to errs.
+priv fn check_append(mut errs: Vec<str>, more: Vec<str>) {
+    for e in more {
+        errs.push(e.clone())
+    }
+}
+
+/// The errors of v against the keywords of the object schema s, at path.
+fn Checker.object(c: Checker, s: looprail.spec.schema.Value, v: looprail.spec.schema.Value, path: str) -> Vec<str> {
+    let errs: Vec<str> = []
+    let kws = members_of(s)
+    let obj = members_of(v)
+    let is_obj = v is .Object(_)
+    for k in looprail.spec.schema.sorted_keys(kws) {
+        let kw = kws.lookup(k) ?? .Null
+        match k {
+            "$$ref" => {
+                let reference = if kw is .Str(r) { r.clone() } else { "" }
+                let prefix = "#/$$defs/"
+                let defs = member(c.root, "$$defs")
+                let name: str = if reference.starts_with(prefix) { reference[prefix.len()..].clone() } else { "" }
+                if !reference.starts_with(prefix) || !has_member(defs, name) {
+                    errs.push("$path: cannot resolve $$ref $reference")
+                    continue
+                }
+                check_append(mut errs, c.check(member(defs, name), v, path))
+            },
+            "type" => {
+                let types: Vec<str> = if kw is .Str(t) { [t.clone()] } else { strings_of(kw) }
+                let ok = false
+                for t in types {
+                    if has_type(t, v) {
+                        ok = true
+                    }
+                }
+                if !ok {
+                    errs.push("$path: ${shown(v)} is not of type [${std.text.join(types, " ")}]")
+                }
+            },
+            "properties" => {
+                if is_obj {
+                    let props = members_of(kw)
+                    for name in looprail.spec.schema.sorted_keys(props) {
+                        if obj.lookup(name) is .Some(e) {
+                            check_append(mut errs, c.check(props.lookup(name) ?? .Null, e, "$path.$name"))
+                        }
+                    }
+                }
+            },
+            "additionalProperties" => {
+                if is_obj {
+                    let props = members_of(member(s, "properties"))
+                    for name in looprail.spec.schema.sorted_keys(obj) {
+                        if !props.contains(name) {
+                            check_append(mut errs, c.check(kw, obj.lookup(name) ?? .Null, "$path.$name"))
+                        }
+                    }
+                }
+            },
+            "propertyNames" => {
+                if is_obj {
+                    for name in looprail.spec.schema.sorted_keys(obj) {
+                        check_append(mut errs, c.check(kw, .Str(name.clone()), "$path.$name (key)"))
+                    }
+                }
+            },
+            "required" => {
+                if is_obj {
+                    for name in strings_of(kw) {
+                        if !obj.contains(name) {
+                            errs.push("$path: $name is required")
+                        }
+                    }
+                }
+            },
+            "minProperties" => {
+                if is_obj && obj.len().to_f64() < (number_of(kw) ?? 0.0) {
+                    errs.push("$path: has fewer than ${shown(kw)} properties")
+                }
+            },
+            "maxProperties" => {
+                if is_obj && obj.len().to_f64() > (number_of(kw) ?? 0.0) {
+                    errs.push("$path: has more than ${shown(kw)} properties")
+                }
+            },
+            "items" => {
+                if v is .List(arr) {
+                    for i in 0..arr.len() {
+                        check_append(mut errs, c.check(kw, arr[i], "$path[$i]"))
+                    }
+                }
+            },
+            "minItems" => {
+                if v is .List(arr) && arr.len().to_f64() < (number_of(kw) ?? 0.0) {
+                    errs.push("$path: has fewer than ${shown(kw)} items")
+                }
+            },
+            "maxItems" => {
+                if v is .List(arr) && arr.len().to_f64() > (number_of(kw) ?? 0.0) {
+                    errs.push("$path: has more than ${shown(kw)} items")
+                }
+            },
+            "uniqueItems" => {
+                if v is .List(arr) && kw is .Bool(true) {
+                    for i in 0..arr.len() {
+                        for j in 0..i {
+                            if same_value(arr[j], arr[i]) {
+                                errs.push("$path: lists ${shown(arr[i])} twice")
+                                break
+                            }
+                        }
+                    }
+                }
+            },
+            "minLength" => {
+                if v is .Str(text) && std.text.char_count(text).to_f64() < (number_of(kw) ?? 0.0) {
+                    errs.push("$path: is shorter than ${shown(kw)}")
+                }
+            },
+            "pattern" => {
+                if v is .Str(text) && kw is .Str(re) && !pattern_matches(re, text) {
+                    errs.push("$path: ${looprail.gostd.quote(text)} does not match $re")
+                }
+            },
+            "minimum" => {
+                if number_of(v) is .Some(n) && n < (number_of(kw) ?? 0.0) {
+                    errs.push("$path: ${shown(v)} is below ${shown(kw)}")
+                }
+            },
+            "maximum" => {
+                if number_of(v) is .Some(n) && n > (number_of(kw) ?? 0.0) {
+                    errs.push("$path: ${shown(v)} is above ${shown(kw)}")
+                }
+            },
+            "enum" => {
+                let found = false
+                if kw is .List(items) {
+                    for e in items {
+                        if same_value(e, v) {
+                            found = true
+                        }
+                    }
+                }
+                if !found {
+                    errs.push("$path: ${shown(v)} is not one of ${shown(kw)}")
+                }
+            },
+            "const" => {
+                if !same_value(kw, v) {
+                    errs.push("$path: ${shown(v)} is not ${shown(kw)}")
+                }
+            },
+            "allOf" => {
+                if kw is .List(subs) {
+                    for sub in subs {
+                        check_append(mut errs, c.check(sub, v, path))
+                    }
+                }
+            },
+            "anyOf" => {
+                let all: Vec<str> = []
+                let ok = false
+                if kw is .List(subs) {
+                    for sub in subs {
+                        let e = c.check(sub, v, path)
+                        if e.is_empty() {
+                            ok = true
+                            break
+                        }
+                        check_append(mut all, e)
+                    }
+                }
+                if !ok {
+                    errs.push("$path: matches none of anyOf: ${std.text.join(all, "; ")}")
+                }
+            },
+            "if" => {
+                let branch = if c.check(kw, v, path).is_empty() { member(s, "then") } else { member(s, "else") }
+                if !(branch is .Null) {
+                    check_append(mut errs, c.check(branch, v, path))
+                }
+            },
+            "not" => {
+                if c.check(kw, v, path).is_empty() {
+                    errs.push("$path: matches what not forbids")
+                }
+            },
+            "then" => {},
+            "else" => {},
+            _ => {
+                if !check_annotations().contains(k) {
+                    errs.push("$path: the schema uses the keyword $k, which this checker does not know")
+                }
+            },
+        }
+    }
+    errs
+}
+
+/// Whether text holds a match of the pattern, as Go's MatchString, by the
+/// vendored regex, as looprail.spec.schema checks a pattern.
+priv fn pattern_matches(re: str, text: str) -> bool {
+    let compiled = try regex.Matcher.compile(re, regex.CompileOptions {})
+    let .Ok(m) = compiled else { return false }
+    regex.find(m, text).is_some()
+}
+
+/// The TOML text as JSON decodes it, the way an editor or validator sees a
+/// TOML file: Go's tomlAsJSON. It fails on a text that is no TOML.
+fn toml_as_json(text: str) -> looprail.spec.schema.Value fails { Failed } {
+    let parsed = try toml.parse(text)
+    let .Ok(v) = parsed else { fail Failed { text: "not TOML: $text" } }
+    looprail.spec.to_schema(v)
+}
+
+/// The TOML text as a JSON file, each float written with its point, as Go's
+/// keepFloats has json.Marshal write 2.0 as 2.0.
+fn toml_to_json_text(text: str) -> str fails { Failed } {
+    let parsed = try toml.parse(text)
+    let .Ok(v) = parsed else { fail Failed { text: "not TOML: $text" } }
+    toml.encode_json(v, false)
+}

@@ -1,0 +1,320 @@
+namespace looprail.docgen.specdoc
+
+/// A heading, its text in group 1.
+priv const HEADING_PATTERN: str = r#"(?m)^#+ (.+)$"#
+/// The #s that start a heading, in group 1.
+priv const HEADING_LINE_PATTERN: str = r#"(?m)^(#+ )"#
+/// An anchor written as HTML, its id in group 1.
+priv const ID_PATTERN: str = r#"<a id="([^"]+)"></a>"#
+/// A link's target, in group 1. Go's \s is the five ASCII blanks, where
+/// the vendored regex's is Unicode's, so they are written out.
+priv const LINK_PATTERN: str = r#"\]\(([^)\t\n\f\r ]+)\)"#
+
+/// One match of a pattern: its span, and the text of each group after the
+/// whole, "" for one that took part in nothing.
+struct Found {
+    lo: u64
+    hi: u64
+    groups: Vec<str>
+}
+
+/// Every match of pattern in text, leftmost first and none overlapping, as
+/// Go's FindAllStringSubmatchIndex. The patterns are this package's own,
+/// so each compiles.
+fn find_all(pattern: str, text: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let compiled = try regex.Matcher.compile(pattern, regex.CompileOptions {})
+    let .Ok(m) = compiled else { return out }
+    for c in m.captures_all(text) {
+        let .Some(whole) = c.group(0) else { continue }
+        let groups: Vec<str> = []
+        let i: u64 = 1
+        while i < 4 {
+            if c.group(i) is .Some(g) {
+                let t: str = text[g.0..g.1].clone()
+                groups.push(t)
+            } else {
+                groups.push("")
+            }
+            i += 1
+        }
+        out.push(Found { lo: whole.0, hi: whole.1, groups: groups })
+    }
+    out
+}
+
+/// What replace_group puts around group 1 of each match.
+struct Around {
+    before: str
+    after: str
+}
+
+/// text with each match of pattern replaced by its group 1, with around's
+/// before and after it, as Go's ReplaceAllString with "before$1after".
+fn replace_group(pattern: str, text: str, around: Around) -> str {
+    let out = ""
+    let at: u64 = 0
+    for f in find_all(pattern, text) {
+        out.push(text[at..f.lo].clone())
+        out.push(around.before)
+        out.push(f.groups[0])
+        out.push(around.after)
+        at = f.hi
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// md without its fenced code blocks: the parts between pairs of ```.
+fn outside(md: str) -> str {
+    let out = ""
+    let parts = md.split("```")
+    for i in 0..parts.len() {
+        if i % 2 == 0 {
+            out.push(parts[i])
+        }
+    }
+    out
+}
+
+/// The anchor of each heading of md outside its code blocks, then each
+/// anchor written as HTML.
+fn anchors_of(md: str) -> Vec<str> {
+    let text = outside(md)
+    let ids: Vec<str> = []
+    for h in find_all(HEADING_PATTERN, text) {
+        ids.push(looprail.anchor.slug(h.groups[0]))
+    }
+    for a in find_all(ID_PATTERN, text) {
+        ids.push(a.groups[0].clone())
+    }
+    ids
+}
+
+/// Maps every anchor to the path of the page that holds it. An anchor must
+/// be unique across the pages, so a link can be written #anchor anywhere.
+fn anchor_pages(pages: Vec<Page>) -> Map<str, str> fails { Failed } {
+    let where = Map.new<str, str>()
+    for p in pages {
+        for id in anchors_of(p.text) {
+            if where.lookup(id) is .Some(other) {
+                if other == p.path {
+                    fail Failed { text: "spec: two headings or anchors of ${p.path} have the id #$id" }
+                }
+                fail Failed { text: "spec: $other and ${p.path} both have the id #$id" }
+            }
+            where.insert(id.clone(), p.path.clone())
+        }
+    }
+    where
+}
+
+/// md with every link outside its code blocks rewritten by f, which takes
+/// the link's target and gives the new one.
+fn each_link(md: str, f: (str) -> str) -> str {
+    let out = ""
+    let parts = md.split("```")
+    for i in 0..parts.len() {
+        let part = parts[i].clone()
+        if i > 0 {
+            out.push("```")
+        }
+        if i % 2 == 1 {
+            out.push(part)
+            continue
+        }
+        let at: u64 = 0
+        for l in find_all(LINK_PATTERN, part) {
+            out.push(part[at..l.lo].clone())
+            out.push("](${f(l.groups[0])})")
+            at = l.hi
+        }
+        out.push(part[at..].clone())
+    }
+    out
+}
+
+/// The text after prefix, when s starts with it.
+priv fn cut_prefix(s: str, prefix: str) -> Option<str> {
+    if !s.starts_with(prefix) {
+        return .None
+    }
+    let rest: str = s[prefix.len()..].clone()
+    .Some(rest)
+}
+
+/// Turns each link written #anchor into a link to the page that holds the
+/// anchor. A link to a page's title links to the page.
+fn resolve_links(mut pages: Vec<Page>) fails { Failed } {
+    let where = anchor_pages(pages)?
+    let titles = Map.new<str, str>()
+    for p in pages {
+        titles.insert(p.path.clone(), looprail.anchor.slug(p.title))
+    }
+    for i in 0..pages.len() {
+        let path = pages[i].path.clone()
+        let failed = ""
+        let text = each_link(pages[i].text) { target => resolved_target(where, titles, path, target, mut failed) }
+        if failed != "" {
+            fail Failed { text: failed }
+        }
+        pages[i].text = text
+    }
+}
+
+/// The target a link to target on the page at path takes once its page is
+/// resolved, as resolve_links rewrites it; failed takes the first link to no
+/// heading.
+priv fn resolved_target(where: Map<str, str>, titles: Map<str, str>, path: str, target: str, mut failed: str) -> str {
+    let .Some(frag) = cut_prefix(target, "#") else { return target.clone() }
+    let .Some(page) = where.lookup(frag) else {
+        if failed == "" {
+            failed = "spec: the link #$frag on $path goes to no heading"
+        }
+        return target.clone()
+    }
+    if page == path {
+        return target.clone()
+    }
+    if titles.lookup(page) is .Some(t) && t == frag {
+        return rel_path(path, page)
+    }
+    "${rel_path(path, page)}#$frag"
+}
+
+/// The path of the page to, relative to the folder of the page from.
+fn rel_path(from: str, to: str) -> str {
+    let dir = looprail.gostd.dir_of(from)
+    if dir == "." {
+        return to.clone()
+    }
+    if cut_prefix(to, "$dir/") is .Some(rest) {
+        return rest
+    }
+    let up = ""
+    let n: u64 = 0
+    for c in dir.chars() {
+        if c == '/' {
+            n += 1
+        }
+    }
+    for _ in 0..n + 1 {
+        up.push("../")
+    }
+    "$up$to"
+}
+
+/// The files outside the spec's folder a page may link to, relative to the
+/// repo's root.
+fn outside_files() -> Vec<str> {
+    ["looprail/$SCHEMA_FILE"]
+}
+
+/// Fails on a link to an anchor or a page the pages do not hold.
+fn check_links(pages: Vec<Page>) fails { Failed } {
+    let anchors = Map.new<str, Set<str>>()
+    for p in pages {
+        let ids = Set.new<str>()
+        for id in anchors_of(p.text) {
+            let _ = ids.insert(id.clone())
+        }
+        anchors.insert(p.path.clone(), ids)
+    }
+    let files = outside_files()
+    for p in pages {
+        for l in find_all(LINK_PATTERN, outside(p.text)) {
+            let target = l.groups[0].clone()
+            if external(target) {
+                continue
+            }
+            let file = target.clone()
+            let frag = ""
+            if (try target.find("#")) is .Ok(at) {
+                file = target[0..at].clone()
+                frag = target[at + 1..].clone()
+            }
+            let page = p.path.clone()
+            if file != "" {
+                page = looprail.gostd.join(looprail.gostd.dir_of(p.path), file)
+            }
+            if frag == "" && files.contains(looprail.gostd.join(DIR_FROM_ROOT, page)) {
+                continue
+            }
+            let .Some(have) = anchors.lookup(page) else {
+                fail Failed { text: "spec: the link $target on ${p.path} goes to no page" }
+            }
+            if frag != "" && !have.contains(frag) {
+                fail Failed { text: "spec: the link $target on ${p.path} goes to no heading" }
+            }
+        }
+    }
+}
+
+/// Joins the pages into one document. Their anchors are unique across the
+/// pages, so a link to another page becomes a link to its anchor.
+fn combine(pages: Vec<Page>) -> str {
+    let titles = Map.new<str, str>()
+    for p in pages {
+        titles.insert(p.path.clone(), looprail.anchor.slug(p.title))
+    }
+    let out = ""
+    for p in pages {
+        let dir = looprail.gostd.dir_of(p.path)
+        let text = each_link(p.text) { target => combined_target(titles, dir, target) }
+        if p.name != INDEX_NAME {
+            text = demote(text)
+        }
+        out.push(trim_newlines(text))
+        out.push("\n\n")
+    }
+    "${trim_newlines(out)}\n"
+}
+
+/// The target a link to target from a page in the folder dir takes once
+/// the pages are one document, as combine rewrites it.
+priv fn combined_target(titles: Map<str, str>, dir: str, target: str) -> str {
+    if external(target) || target.starts_with("#") {
+        return target.clone()
+    }
+    let file = target.clone()
+    let frag = ""
+    if (try target.find("#")) is .Ok(at) {
+        file = target[0..at].clone()
+        frag = target[at + 1..].clone()
+    }
+    file = looprail.gostd.join(dir, file)
+    let .Some(title) = titles.lookup(file) else {
+        if frag != "" {
+            return "$file#$frag"
+        }
+        return file
+    }
+    if frag == "" {
+        return "#$title"
+    }
+    "#$frag"
+}
+
+/// s without the newlines at its end, as Go's strings.TrimRight(s, "\n").
+fn trim_newlines(s: str) -> str {
+    s[0..std.text.rskip_bytes(s, s.len(), |b| b == 10)].clone()
+}
+
+/// md with each heading outside its code blocks one level down.
+fn demote(md: str) -> str {
+    let parts = md.split("```")
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        if i % 2 == 0 {
+            out.push(replace_group(HEADING_LINE_PATTERN, parts[i], Around { before: "#", after: "" }))
+        } else {
+            out.push(parts[i].clone())
+        }
+    }
+    std.text.join(out, "```")
+}
+
+/// Whether the target is a link out of the spec.
+fn external(target: str) -> bool {
+    target.starts_with("http://") || target.starts_with("https://") || target.starts_with("mailto:")
+}

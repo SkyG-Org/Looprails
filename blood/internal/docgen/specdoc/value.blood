@@ -1,0 +1,119 @@
+namespace looprail.docgen.specdoc
+
+// The JSON values the schema is built of, as Go's map[string]any holds
+// them: looprail.spec.schema's Value, whose objects the writer sorts by key,
+// as encoding/json sorts a map's.
+
+/// A string keyword value.
+fn kw_str(s: str) -> looprail.spec.schema.Value {
+    .Str(s.clone())
+}
+
+/// A whole-number keyword value, as fields.go's int.
+fn kw_int(n: i64) -> looprail.spec.schema.Value {
+    .Int(n)
+}
+
+/// A boolean keyword value.
+fn kw_bool(b: bool) -> looprail.spec.schema.Value {
+    .Bool(b)
+}
+
+/// A list of strings, Go's []string, which schema_rules reads as an enum.
+fn kw_strs(items: Vec<str>) -> looprail.spec.schema.Value {
+    let out: Vec<looprail.spec.schema.Value> = []
+    for s in items {
+        out.push(.Str(s.clone()))
+    }
+    .List(out)
+}
+
+/// A list of values, Go's []any.
+fn kw_list(items: Vec<looprail.spec.schema.Value>) -> looprail.spec.schema.Value {
+    .List(items.clone())
+}
+
+/// An object of the members, Go's map[string]any.
+fn kw_obj(members: Vec<(str, looprail.spec.schema.Value)>) -> looprail.spec.schema.Value {
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    for e in members {
+        m.insert(e.0.clone(), e.1.clone())
+    }
+    .Object(m)
+}
+
+/// The members of an object, or none for any other value.
+fn members_of(v: looprail.spec.schema.Value) -> Map<str, looprail.spec.schema.Value> {
+    if v is .Object(m) { m.clone() } else { Map.new<str, looprail.spec.schema.Value>() }
+}
+
+/// The member key of the object v, or Null.
+fn member(v: looprail.spec.schema.Value, key: str) -> looprail.spec.schema.Value {
+    if v is .Object(m) {
+        if m.lookup(key) is .Some(x) {
+            return x
+        }
+    }
+    .Null
+}
+
+/// Whether the object v has the member key, as Go's _, ok := m[key].
+fn has_member(v: looprail.spec.schema.Value, key: str) -> bool {
+    if v is .Object(m) { m.contains(key) } else { false }
+}
+
+/// Sets the member key of the object v, as Go's m[key] = x.
+fn set_member(mut v: looprail.spec.schema.Value, key: str, x: looprail.spec.schema.Value) {
+    let m = members_of(v)
+    m.insert(key.clone(), x.clone())
+    v = .Object(m)
+}
+
+/// Deletes the member key of the object v, as Go's delete(m, key).
+fn delete_member(mut v: looprail.spec.schema.Value, key: str) {
+    let m = members_of(v)
+    let _ = m.remove(key)
+    v = .Object(m)
+}
+
+/// Copies every member of from into the object into, as Go's maps.Copy.
+fn copy_members(mut into: looprail.spec.schema.Value, from: looprail.spec.schema.Value) {
+    let m = members_of(into)
+    let add = members_of(from)
+    for k in looprail.spec.schema.sorted_keys(add) {
+        if add.lookup(k) is .Some(x) {
+            m.insert(k.clone(), x)
+        }
+    }
+    into = .Object(m)
+}
+
+/// An empty object.
+fn empty_obj() -> looprail.spec.schema.Value {
+    .Object(Map.new<str, looprail.spec.schema.Value>())
+}
+
+/// The strings of a list of strings, or none for any other value.
+fn strings_of(v: looprail.spec.schema.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List(items) {
+        for x in items {
+            if x is .Str(s) {
+                out.push(s.clone())
+            }
+        }
+    }
+    out
+}
+
+/// Whether v is a list whose every entry is a string: Go's []string, as
+/// fields.go writes an enum.
+fn is_strings(v: looprail.spec.schema.Value) -> bool {
+    let .List(items) = v else { return false }
+    for x in items {
+        if !(x is .Str(_)) {
+            return false
+        }
+    }
+    true
+}

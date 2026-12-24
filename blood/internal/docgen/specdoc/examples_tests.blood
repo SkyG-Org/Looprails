@@ -1,0 +1,115 @@
+namespace looprail.docgen.specdoc
+
+/// What loading an example gives: its error as Go's checkExamples words
+/// it, the folder it was loaded in cut from each path, "" when it loads,
+/// and the rule of each error, each once, in order.
+struct Loaded {
+    msg: str
+    rules: Vec<str>
+}
+
+/// Loads e with its files written to dir, as Go's loadIn does.
+fn load_example_in(e: Example, dir: str) -> Loaded needs { std.sys.Fs, looprail.scriptworker.Check } fails { std.sys.IoError } {
+    for f in e.files {
+        let path = std.path.join(dir, f.0)
+        std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))?
+        std.sys.write_text(path, f.1)?
+    }
+    let read: Result<(), looprail.spec.Errors> = .Ok(())
+    if e.missing != "" {
+        let loaded = try looprail.spec.load(std.path.join(dir, e.missing))
+        if loaded is .Err(errs) {
+            read = .Err(errs)
+        }
+    } else {
+        let name = if e.json { "looprail.json" } else { "looprail.toml" }
+        let parsed = try looprail.spec.parse(std.bytes.of_str(e.toml), looprail.spec.Source { path: std.path.join(dir, name), dir: dir.clone(), json: e.json })
+        match parsed {
+            .Ok(f) => {
+                let ran = try f.load_runs(dir)
+                if ran is .Err(errs) {
+                    read = .Err(errs)
+                }
+            },
+            .Err(errs) => {
+                read = .Err(errs)
+            },
+        }
+    }
+    let .Err(errs) = read else { return Loaded { msg: "", rules: [] } }
+    let rules: Vec<str> = []
+    for fe in errs.items {
+        if !rules.contains(fe.rule) {
+            rules.push(fe.rule.clone())
+        }
+    }
+    Loaded { msg: errs.text().replace("$dir/", ""), rules: rules }
+}
+
+/// Loads e in a folder of its own, which it then removes.
+fn load_example(e: Example) -> Loaded needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("looprail-spec-")?
+    defer tmp.close()?
+    load_example_in(e, tmp.path())?
+}
+
+// Each example of this batch does what it says, as Go's checkExamples
+// holds it: it has a name no other has and TOML that starts with a
+// newline; a valid one loads and names no rule; an invalid one fails with
+// its err, and every error it gives comes from its rule.
+@timeout(secs: 600)
+test "the section examples do what they say" {
+    let wrong: Vec<str> = []
+    let seen = Set.new<str>()
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = NoScripts } {
+            for e in section_examples() {
+                if e.name == "" || !seen.insert(e.name.clone()) {
+                    wrong.push("an example has no name, or shares ${looprail.gostd.quote(e.name)}")
+                    continue
+                }
+                if e.missing == "" && !e.toml.starts_with("\n") {
+                    wrong.push("${e.name}: start its TOML with a newline, as the others do")
+                }
+                if e.missing != "" {
+                    wrong.push("${e.name} loads a missing file, which only the list of rules can show")
+                }
+                let got = load_example(e)?
+                if e.valid() && got.msg != "" {
+                    wrong.push("${e.name} should load, but fails:\n${got.msg}")
+                } else if e.valid() && e.rule != "" {
+                    wrong.push("${e.name} loads, so it breaks no rule; remove its rule")
+                } else if !e.valid() && got.msg == "" {
+                    wrong.push("${e.name} should fail with ${looprail.gostd.quote(e.err)}, but loads")
+                } else if !e.valid() && !got.msg.contains(e.err) {
+                    wrong.push("${e.name} should fail with ${looprail.gostd.quote(e.err)}, but fails with:\n${got.msg}")
+                } else if !e.valid() && got.rules != [e.rule.clone()] {
+                    wrong.push("${e.name} should break only the rule ${looprail.gostd.quote(e.rule)}, but breaks ${std.text.join(got.rules, " ")}:\n${got.msg}")
+                }
+            }
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    assert seen.len() == section_examples().len()
+}
+
+// The examples are Go's sectionExamples in their order: their count, and
+// the names of the first and last, which a port of examples.go must keep.
+test "the section examples are Go's" {
+    let exs = section_examples()
+    assert exs.len() == 71
+    assert exs[0].name == "smallest"
+    assert exs[exs.len() - 1].name == "nested-agents"
+    let invalid: u64 = 0
+    let rejects: u64 = 0
+    for e in exs {
+        if !e.valid() {
+            invalid += 1
+        }
+        if e.schema_rejects {
+            rejects += 1
+        }
+    }
+    assert invalid == 39
+    assert rejects == 16
+}

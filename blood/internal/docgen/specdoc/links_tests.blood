@@ -1,0 +1,191 @@
+namespace looprail.docgen.specdoc
+
+// Go's results for the page sets these tests share, from a throwaway Go test
+// run through go test -overlay beside its links.go, as
+// docs/contributing/blood-specdoc.md says: the anchors of each page, the
+// errors of anchor_pages, check_links and resolve_links, and the text of
+// the pages resolved and combined.
+
+/// One set of pages and what Go's links.go makes of them.
+struct LinkCase {
+    pages: Vec<Page>
+    anchors: Vec<Vec<str>>
+    anchor_err: str
+    check_before: str
+    resolve_err: str
+    check_after: str
+    resolved: Vec<str>
+    combined_before: str
+    combined_after: str
+}
+
+/// The page of the name, path, title and text.
+fn link_page(name: str, path: str, title: str, text: str) -> Page {
+    Page { name: name.clone(), path: path.clone(), title: title.clone(), text: text.clone() }
+}
+
+/// The error text of a result, "" when it holds none.
+fn link_err(r: Result<(), Failed>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text.clone(),
+    }
+}
+
+fn link_cases() -> Vec<LinkCase> {
+    [
+        LinkCase {
+            pages: [link_page("index", "README.md", "Spec", "# Spec\n\nSee [kinds](#kinds), [the api](#api-steps), [x](#spec), [deep](#deep), [ext](https://x.y), [mail](mailto:a@b) and [schema](../../looprail/looprail.schema.json).\n```\n[not](#nope)\n# Not a heading\n```\n## Kinds\n\n## Kinds again  \n"), link_page("kinds/api", "kinds/api.md", "`api` steps", "# `api` steps\n\nBack to [kinds](#kinds), [self](#api-steps), [anchor](#here), [rules](#load-rules).\n\n<a id=\"here\"></a>\n### Deep\n"), link_page("rules", "rules/README.md", "Load rules", "# Load rules\n\n[api](#deep) [top](#spec) [here](#here) [k](#kinds-again)\n"), link_page("rules/steps", "rules/steps.md", "Rules for steps", "# Rules for steps\n\n[up](#load-rules) [api](#api-steps)\n")],
+            anchors: [["spec", "kinds", "kinds-again"], ["api-steps", "deep", "here"], ["load-rules"], ["rules-for-steps"]],
+            anchor_err: "",
+            check_before: "spec: the link #api-steps on README.md goes to no heading",
+            resolve_err: "",
+            check_after: "",
+            resolved: ["# Spec\n\nSee [kinds](#kinds), [the api](kinds/api.md), [x](#spec), [deep](kinds/api.md#deep), [ext](https://x.y), [mail](mailto:a@b) and [schema](../../looprail/looprail.schema.json).\n```\n[not](#nope)\n# Not a heading\n```\n## Kinds\n\n## Kinds again  \n", "# `api` steps\n\nBack to [kinds](../README.md#kinds), [self](#api-steps), [anchor](#here), [rules](../rules/README.md).\n\n<a id=\"here\"></a>\n### Deep\n", "# Load rules\n\n[api](../kinds/api.md#deep) [top](../README.md) [here](../kinds/api.md#here) [k](../README.md#kinds-again)\n", "# Rules for steps\n\n[up](README.md) [api](../kinds/api.md)\n"],
+            combined_before: "# Spec\n\nSee [kinds](#kinds), [the api](#api-steps), [x](#spec), [deep](#deep), [ext](https://x.y), [mail](mailto:a@b) and [schema](../../looprail/looprail.schema.json).\n```\n[not](#nope)\n# Not a heading\n```\n## Kinds\n\n## Kinds again  \n\n## `api` steps\n\nBack to [kinds](#kinds), [self](#api-steps), [anchor](#here), [rules](#load-rules).\n\n<a id=\"here\"></a>\n#### Deep\n\n## Load rules\n\n[api](#deep) [top](#spec) [here](#here) [k](#kinds-again)\n\n## Rules for steps\n\n[up](#load-rules) [api](#api-steps)\n",
+            combined_after: "# Spec\n\nSee [kinds](#kinds), [the api](#api-steps), [x](#spec), [deep](#deep), [ext](https://x.y), [mail](mailto:a@b) and [schema](../../looprail/looprail.schema.json).\n```\n[not](#nope)\n# Not a heading\n```\n## Kinds\n\n## Kinds again  \n\n## `api` steps\n\nBack to [kinds](#kinds), [self](#api-steps), [anchor](#here), [rules](#load-rules).\n\n<a id=\"here\"></a>\n#### Deep\n\n## Load rules\n\n[api](#deep) [top](#spec) [here](#here) [k](#kinds-again)\n\n## Rules for steps\n\n[up](#load-rules) [api](#api-steps)\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "A", "# A\n\n## B\n\n<a id=\"b\"></a>\n")],
+            anchors: [["a", "b", "b"]],
+            anchor_err: "spec: two headings or anchors of README.md have the id #b",
+            check_before: "",
+            resolve_err: "spec: two headings or anchors of README.md have the id #b",
+            check_after: "",
+            resolved: ["# A\n\n## B\n\n<a id=\"b\"></a>\n"],
+            combined_before: "# A\n\n## B\n\n<a id=\"b\"></a>\n",
+            combined_after: "# A\n\n## B\n\n<a id=\"b\"></a>\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "A", "# A\n\n## B\n"), link_page("x", "x.md", "X", "# X\n\n## B\n")],
+            anchors: [["a", "b"], ["x", "b"]],
+            anchor_err: "spec: README.md and x.md both have the id #b",
+            check_before: "",
+            resolve_err: "spec: README.md and x.md both have the id #b",
+            check_after: "",
+            resolved: ["# A\n\n## B\n", "# X\n\n## B\n"],
+            combined_before: "# A\n\n## B\n\n## X\n\n### B\n",
+            combined_after: "# A\n\n## B\n\n## X\n\n### B\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "A", "# A\n\n[x](#nope) [y](#also-nope)\n")],
+            anchors: [["a"]],
+            anchor_err: "",
+            check_before: "spec: the link #nope on README.md goes to no heading",
+            resolve_err: "spec: the link #nope on README.md goes to no heading",
+            check_after: "spec: the link #nope on README.md goes to no heading",
+            resolved: ["# A\n\n[x](#nope) [y](#also-nope)\n"],
+            combined_before: "# A\n\n[x](#nope) [y](#also-nope)\n",
+            combined_after: "# A\n\n[x](#nope) [y](#also-nope)\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "A", "# A\n\n[x](nope.md)\n")],
+            anchors: [["a"]],
+            anchor_err: "",
+            check_before: "spec: the link nope.md on README.md goes to no page",
+            resolve_err: "",
+            check_after: "spec: the link nope.md on README.md goes to no page",
+            resolved: ["# A\n\n[x](nope.md)\n"],
+            combined_before: "# A\n\n[x](nope.md)\n",
+            combined_after: "# A\n\n[x](nope.md)\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "A", "# A\n\n[x](x.md#nope)\n"), link_page("x", "x.md", "X", "# X\n")],
+            anchors: [["a"], ["x"]],
+            anchor_err: "",
+            check_before: "spec: the link x.md#nope on README.md goes to no heading",
+            resolve_err: "",
+            check_after: "spec: the link x.md#nope on README.md goes to no heading",
+            resolved: ["# A\n\n[x](x.md#nope)\n", "# X\n"],
+            combined_before: "# A\n\n[x](#nope)\n\n## X\n",
+            combined_after: "# A\n\n[x](#nope)\n\n## X\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "A", "# A\n[x](#a\u{a0}b) [y](#a\u{b}b) [z](#a\u{2003}b) [w](a\tb)\n## a\u{a0}b\n")],
+            anchors: [["a", "a-b"]],
+            anchor_err: "",
+            check_before: "spec: the link #a\u{a0}b on README.md goes to no heading",
+            resolve_err: "spec: the link #a\u{a0}b on README.md goes to no heading",
+            check_after: "spec: the link #a\u{a0}b on README.md goes to no heading",
+            resolved: ["# A\n[x](#a\u{a0}b) [y](#a\u{b}b) [z](#a\u{2003}b) [w](a\tb)\n## a\u{a0}b\n"],
+            combined_before: "# A\n[x](#a\u{a0}b) [y](#a\u{b}b) [z](#a\u{2003}b) [w](a\tb)\n## a\u{a0}b\n",
+            combined_after: "# A\n[x](#a\u{a0}b) [y](#a\u{b}b) [z](#a\u{2003}b) [w](a\tb)\n## a\u{a0}b\n",
+        },
+        LinkCase {
+            pages: [link_page("index", "README.md", "Spëc", "# Spëc\n\n[a](#日本語-見出し) [b](#ünïcode--ok) [c](#emoji-) [d](kinds/x.md#über)\n## 日本語 見出し\n## Ünïcode — ok\n## Emoji 🎉\n"), link_page("kinds/x", "kinds/x.md", "X", "# X\n## Über\n[back](#spëc) [t](#spec)\n")],
+            anchors: [["sp-c", "", "n-code-ok", "emoji"], ["x", "ber"]],
+            anchor_err: "",
+            check_before: "spec: the link #日本語-見出し on README.md goes to no heading",
+            resolve_err: "spec: the link #日本語-見出し on README.md goes to no heading",
+            check_after: "spec: the link #日本語-見出し on README.md goes to no heading",
+            resolved: ["# Spëc\n\n[a](#日本語-見出し) [b](#ünïcode--ok) [c](#emoji-) [d](kinds/x.md#über)\n## 日本語 見出し\n## Ünïcode — ok\n## Emoji 🎉\n", "# X\n## Über\n[back](#spëc) [t](#spec)\n"],
+            combined_before: "# Spëc\n\n[a](#日本語-見出し) [b](#ünïcode--ok) [c](#emoji-) [d](#über)\n## 日本語 見出し\n## Ünïcode — ok\n## Emoji 🎉\n\n## X\n### Über\n[back](#spëc) [t](#spec)\n",
+            combined_after: "# Spëc\n\n[a](#日本語-見出し) [b](#ünïcode--ok) [c](#emoji-) [d](#über)\n## 日本語 見出し\n## Ünïcode — ok\n## Emoji 🎉\n\n## X\n### Über\n[back](#spëc) [t](#spec)\n",
+        },
+    ]
+}
+
+// Each set of pages gives Go's anchors, errors and texts, before and after
+// resolve_links, which a failure leaves as they were.
+test "links resolve, check and combine as Go's do" {
+    let wrong: Vec<str> = []
+    let i: u64 = 0
+    for c in link_cases() {
+        let anchors: Vec<Vec<str>> = []
+        for p in c.pages {
+            anchors.push(anchors_of(p.text))
+        }
+        if anchors != c.anchors {
+            wrong.push("set $i: the anchors differ")
+        }
+        let pages = try anchor_pages(c.pages)
+        let anchor_err = if pages is .Err(e) { e.text.clone() } else { "" }
+        if anchor_err != c.anchor_err {
+            wrong.push("set $i: anchor_pages says ${looprail.gostd.quote(anchor_err)}")
+        }
+        let before = link_err(try check_links(c.pages))
+        if before != c.check_before {
+            wrong.push("set $i: check_links says ${looprail.gostd.quote(before)}")
+        }
+        if combine(c.pages) != c.combined_before {
+            wrong.push("set $i: combine gives ${looprail.gostd.quote(combine(c.pages))}")
+        }
+        let resolved = c.pages.clone()
+        let err = link_err(try resolve_links(mut resolved))
+        if err != c.resolve_err {
+            wrong.push("set $i: resolve_links says ${looprail.gostd.quote(err)}")
+        }
+        let texts: Vec<str> = []
+        for p in resolved {
+            texts.push(p.text.clone())
+        }
+        if texts != c.resolved {
+            wrong.push("set $i: the resolved texts are ${looprail.gostd.quote(std.text.join(texts, "|"))}")
+        }
+        let after = link_err(try check_links(resolved))
+        if after != c.check_after {
+            wrong.push("set $i: check_links after resolving says ${looprail.gostd.quote(after)}")
+        }
+        if combine(resolved) != c.combined_after {
+            wrong.push("set $i: combine after resolving gives ${looprail.gostd.quote(combine(resolved))}")
+        }
+        i += 1
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    assert i == 8
+}
+
+// A page's path relative to another's, and headings moved down, as Go's
+// relPath and demote give them.
+test "paths and headings move as Go's do" {
+    assert rel_path("a.md", "b.md") == "b.md"
+    assert rel_path("kinds/a.md", "kinds/b.md") == "b.md"
+    assert rel_path("kinds/a.md", "b.md") == "../b.md"
+    assert rel_path("a/b/c.md", "d/e.md") == "../../d/e.md"
+    assert rel_path("a.md", "kinds/b.md") == "kinds/b.md"
+    assert demote("# A\n```\n# B\n```\n## C\n") == "## A\n```\n# B\n```\n### C\n"
+    assert outside("a```b```c```d") == "ac"
+    assert outside("") == ""
+    assert external("https://x") && external("http://x") && external("mailto:a") && !external("#x") && !external("x.md")
+    assert outside_files() == ["looprail/looprail.schema.json"]
+}
