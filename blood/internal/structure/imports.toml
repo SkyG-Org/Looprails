@@ -137,3 +137,8 @@ why = "the generator of embed.blood reads a page's tsconfig with tsbuild, as sta
 path = "internal/run/logs"
 uses = ["internal/redact"]
 why = "a writer's hide is a value of redact's Replacer, where Go takes any function"
+
+[[allow]]
+path = "internal/front/design"
+uses = ["internal/spec/schema"]
+why = "a state entry's schema is a value of spec/schema, whose json_text writes it as Go's encoder does, where Go hands the map it holds to encoding/json"
