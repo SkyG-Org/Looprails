@@ -11,9 +11,7 @@ migration:
 
 ## Motivation
 
-[LRP-0000](#lrp-0000-spec-proposals) bumps the MINOR version for a feature and for a change alike. A feature adds something no file used before, and a change keeps a part the format already has working in a second way, or deprecates it. Both take a MINOR, so the version does not say which of the two a release brought, and a deprecation costs as much as a new kind.
-
-This LRP lets the type of an LRP pick the part of the version it bumps, so that a file author reads from the version how much the format grew and how much of it moved.
+Versions should distinguish additions from changes to existing features.
 
 ## Specification
 
@@ -35,19 +33,7 @@ An LRP's type says what it does to the files that already load. Implementing it 
 
 ### Where it applies from
 
-This LRP is a `change`, so it bumps the MINOR of the spec that was current when it was implemented, which was 0.7.0, and the spec that implements it is 0.8.0. (The 0.7.0 it first named was taken by [LRP-0034](#lrp-0034-temp-folders-for-a-run), a feature that bumped the MINOR under the old rule.) The table applies to every LRP implemented from this one on. Every version up to and including 0.7.0 keeps its number and meaning, and bumped as before: the MINOR for a feature or a change. So the versions 0.2.0 to 0.7.0 each brought one feature, and stay as they are.
-
-### Text it changes
-
-Implementing this LRP edits these, and no file format rule:
-
-- [LRP-0000](#lrp-0000-spec-proposals): a section on the type of an LRP that holds the table, the `type` row of the front matter, and step 2 of the life of an LRP.
-- [LRP-0001](#lrp-0001-spec-versioning): the sentence of its Versions section on what each LRP bumps.
-- The Versions section of the file page, which says what the patch, the minor and the major are.
-
-### LRP-0030
-
-[LRP-0030](#lrp-0030-deprecate-inline-agents) is a `change`: it deprecates a part the format already has and keeps it working. Under this table it is a MINOR bump of the version that is current when it is implemented, instead of the patch its text first asked for, and its Version section and examples name that version.
+The table applies from 0.8.0, subject to the historical exceptions in [LRP-0000](#lrp-0000-spec-proposals). Through 0.7.0, features and changes both bumped MINOR. Earlier versions retain their meaning.
 
 ## Examples
 

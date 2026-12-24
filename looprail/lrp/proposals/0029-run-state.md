@@ -11,9 +11,7 @@ migration:
 
 ## Motivation
 
-A run has no place to keep what it learns as it goes. A check step that finds errors can only hand them on as its outputs, which the next step must name, or write them to a file in the worktree, which nothing checks and every later step must parse. A loop that checks, fixes and checks again has nowhere to keep the errors still open, and a fixer that clears some of them has no way to say so but through outputs of its own, which the check step cannot read back.
-
-This LRP gives a file a `[state]` table: named, typed values that live for the whole run, that any step may read, and that agent and shell steps may change while they run. It is a feature: it adds a table and a reference namespace, and every file that loads today loads and means the same.
+A loop needs to share values across iterations, such as the errors still open after each fix.
 
 ## Specification
 
@@ -42,7 +40,7 @@ Only `agent` and `shell` steps change state. There are two operations: `set` rep
 
 - The state lasts for the whole run, and a run that is resumed picks it up as it was, whichever steps it runs again. A step run again does not undo what it changed, and `on_fail` sending the run back to a step does not reset it either. Only a run started over starts from the defaults.
 - State belongs to the file that declares it. A looprail a `looprail` step runs has its own, from its own `[state]` and defaults, and so does each run of a for_each looprail step. A child reads none of its parent's.
-- A file's `[outputs.<name>].from` may name `{{ state.<name> }}` as well as a step's outputs ([LRP-0024](#lrp-0024-outputs-of-a-looprail)). The output takes the state's type, holds the value the run ended with, and always has a value. That is how a parent reads a child's state: as the child's outputs, which a shell step of the parent may fold into the parent's own state.
+- A file's `[outputs.<name>].from` may name `{{ state.<name> }}` as well as a step's outputs ([LRP-0024](#lrp-0024-outputs-of-a-looprail)). The output takes the state's type, holds the value the run ended with, and always has a value.
 
 ### Load rules
 
@@ -99,7 +97,7 @@ description = "The errors still open when the run ended."
 from = "{{ state.errors }}"
 ```
 
-`fix.md` tells the coder to call `state_get` for `errors`, fix each one, and `state_set` `errors` to the ones it could not fix. If it sets `errors` to a string, the tool refuses, says `errors` is a list, and the coder tries again. A reference sits in a shell command as its own word ([LRP-0021](#lrp-0021-shell-quoting)), so the check copies `{{ state.passes }}` into a variable before its arithmetic, and the gate reads the list from `$LOOPRAIL_STATE`, since a `when` has no list to compare it with.
+The coder reads `errors` with `state_get` and replaces it with the remaining errors using `state_set`.
 
 `release.toml` runs it and keeps the errors it left in a list of its own:
 
@@ -132,4 +130,4 @@ Each item of `tally` runs at once and appends its own entry, so `open_errors` en
 
 ## Compatibility
 
-Adds a table, a reference namespace, two environment variables of a shell step and a tool server of an agent step, and changes the meaning of no 0.2.0 file. A file with no `[state]` runs as today: no tool server is added, and the two variables are set to empty files.
+Without `[state]`, agents get no `state_get` or `state_set` tools. `LOOPRAIL_STATE` and `LOOPRAIL_STATE_UPDATES` still point to empty files.

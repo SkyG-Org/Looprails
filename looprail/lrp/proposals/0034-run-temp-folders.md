@@ -11,15 +11,7 @@ migration:
 
 ## Motivation
 
-A step's tools write their temporary files and caches wherever the environment points them: `TMPDIR`, Go's `GOTMPDIR` and `GOCACHE`, and many more. A looprail cannot ask for a folder of its own, so every step inherits the folder looprail was started with, often `/tmp`. Nothing empties it when the run ends.
-
-That costs a run in three ways:
-
-- **Space.** A `/tmp` held in memory fills up partway through a build, and the step fails.
-- **Leftovers.** Files a run leaves behind stay until someone removes them.
-- **Copies of the workaround.** Each author repeats the same work by hand: an `export` in front of every command, or a rule in each agent's brief. A shell step has no `env` to set it once. With `enable_nix`, the Nix dev shell sets `TMPDIR` to a folder of its own, so a value set before the run is lost.
-
-This LRP lets a file name the variables that should point at folders of the run's own. looprail makes each folder, points its variable at it for every step, can keep it under a size, shares it with the looprails the run runs, and removes it when the run ends.
+A run needs temporary folders with configurable sharing, size limits and lifetime.
 
 ## Specification
 
@@ -47,16 +39,16 @@ An entry with any other key fails at load, naming it.
 - **New and empty** before the first step that sees it starts. No other run uses it.
 - **A short path.** Its path is short enough that a Unix socket can be made inside it. Where looprail makes it is not part of the spec.
 - **Every step that starts a process sees it,** with the variable set to the folder's absolute path. That covers a `shell` or `shell-gate` step's commands, an `agent` or `agent-gate` step's harness, and the server an `mcp` step starts with `command`.
-- **Shared by the whole run.** Every step and every `for_each` item of the run uses the same folder, including items that run at the same time. A step that needs a file name no other step uses makes one, as tools that write to a shared temp folder already do.
+- **Shared by the whole run.** Every step and every `for_each` item of the run uses the same folder, including items that run at the same time.
 - **A step's `env` wins.** A step whose `env` sets the same variable gets its own value.
 - **With `enable_nix`,** steps see the run's folders, not the folders the Nix dev shell names.
 
 ### The size limit
 
-With `max_size`, the folder is kept at or under its limit. Steps may take it over the limit while they run. looprail checks it each time a step that sees it ends.
+The `max_size` limit applies when each step with access ends. The folder may exceed the limit during a step.
 
-- **`evict`.** looprail removes the files changed least recently until the folder is at or under `max_size`. A step must not rely on a file in an `evict` folder outliving the step that wrote it. This suits a cache, which rebuilds what it lost.
-- **`fail`.** The step whose end finds the folder over `max_size` fails, with an error that names the variable, the folder's size and its limit. The failure goes to the step's `on_fail` and `failover` as any failure does. This suits a folder whose files a later step needs.
+- **`evict`.** looprail removes the files changed least recently until the folder is at or under `max_size`. A step must not rely on a file in an `evict` folder outliving the step that wrote it.
+- **`fail`.** The step whose end finds the folder over `max_size` fails, with an error that names the variable, the folder's size and its limit. The failure goes to the step's `on_fail` and `failover` as any failure does.
 
 ### Child looprails
 
@@ -73,19 +65,9 @@ A `looprail` step runs another file as part of this run. Its folders follow thes
 Every folder a run made is removed when that run ends, however it ends: passed, failed or cancelled. A child's folders go when the child's run ends, and a parent's folders go when the parent's run ends.
 
 - **A resumed run** gets new, empty folders. Nothing in them survives from the run it continues.
-- **A run whose process died** leaves its folders behind. looprail removes them later, and never while a run that uses them is still going.
-- **Out of scope:** keeping a folder between runs. Files that must outlast the run belong somewhere else, such as the outputs a step hands on.
+- An interrupted run may leave folders behind. Folders do not persist by contract across runs.
 
-### Load rules
-
-A file fails to load when:
-
-- a name in `tmpdirs` is not a valid variable name, or is reserved;
-- an entry has a key the table does not have;
-- `max_size` has no unit, a unit not listed above, a space, or a number that is not more than zero;
-- `on_full` is neither `evict` nor `fail`;
-- `on_full` is set without `max_size`;
-- `share` is not true or false.
+Invalid or reserved names, unknown settings, invalid sizes or types and `on_full` without `max_size` fail at load.
 
 ## Examples
 
@@ -111,18 +93,6 @@ kind = "looprail"
 description = "Runs the tests, with the same Go cache."
 needs = ["build"]
 looprail = "looprails/tests.toml"
-```
-
-The same table as headers:
-
-```toml
-[config.tmpdirs.TMPDIR]
-
-[config.tmpdirs.MYTMPFOLDER]
-share = false
-
-[config.tmpdirs.GOCACHE]
-max_size = "15GB"
 ```
 
 The same in JSON:

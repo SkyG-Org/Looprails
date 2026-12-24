@@ -15,8 +15,6 @@ The simplest thing a run can wait for is a file that something outside it writes
 
 A loop adds a catch. When `on_fail` sends the run back and it reaches the wait again, the file of the last pass is still there, and the wait would end at once. The step needs a way to say when the file is removed.
 
-This LRP adds the condition `until.file` to the `wait` kind of [LRP-0041](#lrp-0041-wait-steps). It is a `feature`.
-
 ## Specification
 
 ### The fields
@@ -29,10 +27,10 @@ This LRP adds the condition `until.file` to the `wait` kind of [LRP-0041](#lrp-0
 
 ### Load rules
 
-| Rule | Fails when |
-| ---- | ---------- |
-| `wait-until-file` | `until.file` is neither a string nor a table, or its path is blank; or the table holds a key other than `path` and `delete_file`. |
-| `wait-delete-file` | `delete_file` is no list, holds a value other than `on_wait_start`, `on_retry` and `on_success`, or names one twice. |
+The file fails to load in these cases.
+
+- `until.file` is neither a string nor a table, or its path is blank; or the table holds a key other than `path` and `delete_file`.
+- `delete_file` is no list, holds a value other than `on_wait_start`, `on_retry` and `on_success`, or names one twice.
 
 A step on `until.file` declares no outputs.
 
@@ -40,23 +38,21 @@ A step on `until.file` declares no outputs.
 
 - The condition holds when a file or a folder exists at the path, once symlinks are followed. Nothing is read from it.
 - A relative path is from the step's `cwd`.
-- The path is rendered once, when the step starts. A reference with no value skips the step, as in any template ([LRP-0018](#lrp-0018-templates-and-references)).
-- A path that exists when the step starts ends the wait at once.
-- The step passes soon after the path comes to exist. No field sets how often the path is looked at, and an author can rely on no interval.
-- The step sees a file as soon as it exists, whole or not. A writer should write elsewhere and move the file into place.
-- The condition reports no failure. An attempt of a file wait fails only by its `timeout`.
+- The path is rendered once at step start. Failed substitution fails the step.
+- After any initial deletion, existence alone satisfies the condition, even for a partially written file. No check interval is guaranteed.
+- Absence keeps the attempt waiting until timeout or cancellation. A required deletion can fail independently.
 
 ### Removing the file
 
-By default the step never removes the file, so a step that `on_fail` sends the run back to passes at once while the file of the last pass is still there. `delete_file` lists when the step removes the file at `path`:
+By default the file remains in place. `delete_file` lists when to remove it.
 
 | Value | Removes the file |
 | ----- | ---------------- |
-| `on_wait_start` | Every time the step starts to wait, before it first looks: on its first pass, and on each later one. Only a file written after the wait began ends it. |
-| `on_retry` | When the step starts to wait again after an earlier pass of it: a loop that `on_fail` sent back, a person's `retry`, or a later attempt under `retries`. The first pass removes nothing, so a file that is there before the step first runs still ends the wait. |
+| `on_wait_start` | Before the first check of every wait. |
+| `on_retry` | Before subsequent attempts, including loops and manual retries. |
 | `on_success` | When the condition holds, before the step passes, so the file is used up. |
 
-- There is no value for a failed wait. A file wait fails only by timing out, and then there is no file to remove.
+- Timeout alone triggers no deletion.
 - A file that is already gone is not an error.
 - A file that cannot be removed fails the step, naming the path and the cause.
 - Only a file is removed. A folder at the path is left, and fails the step when `delete_file` asks to remove it.
@@ -83,8 +79,7 @@ until = {
 }
 ```
 
-- The scheduler moves the result into place once the batch is tested, and the step passes.
-- The step then removes the file, so a loop back into this step waits for the next result and does not pass on the old one.
+- When the scheduler delivers the result, the step removes it before passing. A later loop waits for a new result.
 
 With nothing to remove, the path alone is enough:
 
@@ -102,4 +97,4 @@ Files that fail to load:
 
 ## Compatibility
 
-Every file that loads today still loads and means the same. `until` is a field of the `wait` kind alone, which [LRP-0041](#lrp-0041-wait-steps) adds, so no file used `until.file`. Implemented on spec 1.2.1 together with [LRP-0041](#lrp-0041-wait-steps), it makes 1.2.2, and `until.file` and its fields are since that version.
+Existing files are unchanged. `until.file` is available from 1.2.2.

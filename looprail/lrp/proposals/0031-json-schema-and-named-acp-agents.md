@@ -11,13 +11,7 @@ migration: 1.0.0
 
 ## Motivation
 
-Inputs, outputs and state declare their values in a vocabulary of looprail's own: six types (`string`, `enum`, `bool`, `int`, `float`, `list`) and seven fields beside them (`values`, `min`, `max`, `min_length`, `max_length`, `items`, `default`) ([LRP-0005](#lrp-0005-types)). It cannot say a string matches a pattern, a list holds strings, a list has at most three items, or an item field is optional. Every author, and every agent that writes a looprail, has to learn it, when nearly all of them already know JSON Schema, the language agents' tools, structured outputs and editors already speak.
-
-This LRP replaces that vocabulary with JSON Schema. A declaration keeps its `description` and `default`, and states its value as a `schema`. `type` and the six types, and the bound fields, are removed.
-
-It also removes what [LRP-0030](#lrp-0030-deprecate-inline-agents) and [LRP-0035](#lrp-0035-deprecate-the-non-acp-providers) deprecated: the inline agent, and the backends looprail calls itself. An inline agent has no llm rows to fall back on and no session for a failure to ask. The backends have no tools, no `config`, no state tools and no limit slot, and `pi` and `goose` reach the same models. An agent is then always a named agent on an ACP harness.
-
-Both are breaking, and they land as one version so that an author moves a file once: no 0.x file loads under this version without moving, and the spec's major goes to 1.
+A common schema lets authors describe nested values consistently across inputs, outputs and state. The same major release removes deprecated agent forms.
 
 ## Specification
 
@@ -27,7 +21,7 @@ Both are breaking, and they land as one version so that an author moves a file o
 - `description` stays beside `schema`, and is required where it is today. `default` stays beside `schema` on an input and a state entry, and nowhere else.
 - `type`, `values`, `min`, `max`, `min_length`, `max_length` and `items` are no longer fields of a declaration. The item field, a declaration inside `items`, is gone: a list's items are the `items` keyword of an `array` schema.
 - `[outputs.<name>]` of a file ([LRP-0024](#lrp-0024-outputs-of-a-looprail)) declares nothing and is unchanged. It takes the schema of what its `from` names.
-- The outputs a kind sets itself (`answer`, `verdict`, a decision-model step's, `status_code`, `body`, `text`) and a step's `status`, `loops` and `accepted` keep their meaning. The spec's pages give each as a schema: `status` is `{ enum = [...] }` of the statuses, `loops` `{ type = "integer" }`, and so on.
+- The outputs a kind sets itself (`answer`, `verdict`, a decision-model step's, `status_code`, `body`, `text`) and a step's `status`, `loops` and `accepted` keep their meaning.
 
 ### The schemas looprail reads
 
@@ -92,7 +86,7 @@ The prompt gives the agent each output with its schema and description, and the 
 
 ### Run state
 
-`[state.<name>]` ([LRP-0029](#lrp-0029-run-state)) takes `description`, `default` and `schema`, by the rules above. Everything else LRP-0029 sets out, reading, changing, lasting across runs and looprails, holds as written. Its rule that an `enum` with no `default` fails becomes the rule that a state entry with no empty value needs one. No new use of the old declarations may land before this LRP is implemented.
+`[state.<name>]` ([LRP-0029](#lrp-0029-run-state)) takes `description`, `default` and `schema`, by the rules above. Everything else LRP-0029 sets out, reading, changing, lasting across runs and looprails, holds as written. Its rule that an `enum` with no `default` fails becomes the rule that a state entry with no empty value needs one.
 
 ### Agents by name only
 
@@ -111,59 +105,7 @@ An llm row runs an ACP harness: its `provider` is `claude`, `codex`, `grok`, `pi
 - `model` is the model as the harness names it. The path to a `.gguf` file has no meaning of its own, and a harness that does not offer it fails the row as it does any model.
 - The `api` step kind stays as it is, since it is no LLM provider, and so do the decision-model providers of [LRP-0011](#lrp-0011-decision-model-steps), such as `jev`.
 
-### Version
-
-This LRP bumps the spec to 1.0.0. `schema` on an input, an output and a state entry is since 1.0.0, from this LRP, and the removed fields of a declaration, an `agent` and an llm row leave the field tables. A file of spec 0.x fails at once, as [LRP-0001](#lrp-0001-spec-versioning) sets out for an older major, pointing to the migration guide to 1.0.0. No version reads both kinds of declaration, an inline agent or a removed provider.
-
-1.0.0 is the next major that LRP-0030 and LRP-0035 named. Nothing is deprecated at 1.0.0, so checking a file warns of nothing.
-
-### Rules and their messages
-
-A load error's wording is contract. Removed rules: `type`, `values-not-enum`, `bound-type`, `min-length-negative`, `length-order`, `int-bound`, `items-not-list`, `items-empty`, `item-default`, `state-enum-default`, `agent-name-or-command`, `agent-provider`, `agent-model-with-name`, `llm-endpoint` and `llm-auth-env`. New and changed rules, each error prefixed by the field it names:
-
-| Rule | Is | Message |
-| ---- | -- | ------- |
-| `schema-required` | new | `is required; declare the value as a JSON Schema, such as schema = { type = "string" }` |
-| `decl-field-removed` | new | `type is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says`, naming the field |
-| `schema-table` | new | `must be a table holding a JSON Schema, such as { type = "string" }` |
-| `schema-draft` | new | `"<uri>" is not a draft looprail reads; leave $schema out, or set it to "https://json-schema.org/draft/2020-12/schema"` |
-| `schema-unknown-keyword` | new | `"<key>" is not a JSON Schema keyword` |
-| `schema-banned-keyword` | new | `"<key>" is not allowed in a looprail schema; <why>`, the why of the table above |
-| `schema-type` | new | `"<t>" is not a JSON Schema type; use <hint>`: `integer` for `int`, `number` for `float`, `boolean` for `bool`, `array` for `list`, `enum = [...] in place of type` for `enum`, and the six types otherwise |
-| `schema-null` | new | `a value is never null; leave the property out of required instead` |
-| `schema-keyword-value` | new | `<keyword> must be <what the meta-schema wants>`, as `minLength must be a whole number of 0 or more` |
-| `schema-keyword-type` | new | `<keyword> applies to <a type>, and this schema's type is <type>` |
-| `schema-pattern` | new | `"<re>" is not a regular expression looprail reads: <why>` |
-| `state-default-required` | new | `is required; this schema has no empty value for the run to start from` |
-| `bound-order` | changed | `<lower> <n> exceeds <upper> <m>`, as `minimum 5 exceeds maximum 2`, for every pair above |
-| `enum-values` | changed | `an enum needs at least one value`, on `schema.enum` |
-| `default` | changed | the value's message below, now on a state entry's `default` too |
-| `when-compare-types`, `when-operand` | changed | as today, naming the types `a string`, `a number`, `a boolean`, `an array` and `an object` |
-| `for-each-not-list` | changed | `{{ <ref> }} is not an array` |
-| `each-field-parts` | changed | as today, naming the type as above |
-| `no-such-item-field` | changed | as today, reading the names from `items.properties` |
-| `when-enum-value` | changed | as today, for `const` too |
-| `agent-name-required` | new | `is required; an agent is { name = "<agent>" }`, on an `agent` with no `name` |
-| `agent-field-removed` | new | `<field> is no longer a field; spec 1.0.0 removed inline agents (LRP-0031); name a named agent, as the migration guide to 1.0.0 says`, for `provider`, `command` and `model` on an `agent` |
-| `llm-provider-removed` | new | `"<provider>" is no longer a provider; spec 1.0.0 runs ACP harnesses only (LRP-0031); use pi or goose, a [harnesses.<name>] of the file, or set command` |
-| `llm-field-removed` | new | `<field> is no longer a field; spec 1.0.0 runs ACP harnesses only (LRP-0031), and a harness takes none`, for `endpoint` and `auth_env` |
-| `llm-provider` | changed | as today, naming the ACP harnesses only |
-| `operator-agent-required` | changed | `is required; the operator runs on a named agent, { name = "<agent>" }` |
-
-A value that fails its schema fails with `<where>: <message>`. `<where>` is the place inside the value, as `[2].title`, left out at its top, and comes after what today's errors put first: `output findings: `, `state errors is an array: `, the input's name, or the default's field. Each message names the first keyword the value breaks:
-
-| Keyword | Message |
-| ------- | ------- |
-| `type` | `<v> is not <a string, a whole number, a number, true or false, an array or an object>`, several joined with `or` |
-| `enum`, `const` | `<v> is not one of <values>`; `<v> is not <value>` |
-| `minLength`, `maxLength` | `"<s>" is <n> characters, below minLength <m>`; `above maxLength <m>` |
-| `pattern` | `"<s>" does not match pattern "<re>"` |
-| `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` | `<v> is below minimum <m>`; `is above maximum <m>`; `is not above <m>`; `is not below <m>`; `is not a multiple of <m>` |
-| `minItems`, `maxItems`, `uniqueItems`, `contains` | `has <n> items, below minItems <m>`; `above maxItems <m>`; `items <i> and <j> are equal`; `has no item that matches contains` |
-| `required`, `dependentRequired`, `additionalProperties`, `unevaluatedProperties`, `minProperties`, `maxProperties` | `has no <name>`; `has <name>, which the schema does not allow`; `has <n> properties, below minProperties <m>` or `above maxProperties <m>` |
-| `allOf`, `anyOf`, `oneOf`, `not`, `if` | the message of the `allOf` or `then`/`else` schema it fails; `matches none of anyOf`; `matches none of oneOf` or `matches more than one of oneOf`; `matches not` |
-
-`<v>` is the value as JSON, a string quoted. Text read as a value that is not JSON fails as `type` does: `"abc" is not a whole number`.
+Files declaring 0.x require migration to 1.0.0. Values that fail schema validation identify the offending path and constraint.
 
 ## Examples
 
@@ -221,7 +163,7 @@ description = "The labels the pull request gets, at most three."
 schema = { type = "array", items = { type = "string", pattern = "^[a-z-]+$" }, maxItems = 3, uniqueItems = true }
 ```
 
-At 1.0.0, `issue = { type = "int", description = "..." }` fails with `inputs.static.issue.type: type is no longer a field; ...`, and `schema = { type = "int" }` with `inputs.static.issue.schema.type: "int" is not a JSON Schema type; use integer`. The 0.10.0 file fails with `metadata.spec_version: this file is spec 0.10.0; this looprail reads 1.x`, pointing to the guide.
+At 1.0.0, `inputs.static.issue.type` is invalid. Use `schema.type = "integer"` instead of `"int"`.
 
 An inline agent and a backend looprail called itself, at 0.10.0:
 
@@ -239,6 +181,13 @@ kind = "agent"
 description = "An agent fixes the issue."
 agent = { provider = "claude", model = "opus" }
 brief = "briefs/code.md"
+
+[[step.review]]
+kind = "agent"
+description = "Reviews the fix."
+needs = ["code"]
+agent = { name = "local" }
+brief = "briefs/review.md"
 ```
 
 After, at 1.0.0, with the inline agent named and the model reached through `pi`:
@@ -263,9 +212,16 @@ kind = "agent"
 description = "An agent fixes the issue."
 agent = { name = "coder" }
 brief = "briefs/code.md"
+
+[[step.review]]
+kind = "agent"
+description = "Reviews the fix."
+needs = ["code"]
+agent = { name = "local" }
+brief = "briefs/review.md"
 ```
 
-Given `spec_version = "1.0.0"`, the first file fails with `step.code.agent.provider: provider is no longer a field; ...`, `agents.local.llm[0].provider: "ollama" is no longer a provider; ...` and `agents.local.llm[0].endpoint: endpoint is no longer a field; ...`. The JSON form of each differs only in syntax.
+At 1.0.0 the first example fails at `step.code.agent.provider`, `agents.local.llm[0].provider` and `agents.local.llm[0].endpoint`.
 
 ## Compatibility
 
@@ -276,11 +232,7 @@ No 0.x file loads: each fails on `spec_version`, pointing to the migration guide
 
 - A boolean written as text is `true` or `false`. Text such as `1`, `t` or `TRUE`, which a `bool` took before, fails.
 - An input may be any type, an `array` or `object` among them.
-- The value messages are reworded, as above, and name JSON Schema's keywords.
 
 ## Migration
 
-Move each declaration's type and bounds into `schema`, by the guide's table. `int` is `integer`, `float` is `number`, `bool` is `boolean`, `list` is `array`, and an `enum` is a `string` with `enum`. `min_length` is `minLength`, `min` and `max` are `minimum` and `maximum`, and `items` becomes an `object` schema whose fields are `properties` and `required`.
-
-Give each inline agent a name: an `[agents.<name>]` table with `lifetime = "step"` and one `llm` row holding its `provider`, `command` and `model`, and `agent = { name = "<name>" }` where it stood. Move each llm row of a removed provider that sets no `command`, and whose provider is no `[harnesses.<name>]` table of the file, to `pi`, `goose` or a `[harnesses]` table, and drop `endpoint` and `auth_env`. Set `spec_version` to 1.0.0. The full steps are in the [migration guide to 1.0.0](#migrating-to-100).
-
+Move declarations into `schema`, name inline agents and replace removed providers and fields before setting `spec_version` to `1.0.0`. See the [migration guide to 1.0.0](#migrating-to-100).
