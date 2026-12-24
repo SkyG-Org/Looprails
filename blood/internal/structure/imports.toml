@@ -103,8 +103,8 @@ why = "Go's mcpauth makes its requests with net/http, where every outbound reque
 
 [[allow]]
 path = "internal/mcpauth/mcpauthtest"
-uses = ["internal/httpd"]
-why = "Go's mcpauthtest serves with net/http/httptest"
+uses = ["internal/httpd", "internal/httpclient"]
+why = "Go's mcpauthtest serves with net/http/httptest; and its fake person sends through a guarded reactor of its own, as each task must"
 
 # What Blood's design adds beside Go's.
 
