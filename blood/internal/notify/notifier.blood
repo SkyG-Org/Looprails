@@ -1,0 +1,665 @@
+namespace looprail.notify
+
+/// How many event lines wait to be classified; a full queue drops what
+/// comes.
+const LINE_QUEUE: u64 = 1024
+/// How many notifications wait for each sink; a full queue drops what comes,
+/// but for the run's end, which END_ROOM more places are kept for.
+const SEND_QUEUE: u64 = 32
+const END_ROOM: u64 = 1
+/// What bounds every call of a sink: 2 seconds.
+const SINK_TIMEOUT_NS: i64 = 2_000_000_000
+/// How long a failed step's notification waits for the question that would
+/// ask about it. A failure question waits for the summary of the agent's
+/// live session, which takes up to 10 seconds.
+const FAILURE_HOLD_NS: i64 = 12_000_000_000
+/// The rate limit: at most RATE_LIMIT notifications per RATE_WINDOW_NS, and
+/// one summary per group beyond.
+const RATE_WINDOW_NS: i64 = 10_000_000_000
+const RATE_LIMIT: i64 = 5
+/// How long a sink that failed rests before it is tried again: a minute.
+const RETRY_AFTER_NS: i64 = 60_000_000_000
+/// How long close waits for the last notifications, and the notify
+/// command's timeout more when there is one.
+const CLOSE_WAIT_NS: i64 = 3_000_000_000
+
+/// How long the classifier waits for a line with nothing held: an hour.
+priv const IDLE_NS: u64 = 3_600_000_000_000
+
+/// What a Notifier runs with. Go's Config has unexported fields its tests
+/// set; these are the fields with neither pub nor priv, a duration in
+/// nanoseconds each, 0 for the default.
+pub struct Config {
+    /// The settings.
+    pub settings: Settings = Settings {}
+    /// Names the run's looprail, until its design event does.
+    pub looprail: str = ""
+    /// When the runner started; None is Go's zero time.
+    pub since: Option<std.time.Timestamp> = .None
+    /// A run that asks nobody, whose failed steps are not held back for a
+    /// question.
+    pub unattended: bool = false
+    /// Where notifications go; None is the platform's own sink, and the
+    /// notify command when the settings name one.
+    pub sinks: Option<Vec<SinkSpec>> = .None
+    /// Whether this is a test binary, which reaches no desktop.
+    pub test_binary: bool = false
+    hold: i64 = 0
+    window: i64 = 0
+    timeout: i64 = 0
+    retry: i64 = 0
+    wait: i64 = 0
+    cmd_timeout: i64 = 0
+    limit: i64 = 0
+    /// The time the dispatcher reads, in nanoseconds, in place of the
+    /// clock's, as Go's now func.
+    clock: Option<i64> = .None
+    /// The sink of sinks None, the platform's by default.
+    new_sink: SinkSpec = .Platform
+    /// The environment the platform's sink reads, as lookup_in takes it;
+    /// None is this process's, as Go's reads.
+    env: Option<Vec<str>> = .None
+}
+
+/// c with its defaults filled in.
+fn Config.defaults(c: Config) -> Config {
+    let out = c.clone()
+    if out.hold == 0 { out.hold = FAILURE_HOLD_NS }
+    if out.unattended { out.hold = 0 - 1 }
+    if out.window == 0 { out.window = RATE_WINDOW_NS }
+    if out.limit == 0 { out.limit = RATE_LIMIT }
+    if out.timeout == 0 { out.timeout = SINK_TIMEOUT_NS }
+    if out.retry == 0 { out.retry = RETRY_AFTER_NS }
+    if out.cmd_timeout == 0 { out.cmd_timeout = COMMAND_TIMEOUT_NS }
+    if out.wait == 0 {
+        out.wait = CLOSE_WAIT_NS
+        if out.settings.command != "" {
+            out.wait += out.cmd_timeout
+        }
+    }
+    out
+}
+
+/// The time the dispatcher goes by, in nanoseconds.
+fn Config.now(c: Config) -> i64 needs { std.sys.Clock } {
+    c.clock ?? std.sys.Clock.now().to_i64()
+}
+
+/// The sinks this notifier sends to: sinks, else new_sink and the notify
+/// command when the settings name one.
+fn Config.specs(c: Config) -> Vec<SinkSpec> {
+    if c.sinks is .Some(list) {
+        return list.clone()
+    }
+    let out = [c.new_sink.clone()]
+    if c.settings.command != "" {
+        out.push(.Command)
+    }
+    out
+}
+
+/// Reads a run's event lines and notifies. Its write never blocks. start
+/// makes it, and its caller runs run in a task of its own while it writes,
+/// then calls close and free:
+///
+///     let n = looprail.notify.start(cfg)
+///     scope {
+///         let t = fork { n.run() }
+///         n.write(line)
+///         n.close()
+///         std.tasks.Task.join_ok(move t)
+///     }
+///     looprail.notify.free(move n)
+pub struct Notifier {
+    priv on: bool
+    priv cfg: Config
+    priv lines: std.sync.Channel<Vec<u8>>
+    priv done: std.sync.WaitFlag
+    priv hub: Hub
+    /// The platform's sink, found where the environment can be read: the
+    /// notifier's tasks cannot read it. The stand-in connects to nothing,
+    /// and a D-Bus client that replaces it would connect in its sink's
+    /// task, as Go's does.
+    priv platform: Result<Opened, Failed>
+}
+
+/// A notifier, which notifies nothing when the settings say so: it is off,
+/// as Go's nil Notifier, and its write, run and close do nothing and open no
+/// connection.
+pub fn start(cfg: Config) -> Notifier needs { std.sys.Fs, std.sys.Env } {
+    let on = cfg.settings.on()
+    let c = cfg.defaults()
+    let hub = Hub.new()
+    let platform: Result<Opened, Failed> = if on { platform_sink(c.settings, c.test_binary, c.env) } else { .Err(.Unsupported) }
+    Notifier { on, cfg: c, lines: std.sync.Channel.new(LINE_QUEUE), done: std.sync.WaitFlag.new(), hub, platform }
+}
+
+/// Whether the notifier is on.
+pub fn Notifier.on(n: Notifier) -> bool {
+    n.on
+}
+
+/// Takes one or more event lines, as the runner writes them. It copies
+/// them, and drops them when the queue is full or the notifier closed. It
+/// answers p's length, as Go's Write does.
+pub fn Notifier.write(n: Notifier, p: [u8]) -> u64 {
+    if n.on {
+        let copy: Vec<u8> = []
+        for b in p {
+            copy.push(b)
+        }
+        let _ = n.lines.try_send(move copy).is_ok()
+    }
+    p.len()
+}
+
+/// Sends what is left, closes what still waits, and returns once the sinks
+/// are done or a short while passed. run returns once its sinks are done.
+pub fn Notifier.close(n: Notifier) {
+    if !n.on {
+        return
+    }
+    n.lines.close()
+    let _ = n.done.wait_timeout(n.cfg.wait.to_u64())
+}
+
+/// Appends the lines the notifier wrote to its log since the last take to
+/// into, which the runner writes to the run's: Go's Config.Log, which Blood
+/// cannot store.
+pub fn Notifier.take_log(n: Notifier, mut into: Vec<str>) {
+    n.hub.take_log(mut into)
+}
+
+/// Adds what the notifier's Memory sinks were asked since the last take to
+/// into.
+pub fn Notifier.take_memory(n: Notifier, mut into: Vec<Memory>) {
+    n.hub.take_memory(mut into)
+}
+
+/// Releases the notifier's Memory sinks that block.
+pub fn Notifier.release(n: Notifier) {
+    n.hub.release_all()
+}
+
+/// Frees the notifier, after close and once run returned.
+pub fn free(move n: Notifier) {
+    let Notifier { on: _, cfg: _, lines, done, hub, platform: _ } = n
+    std.sync.Channel.release(move lines)
+    std.sync.WaitFlag.close(move done)
+    hub.close()
+}
+
+/// Classifies the lines, holds back the failed steps' notifications for
+/// their question, and hands the rest to the sinks, each in a task of its
+/// own, under the rate limit, until close; then sends what is left and
+/// returns once the sinks are done.
+pub fn Notifier.run(n: Notifier) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if !n.on {
+        return
+    }
+    let specs = n.cfg.specs()
+    let sinks = new_sinks(specs)
+    let out = std.sync.Channel.new<Notification>(SEND_QUEUE)
+    let count = sinks.len()
+    let _ = std.tasks.run_workers(2 + 2 * count) { i =>
+        if i == 0 {
+            classify_loop(n.cfg, n.lines, out)
+        } else if i == 1 {
+            dispatch_loop(n.cfg, out, sinks, n.hub)
+        } else if i < 2 + count {
+            serve(n.cfg, sinks[i - 2], n.platform, n.hub)
+        } else {
+            command_loop(sinks[i - 2 - count], n.cfg.settings.command, n.cfg.cmd_timeout, n.hub)
+        }
+    }
+    std.sync.Channel.release(move out)
+    free_sinks(move sinks)
+    n.done.notify_all()
+}
+
+/// A notification held back, with when it goes.
+priv struct Held {
+    n: Notification
+    at: u64
+}
+
+/// Turns the lines into notifications, holds back the failed steps' for
+/// their question, and hands the rest on, until the lines close.
+priv fn classify_loop(cfg: Config, lines: std.sync.Channel<Vec<u8>>, out: std.sync.Channel<Notification>) needs { std.sys.Clock } {
+    let st = new_state(cfg.settings, cfg.looprail, cfg.since)
+    let holding: Vec<Held> = []
+    loop {
+        let wait = if holding.is_empty() {
+            IDLE_NS
+        } else {
+            let now = std.sys.Clock.now()
+            if holding[0].at > now { holding[0].at - now } else { 0 }
+        }
+        match lines.recv_timeout(wait) {
+            .Ok(p) => take_lines(cfg, mut st, mut holding, p, out),
+            .Err(.Timeout) => {
+                let now = std.sys.Clock.now()
+                while !holding.is_empty() && holding[0].at <= now {
+                    hand(out, holding[0].n)
+                    holding = holding.slice(1, holding.len())
+                }
+            },
+            .Err(.Closed) => break,
+        }
+    }
+    for h in holding {
+        hand(out, h.n)
+    }
+    out.close()
+}
+
+/// Classifies the lines of p, in order.
+priv fn take_lines(cfg: Config, mut st: State, mut holding: Vec<Held>, p: Vec<u8>, out: std.sync.Channel<Notification>) needs { std.sys.Clock } {
+    for raw in split_lines(p) {
+        let text = try std.text.from_utf8_slice(raw.view_of())
+        let .Ok(t) = text else { continue }
+        let decoded = try looprail.protocol.events.decode(t)
+        let .Ok(l) = decoded else { continue }
+        if l.name == "done" {
+            for h in holding {
+                hand(out, h.n)
+            }
+            holding.clear()
+        }
+        for note in classify(l, mut st) {
+            if !note.cancel.is_empty() {
+                holding.retain { h => !shares(h.n.hold, note.cancel) }
+            }
+            if note.key == "" && !note.close {
+                continue
+            }
+            if !note.hold.is_empty() && cfg.hold > 0 {
+                holding.push(Held { n: note.clone(), at: std.sys.Clock.now() + cfg.hold.to_u64() })
+            } else {
+                hand(out, note)
+            }
+        }
+    }
+}
+
+/// Whether a and b share a key.
+priv fn shares(a: Vec<str>, b: Vec<str>) -> bool {
+    for x in a {
+        if b.contains(x) {
+            return true
+        }
+    }
+    false
+}
+
+/// The lines of p, without their newlines and without empty ones.
+fn split_lines(p: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    for i in 0..p.len() {
+        if p[i] == 10 {
+            if i > start {
+                out.push(p[start..i].to_vec())
+            }
+            start = i + 1
+        }
+    }
+    if start < p.len() {
+        out.push(p[start..].to_vec())
+    }
+    out
+}
+
+/// Gives note to the sinks' queue, or drops it when the queue is full. The
+/// run's end waits for room instead: the dispatcher never blocks, so it
+/// waits only for the dispatcher to take what is ahead of it.
+priv fn hand(out: std.sync.Channel<Notification>, note: Notification) {
+    if note.run_end() {
+        let _ = out.send(note.clone()).is_ok()
+        return
+    }
+    let _ = out.try_send(note.clone()).is_ok()
+}
+
+/// What an op asks of a sink.
+@derive(Copy, std.Eq)
+enum OpKind {
+    /// Shows a notification.
+    Send,
+    /// Replaces the sink's notification of note's ref, where it can.
+    Revise,
+    /// Closes the sink's notification of note's ref.
+    Close,
+}
+
+/// One thing the dispatcher asks of every sink.
+@derive(std.Eq)
+struct Op {
+    kind: OpKind
+    note: Notification
+}
+
+/// One sink: what to open, the queue that feeds its task, and, for the
+/// notify command, the queue of the command's own task.
+linear struct SinkState {
+    spec: SinkSpec
+    /// The Memory sink's index in the hub, for a Memory spec.
+    memory: u64
+    /// Feeds the sink's task. It holds SEND_QUEUE ops and END_ROOM more,
+    /// which only the run's end may take.
+    queue: std.sync.Channel<Op>
+    /// Set while the queue is full, so a sink that is behind is logged
+    /// once. Only the dispatcher touches it.
+    dropping: std.sync.Atomic<bool>
+    /// Feeds the notify command's task.
+    cmd: std.sync.Channel<Vec<u8>>
+    cmd_dropping: std.sync.Atomic<bool>
+    /// Drops what is queued and kills the command that runs.
+    cmd_stop: std.sync.Atomic<bool>
+    cmd_done: std.sync.WaitFlag
+}
+
+/// The sinks of specs, none opened yet.
+fn new_sinks(specs: Vec<SinkSpec>) -> Vec<SinkState> {
+    let out = Vec.new_linear<SinkState>()
+    let memory: u64 = 0
+    for spec in specs {
+        let index = memory
+        if spec is .Memory { .. } {
+            memory += 1
+        }
+        out.push_linear(SinkState {
+            spec: spec.clone(), memory: index, queue: std.sync.Channel.new(SEND_QUEUE + END_ROOM),
+            dropping: std.sync.Atomic.new(false), cmd: std.sync.Channel.new(COMMAND_QUEUE + END_ROOM),
+            cmd_dropping: std.sync.Atomic.new(false), cmd_stop: std.sync.Atomic.new(false), cmd_done: std.sync.WaitFlag.new(),
+        })
+    }
+    out
+}
+
+/// Frees the sinks.
+fn free_sinks(move sinks: Vec<SinkState>) {
+    Vec.drain_with(move sinks) { move s =>
+        let SinkState { queue, cmd, cmd_done, .. } = s
+        std.sync.Channel.release(move queue)
+        std.sync.Channel.release(move cmd)
+        std.sync.WaitFlag.close(move cmd_done)
+    }
+}
+
+/// The rate limit's window.
+struct Window {
+    /// When it started; None before the first.
+    start: Option<i64> = .None
+    sent: i64 = 0
+    /// Each group's summary of the window.
+    summary: Map<str, Notification> = Map.new<str, Notification>()
+    n: i64 = 0
+}
+
+/// Hands notifications to the sinks under the rate limit.
+struct Dispatcher {
+    cfg: Config
+    win: Window = Window {}
+}
+
+/// Takes what the classifier hands on until it closes, then closes the
+/// sinks' queues.
+priv fn dispatch_loop(cfg: Config, out: std.sync.Channel<Notification>, sinks: Vec<SinkState>, h: Hub) needs { std.sys.Clock } {
+    let d = Dispatcher { cfg: cfg.clone() }
+    loop {
+        let got = try out.recv()
+        let .Ok(note) = got else { break }
+        d.take(sinks, note, h)
+    }
+    for i in 0..sinks.len() {
+        sinks[i].queue.close()
+    }
+}
+
+/// Hands note to the sinks, as an op each, or counts it in its group's
+/// summary once the window's limit is reached.
+fn Dispatcher.take(mut d: Dispatcher, sinks: Vec<SinkState>, note: Notification, h: Hub) needs { std.sys.Clock } {
+    if note.close {
+        each(sinks, Op { kind: .Close, note: note.clone() }, h)
+    } else if note.revise {
+        each(sinks, Op { kind: .Revise, note: note.clone() }, h)
+    } else if !note.run_end() && !d.allow() {
+        // The run's end always says how it ended: it is never folded into a
+        // summary, nor counted against the limit.
+        d.summarise(sinks, note, h)
+    } else {
+        each(sinks, Op { kind: .Send, note: note.clone() }, h)
+    }
+}
+
+/// Hands o to every sink, and drops it for a sink that is behind, with one
+/// line in the log until the sink takes ops again. The run's end takes the
+/// room kept for it, so a sink that is behind still learns the run ended.
+/// The dispatcher is a queue's only sender, so its length only falls while
+/// each reads it.
+fn each(sinks: Vec<SinkState>, o: Op, h: Hub) {
+    let end = o.kind == .Send && o.note.run_end()
+    for i in 0..sinks.len() {
+        each_one(sinks[i], o, end, h)
+    }
+}
+
+/// Hands o to the sink s, as each does.
+priv fn each_one(s: SinkState, o: Op, end: bool, h: Hub) {
+    // Only a queue with room below the run's end's says the sink took ops
+    // again.
+    let room = s.queue.len() < SEND_QUEUE
+    let taken = (room || end) && (s.queue.try_send(o.clone()) is .Ok(_))
+    if taken {
+        if room {
+            s.dropping.store(false, std.sync.Ordering.Release)
+        }
+    } else if !s.dropping.swap(true, std.sync.Ordering.AcqRel) {
+        h.write_log("notifications: a notifier is behind; a notification was dropped")
+    }
+}
+
+/// Counts a notification against the rate limit, and says whether it goes.
+fn Dispatcher.allow(mut d: Dispatcher) -> bool needs { std.sys.Clock } {
+    let now = d.cfg.now()
+    let expired = match d.win.start {
+        .None => true,
+        .Some(start) => now - start >= d.cfg.window,
+    }
+    if expired {
+        d.win = Window { start: .Some(now), n: d.win.n + 1 }
+    }
+    if d.win.sent < d.cfg.limit {
+        d.win.sent += 1
+        return true
+    }
+    false
+}
+
+/// Counts note in its group's summary of the window: the first raises the
+/// summary, and the rest update it in place where a sink can.
+fn Dispatcher.summarise(mut d: Dispatcher, sinks: Vec<SinkState>, note: Notification, h: Hub) {
+    let first = !d.win.summary.contains(note.group)
+    if first {
+        d.win.summary.insert(note.group.clone(), Notification {
+            key: "summary.${note.group}", group: note.group.clone(), title: note.title.clone(), looprail: note.looprail.clone(),
+            run_id: note.run_id.clone(), run_dir: note.run_dir.clone(), started: note.started.clone(), web_url: note.web_url.clone(),
+            r#ref: "summary|${note.group}|${d.win.n}",
+        })
+    }
+    let sum = d.win.summary.get(note.group) ?? Notification {}
+    sum.count += 1
+    d.win.summary.insert(note.group.clone(), sum.clone())
+    each(sinks, Op { kind: if first { .Send } else { .Revise }, note: sum }, h)
+}
+
+/// How one sink fares, in its own task.
+struct Runtime {
+    sink: Opened
+    /// Set while the sink fails, whether it ever worked or not: it rests
+    /// until retry_at, and is never switched off for the run.
+    failed: bool = false
+    retry_at: i64 = 0
+    ids: Map<str, u32> = Map.new<str, u32>()
+}
+
+/// Opens the sink of s and hands it its ops in order, until its queue
+/// closes. A sink that cannot open is logged once, and its ops are dropped;
+/// the other sinks go on.
+priv fn serve(cfg: Config, s: SinkState, platform: Result<Opened, Failed>, h: Hub) needs { std.sys.Clock, std.os.Libc } {
+    let opened = open(s, platform)
+    match opened {
+        .Err(e) => {
+            h.write_log("notifications: ${e.text()}")
+            loop {
+                let got = try s.queue.recv()
+                if got.is_err() { break }
+            }
+            s.cmd.close()
+        },
+        .Ok(sink) => {
+            let rt = Runtime { sink }
+            loop {
+                let got = try s.queue.recv()
+                let .Ok(o) = got else { break }
+                apply(cfg, mut rt, s, o, h)
+            }
+            if rt.sink.kind == .Command {
+                command_shutdown(s, cfg.cmd_timeout)
+            } else {
+                s.cmd.close()
+            }
+        },
+    }
+}
+
+/// The sink of s, opened, with platform the platform's.
+fn open(s: SinkState, platform: Result<Opened, Failed>) -> Result<Opened, Failed> {
+    match s.spec {
+        .Platform => platform.clone(),
+        .Command => .Ok(Opened { kind: .Command }),
+        .File(path) => .Ok(Opened { kind: .File, path: path.clone() }),
+        .Noop => .Ok(Opened { kind: .Noop }),
+        .Memory { caps, block, fail } => .Ok(Opened { kind: .Memory, index: s.memory, caps, block, fail: fail.clone() }),
+        .Unavailable(message) => .Err(.Other { message: message.clone() }),
+    }
+}
+
+/// Does o on the sink of s, without what it cannot do.
+fn apply(cfg: Config, mut rt: Runtime, s: SinkState, o: Op, h: Hub) needs { std.sys.Clock, std.os.Libc } {
+    let caps = rt.sink.can()
+    match o.kind {
+        .Close => {
+            let id = rt.ids.remove(o.note.r#ref) ?? 0
+            if id != 0 && caps.close && usable(cfg, rt) {
+                let _ = call(cfg, mut rt, s, o.note, id, h)
+            }
+        },
+        .Revise => {
+            let id = rt.ids.lookup(o.note.r#ref) ?? 0
+            if id != 0 && caps.replace {
+                send(cfg, mut rt, s, o.note, id, h)
+            }
+        },
+        .Send => send(cfg, mut rt, s, o.note, 0, h),
+    }
+}
+
+/// Hands note to the sink, in place of its notification replaces, without
+/// what it cannot do.
+priv fn send(cfg: Config, mut rt: Runtime, s: SinkState, note: Notification, replaces: u32, h: Hub) needs { std.sys.Clock, std.os.Libc } {
+    if !usable(cfg, rt) {
+        return
+    }
+    let caps = rt.sink.can()
+    let n = note.clone()
+    if !caps.actions {
+        n.web_url = ""
+    }
+    n.replaces = if caps.replace { replaces } else { 0 }
+    let id = call(cfg, mut rt, s, n, 0, h)
+    if id is .Some(shown) {
+        if n.r#ref != "" && shown != 0 {
+            rt.ids.insert(n.r#ref.clone(), shown)
+        }
+    }
+}
+
+/// Whether the sink is worth a call now.
+fn usable(cfg: Config, rt: Runtime) -> bool needs { std.sys.Clock } {
+    !rt.failed || cfg.now() >= rt.retry_at
+}
+
+/// Shows n on the sink, or closes its notification close_id when that is
+/// not 0, within the timeout, and answers the sink's id of it, or None when
+/// it failed. A sink that fails is logged once, and is tried again after a
+/// while, whether it ever worked or not: it is never switched off for the
+/// run.
+fn call(cfg: Config, mut rt: Runtime, s: SinkState, n: Notification, close_id: u32, h: Hub) -> Option<u32> needs { std.sys.Clock, std.os.Libc } {
+    let result = try sink_call(cfg, mut rt.sink, s, n, close_id, h)
+    match result {
+        .Ok(id) => {
+            rt.failed = false
+            .Some(id)
+        },
+        .Err(e) => {
+            if !rt.failed {
+                h.write_log("notifications: ${e.text()}")
+            }
+            rt.failed = true
+            rt.retry_at = cfg.now() + cfg.retry
+            .None
+        },
+    }
+}
+
+/// One call of the sink: a send of n, or the close of close_id. Go bounds
+/// each call with a timer, and leaves a call that hangs to its goroutine; a
+/// Blood task cannot be left behind, so a sink bounds what it waits on by
+/// the timeout: the Memory sink's block.
+fn sink_call(cfg: Config, mut sink: Opened, s: SinkState, n: Notification, close_id: u32, h: Hub) -> u32 needs { std.sys.Clock, std.os.Libc } fails { Failed } {
+    match sink.kind {
+        .File => {
+            if close_id != 0 {
+                let _ = write_record(sink.path, Record { closed: .Some(close_id.to_i64()) })
+                return 0
+            }
+            let id = n.replaces
+            if id == 0 {
+                sink.next += 1
+                id = sink.next
+            }
+            if write_record(sink.path, record_of(n, id)) is .Some(e) {
+                fail .Other { message: e }
+            }
+            id
+        },
+        .Command => {
+            if close_id == 0 {
+                command_send(s, n, h)
+            }
+            0
+        },
+        .Noop => 0,
+        .Memory => {
+            if close_id != 0 {
+                let _ = h.memory.try_send(.Closed { index: sink.index, id: close_id }).is_ok()
+                return 0
+            }
+            if sink.block && !h.release.wait_timeout(cfg.timeout.to_u64()) {
+                fail .Other { message: "no answer in ${go_duration(cfg.timeout)}" }
+            }
+            let _ = h.memory.try_send(.Call { index: sink.index }).is_ok()
+            if sink.fail != "" {
+                fail .Other { message: sink.fail.clone() }
+            }
+            let _ = h.memory.try_send(.Sent { index: sink.index, n: n.clone() }).is_ok()
+            if n.replaces != 0 {
+                return n.replaces
+            }
+            sink.next += 1
+            sink.next
+        },
+    }
+}

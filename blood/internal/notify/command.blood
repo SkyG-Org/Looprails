@@ -1,0 +1,359 @@
+namespace looprail.notify
+
+/// How long each run of the notify command may take: 10 seconds.
+const COMMAND_TIMEOUT_NS: i64 = 10_000_000_000
+
+/// How many notifications wait for the command; a full queue drops what
+/// comes, but for the run's end, which END_ROOM more places are kept for.
+const COMMAND_QUEUE: u64 = 32
+
+/// The most bytes of the command's stderr its failure's log line keeps.
+const STDERR_TAIL: u64 = 200
+
+/// How long the command's stderr is read once it exited, as Go's
+/// WaitDelay: a second.
+priv const WAIT_DELAY_NS: u64 = 1_000_000_000
+
+/// How often a running command is looked at.
+priv const POLL_NS: u64 = 5_000_000
+
+/// The version of the JSON the notify command reads. Its fields are only
+/// ever added.
+pub const HOOK_VERSION: i64 = 1
+
+/// The JSON object the notify command reads on stdin, one per
+/// notification. It leaves out the run's page, whose address holds its
+/// token.
+@derive(std.Json, std.Eq)
+pub struct HookEvent {
+    /// HOOK_VERSION.
+    pub version: i64 = 0
+    /// The event key.
+    pub event: str = ""
+    /// Its group.
+    pub group: str = ""
+    /// The run's id.
+    @std.Json(omit_empty) pub run_id: str = ""
+    /// The run's folder.
+    @std.Json(omit_empty) pub run_dir: str = ""
+    /// The run's title.
+    @std.Json(omit_empty) pub title: str = ""
+    /// The looprail's name.
+    @std.Json(omit_empty) pub looprail: str = ""
+    /// How the run was started.
+    @std.Json(omit_empty) pub started: str = ""
+    /// The step.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The item.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// The step that failed.
+    @std.Json(omit_empty) pub failed: str = ""
+    /// How to resume.
+    @std.Json(omit_empty) pub resume: str = ""
+    /// What the run changed.
+    @std.Json(omit_empty) pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// How many notifications a summary stands for; None for 0.
+    @std.Json(omit_empty) pub count: Option<i64> = .None
+    /// The first line of the question or the error.
+    @std.Json(omit_empty) pub detail: str = ""
+    /// The summary line.
+    pub summary: str = ""
+    /// The body.
+    pub body: str = ""
+    /// When, in RFC 3339, in UTC, to the second.
+    pub time: str = ""
+}
+
+/// n as the notify command reads it, at at.
+fn hook_event(n: Notification, at: std.time.Timestamp) -> HookEvent {
+    HookEvent {
+        version: HOOK_VERSION, event: n.key.clone(), group: n.group.clone(), run_id: n.run_id.clone(),
+        run_dir: n.run_dir.clone(), title: n.title.clone(), looprail: n.looprail.clone(), started: n.started.clone(),
+        step: n.step.clone(), item: n.item, failed: n.failed.clone(), resume: n.resume.clone(), changes: n.changes,
+        count: if n.count != 0 { .Some(n.count) } else { .None }, detail: n.detail.clone(),
+        summary: n.summary(), body: n.body(), time: rfc3339_utc(at),
+    }
+}
+
+/// t in UTC as Go's time.RFC3339 layout writes it, to the second:
+/// 2006-01-02T15:04:05Z. std writes the fraction too, so t is cut to its
+/// second first.
+fn rfc3339_utc(t: std.time.Timestamp) -> str {
+    let second: i64 = 1_000_000_000
+    let ns = t.ns - ((t.ns % second) + second) % second
+    std.time.format_rfc3339(std.time.Timestamp { ns })
+}
+
+/// The JSON the notify command reads for n, now.
+fn hook_payload(n: Notification) -> Vec<u8> needs { std.sys.Clock } {
+    std.bytes.of_str(std.json.encode(hook_event(n, std.sys.Clock.wall())))
+}
+
+/// Queues n for the notify command of s, and drops it when the queue is
+/// full, but for the run's end, which takes the room kept for it. The sink's
+/// task is its only sender, so the queue's length only falls while it reads
+/// it.
+fn command_send(s: SinkState, n: Notification, h: Hub) needs { std.sys.Clock } {
+    let payload = hook_payload(n)
+    // Only a queue with room below the run's end's says the command took
+    // ops again.
+    let room = s.cmd.len() < COMMAND_QUEUE
+    if room || n.run_end() {
+        if s.cmd.try_send(move payload) is .Ok(_) {
+            if room {
+                s.cmd_dropping.store(false, std.sync.Ordering.Release)
+            }
+            return
+        }
+    }
+    if !s.cmd_dropping.swap(true, std.sync.Ordering.AcqRel) {
+        h.write_log("notifications: the notify command is behind; a notification was dropped")
+    }
+}
+
+/// Runs the notify command of s for each payload it queues, one at a time
+/// and in order, until its queue closes. Once cmd_stop is set it kills the
+/// command that runs and drops the rest.
+fn command_loop(s: SinkState, command: str, timeout_ns: i64, h: Hub) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let failing = false
+    loop {
+        let got = try s.cmd.recv()
+        let .Ok(payload) = got else { break }
+        if s.cmd_stop.load(std.sync.Ordering.Acquire) {
+            continue
+        }
+        let err = run_command(command, payload, timeout_ns, s.cmd_stop)
+        let first = err.is_some() && !failing
+        failing = err.is_some()
+        if first && err is .Some(e) {
+            h.write_log("notifications: the notify command failed: $e")
+        }
+    }
+    s.cmd_done.notify_all()
+}
+
+/// Waits for the notify command of s to run what is queued, for up to
+/// timeout_ns, then kills the command that runs and drops the rest.
+fn command_shutdown(s: SinkState, timeout_ns: i64) {
+    s.cmd.close()
+    if s.cmd_done.wait_timeout(timeout_ns.to_u64()) {
+        return
+    }
+    s.cmd_stop.store(true, std.sync.Ordering.Release)
+    while !s.cmd_done.wait_timeout(1_000_000_000) {}
+}
+
+/// The text of a command killed as the run ended.
+const ERR_STOPPED: str = "killed as the run ended"
+
+/// Runs command with sh -c, payload on its stdin, in a process group of its
+/// own that is killed once it exits, at the timeout or once stop is set. Its
+/// output is dropped, but for the end of its stderr, which its error
+/// carries. It answers the error's text, or None when the command exited 0.
+fn run_command(command: str, payload: [u8], timeout_ns: i64, stop: std.sync.Atomic<bool>) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let cmd = std.sys.command(shell())
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, command)
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let spawned = try std.sys.spawn_io(cmd, options)
+    let child = match move spawned {
+        .Ok(c) => c,
+        .Err(e) => return .Some("fork/exec ${e.path}: ${e.kind.message()}"),
+    }
+    // The payload is written a pipe's worth at a time beside the waits, as
+    // Go copies stdin in a goroutine of its own, so a command that never
+    // reads a long event is still killed at its timeout or the run's end.
+    // A command that exits before it reads its stdin breaks the pipe, which
+    // Go's Wait does not report either.
+    let written: u64 = 0
+    let writing = payload.len() > 0
+    if !writing {
+        child.close_stdin()
+    }
+    let tail = Tail {}
+    let deadline = std.sys.Clock.now() + timeout_ns.to_u64()
+    let exit: Option<std.sys.Exit> = .None
+    let why = ""
+    loop {
+        let wrote = false
+        if writing {
+            let step = try child.write_some(payload[written..])
+            match step {
+                .Ok(k) => {
+                    written += k
+                    wrote = k > 0
+                },
+                .Err(e) => if !(e.kind is .WouldBlock) {
+                    written = payload.len()
+                },
+            }
+            if written >= payload.len() {
+                child.close_stdin()
+                writing = false
+            }
+        }
+        let read = drain(mut child, mut tail, if writing { 0 } else { POLL_NS }) || wrote
+        let polled = try child.try_wait()
+        if polled is .Ok(.Some(e)) {
+            exit = .Some(e)
+            break
+        }
+        if stop.load(std.sync.Ordering.Acquire) {
+            why = ERR_STOPPED
+            break
+        }
+        if std.sys.Clock.now() >= deadline {
+            why = "no exit in ${go_duration(timeout_ns)}, killed"
+            break
+        }
+        if !read {
+            std.sys.Clock.sleep(std.time.nanos(POLL_NS))
+        }
+    }
+    if exit.is_some() {
+        // Go's Wait reads the stderr pipe to its end, for at most its
+        // WaitDelay once the command exited.
+        let until = std.sys.Clock.now() + WAIT_DELAY_NS
+        while !tail.eof && std.sys.Clock.now() < until {
+            let _ = drain(mut child, mut tail, POLL_NS)
+        }
+        if !tail.eof && exit is .Some(.Code(0)) {
+            why = "exec: WaitDelay expired before I/O complete"
+        }
+    }
+    // Go kills the group once the command exited too, so a child it left
+    // behind dies with it.
+    child.abort()
+    if why == "" {
+        why = match exit {
+            .Some(.Code(0)) => "",
+            .Some(.Code(c)) => "exit status $c",
+            .Some(.Signal(s)) => "signal: ${signal_name(s)}",
+            _ => "exit status unknown",
+        }
+    }
+    if why == "" {
+        return .None
+    }
+    let text = tail.text()
+    if text != "" {
+        return .Some("$why: $text")
+    }
+    .Some(why)
+}
+
+/// Reads what the child wrote on its stderr within timeout_ns into tail,
+/// and says whether it read anything.
+priv fn drain(mut child: std.sys.IoChild, mut tail: Tail, timeout_ns: u64) -> bool {
+    if tail.eof {
+        return false
+    }
+    let into = std.bytes.Bytes.new()
+    let got = try child.read_stderr_within(mut into, timeout_ns)
+    match got {
+        .Ok(0) => {
+            tail.eof = true
+            false
+        },
+        .Ok(_) => {
+            tail.write(into.view_of())
+            true
+        },
+        .Err(e) => {
+            if !(e.kind is .TimedOut | .WouldBlock) {
+                tail.eof = true
+            }
+            false
+        },
+    }
+}
+
+/// Go's name of the signal number, as its os/exec error says it.
+priv fn signal_name(n: u8) -> str {
+    match n {
+        1 => "hangup",
+        2 => "interrupt",
+        3 => "quit",
+        4 => "illegal instruction",
+        5 => "trace/breakpoint trap",
+        6 => "aborted",
+        7 => "bus error",
+        8 => "floating point exception",
+        9 => "killed",
+        10 => "user defined signal 1",
+        11 => "segmentation fault",
+        12 => "user defined signal 2",
+        13 => "broken pipe",
+        14 => "alarm clock",
+        15 => "terminated",
+        16 => "stack fault",
+        17 => "child exited",
+        18 => "continued",
+        19 => "stopped (signal)",
+        20 => "stopped",
+        21 => "stopped (tty input)",
+        22 => "stopped (tty output)",
+        23 => "urgent I/O condition",
+        24 => "CPU time limit exceeded",
+        25 => "file size limit exceeded",
+        26 => "virtual timer expired",
+        27 => "profiling timer expired",
+        28 => "window changed",
+        29 => "I/O possible",
+        30 => "power failure",
+        31 => "bad system call",
+        _ => "signal $n",
+    }
+}
+
+/// The notify command's sh: /bin/sh, else sh from PATH.
+fn shell() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("/bin/sh") ?? false { "/bin/sh" } else { "sh" }
+}
+
+/// The last STDERR_TAIL bytes written to it, and whether the stream ended.
+struct Tail {
+    buf: Vec<u8> = []
+    eof: bool = false
+}
+
+/// Keeps the end of p.
+fn Tail.write(mut t: Tail, p: [u8]) {
+    for b in p {
+        t.buf.push(b)
+    }
+    if t.buf.len() > STDERR_TAIL {
+        t.buf = t.buf.slice(t.buf.len() - STDERR_TAIL, t.buf.len())
+    }
+}
+
+/// What the tail holds on one line: its words joined by spaces, without
+/// the bytes that are no text, as Go's strings.ToValidUTF8 drops them.
+fn Tail.text(t: Tail) -> str {
+    std.text.join(fields(valid_utf8(t.buf)), " ")
+}
+
+/// b with each run of bytes that is not UTF-8 left out.
+priv fn valid_utf8(b: Vec<u8>) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < b.len() {
+        let step = try std.bytes.utf8_step(b, i)
+        match step {
+            .Ok(n) if n > 0 => {
+                out.push_bytes(b[i..i + n])
+                i += n
+            },
+            _ => i += 1,
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Runs command once with a sample event, as looprail notify test does,
+/// and answers its error: its exit status and the end of its stderr, or
+/// None.
+pub fn run_test_command(command: str) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let stop = std.sync.Atomic.new(false)
+    run_command(command, hook_payload(test_notification()), COMMAND_TIMEOUT_NS, stop)
+}

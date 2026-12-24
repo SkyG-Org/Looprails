@@ -1,0 +1,68 @@
+namespace looprail.notify
+
+/// The runs the front ends' parity tests recorded, read where Go's are.
+const RECORDINGS: str = "../looprail/internal/front/parity/testdata"
+
+/// The golden lists of Go's TestRecordedRuns, which its -update writes.
+const GOLDEN: str = "../looprail/internal/notify/testdata/recorded"
+
+/// What the run in text raises, a line each: the outcome and, for a
+/// notification, its summary. A line that does not decode is the line
+/// "undecoded: <line>", which no golden list holds.
+priv fn recorded(text: str, events: Vec<str>) -> Vec<str> {
+    let st = new_state(Settings { events: events.clone(), started: STARTED_STD }, "", .None)
+    let out: Vec<str> = []
+    for raw in text.split("\n") {
+        if raw == "" {
+            continue
+        }
+        let decoded = try looprail.protocol.events.decode(raw)
+        let .Ok(line) = decoded else {
+            out.push("undecoded: $raw")
+            continue
+        }
+        let notes = classify(line, mut st)
+        let words = outcome(notes)
+        for i in 0..words.len() {
+            let word = words[i].clone()
+            if notes[i].key != "" {
+                word.push("  ${notes[i].summary()}")
+            }
+            out.push(word)
+        }
+    }
+    out
+}
+
+// Go's TestRecordedRuns: it feeds each recorded run through the classifier,
+// with the default events and with every event, and compares what it raises
+// with Go's testdata/recorded/<run>.txt. It pins the order the runs send
+// their events in, which the hold of a failed step relies on.
+test "recorded runs raise what Go's golden lists say" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list(RECORDINGS)? {
+            if std.sys.Fs.exists(std.path.join(std.path.join(RECORDINGS, entry.name), "events.jsonl")) ?? false {
+                names.push(entry.name.clone())
+            }
+        }
+        names.sort()
+        assert names.len() >= 14
+        for name in names {
+            let text = std.sys.Fs.read_text(std.path.join(std.path.join(RECORDINGS, name), "events.jsonl"))?
+            let b = ""
+            for set in [("default", default_events()), ("all", keys())] {
+                b.push("# ${set.0}\n")
+                for line in recorded(text, set.1) {
+                    b.push(line)
+                    b.push("\n")
+                }
+            }
+            let want = std.sys.Fs.read_text(std.path.join(GOLDEN, "$name.txt"))?
+            if b != want {
+                dbg("$name raises\n$b\nwant\n$want")
+            }
+            assert b == want
+        }
+    }
+}

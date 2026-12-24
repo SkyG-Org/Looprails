@@ -1,0 +1,260 @@
+namespace looprail.notify
+
+/// What classify returned, one word each: the key, close:ref, revise:key,
+/// hold:key, or cancel:keys for a cancel alone.
+fn outcome(notes: Vec<Notification>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in notes {
+        if n.close {
+            out.push("close:${n.r#ref}")
+        } else if n.key == "" {
+            out.push("cancel:${std.text.join(n.cancel, ",")}")
+        } else if n.revise {
+            out.push("revise:${n.key}")
+        } else if !n.hold.is_empty() {
+            out.push("hold:${n.key}")
+        } else {
+            out.push(n.key.clone())
+        }
+    }
+    out
+}
+
+/// The words and the notifications the lines raise, in order; a line that
+/// does not decode is the word "undecoded:<line>", which no case wants.
+fn classify_all(mut st: State, lines: Vec<str>) -> (Vec<str>, Vec<Notification>) {
+    let words: Vec<str> = []
+    let all: Vec<Notification> = []
+    for l in lines {
+        let decoded = try looprail.protocol.events.decode(l)
+        match decoded {
+            .Ok(line) => {
+                let notes = classify(line, mut st)
+                words.append_move(move outcome(notes))
+                all.append_move(move notes)
+            },
+            .Err(_) => words.push("undecoded:$l"),
+        }
+    }
+    (words, all)
+}
+
+const RUNNING: str = r#"{"event":"run","state":"running","dir":"/work/.looprail/runs/change-ab12cd34"}"#
+const STARTING: str = r#"{"event":"run","state":"starting"}"#
+
+/// One case of the classifier's table: its events on, None for the
+/// default, its lines and the words it raises.
+priv struct Case {
+    name: str
+    events: Option<Vec<str>>
+    lines: Vec<str>
+    want: Vec<str>
+}
+
+priv fn case(name: str, events: Option<Vec<str>>, lines: Vec<str>, want: Vec<str>) -> Case {
+    Case { name: name.clone(), events: events.clone(), lines: lines.clone(), want: want.clone() }
+}
+
+test "classify raises what each event says" {
+    let cases = [
+        case("human question", .None, [RUNNING, r#"{"event":"question","id":"q1","step":"approve","ask":"Ship it?"}"#], ["question.human"]),
+        case("failure question suppresses the failed step", .None, [RUNNING,
+            r#"{"event":"step","step":"ci","status":"failed","loops":1,"error":"exit 1"}"#,
+            r#"{"event":"question","id":"q1","step":"ci","ask":"Step ci failed","failure":{"error":"exit 1"}}"#],
+            ["hold:step.failed", "question.failure"]),
+        case("agent question", .None, [RUNNING, r#"{"event":"question","id":"q1","step":"plan","ask":"Which?","source":"agent","kind":"choice"}"#], ["question.agent"]),
+        case("human step's typed question", .None, [RUNNING, r#"{"event":"question","id":"q1","step":"pick","ask":"Which tickets next?","kind":"multi_choice","options":[{"id":"1412","group":"Worth doing","selected":true},{"id":"1398"}],"default":["1412"]}"#], ["question.human"]),
+        case("revised question off by default", .None, [RUNNING,
+            r#"{"event":"question","id":"q1","step":"ci","ask":"a","failure":{"error":"e"}}"#,
+            r#"{"event":"question","id":"q1","step":"ci","ask":"a","failure":{"error":"e","operator":{"verdict":"answer","what_happened":"x"}}}"#],
+            ["question.failure"]),
+        case("revised question on", .Some(["question.failure", "question.revised"]), [RUNNING,
+            r#"{"event":"question","id":"q1","step":"ci","ask":"a","failure":{"error":"e"}}"#,
+            r#"{"event":"question","id":"q1","step":"ci","ask":"a","failure":{"error":"e"}}"#],
+            ["question.failure", "revise:question.failure"]),
+        case("a wait step's wait is no question", .None, [RUNNING,
+            r#"{"event":"question","id":"q1","step":"devqueue","waiting_on":"wait","description":"the device test","until":"file","since":"2026-11-09T10:00:00Z","ask":""}"#,
+            r#"{"event":"question","id":"q2","step":"a","ask":"?"}"#, r#"{"event":"closed","id":"q1"}"#], ["question.human"]),
+        case("a sign-in raises once, and its closed event closes it", .None, [STARTING,
+            r#"{"event":"authorize","id":"authorize-1","servers":[{"name":"tracker","url":"https://mcp.example.com/mcp","state":"pending"}],"redirect":"http://127.0.0.1:33418/callback"}"#,
+            r#"{"event":"authorize","id":"authorize-1","servers":[{"name":"tracker","url":"https://mcp.example.com/mcp","state":"open","link":"https://login.example.com/a"}],"redirect":"http://127.0.0.1:33418/callback"}"#,
+            r#"{"event":"closed","id":"authorize-1"}"#],
+            ["authorize", "close:authorize-1"]),
+        case("closed closes", .None, [RUNNING, r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#, r#"{"event":"closed","id":"q1"}"#, r#"{"event":"closed","id":"q1"}"#],
+            ["question.human", "close:q1"]),
+        case("operator queue off by default", .None, [RUNNING, r#"{"event":"question","id":"q1","step":"","about":"operator_queue","ask":"Finish?"}"#, r#"{"event":"closed","id":"q1"}"#], []),
+        case("operator queue on", .Some(["question.operator-queue"]), [RUNNING, r#"{"event":"question","id":"q1","step":"","about":"operator_queue","ask":"Finish?"}"#, r#"{"event":"closed","id":"q1"}"#],
+            ["question.operator-queue", "close:q1"]),
+        case("operator command", .None, [RUNNING, r#"{"event":"question","id":"q2","step":"","about":"operator_command","ask":"Run make?","command":{"run":"make","cwd":"/w"}}"#],
+            ["question.operator-command"]),
+        case("unattended failure", .None, [RUNNING, r#"{"event":"step","step":"ci","status":"failed","loops":1,"error":"needs a person"}"#], ["hold:step.failed"]),
+        case("failed step repeated once", .None, [RUNNING,
+            r#"{"event":"step","step":"ci","status":"failed","loops":1}"#, r#"{"event":"step","step":"ci","status":"failed","loops":1}"#], ["hold:step.failed"]),
+        case("limited", .None, [RUNNING, r#"{"event":"step","step":"code","status":"failed","loops":1,"outcome":"limited"}"#], ["hold:step.limited"]),
+        case("rejected off by default", .None, [RUNNING, r#"{"event":"step","step":"gate","status":"failed","loops":1,"outcome":"rejected"}"#], []),
+        case("rejected on", .Some(["step.rejected"]), [RUNNING, r#"{"event":"step","step":"gate","status":"failed","loops":1,"outcome":"rejected"}"#], ["hold:step.rejected"]),
+        case("item failed", .Some(["step.item-failed"]), [RUNNING, r#"{"event":"step","step":"rollout","item":1,"status":"failed","loops":1}"#], ["hold:step.item-failed"]),
+        case("older spec", .None, [STARTING, r#"{"event":"error","error":"older spec","message":"update it"}"#, r#"{"event":"done","exit":2,"end":"failed"}"#], ["error.older-spec", "done.failed"]),
+        case("reply error on", .Some(["error.reply"]), [RUNNING, r#"{"event":"error","error":"not waiting","id":"q9"}"#], ["error.reply"]),
+        case("invalid file", .Some(["done.invalid", "done.failed"]), [r#"{"event":"done","exit":2,"end":"failed"}"#], ["done.invalid"]),
+        case("operator failed once", .None, [RUNNING,
+            r#"{"event":"operator","kind":"failed","text":"harness exited"}"#,
+            r#"{"event":"operator_turn","turn":{"kind":"investigation","queued":"2026-11-09T10:00:00Z","outcome":"failed"}}"#],
+            ["operator.failed", "revise:operator.failed"]),
+        case("operator ran out", .None, [RUNNING, r#"{"event":"operator_turn","turn":{"kind":"answer","queued":"2026-11-09T10:00:00Z","outcome":"ran_out"}}"#], ["operator.failed"]),
+        case("status turn ran out", .None, [RUNNING, r#"{"event":"operator_turn","turn":{"kind":"status","queued":"2026-11-09T10:00:00Z","outcome":"ran_out"}}"#], []),
+        case("operator gave up", .Some(["operator.gave-up"]), [RUNNING, r#"{"event":"operator","kind":"investigation","verdict":"give_up"}"#], ["operator.gave-up"]),
+        case("operator proposal", .Some(["operator.proposal"]), [RUNNING, r#"{"event":"operator","kind":"proposal"}"#], ["operator.proposal"]),
+        case("operator note", .Some(["operator.note"]), [RUNNING, r#"{"event":"operator","kind":"note","text":"n"}"#], ["operator.note"]),
+        case("session replaced once", .Some(["step.session-replaced"]), [RUNNING,
+            r#"{"event":"step","step":"code","status":"running","loops":1,"session":"harness exited"}"#,
+            r#"{"event":"step","step":"code","status":"running","loops":1,"session":"harness exited"}"#], ["step.session-replaced"]),
+        case("passed", .None, [RUNNING, r#"{"event":"run","state":"done"}"#, r#"{"event":"done","exit":0,"end":"passed"}"#], ["done.passed"]),
+        case("failed", .None, [RUNNING, r#"{"event":"done","exit":1,"end":"failed"}"#], ["done.failed"]),
+        case("cancelled", .None, [RUNNING, r#"{"event":"done","exit":130,"end":"cancelled"}"#], ["done.cancelled"]),
+        case("interrupted", .None, [RUNNING, r#"{"event":"done","exit":1,"end":"interrupted"}"#], ["done.interrupted"]),
+        case("done closes what waits", .None, [RUNNING, r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#, r#"{"event":"done","exit":130,"end":"cancelled"}"#],
+            ["question.human", "close:q1", "done.cancelled"]),
+        case("step passed and retry", .Some(["step.passed", "step.retry"]), [RUNNING,
+            r#"{"event":"step","step":"ci","status":"running","loops":1,"retry":1}"#,
+            r#"{"event":"step","step":"ci","status":"running","loops":1,"retry":1}"#,
+            r#"{"event":"step","step":"ci","status":"passed","loops":1,"retry":1}"#], ["step.retry", "step.passed"]),
+        case("paused and started", .Some(["run.paused", "run.started"]), [STARTING, RUNNING,
+            r#"{"event":"run","state":"running","pause":"paused"}"#, r#"{"event":"run","state":"running","pause":"paused"}"#], ["run.started", "run.paused"]),
+        case("forms close when the run starts", .Some(["confirm", "inputs"]), [STARTING,
+            r#"{"event":"inputs","inputs":[]}"#, r#"{"event":"inputs","inputs":[]}"#, r#"{"event":"confirm","inputs":[]}"#, RUNNING],
+            ["inputs", "confirm", "close:confirm", "close:inputs"]),
+        case("migrated", .Some(["migrated"]), [STARTING, r#"{"event":"migrated","files":[]}"#], ["migrated"]),
+        case("a new session starts at q1 again", .None, [RUNNING,
+            r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#, STARTING, RUNNING,
+            r#"{"event":"question","id":"q1","step":"b","ask":"?"}"#],
+            ["question.human", "close:q1", "question.human"]),
+        case("all off", .Some(["done.passed"]), [RUNNING, r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#], []),
+        case("never for design, state, limits, operator_work", .Some(keys()), [
+            r#"{"event":"design","looprail":"x","path":"x.toml","steps":[]}"#, r#"{"event":"limits"}"#, r#"{"event":"operator_work"}"#], []),
+    ]
+    for c in cases {
+        let ev = c.events.clone() ?? default_events()
+        let st = new_state(Settings { events: ev, started: STARTED_TUI }, "fix", .None)
+        let (got, _) = classify_all(mut st, c.lines)
+        if got != c.want {
+            dbg("${c.name}: got ${std.text.show(got)}, want ${std.text.show(c.want)}")
+        }
+        assert got == c.want
+    }
+}
+
+/// Whether a hold key of n is among cancel.
+priv fn held_by(n: Notification, cancel: Vec<str>) -> bool {
+    for h in n.hold {
+        if cancel.contains(h) {
+            return true
+        }
+    }
+    false
+}
+
+test "classify: for_each items give way to the step's question" {
+    let st = new_state(Settings { events: keys() }, "fix", .None)
+    let (_, notes) = classify_all(mut st, [RUNNING,
+        r#"{"event":"step","step":"rollout","item":1,"status":"failed","loops":1}"#,
+        r#"{"event":"step","step":"rollout","status":"failed","loops":1}"#,
+        r#"{"event":"question","id":"q1","step":"rollout","ask":"?","failure":{"error":"e"}}"#])
+    let cancel = notes[notes.len() - 1].cancel.clone()
+    let held = 0u64
+    for i in 0..notes.len() - 1 {
+        let n = notes[i]
+        if !n.hold.is_empty() {
+            held += 1
+            assert held_by(n, cancel)
+        }
+    }
+    assert held == 2
+}
+
+test "classify: after the question, no failed step" {
+    let st = new_state(Settings { events: default_events() }, "fix", .None)
+    let (got, _) = classify_all(mut st, [RUNNING,
+        r#"{"event":"question","id":"q1","step":"ci","ask":"?","failure":{"error":"e"}}"#,
+        r#"{"event":"step","step":"ci","status":"failed","loops":1}"#])
+    assert got == ["question.failure"]
+}
+
+test "classify ignores what a checkpoint replays" {
+    let since = std.time.parse_rfc3339("2026-12-01T10:00:00Z")?
+    let st = new_state(Settings { events: keys() }, "fix", .Some(since))
+    let (got, _) = classify_all(mut st, [RUNNING,
+        r#"{"event":"step","step":"build","status":"passed","loops":1,"finished_at":"2026-12-01T09:00:00Z"}"#,
+        r#"{"event":"operator_turn","turn":{"kind":"answer","queued":"2026-12-01T08:00:00Z","ended":"2026-12-01T09:00:00Z","outcome":"failed"}}"#,
+        r#"{"event":"step","step":"test","status":"passed","loops":1,"finished_at":"2026-12-01T10:00:01Z"}"#])
+    assert got == ["run.started", "step.passed"]
+}
+
+test "classify: a nested step's path" {
+    let st = new_state(Settings { events: default_events(), started: STARTED_DETACHED }, "wave", .None)
+    let (_, notes) = classify_all(mut st, [RUNNING, r#"{"event":"question","id":"q1","step":"ticket[1]/checks/lint","ask":"?"}"#])
+    assert notes.len() == 1 && notes[0].step == "ticket[1]/checks/lint"
+    assert notes[0].body().contains("step ticket[1]/checks/lint\n")
+}
+
+test "the body says how the run was started" {
+    let starts = [(STARTED_DETACHED, "started with --detach"), (STARTED_WEB, "started with --web"), (STARTED_TUI, "started with --tui"), (STARTED_STD, "started with --std")]
+    for c in starts {
+        for detail in [false, true] {
+            let st = new_state(Settings { events: default_events(), started: c.0.clone(), detail }, "fix-login", .None)
+            let (_, notes) = classify_all(mut st, [RUNNING, r#"{"event":"question","id":"q1","step":"approve","ask":"Ship the secret build?\nMore."}"#])
+            let n = notes[0]
+            assert n.summary() == "Looprail: fix-login needs an answer"
+            let want = "step approve\n${c.1}, run change-ab12cd34\n/work/.looprail/runs/change-ab12cd34\nlooprail runs status change-ab12cd34"
+            if detail {
+                want.push("\nShip the secret build?")
+            }
+            assert n.body() == want
+        }
+    }
+}
+
+test "body of done" {
+    let st = new_state(Settings { events: default_events(), started: STARTED_STD }, "fix-login", .None)
+    let (_, notes) = classify_all(mut st, [
+        r#"{"event":"run","state":"running","title":"Fix the login","dir":"/w/runs/r1"}"#,
+        r#"{"event":"step","step":"ci","status":"failed","loops":1}"#,
+        r#"{"event":"run","state":"done","dir":"/w/runs/r1","resume":"looprail runs resume r1"}"#,
+        r#"{"event":"done","exit":1,"end":"failed"}"#])
+    let n = notes[notes.len() - 1]
+    assert n.summary() == "Looprail: Fix the login failed"
+    assert n.body() == "failed at step ci\nstarted with --std, run r1\n/w/runs/r1\nlooprail runs resume r1"
+    assert n.web_url == ""
+
+    let st2 = new_state(Settings { events: default_events() }, "fix", .None)
+    let (_, notes2) = classify_all(mut st2, [RUNNING, r#"{"event":"done","exit":0,"end":"passed","changes":{"added":1231,"removed":123,"files_edited":17,"files_read":4}}"#])
+    assert notes2[0].body().contains("\n+1231 -123, 17 files\n")
+}
+
+test "a click only with a page" {
+    let st = new_state(Settings { events: keys(), started: STARTED_WEB, web_url: "http://127.0.0.1:1/tok/" }, "fix", .None)
+    let (_, notes) = classify_all(mut st, [RUNNING,
+        r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#,
+        r#"{"event":"step","step":"b","status":"failed","loops":1}"#,
+        r#"{"event":"step","step":"c","status":"passed","loops":1}"#,
+        r#"{"event":"done","exit":0,"end":"passed"}"#])
+    let checked = 0u64
+    for n in notes {
+        if n.close || n.key == "" {
+            continue
+        }
+        checked += 1
+        let want = n.group == GROUP_NEEDS_INPUT || n.group == GROUP_ERROR
+        assert (n.web_url != "") == want
+        assert !"${n.summary()}${n.body()}".contains("tok")
+    }
+    assert checked > 3
+}
+
+test "detail_of is cut" {
+    let long = ""
+    for _ in 0..400 {
+        long.push("x")
+    }
+    assert std.text.char_count(detail_of("\n  $long\nsecond")) == DETAIL_MAX
+}

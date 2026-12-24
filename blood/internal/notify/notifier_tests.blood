@@ -1,0 +1,361 @@
+namespace looprail.notify
+
+/// The event lines, each ending in a newline, as the runner writes them.
+fn lines(ls: Vec<str>) -> Vec<u8> {
+    let text = std.text.join(ls, "\n")
+    text.push("\n")
+    std.bytes.of_str(text)
+}
+
+/// An hour, in nanoseconds.
+const HOUR_NS: i64 = 3_600_000_000_000
+/// A millisecond, in nanoseconds.
+const MS: i64 = 1_000_000
+
+/// A Memory sink with caps.
+fn memory_sink(caps: Caps) -> SinkSpec {
+    .Memory { caps, block: false, fail: "" }
+}
+
+/// A Memory sink with caps that blocks until the hub's release.
+fn blocking_sink(caps: Caps) -> SinkSpec {
+    .Memory { caps, block: true, fail: "" }
+}
+
+/// A question event with the id q<i>.
+fn question(i: u64) -> str {
+    "{\"event\":\"question\",\"id\":\"q$i\",\"step\":\"a\",\"ask\":\"?\"}"
+}
+
+const REPLACE_CLOSE: Caps = Caps { replace: true, close: true }
+
+test "the notifier never blocks the writer" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let n = start(Config { settings: Settings { events: keys() }, sinks: .Some([blocking_sink(REPLACE_CLOSE)]), timeout: HOUR_NS, wait: 10 * MS })
+        let wrote = std.sync.Atomic.new(false)
+        let finished = scope {
+            let t = fork { n.run() }
+            let w = fork {
+                let _ = n.write(lines([RUNNING]))
+                for i in 0..5000 {
+                    let _ = n.write(lines([question(i)]))
+                }
+                n.close()
+                wrote.store(true, std.sync.Ordering.Release)
+            }
+            let ok = looprail.waitfor.until { => wrote.load(std.sync.Ordering.Acquire) }
+            n.release()
+            std.tasks.Task.join_ok(move w)
+            std.tasks.Task.join_ok(move t)
+            ok
+        }
+        free(move n)
+        assert finished
+    }
+}
+
+/// What the notifier's first Memory sink was asked so far.
+fn seen(n: Notifier, mut acc: Vec<Memory>) -> Memory {
+    n.take_memory(mut acc)
+    if acc.is_empty() { Memory {} } else { acc[0].clone() }
+}
+
+test "the notifier holds a failed step for its question" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let n = start(Config { settings: Settings { events: default_events() }, sinks: .Some([memory_sink(REPLACE_CLOSE)]), hold: 50 * MS })
+        let acc: Vec<Memory> = []
+        let (two, m) = scope {
+            let t = fork { n.run() }
+            let _ = n.write(lines([RUNNING,
+                r#"{"event":"step","step":"ci","status":"failed","loops":1}"#,
+                r#"{"event":"question","id":"q1","step":"ci","ask":"?","failure":{"error":"e"}}"#,
+                r#"{"event":"step","step":"lint","status":"failed","loops":1}"#]))
+            let two = looprail.waitfor.until { => seen(n, mut acc).sent.len() == 2 }
+            let _ = n.write(lines([r#"{"event":"closed","id":"q1"}"#, r#"{"event":"done","exit":1,"end":"failed"}"#]))
+            n.close()
+            std.tasks.Task.join_ok(move t)
+            (two, seen(n, mut acc))
+        }
+        free(move n)
+        assert two
+        assert m.keys() == ["question.failure", "step.failed", "done.failed"]
+        assert m.closed == [1u32]
+    }
+}
+
+test "an unattended notifier holds nothing" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let n = start(Config { settings: Settings { events: default_events() }, sinks: .Some([memory_sink(Caps {})]), unattended: true })
+        let acc: Vec<Memory> = []
+        let one = scope {
+            let t = fork { n.run() }
+            let _ = n.write(lines([RUNNING, r#"{"event":"step","step":"ci","status":"failed","loops":1}"#]))
+            let one = looprail.waitfor.until { => seen(n, mut acc).sent.len() == 1 }
+            n.close()
+            std.tasks.Task.join_ok(move t)
+            one
+        }
+        free(move n)
+        assert one
+    }
+}
+
+test "a notifier that is off starts nothing" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let n = start(Config { settings: Settings {} })
+        assert !n.on()
+        assert n.write(std.bytes.of_str(RUNNING)) == RUNNING.len()
+        n.run()
+        n.close()
+        let logged: Vec<str> = []
+        n.take_log(mut logged)
+        free(move n)
+        assert logged.is_empty()
+    }
+}
+
+/// A dispatcher whose take applies what it queued before it returns, in
+/// place of the sinks' tasks, as Go's syncDispatcher.
+struct Sync {
+    d: Dispatcher
+    sinks: Vec<SinkState>
+    rts: Vec<Runtime>
+    hub: Hub
+}
+
+/// A Sync on specs, at the time clock in nanoseconds.
+fn new_sync(clock: i64, specs: Vec<SinkSpec>) -> Sync {
+    let cfg = Config { clock: .Some(clock) }.defaults()
+    let sinks = new_sinks(specs)
+    let rts: Vec<Runtime> = []
+    for i in 0..sinks.len() {
+        if open(sinks[i], .Err(.TestBinary)) is .Ok(o) {
+            rts.push(Runtime { sink: o })
+        }
+    }
+    Sync { d: Dispatcher { cfg }, sinks, rts, hub: Hub.new() }
+}
+
+/// Takes note, then applies what each sink's queue holds.
+fn Sync.take(mut x: Sync, note: Notification) needs { std.sys.Clock, std.os.Libc } {
+    x.d.take(x.sinks, note, x.hub)
+    drain_queues(x.d.cfg, mut x.rts, x.sinks, x.hub)
+}
+
+/// Applies what each sink's queue holds, in order.
+priv fn drain_queues(cfg: Config, mut rts: Vec<Runtime>, sinks: Vec<SinkState>, h: Hub) needs { std.sys.Clock, std.os.Libc } {
+    for i in 0..sinks.len() {
+        drain_queue(cfg, mut rts[i], sinks[i], h)
+    }
+}
+
+priv fn drain_queue(cfg: Config, mut rt: Runtime, s: SinkState, h: Hub) needs { std.sys.Clock, std.os.Libc } {
+    loop {
+        match s.queue.try_recv() {
+            .Ok(o) => apply(cfg, mut rt, s, o, h),
+            .Err(_) => break,
+        }
+    }
+}
+
+/// Moves the clock on by d nanoseconds.
+fn Sync.advance(mut x: Sync, d: i64) {
+    x.d.cfg.clock = .Some((x.d.cfg.clock ?? 0) + d)
+}
+
+/// The log's lines and what the Memory sinks were asked.
+fn Sync.state(x: Sync, mut log: Vec<str>, mut memory: Vec<Memory>) {
+    x.hub.take_log(mut log)
+    x.hub.take_memory(mut memory)
+}
+
+/// Frees x.
+fn Sync.free(move x: Sync) {
+    let Sync { d: _, sinks, rts: _, hub } = x
+    free_sinks(move sinks)
+    hub.close()
+}
+
+/// A clock at Unix second 1000.
+const T0: i64 = 1_000_000_000_000
+
+test "a sink that is behind is logged once" {
+    provide { std.sys.Host, std.os.Libc } {
+        let x = new_sync(T0, [memory_sink(Caps {})])
+        // A close is never rate limited, so each one is queued.
+        let closing = Notification { r#ref: "q", close: true }
+        for _ in 0..SEND_QUEUE + 3 {
+            x.d.take(x.sinks, closing, x.hub)
+        }
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        x.state(mut logged, mut memory)
+        let once = logged.len() == 1 && logged[0].contains("dropped")
+        let _ = x.sinks[0].queue.try_recv().is_ok()
+        x.d.take(x.sinks, closing, x.hub)
+        x.d.take(x.sinks, closing, x.hub)
+        x.state(mut logged, mut memory)
+        x.free()
+        assert once
+        assert logged.len() == 2
+    }
+}
+
+test "a sink that is behind still gets the run's end" {
+    provide { std.sys.Host, std.os.Libc } {
+        let x = new_sync(T0, [memory_sink(Caps {})])
+        x.d.cfg.limit = 1000
+        // No task reads the queue until the run ends, as with a sink that is
+        // behind.
+        for i in 0..SEND_QUEUE + 3 {
+            x.d.take(x.sinks, Notification { key: "step.failed", group: GROUP_ERROR, step: "$i" }, x.hub)
+        }
+        x.d.take(x.sinks, Notification { key: "done.failed", group: GROUP_DONE }, x.hub)
+        x.d.take(x.sinks, Notification { key: "step.failed", group: GROUP_ERROR, step: "after" }, x.hub)
+        x.sinks[0].queue.close()
+        serve(x.d.cfg, x.sinks[0], .Err(.TestBinary), x.hub)
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        x.state(mut logged, mut memory)
+        x.free()
+        let got = memory[0].keys()
+        assert got.len() == SEND_QUEUE + 1 && got[SEND_QUEUE] == "done.failed" && memory[0].sent[SEND_QUEUE - 1].step == "${SEND_QUEUE - 1}"
+        assert logged.len() == 1 && logged[0].contains("dropped")
+    }
+}
+
+test "the rate limit coalesces per group" {
+    provide { std.sys.Host, std.os.Libc } {
+        let x = new_sync(T0, [memory_sink(REPLACE_CLOSE)])
+        for _ in 0..8 {
+            x.take(Notification { key: "step.item-failed", group: GROUP_ERROR })
+        }
+        for _ in 0..3 {
+            x.take(Notification { key: "question.human", group: GROUP_NEEDS_INPUT })
+        }
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        x.state(mut logged, mut memory)
+        let first = memory[0].keys()
+        x.take(Notification { key: "done.failed", group: GROUP_DONE, failed: "lint" })
+        x.state(mut logged, mut memory)
+        let end = memory[0].sent[memory[0].sent.len() - 1].clone()
+        x.advance(RATE_WINDOW_NS)
+        x.take(Notification { key: "step.item-failed", group: GROUP_ERROR })
+        x.state(mut logged, mut memory)
+        let after = memory[0].keys()
+        x.free()
+        assert first == ["step.item-failed", "step.item-failed", "step.item-failed", "step.item-failed", "step.item-failed",
+            "summary.error=1", "summary.error=2@6", "summary.error=3@6", "summary.needs-input=1", "summary.needs-input=2@7", "summary.needs-input=3@7"]
+        assert end.key == "done.failed" && end.count == 0 && end.failed == "lint"
+        assert after[after.len() - 1] == "step.item-failed"
+    }
+}
+
+test "the rate limit without replace raises one summary" {
+    provide { std.sys.Host, std.os.Libc } {
+        let x = new_sync(T0, [memory_sink(Caps {})])
+        for _ in 0..9 {
+            x.take(Notification { key: "step.failed", group: GROUP_ERROR })
+        }
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        x.state(mut logged, mut memory)
+        x.free()
+        let got = memory[0].keys()
+        assert got.len() == 6 && got[4] == "step.failed" && got[5] == "summary.error=1"
+    }
+}
+
+test "a sink with no caps gets no close, no revision and no click" {
+    provide { std.sys.Host, std.os.Libc } {
+        let x = new_sync(T0, [memory_sink(Caps {})])
+        x.take(Notification { key: "question.failure", group: GROUP_NEEDS_INPUT, r#ref: "q1", web_url: "http://127.0.0.1:1/t/" })
+        x.take(Notification { key: "question.failure", group: GROUP_NEEDS_INPUT, r#ref: "q1", revise: true })
+        x.take(Notification { r#ref: "q1", close: true })
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        x.state(mut logged, mut memory)
+        x.free()
+        assert memory[0].sent.len() == 1 && memory[0].sent[0].web_url == "" && memory[0].closed.is_empty()
+    }
+}
+
+test "a sink that fails is logged once" {
+    provide { std.sys.Host, std.os.Libc } {
+        let never = new_sync(T0, [.Memory { caps: Caps {}, block: false, fail: "no notification server" }])
+        for _ in 0..3 {
+            never.take(Notification { key: "done.passed", group: GROUP_DONE })
+            never.advance(2 * RETRY_AFTER_NS)
+        }
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        never.state(mut logged, mut memory)
+        let clock = never.d.cfg.clock ?? 0
+        never.free()
+        assert memory[0].calls == 3 && logged.len() == 1
+
+        let worked = new_sync(clock, [memory_sink(Caps {})])
+        worked.take(Notification { key: "done.passed", group: GROUP_DONE })
+        worked.rts[0].sink.fail = "the server went away"
+        worked.advance(RATE_WINDOW_NS)
+        worked.take(Notification { key: "done.passed", group: GROUP_DONE })
+        worked.take(Notification { key: "done.passed", group: GROUP_DONE })
+        let log2: Vec<str> = []
+        let mem2: Vec<Memory> = []
+        worked.state(mut log2, mut mem2)
+        let calls = mem2[0].calls
+        worked.advance(RETRY_AFTER_NS)
+        worked.rts[0].sink.fail = ""
+        worked.take(Notification { key: "done.passed", group: GROUP_DONE })
+        worked.state(mut log2, mut mem2)
+        worked.free()
+        assert calls == 2 && log2.len() == 1
+        assert mem2[0].calls == 3
+    }
+}
+
+test "a sink that hangs times out" {
+    provide { std.sys.Host, std.os.Libc } {
+        let x = new_sync(T0, [blocking_sink(Caps {})])
+        x.d.cfg.timeout = 10 * MS
+        x.take(Notification { key: "done.passed", group: GROUP_DONE })
+        let logged: Vec<str> = []
+        let memory: Vec<Memory> = []
+        x.state(mut logged, mut memory)
+        x.hub.release_all()
+        x.free()
+        assert logged.len() == 1 && logged[0].contains("no answer")
+    }
+}
+
+test "a notifier with no bus logs one line" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let n = start(Config { settings: Settings { events: keys() }, new_sink: .Unavailable { message: ERR_NO_BUS } })
+        scope {
+            let t = fork { n.run() }
+            let _ = n.write(lines([RUNNING, r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#, r#"{"event":"done","exit":0,"end":"passed"}"#]))
+            n.close()
+            std.tasks.Task.join_ok(move t)
+        }
+        let logged: Vec<str> = []
+        n.take_log(mut logged)
+        free(move n)
+        assert logged == ["notifications: no session bus"]
+    }
+}
+
+test "a test binary never reaches the desktop" {
+    provide { std.sys.Host, std.os.Libc } {
+        let sink = platform_sink(Settings { events: keys() }, true, .Some([]))
+        assert sink.is_err()
+        if sink is .Err(e) {
+            assert e == .TestBinary && e.text() == ERR_TEST_BINARY
+        }
+        let sent = try send_test(Settings {}, true)
+        assert sent.is_err()
+        if sent is .Err(e) {
+            assert e == .TestBinary
+        }
+    }
+}
