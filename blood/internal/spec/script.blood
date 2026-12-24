@@ -58,7 +58,7 @@ fn Validator.runtimes(mut v: Validator, mut f: File) {
         if bad_name(name) {
             v.add(field, RULE_RUNTIMES_NAME, script_msg("a runtime's name must not be empty or hold \", { or }"))
         } else if builtin_runtime(name) {
-            v.add(field, RULE_RUNTIMES_NAME, script_msg("${go_quote(name)} is the name of a builtin runtime"))
+            v.add(field, RULE_RUNTIMES_NAME, script_msg("${looprail.gostd.quote(name)} is the name of a builtin runtime"))
         }
         let .Some(r) = f.runtimes.get_cloned(name) else { continue }
         match runtime_command(r.raw_command) {
@@ -141,7 +141,7 @@ priv const MAX_SCRIPT_BYTES: u64 = 67_108_864
 /// for File.continued_scripts.
 fn Validator.read_script(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
     let file = f.steps[i].script_file.clone()
-    let path = if file.starts_with("/") { file } else { go_join(f.dir, file) }
+    let path = if file.starts_with("/") { file } else { looprail.gostd.join(f.dir, file) }
     f.steps[i].script_path = resolved(path)
     let read = try std.sys.Fs.read_regular_bounded(path, MAX_SCRIPT_BYTES)
     match read {

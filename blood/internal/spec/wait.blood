@@ -171,7 +171,7 @@ pub fn WaitFile.decode(v: toml.Value) -> WaitFile {
                 } else if k == "delete_file" {
                     f.decode_delete(e.value)
                 } else {
-                    f.problems.push(WaitProblem { key: k.clone(), msg: "${go_quote(k)} is not a field of until.file; use ${join_or(wait_file_keys())}" })
+                    f.problems.push(WaitProblem { key: k.clone(), msg: "${looprail.gostd.quote(k)} is not a field of until.file; use ${join_or(wait_file_keys())}" })
                 }
             }
         }
@@ -192,9 +192,9 @@ priv fn WaitFile.decode_delete(mut f: WaitFile, v: toml.Value) {
         match list[i] {
             .Str(s) => {
                 if !delete_file_whens().contains(s) {
-                    f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "${go_quote(s)} is not $whens" })
+                    f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "${looprail.gostd.quote(s)} is not $whens" })
                 } else if kept.contains(s) {
-                    f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "${go_quote(s)} is listed twice" })
+                    f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "${looprail.gostd.quote(s)} is listed twice" })
                 } else {
                     kept.push(s.clone())
                 }
@@ -281,7 +281,7 @@ fn Validator.wait_until(mut v: Validator, mut f: File, i: u64) {
         return
     }
     for k in u.unknown {
-        v.add("$field.${looprail.spec.tmpl.quote_name(k)}", RULE_WAIT_UNTIL, wait_say("${go_quote(k)} is not a condition; until holds one of $conditions"))
+        v.add("$field.${looprail.spec.tmpl.quote_name(k)}", RULE_WAIT_UNTIL, wait_say("${looprail.gostd.quote(k)} is not a condition; until holds one of $conditions"))
     }
     let n = u.conditions()
     if n == 0 && u.unknown.is_empty() {

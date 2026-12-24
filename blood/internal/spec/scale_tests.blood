@@ -107,6 +107,33 @@ test "kind fields answer as the table of kinds" {
         std.test.assert_msg(kind_fields(e.0) == .Some(e.1.clone()), "kind_fields(${e.0})")
     }
     assert kind_fields("shel").is_none() && !is_kind("")
+    // The matches the check of each step asks, which build no list, answer
+    // as the lists do, for each kind and each field a step may set.
+    let names: Vec<str> = ["kind", "description", "needs", "for_each", "state_update", "outputs", "until", "nope"]
+    names.append_move(set_fields(full_step()))
+    let others: Vec<str> = ["", "shel", "Shell", "agents"]
+    let all = kinds()
+    all.append_move(others)
+    for kind in all {
+        std.test.assert_msg(is_kind(kind) == kinds().contains(kind), "is_kind($kind)")
+        for name in names {
+            std.test.assert_msg(is_common_field(name) == common_fields().contains(name), "is_common_field($name)")
+            std.test.assert_msg(kind_denies_field(kind, name) == kind_denies(kind).contains(name), "kind_denies_field($kind, $name)")
+            std.test.assert_msg(kind_optional_field(kind, name) == kind_optional(kind).contains(name), "kind_optional_field($kind, $name)")
+        }
+    }
+}
+
+/// A step that sets every field set_fields names.
+priv fn full_step() -> Step {
+    Step {
+        when: "w", cwd: "c", failover: "f", on_fail: "o", max_loops: .Some(1), max_retries: .Some(1), run: .Some([]),
+        accept_exit: .Some([]), timeout: "t", auto_retries: .Some(1), retry_delay: "r", agent: .Some(Agent {}), env: .Some(Map.new()),
+        brief: "b", accept: "a", idle_limit: "i", decision_model: .Some(StepDecisionModel {}), old_provider: .Some("p"), state: "s",
+        questions: .Some(Map.new()), ask: "a", choices: .Some([]), has_input: true, method: "m", url: "u", headers: .Some(Map.new()),
+        body: .Some(toml.Value.Bool(true)), command: .Some([]), server: "s", tool: "t", arguments: .Some(Map.new()), outputs: .Some(Map.new()),
+        looprail: "l", override: .Some([]), until: .Some(WaitUntil {}), runtime: "r", script: "s", script_file: "f",
+    }
 }
 
 /// The allocations validate makes for the file text, which decodes: a count

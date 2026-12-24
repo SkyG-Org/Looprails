@@ -17,9 +17,9 @@ namespace looprail.spec
 //   looprail whose parent passes it no named agent and no decision model is
 //   parsed once, and each step that runs it gets a copy.
 // - A looprail is read only when it is a regular file of at most
-//   MAX_RUN_BYTES, by std.sys.Fs.read_regular_bounded, so a FIFO or a folder
-//   breaks file-read at once, where Go's os.ReadFile waits on a FIFO for a
-//   writer and reads any size.
+//   MAX_RUN_BYTES, as Files.read_file reads every looprail, the file loaded
+//   too, so a FIFO or a folder breaks file-read at once, where Go's
+//   os.ReadFile waits on a FIFO for a writer and reads any size.
 // - Go's names and decisionModelNames walk the looprails a file runs again
 //   for each file of the chain. load_runs gathers them once, as each
 //   looprail finishes loading.
@@ -40,7 +40,8 @@ pub const MAX_RUNS: u64 = 10_000
 /// looprail at most MAX_RUN_DEPTH looprails below the file.
 pub const MAX_RUN_DEPTH: u64 = 1_000
 
-/// The most bytes a looprail a looprail step runs may hold, 64 MiB.
+/// The most bytes a looprail file may hold, 64 MiB: the file Files loads,
+/// and each looprail a looprail step runs.
 pub const MAX_RUN_BYTES: u64 = 67_108_864
 
 /// Tells whether a step is an agent or agent-gate step, Go's isAgent.
@@ -185,7 +186,7 @@ priv fn run_chain(mut f: File, mut files: Files, base: str, root: str) -> Vec<Fi
         }
         let field = "${frames[top].f.steps[i].field}.looprail"
         let named = "${frames[top].f.steps[i].looprail}"
-        let path = if std.path.is_abs(named) { named.clone() } else { go_join(base, named) }
+        let path = if std.path.is_abs(named) { named.clone() } else { looprail.gostd.join(base, named) }
         let made = try go_abs(path)
         let abs = match made {
             .Ok(a) => a,
@@ -251,41 +252,18 @@ priv fn load_run(mut files: Files, mut memo: RunMemo, path: str, inherited: Inhe
             return kept
         }
     }
-    let read = try files.read_run(path)
-    let got: Result<File, Errors> = match read {
-        .Ok(_) => try files.load_with(path, inherited),
-        .Err(e) => {
-            // Go's os.ReadFile opens a folder, and fails as it reads it.
-            let op = if e.kind is .IsDir { "read" } else { "open" }
-            let args: Vec<looprail.spec.rules.Arg> = [.Error(io_text(op, path, e))]
-            .Err(Errors { items: [at("", RULE_FILE_READ, args)] })
-        }
-    }
+    let got: Result<File, Errors> = try files.load_with(path, inherited)
     if key != "" {
         memo.parsed.insert(key, got.clone())
     }
     got
 }
 
-/// Reads the looprail at path into fs, once, as Files.read_file does, but
-/// only when it is a regular file of at most MAX_RUN_BYTES.
-priv fn Files.read_run(mut fs: Files, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let key = std.path.normalize(path)
-    if fs.data.contains(key) {
-        return
-    }
-    let b = std.sys.Fs.read_regular_bounded(path, MAX_RUN_BYTES)?
-    fs.data.insert(key, std.bytes.Bytes.into_vec(move b))
-}
-
 /// p made absolute and cleaned, Go's filepath.Abs, against the real path of
 /// the working folder.
 priv fn go_abs(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    if p.starts_with("/") {
-        return go_clean(p)
-    }
-    let cwd = std.sys.Fs.resolve(".")?
-    go_join(cwd, p)
+    // Not looprail.gostd.abs, whose Getwd reads $PWD: that needs std.sys.Env of every load's caller.
+    looprail.gostd.abs_in(std.sys.Fs.resolve(".")?, p)
 }
 
 /// Whether the file has an agent or agent-gate step.

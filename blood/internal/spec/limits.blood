@@ -173,7 +173,7 @@ pub fn parse_limit(arg: str) -> (str, i64) fails { LimitError } {
         fail LimitError { message: "--limit $arg: $problem" }
     }
     let .Some(n) = count_of(value) else {
-        fail LimitError { message: "--limit $arg: ${go_quote(value)} is not a whole number of at least 1" }
+        fail LimitError { message: "--limit $arg: ${looprail.gostd.quote(value)} is not a whole number of at least 1" }
     }
     (key, n)
 }
@@ -198,7 +198,7 @@ priv fn check_limit_key(key: str) -> str {
     if kind == "decision-model" {
         return provider_problem(rest)
     }
-    "${go_quote(key)} is not a limit key; use shell, script, agent.<command> or decision-model.<provider>"
+    "${looprail.gostd.quote(key)} is not a limit key; use shell, script, agent.<command> or decision-model.<provider>"
 }
 
 /// The limits per key, Go's ResolveLimits: a key the parent sets wins, a key

@@ -47,7 +47,7 @@ This page covers `blood/internal/spec`, the Blood port of `looprail/internal/spe
 - `load_runs` walks the chain of looprails with a stack of its own, and gathers the names their steps use once. It loads at most `MAX_RUNS`, 10,000, looprails, none more than `MAX_RUN_DEPTH`, 1,000, below the file. `briefs_read`, `files_read`, `scripts_read`, `child_limits` and `all_named_agents` recurse once per looprail, as Go's do, within that bound.
 - `parse_set` walks its text once, where Go's `mergeEnv` copies the map for each option, so 160,000 options take Go 89 seconds.
 - `needs-twice`, a choice listed twice and `runtimes-unused` find each item through a map, where Go scans a list for each item.
-- A brief, a script file and a looprail a step runs are read only when each is a regular file of at most 64 MiB, by `std.sys.Fs.read_regular_bounded`.
+- The file `Files` loads, a brief, a script file and a looprail a step runs are read only when each is a regular file of at most 64 MiB, by `std.sys.Fs.read_regular_bounded`. `spec/catalog` reads its files through `Files` too.
 
 ## The differential test
 
@@ -98,7 +98,11 @@ A sweep timed `load` natively and Go's `spec.Load` on the same files, of 1,000 t
 
 The last row is the time of `spec/tomldoc`'s `Doc.unknown`, which compares each key with every key under a `schema` or a `default`. A set of the kept paths makes it linear, and loads 16,000 of each in under half a second.
 
-`bench_parse` takes 2.7 ms an operation, where Go's `BenchmarkParse` takes 2.9 ms. It makes 76,000 allocations and 17.5 MB, about 5.5 and 6.5 times Go's.
+`bench_parse` takes 1.7 ms an operation, where Go's `BenchmarkParse` takes 2.6 ms. It makes 20,545 allocations and 6.05 MB, 1.48 and 2.23 times Go's 13,864 and 2.71 MB.
+
+- The vendored `toml` reads the file twice, once for its values and once for the lossless tree that gives each key's line: 6,710 allocations and 3.2 MB, more bytes than all of Go's parse. Its `parse_cst_bytes_with` checks the text again before it builds the tree, and builds no values.
+- The 200 `Step`s take 0.82 MB, as a Blood `Step` holds each of its optional tables in place, about 4 KB.
+- The rest is the model itself, the keys and fields a file writes and the checks' own lists.
 
 Hostile files load or fail with a rule's error, natively and under `--tsan`, as `hostile files load or fail with an error` holds. A 5 MB file, 100,000 steps in a chain, a cycle of 100,000, a `when` 100,000 deep, TOML nested past 64 levels, JSON past 128 and a tree at `MAX_RUNS` and `MAX_RUN_DEPTH` all do.
 
@@ -129,4 +133,7 @@ Hostile files load or fail with a rule's error, natively and under `--tsan`, as 
 - `str` has no `replacen`: Go's `strings.Replace(s, a, b, 1)` is a `find` and two slices, as `replace_once` in `looprail_tests.blood` does.
 - A chain of 1,000 owned `Box<File>`s builds, clones and drops within Blood's stack, natively and under `--tsan`, so `MAX_RUN_DEPTH` bounds the walks that recurse per looprail.
 - A derived `==` on a recursive enum recurses, and overflows the stack on a value nested about 5,000 deep.
+- An array literal grows as it is built: one of 38 items allocates five times. A check that runs for each step builds no table of names: it matches, as `kind_optional_field` does, or pushes what it finds, as `set_fields` does.
+- An empty `Map`'s first key allocates sixteen slots of each row. A map whose size is known, such as the tree of a table, is made with `Map.with_capacity`.
+- `let s = f.steps[i]` binds a view, and `x is .Table(entries)` binds `entries` in place: neither copies. A helper that returns `entries.clone()` copies the whole tree under it. One that returns `-> view [T] from { v }` gives a view a `for` cannot walk.
 - A `bench_` function has no `needs`, and only a root may `provide { std.sys.Host }`. It can `provide { std.sys.MemFs }` and a layer of a service of its own, as `bench_parse` does.

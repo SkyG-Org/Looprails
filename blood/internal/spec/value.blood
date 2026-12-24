@@ -7,43 +7,18 @@ namespace looprail.spec
 /// Whether c is white space as Go's unicode.IsSpace has it, which
 /// strings.TrimSpace trims. Blood's str.trim trims ASCII white space alone.
 pub fn is_space(c: u32) -> bool {
-    match c {
-        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
-        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
-        _ => c >= 0x2000 && c <= 0x200A,
-    }
+    std.text.Char.check(c) is .Some(ch) && std.text.is_whitespace(ch)
 }
 
 /// s without the white space is_space finds at either end, as Go's
 /// strings.TrimSpace. Every check of a blank field uses it.
 pub fn trim_space(s: str) -> str {
-    let start: u64 = 0
-    while start < s.len() {
-        let d = std.text.decode_char(s, start)
-        if !is_space(d.c) {
-            break
-        }
-        start += d.len
-    }
-    let end = s.len()
-    while end > start {
-        let back = s.floor_char_boundary(end - 1)
-        if !is_space(std.text.decode_char(s, back).c) {
-            break
-        }
-        end = back
-    }
-    s[start..end].clone()
+    looprail.gostd.trim_space(s)
 }
 
 /// The names of a map's keys, sorted, as Go's sortedKeys.
 pub fn sorted_keys<V>(m: Map<str, V>) -> Vec<str> {
-    let keys: Vec<str> = []
-    for k in m.keys_view() {
-        keys.push(k.clone())
-    }
-    keys.sort()
-    keys
+    looprail.systemone.names(m)
 }
 
 /// The integer of a whole number, as Go's wholeNumber reads one: an integer,
@@ -91,6 +66,26 @@ pub fn show(v: toml.Value) -> str {
     toml.encode_json(v, false)
 }
 
+/// Whether no item is an array or a table.
+priv fn all_leaves(items: [toml.Value]) -> bool {
+    for item in items {
+        if item is .Array(_) | .Table(_) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether no entry's value is an array or a table.
+priv fn all_leaves_of(entries: [toml.Entry]) -> bool {
+    for e in entries {
+        if e.value is .Array(_) | .Table(_) {
+            return false
+        }
+    }
+    true
+}
+
 /// The children of a toml container, reversed, with a table's keys reversed
 /// beside them, and whether it is a table.
 priv fn children(move v: toml.Value) -> (Vec<toml.Value>, Vec<str>, bool) {
@@ -101,8 +96,8 @@ priv fn children(move v: toml.Value) -> (Vec<toml.Value>, Vec<str>, bool) {
             (out, [], false)
         }
         .Table(entries) => {
-            let keys: Vec<str> = []
-            let out: Vec<toml.Value> = []
+            let keys: Vec<str> = Vec.with_capacity<str>(entries.len())
+            let out: Vec<toml.Value> = Vec.with_capacity<toml.Value>(entries.len())
             for e in move entries {
                 keys.push(e.key)
                 out.push(e.value)
@@ -134,6 +129,22 @@ pub fn to_schema(v: toml.Value) -> looprail.spec.schema.Value {
     if !(v is .Array(_) | .Table(_)) {
         return schema_leaf(v)
     }
+    // A container of scalars alone, as most schemas are, such as
+    // { type = "string" }, is made at once, with no stack and no copy of v.
+    if v is .Table(entries) && all_leaves_of(entries) {
+        let out = Map.with_capacity<str, looprail.spec.schema.Value>(entries.len())
+        for e in entries {
+            out.insert(e.key.clone(), schema_leaf(e.value))
+        }
+        return .Object(out)
+    }
+    if v is .Array(items) && all_leaves(items) {
+        let out: Vec<looprail.spec.schema.Value> = Vec.with_capacity<looprail.spec.schema.Value>(items.len())
+        for item in items {
+            out.push(schema_leaf(item))
+        }
+        return .List(out)
+    }
     let todo: Vec<Vec<toml.Value>> = []
     let names: Vec<Vec<str>> = []
     let tables: Vec<bool> = []
@@ -141,11 +152,13 @@ pub fn to_schema(v: toml.Value) -> looprail.spec.schema.Value {
     let maps: Vec<Map<str, looprail.spec.schema.Value>> = []
     let keys: Vec<str> = []
     let (kids, ks, table) = children(v.clone())
+    // Each container is made at the size of what it holds, as an empty map
+    // grows to sixteen slots at its first key.
+    lists.push(if table { [] } else { Vec.with_capacity<looprail.spec.schema.Value>(kids.len()) })
+    maps.push(if table { Map.with_capacity<str, looprail.spec.schema.Value>(ks.len()) } else { Map.new<str, looprail.spec.schema.Value>() })
     todo.push(kids)
     names.push(ks)
     tables.push(table)
-    lists.push([])
-    maps.push(Map.new<str, looprail.spec.schema.Value>())
     keys.push("")
     loop {
         let n = todo.len()
@@ -167,11 +180,11 @@ pub fn to_schema(v: toml.Value) -> looprail.spec.schema.Value {
         let key = if tables[n - 1] { names[n - 1].pop() ?? "" } else { "" }
         if child is .Array(_) | .Table(_) {
             let (kids, ks, table) = children(move child)
+            lists.push(if table { [] } else { Vec.with_capacity<looprail.spec.schema.Value>(kids.len()) })
+            maps.push(if table { Map.with_capacity<str, looprail.spec.schema.Value>(ks.len()) } else { Map.new<str, looprail.spec.schema.Value>() })
             todo.push(kids)
             names.push(ks)
             tables.push(table)
-            lists.push([])
-            maps.push(Map.new<str, looprail.spec.schema.Value>())
             keys.push(key)
         } else {
             let leaf = schema_leaf(child)

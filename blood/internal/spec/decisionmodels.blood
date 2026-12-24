@@ -82,16 +82,11 @@ pub fn provider_problem(provider: str) -> str {
     if provider == "" {
         return "is required; use one of $known"
     }
-    let quoted = go_quote(provider)
+    let quoted = looprail.gostd.quote(provider)
     if provider == RENAMED_PROVIDER {
-        return "$quoted is ${go_quote(providers()[0])} since spec 1.1.0 (LRP-0036), as the migration guide to 1.1.0 says; or use one of $known"
+        return "$quoted is ${looprail.gostd.quote(providers()[0])} since spec 1.1.0 (LRP-0036), as the migration guide to 1.1.0 says; or use one of $known"
     }
     "$quoted is not a provider; use one of $known"
-}
-
-/// Tells whether b is a hex digit.
-priv fn url_hex(b: u8) -> bool {
-    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
 /// The URL std.url, a WHATWG reader, reads text as, when text keeps
@@ -110,7 +105,7 @@ fn strict_url(text: str) -> Option<std.url.Url> {
         if b <= ' ' || b == 127 || b == '\\' {
             return .None
         }
-        if b == '%' && !(i + 2 < n && url_hex(text.byte(i + 1)) && url_hex(text.byte(i + 2))) {
+        if b == '%' && !(i + 2 < n && std.text.is_ascii_hexdigit(text.byte(i + 1)) && std.text.is_ascii_hexdigit(text.byte(i + 2))) {
             return .None
         }
     }
@@ -133,7 +128,7 @@ fn strict_url(text: str) -> Option<std.url.Url> {
     let bracket = i < end && text.byte(i) == '['
     if bracket {
         i += 1
-        while i < end && (url_hex(text.byte(i)) || text.byte(i) == ':' || text.byte(i) == '.') {
+        while i < end && (std.text.is_ascii_hexdigit(text.byte(i)) || text.byte(i) == ':' || text.byte(i) == '.') {
             i += 1
         }
         if i == host + 1 || i >= end || text.byte(i) != ']' {
@@ -230,12 +225,12 @@ priv fn Validator.decision_providers(mut v: Validator, f: File) {
         if bad_name(name) {
             v.add(field, RULE_DECISION_PROVIDERS_NAME, model_texts(["a decision provider's name must not be empty or hold \", { or }"]))
         } else if providers().contains(name) {
-            v.add(field, RULE_DECISION_PROVIDERS_NAME, model_texts(["${go_quote(name)} is a preset; give the decision provider another name"]))
+            v.add(field, RULE_DECISION_PROVIDERS_NAME, model_texts(["${looprail.gostd.quote(name)} is a preset; give the decision provider another name"]))
         }
         if p.format == "" {
             v.add("$field.format", RULE_DECISION_PROVIDERS_FORMAT, model_texts(["is required; use one of $formats"]))
         } else if !decision_formats().contains(p.format) {
-            v.add("$field.format", RULE_DECISION_PROVIDERS_FORMAT, model_texts(["${go_quote(p.format)} is not a format; use one of $formats"]))
+            v.add("$field.format", RULE_DECISION_PROVIDERS_FORMAT, model_texts(["${looprail.gostd.quote(p.format)} is not a format; use one of $formats"]))
         }
         if p.endpoint == "" {
             v.add0("$field.endpoint", RULE_DECISION_PROVIDERS_ENDPOINT)

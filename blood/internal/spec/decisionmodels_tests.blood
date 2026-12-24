@@ -367,7 +367,7 @@ test "an endpoint and an issuer keep looprail's own rules of a URL" {
     let bad: Vec<str> = []
     for c in cases {
         if http_url(c.0) != c.1 {
-            bad.push("${go_quote(c.0)}: ${!c.1}, want ${c.1}")
+            bad.push("${looprail.gostd.quote(c.0)}: ${!c.1}, want ${c.1}")
         }
     }
     std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))

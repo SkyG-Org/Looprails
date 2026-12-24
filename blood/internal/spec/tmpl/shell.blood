@@ -202,7 +202,7 @@ priv fn Template.places(t: Template) -> Vec<Place> {
         quote: 0, heredoc: false, nested: false, comment: false, continued: false, escape: false,
         dollar: false, in_word: false, word_at: -1, last_start: 0, last_end: 0, blank_after: false,
     }
-    let out: Vec<Place> = []
+    let out: Vec<Place> = Vec.with_capacity<Place>(t.segments.len())
     let before = ""
     for s in t.segments {
         if s.reference.is_none() {

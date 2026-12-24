@@ -7,13 +7,6 @@
 
 # Each group of function bodies in two or more packages, by its places.
 
-[[function]]
-places = [
-  "bgtask/limits.blood digit",
-  "internal/spec/tmpdirs.blood digit_at",
-]
-debt = "BS-01"
-
 # Two fake servers' readers of a chunk size. Neither test helper may use
 # the other's package, and std reads no hex number.
 [[function]]
@@ -44,7 +37,6 @@ places = [
   "internal/agent/mcp/uritemplate.blood hex_digit",
   "internal/front/ts/tsbuild/json.blood is_hex",
   "internal/mdx/html.blood is_hex",
-  "internal/spec/decisionmodels.blood url_hex",
   "internal/systemone/json.blood is_hex",
 ]
 debt = "BS-01"
@@ -122,13 +114,6 @@ places = [
 ]
 debt = "BS-01"
 
-[[function]]
-places = [
-  "internal/feature/flags.blood lookup_flag",
-  "internal/spec/fields.blood field_table",
-]
-debt = "BS-01"
-
 # The first line of a text. front/model may not use front/live, nor live
 # model, as their Go packages import neither, and std cuts no text at a byte.
 [[function]]
@@ -165,27 +150,6 @@ debt = "BS-01"
 places = [
   "internal/procgroup/procgroup.blood reason",
   "internal/procpty/exec.blood reason",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/spec/rules.blood register",
-  "internal/spec/tmpl/rules.blood register",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/spec/schema/load.blood join",
-  "internal/spec/since.blood place_in",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/spec/value.blood sorted_keys",
-  "internal/systemone/json.blood names",
 ]
 debt = "BS-01"
 

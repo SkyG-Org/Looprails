@@ -366,13 +366,16 @@ fn key_at(s: [u8], at: u64) -> str {
         let .Ok(cst) = parsed else { continue }
         let table: Vec<str> = []
         if cst.sections.len() > 0 {
-            table = names(cst.sections[cst.sections.len() - 1].header_keys)
+            push_names(mut table, cst.sections[cst.sections.len() - 1].header_keys)
         }
         let .Some((parts, header)) = statement_key(s, cut, at) else { return dotted(table) }
         if header {
             return dotted(parts)
         }
-        return dotted(with_parts(table, parts))
+        for p in parts {
+            table.push(p.clone())
+        }
+        return dotted(table)
     }
     ""
 }

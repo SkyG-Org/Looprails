@@ -120,23 +120,6 @@ pub fn is_string(v: toml.Value) -> bool {
     v is .Str(_)
 }
 
-/// Tells whether s equals stop with case folded, as Go's strings.EqualFold
-/// has it: s also folds from U+017F, the long s.
-priv fn folds_to_stop(s: str) -> bool {
-    // looprail.gostd.equal_fold_ascii(s, "stop") gives the same, but spec's import test admits no gostd.
-    let folded = ""
-    for c in s.chars() {
-        if c == 0x17F {
-            folded.push("s")
-        } else if c >= 'A' && c <= 'Z' {
-            std.text.push_scalar(mut folded, c + 32)
-        } else {
-            std.text.push_scalar(mut folded, c)
-        }
-    }
-    folded == "stop"
-}
-
 /// The entry key of the table v, or .None.
 priv fn option_entry(v: toml.Value, key: str) -> Option<toml.Value> {
     let .Table(entries) = v else { return .None }
@@ -175,13 +158,13 @@ pub fn parse_options(kind: str, list: [toml.Value]) -> Vec<HumanOption> fails { 
             fail OptionsError { index: i, msg: "has a blank id" }
         }
         if trimmed != o.id {
-            fail OptionsError { index: i, msg: "has the id ${go_quote(o.id)}, which has spaces around it" }
+            fail OptionsError { index: i, msg: "has the id ${looprail.gostd.quote(o.id)}, which has spaces around it" }
         }
-        if folds_to_stop(o.id) {
-            fail OptionsError { index: i, msg: "has the id ${go_quote(o.id)}, which ends the run when it is answered" }
+        if looprail.gostd.equal_fold_ascii(o.id, "stop") {
+            fail OptionsError { index: i, msg: "has the id ${looprail.gostd.quote(o.id)}, which ends the run when it is answered" }
         }
         if ids.contains(o.id) {
-            fail OptionsError { index: i, msg: "has the id ${go_quote(o.id)}, which is listed twice" }
+            fail OptionsError { index: i, msg: "has the id ${looprail.gostd.quote(o.id)}, which is listed twice" }
         }
         let _ = ids.insert(o.id.clone())
         if o.selected {
@@ -370,7 +353,7 @@ fn Validator.human_input(mut v: Validator, mut f: File, i: u64) {
         return
     }
     if !input_kinds().contains(h.kind) {
-        v.add("$field.kind", RULE_HUMAN_INPUT, say("${go_quote(h.kind)} is not a kind of input; use one of ${join_or(input_kinds())}"))
+        v.add("$field.kind", RULE_HUMAN_INPUT, say("${looprail.gostd.quote(h.kind)} is not a kind of input; use one of ${join_or(input_kinds())}"))
         return
     }
     v.human_options(mut h, base)
@@ -450,7 +433,7 @@ priv fn Validator.human_form(mut v: Validator, mut h: HumanInput, base: str) {
     if parsed is .Err(se) {
         let text = se.text()
         if se.property != "" {
-            let prefix = "property ${go_quote(se.property)}: "
+            let prefix = "property ${looprail.gostd.quote(se.property)}: "
             let msg = if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text.clone() }
             v.add("$field.properties.${looprail.spec.tmpl.quote_name(se.property)}", RULE_HUMAN_FORM, say(msg))
             return

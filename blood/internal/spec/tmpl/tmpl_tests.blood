@@ -332,7 +332,7 @@ test "register adds the rules of rules.go" {
         let registry = looprail.spec.rules.Registry.new()
         register(mut registry)?
         let go = std.sys.Fs.read_text("../looprail/internal/spec/tmpl/rules.go")?
-        let declared: Vec<Def> = []
+        let declared: Vec<looprail.spec.rules.Def> = []
         for line in go.lines() {
             let at = try line.find("rules.New(rules.")
             let .Ok(i) = at else { continue }
@@ -344,7 +344,7 @@ test "register adds the rules of rules.go" {
             let (desc, rest) = go_literal(rest)
             let (format, _) = go_literal(rest)
             let g = if group == "When" { looprail.spec.rules.WHEN } else if group == "Shell" { looprail.spec.rules.SHELL } else { looprail.spec.rules.TEMPLATES }
-            declared.push(Def { group: g, id, desc, format })
+            declared.push(looprail.spec.rules.Def { group: g, id, desc, format })
         }
         let ours = defs()
         assert declared.len() == ours.len()

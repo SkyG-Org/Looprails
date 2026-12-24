@@ -68,7 +68,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `blood lint` refuses a `fails` that a stub never raises. Have the stub fail on an input it cannot take yet, such as an empty reference.
 - `blood lint` refuses `let _ = try f()`: write `let _ = (try f()).is_ok()`, or use the result. It also flags `Vec.remove(0)` in a loop, where `v.slice(1, v.len())` passes.
 - `blood lint` refuses a discarded `try` and a `catch` arm that gives `()`. To drop a failure as Go does, return a `bool` that says whether it worked, and `let _ =` it.
-- `unicode.IsSpace` has no equal in std: `trim` trims ASCII white space alone, and `split_whitespace` may too. `internal/text` and `internal/spec` hold ports of it.
+- `std.text.is_whitespace` is Go's `unicode.IsSpace`, but `trim` trims ASCII white space alone, and `split_whitespace` may too: `looprail.gostd.trim_space` and `fields` trim and split as Go does.
 - `std.text.is_alphabetic` is not Go's `unicode.IsLetter`: it adds `Nl` and `Other_Alphabetic`. `internal/procpty` holds Go's letters and digits as a table.
 - Go strings hold any bytes and a Blood `str` only UTF-8. Keep bytes that may not be text, such as a line a backspace cut, in a `Vec<u8>`, and turn each byte that is no character into U+FFFD, as Go's `range` does, where it becomes text.
 - `std.sys.cwd` needs `std.sys.FsSys`, which `std.sys.Host` does not provide. `internal/procgroup` ports Go's `os.Getwd` on `Fs` and `Env`.

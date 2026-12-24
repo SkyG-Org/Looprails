@@ -75,10 +75,21 @@ fn Validator.state(mut v: Validator, mut f: File) {
 
 /// Resolves state.<name> to the entry's declaration.
 fn Validator.state_ref(v: Validator, f: File, p: [str]) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    v.state_ref_as(f, p, true)?
+}
+
+/// state_ref, which copies the declaration only when want is set.
+fn Validator.state_ref_as(v: Validator, f: File, p: [str], want: bool) -> Option<Declaration> fails { looprail.spec.rules.Error } {
     if p.len() != 2 {
         fail RULE_STATE_FORM.err([])
     }
-    if f.state_decl(p[1]) is .Some(d) {
+    if !want {
+        for s in f.state {
+            if s.name == p[1] {
+                return .None
+            }
+        }
+    } else if f.state_decl(p[1]) is .Some(d) {
         return .Some(d)
     }
     let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
@@ -143,7 +154,7 @@ pub fn File.change_state(f: File, cur: looprail.spec.schema.Value, op: str, name
             fail StateError { text: "state $name is ${describe_type(d)}, and only a list takes append" }
         }
         let .List(entries) = given else {
-            fail StateError { text: "state $name: append takes a list of the entries to add, not ${looprail.spec.schema.json_text(given)}" }
+            fail StateError { text: "state $name: append takes a list of the entries to add, not ${shown(given)}" }
         }
         let joined: Vec<looprail.spec.schema.Value> = if cur is .List(was) { was.clone() } else { [] }
         for e in entries {
@@ -498,4 +509,17 @@ fn StateValue.has_empty(s: StateValue) -> bool {
     let schema = decl_schema(s.decl)
     let .Some(v) = schema.empty() else { return false }
     (try schema.check(v)).is_ok()
+}
+
+/// A value as Go's show writes it in a message: a string as strconv.Quote
+/// quotes it, null as null, and anything else as json.Marshal writes it,
+/// which escapes <, > and & where spec/schema's writer leaves them. Those
+/// three are found only inside strings of JSON's text, so escaping them in
+/// the whole text escapes them where json.Marshal does.
+priv fn shown(v: looprail.spec.schema.Value) -> str {
+    match v {
+        .Str(s) => looprail.gostd.quote(s),
+        .Null => "null",
+        _ => looprail.spec.schema.json_text(v).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"),
+    }
 }

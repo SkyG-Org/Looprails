@@ -371,6 +371,9 @@ test "a change of the state is checked against its declaration" {
         let one = finding("a.go", "bad")
         let only_file = Map.new<str, looprail.spec.schema.Value>()
         only_file.insert("file", .Str("a.go"))
+        let html = Map.new<str, looprail.spec.schema.Value>()
+        html.insert("b", .Str("<&>"))
+        html.insert("a", .Float(1e21))
         // The name, the value the entry holds, the change, the entry, the
         // value given, and the value it leaves or the error it gives.
         let cases: Vec<(str, looprail.spec.schema.Value, str, str, looprail.spec.schema.Value, str, str)> = [
@@ -384,6 +387,9 @@ test "a change of the state is checked against its declaration" {
             ("append a bad entry", .List([]), STATE_APPEND, "errors", .List([.Str("x")]), "", "state errors is an array: [0]: \"x\" is not an object"),
             ("not declared", .Null, STATE_SET, "nope", .Str("x"), "", "state nope is not declared; the looprail declares errors, passes, mode, seen"),
             ("append no list", .List([]), STATE_APPEND, "errors", .Str("x"), "", "state errors: append takes a list of the entries to add, not \"x\""),
+            ("append a string that Go quotes", .List([]), STATE_APPEND, "errors", .Str("a\u{1}\u{7f}é"), "", "state errors: append takes a list of the entries to add, not \"a\\x01\\x7fé\""),
+            ("append an object", .List([]), STATE_APPEND, "errors", .Object(html), "", "state errors: append takes a list of the entries to add, not {\"a\":1e+21,\"b\":\"\\u003c\\u0026\\u003e\"}"),
+            ("append null", .List([]), STATE_APPEND, "errors", .Null, "", "state errors: append takes a list of the entries to add, not null"),
             ("no such change", .List([]), "put", "errors", .List([]), "", "\"put\" is not a change of state; use set or append"),
         ]
         for c in cases {

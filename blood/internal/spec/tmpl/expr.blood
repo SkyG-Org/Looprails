@@ -85,7 +85,8 @@ priv fn Parser.unexpected(p: Parser) -> looprail.spec.rules.Error {
 
 /// Parses the inside of a {{ }} block.
 pub fn parse_expr(s: str) -> Expr fails { looprail.spec.rules.Error } {
-    let p = Parser { s: s.clone(), i: 0, nodes: [] }
+    // Most expressions are one reference: one node, and room for no more.
+    let p = Parser { s: s.clone(), i: 0, nodes: Vec.with_capacity<Node>(1) }
     let root = parse_or(mut p)?
     p.space()
     if p.i < p.s.len() {

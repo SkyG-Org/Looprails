@@ -149,10 +149,7 @@ pub fn place_tables() -> Vec<(str, str)> {
 
 /// The place of key in table: table.key, or key at the top level.
 pub fn place_in(table: str, key: str) -> str {
-    if table == "" {
-        return key.clone()
-    }
-    "$table.$key"
+    looprail.spec.schema.join(table, key)
 }
 
 /// The table the fields of a place's value are keyed under, or "" when they

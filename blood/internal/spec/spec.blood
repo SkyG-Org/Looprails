@@ -103,7 +103,12 @@ pub fn kind_fields(kind: str) -> Option<Vec<str>> {
 
 /// Whether kind is a kind of step, as kind_fields knows it.
 pub fn is_kind(kind: str) -> bool {
-    kind_fields(kind).is_some()
+    // A match, where kind_fields would build the fields of the kind.
+    match kind {
+        "shell" | "shell-gate" | "agent" | "agent-gate" | "decision-model" | "human" => true,
+        "api" | "mcp" | "looprail" | "wait" | "script" | "script-gate" => true,
+        _ => false,
+    }
 }
 
 /// Tells whether a step of kind passes or rejects, and so has accepted: a

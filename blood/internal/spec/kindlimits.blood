@@ -67,10 +67,10 @@ pub fn parse_kind_limit(arg: str) -> (str, i64) fails { LimitError } {
     let key = arg[..eq].clone()
     let value = arg[eq + 1..].clone()
     if !kind_limit_keys().contains(key) {
-        fail LimitError { message: "--kind-limit $arg: ${go_quote(key)} is not a kind limit; use one of ${std.text.join(kind_limit_keys(), ", ")}" }
+        fail LimitError { message: "--kind-limit $arg: ${looprail.gostd.quote(key)} is not a kind limit; use one of ${std.text.join(kind_limit_keys(), ", ")}" }
     }
     let .Some(n) = count_of(value) else {
-        fail LimitError { message: "--kind-limit $arg: ${go_quote(value)} is not a whole number of at least 1" }
+        fail LimitError { message: "--kind-limit $arg: ${looprail.gostd.quote(value)} is not a whole number of at least 1" }
     }
     (key, n)
 }

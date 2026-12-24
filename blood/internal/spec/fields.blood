@@ -297,11 +297,12 @@ pub fn field_tables() -> Vec<TableDef> {
     ]
 }
 
-/// The table of the name, or .None.
+/// The table of the name, or .None. It builds the whole table: a walk that
+/// looks up many fields uses a FieldIndex, which builds it once.
 pub fn field_table(name: str) -> Option<TableDef> {
-    for t in field_tables() {
+    for t in move field_tables() {
         if t.name == name {
-            return .Some(t.clone())
+            return .Some(t)
         }
     }
     .None

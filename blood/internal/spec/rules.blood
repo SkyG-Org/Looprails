@@ -492,9 +492,11 @@ pub fn defs() -> Vec<RuleDef> {
 /// fails as Go's rules.New panics, when the registry holds a rule of the same
 /// id.
 pub fn register(mut registry: looprail.spec.rules.Registry) fails { looprail.spec.rules.Invalid } {
+    let each: Vec<looprail.spec.rules.Def> = []
     for d in defs() {
-        let _ = looprail.spec.rules.new(mut registry, d.group, d.id, d.desc, d.format)?
+        each.push(looprail.spec.rules.Def { group: d.group.clone(), id: d.id.clone(), desc: d.desc.clone(), format: d.format.clone() })
     }
+    looprail.spec.rules.new_each(mut registry, each)?
 }
 
 /// The error at field that the rule builds from args, Go's at.

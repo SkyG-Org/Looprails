@@ -27,7 +27,7 @@ pub fn Declaration.check(mut d: Declaration, field: str) -> Vec<FieldError> {
         d.schema = .Some(empty_schema())
         return [at0("$field.schema", RULE_SCHEMA_REQUIRED)]
     }
-    let (s, problems) = looprail.spec.schema.parse(to_schema(written))
+    let (s, problems) = looprail.spec.schema.parse_owned(to_schema(written))
     if !problems.is_empty() {
         d.schema = .Some(s ?? empty_schema())
         let errs: Vec<FieldError> = []
@@ -42,13 +42,19 @@ pub fn Declaration.check(mut d: Declaration, field: str) -> Vec<FieldError> {
         return errs
     }
     let schema = s ?? empty_schema()
-    d.schema = .Some(schema.clone())
+    // The default is checked before the schema moves into d, so the schema
+    // is never copied.
+    let bad: Option<str> = .None
     if d.default is .Some(given) {
         let checked = try schema.check(to_schema(given))
         if checked is .Err(e) {
-            let args: Vec<looprail.spec.rules.Arg> = [.Error(e.text())]
-            return [at("$field.default", RULE_DEFAULT, args)]
+            bad = .Some(e.text())
         }
+    }
+    d.schema = .Some(schema)
+    if bad is .Some(text) {
+        let args: Vec<looprail.spec.rules.Arg> = [.Error(text.clone())]
+        return [at("$field.default", RULE_DEFAULT, args)]
     }
     []
 }

@@ -33,13 +33,19 @@ pub fn env_refs(templates: [looprail.spec.tmpl.Template]) -> Vec<str> {
 /// The declaration of an env reference, whose parts are p: a string, where
 /// sc lets one be, Go's envRef. refs.blood and mcpservers.blood call it.
 pub fn env_ref(sc: Scope, p: [str]) -> Declaration fails { looprail.spec.rules.Error } {
+    env_ref_as(sc, p, true)?
+}
+
+/// env_ref, which builds the declaration only when want is set, and else
+/// gives an empty one.
+fn env_ref_as(sc: Scope, p: [str], want: bool) -> Declaration fails { looprail.spec.rules.Error } {
     if !sc.env {
         fail RULE_ENV_PLACE.err([])
     }
     if p.len() != 2 || !env_name(p[1]) {
         fail RULE_ENV_FORM.err([])
     }
-    type_decl("string")
+    if want { type_decl("string") } else { Declaration {} }
 }
 
 /// Checks the request of step i: an api step's method, and how an mcp step

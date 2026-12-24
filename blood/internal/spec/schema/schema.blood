@@ -97,13 +97,19 @@ pub struct Property {
 /// schema is None when the top is not a table. A schema with problems must
 /// not be used.
 pub fn parse(v: Value) -> (Option<Schema>, Vec<Problem>) {
+    parse_owned(v.clone())
+}
+
+/// parse of a value the caller gives up, whose table becomes the schema's
+/// own rather than a copy of it.
+pub fn parse_owned(move v: Value) -> (Option<Schema>, Vec<Problem>) {
     let w = Walker { problems: [] }
     walk_schema(mut w, v, "", true)
     let problems = std.mem.take(mut w.problems)
-    if v is .Object(t) {
-        return (.Some(Schema { table: t.clone(), boolean: .None }), problems)
+    match move v {
+        .Object(t) => (.Some(Schema { table: t, boolean: .None }), problems),
+        _ => (.None, problems),
     }
-    (.None, problems)
 }
 
 /// Copies a decoded value, such as a schema table an event carries, with each

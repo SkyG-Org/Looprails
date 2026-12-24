@@ -48,7 +48,7 @@ fn Validator.named_agents(mut v: Validator, mut f: File) {
         if a.lifetime == "" {
             v.add("$field.lifetime", RULE_AGENTS_LIFETIME, agent_texts(["is required; use step, item or run"]))
         } else if !lifetimes().contains(a.lifetime) {
-            v.add("$field.lifetime", RULE_AGENTS_LIFETIME, agent_texts(["${go_quote(a.lifetime)} is not a lifetime; use step, item or run"]))
+            v.add("$field.lifetime", RULE_AGENTS_LIFETIME, agent_texts(["${looprail.gostd.quote(a.lifetime)} is not a lifetime; use step, item or run"]))
         }
         if a.llm.is_empty() {
             v.add0("$field.llm", RULE_AGENTS_LLM_EMPTY)

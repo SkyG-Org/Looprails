@@ -132,7 +132,7 @@ test "a human step's options reference a list" {
             let text = "$HUMAN_TOP$list${pick}input = { kind = \"multi_choice\", options = \"${c.0}\" }\n"
             let got = errors_text(parse_at(text, dir, false))
             if !got.contains(c.1) {
-                wrong.push("${c.0}: ${go_quote(got)}, want ${go_quote(c.1)}")
+                wrong.push("${c.0}: ${looprail.gostd.quote(got)}, want ${looprail.gostd.quote(c.1)}")
             }
         }
         std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))

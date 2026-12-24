@@ -46,7 +46,7 @@ priv fn go_check(runtime: str, name: str, text: str) -> Vec<str> {
             return a.3.clone()
         }
     }
-    ["no Go answer for $runtime $name ${go_quote(text)}"]
+    ["no Go answer for $runtime $name ${looprail.gostd.quote(text)}"]
 }
 
 /// looprail.scriptworker.Check, answered as Go's checks answer. Every test
@@ -131,7 +131,7 @@ priv fn script_only(name: str, errs: [FieldError], rule: str, field: str, want: 
     }
     for e in errs {
         if e.rule != rule || e.field != field || !e.text().contains(want) {
-            return "$name: error ${e.text()} (${e.rule}), want only $rule at $field holding ${go_quote(want)}"
+            return "$name: error ${e.text()} (${e.rule}), want only $rule at $field holding ${looprail.gostd.quote(want)}"
         }
     }
     ""
@@ -503,7 +503,7 @@ test "only a script-gate's rejection takes its on_fail" {
     let wrong: Vec<str> = []
     for c in cases {
         if takes_on_fail(c.0, c.1) != c.2 {
-            wrong.push("takes_on_fail(${c.0}, ${go_quote(c.1)}) is ${!c.2}, want ${c.2}")
+            wrong.push("takes_on_fail(${c.0}, ${looprail.gostd.quote(c.1)}) is ${!c.2}, want ${c.2}")
         }
     }
     std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
@@ -558,7 +558,7 @@ test "a script file that is no regular file breaks script-source" {
             let continued = script_load(text, Source { path: "x.toml", dir: dir.clone(), continuing: true })
             let unread = if continued is .Ok(f) { f.steps[0].unread_script.clone() } else { "" }
             if !unread.contains(std.path.join(dir, file)) {
-                wrong.push("$file, continued: kept ${go_quote(unread)}, want why it was not read")
+                wrong.push("$file, continued: kept ${looprail.gostd.quote(unread)}, want why it was not read")
             }
         }
         std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))

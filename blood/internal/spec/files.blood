@@ -17,6 +17,10 @@ namespace looprail.spec
 //   same key in both, though not the same file.
 // - A read that fails says why as std.sys's message does, where Go's
 //   *PathError writes the C library's in lower case.
+// - Files reads a file only when it is a regular file of at most
+//   MAX_RUN_BYTES, by std.sys.Fs.read_regular_bounded: a FIFO, a device, a
+//   folder or a file too big breaks file-read at once, where Go's
+//   os.ReadFile waits on a FIFO for a writer and reads any size.
 // - Go also keeps each decoded file in a package-level memo, by the hash of
 //   its text, so a file loaded again unchanged decodes once. Blood has no
 //   package variable: each load decodes its text, which gives the same File.
@@ -49,15 +53,22 @@ pub fn Files.load(mut fs: Files, path: str) -> File needs { std.sys.Fs, looprail
 }
 
 /// The bytes of the file at path, read once: a later call gives the bytes
-/// the first read.
+/// the first read. It reads only a regular file of at most MAX_RUN_BYTES,
+/// as each looprail a file runs is read, so a FIFO, a device, a folder or a
+/// file too big fails at once.
 pub fn Files.read_file(mut fs: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    fs.read_bounded(path)?
+    fs.data.get_cloned(std.path.normalize(path)) ?? []
+}
+
+/// Reads the file at path into fs, once, as Files.read_file does.
+fn Files.read_bounded(mut fs: Files, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let key = std.path.normalize(path)
-    if fs.data.get_view(key) is .Some(data) {
-        return data.to_owned()
+    if fs.data.contains(key) {
+        return
     }
-    let data = std.sys.Fs.read(path)?
-    fs.data.insert(key, data.clone())
-    data
+    let b = std.sys.Fs.read_regular_bounded(path, MAX_RUN_BYTES)?
+    fs.data.insert(key, std.bytes.Bytes.into_vec(move b))
 }
 
 /// Loads the file at path for a looprail that passes it inherited, Go's
@@ -68,12 +79,14 @@ pub fn Files.load_with(mut fs: Files, path: str, inherited: InheritedNames) -> F
     let data = match read {
         .Ok(d) => d,
         .Err(e) => {
-            let args: Vec<looprail.spec.rules.Arg> = [.Error(io_text("open", path, e))]
+            // Go's os.ReadFile opens a folder, and fails as it reads it.
+            let op = if e.kind is .IsDir { "read" } else { "open" }
+            let args: Vec<looprail.spec.rules.Arg> = [.Error(io_text(op, path, e))]
             fail Errors { items: [at("", RULE_FILE_READ, args)] }
         }
     }
-    let json = is_json_ext(go_ext(path))
-    let source = Source { path: path.clone(), dir: go_dir(path), json }
+    let json = is_json_ext(looprail.gostd.ext(path))
+    let source = Source { path: path.clone(), dir: looprail.gostd.dir_of(path), json }
     let options = fs.options.clone()
     parse_in(data, source, inherited, options)?
 }
@@ -90,31 +103,3 @@ priv fn is_json_ext(ext: str) -> bool {
     std.text.lower(ext).replace("\u{17F}", "s") == ".json"
 }
 
-/// The extension of the last element of path, from its last dot, or "",
-/// Go's filepath.Ext.
-pub fn go_ext(path: str) -> str {
-    let i = path.len()
-    while i > 0 {
-        let b = path.byte(i - 1)
-        if b == '/' {
-            return ""
-        }
-        if b == '.' {
-            let tail: view str = path[i - 1..]
-            return tail.to_owned()
-        }
-        i -= 1
-    }
-    ""
-}
-
-/// All of path but its last element, cleaned by std.path.normalize, Go's
-/// filepath.Dir: "." for a path with no folder.
-pub fn go_dir(path: str) -> str {
-    let i = path.len()
-    while i > 0 && path.byte(i - 1) != '/' {
-        i -= 1
-    }
-    let head: view str = path[..i]
-    std.path.normalize(head.to_owned())
-}

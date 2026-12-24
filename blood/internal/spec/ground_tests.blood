@@ -1109,7 +1109,7 @@ priv fn answer(input: std.json.Value, root: str, i: u64, go: std.json.Value) -> 
         if files is .Object { keys, values } {
             for j in 0..keys.len() {
                 let path = std.path.join(dir, keys.get(j))
-                std.sys.Fs.make_dir_all(go_dir(path))?
+                std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))?
                 std.sys.write_text(path, values.get(j).as_str() ?? "")?
             }
         }
@@ -1138,7 +1138,7 @@ priv fn load_case(input: std.json.Value, dir: str) -> Result<File, Errors> needs
         let path = std.path.join(dir, rel)
         let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
         let text = member_text(input, "text")
-        let parsed = try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: go_dir(path), json })
+        let parsed = try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: looprail.gostd.dir_of(path), json })
         let f = match parsed {
             .Ok(f) => f,
             .Err(e) => return .Err(e),
@@ -1160,7 +1160,7 @@ priv fn load_case(input: std.json.Value, dir: str) -> Result<File, Errors> needs
     }
     // Go loads the looprails a repo case runs from the repo's root made
     // absolute, so its messages name them by their absolute paths.
-    let ran = try files.load_runs(mut f, go_join(resolved(".."), member_text(input, "base")))
+    let ran = try files.load_runs(mut f, looprail.gostd.join(resolved(".."), member_text(input, "base")))
     match ran {
         .Ok(_) => .Ok(f),
         .Err(e) => .Err(e),
@@ -1195,7 +1195,7 @@ priv fn dump_check_answers(input: std.json.Value, dir: str, go: std.json.Value) 
     let options = Options.standard()
     let decoded = try decode(std.bytes.of_str(member_text(input, "text")), json, options)
     let .Ok(d) = decoded else { return out }
-    let f = File { dir: go_dir(path) }
+    let f = File { dir: looprail.gostd.dir_of(path) }
     let built: Vec<FieldError> = []
     f.build(d.doc.value, mut built)
     for s in f.steps {
@@ -1203,7 +1203,7 @@ priv fn dump_check_answers(input: std.json.Value, dir: str, go: std.json.Value) 
             continue
         }
         let (field, text) = if s.script_file != "" {
-            let at = if s.script_file.starts_with("/") { s.script_file.clone() } else { go_join(f.dir, s.script_file) }
+            let at = if s.script_file.starts_with("/") { s.script_file.clone() } else { looprail.gostd.join(f.dir, s.script_file) }
             let read = try std.sys.Fs.read(at)
             let text = if read is .Ok(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
             ("${s.field}.file", text)

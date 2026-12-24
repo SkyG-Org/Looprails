@@ -108,10 +108,10 @@ pub fn WaitAPI.decode(v: toml.Value) -> WaitAPI {
             match x {
                 .Str(s) => {
                     match parse_duration(s) {
-                        .None => { a.problem(k, .Some(RULE_WAIT_API_POLL), "${go_quote(s)} is not a duration such as \"30s\"") }
+                        .None => { a.problem(k, .Some(RULE_WAIT_API_POLL), "${looprail.gostd.quote(s)} is not a duration such as \"30s\"") }
                         .Some(d) => {
                             if d < MIN_POLL {
-                                a.problem(k, .Some(RULE_WAIT_API_POLL), "${go_quote(s)} is under 1s")
+                                a.problem(k, .Some(RULE_WAIT_API_POLL), "${looprail.gostd.quote(s)} is under 1s")
                             } else {
                                 a.poll = s.clone()
                             }
@@ -140,7 +140,7 @@ pub fn WaitAPI.decode(v: toml.Value) -> WaitAPI {
         } else if k == "fail" {
             a.fail = .Some(a.decode_test(k, x))
         } else {
-            a.problem(looprail.spec.tmpl.quote_name(k), .None, "${go_quote(k)} is not a field of until.api; use ${join_or(wait_api_keys())}")
+            a.problem(looprail.spec.tmpl.quote_name(k), .None, "${looprail.gostd.quote(k)} is not a field of until.api; use ${join_or(wait_api_keys())}")
         }
     }
     let waits = a.wait_status.clone() ?? []
@@ -249,7 +249,7 @@ priv fn WaitAPI.decode_test(mut a: WaitAPI, key: str, x: toml.Value) -> WaitTest
             }
             t.in = .Some(values)
         } else {
-            a.problem(at, .Some(RULE_WAIT_API_TEST), "${go_quote(k)} is not a field of a test; use ${join_or(wait_test_keys())}")
+            a.problem(at, .Some(RULE_WAIT_API_TEST), "${looprail.gostd.quote(k)} is not a field of a test; use ${join_or(wait_test_keys())}")
         }
     }
     let has_json = t.set.contains("json")

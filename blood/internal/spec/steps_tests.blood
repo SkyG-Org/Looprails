@@ -25,7 +25,7 @@ fn write_test_dir(dir: str, files: [(str, str)]) needs { std.sys.Fs } fails { st
     }
     for f in all {
         let path = std.path.join(dir, f.0)
-        std.sys.Fs.make_dir_all(go_dir(path))?
+        std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))?
         std.sys.write_text(path, f.1)?
     }
 }

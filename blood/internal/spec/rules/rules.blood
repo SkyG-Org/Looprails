@@ -83,6 +83,24 @@ pub fn new(mut registry: Registry, group: Group, id: str, desc: str, format: str
     rule
 }
 
+/// A rule as a package declares it, before a registry holds it: what new
+/// takes.
+pub struct Def {
+    pub group: Group
+    pub id: str
+    pub desc: str
+    pub format: str
+}
+
+/// Registers each rule of defs, in their order, as a package's rules.go
+/// declares them. It fails as Go's rules.New panics, at the first that new
+/// refuses, such as one whose id the registry holds.
+pub fn new_each(mut registry: Registry, defs: [Def]) fails { Invalid } {
+    for d in defs {
+        let _ = new(mut registry, d.group, d.id, d.desc, d.format)?
+    }
+}
+
 /// Every rule, sorted by id.
 pub fn all(registry: Registry) -> Vec<Rule> {
     let rules = registry.by_id.values()

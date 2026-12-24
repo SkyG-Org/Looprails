@@ -34,10 +34,11 @@ pub fn parse_duration(s: str) -> Option<i64> {
 /// breaks wait-timeout with the same messages (LRP-0041).
 fn Validator.attempts(mut v: Validator, mut f: File, i: u64) {
     // Guarded before the step is copied, as most steps have none of it.
-    if !kind_optional(f.steps[i].kind).contains("retries") {
+    if !kind_optional_field(f.steps[i].kind, "retries") {
         return
     }
-    let s = f.steps[i].clone()
+    // The step is read in place: these checks change nothing of it.
+    let s = f.steps[i]
     let wait = s.kind == KIND_WAIT
     if s.timeout != "" && parse_duration(s.timeout).is_none() {
         let args: Vec<looprail.spec.rules.Arg> = [.Text(s.timeout.clone())]

@@ -309,22 +309,31 @@ const NULL_MSG: str = "a value is never null; leave the property out of required
 
 /// Checks a `type`: a type name, or a list of different ones.
 fn type_keyword(mut w: Walker, v: Value, kp: str) {
-    let names: Vec<Value> = if v is .List(items) { items.clone() } else { [v.clone()] }
-    if names.is_empty() {
-        add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
-        return
-    }
+    // The names are read where v holds them, never copied out first.
     let seen: Vec<str> = []
-    for n in names {
-        let .Str(name) = n else {
+    match v {
+        .List(items) => {
+            if items.is_empty() {
+                add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
+                return
+            }
+            for n in items {
+                let .Str(name) = n else {
+                    add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
+                    return
+                }
+                if seen.contains(name) {
+                    add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
+                    return
+                }
+                seen.push(name.clone())
+            }
+        }
+        .Str(name) => seen.push(name.clone()),
+        _ => {
             add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
             return
         }
-        if seen.contains(name) {
-            add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
-            return
-        }
-        seen.push(name.clone())
     }
     for name in seen {
         if name == "null" {

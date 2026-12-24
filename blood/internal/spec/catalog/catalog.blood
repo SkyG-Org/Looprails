@@ -96,17 +96,11 @@ pub fn load_all(path: str, base: str) -> looprail.spec.File needs { std.sys.Fs, 
 
 /// load_all reading through files, which a command shares across the
 /// looprails it loads together, so a file several of them run is read once.
-/// The file itself is read only when it is a regular file of at most
-/// spec's MAX_RUN_BYTES, as the looprails it runs are, so a FIFO or a file
-/// too big breaks file-read at once.
+/// Files reads the file itself only when it is a regular file of at most
+/// spec's MAX_RUN_BYTES, as it does the looprails it runs, so a FIFO or a
+/// file too big breaks file-read at once.
 pub fn load_all_in(mut files: looprail.spec.Files, path: str, base: str) -> looprail.spec.File needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
-    let read = try std.sys.Fs.read_regular_bounded(path, looprail.spec.MAX_RUN_BYTES)
-    let data = match move read {
-        .Ok(b) => std.bytes.Bytes.into_vec(move b),
-        .Err(e) => fail looprail.spec.Errors { items: [looprail.spec.FieldError { msg: looprail.spec.io_text("open", path, e), rule: "file-read" }] },
-    }
-    let source = looprail.spec.Source { path: path.clone(), dir: looprail.spec.go_dir(path), json: is_json(path) }
-    let f = looprail.spec.parse_with(data, source, files.options)?
+    let f = files.load(path)?
     files.load_runs(mut f, base)?
     f
 }

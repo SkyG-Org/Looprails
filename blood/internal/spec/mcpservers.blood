@@ -154,7 +154,7 @@ pub fn MCPServer.decode(v: toml.Value) -> MCPServer {
             s.auth = .Some(MCPAuth {})
             s.decode_auth(e.value)
         } else {
-            s.problem(looprail.spec.tmpl.quote_name(k), RULE_MCP_SERVERS_TABLE, "${go_quote(k)} is not a field of a server; use ${join_or(mcp_server_keys())}")
+            s.problem(looprail.spec.tmpl.quote_name(k), RULE_MCP_SERVERS_TABLE, "${looprail.gostd.quote(k)} is not a field of a server; use ${join_or(mcp_server_keys())}")
         }
     }
     s
@@ -180,7 +180,7 @@ priv fn MCPServer.decode_headers(mut s: MCPServer, x: toml.Value) {
 /// shownString.
 priv fn server_shown(v: toml.Value) -> str {
     if v is .Str(text) {
-        return go_quote(text)
+        return looprail.gostd.quote(text)
     }
     value_type(v)
 }
@@ -213,7 +213,7 @@ priv fn MCPServer.decode_auth(mut s: MCPServer, x: toml.Value) {
         } else if k == "client" {
             a.client = .Some(s.decode_client(at, e.value))
         } else {
-            s.problem(at, RULE_MCP_SERVERS_AUTH, "${go_quote(k)} is not a field of auth; use ${join_or(mcp_auth_keys())}")
+            s.problem(at, RULE_MCP_SERVERS_AUTH, "${looprail.gostd.quote(k)} is not a field of auth; use ${join_or(mcp_auth_keys())}")
         }
     }
     s.auth = .Some(a)
@@ -278,7 +278,7 @@ priv fn MCPServer.decode_client(mut s: MCPServer, at: str, x: toml.Value) -> MCP
             }
             c.issuer = text
         } else {
-            s.problem(field, RULE_MCP_SERVERS_AUTH, "${go_quote(k)} is not a field of client; use ${join_or(mcp_client_keys())}")
+            s.problem(field, RULE_MCP_SERVERS_AUTH, "${looprail.gostd.quote(k)} is not a field of client; use ${join_or(mcp_client_keys())}")
         }
     }
     c
@@ -288,7 +288,7 @@ priv fn MCPServer.decode_client(mut s: MCPServer, at: str, x: toml.Value) -> MCP
 /// and neither a query nor a fragment. strict_url reads it, and the message
 /// shows it as url_shown does.
 fn issuer_problem(s: str) -> str {
-    let shown = go_quote(url_shown(s))
+    let shown = looprail.gostd.quote(url_shown(s))
     let .Some(u) = strict_url(s) else { return "$shown is not an https URL with a host" }
     if u.scheme != "https" || u.host == "" {
         return "$shown is not an https URL with a host"
@@ -442,7 +442,7 @@ fn Validator.step_server(mut v: Validator, mut f: File, i: u64) {
         return
     }
     if !f.mcp_servers.contains(s.server) {
-        v.add("${s.field}.server", RULE_MCP_STEP_SERVER, server_texts(["no server is named ${go_quote(s.server)}; name an [mcp-servers.<name>] of the file"]))
+        v.add("${s.field}.server", RULE_MCP_STEP_SERVER, server_texts(["no server is named ${looprail.gostd.quote(s.server)}; name an [mcp-servers.<name>] of the file"]))
     }
     if s.headers.is_some() {
         v.add("${s.field}.headers", RULE_MCP_STEP_SERVER, server_texts(["headers go on the server the step names, not on the step"]))

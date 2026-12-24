@@ -72,22 +72,21 @@ pub fn Doc.position(d: Doc, path: [str]) -> Option<Pos> {
 /// document of many unknown keys takes time in proportion to its keys.
 pub fn Doc.unknown(d: Doc, known: |[str]| -> bool) -> Vec<Key> {
     let out: Vec<Key> = []
-    let refused: Set<Vec<str>> = Set.new()
+    // The paths refused so far, each by its index in out, looked up by the
+    // parts of a path in place, so no prefix of a key's path is copied.
+    let refused: Map<Vec<str>, u64> = Map.new()
     for k in d.keys.view_of() {
         if known(k.path) {
             continue
         }
-        let prefix: Vec<str> = []
-        let under = refused.contains(prefix)
-        for part in k.path.view_of() {
-            if under {
-                break
+        let parts = k.path.view_of()
+        let under = for n in 0..parts.len() + 1 {
+            if refused.index_of_slice_opt(parts[0..n]).is_some() {
+                break true
             }
-            prefix.push(part.clone())
-            under = refused.contains(prefix)
-        }
+        } else { false }
         if !under {
-            let _ = refused.insert(k.path.clone())
+            refused.insert(k.path.clone(), out.len())
             out.push(k.clone())
         }
     }
@@ -163,39 +162,56 @@ fn Lines.pos(l: Lines, s: [u8], at: u64) -> Pos {
     Pos { line: lo + 1, col }
 }
 
-fn names(segs: [toml.KeySegment]) -> Vec<str> {
-    let out: Vec<str> = []
+/// Pushes the name of each segment onto path.
+fn push_names(mut path: Vec<str>, segs: [toml.KeySegment]) {
     for s in segs {
-        out.push(s.name.clone())
+        path.push(s.name.clone())
     }
-    out
 }
 
-fn with_parts(base: [str], more: [str]) -> Vec<str> {
-    let out = base.to_vec()
-    for p in more {
-        out.push(p.clone())
+/// How many keys value_keys finds inside v, so the list of keys is made at
+/// its size.
+fn count_value_keys(v: toml.CstValue) -> u64 {
+    match v {
+        .Scalar { .. } => 0,
+        .Array { arr } => {
+            let n: u64 = 0
+            for item in arr.items.view_of() {
+                n += count_value_keys(item.value)
+            }
+            n
+        }
+        .InlineTable { table } => {
+            let n: u64 = 0
+            for e in table.entries.view_of() {
+                n += 1 + count_value_keys(e.value)
+            }
+            n
+        }
     }
-    out
 }
 
 /// The keys inside a value: those of its inline tables, at any depth, and
-/// of the inline tables in its arrays. Blood's parser nests values at most
-/// 64 deep, so this recursion is bounded.
-fn value_keys(v: toml.CstValue, base: [str], s: [u8], lines: Lines, mut out: Vec<Key>) {
+/// of the inline tables in its arrays. path is the path of the value's key,
+/// which each key inside it extends and gives back as it was, so one list
+/// of parts serves the whole walk and each key copies it once. Blood's
+/// parser nests values at most 64 deep, so this recursion is bounded.
+fn value_keys(v: toml.CstValue, mut path: Vec<str>, s: [u8], lines: Lines, mut out: Vec<Key>) {
     match v {
         .Scalar { .. } => {}
         .Array { arr } => {
             for item in arr.items.view_of() {
-                value_keys(item.value, base, s, lines, mut out)
+                value_keys(item.value, mut path, s, lines, mut out)
             }
         }
         .InlineTable { table } => {
             for e in table.entries.view_of() {
-                let path = with_parts(base, names(e.keys))
+                let base = path.len()
+                push_names(mut path, e.keys)
                 let at = if e.keys.is_empty() { e.key_span.start } else { e.keys[e.keys.len() - 1].span.start }
                 out.push(Key { path: path.clone(), pos: lines.pos(s, at), header: false })
-                value_keys(e.value, path, s, lines, mut out)
+                value_keys(e.value, mut path, s, lines, mut out)
+                path.truncate(base)
             }
         }
     }
@@ -210,19 +226,32 @@ pub fn parse(data: [u8]) -> Doc fails { SyntaxError } {
         toml.Error { line, col, offset, msg } => fail syntax_error(data, line, col, offset, msg),
     }
     let lines = Lines.of(data)
-    let keys: Vec<Key> = []
+    let count: u64 = 0
     for sec in cst.sections.view_of() {
-        let base = names(sec.header_keys)
-        if sec.kind != toml.HeaderKind.Root && !sec.header_keys.is_empty() {
-            let at = sec.header_keys[sec.header_keys.len() - 1].span.start
-            keys.push(Key { path: base.clone(), pos: lines.pos(data, at), header: true })
-        }
+        count += 1
         for item in sec.items.view_of() {
             if item is .Entry { entry } {
-                let path = with_parts(base, names(entry.keys))
+                count += 1 + count_value_keys(entry.value)
+            }
+        }
+    }
+    let keys: Vec<Key> = Vec.with_capacity<Key>(count)
+    let path: Vec<str> = []
+    for sec in cst.sections.view_of() {
+        path.clear()
+        push_names(mut path, sec.header_keys)
+        if sec.kind != toml.HeaderKind.Root && !sec.header_keys.is_empty() {
+            let at = sec.header_keys[sec.header_keys.len() - 1].span.start
+            keys.push(Key { path: path.clone(), pos: lines.pos(data, at), header: true })
+        }
+        let base = path.len()
+        for item in sec.items.view_of() {
+            if item is .Entry { entry } {
+                push_names(mut path, entry.keys)
                 let at = if entry.keys.is_empty() { entry.key_span.start } else { entry.keys[entry.keys.len() - 1].span.start }
                 keys.push(Key { path: path.clone(), pos: lines.pos(data, at), header: false })
-                value_keys(entry.value, path, data, lines, mut keys)
+                value_keys(entry.value, mut path, data, lines, mut keys)
+                path.truncate(base)
             }
         }
     }
