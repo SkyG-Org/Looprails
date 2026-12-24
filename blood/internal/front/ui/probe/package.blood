@@ -1,0 +1,5 @@
+Package {
+    name: "looprail.front.ui.probe"
+    entry: "looprail.front.ui.probe.main"
+    ffi: Ffi {}
+}

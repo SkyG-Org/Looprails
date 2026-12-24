@@ -1,0 +1,17 @@
+namespace looprail.front.termquery
+
+test "a screen that cannot tell takes the background for dark" {
+    assert assumed_dark()
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("internal/front/termquery/termquery.blood") ?? ""
+        assert text != ""
+        let at: u64 = 0
+        while (try text.find_from("looprail.", at)) is .Ok(found) {
+            assert text[found..].starts_with("looprail.front.termquery")
+            at = found + 1
+        }
+    }
+}

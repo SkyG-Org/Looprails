@@ -1,0 +1,215 @@
+namespace looprail.front.ui
+
+/// The folders whose sources the probe is built from.
+priv const PROBE_SOURCES: [str; 8] = [
+    "internal/front/ui", "internal/front/ui/probe", "internal/feature", "vendor/terminal",
+    "vendor/terminal/input", "vendor/ansi", "vendor/ui-tokens", "vendor/pty",
+]
+
+/// FNV-1a of the bytes, on top of h.
+@overflow(wrap)
+priv fn fnv(h: u64, b: [u8]) -> u64 {
+    let out = h
+    for i in 0..b.len() {
+        out = (out ^ b[i].to_u64()) * 1099511628211u64
+    }
+    out
+}
+
+/// A hash of the probe's sources, in hex.
+priv fn probe_hash() -> str needs { std.sys.Fs } {
+    let h: u64 = 14695981039346656037u64
+    for dir in PROBE_SOURCES {
+        let names: Vec<str> = []
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+        for e in entries {
+            if e.name.ends_with(".blood") {
+                names.push(e.name.clone())
+            }
+        }
+        names.sort()
+        for n in names {
+            h = fnv(h, std.bytes.of_str("$dir/$n"))
+            let data: Vec<u8> = std.sys.Fs.read(std.path.join(dir, n)) ?? []
+            h = fnv(h, data.view_of())
+        }
+    }
+    let hex = "0123456789abcdef"
+    let out = ""
+    for i in 0..16 {
+        let nib = (h >> ((15 - i) * 4)) & 15u64
+        out.push(hex[nib..nib + 1])
+    }
+    out
+}
+
+/// Whether this process made the lock file at path, which no other had.
+priv fn take_lock(path: str) -> bool needs { std.sys.Fs } {
+    let made = try std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)
+    match move made {
+        .Ok(fd) => {
+            std.sys.Fs.close_quiet(move fd)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+/// The path of the probe's binary, which it builds with blood build unless a
+/// build of the same sources is there already, under TMPDIR, or "" when the
+/// build fails. One test builds it, holding the lock file, and the others
+/// look for its end until the lock goes, as acptest's fake is built: two
+/// builds at once fail, as blood gives the store to the newer. The wait is
+/// for the build's end, not a guess at its length; its bound, ten minutes,
+/// only ends a wait on a lock a killed run left.
+priv fn probe_binary() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let dir = std.path.join(tmp, "looprail-ui-probe-${probe_hash()}")
+    let bin = std.path.join(dir, "probe")
+    if std.sys.Fs.exists(bin) ?? false {
+        return bin
+    }
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() {
+        return ""
+    }
+    let lock = std.path.join(dir, "lock")
+    if !take_lock(lock) {
+        let waited: u64 = 0
+        while !(std.sys.Fs.exists(bin) ?? false) && (std.sys.Fs.exists(lock) ?? false) && waited < 6000 {
+            std.sys.Clock.sleep(std.time.millis(100))
+            waited += 1
+        }
+        return if std.sys.Fs.exists(bin) ?? false { bin } else { "" }
+    }
+    let part = std.path.join(dir, "probe.part")
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "build")
+    std.sys.arg(mut cmd, "looprail.front.ui.probe.main")
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, part)
+    let built: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let ok = built.is_some() && (try std.sys.Fs.rename(part, bin)).is_ok()
+    let _ = (try std.sys.Fs.remove(lock)).is_ok()
+    if ok { bin } else { "" }
+}
+
+/// What a run of the probe gave: the line it said, all the terminal got,
+/// and whether it exited with 0.
+priv struct ProbeRun {
+    said: str
+    written: str
+    passed: bool
+}
+
+/// The environment of a probe: TERM=xterm-256color, then vars, a later value
+/// of a name over an earlier one, as Go's exec does, and how.
+priv fn probe_env(how: str, vars: [str]) -> Vec<(str, str)> {
+    let all: Vec<str> = ["TERM=xterm-256color"]
+    for v in vars {
+        all.push(v.clone())
+    }
+    let out: Vec<(str, str)> = []
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let (name, value) = name_value(all[i])
+        let seen = false
+        for p in out {
+            seen = seen || p.0 == name
+        }
+        if !seen {
+            out.push((name, value))
+        }
+    }
+    out.push((looprail.front.ui.probe.HOW, how.clone()))
+    out
+}
+
+/// Runs the probe on a new pseudo-terminal that controls it, as a shell's
+/// command, with how new or screen, under vars. With answer set, it answers
+/// the background query with a white background, then the cursor's
+/// position, once the terminal got the query.
+priv fn run_probe(bin: str, how: str, vars: [str], answer: bool) -> ProbeRun needs { pty.PtySys, std.os.Libc } {
+    let opts = pty.SpawnOptions.new(pty.WinSize.new(24, 80))
+    opts.env = .Clear(probe_env(how, vars))
+    let spawned = try pty.Pty.spawn(bin, [], opts)
+    let .Ok(p) = spawned else { return ProbeRun { said: "", written: "", passed: false } }
+    let got = std.bytes.Bytes.new()
+    let answered = !answer
+    // Every read waits for the probe's bytes or its end: the probe asks at
+    // most once and waits for each byte of an answer a bounded time, so it
+    // ends whether it is answered or not, and the terminal reads end then.
+    while !p.is_eof() {
+        if (try p.read_some(mut got)).is_err() {
+            break
+        }
+        if !answered && (got.to_str() ?? "").contains("\u{1b}[6n") {
+            let _ = (try p.write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[1;1R")).is_ok()
+            answered = true
+        }
+    }
+    let status = p.close()
+    let text = std.text.from_utf8_lossy(got.view_of())
+    let said = ""
+    for l in std.text.split(text, "\n") {
+        // The query, on the same terminal, may stand before it.
+        if (try l.find("color=")) is .Ok(at) {
+            said = l[at..].clone().replace("\r", "")
+        }
+    }
+    ProbeRun { said, written: text, passed: status.is_success() }
+}
+
+/// The probe makes the Out of its standard output, as a command or a screen
+/// does, and says its profile and whether it took the background for light.
+test "the probe makes an Out of its terminal" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        let bin = probe_binary()
+        assert bin != ""
+        let run = run_probe(bin, "new", ["COLORTERM=truecolor", "COLORFGBG=0;15"], false)
+        assert run.passed && run.said == "color=true terminal=true profile=2 light=true"
+    }
+}
+
+/// A screen on a light terminal which sets no COLORFGBG asks the terminal,
+/// and takes the palette's light shades.
+test "new screen asks the terminal for its background" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        let bin = probe_binary()
+        assert bin != ""
+        let run = run_probe(bin, "screen", ["COLORTERM=truecolor"], true)
+        assert run.written.contains("\u{1b}]11;?")
+        assert run.passed && run.said == "color=true terminal=true profile=2 light=true"
+    }
+}
+
+/// A command never asks the terminal. It draws the palette on the
+/// background COLORFGBG names, and the terminal's own sixteen colours when
+/// COLORFGBG names none.
+test "new asks the terminal nothing" {
+    let cases: Vec<(Vec<str>, str)> = [
+        (["COLORTERM=truecolor", "COLORFGBG=0;15"], "profile=2 light=true"),
+        (["COLORTERM=truecolor", "COLORFGBG=15;0"], "profile=2 light=false"),
+        (["COLORTERM=truecolor"], "profile=0 light=false"),
+        (["TERM=xterm-256color"], "profile=0 light=false"),
+        (["COLORTERM=truecolor", "NO_COLOR=1"], "profile=0 light=false"),
+    ]
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        let bin = probe_binary()
+        assert bin != ""
+        for c in cases {
+            // What the terminal got is all the probe wrote, the query too
+            // when it asked: no answer comes, so one that asked would still
+            // end, its query written.
+            let run = run_probe(bin, "new", c.0, false)
+            assert run.passed && run.said.ends_with(c.1)
+            assert !run.written.contains("\u{1b}]") && !run.written.contains("\u{1b}[6n")
+        }
+    }
+}
+
+test "lightness is go-colorful's" {
+    assert lightness(0xffffff) == 1.0 && lightness(0) == 0.0
+    assert !(lightness(0x7f7f7f) < 0.5) == false && !(lightness(0x808080) < 0.5)
+    assert !(lightness(0xff0000) < 0.5)
+}

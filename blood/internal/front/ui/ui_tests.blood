@@ -1,0 +1,535 @@
+namespace looprail.front.ui
+
+priv fn env(pairs: [str]) -> Environ {
+    Environ.of(pairs)
+}
+
+priv struct DecideCase {
+    name: str
+    terminal: bool
+    env: Vec<str>
+    want: Decision
+}
+
+priv fn dc(name: str, terminal: bool, env: [str], want: Decision) -> DecideCase {
+    DecideCase { name: name.clone(), terminal, env: env.to_vec(), want }
+}
+
+test "decide follows the rules in order" {
+    let cases: Vec<DecideCase> = [
+        dc("not a terminal", false, [], Decision {}),
+        dc("plain terminal", true, ["TERM=xterm-256color"], Decision { color: true, live: true, profile: .Ansi256 }),
+        dc("true colour", true, ["TERM=xterm-256color", "COLORTERM=truecolor"], Decision { color: true, live: true, profile: .TrueColor }),
+        dc("FORCE_COLOR=3", false, ["FORCE_COLOR=3"], Decision { color: true, profile: .TrueColor }),
+        dc("light COLORFGBG", true, ["COLORTERM=truecolor", "COLORFGBG=0;15"], Decision { color: true, live: true, profile: .TrueColor, light: true }),
+        dc("dark COLORFGBG", true, ["COLORTERM=truecolor", "COLORFGBG=15;0"], Decision { color: true, live: true, profile: .TrueColor }),
+        dc("emoji under a UTF-8 locale", true, ["LANG=en_GB.UTF-8"], Decision { color: true, live: true, emoji: true }),
+        dc("LC_ALL over LANG", true, ["LC_ALL=C", "LANG=en_GB.UTF-8"], Decision { color: true, live: true }),
+        dc("no emoji under NO_COLOR", true, ["LANG=en_GB.UTF-8", "NO_COLOR=1"], Decision { live: true }),
+        dc("LOOPRAIL_EMOJI=1 under NO_COLOR", true, ["NO_COLOR=1", "LOOPRAIL_EMOJI=1"], Decision { live: true, emoji: true }),
+        dc("LOOPRAIL_EMOJI=0", true, ["LANG=en_GB.UTF-8", "LOOPRAIL_EMOJI=0"], Decision { color: true, live: true }),
+        dc("no emoji off a terminal", false, ["LANG=en_GB.UTF-8", "FORCE_COLOR=1", "LOOPRAIL_EMOJI=1"], Decision { color: true }),
+        dc("no emoji on TERM=linux", true, ["LANG=en_GB.UTF-8", "TERM=linux"], Decision { color: true, live: true }),
+        dc("no emoji on TERM=dumb", true, ["LANG=en_GB.UTF-8", "TERM=dumb", "FORCE_COLOR=1"], Decision { color: true }),
+        dc("NO_COLOR", true, ["NO_COLOR=1"], Decision { live: true }),
+        dc("empty NO_COLOR", true, ["NO_COLOR="], Decision { color: true, live: true }),
+        dc("NO_COLOR over FORCE_COLOR", true, ["NO_COLOR=1", "FORCE_COLOR=1"], Decision { live: true }),
+        dc("NO_COLOR off a terminal", false, ["NO_COLOR=1"], Decision {}),
+        dc("CLICOLOR=0", true, ["CLICOLOR=0"], Decision { live: true }),
+        dc("CLICOLOR=1", true, ["CLICOLOR=1"], Decision { color: true, live: true }),
+        dc("FORCE_COLOR off a terminal", false, ["FORCE_COLOR=1"], Decision { color: true }),
+        dc("FORCE_COLOR over CLICOLOR=0", true, ["FORCE_COLOR=1", "CLICOLOR=0"], Decision { color: true, live: true }),
+        dc("FORCE_COLOR=0", true, ["FORCE_COLOR=0"], Decision { live: true }),
+        dc("TERM=dumb", true, ["TERM=dumb"], Decision {}),
+        dc("FORCE_COLOR with TERM=dumb", true, ["TERM=dumb", "FORCE_COLOR=1"], Decision { color: true }),
+        dc("TERM=xterm", true, ["TERM=xterm"], Decision { color: true, live: true }),
+        // The colour depth is the vendored terminal package's.
+        dc("TERM=xterm-direct", true, ["TERM=xterm-direct"], Decision { color: true, live: true, profile: .TrueColor }),
+        dc("Windows Terminal", true, ["WT_SESSION=1"], Decision { color: true, live: true, profile: .TrueColor }),
+        dc("GNU screen", true, ["TERM=screen"], Decision { color: true, live: true, profile: .Ansi256 }),
+        dc("FORCE_COLOR=2 sets no depth", true, ["FORCE_COLOR=2"], Decision { color: true, live: true }),
+    ]
+    // A TERM that names its terminal sets no depth on its own: COLORTERM does.
+    for name in ["alacritty", "contour", "foot", "rio", "wezterm", "xterm-ghostty", "xterm-kitty"] {
+        cases.push(dc("TERM=$name", true, ["TERM=$name"], Decision { color: true, live: true }))
+        cases.push(dc("TERM=$name with COLORTERM", true, ["TERM=$name", "COLORTERM=truecolor"], Decision { color: true, live: true, profile: .TrueColor }))
+    }
+    for c in cases {
+        let got = decide(c.terminal, env(c.env))
+        if got != c.want {
+            let _ = dbg(c.name.clone())
+        }
+        assert got == c.want
+    }
+}
+
+test "new off a terminal" {
+    provide { std.sys.Host, std.os.Libc } {
+        let o = new(.None, env(["COLUMNS=100"]))
+        assert !o.terminal && !o.color && !o.live && o.width == 100 && o.rows == 0
+        assert new(.None, env([])).width == 80
+    }
+}
+
+priv fn has_name(vars: [str], name: str) -> bool {
+    for v in vars {
+        if v.starts_with("$name=") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn bool_text(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+/// A command draws the terminal's own sixteen colours when COLORFGBG does
+/// not name the background, however the profile was found, and the palette
+/// in the profile found on the background COLORFGBG names. On a terminal the
+/// probe draws it, on a pseudo-terminal of its own.
+test "new draws sixteen colours on an unknown background" {
+    let cases: Vec<(Vec<str>, Profile, bool)> = [
+        (["COLORTERM=truecolor"], .Ansi, false),
+        (["TERM=xterm-256color"], .Ansi, false),
+        (["TERM=xterm-kitty"], .Ansi, false),
+        (["TERM_PROGRAM=iTerm.app"], .Ansi, false),
+        (["FORCE_COLOR=2"], .Ansi, false),
+        (["FORCE_COLOR=3"], .Ansi, false),
+        (["COLORTERM=truecolor", "COLORFGBG=0;15"], .TrueColor, true),
+        (["COLORTERM=truecolor", "COLORFGBG=15;0"], .TrueColor, false),
+        (["TERM=xterm-256color", "COLORFGBG=0;15"], .Ansi256, true),
+        (["TERM=xterm-256color", "COLORFGBG=15;0"], .Ansi256, false),
+    ]
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        let bin = probe_binary()
+        assert bin != ""
+        for c in cases {
+            // env takes the first value of a name, so the case's go first.
+            let vars = c.0.clone()
+            vars.push("FORCE_COLOR=1")
+            let o = new(.None, env(vars))
+            assert o.color && !o.terminal && o.profile == c.1 && o.light == c.2
+            let on_tty = c.0.clone()
+            if !has_name(on_tty, "TERM") {
+                on_tty.push("TERM=xterm")
+            }
+            let run = run_probe(bin, "new", on_tty, false)
+            let want = "color=true terminal=true profile=${c.1.number()} light=${bool_text(c.2)}"
+            if run.said != want {
+                let _ = dbg((run.said.clone(), want.clone()))
+            }
+            assert run.passed && run.said == want
+        }
+    }
+}
+
+test "messages off a terminal" {
+    let path = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-looprail-2026.12.6/share/looprail/checks.toml"
+    provide { std.os.Libc } {
+        for color in [false, true] {
+            let o = Out { color, width: 60 }
+            o.error("open $path: no such file or directory")
+            o.warning("the global install is older than this looprail, and its 3 files differ")
+            o.usage("looprail run [flags] [looprail] [inputs-json]")
+            o.error("two lines\nof a message")
+            let want = "looprail: open $path: no such file or directory\nlooprail: warning: the global install is older than this looprail, and its 3 files differ\nlooprail: usage: looprail run [flags] [looprail] [inputs-json]\nlooprail: two lines\n          of a message\n"
+            assert strip(o.written) == want
+        }
+    }
+}
+
+test "region plain live" {
+    provide { std.os.Libc } {
+        let o = Out { live: true, width: 80 }
+        let r = o.region()
+        r.draw(mut o, ["checking"])
+        r.done(mut o, ["ok  claude"])
+        let got = o.written.clone()
+        assert got.contains("\u{1b}[?25l") && got.contains("\u{1b}[1F") && got.ends_with("ok  claude\n\u{1b}[?25h")
+        assert !has_sgr(got)
+    }
+}
+
+test "region fits the screen" {
+    let lines: Vec<str> = []
+    for i in 0..10 {
+        lines.push("line $i")
+    }
+    provide { std.os.Libc } {
+        for color in [false, true] {
+            let o = Out { color, live: true, width: 80, rows: 6 }
+            let r = o.region()
+            r.draw(mut o, lines)
+            r.draw(mut o, lines)
+            let s = o.region()
+            s.screen(mut o, lines)
+            let got = o.written.clone()
+            assert std.text.count(got, "\n") == 15
+            assert got.contains("\u{1b}[5F") && !got.contains("line 4")
+            assert strip(got).contains("line 3\n") && strip(got).contains(" 6 more lines\n")
+        }
+    }
+}
+
+priv struct KeepCase {
+    name: str
+    rows: i64
+    head: Vec<str>
+    keep: Vec<str>
+    tail: Vec<str>
+    want: str
+}
+
+priv fn keep_drawn(rows: i64, head: [str], keep: [str], tail: [str]) -> str needs { std.os.Libc } {
+    let o = Out { live: true, width: 20, rows }
+    let r = o.region()
+    r.screen_keep(mut o, head, keep, tail)
+    o.written.replace("\u{1b}[?25l", "").replace("\u{1b}[H", "").replace("\u{1b}[J", "").replace("\u{1b}[2K", "")
+}
+
+/// screen_keep gives keep the screen first: tail goes, then head's last
+/// lines, and keep's lines are never cut to the width.
+test "screen keep keeps its lines whole" {
+    let head: Vec<str> = ["head 0", "head 1", "head 2", "head 3", "head 4"]
+    let long = "keep ${std.text.repeat("x", 30)}"
+    let wide = std.text.repeat("界", 12)
+    let heads = std.text.join(head, "\n")
+    let cut_wide = "${std.text.repeat("界", 8)}..."
+    let cases: Vec<KeepCase> = [
+        KeepCase { name: "all fit", rows: 12, head: head.clone(), keep: [long.clone()], tail: ["tail"], want: "$heads\n$long\ntail\n" },
+        KeepCase { name: "tail goes first", rows: 8, head: head.clone(), keep: [long.clone()], tail: ["tail"], want: "$heads\n$long\n" },
+        KeepCase { name: "head keeps its first lines", rows: 6, head: head.clone(), keep: [long.clone()], tail: ["tail"], want: "head 0\nhead 1\n... 3 more lines\n$long\n" },
+        KeepCase { name: "keep alone is too tall", rows: 3, head: head.clone(), keep: ["keep 0", long.clone(), "keep 2"], tail: ["tail"], want: "keep 0\n... 2 more lines\n" },
+        KeepCase { name: "keep's first line before its note", rows: 3, head: head.clone(), keep: [long.clone(), "keep 1"], tail: [], want: "$long\n" },
+        KeepCase { name: "keep's first line keeps its start", rows: 2, head: head.clone(), keep: [long.clone()], tail: [], want: "keep xxxxxxxxxxxx...\n" },
+        KeepCase { name: "keep's newlines are rows", rows: 4, head: head.clone(), keep: ["keep 0\nkeep 1\nkeep 2"], tail: [], want: "keep 0\nkeep 1\nkeep 2\n" },
+        KeepCase { name: "wide runes take two columns", rows: 4, head: head.clone(), keep: [wide.clone()], tail: [], want: "head 0\n$wide\n" },
+        KeepCase { name: "head and tail cut to columns", rows: 4, head: [wide.clone()], keep: ["keep"], tail: [wide.clone()], want: "$cut_wide\nkeep\n$cut_wide\n" },
+        KeepCase { name: "rows unknown", rows: 0, head: ["head ${std.text.repeat("y", 30)}"], keep: [long.clone()], tail: [], want: "head yyyyyyyyyyyy...\n$long\n" },
+    ]
+    provide { std.os.Libc } {
+        for c in cases {
+            let got = keep_drawn(c.rows, c.head, c.keep, c.tail)
+            if got != c.want {
+                let _ = dbg((c.name.clone(), got.clone()))
+            }
+            assert got == c.want
+        }
+    }
+}
+
+/// How the golden files draw each scene, as Go's looks list them.
+priv struct GoldenLook {
+    name: str
+    out: Out
+}
+
+priv fn looks() -> Vec<GoldenLook> {
+    let ls: Vec<GoldenLook> = []
+    for color in [false, true] {
+        for w in [60i64, 80, 120] {
+            let mode = if color { "color" } else { "plain" }
+            ls.push(GoldenLook { name: "$mode $w", out: Out { color, live: color, width: w } })
+        }
+    }
+    ls.push(GoldenLook { name: "truecolor dark 80", out: Out { color: true, live: true, width: 80, profile: .TrueColor } })
+    ls.push(GoldenLook { name: "truecolor light 80", out: Out { color: true, live: true, width: 80, profile: .TrueColor, light: true } })
+    ls.push(GoldenLook { name: "256 dark 80", out: Out { color: true, live: true, width: 80, profile: .Ansi256 } })
+    ls.push(GoldenLook { name: "256 light 80", out: Out { color: true, live: true, width: 80, profile: .Ansi256, light: true } })
+    ls.push(GoldenLook { name: "emoji 60", out: Out { color: true, live: true, width: 60, profile: .TrueColor, emoji: true } })
+    ls.push(GoldenLook { name: "plain emoji 60", out: Out { live: true, width: 60, emoji: true } })
+    ls
+}
+
+/// Draws the scene name on o, as Go's scenes do.
+priv fn draw_scene(name: str, mut o: Out) needs { std.os.Libc } {
+    if name == "title" {
+        o.title("doctor", "/home/you/src/looprail-example, with 3 harnesses and 2 MCP servers")
+        o.title("runs status", "")
+    } else if name == "text" {
+        o.heading("Following a run")
+        o.text(2, "--web, --tui, --std and --detach pick how to follow the run, at most one. Run `looprail help run` for every flag, and `looprail runs status --watch <run>` to follow a run that is already going.\n\nWith --unattended, an input it was not given exits 2.")
+    } else if name == "keyvalues" {
+        o.heading("Settings")
+        o.key_values([
+            kv("run.dir", "/home/you/.local/state/looprail/runs"),
+            kv("update.check", "on, from the default; set it with looprail config set update.check off"),
+            kv("notify", ""),
+            kv("telemetry.endpoint", "https://telemetry.example.invalid/v1/events"),
+        ])
+    } else if name == "terms" {
+        o.heading("Flags")
+        let a = o.command("--stop-with-parent")
+        a.push(o.faint("[=duration]"))
+        let b = o.command("--dir")
+        b.push(" ")
+        b.push(o.faint("folder"))
+        let t = "with --std, stop the run when the process that started it ends, and wait this long for it to stop ${o.faint("(default 30s)")}"
+        o.terms([kv(a, t), kv(b, "the run folder"), kv(o.command("--yes"), "")])
+        o.terms([kv(o.command("--a-flag-name-far-too-long-to-leave-room-beside-it"), "so its text goes under it")])
+    } else if name == "table" {
+        let passed = o.paint(.Success, "passed")
+        let failed = o.paint(.Failure, "failed: step test")
+        o.table(Table {
+            columns: [
+                Column { name: "run" }, Column { name: "state" }, Column { name: "took", right: true },
+                Column { name: "started", drop: 2 }, Column { name: "looprail", drop: 1 }, Column { name: "dir", drop: 3 },
+            ],
+            rows: [
+                ["20261206-101500-a1b2", passed, "4m12s", "2026-12-06 10:15", "checks", "/home/you/src/looprail-example"],
+                ["20261206-093000-c3d4", failed, "58s", "2026-12-06 09:30", "code", "/home/you/src/other"],
+                ["20261205-170000-e5f6", "running", "1h02m", "2026-12-05 17:00", "single_ticket_wave", "/home/you"],
+            ],
+        })
+    } else if name == "checks" {
+        o.heading("Harnesses")
+        o.checks([
+            check(.Ok, "go toolchain", "go1.27.0 at /nix/store/abc-go-1.27.0/bin/go"),
+            check(.Failed, "claude", "not on PATH: install it, then run `looprail doctor --harness claude` to check it again"),
+            check(.Skipped, "codex", "not asked for"),
+            check(.Outdated, "global", "/home/you: 3 files differ; run `looprail install --global` to update them"),
+        ])
+    } else if name == "hints" {
+        o.hints([
+            hint("looprail install --global", "update the 3 files that differ from this release"),
+            hint("looprail doctor --verbose", "see every probe's output, with the --harness flags it ran"),
+        ])
+    } else if name == "messages" {
+        o.error("open checks.toml: no such file or directory")
+        o.warning("the global install is older than this looprail")
+        o.usage("looprail run [flags] [looprail] [inputs-json]")
+    } else if name == "symbols" {
+        let names: Vec<str> = []
+        for s in [PASS, FAIL, SKIP, NEWER, ARROW, DOT, IDEA, NOTICE, RUNNING, NEEDS, NOT_STARTED, ON_HOLD] {
+            names.push(o.sym(s))
+        }
+        o.line(std.text.join(names, " "))
+        o.line("${o.bold("bold")} ${o.faint("faint")} ${o.command("command")} ${o.paint(.Active, "active")} ${o.paint(.Attention, "warning:")}")
+        o.line("${o.paint(.Text, "text")} ${o.paint(.Success, "passed")} ${o.paint(.Failure, "failed")} ${o.paint(.Operator, "operator")} ${o.paint(.Border, "border")}")
+        o.line("${o.kind("agent")}agent ${o.kind("script")}script ${o.kind("unknown")}unknown")
+    } else if name == "region" {
+        let head = "${o.bold("looprail 2026.12.6")}${o.faint(" · checking 2 harnesses")}"
+        let r = o.region()
+        r.draw(mut o, [head.clone(), "", "  ${o.command("⠋")} claude  ${o.faint("starting…")}"])
+        r.draw(mut o, [head.clone(), ""])
+        let fin: Vec<str> = [o.bold("looprail 2026.12.6"), ""]
+        for l in o.check_lines(check(.Ok, "claude", "answered in 1.2s"), 6) {
+            fin.push(l.clone())
+        }
+        for l in o.check_lines(check(.Failed, "codex", "not on PATH"), 6) {
+            fin.push(l.clone())
+        }
+        r.done(mut o, fin)
+        let w = o.region()
+        w.screen(mut o, ["a frame of status --watch"])
+        w.close(mut o)
+        w.close(mut o)
+    }
+}
+
+/// The words, flags and commands of a scene that must stay whole on one line.
+priv fn whole_of(name: str) -> Vec<str> {
+    match name {
+        "text" => ["--web,", "--detach", "--unattended,", "looprail help run", "looprail runs status --watch <run>"],
+        "keyvalues" => ["/home/you/.local/state/looprail/runs", "https://telemetry.example.invalid/v1/events"],
+        "terms" => ["--stop-with-parent[=duration]", "--dir folder"],
+        "checks" => ["looprail doctor --harness claude", "looprail install --global"],
+        "hints" => ["looprail install --global", "looprail doctor --verbose", "--harness"],
+        "messages" => ["looprail run [flags] [looprail] [inputs-json]"],
+        _ => [],
+    }
+}
+
+/// Whether what o drew holds what the look allows, as Go's checkDrawn
+/// checks it.
+priv fn drawn_ok(got: str, o: Out, whole: [str]) -> bool {
+    if !o.color && !o.emoji {
+        let b: [u8] = got
+        for i in 0..b.len() {
+            if b[i] == 0x1b || b[i] >= 0x80 {
+                return false
+            }
+        }
+    }
+    if !o.color && has_sgr(got) {
+        return false
+    }
+    if o.profile != .Ansi && sixteen_colours(got) != "" {
+        return false
+    }
+    let lines = std.text.split(strip(got), "\n")
+    for l in lines {
+        if width(l) > o.width {
+            return false
+        }
+    }
+    for w in whole {
+        let found = false
+        for l in lines {
+            found = found || l.contains(w)
+        }
+        if !found {
+            return false
+        }
+    }
+    true
+}
+
+/// The golden file's text without its escapes, which it writes as \e.
+priv fn golden_text(text: str) -> str {
+    strip(text.replace("\\e", "\u{1b}"))
+}
+
+/// Each scene drawn in each look holds what the look allows, and the lines
+/// of Go's golden file, read in place. The escapes are the vendored
+/// terminal package's, so the lines are compared without them.
+test "helpers golden" {
+    provide { std.sys.Host, std.os.Libc } {
+        for name in ["title", "text", "keyvalues", "terms", "table", "checks", "hints", "messages", "symbols", "region"] {
+            let golden = ""
+            for l in looks() {
+                let o = Out { terminal: true, ..l.out.clone() }
+                draw_scene(name, mut o)
+                assert drawn_ok(o.written, o, whole_of(name))
+                golden.push("== ${l.name} ==\n${strip(o.written)}")
+            }
+            let want = std.sys.Fs.read_text("../looprail/internal/front/ui/testdata/$name.golden") ?? "missing"
+            if golden != golden_text(want) {
+                let _ = dbg((name.clone(), golden.clone()))
+            }
+            assert golden == golden_text(want)
+        }
+    }
+}
+
+test "wrap keeps words" {
+    let got = wrap("use --dry-run-and-more with --x", 10)
+    assert std.text.join(got, "|") == "use|--dry-run-and-more|with --x"
+}
+
+test "cut keeps style" {
+    let o = Out { color: true }
+    let open = o.bold("x").replace("x${reset()}", "")
+    assert open != ""
+    assert o.cut(o.bold("abcdef"), 4) == "${open}abc${reset()}…"
+    o.color = false
+    assert o.cut("abcdef", 5) == "ab..."
+}
+
+/// Text a step, an error or a model wrote reaches cut as it is: cut closes
+/// every escape it keeps with a reset, as Go's does, and never ends a line
+/// inside one, so what follows the line is not drawn in its style or eaten
+/// by an open sequence. Go's cuts an OSC title inside, as it counts the
+/// title as text; Blood's keeps it whole, as ansi finds it.
+test "cut closes the escapes it keeps and never splits one" {
+    let o = Out { color: true }
+    let red = "\u{1b}[31m"
+    assert o.cut("${red}abcdef", 4) == "${red}abc${reset()}…"
+    let title = "\u{1b}]0;title\u{7}"
+    assert o.cut("ab${title}cdef", 3) == "ab${title}${reset()}…"
+    let rgb = "\u{1b}[38;2;1;2;3m"
+    assert o.cut("${rgb}xyz", 0) == "$rgb${reset()}"
+    for cols in 0..8 {
+        let got = o.cut("${red}a${rgb}界${title}b\u{1b}[0mcdef", cols.to_i64())
+        let b: [u8] = got
+        let at: u64 = 0
+        while at < got.len() {
+            let end = ansi.sequence_end(b, at)
+            assert end <= got.len()
+            at = if end > at { end } else { at + 1 }
+        }
+        assert width(got) <= std.num.max(cols.to_i64(), 0) && got.contains(reset())
+    }
+}
+
+/// width and cut count the columns a terminal gives text: two for a wide
+/// rune, and none for a combining mark, which cut keeps with its letter.
+test "cut counts columns" {
+    assert width("界ae\u{301}") == 4
+    let o = Out {}
+    let e = "e\u{301}"
+    let cases: Vec<(str, i64, str)> = [
+        (std.text.repeat("界", 4), 8, std.text.repeat("界", 4)),
+        (std.text.repeat("界", 4), 7, "界界..."),
+        (std.text.repeat("界", 4), 6, "界..."),
+        (std.text.repeat(e, 5), 4, "$e..."),
+    ]
+    for c in cases {
+        let got = o.cut(c.0, c.1)
+        assert got == c.2 && width(got) <= c.1
+    }
+}
+
+/// The looprail namespaces the package's sources name, other than its own.
+priv fn others_named() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let dir = "internal/front/ui"
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if !e.name.ends_with(".blood") || e.name.ends_with("_tests.blood") || e.name == "package.blood" {
+            continue
+        }
+        let text = std.sys.Fs.read_text("$dir/${e.name}") ?? ""
+        let at: u64 = 0
+        while (try text.find_from("looprail.", at)) is .Ok(found) {
+            let end = found
+            while end < text.len() && (text.byte(end) == '.' || text.byte(end) == '_' || (text.byte(end) >= 'a' && text.byte(end) <= 'z')) {
+                end += 1
+            }
+            let name = text[found..end].clone()
+            if !name.starts_with("looprail.front.ui") {
+                out.push(name)
+            }
+            at = end
+        }
+    }
+    out
+}
+
+/// It uses nothing of cli, run or front/tui, and of looprail only feature,
+/// as Go's imports.
+test "it uses no caller" {
+    provide { std.sys.Host } {
+        let names = others_named()
+        assert names.len() > 0
+        for n in names {
+            assert n.starts_with("looprail.feature.")
+            assert !n.starts_with("looprail.cli") && !n.starts_with("looprail.run") && !n.starts_with("looprail.front.tui")
+        }
+    }
+}
+
+/// tui.emoji, as the Environ's emoji_setting holds it, turns emoji on or
+/// off, and LOOPRAIL_EMOJI outranks it.
+test "emoji setting" {
+    let cases: Vec<(str, Vec<str>, bool)> = [
+        ("off", ["LANG=en_GB.UTF-8"], false),
+        ("on", ["LANG=C", "NO_COLOR=1"], true),
+        ("on", ["LANG=C", "LOOPRAIL_EMOJI=0"], false),
+        ("off", ["LOOPRAIL_EMOJI=1"], true),
+        ("auto", ["LANG=en_GB.UTF-8"], true),
+    ]
+    for c in cases {
+        let e = env(c.1)
+        e.emoji_setting = c.0.clone()
+        assert decide(true, e).emoji == c.2
+        assert !decide(false, e).emoji
+    }
+}
+
+test "is_emoji holds every symbol's and kind's emoji" {
+    assert is_emoji(0x2705) && is_emoji(0x1F916) && is_emoji(0x1F6A6)
+    assert !is_emoji('a') && !is_emoji(0x2713)
+    assert kind_mark("agent", true) == "🤖 " && kind_mark("nope", true) == "   " && kind_mark("agent", false) == ""
+}
+
+test "sixteen colours finds the codes a palette drawing must not hold" {
+    assert sixteen_colours("a\u{1b}[38;2;1;31;2mb\u{1b}[0m") == ""
+    assert sixteen_colours("\u{1b}[38;5;31m\u{1b}[1;31mx") == "\u{1b}[1;31m"
+    assert sixteen_colours("\u{1b}[2mfaint") == "\u{1b}[2m"
+    let o = Out { color: true, profile: .TrueColor }
+    assert sixteen_colours(o.paint(.Success, "x")) == "" && sixteen_colours(o.faint("x")) == ""
+    let a = Out { color: true }
+    assert sixteen_colours(a.paint(.Success, "x")) != ""
+}

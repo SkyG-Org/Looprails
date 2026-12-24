@@ -1,0 +1,47 @@
+/// The process ui's background tests start on a pseudo-terminal of its own,
+/// as Go's TestNewBackgroundProcess is: termenv asks only the terminal that
+/// controls its process, which a test's process cannot take. It makes the
+/// Out of its standard output under its environment, with new, or with
+/// new_screen when LR_TEST_NEW_BACKGROUND is screen, and writes on its
+/// standard error whether it colours, whether it is on a terminal, its
+/// profile and whether it took the background for light. Blood cannot run a
+/// test binary again as a process of its own, so this is a binary the tests
+/// build.
+namespace looprail.front.ui.probe
+
+/// Says how to make the Out: new, or screen for new_screen.
+pub const HOW: str = "LR_TEST_NEW_BACKGROUND"
+
+/// The variables the probe hands its Out: those ui reads.
+priv const NAMES: [str; 21] = [
+    "NO_COLOR", "FORCE_COLOR", "TERM", "CLICOLOR", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORFGBG",
+    "LANG", "LC_ALL", "LC_CTYPE", "LOOPRAIL_EMOJI", "COLUMNS", "TMUX", "STY", "ZELLIJ", "WT_SESSION",
+    "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "MOSH_CONNECTION",
+]
+
+/// true or false, as Go's %t writes b.
+priv fn b(x: bool) -> str {
+    if x { "true" } else { "false" }
+}
+
+/// What the probe says of its Out.
+pub fn said(o: looprail.front.ui.Out) -> str {
+    "color=${b(o.color)} terminal=${b(o.terminal)} profile=${o.profile.number()} light=${b(o.light)}"
+}
+
+/// Makes the Out and says how it draws, then exits with 0.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let pairs: Vec<str> = []
+        for name in NAMES {
+            if std.sys.Env.var(name) is .Some(v) {
+                pairs.push("$name=$v")
+            }
+        }
+        let env = looprail.front.ui.Environ.of(pairs)
+        let how = std.sys.Env.var(HOW) ?? ""
+        let o = if how == "screen" { looprail.front.ui.new_screen(1, env) } else { looprail.front.ui.new(.Some(1), env) }
+        std.sys.Stdio.eprintln(said(o))
+    }
+    0
+}

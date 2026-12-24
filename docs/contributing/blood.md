@@ -45,8 +45,11 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, `terminal` and `ui.tokens`, whose tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too. `terminal` leaves out its `AGENTS.md`, which is for Blood's own tree. `tui` keeps its `README.md` and `INTERFACE.md` as `.txt` files, since their long lines break the docs rules.
 | `jsonrpc` | `internal/agent/acp`, the ACP connection of `internal/agent/harness` and `acptest`, and `internal/scriptworker`'s protocol | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
+| `ansi` | `internal/front/ui`, for escapes, and `terminal` | `pkg/ansi` of Blood v0.0.20, commit `aca318dd3399` |
+| `ui.tokens`, in `vendor/ui-tokens` | `terminal` | `pkg/ui/tokens` of Blood v0.0.20, commit `aca318dd3399` |
+| `terminal` | `internal/front/ui`, for colour depth, styles and the terminal's answers | `pkg/terminal` of Blood v0.0.20, commit `aca318dd3399` |
 
-- A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
+- A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, `terminal` and `ui.tokens`, whose tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.
 - Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree. A `Dep` on another vendored package gets a `.Path` source, as `tui`'s on `terminal` does.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` and `internal/spec/tomldoc` hold what looprail needs of `regex` and `toml`.
@@ -56,6 +59,10 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 - `toml`, `jsonrpc`, `tui`, `ansi`, `ui.tokens` and `ui.doc` have no finding and no change.
 - `toml` and `jsonrpc` have no finding and no change.
 - On 2026-12-24 `blood/vendor/jsonrpc` was compared byte for byte with `pkg/jsonrpc` of the `bloodSrc` store path, whose hash is `srcHash`. Its five sources and `README.md` are the same bytes. It lacks `client_batch_tests.blood` and `jsonrpc_tests.blood`, adds the source's root `LICENSE`, and its `package.blood` drops `batches` and ends with a newline.
+- Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree. `terminal`'s drops its `test_caps` too.
+- `blood lint` lints every member, and reads `blood-lint.json` only at the workspace's root, so no rule can be allowed for one package. `blood/vendor/regex-lint.patch` holds the changes that clear `regex`'s findings, none of which changes what it does.
+- `blood/vendor/tui-lint.patch` holds the same for `terminal`: it drops `Copy` from five large structs and reads one discarded `try`. Its `package.blood` names its `ansi` and `ui.tokens` by `.Path`.
+- `toml`, `jsonrpc`, `ansi` and `ui.tokens` have no finding and no change.
 - `looprail-dev blood parity` lists each as a Blood package with no Go one, and counts it as ported in the total.
 
 To update one, after a toolchain bump:
@@ -63,6 +70,7 @@ To update one, after a toolchain bump:
 1. Take `pkg/<pkg>` of the Blood source that `nix/packages/blood.nix` fetches as `bloodSrc`, in the Nix store. Or, in a scratch project outside the checkout, run `blood pkg add <pkg>`, then `blood pkg fetch`: the copy lands under `$HOME/.cache/blood/pkgs/`, named by its hash, and `package.lock` names its commit.
 2. Replace `blood/vendor/<pkg>/` with it, less its `*_tests.blood`, and keep `LICENSE` and `UNICODE-LICENSE.txt`, which are at the root of Blood's source. Drop `test_deps` and `batches` from its `package.blood`.
 3. For `regex`, apply `regex-lint.patch` with `patch -p1` in `blood/vendor/`, and for `terminal` and `fuzzy` `tui-lint.patch`, or fix the findings `looprail-dev check blood-lint` names and write the patch again. Give `tui` and `terminal` their `.Path` sources again.
+3. For `regex` and `terminal`, apply `regex-lint.patch` and `tui-lint.patch` with `patch -p1` in `blood/vendor/`, or fix the findings `looprail-dev check blood-lint` names and write the patch again.
 4. Set the commit in the table above, then run `looprail-dev check blood-check`, `blood-lint` and `blood-test`. A change in what `regex` reads or matches fails `internal/spec/schema`'s pattern tests: update the pages [Where Blood differs from Go](blood-porting.md#where-blood-differs-from-go) links to.
 
 ## The toolchain

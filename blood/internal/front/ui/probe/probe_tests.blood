@@ -1,0 +1,6 @@
+namespace looprail.front.ui.probe
+
+test "the probe says how an Out draws" {
+    let o = looprail.front.ui.Out { color: true, profile: .TrueColor }
+    assert said(o) == "color=true terminal=false profile=2 light=false"
+}
