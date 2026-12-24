@@ -1,0 +1,762 @@
+namespace looprail.harnessauth
+
+/// A harness a check could not tell of: it did not start, offers no way to
+/// sign in, or failed another way. Its step goes on, and fails as it
+/// starts if it must.
+pub const STATE_UNKNOWN: str = "unknown"
+
+/// How long one check of a harness may take, in nanoseconds: Go's
+/// checkWait, a minute.
+pub const CHECK_WAIT: u64 = 60_000_000_000
+
+/// How many of a terminal method's last lines the form shows.
+const TERMINAL_LINES: u64 = 12
+
+/// How often, in milliseconds, a sign-in looks at the link the harness
+/// opened and the terminal's lines, as Go's ticker.
+const TICK_MS: u64 = 150
+
+/// What a Session checks and signs in with. Go's Ask is the Asker service
+/// the caller provides.
+@derive(std.Eq)
+pub struct Options {
+    /// Where the records are kept.
+    pub store: Store = Store {}
+    /// Says, on the form, whose harnesses these are.
+    pub file: str = ""
+    /// The environment the harnesses start with, None for looprail's.
+    pub env: Option<Vec<str>> = .None
+    /// Where they start, "" for the current folder.
+    pub cwd: str = ""
+    /// Checks each harness, also one whose record is fresh, and one that
+    /// offers no way to sign in.
+    pub recheck: bool = false
+}
+
+/// What a check found of a harness.
+pub struct Status {
+    /// The harness.
+    pub harness: Harness = Harness {}
+    /// STATE_SIGNED_IN, STATE_NEEDED, STATE_UNCONFIRMED or STATE_UNKNOWN.
+    pub state: str = ""
+    /// The ways it offers to sign in, once it was started.
+    pub methods: Vec<looprail.agent.harness.AuthMethod> = []
+    /// What it gave in initialize, once started.
+    pub agent: str = ""
+    pub version: str = ""
+    /// Why the state is unknown.
+    pub err: Option<str> = .None
+}
+
+/// What a sign-in failed with.
+@derive(std.Eq)
+pub enum Error {
+    /// A sign-in nobody can be asked for: Go's NeedError. harnesses names
+    /// each harness, with its agents.
+    Need { harnesses: Vec<str> },
+    /// A person cancelled the sign-in: Go's ErrDeclined, mcpauth's.
+    Declined,
+    /// The Asker could not ask: nobody answers the form. mcpauth's
+    /// AskError.
+    Ask { cause: str },
+    /// The Ctx ended the work, with its words.
+    Stopped { cause: str },
+    /// Any other failure.
+    Failed { text: str },
+}
+
+/// The text of the failure, as Go's error says it.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Need { .. } => "${e.reason()}: sign in with looprail login, or run it attended",
+        .Declined => looprail.mcpauth.DECLINED,
+        .Ask { cause } => "nobody can answer the sign-in: $cause",
+        .Stopped { cause } => cause.clone(),
+        .Failed { text } => text.clone(),
+    }
+}
+
+/// Which harnesses need a sign-in nobody can give, for Error.Need: Go's
+/// NeedError.Reason. "" for another failure.
+pub fn Error.reason(e: Error) -> str {
+    match e {
+        .Need { harnesses } => "nobody can sign in to ${std.text.join(harnesses, ", ")}",
+        _ => "",
+    }
+}
+
+/// What a step of a sign-in failed with, kept in kinds the sign-in tells
+/// apart, as Go tells its errors apart with errors.Is and errors.As.
+enum Fault {
+    /// A sign-in again was asked for: Go's errRetry.
+    Retry,
+    /// The harness was skipped: Go's errSkip.
+    Skip,
+    /// A method was picked: Go's errPicked.
+    Picked { method: str },
+    Declined,
+    Ask { cause: str },
+    Stopped { cause: str },
+    /// A sign-in that ended with the harness still not signed in, which
+    /// the form says plainly: Go's failure.
+    Plain { msg: str },
+    Other { text: str },
+}
+
+/// The text of the fault.
+fn Fault.text(f: Fault) -> str {
+    match f {
+        .Retry => "a sign-in again was asked for",
+        .Skip => "the harness was skipped",
+        .Picked { .. } => "a method was picked",
+        .Declined => looprail.mcpauth.DECLINED,
+        .Ask { cause } => "nobody can answer the sign-in: $cause",
+        .Stopped { cause } => cause.clone(),
+        .Plain { msg } => msg.clone(),
+        .Other { text } => text.clone(),
+    }
+}
+
+/// Says f is a person's answer, or an Asker that cannot ask: Go's
+/// isAnswer.
+fn Fault.is_answer(f: Fault) -> bool {
+    f is .Retry | .Skip | .Picked { .. } | .Declined | .Ask { .. }
+}
+
+/// The failure a caller sees of a fault that ends a sign-in.
+fn Fault.error(f: Fault) -> Error {
+    match f {
+        .Declined => Error.Declined,
+        .Ask { cause } => Error.Ask { cause: cause.clone() },
+        .Stopped { cause } => Error.Stopped { cause: cause.clone() },
+        other => Error.Failed { text: other.text() },
+    }
+}
+
+/// Why ctx ended, None while it goes on: its deadline passed, or its
+/// cancel descriptor is readable.
+fn ctx_done(ctx: looprail.agent.harness.Ctx) -> Option<str> needs { std.sys.Clock, std.os.Libc } {
+    if std.sys.Clock.now() >= ctx.deadline { return .Some(looprail.mcpauth.DEADLINE_EXCEEDED) }
+    if ctx.cancel < 0 { return .None }
+    let fds = std.os.poll_batch(ctx.cancel, std.os.POLLIN)
+    let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 0)
+    match got {
+        .Ok(n) => if n > 0 && fds.items[0].revents != 0i16 { .Some(looprail.mcpauth.CANCELED) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
+/// The checks and sign-ins of the harnesses of one run, and of the
+/// looprails it runs: its caller owns it, and passes it as mut.
+pub struct Session {
+    priv opts: Options
+    /// What each check found, by the harness's record.
+    priv checked: Map<str, Status>
+    /// The harnesses a person skipped, by record.
+    priv skipped: Set<str>
+}
+
+/// A Session with opts.
+pub fn new(opts: Options) -> Session {
+    Session { opts: opts.clone(), checked: Map.new(), skipped: Set.new() }
+}
+
+/// Makes s ask for the file file, as a looprail step's run does: Go's
+/// With, whose new session shares what s found and was told. The caller
+/// passes the same session to that run, with the Asker it provides, and
+/// names its own file again after.
+pub fn Session.with_file(mut s: Session, file: str) {
+    s.opts.file = file.clone()
+}
+
+/// Says the session has a person to ask: the Asker can ask.
+pub fn Session.asks(_s: Session) -> bool needs { looprail.mcpauth.Asker } {
+    looprail.mcpauth.Asker.can_ask()
+}
+
+/// The environment the harnesses start with.
+fn Session.env(s: Session) -> Vec<str> needs { std.sys.ProcSys } {
+    s.opts.env.clone() ?? std.sys.inherited_env()
+}
+
+/// The spec that starts command to sign it in, with env, its stderr
+/// appended to the file stderr, or discarded for "".
+fn Session.spec(s: Session, command: [str], env: [str], stderr: str) -> looprail.agent.harness.Spec {
+    let spec = looprail.agent.harness.Spec.new()
+    spec.command = command.to_vec()
+    spec.env = .Some(env.to_vec())
+    spec.cwd = s.opts.cwd.clone()
+    spec.auth_only = true
+    spec.stderr = stderr.clone()
+    spec
+}
+
+/// Says a person skipped the harness argv starts in this session: its
+/// agents run on their other rows.
+pub fn Session.skipped(s: Session, argv: [str]) -> bool {
+    s.skipped.contains(key(argv))
+}
+
+/// Checks each harness: one whose record is fresh is signed in with no
+/// start, and each other is started to see whether it takes a session.
+/// The session remembers what it found. Go checks them at once; Blood one
+/// after another, as a fork cannot start a harness.
+pub fn Session.check(mut s: Session, ctx: looprail.agent.harness.Ctx, hs: [Harness]) -> Vec<Status>
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let out: Vec<Status> = []
+    for h in hs { out.push(s.check_one(ctx, h)) }
+    out
+}
+
+fn Session.check_one(mut s: Session, ctx: looprail.agent.harness.Ctx, h: Harness) -> Status
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let k = h.key()
+    if s.checked.lookup(k) is .Some(found) {
+        let st = found.clone()
+        st.harness = h.clone()
+        return st
+    }
+    let rec = (try s.opts.store.load(k)).ok() ?? .None
+    let st = if !s.opts.recheck && fresh_of(rec, std.sys.Clock.wall().ns) {
+        let r = rec ?? Record {}
+        Status { harness: h.clone(), state: r.state.clone(), agent: r.agent.clone(), version: r.version.clone() }
+    } else {
+        s.probe(ctx, h, s.opts.recheck)
+    }
+    s.checked.insert(k, st.clone())
+    st
+}
+
+/// Starts h to sign in, and opens a session to see whether it takes one,
+/// unless it offers no way to sign in and always is not set: looprail can
+/// do nothing for it then. A session it takes proves it signed in only as
+/// Store.opened says: a harness that tells only at a prompt is
+/// unconfirmed. What it finds is noted in h's record.
+fn Session.probe(s: Session, ctx: looprail.agent.harness.Ctx, h: Harness, always: bool) -> Status
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let st = Status { harness: h.clone(), state: STATE_UNKNOWN }
+    let pctx = ctx.timeout(CHECK_WAIT)
+    let hooks = looprail.agent.harness.NoHooks {}
+    let spec = s.spec(h.command, s.env(), "")
+    let started = try looprail.agent.harness.start(spec, pctx, mut hooks)
+    let sess = match move started {
+        .Ok(x) => x,
+        .Err(e) => {
+            st.err = .Some(e.text())
+            return st
+        },
+    }
+    st.methods = usable(sess.auth_methods)
+    st.agent = sess.agent.clone()
+    st.version = sess.version.clone()
+    if st.methods.is_empty() && !always {
+        st.err = .Some("the harness offers no way to sign in")
+        sess.close()
+        return st
+    }
+    let refused = sess.check_session(pctx, mut hooks)
+    sess.close()
+    match refused {
+        .None => {
+            let (state, failed) = s.opts.store.opened(h.command, st.agent, st.version, st.methods.is_empty())
+            st.state = if failed.is_some() { STATE_UNCONFIRMED } else { state }
+        },
+        .Some(e) => if e.is_auth_required() {
+            st.state = STATE_NEEDED
+            let _ = (try s.opts.store.refused(h.command, st.agent, st.version)).is_ok()
+        } else {
+            st.err = .Some(e.text())
+        },
+    }
+    st
+}
+
+/// Notes that the harness argv starts refused a step's session or prompt
+/// for want of a sign-in, so a check finds it needed until it is signed in
+/// again.
+pub fn Session.refused(mut s: Session, argv: [str]) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    s.forget(argv)
+    let _ = (try s.opts.store.note(argv, STATE_NEEDED, "", "")).is_ok()
+}
+
+/// Drops what the session found of the harness argv starts, so the next
+/// check starts it again.
+pub fn Session.forget(mut s: Session, argv: [str]) {
+    let _ = s.checked.shift_remove(key(argv))
+}
+
+/// Signs the harness out, through ACP's logout where it offers one, and
+/// forgets its record. It says whether the harness offered logout, and
+/// why it failed.
+pub fn Session.logout(mut s: Session, ctx: looprail.agent.harness.Ctx, h: Harness) -> (bool, Option<Error>)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let lctx = ctx.timeout(CHECK_WAIT)
+    let hooks = looprail.agent.harness.NoHooks {}
+    let spec = s.spec(h.command, s.env(), "")
+    let started = try looprail.agent.harness.start(spec, lctx, mut hooks)
+    let sess = match move started {
+        .Ok(x) => x,
+        .Err(e) => return (false, .Some(Error.Failed { text: e.text() })),
+    }
+    let offered = sess.can_logout
+    if offered {
+        if sess.logout(lctx, mut hooks) is .Some(e) {
+            sess.close()
+            return (true, .Some(Error.Failed { text: e.text() }))
+        }
+    }
+    sess.close()
+    s.forget(h.command)
+    let removed = try s.opts.store.remove(h.key())
+    match removed {
+        .Ok(_) => (offered, .None),
+        .Err(e) => (offered, .Some(Error.Failed { text: e.text })),
+    }
+}
+
+/// One harness of a form, and the method a person picked for it.
+struct Entry {
+    h: Harness
+    method: str = ""
+    methods: Vec<looprail.agent.harness.AuthMethod> = []
+    /// Counts the sign-ins started: one after the first may find the
+    /// harness signed in another way, as in a terminal of its own.
+    tries: u64 = 0
+}
+
+/// A new form id. Go numbers the forms of a process; Blood has no package
+/// variable, so the number is drawn from the random source.
+fn form_id() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(6) ?? []
+    let n: u64 = 0
+    for b in bytes { n = n * 256 + b.to_u64() }
+    "authorize-harness-$n"
+}
+
+/// Asks a person to sign in to each of hs, one at a time, on one form,
+/// which step names: "" before the steps. A harness another sign-in of
+/// this process or another one signed in to meanwhile is left out. It
+/// returns once each is signed in or skipped; skipped says which. With an
+/// Asker that cannot ask it fails with Error.Need.
+pub fn Session.sign_in(mut s: Session, ctx: looprail.agent.harness.Ctx, hs: [Harness], step: str)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Error } {
+    if !looprail.mcpauth.Asker.can_ask() {
+        let names: Vec<str> = []
+        for h in hs { names.push(h.label()) }
+        fail Error.Need { harnesses: names }
+    }
+    let asked = std.sys.Clock.wall().ns
+    let need: Vec<Entry> = []
+    for h in hs {
+        if s.skipped(h.command) || s.signed_in_since(h, asked) { continue }
+        need.push(Entry { h: h.clone() })
+    }
+    if need.is_empty() { return }
+    let form = looprail.protocol.events.Authorize { event: "authorize", id: form_id(), file: s.opts.file.clone(), step: step.clone(), servers: .Some([]) }
+    for e in need {
+        form.harnesses.push(looprail.protocol.events.AuthorizeHarness {
+            name: e.h.name.clone(), command: .Some(e.h.command.clone()), agents: e.h.agents.clone(), state: looprail.protocol.events.AUTHORIZE_PENDING,
+            hint: hint(e.h.command), skippable: if e.h.skippable { .Some(true) } else { .None },
+        })
+    }
+    let live = std.sync.Mutex.new(Live { form })
+    defer { let _ = std.sync.Mutex.into_inner(move live) }
+    let result = scope {
+        let server = fork { run_intake(live) }
+        let r = s.sign_in_form(ctx, live, need, asked)
+        live.with { mut x => x.stop = true }
+        std.tasks.Task.join_ok(move server)
+        r
+    }
+    if result is .Err(f) { fail f.error() }
+}
+
+/// sign_in's work on the form, once the intake listens: it shows the form,
+/// signs in to each entry, and ends the form.
+fn Session.sign_in_form(mut s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, need: Vec<Entry>, started: i64) -> Result<(), Fault>
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } {
+    let intake = loop {
+        let got = live.with { x => x.intake.clone() }
+        if got is .Some(r) { break r }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    let addr = match intake {
+        .Ok(a) => a.clone(),
+        .Err(why) => return .Err(Fault.Other { text: why.clone() }),
+    }
+    live.with { mut x => x.form.intake = addr.clone() }
+    show(live)
+    let id = live.with { x => x.form.id.clone() }
+    let out: Result<(), Fault> = .Ok(())
+    let entries = need.clone()
+    for i in 0..entries.len() {
+        let done = try s.sign_in_entry(ctx, live, i, mut entries[i], started)
+        if done is .Err(f) {
+            out = .Err(f)
+            break
+        }
+    }
+    looprail.mcpauth.Asker.ended(id)
+    out
+}
+
+/// Says the record of h says it was signed in after t_ns.
+fn Session.signed_in_since(s: Session, h: Harness, t_ns: i64) -> bool needs { std.sys.Fs } {
+    let .Ok(got) = try s.opts.store.load(h.key()) else { return false }
+    let .Some(r) = got else { return false }
+    let .Some(at) = r.signed_in_at() else { return false }
+    r.state == STATE_SIGNED_IN && at > t_ns
+}
+
+/// Signs in to e until it is signed in or skipped, the form staying on a
+/// failure until the person tries again, skips or cancels.
+fn Session.sign_in_entry(mut s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, mut e: Entry, started: i64)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    let err = (try s.sign_in_one(ctx, live, i, mut e, started)).err()
+    loop {
+        let .Some(f) = err else {
+            settle(live, i, looprail.protocol.events.AUTHORIZE_SIGNED_IN, "")
+            s.checked.insert(e.h.key(), Status { harness: e.h.clone(), state: STATE_SIGNED_IN })
+            return
+        }
+        if f is .Skip {
+            settle(live, i, looprail.protocol.events.AUTHORIZE_SKIPPED, "")
+            s.skipped.insert(e.h.key())
+            return
+        }
+        if f is .Declined | .Ask { .. } | .Stopped { .. } { fail f }
+        // As Go returns the error it had once ctx ended, not ctx's own.
+        if ctx_done(ctx).is_some() { fail Fault.Stopped { cause: f.text() } }
+        if f is .Picked { method } { e.method = method.clone() }
+        if f is .Retry | .Picked { .. } {
+            err = (try s.sign_in_one(ctx, live, i, mut e, started)).err()
+            continue
+        }
+        settle(live, i, looprail.protocol.events.AUTHORIZE_FAILED, say(e, f))
+        err = .Some(wait(ctx, live, e))
+    }
+}
+
+/// Why e's sign-in failed, as the form shows it.
+fn say(e: Entry, f: Fault) -> str {
+    if f is .Plain { msg } { return msg.clone() }
+    "${f.text()}. Or sign in outside looprail: ${hint(e.h.command)}"
+}
+
+/// What the person's answer c does to e's sign-in: None when it goes on.
+fn verdict(e: Entry, c: looprail.protocol.events.AuthorizeChoice) -> Option<Fault> {
+    let a = c.action.clone()
+    if a == looprail.protocol.events.AUTHORIZE_CANCEL { return .Some(Fault.Declined) }
+    if a == looprail.protocol.events.AUTHORIZE_RETRY { return .Some(Fault.Retry) }
+    if a == looprail.protocol.events.AUTHORIZE_SKIP && e.h.skippable { return .Some(Fault.Skip) }
+    if a == looprail.protocol.events.AUTHORIZE_METHOD_PICK {
+        for m in e.methods {
+            if m.id == c.method { return .Some(Fault.Picked { method: c.method.clone() }) }
+        }
+    }
+    .None
+}
+
+/// One look at the person's answers: the fault that ends the work, None
+/// for it to go on. A paste or an input goes to take, and every answer
+/// shows the form again, as Go's presenter asks anew after each.
+fn look(live: std.sync.Mutex<Live>, e: Entry) -> Option<Fault> needs { looprail.mcpauth.Asker, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Clock } {
+    let (id, cannot) = live.with { x => (x.form.id.clone(), x.cannot.clone()) }
+    if cannot is .Some(why) { return .Some(Fault.Ask { cause: why }) }
+    let answered = try looprail.mcpauth.Asker.answer(id)
+    let got = match move answered {
+        .Ok(c) => c,
+        .Err(err) => return .Some(Fault.Ask { cause: err.text }),
+    }
+    let .Some(c) = got else { return .None }
+    if c.action == looprail.protocol.events.AUTHORIZE_PASTE || c.action == looprail.protocol.events.AUTHORIZE_INPUT {
+        let _ = take(live, c, false)
+    }
+    show(live)
+    verdict(e, c)
+}
+
+/// Waits for the person's answer that ends the wait, or for ctx to end.
+fn wait(ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, e: Entry) -> Fault
+    needs { looprail.mcpauth.Asker, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Clock, std.os.Libc } {
+    loop {
+        if look(live, e) is .Some(f) { return f }
+        if ctx_done(ctx) is .Some(why) { return Fault.Stopped { cause: why } }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+}
+
+/// Takes the lock of e's record, while the person's answers may end the
+/// wait: another process's sign-in to the harness shows it as waiting.
+fn Session.lock(s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, e: Entry) -> std.os.Fd
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    let busy = false
+    loop {
+        let tried = try s.opts.store.try_lock(e.h.key())
+        let got = match move tried {
+            .Ok(g) => g,
+            .Err(err) => fail Fault.Other { text: err.text },
+        }
+        match move got {
+            .Some(fd) => return fd,
+            .None => (),
+        }
+        if !busy {
+            settle(live, i, looprail.protocol.events.AUTHORIZE_WAITING, "another looprail process signs in to this harness; this run waits for it")
+            busy = true
+        }
+        let until = std.sys.Clock.now() + (looprail.mcpauth.LOCK_POLL_MS * 1_000_000).to_u64()
+        while std.sys.Clock.now() < until {
+            if look(live, e) is .Some(f) { fail f }
+            if ctx_done(ctx) is .Some(why) { fail Fault.Stopped { cause: why } }
+            std.sys.Clock.sleep(std.time.millis(POLL_MS))
+        }
+    }
+}
+
+/// Signs in to e once, under its record's lock: a sign-in another process
+/// ended meanwhile ends it once the harness takes a session.
+fn Session.sign_in_one(mut s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, mut e: Entry, started: i64)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    let lock = s.lock(ctx, live, i, e)?
+    defer std.sys.close_quiet(move lock)
+    e.tries += 1
+    if e.tries > 1 || s.signed_in_since(e.h, started) {
+        s.forget(e.h.command)
+        if s.probe(ctx, e.h, true).state == STATE_SIGNED_IN { return }
+    }
+    settle(live, i, looprail.protocol.events.AUTHORIZE_OPEN, "")
+    let sh = new_shim()?
+    defer sh.close()
+    // While the harness runs, a fork keeps its stderr and links files to
+    // their first MiB, as Go keeps the first MiB of its stderr.
+    let stop = std.sync.Atomic.new(false)
+    let ran = scope {
+        let t = fork { keep_small(sh, stop) }
+        let r = try s.run_harness(ctx, live, i, mut e, sh)
+        stop.store(true, .Release)
+        std.tasks.Task.join_ok(move t)
+        r
+    }
+    let _ = std.sync.Atomic.into_inner(move stop)
+    if ran is .Err(f) { fail f }
+}
+
+/// sign_in_one's work with the shim made: it starts the harness, signs it
+/// in, keeps the record, and closes the harness, or kills its group when
+/// the sign-in failed.
+fn Session.run_harness(mut s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, mut e: Entry, sh: Shim)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    let env = sh.env(s.env())
+    let hooks = looprail.agent.harness.NoHooks {}
+    let spec = s.spec(e.h.command, env, sh.stderr_file())
+    let started_sess = try looprail.agent.harness.start(spec, ctx, mut hooks)
+    let sess = match move started_sess {
+        .Ok(x) => x,
+        .Err(err) => fail Fault.Other { text: err.text() },
+    }
+    let signed = try s.sign_in_with(ctx, live, i, mut e, mut sess, sh, env)
+    match move signed {
+        .Ok(rec) => {
+            let saved = try s.opts.store.save(rec)
+            sess.close()
+            if saved is .Err(err) { fail Fault.Other { text: err.text } }
+        },
+        .Err(f) => {
+            sess.kill()
+            fail f
+        },
+    }
+}
+
+/// sign_in_one's work once the harness started: the record a sign-in it
+/// took ends with.
+fn Session.sign_in_with(mut s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, mut e: Entry,
+    mut sess: looprail.agent.harness.Session, sh: Shim, env: Vec<str>) -> Record
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    e.methods = usable(sess.auth_methods)
+    change(live, i, Change.Methods { methods: e.methods.clone() })
+    if e.methods.is_empty() {
+        fail Fault.Plain { msg: "the harness offers no way to sign in that looprail can run. Sign in outside looprail: ${hint(e.h.command)}" }
+    }
+    let m = pick(ctx, live, i, mut e)?
+    change(live, i, Change.Open { id: m.id.clone() })
+    let refused = if m.r#type == looprail.agent.harness.AUTH_AGENT {
+        agent_method(ctx, live, i, e, mut sess, m, sh)?
+        let hooks = looprail.agent.harness.NoHooks {}
+        match sess.check_session(ctx, mut hooks) {
+            .None => false,
+            .Some(err) => {
+                if !err.is_auth_required() { fail Fault.Other { text: err.text() } }
+                true
+            },
+        }
+    } else {
+        s.terminal_method(ctx, live, i, e, m, sh, env)?
+        // The login command ended well. A session the harness then takes
+        // is all looprail can see of it: one that tells only at a prompt,
+        // unconfirmed, counts as signed in by the sign-in.
+        s.forget(e.h.command)
+        let st = s.probe(ctx, e.h, true)
+        if st.state != STATE_NEEDED {
+            if st.err is .Some(why) { fail Fault.Other { text: why } }
+        }
+        st.state == STATE_NEEDED
+    }
+    if refused { fail Fault.Plain { msg: "${not_taken(m)} Sign in outside looprail: ${hint(e.h.command)}" } }
+    let now = time_text(std.sys.Clock.wall().ns)
+    Record { command: .Some(e.h.command.clone()), agent: sess.agent.clone(), version: sess.version.clone(), method: m.id.clone(), state: STATE_SIGNED_IN, signed_in: now.clone(), checked: now }
+}
+
+/// Says a method ended with the harness still refusing a session.
+fn not_taken(m: looprail.agent.harness.AuthMethod) -> str {
+    let what = if m.description.is_empty() { m.name.clone() } else { m.description.clone() }
+    "The harness still refuses a session after ${looprail.gostd.quote(what)}, so it signed nothing in."
+}
+
+/// The method e signs in with: the one picked, the only one, else the one
+/// a person picks on the form.
+fn pick(ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, mut e: Entry) -> looprail.agent.harness.AuthMethod
+    needs { std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    loop {
+        for m in e.methods {
+            if m.id == e.method { return m.clone() }
+        }
+        if e.methods.len() == 1 { return e.methods[0].clone() }
+        settle(live, i, looprail.protocol.events.AUTHORIZE_CHOOSE, "")
+        let f = wait(ctx, live, e)
+        let .Picked { method } = f else { fail f }
+        e.method = method.clone()
+    }
+}
+
+/// The links the agent method's harness opened or printed so far: the
+/// shim's, then its stderr's.
+fn agent_links(sh: Shim) -> Vec<str> needs { std.sys.Fs } {
+    let links = sh.links()
+    for l in find_links(read_head(sh.stderr_file())) { links.push(l.clone()) }
+    links
+}
+
+/// Shows the first link the agent method's harness opened or printed.
+fn agent_look(live: std.sync.Mutex<Live>, i: u64, sh: Shim) needs { std.sys.Fs, looprail.mcpauth.Asker } {
+    let links = agent_links(sh)
+    if !links.is_empty() { change(live, i, Change.Link { link: links[0].clone(), lines: .None }) }
+}
+
+/// What the watch of an agent method found: the fault that ended it.
+struct Watched {
+    fault: Option<Fault> = .None
+}
+
+/// Signs in with an agent method: authenticate, while the link the
+/// harness opens or prints shows on the form. A watch in a fork looks at
+/// the link and the person's answers, and cancels authenticate through
+/// its own Canceller on an answer that ends it, or as ctx ends.
+fn agent_method(ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, e: Entry, mut sess: looprail.agent.harness.Session,
+    m: looprail.agent.harness.AuthMethod, sh: Shim)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    let c = looprail.agent.harness.Canceller.new()
+    let w = c.raw()
+    let own = looprail.agent.harness.Ctx { deadline: ctx.deadline, cancel: c.ctx(ctx).cancel }
+    let finished = std.sync.Atomic.new(false)
+    let watched = std.sync.Mutex.new(Watched {})
+    let hooks = looprail.agent.harness.NoHooks {}
+    let err = scope {
+        let t = fork { watch_agent(ctx, live, i, e, sh, finished, watched, w) }
+        let r = sess.authenticate(own, mut hooks, m.id)
+        finished.store(true, .Release)
+        std.tasks.Task.join_ok(move t)
+        r
+    }
+    c.close()
+    let _ = std.sync.Atomic.into_inner(move finished)
+    let found = std.sync.Mutex.into_inner(move watched)
+    agent_look(live, i, sh)
+    if found.fault is .Some(f) { fail f }
+    if err is .Some(x) {
+        if ctx_done(ctx).is_some() { fail Fault.Stopped { cause: x.text() } }
+        fail Fault.Other { text: "the harness's sign-in failed: ${x.text()}" }
+    }
+}
+
+/// The watch of an agent method, until authenticate ends: every TICK_MS it
+/// shows the link, and between it looks at the person's answers and ctx.
+/// An answer that ends the sign-in, or ctx's end, is noted in watched and
+/// cancels authenticate through the descriptor cancel.
+fn watch_agent(ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, e: Entry, sh: Shim, finished: std.sync.Atomic<bool>,
+    watched: std.sync.Mutex<Watched>, cancel: i32) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } {
+    let next = std.sys.Clock.now() + TICK_MS * 1_000_000
+    loop {
+        if finished.load(.Acquire) { return }
+        if std.sys.Clock.now() >= next {
+            agent_look(live, i, sh)
+            next = std.sys.Clock.now() + TICK_MS * 1_000_000
+        }
+        let ended = look(live, e)
+        if ended.is_none() {
+            if ctx_done(ctx) is .Some(why) { ended = .Some(Fault.Stopped { cause: why }) }
+        }
+        if ended is .Some(f) {
+            watched.with { mut x => x.fault = .Some(f.clone()) }
+            let _ = (try std.os.write_raw_all(cancel, std.bytes.of_str("x").view_of())).is_ok()
+            return
+        }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+}
+
+/// Shows the terminal's last lines, and the first link the command opened
+/// or printed.
+fn terminal_look(live: std.sync.Mutex<Live>, i: u64, sh: Shim, proc: looprail.procpty.Proc) needs { std.sys.Fs, looprail.mcpauth.Asker } {
+    let lines = proc.tail(TERMINAL_LINES)
+    let links = sh.links()
+    for l in proc.links() { links.push(l.clone()) }
+    for l in find_links(std.text.join(lines, "\n")) { links.push(l.clone()) }
+    let link = if links.is_empty() { "" } else { links[0].clone() }
+    change(live, i, Change.Link { link, lines: .Some(lines) })
+}
+
+/// Signs in with a terminal method: its command runs in a pseudo-terminal
+/// whose last lines show on the form, and into which an input is typed.
+fn Session.terminal_method(s: Session, ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, e: Entry, m: looprail.agent.harness.AuthMethod,
+    sh: Shim, env: Vec<str>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } fails { Fault } {
+    let opened = try looprail.procpty.start(m.terminal_argv(e.h.command), .Some(m.terminal_env(env)), s.opts.cwd)
+    let proc = match move opened {
+        .Ok(p) => p,
+        .Err(err) => fail Fault.Other { text: "running the harness's login command: ${err.text()}" },
+    }
+    set_terminal(live, true)
+    let ended = run_terminal(ctx, live, i, e, mut proc, sh)
+    set_terminal(live, false)
+    proc.kill()
+    if ended is .Some(f) { fail f }
+}
+
+/// Runs the terminal method's command until it exits: it types the lines
+/// the intake took, every TICK_MS shows the terminal, and between it looks
+/// at the person's answers and ctx. It gives the fault that ended it, None
+/// when the command exited with 0.
+fn run_terminal(ctx: looprail.agent.harness.Ctx, live: std.sync.Mutex<Live>, i: u64, e: Entry, mut proc: looprail.procpty.Proc, sh: Shim) -> Option<Fault>
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.ProcSys, pty.PtySys, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.Asker } {
+    let next = std.sys.Clock.now() + TICK_MS * 1_000_000
+    loop {
+        let _ = proc.read(std.time.millis(POLL_MS))
+        for (n, line) in take_inputs(live) {
+            let wrote = try proc.write_line(line)
+            note_typed(live, n, if wrote is .Err(err) { err.text() } else { "" })
+        }
+        if proc.done() {
+            terminal_look(live, i, sh, proc)
+            let .Some(failed) = proc.err() else { return .None }
+            if ctx_done(ctx).is_some() { return .Some(Fault.Stopped { cause: failed.text() }) }
+            return .Some(Fault.Other { text: "the harness's login command failed (${failed.text()})" })
+        }
+        if std.sys.Clock.now() >= next {
+            terminal_look(live, i, sh, proc)
+            next = std.sys.Clock.now() + TICK_MS * 1_000_000
+        }
+        if look(live, e) is .Some(f) { return .Some(f) }
+        if ctx_done(ctx) is .Some(why) { return .Some(Fault.Stopped { cause: why }) }
+    }
+}

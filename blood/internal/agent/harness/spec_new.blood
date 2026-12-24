@@ -1,0 +1,8 @@
+namespace looprail.agent.harness
+
+/// A Spec with every field at its default, whose public fields the caller
+/// then sets: Spec's wire field is priv, so a package other than this one
+/// cannot write a Spec literal. harnessauth starts its harnesses so.
+pub fn Spec.new() -> Spec {
+    Spec {}
+}

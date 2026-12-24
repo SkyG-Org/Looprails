@@ -454,3 +454,19 @@ debt = "BS-02"
 [[redeclared]]
 place = "internal/front/tui/state.blood FAILED"
 debt = "BS-02"
+
+# harnessauth's record store is Go's own second store beside mcpauth's; each
+# has its own StoreError type, so the two helpers are written twice.
+[[function]]
+places = [
+  "internal/harnessauth/store.blood Store.mkdir",
+  "internal/mcpauth/store.blood Store.mkdir",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/harnessauth/store.blood store_error",
+  "internal/mcpauth/store.blood store_error",
+]
+debt = "BS-01"

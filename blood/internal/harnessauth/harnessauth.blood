@@ -1,0 +1,213 @@
+/// Package harnessauth signs in to the agent harnesses a looprail file's
+/// agents run on, the way mcpauth signs in to its MCP servers, but with
+/// looprail no OAuth client: each harness keeps its own tokens, and looprail
+/// drives the sign-in the harness advertises over ACP, initialize's
+/// authMethods then authenticate, through the authorize form an Asker shows.
+///
+/// An agent method signs in through the harness itself: a browser shim
+/// first on its PATH, and as $BROWSER, catches the link it opens, for the
+/// form to show. A terminal method runs the harness's login command in a
+/// pseudo-terminal, whose last lines the form shows and into which a
+/// person's input is typed. A paste and an input reach the sign-in through
+/// its intake, a loopback address, and never a run's replies. Either way a
+/// session/new then checks the harness took the sign-in.
+///
+/// Records of what each check found are kept per command in the harnesses
+/// folder of the auth folder, readable by the owner only, and hold no
+/// secret. One sign-in per harness runs at a time across processes.
+///
+/// It uses nothing under internal/run/ or internal/front/.
+///
+/// Go's sign-in runs goroutines, blocks in its Asker and takes a
+/// context.Context. Blood has no task that outlives its caller and stores
+/// no closure, so the design is simpler, as mcpauth's is:
+///
+///   - The Asker is mcpauth's shareable service, whose answer the sign-in
+///     polls. Go's With, which shares a session with a new Asker, is the
+///     Asker the caller provides; with_file names the file.
+///   - Go's context is the harness's Ctx, a deadline and a descriptor that
+///     cancels, which every harness call and every wait reads.
+///   - A Session is a value its caller owns and passes as mut. One mut
+///     Session runs one sign-in at a time, which Go's forms mutex holds.
+///   - Check checks the harnesses one after another: starting a harness
+///     needs std.sys.Env, which a fork cannot reach.
+///   - The harness's stderr, where an agent method may print its link, is a
+///     file beside the browser shim, read to its first MiB.
+///   - A form's id is authorize-harness- and a number from the random
+///     source, as Blood has no package variable to count forms in.
+namespace looprail.harnessauth
+
+/// One harness to sign in to: the command that starts it, and the named
+/// agents that run on it.
+@derive(std.Eq)
+pub struct Harness {
+    /// The harness as a person knows it: its provider, or the first word
+    /// of its command.
+    pub name: str = ""
+    /// The command that starts it.
+    pub command: Vec<str> = []
+    /// The named agents that run on it.
+    pub agents: Vec<str> = []
+    /// Says each of its agents has a row on another harness.
+    pub skippable: bool = false
+}
+
+/// The harness's record.
+pub fn Harness.key(h: Harness) -> str {
+    looprail.harnessauth.key(h.command)
+}
+
+/// The harness as a run's error names it.
+pub fn Harness.label(h: Harness) -> str {
+    if h.agents.is_empty() { return h.name.clone() }
+    "${h.name} (agent ${std.text.join(h.agents, ", ")})"
+}
+
+/// The agent a step, an override or the operator names, "" for none.
+fn agent_name(a: Option<looprail.spec.Agent>) -> str {
+    if a is .Some(x) { x.name.clone() } else { "" }
+}
+
+/// name added to names, unless it is empty or there already.
+fn add_name(mut names: Vec<str>, name: str) {
+    if !name.is_empty() && !names.contains(name) { names.push(name.clone()) }
+}
+
+/// The distinct harnesses the agents of f's steps, overrides and operator
+/// run on, in the order the file names them. A row whose harness does not
+/// resolve is left out: its step fails as it starts.
+pub fn of(f: looprail.spec.File) -> Vec<Harness> {
+    let names: Vec<str> = []
+    for s in f.steps {
+        add_name(mut names, agent_name(s.agent))
+        if s.override is .Some(list) {
+            for o in list { add_name(mut names, agent_name(o.agent)) }
+        }
+    }
+    if f.operator is .Some(op) {
+        if f.operator_enabled() { add_name(mut names, agent_name(op.agent)) }
+    }
+    let commands = commands_of(f)
+    let out: Vec<Harness> = []
+    let keys: Map<str, Vec<str>> = Map.new()
+    for name in names {
+        let .Some(named) = f.named_agent(name) else { continue }
+        keys.insert(name.clone(), row_keys(named, commands))
+        for i in named.rows() {
+            if i < 0 || i >= named.llm.len().to_i64() { continue }
+            let row = named.row(i.to_u64())
+            let .Ok(argv) = try looprail.agent.harness.resolve_command(row.provider, row.command.clone() ?? [], commands) else { continue }
+            let k = key(argv)
+            let j = find_key(out, k) ?? {
+                out.push(Harness { name: name_of(row, argv), command: argv.clone() })
+                out.len() - 1
+            }
+            if !out[j].agents.contains(name) { out[j].agents.push(name.clone()) }
+        }
+    }
+    for h in mut out { h.skippable = skippable_of(h.agents, keys) }
+    out
+}
+
+/// Says each of agents has rows on two harnesses or more, by keys.
+fn skippable_of(agents: [str], keys: Map<str, Vec<str>>) -> bool {
+    if agents.is_empty() { return false }
+    for name in agents {
+        if (keys.lookup(name) ?? []).len() < 2 { return false }
+    }
+    true
+}
+
+/// The index of the harness of hs whose record is k.
+fn find_key(hs: [Harness], k: str) -> Option<u64> {
+    for i in 0..hs.len() {
+        if hs[i].key() == k { return .Some(i) }
+    }
+    .None
+}
+
+/// The commands of f's [harnesses], by name, as resolve_command takes
+/// them: Go's Commands.
+pub fn commands_of(f: looprail.spec.File) -> Map<str, Vec<str>> {
+    let out: Map<str, Vec<str>> = Map.new()
+    for name in f.harnesses.keys_view() {
+        if f.harnesses.get_view(name) is .Some(h) { out.insert(name.clone(), h.command.clone() ?? []) }
+    }
+    out
+}
+
+/// The harness row runs on, which argv starts, as a person knows it: its
+/// provider, or the first word of its command. Go's Name.
+pub fn name_of(row: looprail.spec.LLM, argv: [str]) -> str {
+    let command = row.command.clone() ?? []
+    if !row.provider.is_empty() && command.is_empty() { return row.provider.clone() }
+    looprail.gostd.base_of(argv[0])
+}
+
+/// Says named has a row it may run on, on a harness other than the one
+/// argv starts: a person may skip signing in to that one.
+pub fn elsewhere(named: looprail.spec.NamedAgent, argv: [str], commands: Map<str, Vec<str>>) -> bool {
+    let k = key(argv)
+    for other in row_keys(named, commands) {
+        if other != k { return true }
+    }
+    false
+}
+
+/// The records of the distinct harnesses named's rows run on. A row whose
+/// harness does not resolve is left out.
+fn row_keys(named: looprail.spec.NamedAgent, commands: Map<str, Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in named.rows() {
+        if i < 0 || i >= named.llm.len().to_i64() { continue }
+        let row = named.row(i.to_u64())
+        let .Ok(argv) = try looprail.agent.harness.resolve_command(row.provider, row.command.clone() ?? [], commands) else { continue }
+        let k = key(argv)
+        if !out.contains(k) { out.push(k) }
+    }
+    out
+}
+
+/// How to sign in to each built-in harness outside looprail, by the first
+/// word of its command. Checked against the help of claude 2.1.332,
+/// codex-cli 0.172.0, grok 1.0.77, goose 1.60.2 and pi 1.5.2. pi's own
+/// sign-in, which asks for the provider, is its /login, typed in pi and not
+/// on its command line.
+const HINTS: [(str, str); 5] = [
+    ("claude-agent-acp", "claude auth login"),
+    ("codex-acp", "codex login"),
+    ("grok", "grok login"),
+    ("goose", "goose configure"),
+    ("pi-acp", "run pi, then /login"),
+]
+
+/// How to sign in to the harness argv starts outside looprail: its own
+/// login command, which doctor knows for the built-in harnesses, else a
+/// plain word, or "" with no command.
+pub fn hint(argv: [str]) -> str {
+    if argv.is_empty() { return "" }
+    let bin = looprail.gostd.base_of(argv[0])
+    let known = known_hint(bin)
+    if !known.is_empty() { return known }
+    "sign in to $bin"
+}
+
+/// The login command of a built-in harness by the first word of its
+/// command, "" for another.
+pub fn known_hint(bin: str) -> str {
+    let b = looprail.gostd.base_of(bin)
+    for (name, h) in HINTS {
+        if name == b { return h.clone() }
+    }
+    ""
+}
+
+/// The methods looprail can sign in with: those of type agent and
+/// terminal.
+pub fn usable(methods: [looprail.agent.harness.AuthMethod]) -> Vec<looprail.agent.harness.AuthMethod> {
+    let out: Vec<looprail.agent.harness.AuthMethod> = []
+    for m in methods {
+        if m.r#type == looprail.agent.harness.AUTH_AGENT || m.r#type == looprail.agent.harness.AUTH_TERMINAL { out.push(m.clone()) }
+    }
+    out
+}

@@ -63,6 +63,18 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - A path with an escaped slash is kept as written in a metadata address, where Go decodes it. Scopes are asked in the order the file and the server name them, where go-sdk's union of them comes in a random order.
 - A failure names a token endpoint's status with pkg/http's reason phrase, where Go names the server's. The grant file keeps Go's format: Blood writes an expiry in UTC, and `&`, `<` and `>` unescaped.
 
+### Signing in to agent harnesses
+
+[Signing in to agent harnesses in Blood](blood-harnessauth.md) says how `harnessauth` was checked against Go. What differs:
+
+- The `Asker` is `mcpauth`'s polled service, Go's context the harness's `Ctx`, and a `Session` a value its caller passes as `mut`. Go's `With` is `with_file`, under the Asker the caller provides.
+- `check` checks the harnesses one after another, where Go checks them at once, as a fork cannot start a harness. A run of hanging harnesses waits a minute for each.
+- An agent method's stderr goes to a file beside the browser shim, read to its first MiB, where Go keeps its first MiB in memory. A fork cuts the file back to that MiB every 5 ms while the harness runs.
+- A pasted address, an intake or a redirect is read by pkg/http's parser. One with a space, userinfo, a port out of range, `<`, `>` or a byte past ASCII is refused, where Go's `url.Parse` takes it. None passes here that fails in Go. pkg/http writes a host in lower case, so the host is also read as written: an intake at `LOCALHOST` is refused, as is a paste whose host is spelled other than the redirect's, as in Go.
+- `to_redirect` refuses a redirect off this machine itself, where Go trusts its caller. The shim quotes a `'` in the temp folder's name, where Go's script breaks on one.
+- `logout` gives whether the harness offered logout and its failure as a pair, and `Store.opened` the state and its failure. A form's id holds a random number, where Go counts the forms of a process.
+- `harness.Spec.new` was added to `internal/agent/harness`, since a `priv` field keeps any other package from writing a `Spec` literal.
+
 ### The temp folders and the update check
 
 [The temp folders and the update check in Blood](blood-run-files.md) says which files each leaves, how both builds read them, and what code is ours. What differs:

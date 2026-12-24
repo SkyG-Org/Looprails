@@ -111,6 +111,11 @@ path = "internal/mcpauth/mcpauthtest"
 uses = ["internal/httpd", "internal/httpclient"]
 why = "Go's mcpauthtest serves with net/http/httptest; and its fake person sends through a guarded reactor of its own, as each task must"
 
+[[allow]]
+path = "internal/harnessauth"
+uses = ["internal/httpclient"]
+why = "Go's harnessauth delivers a pasted link with net/http, where every outbound request of Blood goes through looprail.httpclient's Guard"
+
 # What Blood's design adds beside Go's.
 
 [[allow]]
