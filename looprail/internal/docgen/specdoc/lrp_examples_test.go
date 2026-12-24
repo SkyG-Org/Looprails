@@ -653,3 +653,30 @@ func TestLRP0050ExamplesLoad(t *testing.T) {
 		t.Errorf("failures %v, want the step that sets both", got)
 	}
 }
+
+// LRP-0049's two steps load: the planner and the looprail step that runs
+// each ticket once the tickets it needs have passed, and the shell step
+// whose fields have other names, after a for_each step that builds the
+// packages.
+func TestLRP0049ExamplesLoad(t *testing.T) {
+	files := lrpBlocks(t, 49)
+	if len(files) != 2 {
+		t.Fatalf("LRP-0049 has %d TOML examples, want the planner and ticket steps, and publish", len(files))
+	}
+	head := "\n[metadata]\nspec_version = \"" + spec.Version + "\"\nname = \"x\"\n"
+	planner := "\n[agents.planner]\nlifetime = \"step\"\n\n[[agents.planner.llm]]\nprovider = \"claude\"\n"
+	// build is a for_each step, whose entries publish goes over.
+	build := "\n[[step.list]]\nkind = \"shell\"\ndescription = \"Lists the packages.\"\nrun = [\"true\"]\n\n[step.list.outputs]\npackages = { description = \"The packages.\", schema = { type = \"array\" } }\n" +
+		"\n[[step.build]]\nkind = \"shell\"\ndescription = \"Builds each package.\"\nneeds = [\"list\"]\nfor_each = \"{{ steps.list.outputs.packages }}\"\nrun = [\"true\"]\n"
+	child := "[metadata]\nspec_version = \"1.0.0\"\nname = \"ticket\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+	got, err := checkExamples([]example{
+		{Name: "tickets", TOML: head + files[0] + planner, Files: map[string]string{"briefs/plan.md": "Plan the tickets.\n", "looprails/ticket.toml": child}},
+		{Name: "publish", TOML: head + build + files[1]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("failures %v, want both to load", got)
+	}
+}

@@ -115,6 +115,26 @@ test('an item of a settled run that never ran did not run', () => {
   assert.equal(M.state(null, 's'), 'pending');
 });
 
+test('the items a failed item kept from running did not run, and none was stopped', () => {
+  // A for_each step whose items name the items they need: item 0 failed,
+  // item 1 passed, and the three that need item 0 stayed pending.
+  const rec = M.record({
+    name: 'work', status: 'running', loops: 2,
+    attempts: [{
+      loop: 1, status: 'failed',
+      error: 'item 0 (101): exit status 1; did not run: items 2 (103), 3 (104) and 4 (105)',
+      items: [
+        { index: 0, status: 'failed', error: 'exit status 1' }, { index: 1, status: 'passed' },
+        { index: 2, status: 'pending' }, { index: 3, status: 'pending' }, { index: 4, status: 'pending' },
+      ],
+    }],
+  }, 0);
+  const items = M.indices(rec, false).map(i => M.item(rec, i, false));
+  assert.deepEqual(items.map(x => [x.status, x.notRun, x.stopped]), [
+    ['failed', false, false], ['passed', false, false], ['pending', true, false], ['pending', true, false], ['pending', true, false],
+  ]);
+});
+
 test('byItem sorts the gates by the item they are in', () => {
   const g = name => ({ v: { name } });
   const by = M.byItem([g('w[0]/check'), g('w[0]/gate'), g('w[2]/check'), g('w/other')], 'w');

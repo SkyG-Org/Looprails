@@ -398,3 +398,30 @@ func TestTheFailNoteLeavesOutAScriptGatesError(t *testing.T) {
 		})
 	}
 }
+
+// TestItemsThatDidNotRunReadNotRun replays a for_each step whose items
+// name the items they need: item 0 failed, item 1 passed, and the three
+// that need item 0 stayed pending as the step failed.
+func TestItemsThatDidNotRunReadNotRun(t *testing.T) {
+	lines := []string{
+		`{"event":"design","looprail":"order","path":"/w/order.toml","steps":[{"step":"work","kind":"shell","for_each":"{{ inputs.parts }}"}]}`,
+		`{"event":"run","state":"running"}`,
+	}
+	for i := range 5 {
+		lines = append(lines, `{"event":"step","step":"work","item":`+fmt.Sprint(i)+`,"status":"pending","loops":1}`)
+	}
+	lines = append(lines,
+		`{"event":"step","step":"work","status":"running","loops":1,"started_at":"2026-11-24T10:00:00Z"}`,
+		`{"event":"step","step":"work","item":1,"status":"passed","loops":1}`,
+		`{"event":"step","step":"work","item":0,"status":"failed","loops":1,"error":"exit status 1"}`,
+		`{"event":"step","step":"work","status":"failed","loops":1,"error":"item 0 (101): exit status 1; did not run: items 2 (103), 3 (104) and 4 (105)","started_at":"2026-11-24T10:00:00Z","finished_at":"2026-11-24T10:00:01Z"}`,
+	)
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shown := strings.Join(stepsShown(replay(t, panes, path)), "\n")
+	if strings.Count(shown, "not run") != 3 || strings.Contains(shown, "stopped") {
+		t.Errorf("the steps pane shows:\n%s\nwant three items not run and none stopped", shown)
+	}
+}
