@@ -13,9 +13,12 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/browser"
+	"github.com/SkyG-Org/Looprail/looprail/internal/feature"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/linemap"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
+	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
 // renderHooks lets tests open the page without a browser and learn where
@@ -37,7 +40,7 @@ func init() {
 			"A folder's page draws its .toml and .json looprails, not its subfolders', with an index and a chooser, and lists the files that do not load with their errors, which also go to stderr.",
 			"With no argument, renders the project's .agents/looprails folder in the current directory, and fails when there is none.",
 			"Writes looprail-<name>-*.html to the temp dir, prints its path and opens it with $BROWSER, or xdg-open or open. When none opens it, serves it on 127.0.0.1 until Ctrl-C.",
-			"A looprail that does not load prints validate's errors on stderr and exits 2, before anything is written.",
+			"A looprail that does not load prints validate's errors on stderr and exits 2, before anything is written. With the flag features.enable_new_render on, it writes the new line map page instead.",
 			"At a terminal, without --raw or --out, a looprail, or one it runs, of an older spec major, or loading only once moved to the current spec, is offered migrate --write's update, and drawn once updated.",
 		},
 		arguments: []argument{{name: "looprail", complete: completeLooprail, about: "A looprail file, or a folder of looprails. The project's .agents/looprails when left out."}},
@@ -84,8 +87,13 @@ func renderCmd(c *call, h renderHooks) int {
 		drawOn(stderr).Error(target + " is not a folder here: name a looprail file or folder")
 		return c.usage()
 	}
+	cfg, ok := c.env.settings(stderr)
+	if !ok {
+		return 2
+	}
+	newRender := userconfig.Feature(cfg, userconfig.Environment{Getenv: c.env.get}, feature.NewRender)
 	ask := newMigrateAsk(ctx, h.stdin, stdout, stderr, !o.raw && o.out == "", true)
-	page, name, code := buildPage(target, stderr, ask)
+	page, name, code := buildPage(target, stderr, ask, newRender)
 	if page == nil {
 		return code
 	}
@@ -127,11 +135,11 @@ func renderCmd(c *call, h renderHooks) int {
 }
 
 // buildPage renders a file, or every looprail file of a folder, and names
-// the page. The page can be stdout, so the errors validate prints go to
-// stderr.
-func buildPage(target string, stderr io.Writer, ask *migrateAsk) ([]byte, string, int) {
+// the page: the new line map when newRender is on, else the old page. The
+// page can be stdout, so the errors validate prints go to stderr.
+func buildPage(target string, stderr io.Writer, ask *migrateAsk, newRender bool) ([]byte, string, int) {
 	if st, err := os.Stat(target); err == nil && st.IsDir() {
-		return buildFolder(target, stderr, ask)
+		return buildFolder(target, stderr, ask, newRender)
 	}
 	f, v := catalog.Load(target, ".")
 	if !v.Valid {
@@ -144,7 +152,13 @@ func buildPage(target string, stderr io.Writer, ask *migrateAsk) ([]byte, string
 			return nil, "", 2
 		}
 	}
-	page, err := render.HTML(f)
+	var page []byte
+	var err error
+	if newRender {
+		page, err = linemap.HTML(f)
+	} else {
+		page, err = render.HTML(f)
+	}
 	if err != nil {
 		drawOn(stderr).Error(err.Error())
 		return nil, "", 1
@@ -156,7 +170,7 @@ func buildPage(target string, stderr io.Writer, ask *migrateAsk) ([]byte, string
 // their errors, so one broken file does not hide the rest. The files that
 // do not load get one offer to update them, and those it updates are loaded
 // again.
-func buildFolder(dir string, stderr io.Writer, ask *migrateAsk) ([]byte, string, int) {
+func buildFolder(dir string, stderr io.Writer, ask *migrateAsk, newRender bool) ([]byte, string, int) {
 	files, err := catalog.Files(dir)
 	if err != nil {
 		drawOn(stderr).Error(err.Error())
@@ -203,7 +217,12 @@ func buildFolder(dir string, stderr io.Writer, ask *migrateAsk) ([]byte, string,
 		drawOn(stderr).Error("no looprail file in " + dir + " loads")
 		return nil, "", 2
 	}
-	page, err := render.Folder(dir, ".", entries)
+	var page []byte
+	if newRender {
+		page, err = linemap.Folder(dir, ".", lineMapEntries(entries))
+	} else {
+		page, err = render.Folder(dir, ".", entries)
+	}
 	if err != nil {
 		drawOn(stderr).Error(err.Error())
 		return nil, "", 1
@@ -213,6 +232,15 @@ func buildFolder(dir string, stderr io.Writer, ask *migrateAsk) ([]byte, string,
 		name = filepath.Base(abs)
 	}
 	return page, name, 0
+}
+
+// lineMapEntries are the folder's entries as the line map takes them.
+func lineMapEntries(entries []render.Entry) []linemap.Entry {
+	out := make([]linemap.Entry, len(entries))
+	for i, e := range entries {
+		out[i] = linemap.Entry{Path: e.Path, File: e.File, Errors: e.Errors}
+	}
+	return out
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

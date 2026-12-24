@@ -161,6 +161,13 @@ debt = "#1561"
 
 [[struct]]
 places = [
+  "internal/front/linemap/linemap.go Entry",
+  "internal/front/render/model.go Entry",
+]
+keep = "the new render may not import the old render's page model, so it takes a folder's entries as its own type"
+
+[[struct]]
+places = [
   "internal/front/mcpserver/resources.go TurnLineOutput",
   "internal/front/web/operator.go opLine",
   "internal/run/operator/turns.go TurnLine",
@@ -173,10 +180,3 @@ places = [
   "internal/run/engine/slots.go Usage",
 ]
 keep = "a front end's own view of the engine's usage; the review dismissed it by design"
-
-[[struct]]
-places = [
-  "internal/front/linemap/linemap.go Entry",
-  "internal/front/render/model.go Entry",
-]
-keep = "the new render may use nothing of the old render but its theming accessors (#1811), and its folder entries mirror the old one's"

@@ -40,12 +40,16 @@ type Flag struct {
 // graduates, mark it Retired in the change that removes the gate.
 var Flags = []Flag{
 	{Name: Gen, Stage: Preview, Doc: "The Gen view: the operator writes a progress report on the run, drawn as a third page beside Simple and Expert."},
+	{Name: NewRender, Stage: Preview, Doc: "The new looprail render: the definition as a metro line map, with nested looprails to dive into."},
 }
 
 // The names of the live flags, which their gates ask userconfig.Feature.
 const (
 	// Gen turns on the operator's report turns and the page's Gen view.
 	Gen = "gen"
+	// NewRender switches looprail render to the line map of
+	// internal/front/linemap.
+	NewRender = "enable_new_render"
 )
 
 // EnvPrefix starts the variable of every flag.

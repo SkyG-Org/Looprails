@@ -9,6 +9,17 @@ Tired of agents skipping steps, babysitting CI, or ignoring failed checks? Loopr
 
 **Docs: [looprails.io](https://looprails.io)**
 
+
+
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=sFoy9b-Fej4">
+    <img src="https://i.ytimg.com/vi/sFoy9b-Fej4/hq720.jpg" alt="Watch the video: Looprails" width="400">
+  </a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=sFoy9b-Fej4">▶ Promotional Video Explaining this repo! </a>
+</p>
+
 ## Summary
 
 Looprails are what skills should have always been. A **controlled workflow process** that confines agents to what they do best, while providing gates that each agent has to abide by.
