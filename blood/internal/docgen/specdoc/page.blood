@@ -1,8 +1,7 @@
 namespace looprail.docgen.specdoc
 
-// The page types links.blood and proposals.blood build on. Go declares them
-// in pages.go and cell in markdown.go, which batch SD4 ports: it takes this
-// file over and keeps these names and their fields.
+// The page types pages.blood, links.blood and proposals.blood build on. Go
+// declares them in pages.go and cell in markdown.go.
 
 /// One page of the spec. name is what `looprail spec <name>` and the MCP
 /// tool's page take, and path where it is written, relative to

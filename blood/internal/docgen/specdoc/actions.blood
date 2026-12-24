@@ -1,0 +1,469 @@
+namespace looprail.docgen.specdoc
+
+// The actions of the page templates, read and run. Go renders a template
+// with text/template, its delimiters {% and %}. Blood has no template
+// engine, and none is ported: the templates call a fixed set of functions
+// and show a fixed set of values, and nothing else. This file is the
+// custom code that reads that one form, an action of one command, and
+// calls the Blood function the command names in Renderer.call:
+//
+//   - {% .Name %} shows a value of Renderer.value, a text or a list;
+//   - {% fn arg ... %} calls fn with each arg a "string", a `raw string`,
+//     a decimal integer, a .Name or the name of a function, which is
+//     called with no arguments, and shows the text fn returns.
+//
+// Pipelines, variables, if, range, comments, trim markers, Go's builtin
+// functions, other numbers and escapes, and every other form of
+// text/template fail before any action runs. The errors read as
+// text/template's: the template's name, the line and the column of the
+// command, and what failed.
+
+/// What a token of an action is.
+priv enum TokenKind {
+    Ident,
+    Field(str),
+    Text(str),
+    Int(i64),
+}
+
+/// One word of an action: its kind, the text written, and the byte it
+/// starts at in the template.
+priv struct Token {
+    kind: TokenKind
+    text: str
+    at: u64
+}
+
+/// One action of a template: the bytes from its {% to the end of its %},
+/// and its words.
+priv struct Action {
+    start: u64
+    end: u64
+    tokens: Vec<Token>
+}
+
+/// What a value or an argument holds.
+priv enum Arg {
+    Text(str),
+    List(Vec<str>),
+    Int(i64),
+}
+
+/// What a function of the templates takes.
+@derive(Copy)
+priv enum Params {
+    /// Nothing.
+    None,
+    /// One text.
+    Text,
+    /// One list of texts.
+    List,
+    /// Any number of texts.
+    Texts,
+    /// Any number of integers.
+    Ints,
+}
+
+/// The parameters of the function a template may call, or .None for a name
+/// no function has.
+priv fn params_of(name: str) -> Option<Params> {
+    match name {
+        "table" => .Some(.Text),
+        "examples" => .Some(.Text),
+        "kinds" => .Some(.None),
+        "list" => .Some(.List),
+        "orList" => .Some(.List),
+        "statusList" => .Some(.None),
+        "providers" => .Some(.None),
+        "ruleIndex" => .Some(.None),
+        "rulesOf" => .Some(.Texts),
+        "lrps" => .Some(.Ints),
+        "pages" => .Some(.None),
+        _ => .None,
+    }
+}
+
+/// The line, from 1, of the byte at in text.
+priv fn line_at(text: str, at: u64) -> u64 {
+    let n: u64 = 1
+    for i in 0..at {
+        if text.byte(i) == 10 {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The column of the byte at in text: its offset in its line, from 0, as
+/// text/template counts it.
+priv fn column_at(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && text.byte(i - 1) != 10 {
+        i -= 1
+    }
+    at - i
+}
+
+/// Whether b may start a name.
+priv fn name_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+/// Whether b may continue a name.
+priv fn name_byte(b: u8) -> bool {
+    name_start(b) || (b >= 48 && b <= 57)
+}
+
+/// The value of the hex digit b, or .None.
+priv fn hex_digit(b: u8) -> Option<u32> {
+    if b >= 48 && b <= 57 {
+        return .Some((b - 48).to_u32())
+    }
+    if b >= 97 && b <= 102 {
+        return .Some((b - 87).to_u32())
+    }
+    if b >= 65 && b <= 70 {
+        return .Some((b - 55).to_u32())
+    }
+    .None
+}
+
+/// The text the Go string literal quoted holds, quotes included, or .None
+/// when it uses an escape this reader lacks: it reads \\, \", \n, \t, \r
+/// and \u with four hex digits.
+priv fn unquote(quoted: str) -> Option<str> {
+    let out = ""
+    let i: u64 = 1
+    let at: u64 = 1
+    let end = quoted.len() - 1
+    while i < end {
+        if quoted.byte(i) != 92 {
+            i += 1
+            continue
+        }
+        out.push(quoted[at..i].clone())
+        if i + 1 >= end {
+            return .None
+        }
+        let c = quoted.byte(i + 1)
+        if c == 92 {
+            out.push("\\")
+        } else if c == 34 {
+            out.push("\"")
+        } else if c == 110 {
+            out.push("\n")
+        } else if c == 116 {
+            out.push("\t")
+        } else if c == 114 {
+            out.push("\r")
+        } else if c == 117 && i + 5 < end + 1 {
+            let v: u32 = 0
+            for k in 0..4 {
+                let .Some(d) = hex_digit(quoted.byte(i + 2 + k)) else { return .None }
+                v = v * 16 + d
+            }
+            let .Some(ch) = std.text.Char.check(v) else { return .None }
+            std.text.push_char(mut out, ch)
+            i += 4
+        } else {
+            return .None
+        }
+        i += 2
+        at = i
+    }
+    out.push(quoted[at..end].clone())
+    .Some(out)
+}
+
+/// The words of the action whose inside starts at lo in text, which the
+/// template name holds, and where its %} starts. As text/template's lexer
+/// does, it looks for the %} only between words, so a string may hold one,
+/// and a "string" ends at the end of its line.
+priv fn tokenize(name: str, text: str, lo: u64) -> (Vec<Token>, u64) fails { Failed } {
+    let out: Vec<Token> = []
+    let hi = text.len()
+    let i = lo
+    while i < hi {
+        let b = text.byte(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+            continue
+        }
+        if b == 37 && i + 1 < hi && text.byte(i + 1) == 125 {
+            return (out, i)
+        }
+        let start = i
+        let kind: TokenKind = .Ident
+        // Go's trim markers, {%- and -%} with a blank inside, and a comment
+        // right after {%, which Go would read.
+        let after: u8 = if i + 1 < hi { text.byte(i + 1) } else { 0 }
+        let blank_after = after == 32 || after == 9 || after == 10 || after == 13
+        let blank_before = start > lo && (text.byte(start - 1) == 32 || text.byte(start - 1) == 9 || text.byte(start - 1) == 10 || text.byte(start - 1) == 13)
+        let right_delim = after == 37 && i + 2 < hi && text.byte(i + 2) == 125
+        if b == 45 && ((start == lo && blank_after) || (blank_before && right_delim)) {
+            fail Failed { text: "template: $name:${line_at(text, start)}: this reader takes no trim marker" }
+        }
+        if start == lo && b == 47 && after == 42 {
+            fail Failed { text: "template: $name:${line_at(text, start)}: this reader takes no comment" }
+        }
+        if name_start(b) {
+            while i < hi && name_byte(text.byte(i)) {
+                i += 1
+            }
+        } else if b == 46 && i + 1 < hi && name_start(text.byte(i + 1)) {
+            i += 1
+            while i < hi && name_byte(text.byte(i)) {
+                i += 1
+            }
+            kind = .Field(text[start + 1..i].clone())
+        } else if b == 34 {
+            i += 1
+            while i < hi && text.byte(i) != 34 && text.byte(i) != 10 {
+                if text.byte(i) == 92 && i + 1 < hi && text.byte(i + 1) != 10 {
+                    i += 1
+                }
+                i += 1
+            }
+            if i >= hi || text.byte(i) != 34 {
+                fail Failed { text: "template: $name:${line_at(text, start)}: unterminated quoted string" }
+            }
+            i += 1
+            let quoted: str = text[start..i].clone()
+            let .Some(s) = unquote(quoted) else {
+                fail Failed { text: "template: $name:${line_at(text, start)}: this reader takes \\\\, \\\", \\n, \\t, \\r and \\u in a string, not $quoted" }
+            }
+            kind = .Text(s)
+        } else if b == 96 {
+            i += 1
+            while i < hi && text.byte(i) != 96 {
+                i += 1
+            }
+            if i >= hi {
+                fail Failed { text: "template: $name:${line_at(text, start)}: unterminated raw quoted string" }
+            }
+            i += 1
+            kind = .Text(text[start + 1..i - 1].clone())
+        } else if (b >= 48 && b <= 57) || b == 45 {
+            i += 1
+            while i < hi && (name_byte(text.byte(i)) || text.byte(i) == 46) {
+                i += 1
+            }
+            let digits: str = text[start..i].clone()
+            let unsigned: str = if b == 45 { digits[1..].clone() } else { digits.clone() }
+            // Go reads 010 as octal, and 0x10, 1e1, 1_0 and 1.0 as numbers
+            // too: this reader takes a decimal integer alone, and fails on
+            // any other number before anything runs.
+            let decimal = unsigned != "" && !(unsigned.len() > 1 && unsigned.byte(0) == 48)
+            for k in 0..unsigned.len() {
+                if !std.text.is_ascii_digit(unsigned.byte(k)) {
+                    decimal = false
+                }
+            }
+            let n: Option<i64> = if decimal { try std.num.parse_i64(digits) } else { .None }
+            let .Some(v) = n else {
+                fail Failed { text: "template: $name:${line_at(text, start)}: this reader takes a decimal integer with no leading zero, not ${looprail.gostd.quote(digits)}" }
+            }
+            kind = .Int(v)
+        } else {
+            let next = start + 1
+            while next < hi && !text.is_char_boundary(next) {
+                next += 1
+            }
+            let one: str = text[start..next].clone()
+            fail Failed { text: "template: $name:${line_at(text, start)}: unexpected ${looprail.gostd.quote(one)} in command" }
+        }
+        out.push(Token { kind, text: text[start..i].clone(), at: start })
+    }
+    (out, hi)
+}
+
+/// Every action of the template text, named name, in order. Like
+/// text/template's parse, it fails before anything runs on an action that
+/// does not close, a word it cannot read, an empty action and a function
+/// no template may call.
+priv fn parse_actions(name: str, text: str) -> Vec<Action> fails { Failed } {
+    let out: Vec<Action> = []
+    let at: u64 = 0
+    while (try text.find_from("{%", at)) is .Ok(open) {
+        let (tokens, close) = tokenize(name, text, open + 2)?
+        if close >= text.len() {
+            fail Failed { text: "template: $name:${line_at(text, open)}: unclosed action" }
+        }
+        if tokens.is_empty() {
+            fail Failed { text: "template: $name:${line_at(text, open)}: missing value for command" }
+        }
+        for t in tokens {
+            if t.kind is .Ident && params_of(t.text).is_none() {
+                fail Failed { text: "template: $name:${line_at(text, t.at)}: function ${looprail.gostd.quote(t.text)} not defined" }
+            }
+        }
+        out.push(Action { start: open, end: close + 2, tokens })
+        at = close + 2
+    }
+    out
+}
+
+/// The text of the template text, named name, with each action replaced by
+/// what it shows: Go's template Execute, with missingkey=error.
+fn Renderer.execute(mut r: Renderer, name: str, text: str) -> str fails { Failed } {
+    let wrapped = try r.expand(name, text)
+    match wrapped {
+        .Ok(s) => s,
+        .Err(e) => fail Failed { text: "spec: $name: ${e.text}" },
+    }
+}
+
+/// execute without the name in front of its error.
+priv fn Renderer.expand(mut r: Renderer, name: str, text: str) -> str fails { Failed } {
+    let actions = parse_actions(name, text)?
+    let out = ""
+    let at: u64 = 0
+    for a in actions {
+        out.push(text[at..a.start].clone())
+        out.push(r.run(name, text, a)?)
+        at = a.end
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// How text/template begins an error at the token t: the template, the
+/// line and column, and the node it ran.
+priv fn exec_at(name: str, text: str, t: Token, node: str) -> str {
+    "template: $name:${line_at(text, t.at)}:${column_at(text, t.at)}: executing ${looprail.gostd.quote(name)} at <$node>: "
+}
+
+/// Arg as the template shows it: a list as Go's fmt prints a []string.
+priv fn arg_text(a: Arg) -> str {
+    match a {
+        .Text(s) => s.clone(),
+        .List(items) => "[${std.text.join(items, " ")}]",
+        .Int(n) => "$n",
+    }
+}
+
+/// Runs the action a of the template text, named name.
+priv fn Renderer.run(mut r: Renderer, name: str, text: str, a: Action) -> str fails { Failed } {
+    let first = a.tokens[0].clone()
+    let .Ident = first.kind else {
+        if a.tokens.len() > 1 {
+            fail Failed { text: "${exec_at(name, text, first, first.text)}can't give argument to non-function ${first.text}" }
+        }
+        return arg_text(r.arg(name, text, first)?)
+    }
+    let words: Vec<str> = []
+    for t in a.tokens {
+        words.push(t.text.clone())
+    }
+    let command = std.text.join(words, " ")
+    let params = params_of(first.text) ?? .None
+    let given = a.tokens.len() - 1
+    let want: u64 = match params {
+        .None => 0,
+        .Text => 1,
+        .List => 1,
+        .Texts => given,
+        .Ints => given,
+    }
+    if given != want {
+        fail Failed { text: "${exec_at(name, text, first, first.text)}wrong number of args for ${first.text}: want $want got $given" }
+    }
+    let texts: Vec<str> = []
+    let ints: Vec<i64> = []
+    let list: Vec<str> = []
+    for i in 1..a.tokens.len() {
+        let t = a.tokens[i].clone()
+        let v = r.arg(name, text, t)?
+        // A .Name or a call gives a value, which Go checks by its type; a
+        // literal is checked as written.
+        let literal = t.kind is .Text(_)
+        let wrong = match params {
+            .Ints => match v {
+                .Int(n) => { ints.push(n); "" },
+                .Text(_) => if !literal { "wrong type for value; expected int; got string" } else { "expected integer; found ${t.text}" },
+                .List(_) => "wrong type for value; expected int; got []string",
+            },
+            .List => match v {
+                .List(items) => { list = items.clone(); "" },
+                .Text(_) => if !literal { "wrong type for value; expected []string; got string" } else { "expected []string; found ${t.text}" },
+                .Int(_) => "expected []string; found ${t.text}",
+            },
+            _ => match v {
+                .Text(s) => { texts.push(s.clone()); "" },
+                .Int(_) => "expected string; found ${t.text}",
+                .List(_) => "wrong type for value; expected string; got []string",
+            },
+        }
+        if wrong != "" {
+            fail Failed { text: "${exec_at(name, text, t, t.text)}$wrong" }
+        }
+    }
+    let called = try r.call(first.text, texts, ints, list)
+    match called {
+        .Ok(s) => s,
+        .Err(e) => fail Failed { text: "${exec_at(name, text, first, command)}error calling ${first.text}: ${e.text}" },
+    }
+}
+
+/// The value of the token t: a literal as written, the value of a .Name, or
+/// what the function a name calls gives with no arguments, as Go's
+/// text/template runs a function named as an argument.
+priv fn Renderer.arg(mut r: Renderer, name: str, text: str, t: Token) -> Arg fails { Failed } {
+    match t.kind {
+        .Text(s) => .Text(s.clone()),
+        .Int(n) => .Int(n),
+        .Field(f) => {
+            let .Some(v) = r.value(f) else {
+                fail Failed { text: "${exec_at(name, text, t, t.text)}map has no entry for key ${looprail.gostd.quote(f)}" }
+            }
+            v
+        },
+        .Ident => .Text(r.run(name, text, Action { start: t.at, end: t.at + t.text.len(), tokens: [t.clone()] })?),
+    }
+}
+
+/// The value a template shows as .name: Go's renderer data.
+priv fn Renderer.value(r: Renderer, name: str) -> Option<Arg> {
+    match name {
+        "Generator" => .Some(.Text(GENERATOR)),
+        "SystemError" => .Some(.Text(SYSTEM_ERROR)),
+        "JSONError" => .Some(.Text(JSON_ERROR)),
+        "URI" => .Some(.Text(RESOURCE_URI)),
+        "Kinds" => .Some(.List(looprail.spec.kinds())),
+        "Providers" => .Some(.List(looprail.spec.providers())),
+        "Statuses" => .Some(.List(looprail.spec.statuses())),
+        "Questions" => .Some(.List(looprail.spec.question_types())),
+        "OutputsEnv" => .Some(.Text(OUTPUTS_ENV)),
+        "CurrentRunDirEnv" => .Some(.Text(CURRENT_RUN_DIR_ENV)),
+        "ReservedEnv" => .Some(.Text(reserved_env_text())),
+        "StateEnv" => .Some(.Text(STATE_ENV)),
+        "StateUpdatesEnv" => .Some(.Text(STATE_UPDATES_ENV)),
+        "Common" => .Some(.List(r.common_fields())),
+        "Denied" => .Some(.List(looprail.spec.kind_denies(looprail.spec.KIND_LOOPRAIL))),
+        "SpecVersion" => .Some(.Text(looprail.spec.VERSION)),
+        "SchemaID" => .Some(.Text(schema_id())),
+        "SchemaURL" => .Some(.Text(looprail.install.schema_url())),
+        "SchemaGlob" => .Some(.Text(looprail.install.TOMBI_GLOB)),
+        _ => .None,
+    }
+}
+
+/// Calls the function fn of the templates with its arguments: texts for
+/// table, examples and rulesOf, ints for lrps and list for list and
+/// orList.
+priv fn Renderer.call(mut r: Renderer, fn_name: str, texts: Vec<str>, ints: Vec<i64>, list: Vec<str>) -> str fails { Failed } {
+    match fn_name {
+        "table" => r.table(texts[0])?,
+        "examples" => r.section(texts[0])?,
+        "kinds" => kinds_table(),
+        "list" => code_list(list, "and"),
+        "orList" => code_list(list, "or"),
+        "statusList" => status_list(),
+        "providers" => provider_list(),
+        "ruleIndex" => r.rule_index()?,
+        "rulesOf" => rules_of(texts)?,
+        "lrps" => r.proposals_of(ints)?,
+        "pages" => r.page_list(),
+        _ => fail Failed { text: "function ${looprail.gostd.quote(fn_name)} not defined" },
+    }
+}

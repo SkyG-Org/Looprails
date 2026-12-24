@@ -1,0 +1,611 @@
+namespace looprail.docgen.specdoc
+
+// Go's markdown.go: what a page's template calls, the tables of fields,
+// the examples of a section, the index of the rules and the page of each
+// group, the kinds and the table of pages. actions.blood reads the
+// templates' actions and calls these.
+
+/// The spec's tables a page reads: when each field and kind came in, and
+/// which are deprecated. Go's renderer reads spec.SinceTable and
+/// spec.DeprecatedTable, package variables a test may set; Blood has no
+/// package variable, so the tables are passed, as File.deprecations_in
+/// takes one.
+pub struct SpecTables {
+    pub since: Map<str, looprail.spec.Since>
+    pub deprecated: Map<str, looprail.spec.Deprecated>
+}
+
+/// The tables looprail.spec holds: since_table() and deprecated_table().
+pub fn spec_tables() -> SpecTables {
+    SpecTables { since: looprail.spec.since_table(), deprecated: looprail.spec.deprecated_table() }
+}
+
+/// What renders the pages: the model, the examples with the error of each
+/// invalid one, the examples of each rule, the LRPs by number, and how
+/// many times the pages showed each table and section, which complete
+/// checks.
+struct Renderer {
+    m: Model
+    examples: Vec<Example>
+    errs: Map<str, str>
+    by_rule: Map<str, Vec<Example>>
+    lrps: Map<i64, looprail.lrp.Proposal>
+    spec: SpecTables
+    tables: Map<str, u64>
+    sections: Map<str, u64>
+    /// Every page but the index, which lists them.
+    list: Vec<Page>
+}
+
+/// The renderer of the model's pages. With checks, it checks the examples
+/// as it loads them, as checked_examples does; without, it takes the error
+/// of each invalid example, as example_errors does, once worker_works says
+/// the scripts can be checked.
+fn Model.renderer(m: Model, exs: Vec<Example>, set: looprail.lrp.Set, checks: bool, spec: SpecTables) -> Renderer needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    let errs = if checks {
+        checked_examples(exs)?
+    } else {
+        worker_works()?
+        example_errors(exs)
+    }
+    let by_rule = rule_examples(exs)?
+    let lrps = Map.new<i64, looprail.lrp.Proposal>()
+    for p in set.proposals() {
+        lrps.insert(p.number, p.clone())
+    }
+    Renderer {
+        m: m.clone(), examples: exs.clone(), errs, by_rule, lrps, spec: spec.clone(),
+        tables: Map.new<str, u64>(), sections: Map.new<str, u64>(), list: [],
+    }
+}
+
+/// Adds one to the count of name in counts.
+priv fn bump(mut counts: Map<str, u64>, name: str) {
+    let n = counts.lookup(name) ?? 0
+    counts.insert(name.clone(), n + 1)
+}
+
+/// Fails on a table the pages show other than once, and on a section of
+/// examples, or the rule index, they show other than once.
+fn Renderer.complete(r: Renderer) fails { Failed } {
+    for t in r.m.order {
+        let n = r.tables.lookup(t.name) ?? 0
+        if n != 1 {
+            fail Failed { text: "spec: the pages show the table ${show(t.name)} $n times; show it once, with {% table ${looprail.gostd.quote(t.name)} %}" }
+        }
+    }
+    for e in r.examples {
+        let n = r.sections.lookup(e.section) ?? 0
+        if e.section == RULE_SECTION && n != 1 {
+            fail Failed { text: "spec: the example ${e.name} shows only its rule, and the pages show the rule index $n times; show it once, with {% ruleIndex %}" }
+        }
+        if n != 1 {
+            fail Failed { text: "spec: the example ${e.name} is in the section ${looprail.gostd.quote(e.section)}, which the pages show $n times; show it once, with {% examples ${looprail.gostd.quote(e.section)} %}" }
+        }
+    }
+}
+
+/// The table of fields name, with its heading: Go's {% table %}.
+fn Renderer.table(mut r: Renderer, name: str) -> str fails { Failed } {
+    let .Some(t) = r.m.table(name) else { fail Failed { text: "no table is named ${looprail.gostd.quote(name)}" } }
+    bump(mut r.tables, name)
+    let b = "### ${t.title} fields\n\n"
+    let intro: Vec<str> = []
+    if t.where != "" {
+        intro.push("Written as ${t.where}.")
+    }
+    if r.m.tables.get_view(name) is .Some(info) && info.desc != "" {
+        intro.push(info.desc.clone())
+    }
+    if !intro.is_empty() {
+        b.push("${std.text.join(intro, " ")}\n\n")
+    }
+    b.push("| Field | Type | Required | Since | Description |\n|---|---|---|---|---|\n")
+    for row in t.rows {
+        let req = if row.required { "yes" } else { "" }
+        let typ = row.type.clone()
+        let desc = row.desc.clone()
+        if name == "step" {
+            desc = "${kind_note(row.key)}$desc"
+        }
+        if row.not != "" {
+            req = "not allowed"
+            typ = "-"
+            desc.push(" Setting it fails with `${row.not}`.")
+        }
+        if !row.rules.is_empty() {
+            desc.push(" ${std.text.join(row.rules, " ")}")
+        }
+        if r.spec.deprecated.lookup(row.place) is .Some(d) {
+            desc = "${r.deprecated(d)} $desc"
+        }
+        b.push("| `${row.key}` | ${cell(typ)} | $req | ${r.since(row.place)} | ${cell(desc)} |\n")
+    }
+    b
+}
+
+/// The spec version a field entered the format in, linked to the LRP that
+/// brought it in. A place with no since reads as Go's zero Since: no
+/// version, and LRP-0000.
+fn Renderer.since(r: Renderer, place: str) -> str {
+    let s = r.spec.since.lookup(place) ?? looprail.spec.Since { version: "", lrp: 0 }
+    let .Some(p) = r.lrps.lookup(s.lrp) else { return s.version.clone() }
+    "[${s.version}](#${looprail.anchor.slug(proposal_title(p))})"
+}
+
+/// When a field was deprecated, by which LRP, and what to use instead.
+fn Renderer.deprecated(r: Renderer, d: looprail.spec.Deprecated) -> str {
+    let s = "**Deprecated** since ${d.version} by ${proposal_link(r.lrps, d.lrp)}, and removed in the next major."
+    if d.only != "" {
+        s = "**Deprecated** since ${d.version} by ${proposal_link(r.lrps, d.lrp)}, and removed in the next major, for ${escape_angles(d.only)}."
+    }
+    if d.use != "" {
+        s.push(" Instead, use ${escape_angles(d.use)}.")
+    }
+    s
+}
+
+/// text with each < outside a code span escaped, so that Markdown shows
+/// `[harnesses.<name>]` as written and does not take <name> for an HTML
+/// tag.
+fn escape_angles(text: str) -> str {
+    let out = ""
+    let code = false
+    let at: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == 96 {
+            code = !code
+        } else if c == 60 && !code {
+            out.push(text[at..i].clone())
+            out.push("\\")
+            at = i
+        }
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// Every example of the section name, in full: Go's {% examples %}.
+fn Renderer.section(mut r: Renderer, name: str) -> str fails { Failed } {
+    bump(mut r.sections, name)
+    let b = ""
+    let n: u64 = 0
+    for e in r.examples {
+        if e.section != name {
+            continue
+        }
+        n += 1
+        if e.title == "" {
+            fail Failed { text: "the example ${e.name} has no Title" }
+        }
+        b.push("<a id=\"${example_anchor(e.name)}\"></a>**${e.title}** (`${e.name}`)")
+        if e.valid() {
+            b.push(" Loads.\n\n")
+        } else {
+            b.push(" Fails to load, breaking [`${e.rule}`](#${e.rule}):\n\n")
+        }
+        r.body(mut b, e)
+    }
+    if n == 0 {
+        fail Failed { text: "no example is in the section ${looprail.gostd.quote(name)}" }
+    }
+    trim_newlines(b)
+}
+
+/// The anchor of the example name.
+fn example_anchor(name: str) -> str {
+    "example-$name"
+}
+
+/// The files of the example, sorted by name, as Go's sorted map keys.
+fn sorted_files(e: Example) -> Vec<(str, str)> {
+    let files = e.files.clone()
+    files.sort_by { a, b => a.0.cmp(b.0) }
+    files
+}
+
+/// Writes the example's file, its other files and, for an invalid one, its
+/// error.
+fn Renderer.body(r: Renderer, mut b: str, e: Example) {
+    let lang = if e.json { "json" } else { "toml" }
+    b.push("```$lang\n${trim_one_newline(e.toml)}```\n\n")
+    for f in sorted_files(e) {
+        b.push("`${f.0}`:\n\n```${file_lang(f.0)}\n${f.1}```\n\n")
+    }
+    if !e.valid() {
+        b.push("```\n${r.errs.lookup(e.name) ?? ""}\n```\n\n")
+    }
+}
+
+/// s without the one newline it may start with, as Go's
+/// strings.TrimPrefix(s, "\n").
+fn trim_one_newline(s: str) -> str {
+    if s.starts_with("\n") { s[1..].clone() } else { s.clone() }
+}
+
+/// The anchor of a rule group's page.
+fn group_anchor(g: looprail.spec.rules.Group) -> str {
+    looprail.anchor.slug(group_title(g))
+}
+
+/// The index in looprail.spec.rules.GROUPS of the group, or GROUPS' length.
+priv fn group_index(g: looprail.spec.rules.Group) -> u64 {
+    let i: u64 = 0
+    for each in looprail.spec.rules.GROUPS {
+        if each == g {
+            return i
+        }
+        i += 1
+    }
+    i
+}
+
+/// Every rule, sorted by id, in the list of its group, the groups in the
+/// order of looprail.spec.rules.GROUPS.
+fn by_group() -> Vec<Vec<looprail.spec.rules.Rule>> {
+    let out: Vec<Vec<looprail.spec.rules.Rule>> = []
+    for _ in looprail.spec.rules.GROUPS {
+        out.push([])
+    }
+    for rule in all_rules() {
+        let i = group_index(rule.group)
+        if i < out.len() {
+            out[i].push(rule.clone())
+        }
+    }
+    out
+}
+
+/// A table of every rule, and the base file most rule examples add to: Go's
+/// {% ruleIndex %}.
+fn Renderer.rule_index(mut r: Renderer) -> str fails { Failed } {
+    bump(mut r.sections, RULE_SECTION)
+    let groups = by_group()
+    let b = "| Rule | Group | What breaks it | The schema rejects it |\n|---|---|---|---|\n"
+    let i: u64 = 0
+    for g in looprail.spec.rules.GROUPS {
+        if groups[i].is_empty() {
+            fail Failed { text: "no rule is in the group ${g.id}; give it a rule or remove it from rules.Groups" }
+        }
+        for rule in groups[i] {
+            b.push("| [`${rule.id}`](#${rule.id}) | [${g.title}](#${group_anchor(g)}) | ${cell(rule.desc)} | ${r.schema_column(rule.id)} |\n")
+        }
+        i += 1
+    }
+    b.push("\n## The base file\n\n<a id=\"$BASE_ANCHOR\"></a>Most examples on the rule pages add to this file, which loads:\n\n```toml\n${tight(EX_BASE, "")}```")
+    b
+}
+
+/// The rules of one group with the examples that break them: those of
+/// RULE_SECTION in full, and for the others a link and the error.
+fn Renderer.group_page(r: Renderer, g: looprail.spec.rules.Group) -> str fails { Failed } {
+    let all = by_group()
+    let i = group_index(g)
+    if i >= all.len() || all[i].is_empty() {
+        fail Failed { text: "no rule is in the group ${g.id}; give it a rule or remove it from rules.Groups" }
+    }
+    let b = "${group_descs().lookup(g.id) ?? ""} Every rule is in the [index of load rules](#load-rules).\n\n"
+    let exempt = no_example()
+    for rule in all[i] {
+        let para = "<a id=\"${rule.id}\"></a>**`${rule.id}`**: ${rule.desc}"
+        if exempt.lookup(rule.id) is .Some(why) {
+            para.push(" No example: $why.")
+        }
+        let exs = r.by_rule.lookup(rule.id) ?? []
+        // Two or more examples shown on other pages go in a list under the
+        // rule, so its paragraph stays short.
+        let pointers: Vec<str> = []
+        for e in exs {
+            let shown = r.rule_example(e)
+            if e.section != RULE_SECTION && shown.1 == "" {
+                pointers.push("- ${shown.0}")
+            }
+        }
+        let listed = pointers.len() > 1
+        if listed {
+            b.push("$para\n\n${std.text.join(pointers, "\n")}\n\n")
+            para = ""
+        }
+        for e in exs {
+            let shown = r.rule_example(e)
+            if listed && e.section != RULE_SECTION && shown.1 == "" {
+                continue
+            }
+            para = looprail.gostd.trim_space("$para ${shown.0}")
+            if shown.1 != "" {
+                b.push("$para\n\n${shown.1}")
+                para = ""
+            }
+        }
+        if para != "" {
+            b.push("$para\n\n")
+        }
+    }
+    "${trim_newlines(b)}\n"
+}
+
+/// Points a subject page at the pages of its rule groups: Go's
+/// {% rulesOf %}.
+fn rules_of(ids: Vec<str>) -> str fails { Failed } {
+    let links: Vec<str> = []
+    for id in ids {
+        let found = false
+        for g in looprail.spec.rules.GROUPS {
+            if !found && g.id == id {
+                links.push("[${group_title(g)}](#${group_anchor(g)})")
+                found = true
+            }
+        }
+        if !found {
+            fail Failed { text: "no rule group is named ${looprail.gostd.quote(id)}" }
+        }
+    }
+    "The load rules are in ${join_words(links, "and")}."
+}
+
+/// Links the LRPs that brought in what a page sets out: Go's {% lrps %}.
+fn Renderer.proposals_of(r: Renderer, numbers: Vec<i64>) -> str fails { Failed } {
+    let links: Vec<str> = []
+    for n in numbers {
+        if !r.lrps.contains(n) {
+            fail Failed { text: "no LRP is numbered $n" }
+        }
+        links.push(proposal_link(r.lrps, n))
+    }
+    "What this page sets out was brought in by ${join_words(links, "and")}."
+}
+
+/// The items joined by commas, and conj before the last.
+fn join_words(items: Vec<str>, conj: str) -> str {
+    if items.is_empty() {
+        return ""
+    }
+    if items.len() == 1 {
+        return items[0].clone()
+    }
+    "${std.text.join(items.slice(0, items.len() - 1), ", ")} $conj ${items[items.len() - 1]}"
+}
+
+/// The anchor of the base file on the index of the rules.
+const BASE_ANCHOR: str = "base-file"
+
+/// Whether msg counts lines: it matches Go's \bline \d+, which is matched
+/// by hand, as the vendored regex's \b and \d are Unicode's.
+fn counts_lines(msg: str) -> bool {
+    let at: u64 = 0
+    while (try msg.find_from("line ", at)) is .Ok(i) {
+        at = i + 1
+        let next = i + 5
+        if (i == 0 || !(std.text.is_ascii_alnum(msg.byte(i - 1)) || msg.byte(i - 1) == 95)) && next < msg.len() && std.text.is_ascii_digit(msg.byte(next)) {
+            return true
+        }
+    }
+    false
+}
+
+/// toml without its blank lines, unless msg counts lines or a string may
+/// span them.
+fn tight(toml: str, msg: str) -> str {
+    let text = trim_one_newline(toml)
+    if counts_lines(msg) || text.contains("\"\"\"") || text.contains("'''") {
+        return text
+    }
+    text.replace("\n\n", "\n")
+}
+
+/// An example shown more tightly than a section shows it: a sentence, with
+/// a one-line error in it, and the blocks that follow. An example that
+/// builds on the base file shows only what it adds.
+fn Renderer.rule_example(r: Renderer, e: Example) -> (str, str) {
+    let msg = r.errs.lookup(e.name) ?? ""
+    let inline = !msg.contains("\n") && !msg.contains("`")
+    let fails = if inline { " `$msg`." } else { ":" }
+    let err_block = if inline { "" } else { "```\n$msg\n```\n\n" }
+    if e.section != RULE_SECTION {
+        return ("The example [`${e.name}`](#${example_anchor(e.name)}) fails with$fails", err_block)
+    }
+    if e.missing != "" {
+        return ("Loading `${e.missing}`, which does not exist, fails with$fails", err_block)
+    }
+    let lang = if e.json { "json" } else { "toml" }
+    let text = e.toml.clone()
+    let what = "This file"
+    if e.toml.starts_with(EX_BASE) && e.toml.len() > EX_BASE.len() {
+        text = e.toml[EX_BASE.len()..].clone()
+        what = "Adding this to the end of the [base file](#$BASE_ANCHOR)"
+    }
+    let blocks = "```$lang\n${tight(text, msg)}```\n\n"
+    for f in sorted_files(e) {
+        blocks.push("`${f.0}`:\n\n```${file_lang(f.0)}\n${f.1}```\n\n")
+    }
+    if !e.files.is_empty() {
+        what.push(", with the files below")
+    }
+    if inline {
+        if !e.files.is_empty() {
+            what.push(",")
+        }
+        return ("$what fails with `$msg`:", blocks)
+    }
+    ("$what:", "${blocks}It fails with:\n\n$err_block")
+}
+
+/// Whether the schema rejects every example of the rule, as the test of
+/// the examples against the schema checks.
+fn Renderer.schema_column(r: Renderer, id: str) -> str {
+    let exs = r.by_rule.lookup(id) ?? []
+    if exs.is_empty() {
+        return "not known: no example"
+    }
+    for e in exs {
+        if e.missing != "" {
+            return "no: there is no file"
+        }
+    }
+    for e in exs {
+        if !e.schema_rejects {
+            return "no"
+        }
+    }
+    "yes"
+}
+
+/// A link to the page of the kind.
+fn kind_link(k: str) -> str {
+    "[`$k`](#${looprail.anchor.slug(kind_title(k))})"
+}
+
+/// The kinds at a glance: Go's {% kinds %}.
+fn kinds_table() -> str {
+    let b = "| Kind | Fields it needs | Its optional fields | May declare outputs | Fails over to an agent | What it does |\n|---|---|---|---|---|---|\n"
+    let descs = kind_descs()
+    for k in looprail.spec.kinds() {
+        let fields = looprail.spec.kind_fields(k) ?? []
+        let optional = code_list(looprail.spec.kind_optional(k), "and")
+        if optional == "" {
+            optional = "none"
+        }
+        let outs = if looprail.spec.has_outputs(k) { "yes" } else { "no" }
+        let agent = if fields.contains("agent") { "yes" } else { "no" }
+        b.push("| ${kind_link(k)} | ${code_list(fields, "and")} | $optional | $outs | $agent | ${cell(first_sentence(descs.lookup(k) ?? ""))} |\n")
+    }
+    b
+}
+
+/// Opens the page of a kind with what the code says of it.
+fn kind_header(k: str) -> str {
+    let b = "${kind_descs().lookup(k) ?? ""}\n\n"
+    let optional = code_list(looprail.spec.kind_optional(k), "and")
+    if optional == "" {
+        optional = "none of its own"
+    }
+    let denies = looprail.spec.kind_denies(k)
+    let shared: Vec<str> = ["needs", "for_each", "state_update"]
+    shared.append_move(looprail.spec.common_fields())
+    let common: Vec<str> = []
+    for f in shared {
+        if !denies.contains(f) {
+            common.push(f.clone())
+        }
+    }
+    let denied = code_list(denies, "or")
+    if denied == "" {
+        denied = "no common field"
+    }
+    let declares = if looprail.spec.has_outputs(k) { "yes, in `[step.<name>.outputs]`" } else { "no" }
+    let fields = looprail.spec.kind_fields(k) ?? []
+    let agent = if fields.contains("agent") { "yes, with `failover = \"agent\"`" } else { "no" }
+    let needs: Vec<str> = ["kind", "description"]
+    for f in fields {
+        needs.push(f.clone())
+    }
+    b.push("- **Needs:** ${code_list(needs, "and")}.\n")
+    b.push("- **May set:** $optional, and of the fields every kind shares, ${code_list(common, "and")}.\n")
+    b.push("- **May not set:** $denied, nor any field of another kind.\n")
+    b.push("- **Declares outputs:** $declares.\n")
+    b.push("- **Sets outputs itself:** ${own_outputs(k)}.\n")
+    b.push("- **Fails over to an agent:** $agent.\n\n")
+    b.push("The [step fields](#step-fields) table describes each field.\n\n")
+    b
+}
+
+/// The outputs a step of the kind sets itself, as its page says them.
+fn own_outputs(k: str) -> str {
+    let outs = looprail.spec.kind_outputs(k)
+    if !outs.is_empty() {
+        outs.sort_by { a, b => a.0.cmp(b.0) }
+        let items: Vec<str> = []
+        for o in outs {
+            items.push("`${o.0}` (${article(o.1)} ${o.1})")
+        }
+        return "${join_words(items, "and")}, besides those it declares"
+    }
+    if kind_output_descs().lookup(k) is .Some(d) {
+        return d
+    }
+    "none"
+}
+
+/// The article before a type.
+fn article(typ: str) -> str {
+    if typ != "" && "aeiou".contains(typ[0..1].clone()) { "an" } else { "a" }
+}
+
+/// The head of the index's table of pages.
+const PAGE_LIST_HEAD: str = "| Page | `page` | Resource | What it holds |\n|---|---|---|---|\n"
+
+/// The index's table of every other page: Go's {% pages %}.
+fn Renderer.page_list(r: Renderer) -> str {
+    let b = PAGE_LIST_HEAD.clone()
+    for p in r.list {
+        if p.name == INDEX_NAME {
+            continue
+        }
+        b.push("| [${p.title}](#${looprail.anchor.slug(p.title)}) | `${p.name}` | `$RESOURCE_URI/${p.name}` | ${cell(p.summary)} |\n")
+    }
+    b
+}
+
+/// The fields of the step table every kind shares.
+fn Renderer.common_fields(r: Renderer) -> Vec<str> {
+    let own = kind_own_fields()
+    let out: Vec<str> = []
+    let .Some(step) = r.m.table("step") else { return out }
+    for row in step.rows {
+        if row.not == "" && row.key != "kind" && row.key != "description" && row.key != "outputs" && !own.contains(row.key) {
+            out.push(row.key.clone())
+        }
+    }
+    out
+}
+
+/// Which kinds have the field, or which may not set it. It names them
+/// without links: the kinds table on the same page links each kind and
+/// lists its fields.
+fn kind_note(key: str) -> str {
+    let ks: Vec<str> = []
+    for k in looprail.spec.kinds() {
+        let fields = looprail.spec.kind_fields(k) ?? []
+        if fields.contains(key) || looprail.spec.kind_optional(k).contains(key) || key == "outputs" && looprail.spec.has_outputs(k) {
+            ks.push(k.clone())
+        }
+    }
+    if !ks.is_empty() {
+        return "Only for ${code_list(ks, "and")}. "
+    }
+    let not: Vec<str> = []
+    for k in looprail.spec.kinds() {
+        if looprail.spec.kind_denies(k).contains(key) {
+            not.push(k.clone())
+        }
+    }
+    if !not.is_empty() {
+        return "Not for ${code_list(not, "or")}. "
+    }
+    ""
+}
+
+/// Each provider with what it is: Go's {% providers %}.
+fn provider_list() -> str {
+    let descs = provider_descs()
+    let lines: Vec<str> = []
+    for p in looprail.spec.providers() {
+        lines.push("- `$p`: ${descs.lookup(p) ?? ""}")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The language of a code block that shows the file name.
+fn file_lang(name: str) -> str {
+    if name.ends_with(".toml") { "toml" } else { "markdown" }
+}
+
+/// The statuses as an enum lists them: Go's {% statusList %}.
+fn status_list() -> str {
+    let quoted: Vec<str> = []
+    for s in looprail.spec.statuses() {
+        quoted.push(looprail.gostd.quote(s))
+    }
+    std.text.join(quoted, ", ")
+}

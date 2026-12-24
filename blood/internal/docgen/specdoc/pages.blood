@@ -1,0 +1,360 @@
+namespace looprail.docgen.specdoc
+
+// Go's pages.go: which pages the spec has, in the order of the index, and
+// how each is rendered and checked. markdown.blood holds what a template
+// calls, and actions.blood reads a template's actions.
+
+/// The pages of the subjects, before the kinds.
+priv fn subjects() -> Vec<Page> {
+    [
+        Page { name: "file", title: "The file", summary: "The top level of a looprail file, its `[metadata]` table and spec versions, its `[config]` table, its JSON form, and how errors name fields." },
+        Page { name: "inputs", title: "Inputs", summary: "The static inputs a caller passes, and the derived inputs worked out from them." },
+        Page { name: "types", title: "Types", summary: "The types of inputs, outputs and list items, their bounds and their descriptions." },
+        Page { name: "steps", title: "Steps", summary: "The fields every step shares, `needs`, and the kinds at a glance." },
+    ]
+}
+
+/// The pages of the subjects, after the kinds.
+priv fn subjects_after_kinds() -> Vec<Page> {
+    [
+        Page { name: "wait-api", title: "Waiting for an API", summary: "The wait condition `until.api`: the request it sends again and again, the tests of each answer, and how such a wait runs and ends." },
+        Page { name: "mcp-servers", title: "MCP servers", summary: "The top-level `[mcp-servers]` table: the servers mcp steps name, and signing in to one with OAuth before the steps start." },
+        Page { name: "runtimes", title: "Runtimes", summary: "The top-level `[runtimes]` table: the external runtimes script and script-gate steps name, and how one runs a script." },
+        Page { name: "starlark", title: "The starlark runtime", summary: "The builtin runtime `starlark`: the contract of its scripts, when looprail checks them, and the budgets that bound them." },
+        Page { name: "jq", title: "The jq runtime", summary: "The builtin runtime `jq`: the contract of its filters, when looprail checks them, what they cannot reach, and where gojq differs from jq." },
+        Page { name: "agents", title: "Agents", summary: "Named agents, their llm rows and sessions." },
+        Page { name: "providers", title: "Providers", summary: "Who runs an agent's model: the built-in and extra ACP harnesses, and the providers removed in 1.0.0." },
+        Page { name: "briefs", title: "Briefs", summary: "The file an agent step's prompt comes from, and how a changed brief stops a run from continuing." },
+        Page { name: "outputs", title: "Outputs", summary: "What a step sets for later steps to read, and how each kind sets it." },
+        Page { name: "looprail-outputs", title: "Looprail outputs", summary: "What a looprail hands back to the looprail step that runs it: the top-level `[outputs]` table." },
+        Page { name: "state", title: "State", summary: "Values that live for the whole run, which steps read, agent and shell steps change, and any step sets from its outputs: the top-level `[state]` table." },
+        Page { name: "references", title: "References", summary: "References in templates, `when` and `for_each`." },
+        Page { name: "shell-quoting", title: "Shell quoting", summary: "How a reference becomes one word of a shell command, and the forms that fail." },
+        Page { name: "failure", title: "Failure", summary: "What happens when a step fails: `on_fail`, failover, retries, and gates that send a rejection ahead." },
+        Page { name: "tmpdirs", title: "Temp folders", summary: "The temp folders of a run: the `[config.tmpdirs]` table, the size limit of a folder, how child looprails share them, and when they go." },
+        Page { name: "limits", title: "Limits", summary: "How many steps of each sort run at once." },
+        Page { name: "operator", title: "Operator", summary: "The agent that watches a run, investigates its failures and proposes answers: the top-level `[operator]` table." },
+    ]
+}
+
+/// Where the page name is written, relative to DIR_FROM_ROOT.
+fn page_path(name: str) -> str {
+    if name == INDEX_NAME {
+        return "README.md"
+    }
+    if name == "rules" {
+        return "rules/README.md"
+    }
+    "$name.md"
+}
+
+/// The title of the page of the kind k.
+fn kind_title(k: str) -> str {
+    "`$k` steps"
+}
+
+/// The title of the page of the rule group g.
+fn group_title(g: looprail.spec.rules.Group) -> str {
+    "Rules for ${g.title}"
+}
+
+/// Every page in the order of the index, the records of the proposals last.
+fn defs(records: Vec<PageDef>) -> Vec<PageDef> {
+    let out: Vec<PageDef> = []
+    let index = Page { name: INDEX_NAME, title: "Spec ${looprail.spec.VERSION}", summary: "What a looprail is, a first looprail, and every page of the spec." }
+    add_def(mut out, index, "", .None)
+    for p in subjects() {
+        add_def(mut out, p, "", .None)
+    }
+    let descs = kind_descs()
+    for k in looprail.spec.kinds() {
+        add_def(mut out, Page { name: "kinds/$k", title: kind_title(k), summary: first_sentence(descs.lookup(k) ?? "") }, k, .None)
+    }
+    for p in subjects_after_kinds() {
+        add_def(mut out, p, "", .None)
+    }
+    add_def(mut out, Page { name: "rules", title: "Load rules", summary: "Every load rule, the file most of their examples build on, and what the schema can't check." }, "", .None)
+    let groups = group_descs()
+    for g in looprail.spec.rules.GROUPS {
+        add_def(mut out, Page { name: "rules/${g.id}", title: group_title(g), summary: groups.lookup(g.id) ?? "" }, "", .Some(g.clone()))
+    }
+    for r in records {
+        out.push(r.clone())
+    }
+    out
+}
+
+/// Adds the page p, of the kind or the group when either is set, at its
+/// path.
+priv fn add_def(mut out: Vec<PageDef>, p: Page, kind: str, group: Option<looprail.spec.rules.Group>) {
+    let page = p.clone()
+    page.path = page_path(p.name)
+    out.push(PageDef { page, kind: kind.clone(), group: group.clone() })
+}
+
+/// s up to the end of its first sentence: the first ". " after its start.
+fn first_sentence(s: str) -> str {
+    if (try s.find(". ")) is .Ok(i) && i > 0 {
+        return s[0..i + 1].clone()
+    }
+    s.clone()
+}
+
+/// Every page in the order of the index, without its text.
+pub fn list() -> Vec<Page> {
+    let out: Vec<Page> = []
+    for d in defs(embedded_records()) {
+        out.push(d.page.clone())
+    }
+    out
+}
+
+/// The name of every page, in the order of the index.
+pub fn names() -> Vec<str> {
+    let out: Vec<str> = []
+    for d in defs(embedded_records()) {
+        out.push(d.page.name.clone())
+    }
+    out
+}
+
+/// s without the bytes cut at both ends, as Go's strings.Trim(s, "/").
+priv fn trim_slashes(s: str) -> str {
+    let lo: u64 = 0
+    let hi = s.len()
+    while lo < hi && s.byte(lo) == 47 {
+        lo += 1
+    }
+    while hi > lo && s.byte(hi - 1) == 47 {
+        hi -= 1
+    }
+    s[lo..hi].clone()
+}
+
+/// s without suffix at its end, when it ends with it, as Go's
+/// strings.TrimSuffix.
+priv fn trim_suffix(s: str, suffix: str) -> str {
+    let cut: Option<str> = try std.text.strip_suffix(s, suffix)
+    cut ?? s.clone()
+}
+
+/// What a person may type for a page, such as kinds/api.md or
+/// rules/README.md, as the page's name.
+pub fn page_name(typed: str) -> str {
+    let s = trim_suffix(trim_slashes(typed), ".md")
+    if s == "" || s == "README" {
+        return INDEX_NAME
+    }
+    for p in list() {
+        if p.path == "$s.md" {
+            return p.name.clone()
+        }
+    }
+    trim_suffix(s, "/README")
+}
+
+/// Says a page does not exist, naming the pages that do: Go's NoPageError.
+pub struct NoPage {
+    pub name: str
+}
+
+/// The error's text, which names every page.
+pub fn NoPage.text(e: NoPage) -> str {
+    "the spec has no page ${looprail.gostd.quote(e.name)}; its pages are ${std.text.join(names(), ", ")}"
+}
+
+/// The templates of the pages, by their path under pages/, as Go's embed
+/// of pages/ holds them: the pack embed_gen.blood writes.
+pub fn embedded_templates() -> Map<str, str> fails { Failed } {
+    let fs = looprail.packfs.open(packed())
+    defer looprail.packfs.close(move fs)
+    let out = Map.new<str, str>()
+    let dirs: Vec<str> = ["pages"]
+    while !dirs.is_empty() {
+        let dir = dirs[dirs.len() - 1].clone()
+        dirs.truncate(dirs.len() - 1)
+        let listed = try looprail.packfs.read_dir(fs, dir)
+        let .Ok(entries) = listed else { fail Failed { text: "spec: the embedded pages cannot be read" } }
+        for e in entries {
+            let path = "$dir/${e.name}"
+            if e.dir {
+                dirs.push(path)
+                continue
+            }
+            let read = try looprail.packfs.read_file(fs, path)
+            let .Ok(data) = read else { fail Failed { text: "spec: the embedded page $path cannot be read" } }
+            let text = try std.text.from_utf8(data)
+            let .Ok(t) = text else { fail Failed { text: "spec: the embedded page $path is no UTF-8" } }
+            out.insert(path["pages/".len()..].clone(), t)
+        }
+    }
+    out
+}
+
+/// Generates every page, in the order of the index: Go's Pages. It loads
+/// each invalid example for the error it shows, which needs the script
+/// worker's checks.
+pub fn pages() -> Vec<Page> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    let m = new_model()?
+    let got = try looprail.lrp.embedded()
+    let set = match got {
+        .Ok(s) => s,
+        .Err(e) => fail Failed { text: "spec: ${e.text}" },
+    }
+    m.build(embedded_templates()?, examples(), set, false, spec_tables())?
+}
+
+/// Generates every page and returns the text of the one named name, or of
+/// the one page_name finds for it.
+pub fn one(typed: str) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { NoPage, Failed } {
+    let name = page_name(typed)
+    if !names().contains(name) {
+        fail NoPage { name }
+    }
+    for p in pages()? {
+        if p.name == name {
+            return p.text.clone()
+        }
+    }
+    fail NoPage { name }
+}
+
+/// Every page as one document: the index, then each page with its headings
+/// one level down, and every link between pages turned into an anchor of
+/// the document.
+pub fn all() -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    combine(pages()?)
+}
+
+/// Generates the pages and checks the spec's sources as it goes: the LRPs,
+/// the since table, the templates, the examples and the links. A test runs
+/// it on the sources the binary embeds, as Go's
+/// TestServedPagesAreTheCheckedOnes does.
+pub fn Model.pages(m: Model, templates: Map<str, str>, exs: Vec<Example>, set: looprail.lrp.Set, spec: SpecTables) -> Vec<Page> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    m.build(templates, exs, set, true, spec)?
+}
+
+/// Generates the pages, checking the spec's sources first with checks.
+/// pages(), which looprail spec and the MCP tools serve, leaves the checks
+/// to the tests, since the sources are fixed once the binary is built.
+fn Model.build(m: Model, templates: Map<str, str>, exs: Vec<Example>, set: looprail.lrp.Set, checks: bool, spec: SpecTables) -> Vec<Page> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    if checks {
+        let checked = try set.check()
+        if checked is .Err(e) {
+            fail Failed { text: "spec: ${e.text}" }
+        }
+        check_since(spec.since, m.field_places(), set)?
+    }
+    let r = m.renderer(exs, set, checks, spec)?
+    let ds = defs(record_defs(set))
+    if checks {
+        check_templates(templates, ds)?
+    }
+    let out: Vec<Page> = []
+    let index: u64 = 0
+    for i in 0..ds.len() {
+        let d = ds[i].clone()
+        if d.page.name == INDEX_NAME {
+            index = i
+            out.push(Page {})
+            continue
+        }
+        let page = d.page.clone()
+        page.text = r.render(templates, d)?
+        out.push(page)
+    }
+    out[index] = ds[index].page.clone()
+    r.list = out.clone()
+    out[index].text = r.render(templates, ds[index])?
+    r.complete()?
+    resolve_links(mut out)?
+    if !checks {
+        return out
+    }
+    check_links(out)?
+    let whole: Vec<Page> = [Page { name: "all", path: "README.md", text: combine(out) }]
+    let linked = try check_links(whole)
+    if linked is .Err(e) {
+        fail Failed { text: "${e.text}, once the pages are one document" }
+    }
+    out
+}
+
+/// The template of the page d, by its path under pages/.
+fn template_name(d: PageDef) -> str {
+    "${d.page.name}.md.tmpl"
+}
+
+/// Whether the path a sorts before b as fs.WalkDir walks them: by each
+/// folder's name, then by what is in it.
+priv fn walks_before(a: str, b: str) -> bool {
+    let x = a.split("/")
+    let y = b.split("/")
+    let n = if x.len() < y.len() { x.len() } else { y.len() }
+    for i in 0..n {
+        if x[i] != y[i] {
+            return x[i] < y[i]
+        }
+    }
+    x.len() < y.len()
+}
+
+/// Fails on a page with no template and on a template with no page: a new
+/// kind needs its page.
+fn check_templates(templates: Map<str, str>, ds: Vec<PageDef>) fails { Failed } {
+    let want = Set.new<str>()
+    for d in ds {
+        if d.group.is_some() || d.body != "" {
+            continue
+        }
+        let name = template_name(d)
+        let _ = want.insert(name.clone())
+        if !templates.contains(name) {
+            if d.kind != "" {
+                fail Failed { text: "spec: the kind ${d.kind} has no page; add pages/$name to internal/docgen/specdoc" }
+            }
+            fail Failed { text: "spec: the page ${d.page.name} has no template; add pages/$name to internal/docgen/specdoc" }
+        }
+    }
+    let paths: Vec<str> = []
+    for p in templates.keys_view() {
+        paths.push(p.clone())
+    }
+    paths.sort_by { a, b => if walks_before(a, b) { .Less } else if a == b { .Equal } else { .Greater } }
+    for p in paths {
+        if !want.contains(p) {
+            fail Failed { text: "spec: pages/$p is the template of no page; remove it, or add its page to pages.go" }
+        }
+    }
+}
+
+/// The text of the page d: its title, then the page of its rule group, its
+/// body, or its template run, after what its kind's code says of it.
+fn Renderer.render(mut r: Renderer, templates: Map<str, str>, d: PageDef) -> str fails { Failed } {
+    let b = "# ${d.page.title}\n\n"
+    if d.group is .Some(g) {
+        b.push(r.group_page(g)?)
+        return b
+    }
+    if d.body != "" {
+        b.push(d.body)
+        return "${trim_newlines(b)}\n"
+    }
+    if d.kind != "" {
+        b.push(kind_header(d.kind))
+    }
+    let name = template_name(d)
+    let .Some(text) = templates.lookup(name) else { fail Failed { text: "open $name: file does not exist" } }
+    let body = r.execute(name, text)?
+    b.push(trim_leading_newlines(body))
+    "${trim_newlines(b)}\n"
+}
+
+/// s without the newlines at its start, as Go's strings.TrimLeft(s, "\n").
+priv fn trim_leading_newlines(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && s.byte(i) == 10 {
+        i += 1
+    }
+    s[i..].clone()
+}

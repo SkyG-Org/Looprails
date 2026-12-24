@@ -25,7 +25,7 @@ const SYSTEM_ERROR: str = "<the system's error>"
 const JSON_ERROR: str = "<the JSON decoder's error>"
 
 /// The section of an example shown only in the list of load rules. Go
-/// declares it in markdown.go, which batch SD4 ports.
+/// declares it in markdown.go, whose port is markdown.blood.
 const RULE_SECTION: str = ""
 
 /// The folder example_errors loads an example with no files in, which it
@@ -195,6 +195,22 @@ fn example_errors(exs: Vec<Example>) -> Map<str, str> needs { std.sys.Fs, std.sy
         }
     }
     got
+}
+
+/// A script the builtin runtime starlark takes, which worker_works checks.
+const WORKER_PROBE: str = "def main(input):\n    return input\n"
+
+/// Fails when looprail.scriptworker.Check cannot check a script, as when
+/// the worker's program does not start. example_errors would show the
+/// worker's failure as the error of each example of a builtin runtime, and
+/// the pages served would hold it. Go checks scripts in its own process, so
+/// it has no such failure; checked_examples finds it as a valid example
+/// that fails.
+fn worker_works() needs { looprail.scriptworker.Check } fails { Failed } {
+    let problems = looprail.scriptworker.Check.check(looprail.scriptworker.RUNTIME_STARLARK, "probe", WORKER_PROBE)
+    if !problems.is_empty() {
+        fail Failed { text: "spec: the script worker cannot check the examples' scripts: ${std.text.join(problems, "; ")}" }
+    }
 }
 
 /// The error e fails with, as check_examples words it. An example with no

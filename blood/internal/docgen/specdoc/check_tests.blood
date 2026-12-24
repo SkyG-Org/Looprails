@@ -21,6 +21,8 @@ fn go_script_answers() -> Vec<(str, str, str, Vec<str>)> {
         ("starlark", "count.star", "def count(input):\n    return 1\n", ["script must define def main(input) at top level"]),
         ("jq", "script", ".issues | length)", ["line 1, column 17: unexpected token \")\""]),
         ("starlark", "script", "def main(input):\n    return 1\n", []),
+        // worker_works' own script, which no example holds.
+        ("starlark", "probe", WORKER_PROBE, []),
     ]
 }
 
@@ -275,9 +277,10 @@ test "a since needs an implemented or accepted LRP" {
 
 // A breaking proposal with no migration guide fails the LRPs' check, which
 // the generator runs first, and with its guide the guide is a page: Go's
-// TestABreakingProposalNeedsItsGuide, on the LRPs of looprail/lrp. Go's
-// test builds every page; the pages are batch SD4's, so this holds the
-// check and the guide's record page, from which SD4 renders it.
+// TestABreakingProposalNeedsItsGuide, on the LRPs of looprail/lrp. As Go's
+// test does, it builds every page, and holds the check, the guide's record
+// page and the guide's page among the pages.
+@timeout(secs: 900)
 test "a breaking proposal needs its guide" {
     provide { std.sys.Host } {
         let dir = lrp_source_dir()
@@ -318,6 +321,21 @@ test "a breaking proposal needs its guide" {
             }
         }
         std.test.assert_msg(found, "no guide page to 9.0.0")
+        // The pages check the LRPs first, and render the guide's page.
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let m = new_model()?
+            let templates = embedded_templates()?
+            let broken = pages_failure(try m.pages(templates, examples(), set, spec_tables()))
+            std.test.assert_msg(broken.contains(want), "want ${looprail.gostd.quote(want)}, got ${looprail.gostd.quote(broken)}")
+            let rendered = m.pages(templates, examples(), with_guide, spec_tables())?
+            let shown = false
+            for p in rendered {
+                if p.name == "migrations/9.0.0" {
+                    shown = p.path == "migrations/9.0.0.md" && p.text.contains("## Steps (to 9.0.0)")
+                }
+            }
+            std.test.assert_msg(shown, "no guide page to 9.0.0 in ${rendered.len()} pages")
+        }
     }
 }
 

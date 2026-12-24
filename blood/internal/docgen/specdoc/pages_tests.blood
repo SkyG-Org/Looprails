@@ -1,0 +1,317 @@
+namespace looprail.docgen.specdoc
+
+// Go's tests of the pages in spec_test.go: the generation is the same each
+// time, every table and section shows once, each kind and rule group has a
+// page, typed names find their page, the whole document links only to
+// itself, a deprecated field is marked, and the pages served are the ones
+// checked.
+
+/// The text of a failure, or "" when it passed.
+fn pages_failure(r: Result<Vec<Page>, Failed>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text.clone(),
+    }
+}
+
+/// Every page, its path and then its text, as Go's test joins them.
+fn joined(pages: Vec<Page>) -> str {
+    let b = ""
+    for p in pages {
+        b.push("${p.path}\n${p.text}")
+    }
+    b
+}
+
+@timeout(secs: 900)
+test "the output is deterministic" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let pages_once = joined(pages()?)
+            let all_once = all()?
+            let schema_once = json_schema()?
+            for _ in 0..3 {
+                std.test.assert_msg(joined(pages()?) == pages_once, "two generations of the pages differ")
+                std.test.assert_msg(all()? == all_once, "two generations of the whole document differ")
+                std.test.assert_msg(json_schema()? == schema_once, "two generations of the schema differ")
+            }
+        }
+    }
+}
+
+/// How a case of the test below edits one template.
+enum Edit {
+    /// Removes the first time the text occurs.
+    Remove(str),
+    /// Adds the text at the end.
+    Add(str),
+    /// Replaces the first time the first text occurs with the second.
+    Replace(str, str),
+    /// Leaves the template empty, which removes it.
+    Empty,
+}
+
+/// The templates, with edit applied to the one named name: Go's changed.
+fn changed(templates: Map<str, str>, name: str, edit: Edit) -> Map<str, str> needs { std.test.Asserts } {
+    let out = templates.clone()
+    let old = templates.lookup(name) ?? ""
+    let text = match edit {
+        .Remove(s) => replace_first(old, s, ""),
+        .Add(s) => "$old$s",
+        .Replace(a, b) => replace_first(old, a, b),
+        .Empty => "",
+    }
+    std.test.assert_msg(text != old, "the edit changes nothing in $name")
+    if text == "" {
+        let _ = out.shift_remove(name)
+    } else {
+        out.insert(name.clone(), text)
+    }
+    out
+}
+
+/// s with the first part replaced by with, as Go's strings.Replace(s, part,
+/// with, 1).
+fn replace_first(s: str, part: str, with: str) -> str {
+    let found = try s.find(part)
+    match found {
+        .Ok(i) => "${s[0..i].clone()}$with${s[i + part.len()..].clone()}",
+        .Err(_) => s.clone(),
+    }
+}
+
+@timeout(secs: 900)
+test "the pages show everything once" {
+    let cases: Vec<(str, str, Edit, str)> = [
+        ("a missing table", "kinds/looprail.md.tmpl", .Remove("{% table \"override\" %}"), "the pages show the table override 0 times"),
+        ("a table twice", "types.md.tmpl", .Add("{% table \"override\" %}"), "the pages show the table override 2 times"),
+        ("a missing section", "shell-quoting.md.tmpl", .Remove("{% examples \"shell-quoting\" %}"), "in the section \"shell-quoting\", which the pages show 0 times"),
+        ("a missing rule index", "rules.md.tmpl", .Remove("{% ruleIndex %}"), "the pages show the rule index 0 times"),
+        ("a broken anchor", "agents.md.tmpl", .Replace("## Named agents", "## Agents with names"), "the link #named-agents on "),
+        ("a link to no page", "index.md.tmpl", .Add("[x](nope.md)\n"), "the link nope.md on README.md goes to no page"),
+        ("a link to no heading of a page", "index.md.tmpl", .Add("[x](kinds/api.md#nope)\n"), "the link kinds/api.md#nope on README.md goes to no heading"),
+        ("an anchor two pages share", "limits.md.tmpl", .Add("\n## Briefs\n"), "briefs.md and limits.md both have the id #briefs"),
+        ("a kind with no page", "kinds/api.md.tmpl", .Empty, "the kind api has no page; add pages/kinds/api.md.tmpl"),
+        ("a template with no page", "kinds/bash.md.tmpl", .Add("Runs bash."), "pages/kinds/bash.md.tmpl is the template of no page"),
+    ]
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let templates = embedded_templates()?
+            let set = looprail.lrp.embedded()?
+            for tt in cases {
+                let m = new_model()?
+                let got = pages_failure(try m.pages(changed(templates, tt.1, tt.2), examples(), set, spec_tables()))
+                std.test.assert_msg(got.contains(tt.3), "${tt.0}: want ${looprail.gostd.quote(tt.3)}, got ${looprail.gostd.quote(got)}")
+            }
+        }
+    }
+}
+
+test "every rule group has a page" {
+    let ids: Vec<str> = []
+    for g in looprail.spec.rules.GROUPS {
+        ids.push(g.id.clone())
+    }
+    let with_new = ids.clone()
+    with_new.push("new-group")
+    let r = try described("rule group", with_new, group_descs())
+    let text = match r {
+        .Ok(_) => "",
+        .Err(e) => e.text.clone(),
+    }
+    std.test.assert_msg(text.contains("the rule group new-group has no description"), "a rule group with no description: $text")
+    let all_names = names()
+    for k in looprail.spec.kinds() {
+        std.test.assert_msg(all_names.contains("kinds/$k"), "the kind $k has no page")
+    }
+    for id in ids {
+        std.test.assert_msg(all_names.contains("rules/$id"), "the rule group $id has no page")
+    }
+}
+
+@timeout(secs: 900)
+test "typed names find their page" {
+    let cases: Vec<(str, str)> = [
+        ("", INDEX_NAME), ("README.md", INDEX_NAME), ("kinds/api", "kinds/api"), ("kinds/api.md", "kinds/api"),
+        ("rules/README.md", "rules"), ("rules/", "rules"), ("rules/steps.md", "rules/steps"),
+        ("CHANGELOG.md", "changelog"), ("proposals/README.md", "proposals"), ("proposals/0001.md", "proposals/0001"),
+        ("migrations/1.0.0.md", "migrations/1.0.0"), ("migrations/1.0.0", "migrations/1.0.0"),
+        // Beyond Go's cases, what Go's PageName gave for them.
+        ("/", INDEX_NAME), ("README", INDEX_NAME), ("/kinds/api/", "kinds/api"), ("x/README", "x"), ("x/README.md", "x"),
+        ("a.md.md", "a.md"), ("kinds//api", "kinds//api"), ("rules/README/", "rules"), ("proposals/README", "proposals"),
+    ]
+    for c in cases {
+        std.test.assert_eq(c.0, page_name(c.0), c.1)
+    }
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let text = try { one("nope")?; "" } catch {
+                NoPage { name } => NoPage { name }.text(),
+                Failed { text } => "not a NoPage: $text",
+            }
+            std.test.assert_msg(text.contains("the spec has no page \"nope\"; its pages are index, file,"), "an unknown page: $text")
+            assert one("kinds/api.md")?.starts_with("# `api` steps\n")
+        }
+    }
+}
+
+@timeout(secs: 900)
+test "the whole spec links only to itself" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let whole = all()?
+            let links = find_all(LINK_PATTERN, outside(whole))
+            assert !links.is_empty()
+            for l in links {
+                let target = l.groups[0].clone()
+                std.test.assert_msg(target.starts_with("#") || external(target) || target == "../../looprail/$SCHEMA_FILE", "the whole spec links to $target")
+            }
+        }
+    }
+}
+
+@timeout(secs: 900)
+test "the field tables mark a deprecated field" {
+    let tables = spec_tables()
+    tables.deprecated = Map.new<str, looprail.spec.Deprecated>()
+    tables.deprecated.insert("step.when", looprail.spec.Deprecated { version: "0.1.0", lrp: 1, use: "`needs`" })
+    tables.deprecated.insert("step.timeout", looprail.spec.Deprecated { version: "0.1.0", lrp: 1, use: "an ACP harness, which takes no endpoint, or a [harnesses.<name>] table" })
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let got = new_model()?.pages(embedded_templates()?, examples(), looprail.lrp.embedded()?, tables)?
+            let steps = ""
+            let found = false
+            for p in got {
+                if p.path == "steps.md" {
+                    steps = p.text.clone()
+                    found = true
+                }
+            }
+            std.test.assert_msg(found, "no steps.md page")
+            let want = "| `when` | string |  | [0.1.0](proposals/0019.md) | **Deprecated** since 0.1.0 by [LRP-0001](proposals/0001.md), and removed in the next major. Instead, use `needs`. Not for "
+            std.test.assert_msg(steps.contains(want), "steps.md has no row ${looprail.gostd.quote(want)}")
+            let want_use = "Instead, use an ACP harness, which takes no endpoint, or a [harnesses.\\<name>] table."
+            std.test.assert_msg(steps.contains(want_use), "steps.md has no ${looprail.gostd.quote(want_use)}: the wrapper reads badly or <name> is not escaped")
+            let n = steps.split("**Deprecated**").len() - 1
+            std.test.assert_msg(n == 2, "steps.md marks $n fields deprecated, want 2")
+        }
+    }
+}
+
+// The pages looprail spec serves, which skip the checks, are the pages the
+// checks pass on.
+@timeout(secs: 900)
+test "the served pages are the checked ones" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let checked = new_model()?.pages(embedded_templates()?, examples(), looprail.lrp.embedded()?, spec_tables())?
+            let served = pages()?
+            std.test.assert_msg(served.len() == checked.len(), "served ${served.len()} pages, checked ${checked.len()}")
+            for i in 0..served.len() {
+                std.test.assert_msg(served[i].name == checked[i].name && served[i].text == checked[i].text, "the served page ${served[i].name} differs from the checked one")
+            }
+            // Go's TestProposalsArePages reads the served pages, whose links
+            // are resolved.
+            let wants: Vec<(str, str)> = [("proposals", "| [LRP-0001](0001.md) |"), ("proposals/0001", "## Motivation (LRP-0001)"), ("changelog", "# Changelog")]
+            for w in wants {
+                let held = false
+                for p in served {
+                    if p.name == w.0 && p.text.contains(w.1) {
+                        held = true
+                    }
+                }
+                std.test.assert_msg(held, "the page ${w.0} does not hold ${looprail.gostd.quote(w.1)}")
+            }
+        }
+    }
+}
+
+// A worker whose program does not start fails the pages, where it would
+// otherwise stand as the error of each example of a builtin runtime. Go
+// checks scripts in its own process and has no such failure.
+@timeout(secs: 900)
+test "the pages fail when the script worker does not start" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("specdoc-worker")?
+        defer tmp.close()?
+        let program = std.path.join(tmp.path(), "no-such-program")
+        let w = looprail.scriptworker.new(looprail.scriptworker.Options { locate: .Fixed { located: looprail.scriptworker.Located { command: [program] } } })
+        defer looprail.scriptworker.close(move w)
+        provide { looprail.scriptworker.ViaWorker(w) } {
+            let got = pages_failure(try pages())
+            let want = "spec: the script worker cannot check the examples' scripts: "
+            std.test.assert_msg(got.starts_with(want) && got.contains("no-such-program"), "want ${looprail.gostd.quote(want)}, got ${looprail.gostd.quote(got)}")
+        }
+    }
+}
+
+// What actions.blood reads of a template: the values and calls the pages
+// use, and text/template's errors for what they do not.
+test "a template's actions read as text/template's" {
+    let ok: Vec<(str, str)> = [
+        ("{% .SpecVersion %}{% .Kinds %}", "${looprail.spec.VERSION}[agent shell agent-gate shell-gate decision-model human api mcp looprail wait script script-gate]"),
+        ("{% .Common %}", "[needs when cwd failover on_fail max_loops max_retries for_each state_update]"),
+        ("{% .Denied %}", "[when cwd failover on_fail max_loops max_retries]"),
+        ("{% .Questions %}", "[choice yes-no score]"),
+        ("{% .Statuses %}", "[pending running passed failed skipped]"),
+        ("{% lrps %}", "What this page sets out was brought in by ."),
+        ("{% lrps 1 1 %}", "What this page sets out was brought in by [LRP-0001](#lrp-0001-spec-versioning) and [LRP-0001](#lrp-0001-spec-versioning)."),
+        ("{% rulesOf %}", "The load rules are in ."),
+        ("{% list .Kinds %}", "`agent`, `shell`, `agent-gate`, `shell-gate`, `decision-model`, `human`, `api`, `mcp`, `looprail`, `wait`, `script` and `script-gate`"),
+        ("a {%rulesOf \"briefs\"%} b", "a The load rules are in [Rules for briefs](#rules-for-briefs). b"),
+        ("{% rulesOf `briefs` \"brief\\u0073\" %}", "The load rules are in [Rules for briefs](#rules-for-briefs) and [Rules for briefs](#rules-for-briefs)."),
+        // A string may hold the closing delimiter, as text/template's lexer
+        // looks for it only between words.
+        ("{% \"%}\" %}{% `%}` %}", "%}%}"),
+    ]
+    let bad: Vec<(str, str)> = [
+        ("a\nb {% table \"nope\" %}", "spec: t.md.tmpl: template: t.md.tmpl:2:5: executing \"t.md.tmpl\" at <table \"nope\">: error calling table: no table is named \"nope\""),
+        ("x {% lrps 9999 %}", "spec: t.md.tmpl: template: t.md.tmpl:1:5: executing \"t.md.tmpl\" at <lrps 9999>: error calling lrps: no LRP is numbered 9999"),
+        ("{% .Nope %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <.Nope>: map has no entry for key \"Nope\""),
+        ("{% examples \"nope\" %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <examples \"nope\">: error calling examples: no example is in the section \"nope\""),
+        ("{% kinds 1 %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <kinds>: wrong number of args for kinds: want 0 got 1"),
+        ("{% list .SpecVersion %}", "spec: t.md.tmpl: template: t.md.tmpl:1:8: executing \"t.md.tmpl\" at <.SpecVersion>: wrong type for value; expected []string; got string"),
+        ("{% lrps \"a\" %}", "spec: t.md.tmpl: template: t.md.tmpl:1:8: executing \"t.md.tmpl\" at <\"a\">: expected integer; found \"a\""),
+        ("{% nope %}", "spec: t.md.tmpl: template: t.md.tmpl:1: function \"nope\" not defined"),
+        ("{% rulesOf \"x\" %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <rulesOf \"x\">: error calling rulesOf: no rule group is named \"x\""),
+        ("{% table \"a\" \"b\" %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <table>: wrong number of args for table: want 1 got 2"),
+        ("{% table %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <table>: wrong number of args for table: want 1 got 0"),
+        ("{% table 1 %}", "spec: t.md.tmpl: template: t.md.tmpl:1:9: executing \"t.md.tmpl\" at <1>: expected string; found 1"),
+        ("{% /* c */ %}", "spec: t.md.tmpl: template: t.md.tmpl:1: unexpected \"/\" in command"),
+        ("{% .SpecVersion %} {% nope %}", "spec: t.md.tmpl: template: t.md.tmpl:1: function \"nope\" not defined"),
+        // A name in any place is a function, which an argument calls.
+        ("{% table step %}", "spec: t.md.tmpl: template: t.md.tmpl:1: function \"step\" not defined"),
+        ("{% list kinds %}", "spec: t.md.tmpl: template: t.md.tmpl:1:8: executing \"t.md.tmpl\" at <kinds>: wrong type for value; expected []string; got string"),
+        ("{% lrps kinds %}", "spec: t.md.tmpl: template: t.md.tmpl:1:8: executing \"t.md.tmpl\" at <kinds>: wrong type for value; expected int; got string"),
+        ("{% table \"a%}b\" %}", "spec: t.md.tmpl: template: t.md.tmpl:1:3: executing \"t.md.tmpl\" at <table \"a%}b\">: error calling table: no table is named \"a%}b\""),
+        ("{% table \"a\nb\" %}", "spec: t.md.tmpl: template: t.md.tmpl:1: unterminated quoted string"),
+        // This reader's own errors, where Go would render: Go reads 010 as
+        // octal, and trims the blanks beside a trim marker.
+        ("{% lrps 010 %}", "spec: t.md.tmpl: template: t.md.tmpl:1: this reader takes a decimal integer with no leading zero, not \"010\""),
+        ("{%- kinds %}", "spec: t.md.tmpl: template: t.md.tmpl:1: this reader takes no trim marker"),
+    ]
+    let m = new_model()?
+    let r = Renderer {
+        m, examples: [], errs: Map.new<str, str>(), by_rule: Map.new<str, Vec<Example>>(), lrps: Map.new<i64, looprail.lrp.Proposal>(),
+        spec: spec_tables(), tables: Map.new<str, u64>(), sections: Map.new<str, u64>(), list: [],
+    }
+    for p in looprail.lrp.embedded()?.proposals() {
+        r.lrps.insert(p.number, p.clone())
+    }
+    for c in ok {
+        let got = try r.execute("t.md.tmpl", c.0)
+        let text = match got {
+            .Ok(s) => s,
+            .Err(e) => "ERR ${e.text}",
+        }
+        std.test.assert_eq(c.0, text, c.1)
+    }
+    for c in bad {
+        let got = try r.execute("t.md.tmpl", c.0)
+        let text = match got {
+            .Ok(s) => s,
+            .Err(e) => e.text.clone(),
+        }
+        std.test.assert_eq(c.0, text, c.1)
+    }
+}

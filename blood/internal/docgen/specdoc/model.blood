@@ -2,8 +2,11 @@
 /// serves, and its JSON Schema from the field table of looprail.spec, the
 /// descriptions in fields.blood and the examples of the *_examples.blood
 /// files. Every field must be described and every example must load as it
-/// says, which check.blood holds, or the generation fails. The pages' templates are in pages/, which
-/// embed_gen.blood packs, and the site's Spec page shows the pages.
+/// says, which check.blood holds, or the generation fails. The pages'
+/// templates are Go's, in pages/, which embed_gen.blood packs; Blood has no
+/// template engine, so actions.blood runs their actions, each a value or a
+/// call of markdown.blood. pages.blood lists the pages and renders them,
+/// and the site's Spec page shows them.
 ///
 /// It puts each LRP and migration guide of looprail.lrp into the pages.
 /// Beside two LRPs with one number, an unknown status or type, an

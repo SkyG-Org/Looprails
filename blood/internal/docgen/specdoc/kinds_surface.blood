@@ -1,9 +1,9 @@
 namespace looprail.docgen.specdoc
 
 // SURFACE: the four names Go's markdown.go reads from internal/run/kinds,
-// which has no Blood port yet. Batch SD4's page templates show them. Swap
-// each for looprail.run.kinds' own once that package lands, and delete this
-// file.
+// which has no Blood port yet. The page templates show them, through
+// actions.blood's Renderer.value. Swap each for looprail.run.kinds' own
+// once that package lands, and delete this file.
 
 /// Names the file a shell step's commands write their outputs to, as
 /// KEY=value lines or one JSON object: Go's kinds.OutputsEnv.

@@ -8,7 +8,7 @@ priv const HEADING_LINE_PATTERN: str = r#"(?m)^(#+ )"#
 priv const ID_PATTERN: str = r#"<a id="([^"]+)"></a>"#
 /// A link's target, in group 1. Go's \s is the five ASCII blanks, where
 /// the vendored regex's is Unicode's, so they are written out.
-priv const LINK_PATTERN: str = r#"\]\(([^)\t\n\f\r ]+)\)"#
+const LINK_PATTERN: str = r#"\]\(([^)\t\n\f\r ]+)\)"#
 
 /// One match of a pattern: its span, and the text of each group after the
 /// whole, "" for one that took part in nothing.
