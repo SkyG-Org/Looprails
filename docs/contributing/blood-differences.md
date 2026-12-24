@@ -30,9 +30,6 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - `install/pi` holds the extension in `embed_gen.blood`, which `looprail-dev gen` writes, as `docs/contributing/blood-embed.md` says. `embedded_names` and `embedded` stand for Go's `fs.FS`, and `files` gives each file with its text.
 - `install/pi`'s test of a large log's tail holds `logTail` to reading one `LOG_READ`, where Go's times it. Its test of the log time compares it with the newest file's time, where Go's compares it with the clock.
 - `internal/front/render` builds its HTML on `http.HtmlBuf`, not `html/template`. Go writes `"` as `&#34;` and `+` as `&#43;`, and Blood writes `&quot;` and `+`. Go percent-encodes an address and writes `#ZgotmplZ` for a refused scheme, and Blood leaves the encoding to the browser and the refused `href` out.
-- HTTPS is not implemented, so the Blood client reaches no provider. `systemone.Transport` supplies a single POST, and the production HTTPS transport goes behind it once the owner chooses one, since Blood's TLS is unaudited. `PlainHttp`, its one implementation, refuses every endpoint but `http://127.0.0.1` before it sends a byte.
-- `PlainHttp` and the fake speak HTTP/1.1 with a content length and one request per connection, with no chunked transfer, compression or connection pool. A response with no content length reads as empty.
-- `systemonetest.with_server` lends the server and client to a callback. One task reads requests in turn and keeps held calls in flight together. A stalled sender can delay another request. Go's `httptest.Server` serves each connection in its own goroutine and closes at test cleanup.
 
 ### System One
 
@@ -44,7 +41,7 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - `decide_with_wait` takes the wait at the call because Blood cannot store a closure. A task token supplies cancellation, and `Failure.Cancelled` stands for Go's wrapped `context.Canceled`. A deadline set with `with_timeout` reads `context canceled`, where Go's reads `context deadline exceeded`. A network cause keeps its scrubbed text, without Go's error identity.
 - A message hides the key again after the bytes that start no character are dropped. Go hides it only before, so a key split by such a byte shows in Go's message and not in Blood's.
 - Go reads the questions of a request in a random order, so with several invalid answers it names any one of them. Blood names the first in the order the request's questions were added.
-- An endpoint that Go's `url.Parse` refuses for something other than a control character fails in `PlainHttp` as a network error. Go's fails before the call, as an error of no `Kind`. The endpoints come from the presets, which parse.
+- An endpoint that Go's `url.Parse` refuses for something other than a control character fails in `HttpClient` as a network error. Go's fails before the call, as an error of no `Kind`. The endpoints come from the presets, which parse.
 - `Answer.legend` holds each value as the JSON Go writes of it, where Go holds the decoded value.
 - `askhuman` checks form patterns through `spec/schema`, with the [regular expression differences](#regular-expressions) below. Its paths and upload names must be UTF-8. Blood's `Denied` reports “permission denied” even for a file operation Go reports as “operation not permitted”.
 - `askhuman` reads the host's Unix MIME tables on each lookup. Go loads them once and can register more types at run time. In place of the mailcap file in Nix Go's store, `types.blood` holds Go 1.27's lookups with mailcap 2.1.54, which it reads even on a host without that store path. On this repo's Nix shell all 4,153 extensions tried give Go's type. Refresh the table when Go or mailcap changes.
