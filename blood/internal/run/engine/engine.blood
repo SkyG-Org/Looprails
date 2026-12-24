@@ -1,0 +1,491 @@
+/// Package engine runs a validated looprail. It owns which step runs next,
+/// the state transitions and the result. What a step does lives in a Runner
+/// per kind, and anything that needs a person goes through Attention.
+///
+/// It is ported in four batches. The first holds the parts that stand
+/// alone: a unit's hold on the run's [state] and the run's side of a change,
+/// the signals a wait step on until.signal takes, the slots that cap a limit
+/// key and a kind, the tally of changes, the one-line descriptions and
+/// summaries of a step, the files a failure's summary and a unit's start
+/// state are kept in, and a wait step's wait. The second holds the engine's
+/// types, what a step's record and event say, the seam a kind of step plugs
+/// into, a unit's hooks into the run, a failure's error, the question a
+/// person is asked, and the pool of the named agents' live sessions.
+/// docs/contributing/blood-engine.md maps each Go type to its Blood type,
+/// says what the later batches find here, and shows a kind written against
+/// the seam.
+///
+/// Blood has no stored closure, no nil pointer, no interface value and no
+/// package variable, so the design is simpler than Go's where Go keeps one:
+///
+/// - Go's wire.go gives the --std protocol's types a second name here. Blood
+///   has no plain type alias, so engine code names them where they are, as
+///   looprail.protocol.events.Tokens, Changes, Files, Option, Attachment,
+///   Proposal, CommandAsk, Failure, OperatorResponse, Recommendation,
+///   FixProposal, AccessRequest and ETA. Go's StateChange is the protocol's
+///   StateChange, whose fields are the same.
+/// - What Go shares between goroutines behind a sync.Mutex (Signals, Slots,
+///   Tally, Pool) is a linear struct behind the std.sync.Mutex its
+///   constructor returns, and free functions take that mutex, as
+///   looprail.memo does: a struct that holds a lock cannot be shared with a
+///   fork. A waiter parks on a std.sync.WaitFlag that each change replaces,
+///   as looprail.bgtask's tracker does, and a scope's cancellation stands
+///   for Go's context.
+/// - A Go interface that does I/O, as Runner, Attention, Observer, Session
+///   and SessionStore, is a shareable service, which a root or the run
+///   provides with a layer: a trait cannot do I/O. Kinds stands for the
+///   Runners map, and a kind of step is a variant its layer matches on.
+/// - A Go func value kept in a struct becomes a value or a parameter: the
+///   run's side of a unit's change to the state is a closure the call takes,
+///   a signal kept for a stopped run is kept by a closure Send takes, a
+///   release is a lease value, Slots.Observe is a queue the observer drains,
+///   and a Task's hooks are functions on the Unit a kind is handed, which
+///   leave notes in the run's Inbox.
+/// - An error Go wraps and finds again with errors.As is a StepError, which
+///   keeps the CommandError and the log folder inside it as fields.
+/// - Values Go holds in an any are looprail.spec.schema.Value, the type the
+///   spec checks the state and the outputs in. A time is its RFC 3339 text.
+namespace looprail.run.engine
+
+/// Why something the package does failed, in looprail's words, with the
+/// error of std or of the spec it rests on.
+@derive(std.Eq)
+pub struct Error {
+    /// The error as it reads.
+    pub text: str
+}
+
+/// The statuses of a step and of an item, Go's Pending and the others:
+/// looprail.spec's.
+pub const PENDING: str = looprail.spec.PENDING
+pub const RUNNING: str = looprail.spec.RUNNING
+pub const PASSED: str = looprail.spec.PASSED
+pub const FAILED: str = looprail.spec.FAILED
+pub const SKIPPED: str = looprail.spec.SKIPPED
+
+/// The outcome of a step that failed because its harness hit a usage or
+/// rate limit. It is not a crash, so on_fail does not loop on it.
+pub const LIMITED: str = looprail.spec.OUTCOME_LIMITED
+
+/// The outcome of a gate whose verdict or exit was not accepted, which
+/// tells it apart from a gate that crashed. A gate whose on_fail names a
+/// step downstream of it then counts as passed, with accepted false, so
+/// that step and those before it run.
+pub const REJECTED: str = looprail.spec.OUTCOME_REJECTED
+
+/// The outcome of a wait step whose last attempt failed as its timeout ran
+/// out, which tells it apart from one whose condition reported a failure
+/// (LRP-0041).
+pub const TIMED_OUT: str = looprail.spec.OUTCOME_TIMED_OUT
+
+/// One item of a for_each step, Go's ItemState.
+pub struct ItemState {
+    /// The item's index in the list.
+    pub index: i64 = 0
+    /// One of the statuses.
+    pub status: str = ""
+    /// What the item's unit gave, .None for none, as Go's nil map.
+    pub outputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    /// Why the item failed.
+    pub error: str = ""
+    /// LIMITED or TIMED_OUT for such a failure.
+    pub outcome: str = ""
+    /// Where the item's run keeps its records, its output and the state it
+    /// started with, as on Event. They are empty for an item that did not run
+    /// in this invocation.
+    pub log: str = ""
+    pub output_log: str = ""
+    pub start_state: str = ""
+}
+
+/// The engine's record of one step, Go's StepState. It is what the todo
+/// shows. A time is RFC 3339 text, .None for Go's nil *time.Time.
+pub struct StepState {
+    /// The step's name and kind.
+    pub name: str = ""
+    pub kind: str = ""
+    /// One of the statuses.
+    pub status: str = ""
+    /// How many times the step ran.
+    pub loops: i64 = 0
+    /// Whether a gate accepted.
+    pub accepted: bool = false
+    /// What the step gave, .None for none, as Go's nil map.
+    pub outputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    /// A for_each step's outputs: one per item, holding the item's fields
+    /// and the outputs the step added. .None is Go's nil slice.
+    pub entries: Option<Vec<looprail.spec.schema.Value>> = .None
+    /// A for_each step's items.
+    pub items: Vec<ItemState> = []
+    /// The list a for_each step's current loop runs over.
+    pub each: Vec<looprail.spec.schema.Value> = []
+    /// Why the step failed.
+    pub error: str = ""
+    /// Tells a failure apart from a crash, as LIMITED does.
+    pub outcome: str = ""
+    /// What the harness reported, a lower bound.
+    pub usage: Option<looprail.spec.schema.Value> = .None
+    /// How often on_fail sent this step back.
+    pub returns: i64 = 0
+    /// How often this gate's verdict or exit was not accepted in this
+    /// invocation: a continued run starts it at zero, and a gate that crashed
+    /// adds none.
+    pub rejections: i64 = 0
+    /// How a failure was handled when on_fail did not apply.
+    pub failover: str = ""
+    /// How often a person answered a failure of the step's current loop
+    /// with retry, and what the latest said.
+    pub retry: i64 = 0
+    pub feedback: str = ""
+    /// When the step's current run started and ended; finished is set once
+    /// it ends, so the elapsed time of a running step is until now.
+    pub started: Option<str> = .None
+    pub finished: Option<str> = .None
+    /// The harness and model an agent step runs, the absolute path of its
+    /// brief, and one-line summaries of what the step is given and what it
+    /// produced.
+    pub model: str = ""
+    pub brief: str = ""
+    pub input: str = ""
+    pub output: str = ""
+    /// The runtime a script step runs on, by name, as its file names it,
+    /// such as "jq" or "helper" (LRP-0047), and empty for any other kind.
+    pub runtime: str = ""
+    /// What the step's agents spent, over all its loops.
+    pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// What the step's agents changed and read, over all its loops.
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// What the step's agents read and edited and the commands the step
+    /// ran, over all its loops.
+    pub files: Option<looprail.protocol.events.Files> = .None
+    /// What a running agent step waits for after its turn ended, such as "2
+    /// background tasks: looprail-dev test, sleep 60", and empty otherwise.
+    pub waiting: str = ""
+    /// Why the step's named agent got a new session in place of the live one
+    /// it shares, and empty otherwise.
+    pub session: str = ""
+}
+
+/// The steps' tokens added up, .None when none spent any, Go's
+/// TotalTokens.
+pub fn total_tokens(steps: [StepState]) -> Option<looprail.protocol.events.Tokens> {
+    let sum: Option<looprail.protocol.events.Tokens> = .None
+    for s in steps {
+        if s.tokens is .Some(t) {
+            let have = sum ?? looprail.protocol.events.Tokens {}
+            sum = .Some(have.add(t))
+        }
+    }
+    sum
+}
+
+/// What one agent session reports, Go's Spend: the context of its running
+/// turn and window, the size of the model's whole context window when the
+/// harness says it, or, with ended set, the input and output of a turn that
+/// ended. unknown marks an ended turn that was cut off with its spend
+/// unreported, so in and out leave it out.
+@derive(Copy, std.Eq)
+pub struct Spend {
+    pub r#in: i64 = 0
+    pub out: i64 = 0
+    pub context: i64 = 0
+    pub window: i64 = 0
+    pub ended: bool = false
+    pub unknown: bool = false
+}
+
+/// One change of a step's state, or of one of its items when item is set,
+/// Go's Event. A time is RFC 3339 text.
+pub struct Event {
+    pub step: str = ""
+    pub kind: str = ""
+    pub status: str = ""
+    pub loops: i64 = 0
+    pub accepted: bool = false
+    pub error: str = ""
+    pub outcome: str = ""
+    pub item: Option<i64> = .None
+    pub started: Option<str> = .None
+    pub finished: Option<str> = .None
+    pub model: str = ""
+    pub brief: str = ""
+    pub input: str = ""
+    pub output: str = ""
+    pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// The step's files, set when they changed since the step's last event
+    /// and when its status changed; .None keeps what the last event that
+    /// carried them said.
+    pub files: Option<looprail.protocol.events.Files> = .None
+    /// What the whole run's agents changed and read so far, those of its
+    /// looprail steps included.
+    pub run: Option<looprail.protocol.events.Changes> = .None
+    pub waiting: str = ""
+    /// Which retry of its loop the step runs, 0 for none, and what the
+    /// person who asked for it said.
+    pub retry: i64 = 0
+    pub feedback: str = ""
+    pub session: str = ""
+    /// The folder of the log records of the step's latest run, or of the
+    /// item's, relative to the run folder. It is empty for a step that did
+    /// not run in this invocation, and on the events of a for_each step
+    /// itself, whose items each have their own.
+    pub log: str = ""
+    /// The OUTPUT_LOG of a shell, shell-gate, script or script-gate step's
+    /// latest run, or an until.command wait's, or of the item's, relative
+    /// to the run folder, and empty for any other step.
+    pub output_log: str = ""
+    /// The START_STATE_FILE of the step's latest run, or of the item's,
+    /// relative to the run folder, set where log is for a file that declares
+    /// [state], and empty otherwise.
+    pub start_state: str = ""
+    /// Set on a step of a looprail step's run: step with the loop of each
+    /// looprail step above it, as w@3[0]/ci for w[0]/ci.
+    pub loop_path: str = ""
+    /// Set on an item's event of a looprail step: the title of the item's
+    /// run. The engine leaves it empty.
+    pub title: str = ""
+}
+
+/// The event as looprail's step event, what Go's MarshalJSON writes: the
+/// members it names, accepted on a gate alone. It leaves out loop_path,
+/// start_state and title, as Go's does.
+pub fn Event.step_event(e: Event) -> looprail.protocol.events.Step {
+    looprail.protocol.events.Step {
+        event: "step", step: e.step.clone(), item: e.item, status: e.status.clone(), loops: e.loops,
+        accepted: if looprail.spec.is_gate(e.kind) { .Some(e.accepted) } else { .None },
+        error: e.error.clone(), outcome: e.outcome.clone(), started_at: e.started.clone(), finished_at: e.finished.clone(),
+        model: e.model.clone(), brief: e.brief.clone(), input: e.input.clone(), output: e.output.clone(),
+        tokens: e.tokens, changes: e.changes, run_changes: e.run, files: e.files.clone(),
+        waiting: e.waiting.clone(), retry: if e.retry != 0 { .Some(e.retry) } else { .None }, feedback: e.feedback.clone(),
+        session: e.session.clone(), log: e.log.clone(), output_log: e.output_log.clone(),
+    }
+}
+
+/// The event's JSON, Go's MarshalJSON: the step event, its members in Go's
+/// order, as std.json writes them.
+pub fn Event.json(e: Event) -> str {
+    std.json.encode(e.step_event())
+}
+
+/// The file in the folder of a shell, shell-gate, script or script-gate
+/// step's run that holds its output. The commands of a shell or shell-gate
+/// step append to it as they write; a script or script-gate step keeps its
+/// command's stderr in one, and a wait step on until.command keeps one too.
+pub const OUTPUT_LOG: str = "output.log"
+
+/// Whether the runs of s keep an OUTPUT_LOG: s is a shell, a shell-gate, a
+/// script or a script-gate step, or a wait step on until.command.
+pub fn writes_output_log(s: looprail.spec.Step) -> bool {
+    s.kind == looprail.spec.KIND_SHELL || s.kind == looprail.spec.KIND_SHELL_GATE || s.runs_script()
+        || s.kind == looprail.spec.KIND_WAIT && s.until_condition() == looprail.spec.UNTIL_COMMAND
+}
+
+/// A person's answer to run a failed step again, Go's Retry: the failure it
+/// answers, and what the person says about it. limited marks a failure that
+/// hit a usage limit, whose named agent tries its last limited row again.
+@derive(std.Eq)
+pub struct Retry {
+    pub error: str = ""
+    pub summary: str = ""
+    pub feedback: str = ""
+    pub limited: bool = false
+}
+
+/// One unit of work handed to a kind, Go's Task: a step, or one item of a
+/// for_each step. It holds what is the unit's own. What the unit shares
+/// with the run, its step and file, the run's log, its slots, signals,
+/// pool and inbox, is on the Unit the kind is handed beside it, and Go's
+/// hooks are functions on that Unit: see kind.blood.
+pub struct Task {
+    /// The index in the file's steps of the unit's step, which is the node
+    /// the run's Inbox knows the unit by.
+    pub node: u64 = 0
+    /// The current for_each item, .None for a step with no for_each: Go's
+    /// Item with HasItem, and its index.
+    pub item: Option<looprail.spec.schema.Value> = .None
+    pub index: i64 = 0
+    /// The step's loop the unit runs in, as loops counts them.
+    pub r#loop: i64 = 0
+    /// What the unit's templates resolve against.
+    pub scope: Scope = Scope {}
+    /// The unit's hold on the run's state, which scope reads its state
+    /// references through. It is State.none() for a unit outside the steps.
+    pub state: State = State.none()
+    /// This unit's folder in the run folder, already created, the run
+    /// folder, and the unit's working directory.
+    pub dir: str = ""
+    pub run_dir: str = ""
+    pub cwd: str = ""
+    /// The working directory made absolute, which a Changed note carries.
+    pub abs_cwd: str = ""
+    /// The unit's key in the checkpoint: its item's index, or the step's
+    /// own for a step with no for_each.
+    pub key: str = ""
+    /// The shell commands a checkpoint says already exited 0, and the
+    /// outputs file they left.
+    pub done: Vec<i64> = []
+    pub prefill: str = ""
+    /// Set when a person answered the step's failure with retry.
+    pub retry: Option<Retry> = .None
+    /// Set when the unit runs again in the loop and retry the checkpoint a
+    /// run continues left active, so a looprail step's child continues from
+    /// its own checkpoint. It is never set with retry.
+    pub resume: bool = false
+    /// How long an agent step that fails may take, in its own session
+    /// before it closes, to summarise the failure for the person the engine
+    /// will ask about it, in nanoseconds. Zero asks for no summary.
+    pub summary_wait_ns: i64 = 0
+    /// The unit's hold on the session of its named agent, .None for a step
+    /// with none.
+    pub session: Option<Lease> = .None
+    /// The temp folders the step sees, which a looprail step hands on to
+    /// the run it runs.
+    pub tmpdirs: looprail.run.tmpdirs.Set = looprail.run.tmpdirs.Set.none()
+    /// The looprail steps above the run, for a looprail step to hand on.
+    pub within: Vec<Place> = []
+    /// Writes the unit's records, into logs/<session>/<step>~<loop>/ of the
+    /// run folder, or <step>~<loop>~<item>/ for a for_each item. A retry and
+    /// a failover of the loop write there too. The engine closes it when the
+    /// unit ends.
+    pub log: looprail.run.logs.Writer = looprail.run.logs.Writer.none()
+    /// The line of output the unit wrote last that has no newline yet,
+    /// which the next write ends: Go's liveWriter's partial.
+    pub lines: LiveLines = LiveLines {}
+}
+
+/// The unit's for_each index, .None for a step with no for_each: Go's
+/// itemOf.
+pub fn Task.item_index(t: Task) -> Option<i64> {
+    if t.item.is_some() { .Some(t.index) } else { .None }
+}
+
+/// What a kind gives back for a unit, Go's Result.
+pub struct StepResult {
+    /// What the unit gave, .None for none, as Go's nil map.
+    pub outputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    pub accepted: bool = false
+    /// Why the unit failed, .None for Go's nil error.
+    pub err: Option<StepError> = .None
+    /// Marks err as a usage limit refusal rather than a crash.
+    pub limited: bool = false
+    /// Marks err as a gate's verdict or exit that was not accepted, rather
+    /// than a crash.
+    pub rejected: bool = false
+    pub usage: Option<looprail.spec.schema.Value> = .None
+    /// Ends the run at this step, with no on_fail or failover.
+    pub stop: bool = false
+    /// What the step's agent said about its failure, when the task asked
+    /// for it with summary_wait_ns.
+    pub summary: str = ""
+    /// Marks err as a wait step's timeout, rather than a failure its
+    /// condition reported.
+    pub timed_out: bool = false
+}
+
+/// The result of a unit that failed with text.
+pub fn failed_with(text: str) -> StepResult {
+    StepResult { err: .Some(step_error(text)) }
+}
+
+/// What a run is given, Go's Engine, for the run of run.go to take. It
+/// holds the plain values. What Go holds as an interface is a service the
+/// run needs: Kinds for Runners, Attention, Observer, Output for Output,
+/// HarnessAuth and McpAuth. What Go shares through a pointer is a
+/// parameter of the run, behind its own std.sync.Mutex: Slots, Pool,
+/// Signals, Log and Tally. Go's Resume, Checkpoints, Gate, Operator and
+/// Resolved are the types of checkpoint.go, gate.go and operator.go, which
+/// a later batch adds here.
+pub struct Engine {
+    pub file: looprail.spec.File = looprail.spec.File {}
+    /// The static and derived inputs.
+    pub inputs: Map<str, looprail.spec.schema.Value> = Map.new()
+    /// A limit key to its max_parallel. A missing key has no cap.
+    pub limits: Map<str, i64> = Map.new()
+    pub run_dir: str = ""
+    /// The caps on the steps of each kind running at once in the home,
+    /// shared with every other run there. .None caps nothing.
+    pub kind_slots: Option<KindSlots> = .None
+    /// Caps the time an agent's live session takes to summarise a failure
+    /// before the person is asked about it, in nanoseconds. Zero is
+    /// DEFAULT_SUMMARY_WAIT_NS.
+    pub summary_wait_ns: i64 = 0
+    /// Caps the fix before a retry, in nanoseconds. Zero is the default fix
+    /// wait.
+    pub fix_wait_ns: i64 = 0
+    /// Places a nested run under the looprail steps above it.
+    pub within: Vec<Place> = []
+    /// The temp folders the run's steps see. Set.none() is a run with none.
+    pub tmpdirs: looprail.run.tmpdirs.Set = looprail.run.tmpdirs.Set.none()
+    /// Whether the run owns its pool, Go's nil Pool: the run closes every
+    /// session as it ends, where a shared pool keeps the sessions it does
+    /// not own.
+    pub own_pool: bool = true
+}
+
+/// Signs in to an agent harness that refused a step's session or prompt
+/// for want of a sign-in, through the authorize form, Go's HarnessAuth.
+pub shareable service HarnessAuth {
+    /// Whether the run signs in at all: Go's non-nil HarnessAuth.
+    fn signs_in() -> bool
+    /// Asks a person to sign in to h, under step, and returns once h is
+    /// signed in or skipped, or at once when h was skipped before.
+    fn sign_in(h: Harness, step: str) fails { Error, std.tasks.Cancelled }
+    /// Whether a person skipped the harness command starts: its agents run
+    /// on their other rows.
+    fn skipped(command: Vec<str>) -> bool
+}
+
+/// The HarnessAuth of a run that signs in to none, Go's nil.
+pub layer NoHarnessAuth: HarnessAuth {
+    fn signs_in() -> bool { false }
+    fn sign_in(_h: Harness, step: str) fails { Error, std.tasks.Cancelled } {
+        fail Error { text: "step $step: nothing signs in to a harness" }
+    }
+    fn skipped(_command: Vec<str>) -> bool { false }
+}
+
+/// A harness a step's agent runs on, as HarnessAuth signs in to it.
+@derive(std.Eq)
+pub struct Harness {
+    /// The harness as a person knows it: its provider, or the first word of
+    /// its command.
+    pub name: str = ""
+    pub command: Vec<str> = []
+    pub agent: str = ""
+    /// Whether the agent has a row on another harness.
+    pub skippable: bool = false
+}
+
+/// Authorizes an mcp step's calls to a server with auth of its file
+/// (LRP-0046), with the grant signed in to before the run's steps started,
+/// Go's MCPAuth. Go hands go-sdk an OAuthHandler; Blood's MCP client has
+/// none, so the step asks for the token before each request and says when
+/// the server refused it, as looprail.mcpauth's Handler is used.
+pub shareable service McpAuth {
+    /// Whether the run holds a grant for server: Go's non-nil Handler.
+    fn knows(server: str) -> bool
+    /// The access token of step's calls to server, renewed when it
+    /// expired, .None for none. A renewal it waits for ends with the
+    /// calling scope.
+    fn token(server: str, step: str) -> Option<str> fails { Error, std.tasks.Cancelled }
+    /// The server refused the token: sign in again, where a person can be
+    /// asked.
+    fn refused(server: str, step: str) fails { Error, std.tasks.Cancelled }
+    /// The secrets of the server, its tokens and its client's secret, each
+    /// to the label that hides it from what the step writes. They grow as
+    /// the grant is renewed or signed in to again mid-step.
+    fn secrets(server: str) -> Map<str, str>
+}
+
+/// The McpAuth of a run that authorizes none, Go's nil.
+pub layer NoMcpAuth: McpAuth {
+    fn knows(_server: str) -> bool { false }
+    fn token(server: str, _step: str) -> Option<str> fails { Error, std.tasks.Cancelled } {
+        fail Error { text: "no grant for the server $server" }
+    }
+    fn refused(server: str, _step: str) fails { Error, std.tasks.Cancelled } {
+        fail Error { text: "no grant for the server $server" }
+    }
+    fn secrets(_server: str) -> Map<str, str> { Map.new() }
+}

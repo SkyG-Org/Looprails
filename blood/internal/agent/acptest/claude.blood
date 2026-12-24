@@ -1,0 +1,378 @@
+namespace looprail.agent.acptest
+
+/// A tool call the fake model makes: the tool's name and its input as JSON.
+pub struct Call {
+    pub tool: str
+    pub input: str
+}
+
+/// An API error response: its HTTP status, the error type and message in
+/// its body, and its headers.
+pub struct Refusal {
+    pub status: i64
+    pub kind: str
+    pub msg: str
+    pub header: Vec<(str, str)> = []
+}
+
+/// A fake Anthropic Messages API, for the real claude-agent-acp to talk to.
+/// Each request that offers tools gets the next tool call of the script,
+/// then a final answer. With refuse set, every request gets that API error
+/// instead. answers are the final answers of the requests that offer tools
+/// and have no call left, in turn, before answer; later the tool calls of
+/// the requests that offer tools once the calls and answers are used up,
+/// in turn, before answer. A test shares it with the server that serves it
+/// behind a std.sync.Mutex.
+pub struct Claude {
+    pub answer: str = ""
+    pub answers: Vec<str> = []
+    pub later: Vec<Call> = []
+    pub refuse: Option<Refusal> = .None
+    pub calls: Vec<Call> = []
+    pub bodies: Vec<str> = []
+}
+
+/// Sets the tool calls the fake model makes, in turn.
+pub fn script_calls(api: std.sync.Mutex<Claude>, calls: Vec<Call>) {
+    api.with { mut c => c.calls = calls.clone() }
+}
+
+/// Every request body the fake received, one per line.
+pub fn sent(api: std.sync.Mutex<Claude>) -> str {
+    api.with { c => std.text.join(c.bodies, "\n") }
+}
+
+/// Marks the request in which Claude Code asks its model what the user
+/// might type next.
+priv const SUGGESTION_MODE: str = "[SUGGESTION MODE:"
+
+priv fn reason(status: i64) -> str {
+    if status == 200 { "OK" } else if status == 404 { "Not Found" } else if status == 429 { "Too Many Requests" } else if status == 400 { "Bad Request" } else if status == 500 { "Internal Server Error" } else if status == 529 { "" } else { "" }
+}
+
+/// The response to one request, as Go's fake writes it.
+pub fn respond(api: std.sync.Mutex<Claude>, method: str, path: str, body: str) -> str {
+    if method != "POST" || path != "/v1/messages" {
+        return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    }
+    let parsed = try std.json.Value.parse(body)
+    let offers = match move parsed {
+        .Ok(v) => match v.get_view("tools") {
+            .Some(t) => t.is_array() && t.len() > 0,
+            .None => false,
+        },
+        .Err(_) => false,
+    }
+    let suggestion = body.contains(SUGGESTION_MODE)
+    let (refusal, call, text): (Option<Refusal>, Option<Call>, str) = api.with { mut c =>
+        c.bodies.push(body.clone())
+        if c.refuse is .Some(r) {
+            (.Some(r.clone()), Option.None, "")
+        } else {
+            let call: Option<Call> = .None
+            let text = "Nothing more."
+            // Claude Code's guess of what the user types next offers the
+            // tools too, but it is no turn of the model's.
+            if offers && !suggestion {
+                if !c.calls.is_empty() {
+                    call = .Some(c.calls[0].clone())
+                    let _ = (try c.calls.remove(0)).is_ok()
+                } else if !c.answers.is_empty() {
+                    text = c.answers[0].clone()
+                    let _ = (try c.answers.remove(0)).is_ok()
+                } else if !c.later.is_empty() {
+                    call = .Some(c.later[0].clone())
+                    let _ = (try c.later.remove(0)).is_ok()
+                } else {
+                    text = c.answer.clone()
+                }
+            }
+            (Option.None, call, text)
+        }
+    }
+    if refusal is .Some(r) {
+        let json = "{\"error\":{\"message\":${looprail.agent.acp.go_quote(r.msg)},\"type\":${looprail.agent.acp.go_quote(r.kind)}},\"type\":\"error\"}\n"
+        let out = "HTTP/1.1 ${r.status} ${reason(r.status)}\r\n"
+        for kv in r.header {
+            out.push("${kv.0}: ${kv.1}\r\n")
+        }
+        out.push("Content-Type: application/json\r\nContent-Length: ${json.len()}\r\nConnection: close\r\n\r\n$json")
+        return out
+    }
+    let out = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    let usage = "{\"input_tokens\":10,\"output_tokens\":5}"
+    out.push(event("message_start", "{\"message\":{\"content\":[],\"id\":\"msg_1\",\"model\":\"claude-sonnet-5-5\",\"role\":\"assistant\",\"stop_reason\":null,\"type\":\"message\",\"usage\":$usage},\"type\":\"message_start\"}"))
+    let stop = "end_turn"
+    match call {
+        .None => {
+            out.push(event("content_block_start", "{\"content_block\":{\"text\":\"\",\"type\":\"text\"},\"index\":0,\"type\":\"content_block_start\"}"))
+            out.push(event("content_block_delta", "{\"delta\":{\"text\":${looprail.agent.acp.go_quote(text)},\"type\":\"text_delta\"},\"index\":0,\"type\":\"content_block_delta\"}"))
+        },
+        .Some(c) => {
+            stop = "tool_use"
+            out.push(event("content_block_start", "{\"content_block\":{\"id\":\"toolu_${body.len()}\",\"input\":{},\"name\":${looprail.agent.acp.go_quote(c.tool)},\"type\":\"tool_use\"},\"index\":0,\"type\":\"content_block_start\"}"))
+            out.push(event("content_block_delta", "{\"delta\":{\"partial_json\":${looprail.agent.acp.go_quote(c.input)},\"type\":\"input_json_delta\"},\"index\":0,\"type\":\"content_block_delta\"}"))
+        },
+    }
+    out.push(event("content_block_stop", "{\"index\":0,\"type\":\"content_block_stop\"}"))
+    out.push(event("message_delta", "{\"delta\":{\"stop_reason\":\"$stop\"},\"type\":\"message_delta\",\"usage\":$usage}"))
+    out.push(event("message_stop", "{\"type\":\"message_stop\"}"))
+    out
+}
+
+priv fn event(name: str, data: str) -> str {
+    "event: $name\ndata: $data\n\n"
+}
+
+/// A loopback HTTP server for a Claude fake, as Go's httptest.Server:
+/// serve answers its requests until stop is set.
+pub linear struct ApiServer {
+    priv fd: std.os.Fd
+    pub port: u16
+}
+
+/// A server listening on a free loopback port.
+pub fn ApiServer.start() -> ApiServer needs { std.sys.Net } fails { std.sys.IoError } {
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+    let fd = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(fd) ?? 0
+    ApiServer { fd, port }
+}
+
+/// The raw descriptor the server listens on, for serve.
+pub fn ApiServer.raw(s: ApiServer) -> i32 {
+    s.fd.borrow().raw_fd()
+}
+
+/// The server's base URL.
+pub fn ApiServer.url(s: ApiServer) -> str {
+    "http://127.0.0.1:${s.port}"
+}
+
+/// Answers requests, one connection at a time, until stop is set. Each
+/// response closes its connection.
+/// listener is the raw descriptor ApiServer.raw gives, which a fork can
+/// share.
+pub fn serve_api(listener: i32, api: std.sync.Mutex<Claude>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.os.Libc } {
+    let raw = listener
+    while !stop.load(.Acquire) {
+        let fds = std.os.poll_batch(raw, std.os.POLLIN)
+        let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 50)
+        if !(got is .Ok(n) && n > 0) {
+            continue
+        }
+        let l = std.os.from_raw(raw)
+        let conn = try std.sys.Net.accept(l)
+        let _ = std.os.into_raw(move l)
+        match move conn {
+            .Ok(c) => {
+                serve_conn(c, api)
+                std.sys.Net.close_quiet(move c)
+            },
+            .Err(_) => (),
+        }
+    }
+}
+
+/// Closes the server.
+pub fn ApiServer.close(move s: ApiServer) needs { std.sys.Net } {
+    let ApiServer { fd, .. } = move s
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn find(b: [u8], needle: str) -> Option<u64> {
+    let n = std.bytes.find(b, 0, b.len(), std.bytes.of_str(needle).view_of())
+    if n == b.len() { .None } else { .Some(n) }
+}
+
+/// Reads one request from c and answers it.
+priv fn serve_conn(c: std.os.Fd, api: std.sync.Mutex<Claude>) needs { std.sys.Net, std.os.Libc } {
+    let buf = std.bytes.Bytes.new()
+    let raw = c.borrow().raw_fd()
+    let head_end: u64 = 0
+    // The head, then as much body as it says.
+    loop {
+        if find(buf.view_of(), "\r\n\r\n") is .Some(i) {
+            head_end = i + 4
+            break
+        }
+        if !recv_some(c, raw, mut buf) {
+            return
+        }
+    }
+    let head = std.text.from_utf8_lossy(buf.view_of()[0..head_end])
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    let method = first.get(0) ?? ""
+    let target = first.get(1) ?? ""
+    // The path without its query, as Go's r.URL.Path.
+    let q = try target.find("?")
+    let path = match q {
+        .Ok(i) => target[0..i].clone(),
+        .Err(_) => target.clone(),
+    }
+    let length: u64 = 0
+    let chunked = false
+    for l in lines {
+        let lower = std.text.lower(l)
+        if lower.starts_with("content-length:") {
+            let v: Option<u64> = try std.num.parse_u64(lower["content-length:".len()..].trim())
+            length = v ?? 0
+        }
+        if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+            chunked = true
+        }
+    }
+    let body = ""
+    if chunked {
+        let at = head_end
+        let out = std.bytes.Bytes.new()
+        loop {
+            let rest = buf.view_of()[at..buf.len()]
+            let line_end = match find(rest, "\r\n") {
+                .Some(i) => i,
+                .None => {
+                    if !recv_some(c, raw, mut buf) {
+                        return
+                    }
+                    continue
+                },
+            }
+            let size_text = std.text.from_utf8_lossy(rest[0..line_end])
+            let size = parse_hex(size_text.trim())
+            let need = at + line_end + 2 + size + 2
+            while buf.len() < need {
+                if !recv_some(c, raw, mut buf) {
+                    return
+                }
+            }
+            if size == 0 {
+                break
+            }
+            out.push_bytes(buf.view_of()[at + line_end + 2..at + line_end + 2 + size])
+            at = need
+        }
+        body = std.text.from_utf8_lossy(out.view_of())
+    } else {
+        while buf.len() < head_end + length {
+            if !recv_some(c, raw, mut buf) {
+                return
+            }
+        }
+        body = std.text.from_utf8_lossy(buf.view_of()[head_end..head_end + length])
+    }
+    let answer = respond(api, method, path, body)
+    let _ = (try std.sys.Net.send(c, std.bytes.of_str(answer).view_of())).is_ok()
+}
+
+priv fn parse_hex(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let d: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { return n }
+        n = n * 16 + d
+    }
+    n
+}
+
+/// Reads more of c into buf within ten seconds: false at its end.
+priv fn recv_some(c: std.os.Fd, raw: i32, mut buf: std.bytes.Bytes) -> bool needs { std.sys.Net, std.os.Libc } {
+    let fds = std.os.poll_batch(raw, std.os.POLLIN)
+    let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 10000)
+    if !(got is .Ok(n) && n > 0) {
+        return false
+    }
+    let read = try std.sys.Net.recv_upto(c, mut buf, 65536)
+    match read {
+        .Ok(n) => n > 0,
+        .Err(_) => false,
+    }
+}
+
+/// The path of claude-agent-acp on PATH, .None when it is not there, which
+/// the test then skips, as Go's ClaudeACP does; CI, which runs the tests
+/// in nix develop, has it.
+pub fn claude_acp() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    look_path("claude-agent-acp")
+}
+
+/// name as found on PATH, .None when it is not.
+pub fn look_path(name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(":") {
+        if dir.is_empty() {
+            continue
+        }
+        let cand = std.path.join(dir, name)
+        let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(cand))
+        if st is .Ok(info) && !(info.kind is .Dir) && (info.mode & 73u16) != 0u16 {
+            return .Some(cand)
+        }
+    }
+    .None
+}
+
+/// The Command Code catalog isolated_env gives pi: port 0, which nothing
+/// listens on, so the fetch fails at once.
+pub const CLOSED_CATALOG: str = "http://127.0.0.1:0/models"
+
+priv const HOME_VARS: [str; 7] = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "AGENT_SUBS_DIR", "USE_GLOBAL_SUBSCRIPTIONS"]
+priv const HARNESS_PREFIXES: [str; 13] = ["ANTHROPIC", "CLAUDE", "OPENAI", "CODEX", "GOOSE", "GROK", "XAI", "PI_", "COMMANDCODE", "COMMAND_CODE", "AWS_", "AZURE_", "GOOGLE_"]
+priv const KEY_SUFFIXES: [str; 2] = ["_API_KEY", "_TOKEN"]
+
+/// environ with an empty home, home, and no harness's key or setting, nor
+/// any provider's key or token, as Go's IsolatedEnv makes of the process's
+/// own environment.
+pub fn isolated_env_of(environ: Vec<str>, home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for kv in environ {
+        let at = try kv.find("=")
+        let k = match at {
+            .Ok(i) => kv[0..i].clone(),
+            .Err(_) => kv.clone(),
+        }
+        let drop = false
+        for h in HOME_VARS {
+            if h == k {
+                drop = true
+            }
+        }
+        for p in HARNESS_PREFIXES {
+            if k.starts_with(p) {
+                drop = true
+            }
+        }
+        for s in KEY_SUFFIXES {
+            if k.ends_with(s) {
+                drop = true
+            }
+        }
+        if !drop {
+            out.push(kv.clone())
+        }
+    }
+    out.push("HOME=$home")
+    out.push("XDG_CONFIG_HOME=${std.path.join(home, ".config")}")
+    out.push("COMMANDCODE_MODELS_URL=$CLOSED_CATALOG")
+    out
+}
+
+/// isolated_env_of the process's own environment.
+pub fn isolated_env(home: str) -> Vec<str> needs { std.sys.ProcSys } {
+    isolated_env_of(std.sys.inherited_env(), home)
+}
+
+/// The environment of a claude-agent-acp that talks to the fake API at
+/// url, with home as its empty home.
+pub fn claude_env(home: str, url: str) -> Vec<str> needs { std.sys.ProcSys } {
+    let env = isolated_env(home)
+    env.push("IS_SANDBOX=1")
+    env.push("CLAUDE_CONFIG_DIR=${std.path.join(home, ".claude")}")
+    env.push("ANTHROPIC_BASE_URL=$url")
+    // A dummy token, which the fake API takes.
+    let kind = "oat01"
+    env.push("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-$kind-dummy")
+    env.push("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+    env.push("CLAUDE_CODE_MAX_RETRIES=0")
+    env
+}

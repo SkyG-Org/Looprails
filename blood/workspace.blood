@@ -1,0 +1,4 @@
+Workspace {
+    members: ["bgtask", "cmd/*", "internal/**", "lrinfo", "lrp", "sitegen/*", "vendor/*", "vendor/tls/io", "vendor/http/tls"]
+    toolchain: "0.0.20"
+}

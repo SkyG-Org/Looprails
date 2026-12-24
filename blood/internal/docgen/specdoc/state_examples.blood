@@ -1,0 +1,337 @@
+namespace looprail.docgen.specdoc
+
+// EX_UPDATE_VER is the spec version that brought in state_update.
+const EX_UPDATE_VER: str = "1.0.0"
+
+const EX_STATE_TOP: str = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n"
+const EX_STATE_PASS: str = "\n[state.passes]\ndescription = \"How many times the check ran.\"\nschema = { type = \"integer\" }\n"
+const EX_STATE_CHECK: str = "\n[[step.check]]\nkind = \"shell\"\ndescription = \"Runs the checks.\"\n"
+
+/// state_examples show the [state] table, and break the rules of its
+/// entries and of the references to them.
+fn state_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "state",
+        section: "state",
+        title: "A check that keeps the errors it finds, an agent that fixes them and clears what it fixed, and a gate that reads the state and sends the run back to the check until none is left. The file hands the errors still open back to a looprail step that runs it.",
+        toml: r#"
+[metadata]
+spec_version = "1.0.0"
+name = "check-fix"
+
+[state.errors]
+description = "The check failures not yet fixed."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["file", "message"], properties = { file = { type = "string" }, message = { type = "string" } } }
+}
+
+[state.passes]
+description = "How many times the check has run."
+schema = { type = "integer" }
+
+[[step.check]]
+kind = "shell"
+description = "Runs the checks and records what failed."
+run = [
+  "./check.sh --json > .tmp/errors.json",
+  "echo \"errors=$(cat .tmp/errors.json)\" >> $LOOPRAIL_STATE_UPDATES",
+  "P={{ state.passes }}; echo \"passes=$((P + 1))\" >> $LOOPRAIL_STATE_UPDATES",
+]
+
+[[step.fix]]
+kind = "agent"
+description = "Fixes the open errors."
+needs = ["check"]
+agent = { name = "claude" }
+brief = "briefs/fix.md"
+
+[[step.clean]]
+kind = "shell-gate"
+description = "Passes once no error is left open."
+needs = ["fix"]
+run = ["test \"$(jq '.errors | length' $LOOPRAIL_STATE)\" = 0"]
+accept_exit = [0]
+on_fail = "check"
+max_loops = 5
+
+[outputs.errors]
+description = "The errors still open when the run ended."
+from = "{{ state.errors }}"
+
+[agents.claude]
+lifetime = "step"
+
+[[agents.claude.llm]]
+provider = "claude"
+"#,
+        files: [("briefs/fix.md", "Read errors with state_get, fix each one, and set errors with state_set to the ones you could not fix.\n")],
+    },
+    Example {
+        name: "state-defaults",
+        section: "state",
+        title: "Defaults. A schema with no empty value needs one; the others start empty without it. A `when` compares an enum against its values, and a `for_each` over a list knows its items' fields.",
+        toml: r#"
+[metadata]
+spec_version = "1.0.0"
+name = "review"
+
+[state.mode]
+description = "How hard to review."
+schema = { type = "string", enum = ["quick", "deep"] }
+default = "quick"
+
+[state.todo]
+description = "The files left to review."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["path"], properties = { path = { type = "string" } } }
+}
+default = [{ path = "main.go" }]
+
+[[step.review]]
+kind = "shell"
+description = "Reviews each file left."
+for_each = "{{ state.todo }}"
+when = "{{ state.mode == 'deep' }}"
+run = ["review {{ each.path }}"]
+"#,
+    },
+    Example { name: "state-no-description", rule: "description-required", toml: "${EX_STATE_TOP}\n[state.passes]\nschema = { type = \"integer\" }\n${EX_STATE_CHECK}run = [\"true\"]\n", err: "state.passes.description: is required", schema_rejects: true },
+    Example { name: "state-default-required", rule: "state-default-required", toml: "${EX_STATE_TOP}\n[state.mode]\ndescription = \"How hard to check.\"\nschema = { type = \"string\", enum = [\"fast\", \"full\"] }\n${EX_STATE_CHECK}run = [\"true\"]\n", err: "state.mode.default: is required; this schema has no empty value for the run to start from" },
+    Example { name: "state-bad-default", rule: "default", toml: "${EX_STATE_TOP}\n[state.passes]\ndescription = \"How many times the check ran.\"\nschema = { type = \"integer\" }\ndefault = 1.5\n${EX_STATE_CHECK}run = [\"true\"]\n", err: "state.passes.default: 1.5 is not a whole number" },
+    Example { name: "state-name-taken", rule: "state-name-taken", toml: "${EX_STATE_TOP}\n[state.check]\ndescription = \"Whether the check passed.\"\nschema = { type = \"boolean\" }\n${EX_STATE_CHECK}run = [\"true\"]\n", err: r#"state.check: "check" is also the name of a step"# },
+    Example { name: "no-such-state", rule: "no-such-state", toml: "${EX_STATE_TOP}${EX_STATE_PASS}${EX_STATE_CHECK}run = [\"echo {{ state.nope }}\"]\n", err: r#"step.check.run[0]: {{ state.nope }}: no state is named "nope""# },
+    Example { name: "state-ref-form", rule: "state-ref-form", toml: "${EX_STATE_TOP}${EX_STATE_PASS}${EX_STATE_CHECK}run = [\"echo {{ state }}\"]\n", err: "step.check.run[0]: {{ state }}: write a value of the state as state.<name>" },
+    Example { name: "state-output-from", rule: "no-such-state", toml: "${EX_STATE_TOP}${EX_STATE_PASS}${EX_STATE_CHECK}run = [\"true\"]\n\n[outputs.passes]\ndescription = \"How many times the check ran.\"\nfrom = \"{{ state.runs }}\"\n", err: r#"outputs.passes.from: {{ state.runs }}: no state is named "runs""# },
+    ]
+}
+
+const EX_UPDATE_TOP: str = "\n[metadata]\nspec_version = \"${EX_UPDATE_VER}\"\nname = \"x\"\n"
+const EX_UPDATE_STATE: str = "\n[state.notes]\ndescription = \"What the steps noted.\"\nschema = {\n  type = \"array\",\n  items = { type = \"object\", required = [\"text\"], properties = { text = { type = \"string\" } } }\n}\n\n[state.last]\ndescription = \"The last note.\"\nschema = { type = \"string\" }\n"
+const EX_UPDATE_STEP: str = "\n[[step.note]]\nkind = \"shell\"\ndescription = \"Notes what it found.\"\nrun = [\"./note.sh > $$LOOPRAIL_OUTPUTS\"]\n"
+const EX_UPDATE_OUTS: str = "\n[step.note.outputs]\nfound = {\n  description = \"What it found.\",\n  schema = {\n    type = \"array\",\n    items = { type = \"object\", required = [\"text\"], properties = { text = { type = \"string\" } } }\n  }\n}\nlines = {\n  description = \"The lines it read.\",\n  schema = {\n    type = \"array\",\n    items = { type = \"object\", required = [\"line\"], properties = { line = { type = \"integer\" } } }\n  }\n}\nsummary = { description = \"One line on it.\", schema = { type = \"string\" } }\n"
+
+/// A file whose note step sets state_update to update.
+fn ex_update(update: str) -> str {
+    "${EX_UPDATE_TOP}${EX_UPDATE_STATE}${EX_UPDATE_STEP}state_update = $update\n${EX_UPDATE_OUTS}"
+}
+/// state_update_examples show state_update, and break the rules of it and of
+/// the outputs reference.
+fn state_update_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "state-from-a-looprail",
+        section: "state-updates",
+        title: "A parent that runs the checks as a looprail, keeps what failed in the state, and sends the run back to the coder until nothing does. A round with no failure sets the list empty, so the gate passes.",
+        toml: cat([r#"
+[metadata]
+spec_version = ""#, EX_UPDATE_VER, r#""
+name = "fix-until-green"
+
+[state.failures]
+description = "The checks that failed in the last round."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["name", "report"], properties = { name = { type = "string" }, report = { type = "string" } } }
+}
+
+[[step.code]]
+kind = "agent"
+description = "Implements the task, or fixes the failures."
+agent = { name = "claude" }
+brief = "code.md"
+
+[[step.checks]]
+kind = "looprail"
+description = "Runs the checks."
+needs = ["code"]
+looprail = "checks.toml"
+state_update = {
+  set = { failures = "{{ outputs.failures }}" }
+}
+
+[[step.passing]]
+kind = "shell-gate"
+description = "Passes when no check failed."
+needs = ["checks"]
+run = ["test \"$(jq '.failures | length' $LOOPRAIL_STATE)\" = 0"]
+accept_exit = [0]
+on_fail = "code"
+max_loops = 100
+
+[agents.claude]
+lifetime = "step"
+
+[[agents.claude.llm]]
+provider = "claude"
+"#]),
+        files: [("code.md", "Implement the task. Read failures with state_get, and fix each one.\n"), ("checks.toml", cat([r#"[metadata]
+spec_version = ""#, EX_UPDATE_VER, r#""
+name = "checks"
+
+[[step.check]]
+kind = "shell"
+description = "Runs every check."
+run = ["./checks.sh --json > $LOOPRAIL_OUTPUTS"]
+
+[step.check.outputs]
+failures = {
+  description = "The checks that failed.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["name", "report"], properties = { name = { type = "string" }, report = { type = "string" } } }
+  }
+}
+
+[outputs.failures]
+description = "The checks that failed."
+from = "{{ steps.check.outputs.failures }}"
+"#]))],
+    },
+    Example {
+        name: "state-from-a-gate",
+        section: "agent-gate",
+        title: "A person's answer kept as a string, and a review gate whose findings wait in the state for the coder it sends the run back to. The gate's update is applied when it rejects, before `code` runs again.",
+        toml: cat([r#"
+[metadata]
+spec_version = ""#, EX_UPDATE_VER, r#""
+name = "review-loop"
+
+[state.direction]
+description = "What the person asked for."
+schema = { type = "string" }
+
+[state.findings]
+description = "What the last review asked to have fixed."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["title", "body"], properties = { title = { type = "string" }, body = { type = "string" } } }
+}
+
+[[step.ask]]
+kind = "human"
+description = "Asks what to build."
+ask = "What should this change do?"
+state_update = {
+  set = { direction = "{{ outputs.answer }}" }
+}
+
+[[step.code]]
+kind = "agent"
+description = "Builds the change, or fixes the findings."
+needs = ["ask"]
+agent = { name = "claude" }
+brief = "code.md"
+
+[[step.review]]
+kind = "agent-gate"
+description = "Reviews the change."
+needs = ["code"]
+agent = { name = "claude" }
+brief = "review.md"
+accept = "accept"
+on_fail = "code"
+max_loops = 3
+state_update = {
+  set = { findings = "{{ outputs.findings }}" }
+}
+
+[step.review.outputs]
+findings = {
+  description = "What needs fixing.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["title", "body"], properties = { title = { type = "string" }, body = { type = "string" } } }
+  }
+}
+
+[agents.claude]
+lifetime = "step"
+
+[[agents.claude.llm]]
+provider = "claude"
+"#]),
+        files: [("code.md", "Build {{ state.direction }}. Read findings with state_get, and fix each one.\n"), ("review.md", "Review the change, and list what needs fixing.\n")],
+    },
+    Example {
+        name: "state-from-each-item",
+        section: "state-updates",
+        title: "A for_each step whose items each add two of their outputs to one list. `problems` ends with the first package's errors, then its warnings, then the second package's, and so on.",
+        toml: cat([r#"
+[metadata]
+spec_version = ""#, EX_UPDATE_VER, r#""
+name = "lint-all"
+
+[state.problems]
+description = "Every problem the linters found."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["file", "message"], properties = { file = { type = "string" }, message = { type = "string" } } }
+}
+
+[[step.list]]
+kind = "shell"
+description = "Lists the packages."
+run = ["./packages.sh > $LOOPRAIL_OUTPUTS"]
+
+[step.list.outputs]
+packages = {
+  description = "The packages.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["path"], properties = { path = { type = "string" } } }
+  }
+}
+
+[[step.lint]]
+kind = "shell"
+description = "Lints one package."
+needs = ["list"]
+for_each = "{{ steps.list.outputs.packages }}"
+run = ["./lint.sh {{ each.path }} > $LOOPRAIL_OUTPUTS"]
+state_update = {
+  append = [
+    { problems = "{{ outputs.errors }}" },
+    { problems = "{{ outputs.warnings }}" },
+  ]
+}
+
+[step.lint.outputs]
+errors = {
+  description = "The errors in this package.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["file", "message"], properties = { file = { type = "string" }, message = { type = "string" } } }
+  }
+}
+warnings = {
+  description = "The warnings in this package.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["file", "message"], properties = { file = { type = "string" }, message = { type = "string" } } }
+  }
+}
+"#]),
+    },
+    Example { name: "state-update-key", rule: "state-update-key", toml: ex_update(r#"{ put = { last = "{{ outputs.summary }}" } }"#), err: r#"step.note.state_update.put: "put" is not a state_update key; use set or append"#, schema_rejects: true },
+    Example { name: "state-update-neither", rule: "state-update-empty", toml: ex_update(r#"{}"#), err: "step.note.state_update: needs set, append or both", schema_rejects: true },
+    Example { name: "state-update-empty-set", rule: "state-update-empty", toml: ex_update(r#"{ set = {} }"#), err: "step.note.state_update.set: is empty; name a state and the output it takes", schema_rejects: true },
+    Example { name: "state-update-empty-entry", rule: "state-update-empty", toml: ex_update(r#"{ append = [{}] }"#), err: "step.note.state_update.append[0]: is empty", schema_rejects: true },
+    Example { name: "state-update-append-table", rule: "toml-type", toml: ex_update(r#"{ append = { notes = "{{ outputs.found }}" } }"#), err: "step.note.state_update.append: line 21: is a table, but must be a list", schema_rejects: true },
+    Example { name: "state-update-state", rule: "state-update-state", toml: ex_update(r#"{ set = { nope = "{{ outputs.summary }}" } }"#), err: r#"step.note.state_update.set.nope: no state is named "nope"; the looprail declares notes, last"# },
+    Example { name: "state-update-value", rule: "state-update-value", toml: ex_update(r#"{ set = { last = "{{ steps.note.outputs.summary }}" } }"#), err: "step.note.state_update.set.last: must be one reference to an output of this step, such as {{ outputs.<output> }}" },
+    Example { name: "state-update-text", rule: "state-update-value", toml: ex_update(r#"{ set = { last = "found: {{ outputs.summary }}" } }"#), err: "step.note.state_update.set.last: must be one reference to an output of this step" },
+    Example { name: "state-update-no-output", rule: "no-such-output", toml: ex_update(r#"{ set = { last = "{{ outputs.title }}" } }"#), err: r#"step.note.state_update.set.last: {{ outputs.title }}: step "note" has no output "title" (it has found, lines, summary)"# },
+    Example { name: "state-update-for-each", rule: "state-update-for-each", toml: ex_update(cat([r#"{ set = { last = "{{ outputs.summary }}" } }"#, "\nfor_each = \"{{ state.notes }}\""])), err: "step.note.state_update.set: a step with for_each would set the value once per item, each replacing the last; use append" },
+    Example { name: "state-update-type", rule: "state-update-type", toml: ex_update(r#"{ set = { last = "{{ outputs.found }}" } }"#), err: "step.note.state_update.set.last: outputs.found is an array, and state last is a string; they need the same type" },
+    Example { name: "state-update-item-type", rule: "state-update-type", toml: cat([ex_update(r#"{ append = [{ waves = "{{ outputs.tickets }}" }] }"#), "tickets = { description = \"The tickets it checked.\", schema = { type = \"array\", items = { type = \"integer\" } } }\n\n[state.waves]\ndescription = \"The waves checked, each a list of tickets.\"\nschema = { type = \"array\", items = { type = \"array\", items = { type = \"integer\" } } }\n"]), err: "step.note.state_update.append[0].waves: each item of outputs.tickets is a whole number, and each item of state waves is an array; they need the same type" },
+    Example { name: "state-update-append", rule: "state-update-append", toml: ex_update(r#"{ append = [{ last = "{{ outputs.summary }}" }] }"#), err: "step.note.state_update.append[0].last: state last is a string, and only a list takes append" },
+    Example { name: "state-update-append-items", rule: "state-update-append-items", toml: ex_update(r#"{ append = [{ notes = "{{ outputs.summary }}" }] }"#), err: "step.note.state_update.append[0].notes: outputs.summary is a string, but state notes holds objects with items, and no output is an object" },
+    Example { name: "state-update-item-field", rule: "state-update-item-field", toml: ex_update(r#"{ append = [{ notes = "{{ outputs.lines }}" }] }"#), err: r#"step.note.state_update.append[0].notes: the items of outputs.lines have no field "text", which the items of state notes have"# },
+    Example { name: "state-update-enum", rule: "state-update-enum", toml: cat([ex_update(r#"{ set = { mode = "{{ outputs.mode }}" } }"#), "mode = { description = \"How hard to check next.\", schema = { type = \"string\", enum = [\"fast\", \"slow\"] } }\n\n[state.mode]\ndescription = \"How hard to check.\"\nschema = { type = \"string\", enum = [\"fast\", \"full\"] }\ndefault = \"fast\"\n"]), err: r#"step.note.state_update.set.mode: outputs.mode may be "slow", which is not one of the values of state mode (fast, full)"# },
+    Example { name: "outputs-ref-place", rule: "outputs-ref-place", toml: "${EX_UPDATE_TOP}${EX_UPDATE_STATE}\n[[step.note]]\nkind = \"shell\"\ndescription = \"Notes what it found.\"\nrun = [\"echo {{ outputs.summary }}\"]\n${EX_UPDATE_OUTS}", err: "step.note.run[0]: {{ outputs.summary }}: outputs may only be referenced in a step's state_update; reference a step's output as steps.<name>.outputs.<output>" },
+    ]
+}
+

@@ -1,0 +1,301 @@
+namespace looprail.front.progress
+
+/// How much work, person and wait time left out, a run does before an
+/// estimate is tried: less is too little to go on.
+priv const MIN_WORK: i64 = 5 * MINUTE
+
+/// How close to the slowest sample the running work may come before no
+/// estimate is given: it already ran about as long as any.
+priv const OVERRUN: i64 = 20 * SECOND
+
+/// The low end of a range under which it reads as up to its high end.
+pub const SOON: i64 = 30 * SECOND
+
+/// How an estimate was made.
+@derive(Copy, std.Eq, std.Show)
+pub enum Kind {
+    /// No estimate: why says why.
+    Unknown,
+    /// A time left from lo to hi.
+    Range,
+    /// A range whose ends round the same: at least lo.
+    Floor,
+}
+
+/// The name Go gives the kind: Unknown, Range or Floor.
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .Unknown => "Unknown",
+        .Range => "Range",
+        .Floor => "Floor",
+    }
+}
+
+// Why an estimate is unknown, as Go's Why names it; empty when it is not.
+
+/// Under five minutes of work, person and wait time left out, or no step
+/// started.
+pub const LITTLE_WORK: str = "little_work"
+/// A first pass of a step not seen to end, and fewer than two items of the
+/// for_each step finished.
+pub const NO_SAMPLES: str = "no_samples"
+/// One earlier pass of the step: one is no range.
+pub const ONE_SAMPLE: str = "one_sample"
+/// Work that already ran about as long as every sample.
+pub const OVERRAN: str = "overran"
+/// For the run as a whole, steps left that the samples do not cover.
+pub const MORE_LEFT: str = "more_left"
+/// A run that ended: nothing is left.
+pub const ENDED: str = "ended"
+/// A step that runs now that is a wait step waiting on its condition: when
+/// the condition holds is not work, and nothing times it.
+pub const HOLDING: str = "waiting"
+
+// What an estimate's samples are, as Go's Source names it; empty when there
+// are none.
+
+/// The earlier passes of the step that runs now.
+pub const PASSES: str = "passes"
+/// The items of the for_each step that passed.
+pub const ITEMS: str = "items"
+
+/// How long the running work has left. It is never one number: a range
+/// from the fastest to the slowest of at least two samples, or none.
+@derive(std.Eq)
+pub struct Estimate {
+    /// How it was made.
+    pub kind: Kind = .Unknown
+    /// Why it is unknown; empty when it is not.
+    pub why: str = ""
+    /// The step it estimates, by its own name; empty when there are no
+    /// samples.
+    pub step: str = ""
+    /// Its name in the events.
+    pub key: str = ""
+    /// The time left at the fastest sample, less how far in the work is;
+    /// zero when kind is Unknown. It is never below zero, though the work
+    /// may be in further than the fastest sample took, and a lo of SOON or
+    /// less reads as up to hi.
+    pub lo: i64 = 0
+    /// The same at the slowest sample.
+    pub hi: i64 = 0
+    /// What it is drawn from.
+    pub basis: Basis = Basis {}
+}
+
+/// What an estimate is drawn from.
+@derive(std.Eq)
+pub struct Basis {
+    /// What the samples are; empty when there are none.
+    pub from: str = ""
+    /// How long each took, the time the run waited for a person or on a
+    /// wait step left out: an earlier pass, or an item timed from its step's
+    /// start.
+    pub samples: Vec<i64> = []
+    /// The fastest sample.
+    pub fastest: i64 = 0
+    /// The slowest sample.
+    pub slowest: i64 = 0
+    /// How many items the for_each step has, for ITEMS.
+    pub of: i64 = 0
+    /// How far in the work is, person and wait time left out: the pass that
+    /// runs now, or the for_each step since it started.
+    pub r#in: i64 = 0
+    /// Says some samples began before the waits began, so they may hold
+    /// time the run waited for a person that none took out.
+    pub unseen: bool = false
+}
+
+/// An unknown estimate, for why.
+priv fn unknown(why: str) -> Estimate {
+    Estimate { why: why.clone() }
+}
+
+/// How long the step that runs now has left: from its earlier passes, else
+/// from the items of the for_each step it is in.
+pub fn Snapshot.estimate(s: Snapshot) -> Estimate {
+    if s.ended {
+        return unknown(ENDED)
+    }
+    if s.focus is .Some(f) {
+        if f.leaf is .Some(l) {
+            if s.tree.nodes[l].st == WAITING {
+                return Estimate { why: HOLDING, step: s.tree.nodes[l].name.clone(), key: s.tree.nodes[l].key.clone() }
+            }
+        }
+    }
+    let start = ns_or_zero(s.start)
+    let work = s.elapsed.wrapping_sub(s.waits.idle(start, s.now.ns, s.now.ns, ""))
+    if start == ZERO || work < MIN_WORK {
+        return unknown(LITTLE_WORK)
+    }
+    if s.repeat() is .Some(e) {
+        return e
+    }
+    if s.counted() is .Some(e) {
+        return e
+    }
+    unknown(NO_SAMPLES)
+}
+
+/// How long the run has left: the step's estimate when no other step is
+/// left that its samples do not cover, else unknown. Neither counts more
+/// rounds a gate's send-back may bring.
+pub fn Snapshot.run_estimate(s: Snapshot) -> Estimate {
+    let e = s.estimate()
+    if e.kind == .Unknown {
+        return e
+    }
+    let target: Option<u64> = .None
+    for x in s.tree.each(s.root) {
+        if s.tree.nodes[x].key == e.key {
+            target = .Some(x)
+        }
+    }
+    let (left, _) = s.tree.left_beside(s.root, target)
+    if left {
+        return Estimate { why: MORE_LEFT, step: e.step.clone(), key: e.key.clone(), basis: e.basis.clone() }
+    }
+    e
+}
+
+/// Whether a step under the frame f has not settled that is not target,
+/// under it or a looprail step it is in, and whether target is in f. Go's
+/// recurses; this works out each frame under f before the frame it is in,
+/// as they come after it in the tree's list.
+pub fn Tree.left_beside(t: Tree, f: u64, target: Option<u64>) -> (bool, bool) {
+    let frames = t.frames_from(f)
+    let left: Map<u64, (bool, bool)> = Map.new<u64, (bool, bool)>()
+    let i = frames.len()
+    while i > 0 {
+        i -= 1
+        let fr = frames[i]
+        let l = false
+        let holds = false
+        for n in t.frames[fr].nodes {
+            if target == .Some(n) {
+                holds = true
+                continue
+            }
+            let under = false
+            let r#in = false
+            for sub in t.frames_under(n) {
+                let (ul, uh) = left.lookup(sub) ?? (false, false)
+                under = under || ul
+                r#in = r#in || uh
+            }
+            holds = holds || r#in
+            l = l || under || !r#in && !settled_state(t.nodes[n].st)
+        }
+        left.insert(fr, (l, holds))
+    }
+    left.lookup(f) ?? (false, false)
+}
+
+/// The frame f and every frame under it, each after the one it is under.
+priv fn Tree.frames_from(t: Tree, f: u64) -> Vec<u64> {
+    let out: Vec<u64> = [f]
+    let i: u64 = 0
+    while i < out.len() {
+        let fr = out[i]
+        for n in t.frames[fr].nodes {
+            for sub in t.frames_under(n) {
+                out.push(sub)
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Estimates the step the focus is on from its earlier passes, as a
+/// send-back runs it again.
+priv fn Snapshot.repeat(s: Snapshot) -> Option<Estimate> {
+    let .Some(f) = s.focus else { return .None }
+    let .Some(l) = f.leaf else { return .None }
+    let n = s.tree.nodes[l]
+    if n.st != RUNNING || !n.items.is_empty() {
+        return .None
+    }
+    let .Some(step) = s.tree.step(s.run, n) else { return .None }
+    let .Some(started_text) = step.started else { return .None }
+    let started = instant(started_text)
+    let passes = s.passes(step)
+    if passes.is_empty() {
+        return .None
+    }
+    let b = Basis { from: PASSES, unseen: s.waits.unseen_ns(started) }
+    for p in passes {
+        b.samples.push(p.took)
+        b.unseen = b.unseen || s.waits.unseen_ns(p.started.ns)
+    }
+    b.r#in = s.now.ns.saturating_sub(started).wrapping_sub(s.waits.idle(started, s.now.ns, s.now.ns, step.name))
+    .Some(ranged(n, move b))
+}
+
+/// Estimates the for_each step the focus is in from its items that passed:
+/// what is left is bound by the slowest of them, and the item running
+/// longest has no bound at all.
+priv fn Snapshot.counted(s: Snapshot) -> Option<Estimate> {
+    let .Some(x) = s.each_step() else { return .None }
+    let n = s.tree.nodes[x]
+    if n.st == PASSED || n.st == WAITING {
+        return .None
+    }
+    let .Some(step) = s.tree.step(s.run, n) else { return .None }
+    let .Some(started_text) = step.started else { return .None }
+    let from = instant(started_text)
+    let items = s.item_times(x, from)
+    if items.len() < 2 || items.len() >= n.items.len() {
+        return .None
+    }
+    let b = Basis { from: ITEMS, of: n.items.len().to_i64(), unseen: s.waits.unseen_ns(from) }
+    for it in items {
+        b.samples.push(it.took)
+    }
+    b.r#in = s.now.ns.saturating_sub(from).wrapping_sub(s.waits.idle(from, s.now.ns, s.now.ns, ""))
+    .Some(ranged(n, move b))
+}
+
+/// The estimate of the step of n from b.
+priv fn ranged(n: Node, move b: Basis) -> Estimate {
+    let (lo, hi) = spread(b.samples)
+    b.fastest = lo
+    b.slowest = hi
+    let e = Estimate { step: n.name.clone(), key: n.key.clone() }
+    if b.samples.len() < 2 {
+        e.why = ONE_SAMPLE
+    } else if b.slowest.wrapping_sub(b.r#in) <= OVERRUN {
+        e.why = OVERRAN
+    } else {
+        e.lo = std.num.max(b.fastest.wrapping_sub(b.r#in), 0)
+        e.hi = b.slowest.wrapping_sub(b.r#in)
+        e.kind = .Range
+        if e.lo > SOON && rounded(e.lo) == rounded(e.hi) {
+            e.kind = .Floor
+        }
+    }
+    e.basis = b
+    e
+}
+
+/// A time left as an estimate tells it: to the minute from 10 minutes up,
+/// at least 1, else to 10 seconds.
+@overflow(wrap)
+pub fn rounded(d: i64) -> i64 {
+    if d >= 10 * MINUTE {
+        return std.num.max((d + 30 * SECOND) / MINUTE, 1) * MINUTE
+    }
+    looprail.gostd.duration_round(d, 10 * SECOND)
+}
+
+/// The fastest and the slowest of samples, which hold one at least.
+priv fn spread(samples: Vec<i64>) -> (i64, i64) {
+    let lo = samples[0]
+    let hi = samples[0]
+    for x in samples {
+        lo = std.num.min(lo, x)
+        hi = std.num.max(hi, x)
+    }
+    (lo, hi)
+}

@@ -1,0 +1,247 @@
+namespace looprail.front.ui
+
+/// What a colour of the palette marks.
+@derive(Copy, std.Eq, std.Show)
+pub enum Role {
+    /// The text itself: headings and titles.
+    Text,
+    /// Text that matters less: labels, details and notes.
+    Secondary,
+    /// Ok: a step, a run or a check that passed.
+    Success,
+    /// An error or a failure, drawn bold as well.
+    Failure,
+    /// What waits on a person: a request, a warning, a hit.
+    Attention,
+    /// What a person can type or pick, and what is going on: a command, the
+    /// running step, the focused box, news.
+    Active,
+    /// Marks the operator's lines.
+    Operator,
+    /// The border of a box out of focus.
+    Border,
+}
+
+/// The colours a terminal shows. The default Profile is Ansi, so an Out
+/// built by hand draws in the terminal's own sixteen colours.
+@derive(Copy, std.Eq, std.Show)
+pub enum Profile {
+    /// A terminal of sixteen colours: each role is drawn in the ANSI colour
+    /// its theme sets, and secondary text faint.
+    Ansi,
+    /// Draws the palette's colours at the nearest of the 256.
+    Ansi256,
+    /// Draws the palette itself.
+    TrueColor,
+}
+
+/// The number Go gives p: 0 for Ansi, 1 for Ansi256 and 2 for TrueColor.
+pub fn Profile.number(p: Profile) -> u64 {
+    match p {
+        .Ansi => 0,
+        .Ansi256 => 1,
+        .TrueColor => 2,
+    }
+}
+
+/// A role's colour on a dark and a light background, as 0xrrggbb, and the
+/// ANSI-16 colour a terminal of sixteen colours draws instead, which its
+/// theme sets, or -1 for the terminal's own colour.
+@derive(Copy)
+priv struct Shade {
+    dark: u32
+    light: u32
+    ansi: i64
+}
+
+/// The colour-vision-safe, high-contrast palette: its passed and failed are
+/// blue-green and vermilion, which protan and deutan eyes tell apart, and
+/// secondary text is a fixed grey, not faint. Below true colour the encoder
+/// of the vendored terminal package draws each colour as its nearest of the
+/// 256.
+priv fn shade(r: Role) -> Shade {
+    match r {
+        .Text => Shade { dark: 0xf2f4f8, light: 0x14181d, ansi: -1 },
+        .Secondary => Shade { dark: 0xaab2bf, light: 0x4a525c, ansi: -1 },
+        .Success => Shade { dark: 0x35d0a3, light: 0x006b53, ansi: 2 },
+        .Failure => Shade { dark: 0xff8f5e, light: 0xad4300, ansi: 1 },
+        .Attention => Shade { dark: 0xf0e442, light: 0x705400, ansi: 3 },
+        .Active => Shade { dark: 0x6cc4f5, light: 0x00598f, ansi: 6 },
+        .Operator => Shade { dark: 0xe79ac6, light: 0x8a2f66, ansi: 5 },
+        .Border => Shade { dark: 0x8b93a1, light: 0x6b7480, ansi: -1 },
+    }
+}
+
+/// The style the Out draws r in, underlined too when underline is set, or
+/// .None when r leaves the terminal's own look. In the palette a failure is
+/// bold as well as coloured, so it is not told by colour alone; on sixteen
+/// colours each role takes its theme's colour, and secondary text is faint.
+fn Out.role_style(o: Out, r: Role, underline: bool) -> Option<terminal.Style> {
+    let s = shade(r)
+    let attr = if underline { terminal.ATTR_UNDERLINE } else { terminal.ATTR_NONE }
+    if o.profile == .Ansi {
+        if r == .Secondary {
+            return .Some(terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.attr_with(attr, terminal.ATTR_DIM)))
+        }
+        if s.ansi < 0 {
+            if underline {
+                return .Some(terminal.style_full(terminal.Color.Default, terminal.Color.Default, attr))
+            }
+            return .None
+        }
+        return .Some(terminal.style_full(terminal.ansi(s.ansi.to_u8()), terminal.Color.Default, attr))
+    }
+    if r == .Failure {
+        attr = terminal.attr_with(attr, terminal.ATTR_BOLD)
+    }
+    let rgb = if o.light { s.light } else { s.dark }
+    .Some(terminal.style_full(terminal.hex_color(rgb), terminal.Color.Default, attr))
+}
+
+/// The value of the hex digit b, or .None for no hex digit.
+fn hex_digit(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' {
+        return .Some((b - '0').to_u64())
+    }
+    if b >= 'a' && b <= 'f' {
+        return .Some((b - 'a').to_u64() + 10)
+    }
+    if b >= 'A' && b <= 'F' {
+        return .Some((b - 'A').to_u64() + 10)
+    }
+    .None
+}
+
+/// The colours the terminal env describes shows, as the vendored terminal
+/// package's caps_from_term_env finds its colour depth: FORCE_COLOR=3 forces
+/// true colour, as its force_truecolor does. The depth of no colour, which
+/// TERM=dumb gives under FORCE_COLOR, draws sixteen.
+priv fn profile_for(env: Environ) -> Profile {
+    let caps = terminal.caps_from_term_env(term_env(env))
+    match caps.color {
+        .Truecolor => .TrueColor,
+        .C256 => .Ansi256,
+        .C16 | .Mono => .Ansi,
+    }
+}
+
+/// The value of name in env, or .None when it is not set.
+priv fn var_of(env: Environ, name: str) -> Option<str> {
+    env.vars.lookup(name)
+}
+
+/// What the vendored terminal package's caps_from_env reads of the process's
+/// environment, read from env instead, as an Out is decided under the
+/// caller's environment.
+priv fn term_env(env: Environ) -> terminal.Env {
+    terminal.Env {
+        term_name: env.get("TERM"),
+        colorterm: env.get("COLORTERM"),
+        program: var_of(env, "TERM_PROGRAM"),
+        program_version: var_of(env, "TERM_PROGRAM_VERSION"),
+        has_tmux: env.get("TMUX") != "",
+        has_sty: env.vars.contains("STY"),
+        has_zellij: env.vars.contains("ZELLIJ") || env.vars.contains("ZELLIJ_SESSION_NAME") || env.vars.contains("ZELLIJ_PANE_ID"),
+        has_wt_session: env.vars.contains("WT_SESSION"),
+        remote: env.vars.contains("SSH_CONNECTION") || env.vars.contains("SSH_CLIENT") || env.vars.contains("SSH_TTY") || env.vars.contains("MOSH_CONNECTION"),
+        force_truecolor: looprail.gostd.trim_space(env.get("FORCE_COLOR")) == "3",
+    }
+}
+
+/// The background colour COLORFGBG, which env holds, names, or .None when it
+/// names none.
+priv fn color_fgbg(env: Environ) -> Option<i64> {
+    let v = looprail.gostd.trim_space(env.get("COLORFGBG"))
+    let last: Option<u64> = try std.text.rfind(v, ";")
+    let from = if last is .Some(at) { at + 1 } else { 0 }
+    atoi(v[from..])
+}
+
+/// Whether COLORFGBG, which env holds, names a light background.
+priv fn light_for(env: Environ) -> bool {
+    if color_fgbg(env) is .Some(bg) {
+        return bg == 7 || bg > 8
+    }
+    false
+}
+
+/// Whether COLORFGBG, which env holds, names the background.
+pub fn background_named(env: Environ) -> bool {
+    color_fgbg(env).is_some()
+}
+
+/// The parameters of the SGR sequence s[from..to], one of digits and
+/// semicolons ended by m, or .None when it is no such sequence.
+priv fn sgr_params(s: str, from: u64, to: u64) -> Option<str> {
+    if to < from + 3 || s.byte(from) != 0x1b || s.byte(from + 1) != '[' || s.byte(to - 1) != 'm' {
+        return .None
+    }
+    for i in from + 2..to - 1 {
+        let b = s.byte(i)
+        if b != ';' && (b < '0' || b > '9') {
+            return .None
+        }
+    }
+    .Some(s[from + 2..to - 1].clone())
+}
+
+/// The first SGR sequence in s that draws an ANSI-16 foreground or
+/// background colour, or faint text, or "" when s holds none: what a drawing
+/// in the palette must not hold. The vendored ansi package finds the
+/// sequences; reading an SGR's parameters is ours, as no library does.
+pub fn sixteen_colours(s: str) -> str {
+    let b: [u8] = s
+    let at: u64 = 0
+    while at < s.len() {
+        let end = ansi.sequence_end(b, at)
+        if end == at {
+            at += 1
+            continue
+        }
+        if sgr_params(s, at, end) is .Some(text) {
+            let params = std.text.split(text, ";")
+            let i: u64 = 0
+            while i < params.len() {
+                let n = atoi(params[i]) ?? 0
+                if n == 38 || n == 48 {
+                    i += if i + 1 < params.len() && params[i + 1] == "2" { 4 } else { 2 }
+                } else if n == 2 || (n >= 30 && n <= 37) || (n >= 40 && n <= 47) || (n >= 90 && n <= 97) || (n >= 100 && n <= 107) {
+                    return s[at..end].clone()
+                }
+                i += 1
+            }
+        }
+        at = end
+    }
+    ""
+}
+
+/// Whether s holds an SGR sequence.
+fn has_sgr(s: str) -> bool {
+    let b: [u8] = s
+    let at: u64 = 0
+    while at < s.len() {
+        let end = ansi.sequence_end(b, at)
+        if end == at {
+            at += 1
+            continue
+        }
+        if sgr_params(s, at, end).is_some() {
+            return true
+        }
+        at = end
+    }
+    false
+}
+
+/// The Out for a full-screen program on the terminal fd, as new makes it,
+/// but in the palette on the background the terminal answers when
+/// COLORFGBG names none. A screen may ask, as it takes the terminal anyway;
+/// a command that draws no screen never does.
+pub fn new_screen(fd: i32, env: Environ) -> Out needs { std.os.Libc, std.sys.Tty, std.sys.Env, std.sys.Fs } {
+    let o = new_out(.Some(fd), env)
+    if o.terminal && o.color && o.profile != .Ansi && !background_named(env) {
+        o.light = light_background(fd)
+    }
+    o
+}

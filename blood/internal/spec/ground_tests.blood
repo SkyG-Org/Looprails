@@ -1,0 +1,1351 @@
+namespace looprail.spec
+
+// The differential test of the loader: Go's specdump writes, for each case
+// of every corpus, the errors loading it gives in Go, in order, or the model
+// it loads to. This test loads each case with this package, writes its
+// answer in the same form and compares the two, as "The spec's ground
+// truth" in docs/contributing/blood-porting.md says.
+//
+// Every case is compared whole: the same errors, in the same order, with
+// the same field, rule, looprail and nested errors, and the same message
+// unless library_rules holds its rule; or the same model. A case that
+// differs for a reason the owner's decisions give is listed in
+// expected_differences, with the reason. The test fails on any other
+// difference, on a listed case that no longer differs, and on a dump of
+// fewer than CASES_AT_LEAST cases, which has lost a corpus.
+
+/// The fewest cases Go's dump holds. A dump with fewer has lost a corpus.
+priv const CASES_AT_LEAST: u64 = 751
+
+/// The cases that differ from Go for a reason the owner's decisions give,
+/// each with that reason, as "Where Blood differs from Go" in
+/// docs/contributing/blood-spec.md lists them.
+priv fn expected_differences() -> Vec<(str, str)> {
+    [
+        ("specdoc/whole-number-range", "the value in the message is written by the vendored toml's JSON writer, 1e300, where Go's json.Marshal writes 1e+300"),
+        ("spec/probe/key-in-other-case.toml", "a key matches a field exactly, where Go's BurntSushi matches Kind to kind"),
+        ("spec/probe/key-twice-in-other-cases.toml", "a key matches a field exactly, where Go's BurntSushi matches Description to description"),
+        ("specdoc/schema-pattern", "schema-pattern's message holds the vendored regex's reason, lookbehind is refused, where Go's regexp says invalid named capture"),
+        ("spec/validation/a bad pattern", "schema-pattern's message holds the vendored regex's reason, a group needs ), where Go's regexp says missing closing )"),
+    ]
+}
+
+/// The rules whose message comes from a library or the system in Go, so the
+/// comparison holds their field and order, never their text: the table "The
+/// rules whose text is ours" of docs/contributing/blood-spec.md.
+priv fn library_rules() -> Vec<str> {
+    ["toml-syntax", "toml-type", "json-object", "json-shape", "json-encode", "file-read", "brief-read", "looprail-path"]
+}
+
+/// What the dump writes in place of the case's folder and of the repo's
+/// root.
+priv struct Marks {
+    case_dir: str = ""
+    repo: bool = false
+    /// The real paths of the case's folder and of the repo's root, which a
+    /// resolved path, such as a script file's, starts with.
+    case_real: str = ""
+    repo_real: str = ""
+}
+
+/// s with the case's folder and the repo's root marked, as Go's dump marks
+/// them. A repo case is loaded from .., the repo's root from blood/.
+priv fn Marks.of(m: Marks, s: str) -> str {
+    let out = if m.case_dir.is_empty() { s.clone() } else { s.replace(m.case_dir, "<case>") }
+    if !m.case_real.is_empty() {
+        out = out.replace(m.case_real, "<case>")
+    }
+    if !m.repo_real.is_empty() {
+        out = out.replace(m.repo_real, "<repo>")
+    }
+    if m.repo {
+        if out == ".." {
+            return "<repo>"
+        }
+        if out.starts_with("../") {
+            let tail: view str = out[3..]
+            return "<repo>/${tail}"
+        }
+    }
+    out
+}
+
+/// s as a JSON string.
+priv fn js(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    out.to_str() ?? "\"\""
+}
+
+/// A JSON object being written, its members in the order put.
+priv struct Obj {
+    text: str = "{"
+    n: u64 = 0
+}
+
+priv fn Obj.put(mut o: Obj, key: str, value: str) {
+    if o.n > 0 {
+        o.text.push(",")
+    }
+    o.text.push(js(key))
+    o.text.push(":")
+    o.text.push(value)
+    o.n += 1
+}
+
+priv fn Obj.done(o: Obj) -> str {
+    "${o.text}}"
+}
+
+/// items as a JSON list of their texts.
+priv fn jlist(items: [str]) -> str {
+    "[${std.text.join(items.to_vec(), ",")}]"
+}
+
+priv fn jstrs(items: [str], m: Marks) -> str {
+    let out: Vec<str> = []
+    for s in items {
+        out.push(js(m.of(s)))
+    }
+    jlist(out)
+}
+
+priv fn jopt_strs(items: Option<Vec<str>>, m: Marks) -> str {
+    match items {
+        .Some(list) => jstrs(list, m),
+        .None => "[]",
+    }
+}
+
+priv fn jopt_str(s: Option<str>, m: Marks) -> str {
+    match s {
+        .Some(x) => js(m.of(x)),
+        .None => "null",
+    }
+}
+
+priv fn jopt_int(n: Option<i64>) -> str {
+    match n {
+        .Some(x) => "$x",
+        .None => "null",
+    }
+}
+
+priv fn jbool(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+priv fn jopt_bool(b: Option<bool>) -> str {
+    match b {
+        .Some(x) => jbool(x),
+        .None => "null",
+    }
+}
+
+/// A value of any type, as Go's dump writes the any it decodes to.
+priv fn jvalue(v: Option<toml.Value>) -> str {
+    match v {
+        .Some(x) => toml.encode_json(x, false),
+        .None => "null",
+    }
+}
+
+priv fn jtext_map(m: Option<Map<str, str>>, marks: Marks) -> str {
+    let o = Obj {}
+    if m is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(v) {
+                o.put(marks.of(k), js(marks.of(v.to_owned())))
+            }
+        }
+    }
+    o.done()
+}
+
+priv fn jvalue_map(m: Option<Map<str, toml.Value>>, marks: Marks) -> str {
+    let o = Obj {}
+    if m is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(v) {
+                o.put(marks.of(k), toml.encode_json(v.to_owned(), false))
+            }
+        }
+    }
+    o.done()
+}
+
+/// A declaration, with its schema when with_schema holds.
+priv fn jdecl(d: Declaration, name: Option<str>, with_schema: bool, m: Marks) -> str {
+    let o = Obj {}
+    if name is .Some(n) {
+        o.put("name", js(m.of(n)))
+    }
+    o.put("description", js(m.of(d.description)))
+    o.put("default", jvalue(d.default))
+    o.put("written", jvalue(d.written))
+    if with_schema {
+        o.put("schema", jschema(d.schema))
+    }
+    o.done()
+}
+
+/// A schema as Go's dump writes it: its table, a boolean, or null.
+priv fn jschema(s: Option<looprail.spec.schema.Schema>) -> str {
+    let .Some(x) = s else { return "null" }
+    if x.is_bool() is .Some(b) {
+        return jbool(b)
+    }
+    looprail.spec.schema.json_text(.Object(x.table().to_owned()))
+}
+
+/// A template as Go's dump writes it: its segments, each with its text and
+/// its reference or null.
+priv fn jtemplate(t: looprail.spec.tmpl.Template, m: Marks) -> str {
+    let out: Vec<str> = []
+    for seg in t.segments {
+        let o = Obj {}
+        o.put("ref", match seg.reference {
+            .Some(r) => js(m.of(r.text())),
+            .None => "null",
+        })
+        o.put("text", js(m.of(seg.text)))
+        out.push(o.done())
+    }
+    jlist(out)
+}
+
+priv fn jagent(a: Option<Agent>, m: Marks) -> str {
+    let .Some(x) = a else { return "null" }
+    let o = Obj {}
+    o.put("command", jopt_strs(x.command, m))
+    o.put("lifetime", js(m.of(x.lifetime)))
+    o.put("model", jopt_str(x.model, m))
+    o.put("name", js(m.of(x.name)))
+    o.put("provider", jopt_str(x.provider, m))
+    o.done()
+}
+
+/// A decision model, its llm rows with the provider of the file each names.
+priv fn jdecision_model(dm: DecisionModel, m: Marks) -> str {
+    let x = Obj {}
+    let rows: Vec<str> = []
+    for l in dm.llm {
+        let y = Obj {}
+        let custom = match l.custom {
+            .Some(p) => {
+                let z = Obj {}
+                z.put("auth_env", js(m.of(p.auth_env)))
+                z.put("endpoint", js(m.of(p.endpoint)))
+                z.put("format", js(m.of(p.format)))
+                z.put("name", js(m.of(p.name)))
+                z.done()
+            }
+            .None => "null",
+        }
+        y.put("custom", custom)
+        y.put("endpoint", js(m.of(l.endpoint)))
+        y.put("model", js(m.of(l.model)))
+        y.put("provider", js(m.of(l.provider)))
+        rows.push(y.done())
+    }
+    x.put("llm", jlist(rows))
+    x.put("name", js(m.of(dm.name)))
+    x.put("pin", jopt_int(dm.pin))
+    x.done()
+}
+
+/// An [mcp-servers.<name>], as Go's dump writes its exported fields.
+priv fn jserver(s: MCPServer, m: Marks) -> str {
+    let x = Obj {}
+    let auth = match s.auth {
+        .Some(a) => {
+            let y = Obj {}
+            let client = match a.client {
+                .Some(c) => {
+                    let z = Obj {}
+                    z.put("id", js(m.of(c.id)))
+                    z.put("idt", jtemplate(c.id_t, m))
+                    z.put("issuer", js(m.of(c.issuer)))
+                    z.put("secret", js(m.of(c.secret)))
+                    z.put("secret_t", jtemplate(c.secret_t, m))
+                    z.done()
+                }
+                .None => "null",
+            }
+            y.put("client", client)
+            y.put("scopes", jopt_strs(a.scopes, m))
+            y.put("type", js(m.of(a.type)))
+            y.done()
+        }
+        .None => "null",
+    }
+    x.put("auth", auth)
+    x.put("env_refs", jstrs(s.env_refs, m))
+    x.put("headers", jtext_map(s.headers, m))
+    let headers_t = Obj {}
+    for k in s.headers_t.keys_view() {
+        if s.headers_t.get_view(k) is .Some(t) {
+            headers_t.put(m.of(k), jtemplate(t.to_owned(), m))
+        }
+    }
+    x.put("headers_t", headers_t.done())
+    x.put("name", js(m.of(s.name)))
+    x.put("url", js(m.of(s.url)))
+    x.put("urlt", jtemplate(s.url_t, m))
+    x.done()
+}
+
+priv fn jstep(s: Step, f: File, m: Marks) -> str {
+    let o = Obj {}
+    o.put("accept", js(m.of(s.accept)))
+    let codes: Vec<str> = []
+    for c in s.accept_exit ?? [] {
+        codes.push("$c")
+    }
+    o.put("accept_exit", jlist(codes))
+    o.put("agent", jagent(s.agent, m))
+    o.put("ahead", jbool(s.ahead))
+    o.put("arguments", jvalue_map(s.arguments, m))
+    o.put("ask", js(m.of(s.ask)))
+    o.put("auto_retries", jopt_int(s.auto_retries))
+    o.put("body", jvalue(s.body))
+    o.put("brief", js(m.of(s.brief)))
+    o.put("choices", jopt_strs(s.choices, m))
+    o.put("command", jopt_strs(s.command, m))
+    o.put("cwd", js(m.of(s.cwd)))
+    let dm = match s.decision_model {
+        .Some(d) => {
+            let x = Obj {}
+            let model: Option<DecisionModel> = if s.kind == KIND_DECISION_MODEL && d.name != "" { f.decision_model(d.name) } else { .None }
+            x.put("model", match model {
+                .Some(dm) => jdecision_model(dm, m),
+                .None => "null",
+            })
+            x.put("name", js(m.of(d.name)))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("decision_model", dm)
+    o.put("description", js(m.of(s.description)))
+    o.put("env", jtext_map(s.env, m))
+    o.put("external_runtime", jopt_runtime(f.external_runtime(s), m))
+    o.put("failover", js(m.of(s.failover)))
+    o.put("field", js(m.of(s.field)))
+    o.put("for_each", js(m.of(s.for_each)))
+    o.put("headers", jtext_map(s.headers, m))
+    o.put("idle_limit", js(m.of(s.idle_limit)))
+    let input = match s.input {
+        .Some(h) => {
+            let x = Obj {}
+            let atts: Vec<str> = []
+            for a in h.attachments ?? [] {
+                let y = Obj {}
+                y.put("label", js(m.of(a.label)))
+                y.put("path", js(m.of(a.path)))
+                atts.push(y.done())
+            }
+            x.put("attachments", jlist(atts))
+            x.put("default", jvalue(h.default))
+            x.put("kind", js(m.of(h.kind)))
+            x.put("options", jvalue(h.options))
+            x.put("schema", jvalue_map(h.schema, m))
+            jinput_parts(h, m, mut x)
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("input", input)
+    o.put("kind", js(m.of(s.kind)))
+    o.put("looprail", js(m.of(s.looprail)))
+    o.put("max_loops", jopt_int(s.max_loops))
+    o.put("max_retries", jopt_int(s.max_retries))
+    let server = if s.server == "" { "null" } else {
+        match f.mcp_servers.get_cloned(s.server) {
+            .Some(srv) => jserver(srv, m),
+            .None => "null",
+        }
+    }
+    o.put("mcp_server", server)
+    o.put("method", js(m.of(s.method)))
+    o.put("name", js(m.of(s.name)))
+    o.put("needs", jstrs(s.needs, m))
+    o.put("old_provider", jopt_str(s.old_provider, m))
+    o.put("on_fail", js(m.of(s.on_fail)))
+    let outs = Obj {}
+    if s.outputs is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(d) {
+                outs.put(m.of(k), jdecl(d.to_owned(), .None, true, m))
+            }
+        }
+    }
+    o.put("outputs", outs.done())
+    let out = Obj {}
+    if s.out is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(d) {
+                out.put(m.of(k), jdecl(d.to_owned(), .None, true, m))
+            }
+        }
+    }
+    o.put("out", out.done())
+    let overrides: Vec<str> = []
+    for ov in s.override ?? [] {
+        let x = Obj {}
+        x.put("agent", jagent(ov.agent, m))
+        x.put("match", jvalue_map(ov.r#match, m))
+        overrides.push(x.done())
+    }
+    o.put("override", jlist(overrides))
+    let qs = Obj {}
+    if s.questions is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(view_q) {
+                let q = view_q.to_owned()
+                let x = Obj {}
+                x.put("criteria", jtext_map(q.criteria, m))
+                x.put("instructions", js(m.of(q.instructions)))
+                x.put("levels", jopt_strs(q.levels, m))
+                x.put("probabilities", jopt_bool(q.probabilities))
+                x.put("type", js(m.of(q.type)))
+                qs.put(m.of(k), x.done())
+            }
+        }
+    }
+    o.put("questions", qs.done())
+    o.put("retry_delay", js(m.of(s.retry_delay)))
+    o.put("run", jopt_strs(s.run, m))
+    o.put("runtime", js(m.of(s.runtime)))
+    o.put("script", js(m.of(s.script)))
+    o.put("script_file", js(m.of(s.script_file)))
+    o.put("script_input", jvalue(s.script_input))
+    o.put("script_path", js(m.of(s.script_path)))
+    o.put("script_text", js(m.of(s.script_text)))
+    o.put("server", js(m.of(s.server)))
+    o.put("state", js(m.of(s.state)))
+    let su = match s.state_update {
+        .Some(u) => {
+            let x = Obj {}
+            let appends: Vec<str> = []
+            for a in u.append ?? [] {
+                appends.push(jtext_map(.Some(a.clone()), m))
+            }
+            x.put("append", jlist(appends))
+            x.put("set", jtext_map(u.set, m))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("state_update", su)
+    o.put("timeout", js(m.of(s.timeout)))
+    o.put("tool", js(m.of(s.tool)))
+    o.put("url", js(m.of(s.url)))
+    o.put("when", js(m.of(s.when)))
+    jstep_refs(s, m, mut o)
+    o.put("until", juntil(s.until, m))
+    let refs: Vec<str> = []
+    for r in s.refs() {
+        refs.push(r.text())
+    }
+    o.put("refs", jstrs(refs, m))
+    o.put("env_refs", jstrs(s.env_refs, m))
+    o.put("child", match s.child {
+        .Some(c) => file_json(c.view().to_owned(), m),
+        .None => "null",
+    })
+    o.done()
+}
+
+/// The parts of a human step's input the dump writes beyond its fields: its
+/// written options, the list its options reference, its form's schema as JSON, the bytes Go's
+/// json.RawMessage dumps, and its attachments' paths.
+priv fn jinput_parts(h: HumanInput, m: Marks, mut x: Obj) {
+    x.put("options_ref", match h.options_ref {
+        .Some(r) => js(m.of(r.text())),
+        .None => "null",
+    })
+    let paths: Vec<str> = []
+    for t in h.paths_t {
+        paths.push(jtemplate(t, m))
+    }
+    x.put("paths_t", jlist(paths))
+    let bytes: Vec<str> = []
+    if h.schema_json is .Some(text) {
+        let b = std.bytes.of_str(text)
+        for i in 0..b.len() {
+            bytes.push("${b[i]}")
+        }
+    }
+    x.put("schema_json", jlist(bytes))
+    let written: Vec<str> = []
+    for o in h.written {
+        let y = Obj {}
+        y.put("description", js(m.of(o.description)))
+        y.put("group", js(m.of(o.group)))
+        y.put("id", js(m.of(o.id)))
+        y.put("label", js(m.of(o.label)))
+        y.put("selected", jbool(o.selected))
+        y.put("value", jvalue(o.value))
+        written.push(y.done())
+    }
+    x.put("written", jlist(written))
+}
+
+priv fn jints(items: Option<Vec<i64>>) -> str {
+    let out: Vec<str> = []
+    for n in items ?? [] {
+        out.push("$n")
+    }
+    jlist(out)
+}
+
+/// A test of until.api, done or fail.
+priv fn jwait_test(t: Option<WaitTest>, m: Marks) -> str {
+    let .Some(x) = t else { return "null" }
+    let values: Vec<str> = []
+    for v in x.in ?? [] {
+        values.push(toml.encode_json(v, false))
+    }
+    let o = Obj {}
+    o.put("in", jlist(values))
+    o.put("json", js(m.of(x.json)))
+    o.put("status", jints(x.status))
+    o.done()
+}
+
+/// A wait step's until.
+priv fn juntil(u: Option<WaitUntil>, m: Marks) -> str {
+    let .Some(x) = u else { return "null" }
+    let o = Obj {}
+    o.put("api", match x.api {
+        .Some(a) => {
+            let y = Obj {}
+            y.put("body", jvalue(a.body))
+            y.put("done", jwait_test(a.done, m))
+            y.put("fail", jwait_test(a.fail, m))
+            y.put("fail_status", jints(a.fail_status))
+            y.put("headers", jtext_map(a.headers, m))
+            let headers_t = Obj {}
+            for k in a.headers_t.keys_view() {
+                if a.headers_t.get_view(k) is .Some(t) {
+                    headers_t.put(m.of(k), jtemplate(t.to_owned(), m))
+                }
+            }
+            y.put("headers_t", headers_t.done())
+            y.put("max_unanswered", "${a.max_unanswered}")
+            y.put("method", js(m.of(a.method)))
+            y.put("poll", js(m.of(a.poll)))
+            y.put("url", js(m.of(a.url)))
+            y.put("urlt", jtemplate(a.url_t, m))
+            y.put("wait_status", jints(a.wait_status))
+            y.done()
+        }
+        .None => "null",
+    })
+    o.put("command", jopt_strs(x.command, m))
+    let commands: Vec<str> = []
+    for t in x.commands {
+        commands.push(jtemplate(t, m))
+    }
+    o.put("commands", jlist(commands))
+    o.put("file", match x.file {
+        .Some(wf) => {
+            let y = Obj {}
+            y.put("delete_file", jopt_strs(wf.delete_file, m))
+            y.put("path", js(m.of(wf.path)))
+            y.put("path_t", jtemplate(wf.path_t, m))
+            y.done()
+        }
+        .None => "null",
+    })
+    o.put("signal", jopt_bool(x.signal))
+    o.done()
+}
+
+/// A [runtimes.<name>] as Go's dump writes it.
+priv fn jruntime(r: Runtime, m: Marks) -> str {
+    let x = Obj {}
+    x.put("command", jstrs(r.command, m))
+    x.put("name", js(m.of(r.name)))
+    x.put("raw_command", jvalue(r.raw_command))
+    x.done()
+}
+
+priv fn jopt_runtime(r: Option<Runtime>, m: Marks) -> str {
+    match r {
+        .Some(x) => jruntime(x, m),
+        .None => "null",
+    }
+}
+
+/// The parts of a step that its references give: its references, its state updates and the
+/// templates of its prompt and its request.
+priv fn jstep_refs(s: Step, m: Marks, mut o: Obj) {
+    o.put("ask_t", jtemplate(s.ask_t, m))
+    o.put("brief_t", jtemplate(s.brief_t, m))
+    o.put("brief_text", js(m.of(s.brief_text)))
+    let run: Vec<str> = []
+    for t in s.commands {
+        run.push(jtemplate(t, m))
+    }
+    o.put("commands", jlist(run))
+    o.put("cwd_t", jtemplate(s.cwd_t, m))
+    let commands: Vec<str> = []
+    for t in s.command_t {
+        commands.push(jtemplate(t, m))
+    }
+    o.put("command_t", jlist(commands))
+    o.put("for_each_ref", match s.for_each_ref {
+        .Some(r) => js(m.of(r.text())),
+        .None => "null",
+    })
+    let headers = Obj {}
+    for k in s.headers_t.keys_view() {
+        if s.headers_t.get_view(k) is .Some(t) {
+            headers.put(m.of(k), jtemplate(t.to_owned(), m))
+        }
+    }
+    o.put("headers_t", headers.done())
+    o.put("state_t", jtemplate(s.state_t, m))
+    let updates: Vec<str> = []
+    for u in s.updates {
+        let x = Obj {}
+        x.put("field", js(m.of(u.field)))
+        x.put("op", js(u.op))
+        x.put("output", js(m.of(u.output)))
+        x.put("state", js(m.of(u.state)))
+        updates.push(x.done())
+    }
+    o.put("updates", jlist(updates))
+    o.put("urlt", jtemplate(s.url_t, m))
+    o.put("when_expr", match s.when_expr {
+        .Some(e) => jexpr(e, m),
+        .None => "null",
+    })
+}
+
+/// A when expression as Go's dump writes one: each node with its type. A
+/// node's operands come before it, so the nodes are written in order.
+priv fn jexpr(e: looprail.spec.tmpl.Expr, m: Marks) -> str {
+    let done: Vec<str> = []
+    for n in e.nodes {
+        let x = Obj {}
+        match n {
+            .Lit(value) => {
+                x.put("$$type", js("tmpl.Lit"))
+                x.put("value", match value {
+                    .Str(t) => js(m.of(t)),
+                    .Bool(b) => jbool(b),
+                    .Int(i) => "$i",
+                    .Float(f) => "$f",
+                    .Number(t) => t.clone(),
+                    _ => "null",
+                })
+            }
+            .Ref(target) => {
+                x.put("$$type", js("tmpl.RefExpr"))
+                x.put("ref", js(m.of(target.text())))
+            }
+            .Not(at) => {
+                x.put("$$type", js("tmpl.Not"))
+                x.put("x", done[at].clone())
+            }
+            .Binary { op, l, r } => {
+                x.put("$$type", js("tmpl.Binary"))
+                x.put("l", done[l].clone())
+                x.put("op", js(op))
+                x.put("r", done[r].clone())
+            }
+        }
+        done.push(x.done())
+    }
+    done[e.root].clone()
+}
+
+/// What an entry of [outputs] references, and its declaration.
+priv fn joutput_refs(out: Output, m: Marks, mut x: Obj) {
+    x.put("ref", js(m.of(out.reference.text())))
+    x.put("declaration", match out.declaration {
+        .Some(d) => jdecl(d, .None, true, m),
+        .None => "null",
+    })
+}
+
+/// The model of a loaded file, in the form and names of Go's dump.
+priv fn file_json(f: File, m: Marks) -> str {
+    let o = Obj {}
+    let config = Obj {}
+    config.put("enable_nix", jbool(f.config.enable_nix))
+    let tmpdirs = Obj {}
+    for k in f.config.tmpdirs.keys_view() {
+        if f.config.tmpdirs.get_view(k) is .Some(t) {
+            let x = Obj {}
+            x.put("max_size", js(m.of(t.max_size)))
+            x.put("on_full", js(m.of(t.on_full)))
+            x.put("share", jopt_bool(t.share))
+            tmpdirs.put(m.of(k), x.done())
+        }
+    }
+    config.put("tmpdirs", tmpdirs.done())
+    o.put("config", config.done())
+    let models = Obj {}
+    for k in f.decision_models.keys_view() {
+        if f.decision_models.get_view(k) is .Some(dm) {
+            models.put(m.of(k), jdecision_model(dm.to_owned(), m))
+        }
+    }
+    o.put("decision_models", models.done())
+    let servers = Obj {}
+    for k in f.mcp_servers.keys_view() {
+        if f.mcp_servers.get_view(k) is .Some(srv) {
+            servers.put(m.of(k), jserver(srv.to_owned(), m))
+        }
+    }
+    o.put("mcp_servers", servers.done())
+    let providers = Obj {}
+    for k in f.decision_providers.keys_view() {
+        if f.decision_providers.get_view(k) is .Some(p) {
+            let x = Obj {}
+            x.put("auth_env", js(m.of(p.auth_env)))
+            x.put("endpoint", js(m.of(p.endpoint)))
+            x.put("format", js(m.of(p.format)))
+            x.put("name", js(m.of(p.name)))
+            providers.put(m.of(k), x.done())
+        }
+    }
+    o.put("decision_providers", providers.done())
+    let derived: Vec<str> = []
+    for d in f.derived {
+        let x = Obj {}
+        x.put("name", js(m.of(d.name)))
+        x.put("t", jtemplate(d.t, m))
+        x.put("value", js(m.of(d.value)))
+        derived.push(x.done())
+    }
+    o.put("derived", jlist(derived))
+    o.put("description", js(m.of(f.description)))
+    o.put("dir", js(m.of(f.dir)))
+    let fields: Vec<str> = []
+    for u in f.fields {
+        fields.push(jlist([js(m.of(u.field)), js(u.place)]))
+    }
+    o.put("fields", jlist(fields))
+    let harnesses = Obj {}
+    for k in f.harnesses.keys_view() {
+        if f.harnesses.get_view(k) is .Some(h) {
+            let x = Obj {}
+            x.put("command", jopt_strs(h.command.clone(), m))
+            harnesses.put(m.of(k), x.done())
+        }
+    }
+    o.put("harnesses", harnesses.done())
+    o.put("hash", js(f.hash))
+    let limits = Obj {}
+    for k in f.limits.keys_view() {
+        limits.put(m.of(k), "${f.limits.lookup(k) ?? 0}")
+    }
+    o.put("limits", limits.done())
+    o.put("name", js(m.of(f.name)))
+    let agents = Obj {}
+    for k in f.named_agents.keys_view() {
+        if f.named_agents.get_view(k) is .Some(a) {
+            let x = Obj {}
+            x.put("lifetime", js(m.of(a.lifetime)))
+            let rows: Vec<str> = []
+            for l in a.llm {
+                let y = Obj {}
+                y.put("auth_env", jopt_str(l.auth_env, m))
+                y.put("command", jopt_strs(l.command, m))
+                y.put("config", jvalue_map(l.config, m))
+                y.put("endpoint", jopt_str(l.endpoint, m))
+                y.put("model", js(m.of(l.model)))
+                y.put("provider", js(m.of(l.provider)))
+                rows.push(y.done())
+            }
+            x.put("llm", jlist(rows))
+            x.put("name", js(m.of(a.name)))
+            x.put("set", "null")
+            agents.put(m.of(k), x.done())
+        }
+    }
+    o.put("named_agents", agents.done())
+    let op = match f.operator {
+        .Some(p) => {
+            let x = Obj {}
+            x.put("agent", jagent(p.agent, m))
+            x.put("brief", js(m.of(p.brief)))
+            x.put("brief_text", js(m.of(p.brief_text)))
+            let budget = match p.budget {
+                .Some(b) => {
+                    let y = Obj {}
+                    y.put("max_tokens_per_investigation", jopt_int(b.max_tokens_per_investigation))
+                    y.put("max_turn_seconds", jopt_int(b.max_turn_seconds))
+                    y.done()
+                }
+                .None => "null",
+            }
+            x.put("budget", budget)
+            x.put("enabled", jopt_bool(p.enabled))
+            x.put("status_every", js(m.of(p.status_every)))
+            x.put("stuck_after", js(m.of(p.stuck_after)))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("operator", op)
+    let outputs: Vec<str> = []
+    for out in f.outputs {
+        let x = Obj {}
+        x.put("description", js(m.of(out.description)))
+        x.put("from", js(m.of(out.from)))
+        x.put("name", js(m.of(out.name)))
+        joutput_refs(out, m, mut x)
+        outputs.push(x.done())
+    }
+    o.put("outputs", jlist(outputs))
+    o.put("path", js(m.of(f.path)))
+    let runtimes = Obj {}
+    for k in f.runtimes.keys_view() {
+        if f.runtimes.get_view(k) is .Some(r) {
+            runtimes.put(m.of(k), jruntime(r.to_owned(), m))
+        }
+    }
+    o.put("runtimes", runtimes.done())
+    o.put("scripts", jtext_map(.Some(f.scripts_read()), m))
+    o.put("briefs", jtext_map(.Some(f.briefs_read()), m))
+    o.put("files", jtext_map(.Some(f.files_read()), m))
+    let deprecations: Vec<str> = []
+    for d in f.deprecations() {
+        deprecations.push(js(m.of(d.text())))
+    }
+    o.put("deprecations", jlist(deprecations))
+    o.put("spec_version", js(m.of(f.spec_version)))
+    let state: Vec<str> = []
+    for s in f.state {
+        state.push(jdecl(s.decl, .Some(s.name.clone()), true, m))
+    }
+    o.put("state", jlist(state))
+    let static: Vec<str> = []
+    for s in f.static {
+        static.push(jdecl(s.decl, .Some(s.name.clone()), true, m))
+    }
+    o.put("static", jlist(static))
+    let steps: Vec<str> = []
+    for s in f.steps {
+        steps.push(jstep(s, f, m))
+    }
+    o.put("steps", jlist(steps))
+    o.done()
+}
+
+/// The errors of a load, in the form of Go's dump.
+priv fn errors_json(errs: [FieldError], m: Marks) -> str {
+    let out: Vec<str> = []
+    for e in errs {
+        let o = Obj {}
+        o.put("field", js(m.of(e.field)))
+        o.put("looprail", js(m.of(e.looprail)))
+        o.put("msg", js(system_marked(m.of(e.msg))))
+        o.put("nested", errors_json(e.nested, m))
+        o.put("rule", js(e.rule))
+        out.push(o.done())
+    }
+    jlist(out)
+}
+
+/// s with each text std.sys gives for a missing file, a path through a file,
+/// a folder and a refusal written <the system's error>, as Go's dump writes
+/// its system's texts of them.
+priv fn system_marked(s: str) -> str {
+    let out = s.clone()
+    let kinds: Vec<std.sys.IoKind> = [.NotFound, .NotDir, .IsDir, .Denied]
+    for k in kinds {
+        out = out.replace(k.message(), "<the system's error>")
+    }
+    out
+}
+
+/// The text of the member key of the JSON object v, or "".
+priv fn member_text(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+/// Whether path matches one of the patterns, part for part, * matching any
+/// part. The looprail a step runs is a model of its own, so a path under
+/// steps.<i>.child is matched as the child's own path too.
+priv fn path_matches(path: [str], patterns: [Vec<str>]) -> bool {
+    let start: u64 = 0
+    while path.len() > start + 3 && path[start] == "steps" && path[start + 2] == "child" {
+        start += 3
+        if path_matches_at(path[start..], patterns) {
+            return true
+        }
+    }
+    path_matches_at(path, patterns)
+}
+
+/// path_matches for the path as it is.
+priv fn path_matches_at(path: [str], patterns: [Vec<str>]) -> bool {
+    for p in patterns {
+        if p.len() != path.len() {
+            continue
+        }
+        let all = for i in 0..p.len() {
+            if p[i] != "*" && p[i] != path[i] {
+                break false
+            }
+        } else {
+            true
+        }
+        if all {
+            return true
+        }
+    }
+    false
+}
+
+/// The index of the member key of the object keys, or .None.
+priv fn find_key(keys: buf<str>, key: str) -> Option<u64> {
+    for i in 0..keys.len() {
+        if keys.get(i) == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Where the JSON value ours first differs from Go's, with what differs, or
+/// "" when they are the same: objects member for member in any order, lists
+/// item for item, but in any order at a path unordered names, and numbers by
+/// their value. JSON nests at most 128 deep, so the recursion is bounded.
+priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], unordered: [Vec<str>]) -> str {
+    let at = std.text.join(path.to_vec(), ".")
+    match go {
+        .Object { keys, values } => {
+            let .Object { keys: our_keys, values: our_values } = ours else { return "$at: Go has an object" }
+            for i in 0..keys.len() {
+                let k = keys.get(i)
+                let sub = path.to_vec()
+                sub.push(k.clone())
+                let .Some(j) = find_key(our_keys, k) else { return "$at: no member $k" }
+                let d = differs(values.get(i), our_values.get(j), sub, unordered)
+                if d != "" {
+                    return d
+                }
+            }
+            for j in 0..our_keys.len() {
+                let k = our_keys.get(j)
+                if find_key(keys, k).is_none() {
+                    return "$at: a member $k Go has not"
+                }
+            }
+            ""
+        }
+        .List { items } => {
+            let .List { items: our_items } = ours else { return "$at: Go has a list" }
+            if items.len() != our_items.len() {
+                return "$at: ${items.len()} items in Go, ${our_items.len()} here"
+            }
+            if path_matches(path, unordered) {
+                let a: Vec<str> = []
+                let b: Vec<str> = []
+                for i in 0..items.len() {
+                    a.push(items.get(i).encode())
+                    b.push(our_items.get(i).encode())
+                }
+                a.sort()
+                b.sort()
+                for i in 0..a.len() {
+                    if a[i] != b[i] {
+                        return "$at: ${a[i]} in Go, ${b[i]} here, in any order"
+                    }
+                }
+                return ""
+            }
+            for i in 0..items.len() {
+                let sub = path.to_vec()
+                sub.push("$i")
+                let d = differs(items.get(i), our_items.get(i), sub, unordered)
+                if d != "" {
+                    return d
+                }
+            }
+            ""
+        }
+        .Number { .. } => {
+            if go.as_i64() is .Some(a) {
+                if ours.as_i64() is .Some(b) {
+                    return if a == b { "" } else { "$at: $a in Go, $b here" }
+                }
+            }
+            let a = go.as_f64() ?? 0.0
+            let b = ours.as_f64() ?? 1.0
+            if ours.is_number() && a == b { "" } else { "$at: ${go.encode()} in Go, ${ours.encode()} here" }
+        }
+        _ => if go.encode() == ours.encode() { "" } else { "$at: ${go.encode()} in Go, ${ours.encode()} here" },
+    }
+}
+
+/// Where the errors ours first differ from Go's, or "": the same errors in
+/// the same order, each with the same field, rule, looprail and nested
+/// errors, and the same message unless library_rules holds its rule.
+priv fn errors_differ(go: std.json.Value, ours: std.json.Value, at: str) -> str {
+    let n = go.len()
+    if !ours.is_array() || ours.len() != n {
+        return "${at}errors: ${go.encode()} in Go, ${ours.encode()} here"
+    }
+    let library = library_rules()
+    for i in 0..n {
+        let .Some(g) = go.at_view(i) else { return "" }
+        let .Some(o) = ours.at_view(i) else { return "" }
+        let rule = member_text(g, "rule")
+        // The message of a looprail step whose looprail does not load holds
+        // its looprail's errors after its first line, which nested holds
+        // too: a library's text there is compared as nested compares it.
+        let own_line = (rule == RULE_RUN_INVALID.id || rule == RULE_RUN_NESTED.id) && nests_library(g, library)
+        for key in ["field", "rule", "looprail", "msg"] {
+            if key == "msg" && library.contains(rule) {
+                continue
+            }
+            if key == "msg" && own_line {
+                if first_line(member_text(g, key)) != first_line(member_text(o, key)) {
+                    return "${at}error $i: msg ${js(member_text(g, key))} in Go, ${js(member_text(o, key))} here"
+                }
+                continue
+            }
+            if member_text(g, key) != member_text(o, key) {
+                return "${at}error $i: $key ${js(member_text(g, key))} in Go, ${js(member_text(o, key))} here"
+            }
+        }
+        let gn = g.get_view("nested")
+        let on = o.get_view("nested")
+        let empty = std.json.Value.parse("[]") ?? std.json.Value.Null
+        let gx = if gn is .Some(x) { x.to_owned() } else { empty.clone() }
+        let ox = if on is .Some(y) { y.to_owned() } else { empty.clone() }
+        let d = errors_differ(gx, ox, "${at}error $i: nested ")
+        if d != "" {
+            return d
+        }
+    }
+    ""
+}
+
+/// Whether an error of e's nested, at any depth, breaks one of library.
+priv fn nests_library(e: std.json.Value, library: Vec<str>) -> bool {
+    let rules: Vec<str> = []
+    if e.get_view("nested") is .Some(n) {
+        rules_of(n.to_owned(), mut rules)
+    }
+    for r in rules {
+        if library.contains(r) {
+            return true
+        }
+    }
+    false
+}
+
+/// s up to its first line break.
+priv fn first_line(s: str) -> str {
+    let found = try s.find("\n")
+    match found {
+        .Ok(i) => {
+            let head: view str = s[..i]
+            head.to_owned()
+        }
+        .Err(_) => s.clone(),
+    }
+}
+
+/// Where Blood's answer differs from one Go answer, an object with errors or
+/// a model, or "".
+priv fn answer_differs(go: std.json.Value, ours: std.json.Value, unordered: [Vec<str>]) -> str {
+    let ge = go.get_view("errors")
+    let oe = ours.get_view("errors")
+    if ge is .Some(g) {
+        return match oe {
+            .Some(o) => errors_differ(g.to_owned(), o.to_owned(), ""),
+            .None => "Go fails with ${g.encode()}, Blood loads it",
+        }
+    }
+    if oe is .Some(o) {
+        return "Go loads it, Blood fails with ${o.encode()}"
+    }
+    let gm = go.get_view("model")
+    let om = ours.get_view("model")
+    if gm is .Some(g) {
+        if om is .Some(o) {
+            let empty: Vec<str> = []
+            return differs(g.to_owned(), o.to_owned(), empty, unordered)
+        }
+    }
+    "no answer to compare"
+}
+
+/// The rules of the errors of a Go answer, nested ones too, into out.
+priv fn rules_of(errs: std.json.Value, mut out: Vec<str>) {
+    for i in 0..errs.len() {
+        if errs.at_view(i) is .Some(e) {
+            out.push(member_text(e, "rule"))
+            if e.get_view("nested") is .Some(n) {
+                rules_of(n.to_owned(), mut out)
+            }
+        }
+    }
+}
+
+/// Loads one case as its input says and writes the answer in the form of
+/// Go's dump. A parse case is written into its own folder under root. A
+/// builtin runtime's check answers as Go answered go, the case's answer in
+/// Go, as dump_check_answers says.
+priv fn answer(input: std.json.Value, root: str, i: u64, go: std.json.Value) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let how = member_text(input, "load")
+    let dir = std.path.join(root, "case-$i")
+    std.sys.Fs.make_dir_all(dir)?
+    if input.get_view("files") is .Some(files) {
+        if files is .Object { keys, values } {
+            for j in 0..keys.len() {
+                let path = std.path.join(dir, keys.get(j))
+                std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))?
+                std.sys.write_text(path, values.get(j).as_str() ?? "")?
+            }
+        }
+    }
+    let marks = if how == "parse" || how == "missing" {
+        Marks { case_dir: dir.clone(), case_real: resolved(dir) }
+    } else {
+        Marks { repo: true, repo_real: resolved("..") }
+    }
+    let answers = if how == "parse" { dump_check_answers(input, dir, go) } else { Map.new<str, Vec<str>>() }
+    let read: Result<File, Errors> = .Err(Errors {})
+    provide { looprail.scriptworker.Check = DumpCheck(answers) } {
+        read = load_case(input, dir)
+    }
+    match read {
+        .Ok(f) => "{\"model\":${file_json(f, marks)}}",
+        .Err(e) => "{\"errors\":${errors_json(e.items, marks)}}",
+    }
+}
+
+/// Loads one case as its input says, from its folder dir.
+priv fn load_case(input: std.json.Value, dir: str) -> Result<File, Errors> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let how = member_text(input, "load")
+    let rel = member_text(input, "path")
+    if how == "parse" {
+        let path = std.path.join(dir, rel)
+        let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
+        let text = member_text(input, "text")
+        let parsed = try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: looprail.gostd.dir_of(path), json })
+        let f = match parsed {
+            .Ok(f) => f,
+            .Err(e) => return .Err(e),
+        }
+        let ran = try f.load_runs(dir)
+        return match ran {
+            .Ok(_) => .Ok(f),
+            .Err(e) => .Err(e),
+        }
+    }
+    if how == "missing" {
+        return try load(std.path.join(dir, rel))
+    }
+    let files = Files.new()
+    let loaded = try files.load("../$rel")
+    let f = match loaded {
+        .Ok(f) => f,
+        .Err(e) => return .Err(e),
+    }
+    // Go loads the looprails a repo case runs from the repo's root made
+    // absolute, so its messages name them by their absolute paths.
+    let ran = try files.load_runs(mut f, looprail.gostd.join(resolved(".."), member_text(input, "base")))
+    match ran {
+        .Ok(_) => .Ok(f),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// The key of a builtin runtime's check of text in dump_check_answers.
+priv fn dump_check_key(runtime: str, text: str) -> str {
+    "$runtime\n$text"
+}
+
+/// looprail.scriptworker.Check, answered as Go's checkStarlark and checkJQ
+/// answered the case, as dump_check_answers gives them: no problem for a
+/// text Go found none in.
+priv layer DumpCheck(answers: view Map<str, Vec<str>>): looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        answers.get_cloned(dump_check_key(runtime, text)) ?? []
+    }
+}
+
+/// What Go's builtin runtimes found in the scripts of a parse case, by
+/// dump_check_key: the texts of the case's script steps, as decoding and
+/// building the case gives them and from the case's folder dir, each with the
+/// problems of the script-source errors of go, Go's answer, at its script or
+/// file. The problems come from the jq and Starlark that stay on Go, so the
+/// test holds which text Blood checks and what it makes of each problem.
+priv fn dump_check_answers(input: std.json.Value, dir: str, go: std.json.Value) -> Map<str, Vec<str>> needs { std.sys.Fs } {
+    let out: Map<str, Vec<str>> = Map.new()
+    let .Some(errs) = go.get_view("errors") else { return out }
+    let path = std.path.join(dir, member_text(input, "path"))
+    let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
+    let options = Options.standard()
+    let decoded = try decode(std.bytes.of_str(member_text(input, "text")), json, options)
+    let .Ok(d) = decoded else { return out }
+    let f = File { dir: looprail.gostd.dir_of(path) }
+    let built: Vec<FieldError> = []
+    f.build(d.doc.value, mut built)
+    for s in f.steps {
+        if !s.runs_script() || !builtin_runtime(s.runtime) {
+            continue
+        }
+        let (field, text) = if s.script_file != "" {
+            let at = if s.script_file.starts_with("/") { s.script_file.clone() } else { looprail.gostd.join(f.dir, s.script_file) }
+            let read = try std.sys.Fs.read(at)
+            let text = if read is .Ok(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
+            ("${s.field}.file", text)
+        } else {
+            ("${s.field}.script", s.script.clone())
+        }
+        let prefix = "the ${s.runtime} runtime rejects the script: "
+        let problems: Vec<str> = []
+        for k in 0..errs.len() {
+            let .Some(e) = errs.at_view(k) else { continue }
+            let msg = member_text(e, "msg")
+            if member_text(e, "rule") == RULE_SCRIPT_SOURCE.id && member_text(e, "field") == field && msg.starts_with(prefix) {
+                let tail: view str = msg[prefix.len()..]
+                problems.push(tail.to_owned())
+            }
+        }
+        if !problems.is_empty() {
+            out.insert(dump_check_key(s.runtime, text), problems)
+        }
+    }
+    out
+}
+
+/// What comparing the cases of a dump found.
+priv struct Tally {
+    seen: u64 = 0
+    /// The cases whose answer in Go is one model, alike here.
+    models: u64 = 0
+    differed: Vec<str> = []
+    unexpected: Vec<str> = []
+}
+
+/// Compares Blood's answer to each case of the dump in the folder out with
+/// Go's, whole, writing the cases' files under root. A case Go answers in
+/// more than one way, as its variants list them, must give one of them.
+priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let expected = expected_differences()
+    let t = Tally {}
+    for line in std.sys.Fs.read_text(std.path.join(out, "cases.jsonl"))?.lines() {
+        if line.is_empty() {
+            continue
+        }
+        let parsed = try std.json.Value.parse(line)
+        let .Ok(c) = parsed else {
+            t.unexpected.push("case ${t.seen} of cases.jsonl is no JSON std.json reads")
+            t.seen += 1
+            continue
+        }
+        let id = member_text(c, "id")
+        let .Some(input) = c.get_view("input") else { t.unexpected.push("$id has no input"); continue }
+        let goes: Vec<std.json.Value> = []
+        if c.get_view("variants") is .Some(vs) {
+            for i in 0..vs.len() {
+                if vs.at_view(i) is .Some(v) {
+                    goes.push(v.to_owned())
+                }
+            }
+        } else {
+            goes.push(c.clone())
+        }
+        let text = answer(input.to_owned(), root, t.seen, goes[0])?
+        t.seen += 1
+        let read = try std.json.Value.parse(text)
+        let .Ok(ours) = read else {
+            t.unexpected.push("$id: Blood's answer is no JSON std.json reads")
+            continue
+        }
+        // Go lists the fields of a JSON file in the order of the TOML
+        // its fromJSON writes, keys sorted and plain values first, and
+        // Blood in the order the file writes them, as blood-spec.md says.
+        let unordered: Vec<Vec<str>> = []
+        if input.get_view("json") is .Some(j) && (j.as_bool() ?? false) {
+            unordered.push(["fields"])
+        }
+        let why = ""
+        for g in goes {
+            let d = answer_differs(g, ours, unordered)
+            if d == "" {
+                why = ""
+                break
+            }
+            if why == "" {
+                why = d
+            }
+        }
+        if goes.len() == 1 && goes[0].get_view("model").is_some() && why == "" {
+            t.models += 1
+        }
+        let listed = for e in expected {
+            if e.0 == id {
+                break true
+            }
+        } else {
+            false
+        }
+        if why != "" {
+            t.differed.push(id.clone())
+            if !listed {
+                t.unexpected.push("$id: $why")
+            }
+        } else if listed {
+            t.unexpected.push("$id is listed in expected_differences, and no longer differs")
+        }
+    }
+    for e in expected {
+        if !t.differed.contains(e.0) {
+            t.unexpected.push("${e.0} is listed in expected_differences, and the dump has no such case")
+        }
+    }
+    t
+}
+
+/// The looprail folder, from the folder the tests run in.
+priv fn ground_looprail_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/spec.blood") ?? false { "../looprail" } else { "../../../looprail" }
+}
+
+/// Every case of the ground truth loads as Go loads it: the same errors in
+/// the same order, each with the same rule and field and, for a rule whose
+/// text is looprail's own, the same message; or the same model. Only the
+/// cases of expected_differences differ, each for its reason.
+@timeout(secs: 900)
+test "every case of the ground truth loads as Go loads it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-ground")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let out = tmp.join("specdump")?
+        let cmd = std.sys.command("go")
+        std.sys.arg(mut cmd, "-C")
+        std.sys.arg(mut cmd, ground_looprail_dir())
+        std.sys.arg(mut cmd, "run")
+        std.sys.arg(mut cmd, "./internal/spec/testdata/specdump")
+        std.sys.arg(mut cmd, out)
+        let ran = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return },
+            _ => ?,
+        }
+        let _ = ran
+        let t = compare_dump(out, tmp.join("cases")?)?
+        let _ = dbg("ground truth: ${t.seen} cases, all compared whole, ${t.models} models alike, ${t.differed.len()} differ, ${expected_differences().len()} of them as expected")
+        let report = std.text.join(t.unexpected, "\n")
+        std.test.assert_msg(report == "", report)
+        std.test.assert_msg(t.seen >= CASES_AT_LEAST, "the dump holds ${t.seen} cases, fewer than ${CASES_AT_LEAST}")
+    }
+}

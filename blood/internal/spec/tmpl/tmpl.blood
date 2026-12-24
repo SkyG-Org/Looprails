@@ -1,0 +1,90 @@
+/// Package tmpl parses the {{ }} references and the small when-expression
+/// language of a looprail file, and renders them.
+///
+/// It uses no package of looprail but spec/rules, which builds its load
+/// errors. Blood has no package variable to hold its rules, so register adds
+/// them to the registry the loaders and the spec share, and each error is
+/// built by a rule of the same id, group, description and format.
+///
+/// A value is a Value, the kinds of Go's any that TOML and JSON decoding
+/// give. Go's Resolver interface is the trait Resolver. Go's Expr interface
+/// is a flat Expr of Nodes, so that parsing, evaluating, cloning and
+/// dropping a deep expression walk it with stacks of their own and never
+/// overflow Blood's fixed stack.
+namespace looprail.spec.tmpl
+
+/// A value as TOML or JSON decoding gives it, which Go holds in an any.
+/// Number is a JSON number as written, Go's json.Number.
+pub enum Value {
+    Null,
+    Bool { value: bool },
+    Int { value: i64 },
+    Float { value: f64 },
+    Number { text: str },
+    Str { value: str },
+    List { items: Vec<Value> },
+    Object { fields: Map<str, Value> },
+}
+
+/// A dotted reference such as steps.code.outputs.message. A part that is not
+/// a plain name is written in double quotes: steps."needs work".status.
+@derive(Eq)
+pub struct Ref {
+    /// The parts, each as it is named, with no quotes.
+    pub parts: Vec<str>
+}
+
+/// The reference as it is written, each part quoted as quote_name does.
+pub fn Ref.text(r: Ref) -> str {
+    let out = ""
+    for i in 0..r.parts.len() {
+        if i > 0 {
+            out.push(".")
+        }
+        out.push(quote_name(r.parts[i]))
+    }
+    out
+}
+
+/// Looks a reference up. It answers .None when the reference names
+/// something that has no value yet, such as an output of a skipped step,
+/// and fails when it names nothing it can resolve.
+pub trait Resolver {
+    fn resolve(r: Self, reference: Ref) -> Option<Value> from {} fails { looprail.spec.rules.Error }
+}
+
+/// name as it is written in a reference or a field path: bare when it is a
+/// plain name, else in double quotes as Go's strconv.Quote writes it.
+pub fn quote_name(name: str) -> str {
+    if name.is_empty() {
+        return looprail.gostd.quote(name)
+    }
+    for i in 0..name.len() {
+        if !is_name_byte(name.byte(i)) {
+            return looprail.gostd.quote(name)
+        }
+    }
+    name.clone()
+}
+
+/// Whether b may start a name: a letter or an underscore.
+priv fn is_name_start(b: u8) -> bool {
+    b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+/// Whether b may go on in a name: a letter, a digit, an underscore or a dash.
+/// A byte of a character beyond ASCII is none, as Go's isNameRune has it.
+priv fn is_name_byte(b: u8) -> bool {
+    is_name_start(b) || b == '-' || b >= '0' && b <= '9'
+}
+
+/// How many times sub occurs in s, without overlaps, as Go's strings.Count.
+priv fn count(s: str, sub: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while (try s.find_from(sub, at)) is .Ok(found) {
+        n += 1
+        at = found + sub.len()
+    }
+    n
+}

@@ -1,0 +1,319 @@
+namespace looprail.mcpauth.mcpauthtest
+
+/// How a person answers authorize forms: on each server whose link is
+/// out, they open it and come back, as a browser on this machine does, or
+/// paste the address the browser ended on, with paste. cancel cancels
+/// every form. With retry, a person whose browser showed an error asks for
+/// a new link. With cancel_on_failure, a form that shows a failure is
+/// cancelled, and the failure kept, as the Go tests' cancelOnFailure does.
+@derive(std.Eq, Copy)
+pub struct Person {
+    /// Pastes the address the browser ended on.
+    pub paste: bool = false
+    /// Cancels every form.
+    pub cancel: bool = false
+    /// Asks for a new link after the browser showed an error.
+    pub retry: bool = false
+    /// Cancels a form that shows a failure, and keeps the failure.
+    pub cancel_on_failure: bool = false
+    /// Cancels the form once the browser's return went wrong, as a person
+    /// does whose browser shows an error page.
+    pub cancel_after_error: bool = false
+    /// Cancels a form that shows a server waiting for another process.
+    pub cancel_on_wait: bool = false
+}
+
+/// What one person was shown and did.
+struct Seat {
+    who: u64
+    person: Person
+    /// The forms the person was shown, in order, and those not yet acted on.
+    forms: Vec<looprail.protocol.events.Authorize> = []
+    pending: Vec<looprail.protocol.events.Authorize> = []
+    /// The ids of the forms that ended.
+    ended: Vec<str> = []
+    /// The answers not yet taken.
+    choices: Vec<looprail.protocol.events.AuthorizeChoice> = []
+    /// The first thing that went wrong signing in, and the last failure a
+    /// form showed.
+    problem: str = ""
+    failed: str = ""
+    stopped: bool = false
+}
+
+/// Where the people of a test sit: each by a number, so two sessions at
+/// once have a person each. The Asker a session uses, Mailbox, and the
+/// person, attend, meet here. It is shareable, so a person in a fork
+/// reaches it.
+pub shareable service Desk {
+    /// Seats a person as who.
+    fn hire(who: u64, p: Person)
+    /// Hands who a form, from the session's Asker.
+    fn show(who: u64, form: looprail.protocol.events.Authorize)
+    /// Takes who's next answer to the form id.
+    fn answer(who: u64, id: str) -> Option<looprail.protocol.events.AuthorizeChoice>
+    /// Ends the form id of who.
+    fn ended(who: u64, id: str)
+    /// The next form who acts on, None once who is stopped.
+    fn next(who: u64) -> Option<looprail.protocol.events.Authorize>
+    /// Records who's answer.
+    fn choose(who: u64, c: looprail.protocol.events.AuthorizeChoice)
+    /// Records what went wrong for who signing in, and a failure a form
+    /// showed.
+    fn note_error(who: u64, e: str)
+    fn note_failed(who: u64, why: str)
+    /// Stops who's attend, and sit starts it again.
+    fn stop(who: u64)
+    fn sit(who: u64)
+    /// What who was shown and did.
+    fn report(who: u64) -> Report
+}
+
+/// The seat of who in seats, which hire made.
+fn seat_of(seats: [Seat], who: u64) -> Option<u64> {
+    for i in 0..seats.len() {
+        if seats[i].who == who { return .Some(i) }
+    }
+    .None
+}
+
+/// The next form of who, Some(None) once who stopped, None while there is
+/// none.
+fn take_form(mut seats: Vec<Seat>, who: u64) -> Option<Option<looprail.protocol.events.Authorize>> {
+    let .Some(i) = seat_of(seats, who) else { return .Some(.None) }
+    if !seats[i].pending.is_empty() {
+        let f = seats[i].pending[0].clone()
+        seats[i].pending = seats[i].pending.slice(1, seats[i].pending.len())
+        return .Some(.Some(f))
+    }
+    if seats[i].stopped { return .Some(.None) }
+    .None
+}
+
+/// The next answer of who to the form id.
+fn take_choice(mut seats: Vec<Seat>, who: u64, id: str) -> Option<looprail.protocol.events.AuthorizeChoice> {
+    let .Some(i) = seat_of(seats, who) else { return .None }
+    for j in 0..seats[i].choices.len() {
+        if seats[i].choices[j].form == id {
+            let c = seats[i].choices[j].clone()
+            let rest: Vec<looprail.protocol.events.AuthorizeChoice> = []
+            for k in 0..seats[i].choices.len() {
+                if k != j { rest.push(seats[i].choices[k].clone()) }
+            }
+            seats[i].choices = rest
+            return .Some(c)
+        }
+    }
+    .None
+}
+
+/// The desk of a test.
+pub layer Office: Desk {
+    let seats: std.sync.Mutex<Vec<Seat>> = std.sync.Mutex.new([])
+    let bell: std.sync.Semaphore = std.sync.Semaphore.new(0)
+    fn hire(who: u64, p: Person) { seats.with { mut s => s.push(Seat { who, person: p }) } }
+    fn show(who: u64, form: looprail.protocol.events.Authorize) {
+        seats.with { mut s => if seat_of(s, who) is .Some(i) {
+            s[i].forms.push(form.clone())
+            s[i].pending.push(form.clone())
+        } }
+        bell.release(1)
+    }
+    fn answer(who: u64, id: str) -> Option<looprail.protocol.events.AuthorizeChoice> {
+        seats.with { mut s => take_choice(mut s, who, id) }
+    }
+    fn ended(who: u64, id: str) { seats.with { mut s => if seat_of(s, who) is .Some(i) { s[i].ended.push(id.clone()) } } }
+    fn next(who: u64) -> Option<looprail.protocol.events.Authorize> {
+        loop {
+            let got = seats.with { mut s => take_form(mut s, who) }
+            if got is .Some(f) { return f }
+            // A wait on the bell, which each form and stop rings; the bound
+            // only lets a ring meant for another person pass.
+            let _ = bell.acquire_timeout(1, std.time.millis(20))
+        }
+    }
+    fn choose(who: u64, c: looprail.protocol.events.AuthorizeChoice) {
+        seats.with { mut s => if seat_of(s, who) is .Some(i) { s[i].choices.push(c.clone()) } }
+    }
+    fn note_error(who: u64, e: str) {
+        seats.with { mut s => if seat_of(s, who) is .Some(i) { if s[i].problem.is_empty() { s[i].problem = e.clone() } } }
+    }
+    fn note_failed(who: u64, why: str) { seats.with { mut s => if seat_of(s, who) is .Some(i) { s[i].failed = why.clone() } } }
+    fn stop(who: u64) {
+        seats.with { mut s => if seat_of(s, who) is .Some(i) { s[i].stopped = true } }
+        bell.release(1)
+    }
+    fn sit(who: u64) {
+        seats.with { mut s => if seat_of(s, who) is .Some(i) {
+            s[i].stopped = false
+            s[i].pending = []
+            s[i].choices = []
+        } }
+    }
+    fn report(who: u64) -> Report { seats.with { s => report_of(s, who) } }
+}
+
+/// What one person was shown and did.
+@derive(std.Eq)
+pub struct Report {
+    /// How the person answers.
+    pub person: Person = Person {}
+    /// The forms the person was shown, in order.
+    pub forms: Vec<looprail.protocol.events.Authorize> = []
+    /// The ids of the forms that ended.
+    pub ended: Vec<str> = []
+    /// The first thing that went wrong signing in.
+    pub problem: str = ""
+    /// The last failure a form showed, which cancel_on_failure keeps.
+    pub failed: str = ""
+}
+
+/// The report of who.
+fn report_of(seats: [Seat], who: u64) -> Report {
+    let .Some(i) = seat_of(seats, who) else { return Report {} }
+    let x = seats[i]
+    Report { person: x.person, forms: x.forms.clone(), ended: x.ended.clone(), problem: x.problem.clone(), failed: x.failed.clone() }
+}
+
+/// The Asker of who's session: it hands each form to who at the Desk.
+pub layer Mailbox(who: u64): looprail.mcpauth.Asker needs { Desk } {
+    fn can_ask() -> bool { true }
+    fn show(form: looprail.protocol.events.Authorize) fails { looprail.mcpauth.AskFailed } { Desk.show(who, form) }
+    fn answer(id: str) -> Option<looprail.protocol.events.AuthorizeChoice> fails { looprail.mcpauth.AskFailed } { Desk.answer(who, id) }
+    fn ended(id: str) { Desk.ended(who, id) }
+}
+
+/// A front end that went away: it answers no form.
+pub layer Gone: looprail.mcpauth.Asker {
+    fn can_ask() -> bool { true }
+    fn show(_form: looprail.protocol.events.Authorize) fails { looprail.mcpauth.AskFailed } {
+        fail looprail.mcpauth.AskFailed { text: "stdin is closed" }
+    }
+    fn answer(_id: str) -> Option<looprail.protocol.events.AuthorizeChoice> fails { looprail.mcpauth.AskFailed } {
+        fail looprail.mcpauth.AskFailed { text: "stdin is closed" }
+    }
+    fn ended(_id: str) {}
+}
+
+/// Runs work while who attends to its forms in a fork, then stops who, and
+/// gives what work gave. The person's fork has an http.Client.Reactor of
+/// its own, as every task does that sends while another sends.
+pub fn attended(who: u64, work: () -> str) -> str
+    needs { Desk, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    Desk.sit(who)
+    scope {
+        let p = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { attend(who) }
+        }
+        let out = work()
+        Desk.stop(who)
+        std.tasks.Task.join_ok(move p)
+        out
+    }
+}
+
+/// Answers who's forms until who is stopped.
+pub fn attend(who: u64) needs { Desk, http.Client } {
+    let p = Desk.report(who).person
+    loop {
+        let .Some(form) = Desk.next(who) else { return }
+        act(who, p, form)
+    }
+}
+
+/// What p does with form.
+fn act(who: u64, p: Person, form: looprail.protocol.events.Authorize) needs { Desk, http.Client } {
+    let cancel = looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_CANCEL }
+    if p.cancel {
+        Desk.choose(who, cancel)
+        return
+    }
+    let servers = form.servers ?? []
+    if p.cancel_on_wait {
+        for srv in servers {
+            if srv.state == looprail.protocol.events.AUTHORIZE_WAITING {
+                Desk.note_failed(who, "waited: ${srv.error}")
+                Desk.choose(who, cancel)
+                return
+            }
+        }
+    }
+    if p.cancel_on_failure {
+        for srv in servers {
+            if srv.state == looprail.protocol.events.AUTHORIZE_FAILED {
+                Desk.note_failed(who, srv.error)
+                Desk.choose(who, cancel)
+                return
+            }
+        }
+    }
+    for srv in servers {
+        if srv.state == looprail.protocol.events.AUTHORIZE_OPEN {
+            if !sign_in(who, p, form.redirect, srv.link) {
+                if p.retry {
+                    Desk.choose(who, looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_RETRY })
+                } else if p.cancel_after_error {
+                    Desk.choose(who, cancel)
+                }
+            }
+        }
+    }
+}
+
+/// Opens link and comes back, and says whether that went well.
+fn sign_in(who: u64, p: Person, redirect: str, link: str) -> bool needs { Desk, http.Client } {
+    let browsed = try browse(link)
+    let back = match move browsed {
+        .Ok(b) => b,
+        .Err(e) => {
+            Desk.note_error(who, e.text)
+            return false
+        },
+    }
+    if p.paste {
+        if (try looprail.mcpauth.deliver(redirect, back)) is .Err(e) {
+            Desk.note_error(who, e.text)
+            return false
+        }
+        return true
+    }
+    let status = get_status(back)
+    if status != 200 {
+        Desk.note_error(who, "the redirect address answered $status")
+        return false
+    }
+    true
+}
+
+/// What browsing failed with.
+pub struct BrowseError {
+    /// The text.
+    pub text: str
+}
+
+/// The status a GET of url answers, 0 when it fails.
+fn get_status(url: str) -> u16 needs { http.Client } {
+    let opened = try http.Client.open(http.ClientRequest.get(url))
+    match move opened {
+        .Ok(o) => {
+            let (status, _headers, body) = o.into_parts()
+            http.Client.close_body_quiet(move body)
+            status
+        },
+        .Err(_) => 0,
+    }
+}
+
+/// A browser: it opens link, where the authorization server signs the
+/// person in at once, and returns the address it sends the browser back
+/// to, without going there.
+pub fn browse(link: str) -> str needs { http.Client } fails { BrowseError } {
+    let opened = try http.Client.open(http.ClientRequest.get(link))
+    let (status, headers, body) = match move opened {
+        .Ok(o) => o.into_parts(),
+        .Err(e) => fail BrowseError { text: e.describe() },
+    }
+    http.Client.close_body_quiet(move body)
+    if status != 302 { fail BrowseError { text: "the sign-in answered $status ${http.reason(status)}" } }
+    headers.get("Location") ?? ""
+}

@@ -1,0 +1,63 @@
+namespace looprail.protocol.events
+
+// The budgets of a line's texts: they are the cells of the protocol
+// reference, so none grows without bound.
+priv const SUMMARY_MAX: u64 = 160
+priv const DETAILS_MAX: u64 = 6
+priv const DETAIL_MAX_CHARS: u64 = 200
+priv const WHAT_MAX: u64 = 200
+
+/// Names each text of m over its budget: a summary that is not one sentence
+/// of at most SUMMARY_MAX characters, more than DETAILS_MAX details, a
+/// detail longer than DETAIL_MAX_CHARS, or a field's description longer
+/// than WHAT_MAX.
+priv fn over_budget(m: Message) -> Vec<str> {
+    let line = "${m.direction} ${m.name}"
+    let out: Vec<str> = []
+    let n = std.text.char_count(m.summary)
+    if n > SUMMARY_MAX { out.push("$line: summary is $n characters, over $SUMMARY_MAX") }
+    if !one_sentence(m.summary) { out.push("$line: summary is not one sentence: ${std.json.encode(m.summary.clone())}") }
+    if m.details.len() > DETAILS_MAX { out.push("$line: ${m.details.len()} details, over $DETAILS_MAX") }
+    for i in 0..m.details.len() {
+        let d = m.details[i].clone()
+        let k = std.text.char_count(d)
+        if k > DETAIL_MAX_CHARS { out.push("$line: detail ${i + 1} is $k characters, over $DETAIL_MAX_CHARS") }
+        if d.trim() == "" { out.push("$line: detail ${i + 1} is empty") }
+    }
+    for f in m.fields.clone() ?? [] {
+        let k = std.text.char_count(f.description)
+        if k > WHAT_MAX { out.push("$line: field ${f.name} is $k characters, over $WHAT_MAX") }
+    }
+    out
+}
+
+/// Says s is one sentence: it ends in a full stop, and no full stop,
+/// question mark or exclamation mark ends a sentence before that.
+priv fn one_sentence(s: str) -> bool {
+    if !s.ends_with(".") { return false }
+    let body = s[0..s.len() - 1].clone()
+    !body.contains("?") && !body.contains("!") && !body.contains(". ")
+}
+
+test "every text is within its budget" {
+    for m in protocol()? {
+        assert over_budget(m).is_empty()
+    }
+}
+
+// A text over its budget is named by its line and its field.
+test "a text over its budget is named" {
+    let long = std.text.repeat("a", 201)
+    let m = Message {
+        name: "step", direction: DIR_EVENT, summary: "One. Two.", example: "",
+        details: ["1", "2", "3", "4", "5", long.clone(), "7"],
+        fields: .Some([MessageField { name: "files", r#type: "", description: long.clone() }, MessageField { name: "log", r#type: "", description: "Short." }]),
+    }
+    let got = std.text.join(over_budget(m), "\n")
+    for want in ["event step: summary is not one sentence", "event step: 7 details, over 6", "event step: detail 6 is 201 characters", "event step: field files is 201 characters"] {
+        assert got.contains(want)
+    }
+    assert !got.contains("field log")
+    m.summary = "${std.text.repeat("a", 160)}."
+    assert std.text.join(over_budget(m), "\n").contains("event step: summary is 161 characters, over 160")
+}

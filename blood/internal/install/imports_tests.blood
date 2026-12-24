@@ -1,0 +1,69 @@
+namespace looprail.install
+
+/// The folder of this package's sources, from the workspace's folder,
+/// where looprail-dev runs blood, or the package's own.
+priv fn install_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/install/install.blood") ?? false { "internal/install" } else { "." }
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": fsx, install.pi and spec, as Go's imports fsx, install/pi and spec.
+priv fn install_other(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        at = found + 1
+        if found > 0 && name_byte(line.byte(found - 1)) {
+            continue
+        }
+        // Prose, such as the skill's "looprail. It says", names no package.
+        let next = found + 9
+        if next >= line.len() || line.byte(next) < 'a' || line.byte(next) > 'z' {
+            continue
+        }
+        let rest: view str = line[found..]
+        let ok = false
+        for p in ["looprail.install", "looprail.fsx", "looprail.spec"] {
+            if rest.starts_with("$p.") || rest.starts_with("$p ") {
+                ok = true
+            }
+        }
+        // looprail.spec. is the spec package itself, not one below it.
+        if rest.starts_with("looprail.spec.") && !rest.starts_with("looprail.spec.current") {
+            ok = false
+        }
+        if !ok {
+            return rest.to_owned()
+        }
+    }
+    ""
+}
+
+/// Whether b continues a name: a letter, a digit, _ or the dot before a
+/// field.
+priv fn name_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 46
+}
+
+test "it uses only the looprail packages Go's install imports" {
+    assert install_other("looprail.fsx.replace(p)") == ""
+    assert install_other("looprail.spec.current().major") == ""
+    assert install_other("looprail.spec.schema.quote(s)") != ""
+    assert install_other("looprail.text.trim_space(s)") != ""
+    assert install_other("run looprail. It says") == ""
+    provide { std.sys.Host } {
+        let dir = install_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert install_other(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

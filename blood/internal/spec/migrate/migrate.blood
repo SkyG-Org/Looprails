@@ -1,0 +1,235 @@
+/// Package migrate rewrites a looprail file to a later spec version where
+/// the change is mechanical, and names the places a person must change by
+/// hand. It holds the migrators, each breaking version's in v<version>.blood,
+/// and plans and writes the update of a file and of what it runs. looprail
+/// migrate, the offer to update and migrate_looprail call it.
+///
+/// A Doc is the file as written, TOML or JSON. It edits the text itself, by
+/// the byte ranges a lossless scan of the file finds for each key, so every
+/// comment, blank line, key order, quoting and layout the edit does not touch
+/// stays as it was. What an edit writes is laid out plainly: a new key goes on
+/// its own line after the last key of its table, a new table at the end of
+/// its parent's tables, and a value set is written on one line in TOML, and
+/// indented as the file is in JSON. Removing a key or a table removes its own
+/// lines; a comment on a line of its own above a key stays, and one above a
+/// table header goes with the table.
+///
+/// A Migrator holds the fixes that move a file from one breaking version to
+/// the next. plan runs the migrators a file needs, in order, changing nothing
+/// on disk, and write writes what a plan holds.
+///
+/// The Blood port differs from Go's where Blood has no equivalent, as
+/// docs/contributing/blood-migrate.md says:
+///
+/// - A TOML file is read with the vendored toml, through spec/tomldoc, and
+///   the byte span of each key, value, comma and line comes from toml's
+///   lossless tree, parse_cst_bytes_with, where Go scans the text itself. A
+///   JSON file is read with std.json, which gives no positions, so its scan
+///   is a port of Go's.
+/// - Go's Fix holds its Find and Apply functions. Blood stores no closure,
+///   so a Fix names them as a Finder and an Applier, which find and apply
+///   dispatch on.
+/// - Go's Key is a []any of strings and ints, and its values are any. A Key
+///   is a list of Segs, and a value a Value, which tells a decoded table,
+///   whose keys Go's map sorts when it is written, from a Table, whose keys
+///   keep their order.
+/// - Go's GitState runs git in the process's environment. git_state_in and
+///   write_with take the environment git runs in, so a test hands them
+///   gittest's.
+namespace looprail.spec.migrate
+
+/// Migrator moves a file of from, or any version below to, to to.
+pub struct Migrator {
+    pub to: str
+    pub from: str
+    pub fixes: Vec<Fix>
+}
+
+/// Which places a fix finds, Go's Find.
+pub enum Finder {
+    SpecVersion { to: str },
+    TypedDecls,
+    ItemDecls,
+    StateWithoutDefault,
+    ShellBooleans,
+    InlineAgents,
+    RemovedProviders,
+    CommandEndpoints,
+    JevRowsWithoutModel,
+    JevRows,
+    JevLimit,
+    JevLimitBoth,
+}
+
+/// What an automatic fix does at a place, Go's Apply. None is a fix left by
+/// hand, and Nothing one that changes nothing.
+pub enum Applier {
+    None,
+    Nothing,
+    SpecVersion { to: str },
+    SchemaFromType,
+    ItemsToObject,
+    NameAgent,
+    RemoveEndpoint,
+    SetJevModel,
+    RenameJev,
+    RenameJevLimit,
+}
+
+/// Fix is one change a migrator makes. find lists the places the fix
+/// applies to. An automatic fix changes each with apply, which says what it
+/// did; the places of a fix that is not automatic are left for a person.
+pub struct Fix {
+    pub id: str
+    pub auto: bool
+    pub find: Finder
+    pub apply: Applier = .None
+}
+
+/// Place is where a fix applies: the key it names, the line that key is on
+/// and, for a fix left by hand, what is there and what to do.
+pub struct Place {
+    pub key: Key
+    pub line: u64
+    pub note: str = ""
+}
+
+/// The places f applies to in d.
+pub fn Fix.places(f: Fix, d: Doc) -> Vec<Place> {
+    match f.find {
+        .SpecVersion { to } => spec_version_places(d, to),
+        .TypedDecls => typed_decls(d),
+        .ItemDecls => item_decls(d),
+        .StateWithoutDefault => state_without_default(d),
+        .ShellBooleans => shell_booleans(d),
+        .InlineAgents => inline_agents(d),
+        .RemovedProviders => removed_providers(d),
+        .CommandEndpoints => command_endpoints(d),
+        .JevRowsWithoutModel => jev_rows_without_model(d),
+        .JevRows => jev_rows(d),
+        .JevLimit => jev_limit(d),
+        .JevLimitBoth => jev_limit_both(d),
+    }
+}
+
+/// Changes d at p as f does, and says what it did.
+pub fn Fix.run(f: Fix, mut d: Doc, p: Place) -> str {
+    match f.apply {
+        .None | .Nothing => "",
+        .SpecVersion { to } => set_spec_version(mut d, p, to),
+        .SchemaFromType => schema_from_type(mut d, p),
+        .ItemsToObject => items_to_object(mut d, p),
+        .NameAgent => name_agent(mut d, p),
+        .RemoveEndpoint => remove_endpoint(mut d, p),
+        .SetJevModel => set_jev_model(mut d, p),
+        .RenameJev => rename_jev(mut d, p),
+        .RenameJevLimit => rename_jev_limit(mut d, p),
+    }
+}
+
+/// Every migrator, by the version it goes to, lowest first.
+pub fn migrators() -> Vec<Migrator> {
+    [v1_0_0(), v1_1_0()]
+}
+
+/// The migrator that goes to to, or None.
+fn migrator_to(to: str) -> Option<Migrator> {
+    for m in migrators() {
+        if m.to == to {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+/// The migrators a file at from runs, in order, toward to: one for each
+/// migration guide between them. A file moves only by those guides, so it
+/// ends at the last guide's version, which may be below to, and a file no
+/// guide reaches stays where it is.
+pub fn path(from: str, to: str) -> Vec<Migrator> fails { Failed } {
+    let read = try looprail.lrp.migrations_between(from, to)
+    let guides = match read {
+        .Ok(g) => g,
+        .Err(e) => fail failed(e.text),
+    }
+    let out: Vec<Migrator> = []
+    for g in guides {
+        let .Some(m) = migrator_to(g.to) else {
+            fail failed("no migrator goes to ${g.to}; migrations/${g.to}.md says how to move a file there by hand")
+        }
+        out.push(m)
+    }
+    out
+}
+
+/// Change is one place a migrator changed, or left for a person. path is
+/// the key it names, which the JSON leaves out.
+pub struct Change {
+    pub fix: str
+    pub key: str
+    pub line: u64
+    pub note: str = ""
+    pub path: Key
+}
+
+/// What run found: the changes it made, and the places left by hand.
+pub struct Changes {
+    pub changes: Vec<Change> = []
+    pub by_hand: Vec<Change> = []
+}
+
+/// Runs each migrator on the output of the one before. A change's line is
+/// the line in d after the last migrator.
+pub fn run(mut d: Doc, chain: [Migrator]) -> Changes fails { Failed } {
+    let from = d.get_string(spec_version_key()) ?? ""
+    let changes: Vec<Change> = []
+    let by_hand: Vec<Change> = []
+    for m in chain {
+        for f in m.fixes {
+            for p in f.places(d) {
+                let c = Change { fix: f.id.clone(), key: p.key.text(), line: p.line, note: p.note.clone(), path: p.key.clone() }
+                if !f.auto {
+                    by_hand.push(c)
+                    continue
+                }
+                c.note = f.run(mut d, p)
+                if d.take_err() is .Some(e) {
+                    fail failed("${m.to}: fix ${f.id} at ${c.key}: ${e.text}")
+                }
+                // Each hop sets spec_version again, and the file sees one
+                // change, from the version it had to the last.
+                let again = c.fix == SPEC_VERSION_FIX && for o in changes {
+                    if o.fix == SPEC_VERSION_FIX {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if again {
+                    let to = d.get_string(spec_version_key()) ?? ""
+                    for o in mut changes {
+                        if o.fix == SPEC_VERSION_FIX {
+                            o.note = spec_version_note(from, to)
+                            break
+                        }
+                    }
+                    continue
+                }
+                changes.push(c)
+            }
+        }
+    }
+    for c in mut changes {
+        let l = d.line(c.path)
+        if l > 0 {
+            c.line = l
+        }
+    }
+    for c in mut by_hand {
+        let l = d.line(c.path)
+        if l > 0 {
+            c.line = l
+        }
+    }
+    Changes { changes, by_hand }
+}

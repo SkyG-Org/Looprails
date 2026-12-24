@@ -1,0 +1,222 @@
+namespace looprail.harnessauth
+
+/// The commands a harness may open a browser with, which the shim stands
+/// in for first on its PATH.
+const SHIM_NAMES: [str; 9] = ["xdg-open", "open", "gio", "gnome-open", "kde-open", "wslview", "sensible-browser", "x-www-browser", "www-browser"]
+
+/// How much of the shim's links file, and of the harness's stderr, a
+/// sign-in reads: Go keeps the first MiB of the stderr it is written.
+const READ_MAX: u64 = 1_048_576
+
+/// A folder of scripts that stand in for a browser: each writes the
+/// arguments it was given to a file, from which the sign-in takes the link
+/// the harness opened. The harness's stderr is kept beside them.
+@derive(std.Eq)
+struct Shim {
+    dir: str
+}
+
+/// The temp folder, $TMPDIR or /tmp, as Go's os.TempDir.
+fn temp_dir() -> str needs { std.sys.Env } {
+    let t = std.sys.Env.var("TMPDIR") ?? ""
+    if t.is_empty() { "/tmp" } else { t }
+}
+
+/// A random number for a folder's name, as Go's os.MkdirTemp picks one.
+fn random_name() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(4) ?? []
+    let n: u64 = 0
+    for b in bytes { n = n * 256 + b.to_u64() }
+    "$n"
+}
+
+/// Makes the shim: a new folder of mode 0700 in the temp folder, named as
+/// Go's os.MkdirTemp("", "looprail-browser-") names it, with a script of
+/// mode 0700 for each of SHIM_NAMES.
+fn new_shim() -> Shim needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { Fault } {
+    new_shim_in(temp_dir())?
+}
+
+/// new_shim's work, in the folder base.
+fn new_shim_in(base: str) -> Shim needs { std.sys.Fs, std.sys.Random } fails { Fault } {
+    let dir = ""
+    let made = for _ in 0..10000 {
+        dir = looprail.gostd.join(base, "looprail-browser-${random_name()}")
+        let created = try std.sys.Fs.create_dir_mode(dir, 0o700)
+        match created {
+            .Ok(_) => break true,
+            .Err(e) => if !(e.kind is .Exists) { fail Fault.Other { text: "mkdir $dir: ${looprail.agent.harness.io_reason(e.kind)}" } },
+        }
+    } else { false }
+    if !made { fail Fault.Other { text: "mkdirtemp ${looprail.gostd.join(base, "looprail-browser-*")}: file exists" } }
+    let sh = Shim { dir }
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> ${sh_quote(sh.links_file())}\n"
+    // The links file and the stderr file are made here, of mode 0600,
+    // before the scripts or the harness could make them with another.
+    for path in [sh.links_file(), sh.stderr_file()] {
+        let file = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadWriteCreateNew, 0o600)
+        match move file {
+            .Ok(fd) => std.sys.close_quiet(move fd),
+            .Err(e) => {
+                sh.close()
+                fail Fault.Other { text: "open $path: ${looprail.agent.harness.io_reason(e.kind)}" }
+            },
+        }
+    }
+    for name in SHIM_NAMES {
+        let path = looprail.gostd.join(sh.dir, name)
+        let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadWriteCreateNew, 0o700)
+        let fd = match move opened {
+            .Ok(fd) => fd,
+            .Err(e) => {
+                sh.close()
+                fail Fault.Other { text: "open $path: ${looprail.agent.harness.io_reason(e.kind)}" }
+            },
+        }
+        let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(script).view_of())
+        std.sys.close_quiet(move fd)
+        if wrote is .Err(e) {
+            sh.close()
+            fail Fault.Other { text: "write $path: ${looprail.agent.harness.io_reason(e.kind)}" }
+        }
+    }
+    sh
+}
+
+/// text quoted for /bin/sh: in single quotes, each of its own as '\''. Go
+/// quotes the links file's path in single quotes alone, so a temp folder
+/// with a quote in its name breaks its scripts; this one's does not.
+fn sh_quote(text: str) -> str {
+    let quoted = text.replace("'", "'\\''")
+    "'$quoted'"
+}
+
+/// The file the shim's scripts write the links to.
+fn Shim.links_file(s: Shim) -> str {
+    looprail.gostd.join(s.dir, "links")
+}
+
+/// The file the harness's stderr is written to.
+fn Shim.stderr_file(s: Shim) -> str {
+    looprail.gostd.join(s.dir, "stderr")
+}
+
+/// base with the shim first on PATH and as BROWSER.
+fn Shim.env(s: Shim, base: [str]) -> Vec<str> {
+    let path = s.dir.clone()
+    for kv in base {
+        if kv.starts_with("PATH=") && kv.len() > 5 {
+            path.push(":")
+            path.push(kv[5..])
+        }
+    }
+    let over: Map<str, str> = Map.new()
+    over.insert("PATH", path)
+    over.insert("BROWSER", looprail.gostd.join(s.dir, "xdg-open"))
+    looprail.agent.harness.merge_env(base.to_vec(), over)
+}
+
+/// The links the harness opened so far.
+fn Shim.links(s: Shim) -> Vec<str> needs { std.sys.Fs } {
+    find_links(read_head(s.links_file()))
+}
+
+/// Cuts the links file and the stderr file back to their first READ_MAX
+/// bytes, all a sign-in reads of them: Go keeps the first MiB of the
+/// stderr in memory and drops the rest, and this keeps a harness that
+/// floods either from filling the disk. Each is opened through no link.
+fn Shim.trim(s: Shim) needs { std.sys.Fs } {
+    for path in [s.links_file(), s.stderr_file()] {
+        let opened = try std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteNoFollow)
+        let .Ok(fd) = move opened else { continue }
+        let stat = try std.sys.Fs.stat_fd(fd)
+        if stat is .Ok(st) {
+            if st.kind is .File && st.len > READ_MAX { let _ = (try std.sys.Fs.truncate(fd, READ_MAX)).is_ok() }
+        }
+        std.sys.close_quiet(move fd)
+    }
+}
+
+/// Trims the shim's files every POLL_MS until stop is set, and once more
+/// then: the harness writes them for as long as it runs.
+fn keep_small(sh: Shim, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock } {
+    loop {
+        let last = stop.load(.Acquire)
+        sh.trim()
+        if last { return }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+}
+
+/// Removes the shim's folder.
+fn Shim.close(s: Shim) needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.remove_tree(s.dir)).is_ok()
+}
+
+/// The first READ_MAX bytes of the file path, as text, "" when it cannot
+/// be read. The file is opened through no link and without blocking, so
+/// a link or a pipe the harness put there in its place is not followed or
+/// waited on, and read no further than that, whatever its size.
+fn read_head(path: str) -> str needs { std.sys.Fs } {
+    let opened = try std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(_) => return "",
+    }
+    let buf = std.bytes.Bytes.new()
+    loop {
+        if buf.len() >= READ_MAX { break }
+        let got = try std.sys.Fs.read_at(fd, buf.len(), READ_MAX - buf.len(), mut buf)
+        match got {
+            .Ok(n) => if n == 0 { break },
+            .Err(_) => break,
+        }
+    }
+    std.sys.close_quiet(move fd)
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+/// The links a person may open: http and https addresses, up to a space, a
+/// quote, an angle bracket or a backquote. The spaces are RE2's \s, ASCII
+/// alone, written out: the vendored regex's \s takes Unicode's too.
+const LINK_PATTERN: str = "https?://[^\\t\\n\\f\\r \"'<>`]+"
+
+/// The web addresses text holds, in order, each without the punctuation
+/// that may end a sentence after it.
+fn find_links(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Ok(m) = try regex.Matcher.compile(LINK_PATTERN, regex.CompileOptions {}) else { return out }
+    let spans = regex.find_all(m, text)
+    for k in 0..spans.len() {
+        let span = spans[k]
+        let end = span.hi
+        while end > span.lo && trailing(text.byte(end - 1)) { end -= 1 }
+        out.push(text[span.lo..end].clone())
+    }
+    out
+}
+
+/// Says b is punctuation that may end a sentence after a link, which Go's
+/// TrimRight(l, ".,;:)]}") drops.
+fn trailing(b: u8) -> bool {
+    b == '.' || b == ',' || b == ';' || b == ':' || b == ')' || b == ']' || b == '}'
+}
+
+/// The host of a URL's authority as Go's URL.Hostname gives it: as
+/// written, with no port and no brackets.
+fn hostname(host: str) -> str {
+    if host.starts_with("[") && host.ends_with("]") { return host[1..host.len() - 1].clone() }
+    host.clone()
+}
+
+/// The redirect_uri of link when it is an address on this machine, where
+/// the browser comes back to: "" when it is none.
+fn loopback_redirect(link: str) -> str {
+    let .Ok(u) = try std.url.parse_view(link) else { return "" }
+    let .Some(q) = u.query else { return "" }
+    let found: Option<str> = try std.url.query_param(q.to_owned(), "redirect_uri")
+    let .Some(r) = found else { return "" }
+    let .Ok(ru) = try std.url.parse_view(r) else { return "" }
+    if !std.text.eq_ignore_ascii_case(ru.scheme, "http") { return "" }
+    if looprail.httpx.loopback(hostname(ru.host.to_owned())) { r.clone() } else { "" }
+}

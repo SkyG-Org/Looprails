@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.docgen.specdoc"
+    ffi: Ffi {}
+}

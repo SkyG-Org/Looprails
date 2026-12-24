@@ -1,0 +1,130 @@
+namespace looprail.feature
+
+/// A live flag: its feature is off unless a person turns it on. A stage is
+/// text, as Go's Stage is, so a line of the registry can name another one,
+/// which check refuses.
+pub const PREVIEW: str = "preview"
+
+/// A flag that was removed: its feature is now always on, or was taken out.
+/// A config file that still sets it loads, with a warning.
+pub const RETIRED: str = "retired"
+
+/// One feature flag. It has no default: every flag is off unless something
+/// turns it on, and a feature that should be on for everyone is no longer a
+/// flag.
+pub struct Flag {
+    /// The key under [features], [a-z][a-z0-9_]*.
+    pub name: str
+    /// What the flag turns on, in one line.
+    pub doc: str = ""
+    /// PREVIEW or RETIRED.
+    pub stage: str = ""
+    /// For a retired flag, what became of its feature, such as "the Gen view
+    /// is always on".
+    pub why: str = ""
+}
+
+/// Turns on the operator's report turns and the page's Gen view. It is the
+/// name of a live flag, which its gate asks userconfig.feature.
+pub const GEN: str = "gen"
+
+/// Every flag, live and retired. Adding a flag is one line here plus its
+/// feature's own gate, which asks userconfig.feature; when it graduates,
+/// mark it RETIRED in the change that removes the gate.
+pub fn flags() -> Vec<Flag> {
+    [
+        Flag { name: GEN, stage: PREVIEW, doc: "The Gen view: the operator writes a progress report on the run, drawn as a third page beside Simple and Expert." },
+    ]
+}
+
+/// Starts the variable of every flag.
+pub const ENV_PREFIX: str = "LOOPRAIL_FEATURE_"
+
+/// The variable that outranks the config file for the flag name:
+/// LOOPRAIL_FEATURE_ and the name in upper case.
+pub fn env(name: str) -> str {
+    let out = ENV_PREFIX.clone()
+    out.push(std.text.upper(name))
+    out
+}
+
+/// The flag named name, live or retired.
+pub fn lookup_flag(name: str) -> Option<Flag> {
+    for f in flags() {
+        if f.name == name {
+            return .Some(f.clone())
+        }
+    }
+    .None
+}
+
+/// What is wrong with a registry or a line of it, each problem on a line of
+/// its own, as Go's errors.Join has them.
+pub struct BadFlags {
+    pub problems: Vec<str>
+}
+
+/// The problems, joined by newlines.
+pub fn BadFlags.text(e: BadFlags) -> str {
+    std.text.join(e.problems, "\n")
+}
+
+/// Whether name is [a-z][a-z0-9_]*, the whole of it.
+priv fn is_flag_name(name: str) -> bool {
+    if name.is_empty() || !std.text.is_ascii_lower(name.byte(0)) {
+        return false
+    }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '_' {
+            return false
+        }
+    }
+    true
+}
+
+/// What is wrong with f as a line of the registry, added to problems.
+priv fn line_problems(f: Flag, mut problems: Vec<str>) {
+    let name = looprail.gostd.quote(f.name)
+    if !is_flag_name(f.name) {
+        problems.push("flag $name: the name is not [a-z][a-z0-9_]*")
+    }
+    if looprail.gostd.trim_space(f.doc) == "" {
+        problems.push("flag $name has no doc")
+    }
+    if f.stage == RETIRED {
+        if looprail.gostd.trim_space(f.why) == "" {
+            problems.push("flag $name is retired, and does not say why")
+        }
+    } else if f.stage != PREVIEW {
+        let stage = looprail.gostd.quote(f.stage)
+        problems.push("flag $name has the stage $stage, not preview or retired")
+    }
+}
+
+/// Says what is wrong with f as a line of the registry.
+pub fn Flag.check(f: Flag) fails { BadFlags } {
+    let problems: Vec<str> = []
+    line_problems(f, mut problems)
+    if !problems.is_empty() {
+        fail BadFlags { problems }
+    }
+}
+
+/// Says what is wrong with flags as a registry: each line, and a name given
+/// twice.
+pub fn check_flags(flags: [Flag]) fails { BadFlags } {
+    let problems: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for f in flags {
+        line_problems(f, mut problems)
+        if seen.contains(f.name) {
+            let name = looprail.gostd.quote(f.name)
+            problems.push("flag $name is registered twice")
+        }
+        seen.insert(f.name.clone())
+    }
+    if !problems.is_empty() {
+        fail BadFlags { problems }
+    }
+}

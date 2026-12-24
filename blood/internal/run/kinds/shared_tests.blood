@@ -1,0 +1,168 @@
+namespace looprail.run.kinds
+
+// The parts every kind shares, which Go tests through the kinds that use
+// them: the registry, the secrets and their hiding writer, the outputs
+// and updates files, the JSON a command writes, and RunLine.
+
+test "the registry runs every kind of the spec and fails those not ported" {
+    for k in looprail.spec.kinds() { assert is_kind(k) }
+    assert !is_kind("nope")
+    let res = not_implemented("running another looprail")
+    assert res.err is .Some(e) && e.text == "running another looprail is not implemented"
+}
+
+test "secrets hide every value, in text, values and results" {
+    let values = Map.new<str, str>()
+    values.insert("TOKEN", "s3cret")
+    let s = new_secrets(values)
+    assert s.hide("a s3cret b") == "a [env.TOKEN] b"
+    let deep: looprail.spec.schema.Value = .Str("s3cret")
+    for _i in 0..5000u64 {
+        let m = Map.new<str, looprail.spec.schema.Value>()
+        m.insert("k s3cret", deep)
+        deep = .List([.Object(m)])
+    }
+    let hidden = json_of(s.hide_value(deep))
+    assert !hidden.contains("s3cret") && hidden.contains("k [env.TOKEN]")
+    let ce = looprail.run.engine.CommandError { msg: "run[0] (s3cret) exited 1", output: "said s3cret", log: "/l" }.error()
+    let outputs = Map.new<str, looprail.spec.schema.Value>()
+    outputs.insert("v", .Str("s3cret"))
+    let r = s.result(looprail.run.engine.StepResult { err: .Some(ce.wrap("x: ")), outputs: .Some(outputs) })
+    let .Some(e) = r.err else { assert false; return }
+    // A CommandError keeps its type, and stands for the whole error.
+    assert e.command is .Some(c) && c.msg == "run[0] ([env.TOKEN]) exited 1" && c.output == "said [env.TOKEN]" && c.log == "/l"
+    assert r.outputs is .Some(o) && json_of(.Object(o)) == "{\"v\":\"[env.TOKEN]\"}"
+    let plain = s.result(looprail.run.engine.failed_with("no s3cret"))
+    assert plain.err is .Some(p) && p.text == "no [env.TOKEN]" && p.command.is_none()
+}
+
+test "a hiding writer finds a secret split across writes and keeps bytes that are no text" {
+    let values = Map.new<str, str>()
+    values.insert("TOKEN", "s3cret")
+    let w = hiding_writer(new_secrets(values).log_hide())
+    let out: Vec<u8> = []
+    for piece in ["a s3", "cret\nb s", "3cret "] {
+        for b in w.write(std.bytes.of_str(piece).view_of()) { out.push(b) }
+    }
+    let bad: Vec<u8> = [0xFF]
+    for b in w.write(bad.view_of()) { out.push(b) }
+    for b in w.close() { out.push(b) }
+    let bytes: Vec<u8> = std.bytes.of_str("a [env.TOKEN]\nb [env.TOKEN] ")
+    bytes.push(0xFF)
+    assert out == bytes
+    // With nothing to hide, bytes go on at once, a line not yet ended too.
+    let plain = hiding_writer(looprail.run.logs.Hide {})
+    assert plain.write(std.bytes.of_str("part").view_of()) == std.bytes.of_str("part") && plain.close().is_empty()
+}
+
+test "lookup secrets names each variable that is not set" {
+    provide { std.sys.ProcSys } {
+        let o = Options { env: .Some(["A=1"]) }
+        let got = try lookup_secrets(o, ["A", "B", "C"])
+        assert got is .Err(e) && e.text == "$$B, $$C not set in looprail's environment"
+        let found = lookup_secrets(o, ["A"])?
+        assert found.values.lookup("A") == .Some("1")
+    }
+}
+
+test "the JSON a command writes reads as Go's decoder reads it" {
+    // Each case: the text, and Go's error or the value as JSON.
+    let cases: Vec<(str, str)> = [
+        ("", "EOF"),
+        ("{", "unexpected EOF"),
+        ("{\"a\":1,}", "invalid character '}' looking for beginning of object key string"),
+        ("[1 2]", "invalid character '2' after array element"),
+        ("tx", "invalid character 'x' in literal true (expecting 'r')"),
+        ("\"a\\x\"", "invalid escape sequence `\\x` in string"),
+        ("\"a\nb\"", "invalid character '\\n' in string"),
+        ("-a", "invalid character 'a' in numeric literal"),
+        ("1 2", "\"1 2\" holds more than one JSON value"),
+        ("1 ]", "1"),
+        ("{\"a\":[1,2.5,\"x\"]} ", "{\"a\":[1,2.5,\"x\"]}"),
+    ]
+    for (text, want) in cases {
+        let got = try decode_json(text)
+        let said = match got {
+            .Ok(v) => json_of(v),
+            .Err(e) => e.text.clone(),
+        }
+        std.r#test.assert_eq(text, said, want)
+    }
+    let unm = try check_unmarshal("{\"a\":1} x")
+    assert unm is .Err(e) && e.text == "invalid character 'x' after top-level value"
+}
+
+test "an outputs file reads as KEY=value lines or one JSON object" {
+    let decls = Map.new<str, looprail.spec.Declaration>()
+    decls.insert("a", looprail.spec.Declaration {})
+    // A JSON object needs no declaration to be read, and text after it is
+    // let be, as Go's Decode lets it be.
+    let obj = parse_outputs(std.bytes.of_str("  {\"z\": 1} trailing").view_of(), decls) ?? Map.new()
+    assert json_of(.Object(obj)) == "{\"z\":1}"
+    let bad = try parse_outputs(std.bytes.of_str("{\"z\"").view_of(), decls)
+    assert bad is .Err(e) && e.text == "not a JSON object: unexpected EOF"
+    let line = try parse_outputs(std.bytes.of_str("\n  \nnoequals\n").view_of(), decls)
+    assert line is .Err(e) && e.text == "line 3 is not KEY=value"
+    let sc = scan_lines(std.bytes.of_str("a\r\nb\n\nc\r").view_of())
+    let want: Vec<str> = ["a", "b", "", "c"]
+    assert sc.lines == want && sc.err.is_empty()
+}
+
+test "run line runs a line as a shell step runs a command" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("line")?
+        defer std.r#test.TempDir.close(move dir) ?? ()
+        let env = run_env(Options { env: .Some(["PATH=${std.sys.Env.var("PATH") ?? ""}", "$STATE_UPDATES_ENV=/x", "KEEP=1"]) }, "/runs/r")
+        let want: Vec<str> = ["PATH=${std.sys.Env.var("PATH") ?? ""}", "KEEP=1", "$CURRENT_RUN_DIR_ENV=/runs/r"]
+        assert env == want
+        let path = dir.path()
+        let ran = scope {
+            let t = fork { provide { UnitEnv(env) } { line_in_fork(path, env) } }
+            t.join_ok()
+        }
+        let real = std.sys.Fs.resolve(path)?
+        std.r#test.assert_eq("output", std.text.from_utf8_lossy(ran.1.view_of()), "$real 1 /runs/r\n")
+        assert ran.0.code == 3 && ran.0.err.is_empty()
+    }
+}
+
+/// run_line of a line that says where it runs, from a fork, as a unit's
+/// task runs it: what it gave and wrote.
+fn line_in_fork(dir: str, env: Vec<str>) -> (LineRan, Vec<u8>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, std.sys.Process, std.sys.Env } {
+    let out: Vec<u8> = []
+    let ran = run_line("echo $$(pwd -P) $$KEEP $$$CURRENT_RUN_DIR_ENV; exit 3", dir, env) { data => for b in data { out.push(b) } }
+    (ran, out)
+}
+
+// Two tests of Go's outside_test.go hold the secrets every kind shares;
+// the rest of that file goes with the outside session's batch.
+
+// A value given after the step started, as a token renewed mid-step, is
+// hidden from then on, and a variable's value stays hidden as the variable.
+test "secrets hide the values given while the step runs" {
+    let more = Map.new<str, str>()
+    more.insert("t0ken-1", "oauth.tracker.access_token")
+    more.insert("env-value", "oauth.tracker.client_secret")
+    let values = Map.new<str, str>()
+    values.insert("SECRET", "env-value")
+    let sec = new_secrets(values).and(more)
+    std.r#test.assert_eq("hidden", sec.hide("t0ken-1 t0ken-2 env-value"), "[oauth.tracker.access_token] t0ken-2 [env.SECRET]")
+    more.insert("t0ken-2", "oauth.tracker.access_token")
+    sec.grow(more)
+    std.r#test.assert_eq("after a renewal", sec.hide("t0ken-1 t0ken-2"), "[oauth.tracker.access_token] [oauth.tracker.access_token]")
+}
+
+// A secret written in two pieces and a last line with no line end are both
+// hidden once the writer is closed.
+test "hiding writer hides a secret split across writes" {
+    let values = Map.new<str, str>()
+    values.insert("T", "s3cret")
+    let w = hiding_writer(new_secrets(values).log_hide())
+    let b: Vec<u8> = []
+    for p in ["token s3", "cret\nand s3cret"] {
+        for x in w.write(std.bytes.of_str(p).view_of()) { b.push(x) }
+    }
+    std.r#test.assert_eq("before close", std.text.from_utf8_lossy(b.view_of()), "token [env.T]\n")
+    for x in w.close() { b.push(x) }
+    std.r#test.assert_eq("after close", std.text.from_utf8_lossy(b.view_of()), "token [env.T]\nand [env.T]")
+}

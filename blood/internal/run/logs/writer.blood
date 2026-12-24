@@ -1,0 +1,1224 @@
+namespace looprail.run.logs
+
+/// The most lines a log file holds before the next one starts.
+const FILE_LINES: u64 = 100_000
+/// The most bytes a log file holds before the next one starts.
+const FILE_BYTES: u64 = 10_485_760
+/// The size of a piece of a thought, a message or a failed output.
+const CHUNK_SIZE: u64 = 4096
+/// How long a thought or message waits for more text before a timed flush.
+const CHUNK_WAIT_NS: u64 = 2_000_000_000
+/// How much of a block's text stays in memory after a flush, until more
+/// text or the block's end, so that a secret split across two flushes is
+/// still whole when hide runs over it. A secret longer than this can show
+/// in part.
+const CHUNK_HOLD: u64 = 1024
+/// How much of a failed output is read at a time.
+const READ_SIZE: u64 = 32_768
+
+/// The producer folder of the run itself.
+pub const RUN_PRODUCER: str = "looprail"
+
+/// The producer folder of the records a run's operator writes once the run
+/// ended, such as an answer or a reflection. While the run goes, its
+/// operator's records are the run's own.
+pub const OPERATOR_PRODUCER: str = "operator"
+
+/// How a Log writes: Go's unexported options, which its tests set. The
+/// defaults are what Open gives.
+@derive(Copy)
+pub struct Options {
+    /// The most lines of a file.
+    pub lines: u64 = FILE_LINES
+    /// The most bytes of a file.
+    pub bytes: u64 = FILE_BYTES
+    /// The size of a piece of a block.
+    pub chunk: u64 = CHUNK_SIZE
+    /// How long a block waits before a timed flush, in nanoseconds.
+    pub wait_ns: u64 = CHUNK_WAIT_NS
+    /// How much of a block's text a flush holds back.
+    pub hold: u64 = CHUNK_HOLD
+}
+
+/// What a writer hides in every text and every string of data it writes:
+/// the run's own secrets, through exact, and with looks, text that looks
+/// like a secret, as redact.text hides it. Go takes any function; Blood
+/// stores none, so a hide is this value. The zero Hide hides nothing, as a
+/// nil function does.
+pub struct Hide {
+    /// The replacer of the run's own secrets, as redact.exact makes it.
+    pub exact: Option<looprail.redact.Replacer> = .None
+    /// Whether text that looks like a secret is hidden too.
+    pub looks: bool = false
+}
+
+/// Whether h hides anything.
+pub fn Hide.hides(h: Hide) -> bool {
+    h.exact.is_some() || h.looks
+}
+
+/// s with what h hides hidden.
+pub fn Hide.apply(h: Hide, s: str) -> str {
+    let out = match h.exact {
+        .Some(r) => r.replace(s),
+        .None => s.clone(),
+    }
+    if h.looks { looprail.redact.looks(out) } else { out }
+}
+
+/// A hide of the run's own secrets alone, through r.
+pub fn Hide.of(r: looprail.redact.Replacer) -> Hide {
+    Hide { exact: .Some(r.clone()) }
+}
+
+/// Which flush emit makes.
+@derive(Copy, std.Eq)
+priv enum Flush {
+    /// Whole pieces, once the text is long enough.
+    Size,
+    /// Everything but the held-back tail.
+    Time,
+    /// All of it.
+    End,
+}
+
+/// The text of one thought, message or failed output not yet written.
+priv struct Block {
+    owner: u64
+    base: Record
+    text: str
+    /// The bytes of a failed output after its last whole character, which
+    /// wait for the rest of it.
+    tail: Vec<u8>
+    lines: bool
+    armed: bool
+    due_ns: u64
+}
+
+/// One producer folder of the session.
+priv struct Producer {
+    name: str
+    dir: str
+    generation: u64
+    refs: u64
+    /// Whether a file is open: Go's p.f != nil. Blood opens the file for
+    /// each line and closes it again, so this marks only that num, lines
+    /// and size are known.
+    open: bool
+    num: i64
+    lines: u64
+    size: u64
+    block: Option<Block>
+}
+
+/// The hide of one writer, which its blocks are hidden with when they flush.
+priv struct HideSlot {
+    id: u64
+    hide: Hide
+}
+
+/// The logs of one run folder for one session. It owns seq and the session,
+/// and hands out a Writer per producer. It is the std.sync.Mutex<Log> that
+/// open makes, safe for use by many tasks, and the functions of this
+/// package lock it.
+pub struct Log {
+    priv dir: str
+    priv session: i64
+    priv cfg: Options
+    priv observing: bool
+    priv seen: Vec<Record>
+    priv seq: u64
+    priv last_ns: i64
+    priv producers: Vec<Producer>
+    priv hides: Vec<HideSlot>
+    priv err: Option<Error>
+    priv closed: bool
+    priv nil: bool
+    priv next_id: u64
+    priv next_generation: u64
+}
+
+/// Opens the logs of the run folder dir for writing as its next session:
+/// logs/0001 when logs/ is missing or empty, else the highest session plus
+/// one. seq carries on from the last record written before. With observe,
+/// the Log keeps each record after it is written, in seq order, for
+/// observed to take. release frees it.
+pub fn open(dir: str, observe: bool, opts: Options) -> std.sync.Mutex<Log> needs { std.sys.Fs } fails { Error } {
+    open_log(dir, observe, true, opts)?
+}
+
+/// Opens the logs of the run folder dir for writing into its latest
+/// session, logs/0001 when it has none, rather than starting the next, so a
+/// run that ended can take more records, such as its operator's after it,
+/// and still be continued as the session after. Only one Log may write a
+/// session at a time.
+pub fn reopen(dir: str, observe: bool, opts: Options) -> std.sync.Mutex<Log> needs { std.sys.Fs } fails { Error } {
+    open_log(dir, observe, false, opts)?
+}
+
+/// path made absolute and clean, as Go's filepath.Abs makes it. A relative
+/// path is joined to the folder the process runs in, its links resolved.
+fn absolute(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if path.starts_with("/") {
+        return std.path.normalize(path)
+    }
+    let cwd = try { std.sys.Fs.resolve(".")? } catch { e => fail io_error(e) }
+    std.path.normalize(std.path.join(cwd, path))
+}
+
+/// Opens the logs of dir: its next session with next, else its latest.
+priv fn open_log(dir: str, observe: bool, next: bool, cfg: Options) -> std.sync.Mutex<Log> needs { std.sys.Fs } fails { Error } {
+    let root = absolute(std.path.join(dir, "logs"))?
+    let sessions = numbered(root, "")?
+    let session: i64 = 1
+    if sessions.len() > 0 {
+        session = sessions[sessions.len() - 1]
+        if next {
+            session += 1
+        }
+    }
+    let seq: u64 = 0
+    let last_ns: i64 = 0
+    let i = sessions.len()
+    while i > 0 {
+        i -= 1
+        if newest_in_session(std.path.join(root, session_name(sessions[i])))? is .Some(r) {
+            seq = r.seq
+            last_ns = at_ns(r.at) ?? 0
+            break
+        }
+    }
+    let here = std.path.join(root, session_name(session))
+    try { std.sys.Fs.make_dir_all(here)? } catch { e => fail io_error(e) }
+    std.sync.Mutex.new(Log {
+        dir: here, session, cfg, observing: observe, seen: [], seq, last_ns, producers: [], hides: [],
+        err: .None, closed: false, nil: false, next_id: 1, next_generation: 1,
+    })
+}
+
+/// A Log of no run folder, which writes nothing: what Go's nil Log is. Its
+/// writers write nothing, its session is 0 and it closes with no error.
+pub fn none() -> std.sync.Mutex<Log> {
+    std.sync.Mutex.new(Log {
+        dir: "", session: 0, cfg: Options {}, observing: false, seen: [], seq: 0, last_ns: 0, producers: [], hides: [],
+        err: .None, closed: true, nil: true, next_id: 1, next_generation: 1,
+    })
+}
+
+/// Frees the Log once nothing writes to it. Close it first.
+pub fn release(move log: std.sync.Mutex<Log>) {
+    let _ = std.sync.Mutex.into_inner(move log)
+}
+
+/// Turns the keeping of each record written, which open's observe asks for,
+/// on or off. Turning it off drops the records kept and not taken.
+pub fn observe(log: std.sync.Mutex<Log>, on: bool) {
+    log.with { mut s =>
+        s.observing = on
+        if !on {
+            s.seen.clear()
+        }
+    }
+}
+
+/// The records written since the last call, in seq order, while observe is
+/// on. A Log that observes keeps them until they are taken.
+pub fn observed(log: std.sync.Mutex<Log>) -> Vec<Record> {
+    log.with { mut s => std.mem.take(mut s.seen) }
+}
+
+/// The session this Log writes: 1, 2, …
+pub fn session(log: std.sync.Mutex<Log>) -> i64 {
+    log.with { s => s.session }
+}
+
+/// A writer for the run itself, the looprail producer. hide runs over every
+/// text and every string of data it writes.
+pub fn run(log: std.sync.Mutex<Log>, hide: Hide) -> Writer needs { std.sys.Fs } {
+    writer(log, RUN_PRODUCER, hide, false, "", 0, .None)
+}
+
+/// A writer for the operator producer. hide is as for run.
+pub fn operator(log: std.sync.Mutex<Log>, hide: Hide) -> Writer needs { std.sys.Fs } {
+    writer(log, OPERATOR_PRODUCER, hide, false, "", 0, .None)
+}
+
+/// A writer for one step run, the producer <step>~<loop>, or
+/// <step>~<loop>~<item> for a for_each item. Its records carry the step,
+/// the loop and the item. hide is as for run.
+pub fn step(log: std.sync.Mutex<Log>, name: str, r#loop: i64, item: Option<i64>, hide: Hide) -> Writer needs { std.sys.Fs } {
+    writer(log, step_producer(name, r#loop, item), hide, true, name, r#loop, item)
+}
+
+/// The folder a writer step gives for the same step run keeps its records
+/// in, the Writer's dir, whether or not one was made yet. It is empty for
+/// none().
+pub fn step_dir(log: std.sync.Mutex<Log>, name: str, r#loop: i64, item: Option<i64>) -> str {
+    let dir = log.with { s => s.dir.clone() }
+    if dir == "" {
+        return ""
+    }
+    std.path.join(dir, step_producer(name, r#loop, item))
+}
+
+/// The producer folder of a step run: the step's name path-escaped, its
+/// loop and its item.
+fn step_producer(name: str, r#loop: i64, item: Option<i64>) -> str {
+    let out = "${looprail.gostd.path_escape(name)}~${r#loop}"
+    if item is .Some(i) {
+        out.push("~$i")
+    }
+    out
+}
+
+/// The index of the producer of that name in s, or None.
+priv fn producer_at(s: Log, name: str) -> Option<u64> {
+    for i in 0..s.producers.len() {
+        if s.producers[i].name == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// A writer of the producer name, made the first time the producer is
+/// taken in this session, its step fixed for a step writer.
+priv fn writer(log: std.sync.Mutex<Log>, name: str, hide: Hide, fixed: bool, step_name: str, r#loop: i64, item: Option<i64>) -> Writer needs { std.sys.Fs } {
+    if (log.with { s => s.nil }) {
+        return Writer.none()
+    }
+    let (id, generation, dir, session, log_dir) = log.with { mut s =>
+        let (generation, dir) = match producer_at(s, name) {
+            .Some(i) => {
+                s.producers[i].refs += 1
+                (s.producers[i].generation, s.producers[i].dir.clone())
+            },
+            .None => {
+                let dir = std.path.join(s.dir, name)
+                if (try std.sys.Fs.make_dir_all(dir)) is .Err(e) {
+                    fail_with(mut s, io_error(e))
+                }
+                let generation = s.next_generation
+                s.next_generation += 1
+                if !s.closed {
+                    s.producers.push(Producer { name: name.clone(), dir: dir.clone(), generation, refs: 1, open: false, num: 0, lines: 0, size: 0, block: .None })
+                }
+                (generation, dir)
+            },
+        }
+        let id = s.next_id
+        s.next_id += 1
+        if hide.hides() {
+            s.hides.push(HideSlot { id, hide: hide.clone() })
+        }
+        (id, generation, dir, s.session, s.dir.clone())
+    }
+    Writer {
+        me: Pen { nil: false, log_dir, id, producer: name.clone(), generation, dir, session, fixed, step: step_name.clone(), r#loop, item, hide: hide.clone(), closed: false },
+    }
+}
+
+/// Flushes every producer, closes their files, and fails with the first
+/// error any write met. Writes after close do nothing.
+pub fn close(log: std.sync.Mutex<Log>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let err = log.with { mut s =>
+        if !s.closed {
+            for i in 0..s.producers.len() {
+                end_block(mut s, i)
+                s.producers[i].open = false
+            }
+            s.closed = true
+        }
+        s.err.clone()
+    }
+    if err is .Some(e) {
+        fail e
+    }
+}
+
+/// Writes the text of each thought and message whose wait has passed since
+/// it last took text or flushed, but its held-back tail. Go's timer does
+/// this on its own; Blood starts no task that outlives its caller, so the
+/// run calls tick every so often, as often as it wants the text to show.
+pub fn tick(log: std.sync.Mutex<Log>) needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    log.with { mut s =>
+        if s.closed {
+            return
+        }
+        for i in 0..s.producers.len() {
+            let due = match s.producers[i].block {
+                .Some(b) => b.armed && now >= b.due_ns,
+                .None => false,
+            }
+            if !due {
+                continue
+            }
+            let .Some(b) = std.mem.take(mut s.producers[i].block) else { continue }
+            b.armed = false
+            emit(mut s, i, mut b, .Time)
+            if !b.text.is_empty() {
+                b.armed = true
+                b.due_ns = now + s.cfg.wait_ns
+            }
+            s.producers[i].block = .Some(b)
+        }
+    }
+}
+
+/// Keeps the first error of s.
+priv fn fail_with(mut s: Log, move e: Error) {
+    if s.err.is_none() {
+        s.err = .Some(e)
+    }
+}
+
+/// The wall clock now, in nanoseconds since 1970.
+priv fn wall_ns() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns
+}
+
+/// Numbers r, the next record of producer i, and writes it.
+priv fn append(mut s: Log, i: u64, move r: Record) needs { std.sys.Fs, std.sys.Clock } {
+    if s.closed {
+        return
+    }
+    s.seq += 1
+    let now = wall_ns()
+    if now < s.last_ns {
+        now = s.last_ns
+    }
+    s.last_ns = now
+    r.v = VERSION
+    r.seq = s.seq
+    r.at = std.time.format_rfc3339(std.time.Timestamp { ns: now })
+    r.session = s.session
+    let line = record_line(r)
+    line.push("\n")
+    let cfg = s.cfg
+    if write_line(mut s.producers[i], line, cfg) is .Some(e) {
+        fail_with(mut s, e)
+        return
+    }
+    if s.observing {
+        s.seen.push(r)
+    }
+}
+
+/// The JSON line of r. std.json writes data nested deeper than the 128
+/// levels it reads as null, so such data, which Go writes whole and Pen.data
+/// checked, takes the place of that null: data is the line's last key.
+priv fn record_line(r: Record) -> str {
+    let line = std.json.encode(r)
+    let tail = ",\"data\":null}"
+    if r.data == "null" || !line.ends_with(tail) {
+        return line
+    }
+    let out: str = line[0..line.len() - 5].clone()
+    out.push(r.data)
+    out.push("}")
+    out
+}
+
+/// Appends line to the producer's newest file, starting the next file once
+/// the newest holds its cap of lines or would pass its cap of bytes.
+priv fn write_line(mut p: Producer, line: str, cfg: Options) -> Option<Error> needs { std.sys.Fs } {
+    if p.open && p.lines > 0 && (p.lines >= cfg.lines || p.size + line.len() > cfg.bytes) {
+        p.num += 1
+        p.lines = 0
+        p.size = 0
+    }
+    if !p.open {
+        if open_producer(mut p) is .Some(e) {
+            return .Some(e)
+        }
+    }
+    let path = std.path.join(p.dir, file_name(p.num))
+    let wrote = try {
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(line).view_of())?
+    }
+    p.size += line.len()
+    p.lines += 1
+    match wrote {
+        .Ok(_) => .None,
+        .Err(e) => .Some(io_error(e)),
+    }
+}
+
+/// Finds the producer's newest file, carrying on with the one a closed
+/// writer of the same session left.
+priv fn open_producer(mut p: Producer) -> Option<Error> needs { std.sys.Fs } {
+    if p.num == 0 {
+        if (try std.sys.Fs.make_dir_all(p.dir)) is .Err(e) {
+            return .Some(io_error(e))
+        }
+        let listed = try numbered(p.dir, ".jsonl")
+        let nums = match listed {
+            .Ok(n) => n,
+            .Err(e) => return .Some(e),
+        }
+        p.num = 1
+        if nums.len() > 0 {
+            p.num = nums[nums.len() - 1]
+            let read = try std.sys.Fs.read(std.path.join(p.dir, file_name(p.num)))
+            let data = match read {
+                .Ok(d) => d,
+                .Err(e) => return .Some(io_error(e)),
+            }
+            p.size = data.len()
+            p.lines = 0
+            for b in data {
+                if b == '\n' {
+                    p.lines += 1
+                }
+            }
+        }
+    }
+    p.open = true
+    .None
+}
+
+/// Ends the block producer i holds, writing all of its text.
+priv fn end_block(mut s: Log, i: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(b) = std.mem.take(mut s.producers[i].block) else { return }
+    emit(mut s, i, mut b, .End)
+}
+
+/// s's hide of the writer id, or the zero Hide.
+priv fn hide_of(s: Log, id: u64) -> Hide {
+    for h in s.hides {
+        if h.id == id {
+            return h.hide.clone()
+        }
+    }
+    Hide {}
+}
+
+/// Writes the block's text that is ready: whole pieces for a size flush,
+/// everything but the held-back tail for a timed one, and all of it at the
+/// end.
+priv fn emit(mut s: Log, i: u64, mut b: Block, mode: Flush) needs { std.sys.Fs, std.sys.Clock } {
+    let hold = if mode == .End { 0 } else { s.cfg.hold }
+    let chunk = s.cfg.chunk
+    if mode == .Size && b.text.len() < chunk + hold {
+        return
+    }
+    let hide = hide_of(s, b.owner)
+    let text = if hide.hides() && !b.text.is_empty() { hide.apply(b.text) } else { std.mem.take(mut b.text) }
+    let from: u64 = 0
+    loop {
+        let left = text.len() - from
+        if left <= hold || (mode == .Size && left - hold < chunk) {
+            break
+        }
+        let rest: view str = text[from..]
+        let n = cut(rest, std.num.min(left - hold, chunk), b.lines)
+        if b.base.block == "" {
+            b.base.block = "${s.seq + 1}"
+        }
+        let r = b.base.clone()
+        r.text = rest[0..n].clone()
+        append(mut s, i, move r)
+        from += n
+    }
+    b.text = text[from..].clone()
+}
+
+/// Where a piece of at most n bytes of text ends: after its last line for
+/// lines, else on a character boundary.
+fn cut(text: str, n: u64, lines: bool) -> u64 {
+    if n >= text.len() {
+        return text.len()
+    }
+    if lines {
+        let i = n
+        while i > 0 {
+            if text.byte(i - 1) == '\n' {
+                return i
+            }
+            i -= 1
+        }
+    }
+    let i = n
+    while i > 0 {
+        if text.is_char_boundary(i) {
+            return i
+        }
+        i -= 1
+    }
+    n
+}
+
+/// Writes the records of one producer. Its methods that write take the Log
+/// it came from, which a Go Writer holds a pointer to: Blood 0.0.20 builds
+/// no Vec of a struct that holds a view, so a Writer holds none, and a Log
+/// it did not come from takes nothing from it. Every method is safe on
+/// Writer.none(), and does nothing. A writer belongs to one task at a time.
+pub struct Writer {
+    priv me: Pen
+}
+
+/// What a writer is: what the functions that hold the Log's lock read of
+/// it.
+priv struct Pen {
+    nil: bool
+    log_dir: str
+    id: u64
+    producer: str
+    generation: u64
+    dir: str
+    session: i64
+    fixed: bool
+    step: str
+    r#loop: i64
+    item: Option<i64>
+    hide: Hide
+    closed: bool
+}
+
+/// A writer that writes nothing: what Go's nil Writer is.
+pub fn Writer.none() -> Writer {
+    Writer { me: Pen { nil: true, log_dir: "", id: 0, producer: "", generation: 0, dir: "", session: 0, fixed: false, step: "", r#loop: 0, item: .None, hide: Hide {}, closed: true } }
+}
+
+/// A record before the Log numbers it. data is the JSON of one of the *Data
+/// types, as std.json.encode writes it, or "" for none. A step writer
+/// ignores step, loop and item and writes its own.
+pub struct Entry {
+    /// Who the record comes from.
+    pub source: str = ""
+    /// What the record is.
+    pub kind: str = ""
+    /// The step, for the run writer.
+    pub step: str = ""
+    /// The step's loop, for the run writer.
+    pub r#loop: i64 = 0
+    /// The for_each item, for the run writer.
+    pub item: Option<i64> = .None
+    /// The block the record belongs to, such as a call's.
+    pub block: str = ""
+    /// The readable line.
+    pub text: str = ""
+    /// The extra fields, as JSON, or "".
+    pub data: str = ""
+}
+
+/// The absolute path of the writer's producer folder.
+pub fn Writer.dir(w: Writer) -> str {
+    w.me.dir.clone()
+}
+
+/// The session of the Log the writer writes to, 0 for Writer.none().
+pub fn Writer.session(w: Writer) -> i64 {
+    w.me.session
+}
+
+/// Whether the writer may write: it is open and so is its Log.
+priv fn Pen.live(p: Pen, s: Log) -> bool {
+    !p.nil && !p.closed && !s.closed && s.dir == p.log_dir
+}
+
+/// Writes one record. It ends the block a thought or message started.
+pub fn Writer.write(w: Writer, log: std.sync.Mutex<Log>, e: Entry) needs { std.sys.Fs, std.sys.Clock } {
+    if w.me.nil {
+        return
+    }
+    let (r, bad) = w.me.base(e)
+    r.text = w.me.hide_text(e.text)
+    let _ = write_in(log, w.me, r, bad, false)
+}
+
+/// Writes one record and returns its block: a new one, its seq, with open,
+/// else the block it has. It is "" when nothing was written.
+priv fn write_in(log: std.sync.Mutex<Log>, me: Pen, r: Record, bad: Option<Error>, open: bool) -> str needs { std.sys.Fs, std.sys.Clock } {
+    log.with { mut s => write_locked(mut s, me, r, bad, open) }
+}
+
+/// write_in with the Log's lock held.
+priv fn write_locked(mut s: Log, me: Pen, r: Record, bad: Option<Error>, open: bool) -> str needs { std.sys.Fs, std.sys.Clock } {
+    if bad is .Some(err) {
+        fail_with(mut s, err.clone())
+    }
+    if !me.live(s) {
+        return ""
+    }
+    let .Some(i) = producer_at(s, me.producer) else { return "" }
+    end_block(mut s, i)
+    let out = r.clone()
+    if open {
+        out.block = "${s.seq + 1}"
+    }
+    let block = out.block.clone()
+    append(mut s, i, move out)
+    block
+}
+
+/// Writes a record that opens a block, such as a call, and returns the
+/// block, for the records that close it, as a result does. The block is the
+/// record's seq, as for a thought. It is "" when nothing was written.
+pub fn Writer.start(w: Writer, log: std.sync.Mutex<Log>, e: Entry) -> str needs { std.sys.Fs, std.sys.Clock } {
+    if w.me.nil {
+        return ""
+    }
+    let (r, bad) = w.me.base(e)
+    r.text = w.me.hide_text(e.text)
+    write_in(log, w.me, r, bad, true)
+}
+
+/// The record the writer writes for e, its text and data hidden, with no
+/// seq or time: what a live view shows of e. Writer.none() hides nothing.
+pub fn Writer.record(w: Writer, e: Entry) -> Record {
+    if w.me.nil {
+        let r = Record { source: e.source.clone(), kind: e.kind.clone(), step: e.step.clone(), r#loop: e.r#loop, item: e.item, text: e.text.clone() }
+        if e.data != "" && e.data != "null" && valid_json(e.data) {
+            r.data = e.data.clone()
+        }
+        return r
+    }
+    let (r, _) = w.me.base(e)
+    r.text = w.me.hide_text(e.text)
+    r
+}
+
+/// Sets what the writer hides in every text and every string of data it
+/// writes from now on, in place of the one it was made with, and in the
+/// text of its block that is not written yet. The zero Hide hides nothing.
+pub fn Writer.hide(mut w: Writer, log: std.sync.Mutex<Log>, hide: Hide) {
+    w.me.hide = hide.clone()
+    if w.me.nil {
+        return
+    }
+    set_hide_in(log, w.me.id, hide)
+}
+
+/// Keeps hide as the hide of the writer id's blocks.
+priv fn set_hide_in(log: std.sync.Mutex<Log>, id: u64, hide: Hide) {
+    log.with { mut s => set_hide_locked(mut s, id, hide) }
+}
+
+/// set_hide_in with the Log's lock held. The zero Hide forgets the writer's.
+priv fn set_hide_locked(mut s: Log, id: u64, hide: Hide) {
+    let j = s.hides.len()
+    while j > 0 {
+        j -= 1
+        if s.hides[j].id == id {
+            let _ = (try s.hides.remove(j)).is_ok()
+        }
+    }
+    if hide.hides() {
+        s.hides.push(HideSlot { id, hide: hide.clone() })
+    }
+}
+
+/// Writes a line of the harness's own output.
+pub fn Writer.stderr(w: Writer, log: std.sync.Mutex<Log>, line: str) needs { std.sys.Fs, std.sys.Clock } {
+    w.write(log, Entry { source: SOURCE_HARNESS, kind: KIND_STDERR, text: line.clone() })
+}
+
+/// Adds a piece of an agent's thinking to the thought it is writing. The
+/// thought is written a record every few KiB, every few seconds as tick
+/// finds, and whole when another kind of record is written on the producer
+/// or the writer closes. Its records share a block.
+pub fn Writer.thought(w: Writer, log: std.sync.Mutex<Log>, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    w.chunk(log, KIND_THOUGHT, text)
+}
+
+/// Adds a piece of an agent's message, as thought does.
+pub fn Writer.message(w: Writer, log: std.sync.Mutex<Log>, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    w.chunk(log, KIND_MESSAGE, text)
+}
+
+/// Adds text to the writer's block of kind, as thought and message do.
+priv fn Writer.chunk(w: Writer, log: std.sync.Mutex<Log>, kind: str, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    if text == "" {
+        return
+    }
+    if w.me.nil {
+        return
+    }
+    let (base, _) = w.me.base(Entry { source: SOURCE_AGENT, kind: kind.clone() })
+    chunk_in(log, w.me, base, text, std.sys.Clock.now())
+}
+
+/// Adds text to the block of me, as chunk does, at the instant now.
+priv fn chunk_in(log: std.sync.Mutex<Log>, me: Pen, base: Record, text: str, now: u64) needs { std.sys.Fs, std.sys.Clock } {
+    log.with { mut s => chunk_locked(mut s, me, base, text, now) }
+}
+
+/// chunk_in with the Log's lock held.
+priv fn chunk_locked(mut s: Log, me: Pen, base: Record, text: str, now: u64) needs { std.sys.Fs, std.sys.Clock } {
+    if !me.live(s) {
+        return
+    }
+    let .Some(i) = producer_at(s, me.producer) else { return }
+    let other = match s.producers[i].block {
+        .Some(b) => b.owner != me.id || b.base.kind != base.kind,
+        .None => false,
+    }
+    if other {
+        end_block(mut s, i)
+    }
+    let b = match std.mem.take(mut s.producers[i].block) {
+        .Some(b) => b,
+        .None => Block { owner: me.id, base: base.clone(), text: "", tail: [], lines: false, armed: false, due_ns: 0 },
+    }
+    if b.armed && now >= b.due_ns {
+        // Its wait passed with no tick: flush it as Go's timer would have,
+        // before the new text.
+        b.armed = false
+        emit(mut s, i, mut b, .Time)
+    }
+    b.text.push(text)
+    emit(mut s, i, mut b, .Size)
+    if !b.armed && !b.text.is_empty() {
+        b.armed = true
+        b.due_ns = now + s.cfg.wait_ns
+    }
+    s.producers[i].block = .Some(b)
+}
+
+/// The length of the bytes at the end of data that start a character they
+/// do not finish, which wait for the rest of it.
+priv fn unfinished(data: [u8]) -> u64 {
+    let n = data.len()
+    let back: u64 = 1
+    while back <= 3 && back <= n {
+        let b = data[n - back]
+        if b < 0x80 {
+            return 0
+        }
+        if b >= 0xC0 {
+            let want: u64 = if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else { 2 }
+            return if want > back { back } else { 0 }
+        }
+        back += 1
+    }
+    0
+}
+
+/// Adds bytes of a failed output to b: whole characters to its text, each
+/// part that is no character as U+FFFD, and at the end its unfinished tail
+/// too.
+priv fn add_output(mut b: Block, data: [u8], end: bool) {
+    let all: Vec<u8> = std.mem.take(mut b.tail)
+    for x in data {
+        all.push(x)
+    }
+    let keep = if end { 0 } else { unfinished(all.view_of()) }
+    let whole = all.len() - keep
+    b.text.push(std.text.from_utf8_lossy(all.view_of()[0..whole]))
+    for k in whole..all.len() {
+        b.tail.push(all[k])
+    }
+}
+
+/// The block of a failed output by the writer me, for the entry e.
+priv fn output_block(me: Pen, e: Entry) -> (Block, Option<Error>) {
+    let o = e.clone()
+    o.kind = KIND_OUTPUT
+    let (base, bad) = me.base(o)
+    (Block { owner: me.id, base, text: "", tail: [], lines: true, armed: false, due_ns: 0 }, bad)
+}
+
+/// Writes the whole of data, the output of a failed call, as output records
+/// sharing one block, split on line ends into pieces of a few KiB. e gives
+/// the source, the data and, for the run writer, the step. It takes data a
+/// piece at a time, as Go reads its reader.
+pub fn Writer.output(w: Writer, log: std.sync.Mutex<Log>, e: Entry, data: [u8]) needs { std.sys.Fs, std.sys.Clock } {
+    if w.me.nil {
+        return
+    }
+    let (b, bad) = output_block(w.me, e)
+    let at: u64 = 0
+    loop {
+        let to = std.num.min(at + READ_SIZE, data.len())
+        let end = at >= data.len()
+        b = output_in(log, w.me, b, bad, data[at..to], end)
+        bad = .None
+        if end {
+            break
+        }
+        at = to
+    }
+}
+
+/// The error of a failed output's file.
+priv fn output_error(x: std.sys.IoError) -> Error {
+    .Io { text: "logs: output: ${std.text.show(x)}" }
+}
+
+/// Writes the whole file at path as output does, reading it a piece at a
+/// time.
+pub fn Writer.output_file(w: Writer, log: std.sync.Mutex<Log>, e: Entry, path: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if w.me.nil {
+        return
+    }
+    let opened = try std.sys.Fs.open(path, .Read)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(x) => fail output_error(x),
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let (b, bad) = output_block(w.me, e)
+    let at: u64 = 0
+    let buf = std.bytes.Bytes.with_capacity(READ_SIZE)
+    loop {
+        buf.clear()
+        let got = try std.sys.Fs.read_at(fd, at, READ_SIZE, mut buf)
+        let n: u64 = match got {
+            .Ok(k) => k,
+            .Err(_) => 0,
+        }
+        let end = n == 0
+        b = output_in(log, w.me, b, bad, buf.view_of(), end)
+        bad = .None
+        if got is .Err(x) {
+            fail output_error(x)
+        }
+        if end {
+            break
+        }
+        at += n
+    }
+}
+
+/// Adds a piece of a failed output to b, with the Log's lock held, and
+/// gives b back as it now stands.
+priv fn output_in(log: std.sync.Mutex<Log>, me: Pen, b: Block, bad: Option<Error>, data: [u8], end: bool) -> Block needs { std.sys.Fs, std.sys.Clock } {
+    log.with { mut s => output_locked(mut s, me, b, bad, data, end) }
+}
+
+/// Adds data, a piece of a failed output, to its block b, after the block
+/// the producer holds ends, and writes what is ready of it: all of it at
+/// the end. It keeps bad, the error of the output's data, first. It gives a
+/// copy of b back, as it now stands.
+priv fn output_locked(mut s: Log, me: Pen, b: Block, bad: Option<Error>, data: [u8], end: bool) -> Block needs { std.sys.Fs, std.sys.Clock } {
+    let out = b.clone()
+    if bad is .Some(err) {
+        fail_with(mut s, err.clone())
+    }
+    if !me.live(s) {
+        return out
+    }
+    let .Some(i) = producer_at(s, me.producer) else { return out }
+    end_block(mut s, i)
+    add_output(mut out, data, end)
+    emit(mut s, i, mut out, if end { .End } else { .Size })
+    out
+}
+
+/// Writes what the writer still holds. Another writer of the same producer
+/// carries on.
+pub fn Writer.close(mut w: Writer, log: std.sync.Mutex<Log>) needs { std.sys.Fs, std.sys.Clock } {
+    if w.me.closed {
+        return
+    }
+    w.me.closed = true
+    if w.me.nil {
+        return
+    }
+    close_in(log, w.me)
+}
+
+/// Closes the writer me in the Log.
+priv fn close_in(log: std.sync.Mutex<Log>, me: Pen) needs { std.sys.Fs, std.sys.Clock } {
+    log.with { mut s => close_locked(mut s, me) }
+}
+
+/// close_in with the Log's lock held: it ends the writer's block and lets
+/// go of its producer.
+priv fn close_locked(mut s: Log, me: Pen) needs { std.sys.Fs, std.sys.Clock } {
+    if producer_at(s, me.producer) is .Some(i) {
+        if s.producers[i].generation == me.generation {
+            let mine = match s.producers[i].block {
+                .Some(b) => b.owner == me.id,
+                .None => false,
+            }
+            if mine {
+                end_block(mut s, i)
+            }
+            s.producers[i].refs -= 1
+            if s.producers[i].refs == 0 {
+                let _ = (try s.producers.remove(i)).is_ok()
+            }
+        }
+    }
+    set_hide_locked(mut s, me.id, Hide {})
+}
+
+/// The record e makes, its step fixed for a step writer and its data hidden,
+/// and the error of data that is not JSON, which the Log keeps.
+priv fn Pen.base(me: Pen, e: Entry) -> (Record, Option<Error>) {
+    let r = Record { source: e.source.clone(), kind: e.kind.clone(), step: e.step.clone(), r#loop: e.r#loop, item: e.item, block: e.block.clone() }
+    if me.fixed {
+        r.step = me.step.clone()
+        r.r#loop = me.r#loop
+        r.item = me.item
+    }
+    let (data, bad) = me.data(e.data)
+    r.data = data
+    (r, bad)
+}
+
+/// s as the writer would write it, its secrets hidden: for text a caller
+/// must change after hiding, such as an error it cuts. Writer.none() hides
+/// nothing.
+pub fn Writer.hide_text(w: Writer, s: str) -> str {
+    w.me.hide_text(s)
+}
+
+/// s with the writer's hide run over it.
+priv fn Pen.hide_text(me: Pen, s: str) -> str {
+    if !me.hide.hides() || s == "" {
+        return s.clone()
+    }
+    me.hide.apply(s)
+}
+
+/// The data a record holds for raw, the JSON of an entry's data: null for
+/// none, and with the writer's hide, each string in it, keys too, hidden.
+/// Text that is not JSON is the error Go's json.Marshal would fail with.
+priv fn Pen.data(me: Pen, raw: str) -> (str, Option<Error>) {
+    if raw == "" || raw == "null" {
+        return ("null", .None)
+    }
+    if !valid_json(raw) {
+        return ("null", .Some(.Io { text: "logs: data is not JSON" }))
+    }
+    if !me.hide.hides() {
+        return (raw.clone(), .None)
+    }
+    (hide_strings(me.hide, raw), .None)
+}
+
+/// Whether text is one JSON value, of any depth, as Go's json.Marshal takes
+/// it: std.json's parse stops at 128 levels, so value_end reads one deeper.
+priv fn valid_json(text: str) -> bool {
+    if (try std.json.Doc.parse(text)).is_ok() {
+        return true
+    }
+    let bytes = std.bytes.of_str(text)
+    let b = bytes.view_of()
+    match value_end(b, std.json.skip_ws(b, 0), GO_DEPTH) {
+        .Some(end) => std.json.skip_ws(b, end) == b.len(),
+        .None => false,
+    }
+}
+
+/// The JSON text raw with hide run over each of its strings, keys too. A
+/// string hide leaves alone keeps its bytes. It walks the text, so a value
+/// of any depth takes no stack.
+fn hide_strings(hide: Hide, raw: str) -> str {
+    let out: str = ""
+    let last: u64 = 0
+    let at: u64 = 0
+    while at < raw.len() {
+        if raw.byte(at) != '"' {
+            at += 1
+            continue
+        }
+        let end = at + 1
+        while end < raw.len() && raw.byte(end) != '"' {
+            end += if raw.byte(end) == '\\' { 2 } else { 1 }
+        }
+        end += 1
+        let token: view str = raw[at..end]
+        if (try std.json.decode<str>(token)) is .Ok(s) {
+            let h = hide.apply(s)
+            if h != s {
+                out.push(raw[last..at])
+                out.push(std.json.encode(h))
+                last = end
+            }
+        }
+        at = end
+    }
+    out.push(raw[last..])
+    out
+}
+
+/// A session's folder name: 0001.
+fn session_name(n: i64) -> str {
+    pad(n, 4)
+}
+
+/// A log file's name: 000001.jsonl.
+fn file_name(n: i64) -> str {
+    "${pad(n, 6)}.jsonl"
+}
+
+/// n in decimal, padded with zeros to width digits, as Go's %0Nd writes it.
+priv fn pad(n: i64, width: u64) -> str {
+    let digits = "$n"
+    let out: str = ""
+    let k = digits.len()
+    while k < width {
+        out.push("0")
+        k += 1
+    }
+    out.push(digits)
+    out
+}
+
+/// The names of dir's entries, sorted, as Go's os.ReadDir lists them, with
+/// whether each is a folder. A missing dir has none when missing is true.
+fn list_dir(dir: str) -> Vec<(str, bool)> needs { std.sys.Fs } fails { Error } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        e => {
+            if e.kind == .NotFound || e.kind == .Invalid {
+                return []
+            }
+            fail io_error(e)
+        },
+    }
+    let out: Vec<(str, bool)> = []
+    for e in entries {
+        out.push((e.name.clone(), e.kind == .Dir))
+    }
+    out.sort_by { (a: (str, bool), b: (str, bool)) -> std.Ordering => a.0.cmp(b.0) }
+    out
+}
+
+/// The numbers of dir's entries named <digits><ext>, lowest first: folders
+/// for no ext, files for one. A missing dir has none.
+fn numbered(dir: str, ext: str) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
+    let nums: Vec<i64> = []
+    for (name, is_dir) in move list_dir(dir)? {
+        if !name.ends_with(ext) || is_dir != (ext == "") {
+            continue
+        }
+        let digits: view str = name[0..name.len() - ext.len()]
+        if digits.is_empty() {
+            continue
+        }
+        let all = for k in 0..digits.len() {
+            if !std.text.is_ascii_digit(digits.byte(k)) {
+                break false
+            }
+        } else {
+            true
+        }
+        if !all {
+            continue
+        }
+        let n: Option<i64> = try std.num.parse_i64(digits.to_owned())
+        if n is .Some(v) {
+            nums.push(v)
+        }
+    }
+    nums.sort()
+    nums
+}
+
+/// The record with the highest seq in a session folder, or None.
+priv fn newest_in_session(dir: str) -> Option<Record> needs { std.sys.Fs } fails { Error } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { e => fail io_error(e) }
+    let names: Vec<str> = []
+    for e in entries {
+        if e.kind == .Dir {
+            names.push(e.name.clone())
+        }
+    }
+    names.sort()
+    let best: Option<Record> = .None
+    for name in names {
+        if newest_in_producer(std.path.join(dir, name))? is .Some(r) {
+            let better = match best {
+                .Some(b) => r.seq > b.seq,
+                .None => true,
+            }
+            if better {
+                best = .Some(r)
+            }
+        }
+    }
+    best
+}
+
+/// The record with the highest seq in a producer folder: the last record
+/// of its newest file that holds one.
+priv fn newest_in_producer(dir: str) -> Option<Record> needs { std.sys.Fs } fails { Error } {
+    let nums = numbered(dir, ".jsonl")?
+    let i = nums.len()
+    while i > 0 {
+        i -= 1
+        if last_record(std.path.join(dir, file_name(nums[i])))? is .Some(r) {
+            return .Some(r)
+        }
+    }
+    .None
+}
+
+/// len bytes of fd from at, fewer at its end.
+fn read_range(fd: std.os.Fd, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let into = std.bytes.Bytes.with_capacity(len)
+    let got: u64 = 0
+    while got < len {
+        let n = std.sys.Fs.read_at(fd, at + got, len - got, mut into)?
+        if n == 0 {
+            break
+        }
+        got += n
+    }
+    std.bytes.Bytes.into_vec(move into)
+}
+
+/// The last line of a file that decodes as a record. It reads the file from
+/// its end, a growing window at a time.
+priv fn last_record(path: str) -> Option<Record> needs { std.sys.Fs } fails { Error } {
+    let found = try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.size(fd)?
+        let window: u64 = 65_536
+        loop {
+            let start = if size > window { size - window } else { 0 }
+            let buf = read_range(fd, start, size - start)?
+            let lines = split_lines(buf.view_of())
+            let first: u64 = if start > 0 { 1 } else { 0 }
+            let k = lines.len()
+            let hit: Option<Record> = .None
+            while k > first {
+                k -= 1
+                let (a, b) = lines[k]
+                if decode(buf.view_of()[a..b]) is .Some(r) {
+                    hit = .Some(r)
+                    break
+                }
+            }
+            if hit.is_some() || start == 0 {
+                break hit
+            }
+            window *= 2
+        }
+    } catch { e => fail io_error(e) }
+    found
+}
+
+/// The spans of buf between its newlines, as Go's bytes.Split on '\n' cuts
+/// it: one more than the newlines.
+fn split_lines(buf: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for k in 0..buf.len() {
+        if buf[k] == '\n' {
+            out.push((from, k))
+            from = k + 1
+        }
+    }
+    out.push((from, buf.len()))
+    out
+}
+
+/// s with each %XX read back, as Go's url.PathUnescape reads it, by
+/// std.enc, or None where Go fails: a % without two hex digits after it.
+/// Bytes that make no character read as U+FFFD.
+fn path_unescape(s: str) -> Option<str> {
+    let got = try std.enc.percent_decode_bytes(std.bytes.of_str(s).view_of())
+    match got {
+        .Ok(raw) => .Some(std.text.from_utf8_lossy(raw.view_of())),
+        .Err(_) => .None,
+    }
+}

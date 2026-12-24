@@ -1,0 +1,306 @@
+namespace looprail.front.model
+
+/// The operator at work.
+pub const OPERATOR_RUNNING: str = "running"
+/// The operator that failed.
+pub const OPERATOR_FAILED: str = "failed"
+/// The operator that looked back at the run.
+pub const OPERATOR_REFLECTED: str = "reflected"
+
+/// The kinds of operator event the model reads beyond keeping them.
+priv const OPERATOR_STARTED: str = "started"
+priv const OPERATOR_NOTE: str = "note"
+priv const OPERATOR_TITLE: str = "title"
+priv const OPERATOR_REFLECT: str = "reflect"
+priv const OPERATOR_FAILED_KIND: str = "failed"
+priv const OPERATOR_STATUS: str = "status"
+priv const OPERATOR_REPORT: str = "report"
+
+/// The run's operator, as its events tell it.
+pub struct Operator {
+    /// running, failed or reflected.
+    pub state: str = OPERATOR_RUNNING
+    /// Why it failed.
+    pub error: str = ""
+    /// Its latest note on the run itself, cut as the event cut it; a step's
+    /// latest is on the step.
+    pub note: str = ""
+    /// Its latest operator events, notes included, oldest first, each with
+    /// its text cut.
+    pub events: Vec<looprail.protocol.events.Operator> = []
+    /// The turns it takes now, oldest first. A turn's lines are in its dir.
+    pub running: Vec<looprail.protocol.events.Turn> = []
+    /// The turns that wait for it.
+    pub queue: Vec<looprail.protocol.events.Turn> = []
+    /// The turns that ended or left the queue, oldest first, one per turn
+    /// folder.
+    pub turns: Vec<looprail.protocol.events.Turn> = []
+    /// Its latest status update, None before the first, as the status event
+    /// came.
+    pub status: Option<looprail.protocol.events.Operator> = .None
+    /// The earlier status updates, oldest first, at most KEPT_STATUSES.
+    pub statuses: Vec<looprail.protocol.events.Operator> = []
+    /// Every status update that came, status included and those statuses
+    /// keeps no more, so the n-th update of the run is the n-th on every
+    /// front that follows it.
+    pub posted: i64 = 0
+    /// Its latest progress report, None before the first: a later report
+    /// replaces an earlier one.
+    pub report: Option<looprail.protocol.events.Operator> = .None
+}
+
+/// An operator that the events have just named.
+fn new_operator() -> Operator {
+    Operator { state: OPERATOR_RUNNING }
+}
+
+/// The run's operator, taken out of the run to change, made on first use.
+/// The caller puts it back.
+fn Run.take_operator(mut m: Run) -> Operator {
+    std.mem.take(mut m.operator) ?? new_operator()
+}
+
+/// Drops the first elements of v, so at most keep stay.
+fn keep_last<T: std.Clone>(mut v: Vec<T>, keep: u64) {
+    if v.len() > keep {
+        v = v.slice(v.len() - keep, v.len())
+    }
+}
+
+/// Takes an operator event.
+fn Run.operator_event(mut m: Run, ev: looprail.protocol.events.Operator, mut c: Change) {
+    let op = m.take_operator()
+    op.events.push(ev.clone())
+    keep_last(mut op.events, KEPT_OPERATOR_EVENTS)
+    c.operator = true
+    if ev.kind == OPERATOR_STARTED {
+        op.state = OPERATOR_RUNNING
+        op.error = ""
+    } else if ev.kind == OPERATOR_FAILED_KIND {
+        op.state = OPERATOR_FAILED
+        op.error = ev.text.clone()
+    } else if ev.kind == OPERATOR_REFLECT {
+        op.state = OPERATOR_REFLECTED
+    } else if ev.kind == OPERATOR_STATUS {
+        if op.status is .Some(s) {
+            op.statuses.push(s.clone())
+            keep_last(mut op.statuses, KEPT_STATUSES)
+        }
+        op.status = .Some(ev.clone())
+        op.posted += 1
+    } else if ev.kind == OPERATOR_REPORT {
+        if ev.report != "" {
+            op.report = .Some(ev.clone())
+        }
+    } else if ev.kind == OPERATOR_TITLE {
+        m.operator = .Some(op)
+        if ev.step != "" {
+            m.operator_item_title(ev, mut c)
+            return
+        }
+        // A run that sends run events sends the title on one first, and a
+        // person's title stands over the operator's.
+        if m.title != ev.text && m.title_by != looprail.protocol.events.TITLE_BY_PERSON {
+            m.title = ev.text.clone()
+            m.title_by = looprail.protocol.events.TITLE_BY_OPERATOR
+            c.run = true
+        }
+        return
+    } else if ev.kind == OPERATOR_NOTE {
+        if ev.step == "" {
+            op.note = ev.text.clone()
+            m.operator = .Some(op)
+            return
+        }
+        m.operator = .Some(op)
+        let r = m.named(ev.step)
+        let name = m.at(r).name.clone()
+        match r {
+            .Steps { i } => m.steps[i].noted(ev),
+            .Earlier { i } => m.earlier[i].noted(ev),
+        }
+        c.step(name)
+        return
+    }
+    m.operator = .Some(op)
+}
+
+/// Takes the operator's note ev on the step.
+priv fn Step.noted(mut s: Step, ev: looprail.protocol.events.Operator) {
+    s.note = ev.text.clone()
+    s.note_after = settled(s.status)
+    s.note_plain = ev.plain ?? false
+}
+
+/// Takes the operator's work.
+fn Run.operator_work(mut m: Run, ev: looprail.protocol.events.OperatorWork, mut c: Change) {
+    let op = m.take_operator()
+    op.running = ev.running.clone()
+    op.queue = ev.queue.clone()
+    // An older runner, or a replay, names one running turn as current.
+    if op.running.is_empty() {
+        if ev.current is .Some(t) {
+            op.running = [t.clone()]
+        }
+    }
+    m.operator = .Some(op)
+    c.operator = true
+}
+
+/// Keeps a turn that ended in place of an earlier one of its folder, as a
+/// continued run sends again the turns its folder holds.
+fn Run.operator_turn(mut m: Run, ev: looprail.protocol.events.OperatorTurn, mut c: Change) {
+    let op = m.take_operator()
+    let t = ev.turn
+    if t.dir != "" {
+        op.turns.retain { x => x.dir != t.dir }
+    }
+    op.turns.push(t.clone())
+    keep_last(mut op.turns, KEPT_TURNS)
+    m.operator = .Some(op)
+    c.operator = true
+}
+
+/// What every front says in place of an estimate once the run ended: a run
+/// that ended does no more work, whatever its latest status update
+/// estimated.
+pub const ESTIMATE_ENDED: str = "finished"
+
+/// The estimate of a status update at now: None when it has none, once the
+/// run ended, as ended says, and once its latest end passed, since it then
+/// no longer says when the work ends, and a status turn that runs out or
+/// fails posts no newer one. Every front treats an estimate that ran out as
+/// it treats none. A run ended once it records its exit code.
+pub fn live_eta(eta: Option<looprail.protocol.events.ETA>, ended: bool, now: std.time.Timestamp) -> Option<looprail.protocol.events.ETA> {
+    let .Some(e) = eta else { return .None }
+    if ended || !now_before(now, e.to) {
+        return .None
+    }
+    .Some(e.clone())
+}
+
+/// The estimate of a status update in words, relative to now, so every
+/// front says it the same way: "about 12 to 20 min more", "about 2 to 3.5 h
+/// more", "up to 20 min more" once its earliest time passed, ESTIMATE_ENDED
+/// once the run ended, as ended says, and "unknown" with no estimate or
+/// once its latest time passed, as live_eta says.
+pub fn eta_words(status: looprail.protocol.events.Operator, ended: bool, now: std.time.Timestamp) -> str {
+    if ended {
+        return ESTIMATE_ENDED
+    }
+    let .Some(eta) = live_eta(status.eta, false, now) else { return "unknown" }
+    let from = sub_time(eta.from, now)
+    let to = sub_time(eta.to, now)
+    if from < MINUTE {
+        return "up to ${duration(to)} more"
+    }
+    let lo = duration(from)
+    let hi = duration(to)
+    if lo == hi {
+        return "about $hi more"
+    }
+    // One unit is said once: 12 to 20 min, not 12 min to 20 min.
+    let space = try lo.find(" ")
+    if space is .Ok(i) {
+        let unit: view str = lo[i + 1..]
+        if hi.ends_with(" $unit") {
+            lo = lo[0..i].clone()
+        }
+    }
+    "about $lo to $hi more"
+}
+
+/// Who made a status update's estimate, so every front says it the same
+/// way: "operator's own", "computed" for looprail's, or nothing for an
+/// update that does not say.
+pub fn eta_source(eta: Option<looprail.protocol.events.ETA>) -> str {
+    let .Some(e) = eta else { return "" }
+    if e.source == looprail.protocol.events.ETA_OPERATOR {
+        return "operator's own"
+    }
+    if e.source == looprail.protocol.events.ETA_COMPUTED {
+        return "computed"
+    }
+    ""
+}
+
+/// d, in nanoseconds, in whole minutes up to two hours, rounded up, and in
+/// hours to the half hour beyond, as Go's float arithmetic gives them.
+priv fn duration(d: i64) -> str {
+    if d < 2 * HOUR {
+        let minutes = (d / MINUTE).to_f64() + (d % MINUTE).to_f64() / 6.0e10
+        return "${std.f64.ceil(minutes).to_i64()} min"
+    }
+    let hours = (d / HOUR).to_f64() + (d % HOUR).to_f64() / 3.6e12
+    let halves = std.f64.round(hours * 2.0).to_i64()
+    if halves % 2 == 0 {
+        return "${halves / 2} h"
+    }
+    "${halves / 2}.5 h"
+}
+
+/// Takes the title the operator gave the run of a looprail step's for_each
+/// item, which ev names by its step and item. It names the item of the
+/// step's loop that runs now, and makes neither the step nor the item: a
+/// title that comes before them, as a resumed run's do, is dropped, and the
+/// item's step events bring it, read from its run's folder.
+fn Run.operator_item_title(mut m: Run, ev: looprail.protocol.events.Operator, mut c: Change) {
+    let .Some(item) = ev.item else { return }
+    let .Some(r) = m.find(ev.step) else { return }
+    let s = m.at(r)
+    let .Some(at) = s.item_index(item) else { return }
+    if s.items[at].title == ev.text {
+        return
+    }
+    let name = s.name.clone()
+    match r {
+        .Steps { i } => m.steps[i].items[at].title = ev.text.clone(),
+        .Earlier { i } => m.earlier[i].items[at].title = ev.text.clone(),
+    }
+    m.retitled(name, item, mut c)
+}
+
+/// Where the step's item i is in items, None when no event named it.
+fn Step.item_index(s: Step, i: i64) -> Option<u64> {
+    let (at, found) = s.item_slot(i)
+    if found { .Some(at) } else { .None }
+}
+
+/// The title of the run of the step's item i, "" for none or for no item.
+fn Step.item_title(s: Step, i: Option<i64>) -> str {
+    let .Some(n) = i else { return "" }
+    let .Some(at) = s.item_index(n) else { return "" }
+    s.items[at].title.clone()
+}
+
+/// Marks the step name changed, whose item i's run has a new title, with
+/// every step of that run, whose shown name it changes.
+fn Run.retitled(m: Run, name: str, i: i64, mut c: Change) {
+    c.step(name)
+    let prefix = "${looprail.protocol.events.item_run_name(name, i)}/"
+    for o in m.steps {
+        if o.name.starts_with(prefix) {
+            c.step(o.name)
+        }
+    }
+}
+
+/// How the fronts name the step name of the events, as
+/// run-waves[0]/single-ticket[2]/code: each for_each item's run of a
+/// looprail step in it by its title once it has one, as
+/// run-waves[wave 3]/single-ticket[#1563]/code, and by its index until then.
+pub fn Run.shown_name(m: Run, name: str) -> str {
+    looprail.protocol.events.shown_name(name) { run =>
+        let found = looprail.protocol.events.item_run(run)
+        if found is .Some(pair) {
+            let (step, item) = pair
+            if m.step(step) is .Some(s) {
+                s.item_title(.Some(item))
+            } else {
+                ""
+            }
+        } else {
+            ""
+        }
+    }
+}

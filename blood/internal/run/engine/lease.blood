@@ -1,0 +1,329 @@
+namespace looprail.run.engine
+
+/// A unit's hold on the session key of its named agent, for as long as the
+/// unit runs, Go's Lease. Its methods take the Unit, whose pool it is of,
+/// and the Task it is the session of, which Go's Lease holds as a pointer
+/// and two funcs.
+@derive(std.Eq)
+pub struct Lease {
+    pub agent: str = ""
+    pub lifetime: str = ""
+    pub key: str = ""
+    /// The step that holds it, which its notes name.
+    pub step: str = ""
+}
+
+/// Tells the step why its session was replaced, Go's renewed: a line of the
+/// run's output and a note for the step's event.
+priv fn tell_renewed(l: Lease, u: Unit, t: Task, why: str) needs { Output } {
+    write_output("looprail: step ${l.step}: $why\n")
+    inbox_post(u.inbox, t, .Session { why: why.clone() })
+}
+
+/// The key's live session when it was started with spec, .None for the
+/// kind to start one and keep it, Go's Session. A live session that cannot
+/// serve spec is ended, and the step's event says why.
+pub fn Lease.session(l: Lease, u: Unit, t: Task, spec: SessionSpec) -> Option<u64> needs { Sessions, Output } {
+    let .Some((id, have)) = session_at(u.pool, l.key) else { return .None }
+    let diff = have.differs(spec)
+    let why = if Sessions.exited(id) {
+        "a new ${l.agent} session: its harness exited"
+    } else if diff != "" {
+        let verb = if diff.contains(",") || diff == "MCP servers" || diff == "tmpdirs" { "differ" } else { "differs" }
+        "a new ${l.agent} session: the step's $diff $verb from the live session's"
+    } else {
+        return .Some(id)
+    }
+    let (taken, kill) = u.pool.with { mut st => take_session(mut st, l.key, id) }
+    if taken {
+        let _ = end_session(id, kill)
+        tell_renewed(l, u, t, why)
+    }
+    .None
+}
+
+/// Takes session id from key's entry, when it still holds it, and answers
+/// whether it did and whether the run was killed.
+priv fn take_session(mut st: Pool, key: str, id: u64) -> (bool, bool) {
+    let .Some(e) = st.entries.lookup(key) else { return (false, st.killed) }
+    if e.sess != .Some(id) { return (false, st.killed) }
+    e.sess = .None
+    st.entries.insert(key.clone(), e)
+    changed_locked(mut st)
+    (true, st.killed)
+}
+
+/// The temp folder variables of spec that the key's live session was not
+/// started with, so its harness does not see them, Go's Unseen.
+pub fn Lease.unseen(l: Lease, u: Unit, spec: SessionSpec) -> Vec<str> {
+    let .Some((_, have)) = session_at(u.pool, l.key) else { return [] }
+    have.unseen(spec)
+}
+
+/// Keeps session id, started with spec, as the key's, Go's Keep: a session
+/// it replaces is ended, and so is id when the key has no entry. A "run" or
+/// "item" session is kept in the run folder when its kind can say what to
+/// keep; a failure to keep it is a line of the run's output, and fails
+/// nothing.
+pub fn Lease.keep(l: Lease, u: Unit, spec: SessionSpec, id: u64) needs { Sessions, SessionStore, Output } {
+    let (had, old, kill) = u.pool.with { mut st => keep_locked(mut st, l.key, spec, id) }
+    if old is .Some(o) {
+        if o != id { let _ = end_session(o, kill) }
+    }
+    if !had {
+        let _ = end_session(id, kill)
+        return
+    }
+    if !l.persists() { return }
+    let .Some(rec) = Sessions.record(id) else { return }
+    let kept = try remember(u.pool, l.key, .Some(rec))
+    if kept is .Err(e) {
+        write_output("looprail: step ${l.step}: keeping its ${l.agent} session in the run folder: ${e.text}\n")
+    }
+}
+
+/// keep with the lock held: whether the key has an entry, the session it
+/// held, and whether the run was killed.
+priv fn keep_locked(mut st: Pool, key: str, spec: SessionSpec, id: u64) -> (bool, Option<u64>, bool) {
+    let .Some(e) = st.entries.lookup(key) else { return (false, .None, st.killed) }
+    let old = e.sess
+    e.sess = .Some(id)
+    e.spec = spec.clone()
+    st.entries.insert(key.clone(), e)
+    changed_locked(mut st)
+    (true, old, st.killed)
+}
+
+/// Whether the run folder keeps the key's session: a "run" or "item" one,
+/// Go's persists.
+pub fn Lease.persists(l: Lease) -> bool {
+    l.lifetime == looprail.spec.LIFETIME_RUN || l.lifetime == looprail.spec.LIFETIME_ITEM
+}
+
+/// Takes, once, the record of the key's session that the run folder kept
+/// from the run this one continues, Go's Earlier.
+pub fn Lease.earlier(l: Lease, u: Unit) -> Option<SessionRecord> {
+    if !l.persists() { return .None }
+    u.pool.with { mut st => st.earlier.shift_remove(l.key) }
+}
+
+/// Whether the run continues one that stopped, whose "run" and "item"
+/// sessions it may load, Go's Continued.
+pub fn Lease.continued(l: Lease, u: Unit) -> bool {
+    let continued = u.pool.with { st => st.continued }
+    continued && l.persists()
+}
+
+/// Tells the step why its kind replaced the key's session, as a session
+/// the step cannot use is, Go's Renewed.
+pub fn Lease.renewed(l: Lease, u: Unit, t: Task, why: str) needs { Output } {
+    tell_renewed(l, u, t, why)
+}
+
+/// Ends the key's live session, for a failover to start another, Go's Drop.
+pub fn Lease.drop(l: Lease, u: Unit) needs { Sessions } {
+    let (old, kill) = u.pool.with { mut st => drop_locked(mut st, l.key) }
+    if old is .Some(id) { let _ = end_session(id, kill) }
+}
+
+/// drop with the lock held.
+priv fn drop_locked(mut st: Pool, key: str) -> (Option<u64>, bool) {
+    let .Some(e) = st.entries.lookup(key) else { return (.None, st.killed) }
+    let old = e.sess
+    e.sess = .None
+    st.entries.insert(key.clone(), e)
+    changed_locked(mut st)
+    (old, st.killed)
+}
+
+/// The slots a unit holds while it runs: its limit key's and its kind's,
+/// Go's acquire's release func. Both are given back with release_acquired.
+pub linear struct Acquired {
+    priv slot: SlotLease
+    priv kind: KindLease
+}
+
+/// What a try for the slots found.
+priv enum Got {
+    Took { a: Acquired },
+    Bad { e: Error },
+    Stopped,
+}
+
+/// What a try for a kind slot found.
+priv enum KindGot {
+    Took { l: KindLease },
+    Bad { text: str },
+    Stopped,
+}
+
+/// A kind slot of the step name's kind, which writes the run's line once it
+/// has to wait.
+priv fn kind_turn(ks: Option<KindSlots>, kind: str, name: str) -> KindGot needs { std.os.Libc, std.tasks.Tasks, Output } {
+    try {
+        KindGot.Took { l: acquire_kind_slot(ks, kind) { max => write_output("looprail: step $name waits for a free $kind slot: $max $kind steps already run in this home\n") }? }
+    } catch {
+        Error { text } => KindGot.Bad { text },
+        std.tasks.Cancelled { .. } => KindGot.Stopped,
+    }
+}
+
+/// The step's slot of the run's limit key, then its slot of the home's kind
+/// limit, Go's acquire.
+priv fn take_slots(slots: std.sync.Mutex<Slots>, ks: Option<KindSlots>, s: looprail.spec.Step, key: str) -> Got needs { std.os.Libc, std.tasks.Tasks, Output } {
+    let first = try acquire_slot(slots, key)
+    let slot = match move first {
+        .Ok(l) => l,
+        .Err(_) => return .Stopped,
+    }
+    match move kind_turn(ks, s.kind_limit(), s.name) {
+        .Took(l) => .Took(Acquired { slot, kind: l }),
+        .Bad(text) => {
+            release_slot(slots, move slot)
+            .Bad(Error { text })
+        },
+        .Stopped => {
+            release_slot(slots, move slot)
+            .Stopped
+        },
+    }
+}
+
+/// Takes the step's slot of the limit key, then its slot of the home's
+/// kind limit, Go's acquire, and holds both until release_acquired. A wait
+/// that fails gives back what it took. Go's acquire also waits at the
+/// run's Gate while a person pauses it, which gate.go, of a later batch,
+/// adds here.
+pub fn acquire_unit(slots: std.sync.Mutex<Slots>, ks: Option<KindSlots>, s: looprail.spec.Step, key: str) -> Acquired
+    needs { std.os.Libc, std.tasks.Tasks, Output } fails { Error, std.tasks.Cancelled } {
+    match move take_slots(slots, ks, s, key) {
+        .Took(a) => a,
+        .Bad(e) => fail e,
+        .Stopped => fail std.tasks.Cancelled {},
+    }
+}
+
+/// Gives back what acquire_unit took: the kind slot, then the limit key's.
+pub fn release_acquired(slots: std.sync.Mutex<Slots>, move a: Acquired) needs { std.os.Libc } {
+    let Acquired { slot, kind } = move a
+    release_kind_slot(move kind)
+    release_slot(slots, move slot)
+}
+
+/// What a unit holds while it runs: its session key, when its step names an
+/// agent, and its slots, Go's lease's lease and release func.
+pub linear struct UnitLease {
+    priv lock: KeyLock
+    priv acquired: Acquired
+    priv lease: Option<Lease>
+}
+
+/// The unit's hold on its named agent's session, .None for a step with
+/// none, which the Task carries.
+pub fn UnitLease.lease(l: UnitLease) -> Option<Lease> { l.lease.clone() }
+
+/// The agent a step names, as the pool keeps its session, Go's namedAgent:
+/// .None for a step that runs no agent or names none.
+pub fn named_agent(f: looprail.spec.File, s: looprail.spec.Step) -> Option<looprail.spec.NamedAgent> {
+    if s.kind_limit() != looprail.spec.KIND_LIMIT_AGENT { return .None }
+    let .Some(a) = s.agent else { return .None }
+    f.named_agent(a.name)
+}
+
+/// Takes the session key of a unit of step s, when it names an agent,
+/// waiting while another unit uses it, then the unit's slots, Go's lease.
+/// item is the unit's for_each item, within the looprail steps above the
+/// run, and owner the run, as new_owner made it. Everything is held until
+/// release_unit_lease, and a wait that fails holds nothing. The session
+/// stays live with no slot until its lifetime closes it. A step with no
+/// named agent gets no lease and takes only its slots.
+pub fn lease_unit(p: std.sync.Mutex<Pool>, slots: std.sync.Mutex<Slots>, ks: Option<KindSlots>, f: looprail.spec.File, s: looprail.spec.Step,
+    within: [Place], item: Option<i64>, owner: u64) -> UnitLease needs { std.os.Libc, std.tasks.Tasks, Output } fails { Error, std.tasks.Cancelled } {
+    let .Some(a) = named_agent(f, s) else {
+        let acquired = acquire_unit(slots, ks, s, s.limit_key())?
+        return UnitLease { lock: KeyLock.none(), acquired, lease: .None }
+    }
+    let key = session_key(a.lifetime, a.name, within, s.name, item)
+    let lock = lock_key(p, key)?
+    let owned = owner
+    let scoped = false
+    if a.lifetime == looprail.spec.LIFETIME_RUN {
+        owned = 0
+    } else if a.lifetime == looprail.spec.LIFETIME_ITEM && item.is_none() && !within.is_empty() {
+        owned = 0
+        scoped = true
+    }
+    let acquired = match move take_slots(slots, ks, s, f.agent_limit_key(a)) {
+        .Took(x) => x,
+        .Bad(e) => {
+            unlock_key(p, move lock)
+            fail e
+        },
+        .Stopped => {
+            unlock_key(p, move lock)
+            fail std.tasks.Cancelled {}
+        },
+    }
+    hold_entry(p, key, Entry {
+        agent: a.name.clone(), lifetime: a.lifetime.clone(), owner: owned, scope: item_path(within, s.name, .None), scoped,
+        step: s.name.clone(), item,
+    })
+    UnitLease { lock, acquired, lease: .Some(Lease { agent: a.name.clone(), lifetime: a.lifetime.clone(), key, step: s.name.clone() }) }
+}
+
+/// Gives back what lease_unit took, Go's release func: the key's entry goes
+/// when it holds no session, then the kind slot, the limit key's slot, and
+/// the key.
+pub fn release_unit_lease(p: std.sync.Mutex<Pool>, slots: std.sync.Mutex<Slots>, move l: UnitLease) needs { std.os.Libc } {
+    let UnitLease { lock, acquired, lease } = move l
+    if lease is .Some(x) { settle_entry(p, x.key) }
+    release_acquired(slots, move acquired)
+    unlock_key(p, move lock)
+}
+
+/// What a talk to a session found.
+priv enum Talked {
+    Reply { text: str },
+    Bad { e: Error },
+    Stopped,
+}
+
+/// The reply of session id to prompt.
+priv fn talk_turn(id: u64, t: Task, u: Unit, prompt: str) -> Talked needs { Sessions } {
+    try { Talked.Reply { text: Sessions.talk(id, t, u, prompt)? } } catch {
+        Error { text } => Talked.Bad { e: Error { text } },
+        std.tasks.Cancelled { .. } => Talked.Stopped,
+    }
+}
+
+/// Prompts key's live session with text, bound to the unit t of u, once no
+/// unit uses it, and returns its reply, Go's talk. Like a unit, it takes the
+/// slots of u's step, of the limit key, only after the key. It fails
+/// NO_SESSION when the key has no session a person can talk to.
+pub fn talk(u: Unit, t: Task, key: str, ks: Option<KindSlots>, limit_key: str, text: str) -> str
+    needs { Sessions, std.os.Libc, std.tasks.Tasks, Output } fails { Error, std.tasks.Cancelled } {
+    let lock = lock_key(u.pool, key)?
+    let .Some(id) = talker(u.pool, key) else {
+        unlock_key(u.pool, move lock)
+        fail Error { text: NO_SESSION }
+    }
+    let acquired = match move take_slots(u.slots, ks, u.step, limit_key) {
+        .Took(x) => x,
+        .Bad(e) => {
+            unlock_key(u.pool, move lock)
+            fail e
+        },
+        .Stopped => {
+            unlock_key(u.pool, move lock)
+            fail std.tasks.Cancelled {}
+        },
+    }
+    let talked = talk_turn(id, t, u, text)
+    release_acquired(u.slots, move acquired)
+    unlock_key(u.pool, move lock)
+    match talked {
+        .Reply(r) => r.clone(),
+        .Bad(e) => fail e.clone(),
+        .Stopped => fail std.tasks.Cancelled {},
+    }
+}

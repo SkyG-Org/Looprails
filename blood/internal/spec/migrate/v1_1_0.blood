@@ -1,0 +1,96 @@
+namespace looprail.spec.migrate
+
+// Go's v1.1.0.go: the migrator from 1.0.0 to 1.1.0.
+
+/// The migrator to 1.1.0.
+pub fn v1_1_0() -> Migrator {
+    Migrator {
+        from: "1.0.0",
+        to: "1.1.0",
+        fixes: [
+            spec_version_fix("1.1.0"),
+            Fix { id: "decision-model-default", auto: true, find: .JevRowsWithoutModel, apply: .SetJevModel },
+            Fix { id: "jev-to-typesafe", auto: true, find: .JevRows, apply: .RenameJev },
+            Fix { id: "jev-limit", auto: true, find: .JevLimit, apply: .RenameJevLimit },
+            Fix { id: "jev-limit-both", auto: false, find: .JevLimitBoth },
+        ],
+    }
+}
+
+/// The name of the typesafe preset before 1.1.0.
+const JEV_PROVIDER: str = "jev"
+/// Its name from 1.1.0.
+const TYPESAFE_PROVIDER: str = "typesafe"
+/// The model a jev row that named none ran.
+const JEV_DEFAULT_MODEL: str = "jev-latest"
+
+/// The llm rows of every decision model, in file order.
+fn decision_rows(d: Doc) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for name in d.keys(key(["decision-models"])) {
+        let rows = key(["decision-models", name.clone(), "llm"])
+        for i in 0..d.len(rows) {
+            out.push(rows.at(i))
+        }
+    }
+    out
+}
+
+fn jev_rows(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for row in decision_rows(d) {
+        if (d.get_string(row.add("provider")) ?? "") == JEV_PROVIDER {
+            let k = row.add("provider")
+            let line = d.line(k)
+            out.push(Place { key: k, line })
+        }
+    }
+    out
+}
+
+fn rename_jev(mut d: Doc, p: Place) -> str {
+    let _ = (try d.set(p.key, text(TYPESAFE_PROVIDER))).is_ok()
+    "provider ${looprail.gostd.quote(JEV_PROVIDER)} is now ${looprail.gostd.quote(TYPESAFE_PROVIDER)}"
+}
+
+/// Each jev row that leaves model to the default, which 1.1.0 no longer
+/// has.
+fn jev_rows_without_model(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for row in decision_rows(d) {
+        if (d.get_string(row.add("provider")) ?? "") == JEV_PROVIDER && !d.has(row.add("model")) {
+            out.push(Place { key: row.add("model"), line: d.line(row) })
+        }
+    }
+    out
+}
+
+fn set_jev_model(mut d: Doc, p: Place) -> str {
+    let _ = (try d.set(p.key, text(JEV_DEFAULT_MODEL))).is_ok()
+    "model is ${looprail.gostd.quote(JEV_DEFAULT_MODEL)}, the default it had"
+}
+
+fn jev_limit(d: Doc) -> Vec<Place> {
+    let k = key(["limits", "decision-model", JEV_PROVIDER.clone()])
+    if !d.has(k) || d.has(key(["limits", "decision-model", TYPESAFE_PROVIDER.clone()])) {
+        return []
+    }
+    [Place { key: k.clone(), line: d.line(k) }]
+}
+
+/// A jev limit that jev_limit cannot rename, since the file also has a
+/// typesafe one: two caps on one provider, which only the author can make
+/// one.
+fn jev_limit_both(d: Doc) -> Vec<Place> {
+    let k = key(["limits", "decision-model", JEV_PROVIDER.clone()])
+    if !d.has(k) || !d.has(key(["limits", "decision-model", TYPESAFE_PROVIDER.clone()])) {
+        return []
+    }
+    let note = "limits.decision-model.$JEV_PROVIDER and limits.decision-model.$TYPESAFE_PROVIDER cap one provider: keep the cap you want in limits.decision-model.$TYPESAFE_PROVIDER, and take out limits.decision-model.$JEV_PROVIDER"
+    [Place { key: k.clone(), line: d.line(k), note }]
+}
+
+fn rename_jev_limit(mut d: Doc, p: Place) -> str {
+    let _ = (try d.rename(p.key, TYPESAFE_PROVIDER)).is_ok()
+    "limits.decision-model.$JEV_PROVIDER is now limits.decision-model.$TYPESAFE_PROVIDER"
+}

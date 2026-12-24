@@ -1,0 +1,71 @@
+namespace looprail.spec
+
+// Go's BenchmarkParse of bench_test.go: parsing nix/dev/bench/fixtures/
+// medium.toml, which gen.py writes. A benchmark reaches no file, so
+// bench_medium builds the same bytes as gen.py's big(200), and the test
+// below holds them to the fixture. looprail-dev bench micro --blood runs
+// bench_parse beside Go's benchmark.
+
+/// gen.py's big(n): n chained shell steps, each a templated run and one
+/// declared output, under the fixture's head.
+priv fn bench_big(n: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[metadata]\nspec_version = \"1.2.0\"\nname = \"big\"\ndescription = \"A large synthetic looprail.\"\n")
+    out.push_str("\n[inputs.static]\n")
+    out.push_str("items = {\n  description = \"Items.\",\n  schema = { type = \"array\" },\n")
+    out.push_str("  default = [1, 2, 3]\n}\n")
+    for i in 0..n {
+        out.push_str("\n[[step.s$i]]\nkind = \"shell\"\ndescription = \"Step $i.\"\n")
+        out.push_str("run = [\"echo {{ inputs.items }} > /dev/null\"]\n")
+        if i > 0 {
+            out.push_str("needs = [\"s${i - 1}\"]\n")
+        }
+        out.push_str("\n[step.s$i.outputs]\n")
+        out.push_str("v = { description = \"A value.\", schema = { type = \"string\" } }\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// medium.toml of nix/dev/bench/fixtures, as gen.py's committed writes it.
+priv fn bench_medium() -> str {
+    bench_big(200)
+}
+
+/// looprail.scriptworker.Check for a file of no builtin script.
+priv layer BenchCheck: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["the benchmark's file has no ${runtime} script, but $name holds ${text.len()} bytes"]
+    }
+}
+
+/// Go's BenchmarkParse: parses medium.toml as Go's Source{Path:
+/// "medium.toml", Dir: "."} does, in a file system of its own, since a
+/// benchmark reaches no file. It counts the steps of each parse, so a parse
+/// that fails counts none.
+pub fn bench_parse(mut b: std.perf.Bencher) -> u64 {
+    let data = std.bytes.of_str(bench_medium())
+    let steps: u64 = 0u64
+    provide { std.sys.MemFs, looprail.scriptworker.Check = BenchCheck } {
+        while b.step() {
+            let parsed = try parse(data.view_of(), Source { path: "medium.toml", dir: "." })
+            if parsed is .Ok(f) {
+                steps = steps.wrapping_add(f.steps.len())
+            }
+        }
+    }
+    steps
+}
+
+/// The input of bench_parse is the fixture Go's BenchmarkParse reads, and
+/// parses with no error.
+test "the bench file is the fixture and parses" {
+    provide { std.sys.Host } {
+        let at = if std.sys.Fs.exists("internal/spec/spec.blood") ?? false { "../nix/dev/bench/fixtures/medium.toml" } else { "../../../nix/dev/bench/fixtures/medium.toml" }
+        let fixture = std.sys.Fs.read_text(at)?
+        std.test.assert_msg(bench_medium() == fixture, "bench_medium differs from $at: run nix/dev/bench/gen.py committed, or port its change to bench_big")
+    }
+    provide { std.sys.MemFs, looprail.scriptworker.Check = BenchCheck } {
+        let f = parse(std.bytes.of_str(bench_medium()), Source { path: "medium.toml", dir: "." })?
+        assert f.steps.len() == 200
+    }
+}

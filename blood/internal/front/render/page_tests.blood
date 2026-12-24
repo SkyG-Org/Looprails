@@ -1,0 +1,323 @@
+namespace looprail.front.render
+
+// Go's page_test.go, ahead_test.go and brief_test.go.
+
+// The page draws no graph: no picture of the steps, no Graph view and no
+// switch between views, only the Line and a step's details beside the list
+// of the steps.
+test "the page draws no graph" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let pages: Vec<(str, str)> = [("folder", folder_page()?), ("file", file_page()?), ("live", live_page())]
+            let gone: Vec<str> = [
+                r#"<svg class="flow""#, r#"<g class="node"#, r#"<main class="stage""#, r#"class="graph"#, "data-graph=", r#"class="legend""#,
+                r#"class="side""#, r#"data-pane="graph""#, r#"data-pane="right""#, r#"class="workspace-nav"#, "data-mode=", r#"id="arrow"#,
+            ]
+            for p in pages {
+                let (name, page) = p
+                let b = body(page)
+                let found = holding(b, gone)
+                std.test.assert_msg(found == "", "the $name page still has $found")
+                let want: Vec<str> = if name == "live" {
+                    // The live page's scripts draw the looprail from the design.
+                    [r#"<section class="railhost""#]
+                } else {
+                    [r#"<section class="railhost""#, r#"<ol class="stepdata" hidden>"#, r#"<aside class="detail js-only""#, r#"<ul class="tree">"#]
+                }
+                let missing = lacking(b, want)
+                std.test.assert_msg(missing == "", "the $name page has no $missing")
+            }
+            let fs = looprail.packfs.open(built_pack())
+            defer looprail.packfs.close(move fs)
+            for gone_file in ["assets/js/door.js", "assets/js/live-graph.js", "assets/css/live-graph.css"] {
+                assert !asset_exists(fs, gone_file)
+            }
+            let a = page_assets()
+            assert !a.js.contains("looprailGraph") && !a.live_js.contains("looprailGraph")
+        }
+    }
+}
+
+// Every step the Line view reads is on the page, nested as the looprails
+// it runs are, with its kind and its column.
+test "the step list nests the looprails it runs" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = folder_page()?
+            let missing = lacking(page, [
+                r#"<li data-id="ship~inputs" data-name="inputs" data-kind="inputs" data-layer="0">"#,
+                r#"<li data-id="ship~code" data-name="code" data-kind="agent" data-layer="1""#,
+                r#"<li data-id="ship~docs" data-name="docs" data-kind="looprail""#,
+                r#"<li data-id="ship~docs.stale" data-name="stale" data-kind="decision-model""#,
+            ])
+            std.test.assert_msg(missing == "", "the step list has no $missing")
+            let at = page.find(r#"<li data-id="ship~docs" "#)?
+            let docs: view str = page[at..]
+            let open = docs.find(">")?
+            let close = docs.find("</ol></li>")?
+            assert docs[open + 1..].starts_with("<ol>") && docs[..close].contains(r#"data-id="ship~docs.stale""#)
+        }
+    }
+}
+
+// The page carries what the Line view and the chooser read: each step's
+// needs, on_fail and for_each, each card's brief and run, the title's
+// lead, and a link to each looprail on the index.
+test "the page carries what the Line and the chooser read" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = folder_page()?
+            let missing = lacking(page, [
+                r#"data-id="ship~join""#, r#"data-needs="ship~lint ship~vet ""#, r#"data-fail="ship~code" data-fail-label="on_fail x3""#,
+                r#"data-id="fanout~check""#, "data-foreach",
+                r#"<section class="railhost""#, r#"<div class="lrpick" id="lrpick" data-el="chooser" hidden>"#,
+                r##"<a class="lrpick-open" href="#ship~line" role="button" aria-haspopup="dialog" title="Choose a looprail">ship</a>"##,
+                r##"<li><a class="wf" href="#ship~line">"##, r##"<li><a class="wf" href="#docs~line">"##, r#"<span class="wfrunby">Run by <code>ship</code></span>"#,
+                r#"<pre class="brieftext"># Code"#, r#"<div class="runhead"><code class="inname">docs</code>"#,
+                r#"id="theme-open""#, r#"aria-haspopup="dialog""#, "localStorage.getItem('looprail-theme')", "localStorage.getItem('looprail-theme-style')",
+            ])
+            std.test.assert_msg(missing == "", "the folder page has no $missing")
+            let found = holding(page, [r#"data-mode="overview""#, r#"id="picker""#, r#"class="activity"#])
+            std.test.assert_msg(found == "", "the page still has $found")
+            let file = body(file_page()?)
+            assert !file.contains(r#"id="lrpick""#) && !file.contains("lrpick-open")
+            assert file.contains(r##"<a href="#overview~line" title="Show the line">ship</a>"##)
+        }
+    }
+}
+
+// Every id on the page is its own, and every link within it lands.
+test "the page's links land" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            for p in [("folder", folder_page()?), ("file", file_page()?)] {
+                let wrong = links_wrong(body(p.1))
+                std.test.assert_msg(wrong == "", "${p.0}: $wrong")
+            }
+        }
+    }
+}
+
+// A human step's choices and input show in its configuration as the file
+// writes them, and what it writes says what its typed answer and each of a
+// form's fields hold.
+test "a human step shows its input" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let ship = body(file_page()?)
+            assert ship.contains("<dt>choices</dt>\n<dd><code>ship</code>, <code>hold</code></dd>")
+            let b = body(fixture_page("human.toml")?)
+            let missing = lacking(b, [
+                "<dt>input.kind</dt>\n<dd><code>form</code></dd>",
+                "<dt>input.schema</dt>", r#"data-name="input.schema""#,
+                "<dt>input.attachments</dt>\n<dd><code>notes.md (The notes)</code></dd>",
+                "<dt>input.kind</dt>\n<dd><code>multi_choice</code></dd>",
+                "<dt>input.options</dt>", "{&quot;group&quot;:&quot;Later&quot;,&quot;id&quot;:&quot;b&quot;,&quot;selected&quot;:true}",
+                r#"<code class="ref">answer</code><span class="type">object, required name</span><p class="idesc">The form the person filled in, an object of its fields.</p>"#,
+                r#"<code class="ref">name</code><span class="type">string</span><p class="idesc">The release&#39;s name.</p>"#,
+                r#"<code class="ref">count</code><span class="type">integer</span><p class="idesc">How many</p>"#,
+                r#"<code class="ref">answer</code><span class="type">array of object</span><p class="idesc">The options the person picked, as their list gives them, in its order.</p>"#,
+            ])
+            std.test.assert_msg(missing == "", "the page of human.toml has no $missing")
+        }
+    }
+}
+
+/// Every file of the page's assets, the embedded ones and the pack's, by
+/// path.
+fn all_assets() -> Vec<str> {
+    let out: Vec<str> = []
+    for n in embedded_names() {
+        out.push(n.clone())
+    }
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    let dirs: Vec<str> = ["assets"]
+    while (try dirs.pop()) is .Ok(dir) {
+        let listed = try looprail.packfs.read_dir(fs, dir)
+        let .Ok(entries) = listed else { continue }
+        for e in entries {
+            let p = "$dir/${e.name}"
+            if e.dir {
+                dirs.push(p)
+            } else if !out.contains(p) {
+                out.push(p)
+            }
+        }
+    }
+    out
+}
+
+/// What is wrong with how the pages carry the asset at p, or "".
+fn asset_wrong(p: str, live_page: str, static_page: str) -> str {
+    let name = looprail.gostd.base_of(p)
+    if is_live(name) {
+        let text = asset(p)
+        if !live_page.contains(text) || static_page.contains(text) {
+            return "the live asset $p is not on the live page alone"
+        }
+        return ""
+    }
+    let ext = looprail.gostd.ext(p)
+    if ext == ".css" && !page_styles().contains(name) && !state_styles().contains(name) {
+        return "page_styles leaves out $p"
+    }
+    if ext == ".js" {
+        if looprail.gostd.dir_of(p) == "assets/vendor" {
+            return if vendor_scripts().contains(name) { "" } else { "vendor_scripts leaves out $p" }
+        }
+        if !page_scripts().contains(name) && !state_scripts().contains(name) && name != "theme-head.js" {
+            return "page_scripts leaves out $p"
+        }
+    }
+    ""
+}
+
+// Every style and script in assets/ is on the page, in a known place, and
+// a live one on the live page only, but those that draw [state], which the
+// page of a looprail that keeps state carries too.
+test "the page carries every asset" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let static_page = file_page()?
+            let live_page = live_page()
+            let seen: u64 = 0
+            for p in all_assets() {
+                if p == "assets/page.html.tmpl" {
+                    continue
+                }
+                seen += 1
+                let wrong = asset_wrong(p, live_page, static_page)
+                std.test.assert_msg(wrong == "", wrong)
+            }
+            assert seen > 40
+            // No two compiled scripts share a base name, which Go panics on.
+            let fs = looprail.packfs.open(built_pack())
+            defer looprail.packfs.close(move fs)
+            let compiled: u64 = 0
+            for p in all_assets() {
+                if p.starts_with("$BUILT_DIR/") && p.ends_with(".js") {
+                    compiled += 1
+                }
+            }
+            assert compiled > 20 && compiled == script_paths(fs).len()
+            let a = page_assets()
+            for page in [static_page, live_page] {
+                assert page.contains(a.css) && page.contains(a.js) && page.contains(a.theme_js)
+            }
+            let stated = fixture_page("state.toml")?
+            for name in state_styles() {
+                assert stated.contains(asset("assets/css/$name"))
+            }
+            for name in state_scripts() {
+                let s = built_script(name)
+                assert s != "" && stated.contains(s)
+            }
+        }
+    }
+}
+
+const AHEAD_NOTE: str = "a rejection goes on to this step, and the run then returns to the gate"
+
+test "pages show a gate that sends its rejection ahead" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = fixture_page("ahead.toml")?
+            let missing = lacking(page, [r#"data-name="review" data-kind="agent-gate""#, r#"data-fail="step-push-fix" data-fail-label="on_fail x2""#, AHEAD_NOTE])
+            std.test.assert_msg(missing == "", "the page has no $missing")
+            // ship.toml's gates send the run back.
+            assert !file_page()?.contains(AHEAD_NOTE)
+        }
+    }
+}
+
+/// Go's briefLooprail.
+priv const BRIEF_LOOPRAIL: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "briefs"
+[agents.worker]
+lifetime = "step"
+[[agents.worker.llm]]
+command = ["claude-agent-acp"]
+[[step.none]]
+kind = "agent"
+description = "Has an empty brief."
+agent = { name = "worker" }
+brief = "empty.md"
+[[step.blank]]
+kind = "agent"
+description = "Has a brief of only whitespace."
+needs = ["none"]
+agent = { name = "worker" }
+brief = "blank.md"
+[[step.real]]
+kind = "agent"
+description = "Has a brief."
+needs = ["blank"]
+agent = { name = "worker" }
+brief = "real.md"
+"#
+
+/// The brief section of the card id, or "".
+fn brief_section(page: str, id: str) -> str {
+    let found = try page.find(" id=\"$id\"")
+    let .Ok(card) = found else { return "" }
+    let rest: view str = page[card..]
+    let started = try rest.find(r#"<section class="sec brief">"#)
+    let .Ok(start) = started else { return "" }
+    let tail: view str = rest[start..]
+    let end = tail.find("</section>") ?? tail.len()
+    tail[..end].clone()
+}
+
+/// The id of the step's card, read from its entry in the step list, or "".
+fn card_id(page: str, step: str) -> str {
+    let found = try page.find("<span class=\"nm\">$step</span>")
+    let .Ok(at) = found else { return "" }
+    let head = r#"<li data-id=""#
+    let li = page[..at].rfind(head) ?? 0
+    let rest: view str = page[li + head.len()..]
+    let end = rest.find("\"") ?? 0
+    rest[..end].clone()
+}
+
+// An empty brief and a brief of only white space both say the brief file
+// is empty, and a real brief still shows its text.
+test "blank briefs say the brief is empty" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let tmp = std.r#test.TempDir.with_prefix("render-briefs")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.join("x")?
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(std.path.join(dir, "briefs.toml"), BRIEF_LOOPRAIL)?
+            std.sys.write_text(std.path.join(dir, "empty.md"), "")?
+            std.sys.write_text(std.path.join(dir, "blank.md"), "  \n\t\n")?
+            std.sys.write_text(std.path.join(dir, "real.md"), "# Real\n\nDo the work.\n")?
+            let f = looprail.spec.load(std.path.join(dir, "briefs.toml"))?
+            let page = html(f, DEV_VERSION).into_str()
+            for step in ["none", "blank"] {
+                let sec = brief_section(page, card_id(page, step))
+                std.test.assert_msg(sec.contains(r#"<p class="empty">The brief file is empty.</p>"#) && !sec.contains(r#"<pre class="brieftext">"#), "the brief of $step does not say it is empty: $sec")
+            }
+            let sec = brief_section(page, card_id(page, "real"))
+            assert sec.contains("<pre class=\"brieftext\"># Real\n\nDo the work.\n</pre>") && !sec.contains(r#"class="empty""#)
+        }
+    }
+}
+
+// The filter finds a step by a word only its brief has: the step's card
+// carries the brief, which the filter reads with the step list's text.
+// testdata/page.js filters on the same word in the browser.
+test "the card carries the brief the filter reads" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = body(folder_page()?)
+            let at = page.find(r#"<li data-id="ship~code" "#)?
+            let li: view str = page[at..]
+            let end = li.find(">")?
+            assert !li[..end].contains("keep it small")
+            assert brief_section(page, "ship~code").contains("- Keep it small.")
+        }
+    }
+}

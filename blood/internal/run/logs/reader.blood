@@ -1,0 +1,753 @@
+namespace looprail.run.logs
+
+/// How long follow waits between two looks at the files.
+const FOLLOW_POLL_NS: u64 = 250_000_000
+
+/// What a reader reads. The zero ReadOptions reads every producer of every
+/// session of the run folder and of the run folders of its looprail steps.
+pub struct ReadOptions {
+    /// Reads one producer folder of each run folder, such as RUN_PRODUCER or
+    /// code~1: Go's OnlyProducer. "" reads them all.
+    pub producer: str = ""
+    /// Reads one session of each run folder, as 1 for logs/0001: Go's
+    /// OnlySession. 0 reads them all.
+    pub session: i64 = 0
+    /// Reads the run folder alone, not the run folders of its looprail
+    /// steps: Go's NoNested.
+    pub flat: bool = false
+    /// How long follow waits between two looks, in nanoseconds.
+    pub poll_ns: u64 = FOLLOW_POLL_NS
+    /// The most matches search counts.
+    pub count_cap: i64 = COUNT_CAP
+}
+
+/// The instant of a record's at, in nanoseconds since 1970, or None for a
+/// text that is no RFC 3339 time Blood reads. Go's zero time is the least.
+fn at_ns(at: str) -> Option<i64> {
+    if at == ZERO_TIME {
+        return .Some(std.i64.MIN)
+    }
+    let got = try std.time.parse_rfc3339(at)
+    match got {
+        .Ok(t) => .Some(t.ns),
+        .Err(_) => .None,
+    }
+}
+
+/// The record a line holds, or None for a line that is not one: blank, not
+/// a JSON object of a record, of version 0, or with an at that is no time.
+fn decode(line: [u8]) -> Option<Record> {
+    let from: u64 = 0
+    let to = line.len()
+    while from < to && is_space(line[from]) {
+        from += 1
+    }
+    while to > from && is_space(line[to - 1]) {
+        to -= 1
+    }
+    if from == to {
+        return .None
+    }
+    let text = std.text.from_utf8_lossy(line[from..to])
+    let got: Result<Record, std.json.Bad> = try std.json.decode<Record>(text)
+    let r = match got {
+        .Ok(r) => r,
+        .Err(_) => decode_deep(text)?,
+    }
+    if r.v == 0 || at_ns(r.at).is_none() {
+        return .None
+    }
+    .Some(r)
+}
+
+/// The record of a line std.json refused for the depth of its data alone,
+/// or None for any other line. Go writes and reads data nested up to 10,000
+/// levels, and std.json stops at 128: the line is read with its data as null,
+/// then given its data back, checked by value_end.
+priv fn decode_deep(text: str) -> Option<Record> {
+    let bytes = std.bytes.of_str(text)
+    let b = bytes.view_of()
+    let k = std.json.skip_ws(b, 0)
+    if k >= b.len() || b[k] != '{' {
+        return .None
+    }
+    k = std.json.skip_ws(b, k + 1)
+    let span: Option<(u64, u64)> = .None
+    loop {
+        let (key_to, value_at) = member_at(b, k)?
+        // The line is one level, so its data may hold one fewer than Go's.
+        let to = value_end(b, value_at, GO_DEPTH - 1)?
+        if text[k..key_to] == "\"data\"" {
+            span = .Some((value_at, to))
+        }
+        k = std.json.skip_ws(b, to)
+        if k < b.len() && b[k] == ',' {
+            k = std.json.skip_ws(b, k + 1)
+            continue
+        }
+        if k < b.len() && b[k] == '}' {
+            break
+        }
+        return .None
+    }
+    if std.json.skip_ws(b, k + 1) != b.len() {
+        return .None
+    }
+    let (from, to) = span?
+    let spliced: str = text[0..from].clone()
+    spliced.push("null")
+    spliced.push(text[to..])
+    let got: Result<Record, std.json.Bad> = try std.json.decode<Record>(spliced)
+    let .Ok(r) = got else { return .None }
+    r.data = text[from..to].clone()
+    .Some(r)
+}
+
+/// The end of the object key at k and where the value after its colon
+/// starts, or None when no key and colon are there.
+priv fn member_at(b: [u8], k: u64) -> Option<(u64, u64)> {
+    if k >= b.len() || b[k] != '"' {
+        return .None
+    }
+    let p = k
+    if (try std.json.skip_value_at(b, mut p, 1)).is_err() {
+        return .None
+    }
+    let colon = std.json.skip_ws(b, p)
+    if colon >= b.len() || b[colon] != ':' {
+        return .None
+    }
+    .Some((p, std.json.skip_ws(b, colon + 1)))
+}
+
+/// How deep Go's JSON decoder reads a value: deeper fails it.
+const GO_DEPTH: u64 = 10_000
+
+/// The end of the JSON value at at in b, or None when no whole value starts
+/// there, or it is nested deeper than most levels. std.json refuses a value
+/// nested deeper than 128 levels, which Go writes: this walks the brackets
+/// with a stack of its own, so a value of any depth takes no call stack, and
+/// has std.json check each string, number and literal, and the keys.
+fn value_end(b: [u8], at: u64, most: u64) -> Option<u64> {
+    let open: Vec<u8> = []
+    let k = at
+    loop {
+        k = std.json.skip_ws(b, k)
+        if k >= b.len() {
+            return .None
+        }
+        let c = b[k]
+        if c == '[' || c == '{' {
+            open.push(c)
+            if open.len() > most {
+                return .None
+            }
+            k = std.json.skip_ws(b, k + 1)
+            let close: u8 = if c == '[' { ']' } else { '}' }
+            if k < b.len() && b[k] == close {
+                let _ = (try open.pop()).is_ok()
+                k += 1
+            } else {
+                if c == '{' {
+                    let (_, v) = member_at(b, k)?
+                    k = v
+                }
+                continue
+            }
+        } else {
+            let p = k
+            if (try std.json.skip_value_at(b, mut p, 1)).is_err() {
+                return .None
+            }
+            k = p
+        }
+        let more = loop {
+            if open.is_empty() {
+                return .Some(k)
+            }
+            k = std.json.skip_ws(b, k)
+            if k >= b.len() {
+                return .None
+            }
+            let top = open[open.len() - 1]
+            if b[k] == ',' {
+                k = std.json.skip_ws(b, k + 1)
+                if top == '{' {
+                    let (_, v) = member_at(b, k)?
+                    k = v
+                }
+                break true
+            }
+            if (b[k] == ']' && top == '[') || (b[k] == '}' && top == '{') {
+                let _ = (try open.pop()).is_ok()
+                k += 1
+                continue
+            }
+            return .None
+        }
+        if !more {
+            return .None
+        }
+    }
+}
+
+/// Whether b is white space as Go's bytes.TrimSpace trims it, in ASCII.
+priv fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0B || b == 0x0C
+}
+
+/// The records of data's lines, each line that is not one skipped.
+fn decode_lines(data: [u8]) -> Vec<Record> {
+    let out: Vec<Record> = []
+    for (a, b) in split_lines(data) {
+        if decode(data[a..b]) is .Some(r) {
+            out.push(r)
+        }
+    }
+    out
+}
+
+/// A record, its step prefixed, the run folder it comes from, by its rel,
+/// and its time.
+@derive(std.Eq)
+struct Found {
+    rec: Record
+    rel: str
+    at: i64
+}
+
+/// The key of f: what orders the records of a run.
+fn Found.key(f: Found) -> Key {
+    Key { at: f.at, seq: f.rec.seq, step: f.rec.step.clone() }
+}
+
+/// Whether f comes before o: by key, then by run folder.
+fn Found.older(f: Found, o: Found) -> bool {
+    let c = f.key().compare(o.key())
+    if c != .Equal {
+        return c == .Less
+    }
+    f.rel.cmp(o.rel) == .Less
+}
+
+/// The found record r of the run folder f, its step prefixed with f's.
+priv fn found_in(move r: Record, f: RunFolder) -> Found {
+    if f.prefix != "" {
+        if r.step == "" {
+            r.step = trim_slash(f.prefix)
+            r.loop_path = trim_slash(f.looped)
+        } else {
+            r.loop_path = "${f.looped}${r.step}"
+            r.step = "${f.prefix}${r.step}"
+        }
+    }
+    let at = at_ns(r.at) ?? std.i64.MIN
+    Found { rec: r, rel: f.rel.clone(), at }
+}
+
+/// s without its trailing slash.
+priv fn trim_slash(s: str) -> str {
+    if s.ends_with("/") { s[0..s.len() - 1].clone() } else { s.clone() }
+}
+
+/// A run folder the reader reads: the run folder itself, or a looprail
+/// step's, with the prefix its steps show under and that prefix with the
+/// loop of each looprail step in it, as w@2[0]/.
+@derive(std.Eq)
+struct RunFolder {
+    dir: str
+    rel: str
+    prefix: str
+    looped: str
+}
+
+/// dir and, unless flat, the run folders of its looprail steps, found a
+/// level at a time.
+priv fn run_folders(dir: str, flat: bool) -> Vec<RunFolder> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<RunFolder> = [RunFolder { dir: dir.clone(), rel: "", prefix: "", looped: "" }]
+    if flat {
+        return out
+    }
+    let i: u64 = 0
+    while i < out.len() {
+        let parent = out[i].clone()
+        for f in move nested_runs(parent)? {
+            out.push(f)
+        }
+        i += 1
+    }
+    out
+}
+
+/// a and b joined with a slash, as Go's path.Join joins two clean parts.
+priv fn rel_join(a: str, b: str) -> str {
+    if a == "" { b.clone() } else { "$a/$b" }
+}
+
+/// Adds the run folder at rel under parent, when it is a folder. A link
+/// is not one, so no read leaves the run folder by it, where Go's os.Stat
+/// follows it.
+priv fn add_nested(mut out: Vec<RunFolder>, parent: RunFolder, rel: str, prefix: str, looped: str) needs { std.sys.Fs } {
+    let d = std.path.join(parent.dir, rel)
+    let st = try std.sys.Fs.stat_os(std.path.OsPath.from_str(d))
+    if st is .Ok(info) {
+        if info.kind == .Dir {
+            out.push(RunFolder { dir: d, rel: rel_join(parent.rel, rel), prefix: "${parent.prefix}$prefix", looped: "${parent.looped}$looped" })
+        }
+    }
+}
+
+/// The run folders of parent's looprail steps, one level down.
+priv fn nested_runs(parent: RunFolder) -> Vec<RunFolder> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<RunFolder> = []
+    for s in dirs(std.path.join(parent.dir, "steps"))? {
+        let name = path_unescape(s) ?? s.clone()
+        for l in dirs(std.path.join(std.path.join(parent.dir, "steps"), s))? {
+            let at = "$name@$l"
+            add_nested(mut out, parent, "steps/$s/$l/run", "$name/", "$at/")
+            for i in dirs(std.path.join(parent.dir, "steps/$s/$l/items"))? {
+                add_nested(mut out, parent, "steps/$s/$l/items/$i/run", "$name[$i]/", "$at[$i]/")
+            }
+        }
+    }
+    out
+}
+
+/// The folders in dir, none for a missing dir.
+priv fn dirs(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for (name, is_dir) in move list_dir(dir)? {
+        if is_dir {
+            out.push(name)
+        }
+    }
+    out
+}
+
+/// The files of one producer in one session, oldest first. Its records rise
+/// in seq.
+struct Stream {
+    folder: RunFolder
+    files: Vec<str>
+}
+
+/// The streams of one run folder that o reads.
+priv fn folder_streams(f: RunFolder, o: ReadOptions) -> Vec<Stream> needs { std.sys.Fs } fails { Error } {
+    let root = std.path.join(f.dir, "logs")
+    let out: Vec<Stream> = []
+    for s in numbered(root, "")? {
+        if o.session != 0 && s != o.session {
+            continue
+        }
+        let session_dir = std.path.join(root, session_name(s))
+        for p in dirs(session_dir)? {
+            if o.producer != "" && p != o.producer {
+                continue
+            }
+            let dir = std.path.join(session_dir, p)
+            let files: Vec<str> = []
+            for n in numbered(dir, ".jsonl")? {
+                files.push(std.path.join(dir, file_name(n)))
+            }
+            if files.len() > 0 {
+                out.push(Stream { folder: f.clone(), files })
+            }
+        }
+    }
+    out
+}
+
+/// The streams of the run folder dir and, unless o is flat, of the run
+/// folders of its looprail steps.
+fn all_streams(dir: str, o: ReadOptions) -> Vec<Stream> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Stream> = []
+    for f in run_folders(dir, o.flat)? {
+        for s in move folder_streams(f, o)? {
+            out.push(s)
+        }
+    }
+    out
+}
+
+/// Reads a stream newest first, a file at a time.
+priv struct Backward {
+    s: Stream
+    file: u64
+    recs: Vec<Record>
+    head: Found
+}
+
+/// Moves b's head to its next record, newest first, and says whether it
+/// has one.
+priv fn advance(mut b: Backward) -> bool needs { std.sys.Fs } fails { Error } {
+    while b.recs.is_empty() {
+        if b.file == 0 {
+            return false
+        }
+        b.file -= 1
+        // read_from reads a missing file as empty.
+        let data = read_from(b.s.files[b.file], 0)?
+        b.recs = decode_lines(data.view_of())
+    }
+    let .Ok(r) = try b.recs.pop() else { return false }
+    b.head = found_in(move r, b.s.folder)
+    true
+}
+
+/// Reads many streams newest first.
+struct Merged {
+    priv heads: Vec<Backward>
+}
+
+/// The streams of the run folder dir, each at its newest record.
+fn newest(dir: str, o: ReadOptions) -> Merged needs { std.sys.Fs } fails { Error } {
+    let heads: Vec<Backward> = []
+    for s in move all_streams(dir, o)? {
+        let n = s.files.len()
+        let b = Backward { s, file: n, recs: [], head: Found { rec: Record {}, rel: "", at: 0 } }
+        if advance(mut b)? {
+            heads.push(b)
+        }
+    }
+    Merged { heads }
+}
+
+/// The newest record not read yet, or None when every stream is read.
+fn Merged.next(mut m: Merged) -> Option<Found> needs { std.sys.Fs } fails { Error } {
+    if m.heads.is_empty() {
+        return .None
+    }
+    let top: u64 = 0
+    for k in 1..m.heads.len() {
+        if m.heads[top].head.older(m.heads[k].head) {
+            top = k
+        }
+    }
+    let e = m.heads[top].head.clone()
+    if !advance(mut m.heads[top])? {
+        let _ = (try m.heads.remove(top)).is_ok()
+    }
+    .Some(e)
+}
+
+/// The last n records of the run folder dir, oldest first.
+///
+/// Each reader reads the run folder and, unless flat, the run folders of
+/// its looprail steps (steps/<step>/<loop>/run and
+/// steps/<step>/<loop>/items/<i>/run), level by level. It prefixes the step
+/// of their records with <step>/ or <step>[<i>]/, and names the nested run
+/// itself <step> or <step>[<i>]. Each such record's loop_path is its step
+/// with the loop of each looprail step in it, as <step>@<loop>[<i>]/, so the
+/// records of two loops of a looprail step stay apart. Records are in seq
+/// order within a run folder and in time order across them. A line that is
+/// not a record is skipped, and a run folder with no logs/ has no records.
+pub fn tail(dir: str, n: u64, o: ReadOptions) -> Vec<Record> needs { std.sys.Fs } fails { Error } {
+    let m = newest(dir, o)?
+    let out: Vec<Record> = []
+    while out.len() < n {
+        let .Some(e) = m.next()? else { break }
+        out.push(e.rec)
+    }
+    out.reverse()
+    out
+}
+
+/// Every record of the run folder dir, over every session, oldest first,
+/// read as tail reads them.
+pub fn all(dir: str, o: ReadOptions) -> Vec<Record> needs { std.sys.Fs } fails { Error } {
+    tail(dir, std.u64.MAX, o)?
+}
+
+/// Where a scan stands in one file.
+@derive(Copy)
+priv struct Followed {
+    offset: u64
+    done: bool
+}
+
+/// Where the records of one run folder stand. One Log writes every producer
+/// of a run folder under one lock, a seq at a time, but a scan reads each
+/// producer's files at a different instant, so a record can turn up a scan
+/// after one with a higher seq. last is the highest seq handed over or
+/// skipped, seen the highest read so far, and mark the highest read by the
+/// end of the scan before this one: every record up to it was written
+/// before this scan began, so this scan read it.
+priv struct SeqMark {
+    rel: str
+    last: u64
+    seen: u64
+    mark: u64
+}
+
+/// What follow and a Follower read with: where each file and run folder
+/// stands, and the records read but not handed over yet.
+struct Tracker {
+    priv dir: str
+    priv o: ReadOptions
+    priv paths: Map<str, u64>
+    priv files: Vec<Followed>
+    priv seqs: Vec<SeqMark>
+    priv held: Vec<Found>
+}
+
+/// A tracker of the run folder dir that has read nothing yet.
+fn new_tracker(dir: str, o: ReadOptions) -> Tracker {
+    Tracker { dir: dir.clone(), o: o.clone(), paths: Map.new(), files: [], seqs: [], held: [] }
+}
+
+/// The index of the mark of the run folder rel, made at none.
+priv fn Tracker.seq_of(mut t: Tracker, rel: str) -> u64 {
+    for k in 0..t.seqs.len() {
+        if t.seqs[k].rel == rel {
+            return k
+        }
+    }
+    t.seqs.push(SeqMark { rel: rel.clone(), last: 0, seen: 0, mark: 0 })
+    t.seqs.len() - 1
+}
+
+/// Sorts found as the readers order records, oldest first.
+priv fn in_order(mut found: Vec<Found>) {
+    found.sort_by { (a: Found, b: Found) -> std.Ordering => if a.older(b) { .Less } else { .Greater } }
+}
+
+/// Scans the files, and returns the records it may hand over, in order: the
+/// longest run of held records each of which has the seq after its run
+/// folder's last, or one no higher than its mark. The rest wait.
+fn Tracker.poll(mut t: Tracker) -> Vec<Found> needs { std.sys.Fs } fails { Error } {
+    let found = t.scan(false)?
+    for e in found {
+        let k = t.seq_of(e.rel)
+        t.seqs[k].seen = std.num.max(t.seqs[k].seen, e.rec.seq)
+    }
+    let held = std.mem.take(mut t.held)
+    for e in move found {
+        held.push(e)
+    }
+    in_order(mut held)
+    let n: u64 = 0
+    for e in held {
+        let k = t.seq_of(e.rel)
+        if e.rec.seq > t.seqs[k].last + 1 && e.rec.seq > t.seqs[k].mark {
+            break
+        }
+        t.seqs[k].last = std.num.max(t.seqs[k].last, e.rec.seq)
+        n += 1
+    }
+    let out = held.slice(0, n)
+    t.held = held.slice(n, held.len())
+    for m in mut t.seqs {
+        m.mark = m.seen
+    }
+    out
+}
+
+/// Reads what was added to the files since the last scan. The first scan
+/// only notes where each file ends. Only the newest file of a stream grows,
+/// so an older one is done once read to its end.
+fn Tracker.scan(mut t: Tracker, first: bool) -> Vec<Found> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Found> = []
+    for s in all_streams(t.dir, t.o)? {
+        for i in 0..s.files.len() {
+            let file = s.files[i].clone()
+            let idx = match t.paths.lookup(file) {
+                .Some(k) => k,
+                .None => {
+                    t.files.push(Followed { offset: 0, done: false })
+                    let k = t.files.len() - 1
+                    t.paths.insert(file.clone(), k)
+                    if first {
+                        let (off, seq) = line_end(file)?
+                        t.files[k].offset = off
+                        let m = t.seq_of(s.folder.rel)
+                        t.seqs[m].last = std.num.max(t.seqs[m].last, seq)
+                        t.seqs[m].seen = std.num.max(t.seqs[m].seen, seq)
+                        t.seqs[m].mark = std.num.max(t.seqs[m].mark, seq)
+                        continue
+                    }
+                    k
+                },
+            }
+            if t.files[idx].done {
+                continue
+            }
+            let got = try read_from(file, t.files[idx].offset)
+            let .Ok(data) = got else { continue }
+            let end: u64 = 0
+            for k in 0..data.len() {
+                if data[k] == '\n' {
+                    end = k + 1
+                }
+            }
+            for r in move decode_lines(data.view_of()[0..end]) {
+                out.push(found_in(move r, s.folder))
+            }
+            t.files[idx].offset += end
+            t.files[idx].done = i < s.files.len() - 1 && end == data.len()
+        }
+    }
+    out
+}
+
+/// The bytes of file from offset to its end, none for a missing file. It
+/// refuses a link, so no read leaves the run folder by one, where Go's
+/// follows it, and a FIFO cannot hang it.
+priv fn read_from(file: str, offset: u64) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    try {
+        let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.size(fd)?
+        if size <= offset { [] } else { read_range(fd, offset, size - offset)? }
+    } catch {
+        e => {
+            if e.kind == .NotFound {
+                return []
+            }
+            fail io_error(e)
+        },
+    }
+}
+
+/// The offset just after the last complete line of file, and the seq of the
+/// record that line holds, 0 when it holds none.
+priv fn line_end(file: str) -> (u64, u64) needs { std.sys.Fs } fails { Error } {
+    try {
+        let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.size(fd)?
+        let start = if size > 65_536 { size - 65_536 } else { 0 }
+        let buf = read_range(fd, start, size - start)?
+        let nl: Option<u64> = .None
+        for k in 0..buf.len() {
+            if buf[k] == '\n' {
+                nl = .Some(k)
+            }
+        }
+        match nl {
+            .Some(i) => {
+                let prev: Option<u64> = .None
+                for k in 0..i {
+                    if buf[k] == '\n' {
+                        prev = .Some(k)
+                    }
+                }
+                let seq: u64 = if prev.is_some() || start == 0 {
+                    let from = match prev {
+                        .Some(j) => j + 1,
+                        .None => 0,
+                    }
+                    match decode(buf.view_of()[from..i]) {
+                        .Some(r) => r.seq,
+                        .None => 0,
+                    }
+                } else {
+                    0
+                }
+                (start + i + 1, seq)
+            },
+            .None => if start == 0 { (0, 0) } else { (size, 0) },
+        }
+    } catch {
+        e => {
+            if e.kind == .NotFound {
+                return (0, 0)
+            }
+            fail io_error(e)
+        },
+    }
+}
+
+/// Reads the records of a run folder a read at a time, as follow does, but
+/// from the logs' start and with no task of its own.
+pub struct Follower {
+    priv t: Tracker
+}
+
+/// A follower that reads the run folder dir as tail does.
+pub fn new_follower(dir: str, o: ReadOptions) -> Follower {
+    Follower { t: new_tracker(dir, o) }
+}
+
+/// The records written since the last read, every record so far for the
+/// first, in the order tail reads them, each once, across file splits and
+/// new sessions. A record written while read read the files may wait for
+/// the next read, so the records of a run folder come in seq order. After
+/// an error, the next read tries again.
+pub fn Follower.read(mut f: Follower) -> Vec<Record> needs { std.sys.Fs } fails { Error } {
+    let found = f.t.poll()?
+    if f.t.held.len() > 0 {
+        // A second look hands over every record the first one saw.
+        for e in move f.t.poll()? {
+            found.push(e)
+        }
+    }
+    let out: Vec<Record> = []
+    for e in move found {
+        out.push(e.rec)
+    }
+    out
+}
+
+/// The logs of a run folder from where they ended when follow looked: Go's
+/// Follow, before its goroutine starts.
+pub struct Following {
+    priv t: Tracker
+}
+
+/// Notes where the logs of the run folder dir end, for run to hand over each
+/// record written after that. It reads as tail does.
+pub fn follow(dir: str, o: ReadOptions) -> Following needs { std.sys.Fs } fails { Error } {
+    let t = new_tracker(dir, o)
+    let _ = t.scan(true)?
+    Following { t }
+}
+
+/// The records written since follow looked, or since the last poll, across
+/// file splits and new sessions, as run sends them.
+pub fn Following.poll(mut f: Following) -> Vec<Record> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Record> = []
+    for e in move f.t.poll()? {
+        out.push(e.rec)
+    }
+    out
+}
+
+/// Sends into out each record written after follow looked, until stop is
+/// cancelled, then closes out. It looks at the files every poll_ns, and
+/// retries a folder it could not read at the next look. The records of a run
+/// folder come in seq order, across its producers: one that may yet be
+/// preceded by a record written while the look read the other files waits
+/// for the next look. Go's Follow does this in a goroutine of its own; here
+/// it runs on the task that made the Following, which Blood cannot move
+/// into a fork, while another task reads out.
+pub fn Following.run(move f: Following, out: std.sync.Channel<Record>, stop: std.tasks.CancelToken) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let pause = std.time.nanos(f.t.o.poll_ns)
+    loop {
+        if stop.is_cancelled() {
+            break
+        }
+        std.sys.Clock.sleep(pause)
+        if stop.is_cancelled() {
+            break
+        }
+        let found = f.t.poll() ?? []
+        for e in move found {
+            let item = e.rec
+            loop {
+                match out.try_send(move item) {
+                    .Ok(_) => break,
+                    .Err(.Full { item: back }) => {
+                        if stop.is_cancelled() {
+                            std.sync.Channel.close(out)
+                            return
+                        }
+                        item = back
+                        std.sys.Clock.sleep(std.time.millis(1))
+                    },
+                    .Err(.Closed { .. }) => return,
+                }
+            }
+        }
+    }
+    std.sync.Channel.close(out)
+}

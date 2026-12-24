@@ -1,0 +1,198 @@
+/// Package rules is the registry of the checks that make a looprail file
+/// fail to load. Every load error is built by a rule, so the spec can list
+/// each one with an example that breaks it.
+namespace looprail.spec.rules
+
+/// The part of the format a rule checks. The spec lists the rules group by
+/// group, in the order of GROUPS.
+@derive(Eq)
+pub struct Group { pub id: str, pub title: str }
+
+pub const FILE: Group = Group { id: "file", title: "the file" }
+pub const METADATA: Group = Group { id: "metadata", title: "`[metadata]` and `[config]`" }
+pub const INPUTS: Group = Group { id: "inputs", title: "inputs" }
+pub const TYPES: Group = Group { id: "types", title: "types" }
+pub const STEPS: Group = Group { id: "steps", title: "steps" }
+pub const QUESTIONS: Group = Group { id: "questions", title: "questions" }
+pub const HUMAN_INPUT: Group = Group { id: "human-input", title: "a human step's `input`" }
+pub const WAIT: Group = Group { id: "wait-steps", title: "wait steps" }
+pub const MCP_SERVERS: Group = Group { id: "mcp-servers", title: "`[mcp-servers]` and the mcp steps that name them" }
+pub const SCRIPTS: Group = Group { id: "script-steps", title: "script steps and `[runtimes]`" }
+pub const AGENTS: Group = Group { id: "agents", title: "named agents" }
+pub const LLM_ROWS: Group = Group { id: "llm-rows", title: "llm rows and harnesses" }
+pub const DECISIONS: Group = Group { id: "decision-models", title: "decision models" }
+pub const DECISION_LLMS: Group = Group { id: "decision-llm-rows", title: "decision-model llm rows and providers" }
+pub const LOOPS: Group = Group { id: "loops", title: "needs and loops" }
+pub const TEMPLATES: Group = Group { id: "templates", title: "templates" }
+pub const REFERENCES: Group = Group { id: "references", title: "references" }
+pub const WHEN: Group = Group { id: "when", title: "`when`" }
+pub const FOR_EACH: Group = Group { id: "for-each", title: "`for_each`" }
+pub const SHELL: Group = Group { id: "shell", title: "shell quoting" }
+pub const LOOPRAILS: Group = Group { id: "looprail-steps", title: "looprail steps" }
+pub const OVERRIDES: Group = Group { id: "overrides", title: "overrides" }
+pub const LIMITS: Group = Group { id: "limits", title: "limits" }
+pub const BRIEFS: Group = Group { id: "briefs", title: "briefs" }
+pub const OPERATOR: Group = Group { id: "operator", title: "the operator" }
+pub const STATE: Group = Group { id: "state", title: "run state" }
+pub const STATE_NAMES: Group = Group { id: "state-update", title: "what `state_update` names" }
+pub const STATE_TYPES: Group = Group { id: "state-types", title: "the types `state_update` puts" }
+
+/// The order of the rule pages. A group whose page would run past the
+/// spec's page budget is split in two, such as STATE, STATE_NAMES and
+/// STATE_TYPES.
+pub const GROUPS: [Group; 28] = [
+    FILE, METADATA, INPUTS, TYPES, STEPS, QUESTIONS,
+    HUMAN_INPUT, WAIT, MCP_SERVERS, SCRIPTS, AGENTS, LLM_ROWS,
+    DECISIONS, DECISION_LLMS, LOOPS, TEMPLATES, REFERENCES, WHEN,
+    FOR_EACH, SHELL, LOOPRAILS, OVERRIDES, LIMITS, BRIEFS,
+    OPERATOR, STATE, STATE_NAMES, STATE_TYPES,
+]
+
+/// A check that makes a looprail file fail to load.
+@derive(Eq)
+pub struct Rule {
+    pub id: str
+    pub group: Group
+    /// The sentence the spec shows for the rule.
+    pub desc: str
+    priv format: str
+}
+
+/// Every rule, by id. Go keeps one in a package variable, which new fills;
+/// Blood has none, so the loaders and the spec share one Registry.
+pub struct Registry { priv by_id: Map<str, Rule> }
+/// A rule new refuses, with the text Go panics with.
+pub struct Invalid { pub text: str }
+
+/// A registry with no rule.
+pub fn Registry.new() -> Registry { Registry { by_id: Map.new() } }
+
+/// Registers a rule. Its errors are format filled in with the arguments,
+/// so the rule decides the text.
+pub fn new(mut registry: Registry, group: Group, id: str, desc: str, format: str) -> Rule fails { Invalid } {
+    if id == "" || desc == "" || format == "" {
+        fail Invalid { text: "rules: a rule needs an id, a description and a format" }
+    }
+    let known = for g in GROUPS {
+        if g == group { break true }
+    } else { false }
+    if !known { fail Invalid { text: "rules: the rule $id is in a group that is not in Groups" } }
+    if registry.by_id.contains(id) { fail Invalid { text: "rules: two rules have the id $id" } }
+    let rule = Rule { id: id.clone(), group: group.clone(), desc: desc.clone(), format: format.clone() }
+    registry.by_id.insert(id.clone(), rule.clone())
+    rule
+}
+
+/// A rule as a package declares it, before a registry holds it: what new
+/// takes.
+pub struct Def {
+    pub group: Group
+    pub id: str
+    pub desc: str
+    pub format: str
+}
+
+/// Registers each rule of defs, in their order, as a package's rules.go
+/// declares them. It fails as Go's rules.New panics, at the first that new
+/// refuses, such as one whose id the registry holds.
+pub fn new_each(mut registry: Registry, defs: [Def]) fails { Invalid } {
+    for d in defs {
+        let _ = new(mut registry, d.group, d.id, d.desc, d.format)?
+    }
+}
+
+/// Every rule, sorted by id.
+pub fn all(registry: Registry) -> Vec<Rule> {
+    let rules = registry.by_id.values()
+    rules.sort_by { a, b => a.id.cmp(b.id) }
+    rules
+}
+
+/// An argument of a rule's format: a string, an integer, or an error by
+/// its text. A verb that does not fit it reads as Go's %!verb(type=value).
+pub enum Arg { Text(str), Int(i64), Error(str) }
+
+/// arg as verb writes it, or as Go's %!(EXTRA) lists it when verb is "".
+priv fn render(arg: Arg, verb: str) -> str {
+    let (kind, value) = match arg {
+        .Text(s) => ("string", s.clone()),
+        .Int(n) => ("int", "$n"),
+        .Error(s) => ("error", s.clone()),
+    }
+    if verb == "" { return "$kind=$value" }
+    if verb == "v" || (verb == "s" && kind != "int") || (verb == "d" && kind == "int") {
+        return value
+    }
+    if verb == "q" {
+        if arg is .Int(n) { return quote_rune(n) }
+        return looprail.gostd.quote(value)
+    }
+    "%!$verb($kind=$value)"
+}
+
+/// n as Go's %q writes an integer: the character in single quotes, U+FFFD
+/// for a number that is none.
+priv fn quote_rune(n: i64) -> str {
+    looprail.gostd.quote_rune(if n < 0 || n > 0x10FFFF { 0xFFFD } else { n.to_u64().to_u32() })
+}
+
+/// The rule's format filled in with args, as Go's fmt.Sprintf fills it for
+/// the verbs the rules use: %s, %d, %q, %v and %%.
+pub fn Rule.msg(r: Rule, args: [Arg]) -> str {
+    let out = ""
+    let i: u64 = 0
+    let at: u64 = 0
+    while (try r.format.find_from("%", at)) is .Ok(pos) {
+        out.push(r.format[at..pos])
+        at = pos + 1
+        if at == r.format.len() { out.push("%!(NOVERB)"); break }
+        let end = at + std.text.decode_char(r.format, at).len
+        let verb = r.format[at..end].clone()
+        if verb == "%" { out.push("%") }
+        else if i == args.len() { out.push("%!$verb(MISSING)") }
+        else { out.push(render(args[i], verb)); i += 1 }
+        at = end
+    }
+    out.push(r.format[at..])
+    if i < args.len() {
+        out.push("%!(EXTRA ")
+        for j in i..args.len() {
+            if j != i { out.push(", ") }
+            out.push(render(args[j], ""))
+        }
+        out.push(")")
+    }
+    out
+}
+
+/// A load error. Wrapped puts context before its cause, as Go's %w does,
+/// and keeps the rule of the cause findable with of. Other is an error no
+/// rule built.
+pub enum Error {
+    RuleError { rule: Rule, msg: str },
+    Wrapped { context: str, cause: Box<Error> },
+    Other(str),
+}
+
+/// The error the rule builds from args.
+pub fn Rule.err(r: Rule, args: [Arg]) -> Error {
+    .RuleError { rule: r.clone(), msg: r.msg(args) }
+}
+
+/// The text of the error, as Go's Error() gives it.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .RuleError { msg, .. } => msg.clone(),
+        .Wrapped { context, cause } => "$context: ${cause.get().text()}",
+        .Other(msg) => msg.clone(),
+    }
+}
+
+/// The rule that built e, through any wrapping, or .None when no rule did.
+pub fn of(e: Error) -> Option<Rule> {
+    match e {
+        .RuleError { rule, .. } => .Some(rule.clone()),
+        .Wrapped { cause, .. } => of(cause.get()),
+        .Other(_) => .None,
+    }
+}

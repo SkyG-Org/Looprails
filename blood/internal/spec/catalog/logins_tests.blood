@@ -1,0 +1,124 @@
+namespace looprail.spec.catalog
+
+// Go's logins_test.go.
+
+/// An [mcp-servers.tracker] at url with oauth, and a step that calls it,
+/// Go's server.
+priv fn server(url: str) -> str {
+    "\n[mcp-servers.tracker]\nurl = \"$url\"\nauth = { type = \"oauth\" }\n\n[[step.find]]\nkind = \"mcp\"\ndescription = \"Finds.\"\nserver = \"tracker\"\ntool = \"search\"\n"
+}
+
+/// The [metadata] of a looprail named name, Go's top.
+priv fn top(name: str) -> str {
+    "[metadata]\nspec_version = \"1.2.6\"\nname = \"$name\"\n"
+}
+
+/// A looprail named name whose one agent runs on command, Go's agent.
+priv fn agent(name: str, command: str) -> str {
+    "[metadata]\nspec_version = \"1.2.6\"\nname = \"$name\"\n\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\ncommand = [\"$command\", \"acp\"]\n\n[[step.code]]\nkind = \"agent\"\ndescription = \"Codes.\"\nagent = { name = \"coder\" }\nbrief = \"brief.md\"\n"
+}
+
+/// The login of the named looprail of res, and its servers, or "?".
+priv fn login_of(res: Listing, name: str) -> str {
+    for l in res.looprails {
+        if l.name == name {
+            return l.login.clone()
+        }
+    }
+    "?"
+}
+
+/// A grant for url that expires in an hour, kept in store.
+priv fn keep(store: looprail.mcpauth.Store, url: str, access: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { looprail.mcpauth.StoreError } {
+    let s = looprail.mcpauth.Server { url: url.clone() }
+    let expiry = looprail.mcpauth.expiry_text(std.sys.Clock.wall().ns + 3_600_000_000_000)
+    store.save(s.key(), looprail.mcpauth.Grant { url: url.clone(), token: looprail.mcpauth.Token { access: access.clone(), expiry } })?
+}
+
+test "the list marks the looprails that need a login" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-logins")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let dir = looprails_dir(project)
+        std.sys.Fs.make_dir_all(dir)?
+        let files: Vec<(str, str)> = [
+            ("kept.toml", "${top("kept")}${server("https://kept.example.com/mcp")}"),
+            ("needed.toml", "${top("needed")}${server("https://needed.example.com/mcp")}"),
+            ("inputs.toml", "${top("inputs")}\n[inputs.static]\nhost = { description = \"H.\", schema = { type = \"string\" } }\n${server("https://{{ inputs.host }}/mcp")}"),
+            ("plain.toml", "${top("plain")}\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n"),
+            ("parent.toml", "${top("parent")}\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs it.\"\nlooprail = \".agents/looprails/needed.toml\"\n"),
+            ("nokeyed.toml", "${top("nokeyed")}${server("{{ env.LOOPRAIL_TEST_UNSET }}")}"),
+        ]
+        write_all(dir, files)?
+        let store = looprail.mcpauth.Store { dir: tmp.join("auth")? }
+        keep(store, "https://kept.example.com/mcp", "a")?
+        let res = list(project, tmp.join("home")?, false)?
+        let records = looprail.harnessauth.Store { dir: tmp.join("records")? }
+        res.logins(store, records, { _name => .None })
+        std.test.assert_msg(res.looprails.len() == files.len(), "listed ${res.looprails.len()} looprails, want ${files.len()}")
+        let want = [("kept", LOGIN_SIGNED_IN), ("needed", LOGIN_NEEDED), ("inputs", LOGIN_MAY_NEED), ("plain", ""), ("parent", LOGIN_NEEDED), ("nokeyed", LOGIN_MAY_NEED)]
+        for l in res.looprails {
+            std.test.assert_msg(l.errors.is_none(), "${l.file}: ${res.json()}")
+        }
+        for w in want {
+            let got = login_of(res, w.0)
+            std.test.assert_msg(got == w.1, "${w.0}: login $got, want ${w.1}")
+        }
+        for l in res.looprails {
+            if l.name == "parent" {
+                std.test.assert_msg(l.servers.len() == 1 && l.servers[0].step == "child" && l.servers[0].url == "https://needed.example.com/mcp", "parent's servers: ${res.json()}")
+            }
+        }
+        // A grant signed in to for the server with some inputs, as a sign-in
+        // from the list leaves, keeps its mark: a run with other inputs signs
+        // in to another address.
+        keep(store, "https://issues.example.com/mcp", "g")?
+        res.logins(store, records, { _name => .None })
+        let inputs = login_of(res, "inputs")
+        std.test.assert_msg(inputs == LOGIN_MAY_NEED, "with a grant for an address the inputs give, inputs is $inputs")
+    }
+}
+
+// A looprail needs a login when the record of a harness its agents, or
+// those of a looprail it runs, run on says so, read from the records only;
+// a harness with no record is unknown and marks nothing.
+test "the list marks the looprails whose harness needs a login" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-harnesses")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let dir = looprails_dir(project)
+        std.sys.Fs.make_dir_all(dir)?
+        write_all(dir, [
+            ("needed.toml", agent("needed", "needed-acp")),
+            ("signed.toml", agent("signed", "signed-acp")),
+            ("unknown.toml", agent("unknown", "unknown-acp")),
+            ("brief.md", "Code."),
+            ("parent.toml", "[metadata]\nspec_version = \"1.2.6\"\nname = \"parent\"\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs it.\"\nlooprail = \".agents/looprails/needed.toml\"\n"),
+        ])?
+        let records = looprail.harnessauth.Store { dir: tmp.join("records")? }
+        records.note(["needed-acp", "acp"], looprail.harnessauth.STATE_NEEDED, "", "")?
+        records.note(["signed-acp", "acp"], looprail.harnessauth.STATE_SIGNED_IN, "fake", "1")?
+        let res = list(project, tmp.join("home")?, false)?
+        res.logins(looprail.mcpauth.Store { dir: tmp.join("auth")? }, records, { _name => .None })
+        let want = [("needed", LOGIN_NEEDED, LOGIN_NEEDED), ("signed", "", LOGIN_SIGNED_IN), ("unknown", "", LOGIN_UNKNOWN), ("parent", LOGIN_NEEDED, LOGIN_NEEDED)]
+        assert res.looprails.len() == 4
+        for l in res.looprails {
+            std.test.assert_msg(l.errors.is_none(), "${l.file}: ${res.json()}")
+            let w: (str, str, str) = ("?", "?", "?")
+            for x in want {
+                if x.0 == l.name {
+                    w = (x.0.clone(), x.1.clone(), x.2.clone())
+                }
+            }
+            let h = l.harnesses
+            std.test.assert_msg(l.login == w.1 && h.len() == 1 && h[0].login == w.2 && h[0].name == h[0].command[0] && h[0].agents[0] == "coder", "${l.name}: login ${l.login}; want ${w.1} and ${w.2}: ${res.json()}")
+            let step = if l.name == "parent" { "child" } else { "" }
+            std.test.assert_msg(h[0].step == step, "${l.name}: step ${h[0].step}")
+            if l.name == "signed" {
+                std.test.assert_msg(h[0].checked != "", "signed: no time of the check")
+            }
+        }
+    }
+}

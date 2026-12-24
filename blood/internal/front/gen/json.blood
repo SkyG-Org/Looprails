@@ -1,0 +1,285 @@
+namespace looprail.front.gen
+
+// What Go's encoding/json reads of a report, on std.json. Go decodes the
+// report into a map of raw values, then each value into a string, an int,
+// a list or a struct of its own; parse decodes a saved report as
+// decode.blood says. Here a raw value is its JSON text, an
+// Option<str> where Go's json.RawMessage may be nil, and these read it as
+// Go's json.Unmarshal reads it into each type: a null leaves the value as
+// it was, a number into an integer has no fraction or exponent and fits,
+// and a struct takes the last member whose name matches a field's as Go's
+// decoder matches, as go_name folds case. Every value reads at Go's depth of
+// 10,000. They are ours: std.json's typed decoder matches names exactly and
+// tells no null from an absent member.
+
+/// The depth Go's decoder reads JSON to.
+const JSON_DEPTH: u64 = 10_000
+
+/// The options every value is read with.
+fn json_options() -> std.json.ParseOptions {
+    std.json.ParseOptions { max_depth: JSON_DEPTH }
+}
+
+/// The members of the JSON object raw, by name, each the text of its
+/// value, the last of a name kept, as Go's json.Unmarshal into a
+/// map[string]json.RawMessage gives them; None when raw is no object, null
+/// too, or no JSON.
+fn members(raw: Option<str>) -> Option<Map<str, str>> {
+    let .Some(text) = raw else { return .None }
+    let parsed = try std.json.Doc.parse_with(text, json_options())
+    let .Ok(doc) = parsed else { return .None }
+    let root = doc.root()
+    if !root.is_object() {
+        return .None
+    }
+    let out = Map.new<str, str>()
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        out.insert(f.key_str(), raw_text(f.value))
+    }
+    .Some(out)
+}
+
+/// The text of the value n.
+fn raw_text(n: std.json.DocNode) -> str {
+    let bytes = n.raw_bytes()
+    let decoded = try std.text.from_utf8_slice(bytes)
+    decoded.ok() ?? ""
+}
+
+/// The kinds of value Go's decoder takes a struct from.
+enum Fields {
+    /// No object, nor null: Go's decoder fails.
+    Bad,
+    /// null: Go's leaves the struct as it was.
+    Null,
+    /// An object, its members by the field they fill.
+    Of { values: Map<str, str> },
+}
+
+/// The members of raw that fill each field of names, as Go's json.Unmarshal
+/// into a struct fills them: the last member whose name equals the field's
+/// name as go_name matches it, a null leaving a scalar an earlier member
+/// set. A field written name=type is of a type
+/// Go's decoder checks each member of that name against, an earlier one
+/// too, and fails on: str, int, u64, bool, strs or time. A field written
+/// name~type takes the last member that fits the type, as Go's decoder
+/// leaves a field as it was on a member that does not, when its caller
+/// drops the failure. A field with no type is Go's json.RawMessage, which
+/// takes any value.
+fn fields_of(raw: Option<str>, names: Vec<str>) -> Fields {
+    let .Some(text) = raw else { return .Bad }
+    let parsed = try std.json.Doc.parse_with(text, json_options())
+    let .Ok(doc) = parsed else { return .Bad }
+    let root = doc.root()
+    if root.is_null() {
+        return .Null
+    }
+    if !root.is_object() {
+        return .Bad
+    }
+    let out = Map.new<str, str>()
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        let key = f.key_str()
+        for spec in names {
+            let (name, kind, lenient) = field_spec(spec)
+            if go_name(key, name) {
+                let value = raw_text(f.value)
+                // A null leaves a scalar as an earlier member set it, where
+                // it makes a list or a raw value nil.
+                let keeps = value == "null" && kind != "" && kind != "strs" && out.get_cloned(name).is_some()
+                if keeps {
+                    break
+                }
+                if fits(kind, value) {
+                    out.insert(name, value)
+                } else if !lenient {
+                    return .Bad
+                }
+                break
+            }
+        }
+    }
+    .Of { values: out }
+}
+
+/// A field of fields_of as its name, its type, "" for any, and whether a
+/// member that does not fit is passed over.
+fn field_spec(spec: str) -> (str, str, bool) {
+    for i in 0..spec.len() {
+        let b = spec.byte(i)
+        if b == '=' || b == '~' {
+            return (spec[..i].clone(), spec[i + 1..].clone(), b == '~')
+        }
+    }
+    (spec.clone(), "", false)
+}
+
+/// Whether Go's decoder takes the JSON text value into a field of kind.
+fn fits(kind: str, value: str) -> bool {
+    let raw: Option<str> = .Some(value.clone())
+    if kind == "str" { return str_of(raw).1 }
+    if kind == "int" { return int_of(raw).1 }
+    if kind == "u64" { return u64_of(raw).1 }
+    if kind == "bool" { return bool_of(raw).1 }
+    if kind == "strs" { return strs_of(raw).1 }
+    if kind == "time" { return time_of_or_absent(raw).is_some() }
+    true
+}
+
+/// The root of the JSON text raw, read as each typed reader reads it.
+enum Scalar {
+    /// No JSON, or no value of the kind.
+    Bad,
+    /// null.
+    Null,
+    /// A string.
+    Text { s: str },
+    /// A number, its text.
+    Number { text: str },
+    /// true or false.
+    Truth { b: bool },
+    /// A list or an object.
+    Other,
+}
+
+/// What raw holds at its root.
+fn scalar_of(raw: Option<str>) -> Scalar {
+    let .Some(text) = raw else { return .Bad }
+    let parsed = try std.json.Doc.parse_with(text, json_options())
+    let .Ok(doc) = parsed else { return .Bad }
+    let root = doc.root()
+    if root.is_null() {
+        return .Null
+    }
+    if root.as_str() is .Some(s) {
+        return .Text { s }
+    }
+    if root.as_bool() is .Some(b) {
+        return .Truth { b }
+    }
+    if root.is_number() {
+        return .Number { text: raw_text(root) }
+    }
+    .Other
+}
+
+/// raw read into a Go string: its value, and false when Go's decoder
+/// fails. null leaves it empty.
+fn str_of(raw: Option<str>) -> (str, bool) {
+    match scalar_of(raw) {
+        .Text { s } => (s, true),
+        .Null => ("", true),
+        _ => ("", false),
+    }
+}
+
+/// raw read into a Go int: its value, and false when Go's decoder fails.
+/// null leaves it 0.
+fn int_of(raw: Option<str>) -> (i64, bool) {
+    match scalar_of(raw) {
+        .Null => (0, true),
+        .Number { text } => {
+            if !whole_number(text, true) {
+                return (0, false)
+            }
+            let n: Option<i64> = try std.num.parse_i64(text)
+            match n {
+                .Some(v) => (v, true),
+                .None => (0, false),
+            }
+        },
+        _ => (0, false),
+    }
+}
+
+/// raw read into a Go uint64: its value, and false when Go's decoder
+/// fails. null leaves it 0.
+fn u64_of(raw: Option<str>) -> (u64, bool) {
+    match scalar_of(raw) {
+        .Null => (0, true),
+        .Number { text } => {
+            if !whole_number(text, false) {
+                return (0, false)
+            }
+            let n: Option<u64> = try std.num.parse_u64(text)
+            match n {
+                .Some(v) => (v, true),
+                .None => (0, false),
+            }
+        },
+        _ => (0, false),
+    }
+}
+
+/// Whether the JSON number text is digits alone, after a minus sign when
+/// signed allows one, as Go's strconv.ParseInt and ParseUint read it.
+fn whole_number(text: str, signed: bool) -> bool {
+    let i: u64 = 0
+    if signed && text.len() > 0 && text.byte(0) == '-' {
+        i = 1
+    }
+    if i >= text.len() {
+        return false
+    }
+    while i < text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// raw read into a Go bool: its value, and false when Go's decoder fails.
+fn bool_of(raw: Option<str>) -> (bool, bool) {
+    match scalar_of(raw) {
+        .Truth { b } => (b, true),
+        .Null => (false, true),
+        _ => (false, false),
+    }
+}
+
+/// The texts of the items of the list raw, None for null, and false when
+/// raw is neither.
+fn items_of(raw: Option<str>) -> (Option<Vec<str>>, bool) {
+    let .Some(text) = raw else { return (.None, false) }
+    let parsed = try std.json.Doc.parse_with(text, json_options())
+    let .Ok(doc) = parsed else { return (.None, false) }
+    let root = doc.root()
+    if root.is_null() {
+        return (.None, true)
+    }
+    if !root.is_array() {
+        return (.None, false)
+    }
+    let out: Vec<str> = []
+    let it = root.elems()
+    while it.next(root) is .Some(e) {
+        out.push(raw_text(e))
+    }
+    (.Some(out), true)
+}
+
+/// raw read into a Go []string: None for null, and false when Go's decoder
+/// fails. A null item is an empty string.
+fn strs_of(raw: Option<str>) -> (Option<Vec<str>>, bool) {
+    let (items, ok) = items_of(raw)
+    let .Some(list) = items else { return (.None, ok) }
+    let out: Vec<str> = []
+    for x in list {
+        let (s, good) = str_of(.Some(x.clone()))
+        if !good {
+            return (.None, false)
+        }
+        out.push(s)
+    }
+    (.Some(out), true)
+}
+
+/// The member name of m, as Go's json.RawMessage of it: None when it is
+/// absent.
+fn member(m: Map<str, str>, name: str) -> Option<str> {
+    m.get_cloned(name)
+}

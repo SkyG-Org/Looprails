@@ -1,0 +1,421 @@
+namespace looprail.run.engine
+
+/// A signal sent to a run from outside it (LRP-0044): the step it names,
+/// and the for_each item, a release or a failure, and one line of text. Its
+/// JSON is Go's: a stopped run keeps one in its folder, which either build
+/// reads.
+@derive(std.Json, std.Eq)
+pub struct Signal {
+    /// The step it names.
+    pub step: str = ""
+    /// The for_each item it names, .None for a step's own wait.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// .Some(true) for a failure, .None for a release, as Go's omitempty
+    /// leaves out false.
+    @std.Json(omit_empty) pub fail: Option<bool> = .None
+    /// One line of text, or "".
+    @std.Json(omit_empty) pub message: str = ""
+}
+
+/// Whether the signal fails the step, rather than releasing it.
+pub fn Signal.fails(s: Signal) -> bool { s.fail ?? false }
+
+/// The step the signal names, as <step>[<index>] for an item, Go's Place.
+pub fn Signal.place(s: Signal) -> str { signal_place(s.step, s.item) }
+
+/// Names a step, or an item of it, as a signal names it, Go's SignalPlace.
+pub fn signal_place(step: str, item: Option<i64>) -> str {
+    if item is .Some(i) { "$step[$i]" } else { step.clone() }
+}
+
+/// Whether b is an ASCII digit, what Go's \d matches.
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Reads a signal to target, a step's name or <step>[<index>], and checks
+/// its text is one line, Go's ParseSignal. Go matches the target, its space
+/// trimmed, with ^([^\[\]/]+)(?:\[(\d+)\])?$, which this matches by hand.
+pub fn parse_signal(target: str, failure: bool, message: str) -> Signal fails { Error } {
+    let t = looprail.gostd.trim_space(target)
+    let quoted = looprail.gostd.quote(target)
+    let no_step = Error { text: "$quoted names no step: a signal names a step, or <step>[<index>] for an item of a for_each step" }
+    let at: u64 = 0
+    while at < t.len() && t.byte(at) != '[' && t.byte(at) != ']' && t.byte(at) != '/' { at += 1 }
+    if at == 0 { fail no_step }
+    let sig = Signal { step: t[..at].clone(), message: message.clone() }
+    if failure { sig.fail = .Some(true) }
+    if at < t.len() {
+        if t.byte(at) != '[' || !t.ends_with("]") { fail no_step }
+        let digits: view str = t[at + 1..t.len() - 1]
+        if digits.is_empty() { fail no_step }
+        for i in 0..digits.len() {
+            if !is_digit(digits.byte(i)) { fail no_step }
+        }
+        // Only digits are left, so the parse fails on an index too large.
+        let parsed: Option<i64> = try std.num.parse_i64(digits.to_owned())
+        let .Some(i) = parsed else { fail Error { text: "$quoted names no item: its index is out of range" } }
+        sig.item = .Some(i)
+    }
+    if message.contains("\r") || message.contains("\n") {
+        fail Error { text: "the text of a signal is one line" }
+    }
+    sig
+}
+
+/// The signal settled the waiting step.
+pub const SIGNAL_TAKEN: str = "taken"
+/// The signal is kept with a stopped run, and applied once it resumes.
+pub const SIGNAL_KEPT: str = "kept"
+/// The signal is kept with a stopped run in place of one kept before.
+pub const SIGNAL_REPLACED: str = "replaced"
+/// The signal changed nothing.
+pub const SIGNAL_REFUSED: str = "refused"
+
+/// What the sender of a signal is told: its outcome, one of the SIGNAL_
+/// consts, and why when it is refused, or for a signal kept what went wrong
+/// as it was kept, such as events that do not show it. early marks a refused
+/// signal that came before the step waits for it, which the same signal sent
+/// again may settle.
+@derive(std.Json, std.Eq)
+pub struct SignalAnswer {
+    /// What became of the signal.
+    pub outcome: str = ""
+    /// Why it was refused, or what went wrong as it was kept.
+    @std.Json(omit_empty) pub reason: str = ""
+    /// .Some(true) for a signal that came early, as Go's omitempty leaves
+    /// out false.
+    @std.Json(omit_empty) pub early: Option<bool> = .None
+}
+
+/// Whether the signal was refused as it came before the step waits.
+pub fn SignalAnswer.is_early(a: SignalAnswer) -> bool { a.early ?? false }
+
+/// The answer to a signal refused for the reason, Go's RefuseSignal.
+pub fn refuse_signal(reason: str) -> SignalAnswer {
+    SignalAnswer { outcome: SIGNAL_REFUSED, reason: reason.clone() }
+}
+
+/// The answer to a signal refused as it came before the step waits for it,
+/// for the reason, Go's EarlySignal: a sender that may be early sends it
+/// again until it is taken.
+pub fn early_signal(reason: str) -> SignalAnswer {
+    SignalAnswer { outcome: SIGNAL_REFUSED, reason: reason.clone(), early: .Some(true) }
+}
+
+/// Where a wait on until.signal is, as mark sets it.
+@derive(Copy, Eq)
+pub enum SignalState {
+    /// It takes the first signal.
+    Waiting,
+    /// It is in its retry_delay, and takes no signal.
+    Retrying,
+    /// It has passed or failed, and takes no signal.
+    Settled,
+    /// It was waiting when the run wound its steps down: once end says the
+    /// run stopped, a signal is kept, and until then it is refused, as the
+    /// run may yet end failed.
+    Stopped,
+}
+
+/// What signal_target reads of a step: its kind, the condition its until
+/// holds, and whether it has for_each.
+priv struct SignalStep {
+    kind: str
+    until: str
+    each: bool
+}
+
+/// The steps of f as signal_target reads them.
+priv fn signal_steps(f: looprail.spec.File) -> Map<str, SignalStep> {
+    let out = Map.new<str, SignalStep>()
+    for s in f.steps {
+        out.insert(s.name.clone(), SignalStep { kind: s.kind.clone(), until: s.until_condition(), each: !s.for_each.is_empty() })
+    }
+    out
+}
+
+/// Checks sig names a step of f that waits on until.signal, by its item
+/// when it has for_each, and answers why not when it does not, Go's
+/// SignalTarget.
+pub fn signal_target(f: looprail.spec.File, sig: Signal) -> Option<SignalAnswer> {
+    target_in(signal_steps(f), sig)
+}
+
+/// signal_target over the steps signal_steps read.
+priv fn target_in(steps: Map<str, SignalStep>, sig: Signal) -> Option<SignalAnswer> {
+    let name = sig.step
+    let .Some(st) = steps.lookup(name) else { return .Some(refuse_signal("the run has no step $name")) }
+    if st.kind != looprail.spec.KIND_WAIT {
+        return .Some(refuse_signal("step $name is a ${st.kind} step: only a wait step on until.signal takes a signal"))
+    }
+    if st.until != looprail.spec.UNTIL_SIGNAL {
+        return .Some(refuse_signal("step $name waits on until.${st.until}, not until.signal"))
+    }
+    if st.each && sig.item.is_none() {
+        return .Some(refuse_signal("step $name has for_each: name one item, as $name[<index>]"))
+    }
+    if !st.each && sig.item is .Some(i) {
+        return .Some(refuse_signal("step $name has no for_each, so it has no item $i"))
+    }
+    .None
+}
+
+/// One place's wait: where it is, and the wait that Await gave it, 0 for
+/// none.
+@derive(Copy)
+priv struct SignalPlace {
+    state: SignalState
+    wait: u64
+}
+
+/// The signals sent to a run while its process lives, behind the lock
+/// new_signals returns: the one entry point by which a signal reaches a wait
+/// step on until.signal, Go's Signals. It knows what each such step does:
+/// await_signal and mark are its wait step's. A new Signals takes no signal
+/// until open, and none_signals none ever, as Go's nil *Signals.
+///
+/// Go hands each wait a channel of one. Here each wait has a number, and a
+/// signal taken waits in inbox under it until its wait receives it, so a
+/// mark that replaces the place leaves it there as Go's channel does. A
+/// waiter parks on change, which each change replaces after it wakes the
+/// waiters, as Bell says.
+pub linear struct Signals {
+    priv nil: bool
+    priv opened: bool
+    priv steps: Map<str, SignalStep>
+    priv keeps: bool
+    priv keeping: bool
+    priv ended: bool
+    priv stopped: bool
+    priv places: Map<str, SignalPlace>
+    priv inbox: Map<u64, Signal>
+    priv next: u64
+    priv change: Bell
+}
+
+/// Signals that take nothing until open, Go's NewSignals.
+pub fn new_signals() -> std.sync.Mutex<Signals> {
+    std.sync.Mutex.new(Signals {
+        nil: false, opened: false, steps: Map.new(), keeps: false, keeping: false, ended: false, stopped: false,
+        places: Map.new(), inbox: Map.new(), next: 0, change: Bell.new(),
+    })
+}
+
+/// Signals that take no signal ever, as Go's nil *Signals: a run with none,
+/// as a looprail step's run is.
+pub fn none_signals() -> std.sync.Mutex<Signals> {
+    std.sync.Mutex.new(Signals {
+        nil: true, opened: false, steps: Map.new(), keeps: false, keeping: false, ended: false, stopped: false,
+        places: Map.new(), inbox: Map.new(), next: 0, change: Bell.new(),
+    })
+}
+
+/// Releases s once nothing waits on it.
+pub fn close_signals(move s: std.sync.Mutex<Signals>) {
+    let Signals { change, .. } = std.sync.Mutex.into_inner(move s)
+    change.close()
+}
+
+/// Whether s takes no signal ever, as Go's nil *Signals.
+pub fn signals_none(s: std.sync.Mutex<Signals>) -> bool {
+    s.with { st => st.nil }
+}
+
+/// Has s take signals to the steps of f, Go's Open. keeps says that a
+/// signal for a step that was waiting when the run stopped is kept, by the
+/// keep send_signal takes; Go's nil keep is keeps false.
+pub fn open_signals(s: std.sync.Mutex<Signals>, f: looprail.spec.File, keeps: bool) {
+    let steps = signal_steps(f)
+    s.with { mut st => open_locked(mut st, steps, keeps) }
+}
+
+/// open_signals with the lock held.
+priv fn open_locked(mut st: Signals, steps: Map<str, SignalStep>, keeps: bool) {
+    if st.nil { return }
+    st.opened = true
+    st.steps = steps.clone()
+    st.keeps = keeps
+    st.ended = false
+    st.stopped = false
+    st.places = Map.new()
+}
+
+/// Refuses every signal from now on, as the run has ended, Go's End. A run
+/// that stopped, stopped, still keeps a signal for a step that was waiting.
+pub fn end_signals(s: std.sync.Mutex<Signals>, stopped: bool) {
+    s.with { mut st => end_locked(mut st, stopped) }
+}
+
+/// end_signals with the lock held.
+priv fn end_locked(mut st: Signals, stopped: bool) {
+    if st.nil { return }
+    st.ended = !stopped
+    st.stopped = stopped
+    let names: Vec<str> = []
+    for k in st.places.keys_view() { names.push(k.clone()) }
+    for name in names {
+        if st.places.lookup(name) is .Some(p) && p.state == SignalState.Waiting {
+            st.places.insert(name.clone(), SignalPlace { state: SignalState.Stopped, wait: p.wait })
+        }
+    }
+}
+
+/// What send decided with the lock held: an answer, a signal to keep for a
+/// stopped run, or to wait while another signal is kept.
+priv enum Decided {
+    Answer { a: SignalAnswer },
+    Keep { sig: Signal },
+    Busy { change: std.sync.Shared<std.sync.WaitFlag> },
+}
+
+/// Sends a signal to target, a step's name or <step>[<index>]: a release,
+/// or with failure a failure, with message, one line or none, Go's Send. A
+/// waiting step takes it, a step that was waiting when the run stopped
+/// keeps it, by keep, and anything else refuses it and changes nothing.
+/// Go keeps a signal with the lock held, so two kept at once are kept one
+/// after the other. Blood cannot call keep inside the lock's block, so a
+/// second signal to keep waits for the first's keep to end, even in a
+/// cancelled scope, as a wait on Go's lock does, and then decides anew. keep
+/// must not send a signal to s: it would wait for itself, as Go's would.
+pub fn send_signal(s: std.sync.Mutex<Signals>, target: str, failure: bool, message: str, keep: (Signal) -> SignalAnswer) -> SignalAnswer {
+    let parsed = try parse_signal(target, failure, message)
+    let .Ok(sig) = parsed else {
+        return refuse_signal(if parsed is .Err(e) { e.text } else { "" })
+    }
+    loop {
+        let d = s.with { mut st => decide(mut st, sig) }
+        match move d {
+            .Answer(a) => return a,
+            .Keep(kept) => {
+                let a = keep(kept)
+                s.with { mut st => kept_done(mut st) }
+                return a
+            },
+            .Busy(change) => park_through(move change),
+        }
+    }
+}
+
+/// Ends the keep send_signal made, and wakes a signal waiting to be kept.
+priv fn kept_done(mut st: Signals) {
+    st.keeping = false
+    st.change.ring()
+}
+
+/// send_signal's decision with the lock held: it hands a waiting step its
+/// signal, and says which signal to keep.
+priv fn decide(mut st: Signals, sig: Signal) -> Decided {
+    if st.nil { return .Answer(refuse_signal("the run takes no signal")) }
+    if st.ended { return .Answer(refuse_signal("the run has ended")) }
+    if !st.opened { return .Answer(early_signal("the run has not started its steps")) }
+    if target_in(st.steps, sig) is .Some(a) { return .Answer(a) }
+    let name = sig.place()
+    let .Some(p) = st.places.lookup(name) else {
+        return .Answer(early_signal("step $name has not started to wait: a signal sent early is not kept, so send it again once the step waits"))
+    }
+    match p.state {
+        .Retrying => return .Answer(early_signal("step $name is in its retry_delay, and takes a signal once it waits again")),
+        .Settled => return .Answer(refuse_signal("step $name is not waiting: it has settled")),
+        .Stopped => {
+            if !st.stopped {
+                // The run is winding its steps down, after a stop or a
+                // failure, and may yet end, so nothing is kept before end
+                // says it stopped.
+                return .Answer(early_signal("step $name is not waiting: the run is ending its steps; once it has stopped, a signal to the step is kept"))
+            }
+            if !st.keeps { return .Answer(refuse_signal("the run stopped, and keeps no signal")) }
+            if st.keeping { return .Busy(st.change.share()) }
+            st.keeping = true
+            return .Keep(sig.clone())
+        },
+        .Waiting => {},
+    }
+    st.inbox.insert(p.wait, sig.clone())
+    st.places.insert(name.clone(), SignalPlace { state: SignalState.Settled, wait: p.wait })
+    st.change.ring()
+    .Answer(SignalAnswer { outcome: SIGNAL_TAKEN })
+}
+
+/// One wait for a signal, Go's SignalWait: what await_signal gives the step,
+/// or its item. reachable is false when nothing can reach it, Go's nil C.
+@derive(Copy, Eq)
+pub struct SignalWait {
+    priv id: u64
+    /// Whether a signal can reach the wait: false for Signals that take none.
+    pub reachable: bool
+}
+
+/// Has the step, or its item, wait for a signal, Go's Await: the wait it
+/// returns receives the one signal the step takes. With none_signals nothing
+/// reaches it.
+pub fn await_signal(s: std.sync.Mutex<Signals>, step: str, item: Option<i64>) -> SignalWait {
+    let place = signal_place(step, item)
+    s.with { mut st => await_locked(mut st, place) }
+}
+
+/// await_signal with the lock held.
+priv fn await_locked(mut st: Signals, place: str) -> SignalWait {
+    if st.nil { return SignalWait { id: 0, reachable: false } }
+    st.next += 1
+    let id = st.next
+    if st.opened { st.places.insert(place.clone(), SignalPlace { state: SignalState.Waiting, wait: id }) }
+    SignalWait { id, reachable: true }
+}
+
+/// Sets where the step's, or its item's, wait is, Go's Mark.
+pub fn mark_signal(s: std.sync.Mutex<Signals>, step: str, item: Option<i64>, state: SignalState) {
+    let place = signal_place(step, item)
+    s.with { mut st => mark_locked(mut st, place, state) }
+}
+
+/// mark_signal with the lock held.
+priv fn mark_locked(mut st: Signals, place: str, state: SignalState) {
+    if st.nil || !st.opened { return }
+    st.places.insert(place.clone(), SignalPlace { state, wait: 0 })
+}
+
+/// The signal the wait took that it has not handed on yet, which it hands on
+/// now, as a receive from Go's C that does not block.
+pub fn SignalWait.received(w: SignalWait, s: std.sync.Mutex<Signals>) -> Option<Signal> {
+    if !w.reachable { return .None }
+    s.with { mut st => st.inbox.remove(w.id) }
+}
+
+/// Waits for the signal the step takes and hands it on, as a receive from
+/// Go's C. It fails Cancelled once the calling scope is cancelled, Go's
+/// context's end: a wait nothing can reach waits for that alone.
+pub fn SignalWait.wait(w: SignalWait, s: std.sync.Mutex<Signals>) -> Signal needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    loop {
+        let change = s.with { mut st => take_or_park(mut st, w) }
+        match move change {
+            .Ok(sig) => return sig,
+            .Err(flag) => {
+                if !park(move flag) { std.tasks.sleep(std.time.nanos(0))? }
+            },
+        }
+    }
+}
+
+/// The signal waiting for w, or the change flag to park on until one may.
+priv fn take_or_park(mut st: Signals, w: SignalWait) -> Result<Signal, std.sync.Shared<std.sync.WaitFlag>> {
+    if w.reachable && st.inbox.remove(w.id) is .Some(sig) { return .Ok(sig) }
+    .Err(st.change.share())
+}
+
+/// Stops the wait taking a signal, and returns the one it took that it has
+/// not handed on yet, or .None, Go's Close.
+pub fn SignalWait.close(w: SignalWait, s: std.sync.Mutex<Signals>) -> Option<Signal> {
+    if !w.reachable { return .None }
+    s.with { mut st => close_locked(mut st, w) }
+}
+
+/// SignalWait.close with the lock held.
+priv fn close_locked(mut st: Signals, w: SignalWait) -> Option<Signal> {
+    let names: Vec<str> = []
+    for k in st.places.keys_view() { names.push(k.clone()) }
+    for name in names {
+        if st.places.lookup(name) is .Some(p) && p.state == SignalState.Waiting && p.wait == w.id {
+            st.places.insert(name.clone(), SignalPlace { state: SignalState.Settled, wait: p.wait })
+        }
+    }
+    st.inbox.remove(w.id)
+}

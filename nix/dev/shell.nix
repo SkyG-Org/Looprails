@@ -19,6 +19,8 @@ let
   staticcheck = import ../packages/staticcheck.nix { inherit pkgs; };
   piAcp = import ../packages/pi-acp.nix { inherit pkgs; };
   commandCode = import ../packages/command-code.nix { pkgs = unfreePkgs; };
+  # The Blood toolchain the rewrite under blood/ builds with (docs/contributing/blood.md).
+  blood = import ../packages/blood.nix { inherit pkgs; };
   # Each test's headless Chromium stays off the desktop's session bus: thousands
   # of launches leak memory in xdg-desktop-portal (flatpak/xdg-desktop-portal#1416).
   chromium = pkgs.symlinkJoin {
@@ -34,6 +36,7 @@ pkgs.mkShell {
     gopls
     gotools
     staticcheck
+    blood
     # The security check: dependency vulnerabilities and committed secrets.
     govulncheck
     gitleaks
@@ -52,6 +55,10 @@ pkgs.mkShell {
     fish
     # The repo's looprail gates read $LOOPRAIL_STATE with jq.
     jq
+    # The Blood HTTP server's tests drive it with curl.
+    curl
+    # looprail-dev bench times the binaries and counts their instructions.
+    hyperfine
     # Agent CLIs and ACP harnesses. Logins stay isolated in
     # <main-checkout>/.agent-subs/<agent> unless USE_GLOBAL_SUBSCRIPTIONS is
     # set in the environment or .env. grok and goose stay out of the shell:

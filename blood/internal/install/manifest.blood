@@ -1,0 +1,199 @@
+namespace looprail.install
+
+// The install's own files in ~/.looprail/install: the manifest, the
+// settings and the notices. Both builds read and write them, so each is
+// JSON of the same members Go's are. std.json writes them: its bytes are
+// its own, such as < > & left as they are where Go escapes them, which
+// either build reads back as the same values.
+
+/// The folder in the home directory that holds the manifest, the
+/// auto-update setting and when the notice was last shown.
+pub fn state_dir(home: str) -> str {
+    join(join(home, ".looprail"), "install")
+}
+
+/// One file install wrote, in the manifest.
+@derive(std.Json, Eq)
+pub struct ManifestEntry {
+    /// The checksum of install's part of the file when it was written: the
+    /// whole file, or its entry in a config.
+    pub sum: str = ""
+    pub kind: str = ""
+    /// "global", or the project folder the file was written for.
+    pub scope: str = ""
+    /// The harnesses the file was written for. A file of a harness install
+    /// no longer finds is kept.
+    @std.Json(omit_empty)
+    pub harnesses: Vec<str> = []
+}
+
+/// The files install wrote on this machine, by their absolute paths. It
+/// holds the checksum of a JSON file's entry, which JSON gives no comment
+/// to hold, and is how install finds a file it wrote that a newer build no
+/// longer writes.
+@derive(std.Json)
+pub struct Manifest {
+    pub files: Map<str, ManifestEntry> = Map.new()
+}
+
+/// The manifest's file.
+fn manifest_path(home: str) -> str {
+    join(state_dir(home), "manifest.json")
+}
+
+/// The manifest as JSON reads it back: its files may be null, or missing.
+@derive(std.Json)
+struct ManifestFile {
+    files: Option<Map<str, ManifestEntry>> = .None
+}
+
+/// Reads the manifest; a missing or corrupt one is empty. Its members are
+/// matched exactly, where Go's decoder ignores case.
+fn read_manifest(home: str) -> Manifest needs { std.sys.Fs } {
+    let read = try read_file(manifest_path(home), READ_LIMIT, false)
+    let .Ok(data) = read else { return Manifest {} }
+    let text = std.text.from_utf8_lossy(data)
+    let decoded = try std.json.decode<ManifestFile>(text)
+    let .Ok(m) = decoded else { return Manifest {} }
+    let .Some(files) = m.files else { return Manifest {} }
+    Manifest { files }
+}
+
+/// Whether two manifests list the same files with the same entries.
+fn same_files(a: Map<str, ManifestEntry>, b: Map<str, ManifestEntry>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let same = true
+    a.for_each { k, v =>
+        if b.lookup(k) is .Some(w) {
+            if w != v {
+                same = false
+            }
+        } else {
+            same = false
+        }
+    }
+    same
+}
+
+/// The manifest as JSON, its files sorted by path.
+fn manifest_json(m: Manifest) -> str {
+    let paths: Vec<str> = []
+    for k in m.files.keys_view() {
+        paths.push(k.clone())
+    }
+    paths.sort()
+    let sorted: Map<str, ManifestEntry> = Map.new()
+    for p in paths {
+        if m.files.lookup(p) is .Some(e) {
+            sorted.insert(p.clone(), e)
+        }
+    }
+    "${std.json.encode_pretty_with(Manifest { files: sorted }, std.json.PrettyOptions { indent: 2 })}\n"
+}
+
+/// Reads the manifest again and applies change to it before it writes it,
+/// so a change another process made since is kept. It writes nothing when
+/// change changes nothing.
+fn save_manifest(home: str, change: (mut Manifest) -> ()) needs { std.sys.Fs, std.sys.Random } fails { looprail.fsx.Failed } {
+    let m = read_manifest(home)
+    let before = m.files.clone()
+    change(mut m)
+    if same_files(before, m.files) {
+        let exists = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(manifest_path(home)))).is_ok()
+        if exists || m.files.len() == 0 {
+            return
+        }
+    }
+    looprail.fsx.replace(manifest_path(home), std.bytes.of_str(manifest_json(m)), looprail.fsx.Options { dir_mode: 0o700 })?
+}
+
+/// ~/.looprail/install/config.json.
+@derive(std.Json, Copy)
+pub struct Settings {
+    /// Has any command that finds the install outdated update it instead
+    /// of saying so.
+    pub auto_update: bool = false
+}
+
+/// The file that holds the settings.
+pub fn settings_path(home: str) -> str {
+    join(state_dir(home), "config.json")
+}
+
+/// Reads the settings; a missing or corrupt file is the default,
+/// auto-update off.
+pub fn load_settings(home: str) -> Settings needs { std.sys.Fs } {
+    let read = try read_file(settings_path(home), READ_LIMIT, false)
+    let .Ok(data) = read else { return Settings {} }
+    let decoded = try std.json.decode<Settings>(std.text.from_utf8_lossy(data))
+    decoded.ok() ?? Settings {}
+}
+
+/// Writes the settings.
+pub fn save_settings(home: str, s: Settings) needs { std.sys.Fs, std.sys.Random } fails { looprail.fsx.Failed } {
+    let text = "${std.json.encode_pretty_with(s, std.json.PrettyOptions { indent: 2 })}\n"
+    looprail.fsx.replace(settings_path(home), std.bytes.of_str(text), looprail.fsx.Options { dir_mode: 0o700 })?
+}
+
+/// How often the notice about one install is shown: a day.
+const NOTICE_EVERY_NS: i64 = 86400000000000
+
+fn notice_path(home: str) -> str {
+    join(state_dir(home), "notice.json")
+}
+
+/// When each notice was last shown, by its key; an unreadable file holds
+/// none.
+fn read_notices(home: str) -> Vec<(str, std.time.Timestamp)> needs { std.sys.Fs } {
+    let read = try read_file(notice_path(home), READ_LIMIT, false)
+    let .Ok(data) = read else { return [] }
+    let decoded = try std.json.decode<Map<str, str>>(std.text.from_utf8_lossy(data))
+    let .Ok(times) = decoded else { return [] }
+    let out: Vec<(str, std.time.Timestamp)> = []
+    let ok = true
+    times.for_each { k, v =>
+        if (try std.time.parse_rfc3339(v)) is .Ok(t) {
+            out.push((k.clone(), t))
+        } else {
+            ok = false
+        }
+    }
+    if !ok {
+        return []
+    }
+    out
+}
+
+/// Whether the notice keyed key was not shown in the last day.
+pub fn notice_due(home: str, key: str, now: std.time.Timestamp) -> bool needs { std.sys.Fs } {
+    for n in read_notices(home) {
+        if n.0 == key {
+            let since = now.ns.saturating_sub(n.1.ns)
+            return since < 0 || since >= NOTICE_EVERY_NS
+        }
+    }
+    true
+}
+
+/// Records that the notice keyed key was shown at now, and drops the
+/// notices older than a day. It says false when it could not, so a home it
+/// cannot write to never shows the notice on every command.
+pub fn mark_notice(home: str, key: str, now: std.time.Timestamp) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let keep: Vec<(str, std.time.Timestamp)> = []
+    for n in read_notices(home) {
+        let since = now.ns.saturating_sub(n.1.ns)
+        if since < NOTICE_EVERY_NS && since >= 0 && n.0 != key {
+            keep.push(n.clone())
+        }
+    }
+    keep.push((key.clone(), now))
+    keep.sort_by { a, b => a.0.cmp(b.0) }
+    let all: Map<str, str> = Map.new()
+    for n in keep {
+        all.insert(n.0.clone(), std.time.format_rfc3339(n.1))
+    }
+    let text = "${std.json.encode_pretty_with(all, std.json.PrettyOptions { indent: 2 })}\n"
+    (try looprail.fsx.replace(notice_path(home), std.bytes.of_str(text), looprail.fsx.Options { dir_mode: 0o700 })).is_ok()
+}

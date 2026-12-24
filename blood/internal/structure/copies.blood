@@ -1,0 +1,440 @@
+namespace looprail.structure
+
+/// The census's baseline, from the workspace's folder, as a failure names
+/// it.
+pub const BASELINE_PATH: str = "internal/structure/baseline.toml"
+
+/// The fewest expressions a function has to count, as blood map counts
+/// them: a smaller one, such as `xs.len() > 0 && xs[0] == want`, of 10,
+/// says too little to be a copy. Go's census counts a body's characters.
+pub const MIN_EXPRS: u64 = 12
+
+/// The fewest fields a struct has to count: a smaller one, such as a pair,
+/// says too little to be a copy.
+pub const MIN_STRUCT_FIELDS: u64 = 3
+
+/// The findings a census entry's debt may name in place of an issue:
+/// BS-01 is the copies the port had made when the census came to Blood,
+/// which no issue owns yet.
+pub fn copy_findings() -> Vec<str> {
+    ["BS-01"]
+}
+
+/// A function or struct: its file, from the workspace's folder, its name
+/// within its namespace, as Task.label for a method, and its package's
+/// folder and line, which the baseline does not record.
+pub struct Place {
+    /// Its file.
+    pub file: str
+    /// Its name within its namespace.
+    pub name: str
+    /// Its package's folder.
+    pub pkg: str
+    /// Its line.
+    pub line: u64
+}
+
+/// The place as the baseline writes it: the file and the name, with no
+/// line, so an edit above it changes nothing.
+pub fn key_of(p: Place) -> str {
+    "${p.file} ${p.name}"
+}
+
+/// What a census groups, as its failures name it: the table of the
+/// baseline that lists its groups, one of its places, what the places
+/// share, and how to remove a copy.
+pub struct CopyKind {
+    /// The table: function or struct.
+    pub table: str
+    /// What a place is.
+    pub noun: str
+    /// What the places share.
+    pub shares: str
+    /// How to remove a copy.
+    pub fix: str
+}
+
+/// The census of functions.
+pub fn function_copies() -> CopyKind {
+    CopyKind { table: "function", noun: "function", shares: "body", fix: "Call one of them, or move it to a package both use." }
+}
+
+/// The census of structs.
+pub fn struct_copies() -> CopyKind {
+    CopyKind { table: "struct", noun: "struct", shares: "fields", fix: "Use the other type." }
+}
+
+/// A [[function]] or [[struct]] entry of the baseline: a group's places,
+/// and why it is let pass.
+@derive(std.Json)
+pub struct CopyEntry {
+    /// Each place, as key_of writes it.
+    pub places: Vec<str> = []
+    /// The open issue, or the finding, whose fix removes the copies.
+    pub debt: str = ""
+    /// Why the copies are right by design.
+    pub keep: str = ""
+}
+
+/// One table of the baseline's file.
+@derive(std.Json)
+priv struct FunctionTable {
+    function: Vec<CopyEntry> = []
+}
+
+/// The other table of the baseline's file.
+@derive(std.Json)
+priv struct StructTable {
+    @std.Json(rename: "struct") structs: Vec<CopyEntry> = []
+}
+
+/// The entries of kind's table of the baseline text data, read from path.
+pub fn baseline(path: str, data: str, kind: CopyKind) -> Vec<CopyEntry> fails { GateError } {
+    let t = toml_table(data, kind.table, ["places", "debt", "keep"])?
+    if !t.unknown.is_empty() {
+        fail GateError { message: unknown_keys(path, t.unknown) }
+    }
+    if kind.table == "function" {
+        let f = try { std.json.decode<FunctionTable>(t.json)? } catch {
+            std.json.Bad { .. } => fail GateError { message: "$path: a [[function]] has a key of the wrong type" },
+        }
+        return f.function
+    }
+    let s = try { std.json.decode<StructTable>(t.json)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "$path: a [[struct]] has a key of the wrong type" },
+    }
+    s.structs
+}
+
+/// The places whose bodies, or whose fields, are equal, in two or more
+/// packages, sorted by their keys.
+pub struct CopyGroup {
+    /// The places.
+    pub places: Vec<Place>
+}
+
+/// The keys of a group's places.
+pub fn keys_of(g: CopyGroup) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in g.places {
+        out.push(key_of(p))
+    }
+    out
+}
+
+/// What the census groups by, and the place that has it.
+pub struct Keyed {
+    /// The hash of a body, or the fields of a struct as they print.
+    pub key: str
+    /// The place.
+    pub place: Place
+}
+
+/// Each group of keyed whose places share a key and are in two or more
+/// packages, with its places sorted, sorted by its first place.
+pub fn cross_package_groups(keyed: [Keyed]) -> Vec<CopyGroup> {
+    let by: Map<str, Vec<Place>> = Map.new()
+    let order: Vec<str> = []
+    for k in keyed {
+        if !by.contains(k.key) {
+            order.push(k.key.clone())
+            by.insert(k.key.clone(), [])
+        }
+        let places = by.lookup(k.key) ?? []
+        places.push(k.place.clone())
+        by.insert(k.key.clone(), places)
+    }
+    let out: Vec<CopyGroup> = []
+    for key in order {
+        let places = by.lookup(key) ?? []
+        let pkgs: Vec<str> = []
+        for p in places {
+            if !pkgs.contains(p.pkg) {
+                pkgs.push(p.pkg.clone())
+            }
+        }
+        if pkgs.len() < 2 {
+            continue
+        }
+        places.sort_by { a, b => key_of(a).cmp(key_of(b)) }
+        out.push(CopyGroup { places })
+    }
+    out.sort_by { a, b => key_of(a.places[0]).cmp(key_of(b.places[0])) }
+    out
+}
+
+/// The place of the definition s, which the outline put in the folder pkg.
+/// what is the word its declaration starts with, fn or struct, which finds
+/// its line.
+priv fn place_of(ws: Workspace, s: Shown, pkg: str, what: str) -> Place needs { std.sys.Fs } {
+    let name = local_name(s.name, namespace_of(s.text))
+    let path = std.path.join(ws.root, s.file)
+    let line = line_of(path, "$what $name(")
+    if line == 0 {
+        line = line_of(path, "$what $name<")
+    }
+    if line == 0 {
+        line = line_of(path, "$what $name ")
+    }
+    Place { file: s.file.clone(), name, pkg: pkg.clone(), line }
+}
+
+/// The definitions of kind, such as fn or struct, of the folders the
+/// gates read, with at least min expressions, as blood shows them, each
+/// with its folder.
+priv fn shown_of(ws: Workspace, kind: str, min: u64) -> Vec<(Shown, str)> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let names: Vec<str> = []
+    let modules: Map<str, str> = Map.new()
+    for d in outline(ws)? {
+        if d.kind == kind && d.exprs >= min {
+            names.push(d.name.clone())
+            modules.insert(d.name.clone(), d.module.clone())
+        }
+    }
+    let out: Vec<(Shown, str)> = []
+    for s in show(ws, names)? {
+        let module = modules.lookup(s.name) ?? ""
+        out.push((s.clone(), module))
+    }
+    out
+}
+
+/// Each group of the functions and methods of the workspace whose bodies
+/// blood hashes the same, in two or more packages. The hash leaves out the
+/// name, the names of the parameters and locals, comments and spacing,
+/// and a function of fewer than MIN_EXPRS expressions does not count.
+pub fn function_groups(ws: Workspace) -> Vec<CopyGroup> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let keyed: Vec<Keyed> = []
+    for (s, module) in shown_of(ws, "fn", MIN_EXPRS)? {
+        keyed.push(Keyed { key: s.hash.clone(), place: place_of(ws, s, module, "fn") })
+    }
+    cross_package_groups(keyed)
+}
+
+/// Each group of the structs of the workspace whose fields print the
+/// same, in two or more packages, as struct_fields prints them. A struct
+/// of fewer than MIN_STRUCT_FIELDS fields does not count.
+pub fn struct_groups(ws: Workspace) -> Vec<CopyGroup> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let keyed: Vec<Keyed> = []
+    for (s, module) in shown_of(ws, "struct", 0)? {
+        let (fields, n) = struct_fields(s.text)
+        if n >= MIN_STRUCT_FIELDS {
+            keyed.push(Keyed { key: fields, place: place_of(ws, s, module, "struct") })
+        }
+    }
+    cross_package_groups(keyed)
+}
+
+/// The fields of a struct as blood shows its source, one line each, with
+/// its type's parameters first, without comments or white space, and how
+/// many fields it has. A field ends at a comma or a line's end at the top
+/// of the braces, and an attribute on a line of its own joins the field
+/// after it. Its name, its doc and the attributes before it do not count,
+/// and a field's own attributes, visibility and default do.
+pub fn struct_fields(text: str) -> (str, u64) {
+    let src = strip_comments(text)
+    let .Ok(at) = try src.find("struct ") else { return ("", 0) }
+    let .Ok(open) = try src.find_from("{", at) else { return ("", 0) }
+    let head = src[at + 7..open].clone()
+    let lines: Vec<str> = []
+    if (try head.find("<")) is .Ok(lt) {
+        lines.push(no_space(head[lt..].clone()))
+    }
+    let n: u64 = 0
+    let depth: u64 = 1
+    let nest: u64 = 0
+    let quoted = false
+    let field = ""
+    let named = false
+    let from = open + 1
+    let i = open + 1
+    while i < src.len() {
+        let b = src.byte(i)
+        let ends = false
+        if quoted {
+            if b == 92 {
+                i += 2
+                continue
+            }
+            if b == 34 {
+                quoted = false
+            }
+        } else if b == 34 {
+            quoted = true
+        } else if b == 123 {
+            depth += 1
+        } else if b == 125 {
+            depth -= 1
+            ends = depth == 0
+        } else if b == 40 || b == 91 || b == 60 {
+            nest += 1
+        } else if (b == 41 || b == 93 || b == 62) && nest > 0 && !(b == 62 && src.byte(i - 1) == 45) {
+            nest -= 1
+        } else if b == 58 && depth == 1 && nest == 0 {
+            named = true
+        } else if (b == 44 || b == 10) && depth == 1 && nest == 0 {
+            ends = true
+        }
+        if ends {
+            field.push(no_space(src[from..i].clone()))
+            if named {
+                lines.push(field)
+                n += 1
+                field = ""
+                named = false
+            }
+            from = i + 1
+            if depth == 0 {
+                break
+            }
+        }
+        i += 1
+    }
+    (std.text.join(lines, "\n"), n)
+}
+
+/// s without its white space.
+priv fn no_space(s: str) -> str {
+    let out = ""
+    for part in s.split_whitespace() {
+        out.push(part)
+    }
+    out
+}
+
+/// s without its // comments, leaving the strings in it as they are.
+pub fn strip_comments(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    let quoted = false
+    while i < s.len() {
+        let b = s.byte(i)
+        if quoted {
+            if b == 92 {
+                i += 2
+                continue
+            }
+            if b == 34 {
+                quoted = false
+            }
+            i += 1
+        } else if b == 34 {
+            quoted = true
+            i += 1
+        } else if b == 47 && i + 1 < s.len() && s.byte(i + 1) == 47 {
+            out.push(s[from..i].clone())
+            while i < s.len() && s.byte(i) != 10 {
+                i += 1
+            }
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// Each way the groups and the baseline's entries differ: a group no entry
+/// lists, a place of a group its entry lacks, a place of an entry its group
+/// no longer has, two entries for one group, and an entry without exactly
+/// one of debt and keep. The entries are those of kind's table.
+pub fn copy_problems(kind: CopyKind, groups: [CopyGroup], entries: [CopyEntry]) -> Vec<str> {
+    let out: Vec<str> = []
+    let matched: Vec<i64> = []
+    for e in entries {
+        let best: u64 = 0
+        let at: i64 = -1
+        for j in 0..groups.len() {
+            let n: u64 = 0
+            for k in keys_of(groups[j]) {
+                if e.places.contains(k) {
+                    n += 1
+                }
+            }
+            if n > best {
+                best = n
+                at = j.to_i64()
+            }
+        }
+        matched.push(at)
+        let problem = entry_problem(e.debt, e.keep, copy_findings())
+        if !problem.is_empty() {
+            out.push("$BASELINE_PATH: the [[${kind.table}]] entry of ${entry_name(e)} $problem.")
+        }
+    }
+    for j in 0..groups.len() {
+        let g = groups[j]
+        let mine: Vec<u64> = []
+        for i in 0..entries.len() {
+            if matched[i] == j.to_i64() {
+                mine.push(i)
+            }
+        }
+        if mine.len() > 1 {
+            let names: Vec<str> = []
+            for i in mine {
+                names.push(entry_name(entries[i]))
+            }
+            out.push("$BASELINE_PATH: the [[${kind.table}]] entries of ${std.text.join(names, " and ")} list one group; merge them into one.")
+        } else if mine.is_empty() {
+            out.push(new_copy(kind, g, g.places[0], .None))
+        } else {
+            let e = entries[mine[0]]
+            for p in g.places {
+                if !e.places.contains(key_of(p)) {
+                    out.push(new_copy(kind, g, p, .Some(e.clone())))
+                    break
+                }
+            }
+        }
+    }
+    for i in 0..entries.len() {
+        let e = entries[i]
+        let have: Vec<str> = if matched[i] >= 0 { keys_of(groups[matched[i].to_u64()]) } else { [] }
+        for k in e.places {
+            if !have.contains(k) {
+                out.push("$BASELINE_PATH: the [[${kind.table}]] entry of ${entry_name(e)} lists $k, which no longer has the group's ${kind.shares}. Delete it from the entry's places, and the entry when fewer than two are left.")
+            }
+        }
+    }
+    out
+}
+
+/// An entry by its first place.
+priv fn entry_name(e: CopyEntry) -> str {
+    if e.places.is_empty() { "no places" } else { e.places[0].clone() }
+}
+
+/// The failure for the place p of the group g that its entry e lacks, or
+/// that no entry lists when e is .None: every other place of the group
+/// with its line, what the baseline says of the group, and what to do.
+pub fn new_copy(kind: CopyKind, g: CopyGroup, p: Place, e: Option<CopyEntry>) -> str {
+    let others = "${g.places.len() - 1} ${kind.noun}s"
+    let where_ = "in other packages"
+    if g.places.len() == 2 {
+        others = "a ${kind.noun}"
+        where_ = "in another package"
+    }
+    for o in g.places {
+        if key_of(o) != key_of(p) && o.pkg == p.pkg {
+            where_ = "elsewhere"
+        }
+    }
+    let b = "${p.file}:${p.line}: ${p.name} has the ${kind.shares} of $others ${where_}:\n"
+    for o in g.places {
+        if key_of(o) != key_of(p) {
+            b.push("    ${o.file}:${o.line}  ${o.name}\n")
+        }
+    }
+    match e {
+        .None => b.push("  baseline.toml lists no such group; this change makes one of ${g.places.len()} places.\n"),
+        .Some(entry) => {
+            let as_ = if entry.debt.is_empty() && !entry.keep.is_empty() { "keep" } else { "debt" }
+            b.push("  baseline.toml lists this group as $as_, with ${entry.places.len()} places; this change makes it ${g.places.len()}.\n")
+        },
+    }
+    b.push("  ${kind.fix} To keep a copy, give the group keep = \"<reason>\" in $BASELINE_PATH.")
+    b
+}

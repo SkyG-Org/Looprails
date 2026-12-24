@@ -1,0 +1,168 @@
+namespace looprail.askhuman
+
+fn media_type(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let ext = extension(path)
+    if ext != "" {
+        let kind = by_extension(ext)
+        if kind != "" { return kind }
+    }
+    let opened = try std.sys.Fs.open(path, .Read)
+    let fd = match opened {
+        .Ok(file) => file,
+        .Err(e) => fail .Message("open $path: ${reason(e.kind)}"),
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.bytes.Bytes.new()
+    while head.len() < 512 {
+        let left = 512 - head.len()
+        let r = try std.sys.Fs.read_some_max(fd, mut head, left)
+        match r {
+            .Ok(0) => break,
+            .Ok(_) => {}
+            .Err(e) => fail .Message("read $path: ${reason(e.kind)}"),
+        }
+    }
+    sniff(head)
+}
+
+fn at(data: [u8], i: u64, pattern: [u8]) -> bool {
+    i <= data.len() && std.bytes.starts_with(data[i..], pattern)
+}
+
+fn html(data: [u8], start: u64) -> bool {
+    let tags: Vec<str> = ["<!DOCTYPE HTML", "<HTML", "<HEAD", "<SCRIPT", "<IFRAME", "<H1", "<DIV", "<FONT", "<TABLE", "<A", "<STYLE", "<TITLE", "<B", "<BODY", "<BR", "<P", "<!--"]
+    for tag in tags {
+        let end = start + tag.len()
+        if end >= data.len() || (data[end] != ' ' && data[end] != '>') { continue }
+        let i: u64 = 0
+        while i < tag.len() {
+            let b = tag.byte(i)
+            let d = data[start + i]
+            if b != d && !(b >= 'A' && b <= 'Z' && (d & 0xdf) == b) { break }
+            i += 1
+        }
+        if i == tag.len() { return true }
+    }
+    false
+}
+
+fn mp4(data: [u8]) -> bool {
+    if data.len() < 12 || !at(data, 4, "ftyp") { return false }
+    let size: u64 = 0
+    for i in 0..4 { size = size * 256 + data[i].to_u64() }
+    if size > data.len() || size % 4 != 0 { return false }
+    let i: u64 = 8
+    while i < size {
+        if i != 12 && at(data, i, "mp4") { return true }
+        i += 4
+    }
+    false
+}
+
+// Signatures in the order Go's net/http.DetectContentType tries them.
+fn sniff(d: [u8]) -> str {
+    let i: u64 = 0
+    while i < d.len() && (d[i] == 9 || d[i] == 10 || d[i] == 12 || d[i] == 13 || d[i] == 32) { i += 1 }
+    if html(d, i) { return "text/html; charset=utf-8" }
+    if at(d, i, "<?xml") { return "text/xml; charset=utf-8" }
+    if at(d, 0, "%PDF-") { return "application/pdf" }
+    if at(d, 0, "%!PS-Adobe-") { return "application/postscript" }
+    if d.len() >= 4 {
+        if at(d, 0, [254, 255]) { return "text/plain; charset=utf-16be" }
+        if at(d, 0, [255, 254]) { return "text/plain; charset=utf-16le" }
+        if at(d, 0, [239, 187, 191]) { return "text/plain; charset=utf-8" }
+    }
+    if at(d, 0, [0, 0, 1, 0]) || at(d, 0, [0, 0, 2, 0]) { return "image/x-icon" }
+    if at(d, 0, "BM") { return "image/bmp" }
+    if at(d, 0, "GIF87a") || at(d, 0, "GIF89a") { return "image/gif" }
+    if at(d, 0, "RIFF") && at(d, 8, "WEBPVP") { return "image/webp" }
+    if at(d, 0, [137, 80, 78, 71, 13, 10, 26, 10]) { return "image/png" }
+    if at(d, 0, [255, 216, 255]) { return "image/jpeg" }
+    if at(d, 0, "FORM") && at(d, 8, "AIFF") { return "audio/aiff" }
+    if at(d, 0, "ID3") { return "audio/mpeg" }
+    if at(d, 0, [79, 103, 103, 83, 0]) { return "application/ogg" }
+    if at(d, 0, [77, 84, 104, 100, 0, 0, 0, 6]) { return "audio/midi" }
+    if at(d, 0, "RIFF") && at(d, 8, "AVI ") { return "video/avi" }
+    if at(d, 0, "RIFF") && at(d, 8, "WAVE") { return "audio/wave" }
+    if mp4(d) { return "video/mp4" }
+    if at(d, 0, [26, 69, 223, 163]) { return "video/webm" }
+    if at(d, 34, "LP") { return "application/vnd.ms-fontobject" }
+    if at(d, 0, [0, 1, 0, 0]) { return "font/ttf" }
+    if at(d, 0, "OTTO") { return "font/otf" }
+    if at(d, 0, "ttcf") { return "font/collection" }
+    if at(d, 0, "wOFF") { return "font/woff" }
+    if at(d, 0, "wOF2") { return "font/woff2" }
+    if at(d, 0, [31, 139, 8]) { return "application/x-gzip" }
+    if at(d, 0, [80, 75, 3, 4]) { return "application/zip" }
+    if at(d, 0, [82, 97, 114, 33, 26, 7, 0]) || at(d, 0, [82, 97, 114, 33, 26, 7, 1, 0]) { return "application/x-rar-compressed" }
+    if at(d, 0, [0, 97, 115, 109]) { return "application/wasm" }
+    for b in d {
+        if b <= 8 || b == 11 || (b >= 14 && b <= 26) || (b >= 28 && b <= 31) { return "application/octet-stream" }
+    }
+    "text/plain; charset=utf-8"
+}
+
+// Unix Go consults globs2 first, then the host mime.types files. Nix's Go
+// also loads mailcap from the store before the other mime.types files.
+fn by_extension(ext: str) -> str needs { std.sys.Fs } {
+    let lower = std.text.lower(ext)
+    for path in ["/usr/local/share/mime/globs2", "/usr/share/mime/globs2"] {
+        let raw: Option<str> = try std.sys.Fs.read_text(path)
+        if raw is .Some(data) {
+            return from_globs(data, ext, lower)
+        }
+    }
+    let exact = lookup(NIX_TYPES, ext)
+    let folded = lookup(NIX_TYPES, lower)
+    for path in ["/etc/mime.types", "/etc/apache2/mime.types", "/etc/apache/mime.types", "/etc/httpd/conf/mime.types"] {
+        let raw: Option<str> = try std.sys.Fs.read_text(path)
+        if raw is .Some(data) {
+            for line in data.lines() {
+                let parts = line.split_whitespace()
+                if parts.len() < 2 || parts[0].starts_with("#") { continue }
+                for i in 1..parts.len() {
+                    if parts[i].starts_with("#") { break }
+                    if std.text.lower(parts[i]) == lower[1..] {
+                        folded = with_charset(parts[0])
+                        if parts[i] == ext[1..] { exact = folded.clone() }
+                    }
+                }
+            }
+        }
+    }
+    if exact != "" { exact } else { folded }
+}
+
+// The first entry for each spelling wins. Go looks up the exact spelling
+// first, then tries the last entry installed under its lowercase key.
+fn from_globs(data: str, ext: str, lower: str) -> str {
+    let exact = lookup(BUILTIN, ext)
+    if exact != "" { return exact }
+    let folded = lookup(BUILTIN, lower)
+    let seen = Set.new<str>()
+    if folded != "" { let _ = seen.insert(lower.clone()) }
+    for line in data.lines() {
+        let parts = line.split(":")
+        if parts.len() < 3 || parts[0] == "" || parts[0].starts_with("#") { continue }
+        let pattern = parts[2]
+        if pattern.len() < 3 || !pattern.starts_with("*.") { continue }
+        let key = pattern[1..].clone()
+        if key.contains("?") || key.contains("[") || key.contains("*") { continue }
+        if std.text.lower(key) != lower || !seen.insert(key.clone()) { continue }
+        folded = with_charset(parts[1])
+        if key == ext { return folded }
+    }
+    folded
+}
+
+fn with_charset(kind: str) -> str {
+    if kind.starts_with("text/") { "$kind; charset=utf-8" } else { kind.clone() }
+}
+
+fn lookup(table: str, ext: str) -> str {
+    if ext.contains("\n") || ext.contains(" ") { return "" }
+    let .Ok(i) = try table.find("\n$ext ") else { return "" }
+    let start = i + ext.len() + 2
+    let end = table.find_from("\n", start) ?? table.len()
+    table[start..end].clone()
+}

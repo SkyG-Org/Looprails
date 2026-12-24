@@ -1,0 +1,572 @@
+namespace looprail.spec.migrate
+
+// Go's plan.go: the plan of a file, or of a folder, and of what it runs.
+
+/// What a plan made of a file.
+@derive(Copy, Eq)
+pub enum Status {
+    /// A file the migrators rewrite.
+    Rewrite,
+    /// A file this looprail reads as it is.
+    Current,
+    /// A file of a spec above the target, which no migrator takes back.
+    Newer,
+    /// A file that could not be read or planned.
+    Failed,
+}
+
+/// The status as the JSON writes it.
+pub fn Status.text(s: Status) -> str {
+    match s {
+        .Rewrite => "rewrite",
+        .Current => "current",
+        .Newer => "newer",
+        .Failed => "failed",
+    }
+}
+
+/// A looprail step that runs the file: the file it is in and its name.
+@derive(Eq)
+pub struct RunBy {
+    pub file: str
+    pub step: str
+}
+
+/// The plan of one file. to, hops, before, after and diff are set when it
+/// changes: to is the spec version it declares once rewritten, that of the
+/// last guide in hops. loads lists what fails when after is loaded at to.
+/// The fields after error say what write did.
+pub struct File {
+    pub path: str
+    pub from: str = ""
+    pub status: Status
+    pub to: str = ""
+    pub hops: Vec<str> = []
+    pub run_by: Vec<RunBy> = []
+    pub changes: Vec<Change> = []
+    pub by_hand: Vec<Change> = []
+    pub loads: Vec<str> = []
+    pub before: str = ""
+    pub after: str = ""
+    pub diff: str = ""
+    pub error: str = ""
+    pub written: bool = false
+    pub backup: str = ""
+    pub tracked: bool = false
+    pub uncommitted: bool = false
+    pub write_error: str = ""
+}
+
+/// A plan of one or more files, and once written, what writing did. It is
+/// what `looprail migrate --json`, the MCP tools and the migrate event
+/// share. to is the target, the spec version the files move toward: a file
+/// moves only by the migration guides up to it, so each rewritten file's own
+/// to says the version it declares once written, which may be below this.
+pub struct Result {
+    pub to: str
+    pub files: Vec<File> = []
+}
+
+/// Where to plan to. to is the target, the one this looprail reads when
+/// empty: a file moves by the guides up to it. base is the folder a looprail
+/// step's path is relative to, the working directory when empty, as for
+/// looprail run.
+pub struct Options {
+    pub to: str = ""
+    pub base: str = ""
+}
+
+/// The most bytes plan reads of a file, 64 MiB, as the spec reads a brief.
+const MAX_FILE_BYTES: u64 = 67_108_864
+
+/// The bytes of the file at path, which must be a regular file of at most
+/// MAX_FILE_BYTES: a FIFO cannot hang a plan.
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read_regular_bounded(path, MAX_FILE_BYTES)?
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// The real path of the working folder, which a relative path is made
+/// absolute against, or "".
+fn working_dir() -> str needs { std.sys.Fs } {
+    // Unlike looprail.gostd.getwd, it never gives $PWD: a folder reached through a link is its real path.
+    std.sys.Fs.resolve(".") ?? ""
+}
+
+/// path made absolute against cwd and cleaned, Go's filepath.Abs, or path
+/// when there is no cwd.
+fn abs_path(path: str, cwd: str) -> str {
+    if cwd.is_empty() && !path.starts_with("/") {
+        return path.clone()
+    }
+    looprail.gostd.abs_in(cwd, path)
+}
+
+/// Plans the file at target, or every looprail file under the folder
+/// target, with each file a looprail step of those runs, each once. It
+/// changes nothing.
+pub fn plan(target: str, options: Options) -> Result needs { std.sys.Fs, looprail.scriptworker.Check } fails { Failed } {
+    let opts = Options { to: options.to.clone(), base: options.base.clone() }
+    if opts.to.is_empty() {
+        opts.to = looprail.spec.VERSION
+    }
+    let checked = try looprail.spec.parse_version(opts.to)
+    if checked is .Err(e) {
+        fail failed("to: ${e.text()}")
+    }
+    let cwd = working_dir()
+    if opts.base.is_empty() {
+        let r = try std.sys.Fs.resolve(".")
+        match r {
+            .Ok(wd) => { opts.base = wd },
+            .Err(e) => fail failed(looprail.spec.io_text("getwd", ".", e)),
+        }
+    }
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target))
+    let info = match st {
+        .Ok(info) => info,
+        .Err(e) => fail failed(looprail.spec.io_text("stat", target, e)),
+    }
+    let files: Vec<str> = [target.clone()]
+    if info.kind == std.sys.FileKind.Dir {
+        files = looprail_files(target, cwd)?
+    }
+    let p = Planner { opts, cwd, seen: Map.new(), res: Result { to: opts.to.clone() } }
+    for f in files {
+        p.plan_tree(f)
+    }
+    p.res
+}
+
+/// This package's testdata folder, from the top of the repo. It holds the
+/// looprails of past spec versions as they were written, which the
+/// migrators are tested against and must never be migrated.
+pub const OWN_TESTDATA: str = "looprail/internal/spec/migrate/testdata"
+
+/// The .toml and .json files under dir that declare a spec_version, in
+/// Go's WalkDir order: each folder's names sorted, depth first. It leaves
+/// out the folders whose names start with a dot, such as .git, .worktrees
+/// and run folders, but walks .agents, which holds a project's own
+/// looprails. It leaves out this package's testdata too, unless dir is
+/// inside it. It walks with a stack of its own.
+fn looprail_files(dir: str, cwd: str) -> Vec<str> needs { std.sys.Fs } fails { Failed } {
+    let out: Vec<str> = []
+    let todo: Vec<str> = [dir.clone()]
+    while !todo.is_empty() {
+        let path = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        let st = try std.sys.Fs.stat(path)
+        let kind = match st {
+            .Ok(info) => info.kind,
+            .Err(e) => fail failed(looprail.spec.io_text("lstat", path, e)),
+        }
+        if kind == std.sys.FileKind.Dir {
+            if path != dir {
+                let name = looprail.gostd.base_of(path)
+                if name.starts_with(".") && name != ".agents" {
+                    continue
+                }
+                if is_own_testdata(path, cwd) {
+                    continue
+                }
+            }
+            let listed = try std.sys.Fs.list(path)
+            let entries = match listed {
+                .Ok(es) => es,
+                .Err(e) => fail failed(looprail.spec.io_text("open", path, e)),
+            }
+            let names: Vec<str> = []
+            for e in entries {
+                names.push(e.name.clone())
+            }
+            names.sort()
+            let i = names.len()
+            while i > 0 {
+                i -= 1
+                todo.push(looprail.gostd.join(path, names[i]))
+            }
+            continue
+        }
+        let ext = std.text.lower(looprail.gostd.ext(path))
+        if ext != ".toml" && ext != ".json" {
+            continue
+        }
+        let read = try read_file(path)
+        let data = match read {
+            .Ok(d) => d,
+            .Err(e) => fail failed(looprail.spec.io_text("open", path, e)),
+        }
+        if !std.text.from_utf8_lossy(data).contains("spec_version") {
+            continue
+        }
+        let parsed = try parse(path, data)
+        if parsed is .Ok(d) {
+            if !d.has(spec_version_key()) {
+                continue
+            }
+        }
+        out.push(path)
+    }
+    out
+}
+
+/// Whether the folder dir is this package's testdata.
+fn is_own_testdata(dir: str, cwd: str) -> bool {
+    abs_path(dir, cwd).ends_with("/$OWN_TESTDATA")
+}
+
+/// What a plan has found so far: each file planned, by its absolute path.
+struct Planner {
+    opts: Options
+    cwd: str
+    seen: Map<str, u64>
+    res: Result
+}
+
+/// A file to plan, and the step that runs it, when one does.
+struct Planned {
+    path: str
+    by: Option<RunBy>
+}
+
+/// Plans the file at path, then each file its looprail steps run, depth
+/// first in file order, as Go's plan recurses, with a stack of its own.
+fn Planner.plan_tree(mut p: Planner, path: str) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let todo: Vec<Planned> = [Planned { path: path.clone(), by: .None }]
+    while !todo.is_empty() {
+        let next = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        let abs = abs_path(next.path, p.cwd)
+        if p.seen.get_cloned(abs) is .Some(i) {
+            if next.by is .Some(by) {
+                p.res.files[i].run_by.push(by)
+            }
+            continue
+        }
+        p.seen.insert(abs, p.res.files.len())
+        let (f, d) = plan_file(next.path, p.opts.to)
+        if next.by is .Some(by) {
+            f.run_by = [by]
+        }
+        p.res.files.push(f)
+        let .Some(doc) = d else { continue }
+        let children = runs(doc)
+        let i = children.len()
+        while i > 0 {
+            i -= 1
+            let child = if children[i].1.starts_with("/") { children[i].1.clone() } else { looprail.gostd.join(p.opts.base, children[i].1) }
+            todo.push(Planned { path: child, by: .Some(RunBy { file: next.path.clone(), step: children[i].0.clone() }) })
+        }
+    }
+}
+
+/// The looprail steps of d, in file order, each with the path it names.
+fn runs(d: Doc) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for name in d.keys(key(["step"])) {
+        let s = key(["step", name.clone()])
+        for i in 0..d.len(s) {
+            let kind = d.get_string(s.at(i).add("kind")) ?? ""
+            let runs_path = d.get_string(s.at(i).add("looprail")) ?? ""
+            if kind == looprail.spec.KIND_LOOPRAIL && !runs_path.is_empty() {
+                out.push((name.clone(), runs_path))
+            }
+        }
+    }
+    out
+}
+
+/// Plans one file toward to, and gives its Doc as read, so the looprails it
+/// runs can be followed.
+fn plan_file(file: str, to: str) -> (File, Option<Doc>) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let f = File { path: file.clone(), status: .Failed }
+    let read = try read_file(file)
+    let data = match read {
+        .Ok(d) => d,
+        .Err(e) => {
+            f.error = looprail.spec.io_text("open", file, e)
+            return (f, .None)
+        },
+    }
+    let parsed = try parse(file, data)
+    let d = match parsed {
+        .Ok(d) => d,
+        .Err(e) => {
+            f.error = e.text
+            return (f, .None)
+        },
+    }
+    let .Some(from) = d.get_string(spec_version_key()) else {
+        f.error = "$file declares no spec_version in [metadata]"
+        return (f, .Some(d))
+    }
+    f.from = from.clone()
+    let version = try looprail.spec.parse_version(from)
+    if version is .Err(e) {
+        f.error = "$file: spec_version: ${e.text()}"
+        return (f, .Some(d))
+    }
+    if looprail.lrp.compare_version_strings(from, to) > 0 {
+        f.status = .Newer
+        return (f, .Some(d))
+    }
+    let found = try path(from, to)
+    let chain = match found {
+        .Ok(c) => c,
+        .Err(e) => {
+            f.error = e.text
+            return (f, .Some(d))
+        },
+    }
+    if chain.is_empty() {
+        f.status = .Current
+        return (f, .Some(d))
+    }
+    let work = d.clone()
+    let ran = try run(mut work, chain)
+    match ran {
+        .Ok(c) => {
+            f.changes = c.changes
+            f.by_hand = c.by_hand
+        },
+        .Err(e) => {
+            f.error = e.text
+            return (f, .Some(d))
+        },
+    }
+    for m in chain {
+        f.hops.push(m.to.clone())
+    }
+    f.to = f.hops[f.hops.len() - 1].clone()
+    f.status = .Rewrite
+    f.before = std.text.from_utf8_lossy(data)
+    f.after = work.text()
+    f.diff = unified_diff(file, f.before, f.after)
+    f.loads = load_errors(file, work, f.reaches())
+    (f, .Some(d))
+}
+
+/// What fails when the migrated file is loaded alone, as this looprail
+/// would, when it reads the version the file now declares.
+fn load_errors(path: str, d: Doc, to: str) -> Vec<str> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let parsed = try looprail.spec.parse_version(to)
+    let .Ok(tv) = parsed else { return [] }
+    if !looprail.spec.supports(tv) {
+        return []
+    }
+    let source = looprail.spec.Source { path: path.clone(), dir: looprail.gostd.dir_of(path), json: d.json() }
+    let loaded = try looprail.spec.parse(d.bytes(), source)
+    let out: Vec<str> = []
+    if loaded is .Err(errs) {
+        for e in errs.items {
+            out.push(e.text())
+        }
+    }
+    out
+}
+
+/// Whether the plan rewrites a file of an older spec major than it moves
+/// the files to. A file of the same major, older only in its minor, loads
+/// as it is unless a breaking minor changed what it uses.
+pub fn Result.older_major(r: Result) -> bool {
+    let parsed = try looprail.lrp.parse_version(r.to)
+    let .Ok(to) = parsed else { return false }
+    for f in r.files {
+        let v = try looprail.lrp.parse_version(f.from)
+        if f.status == Status.Rewrite && v is .Ok(fv) {
+            if fv.major < to.major {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// For each file a looprail step runs, the step that runs it as a path from
+/// the first file that runs it, such as code/review, through the first step
+/// that runs each file. A file no step runs has an empty path, and a file
+/// the looprail on stdin runs, which run_by names -, has the step's name
+/// alone. When files run each other, the one the plan reached first started
+/// them, and has an empty path.
+pub fn Result.step_paths(r: Result) -> Map<str, str> {
+    let by: Map<str, RunBy> = Map.new()
+    for f in r.files {
+        if !f.run_by.is_empty() {
+            by.insert(f.path.clone(), f.run_by[0].clone())
+        }
+    }
+    // In plan order, the first file of a cycle found is the one the plan
+    // reached first, so the cycle is cut there.
+    for f in r.files {
+        let seen: Set<str> = Set.new()
+        let p = f.path.clone()
+        while !seen.contains(p) {
+            let _ = seen.insert(p.clone())
+            let .Some(b) = by.get_cloned(p) else { break }
+            if b.file == f.path {
+                let _ = by.remove(f.path)
+                break
+            }
+            p = b.file
+        }
+    }
+    let out: Map<str, str> = Map.new()
+    for f in r.files {
+        let parts: Vec<str> = []
+        let seen: Set<str> = Set.new()
+        let p = f.path.clone()
+        while !seen.contains(p) {
+            let _ = seen.insert(p.clone())
+            let .Some(b) = by.get_cloned(p) else { break }
+            parts.push(b.step.clone())
+            p = b.file
+        }
+        parts.reverse()
+        out.insert(f.path.clone(), std.text.join(parts, "/"))
+    }
+    out
+}
+
+/// Whether the plan is worth offering for files that do not load: it moves
+/// a file of an older major, or every file it rewrites loads once
+/// rewritten. A file of the current major that fails for another reason is
+/// not mended by moving its spec_version.
+pub fn Result.mends(r: Result) -> bool {
+    if r.older_major() {
+        return true
+    }
+    for f in r.files {
+        if f.status == Status.Rewrite && !f.loads.is_empty() {
+            return false
+        }
+    }
+    true
+}
+
+/// The spec version the file declares once rewritten, its to. A file not
+/// rewritten keeps its own.
+pub fn File.reaches(f: File) -> str {
+    if f.to.is_empty() { f.from.clone() } else { f.to.clone() }
+}
+
+/// The spec version the files the plan rewrites declare once written: that
+/// of the last guide at or below to, the same for each. A plan that
+/// rewrites nothing reaches to.
+pub fn Result.reaches(r: Result) -> str {
+    for f in r.files {
+        if f.status == Status.Rewrite {
+            return f.reaches()
+        }
+    }
+    r.to.clone()
+}
+
+/// Why an update to the spec version to leaves the file as it is: for a
+/// file above to, that no migrator takes it back, and for one that could not
+/// be read or planned, its error, or that no reason was recorded when it has
+/// none. It is empty for any other file.
+pub fn File.reason(f: File, to: str) -> str {
+    match f.status {
+        .Newer => "above $to: no migrator takes a file back",
+        .Failed => if f.error.is_empty() { "no reason was recorded" } else { f.error.clone() },
+        _ => "",
+    }
+}
+
+/// A change as the JSON writes it, which leaves out its Key.
+@derive(std.Json)
+priv struct ChangeJson {
+    fix: str
+    key: str
+    line: u64
+    @std.Json(omit_empty) note: str = ""
+}
+
+/// A looprail step that runs a file, as the JSON writes it.
+@derive(std.Json)
+priv struct RunByJson {
+    file: str
+    step: str
+}
+
+/// A file as the JSON writes it, each field Go's omitempty leaves out left
+/// out.
+@derive(std.Json)
+priv struct FileJson {
+    path: str
+    @std.Json(omit_empty) from: str = ""
+    status: str
+    @std.Json(omit_empty) to: str = ""
+    @std.Json(omit_empty) hops: Vec<str> = []
+    @std.Json(omit_empty) run_by: Vec<RunByJson> = []
+    @std.Json(omit_empty) changes: Vec<ChangeJson> = []
+    @std.Json(omit_empty) by_hand: Vec<ChangeJson> = []
+    @std.Json(omit_empty, rename: "load_errors") loads: Vec<str> = []
+    @std.Json(omit_empty) before: str = ""
+    @std.Json(omit_empty) after: str = ""
+    @std.Json(omit_empty) diff: str = ""
+    @std.Json(omit_empty) error: str = ""
+    @std.Json(omit_empty) written: Option<bool> = .None
+    @std.Json(omit_empty) backup: str = ""
+    @std.Json(omit_empty) tracked: Option<bool> = .None
+    @std.Json(omit_empty) uncommitted: Option<bool> = .None
+    @std.Json(omit_empty) write_error: str = ""
+}
+
+/// A plan as the JSON writes it: files is null when there is none, as Go's
+/// nil Files is.
+@derive(std.Json)
+priv struct ResultJson {
+    to: str
+    files: Option<Vec<FileJson>>
+}
+
+/// .Some(true) for true, else .None, which the JSON leaves out.
+fn only_true(b: bool) -> Option<bool> {
+    if b { .Some(true) } else { .None }
+}
+
+fn Change.json_form(c: Change) -> ChangeJson {
+    ChangeJson { fix: c.fix.clone(), key: c.key.clone(), line: c.line, note: c.note.clone() }
+}
+
+fn changes_json(items: [Change]) -> Vec<ChangeJson> {
+    let out: Vec<ChangeJson> = []
+    for c in items {
+        out.push(c.json_form())
+    }
+    out
+}
+
+fn File.json_form(f: File) -> FileJson {
+    let run_by: Vec<RunByJson> = []
+    for b in f.run_by {
+        run_by.push(RunByJson { file: b.file.clone(), step: b.step.clone() })
+    }
+    FileJson {
+        path: f.path.clone(), from: f.from.clone(), status: f.status.text(), to: f.to.clone(), hops: f.hops.clone(), run_by,
+        changes: changes_json(f.changes), by_hand: changes_json(f.by_hand), loads: f.loads.clone(), before: f.before.clone(),
+        after: f.after.clone(), diff: f.diff.clone(), error: f.error.clone(), written: only_true(f.written), backup: f.backup.clone(),
+        tracked: only_true(f.tracked), uncommitted: only_true(f.uncommitted), write_error: f.write_error.clone(),
+    }
+}
+
+/// The change as JSON: fix, key, line and, when it has one, note.
+pub fn Change.json(c: Change) -> str {
+    std.json.encode(c.json_form())
+}
+
+/// The file as JSON, each field Go's omitempty leaves out left out, as
+/// looprail migrate --json, the MCP tools and the migrate event share it.
+pub fn File.json(f: File) -> str {
+    std.json.encode(f.json_form())
+}
+
+/// The plan as JSON.
+pub fn Result.json(r: Result) -> str {
+    let files: Vec<FileJson> = []
+    for f in r.files {
+        files.push(f.json_form())
+    }
+    std.json.encode(ResultJson { to: r.to.clone(), files: if files.is_empty() { .None } else { .Some(files) } })
+}

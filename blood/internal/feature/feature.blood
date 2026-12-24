@@ -1,0 +1,52 @@
+/// Holds what the features that run beside a command share: telemetry, the
+/// update check and the notifier, and what the config file, front/ui and
+/// front/tui read of them: their switch variables' values, the rule for a
+/// release build, and whether a writer reaches a person at a terminal. It
+/// also holds the registry of feature flags, flags, which the config file's
+/// [features] table is built from. It uses no other package of looprail, so
+/// each of them can use it.
+namespace looprail.feature
+
+/// Whether a switch variable's value turns its feature off: off, 0 or false,
+/// in any case.
+pub fn env_off(v: str) -> bool {
+    let w = std.text.lower(looprail.gostd.trim_space(v))
+    w == "off" || w == "0" || w == "false"
+}
+
+/// Whether DO_NOT_TRACK's value asks for no tracking.
+pub fn do_not_track(v: str) -> bool {
+    let w = std.text.lower(looprail.gostd.trim_space(v))
+    w == "1" || w == "true"
+}
+
+/// Whether version is a release build's. dev, a -dev pre-release such as
+/// 2026.12.2-dev+e67c989 and a build of a -dirty tree are not.
+pub fn release(version: str) -> bool {
+    let v = looprail.gostd.trim_space(version)
+    let core: str = if (try v.find("+")) is .Ok(plus) { v[..plus].clone() } else { v.clone() }
+    v != "" && v != "dev" && !core.ends_with("-dev") && !v.ends_with("-dirty")
+}
+
+/// The file type bits of a mode, and those of a character device.
+const S_IFMT: u16 = 0o170000
+const S_IFCHR: u16 = 0o020000
+
+/// Whether the writer whose file descriptor is fd is a terminal a person
+/// reads. .None is a writer that is no file, such as a buffer, which is not.
+pub fn terminal(fd: Option<i32>) -> bool needs { std.os.Libc } {
+    let .Some(raw) = fd else { return false }
+    let st = std.sys.stat_of(0, 0)
+    if (try std.os.Libc.fstat(raw, mut st)).is_err() {
+        return false
+    }
+    if std.sys.stat_mode(st) & S_IFMT != S_IFCHR {
+        return false
+    }
+    // /dev/null is a character device too, and a notice must reach a person.
+    let null = try std.os.stat_bytes(std.bytes.of_str("/dev/null"))
+    match null {
+        .Ok(n) => std.sys.stat_dev(n) != std.sys.stat_dev(st) || std.sys.stat_ino(n) != std.sys.stat_ino(st),
+        .Err(_) => true,
+    }
+}

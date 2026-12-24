@@ -1,0 +1,260 @@
+namespace looprail.harnessauth
+
+// Go's tests of harnessauth, one for one, against acptest's fake agent,
+// built in TMPDIR, each in a temp folder of its own with its own auth
+// folder: no test runs a real harness or reads a home folder. The person at
+// the form sits in a fork, at mcpauthtest's Desk, and returns what it found
+// wrong, "" for nothing, which the test asserts.
+
+/// Adds msg to f when ok is false.
+fn expect(mut f: str, ok: bool, msg: str) {
+    if !ok {
+        if !f.is_empty() { f.push("; ") }
+        f.push(msg)
+    }
+}
+
+/// The forms who is shown until one's acting harness is as want says, that
+/// one; None once who is stopped first.
+fn until(who: u64, want: (looprail.protocol.events.Authorize, looprail.protocol.events.AuthorizeHarness) -> bool) -> Option<looprail.protocol.events.Authorize>
+    needs { looprail.mcpauth.mcpauthtest.Desk } {
+    loop {
+        let .Some(f) = looprail.mcpauth.mcpauthtest.Desk.next(who) else { return .None }
+        if f.acting_harness() is .Some((h, _)) {
+            if want(f, h) { return .Some(f) }
+        }
+    }
+}
+
+/// The acting harness of f.
+fn acting(f: looprail.protocol.events.Authorize) -> looprail.protocol.events.AuthorizeHarness {
+    if f.acting_harness() is .Some((h, _)) { h } else { looprail.protocol.events.AuthorizeHarness {} }
+}
+
+/// Says h's terminal shows the fake's prompt, trimmed or not.
+fn shows_prompt(h: looprail.protocol.events.AuthorizeHarness) -> bool {
+    h.terminal.contains(looprail.agent.acptest.TERMINAL_PROMPT.trim()) || h.terminal.contains(looprail.agent.acptest.TERMINAL_PROMPT)
+}
+
+/// The redirect_uri of link, "" for none.
+fn redirect_of(link: str) -> str {
+    let .Ok(u) = try std.url.parse_view(link) else { return "" }
+    let .Some(q) = u.query else { return "" }
+    let found: Option<str> = try std.url.query_param(q.to_owned(), "redirect_uri")
+    found ?? ""
+}
+
+/// What a person does for the case name at the form, as Go's cases do: it
+/// gives what went wrong, "" for nothing.
+fn act(name: str, auth_file: str) -> str needs { looprail.mcpauth.mcpauthtest.Desk, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let f = ""
+    if name == "browser" {
+        let .Some(form) = until(1, { _f, h => !h.redirect.is_empty() }) else { return "no form with a link back here" }
+        let h = acting(form)
+        expect(mut f, redirect_of(h.link) == h.redirect && h.redirect.starts_with("http://127.0.0.1:"), "redirect ${h.redirect} of ${h.link}")
+        let other = try deliver(form.intake, looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_PASTE, url: "http://elsewhere/?code=c" })
+        expect(mut f, other.is_err(), "a paste of another address was taken")
+        // acptest's fake listens nowhere for the browser: its redirect is a
+        // port nothing listens on, which the intake reaches, and the fake
+        // signs in once it is approved, as Go's does once the paste came.
+        let pasted = try deliver(form.intake, looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_PASTE, url: "${h.redirect}?code=c&state=s1" })
+        let said = match move pasted {
+            .Ok(_) => "",
+            .Err(e) => e.text,
+        }
+        expect(mut f, said == "the harness no longer waits at ${h.redirect}", "the paste: $said")
+        expect(mut f, (try looprail.agent.acptest.approve(auth_file)).is_ok(), "approve")
+    } else if name == "device" {
+        let found = until(1, { _f, h => h.link == looprail.agent.acptest.DEVICE_LINK && h.redirect.is_empty() })
+        if found.is_none() { return "no form with the device link" }
+        expect(mut f, (try looprail.agent.acptest.approve(auth_file)).is_ok(), "approve")
+    } else if name == "terminal" || name == "terminal-code" {
+        let .Some(form) = until(1, { _f, h => shows_prompt(h) }) else { return "no form with the terminal's prompt" }
+        let code = if name == "terminal" { "CODE-SECRET-9" } else { "CODE-1" }
+        let typed = try deliver(form.intake, looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_INPUT, text: code })
+        if typed is .Err(e) { expect(mut f, false, e.text) }
+    } else if name == "cancel-on-failure" {
+        let .Some(form) = until(1, { _f, h => h.state == looprail.protocol.events.AUTHORIZE_FAILED }) else { return "no form with the failure" }
+        looprail.mcpauth.mcpauthtest.Desk.choose(1, looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_CANCEL })
+    } else {
+        let .Some(form) = until(1, { _f, h => h.state == looprail.protocol.events.AUTHORIZE_CHOOSE && h.methods.len() == 2 }) else { return "no form with a choice" }
+        looprail.mcpauth.mcpauthtest.Desk.choose(1, looprail.protocol.events.AuthorizeChoice { form: form.id.clone(), action: looprail.protocol.events.AUTHORIZE_METHOD_PICK, method: looprail.agent.acptest.AUTH_DEVICE })
+        let found = until(1, { _f, h => h.link == looprail.agent.acptest.DEVICE_LINK })
+        if found.is_none() { return "no form with the device link" }
+        expect(mut f, (try looprail.agent.acptest.approve(auth_file)).is_ok(), "approve")
+    }
+    f
+}
+
+/// Runs s's sign-in to hs under step on this task while who acts with
+/// person in a fork, and gives the sign-in's failure and what the person
+/// found wrong.
+fn signed_in_by(mut s: Session, hs: [Harness], step: str, name: str, auth_file: str) -> (Option<Error>, str)
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk } {
+    looprail.mcpauth.mcpauthtest.Desk.sit(1)
+    provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        scope {
+            // The person reaches the intake through deliver, which sends
+            // through a reactor of its own, as a front end does.
+            let p = fork { act(name, auth_file) }
+            let r = try s.sign_in(looprail.agent.harness.background(), hs, step)
+            looprail.mcpauth.mcpauthtest.Desk.stop(1)
+            let problems = std.tasks.Task.join_ok(move p)
+            (r.err(), problems)
+        }
+    }
+}
+
+/// What a new session with opts finds of h.
+fn check_with(opts: Options, h: Harness) -> Status needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let s = new(opts)
+    s.check(looprail.agent.harness.background(), [h.clone()])[0].clone()
+}
+
+/// The record file of h in store, as text.
+fn record_text(store: Store, h: Harness) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text(store.file(h.key()))).ok() ?? ""
+}
+
+/// Each kind of method a harness advertises signs in through the form: a
+/// browser link that comes back to the harness by a paste, a device code
+/// the person approves elsewhere, a terminal login that asks for a code,
+/// and a choice between methods. The harness takes a session after, its
+/// record says so and holds no secret, and no form shows what was typed.
+@timeout(secs: 600)
+test "sign in through the form" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, std.tasks.PoolTasks, http.DnsLookup, looprail.mcpauth.mcpauthtest.Office } {
+        let cases: Vec<(str, str)> = [
+            ("browser", looprail.agent.acptest.AUTH_BROWSER), ("device", looprail.agent.acptest.AUTH_DEVICE),
+            ("terminal", looprail.agent.acptest.AUTH_TERMINAL), ("choice", "${looprail.agent.acptest.AUTH_NOOP},${looprail.agent.acptest.AUTH_DEVICE}"),
+        ]
+        let who: u64 = 0
+        for (name, methods) in cases {
+            who += 1
+            let tmp = std.r#test.TempDir.new()?
+            defer tmp.close()?
+            let dir = tmp.path()
+            let auth_file = looprail.gostd.join(dir, "signed-in")
+            let argv = looprail.agent.acptest.command(["-auth-required", "-auth-file", auth_file.clone(), "-auth-methods", methods.clone()])?
+            let h = Harness { name: "fake", command: argv, agents: ["coder"] }
+            let store = Store { dir: looprail.gostd.join(looprail.gostd.join(dir, "auth"), DIR_NAME) }
+            let s = new(Options { store: store.clone(), file: "f.toml", cwd: dir.clone() })
+            let st = s.check(looprail.agent.harness.background(), [h.clone()])
+            assert st[0].state == STATE_NEEDED
+            looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+            let (err, problems) = signed_in_by(mut s, [h.clone()], "", name, auth_file)
+            let failed = if err is .Some(e) { "$name: ${e.text()}" } else { "" }
+            assert failed == ""
+            let named = if problems.is_empty() { "" } else { "$name: $problems" }
+            assert named == ""
+            let rec = store.load(h.key())?
+            let good = if rec is .Some(r) { r.state == STATE_SIGNED_IN && r.signed_in_at().is_some() && !r.method.is_empty() } else { false }
+            assert good
+            let text = record_text(store, h)
+            assert !text.contains("CODE-SECRET") && !text.contains("code=c")
+            let stat = std.sys.Fs.stat(store.file(h.key()))?
+            assert stat.mode & 0o777 == 0o600
+            for form in looprail.mcpauth.mcpauthtest.Desk.report(1).forms {
+                for fh in form.harnesses {
+                    assert !std.text.join(fh.terminal, "\n").contains("CODE-SECRET")
+                }
+            }
+            assert check_with(Options { store: store.clone(), cwd: dir.clone() }, h).state == STATE_SIGNED_IN
+        }
+        let _ = who
+    }
+}
+
+/// A method that returns with nothing signed in fails the entry with what
+/// it said it does and how to sign in outside looprail, and the form stays
+/// until the person cancels; nobody to ask is Error.Need.
+@timeout(secs: 600)
+test "a sign-in that takes nothing" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, std.tasks.PoolTasks, http.DnsLookup, looprail.mcpauth.mcpauthtest.Office } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let dir = tmp.path()
+        let argv = looprail.agent.acptest.command(["-auth-required", "-auth-file", looprail.gostd.join(dir, "signed-in"), "-auth-methods", looprail.agent.acptest.AUTH_NOOP])?
+        let h = Harness { name: "fake", command: argv, agents: ["coder"] }
+        let store = Store { dir: looprail.gostd.join(looprail.gostd.join(dir, "auth"), DIR_NAME) }
+        let unattended = provide { looprail.mcpauth.Nobody } {
+            let s = new(Options { store: store.clone(), cwd: dir.clone() })
+            try s.sign_in(looprail.agent.harness.background(), [h.clone()], "")
+        }
+        let need = match unattended {
+            .Err(e) => if e is .Need { .. } { e.text() } else { "" },
+            .Ok(_) => "",
+        }
+        assert need.contains("fake (agent coder)")
+        looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+        let s = new(Options { store: store.clone(), cwd: dir.clone() })
+        let (err, problems) = signed_in_by(mut s, [h.clone()], "review", "cancel-on-failure", "")
+        assert problems == ""
+        assert err == .Some(Error.Declined)
+        let report = looprail.mcpauth.mcpauthtest.Desk.report(1)
+        let failed: Option<looprail.protocol.events.Authorize> = .None
+        for form in report.forms {
+            if acting(form).state == looprail.protocol.events.AUTHORIZE_FAILED && failed.is_none() { failed = .Some(form.clone()) }
+        }
+        let .Some(f) = failed else { assert false; return }
+        let got = acting(f)
+        assert f.step == "review" && got.error.contains("Sign in with noop") && got.error.contains("sign in to ")
+        assert report.ended == [f.id.clone()]
+    }
+}
+
+/// A harness that takes a session signed in or not, and refuses only at a
+/// prompt, as claude-agent-acp does, is never checked as signed in by its
+/// session alone: it is unconfirmed until looprail signs it in. One that
+/// refused a session before is signed in once it takes one, as after a
+/// sign-in outside looprail.
+@timeout(secs: 600)
+test "a session proves a sign-in only where it can" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, pty.PtySys, std.tasks.PoolTasks, http.DnsLookup, looprail.mcpauth.mcpauthtest.Office } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let dir = tmp.path()
+        let store = Store { dir: looprail.gostd.join(looprail.gostd.join(dir, "auth"), DIR_NAME) }
+        let recheck = Options { store: store.clone(), cwd: dir.clone(), recheck: true }
+
+        let prompt_file = looprail.gostd.join(dir, "prompt-signed-in")
+        let prompt = Harness { name: "prompt", agents: ["coder"], command: looprail.agent.acptest.command(["-auth-on-prompt", "-auth-file", prompt_file, "-auth-methods", looprail.agent.acptest.AUTH_TERMINAL])? }
+        let first = check_with(recheck, prompt)
+        assert first.state == STATE_UNCONFIRMED && first.methods.len() == 1
+        let rec = store.load(prompt.key())?
+        let unconfirmed = if rec is .Some(r) { r.state == STATE_UNCONFIRMED && r.signed_in.is_empty() } else { false }
+        assert unconfirmed
+        assert check_with(Options { store: store.clone(), cwd: dir.clone() }, prompt).state == STATE_UNCONFIRMED
+        looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+        let s = new(recheck)
+        let (err, problems) = signed_in_by(mut s, [prompt.clone()], "", "terminal-code", "")
+        assert problems == ""
+        assert err.is_none()
+        assert check_with(recheck, prompt).state == STATE_SIGNED_IN
+        let r2 = new(Options { store: store.clone(), cwd: dir.clone() })
+        r2.refused(prompt.command)
+        assert check_with(recheck, prompt).state == STATE_UNCONFIRMED
+
+        let session_file = looprail.gostd.join(dir, "session-signed-in")
+        let session = Harness { name: "session", command: looprail.agent.acptest.command(["-auth-required", "-auth-file", session_file.clone(), "-auth-methods", looprail.agent.acptest.AUTH_DEVICE])? }
+        assert check_with(recheck, session).state == STATE_NEEDED
+        std.sys.write_text(session_file, "")?
+        assert check_with(recheck, session).state == STATE_SIGNED_IN
+    }
+}
+
+/// Go's TestFakeAgent, the test binary run again as the fake: Blood's fake
+/// is acptest's binary of its own, which the tests start, so this builds
+/// it and starts it once.
+@timeout(secs: 600)
+test "the fake agent is acptest's binary" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let argv = looprail.agent.acptest.command([])?
+        assert argv.len() == 2 && argv[1] == looprail.agent.acptest.MARKER
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let s = new(Options { store: Store { dir: looprail.gostd.join(tmp.path(), "auth") }, cwd: tmp.path(), recheck: true })
+        let st = s.check(looprail.agent.harness.background(), [Harness { name: "fake", command: argv }])[0]
+        assert st.state == STATE_SIGNED_IN && st.err.is_none()
+    }
+}

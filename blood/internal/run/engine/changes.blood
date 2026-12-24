@@ -1,0 +1,136 @@
+namespace looprail.run.engine
+
+/// The later of two run totals, Go's Latest. Each count only grows, but the
+/// events of looprail steps running at once can arrive out of order, so it
+/// keeps the larger of each. .None is a total of nothing yet.
+pub fn latest(a: Option<looprail.protocol.events.Changes>, b: Option<looprail.protocol.events.Changes>) -> Option<looprail.protocol.events.Changes> {
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    .Some(looprail.protocol.events.Changes {
+        added: std.num.max(x.added, y.added),
+        removed: std.num.max(x.removed, y.removed),
+        files_edited: count_of(std.num.max(x.files_edited ?? 0, y.files_edited ?? 0)),
+        files_read: std.num.max(x.files_read, y.files_read),
+    })
+}
+
+/// An omitted count: .None for zero, as Go's omitempty leaves it out.
+priv fn count_of(n: i64) -> Option<i64> {
+    if n == 0 { .None } else { .Some(n) }
+}
+
+/// What one finished tool call of an agent did, or one command of a shell
+/// step: the lines it added and removed, the files it edited and read, and
+/// the commands it ran.
+pub struct Change {
+    /// The lines it added.
+    pub added: i64 = 0
+    /// The lines it removed.
+    pub removed: i64 = 0
+    /// The files it edited.
+    pub edited: Vec<str> = []
+    /// The files it read.
+    pub read: Vec<str> = []
+    /// The commands it ran.
+    pub commands: Vec<str> = []
+}
+
+/// Caps each list of a step's Files.
+pub const FILES_CAP: u64 = 200
+
+/// Appends v to list unless the list is full, when it counts it in dropped
+/// instead, Go's capList. Go clips the list so that the arrays of earlier
+/// snapshots stay as they were: a Blood list is a value, so each snapshot
+/// is its own already.
+pub fn cap_list(mut list: Vec<str>, mut dropped: i64, v: str) {
+    if list.len() >= FILES_CAP {
+        dropped += 1
+        return
+    }
+    list.push(v.clone())
+}
+
+/// The tallies of a run and of the runs its looprail steps run, behind the
+/// lock new_tallies returns, Go's linked Tally. A tally is a Tally, an index
+/// into them: a child's adds what it hears to its parent's too. Files edited
+/// and read count once each, however often and by whichever step.
+///
+/// Go locks each tally on its own and adds to a child and its parents one
+/// after the other. One lock guards the whole tree here, so an Add reaches
+/// a child and all its parents at once, which Go's readers may see in
+/// between.
+pub linear struct Tallies {
+    priv nodes: Vec<TallyNode>
+}
+
+/// One tally of Tallies.
+priv struct TallyNode {
+    parent: Option<u64>
+    c: looprail.protocol.events.Changes
+    edited: Set<str>
+    read: Set<str>
+}
+
+/// A run's tally in its Tallies: what Go's *Tally points at.
+@derive(Copy, Eq)
+pub struct Tally {
+    priv at: u64
+}
+
+/// An empty tree of tallies. close_tallies releases it.
+pub fn new_tallies() -> std.sync.Mutex<Tallies> {
+    std.sync.Mutex.new(Tallies { nodes: [] })
+}
+
+/// Releases a tree of tallies.
+pub fn close_tallies(move t: std.sync.Mutex<Tallies>) {
+    let Tallies { nodes } = std.sync.Mutex.into_inner(move t)
+    let _ = nodes
+}
+
+/// A run's new tally, under parent's when parent is set, Go's NewTally.
+pub fn new_tally(t: std.sync.Mutex<Tallies>, parent: Option<Tally>) -> Tally {
+    t.with { mut all =>
+        let at = all.nodes.len()
+        let up: Option<u64> = if parent is .Some(p) { .Some(p.at) } else { .None }
+        all.nodes.push(TallyNode { parent: up, c: looprail.protocol.events.Changes {}, edited: Set.new(), read: Set.new() })
+        Tally { at }
+    }
+}
+
+/// Counts one change in the tally and in each of its parents, Go's Add.
+pub fn tally_add(t: std.sync.Mutex<Tallies>, tally: Tally, c: Change) {
+    t.with { mut all => add_locked(mut all, tally.at, c) }
+}
+
+/// tally_add with the lock held.
+priv fn add_locked(mut all: Tallies, from: u64, c: Change) {
+    let at: Option<u64> = .Some(from)
+    while at is .Some(i) {
+        if i >= all.nodes.len() { return }
+        let n = all.nodes[i].clone()
+        n.c.added += c.added
+        n.c.removed += c.removed
+        for p in c.edited {
+            if n.edited.insert(std.path.normalize(p)) {
+                n.c.files_edited = .Some((n.c.files_edited ?? 0) + 1)
+            }
+        }
+        for p in c.read {
+            if n.read.insert(std.path.normalize(p)) {
+                n.c.files_read += 1
+            }
+        }
+        at = n.parent
+        all.nodes[i] = n
+    }
+}
+
+/// What the tally counted, .None before anything, Go's Total.
+pub fn tally_total(t: std.sync.Mutex<Tallies>, tally: Tally) -> Option<looprail.protocol.events.Changes> {
+    t.with { all =>
+        if tally.at >= all.nodes.len() { return .None }
+        let c = all.nodes[tally.at].c
+        if c.added == 0 && c.removed == 0 && (c.files_edited ?? 0) == 0 && c.files_read == 0 { .None } else { .Some(c) }
+    }
+}

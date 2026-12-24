@@ -1,0 +1,49 @@
+namespace looprail.lrp
+
+// Go's strings and strconv functions lrp reads its files with.
+
+/// The offset of the first sep in s at or after from.
+priv fn index_of(s: str, sep: str, from: u64) -> Option<u64> {
+    let found = try s.find_from(sep, from)
+    found.ok()
+}
+
+/// s cut at each sep, as Go's strings.Split has it for a sep that is not
+/// empty: one part more than s holds seps, so "" is one empty part.
+priv fn split(s: str, sep: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let .Some(i) = index_of(s, sep, at) else { break }
+        out.push(s[at..i].clone())
+        at = i + sep.len()
+    }
+    out.push(s[at..].clone())
+    out
+}
+
+/// s as Go's strconv.Atoi reads it: an optional sign and decimal digits
+/// that fit an int64, or .None.
+priv fn atoi(s: str) -> Option<i64> {
+    let at: u64 = 0
+    let negative = false
+    if s.len() > 0 && (s.byte(0) == '+' || s.byte(0) == '-') {
+        negative = s.byte(0) == '-'
+        at = 1
+    }
+    if at == s.len() { return .None }
+    // The size of the number less its sign, which may reach 2^63.
+    let n: u64 = 0
+    let limit: u64 = if negative { 9223372036854775808 } else { 9223372036854775807 }
+    while at < s.len() {
+        let b = s.byte(at)
+        if b < '0' || b > '9' { return .None }
+        let d = (b - '0').to_u64()
+        if n > (limit - d) / 10 { return .None }
+        n = n * 10 + d
+        at += 1
+    }
+    if !negative { return .Some(n.to_i64()) }
+    if n == 9223372036854775808 { return .Some(std.i64.MIN) }
+    .Some(0 - n.to_i64())
+}

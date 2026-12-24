@@ -1,0 +1,267 @@
+namespace looprail.docgen.specdoc
+
+/// Every example: the section examples, then each list of the examples of
+/// load rules, in Go's order, as Go's examples is slices.Concat of them.
+fn examples() -> Vec<Example> {
+    let out = section_examples()
+    let lists: Vec<Vec<Example>> = [rule_only_examples(), human_rule_examples(), wait_examples(), signal_examples(), wait_api_examples(), mcp_server_examples(), script_examples(), agent_rule_examples(), decision_rule_examples(), operator_rule_examples(), attempt_rule_examples(), state_examples(), state_update_examples(), tmpdir_examples()]
+    for list in lists {
+        for e in list {
+            out.push(e.clone())
+        }
+    }
+    out
+}
+
+/// The spec version just above the one this looprail reads.
+fn ex_next_minor() -> str {
+    let v = looprail.spec.current()
+    looprail.lrp.Version { major: v.major, minor: v.minor + 1, patch: 0 }.text()
+}
+
+/// The text of the parts, one after another: Go's + of strings.
+fn cat(parts: Vec<str>) -> str {
+    std.text.join(parts, "")
+}
+const EX_SPEC: str = "[metadata]\nspec_version = \"1.0.0\"\n"
+const EX_TOP: str = "\n${EX_SPEC}name = \"x\"\n"
+const EX_NO_VER: str = "\n[metadata]\nname = \"x\"\n"
+const EX_SHELL: str = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+const EX_BASE: str = "${EX_TOP}${EX_SHELL}"
+const EX_CHILD: str = "${EX_SPEC}name = \"child\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+const EX_RUN: str = "\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n"
+const EX_EACH: str = "\n[[step.plan]]\nkind = \"shell\"\ndescription = \"Runs plan.\"\nrun = [\"true\"]\n\n[step.plan.outputs]\nchanges = {\n  description = \"The changes.\",\n  schema = {\n    type = \"array\",\n    items = { type = \"object\", required = [\"hard\"], properties = { hard = { type = \"boolean\" } } }\n  }\n}\n${EX_RUN}needs = [\"plan\"]\nfor_each = \"{{ steps.plan.outputs.changes }}\"\n"
+const EX_CODE: str = "\n[[step.code]]\nkind = \"agent\"\ndescription = \"Codes.\"\nbrief = \"brief.md\"\n"
+const EX_NAMED: str = "${EX_CODE}agent = {\n  name = \"coder\"\n}\n"
+const EX_CODER: str = "\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"opus\"\n"
+const EX_ITEM: str = "\n[agents.coder]\nlifetime = \"item\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n"
+const EX_LLM: str = "${EX_TOP}${EX_NAMED}\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\n"
+
+const EX_TRIAGE: str = "\n[[decision-models.triage.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.14.0\"\n"
+const EX_DECIDE: str = "\n[[step.d]]\nkind = \"decision-model\"\ndescription = \"Decides.\"\nstate = \"s\"\n"
+const EX_USES: str = "${EX_DECIDE}decision-model = {\n  name = \"triage\"\n}\n"
+const EX_YES_NO: str = "\n[step.d.questions.ok]\ntype = \"yes-no\"\n"
+const EX_DECISION: str = "${EX_TOP}${EX_USES}${EX_YES_NO}"
+const EX_DECISION11: str = "\n[metadata]\nspec_version = \"1.1.0\"\nname = \"x\"\n${EX_USES}${EX_YES_NO}"
+const EX_LOCAL_ROW: str = "\n[[decision-models.triage.llm]]\nprovider = \"local\"\nmodel = \"jev-latest\"\n"
+const EX_LOCAL: str = "\n[decision-providers.local]\nformat = \"system-one\"\nendpoint = \"http://localhost:8080/v1/systemone\"\n"
+
+/// The brief an agent step of these examples reads.
+fn ex_brief() -> Vec<(str, str)> {
+    [("brief.md", "Do it.\n")]
+}
+
+/// decision_rule_examples break the rules of decision models and of the
+/// questions asked of them.
+fn decision_rule_examples() -> Vec<Example> {
+    [
+    Example { name: "step-provider", rule: "step-provider", toml: "${EX_TOP}${EX_USES}provider = \"typesafe\"\n${EX_YES_NO}${EX_TRIAGE}", err: "step.d.provider: a step has no provider; list it under [decision-models.<name>]", schema_rejects: true },
+    Example { name: "decision-model-provider", rule: "decision-model-only-name", toml: "${EX_TOP}${EX_DECIDE}decision-model = {\n  name = \"triage\",\n  provider = \"typesafe\"\n}\n${EX_YES_NO}${EX_TRIAGE}", err: "step.d.decision-model.provider: provider belongs on [[decision-models.<name>.llm]]", schema_rejects: true },
+    Example { name: "decision-model-model", rule: "decision-model-only-name", toml: "${EX_TOP}${EX_DECIDE}decision-model = {\n  name = \"triage\",\n  model = \"jev-1.14.0\"\n}\n${EX_YES_NO}${EX_TRIAGE}", err: "step.d.decision-model.model: model belongs on [[decision-models.<name>.llm]]", schema_rejects: true },
+    Example { name: "decision-model-other-field", rule: "decision-model-only-name", toml: "${EX_TOP}${EX_DECIDE}decision-model = {\n  name = \"triage\",\n  lifetime = \"run\"\n}\n${EX_YES_NO}${EX_TRIAGE}", err: "step.d.decision-model.lifetime: a step's decision-model has only name", schema_rejects: true },
+    Example { name: "decision-model-name-required", rule: "decision-model-name-required", toml: "${EX_TOP}${EX_DECIDE}decision-model = {}\n${EX_YES_NO}", err: "step.d.decision-model.name: is required", schema_rejects: true },
+    Example { name: "decision-model-name-missing", rule: "decision-model-name-missing", toml: EX_DECISION, err: r#"step.d.decision-model.name: no decision model is named "triage""# },
+    Example { name: "decision-models-name", rule: "decision-models-name", toml: "${EX_TOP}${EX_DECIDE}decision-model = {\n  name = \"a{\"\n}\n${EX_YES_NO}\n[[decision-models.\"a{\".llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.14.0\"\n", err: "a decision model's name must not be empty or hold", schema_rejects: true },
+    Example { name: "decision-models-llm-empty", rule: "decision-models-llm-empty", toml: "${EX_DECISION}\n[decision-models.triage]\n", err: "decision-models.triage.llm: is required", schema_rejects: true },
+    Example { name: "decision-models-llm-no-provider", rule: "decision-models-llm-provider", toml: "${EX_DECISION}\n[[decision-models.triage.llm]]\nmodel = \"jev-1.14.0\"\n", err: "decision-models.triage.llm[0].provider: is required; use one of typesafe", schema_rejects: true },
+    Example { name: "decision-models-llm-provider", rule: "decision-models-llm-provider", toml: "${EX_DECISION}\n[[decision-models.triage.llm]]\nprovider = \"gpt\"\nmodel = \"m\"\n", err: r#"decision-models.triage.llm[0].provider: "gpt" is not a provider; use one of typesafe, commandcode, opencode, openrouter, openai, google, or a [decision-providers.<name>] of the file"# },
+    Example { name: "decision-models-agent-name", rule: "decision-models-agent-name", toml: "${EX_DECISION}${EX_TRIAGE}${EX_CODE}agent = {\n  name = \"triage\"\n}\n\n[agents.triage]\nlifetime = \"step\"\n\n[[agents.triage.llm]]\nprovider = \"claude\"\n", files: ex_brief(), err: r#"decision-models.triage: a decision model and an agent share the name "triage""# },
+    Example { name: "decision-models-unused", rule: "decision-models-unused", toml: "${EX_BASE}${EX_TRIAGE}", err: r#"decision-models.triage: no step names the decision model "triage""# },
+    Example { name: "decision-models-redefine", rule: "decision-models-redefine", toml: "${EX_TOP}${EX_RUN}${EX_TRIAGE}", files: [("child.toml", "${EX_SPEC}name = \"child\"\n${EX_USES}${EX_YES_NO}\n[[decision-models.triage.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.13.0\"\n")], err: r#"step.c.looprail: child.toml defines decision model "triage" with different llm rows"# },
+    Example { name: "decision-models-llm-model", rule: "decision-models-llm-model", toml: "${EX_DECISION}\n[[decision-models.triage.llm]]\nprovider = \"typesafe\"\n", err: "decision-models.triage.llm[0].model: is required; name the model as the provider names it", schema_rejects: true },
+    Example { name: "decision-models-llm-jev", rule: "decision-models-llm-provider", toml: "${EX_DECISION}\n[[decision-models.triage.llm]]\nprovider = \"jev\"\nmodel = \"jev-latest\"\n", err: r#"decision-models.triage.llm[0].provider: "jev" is "typesafe" since spec 1.1.0 (LRP-0036), as the migration guide to 1.1.0 says"# },
+    Example { name: "decision-endpoint", rule: "decision-endpoint", toml: "${EX_DECISION11}${EX_TRIAGE}endpoint = \"ftp://example.com/decisions\"\n", err: r#"decision-models.triage.llm[0].endpoint: "ftp://example.com/decisions" is not an http or https URL"#, schema_rejects: true },
+    Example { name: "decision-providers-name", rule: "decision-providers-name", toml: "${EX_DECISION11}${EX_TRIAGE}\n[decision-providers.openai]\nformat = \"system-one\"\nendpoint = \"http://localhost:8080/v1/systemone\"\n", err: r#"decision-providers.openai: "openai" is a preset; give the decision provider another name"#, schema_rejects: true },
+    Example { name: "decision-providers-format", rule: "decision-providers-format", toml: "${EX_DECISION11}${EX_LOCAL_ROW}\n[decision-providers.local]\nformat = \"anthropic\"\nendpoint = \"http://localhost:8080/v1/systemone\"\n", err: r#"decision-providers.local.format: "anthropic" is not a format; use one of system-one, openai-decisions, gemini-decisions"#, schema_rejects: true },
+    Example { name: "decision-providers-endpoint-required", rule: "decision-providers-endpoint-required", toml: "${EX_DECISION11}${EX_LOCAL_ROW}\n[decision-providers.local]\nformat = \"system-one\"\n", err: "decision-providers.local.endpoint: is required; give the URL the request is sent to", schema_rejects: true },
+    Example { name: "decision-providers-auth-env", rule: "decision-providers-auth-env", toml: "${EX_DECISION11}${EX_LOCAL_ROW}${EX_LOCAL}auth_env = \"LOCAL-KEY\"\n", err: r#"decision-providers.local.auth_env: "LOCAL-KEY" is not a variable's name"#, schema_rejects: true },
+    Example { name: "decision-providers-unused", rule: "decision-providers-unused", toml: "${EX_DECISION11}${EX_TRIAGE}${EX_LOCAL}", err: r#"decision-providers.local: no llm row names the decision provider "local""# },
+    Example { name: "questions-provider-cap", rule: "questions-provider-cap", toml: cat([EX_TOP, EX_USES, "\n[step.d.questions.kind]\ntype = \"choice\"\ncriteria = ", many_criteria(256), "\n", EX_TRIAGE]), err: "step.d.questions.kind.criteria: typesafe takes at most 255 criteria, and this has 256" },
+    Example { name: "score-levels", rule: "score-levels", toml: "${EX_TOP}${EX_USES}${EX_TRIAGE}\n[step.d.questions.risk]\ntype = \"score\"\n", err: "step.d.questions.risk.levels: a score needs 2 to 10 levels, lowest first, and has 0", schema_rejects: true },
+    Example { name: "score-one-level", rule: "score-levels", toml: "${EX_TOP}${EX_USES}${EX_TRIAGE}\n[step.d.questions.risk]\ntype = \"score\"\nlevels = [\"low\"]\n", err: "a score needs 2 to 10 levels, lowest first, and has 1", schema_rejects: true },
+    Example { name: "levels-not-score", rule: "levels-not-score", toml: "${EX_DECISION}levels = [\"no\", \"yes\"]\n${EX_TRIAGE}", err: "step.d.questions.ok.levels: only a score has levels", schema_rejects: true },
+    Example { name: "probabilities-yes-no", rule: "probabilities-yes-no", toml: "${EX_DECISION}probabilities = true\n${EX_TRIAGE}", err: "step.d.questions.ok.probabilities: a yes-no question has no probabilities", schema_rejects: true },
+    Example { name: "question-output-name", rule: "question-output-name", toml: "${EX_TOP}${EX_USES}${EX_TRIAGE}\n[step.d.questions.category]\ntype = \"choice\"\ncriteria = {\n  bug = \"A bug.\"\n}\n\n[step.d.questions.category_confidence]\ntype = \"yes-no\"\n", err: r#"step.d.questions.category_confidence: "category_confidence" is an output question "category" sets"# },
+    ]
+}
+
+/// agent_rule_examples break the rules of named agents.
+fn agent_rule_examples() -> Vec<Example> {
+    [
+    Example { name: "agents-name", rule: "agents-name", toml: "${EX_TOP}${EX_CODE}agent = {\n  name = \"a{\"\n}\n\n[agents.\"a{\"]\nlifetime = \"step\"\n\n[[agents.\"a{\".llm]]\nprovider = \"claude\"\n", files: ex_brief(), err: "a named agent's name must not be empty or hold", schema_rejects: true },
+    Example { name: "agents-unused", rule: "agents-unused", toml: "${EX_BASE}${EX_CODER}", err: r#"agents.coder: no step names the agent "coder""# },
+    Example { name: "agents-llm-empty", rule: "agents-llm-empty", toml: "${EX_TOP}${EX_NAMED}\n[agents.coder]\nlifetime = \"step\"\n", files: ex_brief(), err: "agents.coder.llm: is required", schema_rejects: true },
+    Example { name: "agents-lifetime-required", rule: "agents-lifetime-required", toml: "${EX_TOP}${EX_NAMED}\n[agents.coder]\nlifetime = \"forever\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n", files: ex_brief(), err: r#"agents.coder.lifetime: "forever" is not a lifetime; use step, item or run"#, schema_rejects: true },
+    Example { name: "harnesses-name", rule: "harnesses-name", toml: "${EX_BASE}\n[harnesses.\"a{\"]\ncommand = [\"amp-acp\"]\n", err: "a harness's name must not be empty or hold", schema_rejects: true },
+    Example { name: "harnesses-command", rule: "harnesses-command", toml: "${EX_BASE}\n[harnesses.amp]\ncommand = []\n", err: "harnesses.amp.command: is required", schema_rejects: true },
+    Example { name: "llm-harness", rule: "llm-harness", toml: "${EX_LLM}model = \"opus\"\n", files: ex_brief(), err: "agents.coder.llm[0]: an llm needs provider, command or both", schema_rejects: true },
+    Example { name: "llm-provider", rule: "llm-provider", toml: "${EX_LLM}provider = \"acme\"\n", files: ex_brief(), err: r#"agents.coder.llm[0].provider: "acme" is not a provider"# },
+    Example { name: "llm-provider-removed", rule: "llm-provider-removed", toml: "${EX_LLM}provider = \"ollama\"\nmodel = \"gemma4\"\n", files: ex_brief(), err: r#"agents.coder.llm[0].provider: "ollama" is no longer a provider; spec 1.0.0 runs ACP harnesses only (LRP-0031)"# },
+    Example { name: "llm-field-removed", rule: "llm-field-removed", toml: "${EX_LLM}provider = \"claude\"\nendpoint = \"https://api.anthropic.com\"\n", files: ex_brief(), err: "agents.coder.llm[0].endpoint: endpoint is no longer a field; spec 1.0.0 runs ACP harnesses only (LRP-0031), and a harness takes none", schema_rejects: true },
+    Example { name: "llm-auth-env-removed", rule: "llm-field-removed", toml: "${EX_LLM}provider = \"goose\"\nauth_env = \"OPENROUTER_API_KEY\"\n", files: ex_brief(), err: "agents.coder.llm[0].auth_env: auth_env is no longer a field; spec 1.0.0 runs ACP harnesses only (LRP-0031), and a harness takes none", schema_rejects: true },
+    Example { name: "agent-name-required", rule: "agent-name-required", toml: "${EX_TOP}${EX_CODE}agent = {}\n", files: ex_brief(), err: r#"step.code.agent.name: is required; an agent is { name = "<agent>" }"#, schema_rejects: true },
+    Example { name: "agent-provider-removed", rule: "agent-field-removed", toml: "${EX_TOP}${EX_CODE}agent = {\n  provider = \"claude\"\n}\n", files: ex_brief(), err: "step.code.agent.provider: provider is no longer a field; spec 1.0.0 removed inline agents (LRP-0031); name a named agent, as the migration guide to 1.0.0 says", schema_rejects: true },
+    Example { name: "agent-command-removed", rule: "agent-field-removed", toml: "${EX_TOP}${EX_CODE}agent = {\n  command = [\"claude-agent-acp\"],\n  model = \"opus\"\n}\n", files: ex_brief(), err: "step.code.agent.command: command is no longer a field; spec 1.0.0 removed inline agents (LRP-0031)", schema_rejects: true },
+    Example { name: "llm-claude-family", rule: "llm-claude-family", toml: "${EX_LLM}provider = \"claude\"\nmodel = \"claude-foo-1-0\"\n", files: ex_brief(), err: r#"agents.coder.llm[0].model: "claude-foo-1-0" names the Claude family "foo", which has no alias; use one of opus, sonnet, haiku"# },
+    Example { name: "llm-config-value", rule: "llm-config-value", toml: "${EX_LLM}provider = \"codex\"\nconfig = {\n  effort = {\n    level = \"high\"\n  }\n}\n", files: ex_brief(), err: "agents.coder.llm[0].config.effort: must be a string, a number or true or false", schema_rejects: true },
+    Example { name: "agent-name-missing", rule: "agent-name-missing", toml: "${EX_TOP}${EX_NAMED}", files: ex_brief(), err: r#"step.code.agent.name: no named agent is named "coder""# },
+    Example { name: "agent-lifetime-on-step", rule: "agent-lifetime-on-step", toml: "${EX_TOP}${EX_CODE}agent = {\n  name = \"coder\",\n  lifetime = \"run\"\n}\n${EX_CODER}", files: ex_brief(), err: "step.code.agent.lifetime: lifetime belongs on [agents.<name>]", schema_rejects: true },
+    Example { name: "lifetime-cwd-env", rule: "lifetime-cwd-env", toml: "${EX_TOP}${EX_NAMED}\n[[step.docs]]\nkind = \"agent\"\ndescription = \"Writes the docs.\"\nbrief = \"brief.md\"\nagent = {\n  name = \"coder\"\n}\ncwd = \"docs\"\n${EX_ITEM}", files: ex_brief(), err: r#"step.docs.cwd: steps "code" and "docs" share the session of agent "coder", but their cwd differ"# },
+    Example { name: "agents-redefine", rule: "agents-redefine", toml: "${EX_TOP}${EX_NAMED}${EX_RUN}${EX_ITEM}", files: [("brief.md", "Do it.\n"), ("child.toml", "${EX_SPEC}name = \"child\"\n${EX_NAMED}${EX_CODER}")], err: r#"step.c.looprail: child.toml defines agent "coder" with a different llm or lifetime"# },
+    ]
+}
+
+const EX_OP_TOP: str = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${EX_SHELL}"
+const EX_OP: str = "${EX_OP_TOP}\n[operator]\n"
+const EX_OP_AGENT: str = "${EX_OP}agent = {\n  name = \"watcher\"\n}\n"
+const EX_WATCHER: str = "\n[agents.watcher]\nlifetime = \"step\"\n\n[[agents.watcher.llm]]\nprovider = \"claude\"\n"
+// EX_OP_STATUS is EX_OP_AGENT at the spec version status_every entered in.
+const EX_OP_STATUS: str = "\n[metadata]\nspec_version = \"1.1.2\"\nname = \"x\"\n${EX_SHELL}\n[operator]\nagent = {\n  name = \"watcher\"\n}\n"
+
+/// operator_rule_examples break the rules of the [operator] table, and the
+/// rules of a step's agent and brief where the operator's break them.
+fn operator_rule_examples() -> Vec<Example> {
+    [
+    Example { name: "operator-agent-required", rule: "operator-agent-required", toml: "${EX_OP}stuck_after = \"30m\"\n", err: "operator.agent: is required; the operator runs on a named agent", schema_rejects: true },
+    Example { name: "operator-agent-name-required", rule: "agent-name-required", toml: "${EX_OP}agent = {}\n", err: "operator.agent.name: is required", schema_rejects: true },
+    Example { name: "operator-agent-field-removed", rule: "agent-field-removed", toml: "${EX_OP}agent = {\n  command = [\"claude-agent-acp\"]\n}\n", err: "operator.agent.command: command is no longer a field", schema_rejects: true },
+    Example { name: "operator-agent-name-missing", rule: "agent-name-missing", toml: "${EX_OP}agent = {\n  name = \"watcher\"\n}\n", err: r#"operator.agent.name: no named agent is named "watcher""# },
+    Example { name: "operator-brief-read", rule: "brief-read", toml: "${EX_OP_AGENT}brief = \"briefs/operator.md\"\n${EX_WATCHER}", err: "operator.brief: open briefs/operator.md: ${SYSTEM_ERROR}" },
+    Example { name: "operator-stuck-after", rule: "operator-stuck-after", toml: "${EX_OP_AGENT}stuck_after = \"0s\"\n${EX_WATCHER}", err: r#"operator.stuck_after: "0s" is not a duration above zero, such as 30m or 2h"# },
+    Example { name: "operator-stuck-after-unlimited", rule: "operator-stuck-after", toml: "${EX_OP_AGENT}stuck_after = \"unlimited\"\n${EX_WATCHER}", err: r#"operator.stuck_after: "unlimited" is not a duration above zero"#, schema_rejects: true },
+    Example { name: "operator-status-every", rule: "operator-status-every", toml: "${EX_OP_STATUS}status_every = \"0s\"\n${EX_WATCHER}", err: r#"operator.status_every: "0s" is neither "off" nor a duration above zero, such as 10m or 1h"# },
+    Example { name: "operator-status-every-word", rule: "operator-status-every", toml: "${EX_OP_STATUS}status_every = \"soon\"\n${EX_WATCHER}", err: r#"operator.status_every: "soon" is neither "off" nor a duration above zero"#, schema_rejects: true },
+    Example { name: "operator-status-every-type", rule: "toml-type", toml: "${EX_OP_STATUS}status_every = 10\n${EX_WATCHER}", err: "operator.status_every: line 15: is a whole number, but must be a string", schema_rejects: true },
+    Example { name: "operator-budget-low", rule: "operator-budget-low", toml: "${EX_OP_AGENT}\n[operator.budget]\nmax_turn_seconds = 0\n${EX_WATCHER}", err: "operator.budget.max_turn_seconds: 0 is below 1", schema_rejects: true },
+    Example { name: "operator-budget-tokens-low", rule: "operator-budget-low", toml: "${EX_OP_AGENT}\n[operator.budget]\nmax_tokens_per_investigation = -5\n${EX_WATCHER}", err: "operator.budget.max_tokens_per_investigation: -5 is below 1", schema_rejects: true },
+    Example { name: "operator-budget-whole", rule: "whole-number", toml: "${EX_OP_AGENT}\n[operator.budget]\nmax_turn_seconds = 2.5\n${EX_WATCHER}", err: "operator.budget.max_turn_seconds: line 17: 2.5 is not a whole number", schema_rejects: true },
+    ]
+}
+
+/// rule_only_examples break the rules no example in a section shows. The
+/// spec shows each under its rule, in the list of load rules.
+fn rule_only_examples() -> Vec<Example> {
+    [
+    Example { name: "file-read", rule: "file-read", missing: "missing.toml", err: "open missing.toml: ${SYSTEM_ERROR}" },
+    Example { name: "toml-syntax", rule: "toml-syntax", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"\n", err: "line 9: expected a comma", schema_rejects: true },
+    Example { name: "toml-type", rule: "toml-type", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = \"true\"\n", err: "run: line 9: is a string, but must be a list", schema_rejects: true },
+    Example { name: "config-unknown-key", rule: "config-unknown-key", toml: "${EX_BASE}\n[config]\nenable_flakes = true\n", err: r#"config.enable_flakes: "enable_flakes" is not a config key; use enable_nix"#, schema_rejects: true },
+    Example { name: "config-enable-nix-type", rule: "toml-type", toml: "${EX_BASE}\n[config]\nenable_nix = \"yes\"\n", err: "config.enable_nix: line 12: is a string, but must be true or false", schema_rejects: true },
+    Example { name: "metadata-required", rule: "metadata-required", toml: EX_SHELL, err: "metadata: is required", schema_rejects: true },
+    Example { name: "name-required", rule: "name-required", toml: "\n${EX_SPEC}${EX_SHELL}", err: "metadata.name: is required", schema_rejects: true },
+    Example { name: "metadata-unknown-key", rule: "metadata-unknown-key", toml: "${EX_TOP}version = \"1\"\n${EX_SHELL}", err: r#"metadata.version: "version" is not a metadata key; use spec_version, name or description"#, schema_rejects: true },
+    Example { name: "spec-version-required", rule: "spec-version-required", toml: "${EX_NO_VER}${EX_SHELL}", err: cat([r#"metadata.spec_version: is required; add spec_version = ""#, looprail.spec.VERSION, r#"""#]), schema_rejects: true },
+    Example { name: "spec-version-format", rule: "spec-version-format", toml: "${EX_NO_VER}spec_version = \"v0.1\"\n${EX_SHELL}", err: cat([r#"metadata.spec_version: "v0.1" is not MAJOR.MINOR.PATCH, such as ""#, looprail.spec.VERSION, r#"""#]), schema_rejects: true },
+    Example { name: "spec-too-new", rule: "spec-too-new", toml: "${EX_NO_VER}spec_version = \"${ex_next_minor()}\"\n${EX_SHELL}", err: "metadata.spec_version: this file needs spec ${ex_next_minor()}; this looprail supports up to ${looprail.spec.VERSION}, so upgrade looprail" },
+    Example { name: "spec-major-old", rule: "spec-major", toml: "${EX_NO_VER}spec_version = \"0.10.0\"\n${EX_SHELL}", err: "metadata.spec_version: this file is spec 0.10.0; this looprail reads 1.x. See migration 1.0.0 (get_looprail_migration)", schema_rejects: true },
+    Example { name: "spec-major-new", rule: "spec-major", toml: "${EX_NO_VER}spec_version = \"2.0.0\"\n${EX_SHELL}", err: "metadata.spec_version: this file is spec 2.0.0; this looprail reads 1.x, so upgrade looprail", schema_rejects: true },
+    Example { name: "no-steps", rule: "no-steps", toml: EX_TOP, err: "the file has no steps", schema_rejects: true },
+    Example { name: "step-twice", rule: "step-twice", toml: "${EX_BASE}${EX_SHELL}", err: r#"step.a: two steps share the name "a""#, schema_rejects: true },
+    Example { name: "json-object", rule: "json-object", json: true, toml: "\n[\"x\"]\n", err: "the file is not a JSON object: it is an array", schema_rejects: true },
+    Example { name: "json-null", rule: "json-null", json: true, toml: "\n{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\", \"description\": null}, \"step\": {\"a\": {\"kind\": \"shell\", \"run\": [\"true\"]}}}\n", err: "metadata.description: null is not allowed", schema_rejects: true },
+    Example { name: "json-number", rule: "json-number", json: true, toml: "\n{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\"}, \"step\": {\"a\": {\"kind\": \"shell\", \"description\": \"Runs a.\", \"run\": [\"true\"], \"accept_exit\": [1e999]}}}\n", err: "step.a.accept_exit[0]: 1e999 is too large to hold", schema_rejects: true },
+    Example { name: "json-shape", rule: "json-shape", json: true, toml: "\n{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\"}, \"step\": {\"a\": {\"kind\": \"shell\", \"description\": \"Runs a.\", \"run\": [\"true\"]}}} {}\n", err: JSON_ERROR, schema_rejects: true },
+    Example { name: "json-step", rule: "json-step", json: true, toml: "\n{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\"}, \"step\": [{\"kind\": \"shell\", \"run\": [\"true\"]}]}\n", err: "step: must be an object of step name to step", schema_rejects: true },
+    Example { name: "json-step-entry", rule: "json-step-entry", json: true, toml: "\n{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\"}, \"step\": {\"a\": \"shell\"}}\n", err: "step.a: must be an object, or a list holding one object", schema_rejects: true },
+    Example { name: "derived-shares-name", rule: "derived-shares-name", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\" }\n}\n\n[inputs.derived]\ntitle = \"{{ inputs.title }}!\"\n", err: r#"a static input and a derived input share the name "title""# },
+    Example { name: "step-name", rule: "step-name", toml: "${EX_TOP}\n[[step.\"a{\"]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n", err: "a step name must not be empty or hold", schema_rejects: true },
+    Example { name: "kind", rule: "kind", toml: "${EX_TOP}\n[[step.a]]\nkind = \"bash\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n", err: r#"step.a.kind: "bash" is not a kind"#, schema_rejects: true },
+    Example { name: "choices", rule: "choices", toml: "${EX_TOP}\n[[step.a]]\nkind = \"human\"\ndescription = \"Asks a.\"\nask = \"Ship it?\"\nchoices = []\n", err: "step.a.choices: is empty", schema_rejects: true },
+    Example { name: "failover", rule: "failover", toml: "${EX_BASE}failover = \"nobody\"\n", err: r#"step.a.failover: "nobody" is not a failover"#, schema_rejects: true },
+    Example { name: "max-loops-low", rule: "max-loops-low", toml: "${EX_BASE}on_fail = \"a\"\nmax_loops = 0\n", err: "step.a.max_loops: 0 is below 1", schema_rejects: true },
+    Example { name: "max-retries-low", rule: "max-retries-low", toml: "${EX_BASE}max_retries = -1\n", err: "step.a.max_retries: -1 is below 0", schema_rejects: true },
+    Example { name: "whole-number", rule: "whole-number", toml: "${EX_BASE}on_fail = \"a\"\nmax_loops = 2.5\n", err: "step.a.max_loops: line 11: 2.5 is not a whole number", schema_rejects: true },
+    Example { name: "whole-number-range", rule: "whole-number-range", toml: "${EX_BASE}on_fail = \"a\"\nmax_loops = 1e300\n", err: "step.a.max_loops: line 11: 1e+300 is not a whole number" },
+    Example { name: "command-required", rule: "command-required", toml: "${EX_LLM}command = []\n", files: ex_brief(), err: "agents.coder.llm[0].command: is empty", schema_rejects: true },
+    Example { name: "command-empty-arg", rule: "command-empty-arg", toml: "${EX_LLM}command = [\"claude-agent-acp\", \"\"]\n", files: ex_brief(), err: "agents.coder.llm[0].command[1]: is empty", schema_rejects: true },
+    Example { name: "env-name", rule: "env-name", toml: "${EX_TOP}\n[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = {\n  name = \"coder\"\n}\nbrief = \"brief.md\"\nenv = {\n  \"1A\" = \"x\"\n}\n${EX_CODER}", files: [("brief.md", "Do it.\n")], err: "step.a.env.1A: a variable's name is letters, digits and _", schema_rejects: true },
+    Example { name: "env-nul", rule: "env-nul", toml: "${EX_TOP}\n[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = {\n  name = \"coder\"\n}\nbrief = \"brief.md\"\nenv = {\n  A = \"a\\u0000b\"\n}\n${EX_CODER}", files: [("brief.md", "Do it.\n")], err: "step.a.env.A: holds a NUL character", schema_rejects: true },
+    Example { name: "questions-empty", rule: "questions-empty", toml: "${EX_TOP}\n[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = {\n  name = \"triage\"\n}\nstate = \"s\"\nquestions = {}\n${EX_TRIAGE}", err: "step.a.questions: names no questions", schema_rejects: true },
+    Example { name: "choice-criteria", rule: "choice-criteria", toml: "${EX_TOP}\n[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = {\n  name = \"triage\"\n}\nstate = \"s\"\n\n[step.a.questions.next]\ntype = \"choice\"\n${EX_TRIAGE}", err: "a choice needs criteria", schema_rejects: true },
+    Example { name: "criteria-not-choice", rule: "criteria-not-choice", toml: "${EX_TOP}\n[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = {\n  name = \"triage\"\n}\nstate = \"s\"\n\n[step.a.questions.ok]\ntype = \"yes-no\"\ncriteria = {\n  yes = \"It works.\"\n}\n${EX_TRIAGE}", err: "only a choice has criteria", schema_rejects: true },
+    Example { name: "question-type", rule: "question-type", toml: "${EX_TOP}\n[[step.a]]\nkind = \"decision-model\"\ndescription = \"Runs a.\"\ndecision-model = {\n  name = \"triage\"\n}\nstate = \"s\"\n\n[step.a.questions.q]\ntype = \"rank\"\n${EX_TRIAGE}", err: r#""rank" is not a question type"#, schema_rejects: true },
+    Example { name: "looprail-kind-needs", rule: "kind-needs", toml: "${EX_BASE}\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\n", err: "step.c.looprail: a looprail step needs looprail", schema_rejects: true },
+    Example { name: "override-match-required", rule: "override-match-required", toml: "${EX_BASE}${EX_RUN}\n[[step.c.override]]\nagent = {\n  name = \"coder\"\n}\n${EX_CODER}", files: [("child.toml", EX_CHILD)], err: "step.c.override[0].match: is required", schema_rejects: true },
+    Example { name: "override-match-value", rule: "override-match-value", toml: "${EX_BASE}${EX_EACH}\n[[step.c.override]]\nmatch = {\n  hard = [true]\n}\nagent = {\n  name = \"coder\"\n}\n${EX_CODER}", files: [("child.toml", EX_CHILD)], err: "must be a string, a number or true or false", schema_rejects: true },
+    Example { name: "override-agent-required", rule: "override-agent-required", toml: "${EX_BASE}${EX_EACH}\n[[step.c.override]]\nmatch = {\n  hard = true\n}\n", files: [("child.toml", EX_CHILD)], err: "step.c.override[0].agent: is required", schema_rejects: true },
+    Example { name: "no-such-step", rule: "no-such-step", toml: "${EX_BASE}needs = [\"build\"]\n", err: r#"step.a.needs[0]: no step is named "build""# },
+    Example { name: "needs-self", rule: "needs-self", toml: "${EX_BASE}needs = [\"a\"]\n", err: "a step cannot need itself" },
+    Example { name: "needs-twice", rule: "needs-twice", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\", \"a\"]\nrun = [\"true\"]\n", err: r#""a" is listed twice"# },
+    Example { name: "needs-cycle", rule: "needs-cycle", toml: "${EX_BASE}needs = [\"b\"]\n\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"true\"]\n", err: "the needs form a cycle" },
+    Example { name: "on-fail-unrelated", rule: "on-fail-unrelated", toml: "${EX_BASE}\n[[step.check]]\nkind = \"shell-gate\"\ndescription = \"Runs check.\"\nrun = [\"true\"]\naccept_exit = [0]\non_fail = \"a\"\n", err: r#""a" is neither upstream nor downstream of this step"# },
+    Example { name: "brief-read", rule: "brief-read", toml: "${EX_TOP}\n[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = {\n  name = \"coder\"\n}\nbrief = \"briefs/missing.md\"\n${EX_CODER}", err: "step.a.brief: open briefs/missing.md: ${SYSTEM_ERROR}" },
+    Example { name: "when-not-bool", rule: "when-not-bool", toml: "${EX_BASE}when = \"{{ inputs.title }}\"\n\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\" }\n}\n", err: "step.a.when: is not a true or false expression" },
+    Example { name: "when-operand", rule: "when-operand", toml: "${EX_BASE}when = \"{{ !inputs.title }}\"\n\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\" }\n}\n", err: "! needs true or false, not a string" },
+    Example { name: "for-each-single", rule: "for-each-single", toml: "${EX_BASE}for_each = \"files: {{ inputs.title }}\"\n\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\" }\n}\n", err: "step.a.for_each: must be one reference to a list" },
+    Example { name: "for-each-not-list", rule: "for-each-not-list", toml: "${EX_BASE}for_each = \"{{ inputs.title }}\"\n\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\" }\n}\n", err: "{{ inputs.title }} is not an array" },
+    Example { name: "each-outside", rule: "each-outside", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ each }}\"]\n", err: "each is only valid in a step with for_each" },
+    Example { name: "namespace", rule: "namespace", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ vars.HOME }}\"]\n", err: r#""vars" is not a namespace"# },
+    Example { name: "input-ref-form", rule: "input-ref-form", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ inputs }}\"]\n", err: "write an input as inputs.<name>" },
+    Example { name: "no-such-input", rule: "no-such-input", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ inputs.title }}\"]\n", err: r#"no input is named "title""# },
+    Example { name: "step-ref-form", rule: "step-ref-form", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a }}\"]\n", err: "write a step reference as steps.<name>.outputs.<output>" },
+    Example { name: "step-field-parts", rule: "step-field-parts", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a.status.text }}\"]\n", err: "has no fields" },
+    Example { name: "step-field", rule: "step-field", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a.exit }}\"]\n", err: r#""exit" is not a step field"# },
+    Example { name: "for-each-outputs", rule: "for-each-outputs", toml: "${EX_TOP}\n[[step.list]]\nkind = \"shell\"\ndescription = \"Runs list.\"\nrun = [\"true\"]\n\n[step.list.outputs]\nfiles = {\n  description = \"The files.\",\n  schema = { type = \"array\" }\n}\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nneeds = [\"list\"]\nfor_each = \"{{ steps.list.outputs.files }}\"\nrun = [\"true\"]\n\n[step.a.outputs]\nn = {\n  description = \"The n.\",\n  schema = { type = \"integer\" }\n}\n\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a.outputs.n }}\"]\n", err: r#"step "a" has for_each, so its outputs are a list of entries"# },
+    Example { name: "output-ref-form", rule: "output-ref-form", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a.outputs }}\"]\n", err: "name one output: steps.a.outputs.<output>" },
+    Example { name: "each-field-parts", rule: "each-field-parts", toml: "${EX_TOP}\n[[step.list]]\nkind = \"shell\"\ndescription = \"Runs list.\"\nrun = [\"true\"]\n\n[step.list.outputs]\nfiles = {\n  description = \"The files.\",\n  schema = {\n    type = \"array\",\n    items = { type = \"object\", required = [\"path\"], properties = { path = { type = \"string\" } } }\n  }\n}\n\n[[step.lint]]\nkind = \"shell\"\ndescription = \"Runs lint.\"\nneeds = [\"list\"]\nfor_each = \"{{ steps.list.outputs.files }}\"\nrun = [\"gofmt -l {{ each.path.dir }}\"]\n", err: "each.path is a string, which has no fields" },
+    Example { name: "schema-required", rule: "schema-required", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\"\n}\n", err: r#"inputs.static.title.schema: is required; declare the value as a JSON Schema, such as schema = { type = "string" }"#, schema_rejects: true },
+    Example { name: "decl-field-removed", rule: "decl-field-removed", toml: "${EX_BASE}\n[inputs.static]\nissue = {\n  type = \"int\",\n  description = \"The issue.\",\n  schema = { type = \"integer\" }\n}\n", err: "inputs.static.issue.type: type is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says", schema_rejects: true },
+    Example { name: "decl-field-removed-items", rule: "decl-field-removed", toml: "${EX_BASE}\n[step.a.outputs]\nfiles = {\n  description = \"The files.\",\n  schema = { type = \"array\" },\n  items = {\n    path = {\n      type = \"string\"\n    }\n  }\n}\n", err: "step.a.outputs.files.items: items is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says", schema_rejects: true },
+    Example { name: "schema-table", rule: "schema-table", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = \"string\"\n}\n", err: "inputs.static.title.schema: must be a table holding a JSON Schema, such as { type = \"string\" }", schema_rejects: true },
+    Example { name: "schema-draft", rule: "schema-draft", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = {\n    \"$$schema\" = \"http://json-schema.org/draft-07/schema#\",\n    type = \"string\"\n  }\n}\n", err: r#"inputs.static.title.schema.$schema: "http://json-schema.org/draft-07/schema#" is not a draft looprail reads; leave $schema out, or set it to "https://json-schema.org/draft/2020-12/schema""#, schema_rejects: true },
+    Example { name: "schema-unknown-keyword", rule: "schema-unknown-keyword", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\", minlength = 1 }\n}\n", err: r#"inputs.static.title.schema.minlength: "minlength" is not a JSON Schema keyword"#, schema_rejects: true },
+    Example { name: "schema-banned-keyword", rule: "schema-banned-keyword", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\", format = \"uri\" }\n}\n", err: r#"inputs.static.title.schema.format: "format" is not allowed in a looprail schema; they would check nothing"#, schema_rejects: true },
+    Example { name: "schema-type", rule: "schema-type", toml: "${EX_BASE}\n[inputs.static]\nissue = {\n  description = \"The issue.\",\n  schema = { type = \"int\" }\n}\n", err: r#"inputs.static.issue.schema.type: "int" is not a JSON Schema type; use integer"#, schema_rejects: true },
+    Example { name: "schema-null", rule: "schema-null", toml: "${EX_BASE}\n[inputs.static]\nissue = {\n  description = \"The issue.\",\n  schema = { type = \"null\" }\n}\n", err: "inputs.static.issue.schema.type: a value is never null; leave the property out of required instead", schema_rejects: true },
+    Example { name: "schema-keyword-value", rule: "schema-keyword-value", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\", minLength = -1 }\n}\n", err: "inputs.static.title.schema.minLength: minLength must be a whole number of 0 or more", schema_rejects: true },
+    Example { name: "schema-keyword-type", rule: "schema-keyword-type", toml: "${EX_BASE}\n[inputs.static]\nn = {\n  description = \"The n.\",\n  schema = { type = \"integer\", minLength = 1 }\n}\n", err: "inputs.static.n.schema.minLength: minLength applies to a string, and this schema's type is integer" },
+    Example { name: "schema-pattern", rule: "schema-pattern", toml: "${EX_BASE}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\", pattern = \"(?<=a)b\" }\n}\n", err: r#"inputs.static.title.schema.pattern: "(?<=a)b" is not a regular expression looprail reads"# },
+    Example { name: "bound-order", rule: "bound-order", toml: "${EX_BASE}\n[inputs.static]\nn = {\n  description = \"The n.\",\n  schema = { type = \"integer\", minimum = 5, maximum = 2 }\n}\n", err: "inputs.static.n.schema.minimum: minimum 5 exceeds maximum 2" },
+    Example { name: "enum-values", rule: "enum-values", toml: "${EX_BASE}\n[inputs.static]\nmode = {\n  description = \"The mode.\",\n  schema = { type = \"string\", enum = [] }\n}\n", err: "inputs.static.mode.schema.enum: an enum needs at least one value", schema_rejects: true },
+    Example { name: "limit-required", rule: "limit-required", toml: "${EX_BASE}\n[limits.shell]\n", err: "limits.shell.max_parallel: is required", schema_rejects: true },
+    Example { name: "limit-low", rule: "limit-low", toml: "${EX_BASE}\n[limits.shell]\nmax_parallel = 0\n", err: "limits.shell.max_parallel: 0 is below 1", schema_rejects: true },
+    Example { name: "looprail-invalid", rule: "looprail-invalid", toml: "${EX_BASE}${EX_RUN}", files: [("child.toml", "${EX_SPEC}name = \"child\"\n")], err: "step.c.looprail: child.toml is not valid:\nstep: the file has no steps" },
+    Example { name: "looprail-nested", rule: "looprail-nested", toml: "${EX_BASE}\n[[step.m]]\nkind = \"looprail\"\ndescription = \"Runs the middle.\"\nlooprail = \"middle.toml\"\n", files: [("middle.toml", "${EX_SPEC}name = \"middle\"\n${EX_RUN}"), ("child.toml", "${EX_SPEC}name = \"child\"\n")], err: "step.m.looprail: middle.toml:\nstep.c.looprail: child.toml is not valid" },
+    Example { name: "looprail-override-no-agent", rule: "looprail-override-no-agent", toml: "${EX_BASE}${EX_EACH}\n[[step.c.override]]\nmatch = {\n  hard = true\n}\nagent = {\n  name = \"coder\"\n}\n${EX_CODER}", files: [("child.toml", EX_CHILD)], err: "child.toml has no agent or agent-gate step for an override to replace" },
+    Example { name: "template-unclosed", rule: "template-unclosed", toml: "${EX_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ inputs.title\"]\n", err: "has no closing }}" },
+    Example { name: "template-expression", rule: "template-expression", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a.loops == 1 }}\"]\n", err: "must hold one reference, not an expression" },
+    Example { name: "when-form", rule: "when-form", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nwhen = \"steps.a.accepted\"\nrun = [\"true\"]\n", err: "step.b.when: must be one {{ }} expression" },
+    Example { name: "expr-unexpected", rule: "expr-unexpected", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nwhen = \"{{ steps.a.loops > 1 }}\"\nrun = [\"true\"]\n", err: r#"unexpected "> 1 " at position 16"# },
+    Example { name: "expr-ends-early", rule: "expr-ends-early", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nwhen = \"{{ steps.a.loops == }}\"\nrun = [\"true\"]\n", err: "expression ends early" },
+    Example { name: "expr-paren", rule: "expr-paren", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nwhen = \"{{ (steps.a.loops == 1 }}\"\nrun = [\"true\"]\n", err: "missing ) at position" },
+    Example { name: "expr-string", rule: "expr-string", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nwhen = \"{{ steps.a.status == 'passed }}\"\nrun = [\"true\"]\n", err: "unterminated string at position" },
+    Example { name: "expr-number", rule: "expr-number", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nwhen = \"{{ steps.a.loops == 1.2.3 }}\"\nrun = [\"true\"]\n", err: r#"bad number "1.2.3""# },
+    Example { name: "expr-name", rule: "expr-name", toml: "${EX_BASE}\n[[step.b]]\nkind = \"shell\"\ndescription = \"Runs b.\"\nneeds = [\"a\"]\nrun = [\"echo {{ steps.a. }}\"]\n", err: "missing name after . at position" },
+    Example { name: "shell-backslash", rule: "shell-backslash", toml: "${EX_TOP}\n[inputs.static]\ntitle = {\n  description = \"The title.\",\n  schema = { type = \"string\" }\n}\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo \\\\{{ inputs.title }}\"]\n", err: "follows a backslash, which would undo its quoting" },
+    Example { name: "api-method", rule: "api-method", toml: "${EX_TOP}\n[[step.a]]\nkind = \"api\"\ndescription = \"Runs a.\"\nurl = \"https://example.com\"\nmethod = \"get\"\n", err: r#"step.a.method: "get" is not a method"#, schema_rejects: true },
+    Example { name: "kind-output-declared", rule: "kind-output-declared", toml: "${EX_TOP}\n[[step.a]]\nkind = \"api\"\ndescription = \"Runs a.\"\nurl = \"https://example.com\"\n\n[step.a.outputs]\nbody = {\n  description = \"The body.\",\n  schema = { type = \"string\" }\n}\n", err: "step.a.outputs.body: body is an api step's own output" },
+    Example { name: "mcp-headers", rule: "mcp-headers", toml: "${EX_TOP}\n[[step.a]]\nkind = \"mcp\"\ndescription = \"Runs a.\"\ncommand = [\"slack-mcp\"]\nheaders = {\n  Authorization = \"x\"\n}\ntool = \"post\"\n", err: "step.a.headers: headers go with url" },
+    Example { name: "mcp-env", rule: "mcp-env", toml: "${EX_TOP}\n[[step.a]]\nkind = \"mcp\"\ndescription = \"Runs a.\"\nurl = \"http://127.0.0.1:1985/mcp\"\nenv = {\n  A = \"x\"\n}\ntool = \"post\"\n", err: "step.a.env: env goes with command" },
+    Example { name: "mcp-command", rule: "mcp-command", toml: "${EX_TOP}\n[[step.a]]\nkind = \"mcp\"\ndescription = \"Runs a.\"\ncommand = [\"slack-mcp\", \"\"]\ntool = \"post\"\n", err: "step.a.command[1]: is empty", schema_rejects: true },
+    Example { name: "env-ref-form", rule: "env-ref-form", toml: "${EX_TOP}\n[[step.a]]\nkind = \"api\"\ndescription = \"Runs a.\"\nurl = \"https://example.com/{{ env.TOKEN.x }}\"\n", err: "write a variable as env.<NAME>" },
+    ]
+}
+
+const EX_ATTEMPTS: str = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${EX_SHELL}"
+
+/// attempt_rule_examples break the rules of timeout, retries and retry_delay.
+fn attempt_rule_examples() -> Vec<Example> {
+    [
+    Example { name: "timeout-zero", rule: "timeout", toml: "${EX_ATTEMPTS}timeout = \"0s\"\n", err: r#"step.a.timeout: "0s" is not a duration above zero, such as 30s or 5m; leave it unset for no timeout"# },
+    Example { name: "timeout-unit", rule: "timeout", toml: "${EX_ATTEMPTS}timeout = \"90\"\n", err: r#"step.a.timeout: "90" is not a duration above zero"#, schema_rejects: true },
+    Example { name: "retries-range", rule: "retries-range", toml: "${EX_ATTEMPTS}retries = 101\n", err: "step.a.retries: 101 is not from 0 to 100", schema_rejects: true },
+    Example { name: "retries-below", rule: "retries-range", toml: "${EX_ATTEMPTS}retries = -1\n", err: "step.a.retries: -1 is not from 0 to 100", schema_rejects: true },
+    Example { name: "retry-delay", rule: "retry-delay", toml: "${EX_ATTEMPTS}retries = 1\nretry_delay = \"soon\"\n", err: r#"step.a.retry_delay: "soon" is not a duration above zero, such as 2s or 1m"#, schema_rejects: true },
+    Example { name: "retry-delay-alone", rule: "retry-delay-alone", toml: "${EX_ATTEMPTS}retry_delay = \"1s\"\n", err: "step.a.retry_delay: there is no retry to pause before; set retries to 1 or more" },
+    Example { name: "retry-delay-no-retries", rule: "retry-delay-alone", toml: "${EX_ATTEMPTS}retries = 0\nretry_delay = \"1s\"\n", err: "step.a.retry_delay: there is no retry to pause before" },
+    ]
+}
+
+/// A choice's criteria with n values, in TOML.
+fn many_criteria(n: u64) -> str {
+    let parts: Vec<str> = []
+    for i in 0..n {
+        parts.push("c$i = \"C $i.\"")
+    }
+    "{ ${std.text.join(parts, ", ")} }"
+}

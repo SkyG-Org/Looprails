@@ -51,6 +51,14 @@ lifetime = "run"
 command = ["cmd", "acp"]
 model = "z-ai/glm-5.3-flash"
 
+[[agents.operator.llm]]
+provider = "claude"
+model = "claude-haiku-5-5"
+
+[[agents.operator.llm]]
+provider = "codex"
+model = "gpt-6.2-sol"
+
 [operator]
 agent = { name = "operator" }
 

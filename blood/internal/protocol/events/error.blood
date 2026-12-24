@@ -1,0 +1,71 @@
+namespace looprail.protocol.events
+
+/// The error event: a reply, or an input the command line gave, is wrong, a
+/// reply arrived that nothing is waiting for, or the run cannot start on a
+/// looprail of an older spec major.
+@derive(std.Json, TypeSchema, std.Eq)
+pub struct Error {
+    /// Always error.
+    pub event: str = ""
+    /// The kind: BAD_INPUT, NOT_WAITING, REFUSED or OLDER_SPEC.
+    pub error: str = ""
+    /// The input or the reply's field the error is about.
+    @std.Json(omit_empty) pub field: str = ""
+    /// The question id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// The step a not waiting answer named.
+    @std.Json(omit_empty) pub step: str = ""
+    /// Why.
+    @std.Json(omit_empty) pub message: str = ""
+    /// The id of the reply that caused the error, when it had one.
+    @std.Json(omit_empty) pub reply: str = ""
+    /// What updating the files would do, on an OLDER_SPEC error.
+    @std.Json(omit_empty) pub migrate: Option<Migrate> = .None
+}
+
+/// A reply or an input that is wrong.
+pub const BAD_INPUT: str = "bad input"
+/// A reply nothing waits for.
+pub const NOT_WAITING: str = "not waiting"
+/// A well-formed reply the run would not do, such as a pause of a run
+/// already paused.
+pub const REFUSED: str = "refused"
+/// A run that cannot start because the looprail, or a looprail it runs,
+/// declares an older spec major, and no person was offered to update the
+/// files.
+pub const OLDER_SPEC: str = "older spec"
+
+fn register_error(mut t: Vec<Entry>) fails { Twice } {
+    let fields = docs_of([
+            ("event", "string", "Always error."),
+            ("error", "string", "bad input, not waiting, refused or older spec."),
+            ("field", "string", "The input the bad input is about, or continue, control or operator, or the field of an answer, such as action or values."),
+            ("id", "string", "The question id a not waiting answer named, or the agent's question whose answer a bad input refused."),
+            ("step", "string", "The step a not waiting answer named."),
+            ("message", "string", "Why a bad input or a refused reply was refused, which reply was not waited for or why, or why an older spec run did not start and how to update its files."),
+            ("reply", "string", "The id of the reply that caused the error. Absent when the reply had none, and for an error of the inputs the command line gave."),
+            ("migrate", "object", "On older spec only: what updating the files would do, with every field of the migrate event."),
+    ])
+    migrate_docs().for_each(|k, d| fields.insert("migrate.$k", doc(d.r#type, "The migrate event's $k: ${d.what}")))
+    register(mut t, Entry {
+        order: 20, name: "error", direction: DIR_EVENT,
+        summary: "A reply or an input the command line gave is wrong, a reply arrived that nothing waits for, or the run cannot start on a looprail of an older spec major.",
+        details: [
+            "bad input carries message, field when it is about one input, continue, control, operator or a field of an answer, and id when an agent's question refused the answer.",
+            "not waiting carries id or step for an answer, or message for the other replies, such as a signal that came before its step waits.",
+            "refused carries message, for a control, operator or signal reply the run would not do.",
+            "older spec carries message and migrate: the looprail, or a looprail it runs, declares an older spec major, and the run was not offered to update the files.",
+            "It is not offered with plain --std, --detach or --yes, --migrate auto with a step left by hand, a run an MCP server starts, one that continues from a checkpoint, or a looprail on stdin.",
+            "After older spec the run ends before any step.",
+        ],
+        example: .Error(Error {
+            event: "error", error: OLDER_SPEC,
+            message: "looprail.toml declares spec 0.9.0, and this looprail reads 1.0.0; update it before it runs. Update the files with looprail migrate --write looprail.toml",
+            migrate: .Some(Migrate {
+                event: "migrate", file: "looprail.toml", from: "0.9.0", to: "1.0.0",
+                files: .Some([MigrateFile { path: "looprail.toml", version: "0.9.0", automatic: 14, diff: "--- looprail.toml\n+++ looprail.toml\n@@ -1 +1 @@\n-spec_version = \"0.9.0\"\n+spec_version = \"1.0.0\"\n" }]),
+            }),
+        }),
+        fields,
+    })?
+}

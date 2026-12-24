@@ -1,0 +1,100 @@
+namespace looprail.front.content
+
+/// The operator's whole note on a step, or on the run when step is empty:
+/// one short paragraph and the issues it saw.
+@derive(std.Eq)
+pub struct Note {
+    /// The step, "" for the run.
+    pub step: str = ""
+    /// The paragraph.
+    pub text: str = ""
+    /// The issues it saw.
+    pub issues: Vec<str> = []
+}
+
+/// The operator's latest whole note on step, or on the run for "", as
+/// operator/notes.md holds it. An operator event's text and a step event's
+/// note are cut; this is not. It fails with NoNote when there is none.
+pub fn Reader.note(r: Reader, step: str) -> Note needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Error } {
+    let f = operator_folder(r.dir)?
+    r.exists("${looprail.run.operator.DIR}/notes.md")?
+    let got = try f.notes()
+    let notes = match move got {
+        .Ok(n) => n,
+        .Err(e) => fail operator_error(e),
+    }
+    let i = notes.len()
+    while i > 0 {
+        i -= 1
+        if notes[i].step == step {
+            return Note { step: notes[i].step.clone(), text: notes[i].text.clone(), issues: notes[i].issues.clone() }
+        }
+    }
+    fail Error { text: NO_NOTE, kind: .NoNote }
+}
+
+/// The operator folder of the run folder dir.
+priv fn operator_folder(dir: str) -> looprail.run.operator.Folder needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let opened = try looprail.run.operator.open(dir)
+    match move opened {
+        .Ok(f) => f,
+        .Err(e) => fail operator_error(e),
+    }
+}
+
+/// One line of an operator's turn: its thinking, a message or a tool call.
+/// n counts the turn's lines from 0.
+@derive(std.Eq)
+pub struct TurnLine {
+    /// The line's number.
+    pub n: i64 = 0
+    /// What it is.
+    pub kind: str = ""
+    /// Its text.
+    pub text: str = ""
+}
+
+/// The operator folder and the number of the turn whose folder dir is, as
+/// an operator_work or operator_turn event's dir names it:
+/// operator/turns/<n>.
+priv fn Reader.turn(r: Reader, dir: str) -> (looprail.run.operator.Folder, i64) needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Error } {
+    let clean = inside(dir)?
+    let prefix = "${looprail.run.operator.DIR}/turns/"
+    let n: i64 = 0
+    if clean.starts_with(prefix) {
+        let digits: Option<i64> = try std.num.parse_i64(clean[prefix.len()..].clone())
+        n = digits ?? 0
+    }
+    if n < 1 || looprail.run.operator.turn_rel(n) != clean {
+        fail plain("${quote(dir)} is no operator turn's folder, ${looprail.run.operator.turn_rel(1)}")
+    }
+    r.exists(dir)?
+    (operator_folder(r.dir)?, n)
+}
+
+/// The lines of the operator's turn whose folder dir is, each as it was
+/// last written. A turn that wrote none yet has none.
+pub fn Reader.turn_lines(r: Reader, dir: str) -> Vec<TurnLine> needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Error } {
+    let (f, n) = r.turn(dir)?
+    let got = try f.lines(n)
+    let lines = match move got {
+        .Ok(l) => l,
+        .Err(e) => if e.kind is .NotExist { return [] } else { fail operator_error(e) },
+    }
+    let out: Vec<TurnLine> = []
+    for l in lines {
+        out.push(TurnLine { n: l.n, kind: l.kind.clone(), text: l.text.clone() })
+    }
+    out
+}
+
+/// The transcript.md of the operator's turn whose folder dir is: what its
+/// session said and did, a block at a time.
+pub fn Reader.transcript(r: Reader, dir: str) -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Error } {
+    let (f, n) = r.turn(dir)?
+    let got = try f.transcript(n)
+    match move got {
+        .Ok(t) => t,
+        .Err(e) => if e.kind is .NotExist { fail plain("the operator's turn $n has no transcript") } else { fail operator_error(e) },
+    }
+}

@@ -1,0 +1,102 @@
+{
+  "templates": [
+    "plain text with no reference",
+    "{{ inputs.topic }}",
+    "echo {{ inputs.topic }} {{ inputs.count }} > /dev/null",
+    "Review {{ outputs.plan.summary }} for {{ inputs.topic }}.",
+    "{{ each }}",
+    "{{ state.notes }} and {{ inputs.tags }}",
+    "git commit -m {{ outputs.plan.summary }} -- {{ inputs.path }}",
+    "line 0: {{ inputs.topic }} {{ outputs.s0.v }}",
+    "line 1: {{ inputs.topic }} {{ outputs.s1.v }}",
+    "line 2: {{ inputs.topic }} {{ outputs.s2.v }}",
+    "line 3: {{ inputs.topic }} {{ outputs.s3.v }}",
+    "line 4: {{ inputs.topic }} {{ outputs.s4.v }}",
+    "line 5: {{ inputs.topic }} {{ outputs.s5.v }}",
+    "line 6: {{ inputs.topic }} {{ outputs.s6.v }}",
+    "line 7: {{ inputs.topic }} {{ outputs.s7.v }}",
+    "line 8: {{ inputs.topic }} {{ outputs.s8.v }}",
+    "line 9: {{ inputs.topic }} {{ outputs.s9.v }}",
+    "line 10: {{ inputs.topic }} {{ outputs.s10.v }}",
+    "line 11: {{ inputs.topic }} {{ outputs.s11.v }}",
+    "line 12: {{ inputs.topic }} {{ outputs.s12.v }}",
+    "line 13: {{ inputs.topic }} {{ outputs.s13.v }}",
+    "line 14: {{ inputs.topic }} {{ outputs.s14.v }}",
+    "line 15: {{ inputs.topic }} {{ outputs.s15.v }}"
+  ],
+  "values": {
+    "each": "item",
+    "inputs": {
+      "count": 7,
+      "path": "docs/a file.md",
+      "tags": [
+        "a",
+        "b",
+        "c"
+      ],
+      "topic": "the topic's name"
+    },
+    "outputs": {
+      "plan": {
+        "summary": "A plan: do it; then check it."
+      },
+      "s0": {
+        "v": "value 0"
+      },
+      "s1": {
+        "v": "value 1"
+      },
+      "s10": {
+        "v": "value 10"
+      },
+      "s11": {
+        "v": "value 11"
+      },
+      "s12": {
+        "v": "value 12"
+      },
+      "s13": {
+        "v": "value 13"
+      },
+      "s14": {
+        "v": "value 14"
+      },
+      "s15": {
+        "v": "value 15"
+      },
+      "s2": {
+        "v": "value 2"
+      },
+      "s3": {
+        "v": "value 3"
+      },
+      "s4": {
+        "v": "value 4"
+      },
+      "s5": {
+        "v": "value 5"
+      },
+      "s6": {
+        "v": "value 6"
+      },
+      "s7": {
+        "v": "value 7"
+      },
+      "s8": {
+        "v": "value 8"
+      },
+      "s9": {
+        "v": "value 9"
+      }
+    },
+    "state": {
+      "notes": "some notes"
+    }
+  },
+  "whens": [
+    "{{ inputs.count == 7 }}",
+    "{{ inputs.topic == 't1' }}",
+    "{{ outputs.plan.summary != '' && inputs.count != 1 }}",
+    "{{ !(inputs.count == 0) || inputs.topic == \"x\" }}"
+  ]
+}

@@ -1,0 +1,195 @@
+{"in":"","out":""}
+{"in":".","out":"."}
+{"in":"..","out":"."}
+{"in":"/","out":""}
+{"in":"//","out":""}
+{"in":"///","out":""}
+{"in":"a","out":""}
+{"in":"a/","out":""}
+{"in":"a//","out":""}
+{"in":"/a","out":""}
+{"in":"/a/","out":""}
+{"in":"a/b","out":""}
+{"in":"a//b","out":""}
+{"in":"a/./b","out":""}
+{"in":"a/../b","out":""}
+{"in":"../a","out":""}
+{"in":"/../a","out":""}
+{"in":"./a","out":""}
+{"in":"a/b/","out":""}
+{"in":".hidden","out":".hidden"}
+{"in":"a/.hidden","out":".hidden"}
+{"in":"a.b","out":".b"}
+{"in":"a.b/","out":""}
+{"in":"a.b/c","out":""}
+{"in":"a.","out":"."}
+{"in":"/a.b.c","out":".c"}
+{"in":"a/b.c/","out":""}
+{"in":"..a","out":".a"}
+{"in":"a..","out":"."}
+{"in":"x/..","out":"."}
+{"in":"/x/..","out":"."}
+{"in":"é/ü.txt","out":".txt"}
+{"in":"a b/c d.e","out":".e"}
+{"in":" .hidden","out":".hidden"}
+{"in":"//./éx.y./.","out":"."}
+{"in":" tar.gz.....","out":"."}
+{"in":"/x.y é.hidden\t","out":".hidden\t"}
+{"in":"..../.hidden.../","out":""}
+{"in":"../...ab","out":".ab"}
+{"in":"...","out":"."}
+{"in":"a.b.cx.ytar.gz....//...","out":"."}
+{"in":"é./ x.y\tc d","out":".y\tc d"}
+{"in":"tar.gz./x.ytar.gz./\t","out":""}
+{"in":" /b","out":""}
+{"in":"../a.b.c ","out":".c "}
+{"in":" ../ /bé","out":""}
+{"in":"b....","out":"."}
+{"in":"é","out":""}
+{"in":".hidden//../","out":""}
+{"in":"./c d\t../\t../","out":""}
+{"in":"../...tar.gz./.hiddentar.gz.","out":"."}
+{"in":"c da.b.c","out":".c"}
+{"in":"../...../.hiddena.b.c","out":".c"}
+{"in":"./","out":""}
+{"in":"tar.gz.","out":"."}
+{"in":"a.b.ca.b.c","out":".c"}
+{"in":"././c dé../tar.gz.//","out":""}
+{"in":"a.b.cc da.b.ca...a.b.c","out":".c"}
+{"in":"tar.gz.a.b.ca.b.c//../..x.y","out":".y"}
+{"in":".../b./tar.gz.a","out":".a"}
+{"in":"//..tar.gz.","out":"."}
+{"in":".hidden..","out":"."}
+{"in":"x.y..\t","out":".\t"}
+{"in":"c dtar.gz.../c d.hidden","out":".hidden"}
+{"in":"c d.//./","out":""}
+{"in":"x.y..../..","out":"."}
+{"in":"c d.","out":"."}
+{"in":"./c d...hidden","out":".hidden"}
+{"in":"x.y//a/ac d","out":""}
+{"in":"b/","out":""}
+{"in":"..tar.gz..///","out":""}
+{"in":"tar.gz../tar.gz. ../.hidden","out":".hidden"}
+{"in":"a./","out":""}
+{"in":"..hiddenb..ab","out":".ab"}
+{"in":"../x.yx.ybtar.gz.","out":"."}
+{"in":"\t  ","out":""}
+{"in":"c dbb....../","out":""}
+{"in":"/a.b.c..","out":"."}
+{"in":"........a./","out":""}
+{"in":"x.y../a././","out":""}
+{"in":"//tar.gz.a.b.cb","out":".cb"}
+{"in":"x.y\t.///","out":""}
+{"in":"\t c db...\t","out":".\t"}
+{"in":"x.yx.yabb\té","out":".yabb\té"}
+{"in":" ...../.é","out":".é"}
+{"in":"/x.y/","out":""}
+{"in":".. x.yé","out":".yé"}
+{"in":"c d./\tx.y","out":".y"}
+{"in":"/..","out":"."}
+{"in":"\tbc d","out":""}
+{"in":"//é...a.b.c","out":".c"}
+{"in":"//...x.y.c d","out":".c d"}
+{"in":".../","out":""}
+{"in":"éa.b.céx.y/.hidden","out":".hidden"}
+{"in":".hidden...a","out":".a"}
+{"in":"...\tc d\t","out":".\tc d\t"}
+{"in":"c d","out":""}
+{"in":"\t","out":""}
+{"in":".a.b.c\t","out":".c\t"}
+{"in":"..tar.gz...","out":"."}
+{"in":"a.b.c.///","out":""}
+{"in":"//..//é../","out":""}
+{"in":"..c da....hidden\t","out":".hidden\t"}
+{"in":"//../a","out":""}
+{"in":"a.b.ctar.gz.b./\t..é","out":".é"}
+{"in":"c dax.y\tc d","out":".y\tc d"}
+{"in":"/.hiddenc d.hidden...","out":"."}
+{"in":"\t./x.y../","out":""}
+{"in":"a.//","out":""}
+{"in":"x.y","out":".y"}
+{"in":"a....hiddena","out":".hiddena"}
+{"in":"c d.\t","out":".\t"}
+{"in":"tar.gz.ax.y\t..//","out":""}
+{"in":"/.hidden..../b\t./","out":""}
+{"in":"/c d//a","out":""}
+{"in":"x.y...","out":"."}
+{"in":"//c db../../...","out":"."}
+{"in":"b...é../","out":""}
+{"in":"//./","out":""}
+{"in":" a.b.c.. ../","out":""}
+{"in":"...hidden","out":".hidden"}
+{"in":".hiddena.b.c.hidden//../a","out":""}
+{"in":".hiddenb//\t/x.yc d","out":".yc d"}
+{"in":"a.b.c a.b.c//b","out":""}
+{"in":"/x.y  ../","out":""}
+{"in":"//a.b.c.c d","out":".c d"}
+{"in":"a.b.c","out":".c"}
+{"in":"tar.gz.tar.gz. ","out":". "}
+{"in":" \tc dtar.gz.","out":"."}
+{"in":".hidden.hidden","out":".hidden"}
+{"in":"//.hidden.","out":"."}
+{"in":"x.y/.éb","out":".éb"}
+{"in":".hiddenx.y..","out":"."}
+{"in":"c déétar.gz./c d\t","out":""}
+{"in":"a.hidden...\taa.b.c/","out":""}
+{"in":"/a.b.ctar.gz.x.yb","out":".yb"}
+{"in":"./b.hidden.","out":"."}
+{"in":"x.ya.a.b.c ../","out":""}
+{"in":"é../..../","out":""}
+{"in":"./.hidden\ttar.gz.tar.gz.","out":"."}
+{"in":".hidden ...hidden","out":".hidden"}
+{"in":"./é.hidden..//","out":""}
+{"in":"....hidden.","out":"."}
+{"in":" /../.hiddenb","out":".hiddenb"}
+{"in":"\ttar.gz.étar.gz.x.y","out":".y"}
+{"in":".hiddenx.y./...","out":"."}
+{"in":"a//...hidden\t.....","out":"."}
+{"in":"/... x.yx.y..","out":"."}
+{"in":".hidden\t./\t./","out":""}
+{"in":"bb","out":""}
+{"in":"a.b.ca.b.c// .a./","out":""}
+{"in":" ","out":""}
+{"in":".hidden../é...","out":"."}
+{"in":"./\ttar.gz.btar.gz../...","out":"."}
+{"in":"\tc d","out":""}
+{"in":"x.y. x.y","out":".y"}
+{"in":"\t\ttar.gz.atar.gz.","out":"."}
+{"in":"////...c d../x.y","out":".y"}
+{"in":".hiddené...","out":"."}
+{"in":".hidden.hiddentar.gz./a/tar.gz.","out":"."}
+{"in":"tar.gz.\tax.ytar.gz.","out":"."}
+{"in":"tar.gz. ..","out":"."}
+{"in":"//\t..tar.gz.a","out":".a"}
+{"in":"a.b.c.hidden ./","out":""}
+{"in":".\t/aéa","out":""}
+{"in":"x.yétar.gz.//","out":""}
+{"in":"\téa.b.c/","out":""}
+{"in":"abb./","out":""}
+{"in":"/..../.hidden.hidden..","out":"."}
+{"in":"a.b.ca.b.ctar.gz.a //","out":""}
+{"in":"é\ttar.gz. \t.hidden","out":".hidden"}
+{"in":"a.b.céx.ytar.gz.tar.gz.","out":"."}
+{"in":"\ta","out":""}
+{"in":".hiddenx.y. ","out":". "}
+{"in":"x.ytar.gz....","out":"."}
+{"in":"../...\t","out":".\t"}
+{"in":"//...b","out":".b"}
+{"in":"é//c d//a.b.ctar.gz.","out":"."}
+{"in":"ax.ytar.gz.","out":"."}
+{"in":".hidden/.hiddena.b.ca","out":".ca"}
+{"in":"tar.gz.c d.///","out":""}
+{"in":"//tar.gz....x.y...","out":"."}
+{"in":"tar.gz.x.y ...//","out":""}
+{"in":"...hidden\t//x.yx.ya","out":".ya"}
+{"in":"...x.y//","out":""}
+{"in":"x.ybtar.gz.../","out":""}
+{"in":"./../","out":""}
+{"in":"\t.hidden","out":".hidden"}
+{"in":"é ","out":""}
+{"in":"//......../","out":""}
+{"in":".hidden../ax.y..tar.gz.","out":"."}
+{"in":".hidden./c dc d.hiddenc d","out":".hiddenc d"}
+{"in":"x.y tar.gz.... .","out":"."}
+{"in":"....","out":"."}
+{"in":"/./a.b.c.","out":"."}

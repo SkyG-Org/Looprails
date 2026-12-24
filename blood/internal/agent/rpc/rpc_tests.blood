@@ -1,0 +1,54 @@
+namespace looprail.agent.rpc
+
+test "a line reads as the vendored jsonrpc reads it, a lone surrogate as U+FFFD" {
+    let req = read_message(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"x"}}"#)
+    assert req is .Some(.Request { .. })
+    if req is .Some(.Request { request }) {
+        assert request.id == jsonrpc.Id.Int { value: 7 }
+        assert request.method == "tools/call"
+        assert request.params == .Some(r#"{"name":"x"}"#)
+    }
+    let note = read_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+    assert note is .Some(.Notification { .. })
+    let resp = read_message(r#"{"jsonrpc":"2.0","id":"a","error":{"code":-32601,"message":"m"}}"#)
+    assert resp is .Some(.Response { .. })
+    let lone = read_message(r#"{"jsonrpc":"2.0","method":"x","params":{"t":"\ud83d"}}"#)
+    assert lone is .Some(.Notification { .. })
+    if lone is .Some(.Notification { notification }) {
+        assert notification.params == .Some(r#"{"t":"\ufffd"}"#)
+    }
+    assert read_message("not json").is_none()
+    assert read_message(r#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#).is_none()
+    assert refusal("not json") != ""
+    assert refusal(r#"{"jsonrpc":"2.0","method":"ping"}"#) == ""
+}
+
+test "a pair of surrogates stays, and a lone one of either half is scrubbed" {
+    assert scrub_surrogates(r#""\ud83d\ude00""#).is_none()
+    assert scrub_surrogates(r#""\ude00""#) == .Some(r#""\ufffd""#)
+    assert scrub_surrogates(r#""a\ud83db""#) == .Some(r#""a\ufffdb""#)
+    assert scrub_surrogates(r#""\\ud83d""#).is_none()
+    assert scrub_surrogates("plain").is_none()
+}
+
+test "a line is written as jsonrpc writes it" {
+    assert request_line(.Int { value: 1 }, "ping", .None) == r#"{"jsonrpc":"2.0","method":"ping","id":1}"#
+    assert request_line(.Str { value: "a" }, "tools/list", .Some("{}")) == r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":"a"}"#
+    // params that are no object or list go as none.
+    assert request_line(.Int { value: 2 }, "m", .Some("5")) == r#"{"jsonrpc":"2.0","method":"m","id":2}"#
+    assert notification_line("notifications/initialized", .Some("{}")) == r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#
+    assert notification_line("x", .None) == r#"{"jsonrpc":"2.0","method":"x"}"#
+    assert result_line(.Int { value: 3 }, "{}") == r#"{"jsonrpc":"2.0","result":{},"id":3}"#
+    assert result_line(.Int { value: 3 }, "{") == r#"{"jsonrpc":"2.0","result":null,"id":3}"#
+    let e = jsonrpc.RpcError { code: -32602i32, message: "Resource not found", data: .Some(r#"{"uri":"a"}"#) }
+    assert error_line(.Int { value: 4 }, e) == r#"{"jsonrpc":"2.0","error":{"code":-32602,"message":"Resource not found","data":{"uri":"a"}},"id":4}"#
+}
+
+test "an id reads and writes as jsonrpc's" {
+    assert id_of("7") == .Some(jsonrpc.Id.Int { value: 7 })
+    assert id_of(" \"x\" ") == .Some(jsonrpc.Id.Str { value: "x" })
+    assert id_of("1.5").is_none()
+    assert id_text(.Str { value: "a\"b" }) == r#""a\"b""#
+    assert id_text(.Int { value: -3 }) == "-3"
+    assert id_text(.Null) == "null"
+}

@@ -1,0 +1,849 @@
+namespace looprail.spec.migrate
+
+// Go's doc.go: the Doc, its reads and its edits. The scans that find where
+// each key is are in scan.blood, and the writers of values in value.blood.
+
+/// One part of a Key: the name of a table's key, or the index of an
+/// array's element.
+@derive(Eq)
+pub enum Seg {
+    Name { name: str },
+    Index { index: u64 },
+}
+
+/// Key names a key from the top of a file: a name for a table's key and an
+/// index for an array's element, as agents.coder.llm[0].provider.
+@derive(Eq)
+pub struct Key {
+    pub segs: Vec<Seg> = []
+}
+
+/// The key of the names, each a table's key.
+pub fn key(names: [str]) -> Key {
+    let segs: Vec<Seg> = []
+    for n in names {
+        segs.push(.Name(n.clone()))
+    }
+    Key { segs }
+}
+
+/// k with the table key name after it, leaving k as it was.
+pub fn Key.add(k: Key, name: str) -> Key {
+    let segs = k.segs.clone()
+    segs.push(.Name(name.clone()))
+    Key { segs }
+}
+
+/// k with the array element index after it, leaving k as it was.
+pub fn Key.at(k: Key, index: u64) -> Key {
+    let segs = k.segs.clone()
+    segs.push(.Index(index))
+    Key { segs }
+}
+
+/// How many parts k has.
+pub fn Key.len(k: Key) -> u64 {
+    k.segs.len()
+}
+
+/// The first n parts of k.
+pub fn Key.prefix(k: Key, n: u64) -> Key {
+    Key { segs: k.segs.slice(0, n) }
+}
+
+/// The parts of k from the n-th on.
+pub fn Key.from(k: Key, n: u64) -> Key {
+    Key { segs: k.segs.slice(n, k.segs.len()) }
+}
+
+/// The name part i of k holds, or "" for an index or no part.
+pub fn Key.name_at(k: Key, i: u64) -> str {
+    if i < k.segs.len() {
+        if k.segs[i] is .Name(n) {
+            return n.clone()
+        }
+    }
+    ""
+}
+
+/// Whether some part of k is the name name.
+pub fn Key.names(k: Key, name: str) -> bool {
+    for s in k.segs {
+        if s is .Name(n) {
+            if n == name {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// k as a change names it: each name in TOML's spelling, joined by dots,
+/// and each index in brackets, as Go's Key.String writes it.
+pub fn Key.text(k: Key) -> str {
+    let out = ""
+    for s in k.segs {
+        match s {
+            .Index(i) => {
+                out.push("[")
+                std.text.push_u64(mut out, i)
+                out.push("]")
+            },
+            .Name(n) => {
+                if !out.is_empty() {
+                    out.push(".")
+                }
+                out.push(toml_key(n))
+            },
+        }
+    }
+    out
+}
+
+/// What an edit or a read of a Doc fails with: Go's error text.
+@derive(Eq)
+pub struct Failed {
+    pub text: str
+}
+
+/// A failure of text.
+fn failed(text: str) -> Failed {
+    Failed { text: text.clone() }
+}
+
+/// Doc is a looprail file as written. Its edits change only the text of the
+/// keys they name.
+pub struct Doc {
+    pub name: str
+    json: bool
+    src: str
+    tree: Tree
+    value: Value
+    err: Option<Failed> = .None
+}
+
+/// Whether the name of a file says JSON: its extension is .json in any
+/// case, as Go's strings.EqualFold folds it, the long s, U+017F, too.
+fn is_json_name(name: str) -> bool {
+    std.text.lower(looprail.gostd.ext(name)).replace("\u{17F}", "s") == ".json"
+}
+
+/// Reads src, which is JSON when name ends in .json and TOML otherwise.
+pub fn parse(name: str, src: [u8]) -> Doc fails { Failed } {
+    let json = is_json_name(name)
+    let text = try { std.text.from_utf8_slice(src)? } catch {
+        std.Malformed { .. } => fail failed("$name: ${if json { "the JSON is not UTF-8" } else { "input is not valid UTF-8" }}"),
+    }
+    let loaded = try read_text(text, json)
+    match loaded {
+        .Ok((tree, value)) => Doc { name: name.clone(), json, src: text, tree, value },
+        .Err(e) => fail failed("$name: ${e.text}"),
+    }
+}
+
+/// The tree and the value of src, or why it does not read.
+fn read_text(src: str, json: bool) -> (Tree, Value) fails { Failed } {
+    if json {
+        let parsed = decode_json(src)?
+        let tree = scan_json(std.bytes.of_str(src))
+        return (tree, parsed)
+    }
+    let read = try looprail.spec.tomldoc.parse(std.bytes.of_str(src))
+    let doc = match read {
+        .Ok(doc) => doc,
+        .Err(e) => fail failed(e.message()),
+    }
+    let tree = scan_toml(std.bytes.of_str(src))?
+    let value = toml_value_of(doc.value, tree, 0)
+    (tree, value)
+}
+
+/// Reads src again after an edit, keeping d as it was when src does not
+/// read.
+fn Doc.load(mut d: Doc, src: str) fails { Failed } {
+    let (tree, value) = read_text(src, d.json)?
+    d.src = src.clone()
+    d.tree = tree
+    d.value = value
+}
+
+/// Whether the file is JSON.
+pub fn Doc.json(d: Doc) -> bool {
+    d.json
+}
+
+/// The file's bytes as they now are.
+pub fn Doc.bytes(d: Doc) -> Vec<u8> {
+    std.bytes.of_str(d.src)
+}
+
+/// The file's text as it now is.
+pub fn Doc.text(d: Doc) -> str {
+    d.src.clone()
+}
+
+/// The first failure an edit recorded since the last take_err, which it
+/// clears: Go's takeErr.
+pub fn Doc.take_err(mut d: Doc) -> Option<Failed> {
+    let e = d.err.clone()
+    d.err = .None
+    e
+}
+
+/// Records e when no failure is recorded yet, as Go's fail does.
+fn Doc.record(mut d: Doc, e: Failed) {
+    if d.err.is_none() {
+        d.err = .Some(e.clone())
+    }
+}
+
+/// The value at p, decoded: a string, a whole number, a float, a boolean, a
+/// table, a list of values, a date or time, or null in JSON.
+pub fn Doc.get(d: Doc, p: Key) -> Option<Value> {
+    lookup(d.value, p.segs, 0)
+}
+
+/// The value under v at the parts of segs from i on. A key has a few
+/// parts, so this recursion is short.
+fn lookup(v: Value, segs: [Seg], i: u64) -> Option<Value> {
+    if i == segs.len() {
+        return .Some(v.clone())
+    }
+    match segs[i] {
+        .Name(name) => {
+            if v is .Map(entries) {
+                for e in entries {
+                    if e.key == name {
+                        return lookup(e.value, segs, i + 1)
+                    }
+                }
+            }
+            .None
+        },
+        .Index(idx) => {
+            if v is .List { items, .. } {
+                if idx < items.len() {
+                    return lookup(items[idx], segs, i + 1)
+                }
+            }
+            .None
+        },
+    }
+}
+
+/// The string at p, and whether there is one.
+pub fn Doc.get_string(d: Doc, p: Key) -> Option<str> {
+    let .Some(v) = d.get(p) else { return .None }
+    if v is .Str(s) {
+        return .Some(s)
+    }
+    .None
+}
+
+/// Whether the file names the key at p.
+pub fn Doc.has(d: Doc, p: Key) -> bool {
+    d.find(p) >= 0
+}
+
+/// The keys of the table at p in the order the file first names them.
+pub fn Doc.keys(d: Doc, p: Key) -> Vec<str> {
+    let n = d.find(p)
+    let out: Vec<str> = []
+    if n < 0 {
+        return out
+    }
+    for c in d.tree.nodes[n.to_u64()].children {
+        if d.tree.nodes[c].index < 0 {
+            out.push(d.tree.nodes[c].key.clone())
+        }
+    }
+    out
+}
+
+/// The number of elements of the array at p.
+pub fn Doc.len(d: Doc, p: Key) -> u64 {
+    let n = d.find(p)
+    if n < 0 {
+        return 0
+    }
+    let count: u64 = 0
+    for c in d.tree.nodes[n.to_u64()].children {
+        if d.tree.nodes[c].index >= 0 {
+            count += 1
+        }
+    }
+    count
+}
+
+/// The line, from 1, the key at p is first named on, or 0 when there is
+/// none.
+pub fn Doc.line(d: Doc, p: Key) -> u64 {
+    let n = d.find(p)
+    if n < 0 {
+        return 0
+    }
+    for df in d.tree.nodes[n.to_u64()].defs {
+        let at = d.tree.def_at(df)
+        if at >= 0 {
+            return 1 + count_newlines(d.src, at.to_u64())
+        }
+    }
+    0
+}
+
+/// How many line ends src holds before at.
+fn count_newlines(src: str, at: u64) -> u64 {
+    std.text.count(src[..at], "\n")
+}
+
+/// The node at p, or -1.
+fn Doc.find(d: Doc, p: Key) -> i64 {
+    d.tree.find(p)
+}
+
+/// Whether the key at p holds an inline table.
+fn Doc.inline_table(d: Doc, p: Key) -> bool {
+    let n = d.find(p)
+    if n < 0 {
+        return false
+    }
+    let e = d.tree.entry(n.to_u64())
+    if e < 0 {
+        return false
+    }
+    let l = d.tree.defs[e.to_u64()].list
+    l >= 0 && d.tree.lists[l.to_u64()].table
+}
+
+/// Gives the key at p the value v, adding the key, and the tables above it,
+/// when there is none. A table is written as an inline table.
+pub fn Doc.set(mut d: Doc, p: Key, v: Value) fails { Failed } {
+    let r = try d.set_value(p, v)
+    if r is .Err(e) {
+        d.record(e)
+        fail e
+    }
+}
+
+fn Doc.set_value(mut d: Doc, p: Key, v: Value) fails { Failed } {
+    if p.len() == 0 {
+        fail failed("set needs a key")
+    }
+    let n = d.find(p)
+    if n < 0 {
+        d.insert(p, v)?
+        return
+    }
+    let e = d.tree.entry(n.to_u64())
+    if e < 0 {
+        fail failed("${p.text()} is a table; set its keys instead")
+    }
+    let df = d.tree.defs[e.to_u64()]
+    let multi = df.in_list < 0 || d.multiline(df.in_list.to_u64())
+    let text = d.encode(v, indent_at(d.src, df.val.start), multi)?
+    let edits: Vec<Edit> = [Edit { start: df.val.start, end: df.val.end, text }]
+    d.splice(edits)?
+}
+
+/// Gives the key at p the name name, wherever the file names it.
+pub fn Doc.rename(mut d: Doc, p: Key, name: str) fails { Failed } {
+    let r = try d.rename_key(p, name)
+    if r is .Err(e) {
+        d.record(e)
+        fail e
+    }
+}
+
+fn Doc.rename_key(mut d: Doc, p: Key, name: str) fails { Failed } {
+    let n = d.find(p)
+    if n < 0 {
+        fail failed("${p.text()}: no such key")
+    }
+    let node = n.to_u64()
+    if d.tree.nodes[node].index >= 0 {
+        fail failed("${p.text()} is an array element, which has no name")
+    }
+    // Go's Rename panics on the top of the file, which has no parent.
+    if d.tree.nodes[node].parent < 0 {
+        fail failed("${p.text()}: the top of the file has no name")
+    }
+    let parent = d.tree.nodes[node].parent.to_u64()
+    if d.tree.child(parent, name) >= 0 {
+        fail failed("${p.text()}: ${p.prefix(p.len() - 1).text()} already has a key $name")
+    }
+    let text = if d.json { json_string(name) } else { toml_key(name) }
+    let edits: Vec<Edit> = []
+    for df in d.tree.nodes[node].defs {
+        let seg = d.tree.defs[df].seg
+        if seg.end > seg.start {
+            edits.push(Edit { start: seg.start, end: seg.end, text: text.clone() })
+        }
+    }
+    d.splice(edits)?
+}
+
+/// Takes out the key at p, with its value, its tables and its lines.
+pub fn Doc.remove(mut d: Doc, p: Key) fails { Failed } {
+    let r = try d.remove_key(p)
+    if r is .Err(e) {
+        d.record(e)
+        fail e
+    }
+}
+
+fn Doc.remove_key(mut d: Doc, p: Key) fails { Failed } {
+    let n = d.find(p)
+    if n < 0 || p.len() == 0 {
+        fail failed("${p.text()}: no such key")
+    }
+    let spans: Vec<toml.Span> = []
+    d.removals(n.to_u64(), mut spans)
+    d.splice(merged(spans))?
+}
+
+/// Adds an empty table at p: a [table] header in TOML, or an [[array]]
+/// element when p ends with the index one past an array of tables' last
+/// element; an empty object in JSON.
+pub fn Doc.insert_table(mut d: Doc, p: Key) fails { Failed } {
+    if d.find(p) >= 0 {
+        let e = failed("${p.text()} already exists")
+        d.record(e)
+        fail e
+    }
+    if d.json {
+        d.set(p, .Table([]))?
+        return
+    }
+    let r = try d.insert_header(p)
+    if r is .Err(e) {
+        d.record(e)
+        fail e
+    }
+}
+
+/// One change to the text: what replaces the bytes from start to end.
+struct Edit {
+    start: u64
+    end: u64
+    text: str
+}
+
+/// Makes the edits and reads the file again. Two edits at one place land in
+/// the order given.
+fn Doc.splice(mut d: Doc, edits: Vec<Edit>) fails { Failed } {
+    // Applied from the end, as Go's: by start, the last given first.
+    let order: Vec<u64> = []
+    for i in 0..edits.len() {
+        let j = order.len()
+        order.push(i)
+        while j > 0 && edits[order[j - 1]].start <= edits[i].start {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = i
+    }
+    let out = d.src.clone()
+    for i in order {
+        let e = edits[i]
+        let next = std.bytes.Bytes.new()
+        next.push_str(out[0..e.start])
+        next.push_str(e.text)
+        next.push_str(out[e.end..])
+        out = next.to_str() ?? out
+    }
+    let r = try d.load(out)
+    if r is .Err(e) {
+        fail failed("the edit would break the file: ${e.text}")
+    }
+}
+
+/// The spans, sorted by start, with those that overlap made one, as edits
+/// that take them out.
+fn merged(spans: Vec<toml.Span>) -> Vec<Edit> {
+    let sorted: Vec<toml.Span> = []
+    for s in spans {
+        let j = sorted.len()
+        sorted.push(s)
+        while j > 0 && sorted[j - 1].start > s.start {
+            sorted[j] = sorted[j - 1]
+            j -= 1
+        }
+        sorted[j] = s
+    }
+    let out: Vec<Edit> = []
+    for s in sorted {
+        let n = out.len()
+        if n > 0 && s.start < out[n - 1].end {
+            if s.end > out[n - 1].end {
+                out[n - 1].end = s.end
+            }
+            continue
+        }
+        out.push(Edit { start: s.start, end: s.end, text: "" })
+    }
+    out
+}
+
+/// What removing node n takes out: each def's lines or element, and those
+/// of the nodes under it. A node's depth is bounded by the readers' nesting
+/// caps, so this recursion is too.
+fn Doc.removals(d: Doc, n: u64, mut out: Vec<toml.Span>) {
+    let has_parent = d.tree.nodes[n].parent >= 0
+    for df in d.tree.nodes[n].defs {
+        let def = d.tree.defs[df]
+        if def.kind == DefKind.Header && def.sec >= 0 && has_parent {
+            out.push(d.section_span(d.tree.secs[def.sec.to_u64()]))
+        } else if def.kind == DefKind.Entry && def.in_list >= 0 {
+            for s in d.item_spans(def.in_list.to_u64(), def.item) {
+                out.push(s)
+            }
+        } else if def.kind == DefKind.Entry && def.line.end > def.line.start {
+            out.push(def.line)
+        }
+    }
+    for c in d.tree.nodes[n].children {
+        d.removals(c, mut out)
+    }
+}
+
+/// A section's header and lines, with the comment lines just above its
+/// header and the blank lines after it.
+fn Doc.section_span(d: Doc, s: Section) -> toml.Span {
+    let src = d.src
+    let start = s.start
+    while start > 0 {
+        let prev = line_start(src, start - 1)
+        let line = looprail.gostd.trim_space(src[prev..start])
+        if line.is_empty() || line.byte(0) != '#' {
+            break
+        }
+        start = prev
+    }
+    if start != s.start && start > 0 && !blank(src[line_start(src, start - 1)..start]) {
+        start = s.start
+    }
+    let end = s.content
+    while end < src.len() {
+        let next = line_end(src, end)
+        if !blank(src[end..next]) {
+            break
+        }
+        end = next
+    }
+    if end == src.len() {
+        while start > 0 {
+            let prev = line_start(src, start - 1)
+            if !blank(src[prev..start]) {
+                break
+            }
+            start = prev
+        }
+    }
+    toml.Span { start, end }
+}
+
+/// What removing element i of the list l takes out: its own lines when it
+/// has them, or the element and one comma beside it.
+fn Doc.item_spans(d: Doc, l: u64, i: u64) -> Vec<toml.Span> {
+    let list = d.tree.lists[l]
+    let n = list.items.len()
+    let it = list.items[i]
+    let end = if it.comma >= 0 { it.comma.to_u64() + 1 } else { it.end }
+    let out: Vec<toml.Span> = []
+    if i > 0 && i == n - 1 && it.comma < 0 {
+        let prev = list.items[i - 1]
+        out.push(toml.Span { start: prev.comma.to_u64(), end: prev.comma.to_u64() + 1 })
+    }
+    let ls = line_start(d.src, it.start)
+    if ls > list.open && blank(d.src[ls..it.start]) {
+        let le = rest_of_line(d.src, end)
+        if le >= 0 && le.to_u64() <= line_start(d.src, list.close) {
+            out.push(toml.Span { start: ls, end: le.to_u64() })
+            return out
+        }
+    }
+    if i < n - 1 {
+        return [toml.Span { start: it.start, end: list.items[i + 1].start }]
+    }
+    if i > 0 {
+        return [toml.Span { start: list.items[i - 1].end, end }]
+    }
+    [toml.Span { start: list.open + 1, end: list.close }]
+}
+
+/// Adds the key p, which the file does not name, with the value v.
+fn Doc.insert(mut d: Doc, p: Key, v: Value) fails { Failed } {
+    let at = p.len() - 1
+    let anc = d.find(p.prefix(at))
+    while anc < 0 {
+        at -= 1
+        anc = d.find(p.prefix(at))
+    }
+    let c = anc
+    while d.tree.container(c.to_u64()) < 0 {
+        c = d.tree.nodes[c.to_u64()].parent
+    }
+    let rest = p.from(d.tree.depth(c.to_u64()))
+    let grow = d.len(p.prefix(p.len() - 1))
+    for i in 0..rest.len() {
+        if rest.segs[i] is .Index(idx) {
+            if i != rest.len() - 1 || c != anc || idx != grow {
+                fail failed("${p.text()}: an array grows only at its end, element $grow")
+            }
+        }
+    }
+    let cont = d.tree.defs[d.tree.container(c.to_u64()).to_u64()]
+    let root = d.tree.nodes[c.to_u64()].parent < 0
+    if !d.json && cont.sec >= 0 && root && c == anc && rest.len() > 1 && d.tree.order.len() > 0 {
+        d.insert_header(p.prefix(p.len() - 1))?
+        d.set(p, v)?
+        return
+    }
+    let value = v.clone()
+    if d.json {
+        value = nest(rest.from(1), v)
+        rest = rest.prefix(1)
+    }
+    let multi = cont.list < 0 || d.multiline(cont.list.to_u64())
+    let val = d.encode(value, d.list_indent(cont), multi)?
+    let text = val.clone()
+    if rest.segs[0] is .Name(name) {
+        text = if d.json { "${json_string(name)}: $val" } else { "${key_text(rest)} = $val" }
+    }
+    if cont.list >= 0 {
+        d.splice(d.list_insert(cont.list.to_u64(), text))?
+        return
+    }
+    let edits: Vec<Edit> = [d.section_insert(d.tree.secs[cont.sec.to_u64()], text)]
+    d.splice(edits)?
+}
+
+/// The indent of a new element of the list cont holds.
+fn Doc.list_indent(d: Doc, cont: Def) -> str {
+    if cont.list < 0 {
+        return ""
+    }
+    let l = d.tree.lists[cont.list.to_u64()]
+    if !l.items.is_empty() {
+        return indent_at(d.src, l.items[0].start)
+    }
+    "${indent_at(d.src, l.open)}${d.unit()}"
+}
+
+/// v nested in a table for each name of rest, the last innermost.
+fn nest(rest: Key, v: Value) -> Value {
+    let out = v.clone()
+    let i = rest.len()
+    while i > 0 {
+        i -= 1
+        let entries: Vec<KV> = [KV { key: rest.name_at(i), value: out }]
+        out = .Table(entries)
+    }
+    out
+}
+
+/// The dotted key of the names of p.
+fn key_text(p: Key) -> str {
+    let parts: Vec<str> = []
+    for i in 0..p.len() {
+        parts.push(toml_key(p.name_at(i)))
+    }
+    std.text.join(parts, ".")
+}
+
+/// The edit that adds the line text at the end of the section s.
+fn Doc.section_insert(d: Doc, s: Section, text: str) -> Edit {
+    let at = s.content
+    let line = "$text\n"
+    if at == d.src.len() && at > 0 && d.src.byte(at - 1) != '\n' {
+        line = "\n$line"
+    }
+    if d.tree.nodes[s.node].parent < 0 && at == 0 && d.tree.order.len() > 0 {
+        line.push("\n")
+    }
+    Edit { start: at, end: at, text: line }
+}
+
+/// The edits that add the element text at the end of the list l.
+fn Doc.list_insert(d: Doc, l: u64, text: str) -> Vec<Edit> {
+    let list = d.tree.lists[l]
+    let multi = d.multiline(l)
+    if list.items.is_empty() {
+        if multi {
+            let outer = indent_at(d.src, list.close)
+            return [Edit { start: list.open + 1, end: list.close, text: "\n$outer${d.unit()}$text\n$outer" }]
+        }
+        let inner = if list.table && !d.json { " $text " } else { text.clone() }
+        return [Edit { start: list.open + 1, end: list.close, text: inner }]
+    }
+    let last = list.items[list.items.len() - 1]
+    let after = if last.comma >= 0 { last.comma.to_u64() + 1 } else { last.end }
+    if line_start(d.src, last.start) > list.open {
+        let le = rest_of_line(d.src, after)
+        if le >= 0 && le.to_u64() <= line_start(d.src, list.close) {
+            let nl = le.to_u64() - 1
+            if nl > 0 && d.src.byte(nl - 1) == '\r' {
+                nl -= 1
+            }
+            let line = "\n${indent_at(d.src, last.start)}$text"
+            if last.comma >= 0 {
+                return [Edit { start: nl, end: nl, text: "$line," }]
+            }
+            return [Edit { start: last.end, end: last.end, text: "," }, Edit { start: nl, end: nl, text: line }]
+        }
+    }
+    if last.comma >= 0 {
+        return [Edit { start: after, end: after, text: " $text," }]
+    }
+    [Edit { start: last.end, end: last.end, text: ", $text" }]
+}
+
+/// Adds [p] after the last table under p's nearest table, or at the end of
+/// the file.
+fn Doc.insert_header(mut d: Doc, p: Key) fails { Failed } {
+    let keys: Vec<str> = []
+    let arr = false
+    let n: i64 = 0
+    let last = p.len() - 1
+    for i in 0..p.len() {
+        match p.segs[i] {
+            .Name(s) => {
+                keys.push(toml_key(s))
+                if n >= 0 {
+                    n = d.tree.child(n.to_u64(), s)
+                }
+            },
+            .Index(s) => {
+                let count = if n >= 0 { d.tree.nodes[n.to_u64()].children.len() } else { 0 }
+                let aot = n >= 0 && d.tree.nodes[n.to_u64()].aot
+                if i == last && n < 0 && s == 0 || i == last && aot && s == count {
+                    arr = true
+                } else if aot && count > 0 && s == count - 1 {
+                    n = d.tree.elem(n.to_u64(), s)
+                } else {
+                    fail failed("${p.text()}: a header can name only the last element of an array of tables, or one past it")
+                }
+            },
+        }
+    }
+    let header = "[${std.text.join(keys, ".")}]"
+    if arr {
+        header = "[$header]"
+    }
+    let anc: u64 = 0
+    let i = p.len()
+    while i > 0 {
+        let a = d.find(p.prefix(i))
+        if a >= 0 {
+            anc = a.to_u64()
+            break
+        }
+        i -= 1
+    }
+    let at = d.src.len()
+    if d.tree.nodes[anc].parent >= 0 {
+        for s in d.tree.order {
+            if d.tree.under(d.tree.secs[s].node, anc) {
+                at = d.tree.secs[s].content
+            }
+        }
+    }
+    let text = "\n$header\n"
+    if at == d.src.len() && (d.src.is_empty() || d.src.ends_with("\n\n")) {
+        text = "$header\n"
+    } else if at == d.src.len() && d.src.byte(at - 1) != '\n' {
+        text = "\n\n$header\n"
+    }
+    let edits: Vec<Edit> = [Edit { start: at, end: at, text }]
+    d.splice(edits)?
+}
+
+/// v as a value of the file: in JSON, laid out over lines with indent before
+/// each when multi, or on one line, with a space after each colon and comma
+/// as a person writes it. An array of plain values stays on one line either
+/// way.
+fn Doc.encode(d: Doc, v: Value, indent: str, multi: bool) -> str fails { Failed } {
+    if !d.json {
+        return toml_text(v)?
+    }
+    let compact = json_text(v)?
+    let f = Layout { src: compact, i: 0, unit: d.unit(), out: "" }
+    f.value(indent, multi)
+    f.out
+}
+
+/// The indent of the file's first indented line, or two spaces.
+fn Doc.unit(d: Doc) -> str {
+    for line in d.src.split("\n") {
+        let ws: u64 = 0
+        while ws < line.len() && (line.byte(ws) == ' ' || line.byte(ws) == '\t') {
+            ws += 1
+        }
+        if ws > 0 && ws < line.len() {
+            return line[0..ws].clone()
+        }
+    }
+    "  "
+}
+
+/// Whether the list l is written over more than one line.
+fn Doc.multiline(d: Doc, l: u64) -> bool {
+    let list = d.tree.lists[l]
+    for i in list.open..list.close {
+        if d.src.byte(i) == '\n' {
+            return true
+        }
+    }
+    false
+}
+
+/// The start of the line at is on.
+fn line_start(src: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 {
+        if src.byte(i - 1) == '\n' {
+            return i
+        }
+        i -= 1
+    }
+    0
+}
+
+/// The end of the line at is on, after its newline.
+fn line_end(src: str, at: u64) -> u64 {
+    for i in at..src.len() {
+        if src.byte(i) == '\n' {
+            return i + 1
+        }
+    }
+    src.len()
+}
+
+/// The blanks that start the line at is on.
+fn indent_at(src: str, at: u64) -> str {
+    let ls = line_start(src, at)
+    let end = ls
+    while end < src.len() && (src.byte(end) == ' ' || src.byte(end) == '\t') {
+        end += 1
+    }
+    src[ls..end].clone()
+}
+
+/// Whether s is white space alone, as Go's bytes.TrimSpace finds it.
+fn blank(s: str) -> bool {
+    looprail.gostd.trim_space(s).is_empty()
+}
+
+/// The end of the line at is on, after its newline, when nothing but blanks
+/// and a comment follow at on it; else -1.
+fn rest_of_line(src: str, at: u64) -> i64 {
+    let le = line_end(src, at)
+    let rest = looprail.gostd.trim_space(src[at..le])
+    if !rest.is_empty() && rest.byte(0) != '#' {
+        return -1
+    }
+    if le == src.len() && (le == 0 || src.byte(le - 1) != '\n') {
+        return -1
+    }
+    le.to_i64()
+}

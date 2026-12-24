@@ -1,0 +1,733 @@
+namespace looprail.spec
+
+// The tests of Go's state_test.go: the run's [state], each step's
+// state_update and the changes a run makes to its state. refs_tests.blood
+// holds the helpers.
+
+/// stateFile of Go's state_test.go.
+priv const STATE_FILE: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "check-fix"
+
+[state.errors]
+description = "The check failures not yet fixed."
+schema = {
+  type = "array",
+  items = {
+    type = "object",
+    required = ["file", "message"],
+    properties = { file = { type = "string" }, message = { type = "string" } }
+  }
+}
+
+[state.passes]
+description = "How many times the check has run."
+schema = { type = "integer" }
+
+[state.mode]
+description = "How hard to check."
+schema = { type = "string", enum = ["fast", "full"] }
+default = "fast"
+
+[state.seen]
+description = "What was seen before the run."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["file"], properties = { file = { type = "string" } } }
+}
+default = [{ file = "a.go" }]
+
+[[step.check]]
+kind = "shell"
+description = "Runs the checks."
+run = ["P={{ state.passes }}; echo passes=$((P + 1)) >> $LOOPRAIL_STATE_UPDATES"]
+
+[[step.fix]]
+kind = "shell"
+description = "Fixes each error."
+needs = ["check"]
+for_each = "{{ state.errors }}"
+when = "{{ state.mode == 'full' }}"
+run = ["echo {{ each.file }}"]
+
+[outputs.errors]
+description = "The errors still open."
+from = "{{ state.errors }}"
+"#
+
+/// updateFile of Go's state_test.go, its spec_version this looprail's.
+priv const UPDATE_FILE_TEXT: str = r#"[metadata]
+spec_version = "VERSION"
+name = "updates"
+
+[state.direction]
+description = "What the person asked for."
+schema = { type = "string" }
+
+[state.findings]
+description = "What the last review asked to have fixed."
+schema = {
+  type = "array",
+  items = { type = "object", required = ["title"], properties = { title = { type = "string" } } }
+}
+
+[state.problems]
+description = "Every problem the linters found."
+schema = {
+  type = "array",
+  items = {
+    type = "object",
+    required = ["file", "message"],
+    properties = { file = { type = "string" }, message = { type = "string" } }
+  }
+}
+
+[state.mode]
+description = "How hard to check."
+schema = { type = "string", enum = ["fast", "full", "slow"] }
+default = "fast"
+
+[[step.ask]]
+kind = "human"
+description = "Asks what to build."
+ask = "What should this change do?"
+state_update = { set = { direction = "{{ outputs.answer }}" } }
+
+[[step.review]]
+kind = "agent-gate"
+description = "Reviews the change."
+needs = ["ask"]
+agent = { name = "claude" }
+brief = "briefs/docs.md"
+accept = "accept"
+on_fail = "ask"
+max_loops = 3
+state_update = { set = { findings = "{{ outputs.findings }}", mode = "{{ outputs.mode }}" } }
+
+[step.review.outputs]
+findings = {
+  description = "What needs fixing.",
+  schema = {
+    type = "array",
+    items = {
+      type = "object",
+      required = ["title", "body"],
+      properties = { title = { type = "string" }, body = { type = "string" } }
+    }
+  }
+}
+mode = { description = "How hard to check next.", schema = { type = "string", enum = ["fast", "full"] } }
+
+[[step.list]]
+kind = "shell"
+description = "Lists the packages."
+run = ["true"]
+
+[step.list.outputs]
+packages = {
+  description = "The packages.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["path"], properties = { path = { type = "string" } } }
+  }
+}
+
+[[step.lint]]
+kind = "shell"
+description = "Lints one package."
+needs = ["list"]
+for_each = "{{ steps.list.outputs.packages }}"
+run = ["./lint.sh {{ each.path }} > $LOOPRAIL_OUTPUTS"]
+state_update = { append = [{ problems = "{{ outputs.errors }}" }, { problems = "{{ outputs.warnings }}", findings = "{{ outputs.summary }}" }] }
+
+[step.lint.outputs]
+errors = {
+  description = "The errors.",
+  schema = {
+    type = "array",
+    items = {
+      type = "object",
+      required = ["file", "message"],
+      properties = { file = { type = "string" }, message = { type = "string" } }
+    }
+  }
+}
+warnings = {
+  description = "The warnings.",
+  schema = {
+    type = "array",
+    items = {
+      type = "object",
+      required = ["file", "message", "line"],
+      properties = { file = { type = "string" }, message = { type = "string" }, line = { type = "integer" } }
+    }
+  }
+}
+summary = { description = "One line.", schema = { type = "array" } }
+
+[[step.tally]]
+kind = "shell"
+description = "Starts the list afresh and adds to it."
+run = ["true"]
+state_update = {
+  set = { problems = "{{ outputs.checks }}" },
+  append = [{ problems = "  {{ outputs.tests }}  " }]
+}
+
+[step.tally.outputs]
+checks = { description = "The checks that failed.", schema = { type = "array" } }
+tests = { description = "The tests that failed.", schema = { type = "array" } }
+note = { description = "A note.", schema = { type = "string" } }
+
+[agents.claude]
+lifetime = "step"
+
+[[agents.claude.llm]]
+provider = "claude"
+"#
+
+/// updateFile, its spec_version this looprail's, as Go writes Version.
+priv fn update_file() -> str {
+    let c = current()
+    UPDATE_FILE_TEXT.replace("VERSION", "${c.major}.${c.minor}.${c.patch}")
+}
+
+/// A value of the state as text, each kind named, an object's fields
+/// sorted, so two values compare as Go's reflect.DeepEqual compares them.
+fn value_text(v: looprail.spec.schema.Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(n) => "int $n",
+        .Float(x) => "float ${std.text.show(x)}",
+        .Number(t) => "number $t",
+        .Str(s) => looprail.spec.schema.quote(s),
+        .List(items) => {
+            let out: Vec<str> = []
+            for x in items {
+                out.push(value_text(x))
+            }
+            "[${std.text.join(out, ", ")}]"
+        }
+        .Object(fields) => {
+            let out: Vec<str> = []
+            for k in looprail.spec.schema.sorted_keys(fields) {
+                out.push("$k: ${value_text(fields.lookup(k) ?? .Null)}")
+            }
+            "{${std.text.join(out, ", ")}}"
+        }
+    }
+}
+
+/// The initial state as text, its entries in the order the file declares
+/// them.
+priv fn initial_text(f: File) -> str {
+    let state = f.initial_state()
+    let out: Vec<str> = []
+    for k in state.keys_view() {
+        out.push("$k = ${value_text(state.lookup(k) ?? .Null)}")
+    }
+    std.text.join(out, "; ")
+}
+
+/// An object of a file and a message, as an error of the check is.
+priv fn finding(file: str, message: str) -> looprail.spec.schema.Value {
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    m.insert("file", .Str(file.clone()))
+    m.insert("message", .Str(message.clone()))
+    .Object(m)
+}
+
+/// Go's TestStateLoads: the state's entries load in file order, the run
+/// starts from each one's default or empty value, and an entry of [outputs]
+/// may take a list from the state, its items with it.
+test "the state loads in file order and starts from its defaults" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(STATE_FILE, dir, false)?
+        let names: Vec<str> = []
+        for s in f.state {
+            names.push(s.name.clone())
+        }
+        std.test.assert_eq("state", std.text.join(names, " "), "errors passes mode seen")
+        std.test.assert_eq("initial", initial_text(f), "errors = []; passes = int 0; mode = \"fast\"; seen = [{file: \"a.go\"}]")
+        let o = f.outputs[0]
+        let .Some(d) = o.declaration else { std.test.fail_msg("outputs.errors has no declaration"); return }
+        assert decl_schema(d).kind() == looprail.spec.schema.Kind.Array
+        std.test.assert_eq("ref", o.reference.text(), "state.errors")
+        let decls = f.output_decls()
+        let .Some(errors) = decls.lookup("errors") else { std.test.fail_msg("no output errors"); return }
+        let .Some(items) = decl_schema(errors).items() else { std.test.fail_msg("the output from the state lost its items"); return }
+        assert !items.properties().is_empty()
+        std.test.assert_eq("description", errors.description, "The errors still open.")
+    }
+}
+
+/// Go's TestStateLoadsFromJSON: a default list of tables loads from JSON as
+/// from TOML.
+test "the state loads from JSON" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(json_form(STATE_FILE)?, dir, true)?
+        let state = f.initial_state()
+        std.test.assert_eq("seen", value_text(state.lookup("seen") ?? .Null), "[{file: \"a.go\"}]")
+    }
+}
+
+/// Go's TestStateInitialValues: an entry with no default starts from the
+/// empty value of its type.
+test "an entry with no default starts empty" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(r#"[metadata]
+spec_version = "1.0.0"
+name = "zero"
+
+[state]
+s = { description = "S.", schema = { type = "string" } }
+b = { description = "B.", schema = { type = "boolean" } }
+i = { description = "I.", schema = { type = "integer" } }
+x = { description = "X.", schema = { type = "number" } }
+l = { description = "L.", schema = { type = "array" } }
+d = { description = "D.", schema = { type = "number" }, default = 2 }
+
+[[step.a]]
+kind = "shell"
+description = "Runs."
+run = ["true"]
+"#, dir, false)?
+        std.test.assert_eq("initial", initial_text(f), "s = \"\"; b = false; i = int 0; x = float 0.0; l = []; d = int 2")
+    }
+}
+
+/// Go's TestStateRules: each rule of [state] and of a state reference.
+test "the rules of the state" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let top = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[inputs.static.n]\ndescription = \"N.\"\nschema = { type = \"integer\" }\n"
+        let shell = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs.\"\nrun = [\"echo {{ inputs.n }}\"]\n"
+        let agent_a = "\n[agents.a]\nlifetime = \"step\"\n\n[[agents.a.llm]]\nprovider = \"claude\"\n"
+        // The name, the text, the field, the rule and the message.
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("no description", "$top\n[state.errors]\nschema = { type = \"array\" }\n$shell", "state.errors.description", "description-required", "is required"),
+            ("bad type", "$top\n[state.errors]\ndescription = \"E.\"\nschema = { type = \"map\" }\n$shell", "state.errors.schema.type", "schema-type", "\"map\" is not a JSON Schema type"),
+            ("enum without default", "$top\n[state.mode]\ndescription = \"M.\"\nschema = { type = \"string\", enum = [\"a\", \"b\"] }\n$shell", "state.mode.default", "state-default-required", "is required; this schema has no empty value for the run to start from"),
+            ("a minLength of 1 without default", "$top\n[state.name]\ndescription = \"N.\"\nschema = { type = \"string\", minLength = 1 }\n$shell", "state.name.default", "state-default-required", "is required"),
+            ("several types without default", "$top\n[state.either]\ndescription = \"E.\"\nschema = { type = [\"string\", \"integer\"] }\n$shell", "state.either.default", "state-default-required", "is required"),
+            ("no schema", "$top\n[state.errors]\ndescription = \"E.\"\n$shell", "state.errors.schema", "schema-required", "is required; declare the value as a JSON Schema"),
+            ("schema not a table", "$top\n[state.errors]\ndescription = \"E.\"\nschema = \"array\"\n$shell", "state.errors.schema", "schema-table", "must be a table holding a JSON Schema"),
+            ("old type field", "$top\n[state.errors]\ntype = \"list\"\ndescription = \"E.\"\n$shell", "state.errors.type", "decl-field-removed", "type is no longer a field; spec 1.0.0 moved it into schema (LRP-0031)"),
+            ("default of the wrong type", "$top\n[state.passes]\ndescription = \"P.\"\nschema = { type = \"integer\" }\ndefault = \"one\"\n$shell", "state.passes.default", "default", "\"one\" is not a whole number"),
+            ("default outside the values", "$top\n[state.mode]\ndescription = \"M.\"\nschema = { type = \"string\", enum = [\"a\"] }\ndefault = \"b\"\n$shell", "state.mode.default", "default", "\"b\" is not one of \"a\""),
+            ("named like an input", "$top\n[state.n]\ndescription = \"N.\"\nschema = { type = \"integer\" }\n$shell", "state.n", "state-name-taken", "\"n\" is also the name of an input"),
+            ("named like a step", "$top\n[state.a]\ndescription = \"A.\"\nschema = { type = \"integer\" }\n$shell", "state.a", "state-name-taken", "\"a\" is also the name of a step"),
+            ("no such state", "$top${shell.replace("{{ inputs.n }}", "{{ state.nope }}")}", "step.a.run[0]", "no-such-state", "{{ state.nope }}: no state is named \"nope\""),
+            ("state alone", "$top\n[state.p]\ndescription = \"P.\"\nschema = { type = \"integer\" }\n${shell.replace("{{ inputs.n }}", "{{ state }}")}", "step.a.run[0]", "state-ref-form", "write a value of the state as state.<name>"),
+            ("past the entry", "$top\n[state.p]\ndescription = \"P.\"\nschema = { type = \"integer\" }\n${shell.replace("{{ inputs.n }}", "{{ state.p.q }}")}", "step.a.run[0]", "state-ref-form", "write a value of the state as state.<name>"),
+            ("enum compared with no value", "$top\n[state.mode]\ndescription = \"M.\"\nschema = { type = \"string\", enum = [\"a\"] }\ndefault = \"a\"\n${shell}when = \"{{ state.mode == 'b' }}\"\n", "step.a.when", "when-enum-value", "\"b\" is not one of the values of state.mode"),
+            ("for_each over a scalar", "$top\n[state.p]\ndescription = \"P.\"\nschema = { type = \"integer\" }\n${shell}for_each = \"{{ state.p }}\"\n", "step.a.for_each", "for-each-not-list", "{{ state.p }} is not an array"),
+            ("output from no such state", "$top$shell\n[outputs.o]\ndescription = \"O.\"\nfrom = \"{{ state.nope }}\"\n", "outputs.o.from", "no-such-state", "no state is named \"nope\""),
+            ("env sets the state file", "$top$shell\n[[step.b]]\nkind = \"agent\"\ndescription = \"Codes.\"\nagent = { name = \"a\" }\nbrief = \"briefs/code.md\"\nenv = { LOOPRAIL_STATE = \"x\" }\n$agent_a", "step.b.env.LOOPRAIL_STATE", "env-reserved", "LOOPRAIL_STATE is reserved"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let errs = errors_of(parse_at(c.1, dir, false))
+            if !error_holds(errs, c.2, c.3, c.4) {
+                wrong.push("${c.0}: errors\n${Errors { items: errs }.text()}\nwant ${c.2} (${c.3}): ${c.4}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// Go's TestEachOverStateKnowsItsItems: each over a state list knows the
+/// fields of its items.
+test "each over the state knows its items" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let text = Errors { items: errors_of(parse_at(STATE_FILE.replace("{{ each.file }}", "{{ each.line }}"), dir, false)) }.text()
+        std.test.assert_msg(text.contains("the items have no field \"line\""), "err = $text, want each.line refused")
+    }
+}
+
+/// Go's TestChangeState: a change of the state is checked against the
+/// entry's declaration.
+test "a change of the state is checked against its declaration" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(STATE_FILE, dir, false)?
+        let one = finding("a.go", "bad")
+        let only_file = Map.new<str, looprail.spec.schema.Value>()
+        only_file.insert("file", .Str("a.go"))
+        let html = Map.new<str, looprail.spec.schema.Value>()
+        html.insert("b", .Str("<&>"))
+        html.insert("a", .Float(1e21))
+        // The name, the value the entry holds, the change, the entry, the
+        // value given, and the value it leaves or the error it gives.
+        let cases: Vec<(str, looprail.spec.schema.Value, str, str, looprail.spec.schema.Value, str, str)> = [
+            ("set a list", .List([]), STATE_SET, "errors", .List([one.clone()]), "[{file: \"a.go\", message: \"bad\"}]", ""),
+            ("set a string as a list", .List([]), STATE_SET, "errors", .Str("oops"), "", "state errors is an array: \"oops\" is not an array"),
+            ("set an item without its field", .List([]), STATE_SET, "errors", .List([.Object(only_file.clone())]), "", "state errors is an array: [0]: has no message"),
+            ("set an int", .Int(0), STATE_SET, "passes", .Float(2.0), "int 2", ""),
+            ("set an enum outside its values", .Str("fast"), STATE_SET, "mode", .Str("slow"), "", "state mode is one of fast, full: \"slow\" is not one of \"fast\", \"full\""),
+            ("append", .List([one.clone()]), STATE_APPEND, "errors", .List([one.clone()]), "[{file: \"a.go\", message: \"bad\"}, {file: \"a.go\", message: \"bad\"}]", ""),
+            ("append to an int", .Int(0), STATE_APPEND, "passes", .List([.Int(1)]), "", "state passes is a whole number, and only a list takes append"),
+            ("append a bad entry", .List([]), STATE_APPEND, "errors", .List([.Str("x")]), "", "state errors is an array: [0]: \"x\" is not an object"),
+            ("not declared", .Null, STATE_SET, "nope", .Str("x"), "", "state nope is not declared; the looprail declares errors, passes, mode, seen"),
+            ("append no list", .List([]), STATE_APPEND, "errors", .Str("x"), "", "state errors: append takes a list of the entries to add, not \"x\""),
+            ("append a string that Go quotes", .List([]), STATE_APPEND, "errors", .Str("a\u{1}\u{7f}é"), "", "state errors: append takes a list of the entries to add, not \"a\\x01\\x7fé\""),
+            ("append an object", .List([]), STATE_APPEND, "errors", .Object(html), "", "state errors: append takes a list of the entries to add, not {\"a\":1e+21,\"b\":\"\\u003c\\u0026\\u003e\"}"),
+            ("append null", .List([]), STATE_APPEND, "errors", .Null, "", "state errors: append takes a list of the entries to add, not null"),
+            ("no such change", .List([]), "put", "errors", .List([]), "", "\"put\" is not a change of state; use set or append"),
+        ]
+        for c in cases {
+            let got = try f.change_state(c.1, c.2, c.3, c.4)
+            match got {
+                .Ok(v) => {
+                    std.test.assert_msg(c.6 == "", "${c.0}: got ${value_text(v)}, want an error ${c.6}")
+                    std.test.assert_eq(c.0, value_text(v), c.5)
+                }
+                .Err(e) => std.test.assert_msg(c.6 != "" && e.text.contains(c.6), "${c.0}: err = ${e.text}, want ${c.6}"),
+            }
+        }
+    }
+}
+
+/// Go's TestAppendLeavesTheListItWasGiven: an append leaves the list the
+/// entry held as it was. A Blood value is the caller's own, so the check is
+/// that the list keeps its one entry.
+test "an append leaves the list it was given" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(STATE_FILE, dir, false)?
+        let cur: looprail.spec.schema.Value = .List([finding("a", "m")])
+        let after = f.change_state(cur, STATE_APPEND, "errors", .List([finding("b", "m")]))?
+        std.test.assert_eq("before", value_text(cur), "[{file: \"a\", message: \"m\"}]")
+        std.test.assert_eq("after", value_text(after), "[{file: \"a\", message: \"m\"}, {file: \"b\", message: \"m\"}]")
+    }
+}
+
+/// Go's TestStateFromAChildsOutputs: a step may take each entry of a list a
+/// looprail it runs hands back from its state, and knows the fields of its
+/// items.
+test "a list from a looprail's state knows its items" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let child_text = STATE_FILE.replace("name = \"check-fix\"", "name = \"child\"")
+        let parent_text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"parent\"\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n\n[[step.use]]\nkind = \"shell\"\ndescription = \"Uses it.\"\nneeds = [\"child\"]\nfor_each = \"{{ steps.child.outputs.errors }}\"\nrun = [\"echo {{ each.message }}\"]\n"
+        let dir = tmp.join("ok")?
+        write_run_files(dir, [("child.toml", child_text.clone()), ("parent.toml", parent_text.clone())])?
+        let r = load_with_runs(dir, "parent.toml")
+        std.test.assert_msg(r.is_ok(), run_errors(r))
+        let bad_dir = tmp.join("bad")?
+        write_run_files(bad_dir, [("child.toml", child_text), ("parent.toml", parent_text.replace("each.message", "each.nope"))])?
+        let bad_text = run_errors(load_with_runs(bad_dir, "parent.toml"))
+        std.test.assert_msg(bad_text.contains("the items have no field \"nope\" (they have file, message)"), bad_text)
+    }
+}
+
+/// The updates Go's TestStateUpdateLoads wants of each step of updateFile.
+priv fn updates_wanted() -> Vec<(str, Vec<StateUpdate>)> {
+    [
+        ("ask", [StateUpdate { op: STATE_SET, state: "direction", output: "answer", field: "step.ask.state_update.set.direction" }]),
+        ("review", [
+            StateUpdate { op: STATE_SET, state: "findings", output: "findings", field: "step.review.state_update.set.findings" },
+            StateUpdate { op: STATE_SET, state: "mode", output: "mode", field: "step.review.state_update.set.mode" },
+        ]),
+        ("list", []),
+        ("lint", [
+            StateUpdate { op: STATE_APPEND, state: "problems", output: "errors", field: "step.lint.state_update.append[0].problems" },
+            StateUpdate { op: STATE_APPEND, state: "findings", output: "summary", field: "step.lint.state_update.append[1].findings" },
+            StateUpdate { op: STATE_APPEND, state: "problems", output: "warnings", field: "step.lint.state_update.append[1].problems" },
+        ]),
+        ("tally", [
+            StateUpdate { op: STATE_SET, state: "problems", output: "checks", field: "step.tally.state_update.set.problems" },
+            StateUpdate { op: STATE_APPEND, state: "problems", output: "tests", field: "step.tally.state_update.append[0].problems" },
+        ]),
+    ]
+}
+
+/// What differs between each step's updates and those updates_wanted lists.
+priv fn updates_differ(f: File) -> str {
+    let out: Vec<str> = []
+    for w in updates_wanted() {
+        let .Some(i) = f.step_index(w.0) else { out.push("no step ${w.0}"); continue }
+        if f.steps[i].updates != w.1 {
+            let got: Vec<str> = []
+            for u in f.steps[i].updates {
+                got.push("${u.op} ${u.state} ${u.output} ${u.field}")
+            }
+            out.push("${w.0}: updates [${std.text.join(got, ", ")}]")
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Go's TestStateUpdateLoads: each step lists its updates in the order they
+/// apply, and a state_update's reference is none of the step's.
+test "a state_update lists its changes in the order they apply" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(update_file(), dir, false)?
+        let differ = updates_differ(f)
+        std.test.assert_msg(differ == "", differ)
+        let .Some(ask) = f.step_index("ask") else { std.test.fail_msg("no step ask"); return }
+        assert f.steps[ask].refs().is_empty()
+    }
+}
+
+/// Go's TestStateUpdateLoadsFromJSON: a state_update loads from JSON as from
+/// TOML, and a key other than set and append breaks state-update-key.
+test "a state_update loads from JSON" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let json = json_form(update_file())?
+        let from_toml = parse_at(update_file(), dir, false)?
+        let from_json = parse_at(json, dir, true)?
+        for s in from_toml.steps {
+            let .Some(i) = from_json.step_index(s.name) else { std.test.fail_msg("no step ${s.name}"); return }
+            assert from_json.steps[i].updates == s.updates
+        }
+        let bad = json.replace("\"set\":{\"direction\"", "\"put\":{\"direction\"")
+        assert bad != json
+        let errs = errors_of(parse_at(bad, dir, true))
+        std.test.assert_msg(error_holds(errs, "step.ask.state_update.put", "state-update-key", ""), "JSON with put: ${Errors { items: errs }.text()}, want state-update-key")
+    }
+}
+
+/// updateFile with the first from replaced by to, which it must hold.
+priv fn swapped(from: str, to: str) -> str {
+    let text = update_file()
+    if !text.contains(from) {
+        return "updateFile has no $from"
+    }
+    let at = text.find(from) ?? 0
+    "${text[0..at]}$to${text[at + from.len()..]}"
+}
+
+/// Go's TestStateUpdateRules: each rule of a state_update, and of an outputs
+/// reference anywhere else.
+test "the rules of a state_update" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let ask_set = "state_update = { set = { direction = \"{{ outputs.answer }}\" } }"
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("unknown key", swapped(ask_set, "state_update = { put = { direction = \"{{ outputs.answer }}\" } }"), "step.ask.state_update.put", "state-update-key", "\"put\" is not a state_update key; use set or append"),
+            ("neither", swapped(ask_set, "state_update = {}"), "step.ask.state_update", "state-update-empty", "needs set, append or both"),
+            ("empty set", swapped(ask_set, "state_update = { set = {} }"), "step.ask.state_update.set", "state-update-empty", "is empty"),
+            ("empty append", swapped(ask_set, "state_update = { append = [] }"), "step.ask.state_update.append", "state-update-empty", "is empty; list at least one entry"),
+            ("empty entry", swapped(ask_set, "state_update = { append = [{}] }"), "step.ask.state_update.append[0]", "state-update-empty", "is empty"),
+            ("append a table", swapped(ask_set, "state_update = { append = { direction = \"{{ outputs.answer }}\" } }"), "step.ask.state_update.append", "toml-type", ""),
+            ("no such state", swapped(ask_set, "state_update = { set = { nope = \"{{ outputs.answer }}\" } }"), "step.ask.state_update.set.nope", "state-update-state", "no state is named \"nope\"; the looprail declares direction, findings, problems, mode"),
+            ("another step's output", swapped(ask_set, "state_update = { set = { direction = \"{{ steps.list.outputs.packages }}\" } }"), "step.ask.state_update.set.direction", "state-update-value", "must be one reference to an output of this step"),
+            ("text around it", swapped(ask_set, "state_update = { set = { direction = \"found: {{ outputs.answer }}\" } }"), "step.ask.state_update.set.direction", "state-update-value", "must be one reference"),
+            ("outputs alone", swapped(ask_set, "state_update = { set = { direction = \"{{ outputs }}\" } }"), "step.ask.state_update.set.direction", "state-update-value", "must be one reference"),
+            ("past the output", swapped(ask_set, "state_update = { set = { direction = \"{{ outputs.answer.text }}\" } }"), "step.ask.state_update.set.direction", "state-update-value", "must be one reference"),
+            ("no such output", swapped(ask_set, "state_update = { set = { direction = \"{{ outputs.reply }}\" } }"), "step.ask.state_update.set.direction", "no-such-output", "{{ outputs.reply }}: step \"ask\" has no output \"reply\" (it has answer)"),
+            ("set with for_each", swapped("{ append = [{ problems = \"{{ outputs.errors }}\" },", "{ set = { problems = \"{{ outputs.errors }}\" }, append = ["), "step.lint.state_update.set", "state-update-for-each", "use append"),
+            ("set another type", swapped("set = { problems = \"{{ outputs.checks }}\" }", "set = { problems = \"{{ outputs.note }}\" }"), "step.tally.state_update.set.problems", "state-update-type", "outputs.note is a string, and state problems is an array; they need the same type"),
+            ("set a string into an enum", swapped(ask_set, "state_update = { set = { direction = \"{{ outputs.answer }}\", mode = \"{{ outputs.answer }}\" } }"), "step.ask.state_update.set.mode", "state-update-type", "outputs.answer is a string, and state mode is one of fast, full, slow"),
+            ("append to a string", swapped(ask_set, "state_update = { append = [{ direction = \"{{ outputs.answer }}\" }] }"), "step.ask.state_update.append[0].direction", "state-update-append", "state direction is a string, and only a list takes append"),
+            ("append a string to items", swapped("{ problems = \"  {{ outputs.tests }}  \" }", "{ problems = \"{{ outputs.note }}\" }"), "step.tally.state_update.append[0].problems", "state-update-append-items", "outputs.note is a string, but state problems holds objects with items"),
+            ("items lack a field", swapped("properties = { file = { type = \"string\" }, message = { type = \"string\" }, line", "properties = { path = { type = \"string\" }, message = { type = \"string\" }, line"), "step.lint.state_update.append[1].problems", "state-update-item-field", "the items of outputs.warnings have no field \"file\", which the items of state problems have"),
+            ("item field of another type", swapped("properties = { file = { type = \"string\" }, message = { type = \"string\" } }\n    }\n  }\n}\nwarnings", "properties = { file = { type = \"integer\" }, message = { type = \"string\" } }\n    }\n  }\n}\nwarnings"), "step.lint.state_update.append[0].problems", "state-update-type", "the field file of the items of outputs.errors is a whole number, and the field file of the items of state problems is a string"),
+            ("enum value the state lacks", swapped("enum = [\"fast\", \"full\"] } }", "enum = [\"fast\", \"deep\"] } }"), "step.review.state_update.set.mode", "state-update-enum", "outputs.mode may be \"deep\", which is not one of the values of state mode (fast, full, slow)"),
+            ("outputs in run", swapped("run = [\"./lint.sh {{ each.path }}", "run = [\"./lint.sh {{ outputs.errors }}"), "step.lint.run[0]", "outputs-ref-place", "{{ outputs.errors }}: outputs may only be referenced in a step's state_update"),
+            ("outputs in ask", swapped("ask = \"What should this change do?\"", "ask = \"{{ outputs.answer }}?\""), "step.ask.ask", "outputs-ref-place", "outputs may only be referenced"),
+            ("outputs in when", swapped("max_loops = 3", "max_loops = 3\nwhen = \"{{ outputs.mode == 'fast' }}\""), "step.review.when", "outputs-ref-place", "outputs may only be referenced"),
+            ("outputs in for_each", swapped("for_each = \"{{ steps.list.outputs.packages }}\"", "for_each = \"{{ outputs.packages }}\""), "step.lint.for_each", "outputs-ref-place", "outputs may only be referenced"),
+            ("outputs in cwd", swapped("description = \"Lists the packages.\"", "description = \"Lists the packages.\"\ncwd = \"{{ outputs.packages }}\""), "step.list.cwd", "outputs-ref-place", "outputs may only be referenced"),
+            ("outputs in [outputs]", "${update_file()}\n[outputs.dir]\ndescription = \"D.\"\nfrom = \"{{ outputs.answer }}\"\n", "outputs.dir.from", "outputs-ref-place", "outputs may only be referenced"),
+            ("outputs in a derived input", "${update_file()}\n[inputs.derived]\ntag = \"v{{ outputs.answer }}\"\n", "inputs.derived.tag", "outputs-ref-place", "outputs may only be referenced"),
+            ("outputs in a request", "${update_file()}\n[[step.call]]\nkind = \"api\"\ndescription = \"Calls.\"\nurl = \"https://example.com/{{ outputs.body }}\"\n", "step.call.url", "outputs-ref-place", "outputs may only be referenced"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let errs = errors_of(parse_at(c.1, dir, false))
+            if !error_holds(errs, c.2, c.3, c.4) {
+                wrong.push("${c.0}: errors\n${Errors { items: errs }.text()}\nwant ${c.2} (${c.3}): ${c.4}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// Go's TestStateUpdateAppendItemTypes: what append adds to a list must fit
+/// the list's items.
+test "an append fits the items of the list" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let waves = "{ type = \"array\", items = { type = \"array\", items = { type = \"integer\" } } }"
+        let modes = "{ type = \"array\", items = { type = \"string\", enum = [\"a\", \"b\"] } }"
+        let whole = "{ type = \"array\", items = { type = \"integer\" } }"
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("integers into a list of arrays", waves.clone(), whole.clone(), "state-update-type", "each item of outputs.tickets is a whole number, and each item of state checked is an array; they need the same type"),
+            ("plain strings into a list of enum strings", modes.clone(), "{ type = \"array\", items = { type = \"string\" } }", "state-update-type", "each item of outputs.tickets is a string, and each item of state checked is one of a, b; they need the same type"),
+            ("numbers into a list of whole numbers", whole.clone(), "{ type = \"array\", items = { type = \"number\" } }", "state-update-type", "each item of outputs.tickets is a number, and each item of state checked is a whole number; they need the same type"),
+            ("an enum value the state's items lack", modes.clone(), "{ type = \"array\", items = { type = \"string\", enum = [\"a\", \"c\"] } }", "state-update-enum", "each item of outputs.tickets may be \"c\", which is not one of the values of each item of state checked (a, b)"),
+            ("arrays of integers", waves.clone(), "{ type = \"array\", items = { type = \"array\", items = { type = \"integer\" } } }", "", ""),
+            ("no item type", waves.clone(), "{ type = \"array\" }", "", ""),
+            ("enum strings into enum strings", modes.clone(), "{ type = \"array\", items = { type = \"string\", enum = [\"b\"] } }", "", ""),
+            ("integers into a list of numbers", "{ type = \"array\", items = { type = \"number\" } }", whole.clone(), "", ""),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"waves\"\n\n[state.checked]\ndescription = \"What the step checked.\"\nschema = ${c.1}\n\n[[step.check]]\nkind = \"shell\"\ndescription = \"Checks a wave.\"\nrun = [\"./check.sh > $$LOOPRAIL_OUTPUTS\"]\nstate_update = { append = [{ checked = \"{{ outputs.tickets }}\" }] }\n\n[step.check.outputs]\ntickets = { description = \"What it checked.\", schema = ${c.2} }\n"
+            let errs = errors_of(parse_at(text, dir, false))
+            let all = Errors { items: errs.clone() }.text()
+            if c.3 == "" {
+                if !errs.is_empty() {
+                    wrong.push("${c.0}: $all")
+                }
+                continue
+            }
+            if !error_holds(errs, "step.check.state_update.append[0].checked", c.3, "") || !all.contains(c.4) {
+                wrong.push("${c.0}: $all, want ${c.3}: ${c.4}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// childWithFailures of Go's TestStateUpdateOnALooprailStep.
+priv const FAILURES_CHILD: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "child"
+
+[[step.check]]
+kind = "shell"
+description = "Runs the checks."
+run = ["true"]
+
+[step.check.outputs]
+failed = {
+  description = "What failed.",
+  schema = {
+    type = "array",
+    items = {
+      type = "object",
+      required = ["name", "report"],
+      properties = { name = { type = "string" }, report = { type = "string" } }
+    }
+  }
+}
+count = { description = "How many failed.", schema = { type = "integer" } }
+
+[outputs.failures]
+description = "What failed."
+from = "{{ steps.check.outputs.failed }}"
+
+[outputs.count]
+description = "How many failed."
+from = "{{ steps.check.outputs.count }}"
+"#
+
+/// Go's TestStateUpdateOnALooprailStep: a looprail step's state_update takes
+/// the outputs of the looprail it runs. Before that looprail loads, its
+/// updates are listed unchecked; once load_runs has loaded it, its outputs
+/// are checked, as Go's childRefs checks them again.
+test "a looprail step's state_update takes its looprail's outputs" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let c = current()
+        let head = "[metadata]\nspec_version = \"${c.major}.${c.minor}.${c.patch}\"\nname = \"parent\"\n\n[state.failures]\ndescription = \"The checks that failed.\"\nschema = {\n  type = \"array\",\n  items = { type = \"object\", required = [\"name\"], properties = { name = { type = \"string\" } } }\n}\n\n[state.count]\ndescription = \"How many failed.\"\nschema = { type = \"integer\" }\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the checks.\"\nlooprail = \"child.toml\"\nstate_update = "
+        let want: Vec<StateUpdate> = [
+            StateUpdate { op: STATE_SET, state: "count", output: "count", field: "step.child.state_update.set.count" },
+            StateUpdate { op: STATE_SET, state: "failures", output: "failures", field: "step.child.state_update.set.failures" },
+            StateUpdate { op: STATE_APPEND, state: "failures", output: "failures", field: "step.child.state_update.append[0].failures" },
+        ]
+        let loads = "$head{ set = { failures = \"{{ outputs.failures }}\", count = \"{{ outputs.count }}\" }, append = [{ failures = \"{{ outputs.failures }}\" }] }\n"
+        let unloaded = parse_at(loads, tmp.path(), false)?
+        assert unloaded.steps[0].updates == want
+        let dir = tmp.join("loads")?
+        write_run_files(dir, [("child.toml", FAILURES_CHILD), ("parent.toml", loads)])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(loaded) = r else { std.test.fail_msg(run_errors(r)); return }
+        assert loaded.steps[0].updates == want
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("no such output", "{ set = { failures = \"{{ outputs.nope }}\" } }", "step.child.state_update.set.failures", "no-such-output", "step \"child\" has no output \"nope\" (it has count, failures)"),
+            ("another type", "{ set = { count = \"{{ outputs.failures }}\" } }", "step.child.state_update.set.count", "state-update-type", "outputs.failures is an array, and state count is a whole number"),
+            ("a scalar to items", "{ append = [{ failures = \"{{ outputs.count }}\" }] }", "step.child.state_update.append[0].failures", "state-update-append-items", "outputs.count is a whole number"),
+        ]
+        for k in 0..cases.len() {
+            let tc = cases[k].clone()
+            let case_dir = tmp.join("case-$k")?
+            write_run_files(case_dir, [("child.toml", FAILURES_CHILD), ("parent.toml", "$head${tc.1}\n")])?
+            let got = load_with_runs(case_dir, "parent.toml")
+            let errs: Vec<FieldError> = match got {
+                .Ok(_) => [],
+                .Err(e) => e.items.clone(),
+            }
+            std.test.assert_msg(error_holds(errs, tc.2, tc.3, tc.4), "${tc.0}: errors\n${Errors { items: errs }.text()}\nwant ${tc.2} (${tc.3}): ${tc.4}")
+        }
+    }
+}
+
+/// Go's TestApplyUpdate: an update applies the output's value to the state
+/// as its op says, and an error names the update.
+test "an update applies an output's value to the state" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(update_file(), dir, false)?
+        let .Some(t) = f.step_index("tally") else { std.test.fail_msg("no step tally"); return }
+        let .Some(a) = f.step_index("ask") else { std.test.fail_msg("no step ask"); return }
+        let tally = f.steps[t].updates.clone()
+        let one = finding("a.go", "bad")
+        let two_fields = Map.new<str, looprail.spec.schema.Value>()
+        two_fields.insert("file", .Str("b.go"))
+        two_fields.insert("message", .Str("worse"))
+        two_fields.insert("line", .Int(3))
+        let two: looprail.spec.schema.Value = .Object(two_fields)
+        let titled = Map.new<str, looprail.spec.schema.Value>()
+        titled.insert("title", .Str("s"))
+        let titled_t = Map.new<str, looprail.spec.schema.Value>()
+        titled_t.insert("title", .Str("t"))
+        let only_file = Map.new<str, looprail.spec.schema.Value>()
+        only_file.insert("file", .Str("a.go"))
+        let summary = StateUpdate { op: STATE_APPEND, state: "findings", output: "summary", field: "f" }
+        let cases: Vec<(str, looprail.spec.schema.Value, StateUpdate, looprail.spec.schema.Value, str, str)> = [
+            ("set a list", .List([two.clone()]), tally[0].clone(), .List([one.clone()]), "[{file: \"a.go\", message: \"bad\"}]", ""),
+            ("append joins a list", .List([one.clone()]), tally[1].clone(), .List([two.clone(), one.clone()]), "[{file: \"a.go\", message: \"bad\"}, {file: \"b.go\", line: int 3, message: \"worse\"}, {file: \"a.go\", message: \"bad\"}]", ""),
+            ("append an empty list", .List([one.clone()]), tally[1].clone(), .List([]), "[{file: \"a.go\", message: \"bad\"}]", ""),
+            ("append one value", .List([.Object(titled.clone())]), summary, .Object(titled_t.clone()), "[{title: \"s\"}, {title: \"t\"}]", ""),
+            ("set a string", .Str(""), f.steps[a].updates[0].clone(), .Str("fix it"), "\"fix it\"", ""),
+            ("an item the state refuses", .List([]), tally[1].clone(), .List([.Object(only_file.clone())]), "", "step.tally.state_update.append[0].problems: state problems is an array: [0]: has no message"),
+        ]
+        for c in cases {
+            let got = try f.apply_update(c.1, c.2, c.3)
+            match got {
+                .Ok(v) => {
+                    std.test.assert_msg(c.5 == "", "${c.0}: got ${value_text(v)}, want an error ${c.5}")
+                    std.test.assert_eq(c.0, value_text(v), c.4)
+                }
+                .Err(e) => std.test.assert_msg(c.5 != "" && e.text.contains(c.5), "${c.0}: err = ${e.text}, want ${c.5}"),
+            }
+        }
+    }
+}

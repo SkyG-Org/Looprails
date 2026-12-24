@@ -1,0 +1,373 @@
+namespace looprail.protocol.events
+
+// Helpers the tests share: a JSON value written so that two values Go and
+// Blood mean alike read alike, with each object's members sorted and each
+// number as the float64 it is, and the paths of an object's members.
+
+/// The members of an object, sorted by name, or None for no object.
+priv fn sorted_members(v: std.json.Value) -> Option<Vec<(str, std.json.Value)>> {
+    let .Object { keys, values } = v else { return .None }
+    let out: Vec<(str, std.json.Value)> = []
+    for i in 0..keys.len() {
+        // A repeated name keeps its last value, as Go's decoder does.
+        let at: Option<u64> = .None
+        for j in 0..out.len() {
+            let (k, _) = out[j].clone()
+            if k == keys[i] { at = .Some(j) }
+        }
+        if at is .Some(j) { out[j] = (keys[i].clone(), values[i].clone()) } else { out.push((keys[i].clone(), values[i].clone())) }
+    }
+    let names: Vec<str> = []
+    for m in out {
+        let (k, _) = m
+        names.push(k.clone())
+    }
+    names.sort()
+    let sorted: Vec<(str, std.json.Value)> = []
+    for n in names {
+        for m in out {
+            let (k, x) = m
+            if k == n { sorted.push((k.clone(), x.clone())) }
+        }
+    }
+    .Some(sorted)
+}
+
+/// v as canonical text: members sorted, numbers as their float64 value.
+fn canonical(v: std.json.Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool { value } => if value { "true" } else { "false" },
+        .Str { value } => std.json.encode(value.clone()),
+        .Number { value } => {
+            let f: f64 = std.num.parse_f64(value.text) ?? 0.0
+            let out = "#"
+            std.text.push_f64_shortest(mut out, f)
+            out
+        }
+        .List { items } => {
+            let parts: Vec<str> = []
+            for i in 0..items.len() { parts.push(canonical(items[i])) }
+            "[${std.text.join(parts, ",")}]"
+        }
+        .Object { .. } => {
+            let parts: Vec<str> = []
+            for m in sorted_members(v) ?? [] {
+                let (k, x) = m
+                parts.push("${std.json.encode(k)}:${canonical(x)}")
+            }
+            "{${std.text.join(parts, ",")}}"
+        }
+    }
+}
+
+/// The canonical text of the JSON text, or "invalid".
+fn canonical_text(text: str) -> str {
+    let v = try std.json.Value.parse(text)
+    match v {
+        .Ok(x) => canonical(x),
+        .Err(_) => "invalid",
+    }
+}
+
+/// The dotted path of every member of the objects text holds, as Go's
+/// jsonKeys names them: a list's objects are not walked.
+fn json_paths(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let todo: Vec<(str, std.json.Value)> = [("", std.json.Value.parse(text) ?? .Null)]
+    while (try todo.pop()) is .Ok(next) {
+        let (prefix, v) = next
+        for m in sorted_members(v) ?? [] {
+            let (k, x) = m
+            let path = if prefix == "" { k.clone() } else { "$prefix.$k" }
+            if !out.contains(path) { out.push(path.clone()) }
+            todo.push((path, x.clone()))
+        }
+    }
+    out
+}
+
+test "the protocol covers every wire field" {
+    let msgs = protocol()?
+    assert !msgs.is_empty()
+    let seen = Map.new<str, i64>()
+    for m in msgs {
+        let key = "${m.direction} ${m.name}"
+        seen.insert(key.clone(), (seen.lookup(key) ?? 0) + 1)
+        assert m.example != ""
+        assert m.summary != ""
+        assert !(m.fields ?? []).is_empty()
+    }
+    let names = ["event run", "event migrate", "event migrated", "event confirm", "event inputs", "event error", "event checkpoint", "event step", "event state", "event question", "event signal", "event operator", "event operator_work", "event operator_turn", "event limits", "event done", "reply migrate", "reply confirm", "reply inputs", "reply continue", "reply authorize", "reply answer", "reply control", "reply operator", "reply title", "reply signal"]
+    for n in names {
+        assert (seen.lookup(n) ?? 0) == 1
+    }
+}
+
+test "the protocol keeps its order" {
+    let got: Vec<str> = []
+    for m in protocol()? { got.push("${m.direction} ${m.name}") }
+    let want = ["event design", "event run", "event migrate", "event migrated", "event confirm", "event inputs", "event error", "event checkpoint", "event proceed", "event authorize", "event step", "event state", "event question", "event closed", "event signal", "event operator", "event operator_work", "event operator_turn", "event limits", "event done", "reply migrate", "reply confirm", "reply inputs", "reply continue", "reply authorize", "reply answer", "reply control", "reply operator", "reply title", "reply signal"]
+    assert got == want
+}
+
+test "count tokens" {
+    // Go's CountTokens for each count, ties of the binary value included.
+    let cases: Vec<(i64, str)> = [
+        (0, "0"), (1, "1"), (850, "850"), (999, "999"), (1000, "1.0k"), (1049, "1.0k"), (1050, "1.1k"), (1051, "1.1k"),
+        (1150, "1.1k"), (1250, "1.2k"), (12345, "12.3k"), (12350, "12.3k"), (12450, "12.4k"), (99949, "99.9k"),
+        (99950, "100.0k"), (99999, "100.0k"), (999949, "999.9k"), (999950, "1000.0k"), (999999, "1000.0k"),
+        (1000000, "1.00M"), (1005000, "1.00M"), (1015000, "1.01M"), (1240000, "1.24M"), (1245000, "1.25M"),
+        (1255000, "1.25M"), (999995000, "1000.00M"), (123456789012, "123456.79M"),
+    ]
+    for c in cases {
+        let (n, want) = c
+        assert count_tokens(n) == want
+    }
+    assert tokens_text(.None) == "-"
+    assert tokens_text(.Some(Tokens {})) == "-"
+}
+
+test "the tokens and the changes read as a table shows them" {
+    assert tokens_text(.Some(Tokens { r#in: 120400, out: 6100, context: .Some(45200) })) == "120.4k in / 6.1k out, 45.2k context"
+    assert tokens_text(.Some(Tokens { r#in: 1, out: 2, unknown: .Some(true) })) == "1 in / 2 out + unknown"
+    assert tokens_text(.Some(Tokens { unknown: .Some(true) })) == "unknown (cut off)"
+    let sum = Tokens { r#in: 1, out: 2 }.add(Tokens { r#in: 3, out: 4, context: .Some(5), unknown: .Some(true) })
+    assert sum == Tokens { r#in: 4, out: 6, context: .Some(5), unknown: .Some(true) }
+    assert changes_text(.None) == "-"
+    assert changes_text(.Some(Changes {})) == "-"
+    assert changes_text(.Some(Changes { added: 12, removed: 3, files_read: 4 })) == "+12 -3, 4 files read"
+    assert changes_text(.Some(Changes { added: 12, removed: 3, files_edited: .Some(1), files_read: 1 })) == "+12 -3, 1 file edited, 1 file read"
+}
+
+// Counts an agent or an API reports can sum past an i64: the sum stays at
+// the largest, where Go's wraps, and never crashes.
+test "tokens past an i64 add up to the largest" {
+    let max: i64 = 9223372036854775807
+    let big = Tokens { r#in: max, out: max, context: .Some(max) }
+    assert big.add(big) == Tokens { r#in: max, out: max, context: .Some(max) }
+}
+
+// Every example decodes back to its line's type and name.
+test "decode reads every example" {
+    let msgs = protocol()?
+    let entries = sorted()
+    assert msgs.len() == entries.len()
+    for i in 0..msgs.len() {
+        let m = msgs[i].clone()
+        let line = try decode(m.example)
+        assert line.is_ok()
+        if line is .Ok(l) {
+            assert l.direction == m.direction
+            assert l.name == m.name
+            // The card sorts each object's members, as Go's does, so a map
+            // reads back in another order: the value is the same.
+            assert canonical_text(encode(l.value)) == canonical_text(encode(entries[i].example))
+        }
+    }
+    let step = decode("{\"event\":\"step\",\"step\":\"ci\",\"status\":\"running\",\"loops\":1,\"tokens\":{\"in\":3,\"out\":4}}")?
+    let .Step(st) = step.value else { assert false; return }
+    assert st.step == "ci"
+    assert st.tokens == .Some(Tokens { r#in: 3, out: 4 })
+    let answer = decode("{\"answer\":\"q1\",\"action\":\"retry\"}")?
+    assert answer.value == .AnswerReply(AnswerReply { answer: "q1", action: "retry" })
+}
+
+// A title reply decodes with an empty title too, which clears a person's
+// title.
+test "decode reads an empty title" {
+    let line = decode("{\"title\":\"\",\"id\":\"r9\"}")?
+    assert line.value == .TitleReply(TitleReply { id: "r9", title: "" })
+}
+
+test "decode refuses what is no line" {
+    for text in ["[1]", "null", "{\"event\":\"nope\"}", "{\"event\":3}", "{\"nope\":1}", "{\"event\":\"step\",\"loops\":\"x\"}"] {
+        assert (try decode(text)).is_err()
+    }
+    let unknown = try decode("{\"nope\":1}")
+    assert unknown.err() == .Some(DecodeError.Unknown)
+    let bad = try decode("[1]")
+    assert bad.err() == .Some(DecodeError.Bad("not a JSON object"))
+    let event = try decode("{\"event\":3}")
+    assert event.err() == .Some(DecodeError.Bad("event is not a string: 3"))
+}
+
+// decode_like decodes a line into the type of its entry's example, so a
+// line registered with another line's type would read as that one: each
+// line of the table has a type of its own.
+test "each line has a type of its own" {
+    let seen: Vec<str> = []
+    for e in sorted() {
+        let s = type_schema_of(e.example)
+        assert !seen.contains(s)
+        seen.push(s)
+    }
+    assert seen.len() == 30
+}
+
+// Go's run event writes null for a run whose values are a nil map, as
+// front/std's RunInputs clones one; it reads back as it was written.
+test "a run's nil inputs read and write as null" {
+    let raw = "{\"event\":\"run\",\"state\":\"running\",\"inputs\":{\"\":null,\"w/\":{\"a\":1}}}"
+    let line = decode(raw)?
+    let .Run(r) = line.value else { assert false; return }
+    assert r.inputs.lookup("") == .Some(.None)
+    assert encode(line.value) == raw
+}
+
+// A line nested deeper than std.json reads fails as no JSON object, at any
+// depth, and never overflows the stack.
+test "decode refuses a line nested too deep" {
+    for depth in [128u64, 200000u64] {
+        let open = std.text.repeat("[", depth)
+        let close = std.text.repeat("]", depth)
+        let deep = try decode("{\"answer\":\"q1\",\"values\":$open$close}")
+        assert deep.err() == .Some(DecodeError.Bad("not a JSON object"))
+    }
+    let open = std.text.repeat("[", 120)
+    let close = std.text.repeat("]", 120)
+    assert (try decode("{\"answer\":\"q1\",\"values\":$open$close}")).is_ok()
+}
+
+test "reply keys are the replies" {
+    assert reply_keys() == ["migrate", "confirm", "inputs", "continue", "authorize", "answer", "control", "operator", "title", "signal"]
+}
+
+// An event is added by one register call: the table orders it among the
+// others, the protocol lists it with its fields, and a second one of the
+// same name fails as Go panics. Blood decodes only the types LineValue
+// names, so a new line's type is a new variant there too, and the test's
+// line borrows the closed event's type, whose fields are event, id and
+// reply, where Go's throwaway type has event and note.
+test "an event is added by its own file" {
+    let t = table()
+    register(mut t, throwaway())?
+    let msgs = protocol_of(sorted_of(t))?
+    let at: u64 = 0
+    for i in 0..msgs.len() {
+        if msgs[i].name == "throwaway" { at = i }
+    }
+    assert at > 0
+    assert msgs[at - 1].name == "limits"
+    assert msgs[at + 1].name == "done"
+    let fields = msgs[at].fields ?? []
+    assert fields.len() == 3
+    assert fields[1].name == "id"
+    assert fields[1].r#type == "string"
+    let line = decode_with(sorted_of(t), "{\"event\":\"throwaway\",\"id\":\"x\"}")?
+    assert line.name == "throwaway"
+    assert line.value == .Closed(Closed { event: "throwaway", id: "x" })
+    let again = try register(mut t, throwaway())
+    assert again.is_err()
+    if again is .Err(e) { assert e.message == "events: event throwaway is registered twice" }
+}
+
+/// The test's own event, added the way an event's file adds one: its
+/// fields' docs, its example and its summary.
+fn throwaway() -> Entry {
+    Entry {
+        order: 85, name: "throwaway", direction: DIR_EVENT,
+        summary: "Never: a test adds it.",
+        example: .Closed(Closed { event: "throwaway", id: "hi" }),
+        fields: docs_of([("event", "string", "Always throwaway."), ("id", "string", "A note."), ("reply", "string", "A reply.")]),
+    }
+}
+
+/// An event of the closed event's type whose docs describe event alone.
+fn bare() -> Entry {
+    Entry {
+        order: 1, name: "bare", direction: DIR_EVENT, summary: "Never.",
+        example: .Closed(Closed { event: "bare" }),
+        fields: docs_of([("event", "string", "Always bare.")]),
+    }
+}
+
+test "a field with no description fails" {
+    let t = table()
+    register(mut t, bare())?
+    let got = try protocol_of(sorted_of(t))
+    assert got.is_err()
+    if got is .Err(e) { assert e.message.contains("event bare has no description for id, reply") }
+}
+
+// The walk follows options, lists and maps to the structs they hold, and
+// stops at a time, which is a string.
+test "walk finds nested fields" {
+    let keys = field_paths(TypeSchema.type_schema(Option<Question>.None))?
+    for k in ["failure.operator.access_missing.why", "failure.operator.fix.commands", "item"] {
+        assert keys.contains(k)
+    }
+    assert field_paths(TypeSchema.type_schema(Option<Limits>.None))?.contains("limits.in_use")
+    assert field_paths(TypeSchema.type_schema(Option<Checkpoint>.None))?.len() == 4
+}
+
+test "the example of each line is the JSON of a value of its type" {
+    for e in table() {
+        let text = encode(e.example)
+        assert canonical_text(e.example_json()) == canonical_text(text)
+    }
+}
+
+/// The source folder of this package, from the folder the tests run in.
+priv fn source_dir() -> str {
+    "internal/protocol/events"
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses. Go's package imports
+/// spec alone, for the type spec_input.blood stands in for.
+priv fn other_package(code: str) -> str {
+    let line = unquoted(code)
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let spec = (rest.starts_with("looprail.spec.") || rest.starts_with("looprail.spec ")) && !rest.starts_with("looprail.spec.schema") && !rest.starts_with("looprail.spec.rules") && !rest.starts_with("looprail.spec.tmpl")
+        if !rest.starts_with("looprail.protocol.events") && !spec {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+/// line with the text of each string literal left out, which may name a
+/// file such as looprail.toml.
+priv fn unquoted(line: str) -> str {
+    let out = ""
+    let quoted = false
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        if quoted && b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '"' { quoted = !quoted }
+        if !quoted && b < 128 { std.text.push_byte(mut out, b) }
+        i += 1
+    }
+    out
+}
+
+test "it uses no other package of looprail" {
+    assert other_package("let i: looprail.spec.Input = x") == ""
+    assert other_package("looprail.spec.schema.parse(t)") != ""
+    assert other_package("looprail.text.wrap(\"looprail.toml\")") != ""
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

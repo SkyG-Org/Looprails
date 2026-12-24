@@ -1,0 +1,5 @@
+Package {
+    name: "looprail.front.ts.stamp"
+    entry: "looprail.front.ts.stamp.main"
+    ffi: Ffi {}
+}

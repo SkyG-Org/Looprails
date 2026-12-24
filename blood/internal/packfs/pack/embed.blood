@@ -1,0 +1,267 @@
+namespace looprail.packfs.pack
+
+/// The page scripts a package embeds, as its //go:generate stamp line names
+/// them: tsc compiles the TypeScript of tsconfig into out, and the pack
+/// holds out, less its shared folders, then files. Paths are from the Go
+/// package's folder.
+pub struct Scripts {
+    pub tsconfig: str
+    pub out: str
+    pub shared: Vec<str>
+    pub files: Vec<str>
+}
+
+/// One Go package's go:embed sites, which the generator writes as one Blood
+/// file, output, in the Blood package at the same path. package is the
+/// folder under looprail/ and blood/. Each of files, a small text file,
+/// becomes a str const; folders become one pack, and scripts another.
+/// every_file is for folders Go packs with its pack command, which takes
+/// every file, where go:embed of a folder leaves out the names that start
+/// with . or _ (looprail.packfs.go_embeds).
+pub struct Site {
+    pub package: str
+    pub output: str
+    pub files: Vec<str>
+    pub folders: Vec<str>
+    pub every_file: bool
+    pub scripts: Option<Scripts>
+}
+
+/// The file every site writes, beside the Blood package's sources.
+pub const OUTPUT: str = "embed_gen.blood"
+
+/// The largest const the generator writes: blood build refuses a byte
+/// array much bigger, so a str const keeps to it too.
+pub const MAX_CONST: u64 = 65536
+
+/// Every go:embed site of the Go code, by package. render's go:embed of
+/// assets/*.* is its three files by name: a new one there is added here,
+/// and the test of the table fails until it is.
+pub fn sites() -> Vec<Site> {
+    [
+        Site { package: "lrp", output: OUTPUT, files: [], folders: ["proposals", "migrations"], every_file: true, scripts: .None },
+        folders("internal/docgen/specdoc", ["pages"]),
+        folders("sitegen/guide", ["pages"]),
+        files("internal/front/icons", ["running.svg", "waiting.svg", "passed.svg", "failed.svg", "cancelled.svg", "interrupted.svg"]),
+        files("internal/front/mcpserver", ["guide.md", "guide-answering.md", "guide-writing.md", "app.html"]),
+        Site {
+            package: "internal/front/render",
+            output: OUTPUT,
+            files: ["assets/favicon.svg", "assets/page.html.tmpl", "assets/selector.html.tmpl"],
+            folders: [],
+            every_file: false,
+            scripts: .Some(Scripts { tsconfig: "../ts/expert", out: "assets/gen", shared: [], files: ["assets/css", "assets/vendor"] }),
+        },
+        Site {
+            package: "internal/front/web/simple",
+            output: OUTPUT,
+            files: [],
+            folders: [],
+            every_file: false,
+            scripts: .Some(Scripts { tsconfig: "../../ts/simple", out: "assets/gen", shared: ["common"], files: ["assets/page.css", "assets/page.html.tmpl"] }),
+        },
+        files("internal/install/pi", ["package.json", "index.ts"]),
+        files("internal/run/operator/oprun", ["brief.md"]),
+    ]
+}
+
+priv fn folders(package: str, roots: [str]) -> Site {
+    Site { package: package.clone(), output: OUTPUT, files: [], folders: roots.to_vec(), every_file: false, scripts: .None }
+}
+
+priv fn files(package: str, names: [str]) -> Site {
+    Site { package: package.clone(), output: OUTPUT, files: names.to_vec(), folders: [], every_file: false, scripts: .None }
+}
+
+/// The namespace of the Blood package at package: looprail. and its path,
+/// less internal/, with dots.
+pub fn namespace_of(package: str) -> str {
+    let p = if package.starts_with("internal/") { package[9..].clone() } else { package.clone() }
+    std.text.join(["looprail", p.replace("/", ".")], ".")
+}
+
+/// The const that holds the file at path: its base name in upper case, each
+/// other character but a digit as _.
+pub fn const_name(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { at = i + 1 }
+    }
+    let out = ""
+    for i in at..path.len() {
+        let b = path.byte(i)
+        if std.text.is_ascii_lower(b) {
+            std.text.push_scalar(mut out, b.to_u32() - 32)
+        } else if std.text.is_ascii_upper(b) || std.text.is_ascii_digit(b) {
+            std.text.push_scalar(mut out, b.to_u32())
+        } else {
+            out.push("_")
+        }
+    }
+    out
+}
+
+/// s as a Blood string literal. A control character is \u{…} of its hex
+/// code, as Blood reads it.
+pub fn literal(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '\\' { out.push("\\\\") }
+        else if c == '"' { out.push("\\\"") }
+        else if c == '$' { out.push("$$$$") }
+        else if c == '\n' { out.push("\\n") }
+        else if c == '\t' { out.push("\\t") }
+        else if c < 32 || c == 127 {
+            out.push("\\u{")
+            std.text.push_hex_u64(mut out, c.to_u64(), 1)
+            out.push("}")
+        } else { std.text.push_scalar(mut out, c) }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn list(items: [str]) -> str {
+    let quoted: Vec<str> = []
+    for i in items { quoted.push(literal(i)) }
+    "[${std.text.join(quoted, ", ")}]"
+}
+
+/// Appends data as base64 str consts of at most MAX_CONST characters, named
+/// prefix_0 and on, then the pub fn name that decodes them, which doc says.
+priv fn push_pack(mut out: str, prefix: str, name: str, doc: str, data: [u8]) {
+    let text = std.enc.base64_str(data, .Standard)
+    let body = "\n/// $doc\npub fn $name() -> Vec<u8> {\n    let text = ${prefix}_0.clone()\n"
+    let at: u64 = 0
+    let i: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(at + MAX_CONST, text.len())
+        out.push("\npriv const ${prefix}_$i: str = \"${text[at..end]}\"\n")
+        if i > 0 { body.push("    text.push(${prefix}_$i)\n") }
+        at = end
+        i += 1
+    }
+    out.push(body)
+    out.push("    (try std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)).ok() ?? []\n}\n")
+}
+
+/// The folders and files of out that the scripts' pack holds: out itself,
+/// or with shared folders, each entry of out but those, as stamp lists them.
+priv fn packed_of(dir: str, out: str, shared: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Failed } {
+    if shared.is_empty() { return [out.clone()] }
+    let entries = try { std.sys.Fs.list(std.path.join(dir, out))? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { text: "open $out: ${kind.message()}" },
+    }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    let packed: Vec<str> = []
+    for e in entries {
+        if !shared.contains(e.name) && looprail.front.ts.tsbuild.packs(e.name) { packed.push("$out/${e.name}") }
+    }
+    packed
+}
+
+/// The pack of roots under dir: of the files tsbuild packs for scripts,
+/// else of every file, or with go_embed of those go:embed takes.
+priv fn packed_files(dir: str, roots: [str], scripts: bool, go_embed: bool) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    try {
+        if scripts { looprail.packfs.pack(dir, roots) { n => looprail.front.ts.tsbuild.packs(n) }? }
+        else if go_embed { looprail.packfs.pack(dir, roots) { n => looprail.packfs.go_embeds(n) }? }
+        else { looprail.packfs.pack(dir, roots) { _ => true }? }
+    } catch {
+        looprail.packfs.Failed { text } => fail Failed { text },
+    }
+}
+
+/// The Blood source of site, from the Go package's files under top, the
+/// root of the checkout.
+pub fn source(top: str, site: Site) -> str needs { std.sys.Fs } fails { Failed } {
+    let pkg = site.package.clone()
+    let dir = std.path.join(std.path.join(top, "looprail"), pkg)
+    let out = "// Generated by looprail-dev gen from looprail/$pkg (looprail.packfs.pack). DO NOT EDIT.\nnamespace ${namespace_of(pkg)}\n"
+    if !site.files.is_empty() {
+        let names: Vec<str> = []
+        let lookup = "\n/// The text of the embedded file at name, from this package's folder,\n/// as Go's embed.FS reads it, or .None.\npub fn embedded(name: str) -> Option<str> {\n"
+        for f in site.files {
+            let name = const_name(f)
+            if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) || names.contains(name) {
+                fail Failed { text: "$pkg: $f gives the const name \"$name\", which is empty, starts with a digit or is taken" }
+            }
+            let data = try { std.sys.Fs.read(std.path.join(dir, f))? } catch {
+                std.sys.IoError { kind, .. } => fail Failed { text: "$pkg: open $f: ${kind.message()}" },
+            }
+            if data.len() > MAX_CONST { fail Failed { text: "$pkg: $f is over 64 KiB: embed its folder as a pack" } }
+            let text = try { std.text.from_utf8(data)? } catch {
+                std.Malformed { .. } => fail Failed { text: "$pkg: $f is not UTF-8: embed its folder as a pack" },
+            }
+            out.push("\n/// $f, as Go's go:embed holds it.\npub const $name: str = ${literal(text)}\n")
+            lookup.push("    if name == ${literal(f)} { return .Some($name.clone()) }\n")
+            names.push(name)
+        }
+        out.push("\n/// The paths of the embedded files, as the go:embed line names them.\npub fn embedded_names() -> Vec<str> { ${list(site.files)} }\n")
+        out.push(lookup)
+        out.push("    .None\n}\n")
+    }
+    if !site.folders.is_empty() {
+        out.push("\n/// The folders packed() holds.\npub fn packed_roots() -> Vec<str> { ${list(site.folders)} }\n")
+        let keeps = if site.every_file { "true" } else { "looprail.packfs.go_embeds(name)" }
+        out.push("\n/// Whether packed() holds the file at name under packed_roots(), the\n/// keep of looprail.packfs.fresh.\npub fn packed_keeps(name: str) -> bool { $keeps }\n")
+        push_pack(mut out, "PACK", "packed", "The files of packed_roots() as one pack (looprail.packfs.pack). It decodes on each call: open it once.", packed_files(dir, site.folders, false, !site.every_file)?)
+    }
+    if site.scripts is .Some(s) {
+        let tsconfig = std.path.join(dir, s.tsconfig)
+        let ts = try {
+            let c = looprail.front.ts.tsbuild.read(tsconfig)?
+            if std.path.normalize(c.out()) != std.path.normalize(std.path.join(dir, s.out)) {
+                fail Failed { text: "$pkg: the outDir of ${s.tsconfig}/tsconfig.json is not ${s.out}" }
+            }
+            looprail.front.ts.tsbuild.hash(tsconfig)?
+        } catch {
+            looprail.front.ts.tsbuild.Failed { text } => fail Failed { text: "$pkg: $text" },
+            Failed { text } => fail Failed { text },
+        }
+        let packed = packed_of(dir, s.out, s.shared)?
+        for f in s.files { packed.push(f.clone()) }
+        out.push("\n/// Where tsc wrote the page's compiled TypeScript, from this package's folder.\npub const BUILT_DIR: str = ${literal(s.out)}\n")
+        out.push("\n/// The page's tsconfig folder from the root of the Go module.\npub const BUILT_SOURCES: str = ${literal(std.path.normalize(std.path.join(pkg, s.tsconfig)))}\n")
+        out.push("\n/// The hash of the sources the scripts were compiled from (looprail.front.ts.tsbuild.hash).\npub const BUILT_FROM: str = ${literal(ts)}\n")
+        out.push("\n/// The Go package's folder from the root of the Go module.\npub const BUILT_PACKAGE: str = ${literal(pkg)}\n")
+        out.push("\n/// The folders and files built_pack() holds.\npub fn built_packed() -> Vec<str> { ${list(packed)} }\n")
+        push_pack(mut out, "BUILT_PACK", "built_pack", "built_packed() as one pack (looprail.packfs.pack), in place of Go's scripts.pack. It decodes on each call: open it once.", packed_files(dir, packed, true, false)?)
+    }
+    out
+}
+
+/// Writes the Blood file of each site, or of the packages args names, from
+/// the checkout the command runs in.
+priv fn embed() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Random, std.sys.Stdio } {
+    let .Some(module) = looprail.packfs.checkout() else {
+        std.sys.Stdio.eprintln("embed: run it inside a checkout of looprail")
+        return 1
+    }
+    let top = (try std.path.parent(module)).ok() ?? "."
+    let only = std.os.args()
+    let all = sites()
+    for a in only {
+        let known = false
+        for s in all { known = known || s.package == a }
+        if !known {
+            std.sys.Stdio.eprintln("embed: no go:embed site for $a")
+            return 1
+        }
+    }
+    for site in all {
+        if !only.is_empty() && !only.contains(site.package) { continue }
+        let path = std.path.join(std.path.join(std.path.join(top, "blood"), site.package), site.output)
+        let result = try {
+            let src = source(top, site)?
+            try { looprail.fsx.replace_changed(path, std.bytes.of_str(src), 0o644)? } catch {
+                e => fail Failed { text: e.text() },
+            }
+        }
+        if result is .Err(e) {
+            std.sys.Stdio.eprintln("embed: ${e.text}")
+            return 1
+        }
+    }
+    0
+}

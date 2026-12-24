@@ -1,0 +1,78 @@
+namespace looprail.redact
+
+test "text hides every secret" {
+    let secret = looprail.redact.redacttest.SECRET_VALUE
+    let shown = "[env.${looprail.redact.redacttest.SECRET_NAME}]"
+    let got = text(looprail.redact.redacttest.FIXTURE) { s => s.replace(secret, shown) }
+    for v in looprail.redact.redacttest.values() {
+        assert !got.contains(v)
+    }
+    for want in ["RUN_SECRET=[env.RUN_SECRET]", "db_password = \"[redacted]\"", "API_TOKEN: [redacted]", "config:"] {
+        assert got.contains(want)
+    }
+}
+
+test "looks hides an assignment after a path" {
+    assert looks("src/secrets.txt:10:db_password = \"hunter2hunter2\"") == "src/secrets.txt:10:db_password = \"[redacted]\""
+}
+
+test "looks keeps code" {
+    let code = [
+        "apiKey := os.Getenv(\"API_KEY\")",
+        "if token == expected {",
+        "key: value",
+        "TOKEN=$${GITHUB_TOKEN}",
+        "secret = [env.SECRET]",
+        "keyboard layout",
+        "token = next(tokens)",
+    ]
+    for s in code {
+        assert looks(s) == s
+    }
+}
+
+/// The folder of this package's sources: blood/internal/redact from the workspace's
+/// folder, where looprail-dev runs blood, or the package's own. A test runs
+/// in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/redact/redact.blood") ?? false { "internal/redact" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.redact.") && !rest.starts_with("looprail.redact ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

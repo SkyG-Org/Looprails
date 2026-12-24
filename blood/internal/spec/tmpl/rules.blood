@@ -1,0 +1,74 @@
+namespace looprail.spec.tmpl
+
+/// The rules, in the order of Go's rules.go.
+priv fn defs() -> Vec<looprail.spec.rules.Def> {
+    let templates = looprail.spec.rules.TEMPLATES
+    let when = looprail.spec.rules.WHEN
+    let shell = looprail.spec.rules.SHELL
+    [
+        looprail.spec.rules.Def { group: templates.clone(), id: "template-unclosed", desc: "A `{{` has no closing `}}`.", format: "{{ at position %d has no closing }}" },
+        looprail.spec.rules.Def { group: templates.clone(), id: "template-expression", desc: "A `{{ }}` outside `when` holds an expression, not one reference.", format: "{{%s}} must hold one reference, not an expression" },
+        looprail.spec.rules.Def { group: when.clone(), id: "when-form", desc: "`when` is not exactly one `{{ }}`.", format: "must be one {{ }} expression, such as {{ steps.review.accepted == false }}" },
+        looprail.spec.rules.Def { group: templates.clone(), id: "expr-unexpected", desc: "A `{{ }}` holds a character that cannot start or continue a reference or an expression.", format: "unexpected %q at position %d" },
+        looprail.spec.rules.Def { group: templates.clone(), id: "expr-ends-early", desc: "A `{{ }}` ends where a value should come, as after `==` or `&&`, or is empty.", format: "expression ends early" },
+        looprail.spec.rules.Def { group: when.clone(), id: "expr-paren", desc: "A `(` in `when` has no closing `)`.", format: "missing ) at position %d" },
+        looprail.spec.rules.Def { group: templates.clone(), id: "expr-string", desc: "A quoted string or quoted name has no closing quote.", format: "unterminated string at position %d" },
+        looprail.spec.rules.Def { group: when.clone(), id: "expr-number", desc: "A number in `when` does not parse.", format: "bad number %q" },
+        looprail.spec.rules.Def { group: templates.clone(), id: "expr-name", desc: "A `.` in a reference is not followed by a name.", format: "missing name after . at position %d" },
+        looprail.spec.rules.Def { group: shell.clone(), id: "shell-nested", desc: "A reference in a shell command comes after `$$(`, a backtick, `$${`, `$$((`, `((`, `$$[`, `$$'` or `$$\"`.", format: "comes after a $$(, $${, $$((, backtick or similar, inside which the shell quotes afresh; set a variable first, as in X={{ inputs.title }}; echo \"$$(f \"$$X\")\"" },
+        looprail.spec.rules.Def { group: shell.clone(), id: "shell-continued", desc: "A reference in a shell command comes after a backslash-newline.", format: "comes after a backslash-newline, which the shell deletes before reading the command; keep the command on one line, or split it into two commands" },
+        looprail.spec.rules.Def { group: shell.clone(), id: "shell-comment", desc: "A reference in a shell command comes after a `#` comment.", format: "comes after a # comment, inside which the shell ignores quotes; put comments after the last reference, or drop them" },
+        looprail.spec.rules.Def { group: shell.clone(), id: "shell-in-quotes", desc: "A reference in a shell command sits inside the command's own quotes.", format: "is inside quotes; a reference is quoted for you, so write it bare, as in echo {{ inputs.title }}" },
+        looprail.spec.rules.Def { group: shell.clone(), id: "shell-heredoc", desc: "A reference in a shell command sits in a here-document.", format: "is inside a here-document, where quoting does not apply" },
+        looprail.spec.rules.Def { group: shell.clone(), id: "shell-backslash", desc: "A reference in a shell command comes right after a `\\`.", format: "follows a backslash, which would undo its quoting" },
+        looprail.spec.rules.Def { group: shell, id: "shell-dollar", desc: "A reference in a shell command comes right after a `$$`.", format: "follows a $$, which would change its quoting" },
+    ]
+}
+
+/// Adds the rules of templates, `when` and shell quoting to registry, in the
+/// order Go declares them. It fails as Go's rules.New panics, when the
+/// registry holds a rule of the same id.
+pub fn register(mut registry: looprail.spec.rules.Registry) fails { looprail.spec.rules.Invalid } {
+    looprail.spec.rules.new_each(mut registry, defs())?
+}
+
+/// The rule of this package with the id, as register adds it.
+priv fn rule(id: str) -> Option<looprail.spec.rules.Rule> {
+    for d in defs() {
+        if d.id == id {
+            let registry = looprail.spec.rules.Registry.new()
+            let made = try looprail.spec.rules.new(mut registry, d.group, d.id, d.desc, d.format)
+            return made.ok()
+        }
+    }
+    .None
+}
+
+/// The error the rule with the id builds from args.
+priv fn rule_err(id: str, args: [looprail.spec.rules.Arg]) -> looprail.spec.rules.Error {
+    match rule(id) {
+        .Some(r) => r.err(args),
+        .None => .Other("no rule $id"),
+    }
+}
+
+/// The error of a rule with no argument.
+priv fn rule_err0(id: str) -> looprail.spec.rules.Error {
+    let args: Vec<looprail.spec.rules.Arg> = []
+    rule_err(id, args)
+}
+
+/// The error of a rule whose one argument is a number.
+priv fn rule_err_at(id: str, at: u64) -> looprail.spec.rules.Error {
+    let args: Vec<looprail.spec.rules.Arg> = [.Int(at.to_i64())]
+    rule_err(id, args)
+}
+
+/// The error of a shell rule about the reference, as Go's
+/// fmt.Errorf("{{ %s }} %w") writes it: the rule stays findable.
+priv fn shell_err(id: str, reference: Ref) -> looprail.spec.rules.Error {
+    match rule_err0(id) {
+        .RuleError { rule, msg } => .RuleError { rule: rule.clone(), msg: "{{ ${reference.text()} }} $msg" },
+        other => other,
+    }
+}

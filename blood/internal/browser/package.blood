@@ -1,0 +1,7 @@
+Package {
+    name: "looprail.browser"
+    ffi: Ffi {
+        symbols: ["looprail_reap"]
+        common: Link { c_sources: ["reap.c"] }
+    }
+}

@@ -1,0 +1,205 @@
+namespace looprail.agent.acptest
+
+/// The sign-in methods -auth-methods advertises, each as a real harness
+/// signs in:
+///
+///     browser   an agent method that opens a link whose redirect_uri is a
+///               loopback address it listens at, then waits for the browser
+///               to come back there, as codex-acp does
+///     device    an agent method that opens a device-code link, then waits
+///               for the file <-auth-file>.approved, which stands for the
+///               person approving it, as grok does
+///     terminal  a terminal method, the fake run again with -terminal-login,
+///               which asks for a code on its terminal, as claude does; only
+///               to a client that runs terminal sign-ins
+///     noop      an agent method that returns at once and signs nothing in,
+///               as goose does
+///
+/// Each that signs in creates -auth-file, which -auth-required and
+/// -auth-on-prompt then take as signed in, and logout removes.
+pub const AUTH_BROWSER: str = "browser"
+/// The device-code method.
+pub const AUTH_DEVICE: str = "device"
+/// The terminal method.
+pub const AUTH_TERMINAL: str = "terminal"
+/// The method that signs nothing in.
+pub const AUTH_NOOP: str = "noop"
+
+/// The link the device method opens.
+pub const DEVICE_LINK: str = "https://auth.example.test/device?user_code=FAKE-1234"
+
+/// What the terminal sign-in asks before it reads the code.
+pub const TERMINAL_PROMPT: str = "Paste the code from https://auth.example.test/code here: "
+
+/// Stands for a person approving the device code of the fake whose
+/// -auth-file is auth_file.
+pub fn approve(auth_file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$auth_file.approved", "")?
+}
+
+priv fn sign_in(a: Agent) -> Option<looprail.agent.acp.RpcError> needs { std.sys.Fs } {
+    if a.opt.auth_file.is_empty() {
+        return .Some(looprail.agent.acp.handler_error("the fake has no -auth-file"))
+    }
+    if (try std.sys.write_text(a.opt.auth_file, "signed in\n")).is_err() {
+        return .Some(looprail.agent.acp.handler_error("open ${a.opt.auth_file}: cannot write"))
+    }
+    .None
+}
+
+priv fn auth_methods(a: Agent, terminal: bool) -> str needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for m in a.opt.auth_methods.split(",") {
+        let desc = "Sign in with $m"
+        if m == AUTH_BROWSER || m == AUTH_DEVICE || m == AUTH_NOOP {
+            out.push("{\"description\":${q(desc)},\"id\":${q(m)},\"name\":${q(m)}}")
+        } else if m == AUTH_TERMINAL && terminal {
+            let args = looprail.agent.acp.strings_json(terminal_args(a))
+            out.push("{\"args\":$args,\"description\":${q(desc)},\"id\":${q(m)},\"name\":${q(m)},\"type\":\"terminal\"}")
+        }
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// The arguments that run the fake again as its terminal sign-in, after
+/// the first word of its command.
+priv fn terminal_args(a: Agent) -> Vec<str> needs { std.sys.Fs } {
+    let args = own_args()
+    let out: Vec<str> = []
+    for i in 1..args.len() {
+        out.push(args[i].clone())
+        if args[i] == MARKER {
+            break
+        }
+    }
+    out.push("-terminal-login")
+    out.push("-auth-file")
+    out.push(a.opt.auth_file.clone())
+    out
+}
+
+priv fn authenticate(mut a: Agent, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let id = str_at(p, "methodId")
+    if id == AUTH_NOOP {
+        return .Ok { result: "{}" }
+    }
+    if id == AUTH_DEVICE {
+        open_browser(DEVICE_LINK)
+        loop {
+            if std.sys.Fs.exists("${a.opt.auth_file}.approved") ?? false {
+                return match sign_in(a) {
+                    .Some(e) => .Err { error: e },
+                    .None => .Ok { result: "{}" },
+                }
+            }
+            if nap(mut a, 20_000_000) {
+                return .Err { error: looprail.agent.acp.cancelled_error() }
+            }
+        }
+    }
+    if id == AUTH_BROWSER {
+        return browser_sign_in(mut a)
+    }
+    let data = looprail.agent.acp.object1("methodId", .Str { value: id.clone() })
+    .Err { error: looprail.agent.acp.invalid_params(.Some(data)) }
+}
+
+/// Opens a link that comes back to a loopback address, and waits for the
+/// browser to come back with a code, as codex-acp does. Blood 0.0.20 binds
+/// no listening socket the fake can wait on beside its stdin, so the
+/// loopback address is a port nothing listens on, and the fake waits for
+/// the file <-auth-file>.approved instead, as the device method does.
+priv fn browser_sign_in(mut a: Agent) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let redirect = "http://127.0.0.1:1/auth/callback"
+    open_browser("https://auth.example.test/oauth/authorize?client_id=fake&redirect_uri=${query_escape(redirect)}&state=s1")
+    loop {
+        if std.sys.Fs.exists("${a.opt.auth_file}.approved") ?? false {
+            return match sign_in(a) {
+                .Some(e) => .Err { error: e },
+                .None => .Ok { result: "{}" },
+            }
+        }
+        if nap(mut a, 20_000_000) {
+            return .Err { error: looprail.agent.acp.cancelled_error() }
+        }
+    }
+}
+
+/// s escaped as Go's url.QueryEscape does.
+priv fn query_escape(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain {
+            if b < 128 {
+                std.text.push_byte(mut out, b)
+            }
+        } else if b == ' ' {
+            out.push("+")
+        } else {
+            out.push("%")
+            let hi = (b / 16).to_u64()
+            let lo = (b % 16).to_u64()
+            out.push(hex[hi..hi + 1])
+            out.push(hex[lo..lo + 1])
+        }
+    }
+    out
+}
+
+/// Opens link as a harness does: with $BROWSER, else xdg-open.
+priv fn open_browser(link: str) needs { std.sys.Host } {
+    let name = std.sys.Env.var("BROWSER") ?? ""
+    if name.is_empty() {
+        name = "xdg-open"
+    }
+    let cmd = std.sys.command(name)
+    std.sys.arg(mut cmd, link)
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if ran.is_none() {
+        std.sys.Stdio.eprintln("fake agent: could not open a browser ($name failed); open $link")
+    }
+}
+
+priv fn logout(a: Agent) -> Answer needs { std.sys.Fs } {
+    if !a.opt.auth_file.is_empty() {
+        let _ = (try std.sys.Fs.remove(a.opt.auth_file)).is_ok()
+        let _ = (try std.sys.Fs.remove("${a.opt.auth_file}.approved")).is_ok()
+    }
+    .Ok { result: "{}" }
+}
+
+/// The terminal sign-in: it asks for a code and signs in with any that is
+/// not empty.
+priv fn terminal_login(auth_file: str) -> u8 needs { std.sys.Host, std.os.Libc } {
+    let _ = (try std.sys.Stdio.write_out(std.bytes.of_str("Signing in to the fake harness.\n$TERMINAL_PROMPT"))).is_ok()
+    let line = std.bytes.Bytes.new()
+    let one = std.bytes.Bytes.zeroed(1)
+    loop {
+        let got = try std.os.Libc.read(0, mut one.slice_mut(0, 1))
+        match got {
+            .Ok(n) => {
+                if n <= 0 || one.byte(0) == '\n' {
+                    break
+                }
+                line.push_byte(one.byte(0))
+            },
+            .Err(_) => break,
+        }
+    }
+    let code = std.text.from_utf8_lossy(line.view_of())
+    if code.trim().is_empty() {
+        let _ = (try std.sys.Stdio.write_out(std.bytes.of_str("No code given. EOF\n"))).is_ok()
+        return 1
+    }
+    if (try std.sys.write_text(auth_file, "signed in\n")).is_err() {
+        let _ = (try std.sys.Stdio.write_out(std.bytes.of_str("open $auth_file: cannot write\n"))).is_ok()
+        return 1
+    }
+    let _ = (try std.sys.Stdio.write_out(std.bytes.of_str("Signed in.\n"))).is_ok()
+    0
+}

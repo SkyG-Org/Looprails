@@ -7,7 +7,13 @@
 # `looprail-dev scope` reads this file from the checkout on every call, and
 # refuses a plan that names a generated file. A test in
 # looprail/cmd/looprail-gen/ checks that every file the generator writes is
-# under an entry here, and that every entry covers a file it writes.
+# under a [[generated]] entry here, and that every entry covers a file it
+# writes.
+#
+# The [[blood]] entries are the files the Blood generator of
+# blood/internal/packfs/pack writes, from the table in its embed.blood:
+# Blood embeds no file, so each stands in for a Go package's go:embed. The Go
+# test reads no [[blood]] entry, and scope reads both kinds.
 
 [[generated]]
 path = "looprail/looprail.schema.json"
@@ -28,3 +34,39 @@ source = "looprail/looprail.schema.json, read by looprail/internal/docgen/python
 [[generated]]
 path = "python/src/looprail/options.py"
 source = "the flags of run and runs resume in looprail/internal/cli/, read through cli.HelpDocument, and the table of looprail/internal/docgen/python/options.go"
+
+[[blood]]
+path = "blood/lrp/embed_gen.blood"
+source = "proposals/ and migrations/ of looprail/lrp/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/docgen/specdoc/embed_gen.blood"
+source = "pages/ of looprail/internal/docgen/specdoc/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/sitegen/guide/embed_gen.blood"
+source = "pages/ of looprail/sitegen/guide/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/front/icons/embed_gen.blood"
+source = "its six .svg files of looprail/internal/front/icons/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/front/mcpserver/embed_gen.blood"
+source = "guide.md, guide-answering.md, guide-writing.md and app.html of looprail/internal/front/mcpserver/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/front/render/embed_gen.blood"
+source = "assets/favicon.svg, assets/page.html.tmpl, assets/selector.html.tmpl, the scripts tsc compiles from looprail/internal/front/ts/expert/, assets/css/ and assets/vendor/ of looprail/internal/front/render/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/front/web/simple/embed_gen.blood"
+source = "the scripts tsc compiles from looprail/internal/front/ts/simple/, assets/page.css and assets/page.html.tmpl of looprail/internal/front/web/simple/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/install/pi/embed_gen.blood"
+source = "package.json and index.ts of looprail/internal/install/pi/, by the table in blood/internal/packfs/pack/embed.blood"
+
+[[blood]]
+path = "blood/internal/run/operator/oprun/embed_gen.blood"
+source = "brief.md of looprail/internal/run/operator/oprun/, by the table in blood/internal/packfs/pack/embed.blood"

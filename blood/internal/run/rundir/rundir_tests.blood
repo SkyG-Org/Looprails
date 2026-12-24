@@ -1,0 +1,461 @@
+namespace looprail.run.rundir
+
+/// The inputs {issue: n}.
+priv fn issue(n: i64) -> Option<Map<str, looprail.spec.schema.Value>> {
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    m.insert("issue", .Int(n))
+    .Some(m)
+}
+
+test "default dir" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set(RUN_DIR_ENV, "")
+            let a = default_dir("looprails/demo-change.toml", "demo-change", issue(1))
+            assert a == default_dir("looprails/demo-change.toml", "x", issue(1))
+            assert a != default_dir("looprails/demo-change.toml", "x", issue(2))
+            let runs = looprail.gostd.abs(DEFAULT_RUN_DIR)?
+            assert looprail.gostd.dir_of(a) == runs
+            assert looprail.gostd.base_of(a).starts_with("demo-change-")
+            let b = default_dir("", "piped", .None)
+            assert looprail.gostd.dir_of(b) == runs && looprail.gostd.base_of(b).starts_with("piped-")
+        }
+    }
+}
+
+// A project reached through a symlink finds the run folder its real path
+// finds, and a project with no symlink on its path the one it always did.
+// Blood 0.0.20 has no chdir, so default_dir_at names the folder the process
+// would run in.
+test "default dir through a symlink" {
+    provide { std.sys.Host, std.os.Libc } {
+        let shared = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move shared)
+        let real_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move real_tmp)
+        let link_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move link_tmp)
+        let real = looprail.spec.resolved(real_tmp.path())
+        let link = looprail.gostd.join(link_tmp.path(), "link")
+        std.sys.Fs.symlink(real, link)?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set(RUN_DIR_ENV, shared.path())
+            let via_link = default_dir_at(link, "looprails/x.toml", "x", issue(12))
+            let via_real = default_dir_at(real, "looprails/x.toml", "x", issue(12))
+            assert via_link == via_real
+            let sum = std.crypto.sha256(std.bytes.of_str("$real\u{0}looprails/x.toml\u{0}{\"issue\":12}").view_of())
+            let want = looprail.gostd.join(shared.path(), "x-${std.enc.hex_32(sum)[0..12]}")
+            assert via_real == want
+        }
+    }
+}
+
+test "runs dir env" {
+    provide { std.sys.Host, std.os.Libc } {
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let other_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move other_tmp)
+        let shared_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move shared_tmp)
+        let project = project_tmp.path()
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set(RUN_DIR_ENV, "")
+            let want = looprail.gostd.abs(DEFAULT_RUN_DIR)?
+            assert runs_dir(project) == want
+            assert shared_runs_dir() == want
+            let shared = looprail.gostd.join(shared_tmp.path(), "all-runs")
+            std.sys.Env.Test.set(RUN_DIR_ENV, shared)
+            assert runs_dir(project) == shared
+            let d = default_dir("looprails/x.toml", "x", .None)
+            assert looprail.gostd.dir_of(d) == shared && looprail.gostd.base_of(d).starts_with("x-")
+            let in_a = default_dir_at(project, "looprails/x.toml", "x", issue(12))
+            let in_b = default_dir_at(other_tmp.path(), "looprails/x.toml", "x", issue(12))
+            assert in_a != in_b
+            let run = looprail.gostd.join(shared, "x-abc")
+            std.sys.Fs.make_dir_all(run)?
+            std.sys.write_text(looprail.gostd.join(run, STATE_FILE), "{}")?
+            assert find(project, "x-abc")? == run
+            assert !std.sys.Fs.exists(looprail.gostd.join(project, ".looprail"))?
+            let wd = looprail.gostd.getwd()?
+            assert shared_runs_dir_in("rel/runs", "") == looprail.gostd.join(wd, "rel/runs")
+            assert shared_runs_dir_in("rel/runs", project) == looprail.gostd.join(project, "rel/runs")
+            assert shared_runs_dir_in("", project) == looprail.gostd.join(project, DEFAULT_RUN_DIR)
+        }
+    }
+}
+
+test "finish records how the run ended" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        rec.finish(130, END_CANCELLED)?
+        let st = read(dir)?
+        assert st.end == END_CANCELLED && st.exit == .Some(130) && st.finished.is_some()
+    }
+}
+
+// A record abandoned while its run goes says how the run ended, and a
+// step's change after that writes nothing over it; one that already
+// recorded its end keeps it, and answers it.
+test "abandon ends the record for good" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let ended_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move ended_tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let a = rec.abandon(1, END_CANCELLED)
+        let answered = a.exit == 1 && a.end == END_CANCELLED && a.err.is_none()
+        rec.changed(looprail.run.engine.Event { step: "a" }, [step_of("a", "shell", looprail.spec.RUNNING, 0)])
+        let st = read_or_empty(dir)
+        let finished = finish_ok(move rec, 1, END_INTERRUPTED)
+        assert answered && finished
+        assert st.end == END_CANCELLED && st.exit == .Some(1) && st.finished.is_some() && st.steps.is_empty()
+
+        let ended = ended_tmp.path()
+        let other = open(ended, state_at("w", now_text()), false)?
+        other.ended(0, END_PASSED)
+        let b = other.abandon(1, END_INTERRUPTED)
+        let kept = read_or_empty(ended)
+        let finished2 = finish_ok(move other, 0, END_PASSED)
+        assert finished2 && b.exit == 0 && b.end == END_PASSED && b.err.is_none()
+        assert kept.end == END_PASSED && kept.exit == .Some(0)
+    }
+}
+
+test "open keeps the previous record" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let first = state_at("w", "2026-11-07T10:00:00Z")
+        first.steps = [step_of("a", "shell", looprail.spec.PENDING, 0)]
+        let rec = open(dir, first, false)?
+        let made = (try std.sys.Fs.make_dir_all(looprail.gostd.join(dir, "steps/a/1"))).is_ok()
+        let failed = step_of("a", "shell", looprail.spec.FAILED, 1)
+        failed.error = "boom"
+        rec.changed(looprail.run.engine.Event { step: "a", kind: "shell", status: looprail.spec.FAILED, loops: 1, error: "boom" }, [failed])
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert made && finished
+
+        let again = open(dir, state_at("w", "2026-11-07T11:00:00Z"), false)?
+        assert finish_ok(move again, 0, END_PASSED)
+        let prev = looprail.gostd.join(dir, "previous/20261107T100000Z")
+        let old = read(prev)?
+        assert old.exit == .Some(1) && old.steps[0].error == "boom"
+        assert std.sys.Fs.exists(looprail.gostd.join(prev, "steps/a/1"))?
+        assert !std.sys.Fs.exists(looprail.gostd.join(dir, "steps"))?
+        for e in std.sys.Fs.list(dir)? {
+            assert !e.name.ends_with(".jsonl")
+        }
+        let recs = looprail.run.logs.tail(prev, 10, looprail.run.logs.ReadOptions {})?
+        assert recs.len() == 1
+        let r = recs[0].clone()
+        let d = std.json.decode<looprail.run.logs.StepData>(r.data)?
+        assert r.kind == looprail.run.logs.KIND_STEP && r.source == looprail.run.logs.SOURCE_LOOPRAIL && r.step == "a" && r.r#loop == 1 && r.text == "failed"
+        assert d.error == "boom" && d.status == "failed"
+        assert looprail.run.logs.tail(dir, 10, looprail.run.logs.ReadOptions {})?.is_empty()
+        assert std.sys.Fs.exists(looprail.gostd.join(dir, "logs/0001"))?
+    }
+}
+
+// The replies a client appends are written here as AppendReply writes
+// them, which the next batch ports: the test holds what archive moves.
+test "fresh keeps the streams" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", "2026-11-07T10:00:00Z"), false)?
+        let wrote = write_events_one_a_file(dir, ["{\"event\":\"run\"}", "{\"event\":\"done\"}"])
+        let closed = true
+        let replied = write_file(looprail.gostd.join(dir, REPLIES_FILE), "{\"control\":\"kill\",\"from\":{\"pid\":1,\"mode\":\"test\"}}\n")
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert wrote && closed && replied && finished
+        let again = open(dir, state_at("w", "2026-11-07T11:00:00Z"), false)?
+        assert finish_ok(move again, 0, END_PASSED)
+        let prev = looprail.gostd.join(dir, "previous/20261107T100000Z")
+        for name in [EVENTS_FILE, "events-0002.jsonl", REPLIES_FILE] {
+            assert std.sys.Fs.exists(looprail.gostd.join(prev, name))?
+            assert !std.sys.Fs.exists(looprail.gostd.join(dir, name))?
+        }
+    }
+}
+
+/// Writes lines as the events of dir, one file each, and says whether it
+/// could.
+priv fn write_events_one_a_file(dir: str, lines: Vec<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let opened = try open_events(dir)
+    let .Ok(w) = opened else { return false }
+    w.max_lines = 1
+    let ok = true
+    for l in lines {
+        ok = ok && (try w.write(l)).is_ok()
+    }
+    (try w.close()).is_ok() && ok
+}
+
+test "read activity without a log" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let act = read_activity(tmp.path())?
+        assert act.last == looprail.protocol.events.ZERO_TIME && act.open.is_empty()
+    }
+}
+
+test "format unfinished" {
+    provide { std.sys.Host } {
+        let g = step_of("g", "agent-gate", looprail.spec.FAILED, 1)
+        g.error = "verdict blockers\nmore"
+        g.failover = "x"
+        g.session = "a new r session: why"
+        let out = format(State { looprail: "w", steps: [step_of("a", "shell", looprail.spec.RUNNING, 2), g, step_of("q", "wait", looprail.spec.RUNNING, 1)] })
+        for want in ["w: not finished", "a     shell       running  2      -", "g     agent-gate  FAILED   1      no", "q     wait        waiting  1      -", "    error: verdict blockers\n", "    failover: x", "    session: a new r session: why", "1 failed (g), 1 running (a), 1 waiting (q)"] {
+            if !out.contains(want) { let _ = dbg("no $want in $out") }
+            assert out.contains(want)
+        }
+    }
+}
+
+test "format shows the operators notes" {
+    provide { std.sys.Host } {
+        let b = step_of("b", "shell", looprail.spec.FAILED, 1)
+        b.error = "exited 1"
+        let steps: Vec<looprail.run.engine.StepState> = [step_of("a", "shell", looprail.spec.PASSED, 1), b]
+        let plain = format(State { looprail: "w", steps: steps.clone() })
+        let quiet = format(State { looprail: "w", steps: steps.clone(), operator: .Some(OperatorState { state: OPERATOR_RUNNING }) })
+        assert plain == quiet
+        let notes = Map.new<str, str>()
+        notes.insert("b", "the fixture is gone\nsince the last commit")
+        let noted = format(State { looprail: "w", steps: steps.clone(), operator: .Some(OperatorState { state: OPERATOR_FAILED, error: "the harness crashed\nmore", notes }) })
+        assert noted.contains("    error: exited 1\n    operator's note: the fixture is gone\n                     since the last commit\n")
+        assert noted.contains("the operator failed: the harness crashed\n")
+    }
+}
+
+test "format puts the runs title above its name" {
+    provide { std.sys.Host } {
+        let steps: Vec<looprail.run.engine.StepState> = [step_of("a", "shell", looprail.spec.PASSED, 1)]
+        let out = format(State { looprail: "w", steps, operator: .Some(OperatorState { title: "Fix flaky trail test" }) })
+        assert out.starts_with("Fix flaky trail test\nw: not finished")
+    }
+}
+
+// SetPersonTitle sets and clears the title of a run that ended, and is
+// refused while the run goes. The operator's title is in the record it
+// opens with, as Go's rec.Operator of a title event leaves it.
+test "set person title titles a run that ended" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let st = State { looprail: "w", title: "Fix flaky trail test", title_by: TITLE_BY_OPERATOR, operator: .Some(OperatorState { state: OPERATOR_RUNNING, title: "Fix flaky trail test" }) }
+        let rec = open(dir, st, false)?
+        let refused = (try set_person_title(dir, "Ship the release")).is_err()
+        let finished = finish_ok(move rec, 0, END_PASSED)
+        assert refused && finished
+        let titled = set_person_title(dir, "Ship the release")?
+        assert titled.shown_title() == ShownTitle { title: "Ship the release", by: TITLE_BY_PERSON }
+        let again = read(dir)?
+        assert again.title == "Ship the release" && again.exit.is_some()
+        let cleared = set_person_title(dir, "")?
+        assert cleared.shown_title() == ShownTitle { title: "Fix flaky trail test", by: TITLE_BY_OPERATOR }
+    }
+}
+
+test "waiting lists each open question" {
+    provide { std.sys.Host } {
+        assert waiting("run", []) == ""
+        let op = looprail.protocol.events.OperatorResponse {
+            verdict: looprail.protocol.events.VERDICT_ANSWER, what_happened: "TestLogin failed.", likely_cause: "a missing fixture", confidence: "high",
+            recommended: .Some(looprail.protocol.events.Recommendation { choice: "fix", evidence: "the log" }),
+            fix: .Some(looprail.protocol.events.FixProposal { number: 1, kind: "shell", description: "Restore the fixture.", commands: ["git checkout testdata/login.json"] }),
+        }
+        let qs: Vec<Question> = [
+            Question { id: "1-1", step: "ci", ask: "ci failed.\nContinue, or stop?", choices: ["retry", "skip", "stop", "fix"],
+                failure: .Some(looprail.protocol.events.Failure { error: "exited 1", summary: "The login test fails.", operator: .Some(op) }) },
+            Question { id: "1-2", step: "tag", item: .Some(2), ask: "Name it" },
+            Question { id: "q3", step: "code", ask: "Which?", source: looprail.protocol.events.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_MULTI_CHOICE,
+                options: [looprail.protocol.events.QuestionOption { id: "api", label: "The API", description: "server side" }, looprail.protocol.events.QuestionOption { id: "ui" }],
+                attachments: [looprail.protocol.events.Attachment { path: "/w/plan.md", size: .Some(12), r#type: "text/markdown", label: "the plan" }],
+                proposal: .Some(looprail.protocol.events.Proposal { value: .Some(json_of("[\"api\"]")), evidence: "the plan names it" }) },
+            Question { id: "q4", step: "code", ask: "Ship?", source: looprail.protocol.events.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_CONFIRM, choices: ["yes", "no"] },
+            Question { id: "q5", step: "code", ask: "Fill", source: looprail.protocol.events.SOURCE_AGENT, kind: looprail.run.engine.QUESTION_FORM,
+                schema: "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\",\"title\":\"How many\"}},\"required\":[\"n\"]}" },
+        ]
+        let out = waiting("/runs/my run", qs)
+        for want in [
+            "Waiting on you:\n",
+            "  question 1-1, step ci\n    ask: ci failed.\n         Continue, or stop?\n    choices: retry, skip, stop, fix\n",
+            "    error: exited 1\n    summary: The login test fails.\n",
+            "      what happened: TestLogin failed.\n      likely cause: a missing fixture (confidence high)\n      recommended: fix\n",
+            "      fix (step fix-1, shell): Restore the fixture.\n        $$ git checkout testdata/login.json\n",
+            "      access I did not have:\n        - none\n",
+            "    answer: looprail runs answer '/runs/my run' --id 1-1 <retry | skip | stop | fix> [text]\n",
+            "  question 1-2, step tag (item 2)\n",
+            "    answer: looprail runs answer '/runs/my run' --id 1-2 --text <answer>\n",
+            "    kind: multi_choice (answer with a JSON list of option ids, or decline)\n    options:\n      - api: The API (server side)\n      - ui\n",
+            "    attachments:\n      - /w/plan.md (12 bytes, text/markdown): the plan\n",
+            "    the operator proposes: [\"api\"] (it proposes; a person decides)\n      evidence: the plan names it\n",
+            "    answer: looprail runs answer '/runs/my run' --id q3 --value '[\"<option id>\", ...]'\n    or decline: looprail runs answer '/runs/my run' --id q3 decline\n",
+            "    the operator's proposal, only if you take it: looprail runs answer '/runs/my run' --id q3 --value '[\"api\"]'\n",
+            "    kind: confirm (answer yes or no, or decline)\n",
+            "    answer: looprail runs answer '/runs/my run' --id q4 <yes | no> [text]\n",
+            "    fields:\n      - n (integer, required): How many\n",
+            "    answer: looprail runs answer '/runs/my run' --id q5 --value '{\"<field>\": <value>, ...}'\n",
+        ] {
+            if !out.contains(want) { let _ = dbg("no $want in $out") }
+            assert out.contains(want)
+        }
+    }
+}
+
+test "waiting says a stopped investigation was stopped" {
+    provide { std.sys.Host } {
+        let op = looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_STOPPED, what_happened: "A person stopped the operator before it answered." }
+        let out = waiting("run", [Question { id: "1-1", step: "ci", ask: "ci failed.", choices: ["retry", "stop"], failure: .Some(looprail.protocol.events.Failure { error: "exited 1", operator: .Some(op) }) }])
+        assert out.contains("    the operator was stopped before it answered: answer as with no operator\n")
+        assert !out.contains("what happened") && !out.contains("response")
+    }
+}
+
+// A fix step shows whole wherever looprail runs status shows it: its script
+// as one, the verify commands it runs after it, how to revert it and what
+// the operator checked.
+test "waiting shows all of a fix step" {
+    provide { std.sys.Host } {
+        let op = looprail.protocol.events.OperatorResponse {
+            verdict: looprail.protocol.events.VERDICT_ANSWER, what_happened: "The cache is stale.",
+            fix: .Some(looprail.protocol.events.FixProposal { number: 2, kind: "shell", description: "Clear the cache.", commands: ["set -e\nrm -rf .cache\nmkdir .cache"], script: .Some(true),
+                verify: ["test -d .cache"], reverts: "Nothing to revert: the cache is rebuilt.", checked: [".cache is not tracked"] }),
+        }
+        let out = waiting("run", [Question { id: "1-1", step: "ci", ask: "ci failed.", choices: ["retry", "stop", "fix"], failure: .Some(looprail.protocol.events.Failure { error: "exited 1", operator: .Some(op) }) }])
+        assert out.contains("      fix (step fix-2, shell): Clear the cache.\n        one script, run as one command:\n          set -e\n          rm -rf .cache\n          mkdir .cache\n        then verifies, in the same step:\n        $$ test -d .cache\n        to revert it: Nothing to revert: the cache is rebuilt.\n        what it checked:\n          - .cache is not tracked\n")
+    }
+}
+
+/// The record of the run in dir, with steps, and inputs from the JSON text
+/// of an object.
+priv fn nested_state(looprail: str, inputs: str, steps: Vec<looprail.run.engine.StepState>) -> State {
+    let st = State { looprail: looprail.clone(), steps: steps.clone() }
+    if json_of(inputs) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            st.inputs.insert(keys[i].clone(), values[i].clone())
+        }
+    }
+    st
+}
+
+/// A looprail step's for_each step with items of the statuses given.
+priv fn looprail_step(name: str, status: str, loops: i64, items: Vec<str>) -> looprail.run.engine.StepState {
+    let s = step_of(name, looprail.spec.KIND_LOOPRAIL, status, loops)
+    for i in 0..items.len() {
+        s.items.push(looprail.run.engine.ItemState { index: i.to_i64(), status: items[i].clone() })
+    }
+    s
+}
+
+/// The run folder of item i of step in its loop, under dir.
+priv fn item_dir(dir: str, step: str, l: i64, i: i64) -> str {
+    looprail.gostd.join(dir, "steps/$step/$l/items/$i/run")
+}
+
+/// The records of a run whose for_each looprail step batch runs run-waves,
+/// whose single-ticket runs a ticket per item: its second loop's items 0
+/// and 1, and its first loop's item 2, which is no longer current. It
+/// answers the item runs' folders by name, and the run folder under "".
+priv fn nested_runs(top: str) -> Map<str, str> needs { std.sys.Fs } {
+    let runs = Map.new<str, str>()
+    let ok = write_record(top, nested_state("ticket-batch", "{}", [step_of("plan", looprail.spec.KIND_SHELL, looprail.spec.PASSED, 1), looprail_step("batch", looprail.spec.RUNNING, 1, [looprail.spec.RUNNING])]))
+    let batch = item_dir(top, "batch", 1, 0)
+    ok = ok && write_record(batch, nested_state("ticket-batch-inner", "{}", [looprail_step("run-waves", looprail.spec.RUNNING, 1, [looprail.spec.RUNNING])]))
+    let waves = item_dir(batch, "run-waves", 1, 0)
+    ok = ok && write_record(waves, nested_state("ticket-waves", "{\"waves\":[[1561],[1563,1570]]}", [looprail_step("single-ticket", looprail.spec.RUNNING, 2, [looprail.spec.PASSED, looprail.spec.RUNNING])]))
+    runs.insert("batch[0]", batch)
+    runs.insert("batch[0]/run-waves[0]", waves.clone())
+    let issues: Vec<i64> = [1563, 1570]
+    for i in 0..issues.len() {
+        let d = item_dir(waves, "single-ticket", 2, i.to_i64())
+        ok = ok && write_record(d, nested_state("ticket-single", "{\"issue\":${issues[i]}}", []))
+        runs.insert("batch[0]/run-waves[0]/single-ticket[$i]", d)
+    }
+    ok = ok && write_record(item_dir(waves, "single-ticket", 1, 2), nested_state("ticket-single", "{\"issue\":1561}", []))
+    if ok { runs.insert("", top.clone()) }
+    runs
+}
+
+test "a nested run is shown by its title once it has one" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let top = tmp.path()
+        let runs = nested_runs(top)
+        assert runs.contains("")
+        let names: Vec<str> = []
+        for r in item_runs(top) {
+            assert r.shown == r.name && r.title == ""
+            names.push("${r.name} ${r.status}")
+        }
+        let want: Vec<str> = ["batch[0] running", "batch[0]/run-waves[0] running", "batch[0]/run-waves[0]/single-ticket[0] passed", "batch[0]/run-waves[0]/single-ticket[1] running"]
+        assert names == want
+        assert titled_runs(top).is_empty()
+        let q: Vec<Question> = [Question { id: "1-1", step: "batch[0]/run-waves[0]/single-ticket[1]/code", ask: "code failed.", choices: ["retry", "stop"] }]
+        assert waiting(top, q).contains("step batch[0]/run-waves[0]/single-ticket[1]/code\n")
+
+        let titles: Vec<(str, str)> = [("batch[0]/run-waves[0]", "wave 3"), ("batch[0]/run-waves[0]/single-ticket[1]", "#1570")]
+        for t in titles {
+            let dir = nested_run(top, t.0)?
+            assert dir == runs.get(t.0)?
+            std.sys.Fs.make_dir_all(operator(dir).dir)?
+            std.sys.write_text(operator(dir).title(), "${t.1}\n")?
+        }
+        let shown: Vec<str> = []
+        for r in titled_runs(top) {
+            shown.push(r.shown.clone())
+        }
+        let want_shown: Vec<str> = ["batch[0]/run-waves[wave 3]", "batch[0]/run-waves[wave 3]/single-ticket[#1570]"]
+        assert shown == want_shown
+        assert waiting(top, q).contains("step batch[0]/run-waves[wave 3]/single-ticket[#1570]/code\n")
+        for bad in ["plan[0]", "batch[0]/run-waves", "batch[0]/run-waves[0]/single-ticket[5]", "nope[0]"] {
+            assert (try nested_run(top, bad)).is_err()
+        }
+    }
+}
+
+test "a persons title wins over the operators in a nested name" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let top = tmp.path()
+        let runs = nested_runs(top)
+        let dir = runs.get("batch[0]/run-waves[0]/single-ticket[0]")?
+        std.sys.Fs.make_dir_all(operator(dir).dir)?
+        std.sys.write_text(operator(dir).title(), "#1563\n")?
+        write_person_title(dir, "the login fix")?
+        let got = titled_runs(top)
+        assert got.len() == 1
+        assert got[0].shown == "batch[0]/run-waves[0]/single-ticket[the login fix]" && got[0].title == "the login fix"
+    }
+}
+
+// A script-gate's step record and status say whether it accepted, as a
+// shell-gate's do; a script step's say nothing of it.
+test "a script gate records whether it accepted" {
+    let cases: Vec<(str, bool, bool, str)> = [
+        (looprail.spec.KIND_SCRIPT_GATE, true, true, "yes"),
+        (looprail.spec.KIND_SCRIPT_GATE, false, true, "no"),
+        (looprail.spec.KIND_SHELL_GATE, false, true, "no"),
+        (looprail.spec.KIND_SCRIPT, true, false, "-"),
+    ]
+    for c in cases {
+        let d = step_data(looprail.run.engine.Event { kind: c.0.clone(), accepted: c.1 })
+        assert d.accepted.is_some() == c.2
+        if d.accepted is .Some(a) { assert a == c.1 }
+        assert accepted(looprail.run.engine.StepState { kind: c.0.clone(), accepted: c.1 }) == c.3
+    }
+}

@@ -1,0 +1,65 @@
+namespace looprail.protocol.events
+
+/// The golden examples Go's package keeps, read where they are.
+priv const GOLDEN: str = "../looprail/internal/protocol/events/testdata/examples.golden.jsonl"
+
+/// The events Go's --std front end wrote for the micro-benchmarks.
+priv const BENCH: str = "../nix/dev/bench/fixtures/events.jsonl"
+
+/// The golden file's lines: each "<direction> <name>" and the example's
+/// indented JSON, which runs on until the next line's head.
+priv fn golden_examples(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in text.lines() {
+        let tab = try line.find("\t")
+        let head = (line.starts_with("event ") || line.starts_with("reply ")) && tab.is_ok()
+        if head && tab is .Ok(at) {
+            out.push((line[0..at].clone(), line[at + 1..].clone()))
+        } else if out.len() > 0 {
+            let (h, body) = out[out.len() - 1].clone()
+            out[out.len() - 1] = (h, "$body\n$line")
+        }
+    }
+    out
+}
+
+// Every line's example writes the JSON value Go's golden bytes hold, in the
+// table's order, and reads back to it: Blood's bytes differ from Go's in
+// number spelling, escapes and the order of a map's members alone.
+test "the examples marshal to their golden values" {
+    provide { std.sys.Host } {
+        let golden = golden_examples(std.sys.Fs.read_text(GOLDEN)?)
+        let entries = sorted()
+        assert golden.len() == entries.len()
+        let lines: u64 = 0
+        for i in 0..entries.len() {
+            let e = entries[i].clone()
+            let (head, body) = golden[i].clone()
+            lines += body.lines().len()
+            assert head == "${e.direction} ${e.name}"
+            assert canonical_text(e.example_json()) == canonical_text(body)
+            // The golden text decodes as its line and writes the same value.
+            let line = decode(body)?
+            assert line.name == e.name
+            assert canonical_text(encode(line.value)) == canonical_text(body)
+        }
+        assert lines == std.sys.Fs.read_text(GOLDEN)?.lines().len()
+    }
+}
+
+// Each line Go's --std front end wrote decodes and writes back the same
+// JSON value, with the same members. The full lines' test holds Go's order.
+test "the events Go writes read and write back alike" {
+    provide { std.sys.Host } {
+        let n: u64 = 0
+        for raw in std.sys.Fs.read_text(BENCH)?.lines() {
+            if raw.trim() == "" { continue }
+            let line = decode(raw)?
+            let back = encode(line.value)
+            assert canonical_text(back) == canonical_text(raw)
+            assert json_paths(back) == json_paths(raw)
+            n += 1
+        }
+        assert n > 100
+    }
+}

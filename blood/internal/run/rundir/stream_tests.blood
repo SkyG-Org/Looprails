@@ -1,0 +1,298 @@
+namespace looprail.run.rundir
+
+/// RUN_LOCK of dir held as a runner holds it, with this process's PID.
+fn hold_run_lock(dir: str) -> Lock needs { std.sys.Fs, std.sys.FsSys, std.os.Libc } {
+    let got = try hold(dir, RUN_LOCK)
+    let .Ok(lock) = got else { return Lock.none() }
+    let _ = (try record_pid(lock)).is_ok()
+    lock
+}
+
+/// The event {"n":i}.
+priv fn event(i: i64) -> str { "{\"n\":$i}" }
+
+/// Writes the events from to to through w, and answers them.
+priv fn write_events(mut w: EventsWriter, from: i64, to: i64) -> Vec<str> needs { std.os.Libc } {
+    let out: Vec<str> = []
+    for i in from..to {
+        if (try w.write(event(i))).is_ok() { out.push(event(i)) }
+    }
+    out
+}
+
+/// Every event of dir a reader reads until it ends by itself, which it
+/// does once no process owns dir, and a last line "error: ..." when it
+/// failed.
+priv fn read_all_events(dir: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let r = read_events(dir)
+    let out: Vec<str> = []
+    loop {
+        let got: Option<Option<str>> = try r.wait_next(|| owned(dir))
+        match move got {
+            .Some(.Some(line)) => out.push(line),
+            .Some(.None) => break,
+            .None => {
+                out.push("error")
+                break
+            },
+        }
+    }
+    r.close()
+    out
+}
+
+/// The number of lines of the file path, -1 when it cannot be read.
+priv fn line_count_of(path: str) -> i64 needs { std.sys.Fs } {
+    let got: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = got else { return -1 }
+    let n: i64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
+/// Opens the events of dir, writes from to to with files of lines lines,
+/// and answers what it wrote, the file it wrote last and its lines.
+priv fn write_session(dir: str, from: i64, to: i64, lines: i64) -> (Vec<str>, i64, i64) needs { std.sys.Fs, std.os.Libc } {
+    let opened = try open_events(dir)
+    let .Ok(w) = opened else { return ([], -1, -1) }
+    let at = (w.file_number(), w.line_count())
+    w.max_lines = lines
+    let wrote = write_events(mut w, from, to)
+    let closed = (try w.close()).is_ok()
+    if !closed { return ([], -1, -1) }
+    (wrote, at.0, at.1)
+}
+
+// Go runs this once on inotify and once polling. Blood's reader polls, so
+// it runs once, with readers that start before, during and after the
+// writes, each in a task of its own.
+test "event readers see the same lines across files" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let held = lock.holds()
+        let (want, reopened, before, during, after): (Vec<str>, (i64, i64), Vec<str>, Vec<str>, Vec<str>) = scope {
+            let before = fork { read_all_events(dir) }
+            let first = write_session(dir, 0, 10, 7)
+            let during = fork { read_all_events(dir) }
+            let second = write_session(dir, 10, 20, 7)
+            let third = write_session(dir, 20, 30, 7)
+            lock.close()
+            let after = fork { read_all_events(dir) }
+            let want: Vec<str> = []
+            for parts in [first.0, second.0, third.0] {
+                for l in parts { want.push(l.clone()) }
+            }
+            (want, (third.1, third.2), before.join_ok(), during.join_ok(), after.join_ok())
+        }
+        assert held && want.len() == 30
+        // The writer that continues is at file 3, with its 6 lines.
+        assert reopened == (3, 6)
+        assert before == want && during == want && after == want
+        let counts: Vec<i64> = [7, 7, 7, 7, 2]
+        for n in 0..counts.len() {
+            assert line_count_of(looprail.gostd.join(dir, events_name(n.to_i64() + 1))) == counts[n]
+        }
+        assert !std.sys.Fs.exists(looprail.gostd.join(dir, events_name(6)))?
+    }
+}
+
+test "events writer closes a file at its size" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let w = open_events(dir)?
+        w.max_bytes = 20
+        let wrote = write_events(mut w, 0, 5)
+        let refused = (try w.write("{\"a\":\n1}")).is_err()
+        w.close()?
+        assert wrote.len() == 5 && refused
+        let want: Vec<str> = ["{\"n\":0}\n{\"n\":1}\n", "{\"n\":2}\n{\"n\":3}\n", "{\"n\":4}\n"]
+        for n in 0..want.len() {
+            assert std.sys.Fs.read_text(looprail.gostd.join(dir, events_name(n.to_i64() + 1)))? == want[n]
+        }
+    }
+}
+
+/// Appends s to the events file of dir as it is, as a writer that may
+/// stop halfway does, and says whether it could.
+priv fn append_raw(dir: str, s: str) -> bool needs { std.os.Libc } {
+    let path = looprail.gostd.join(dir, EVENTS_FILE)
+    let opened = try std.os.Libc.open(path, std.os.O_CREAT | std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CLOEXEC, 0o644u32)
+    let .Ok(fd) = opened else { return false }
+    let f = std.os.from_raw(fd)
+    let ok = (try std.os.write_all(f, std.bytes.of_str(s).view_of())).is_ok()
+    std.os.close_quiet(move f)
+    ok
+}
+
+/// The next line r reads while a process owns dir, "" at its end, and
+/// "error" when it fails.
+priv fn next_line(mut r: EventsReader, dir: str) -> str needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let got: Option<Option<str>> = try r.wait_next(|| owned(dir))
+    match move got {
+        .Some(.Some(line)) => line,
+        .Some(.None) => "",
+        .None => "error",
+    }
+}
+
+test "events reader never returns half a line" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let held = lock.holds()
+        let first_wrote = append_raw(dir, "${event(0)}\n{\"n\":")
+        let r = read_events(dir)
+        let first = next_line(mut r, dir)
+        let second_wrote = append_raw(dir, "1}\n")
+        let second = next_line(mut r, dir)
+        let third_wrote = append_raw(dir, "{\"n\":2")
+        lock.close()
+        let end = next_line(mut r, dir)
+        r.close()
+        assert held && first_wrote && second_wrote && third_wrote
+        assert first == event(0)
+        assert second == event(1)
+        // With the runner gone and a half line left the reader ends.
+        assert end == ""
+        let w = open_events(dir)?
+        let wrote = write_events(mut w, 3, 4)
+        w.close()?
+        let read_back = read_all_events(dir)
+        let want: Vec<str> = [event(0), event(1), event(3)]
+        assert wrote.len() == 1 && read_back == want
+    }
+}
+
+// Lines written in a starting folder, a move to a run folder that holds
+// an earlier session's lines, and a reader of both sees one stream, the
+// run folder the session's lines in order.
+test "move goes on in the run folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let start_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move start_tmp)
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let start = start_tmp.path()
+        let run = run_tmp.path()
+        std.sys.write_text(looprail.gostd.join(run, EVENTS_FILE), "{\"earlier\":1}\n{\"earlier\":2}\n")?
+        let w = open_events(start)?
+        let wrote = (try w.write("{\"n\":1}")).is_ok() && (try w.write("{\"n\":2}")).is_ok()
+        let before = try read_moved(start)
+        let moved = (try w.move_to(run)).is_ok()
+        let after_move = (try w.write("{\"n\":3}")).is_ok()
+        w.close()?
+        assert wrote && moved && after_move
+        assert before is .Ok(.None)
+        let m = read_moved(start)?
+        assert m == .Some(Moved { dir: run.clone(), skip: 4 })
+        assert std.sys.Fs.read_text(looprail.gostd.join(start, EVENTS_FILE))? == "{\"n\":1}\n{\"n\":2}\n"
+        assert std.sys.Fs.read_text(looprail.gostd.join(run, EVENTS_FILE))? == "{\"earlier\":1}\n{\"earlier\":2}\n{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n"
+    }
+}
+
+/// Waits for the next event of dir, which a process owns and nobody
+/// writes, once it said on started that it began, and stores in cancelled
+/// whether a cancel ended the wait.
+priv fn wait_for_cancel(dir: str, started: std.sync.Channel<bool>, cancelled: std.sync.Atomic<bool>)
+    needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let r = read_events(dir)
+    let _ = started.send(true)
+    let by_cancel = try {
+        let _ = r.wait_next(|| owned(dir))?
+        false
+    } catch {
+        std.tasks.Cancelled {} => true,
+        Error { .. } => false,
+    }
+    r.close()
+    cancelled.store(by_cancel, std.sync.Ordering.SeqCst)
+}
+
+// Go's Next ends its wait when its context is done. Blood's wait_next ends
+// when the scope that waits is cancelled, with no line, while the runner
+// still owns the folder.
+test "a cancel ends the wait for the next event" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let held = lock.holds()
+        let started = std.sync.Channel.new<bool>(1)
+        let cancelled = std.sync.Atomic.new(false)
+        let began = scope {
+            let t = fork { wait_for_cancel(dir, started, cancelled) }
+            let got: Option<bool> = try started.recv()
+            std.tasks.Task.cancel(move t)
+            got ?? false
+        }
+        lock.close()
+        std.sync.Channel.release(move started)
+        let ended = std.sync.Atomic.into_inner(move cancelled)
+        assert held && began && ended
+    }
+}
+
+/// The lines r gives until it is idle, with a runner taken for alive, and
+/// a last line "error" when it fails.
+priv fn lines_until_idle(mut r: EventsReader) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    loop {
+        let got = try r.next(|| true)
+        match move got {
+            .Ok(.Line { text }) => out.push(text),
+            .Ok(_) => break,
+            .Err(_) => {
+                out.push("error")
+                break
+            },
+        }
+    }
+    out
+}
+
+/// Opens the events of dir as a run that continues does, writes from to to,
+/// and answers what it wrote, none when it could not.
+priv fn continue_events(dir: str, from: i64, to: i64) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let opened = try open_events(dir)
+    let .Ok(w) = opened else { return [] }
+    let wrote = write_events(mut w, from, to)
+    if (try w.close()).is_err() { return [] }
+    wrote
+}
+
+// A writer that continues the run cuts off the half line a dead one left,
+// and writes on from there. A reader that held that half line drops it and
+// reads on where it began, so it joins no bytes cut off to a later line, as
+// Go's reader does, and misses none of the lines after.
+test "a half line cut off is never joined to a later one" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let wrote = append_raw(dir, "${event(0)}\n{\"half\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")
+        let r = read_events(dir)
+        let first = lines_until_idle(mut r)
+        let more = continue_events(dir, 1, 6)
+        let after = lines_until_idle(mut r)
+        r.close()
+        let same_start = read_events(dir)
+        let again = lines_until_idle(mut same_start)
+        same_start.close()
+        assert wrote && more.len() == 5
+        assert first == [event(0)]
+        assert after == more
+        let whole: Vec<str> = [event(0)]
+        for l in more { whole.push(l.clone()) }
+        assert again == whole
+    }
+}

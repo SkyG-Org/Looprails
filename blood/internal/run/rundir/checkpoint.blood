@@ -1,0 +1,375 @@
+namespace looprail.run.rundir
+
+/// The run's checkpoint in its run folder: what a run finished, and what it
+/// ran.
+pub const CHECKPOINT_FILE: str = "checkpoint.json"
+
+/// The most bytes of a checkpoint.json read: a longer one fails to read.
+pub const CHECKPOINT_READ_CAP: u64 = 256 << 20
+
+/// checkpoint.json: what a run finished, and what it ran. files holds the
+/// hash of every looprail file the run references, by the path it is
+/// referenced with, and spec_versions the spec_version of each that has
+/// one. briefs is always written, so None means an older build saved it.
+/// scripts holds the text of every script file the run read when it
+/// loaded, by its resolved path, which a continued run runs in place of
+/// what the file holds then (LRP-0047). checkpoint is the engine's, which
+/// Go embeds.
+pub struct Checkpoint {
+    /// The looprail's name.
+    pub looprail: str = ""
+    /// The hash of the looprail file.
+    pub hash: str = ""
+    /// Its spec_version.
+    pub spec_version: str = ""
+    /// The hash of each looprail file it references.
+    pub files: Map<str, str> = Map.new<str, str>()
+    /// The spec_version of each that has one.
+    pub spec_versions: Map<str, str> = Map.new<str, str>()
+    /// The hash of each brief, None for a checkpoint an older build saved.
+    pub briefs: Option<Map<str, str>> = .None
+    /// The text of each script file.
+    pub scripts: Map<str, str> = Map.new<str, str>()
+    /// The run's inputs, None for Go's nil map, written null.
+    pub inputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    /// When it was saved, RFC 3339.
+    pub saved: str = looprail.protocol.events.ZERO_TIME
+    /// The engine's checkpoint.
+    pub checkpoint: EngineCheckpoint = EngineCheckpoint {}
+}
+
+/// checkpoint.json as its JSON reads and writes it, member for member in
+/// Go's order.
+@derive(std.Json)
+priv struct CheckpointWire {
+    @std.Json(rename: "loop") looprail: str = ""
+    hash: str = ""
+    @std.Json(omit_empty) spec_version: str = ""
+    @std.Json(omit_empty) files: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty) spec_versions: Map<str, str> = Map.new<str, str>()
+    briefs: Option<Map<str, str>> = .None
+    @std.Json(omit_empty) scripts: Map<str, str> = Map.new<str, str>()
+    inputs: Option<Map<str, std.json.Value>> = .None
+    saved: str = looprail.protocol.events.ZERO_TIME
+    steps: Option<Map<str, StepCheckpointWire>> = .None
+    @std.Json(omit_empty) state: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+}
+
+/// One step of checkpoint.json, as Go writes an engine.StepCheckpoint.
+@derive(std.Json)
+priv struct StepCheckpointWire {
+    status: str = ""
+    loops: i64 = 0
+    @std.Json(omit_empty) retry: Option<i64> = .None
+    @std.Json(omit_empty) returns: Option<i64> = .None
+    @std.Json(omit_empty) accepted: Option<bool> = .None
+    @std.Json(omit_empty) outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    @std.Json(omit_empty) entries: Vec<std.json.Value> = []
+    @std.Json(omit_empty) error: str = ""
+    @std.Json(omit_empty) outcome: str = ""
+    @std.Json(omit_empty) failover: str = ""
+    @std.Json(omit_empty) active: Option<bool> = .None
+    @std.Json(omit_empty) items: Map<str, ItemWire> = Map.new<str, ItemWire>()
+    @std.Json(omit_empty) units: Map<str, UnitProgress> = Map.new<str, UnitProgress>()
+}
+
+/// m with its keys sorted, as Go's json.Marshal writes a map.
+priv fn sorted_strs(m: Map<str, str>) -> Map<str, str> {
+    let keys: Vec<str> = []
+    for k in m.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    let out = Map.new<str, str>()
+    for k in keys {
+        out.insert(k.clone(), m.get_cloned(k) ?? "")
+    }
+    out
+}
+
+/// The keys of m, sorted.
+fn keys_of<V>(m: Map<str, V>) -> Vec<str> {
+    let keys: Vec<str> = []
+    m.for_each { k, _v => keys.push(k.clone()) }
+    keys.sort()
+    keys
+}
+
+/// Some(true) for true, None for false, as Go's omitempty leaves out false.
+fn some_true(b: bool) -> Option<bool> {
+    if b { .Some(true) } else { .None }
+}
+
+/// s as checkpoint.json writes it.
+priv fn step_checkpoint_wire(s: StepCheckpoint) -> StepCheckpointWire {
+    let entries: Vec<std.json.Value> = []
+    if s.entries is .Some(es) {
+        for e in es { entries.push(to_json(e)) }
+    }
+    let items = Map.new<str, ItemWire>()
+    for k in keys_of(s.items) {
+        if s.items.get_view(k) is .Some(it) { items.insert(k.clone(), item_wire(it.to_owned())) }
+    }
+    let units = Map.new<str, UnitProgress>()
+    for k in keys_of(s.units) {
+        if s.units.get_view(k) is .Some(u) { units.insert(k.clone(), u.to_owned()) }
+    }
+    StepCheckpointWire {
+        status: s.status.clone(), loops: s.loops, retry: some_nonzero(s.retry), returns: some_nonzero(s.returns),
+        accepted: some_true(s.accepted), outputs: json_map(s.outputs), entries, error: s.error.clone(), outcome: s.outcome.clone(),
+        failover: s.failover.clone(), active: some_true(s.active), items, units,
+    }
+}
+
+/// The StepCheckpoint a step of checkpoint.json reads as, its values made
+/// as Go's spec.Normalize makes them.
+priv fn step_checkpoint_of(w: StepCheckpointWire) -> StepCheckpoint {
+    let entries: Option<Vec<looprail.spec.schema.Value>> = .None
+    if !w.entries.is_empty() {
+        let es: Vec<looprail.spec.schema.Value> = []
+        for e in w.entries { es.push(from_json(e, false)) }
+        entries = .Some(es)
+    }
+    let items = Map.new<str, looprail.run.engine.ItemState>()
+    for k in w.items.keys_view() {
+        if w.items.get_view(k) is .Some(it) { items.insert(k.clone(), item_of_wire(it.to_owned(), false)) }
+    }
+    StepCheckpoint {
+        status: w.status.clone(), loops: w.loops, retry: w.retry ?? 0, returns: w.returns ?? 0, accepted: w.accepted ?? false,
+        outputs: schema_map(w.outputs, false), entries, error: w.error.clone(), outcome: w.outcome.clone(),
+        failover: w.failover.clone(), active: w.active ?? false, items, units: w.units.clone(),
+    }
+}
+
+/// c as checkpoint.json writes it.
+priv fn checkpoint_wire(c: Checkpoint) -> CheckpointWire {
+    let steps: Option<Map<str, StepCheckpointWire>> = .None
+    if c.checkpoint.steps is .Some(m) {
+        let out = Map.new<str, StepCheckpointWire>()
+        for k in keys_of(m) {
+            if m.get_view(k) is .Some(s) { out.insert(k.clone(), step_checkpoint_wire(s.to_owned())) }
+        }
+        steps = .Some(out)
+    }
+    CheckpointWire {
+        looprail: c.looprail.clone(), hash: c.hash.clone(), spec_version: c.spec_version.clone(), files: sorted_strs(c.files),
+        spec_versions: sorted_strs(c.spec_versions), briefs: if c.briefs is .Some(b) { .Some(sorted_strs(b)) } else { .None },
+        scripts: sorted_strs(c.scripts), inputs: if c.inputs.is_some() { .Some(json_map(c.inputs)) } else { .None },
+        saved: c.saved.clone(), steps, state: json_map(c.checkpoint.state),
+    }
+}
+
+/// The Checkpoint w reads as. Its values are made as Go's spec.Normalize
+/// makes them, and a checkpoint with no steps has an empty map of them, as
+/// Go's ReadCheckpoint gives.
+priv fn checkpoint_of(w: CheckpointWire) -> Checkpoint {
+    let steps = Map.new<str, StepCheckpoint>()
+    if w.steps is .Some(m) {
+        for k in m.keys_view() {
+            if m.get_view(k) is .Some(s) { steps.insert(k.clone(), step_checkpoint_of(s.to_owned())) }
+        }
+    }
+    let inputs: Option<Map<str, looprail.spec.schema.Value>> = .None
+    if w.inputs is .Some(i) {
+        inputs = .Some(schema_map(i, false) ?? Map.new<str, looprail.spec.schema.Value>())
+    }
+    Checkpoint {
+        looprail: w.looprail.clone(), hash: w.hash.clone(), spec_version: w.spec_version.clone(), files: w.files.clone(),
+        spec_versions: w.spec_versions.clone(), briefs: w.briefs.clone(), scripts: w.scripts.clone(), inputs, saved: w.saved.clone(),
+        checkpoint: EngineCheckpoint { steps: .Some(steps), state: schema_map(w.state, false) },
+    }
+}
+
+/// What a run of f with these inputs records in its checkpoint besides its
+/// progress: the hashes of the file, the looprails it references and the
+/// briefs they read, their spec versions, and the scripts they read.
+pub fn head(f: looprail.spec.File, inputs: Option<Map<str, looprail.spec.schema.Value>>) -> Checkpoint {
+    let versions = Map.new<str, str>()
+    child_versions(f, mut versions)
+    Checkpoint {
+        looprail: f.name.clone(), hash: f.hash.clone(), spec_version: f.spec_version.clone(), files: f.files_read(),
+        spec_versions: versions, briefs: .Some(f.briefs_read()), scripts: f.scripts_read(), inputs: inputs.clone(),
+    }
+}
+
+/// Adds the spec_version of each looprail f runs, directly or through
+/// others, by the path its looprail step names it with. It recurses as Go's
+/// does, as deep as the files nest.
+priv fn child_versions(f: looprail.spec.File, mut out: Map<str, str>) {
+    for s in f.steps {
+        if s.child is .Some(c) {
+            let child = c.view().clone()
+            if !child.spec_version.is_empty() { out.insert(s.looprail.clone(), child.spec_version.clone()) }
+            child_versions(child, mut out)
+        }
+    }
+}
+
+/// Reads the checkpoint in a run folder. It fails with not_exist when there
+/// is none. It reads at most CHECKPOINT_READ_CAP bytes and follows no link
+/// at checkpoint.json.
+pub fn read_checkpoint(dir: str) -> Checkpoint needs { std.sys.Fs } fails { Error } {
+    let path = looprail.gostd.join(dir, CHECKPOINT_FILE)
+    let got = try std.sys.Fs.read_regular_bounded_nofollow(path, CHECKPOINT_READ_CAP)
+    let bytes = match move got {
+        .Ok(b) => b,
+        .Err(e) => fail io_error(e),
+    }
+    let as_text = try bytes.to_str()
+    let text = match move as_text {
+        .Ok(t) => t,
+        .Err(_) => fail err_of("$path: the checkpoint is not UTF-8"),
+    }
+    let decoded = try std.json.decode<CheckpointWire>(text)
+    match move decoded {
+        .Ok(w) => checkpoint_of(w),
+        .Err(e) => fail err_of("$path: ${e.format()}"),
+    }
+}
+
+/// Whether a run folder holds a checkpoint.
+pub fn has_checkpoint(dir: str) -> bool needs { std.sys.Fs } {
+    exists(looprail.gostd.join(dir, CHECKPOINT_FILE))
+}
+
+/// The steps the checkpoint marks finished, sorted.
+pub fn Checkpoint.finished(c: Checkpoint) -> Vec<str> {
+    let names: Vec<str> = []
+    if c.checkpoint.steps is .Some(m) {
+        for k in keys_of(m) {
+            if m.get_view(k) is .Some(s) && s.to_owned().finished() { names.push(k.clone()) }
+        }
+    }
+    names
+}
+
+/// Why a run cannot continue from the checkpoint: the looprail file, a
+/// referenced looprail file, a brief or the inputs differ from now, the
+/// head of this run. It is "" when they all match.
+pub fn Checkpoint.mismatch(c: Checkpoint, now: Checkpoint) -> str needs { std.sys.Fs } {
+    let why: Vec<str> = []
+    if c.hash != now.hash {
+        why.push(main_changed(c.spec_version, now.spec_version))
+    }
+    for path in keys_of(now.files) {
+        if (c.files.get_cloned(path) ?? "") != (now.files.get_cloned(path) ?? "") {
+            let moved = changed(c.spec_versions.get_cloned(path) ?? "", now.spec_versions.get_cloned(path) ?? "")
+            why.push("the referenced looprail $path$moved since the checkpoint")
+        }
+    }
+    for path in keys_of(c.files) {
+        if !now.files.contains(path) {
+            why.push("the looprail no longer references $path")
+        }
+    }
+    let briefs = now.briefs.clone() ?? Map.new<str, str>()
+    let saved = resolved_keys(c.briefs)
+    if saved.is_none() && briefs.len() > 0 {
+        why.push("the checkpoint was saved by an older looprail that did not record briefs, so use --fresh")
+        briefs = Map.new<str, str>()
+    }
+    let had = saved ?? Map.new<str, str>()
+    for path in keys_of(briefs) {
+        match had.get_view(path) {
+            .None => why.push("the checkpoint has no hash of the brief $path"),
+            .Some(h) => if h.to_owned() != (briefs.get_cloned(path) ?? "") { why.push("the brief $path changed since the checkpoint") },
+        }
+    }
+    for path in keys_of(had) {
+        if !briefs.contains(path) {
+            why.push("the looprail no longer reads the brief $path")
+        }
+    }
+    let a = marshal_inputs(c.inputs)
+    let b = marshal_inputs(now.inputs)
+    if a != b {
+        why.push("the inputs differ from the checkpoint's: it has $a, this run has $b")
+    }
+    std.text.join(why, "; ")
+}
+
+/// briefs keyed by the resolved path of each key, so a checkpoint an older
+/// build keyed by its absolute path alone, through a symbolic link, still
+/// matches. Every build wrote absolute keys, and any other key stays as it
+/// is rather than be read against the working directory. None for None.
+priv fn resolved_keys(briefs: Option<Map<str, str>>) -> Option<Map<str, str>> needs { std.sys.Fs } {
+    let .Some(b) = briefs else { return .None }
+    let out = Map.new<str, str>()
+    for path in b.keys_view() {
+        let key = if path.starts_with("/") { looprail.spec.resolved(path) } else { path.clone() }
+        out.insert(key, b.get_cloned(path) ?? "")
+    }
+    .Some(out)
+}
+
+/// How the main looprail file changed.
+priv fn main_changed(was: str, is: str) -> str {
+    if spec_moved(was, is) is .Some(m) {
+        return "the looprail changed$m since the checkpoint"
+    }
+    "the looprail file changed since the checkpoint"
+}
+
+/// That a file changed, and how its spec version moved when spec_moved
+/// knows.
+priv fn changed(was: str, is: str) -> str {
+    let m = spec_moved(was, is) ?? ""
+    " changed$m"
+}
+
+/// How a file's spec version moved, None unless both versions are known
+/// and differ.
+priv fn spec_moved(was: str, is: str) -> Option<str> {
+    if was == is || was.is_empty() || is.is_empty() { return .None }
+    .Some(" from spec $was to $is")
+}
+
+/// Replaces checkpoint.json atomically each time the engine saves: head with
+/// the engine's checkpoint and the time it saved, flushed to disk.
+pub struct CheckpointWriter {
+    /// The run folder.
+    pub dir: str
+    /// What the run records besides its progress.
+    pub head: Checkpoint
+}
+
+/// Saves cp, the engine's checkpoint, as Go's CheckpointWriter.Save does.
+pub fn CheckpointWriter.save(w: CheckpointWriter, cp: EngineCheckpoint) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let c = w.head.clone()
+    c.checkpoint = cp.clone()
+    c.saved = now_text()
+    write_checkpoint(w.dir, c)?
+}
+
+/// Replaces the checkpoint.json of dir with c, as indented JSON and a
+/// newline, flushed to disk. A number JSON cannot hold fails it, as Go's
+/// encoder fails, and writes nothing.
+pub fn write_checkpoint(dir: str, c: Checkpoint) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    check_finite(c.inputs)?
+    check_finite(c.checkpoint.state)?
+    if c.checkpoint.steps is .Some(m) {
+        for k in m.keys_view() {
+            if m.get_view(k) is .Some(s) {
+                let step = s.to_owned()
+                let items: Vec<looprail.run.engine.ItemState> = []
+                for name in step.items.keys_view() {
+                    if step.items.get_view(name) is .Some(it) { items.push(it.to_owned()) }
+                }
+                check_step_finite(step.outputs, step.entries, items)?
+            }
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(checkpoint_wire(c), std.json.PrettyOptions {}, mut out)
+    out.push_str("\n")
+    let bytes = std.bytes.Bytes.into_vec(move out)
+    let wrote = try looprail.fsx.replace(looprail.gostd.join(dir, CHECKPOINT_FILE), bytes.view_of(), looprail.fsx.Options { sync: true })
+    if wrote is .Err(e) { fail fsx_error(e) }
+}
+
+/// Removes the checkpoint of a run that passed, so running it again asks
+/// nothing. A folder with none is no failure.
+pub fn remove_checkpoint(dir: str) needs { std.sys.Fs } fails { Error } {
+    let removed = try std.sys.Fs.remove(looprail.gostd.join(dir, CHECKPOINT_FILE))
+    if removed is .Err(e) && !(e.kind is .NotFound) {
+        fail io_error(e)
+    }
+}

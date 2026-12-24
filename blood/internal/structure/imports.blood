@@ -1,0 +1,188 @@
+namespace looprail.structure
+
+/// The table of Go's imports, from the workspace's folder: one line for
+/// each Go package of the module, its folder from looprail/, then the
+/// folders of the module's packages its non-test files import, sorted.
+pub const GO_IMPORTS: str = "internal/structure/goimports.txt"
+
+/// The import table: what a Blood package may use beyond what its Go
+/// package imports, and what a package with no Go package may use.
+pub const IMPORTS_FILE: str = "internal/structure/imports.toml"
+
+/// The Go module's path, which an import of one of its packages starts
+/// with.
+pub const GO_MODULE: str = "github.com/SkyG-Org/Looprail/looprail/"
+
+/// The package every Blood package may use, as Go's packages import their
+/// standard library freely: it holds the parts of Go's standard library
+/// that std does not give.
+pub const GOSTD: str = "internal/gostd"
+
+/// The first lines of the table of Go's imports, which say what it is.
+pub const GO_IMPORTS_HEAD: str = "# Each Go package of looprail/, then the packages of the module its non-test\n# files import. looprail-dev test blood internal/structure fails when this is\n# not what `go list -e -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}' ./...`\n# gives in looprail/ on linux: write that answer here, as the test says.\n"
+
+/// The table of Go's imports as `go list` gives them: each line of out,
+/// an import path and the paths it imports, with those of the module kept
+/// and made relative to looprail/.
+pub fn go_imports_text(out: str) -> str {
+    let text = GO_IMPORTS_HEAD.clone()
+    for line in out.lines() {
+        let words = line.split(" ")
+        if words.is_empty() || !words[0].starts_with(GO_MODULE) {
+            continue
+        }
+        let row = words[0][GO_MODULE.len()..].clone()
+        for i in 1..words.len() {
+            if words[i].starts_with(GO_MODULE) {
+                row.push(" ${words[i][GO_MODULE.len()..]}")
+            }
+        }
+        text.push("$row\n")
+    }
+    text
+}
+
+/// Go's packages, from the table of Go's imports.
+pub fn go_tree(text: str) -> Vec<Pkg> {
+    let out: Vec<Pkg> = []
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let words = line.split(" ")
+        let uses: Vec<str> = []
+        for i in 1..words.len() {
+            uses.push(words[i].clone())
+        }
+        out.push(Pkg { path: words[0].clone(), uses })
+    }
+    out
+}
+
+/// What `go list` answers in the Go module beside the workspace at root,
+/// offline: a package whose module is not in the cache still lists its
+/// imports.
+pub fn go_list(root: str) -> str needs { std.sys.Process } fails { GateError } {
+    let cmd = std.sys.command("env")
+    for a in ["GOPROXY=off", "GOFLAGS=-mod=mod", "go", "-C", "../looprail", "list", "-e", "-f", "{{.ImportPath}}{{range .Imports}} {{.}}{{end}}", "./..."] {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.cwd = root.clone()
+    let ran = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => fail GateError { message: "go list failed: ${output.stderr}" },
+        std.sys.IoError { kind, path } => fail GateError { message: "go list: $path: ${kind.message()}" },
+    }
+    ran.stdout.clone()
+}
+
+/// An [[allow]] of the import table: a package, what it may use beyond
+/// what its Go package imports, or all it may use when it has no Go
+/// package, and why.
+@derive(std.Json)
+pub struct Allow {
+    /// The package's folder.
+    pub path: str = ""
+    /// The packages it may use.
+    pub uses: Vec<str> = []
+    /// Why, which a reviewer accepts.
+    pub why: str = ""
+}
+
+/// The import table's file.
+@derive(std.Json)
+priv struct ImportsFile {
+    allow: Vec<Allow> = []
+}
+
+/// The keys of an [[allow]] that the gate reads.
+pub fn allow_keys() -> Vec<str> {
+    ["path", "uses", "why"]
+}
+
+/// The entries of the import table text data, read from path.
+pub fn allows(path: str, data: str) -> Vec<Allow> fails { GateError } {
+    let t = toml_table(data, "allow", allow_keys())?
+    if !t.unknown.is_empty() {
+        fail GateError { message: unknown_keys(path, t.unknown) }
+    }
+    let file = try { std.json.decode<ImportsFile>(t.json)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "$path: an [[allow]] has a key of the wrong type" },
+    }
+    file.allow
+}
+
+/// Whether tree holds the package pkg.
+pub fn has_pkg(tree: [Pkg], pkg: str) -> bool {
+    for p in tree {
+        if p.path == pkg {
+            return true
+        }
+    }
+    false
+}
+
+/// Each way the Blood packages break the import table: a use of a
+/// looprail package that the Go package at the same folder does not
+/// import and its [[allow]] does not list, a package with neither a Go
+/// package nor an [[allow]], and an entry that is wrong or stale.
+pub fn import_problems(blood: [Pkg], go: [Pkg], table: [Allow]) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for a in table {
+        if seen.contains(a.path) {
+            out.push("$IMPORTS_FILE: two [[allow]] entries name ${a.path}; merge them into one.")
+        }
+        seen.push(a.path.clone())
+        if a.why.is_empty() {
+            out.push("$IMPORTS_FILE: the [[allow]] of ${a.path} has no why; say why it may use them.")
+        }
+        if !has_pkg(blood, a.path) {
+            out.push("$IMPORTS_FILE: the [[allow]] of ${a.path} names a package the workspace does not have. Delete it.")
+            continue
+        }
+        let uses = uses_of(blood, a.path)
+        let imports = uses_of(go, a.path)
+        for u in a.uses {
+            if imports.contains(u) {
+                out.push("$IMPORTS_FILE: the [[allow]] of ${a.path} lists $u, which its Go package imports already. Delete it from uses.")
+            } else if !uses.contains(u) {
+                out.push("$IMPORTS_FILE: the [[allow]] of ${a.path} lists $u, which it no longer uses. Delete it from uses, and the entry when none is left and it has a Go package.")
+            }
+        }
+        if a.uses.is_empty() && has_pkg(go, a.path) {
+            out.push("$IMPORTS_FILE: the [[allow]] of ${a.path} lists nothing, and its Go package says what it may use. Delete it.")
+        }
+    }
+    for p in blood {
+        let allowed = allowed_of(table, p.path)
+        let in_go = has_pkg(go, p.path)
+        if !in_go && allowed.is_none() {
+            let listed: Vec<str> = []
+            for u in p.uses {
+                listed.push(quote(u))
+            }
+            out.push("${p.path} has no Go package at its folder, so nothing says what it may use.\n  Add an [[allow]] with path = ${quote(p.path)}, uses = [${std.text.join(listed, ", ")}] and why to $IMPORTS_FILE.")
+            continue
+        }
+        let extra = allowed ?? []
+        let imports = uses_of(go, p.path)
+        for u in p.uses {
+            if u == GOSTD || imports.contains(u) || extra.contains(u) {
+                continue
+            }
+            let whose = if in_go { "which its Go package does not import" } else { "which its [[allow]] does not list" }
+            out.push("${p.path} uses $u, $whose.\n  Drop the use, or add it to the uses of the package's [[allow]] in $IMPORTS_FILE, with why.")
+        }
+    }
+    out
+}
+
+/// The uses the [[allow]] of pkg lists, or none when it has none.
+priv fn allowed_of(table: [Allow], pkg: str) -> Option<Vec<str>> {
+    for a in table {
+        if a.path == pkg {
+            return .Some(a.uses.clone())
+        }
+    }
+    .None
+}

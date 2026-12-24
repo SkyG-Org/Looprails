@@ -1,0 +1,32 @@
+# The cross-implementation gate's reviewed decisions. tolerances.toml's
+# [cross] table says how far a candidate may be above the reference.
+
+# The benchmarks each candidate does not run yet. One that fails on it is
+# reported as not implemented and does not fail; one that runs fails until
+# its name leaves this list, so the list only shrinks. It must be empty
+# before the candidate replaces the reference.
+[pending]
+blood = [
+  "version",
+  "statusline",
+  "spec",
+  "validate-big",
+  "validate-tree",
+  "render-tree",
+  "list-project",
+  "run-chain",
+  "run-fan",
+  "run-logs",
+  "std-asks",
+  "mcp-tools",
+  "web-page",
+]
+
+# A known gap the candidate may keep, each a table such as:
+#
+#   [[exception]]
+#   impl = "blood"
+#   bench = "run-fan"
+#   metric = "rss"
+#   max_ratio = 1.5
+#   reason = "Why the gap is accepted, and when it closes."

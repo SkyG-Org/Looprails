@@ -1,0 +1,161 @@
+/// Holds the rules of ask_human once for its bridge, front ends, MCP server
+/// and operator. It defines question kinds, the form schema subset, answer
+/// checks, the legacy view, tool results and where attachments and uploads go.
+/// Any front end may use it. Its only Looprail dependency is spec.schema.
+///
+/// Kinds and statuses are strings so callers can pass unknown kinds and
+/// define other statuses. ChoiceOption and ToolResult avoid the prelude's
+/// Option and Result. A schema.Value holds a typed answer, with Null for
+/// Go's nil. Instead of io.Reader, an upload takes a function that returns
+/// up to the requested number of bytes, or a read error.
+///
+/// Go's callers read and write the records with encoding/json. Here
+/// decode_request, encode_request and their kin for answers and results do
+/// so with its results and error texts. The std.Json codec reads a record
+/// inside another the same way, with std.json.Bad for Go's error, and
+/// writes null where Go's json.Marshal fails.
+namespace looprail.askhuman
+
+/// A free text question.
+pub const KIND_TEXT: str = "text"
+/// A yes or no question.
+pub const KIND_CONFIRM: str = "confirm"
+/// A question with one selection.
+pub const KIND_CHOICE: str = "choice"
+/// A question with any number of selections.
+pub const KIND_MULTI_CHOICE: str = "multi_choice"
+/// A question answered with a flat object of fields.
+pub const KIND_FORM: str = "form"
+
+/// The kinds in the order a message lists them.
+pub fn kinds() -> Vec<str> {
+    [KIND_TEXT, KIND_CONFIRM, KIND_CHOICE, KIND_MULTI_CHOICE, KIND_FORM]
+}
+
+/// One answer offered by a choice or multi_choice question.
+pub struct ChoiceOption {
+    /// The value the person sends back.
+    pub id: str = ""
+    /// Display text for the option.
+    pub label: str = ""
+    /// More detail about the option.
+    pub description: str = ""
+    /// The heading to group it under.
+    pub group: str = ""
+    /// Whether the option starts selected.
+    pub selected: bool = false
+}
+
+/// A file shown with a question. Resolution fills in size and media type.
+pub struct Attachment {
+    /// The file to resolve or its resolved path.
+    pub path: str = ""
+    /// The file's display name.
+    pub label: str = ""
+    /// File size in bytes.
+    pub size: i64 = 0
+    /// The file's media type.
+    pub r#type: str = ""
+}
+
+/// A question as a tool call gives it.
+pub struct Request {
+    /// What to ask the person.
+    pub prompt: str = ""
+    /// The answer's shape, text when omitted.
+    pub kind: str = ""
+    /// Choices in display order.
+    pub options: Vec<ChoiceOption> = []
+    /// A form's schema as raw JSON.
+    pub schema: str = ""
+    /// The whole answer an empty reply takes.
+    pub default: looprail.spec.schema.Value = .Null
+    /// Files shown with the question.
+    pub attachments: Vec<Attachment> = []
+}
+
+/// The kind of the request, text when it names none.
+pub fn Request.effective_kind(r: Request) -> str {
+    if r.kind.is_empty() { KIND_TEXT } else { r.kind.clone() }
+}
+
+/// An error checking a question or answer. The cause survives a default's
+/// extra context so a caller can still locate the field.
+pub enum Error {
+    /// A problem with a request, answer or file.
+    Message { message: str },
+    /// A schema the form subset refuses.
+    Schema { problem: SchemaError },
+    /// A field the person needs to correct.
+    Field { problem: FieldError },
+    /// A field error in the default answer.
+    Default { kind: str, problem: FieldError },
+}
+
+/// The message to show for a question or answer that failed.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Message(s) => s.clone(),
+        .Schema(p) => p.text(),
+        .Field(p) => p.text(),
+        .Default { kind, problem } => "the default does not fit a $kind question: ${problem.text()}",
+    }
+}
+
+fn bad_kind(kind: str) -> Error {
+    .Message("kind ${looprail.gostd.quote(kind)} is not one of ${std.text.join(kinds(), ", ")}")
+}
+
+/// Checks a question before asking it, parsing a form once for its default.
+pub fn Request.check(r: Request) fails { Error } {
+    let kind = r.effective_kind()
+    if !kinds().contains(kind) { fail bad_kind(kind) }
+    if looprail.gostd.trim_space(r.prompt) == "" { fail .Message("the prompt is empty") }
+    r.check_options(kind)?
+    if kind == KIND_FORM {
+        if r.schema.is_empty() { fail .Message("a form question needs a schema") }
+    } else if !r.schema.is_empty() {
+        fail .Message("a $kind question takes no schema; only form does")
+    }
+    let form = r.form()?
+    check_count(r.attachments.len())?
+    for i in 0..r.attachments.len() {
+        if looprail.gostd.trim_space(r.attachments[i].path) == "" { fail .Message("attachment ${i + 1} has no path") }
+    }
+    if !(r.default is .Null) {
+        if (try r.shape(form, r.default)) is .Err(e) {
+            if e is .Field(p) { fail .Default { kind, problem: p.clone() } }
+            fail .Message("the default does not fit a $kind question: ${e.text()}")
+        }
+    }
+}
+
+fn Request.check_options(r: Request, kind: str) fails { Error } {
+    if kind != KIND_CHOICE && kind != KIND_MULTI_CHOICE {
+        if !r.options.is_empty() { fail .Message("a $kind question takes no options; only choice and multi_choice do") }
+        return
+    }
+    if r.options.is_empty() { fail .Message("a $kind question needs options") }
+    let seen = Set.new<str>()
+    for i in 0..r.options.len() {
+        let id = looprail.gostd.trim_space(r.options[i].id)
+        if id == "" { fail .Message("option ${i + 1} has no id") }
+        if id != r.options[i].id { fail .Message("option id ${looprail.gostd.quote(r.options[i].id)} has spaces around it") }
+        if !seen.insert(id.clone()) { fail .Message("option id ${looprail.gostd.quote(id)} is repeated") }
+    }
+}
+
+fn Request.form(r: Request) -> Option<Form> fails { Error } {
+    if r.effective_kind() != KIND_FORM { return .None }
+    let parsed = try parse_form(r.schema)
+    match move parsed {
+        .Ok(f) => .Some(f),
+        .Err(p) => fail .Schema(p),
+    }
+}
+
+fn Request.option_ids(r: Request) -> Vec<str> {
+    let ids: Vec<str> = []
+    for o in r.options { ids.push(o.id.clone()) }
+    ids
+}

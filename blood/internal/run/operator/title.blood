@@ -1,0 +1,69 @@
+namespace looprail.run.operator
+
+/// Caps a run's title, in characters.
+pub const TITLE_LIMIT: u64 = 80
+
+/// Whether c is a control character, as Go's unicode.IsControl has it: C0,
+/// DEL and C1.
+priv fn is_control(c: u32) -> bool {
+    c < 0x20 || (c >= 0x7F && c <= 0x9F)
+}
+
+/// s with its control characters, such as a terminal's escape codes,
+/// dropped, and each tab and line break made a space.
+priv fn printable(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if c == '\t' || c == '\n' || c == '\r' {
+            out.push(" ")
+        } else if !is_control(c) {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+/// s as a title: its control characters dropped, folded onto one line,
+/// trimmed, and cut to TITLE_LIMIT characters. A title comes from the run's
+/// inputs, which may not be trusted, and the terminal fronts print it.
+pub fn clean_title(s: str) -> str {
+    let t = looprail.text.one_line(printable(s))
+    if std.text.char_count(t) > TITLE_LIMIT {
+        let at: u64 = 0
+        for _i in 0..TITLE_LIMIT {
+            at += std.text.decode_char(t, at).len
+        }
+        return looprail.text.trim_space(t[..at].clone())
+    }
+    t
+}
+
+/// s as a title with hide applied: its control characters dropped first, so
+/// none can split a secret from being hidden, and the secrets hidden before
+/// the cut, so it never leaves part of one. An empty hide hides nothing. A
+/// person's title goes through it as the operator's does.
+pub fn hide_title(s: str, hide: Hide) -> str {
+    clean_title(hide.apply(looprail.text.one_line(printable(s))))
+}
+
+/// Writes title.txt, replacing an earlier one, and returns the title as
+/// written: with no control characters, its secrets hidden, on one line and
+/// cut to TITLE_LIMIT characters, as hide_title makes it.
+pub fn Folder.write_title(f: Folder, title: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let t = hide_title(title, f.hide)
+    if t.is_empty() {
+        fail plain("a title needs text")
+    }
+    mkdir_all(f.root)?
+    replace(f.title_path(), std.bytes.of_str("$t\n"))?
+    t
+}
+
+/// Reads title.txt, "" when the operator set no title.
+pub fn Folder.title(f: Folder) -> str needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(f.title_path())
+    match move read {
+        .Ok(t) => clean_title(t),
+        .Err(e) => if e.kind is .NotExist { "" } else { fail e },
+    }
+}

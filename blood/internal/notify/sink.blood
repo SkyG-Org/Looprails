@@ -1,0 +1,297 @@
+namespace looprail.notify
+
+/// What a sink can do beyond showing a notification. The dispatcher asks
+/// before it replaces, closes or attaches a click, so a sink that can do
+/// none of these needs no special case.
+@derive(Copy, std.Eq)
+pub struct Caps {
+    /// It replaces a notification it showed.
+    pub replace: bool = false
+    /// It closes a notification it showed.
+    pub close: bool = false
+    /// It opens the run's page on a click.
+    pub actions: bool = false
+}
+
+/// A sink, as the notifier opens it: Go's Sink is an interface whose
+/// methods do I/O, which a Blood trait cannot, so the notifier holds what
+/// to open and opens it in the sink's own task.
+@derive(std.Eq)
+pub enum SinkSpec {
+    /// This machine's: Settings.test_sink's file when it names one, else
+    /// nothing in a test binary, else the desktop's notification server.
+    Platform,
+    /// The person's notify command, Settings.command.
+    Command,
+    /// A file each notification is appended to as a JSON line, a Record.
+    File { path: str },
+    /// Shows nothing.
+    Noop,
+    /// The tests' sink: it keeps what it is sent in the notifier's Hub, with
+    /// caps, and when block is set waits for Hub.release first; fail, when
+    /// set, is the error of every call.
+    Memory { caps: Caps, block: bool, fail: str },
+    /// A sink that cannot open, with message.
+    Unavailable { message: str },
+}
+
+/// What a notification server says of itself.
+@derive(std.Json, std.Eq)
+pub struct Server {
+    /// Its name.
+    pub name: str = ""
+    /// Its vendor.
+    @std.Json(omit_empty) pub vendor: str = ""
+    /// Its version.
+    @std.Json(omit_empty) pub version: str = ""
+    /// What it can do, as the freedesktop notification spec names it.
+    @std.Json(omit_empty) pub capabilities: Vec<str> = []
+}
+
+/// The text of Go's ErrNoBus, the error of a machine with no session bus.
+pub const ERR_NO_BUS: str = "no session bus"
+/// The text of Go's ErrUnsupported, the error of a platform the notifier
+/// has no sink on.
+pub const ERR_UNSUPPORTED: str = "not supported on this platform"
+/// The text of the error that keeps a test binary off the desktop.
+pub const ERR_TEST_BINARY: str = "off in a test binary"
+
+/// Why a sink could not open, or a call failed, as Go's error.
+@derive(std.Eq)
+pub enum Failed {
+    /// No session bus, Go's ErrNoBus, which message may wrap.
+    NoBus { message: str },
+    /// Go's ErrUnsupported.
+    Unsupported,
+    /// A test binary, which reaches no desktop.
+    TestBinary,
+    /// Any other error, with its text.
+    Other { message: str },
+}
+
+/// The text of the failure, as Go's error says it.
+pub fn Failed.text(f: Failed) -> str {
+    match f {
+        .NoBus(m) => m.clone(),
+        .Unsupported => ERR_UNSUPPORTED,
+        .TestBinary => ERR_TEST_BINARY,
+        .Other(m) => m.clone(),
+    }
+}
+
+/// One line the file sink writes: the notification, its formatted text,
+/// its click, its id, and the ids it replaced or closed. Its members are
+/// those of Go's Record, which embeds the Notification.
+@derive(std.Json, std.Eq)
+pub struct Record {
+    /// The notification's key.
+    pub key: str = ""
+    /// Its group.
+    pub group: str = ""
+    /// The run's title.
+    @std.Json(omit_empty) pub title: str = ""
+    /// The looprail's name.
+    @std.Json(omit_empty) pub looprail: str = ""
+    /// The run's id.
+    @std.Json(omit_empty) pub run_id: str = ""
+    /// The run's folder.
+    @std.Json(omit_empty) pub run_dir: str = ""
+    /// How the run was started.
+    pub started: str = ""
+    /// The step.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The item.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// The step that failed.
+    @std.Json(omit_empty) pub failed: str = ""
+    /// How to resume.
+    @std.Json(omit_empty) pub resume: str = ""
+    /// What the run changed.
+    @std.Json(omit_empty) pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// How many notifications a summary stands for; None for 0.
+    @std.Json(omit_empty) pub count: Option<i64> = .None
+    /// The first line of the question or the error.
+    @std.Json(omit_empty) pub detail: str = ""
+    /// The summary line.
+    pub summary: str = ""
+    /// The body.
+    pub body: str = ""
+    /// The page a click opens.
+    @std.Json(omit_empty) pub action: str = ""
+    /// The sink's id of the notification.
+    pub id: i64 = 0
+    /// The id it replaced; None for none.
+    @std.Json(omit_empty) pub replaced: Option<i64> = .None
+    /// The id it closed; None for none.
+    @std.Json(omit_empty) pub closed: Option<i64> = .None
+}
+
+/// n as the file sink writes it, with the id it shows under.
+fn record_of(n: Notification, id: u32) -> Record {
+    Record {
+        key: n.key.clone(), group: n.group.clone(), title: n.title.clone(), looprail: n.looprail.clone(),
+        run_id: n.run_id.clone(), run_dir: n.run_dir.clone(), started: n.started.clone(), step: n.step.clone(),
+        item: n.item, failed: n.failed.clone(), resume: n.resume.clone(), changes: n.changes,
+        count: if n.count != 0 { .Some(n.count) } else { .None }, detail: n.detail.clone(),
+        summary: n.summary(), body: n.body(), action: n.web_url.clone(), id: id.to_i64(),
+        replaced: if n.replaces != 0 { .Some(n.replaces.to_i64()) } else { .None },
+    }
+}
+
+/// Appends r to the file at path as a JSON line, and says whether it could.
+fn write_record(path: str, r: Record) -> Option<str> needs { std.os.Libc } {
+    let line = std.json.encode(r)
+    line.push("\n")
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND | std.os.O_CLOEXEC
+    let opened = try std.os.Libc.open(path, flags, 384u32)
+    match opened {
+        .Ok(raw) => {
+            let wrote = try std.os.write_raw_all(raw, std.bytes.of_str(line).view_of())
+            std.os.close_quiet(std.os.from_raw(raw))
+            match wrote {
+                .Ok(_) => .None,
+                .Err(e) => .Some("write $path: ${e.message()}"),
+            }
+        },
+        .Err(e) => .Some("open $path: ${e.message()}"),
+    }
+}
+
+/// What one Memory sink was asked, which the tests read.
+@derive(std.Eq)
+pub struct Memory {
+    /// The notifications it showed, in order, each with what it replaced.
+    pub sent: Vec<Notification> = []
+    /// The ids it closed, in order.
+    pub closed: Vec<u32> = []
+    /// How many sends it took, the failed ones too.
+    pub calls: u64 = 0
+}
+
+/// The keys of what m showed: a summary's with its count, and each with the
+/// id it replaced, as key=count@id.
+pub fn Memory.keys(m: Memory) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in m.sent {
+        let key = n.key.clone()
+        if n.count > 0 {
+            key.push("=${n.count}")
+        }
+        if n.replaces != 0 {
+            key.push("@${n.replaces}")
+        }
+        out.push(key)
+    }
+    out
+}
+
+/// One thing a Memory sink was asked.
+priv enum MemoryEvent {
+    Call { index: u64 },
+    Sent { index: u64, n: Notification },
+    Closed { index: u64, id: u32 },
+}
+
+/// What the notifier's tasks share: its log lines, what its Memory sinks
+/// were asked and the flag that releases a Memory sink that blocks. Go's
+/// share a log func and the fake sink's fields under a lock; a Blood
+/// struct that holds a lock cannot be shared with a task, so each is a
+/// queue its reader drains.
+pub struct Hub {
+    priv log: std.sync.Channel<str>
+    priv memory: std.sync.Channel<MemoryEvent>
+    priv release: std.sync.WaitFlag
+}
+
+/// A hub with no log lines.
+pub fn Hub.new() -> Hub {
+    Hub { log: std.sync.Channel.unbounded(), memory: std.sync.Channel.unbounded(), release: std.sync.WaitFlag.new() }
+}
+
+/// Frees the hub.
+pub fn Hub.close(move h: Hub) {
+    let Hub { log, memory, release } = h
+    std.sync.Channel.release(move log)
+    std.sync.Channel.release(move memory)
+    std.sync.WaitFlag.close(move release)
+}
+
+/// Writes one line to the log.
+fn Hub.write_log(h: Hub, line: str) {
+    let _ = h.log.try_send(line.clone()).is_ok()
+}
+
+/// Appends the log's lines since the last take to into.
+pub fn Hub.take_log(h: Hub, mut into: Vec<str>) {
+    loop {
+        match h.log.try_recv() {
+            .Ok(line) => into.push(line),
+            .Err(_) => break,
+        }
+    }
+}
+
+/// Adds what the Memory sinks were asked since the last take to into, by
+/// the sink's index among the Memory specs.
+pub fn Hub.take_memory(h: Hub, mut into: Vec<Memory>) {
+    loop {
+        match h.memory.try_recv() {
+            .Ok(e) => {
+                let index = match e {
+                    .Call(i) => i,
+                    .Sent { index, .. } => index,
+                    .Closed { index, .. } => index,
+                }
+                if into.len() <= index {
+                    into.reserve(index + 1 - into.len())
+                    while into.len() <= index {
+                        into.push(Memory {})
+                    }
+                }
+                match e {
+                    .Call(_) => into[index].calls += 1,
+                    .Sent { n, .. } => into[index].sent.push(n.clone()),
+                    .Closed { id, .. } => into[index].closed.push(id),
+                }
+            },
+            .Err(_) => break,
+        }
+    }
+}
+
+/// Releases every Memory sink that blocks, for good.
+pub fn Hub.release_all(h: Hub) {
+    h.release.notify_all()
+}
+
+/// The kind of an opened sink.
+@derive(Copy, std.Eq)
+enum SinkKind {
+    File,
+    Command,
+    Noop,
+    Memory,
+}
+
+/// A sink opened in its task, with what it keeps between calls: the file
+/// sink's path, the last id it gave, and the Memory sink's index, caps,
+/// block and error.
+struct Opened {
+    kind: SinkKind
+    path: str = ""
+    next: u32 = 0
+    index: u64 = 0
+    caps: Caps = Caps {}
+    block: bool = false
+    fail: str = ""
+}
+
+/// What the opened sink can do.
+fn Opened.can(o: Opened) -> Caps {
+    match o.kind {
+        .File => Caps { replace: true, close: true, actions: true },
+        .Command => Caps {},
+        .Noop => Caps {},
+        .Memory => o.caps,
+    }
+}

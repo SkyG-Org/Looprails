@@ -1,0 +1,71 @@
+namespace looprail.run.rundir
+
+/// Whether a signal to target of the run in dir answers want, with a reason
+/// that holds reason.
+priv fn signal_answers(dir: str, target: str, failure: bool, message: str, want: str, reason: str) -> bool needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let a = signal_stopped_run(dir, target, failure, message)
+    let ok = a.outcome == want && a.reason.contains(reason)
+    if !ok { let _ = dbg("signal to $target: ${a.outcome} ${a.reason}, want $want with $reason") }
+    ok
+}
+
+/// The raw JSON of the member key of the last run event of dir, "" for none.
+priv fn last_member(dir: str, key: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let got = try last_run_event(dir)
+    let .Ok(.Some(members)) = got else { return "" }
+    for m in members {
+        if m.key == key { return m.raw.clone() }
+    }
+    ""
+}
+
+// A signal to a run no process runs is kept only for a step that was
+// waiting on until.signal when the run stopped, the last one kept winning,
+// and refused with its reason for anything else, an ended run included.
+test "a signal to a stopped run is kept only for a step that was waiting" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let now = now_text()
+        let items = step_of("items", looprail.spec.KIND_WAIT, looprail.spec.RUNNING, 0)
+        items.items = [looprail.run.engine.ItemState { index: 0, status: looprail.spec.RUNNING }]
+        let st = State { looprail: "t", started: now.clone(), finished: .Some(now.clone()), end: END_CANCELLED, steps: [
+            step_of("build", looprail.spec.KIND_SHELL, looprail.spec.PASSED, 0),
+            step_of("q", looprail.spec.KIND_WAIT, looprail.spec.RUNNING, 0),
+            step_of("later", looprail.spec.KIND_WAIT, looprail.spec.PENDING, 0),
+            items,
+        ] }
+        assert write_record(dir, st)
+        signal_waiting(dir, "q")?
+        signal_waiting(dir, "items[0]")?
+        std.sys.write_text(looprail.gostd.join(dir, EVENTS_FILE), "{\"event\":\"run\",\"state\":\"done\",\"resume\":\"looprail runs resume t\"}\n{\"event\":\"done\",\"exit\":130,\"end\":\"cancelled\"}\n")?
+        assert signal_answers(dir, "q", true, "the device test failed", looprail.run.engine.SIGNAL_KEPT, "")
+        assert signal_answers(dir, "q", false, "batch 12 tested", looprail.run.engine.SIGNAL_REPLACED, "")
+        assert signal_answers(dir, "items[0]", false, "", looprail.run.engine.SIGNAL_KEPT, "")
+        // The events show each signal kept on the last run event, appended
+        // again, so a front that reads --std sees it.
+        assert last_member(dir, "resume") == "\"looprail runs resume t\""
+        assert last_member(dir, "signals") == "[{\"step\":\"items\",\"item\":0,\"kept\":{}},{\"step\":\"q\",\"kept\":{\"message\":\"batch 12 tested\"}}]"
+        // A signal kept that the events cannot show is still kept, and its
+        // sender is told so: never a plain kept that no reader of --std sees.
+        let broken = looprail.gostd.join(dir, events_name(2))
+        std.sys.Fs.make_dir_all(broken)?
+        assert signal_answers(dir, "items[0]", true, "", looprail.run.engine.SIGNAL_REPLACED, "the run's events do not show it")
+        std.sys.Fs.remove(broken)?
+        assert signal_answers(dir, "later", false, "", looprail.run.engine.SIGNAL_REFUSED, "step later was not waiting on until.signal when the run stopped")
+        assert signal_answers(dir, "items", false, "", looprail.run.engine.SIGNAL_REFUSED, "step items has for_each")
+        assert signal_answers(dir, "build", false, "", looprail.run.engine.SIGNAL_REFUSED, "step build is a shell step")
+        assert signal_answers(dir, "nope", false, "", looprail.run.engine.SIGNAL_REFUSED, "the run has no step nope")
+        assert signal_answers(dir, "q", false, "two\nlines", looprail.run.engine.SIGNAL_REFUSED, "one line")
+
+        let got = take_signal(dir, "q")?
+        assert got is .Some(sig) && !sig.fails() && sig.message == "batch 12 tested"
+        assert take_signal(dir, "q")?.is_none()
+
+        st.end = END_PASSED
+        assert write_record(dir, st)
+        assert signal_answers(dir, "q", false, "", looprail.run.engine.SIGNAL_REFUSED, "the run has ended")
+        assert take_signal(dir, "q")?.is_none()
+    }
+}

@@ -1,0 +1,115 @@
+namespace looprail.userconfig
+
+/// The key of the terminal's emoji.
+pub const KEY_EMOJI: str = "tui.emoji"
+/// The variable that outranks tui.emoji, 1 or 0.
+pub const ENV_EMOJI: str = "LOOPRAIL_EMOJI"
+
+/// The values tui.emoji takes, the first its default: auto draws emoji on
+/// a coloured terminal under a UTF-8 locale.
+pub fn emoji_modes() -> Vec<str> {
+    ["auto", "on", "off"]
+}
+
+/// tui.emoji as home's config file sets it, without the environment: auto
+/// when the file sets none, does not load or holds a value the key does
+/// not take.
+pub fn emoji_mode(home: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let loaded = try load(home)
+    let .Ok(f) = loaded else { return "auto" }
+    let .Some(v) = f.string(KEY_EMOJI) else { return "auto" }
+    if !emoji_modes().contains(v) {
+        return "auto"
+    }
+    v
+}
+
+/// The key of the run pages' mode, which their Theme dialog sets.
+pub const KEY_THEME_MODE: str = "web.theme_mode"
+/// The key of the run pages' style.
+pub const KEY_THEME_STYLE: str = "web.theme_style"
+/// The key of the colour vision the run pages move colours apart for.
+pub const KEY_COLOR_VISION: str = "web.color_vision"
+
+/// The modes, the first the default: auto follows the device.
+pub fn theme_modes() -> Vec<str> {
+    ["auto", "light", "dark"]
+}
+
+/// The styles, the pages' palettes, the first the default.
+pub fn theme_styles() -> Vec<str> {
+    ["autumn", "hearth", "oat", "ink-and-cream", "clay", "moss", "plum", "harbour", "tidewater", "kingfisher", "letterpress"]
+}
+
+/// The colour visions the kind and state colours are moved apart for, the
+/// first the default.
+pub fn color_visions() -> Vec<str> {
+    ["none", "protanopia", "deuteranopia", "tritanopia"]
+}
+
+/// The look of the run pages, as web.theme_mode, web.theme_style and
+/// web.color_vision keep it.
+@derive(Eq, std.Show)
+pub struct Theme {
+    /// web.theme_mode.
+    pub mode: str
+    /// web.theme_style.
+    pub style: str
+    /// web.color_vision.
+    pub vision: str
+}
+
+/// The look with no key set: auto, autumn and the standard colours.
+pub fn default_theme() -> Theme {
+    Theme { mode: theme_modes()[0].clone(), style: theme_styles()[0].clone(), vision: color_visions()[0].clone() }
+}
+
+/// Each key of the look with its value in t.
+priv fn Theme.pairs(t: Theme) -> Vec<(str, str)> {
+    [(KEY_THEME_MODE, t.mode.clone()), (KEY_THEME_STYLE, t.style.clone()), (KEY_COLOR_VISION, t.vision.clone())]
+}
+
+/// Says why t holds a value its key does not take.
+pub fn Theme.check(t: Theme) fails { Error } {
+    let s = schema()
+    for p in t.pairs() {
+        let .Some(key) = s.lookup(p.0) else { continue }
+        key.check(Value.Str(p.1.clone()))?
+    }
+}
+
+/// The look home's config file keeps, each key it does not set at its
+/// default. A file that does not load is an error; Go gives the default
+/// look beside it, which default_theme is.
+pub fn read_theme(home: str) -> Theme needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let t = default_theme()
+    let f = load(home)?
+    if f.value(KEY_THEME_MODE) is .Some(found) {
+        if found.value is .Str(s) { t.mode = s.clone() }
+    }
+    if f.value(KEY_THEME_STYLE) is .Some(found) {
+        if found.value is .Str(s) { t.style = s.clone() }
+    }
+    if f.value(KEY_COLOR_VISION) is .Some(found) {
+        if found.value is .Str(s) { t.vision = s.clone() }
+    }
+    t
+}
+
+/// Writes t to home's config file, under its lock, as update does: each
+/// key at its default is unset, so a file that holds none of them is not
+/// written. A value its key does not take writes nothing.
+pub fn save_theme(home: str, t: Theme) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    t.check()?
+    let defaults = default_theme().pairs()
+    let changes: Vec<Change> = []
+    let pairs = t.pairs()
+    for i in 0..pairs.len() {
+        if pairs[i].1 == defaults[i].1 {
+            changes.push(Change.Unset(pairs[i].0.clone()))
+        } else {
+            changes.push(Change.Set(pairs[i].0.clone(), Value.Str(pairs[i].1.clone())))
+        }
+    }
+    let _ = update(home, changes)?
+}

@@ -1,0 +1,99 @@
+namespace looprail.front.render
+
+/// The member key of the object v, or Null.
+fn member(v: looprail.spec.schema.Value, key: str) -> looprail.spec.schema.Value {
+    if v is .Object { fields } {
+        if fields.get_view(key) is .Some(x) {
+            return x.to_owned()
+        }
+    }
+    .Null
+}
+
+/// The string v holds, or "".
+fn string_of(v: looprail.spec.schema.Value) -> str {
+    if v is .Str { value } { value.clone() } else { "" }
+}
+
+/// The whole number v holds, or None.
+fn int_of(v: looprail.spec.schema.Value) -> Option<i64> {
+    match v {
+        .Int { value } => .Some(value),
+        .Number { text } => .Some(std.num.parse_i64(text) ?? 0),
+        .Float { value } => .Some(value.to_i64()),
+        _ => .None,
+    }
+}
+
+/// The JSON file at path, as Go's decoder reads it.
+fn read_json(path: str) -> looprail.spec.schema.Value needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    looprail.spec.schema.decode_json(text) ?? .Null
+}
+
+/// What is wrong with how json or value draws each case of the shared
+/// cases, or "".
+fn shared_cases_wrong(cases: looprail.spec.schema.Value) -> str {
+    let .List { items } = cases else { return "the cases are no list" }
+    if items.is_empty() {
+        return "no case"
+    }
+    for c in items {
+        let name = string_of(member(c, "name"))
+        let v = tree_of(member(c, "value"))
+        let want = string_of(member(c, "html"))
+        let component = member(c, "component")
+        let got = ""
+        if component is .Object { .. } {
+            let schema = member(component, "schema")
+            let o = ValueOpts { name: string_of(member(component, "name")), label: string_of(member(component, "label")) }
+            if schema is .Object { .. } {
+                o.schema = .Some(tree_of(schema))
+            }
+            got = value(v, o).into_str()
+        } else {
+            let opts = member(c, "opts")
+            let o = JSONOpts { id: string_of(member(opts, "id")), name: string_of(member(opts, "name")), open: int_of(member(opts, "open")), more: int_of(member(opts, "more")) }
+            if member(opts, "copy") is .Bool { value } {
+                o.no_copy = !value
+            }
+            got = json(v, o).into_str()
+        }
+        if got != want {
+            return "$name:\n got $got\nwant $want"
+        }
+    }
+    ""
+}
+
+// json and value draw each case of ../ts/common/json.cases.json as
+// looprail.json draws it, which json.test.js holds json.ts to.
+test "json follows the shared cases" {
+    provide { std.sys.Host } {
+        let cases = read_json("../looprail/internal/front/ts/common/json.cases.json")?
+        let wrong = shared_cases_wrong(cases)
+        std.test.assert_msg(wrong == "", wrong)
+    }
+}
+
+/// A value Go would hold in a struct, as Blood's encoder writes it.
+@derive(std.Json)
+priv struct GoStruct {
+    a: i64
+    b: str
+}
+
+// A value of a typed struct draws as its JSON does, as Go's JSON takes any
+// Go value; and parse_json gives back what is not JSON as it is.
+test "json takes any value" {
+    let text = std.json.encode(GoStruct { a: 1, b: "x" })
+    let fields = Map.new<str, looprail.spec.schema.Value>()
+    fields.insert("p", looprail.spec.schema.decode_json(text) ?? .Null)
+    let got = json(tree_of(.Object { fields }), JSONOpts {}).into_str()
+    let want = json(parse_json(r#"{"p":{"a":1,"b":"x"}}"#), JSONOpts {}).into_str()
+    std.test.assert_msg(got == want, "a struct draws $got, its JSON $want")
+    let raw = parse_json("not json")
+    assert raw.nodes.len() == 1 && raw.kind(0) == .Str && raw.nodes[0].text == "not json"
+    let far = parse_json("[1e999]")
+    assert far.kind(0) == .Str && far.nodes[0].text == "[1e999]"
+}

@@ -1,0 +1,672 @@
+/// The client side of one MCP session, as go-sdk's Client and
+/// ClientSession speak it.
+namespace looprail.agent.mcp
+
+/// A client's setup, as go-sdk's NewClient and Connect take it: info is
+/// the client's name and version, version the protocol version it asks for
+/// first, capabilities what it declares, roots with listChanged when .None,
+/// and the list_changed notifications it wants, which go-sdk asks for when
+/// a handler of them is set.
+pub struct ClientOptions {
+    pub info: Implementation = Implementation {}
+    pub version: str = VERSION_2026_07_28
+    pub capabilities: Option<ClientCapabilities> = .None
+    pub tools_changed: bool = false
+    pub prompts_changed: bool = false
+    pub resources_changed: bool = false
+}
+
+/// A failed call: text is what go-sdk's error says, wire the server's
+/// error when it sent one.
+@derive(std.Eq)
+pub struct McpError {
+    pub text: str
+    pub wire: Option<jsonrpc.RpcError> = .None
+}
+
+/// What the server sent that answers no call of the caller's.
+pub enum ClientEvent {
+    /// notifications/progress.
+    Progress { params: ProgressParams },
+    /// notifications/message.
+    Log { params: LogParams },
+    /// notifications/resources/updated.
+    Updated { params: UriParams },
+    /// A list_changed notification, of tools/list, prompts/list or
+    /// resources/list.
+    ListChanged { list: str },
+    /// Another notification.
+    Notification { method: str, params: Option<str> },
+    /// The answer to a call started with start.
+    Response { id: jsonrpc.Id, result: Result<str, McpError> },
+    /// Nothing came by the deadline.
+    Timeout,
+    /// The link's cancel descriptor became readable.
+    Woken,
+    /// The server is gone: why, as go-sdk's error words it.
+    Closed { why: str },
+}
+
+/// One MCP session with a server over a link. Its calls wait for their
+/// answer by a deadline on the link's clock; what the server sends
+/// meanwhile that answers none of them waits for next.
+pub linear struct Client {
+    priv link: Link
+    priv opts: ClientOptions
+    priv next_id: i64 = 1
+    priv init: Option<InitializeResult> = .None
+    /// What came during a call and waits for next, from events_head on: a
+    /// taken event moves the head, and the list drops what lies before it
+    /// once that is much, so taking each costs the same however many wait.
+    priv events: Vec<ClientEvent> = []
+    priv events_head: u64 = 0
+    /// The lists whose list_changed came while events was full.
+    priv late_changes: Vec<str> = []
+    /// Answers read while waiting for another, for start's calls.
+    priv answers: Vec<(jsonrpc.Id, Result<str, McpError>)> = []
+    /// The calls started with start whose answer is not handed out yet.
+    priv started: Vec<jsonrpc.Id> = []
+    /// Why the connection ended, "" while it is open.
+    priv ended: str = ""
+    /// The subscriptions/listen calls open: the one Connect opened for the
+    /// list_changed notifications, "" its URI, and one a URI each.
+    priv listens: Vec<(str, jsonrpc.Id)> = []
+}
+
+/// A client over link, not yet connected.
+pub fn Client.new(move link: Link, opts: ClientOptions) -> Client {
+    Client { link, opts: ClientOptions { info: opts.info.clone(), version: opts.version.clone(), capabilities: opts.capabilities.clone(), tools_changed: opts.tools_changed, prompts_changed: opts.prompts_changed, resources_changed: opts.resources_changed } }
+}
+
+/// Closes the session: each subscriptions/listen call is cancelled, then
+/// the link closed, as go-sdk's ClientSession.Close does.
+pub fn Client.close(move c: Client) needs { std.os.Libc, std.sys.Process } {
+    c.end_listens()
+    let Client { link, .. } = move c
+    link.close()
+}
+
+/// Cancels each subscriptions/listen call open, the first part of close.
+pub fn Client.end_listens(mut c: Client) needs { std.os.Libc, std.sys.Process } {
+    let ids = [l.1.clone() for l in c.listens]
+    c.listens.clear()
+    for id in ids {
+        c.send_cancel(id, "context canceled")
+    }
+}
+
+/// The lines sent to a simulated server.
+pub fn Client.sent(c: Client) -> Vec<str> {
+    c.link.sent()
+}
+
+/// Has a simulated server do e at the virtual time at.
+pub fn Client.at(mut c: Client, at: u64, move e: looprail.agent.rpc.SimEvent) {
+    c.link.at(at, e)
+}
+
+/// The link's clock.
+pub fn Client.now(c: Client) -> u64 needs { std.sys.Clock } {
+    c.link.now()
+}
+
+/// The sign-in an HTTP server asked for with the 401 or 403 that ended the
+/// session, .None when it asked for none.
+pub fn Client.sign_in(c: Client) -> Option<SignIn> {
+    c.link.sign_in()
+}
+
+/// What connect agreed with the server: its capabilities, instructions,
+/// version and name, .None before.
+pub fn Client.initialized(c: Client) -> Option<InitializeResult> {
+    c.init.clone()
+}
+
+/// Whether the session follows the 2026-07-28 protocol.
+pub fn Client.new_protocol(c: Client) -> bool {
+    match c.init {
+        .Some(r) => r.protocol_version >= VERSION_2026_07_28,
+        .None => false,
+    }
+}
+
+/// What the client declares at version, as go-sdk's capabilities: the
+/// options', or roots with listChanged.
+pub fn Client.capabilities(c: Client) -> ClientCapabilities {
+    match c.opts.capabilities {
+        .Some(x) => x.clone(),
+        .None => ClientCapabilities { roots: .Some(ListChanged { list_changed: .Some(true) }) },
+    }
+}
+
+/// The _meta of a request of the 2026-07-28 protocol at version, before
+/// what meta holds already, as go-sdk's injectRequestMeta.
+priv fn Client.request_meta(c: Client, version: str, meta: Option<std.json.Value>) -> std.json.Value {
+    let out = std.json.object()
+    let have: Vec<str> = []
+    if meta is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            have.push(keys[i].clone())
+            out.push(keys[i], values[i].clone())
+        }
+    }
+    if !have.contains(META_PROTOCOL_VERSION) {
+        out.push(META_PROTOCOL_VERSION, .Str { value: version.clone() })
+    }
+    if !have.contains(META_CLIENT_INFO) {
+        out.push(META_CLIENT_INFO, json_value(std.json.encode(c.opts.info)))
+    }
+    if !have.contains(META_CLIENT_CAPABILITIES) {
+        out.push(META_CLIENT_CAPABILITIES, json_value(std.json.encode(c.capabilities())))
+    }
+    out.finish()
+}
+
+/// raw JSON as a value, null for text that is none.
+priv fn json_value(raw: str) -> std.json.Value {
+    let got = try std.json.Value.parse(raw)
+    got.ok() ?? std.json.Value.Null
+}
+
+/// params, a JSON object, with meta as its _meta.
+priv fn with_meta(params: str, meta: std.json.Value) -> str {
+    let v = json_value(params)
+    let out = std.json.object()
+    out.push("_meta", meta)
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != "_meta" {
+                out.push(keys[i], values[i].clone())
+            }
+        }
+    }
+    out.finish().encode()
+}
+
+/// The _meta of params, a JSON object, if any.
+priv fn params_meta(params: str) -> Option<std.json.Value> {
+    let v = json_value(params)
+    let m = v.get_view("_meta")?
+    .Some(m.to_owned())
+}
+
+/// Connects to the server, as go-sdk's Connect: from 2026-07-28, with
+/// server/discover, and with initialize when the server does not take it.
+pub fn Client.connect(mut c: Client, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let version = c.opts.version.clone()
+    if version >= VERSION_2026_07_28 {
+        let tries: u64 = 0
+        while tries < 2 {
+            tries += 1
+            let got = try c.discover(version, deadline)
+            match move got {
+                .Ok(res) => {
+                    c.link.negotiated(res.protocol_version)
+                    c.init = .Some(res)
+                    c.listen_changes()
+                    return
+                },
+                .Err(e) => {
+                    let again = retry_version(e)
+                    match again {
+                        .Some(v) => version = v,
+                        .None => tries = 2,
+                    }
+                },
+            }
+        }
+        version = VERSION_2025_11_25
+    }
+    let params = "{\"clientInfo\":${std.json.encode(c.opts.info)},\"protocolVersion\":${quoted(version)},\"capabilities\":${std.json.encode(c.capabilities())}}"
+    let raw = c.call_raw("initialize", .Some(params), deadline)?
+    let got = try std.json.decode<InitializeResult>(raw)
+    let res = match move got {
+        .Ok(r) => r,
+        .Err(b) => fail McpError { text: "calling \"initialize\": ${b.format()}" },
+    }
+    if !supported_versions().contains(res.protocol_version) {
+        fail McpError { text: "unsupported protocol version: ${quoted(res.protocol_version)}" }
+    }
+    c.link.negotiated(res.protocol_version)
+    c.init = .Some(res)
+    c.notify("notifications/initialized", .Some("{}"))
+}
+
+/// The version to discover with again after the error e, as go-sdk tries
+/// once more: one both speak from 2026-07-28 that the server's error lists.
+priv fn retry_version(e: McpError) -> Option<str> {
+    let w = e.wire?
+    if w.code.to_i64() != CODE_UNSUPPORTED_PROTOCOL_VERSION {
+        return .None
+    }
+    let raw = w.data?
+    let got = try std.json.decode<UnsupportedVersionData>(raw)
+    let data = got.ok()?
+    for v in supported_versions() {
+        if data.supported.contains(v) {
+            return if v >= VERSION_2026_07_28 { .Some(v.clone()) } else { .None }
+        }
+    }
+    .None
+}
+
+/// What server/discover says at version, as go-sdk's discover reads it,
+/// or the error that sends the client to initialize.
+priv fn Client.discover(mut c: Client, version: str, deadline: u64) -> InitializeResult needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let params = "{\"_meta\":${c.request_meta(version, .None).encode()}}"
+    let raw = c.call_raw("server/discover", .Some(params), deadline)?
+    let got = try std.json.decode<DiscoverResult>(raw)
+    let res = match move got {
+        .Ok(r) => r,
+        .Err(b) => fail McpError { text: "calling \"server/discover\": ${b.format()}" },
+    }
+    let negotiated = if res.supported_versions.contains(version) {
+        version.clone()
+    } else {
+        let best = ""
+        for v in supported_versions() {
+            if best.is_empty() && res.supported_versions.contains(v) {
+                best = v.clone()
+            }
+        }
+        best
+    }
+    if negotiated.is_empty() || negotiated < VERSION_2026_07_28 {
+        fail McpError { text: "unsupported protocol version", wire: .Some(jsonrpc.RpcError.new(CODE_UNSUPPORTED_PROTOCOL_VERSION.to_i32(), "unsupported protocol version")) }
+    }
+    let info: Option<Implementation> = match res.meta {
+        .Some(m) => match m.get_view(META_SERVER_INFO) {
+            .Some(v) => (try std.json.decode<Implementation>(v.encode())).ok(),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    InitializeResult { capabilities: res.capabilities.clone(), instructions: res.instructions.clone(), protocol_version: negotiated, server_info: info }
+}
+
+/// Opens the subscriptions/listen call of the list_changed notifications
+/// the options want and the server sends, as go-sdk's Connect does.
+priv fn Client.listen_changes(mut c: Client) needs { std.os.Libc, std.sys.Process } {
+    let caps = match c.init { .Some(r) => r.capabilities.clone() ?? ServerCapabilities {}, .None => ServerCapabilities {} }
+    let want = NotificationSubscriptions {}
+    if c.opts.tools_changed && (match caps.tools { .Some(t) => t.list_changed ?? false, .None => false }) {
+        want.tools_list_changed = .Some(true)
+    }
+    if c.opts.prompts_changed && (match caps.prompts { .Some(t) => t.list_changed ?? false, .None => false }) {
+        want.prompts_list_changed = .Some(true)
+    }
+    if c.opts.resources_changed && (match caps.resources { .Some(t) => t.list_changed ?? false, .None => false }) {
+        want.resources_list_changed = .Some(true)
+    }
+    if want.tools_list_changed.is_none() && want.prompts_list_changed.is_none() && want.resources_list_changed.is_none() {
+        return
+    }
+    c.listen("", want)
+}
+
+/// Opens a subscriptions/listen call for want, uri "" or the one resource
+/// it subscribes to. As go-sdk's, it waits for nothing: the server's
+/// acknowledgement and its answer, when it ends the call, are read and
+/// dropped, and the call is cancelled when unsubscribe or close ends it.
+priv fn Client.listen(mut c: Client, uri: str, want: NotificationSubscriptions) needs { std.os.Libc, std.sys.Process } {
+    let params = std.json.encode(ListenParams { notifications: .Some(want.clone()) })
+    let id = c.start("subscriptions/listen", .Some(params))
+    c.started.retain { s => s != id }
+    c.listens.push((uri.clone(), id))
+}
+
+/// Starts a call of method with params, raw JSON, and gives its id: its
+/// answer comes from next as a Response. A call of the 2026-07-28 protocol
+/// carries the client in its _meta, but for ping and logging/setLevel.
+pub fn Client.start(mut c: Client, method: str, params: Option<str>) -> jsonrpc.Id needs { std.os.Libc, std.sys.Process } {
+    let id = jsonrpc.Id.Int { value: c.next_id }
+    c.next_id += 1
+    let sent: Option<str> = match c.with_session(method, params) {
+        .Some(p) => .Some(p),
+        .None => params.clone(),
+    }
+    c.started.push(id.clone())
+    if c.ended.is_empty() && !c.link.send(looprail.agent.rpc.request_line(id, method, sent)) {
+        c.ended = "EOF"
+    }
+    id
+}
+
+/// params with the session's _meta for method, when the session follows
+/// the 2026-07-28 protocol, or .None to send them as they are.
+priv fn Client.with_session(c: Client, method: str, params: Option<str>) -> Option<str> {
+    if !c.new_protocol() || method == "ping" || method == "logging/setLevel" || method == "server/discover" || method == "initialize" {
+        return .None
+    }
+    let version = match c.init { .Some(r) => r.protocol_version.clone(), .None => "" }
+    let raw = params ?? "{}"
+    .Some(with_meta(raw, c.request_meta(version, params_meta(raw))))
+}
+
+/// Sends a notification of method with params, raw JSON.
+pub fn Client.notify(mut c: Client, method: str, params: Option<str>) needs { std.os.Libc, std.sys.Process } {
+    if c.ended.is_empty() && !c.link.send(looprail.agent.rpc.notification_line(method, params)) {
+        c.ended = "EOF"
+    }
+}
+
+/// Cancels the call id, as go-sdk does once a call's context ends: with
+/// notifications/cancelled, reason saying why.
+pub fn Client.cancel(mut c: Client, id: jsonrpc.Id, reason: str) needs { std.os.Libc, std.sys.Process } {
+    c.send_cancel(id, reason)
+}
+
+priv fn Client.send_cancel(mut c: Client, id: jsonrpc.Id, reason: str) needs { std.os.Libc, std.sys.Process } {
+    c.notify("notifications/cancelled", .Some(std.json.encode(CancelledParams { reason: reason.clone(), request_id: id_value(id) })))
+}
+
+/// The next of what the server sent that answers no blocking call: a
+/// notification, or the answer to a call started with start.
+pub fn Client.next(mut c: Client, deadline: u64) -> ClientEvent needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if c.events_head < c.events.len() {
+        let got = try std.Vec.replace(mut c.events, c.events_head, ClientEvent.Timeout)
+        c.events_head += 1
+        if c.events_head == c.events.len() {
+            c.events.clear()
+            c.events_head = 0
+        } else if c.events_head > 1024 && c.events_head * 2 > c.events.len() {
+            c.events = c.events.slice(c.events_head, c.events.len())
+            c.events_head = 0
+        }
+        if got is .Ok(e) {
+            return e
+        }
+    }
+    if !c.late_changes.is_empty() {
+        let got = try c.late_changes.remove(0)
+        if got is .Ok(list) {
+            return .ListChanged { list }
+        }
+    }
+    if !c.answers.is_empty() {
+        let got = try c.answers.remove(0)
+        if got is .Ok((id, result)) {
+            return .Response { id, result }
+        }
+    }
+    c.read(deadline)
+}
+
+/// Reads the next message of the server's, answering its requests, and
+/// gives what it says, an answer to a call kept in answers.
+priv fn Client.read(mut c: Client, deadline: u64) -> ClientEvent needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    loop {
+        if !c.ended.is_empty() {
+            return .Closed { why: c.ended.clone() }
+        }
+        let got = c.link.recv(deadline)
+        let line = match got {
+            .Line { line } => line,
+            .Timeout => return .Timeout,
+            .Cancelled => return .Woken,
+            .Closed => {
+                c.ended = c.link.closed_why()
+                return .Closed { why: c.ended.clone() }
+            },
+        }
+        let .Some(msg) = looprail.agent.rpc.read_message(line) else {
+            c.ended = looprail.agent.rpc.refusal(line)
+            return .Closed { why: c.ended.clone() }
+        }
+        match move msg {
+            .Response { response } => {
+                let result: Result<str, McpError> = match response.outcome {
+                    .Result { raw } => .Ok(raw.clone()),
+                    .Error { error } => .Err(McpError { text: error.message.clone(), wire: .Some(error.clone()) }),
+                }
+                if c.started.contains(response.id) {
+                    c.started.retain { x => x != response.id }
+                    return .Response { id: response.id.clone(), result }
+                }
+            },
+            .Request { request } => {
+                if request.id == jsonrpc.Id.Null {
+                    if c.notified(request.method, request.params) is .Some(e) {
+                        return e
+                    }
+                } else {
+                    c.answer(request.id, request.method)
+                }
+            },
+            .Notification { notification } => {
+                if notification.method != "notifications/subscriptions/acknowledged" && c.notified(notification.method, notification.params) is .Some(e) {
+                    return e
+                }
+            },
+        }
+    }
+}
+
+/// Answers the server's call id of method, as go-sdk's client does with no
+/// handler of its own: ping, roots/list with no roots, and no other.
+priv fn Client.answer(mut c: Client, id: jsonrpc.Id, method: str) needs { std.os.Libc, std.sys.Process } {
+    let line = if method == "ping" {
+        looprail.agent.rpc.result_line(id, "{}")
+    } else if method == "roots/list" {
+        looprail.agent.rpc.result_line(id, "{\"roots\":[]}")
+    } else {
+        looprail.agent.rpc.error_line(id, method_not_found(method))
+    }
+    if c.ended.is_empty() && !c.link.send(line) {
+        c.ended = "EOF"
+    }
+}
+
+/// The event a notification of the server's gives.
+priv fn Client.notified(c: Client, method: str, params: Option<str>) -> Option<ClientEvent> {
+    let _ = c
+    let raw = params ?? "{}"
+    if method == "notifications/progress" {
+        let got = try std.json.decode<ProgressParams>(raw)
+        return match move got { .Ok(p) => .Some(.Progress { params: p }), .Err(_) => .None }
+    }
+    if method == "notifications/message" {
+        let got = try std.json.decode<LogParams>(raw)
+        return match move got { .Ok(p) => .Some(.Log { params: p }), .Err(_) => .None }
+    }
+    if method == "notifications/resources/updated" {
+        let got = try std.json.decode<UriParams>(raw)
+        return match move got { .Ok(p) => .Some(.Updated { params: p }), .Err(_) => .None }
+    }
+    if method == "notifications/tools/list_changed" {
+        return .Some(.ListChanged { list: "tools/list" })
+    }
+    if method == "notifications/prompts/list_changed" {
+        return .Some(.ListChanged { list: "prompts/list" })
+    }
+    if method == "notifications/resources/list_changed" {
+        return .Some(.ListChanged { list: "resources/list" })
+    }
+    .Some(.Notification { method: method.clone(), params: params.clone() })
+}
+
+/// Calls method with params, raw JSON, and waits for its answer by
+/// deadline: its result, raw JSON, or the error go-sdk's handleSend gives,
+/// `calling "<method>": <why>`. A call the deadline ends is cancelled.
+pub fn Client.call_raw(mut c: Client, method: str, params: Option<str>, deadline: u64) -> str needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    if !c.ended.is_empty() {
+        fail McpError { text: "connection closed: calling ${quoted(method)}: client is closing: ${c.ended}" }
+    }
+    let id = c.start(method, params)
+    loop {
+        let e = c.read(deadline)
+        match move e {
+            .Response { id: got, result } => {
+                if got != id {
+                    c.answers.push((got, result))
+                    continue
+                }
+                match move result {
+                    .Ok(raw) => return raw,
+                    .Err(err) => fail McpError { text: "calling ${quoted(method)}: ${err.text}", wire: err.wire.clone() },
+                }
+            },
+            .Timeout => {
+                c.send_cancel(id, "context deadline exceeded")
+                fail McpError { text: "context deadline exceeded" }
+            },
+            .Woken => {
+                c.send_cancel(id, "context canceled")
+                fail McpError { text: "context canceled" }
+            },
+            .Closed { why } => fail McpError { text: "calling ${quoted(method)}: $why" },
+            other => c.keep(other),
+        }
+    }
+}
+
+/// The most events that wait for next. A server that sends more during a
+/// call than the caller takes loses the rest, but for one list_changed of
+/// each list, so what it sends cannot grow the client without bound.
+pub const MAX_WAITING_EVENTS: u64 = 65536
+
+/// Keeps e for next, unless MAX_WAITING_EVENTS wait already: then a
+/// list_changed is kept once for each list, after the rest, and any other
+/// event is dropped.
+priv fn Client.keep(mut c: Client, move e: ClientEvent) {
+    if c.events.len() - c.events_head < MAX_WAITING_EVENTS {
+        c.events.push(e)
+        return
+    }
+    if e is .ListChanged { list } && !c.late_changes.contains(list) {
+        c.late_changes.push(list.clone())
+    }
+}
+
+/// result decoded as T, or the error of a result that does not decode.
+priv fn decoded<T: std.Json>(method: str, raw: str) -> T fails { McpError } {
+    let got = try std.json.decode<T>(raw)
+    match move got {
+        .Ok(x) => x,
+        .Err(b) => fail McpError { text: "calling ${quoted(method)}: ${b.format()}" },
+    }
+}
+
+/// Pings the server.
+pub fn Client.ping(mut c: Client, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let _ = c.call_raw("ping", .None, deadline)?
+}
+
+/// The params of a list's page after cursor: none for the first, as
+/// go-sdk sends a list called with no params, or {} on every page of the
+/// pages a call of all_tools or all_resources walks.
+priv fn list_params(cursor: str, walking: bool) -> Option<str> {
+    if cursor.is_empty() && !walking {
+        return .None
+    }
+    .Some(std.json.encode(ListParams { cursor: cursor.clone() }))
+}
+
+/// One page of the server's tools, after cursor, "" for the first.
+pub fn Client.list_tools(mut c: Client, cursor: str, deadline: u64) -> ListToolsResult needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let raw = c.call_raw("tools/list", list_params(cursor, false), deadline)?
+    decoded<ListToolsResult>("tools/list", raw)?
+}
+
+/// Every tool of the server's, page after page, as go-sdk's Tools.
+pub fn Client.all_tools(mut c: Client, deadline: u64) -> Vec<Tool> needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let out: Vec<Tool> = []
+    let cursor = ""
+    loop {
+        let raw = c.call_raw("tools/list", list_params(cursor, true), deadline)?
+        let page = decoded<ListToolsResult>("tools/list", raw)?
+        for t in page.tools {
+            out.push(t.clone())
+        }
+        if page.next_cursor.is_empty() {
+            return out
+        }
+        cursor = page.next_cursor.clone()
+    }
+}
+
+/// Calls a tool, as go-sdk's CallTool: a call with no arguments sends {}.
+pub fn Client.call_tool(mut c: Client, params: CallToolParams, deadline: u64) -> CallToolResult needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let sent = CallToolParams { meta: params.meta.clone(), name: params.name.clone(), arguments: .Some(params.arguments.clone() ?? empty_object()) }
+    let raw = c.call_raw("tools/call", .Some(std.json.encode(sent)), deadline)?
+    decoded<CallToolResult>("tools/call", raw)?
+}
+
+/// One page of the server's resources, after cursor.
+pub fn Client.list_resources(mut c: Client, cursor: str, deadline: u64) -> ListResourcesResult needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let raw = c.call_raw("resources/list", list_params(cursor, false), deadline)?
+    decoded<ListResourcesResult>("resources/list", raw)?
+}
+
+/// Every resource of the server's, page after page, as go-sdk's Resources.
+pub fn Client.all_resources(mut c: Client, deadline: u64) -> Vec<Resource> needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let out: Vec<Resource> = []
+    let cursor = ""
+    loop {
+        let raw = c.call_raw("resources/list", list_params(cursor, true), deadline)?
+        let page = decoded<ListResourcesResult>("resources/list", raw)?
+        for r in page.resources {
+            out.push(r.clone())
+        }
+        if page.next_cursor.is_empty() {
+            return out
+        }
+        cursor = page.next_cursor.clone()
+    }
+}
+
+/// One page of the server's resource templates, after cursor.
+pub fn Client.list_resource_templates(mut c: Client, cursor: str, deadline: u64) -> ListResourceTemplatesResult needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let raw = c.call_raw("resources/templates/list", list_params(cursor, false), deadline)?
+    decoded<ListResourceTemplatesResult>("resources/templates/list", raw)?
+}
+
+/// Reads the resource uri.
+pub fn Client.read_resource(mut c: Client, uri: str, deadline: u64) -> ReadResourceResult needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let raw = c.call_raw("resources/read", .Some(std.json.encode(UriParams { uri: uri.clone() })), deadline)?
+    decoded<ReadResourceResult>("resources/read", raw)?
+}
+
+/// Subscribes to the resource uri, as go-sdk's Subscribe: with
+/// resources/subscribe, or from 2026-07-28 with a subscriptions/listen call
+/// of its own, which it sends and waits for no answer to.
+pub fn Client.subscribe(mut c: Client, uri: str, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    if !c.new_protocol() {
+        let _ = c.call_raw("resources/subscribe", .Some(std.json.encode(UriParams { uri: uri.clone() })), deadline)?
+        return
+    }
+    if uri.is_empty() {
+        fail McpError { text: "Subscribe: missing URI" }
+    }
+    for l in c.listens {
+        if l.0 == uri {
+            return
+        }
+    }
+    c.listen(uri, NotificationSubscriptions { resource_subscriptions: [uri.clone()] })
+}
+
+/// Ends the subscription to the resource uri, as go-sdk's Unsubscribe:
+/// with resources/unsubscribe, or from 2026-07-28 by cancelling its
+/// subscriptions/listen call.
+pub fn Client.unsubscribe(mut c: Client, uri: str, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    if !c.new_protocol() {
+        let _ = c.call_raw("resources/unsubscribe", .Some(std.json.encode(UriParams { uri: uri.clone() })), deadline)?
+        return
+    }
+    if uri.is_empty() {
+        fail McpError { text: "Unsubscribe: missing URI" }
+    }
+    let at = c.listens.find_index { l => l.0 == uri }
+    if at is .Some(i) {
+        let got = try c.listens.remove(i)
+        if got is .Ok((_, id)) {
+            c.send_cancel(id, "context canceled")
+        }
+    }
+}
+
+/// Sets the lowest level of the log messages the server sends.
+pub fn Client.set_logging_level(mut c: Client, level: str, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } fails { McpError } {
+    let _ = c.call_raw("logging/setLevel", .Some(std.json.encode(SetLevelParams { level: level.clone() })), deadline)?
+}

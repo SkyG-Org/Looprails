@@ -1,0 +1,459 @@
+namespace looprail.front.term
+
+/// The codes the helpers paint with on an Out, each the one the output
+/// package opens its drawing with there, less its reset, so codes join as
+/// before: warn + bold. An Out that does not colour has none.
+@derive(std.Eq, std.Show)
+pub struct Inks {
+    /// Bold.
+    pub bold: str = ""
+    /// Secondary text: the palette's grey, or faint on sixteen colours.
+    pub dim: str = ""
+    /// What passed.
+    pub good: str = ""
+    /// A failure.
+    pub bad: str = ""
+    /// What waits on a person.
+    pub warn: str = ""
+    /// What runs, and what a person can type or pick.
+    pub active: str = ""
+    /// The operator's lines.
+    pub operator: str = ""
+}
+
+/// Stands for the text the output package draws, to split its drawing at.
+priv const MARK: str = "\u{0}"
+
+/// The part of drawn before MARK: the code the output package opens a
+/// drawing with, less the reset the vendored terminal package's encoder
+/// opens each SGR with, as \e[0;1m for Go's \e[1m. Codes join, as active
+/// and bold do for a running step: with the reset, the second would undo
+/// the first's colour. It is ours, as no library joins two styles' codes.
+priv fn opening(drawn: str) -> str {
+    let p: Option<std.text.Pair> = try std.text.split_once(drawn, MARK)
+    let code = if p is .Some(pair) { pair.before.clone() } else { drawn.clone() }
+    if code.starts_with("\u{1b}[0;") {
+        return "\u{1b}[${code["\u{1b}[0;".len()..].clone()}"
+    }
+    code
+}
+
+/// The part of drawn after MARK: the code the output package ends a
+/// drawing in colour with.
+priv fn closing(drawn: str) -> str {
+    let p: Option<std.text.Pair> = try std.text.split_once(drawn, MARK)
+    if p is .Some(pair) {
+        return pair.after.clone()
+    }
+    ""
+}
+
+/// The codes the output package draws with on o, in its palette, its
+/// profile and its background.
+pub fn inks_of(o: looprail.front.ui.Out) -> Inks {
+    if !o.color {
+        return Inks {}
+    }
+    Inks {
+        bold: opening(o.bold(MARK)),
+        dim: opening(o.faint(MARK)),
+        good: opening(o.paint(.Success, MARK)),
+        bad: opening(o.paint(.Failure, MARK)),
+        warn: opening(o.paint(.Attention, MARK)),
+        active: opening(o.paint(.Active, MARK)),
+        operator: opening(o.paint(.Operator, MARK)),
+    }
+}
+
+/// The code the output package ends a drawing in colour with.
+pub fn reset() -> str {
+    let on = looprail.front.ui.Out { color: true }
+    closing(on.bold(MARK))
+}
+
+/// Wraps text in an ANSI code, or leaves it as it is on an Out that does
+/// not colour: Go's Painter returns this as a function.
+@derive(Copy, std.Eq)
+pub struct Painter {
+    /// Says the Out colours.
+    pub color: bool = false
+}
+
+/// The painter of o, plain when o does not colour.
+pub fn painter(o: looprail.front.ui.Out) -> Painter {
+    Painter { color: o.color }
+}
+
+/// s wrapped in the ANSI code, or s as it is when the painter does not
+/// colour, the code is empty or s is.
+pub fn Painter.paint(p: Painter, code: str, s: str) -> str {
+    if !p.color || code == "" || s == "" {
+        return s.clone()
+    }
+    "$code$s${reset()}"
+}
+
+/// s cut to width characters, when width is above 0, ending in "...".
+fn fit(s: str, width: i64) -> str {
+    if width > 0 && std.text.char_count(s) > width.to_u64() {
+        let (out, _) = split_chars(s, std.num.max(width - 3, 0).to_u64())
+        out.push("...")
+        return out
+    }
+    s.clone()
+}
+
+/// The first n characters of s, all of it when it has fewer, and the rest.
+fn split_chars(s: str, n: u64) -> (str, str) {
+    let head = ""
+    let seen: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        if seen == n {
+            break
+        }
+        std.text.push_scalar(mut head, c)
+        at += std.text.decode_char(s, at).len
+        seen += 1
+    }
+    (head, s[at..].clone())
+}
+
+/// text broken into lines of at most width characters at spaces, when
+/// width is above 0, as Go's Wrap breaks it: a word longer than the width
+/// is cut.
+pub fn wrap(s: str, width: i64) -> Vec<str> {
+    if width <= 0 || std.text.char_count(s) <= width.to_u64() {
+        return [s.clone()]
+    }
+    let w = width.to_u64()
+    let lines: Vec<str> = []
+    let line = ""
+    for word in looprail.gostd.fields(s) {
+        if line == "" {
+            line = word.clone()
+        } else if std.text.char_count(line) + 1 + std.text.char_count(word) > w {
+            lines.push(line.clone())
+            line = word.clone()
+        } else {
+            line.push(" ")
+            line.push(word)
+        }
+        while std.text.char_count(line) > w {
+            let (head, rest) = split_chars(line, w)
+            lines.push(head)
+            line = rest
+        }
+    }
+    lines.push(line)
+    lines
+}
+
+/// The heads of the table's columns.
+priv fn columns() -> Vec<str> {
+    ["STATUS", "STEP", "ELAPSED", "MODEL", "TOKENS", "BRIEF", "INPUT", "OUTPUT"]
+}
+
+/// What shapes the table render_table draws.
+pub struct TableOpts {
+    /// How the table is drawn: its colours and its emoji. ui.Out {} is
+    /// plain.
+    pub out: looprail.front.ui.Out = looprail.front.ui.Out {}
+    /// Fits the table to a window of that many columns, by shortening the
+    /// input and output summaries and showing a brief by its file name, as a
+    /// link on a terminal that follows them; 0 fits it to none.
+    pub width: i64 = 0
+    /// The operator's latest note on each step, by its name, each shown on a
+    /// line under the step's row.
+    pub notes: Map<str, str> = Map.new<str, str>()
+    /// The operator's latest status update, shown on a line under the
+    /// table, or None for none.
+    pub status: Option<looprail.protocol.events.Operator> = .None
+    /// Says the run ended, so the status update shows no estimate.
+    pub ended: bool = false
+    /// The open waits of the wait steps waiting on their condition, by the
+    /// step's name: each shows as waiting for its description, not as
+    /// running.
+    pub waits: Map<str, looprail.front.model.Wait> = Map.new<str, looprail.front.model.Wait>()
+}
+
+/// The table of the steps: their elapsed time, the model that runs them,
+/// the tokens it spent, the brief, and a summary of each step's input and
+/// output.
+pub fn table(steps: Shown, now: std.time.Timestamp) -> str {
+    table_with(steps, now, TableOpts {})
+}
+
+/// table with the operator's latest note on each step, by its name, on a
+/// line under the step's row.
+pub fn table_notes(steps: Shown, notes: Map<str, str>, now: std.time.Timestamp) -> str {
+    table_with(steps, now, TableOpts { notes: notes.clone() })
+}
+
+/// The table render_table draws as text, each line ended.
+pub fn table_with(steps: Shown, now: std.time.Timestamp, o: TableOpts) -> str {
+    let lines = render_table(steps, now, o)
+    lines.push("")
+    std.text.join(lines, "\n")
+}
+
+/// The code of each step status in the table: running is the active colour,
+/// as on the screen.
+priv fn status_ink(k: Inks, status: str) -> str {
+    if status == looprail.front.model.PENDING || status == looprail.front.model.SKIPPED {
+        return k.dim.clone()
+    }
+    if status == looprail.front.model.RUNNING {
+        return "${k.active}${k.bold}"
+    }
+    if status == looprail.front.model.PASSED {
+        return k.good.clone()
+    }
+    if status == looprail.front.model.FAILED {
+        return "${k.bad}${k.bold}"
+    }
+    ""
+}
+
+/// One cell of a grid: its text, the ANSI code it is painted with, and a
+/// link it points to on a terminal that follows them.
+@derive(std.Eq)
+pub struct Cell {
+    /// Its text.
+    pub text: str = ""
+    /// The ANSI code it is painted with, "" for none.
+    pub code: str = ""
+    /// The link it points to, "" for none.
+    pub link: str = ""
+}
+
+/// The table as lines, fitted to a window when o.width is above 0, with the
+/// operator's latest status update on a line under it.
+pub fn render_table(steps: Shown, now: std.time.Timestamp, o: TableOpts) -> Vec<str> {
+    let clip_to: u64 = 50
+    loop {
+        let (lines, wide) = build_table(steps, now, o, clip_to)
+        if o.width == 0 || wide <= o.width || clip_to <= 10 {
+            if o.status is .Some(st) {
+                lines.push("  ${status_line(st, o.ended, now, std.num.max(o.width - 2, 0), painter(o.out), inks_of(o.out).operator)}")
+            }
+            return lines
+        }
+        clip_to -= 5
+    }
+}
+
+/// The time of an event's RFC 3339 text, None for none or one std cannot
+/// read.
+priv fn time_of(t: Option<str>) -> Option<std.time.Timestamp> {
+    let .Some(text) = t else { return .None }
+    looprail.front.model.time_of(text)
+}
+
+/// The table's lines, clipping each summary to clip_to characters and an
+/// ellipsis, and how many columns its widest line takes.
+priv fn build_table(steps: Shown, now: std.time.Timestamp, o: TableOpts, clip_to: u64) -> (Vec<str>, i64) {
+    let k = inks_of(o.out)
+    let emoji = o.out.emoji
+    let rows: Vec<Vec<Cell>> = []
+    let head: Vec<Cell> = []
+    for c in columns() {
+        head.push(Cell { text: c.clone(), code: k.bold.clone() })
+    }
+    rows.push(head)
+    let running = looprail.front.model.RUNNING
+    for at in steps.pick {
+        let s = steps.steps[at]
+        let brief = Cell { text: "-", code: k.dim.clone() }
+        if s.brief != "" {
+            brief = Cell { text: "file://${s.brief}", code: k.active.clone() }
+            if o.width > 0 {
+                brief = Cell { text: looprail.gostd.base_of(s.brief), code: k.active.clone(), link: "file://${s.brief}" }
+            }
+        }
+        let elapsed = Cell { text: looprail.text.elapsed(time_of(s.started), time_of(s.finished), now), code: k.dim.clone() }
+        if s.status == running {
+            elapsed.code = k.active.clone()
+        }
+        let output = Cell { text: dash(looprail.text.clip_hard(s.output, clip_to + 1)), code: k.dim.clone() }
+        if s.output != "" {
+            output.code = k.good.clone()
+        }
+        if s.status == running && s.waiting != "" {
+            output = Cell { text: looprail.text.clip_hard("waiting for ${s.waiting}", clip_to + 1), code: k.warn.clone() }
+        }
+        let tokens = Cell { text: looprail.protocol.events.tokens_text(s.tokens), code: k.dim.clone() }
+        if s.tokens is .Some(t) {
+            tokens.code = if (t.context ?? 0) > 0 { k.warn.clone() } else { k.active.clone() }
+        }
+        let status = Cell { text: "${mark(s.status, emoji)} ${s.status}", code: status_ink(k, s.status) }
+        if s.status == running {
+            if o.waits.get_view(s.name) is .Some(w) {
+                let waiting = looprail.front.model.WAITING
+                status = Cell { text: "${mark(waiting, emoji)} $waiting", code: k.active.clone() }
+                elapsed.code = k.dim.clone()
+                output = Cell { text: looprail.text.clip_hard("waiting for: ${w.description}", clip_to + 1), code: k.active.clone() }
+            }
+        }
+        let name = Cell { text: "${looprail.front.ui.kind_mark(s.kind, emoji)}${step_label(s)}" }
+        if s.status == running {
+            name.code = k.bold.clone()
+        } else if s.status == looprail.front.model.FAILED {
+            name.code = k.bad.clone()
+        } else if s.status == looprail.front.model.PENDING || s.status == looprail.front.model.SKIPPED {
+            name.code = k.dim.clone()
+        }
+        rows.push([
+            status, name, elapsed,
+            Cell { text: dash(s.model), code: k.operator.clone() }, tokens, brief,
+            Cell { text: dash(looprail.text.clip_hard(s.input, clip_to + 1)) }, output,
+        ])
+    }
+    let (lines, wide) = grid(rows, o.out)
+    if o.notes.is_empty() {
+        return (lines, wide)
+    }
+    // The first line is the head, and each next one a step's row.
+    let out: Vec<str> = [lines[0].clone()]
+    let p = painter(o.out)
+    for i in 0..steps.pick.len() {
+        out.push(lines[i + 1].clone())
+        if o.notes.get_view(steps.steps[steps.pick[i]].name) is .Some(note) {
+            if note != "" {
+                out.push(note_line(note, o.width, p, k))
+            }
+        }
+    }
+    (out, wide)
+}
+
+/// How many characters of a note show, as state.json keeps it.
+priv const NOTE_LIMIT: u64 = 300
+
+/// An operator's note on one line, cut to NOTE_LIMIT characters.
+priv fn note_text(s: str) -> str {
+    let t = std.text.join(looprail.gostd.fields(clean(s)), " ")
+    if std.text.char_count(t) <= NOTE_LIMIT {
+        return t
+    }
+    let (out, _) = split_chars(t, NOTE_LIMIT - 1)
+    out.push("…")
+    out
+}
+
+/// The operator's note on a step, as it shows under the step's row: marked
+/// as the operator's, and cut to width when width is above 0.
+priv fn note_line(note: str, width: i64, p: Painter, k: Inks) -> str {
+    p.paint(k.operator, fit("       operator: ${note_text(note)}", width))
+}
+
+/// A status update's estimate in words with its confidence and who made
+/// it: "about 12 to 20 min more (medium confidence, operator's own)",
+/// "finished" once the run ended, as ended says, or "unknown" with no
+/// estimate or one that ran out, as looprail.front.model.live_eta says.
+pub fn estimate(status: looprail.protocol.events.Operator, ended: bool, now: std.time.Timestamp) -> str {
+    let words = looprail.front.model.eta_words(status, ended, now)
+    if looprail.front.model.live_eta(status.eta, ended, now).is_none() || status.confidence == "" {
+        return words
+    }
+    let by = looprail.front.model.eta_source(status.eta)
+    if by != "" {
+        return "$words (${status.confidence} confidence, $by)"
+    }
+    "$words (${status.confidence} confidence)"
+}
+
+/// A status update on one line: its headline and its estimate, which is
+/// none once the run ended, as ended says.
+pub fn status_text(status: looprail.protocol.events.Operator, ended: bool, now: std.time.Timestamp) -> str {
+    if status.headline == "" {
+        return estimate(status, ended, now)
+    }
+    "${note_text(status.headline)} · ${estimate(status, ended, now)}"
+}
+
+/// The operator's status update as a line: marked as the operator's, in the
+/// operator's colour of ink, and cut to width when width is above 0.
+pub fn status_line(status: looprail.protocol.events.Operator, ended: bool, now: std.time.Timestamp, width: i64, p: Painter, ink: str) -> str {
+    p.paint(ink, fit("operator: ${status_text(status, ended, now)}", width))
+}
+
+/// rows laid out in columns two spaces apart, each line indented by two,
+/// drawn on o, and how many columns the widest takes. ui.Out {} is plain.
+/// Each cell's width is the columns a terminal gives it, as
+/// looprail.front.ui.width counts them: two for an emoji.
+pub fn grid(rows: Vec<Vec<Cell>>, o: looprail.front.ui.Out) -> (Vec<str>, i64) {
+    let p = painter(o)
+    let cols: u64 = 0
+    for r in rows {
+        cols = std.num.max(cols, r.len())
+    }
+    let widths: Vec<i64> = Vec.with_capacity<i64>(cols)
+    for _i in 0..cols {
+        widths.push(0)
+    }
+    for r in rows {
+        for i in 0..r.len() {
+            widths[i] = std.num.max(widths[i], looprail.front.ui.width(r[i].text))
+        }
+    }
+    let total: i64 = 0
+    for w in widths {
+        total += w + 2
+    }
+    let lines: Vec<str> = []
+    for r in rows {
+        let b = "  "
+        for i in 0..r.len() {
+            let cell = p.paint(r[i].code, r[i].text)
+            if r[i].link != "" && o.color {
+                cell = "\u{1b}]8;;${r[i].link}\u{1b}\\$cell\u{1b}]8;;\u{1b}\\"
+            }
+            b.push(cell)
+            if i + 1 < r.len() {
+                let pad = widths[i] - looprail.front.ui.width(r[i].text) + 2
+                for _j in 0..pad {
+                    b.push(" ")
+                }
+            }
+        }
+        lines.push(b)
+    }
+    (lines, std.num.max(total - 2, 0))
+}
+
+/// s, or "-" for empty.
+fn dash(s: str) -> str {
+    if s == "" {
+        return "-"
+    }
+    s.clone()
+}
+
+/// The steps one short line each: status, name, elapsed time and model, in
+/// plain text.
+pub fn compact(steps: Shown, now: std.time.Timestamp) -> str {
+    let rows: Vec<Vec<Cell>> = []
+    for at in steps.pick {
+        let s = steps.steps[at]
+        let row: Vec<Cell> = [
+            Cell { text: "${mark_of(s.status)} ${s.status}" },
+            Cell { text: step_label(s) },
+            Cell { text: looprail.text.elapsed(time_of(s.started), time_of(s.finished), now) },
+        ]
+        if s.model != "" {
+            row.push(Cell { text: s.model.clone() })
+        }
+        if s.status == looprail.front.model.RUNNING && s.waiting != "" {
+            row.push(Cell { text: "waiting for ${s.waiting}" })
+        }
+        rows.push(row)
+    }
+    let (lines, _) = grid(rows, looprail.front.ui.Out {})
+    let out: Vec<str> = []
+    for l in lines {
+        out.push(looprail.gostd.trim_right(l, " "))
+    }
+    std.text.join(out, "\n")
+}
+

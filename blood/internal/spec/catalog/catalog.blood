@@ -1,0 +1,570 @@
+/// Package catalog validates looprail files and lists the looprails of a
+/// project and of the home directory. looprail validate and list print what
+/// it finds, and so do the MCP tools. Where a looprail's logins stand it
+/// reads from the grants and records kept, and it never starts a harness.
+///
+/// A scope's looprails are the .toml and .json files of its looprails
+/// folder, .agents/looprails, in the order of their names' bytes: not those
+/// of its subfolders, and not a folder, nor a link that names one or names
+/// nothing. A link to a file is followed. A folder that does not exist is an
+/// empty scope; any other folder that cannot be read fails the listing, and
+/// a file that does not load is listed with its errors.
+///
+/// Where Blood differs from Go:
+///
+/// - Go's Listing.WriteText writes to an io.Writer: write_text gives the
+///   text. A function Go answers with an error beside its value fails with
+///   it, as list, find and files do: Go's callers drop the value then.
+/// - A file of a looprails folder, or one validate is given, that is no
+///   regular file, as a FIFO or a device, or holds more than spec's
+///   MAX_RUN_BYTES, fails to load with file-read, where Go's read waits on
+///   a FIFO and reads any size. name_of reads such a file not at all, and
+///   gives its file name.
+/// - The reason in the text of a file or folder that cannot be read is
+///   std's, as the spec writes it, and the JSON is std.json's, which
+///   escapes no < > or & and writes numbers as std does.
+/// - name_of reads a JSON file's text only when it is UTF-8, where Go's
+///   decoder takes any bytes. It takes a key that differs in case, as Go's
+///   decoders do; where a TOML file has two such keys, Go takes one at
+///   random, and Blood the one written exactly, else the first.
+/// - A file whose name is not UTF-8 is not listed, as std.sys.Fs.list
+///   leaves it out.
+/// - An input's default or schema that JSON cannot hold is null, where Go's
+///   listing writes no JSON at all.
+namespace looprail.spec.catalog
+
+/// The scope of the looprails of a project.
+pub const SCOPE_PROJECT: str = "project"
+/// The scope of the looprails of the home directory.
+pub const SCOPE_GLOBAL: str = "global"
+
+/// One load error as JSON: the same field and message the text output
+/// prints as "field: message", the rule it breaks and, for a run block
+/// whose looprail does not load, that looprail's own errors.
+@derive(std.Json, std.Eq)
+pub struct LoadError {
+    /// The field that is wrong.
+    pub field: str = ""
+    /// What is wrong with it.
+    pub message: str = ""
+    /// The id of the rule it breaks.
+    @std.Json(omit_empty) pub rule: str = ""
+    /// The looprail a looprail step names, when it does not load.
+    @std.Json(rename: "loop", omit_empty) pub looprail: str = ""
+    /// That looprail's own errors.
+    @std.Json(omit_empty) pub errors: Vec<LoadError> = []
+}
+
+/// A load error whose nested errors are still to be made, and those made.
+priv struct Pending {
+    todo: Vec<looprail.spec.FieldError> = []
+    done: Vec<LoadError> = []
+    head: looprail.spec.FieldError = looprail.spec.FieldError {}
+}
+
+/// errs as JSON, each with its nested errors. It walks with a stack of its
+/// own, as a chain of looprails may be as long as the files on disk.
+pub fn load_errors(errs: [looprail.spec.FieldError]) -> Vec<LoadError> {
+    let first = errs.to_vec()
+    first.reverse()
+    let stack: Vec<Pending> = [Pending { todo: first }]
+    loop {
+        let n = stack.len()
+        if stack[n - 1].todo.is_empty() {
+            let top = stack.pop() ?? Pending {}
+            if stack.is_empty() {
+                return top.done
+            }
+            let h = top.head
+            let made = LoadError { field: h.field.clone(), message: h.msg.clone(), rule: h.rule.clone(), looprail: h.looprail.clone(), errors: top.done }
+            stack[n - 2].done.push(made)
+            continue
+        }
+        let e = stack[n - 1].todo.pop() ?? looprail.spec.FieldError {}
+        let nested = std.mem.take(mut e.nested)
+        nested.reverse()
+        stack.push(Pending { todo: nested, head: e })
+    }
+}
+
+/// Loads the looprail at path and every looprail it runs, with run block
+/// paths relative to base, and fails with what is wrong.
+pub fn load_all(path: str, base: str) -> looprail.spec.File needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let files = looprail.spec.Files.new()
+    load_all_in(mut files, path, base)?
+}
+
+/// load_all reading through files, which a command shares across the
+/// looprails it loads together, so a file several of them run is read once.
+/// Files reads the file itself only when it is a regular file of at most
+/// spec's MAX_RUN_BYTES, as it does the looprails it runs, so a FIFO or a
+/// file too big breaks file-read at once.
+pub fn load_all_in(mut files: looprail.spec.Files, path: str, base: str) -> looprail.spec.File needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let f = files.load(path)?
+    files.load_runs(mut f, base)?
+    f
+}
+
+/// What looprail validate reports for one file.
+pub struct Validation {
+    /// The file.
+    pub file: str = ""
+    /// Whether it loads.
+    pub valid: bool = false
+    /// What is wrong, none when it loads.
+    pub errors: Vec<LoadError> = []
+    errs: Vec<looprail.spec.FieldError> = []
+}
+
+/// Validation as JSON.
+@derive(std.Json)
+priv struct ValidationJson {
+    file: str
+    valid: bool
+    errors: Vec<LoadError>
+}
+
+/// Loads the looprail at path and every looprail it runs, with run block
+/// paths relative to base.
+pub fn validate(path: str, base: str) -> Validation needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let (_, v) = load(path, base)
+    v
+}
+
+/// validate with the file it loaded, for a command that reports the same
+/// errors and then works on the looprail.
+pub fn load(path: str, base: str) -> (Option<looprail.spec.File>, Validation) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let files = looprail.spec.Files.new()
+    load_in(mut files, path, base)
+}
+
+/// load reading through files, as load_all_in does.
+pub fn load_in(mut files: looprail.spec.Files, path: str, base: str) -> (Option<looprail.spec.File>, Validation) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let loaded = try load_all_in(mut files, path, base)
+    match move loaded {
+        .Ok(f) => (.Some(f), Validation { file: path.clone(), valid: true }),
+        .Err(e) => (.None, Validation { file: path.clone(), valid: false, errors: load_errors(e.items), errs: e.items.clone() }),
+    }
+}
+
+/// The validation as JSON, indented by two spaces, with a newline.
+pub fn Validation.json(v: Validation) -> str {
+    pretty(ValidationJson { file: v.file.clone(), valid: v.valid, errors: v.errors.clone() })
+}
+
+/// The validation as looprail validate prints it.
+pub fn Validation.text(v: Validation) -> str {
+    if v.valid {
+        return "${v.file} is valid\n"
+    }
+    "${v.file} is not valid:\n${v.error_text()}\n"
+}
+
+/// The errors as text prints them, without the line naming the file.
+pub fn Validation.error_text(v: Validation) -> str {
+    looprail.spec.Errors { items: v.errs.clone() }.text()
+}
+
+/// v as std.json writes it, indented by two spaces, with a newline.
+priv fn pretty<T: std.Json>(v: T) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(v, std.json.PrettyOptions { indent: 2 }, mut out)
+    out.push_str("\n")
+    let .Ok(text) = try out.to_str() else { return "\n" }
+    text
+}
+
+/// One looprail file found by list. A file that does not load has no
+/// description or inputs, and carries its errors. Its name is still its
+/// name field when that can be read, or else its file name, so it keeps the
+/// name from a file of another scope.
+pub struct Listed {
+    /// Its name.
+    pub name: str = ""
+    /// What it does.
+    pub description: str = ""
+    /// SCOPE_PROJECT or SCOPE_GLOBAL.
+    pub scope: str = ""
+    /// Its path.
+    pub file: str = ""
+    /// Its static inputs, as the inputs event shows them.
+    pub inputs: Vec<looprail.protocol.events.Field> = []
+    /// Its steps.
+    pub steps: Vec<Step> = []
+    /// Whether another file has its name.
+    pub clash: bool = false
+    /// What is wrong with it, Some for a file that does not load.
+    pub errors: Option<Vec<LoadError>> = .None
+    /// LOGIN_NEEDED, LOGIN_MAY_NEED or LOGIN_SIGNED_IN for a looprail that
+    /// names a server with auth, or runs one that does, and servers those
+    /// servers; Listing.logins sets them (LRP-0046). It is LOGIN_NEEDED too
+    /// when the record of a harness of harnesses, those its agents run on,
+    /// says so.
+    pub login: str = ""
+    /// Its servers with auth.
+    pub servers: Vec<ServerLogin> = []
+    /// The harnesses its agents run on.
+    pub harnesses: Vec<HarnessLogin> = []
+    decls: Vec<looprail.spec.Input> = []
+    loaded: Option<looprail.spec.File> = .None
+}
+
+/// The static inputs of a listed looprail that loads, as its file
+/// declares them.
+pub fn Listed.decls(l: Listed) -> Vec<looprail.spec.Input> {
+    l.decls.clone()
+}
+
+/// One step or looprail step of a listed looprail. A looprail step has
+/// kind looprail and no description.
+@derive(std.Json, std.Eq)
+pub struct Step {
+    /// Its name.
+    pub name: str = ""
+    /// Its kind.
+    pub kind: str = ""
+    /// What it does.
+    @std.Json(omit_empty) pub description: str = ""
+}
+
+/// The steps of f.
+priv fn steps_of(f: looprail.spec.File) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for s in f.steps {
+        out.push(Step { name: s.name.clone(), kind: s.kind.clone(), description: s.description.clone() })
+    }
+    out
+}
+
+/// A name more than one file has, and those files.
+@derive(std.Json, std.Eq)
+pub struct Clash {
+    /// The name.
+    pub name: str = ""
+    /// The files, in the order list found them.
+    pub files: Vec<str> = []
+}
+
+/// The looprails list found, and the names that clash.
+pub struct Listing {
+    /// The looprails, the project's first.
+    pub looprails: Vec<Listed> = []
+    /// The names more than one file has.
+    pub clashes: Vec<Clash> = []
+}
+
+/// Listed as JSON.
+@derive(std.Json)
+priv struct ListedJson {
+    @std.Json(omit_empty) name: str
+    @std.Json(omit_empty) description: str
+    scope: str
+    file: str
+    @std.Json(omit_empty) inputs: Vec<looprail.protocol.events.Field>
+    @std.Json(omit_empty) steps: Vec<Step>
+    @std.Json(omit_empty) clash: Option<bool>
+    @std.Json(omit_empty) errors: Vec<LoadError>
+    @std.Json(omit_empty) login: str
+    @std.Json(omit_empty) servers: Vec<ServerLogin>
+    @std.Json(omit_empty) harnesses: Vec<HarnessLogin>
+}
+
+/// Listing as JSON.
+@derive(std.Json)
+priv struct ListingJson {
+    @std.Json(rename: "loops") looprails: Vec<ListedJson>
+    clashes: Vec<Clash>
+}
+
+/// The looprails folder of a scope's directory.
+pub fn looprails_dir(dir: str) -> str {
+    looprail.gostd.join(looprail.gostd.join(dir, ".agents"), "looprails")
+}
+
+/// Why a folder could not be listed, as Go's error says it.
+@derive(std.Eq)
+pub struct DirError {
+    /// The text.
+    pub text: str
+    /// Whether the folder does not exist, Go's fs.ErrNotExist.
+    pub missing: bool = false
+}
+
+/// The failure of listing dir with e, as the spec says a failed open: std's
+/// reason, where Go's os.ReadDir writes the C library's in lower case.
+priv fn dir_error(dir: str, e: std.sys.IoError) -> DirError {
+    DirError { text: looprail.spec.io_text("open", dir, e), missing: e.kind is .NotFound }
+}
+
+/// The looprail files in dir, the .toml and .json files in any case, and
+/// not those of its subfolders, in the order of their names' bytes.
+pub fn files(dir: str) -> Vec<str> needs { std.sys.Fs } fails { DirError } {
+    let listed = try std.sys.Fs.list(dir)
+    let entries = match move listed {
+        .Ok(x) => x,
+        .Err(e) => fail dir_error(dir, e),
+    }
+    let names: Vec<str> = []
+    for e in entries {
+        names.push(e.name.clone())
+    }
+    names.sort()
+    let out: Vec<str> = []
+    for name in names {
+        let ext = std.text.lower(looprail.gostd.ext(name))
+        if ext != ".toml" && ext != ".json" {
+            continue
+        }
+        let path = looprail.gostd.join(dir, name)
+        let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+        let .Ok(s) = st else { continue }
+        if s.kind is .Dir {
+            continue
+        }
+        out.push(path)
+    }
+    out
+}
+
+/// The looprail files in dir, a scope's looprails folder, each loaded. A
+/// folder that does not exist is an empty scope.
+priv fn scan(dir: str, scope: str, base: str) -> Vec<Listed> needs { std.sys.Fs, looprail.scriptworker.Check } fails { DirError } {
+    let found = try files(dir)
+    let paths = match move found {
+        .Ok(x) => x,
+        .Err(e) => {
+            if e.missing {
+                return []
+            }
+            fail e
+        }
+    }
+    let out: Vec<Listed> = []
+    let fs = looprail.spec.Files.new()
+    for path in paths {
+        let l = Listed { scope: scope.clone(), file: path.clone() }
+        let loaded = try load_all_in(mut fs, path, base)
+        match move loaded {
+            .Ok(f) => {
+                l.name = f.name.clone()
+                l.description = f.description.clone()
+                l.inputs = fields_of(f.static)
+                l.steps = steps_of(f)
+                l.decls = f.static.clone()
+                l.loaded = .Some(f)
+            }
+            .Err(e) => {
+                l.name = name_of(path)
+                l.errors = .Some(load_errors(e.items))
+            }
+        }
+        out.push(l)
+    }
+    out
+}
+
+/// The looprails of the project in dir and the global ones in home, or only
+/// the global ones. A name more than one file has is a clash.
+pub fn list(dir: str, home: str, global: bool) -> Listing needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { DirError } {
+    let places: Vec<Place> = []
+    let project = abs_or_empty(looprails_dir(dir))
+    let global_dir = abs_or_empty(looprails_dir(home))
+    if !global && project != global_dir {
+        places.push(Place { scope: SCOPE_PROJECT, dir: looprails_dir(dir) })
+    }
+    places.push(Place { scope: SCOPE_GLOBAL, dir: looprails_dir(home) })
+    let res = Listing {}
+    for p in places {
+        res.looprails.append_move(scan(p.dir, p.scope, dir)?)
+    }
+    // Each name's files, in the order the names were first found, and where
+    // each name is among them: one lookup per file, so a name that many
+    // files share costs no more than many names.
+    let at: Map<str, u64> = Map.new()
+    let named: Vec<Clash> = []
+    for l in res.looprails {
+        if l.name == "" {
+            continue
+        }
+        let i = at.lookup(l.name) ?? named.len()
+        if i == named.len() {
+            at.insert(l.name.clone(), i)
+            named.push(Clash { name: l.name.clone() })
+        }
+        named[i].files.push(l.file.clone())
+    }
+    for l in mut res.looprails {
+        let .Some(i) = at.lookup(l.name) else { continue }
+        l.clash = named[i].files.len() > 1
+    }
+    for c in move named {
+        if c.files.len() > 1 {
+            res.clashes.push(c)
+        }
+    }
+    res
+}
+
+/// One looprail file a bare name stands for, and the scope it is in.
+@derive(std.Eq)
+pub struct Match {
+    /// SCOPE_PROJECT or SCOPE_GLOBAL.
+    pub scope: str = ""
+    /// The file.
+    pub file: str = ""
+}
+
+/// path made absolute as Go's filepath.Abs makes it, or "" when the working
+/// folder cannot be found, as Go's callers here drop its error.
+priv fn abs_or_empty(path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let made = try looprail.gostd.abs(path)
+    match move made {
+        .Ok(x) => x,
+        .Err(_) => "",
+    }
+}
+
+/// The looprail files of the project in dir and of the home that a bare
+/// name stands for: files whose name without .toml or .json is name, or
+/// whose name field is. Files that do not load still match, so run can
+/// report why.
+pub fn find(name: str, dir: str, home: str) -> Vec<Match> needs { std.sys.Fs, std.sys.Env } fails { DirError } {
+    let out: Vec<Match> = []
+    let seen: Set<str> = Set.new()
+    for p in places(dir, home) {
+        let found = try files(p.dir)
+        let paths = match move found {
+            .Ok(x) => x,
+            .Err(e) => {
+                if e.missing {
+                    continue
+                }
+                fail e
+            }
+        }
+        for path in paths {
+            if (stem(path) != name && name_of(path) != name) || seen.contains(path) {
+                continue
+            }
+            let _ = seen.insert(path.clone())
+            out.push(Match { scope: p.scope.clone(), file: path.clone() })
+        }
+    }
+    out
+}
+
+/// A folder a bare name is looked up in, and its scope.
+@derive(std.Eq)
+pub struct Place {
+    /// SCOPE_PROJECT or SCOPE_GLOBAL.
+    pub scope: str = ""
+    /// The folder.
+    pub dir: str = ""
+}
+
+/// The folders find looks a bare name up in, in order: the looprails folder
+/// of the project in dir, then the home's, left out when it is the
+/// project's.
+pub fn places(dir: str, home: str) -> Vec<Place> needs { std.sys.Fs, std.sys.Env } {
+    let project = Place { scope: SCOPE_PROJECT, dir: looprails_dir(dir) }
+    let global = Place { scope: SCOPE_GLOBAL, dir: looprails_dir(home) }
+    if abs_or_empty(project.dir) == abs_or_empty(global.dir) {
+        return [project]
+    }
+    [project, global]
+}
+
+/// The listing as JSON, indented by two spaces, with a newline.
+pub fn Listing.json(res: Listing) -> str {
+    let loops: Vec<ListedJson> = []
+    for l in res.looprails {
+        loops.push(ListedJson {
+            name: l.name.clone(), description: l.description.clone(), scope: l.scope.clone(), file: l.file.clone(),
+            inputs: l.inputs.clone(), steps: l.steps.clone(), clash: if l.clash { .Some(true) } else { .None },
+            errors: l.errors.clone() ?? [], login: l.login.clone(), servers: l.servers.clone(), harnesses: l.harnesses.clone(),
+        })
+    }
+    pretty(ListingJson { looprails: loops, clashes: res.clashes.clone() })
+}
+
+/// The listing as looprail list prints it.
+pub fn Listing.write_text(res: Listing) -> str {
+    if res.looprails.is_empty() {
+        return "no looprails found\n"
+    }
+    let out = ""
+    for l in res.looprails {
+        if l.errors is .Some(errs) {
+            out.push("${l.file} (${l.scope}) is not valid:\n")
+            for line in error_lines(errs) {
+                out.push("  $line\n")
+            }
+            continue
+        }
+        out.push("${l.name} (${l.scope}) ${l.file}\n")
+        if l.description != "" {
+            out.push("  ${l.description}\n")
+        }
+        for d in l.decls {
+            out.push("  input ${d.name}: ${describe_input(d)}\n")
+            if d.decl.description != "" {
+                out.push("    ${d.decl.description}\n")
+            }
+        }
+        for s in l.steps {
+            out.push("  step ${s.name} (${s.kind})\n")
+            if s.description != "" {
+                out.push("    ${s.description}\n")
+            }
+        }
+    }
+    for c in res.clashes {
+        out.push("clash: ${c.name} is the name of ${std.text.join(c.files, " and ")}\n")
+    }
+    out
+}
+
+/// The lines of errs: each as "field: message", split at its newlines.
+priv fn error_lines(errs: [LoadError]) -> Vec<str> {
+    let lines: Vec<str> = []
+    for e in errs {
+        let text = if e.field != "" { "${e.field}: ${e.message}" } else { e.message.clone() }
+        for line in text.split("\n") {
+            lines.push(line.clone())
+        }
+    }
+    lines
+}
+
+/// An input's schema, and whether it is required or its default, as list
+/// prints it.
+pub fn describe_input(d: looprail.spec.Input) -> str {
+    let described = if d.decl.schema is .Some(s) { s.describe() } else { looprail.spec.empty_schema().describe() }
+    let .Some(given) = d.decl.default else { return "$described, required" }
+    "$described, default ${looprail.spec.schema.sprint(looprail.spec.to_schema(given))}"
+}
+
+/// The file name of path without its extension.
+priv fn stem(path: str) -> str {
+    let base = looprail.gostd.base_of(path)
+    let ext = looprail.gostd.ext(path)
+    if ext == "" || !base.ends_with(ext) {
+        return base
+    }
+    let cut: view str = base[..base.len() - ext.len()]
+    cut.to_owned()
+}
+
+/// The name of a looprail file read cheaply, without loading or checking
+/// it: its [metadata] name, or its file name when that cannot be read.
+pub fn name_of(path: str) -> str needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded(path, looprail.spec.MAX_RUN_BYTES)
+    let name = match move read {
+        .Ok(b) => if is_json(path) { json_name(b.view_of()) } else { toml_name(b.view_of()) },
+        .Err(_) => "",
+    }
+    if looprail.gostd.trim_space(name) != "" {
+        return name
+    }
+    stem(path)
+}

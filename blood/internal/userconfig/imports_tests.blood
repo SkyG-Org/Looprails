@@ -1,0 +1,68 @@
+namespace looprail.userconfig
+
+/// The folder of this package's sources, from the workspace's folder,
+/// where looprail-dev runs blood, or the package's own.
+priv fn userconfig_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/userconfig/schema.blood") ?? false { "internal/userconfig" } else { "." }
+}
+
+/// Whether b continues a name: a letter, a digit, _ or the dot before a
+/// field.
+priv fn word_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 46
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": notify, spec, spec.migrate, feature and fsx, as Go's userconfig
+/// imports, and gostd, which stands with std, as Go imports its standard
+/// library freely.
+priv fn userconfig_other(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        at = found + 1
+        if found > 0 && word_byte(line.byte(found - 1)) {
+            continue
+        }
+        let rest: view str = line[found..]
+        let ok = false
+        for p in ["looprail.userconfig", "looprail.notify", "looprail.spec", "looprail.feature", "looprail.fsx", "looprail.gostd"] {
+            if rest.starts_with("$p.") || rest.starts_with("$p ") {
+                ok = true
+            }
+        }
+        // Only these of spec: its kind limits, and its editor, spec.migrate.
+        if rest.starts_with("looprail.spec.") && !rest.starts_with("looprail.spec.migrate.") && !rest.starts_with("looprail.spec.default_kind_limits") && !rest.starts_with("looprail.spec.kind_limit_keys") && !rest.starts_with("looprail.spec.KIND_LIMIT_") {
+            ok = false
+        }
+        if !ok {
+            return rest.to_owned()
+        }
+    }
+    ""
+}
+
+test "it uses only the looprail packages Go's userconfig imports" {
+    assert userconfig_other("looprail.notify.parse_list(x)") == ""
+    assert userconfig_other("looprail.text.trim_space(x)") != ""
+    assert userconfig_other("looprail.spec.load(x)") != ""
+    assert userconfig_other("looprail.spec.trim_space(x)") != ""
+    assert userconfig_other("looprail.spec.migrate.parse(x)") == ""
+    assert userconfig_other("looprail.spec.migrated(x)") != ""
+    assert userconfig_other("looprail.gostd.trim_space(x)") == ""
+    provide { std.sys.Host } {
+        let dir = userconfig_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert userconfig_other(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

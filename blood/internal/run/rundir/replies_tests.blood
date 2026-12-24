@@ -1,0 +1,377 @@
+namespace looprail.run.rundir
+
+// The replies, as stream_test.go holds them.
+
+/// The text of the replies of dir, "" when there are none.
+priv fn replies_of(dir: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(looprail.gostd.join(dir, REPLIES_FILE)) ?? ""
+}
+
+/// Appends reply to the run in dir as mode test, and says whether it was
+/// taken.
+priv fn took(dir: str, reply: str) -> bool
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks } {
+    (try append_reply(dir, "test", reply)).is_ok()
+}
+
+/// One line of the replies the appenders wrote.
+@derive(std.Json)
+priv struct Appended {
+    n: i64 = 0
+    from: From = From {}
+}
+
+/// The PIDs of two holdrun processes that each appended their replies to
+/// the run in dir and exited 0, none when one failed.
+priv fn appenders(dir: str) -> Vec<i64> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    let bin = holdrun()?
+    let a_cmd = std.sys.command(bin)
+    std.sys.arg(mut a_cmd, "append")
+    std.sys.arg(mut a_cmd, dir)
+    let b_cmd = std.sys.command(bin)
+    std.sys.arg(mut b_cmd, "append")
+    std.sys.arg(mut b_cmd, dir)
+    let a = std.sys.spawn_io(a_cmd, std.sys.SpawnOptions.piped())?
+    let pa = a.pid().to_i64()
+    let spawned = try std.sys.spawn_io(b_cmd, std.sys.SpawnOptions.piped())
+    let b = match move spawned {
+        .Ok(c) => c,
+        .Err(e) => {
+            let _ = (try a.close_exit()).is_ok()
+            fail e
+        },
+    }
+    let pb = b.pid().to_i64()
+    let a_exit = try a.close_exit()
+    let b_exit = b.close_exit()?
+    let zero = std.sys.Exit.Code { code: 0 }
+    if a_exit is .Ok(x) && x == zero && b_exit == zero { return [pa, pb] }
+    []
+}
+
+// Two processes that each append 200 replies of 16 KiB never interleave a
+// line, and each process's replies stay in its order.
+@timeout(secs: 900)
+test "appended replies never interleave" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let ran = try appenders(dir)
+        lock.close()
+        let pids = match move ran {
+            .Ok(p) => p,
+            .Err(_) => [],
+        }
+        assert pids.len() == 2
+        let next = Map.new<i64, i64>()
+        for p in pids { next.insert(p, 0) }
+        let text = replies_of(dir)
+        let lines = text[0..text.len() - 1].clone().split("\n")
+        for line in lines {
+            let r = std.json.decode<Appended>(line)?
+            let want = next.get_cloned(r.from.pid) ?? -1
+            assert want == r.n && r.from.mode == "test"
+            next.insert(r.from.pid, want + 1)
+        }
+        for p in pids {
+            assert next.get_cloned(p) == .Some(looprail.run.rundir.holdrun.APPENDED)
+        }
+    }
+}
+
+test "append reply needs a runner" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let alone = took(dir, "{\"answer\":\"1-1\"}")
+        let written = exists(looprail.gostd.join(dir, REPLIES_FILE))
+        let lock = hold_run_lock(dir)
+        let bad: Vec<bool> = []
+        for reply in ["[]", "null", "{\"a\":1} {\"b\":2}", "{\"from\":{}}"] {
+            bad.push(took(dir, reply))
+        }
+        let web = (try append_reply(dir, "web", "{\n}")).is_ok()
+        lock.close()
+        assert !alone && !written
+        assert bad == [false, false, false, false] && web
+        assert replies_of(dir) == "{\"from\":{\"pid\":${std.sys.FsSys.getpid()},\"mode\":\"web\"}}\n"
+    }
+}
+
+// A FIFO or a folder in place of the replies is refused at once: the open
+// of a FIFO waits for no reader, where Go's waits for one.
+test "a fifo or a folder in place of the replies is refused at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let path = looprail.gostd.join(dir, REPLIES_FILE)
+        let lock = hold_run_lock(dir)
+        let cmd = std.sys.command("mkfifo")
+        std.sys.arg(mut cmd, path)
+        let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        let fifo = try append_reply(dir, "test", "{\"answer\":\"1-1\"}")
+        let fifo_text = match move fifo {
+            .Ok(_) => "taken",
+            .Err(e) => e.message,
+        }
+        let removed = (try std.sys.Fs.remove(path)).is_ok() && (try std.sys.Fs.create_dir(path)).is_ok()
+        let folder = try append_reply(dir, "test", "{\"answer\":\"1-1\"}")
+        let folder_text = match move folder {
+            .Ok(_) => "taken",
+            .Err(e) => e.message,
+        }
+        lock.close()
+        assert made.is_some() && removed
+        assert fifo_text == "$path: not a regular file"
+        assert folder_text.starts_with("open $path: ") && folder_text.contains("directory")
+    }
+}
+
+test "replies follower skips what was there" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let got = followed(dir)
+        lock.close()
+        let from = ",\"from\":{\"pid\":${std.sys.FsSys.getpid()},\"mode\":\"test\"}}"
+        assert got == ["{\"id\":\"a\"$from", "{\"id\":\"c\"$from", "none", "{\"id\":\"d\"$from"]
+    }
+}
+
+/// What two followers of dir take: the first, started before any reply, the
+/// first of two replies; the second, started after them, the reply after
+/// it started, then none once every reply is taken, then the next. Each is
+/// "error" when it failed.
+priv fn followed(dir: str) -> Vec<str>
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks } {
+    let out: Vec<str> = []
+    let opened = try follow_replies(dir)
+    let .Ok(fresh) = opened else { return ["error"] }
+    let appended = took(dir, "{\"id\":\"a\"}") && took(dir, "{\"id\":\"b\"}")
+    out.push(if appended { fresh.wait_next() ?? "error" } else { "error" })
+    fresh.close()
+    let opened2 = try follow_replies(dir)
+    let .Ok(f) = opened2 else { return ["error"] }
+    out.push(if took(dir, "{\"id\":\"c\"}") { f.wait_next() ?? "error" } else { "error" })
+    // Once every reply is taken the follower waits: a look finds none.
+    let look: Option<Option<str>> = try f.next()
+    out.push(match look {
+        .Some(.None) => "none",
+        _ => "error",
+    })
+    out.push(if took(dir, "{\"id\":\"d\"}") { f.wait_next() ?? "error" } else { "error" })
+    f.close()
+    out
+}
+
+// A cancelled scope ends the follower's wait, as Go's done context does.
+test "a cancel ends the wait for the next reply" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let started = std.sync.Channel.new<bool>(1)
+        let cancelled = std.sync.Atomic.new(false)
+        let began = scope {
+            let t = fork { wait_reply_for_cancel(dir, started, cancelled) }
+            let got: Option<bool> = try started.recv()
+            std.tasks.Task.cancel(move t)
+            got ?? false
+        }
+        std.sync.Channel.release(move started)
+        let ended = std.sync.Atomic.into_inner(move cancelled)
+        assert began && ended
+    }
+}
+
+/// Follows the replies of dir, says so on started, and waits for one until
+/// the scope is cancelled, which it marks in cancelled.
+priv fn wait_reply_for_cancel(dir: str, started: std.sync.Channel<bool>, cancelled: std.sync.Atomic<bool>) needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let opened = try follow_replies(dir)
+    let .Ok(f) = opened else {
+        let _ = started.send(false)
+        return
+    }
+    let _ = started.send(true)
+    let by_cancel = try {
+        let _ = f.wait_next()?
+        false
+    } catch {
+        std.tasks.Cancelled {} => true,
+        Error { .. } => false,
+    }
+    f.close()
+    cancelled.store(by_cancel, std.sync.Ordering.SeqCst)
+}
+
+/// The redirect's side of a paste: it counts each request to /callback with
+/// the query the test pastes in right, and every other request in wrong.
+priv layer Callback(right: std.sync.Atomic<u64>, wrong: std.sync.Atomic<u64>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/callback", 1u32)?
+        b.add(http.Method.Get, "/other", 2u32)?
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let query = std.text.from_utf8_lossy(req.query())
+        if req.route_id() == 1u32 && query == "code=c0de&state=s1" {
+            let _ = right.fetch_add(1u64, .AcqRel)
+        } else {
+            let _ = wrong.fetch_add(1u64, .AcqRel)
+        }
+        http.Outcome.Reply(http.Response.text(200u16, "ok"))
+    }
+}
+
+/// An authorize reply that pastes url to form.
+priv fn paste(form: str, url: str) -> str {
+    "{\"authorize\":{\"form\":\"$form\",\"action\":\"paste\",\"url\":\"$url\"}}"
+}
+
+/// Whether the run in dir delivers the pastes as Go's test wants, with the
+/// redirect at base counting what reaches it.
+priv fn pastes_delivered(dir: str, base: str, right: std.sync.Atomic<u64>, wrong: std.sync.Atomic<u64>) -> bool
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks } {
+    let ok = !took(dir, paste("authorize-1", "$base/callback?code=c0de&state=s1"))
+    let form = std.json.encode(looprail.protocol.events.Authorize { event: "authorize", id: "authorize-1", redirect: "$base/callback" })
+    ok = ok && write_file(looprail.gostd.join(dir, EVENTS_FILE), "$form\n")
+    for other in ["$base/other?code=c0de", "http://127.0.0.1:9/callback?code=c0de"] {
+        ok = ok && !took(dir, paste("authorize-1", other))
+    }
+    ok = ok && right.load(.Acquire) == 0 && wrong.load(.Acquire) == 0
+    ok = ok && took(dir, paste("authorize-1", "$base/callback?code=c0de&state=s1"))
+    ok = ok && right.load(.Acquire) == 1 && wrong.load(.Acquire) == 0 && replies_of(dir).is_empty()
+    // Its keys match in any case, as Go's json.Unmarshal matches them, so a
+    // paste a client spells so is delivered too, and never kept.
+    let spelled = "{\"authorize\":{\"Form\":\"authorize-1\",\"ACTION\":\"paste\",\"Url\":\"$base/callback?code=c0de&state=s1\"}}"
+    ok = ok && took(dir, spelled)
+    ok = ok && right.load(.Acquire) == 2 && wrong.load(.Acquire) == 0 && replies_of(dir).is_empty()
+    // One that std.json cannot read, nested past its depth, is refused, and
+    // its address never kept.
+    let deep = "{\"authorize\":{\"form\":\"authorize-1\",\"action\":\"paste\",\"url\":\"$base/callback?code=c2de&state=s1\",\"x\":${"[".repeat(200)}${"]".repeat(200)}}}"
+    ok = ok && !took(dir, deep)
+    ok = ok && right.load(.Acquire) == 2 && wrong.load(.Acquire) == 0 && replies_of(dir).is_empty()
+    for action in [looprail.protocol.events.AUTHORIZE_CANCEL, looprail.protocol.events.AUTHORIZE_RETRY] {
+        let other = "{\"authorize\":{\"form\":\"authorize-1\",\"action\":\"$action\",\"url\":\"$base/callback?code=c1de&state=s1\"}}"
+        ok = ok && !took(dir, other)
+    }
+    ok && right.load(.Acquire) == 2 && wrong.load(.Acquire) == 0 && replies_of(dir).is_empty()
+}
+
+/// Serves the redirect the pastes go to, and says whether they went as
+/// pastes_delivered wants.
+priv fn serve_pastes(dir: str, right: std.sync.Atomic<u64>, wrong: std.sync.Atomic<u64>) -> bool
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks,
+        http.SseHub, http.WorkerLane, http.PipeLane } {
+    provide { Callback(right, wrong) } {
+        let served: Option<bool> = try looprail.httpd.with_server(http.ServerConfig {}, { base, _stop => pastes_delivered(dir, base, right, wrong) })
+        served ?? false
+    }
+}
+
+// A pasted address goes to the redirect address of the form it answers,
+// and to no other address, and no reply reaches the runner: the form it
+// ended has no answer to take, and the address holds a code (LRP-0046).
+@timeout(secs: 120)
+test "a pasted address goes to its redirect and not to the replies" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard,
+        http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let right = std.sync.Atomic.new(0u64)
+        let wrong = std.sync.Atomic.new(0u64)
+        let delivered = serve_pastes(dir, right, wrong)
+        // The redirect is gone: a paste nobody takes is refused.
+        let events = std.sys.Fs.read_text(looprail.gostd.join(dir, EVENTS_FILE)) ?? ""
+        let form = std.json.decode<looprail.protocol.events.Authorize>(looprail.gostd.trim_space(events)) ?? looprail.protocol.events.Authorize {}
+        let after = took(dir, paste("authorize-1", "${form.redirect}?code=c0de&state=s1"))
+        lock.close()
+        let _ = std.sync.Atomic.into_inner(move right)
+        let _ = std.sync.Atomic.into_inner(move wrong)
+        assert delivered && !form.redirect.is_empty() && !after
+    }
+}
+
+/// The intake's side of a form of harnesses: it counts each answer that is
+/// the input the test types in right, and any other in wrong.
+priv layer Intake(right: std.sync.Atomic<u64>, wrong: std.sync.Atomic<u64>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Post, "/", 1u32)?
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let text = std.text.from_utf8_lossy(req.body_bytes())
+        let decoded = try std.json.decode<looprail.protocol.events.AuthorizeChoice>(text)
+        let input = match move decoded {
+            .Ok(c) => c.action == looprail.protocol.events.AUTHORIZE_INPUT && c.text == "CODE-1" && c.url.is_empty(),
+            .Err(_) => false,
+        }
+        if input { let _ = right.fetch_add(1u64, .AcqRel) } else { let _ = wrong.fetch_add(1u64, .AcqRel) }
+        http.Outcome.Reply(http.Response.text(200u16, ""))
+    }
+}
+
+/// Whether the run in dir hands an input to the intake at base as Go's
+/// test wants.
+priv fn inputs_delivered(dir: str, base: str, right: std.sync.Atomic<u64>, wrong: std.sync.Atomic<u64>) -> bool
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks } {
+    let forms = [
+        looprail.protocol.events.Authorize { event: "authorize", id: "authorize-1", redirect: "http://127.0.0.1:9/callback" },
+        looprail.protocol.events.Authorize {
+            event: "authorize", id: "authorize-harness-2", intake: base.clone(),
+            harnesses: [looprail.protocol.events.AuthorizeHarness { name: "pi", state: looprail.protocol.events.AUTHORIZE_OPEN }],
+        },
+    ]
+    let lines = ""
+    for f in forms { lines.push("${std.json.encode(f)}\n") }
+    let ok = write_file(looprail.gostd.join(dir, EVENTS_FILE), lines)
+    for bad in [
+        "{\"authorize\":{\"form\":\"authorize-1\",\"action\":\"input\",\"text\":\"CODE-1\"}}",
+        "{\"authorize\":{\"form\":\"authorize-harness-2\",\"action\":\"retry\",\"text\":\"CODE-1\"}}",
+    ] {
+        ok = ok && !took(dir, bad)
+    }
+    ok = ok && took(dir, "{\"authorize\":{\"form\":\"authorize-harness-2\",\"action\":\"input\",\"text\":\"CODE-1\"}}")
+    ok = ok && right.load(.Acquire) == 1 && wrong.load(.Acquire) == 0
+    ok = ok && took(dir, "{\"authorize\":{\"form\":\"authorize-harness-2\",\"action\":\"skip\"}}")
+    let replies = replies_of(dir)
+    ok && !replies.contains("CODE-1") && replies.contains("\"skip\"")
+}
+
+/// Serves the intake the inputs go to, and says whether they went as
+/// inputs_delivered wants.
+priv fn serve_inputs(dir: str, right: std.sync.Atomic<u64>, wrong: std.sync.Atomic<u64>) -> bool
+    needs { std.sys.Fs, std.sys.FsSys, std.os.Libc, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, http.Client, std.tasks.Tasks,
+        http.SseHub, http.WorkerLane, http.PipeLane } {
+    provide { Intake(right, wrong) } {
+        let served: Option<bool> = try looprail.httpd.with_server(http.ServerConfig {}, { base, _stop => inputs_delivered(dir, base, right, wrong) })
+        served ?? false
+    }
+}
+
+// On a form of harnesses, a paste and an input go to the form's intake and
+// no reply reaches the runner, an input on a form of servers or with
+// another action is refused, and a skip is a reply like any other.
+@timeout(secs: 120)
+test "an input goes to the intake and not to the replies" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard,
+        http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lock = hold_run_lock(dir)
+        let right = std.sync.Atomic.new(0u64)
+        let wrong = std.sync.Atomic.new(0u64)
+        let delivered = serve_inputs(dir, right, wrong)
+        lock.close()
+        let _ = std.sync.Atomic.into_inner(move right)
+        let _ = std.sync.Atomic.into_inner(move wrong)
+        assert delivered
+    }
+}

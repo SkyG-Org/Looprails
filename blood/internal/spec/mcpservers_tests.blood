@@ -1,0 +1,148 @@
+namespace looprail.spec
+
+// The tests of Go's mcpservers_test.go.
+
+priv const MS_TOP: str = "[metadata]\nspec_version = \"1.2.6\"\nname = \"t\"\n"
+priv const MS_STEP: str = "\n[[step.find]]\nkind = \"mcp\"\ndescription = \"Finds.\"\nserver = \"tracker\"\ntool = \"search\"\n"
+priv const MS_AUTH: str = "\n[mcp-servers.tracker]\nurl = \"https://mcp.example.com/mcp\"\nauth = {\n  type = \"oauth\",\n  scopes = [\"issues:read\"],\n}\n"
+
+/// The tracker server with the fields of body, Go's msServer.
+priv fn ms_server(body: str) -> str {
+    "\n[mcp-servers.tracker]\n$body\n"
+}
+
+/// Go's TestMCPServerRules: each case loads, or breaks the rule it names and
+/// no other, at the field with a message that holds the text given.
+test "mcp server rules" {
+    provide { std.sys.Host, GoCheck } {
+        let none: Vec<(str, str)> = []
+        let head = "$MS_TOP$MS_STEP"
+        let other = MS_STEP.replace("\"tracker\"", "\"other\"")
+        let brace = MS_STEP.replace("\"tracker\"", "\"a{b\"")
+        // name, text, the rule, the field, what the message holds.
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("a server with auth", "$head$MS_AUTH", "", "", ""),
+            ("a server with no auth and a header", "$head${ms_server("url = \"https://x.example.com/mcp\"\nheaders = { Authorization = \"Bearer {{ env.T }}\" }")}", "", "", ""),
+            ("a pre-registered client", "$head${ms_server("url = \"{{ env.U }}\"\nauth = { type = \"oauth\", client = { id = \"{{ env.ID }}\", secret = \"{{ env.S }}\", issuer = \"https://login.example.com\" } }")}", "", "", ""),
+            ("an address from a derived input", "$MS_TOP\n[inputs.static]\nteam = { description = \"T.\", schema = { type = \"string\" } }\n\n[inputs.derived]\nu = \"https://{{ inputs.team }}.example.com/mcp\"\n$MS_STEP${ms_server("url = \"{{ inputs.u }}\"\nauth = { type = \"oauth\" }")}", "", "", ""),
+            ("mcp-server none", "$MS_TOP\n[[step.find]]\nkind = \"mcp\"\ndescription = \"Finds.\"\ntool = \"search\"\n", "mcp-server", "step.find", "needs url, command or server"),
+            ("mcp-server url and server", "${head}url = \"https://x.example.com\"\n$MS_AUTH", "mcp-server", "step.find", "sets both url and server; set one"),
+            ("mcp-step-server no such server", "$MS_TOP$other\n[[step.b]]\nkind = \"mcp\"\ndescription = \"B.\"\nserver = \"tracker\"\ntool = \"t\"\n$MS_AUTH", "mcp-step-server", "step.find.server", "no server is named \"other\""),
+            ("mcp-step-server headers", "${head}headers = { A = \"b\" }\n$MS_AUTH", "mcp-step-server", "step.find.headers", "headers go on the server"),
+            ("mcp-step-server env", "${head}env = { A = \"b\" }\n$MS_AUTH", "mcp-step-server", "step.find.env", "env goes with command"),
+            ("mcp-servers-name", "$MS_TOP$brace\n[mcp-servers.\"a{b\"]\nurl = \"https://x.example.com\"\n", "mcp-servers-name", "mcp-servers.\"a{b\"", "must not be empty"),
+            ("mcp-servers-table no url", "$head${ms_server("auth = { type = \"oauth\" }")}", "mcp-servers-table", "mcp-servers.tracker.url", "is required"),
+            ("mcp-servers-table other key", "$head${ms_server("url = \"https://x.example.com\"\ncommand = [\"x\"]")}", "mcp-servers-table", "mcp-servers.tracker.command", "\"command\" is not a field of a server"),
+            ("mcp-servers-table header no string", "$head${ms_server("url = \"https://x.example.com\"\nheaders = { A = 1 }")}", "mcp-servers-table", "mcp-servers.tracker.headers.A", "not a string"),
+            ("mcp-servers-refs a step", "$head${ms_server("url = \"https://x.example.com/{{ steps.find.outputs.text }}\"")}", "mcp-servers-refs", "mcp-servers.tracker.url", "may only reference env and inputs"),
+            ("mcp-servers-refs an input in the client", "$MS_TOP\n[inputs.static]\nid = { description = \"I.\", schema = { type = \"string\" } }\n$MS_STEP${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", client = { id = \"{{ inputs.id }}\" } }")}", "mcp-servers-refs", "mcp-servers.tracker.auth.client.id", "may only reference env"),
+            ("mcp-servers-unused", "$MS_TOP\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n$MS_AUTH", "mcp-servers-unused", "mcp-servers.tracker", "no step names the server \"tracker\""),
+            ("mcp-servers-auth type", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"basic\" }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.type", "is \"basic\"; the only type is \"oauth\""),
+            ("mcp-servers-auth no type", "$head${ms_server("url = \"https://x.example.com\"\nauth = { scopes = [\"a\"] }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.type", "is required"),
+            ("mcp-servers-auth blank scope", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", scopes = [\" \"] }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.scopes[0]", "is blank"),
+            ("mcp-servers-auth client with no id", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", client = { secret = \"s\" } }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.client.id", "is required"),
+            ("mcp-servers-auth client other key", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", client = { id = \"i\", name = \"n\" } }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.client.name", "\"name\" is not a field of client"),
+            ("mcp-servers-auth http issuer", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", client = { id = \"i\", issuer = \"http://login.example.com\" } }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.client.issuer", "is not an https URL"),
+            ("mcp-servers-auth issuer with a query", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", client = { id = \"i\", issuer = \"https://login.example.com?a=b\" } }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.client.issuer", "has a query"),
+            ("mcp-servers-auth issuer with a fragment", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", client = { id = \"i\", issuer = \"https://login.example.com#a\" } }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.client.issuer", "has a fragment"),
+            ("mcp-servers-auth other key", "$head${ms_server("url = \"https://x.example.com\"\nauth = { type = \"oauth\", flow = \"device\" }")}", "mcp-servers-auth", "mcp-servers.tracker.auth.flow", "\"flow\" is not a field of auth"),
+            ("mcp-servers-auth-header", "$head${ms_server("url = \"https://x.example.com\"\nheaders = { authorization = \"Bearer x\" }\nauth = { type = \"oauth\" }")}", "mcp-servers-auth-header", "mcp-servers.tracker.headers.authorization", "drop the header"),
+            ("env-ref-place in a shell step", "$head$MS_AUTH\n[[step.b]]\nkind = \"shell\"\ndescription = \"B.\"\nrun = [\"echo {{ env.A }}\"]\n", "env-ref-place", "step.b.run[0]", "or a server's url, headers or client"),
+            ("spec-since", "${MS_TOP.replace("1.2.6", "1.2.5")}$MS_STEP$MS_AUTH", "spec-since", "mcp-servers", "1.2.6"),
+        ]
+        let bad: Vec<str> = []
+        for c in cases {
+            let got = load_agents(c.1, none)?
+            if c.2 == "" {
+                if !got.errs.is_empty() {
+                    bad.push("${c.0}: should load, but: ${agents_errors_text(got.errs)}")
+                }
+                continue
+            }
+            if got.errs.is_empty() {
+                bad.push("${c.0}: should fail with ${c.2}, but loads")
+                continue
+            }
+            let found = false
+            for e in got.errs {
+                if e.rule != c.2 {
+                    bad.push("${c.0}: breaks ${e.rule}, want only ${c.2}: ${agents_errors_text(got.errs)}")
+                }
+                if e.field == c.3 && e.msg.contains(c.4) {
+                    found = true
+                }
+            }
+            if !found {
+                bad.push("${c.0}: no error on ${c.3} with ${c.4}: ${agents_errors_text(got.errs)}")
+            }
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    }
+}
+
+/// Go's TestAStepThatNamesAServerTakesItsVariables: an mcp step reaches the
+/// server it names, whose variables it takes, and a server with auth that a
+/// step names is one auth_servers lists.
+test "a step that names a server takes its variables" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$MS_TOP${MS_STEP}arguments = { q = \"{{ env.Q }}\" }\n${ms_server("url = \"{{ env.U }}\"\nheaders = { X = \"{{ env.H }}\" }\nauth = { type = \"oauth\", client = { id = \"{{ env.ID }}\", secret = \"{{ env.S }}\" } }")}"
+        let f = parse(std.bytes.of_str(text), Source {})?
+        let .Some(i) = f.step_index("find") else { std.test.fail_msg("no step find"); return }
+        let s = f.steps[i].clone()
+        let .Some(server) = f.mcp_servers.get_cloned(s.server) else { std.test.fail_msg("step find reaches no server"); return }
+        assert server.name == "tracker"
+        std.test.assert_eq("the server's env refs", server.env_refs, ["H", "ID", "S", "U"])
+        std.test.assert_eq("env refs", s.env_refs, ["H", "ID", "Q", "S", "U"])
+        let auth = f.auth_servers()
+        assert auth.len() == 1 && auth[0].name == "tracker"
+    }
+}
+
+/// The hook of mcpservers.blood that the check of an mcp step's request
+/// calls, step_server, on its own: the rules of TestMCPServerRules'
+/// mcp-step-server cases, as the check of the request calls it.
+test "an mcp step names a server of the file and sends it nothing of its own" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$MS_TOP$MS_STEP$MS_AUTH\n[[step.other]]\nkind = \"mcp\"\ndescription = \"O.\"\nserver = \"tracker\"\ntool = \"t\"\n"
+        let f = parse(std.bytes.of_str(text), Source {})?
+        let .Some(i) = f.step_index("find") else { std.test.fail_msg("no step find"); return }
+        let headers = Map.new<str, str>()
+        headers.insert("A", "b")
+        // the step's server, headers and env, the errors as Go's
+        // Errors.Error() writes them.
+        let cases: Vec<(str, Option<Map<str, str>>, Option<Map<str, str>>, str)> = [
+            ("tracker", .None, .None, ""),
+            ("", .Some(headers.clone()), .None, ""),
+            ("other", .None, .None, "step.find.server: no server is named \"other\"; name an [mcp-servers.<name>] of the file"),
+            ("tracker", .Some(headers.clone()), .None, "step.find.headers: headers go on the server the step names, not on the step"),
+            ("tracker", .None, .Some(headers.clone()), "step.find.env: env goes with command; a server of the file is reached at its url"),
+        ]
+        let bad: Vec<str> = []
+        for c in cases {
+            let g = f.clone()
+            g.steps[i].server = c.0.clone()
+            g.steps[i].headers = c.1.clone()
+            g.steps[i].env = c.2.clone()
+            let v = Validator { options: Options.standard() }
+            v.step_server(mut g, i)
+            let got = agents_errors_text(v.errs)
+            if got != c.3 {
+                bad.push("${c.0}: $got, want ${c.3}")
+            }
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+        // Only an mcp step uses the server it names: one that a step of
+        // another kind names is unused.
+        let v = Validator { options: Options.standard() }
+        let g = f.clone()
+        v.unused_servers(mut g)
+        assert v.errs.is_empty()
+        g.steps[i].kind = KIND_SHELL
+        v.unused_servers(mut g)
+        assert v.errs.is_empty()
+        let .Some(o) = g.step_index("other") else { std.test.fail_msg("no step other"); return }
+        g.steps[o].kind = KIND_AGENT
+        v.unused_servers(mut g)
+        std.test.assert_eq("unused", agents_errors_text(v.errs), "mcp-servers.tracker: no step names the server \"tracker\"")
+    }
+}

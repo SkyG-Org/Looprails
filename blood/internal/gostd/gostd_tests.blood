@@ -1,0 +1,580 @@
+namespace looprail.gostd
+
+// Each function against Go's answers in testdata/<function>.jsonl, which
+// testdata/gen.go writes from Go's own functions: the edge cases first, then
+// generated ones. Run it again after a Go release changes one of them.
+
+/// The folder of this package's sources, from the workspace's folder,
+/// where looprail-dev runs blood, or the package's own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/gostd/gostd.blood") ?? false { "internal/gostd" } else { "." }
+}
+
+/// The lines of testdata/<name>.jsonl, each one case.
+priv fn cases(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(std.path.join(source_dir(), "testdata/$name.jsonl"))?
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if !line.is_empty() { out.push(line.clone()) }
+    }
+    out
+}
+
+/// A case of a function from a text to a text.
+@derive(std.Json)
+priv struct TextCase {
+    @std.Json(rename: "in") input: str = ""
+    out: str = ""
+}
+
+/// A case of fields.
+@derive(std.Json)
+priv struct WordsCase {
+    @std.Json(rename: "in") input: str = ""
+    out: Vec<str> = []
+}
+
+/// A case of quote_bytes: the bytes in hex.
+@derive(std.Json)
+priv struct BytesCase {
+    in_hex: str = ""
+    out: str = ""
+}
+
+/// A case of quote_rune.
+@derive(std.Json)
+priv struct RuneCase {
+    @std.Json(rename: "in") input: u32 = 0
+    out: str = ""
+}
+
+/// A case of is_print.
+@derive(std.Json, Copy)
+priv struct PrintCase {
+    @std.Json(rename: "in") input: u32 = 0
+    out: bool = false
+}
+
+/// A case of join.
+@derive(std.Json)
+priv struct JoinCase {
+    a: str = ""
+    b: str = ""
+    out: str = ""
+}
+
+/// The value of the hex digit b.
+priv fn hex_digit(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { b - '0' } else { b - 'a' + 10 }
+}
+
+/// The bytes the lower-case hex text h spells.
+priv fn unhex(h: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < h.len() {
+        out.push(hex_digit(h.byte(i)) * 16 + hex_digit(h.byte(i + 1)))
+        i += 2
+    }
+    out
+}
+
+/// Asserts f gives Go's answer on each case of testdata/<name>.jsonl, and
+/// that it holds a few hundred.
+priv fn check_text(name: str, f: str -> str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let lines = cases(name)?
+    assert lines.len() >= 150
+    for line in lines {
+        let c = std.json.decode<TextCase>(line)?
+        assert f(c.input) == c.out
+    }
+}
+
+test "trim_space gives Go's strings.TrimSpace" {
+    provide { std.sys.Host } {
+        check_text("trim_space") { s => trim_space(s) }?
+        assert trim_space("\u{a0}\u{2028} a b\t\u{3000}") == "a b"
+    }
+}
+
+test "fields gives Go's strings.Fields" {
+    provide { std.sys.Host } {
+        let lines = cases("fields")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<WordsCase>(line)?
+            assert fields(c.input) == c.out
+        }
+        assert fields(" \t ").is_empty()
+    }
+}
+
+test "trim_right gives Go's strings.TrimRight" {
+    assert trim_right("ab\n\n", "\n") == "ab"
+    assert trim_right("\n\n", "\n") == ""
+    assert trim_right("a b  ", " ") == "a b"
+    assert trim_right("añéé", "é") == "añ"
+    assert trim_right("x日本", "本日") == "x"
+    assert trim_right("abc", "") == "abc"
+    assert trim_right("", "x") == ""
+}
+
+test "trim_right gives Go's strings.TrimRight on each case" {
+    provide { std.sys.Host } {
+        let lines = cases("trim_right")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<JoinCase>(line)?
+            std.test.assert_msg(trim_right(c.a, c.b) == c.out, line)
+        }
+    }
+}
+
+test "trim gives Go's strings.Trim" {
+    provide { std.sys.Host } {
+        let lines = cases("trim")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<JoinCase>(line)?
+            std.test.assert_msg(trim(c.a, c.b) == c.out, line)
+        }
+        assert trim(" .a b!? ", " .!?:;") == "a b"
+    }
+}
+
+/// A case of last_index_any: Go's index, -1 for none.
+@derive(std.Json)
+priv struct IndexCase {
+    a: str = ""
+    b: str = ""
+    out: i64 = 0
+}
+
+test "last_index_any gives Go's strings.LastIndexAny" {
+    provide { std.sys.Host } {
+        let lines = cases("last_index_any")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<IndexCase>(line)?
+            let got: i64 = if last_index_any(c.a, c.b) is .Some(i) { i.to_i64() } else { 0 - 1 }
+            std.test.assert_msg(got == c.out, line)
+        }
+        assert last_index_any("a b\nc", " \n") == .Some(3)
+    }
+}
+
+test "is_control gives Go's unicode.IsControl" {
+    for c in [0x00u32, 0x09, 0x0A, 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9B, 0x9F] {
+        assert is_control(c)
+    }
+    for c in [0x20u32, 0x7E, 0xA0, 0xAD, 0x200B, 0x2028, 0xFEFF, 0x1F600] {
+        assert !is_control(c)
+    }
+}
+
+test "quote gives Go's strconv.Quote" {
+    provide { std.sys.Host } {
+        check_text("quote") { s => quote(s) }?
+        assert quote("a\"\\\u{7f}\u{ad}é") == "\"a\\\"\\\\\\x7f\\u00adé\""
+    }
+}
+
+test "quote_bytes gives Go's strconv.Quote of bytes that may be no UTF-8" {
+    provide { std.sys.Host } {
+        let lines = cases("quote_bytes")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<BytesCase>(line)?
+            assert quote_bytes(unhex(c.in_hex).view_of()) == c.out
+        }
+        assert quote_bytes(unhex("61ff").view_of()) == "\"a\\xff\""
+    }
+}
+
+test "quote_rune gives Go's strconv.QuoteRune" {
+    provide { std.sys.Host } {
+        let lines = cases("quote_rune")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<RuneCase>(line)?
+            assert quote_rune(c.input) == c.out
+        }
+        assert quote_rune(0xD800) == "'�'"
+        assert quote_rune(0x110000) == "'�'"
+        assert quote_rune('\'') == "'\\''"
+        assert quote_rune('"') == "'\"'"
+    }
+}
+
+test "is_print gives Go's strconv.IsPrint" {
+    provide { std.sys.Host } {
+        let lines = cases("is_print")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<PrintCase>(line)?
+            assert is_print(c.input) == c.out
+        }
+    }
+}
+
+test "path_escape gives Go's url.PathEscape" {
+    provide { std.sys.Host } {
+        check_text("path_escape") { s => path_escape(s) }?
+        assert path_escape("a/b c$$&+:=@é") == "a%2Fb%20c$$&+:=@%C3%A9"
+    }
+}
+
+/// One case of url.PathUnescape: whether Go reads in to UTF-8, and what.
+@derive(std.Json)
+priv struct UnescapeCase {
+    @std.Json(rename: "in") input: str = ""
+    ok: bool = false
+    out: str = ""
+}
+
+test "path_unescape gives Go's url.PathUnescape" {
+    provide { std.sys.Host } {
+        let lines = cases("path_unescape")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<UnescapeCase>(line)?
+            let want: Option<str> = if c.ok { .Some(c.out) } else { .None }
+            assert path_unescape(c.input) == want
+        }
+        assert path_unescape("a%20b%2Fc~d$&+:=@%C3%A9%25") == .Some("a b/c~d$&+:=@é%")
+        assert path_unescape("bad%2").is_none() && path_unescape("%ff").is_none()
+    }
+}
+
+test "dir_of gives Go's filepath.Dir" {
+    provide { std.sys.Host } {
+        check_text("dir_of") { s => dir_of(s) }?
+    }
+}
+
+test "base_of gives Go's filepath.Base" {
+    provide { std.sys.Host } {
+        check_text("base_of") { s => base_of(s) }?
+    }
+}
+
+test "ext gives Go's filepath.Ext" {
+    provide { std.sys.Host } {
+        check_text("ext") { s => ext(s) }?
+    }
+}
+
+test "join gives Go's filepath.Join of two elements" {
+    provide { std.sys.Host } {
+        let lines = cases("join")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<JoinCase>(line)?
+            assert join(c.a, c.b) == c.out
+        }
+        assert join("/a", "/b") == "/a/b"
+    }
+}
+
+/// A case of a float function: the float's bits as decimal text.
+@derive(std.Json)
+priv struct FloatCase {
+    bits: str = ""
+    out: str = ""
+}
+
+/// A case of decimal_of.
+@derive(std.Json)
+priv struct DecimalCase {
+    bits: str = ""
+    neg: bool = false
+    digits: str = ""
+    dp: i64 = 0
+}
+
+/// Asserts f gives Go's answer on each float of testdata/<name>.jsonl.
+priv fn check_float(name: str, f: f64 -> str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let lines = cases(name)?
+    assert lines.len() >= 400
+    for line in lines {
+        let c = std.json.decode<FloatCase>(line)?
+        assert f(std.f64.from_bits(std.num.parse_u64(c.bits)?)) == c.out
+    }
+}
+
+test "format_g gives Go's strconv.FormatFloat 'g' with the shortest digits" {
+    provide { std.sys.Host } {
+        check_float("format_g") { f => format_g(f) }?
+        assert format_g(1e21) == "1e+21"
+        assert format_g(0.0001) == "0.0001"
+    }
+}
+
+test "format_f gives Go's strconv.FormatFloat 'f' with the shortest digits" {
+    provide { std.sys.Host } {
+        check_float("format_f") { f => format_f(f) }?
+    }
+}
+
+test "format_json_float gives Go's encoding/json text of a float64" {
+    provide { std.sys.Host } {
+        check_float("format_json_float") { f => format_json_float(f) }?
+        assert format_json_float(1e-7) == "1e-7"
+        assert format_json_float(1e21) == "1e+21"
+    }
+}
+
+test "decimal_of gives Go's shortest digits" {
+    provide { std.sys.Host } {
+        let lines = cases("decimal_of")?
+        assert lines.len() >= 400
+        for line in lines {
+            let c = std.json.decode<DecimalCase>(line)?
+            let d = decimal_of(std.f64.from_bits(std.num.parse_u64(c.bits)?))
+            assert d.neg == c.neg && d.digits == c.digits && d.dp == c.dp
+        }
+    }
+}
+
+/// A case of decode_rune: the bytes in hex, decoded at their start.
+@derive(std.Json)
+priv struct DecodeCase {
+    in_hex: str = ""
+    c: u32 = 0
+    len: u64 = 0
+    ok: bool = false
+}
+
+test "decode_rune gives Go's utf8.DecodeRune" {
+    provide { std.sys.Host } {
+        let lines = cases("decode_rune")?
+        assert lines.len() >= 400
+        for line in lines {
+            let c = std.json.decode<DecodeCase>(line)?
+            let r = decode_rune(unhex(c.in_hex).view_of(), 0)
+            assert r.c == c.c && r.len == c.len && r.ok == c.ok
+        }
+        let r = decode_rune(unhex("61eda080").view_of(), 1)
+        assert r.c == 0xFFFD && r.len == 1 && !r.ok
+    }
+}
+
+test "quote_first_rune gives encoding/json's QuoteRune" {
+    provide { std.sys.Host } {
+        let lines = cases("quote_first_rune")?
+        assert lines.len() >= 400
+        for line in lines {
+            let c = std.json.decode<BytesCase>(line)?
+            assert quote_first_rune(unhex(c.in_hex).view_of()) == c.out
+        }
+        assert quote_first_rune(unhex("ff61").view_of()) == "'\\xff'"
+    }
+}
+
+/// A case of equal_fold_ascii.
+@derive(std.Json)
+priv struct FoldCase {
+    a: str = ""
+    b: str = ""
+    out: bool = false
+}
+
+test "equal_fold_ascii gives Go's strings.EqualFold against an ASCII name" {
+    provide { std.sys.Host } {
+        let lines = cases("equal_fold")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<FoldCase>(line)?
+            assert equal_fold_ascii(c.a, c.b) == c.out
+        }
+        assert equal_fold_ascii("\u{212a}ind", "kind")
+        assert !equal_fold_ascii("kinds", "kind")
+    }
+}
+
+test "push_json_string gives Go's json.Marshal of a string" {
+    provide { std.sys.Host } {
+        check_text("json_string") { s =>
+            let out = ""
+            push_json_string(mut out, s)
+            out
+        }?
+    }
+}
+
+/// A case of rel: Go's error text, or "".
+@derive(std.Json)
+priv struct RelCase {
+    a: str = ""
+    b: str = ""
+    out: str = ""
+    err: str = ""
+}
+
+test "rel gives Go's filepath.Rel and its error" {
+    provide { std.sys.Host } {
+        let lines = cases("rel")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<RelCase>(line)?
+            let got = try { rel(c.a, c.b)? } catch { RelError { text } => "error: $text" }
+            assert got == (if c.err.is_empty() { c.out.clone() } else { "error: ${c.err}" })
+        }
+        assert rel("/a/b", "/a/c/d")? == "../c/d"
+    }
+}
+
+/// A case of abs_in.
+@derive(std.Json)
+priv struct AbsCase {
+    cwd: str = ""
+    dir: str = ""
+    out: str = ""
+}
+
+test "abs_in gives Go's filepath.Abs in a folder" {
+    provide { std.sys.Host } {
+        let lines = cases("abs_in")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<AbsCase>(line)?
+            assert abs_in(c.cwd, c.dir) == c.out
+        }
+    }
+}
+
+test "getwd and abs read the process's folder" {
+    provide { std.sys.Host } {
+        let wd = try { getwd()? } catch { GetwdError { op, .. } => "failed: $op" }
+        assert wd.starts_with("/")
+        assert std.sys.Fs.resolve(wd)? == std.sys.Fs.resolve(".")?
+        let a = try { abs("x/../y")? } catch { GetwdError { op, .. } => "failed: $op" }
+        assert a == abs_in(wd, "y")
+        let b = try { abs("/a/./b/")? } catch { GetwdError { op, .. } => "failed: $op" }
+        assert b == "/a/b"
+    }
+}
+
+/// A case of dedup_env: Go's error text, or "".
+@derive(std.Json)
+priv struct EnvCase {
+    env: Vec<str> = []
+    out: Vec<str> = []
+    err: str = ""
+}
+
+test "dedup_env gives the environment Go's exec.Cmd starts with, and its error" {
+    provide { std.sys.Host } {
+        let lines = cases("dedup_env")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<EnvCase>(line)?
+            let got: Vec<str> = try { dedup_env(c.env)? } catch { ExecError { text } => { let e: Vec<str> = ["error: $text"]; e } }
+            let want: Vec<str> = if c.err.is_empty() { c.out.clone() } else { ["error: ${c.err}"] }
+            assert got == want
+        }
+    }
+}
+
+/// A case of exec_error.
+@derive(std.Json)
+priv struct ExecCase {
+    name: str = ""
+    why: str = ""
+    out: str = ""
+}
+
+test "exec_error gives Go's *exec.Error text" {
+    provide { std.sys.Host } {
+        let lines = cases("exec_error")?
+        assert lines.len() >= 20
+        for line in lines {
+            let c = std.json.decode<ExecCase>(line)?
+            assert exec_error(c.name, c.why).text == c.out
+        }
+        let w = std.json.decode<ExecCase>(lines[0])?
+        assert w.why == NOT_FOUND
+        let d = std.json.decode<ExecCase>(lines[1])?
+        assert d.why == DOT
+    }
+}
+
+test "look_path fails as Go's exec.LookPath does on . and .." {
+    provide { std.sys.Host } {
+        for name in [".", ".."] {
+            let got = try { look_path(name)? } catch { ExecError { text } => text }
+            assert got == "exec: \"$name\": executable file not found in $$PATH"
+        }
+        let sh = try { look_path("sh")? } catch { ExecError { text } => text }
+        assert sh.starts_with("/") && sh.ends_with("/sh")
+    }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.gostd.") && !rest.starts_with("looprail.gostd ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+test "duration_text gives Go's time.Duration.String" {
+    provide { std.sys.Host } {
+        let lines = cases("duration_text")?
+        assert lines.len() >= 200
+        for line in lines {
+            let c = std.json.decode<TextCase>(line)?
+            let ns = std.text.parse_i64(c.input) ?? 0
+            std.r#test.assert_eq(c.input, duration_text(ns), c.out)
+        }
+    }
+}
+
+test "signal_name gives Go's syscall.Signal.String on Linux" {
+    provide { std.sys.Host } {
+        let lines = cases("signal_name")?
+        assert lines.len() == 71
+        for line in lines {
+            let c = std.json.decode<TextCase>(line)?
+            let n = std.text.parse_u64(c.input) ?? 0
+            std.r#test.assert_eq(c.input, signal_name(n), c.out)
+        }
+    }
+}
+
+test "go_text reads bytes as Go's range over a string does" {
+    provide { std.sys.Host } {
+        let lines = cases("go_text")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<BytesCase>(line)?
+            std.r#test.assert_eq(c.in_hex, go_text(unhex(c.in_hex).view_of()), c.out)
+        }
+    }
+}

@@ -1,0 +1,632 @@
+namespace looprail.structure
+
+/// The vocabulary owners, Go's own table, read in place from the
+/// workspace's folder: one table holds both trees while Go is there.
+pub const VOCAB_FILE: str = "../looprail/internal/structure/vocabulary.toml"
+
+/// The vocabulary table as a failure names it, from the repo's folder.
+pub const VOCAB_PATH: str = "looprail/internal/structure/vocabulary.toml"
+
+/// A [[vocabulary]] row: a set of words or limits, the package that owns
+/// them, and the packages held to the owner, which must not declare one of
+/// the values again.
+@derive(std.Json)
+pub struct VocabRow {
+    /// The vocabulary's name, which a failure gives.
+    pub name: str = ""
+    /// The package that declares the values.
+    pub owner: str = ""
+    /// The values, strings or integers.
+    pub values: Vec<std.json.Value> = []
+    /// The packages that must use the owner's names for them.
+    pub held: Vec<str> = []
+}
+
+/// The vocabulary table's file.
+@derive(std.Json)
+priv struct VocabFile {
+    vocabulary: Vec<VocabRow> = []
+}
+
+/// The rows of the vocabulary table text data, read from path.
+pub fn vocab_rows(path: str, data: str) -> Vec<VocabRow> fails { GateError } {
+    let t = toml_table(data, "vocabulary", ["name", "owner", "values", "held"])?
+    if !t.unknown.is_empty() {
+        fail GateError { message: unknown_keys(path, t.unknown) }
+    }
+    let file = try { std.json.decode<VocabFile>(t.json)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "$path: a [[vocabulary]] row has a key of the wrong type" },
+    }
+    file.vocabulary
+}
+
+/// A constant's value, as far as the gate works it out: a string, an
+/// integer, or one it cannot tell, such as a call's.
+@derive(std.Eq)
+pub enum Constant {
+    /// A string, its characters.
+    Text { value: str },
+    /// A non-negative integer.
+    Int { value: u64 },
+    /// A value the gate does not work out.
+    Unknown,
+}
+
+/// The text of a constant's value, as Go's constant.Value.ExactString
+/// writes it.
+pub fn exact(c: Constant) -> str {
+    match c {
+        .Text { value } => looprail.gostd.quote(value),
+        .Int { value } => "$value",
+        .Unknown => "?",
+    }
+}
+
+/// A constant of the workspace: its full name, its folder and file, its
+/// namespace, its name there, and the expression that gives its value.
+pub struct Const {
+    /// The full name, such as looprail.protocol.events.END_FAILED.
+    pub name: str
+    /// The folder of its package.
+    pub module: str
+    /// Its file, from the workspace's folder.
+    pub file: str
+    /// Its namespace.
+    pub ns: str
+    /// Its name within the namespace.
+    pub local: str
+    /// The expression after its =.
+    pub expr: str
+    /// Whether it is pub.
+    pub public: bool = false
+}
+
+/// The constant blood show gave as s, in the folder module, or .None when
+/// its source declares none, as a constant of a generated table may not.
+pub fn const_of(s: Shown, module: str) -> Option<Const> {
+    let ns = namespace_of(s.text)
+    let local = local_name(s.name, ns)
+    let decl = "const $local:"
+    let .Ok(at) = try s.text.find(decl) else { return .None }
+    let .Ok(eq) = try s.text.find_from(" = ", at) else { return .None }
+    let expr = s.text[eq + 3..].clone()
+    let public = s.text.contains("pub $decl")
+    .Some(Const { name: s.name.clone(), module: module.clone(), file: s.file.clone(), ns, local, expr: expr.trim(), public })
+}
+
+/// A token of a constant's expression.
+priv enum Tok {
+    Num { value: u64 },
+    Text { value: str },
+    Name { value: str },
+    Op { value: str },
+    Bad,
+}
+
+/// The tokens of a constant's expression, ending at its end. A token the
+/// gate does not read, such as a string that interpolates or a call, is
+/// Bad.
+priv fn tokens(expr: str) -> Vec<Tok> {
+    let out: Vec<Tok> = []
+    let i: u64 = 0
+    let n = expr.len()
+    while i < n {
+        let b = expr.byte(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+        } else if b == 34 {
+            let (tok, next) = string_at(expr, i + 1)
+            out.push(tok)
+            i = next
+        } else if b == 114 && i + 2 < n && expr.byte(i + 1) == 35 && expr.byte(i + 2) == 34 {
+            let rest = expr[i + 3..].clone()
+            let .Ok(end) = try rest.find("\"#") else { out.push(.Bad); return out }
+            out.push(.Text { value: rest[0..end].clone() })
+            i = i + 3 + end + 2
+        } else if b >= 48 && b <= 57 {
+            let (tok, next) = number_at(expr, i)
+            out.push(tok)
+            i = next
+        } else if is_name_byte(b) && !(b >= 48 && b <= 57) {
+            let j = i
+            while j < n && (is_name_byte(expr.byte(j)) || expr.byte(j) == 46) {
+                j += 1
+            }
+            out.push(.Name { value: expr[i..j].clone() })
+            i = j
+        } else if i + 1 < n && ((b == 60 && expr.byte(i + 1) == 60) || (b == 62 && expr.byte(i + 1) == 62)) {
+            out.push(.Op { value: expr[i..i + 2].clone() })
+            i += 2
+        } else if b == 43 || b == 45 || b == 42 || b == 124 || b == 40 || b == 41 {
+            out.push(.Op { value: expr[i..i + 1].clone() })
+            i += 1
+        } else {
+            out.push(.Bad)
+            return out
+        }
+    }
+    out
+}
+
+/// Whether b is a letter, a digit or _.
+priv fn is_name_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+/// The string whose characters start at i of expr, after its quote, and
+/// the index after its closing quote. One that interpolates is Bad.
+priv fn string_at(expr: str, from: u64) -> (Tok, u64) {
+    let text = ""
+    let i = from
+    let n = expr.len()
+    while i < n {
+        let b = expr.byte(i)
+        if b == 34 {
+            return (.Text { value: text }, i + 1)
+        }
+        if b == 36 {
+            if i + 1 < n && expr.byte(i + 1) == 36 {
+                text.push("$$")
+                i += 2
+                continue
+            }
+            return (.Bad, n)
+        }
+        if b == 92 && i + 1 < n {
+            let e = expr.byte(i + 1)
+            if e == 110 {
+                text.push("\n")
+            } else if e == 116 {
+                text.push("\t")
+            } else if e == 34 || e == 92 {
+                text.push(expr[i + 1..i + 2].clone())
+            } else {
+                return (.Bad, n)
+            }
+            i += 2
+            continue
+        }
+        let d = std.text.decode_char(expr, i)
+        text.push(expr[i..i + d.len].clone())
+        i += d.len
+    }
+    (.Bad, n)
+}
+
+/// The integer literal at i of expr, with _ between digits, a 0x, 0o or 0b
+/// base and a type suffix such as u64, and the index after it.
+priv fn number_at(expr: str, from: u64) -> (Tok, u64) {
+    let n = expr.len()
+    let base: u64 = 10
+    let i = from
+    if i + 1 < n && expr.byte(i) == 48 {
+        let p = expr.byte(i + 1)
+        if p == 120 { base = 16; i += 2 } else if p == 111 { base = 8; i += 2 } else if p == 98 { base = 2; i += 2 }
+    }
+    let value: u64 = 0
+    let max: u64 = 18446744073709551615
+    while i < n {
+        let b = expr.byte(i)
+        if b == 95 {
+            i += 1
+            continue
+        }
+        let d: u64 = if b >= 48 && b <= 57 { (b - 48).to_u64() } else if b >= 97 && b <= 102 { (b - 87).to_u64() } else if b >= 65 && b <= 70 { (b - 55).to_u64() } else { 99 }
+        if d >= base {
+            break
+        }
+        if value > (max - d) / base {
+            return (.Bad, n)
+        }
+        value = value * base + d
+        i += 1
+    }
+    // A type suffix, such as u64 or i32.
+    if i < n && (expr.byte(i) == 117 || expr.byte(i) == 105) {
+        i += 1
+        while i < n && expr.byte(i) >= 48 && expr.byte(i) <= 57 {
+            i += 1
+        }
+    }
+    if i < n && is_name_byte(expr.byte(i)) {
+        return (.Bad, n)
+    }
+    (.Num { value }, i)
+}
+
+/// The constants of the workspace, by full name, that a value may name.
+pub struct Consts {
+    /// The workspace's folder, which each file is from.
+    pub root: str
+    /// Every constant.
+    pub all: Vec<Const>
+}
+
+/// The constant named name, written in the namespace ns: a full name, or
+/// one of the namespace's own.
+priv fn lookup(cs: Consts, name: str, ns: str) -> Option<Const> {
+    for c in cs.all {
+        if c.name == name || (c.ns == ns && c.local == name) {
+            return .Some(c.clone())
+        }
+    }
+    .None
+}
+
+/// A value worked out, and whether it names a constant of the owner,
+/// directly or through other constants.
+pub struct Worked {
+    /// The value.
+    pub value: Constant
+    /// Whether it comes from the owner.
+    pub owned: bool
+}
+
+/// The value of the constant c and whether it comes from a constant of
+/// the package owner: c is one, or its expression names one, directly or
+/// through other constants. seen holds the constants already on the way,
+/// so a cycle stops.
+pub fn work(cs: Consts, c: Const, owner: str, mut seen: Vec<str>) -> Worked {
+    if seen.contains(c.name) {
+        return Worked { value: .Unknown, owned: false }
+    }
+    seen.push(c.name.clone())
+    let toks = tokens(c.expr)
+    let p = Parser { at: 0, owned: c.module == owner }
+    let value = parse_or(cs, c.ns, owner, toks, mut p, mut seen)
+    if p.at != toks.len() {
+        return Worked { value: .Unknown, owned: p.owned }
+    }
+    Worked { value, owned: p.owned }
+}
+
+/// Where a parse of tokens is, and whether what it read names the owner.
+@derive(Copy)
+priv struct Parser {
+    at: u64
+    owned: bool
+}
+
+/// The operator at p, or "".
+priv fn op_at(toks: [Tok], p: Parser) -> str {
+    if p.at < toks.len() && toks[p.at] is .Op { value } { value.clone() } else { "" }
+}
+
+/// a | b ...
+priv fn parse_or(cs: Consts, ns: str, owner: str, toks: [Tok], mut p: Parser, mut seen: Vec<str>) -> Constant {
+    let left = parse_shift(cs, ns, owner, toks, mut p, mut seen)
+    while op_at(toks, p) == "|" {
+        p.at += 1
+        let right = parse_shift(cs, ns, owner, toks, mut p, mut seen)
+        left = if left is .Int { value: a } && right is .Int { value: b } { .Int { value: a | b } } else { .Unknown }
+    }
+    left
+}
+
+/// a << b, a >> b ...
+priv fn parse_shift(cs: Consts, ns: str, owner: str, toks: [Tok], mut p: Parser, mut seen: Vec<str>) -> Constant {
+    let left = parse_sum(cs, ns, owner, toks, mut p, mut seen)
+    loop {
+        let op = op_at(toks, p)
+        if op != "<<" && op != ">>" {
+            break
+        }
+        p.at += 1
+        let right = parse_sum(cs, ns, owner, toks, mut p, mut seen)
+        left = match (left, right) {
+            (.Int { value: a }, .Int { value: b }) => {
+                if op == ">>" {
+                    if b >= 64 { .Int { value: 0 } } else { .Int { value: a >> b } }
+                } else if b >= 64 || (a > 0 && a > (18446744073709551615 >> b)) {
+                    .Unknown
+                } else {
+                    .Int { value: a << b }
+                }
+            },
+            _ => .Unknown,
+        }
+    }
+    left
+}
+
+/// a + b, a - b ...
+priv fn parse_sum(cs: Consts, ns: str, owner: str, toks: [Tok], mut p: Parser, mut seen: Vec<str>) -> Constant {
+    let left = parse_product(cs, ns, owner, toks, mut p, mut seen)
+    loop {
+        let op = op_at(toks, p)
+        if op != "+" && op != "-" {
+            break
+        }
+        p.at += 1
+        let right = parse_product(cs, ns, owner, toks, mut p, mut seen)
+        left = match (left, right) {
+            (.Int { value: a }, .Int { value: b }) => {
+                if op == "+" {
+                    if a > 18446744073709551615 - b { .Unknown } else { .Int { value: a + b } }
+                } else if a < b {
+                    .Unknown
+                } else {
+                    .Int { value: a - b }
+                }
+            },
+            _ => .Unknown,
+        }
+    }
+    left
+}
+
+/// a * b ...
+priv fn parse_product(cs: Consts, ns: str, owner: str, toks: [Tok], mut p: Parser, mut seen: Vec<str>) -> Constant {
+    let left = parse_atom(cs, ns, owner, toks, mut p, mut seen)
+    while op_at(toks, p) == "*" {
+        p.at += 1
+        let right = parse_atom(cs, ns, owner, toks, mut p, mut seen)
+        left = match (left, right) {
+            (.Int { value: a }, .Int { value: b }) => {
+                if a != 0 && b > 18446744073709551615 / a { .Unknown } else { .Int { value: a * b } }
+            },
+            _ => .Unknown,
+        }
+    }
+    left
+}
+
+/// A literal, a constant's name or an expression in parentheses.
+priv fn parse_atom(cs: Consts, ns: str, owner: str, toks: [Tok], mut p: Parser, mut seen: Vec<str>) -> Constant {
+    if p.at >= toks.len() {
+        return .Unknown
+    }
+    let tok = toks[p.at]
+    p.at += 1
+    match tok {
+        .Num { value } => .Int { value },
+        .Text { value } => .Text { value: value.clone() },
+        .Op { value } => {
+            if value != "(" {
+                return .Unknown
+            }
+            let inner = parse_or(cs, ns, owner, toks, mut p, mut seen)
+            if op_at(toks, p) != ")" {
+                return .Unknown
+            }
+            p.at += 1
+            inner
+        },
+        .Name { value } => {
+            let .Some(c) = lookup(cs, value, ns) else { return .Unknown }
+            let w = work(cs, c, owner, mut seen)
+            if w.owned {
+                p.owned = true
+            }
+            w.value
+        },
+        .Bad => .Unknown,
+    }
+}
+
+/// Whether the constant value v is the row's value want, a string or an
+/// integer, as TOML wrote it.
+pub fn vocab_match(v: Constant, want: std.json.Value) -> bool {
+    match want {
+        .Str { value } => v is .Text { value: t } && t == value,
+        .Number { value } => v is .Int { value: i } && "$i" == value.text,
+        _ => false,
+    }
+}
+
+/// The value of a row as a failure names it, such as "failed" or 1.5.
+priv fn value_text(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => quote(value),
+        .Number { value } => value.text.clone(),
+        .Bool { value } => if value { "true" } else { "false" },
+        _ => "a list or a table",
+    }
+}
+
+/// Whether a row's value is a string or an integer.
+priv fn is_word_or_int(v: std.json.Value) -> bool {
+    match v {
+        .Str { .. } => true,
+        .Number { value } => {
+            let t = value.text
+            !t.is_empty() && !t.contains(".") && !t.contains("e") && !t.contains("E") && !t.starts_with("-")
+        },
+        _ => false,
+    }
+}
+
+/// What is wrong with the row r itself, or "" when nothing is. names is the
+/// names of the rows before it.
+pub fn vocab_row_problem(r: VocabRow, names: Vec<str>) -> str {
+    if r.name.is_empty() {
+        return "a row has no name"
+    }
+    if names.contains(r.name) {
+        return "two rows are named ${r.name}"
+    }
+    if r.owner.is_empty() {
+        return "${r.name} has no owner"
+    }
+    if r.values.is_empty() {
+        return "${r.name} has no values"
+    }
+    if r.held.is_empty() {
+        return "${r.name} holds no package"
+    }
+    if r.held.contains(r.owner) {
+        return "${r.name} holds its owner ${r.owner}"
+    }
+    for v in r.values {
+        if !is_word_or_int(v) {
+            return "${r.name} has the value ${value_text(v)}, which is neither a string nor an integer"
+        }
+    }
+    ""
+}
+
+/// A constant of a held package whose value is one of a row's and does
+/// not come from the owner, with the line it is declared on.
+priv struct Redeclared {
+    c: Const
+    line: u64
+    value: Constant
+    want: std.json.Value
+}
+
+/// The findings a [[redeclared]] entry's debt may name in place of an
+/// issue: BS-02 is the constants the port had redeclared when the gate came
+/// to Blood, which no issue owns yet.
+pub fn redeclared_findings() -> Vec<str> {
+    ["BS-02"]
+}
+
+/// A [[redeclared]] entry of the baseline: a constant of a held package
+/// that redeclares a value of its row, by its file and its name, and why
+/// it is let pass.
+@derive(std.Json)
+pub struct Excuse {
+    /// The file and the constant's name, as internal/front/tui/state.blood PASSED.
+    pub place: str = ""
+    /// The open issue, or the finding, whose fix removes it.
+    pub debt: str = ""
+    /// Why it is right by design.
+    pub keep: str = ""
+}
+
+/// The baseline's [[redeclared]] table.
+@derive(std.Json)
+priv struct ExcuseTable {
+    redeclared: Vec<Excuse> = []
+}
+
+/// The [[redeclared]] entries of the baseline text data, read from path.
+pub fn excuses(path: str, data: str) -> Vec<Excuse> fails { GateError } {
+    let t = toml_table(data, "redeclared", ["place", "debt", "keep"])?
+    if !t.unknown.is_empty() {
+        fail GateError { message: unknown_keys(path, t.unknown) }
+    }
+    let f = try { std.json.decode<ExcuseTable>(t.json)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "$path: a [[redeclared]] has a key of the wrong type" },
+    }
+    f.redeclared
+}
+
+/// A failure for each row of rows that is wrong or names a package
+/// neither tree has, and for each constant of a held Blood package whose
+/// value is one of its row's values and does not come from the owner,
+/// unless excused lists it. go is Go's packages: a package only Go has is
+/// not ported yet, and is held once it is. A held package's constants come
+/// in the order of its files and lines. An entry of excused that is wrong,
+/// or that no constant needs, fails too.
+pub fn vocab_problems(cs: Consts, blood: [Pkg], go: [Pkg], rows: [VocabRow], excused: [Excuse]) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let names: Vec<str> = []
+    let used: Vec<str> = []
+    for e in excused {
+        let problem = entry_problem(e.debt, e.keep, redeclared_findings())
+        if !problem.is_empty() {
+            out.push("$BASELINE_PATH: the [[redeclared]] entry of ${e.place} $problem.")
+        }
+    }
+    for r in rows {
+        let problem = vocab_row_problem(r, names)
+        if !problem.is_empty() {
+            out.push("$VOCAB_PATH: $problem.")
+            continue
+        }
+        names.push(r.name.clone())
+        if !has_pkg(blood, r.owner) && !has_pkg(go, r.owner) {
+            out.push("$VOCAB_PATH: ${r.name} names the owner ${r.owner}, which neither tree has.")
+            continue
+        }
+        for held in r.held {
+            if !has_pkg(blood, held) {
+                if !has_pkg(go, held) {
+                    out.push("$VOCAB_PATH: ${r.name} holds $held, which neither tree has.")
+                }
+                continue
+            }
+            let found: Vec<Redeclared> = []
+            for c in cs.all {
+                if c.module != held {
+                    continue
+                }
+                let seen: Vec<str> = []
+                let w = work(cs, c, r.owner, mut seen)
+                if w.owned {
+                    continue
+                }
+                for v in r.values {
+                    if vocab_match(w.value, v) {
+                        let line = line_of(std.path.join(cs.root, c.file), "const ${c.local}:")
+                        found.push(Redeclared { c: c.clone(), line, value: w.value.clone(), want: v.clone() })
+                        break
+                    }
+                }
+            }
+            found.sort_by { a, b => if a.c.file != b.c.file { a.c.file.cmp(b.c.file) } else { a.line.cmp(b.line) } }
+            for d in found {
+                let place = "${d.c.file} ${d.c.local}"
+                if excused_of(excused, place) {
+                    used.push(place)
+                    continue
+                }
+                out.push("${d.c.file}:${d.line}: const ${d.c.local} is ${exact(d.value)}, a value of the vocabulary ${r.name}, which ${r.owner} owns. Use ${owner_name(cs, r.owner, d.want)} instead, or a name declared from it.")
+            }
+        }
+    }
+    for e in excused {
+        if !used.contains(e.place) {
+            out.push("$BASELINE_PATH: the [[redeclared]] entry of ${e.place} names no constant that redeclares a value. Delete it.")
+        }
+    }
+    out
+}
+
+/// Whether excused lists place.
+priv fn excused_of(excused: [Excuse], place: str) -> bool {
+    for e in excused {
+        if e.place == place {
+            return true
+        }
+    }
+    false
+}
+
+/// The full name of a constant of owner whose value is want, or the
+/// words that say the owner gives it one.
+priv fn owner_name(cs: Consts, owner: str, want: std.json.Value) -> str {
+    for c in cs.all {
+        if c.module != owner || !c.public {
+            continue
+        }
+        let seen: Vec<str> = []
+        if vocab_match(work(cs, c, owner, mut seen).value, want) {
+            return c.name.clone()
+        }
+    }
+    "the name $owner gives it"
+}
+
+/// Every constant of the folders the gates read of the workspace, outside
+/// the test files, as blood shows it.
+pub fn consts(ws: Workspace) -> Consts needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let defs = outline(ws)?
+    let names: Vec<str> = []
+    let modules: Map<str, str> = Map.new()
+    for d in defs {
+        if d.kind == "const" {
+            names.push(d.name.clone())
+            modules.insert(d.name.clone(), d.module.clone())
+        }
+    }
+    let all: Vec<Const> = []
+    for s in show(ws, names)? {
+        let module = modules.lookup(s.name) ?? ""
+        if const_of(s, module) is .Some(c) {
+            all.push(c)
+        }
+    }
+    Consts { root: ws.root.clone(), all }
+}

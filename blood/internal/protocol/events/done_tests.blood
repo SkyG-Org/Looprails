@@ -1,0 +1,19 @@
+namespace looprail.protocol.events
+
+test "end of" {
+    let cases: Vec<(str, str, Option<i64>, str)> = [
+        ("passed", END_PASSED, .Some(0), END_PASSED),
+        ("failed", END_FAILED, .Some(1), END_FAILED),
+        ("cancelled", END_CANCELLED, .Some(130), END_CANCELLED),
+        ("interrupted", END_INTERRUPTED, .Some(1), END_INTERRUPTED),
+        ("an end word before the exit", END_CANCELLED, .None, END_CANCELLED),
+        ("no end and a nil exit", "", .None, ""),
+        ("no end and exit 0", "", .Some(0), END_PASSED),
+        ("no end and a nonzero exit", "", .Some(130), END_FAILED),
+        ("an unknown end", "gone", .Some(1), END_FAILED),
+    ]
+    for c in cases {
+        let (_name, end, exit, want) = c
+        assert end_of(end, exit) == want
+    }
+}

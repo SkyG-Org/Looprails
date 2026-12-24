@@ -1,0 +1,142 @@
+namespace looprail.agent.mcp
+
+// Each recorded session of testdata/replay: the lines a client sent go-sdk
+// v1.8.0's server, the lines that server answered, as the Go probe in the
+// port's scratch folder recorded them, and the answers Blood gives in other
+// words, listed in docs/contributing/blood-mcp.md.
+
+/// The folder of the recorded sessions, from the workspace's folder or the
+/// package's own.
+fn replay_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/agent/mcp/testdata/replay") ?? false { "internal/agent/mcp/testdata/replay" } else { "testdata/replay" }
+}
+
+/// v as JSON text with each object's keys sorted and each number written as
+/// the float it is, so two values compare as values.
+fn canon_into(mut out: str, v: std.json.Value) {
+    match v {
+        .Null => out.push("null"),
+        .Bool { value } => out.push(if value { "true" } else { "false" }),
+        .Number { .. } => {
+            let f = v.as_f64() ?? 0.0
+            out.push("${f}")
+        },
+        .Str { .. } => out.push(v.encode()),
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 {
+                    out.push(",")
+                }
+                canon_into(mut out, items[i])
+            }
+            out.push("]")
+        },
+        .Object { keys, values } => {
+            let order: Vec<u64> = [i for i in 0..keys.len()]
+            order.sort_by { a, b => keys[a].cmp(keys[b]) }
+            out.push("{")
+            for j in 0..order.len() {
+                if j > 0 {
+                    out.push(",")
+                }
+                out.push(std.json.encode(keys[order[j]]))
+                out.push(":")
+                canon_into(mut out, values[order[j]])
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// raw JSON in canon_into's form, or raw itself when it is no JSON.
+fn canon(raw: str) -> str {
+    let got = try std.json.Value.parse(raw)
+    match move got {
+        .Ok(v) => {
+            let out = ""
+            canon_into(mut out, v)
+            out
+        },
+        .Err(_) => raw.clone(),
+    }
+}
+
+/// The lines of a file, blank ones left out.
+fn file_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    [l.clone() for l in text.lines() if !l.trim().is_empty()]
+}
+
+/// The answers of lines, by the canonical text of their id, and the other
+/// messages in order, each canonical.
+fn split_answers(lines: Vec<str>) -> (Map<str, str>, Vec<str>) {
+    let answers = Map.new<str, str>()
+    let others: Vec<str> = []
+    for l in lines {
+        let v = std.json.Value.parse(l) ?? std.json.Value.Null
+        let is_answer = v.get_view("id").is_some() && v.get_view("method").is_none()
+        if is_answer {
+            let id = match v.get_view("id") { .Some(x) => canon(x.encode()), .None => "" }
+            answers.insert(id, canon(l))
+        } else {
+            others.push(canon(l))
+        }
+    }
+    (answers, others)
+}
+
+/// What differs between what Blood sent, got, and what go-sdk sent, want,
+/// where differs holds Blood's own answer to some ids.
+fn replay_diff(got: Vec<str>, want: Vec<str>, differs: Vec<str>) -> Vec<str> {
+    let (ga, go) = split_answers(got)
+    let (wa, wo) = split_answers(want)
+    let (da, _) = split_answers(differs)
+    let bad: Vec<str> = []
+    for id in wa.keys_view() {
+        let expected = da.lookup(id) ?? (wa.lookup(id) ?? "")
+        let actual = ga.lookup(id) ?? "(none)"
+        if actual != expected {
+            bad.push("answer $id: got $actual, want $expected")
+        }
+    }
+    for id in ga.keys_view() {
+        if !wa.contains(id) {
+            bad.push("answer $id: got ${ga.lookup(id) ?? ""}, want none")
+        }
+    }
+    if go != wo {
+        bad.push("notifications: got ${std.text.join(go, " ")}, want ${std.text.join(wo, " ")}")
+    }
+    bad
+}
+
+@timeout(secs: 120)
+test "the probe server answers each recorded session as go-sdk did" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = replay_dir()
+        let seen: u64 = 0
+        let bad: Vec<str> = []
+        for name in ["01-legacy-edges", "03-new", "04-legacy-more", "05-listen", "06-new-listen"] {
+            let lines = file_lines(std.path.join(dir, "$name.jsonl"))
+            let t = looprail.agent.rpc.Transport.sim()
+            for i in 0..lines.len() {
+                t.at(i + 1, .Line { line: lines[i].clone() })
+            }
+            t.at(lines.len() + 1, .Close)
+            let s = probe_server(move t)
+            serve_probe(mut s, 1_000_000)
+            let got = s.sent()
+            s.close()
+            let want = file_lines(std.path.join(dir, "$name.go.jsonl"))
+            let differs = file_lines(std.path.join(dir, "$name.blood.jsonl"))
+            for d in replay_diff(got, want, differs) {
+                bad.push("$name: $d")
+            }
+            seen += want.len()
+        }
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty()
+        assert seen > 100
+    }
+}

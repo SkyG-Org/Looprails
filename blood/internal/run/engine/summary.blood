@@ -1,0 +1,60 @@
+namespace looprail.run.engine
+
+/// How long an agent's last session may take to summarise a failure before
+/// the summary is NO_SUMMARY: 10s, Go's DefaultSummaryWait.
+pub const DEFAULT_SUMMARY_WAIT_NS: i64 = 10_000_000_000
+
+/// The file in a failed step's folder that holds the summary an agent wrote
+/// of its failure.
+pub const FAILURE_SUMMARY_FILE: str = "failure-summary.md"
+
+/// The summary of a failure whose agent's last session was asked for one and
+/// gave none in time.
+pub const NO_SUMMARY: str = "could not generate summary"
+
+/// The summary of a limited failure, a usage limit or a 4xx or 5xx API
+/// error. No session is asked for it.
+pub const LIMITED_SUMMARY: str = "The agent's provider refused the work: a usage, rate or billing limit was reached, the account is on hold, or its API returned a 4xx or 5xx error. Retry once the limit resets, the account is sorted out or the provider recovers."
+
+/// The error of a summary or a fix asked of a session that has ended, Go's
+/// errNoSession.
+pub const NO_SESSION: str = "the agent's session is no longer live"
+
+/// Whether a step of kind runs an agent: an agent or agent-gate step, Go's
+/// isAgent.
+pub fn is_agent(kind: str) -> bool {
+    kind == looprail.spec.KIND_AGENT || kind == looprail.spec.KIND_AGENT_GATE
+}
+
+/// The nearest agent step the step of the name needs, directly or through
+/// the steps it needs, by its index in f's steps, or .None when there is
+/// none, Go's upstreamAgent. It walks the needs level by level, each level
+/// in the order the steps name their needs, and passes over a step it has
+/// seen.
+pub fn upstream_agent(f: looprail.spec.File, name: str) -> Option<u64> {
+    let seen: Set<str> = Set.new()
+    let _ = seen.insert(name.clone())
+    let .Some(start) = f.step_index(name) else { return .None }
+    let level = f.steps[start].needs.clone()
+    while !level.is_empty() {
+        let next: Vec<str> = []
+        for m in level {
+            if !seen.insert(m.clone()) { continue }
+            let .Some(i) = f.step_index(m) else { continue }
+            if is_agent(f.steps[i].kind) { return .Some(i) }
+            next.append_move(f.steps[i].needs.clone())
+        }
+        level = next
+    }
+    .None
+}
+
+/// Saves a failure's summary in the step's folder dir, its trailing
+/// newlines cut to one, Go's WriteFailureSummary.
+pub fn write_failure_summary(dir: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '\n' { end -= 1 }
+    let body = text[..end].clone()
+    let wrote = try std.sys.write_text(looprail.gostd.join(dir, FAILURE_SUMMARY_FILE), "$body\n")
+    if wrote is .Err(e) { fail Error { text: std.text.show(e) } }
+}

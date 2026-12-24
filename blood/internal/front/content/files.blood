@@ -1,0 +1,69 @@
+namespace looprail.front.content
+
+/// A file of the run folder, rel relative to it, as an event names one,
+/// such as checkpoint.json.
+pub fn Reader.file(r: Reader, rel: str) -> Vec<u8> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    r.output_from(rel, 0)?
+}
+
+/// The brief of the agent step step's event names.
+pub fn Reader.brief(r: Reader, step: looprail.protocol.events.Step) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if step.brief == "" {
+        fail plain("step ${step.step} names no brief")
+    }
+    r.step_file(step, step.brief)?
+}
+
+/// A file step's event names: its brief, or one its agents read or
+/// edited. The step names a file outside the run folder, in the folder it
+/// works in, so step_file reads only one the event names, and refuses any
+/// other. A relative name is read in the run's project folder, which a step
+/// works in unless its looprail gives it a cwd of its own.
+pub fn Reader.step_file(r: Reader, step: looprail.protocol.events.Step, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let named = name != "" && name == step.brief
+    if step.files is .Some(f) {
+        if !named {
+            named = f.read.contains(name) || f.edited.contains(name)
+        }
+    }
+    if !named {
+        fail plain("${quote(name)}: step ${step.step} names no such file, and a step's files are read only by the names it gives")
+    }
+    let p = name.clone()
+    if !p.starts_with("/") {
+        p = join(r.project()?, p)
+    }
+    // The file is the project's, not the run folder's, so its being gone
+    // says nothing of what the run folder keeps.
+    read_plain(p)?
+}
+
+/// The brief at path, absolute, that a step of the design d names. It
+/// refuses a path no step of the design names.
+pub fn Reader.design_brief(_r: Reader, d: Option<looprail.protocol.events.Design>, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if path == "" || !names_brief(d, path) {
+        fail plain("${quote(path)}: the run's design names no such brief, and a brief is read only by the path the design gives")
+    }
+    read_plain(path)?
+}
+
+/// Whether a step of the design d names the brief path.
+priv fn names_brief(d: Option<looprail.protocol.events.Design>, path: str) -> bool {
+    let .Some(design) = d else { return false }
+    let .Some(steps) = design.steps else { return false }
+    for s in steps {
+        if s.brief == path {
+            return true
+        }
+    }
+    false
+}
+
+/// The bytes of the file p, any failure in std's words.
+fn read_plain(p: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let read = try std.sys.Fs.read(p)
+    match move read {
+        .Ok(b) => b,
+        .Err(e) => fail io_error(e),
+    }
+}

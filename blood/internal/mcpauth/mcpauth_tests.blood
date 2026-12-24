@@ -1,0 +1,743 @@
+namespace looprail.mcpauth
+
+// Go's tests of mcpauth, one for one, against mcpauthtest's fake on
+// loopback. Each scenario runs in the fake's fork and returns what it
+// found wrong, "" for nothing, which the test asserts.
+
+/// Adds msg to f when ok is false.
+fn expect(mut f: str, ok: bool, msg: str) {
+    if !ok {
+        if !f.is_empty() { f.push("; ") }
+        f.push(msg)
+    }
+}
+
+/// A redirect address on a port no other test uses.
+fn redirect() -> str needs { std.sys.Net } {
+    let .Ok((bound, handle)) = try http.BoundServer.bind(http.ServerConfig {}) else { return "http://127.0.0.1:1/callback" }
+    let port = handle.port()
+    handle.release()
+    bound.close()
+    "http://127.0.0.1:$port/callback"
+}
+
+/// The options of a test whose folder is dir.
+fn options(dir: str) -> Options needs { std.sys.Net } {
+    Options { store: Store { dir: std.path.join(dir, "auth") }, redirect: redirect(), file: "triage.toml" }
+}
+
+/// The request an MCP client opens with, and the tool call the tests make.
+const INIT: str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#
+const SEARCH: str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"open"}}}"#
+
+/// Calls the server's tool once, through the session's handler of
+/// tracker, as go-sdk's streamable client does with an OAuthHandler: each
+/// request carries the token, and one the server refuses has the handler
+/// renew it or sign in again, then goes once more. It gives what went
+/// wrong, "" for nothing.
+fn call(mut s: Session, url: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } {
+    let .Some(h) = s.handler("tracker", "find") else { return "no handler of tracker" }
+    let first = post(mut s, h, url, INIT)
+    if !first.is_empty() { return first }
+    post(mut s, h, url, SEARCH)
+}
+
+fn post(mut s: Session, h: Handler, url: str, body: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } {
+    for attempt in 0..2 {
+        let got = try s.token(h)
+        let tok = match move got {
+            .Ok(t) => t,
+            .Err(e) => return e.text(),
+        }
+        let req = http.ClientRequest.post(url)
+        req.body = http.ClientBody.Json { data: body.clone() }
+        let sent = ""
+        if tok is .Some(t) {
+            sent = "Bearer ${t.access}"
+            let _ = (try req.headers.set("Authorization", sent)).is_ok()
+        }
+        let opened = try http.Client.open(req)
+        let status = match move opened {
+            .Ok(o) => {
+                let (status, _headers, b) = o.into_parts()
+                http.Client.close_body_quiet(move b)
+                status
+            },
+            .Err(e) => return e.describe(),
+        }
+        if status == 200 { return "" }
+        if (status == 401 || status == 403) && attempt == 0 {
+            if (try s.refused(h, sent)) is .Err(e) { return e.text() }
+            continue
+        }
+        return "the server answered $status"
+    }
+    "the server refused the token after a sign-in"
+}
+
+/// The mode bits of path.
+fn mode_of(path: str) -> u32 needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.stat(path) else { return 0 }
+    st.mode.to_u32() & 0o777
+}
+
+/// The grant key of store, None when there is none or it does not read.
+fn grant_of(store: Store, key: str) -> Option<Grant> needs { std.sys.Fs } {
+    let .Ok(g) = try store.load(key) else { return .None }
+    g
+}
+
+/// The text of a failure of open, or "" when it signed in.
+fn open_text(servers: [Server], opts: Options) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } {
+    let got = try open(servers, opts)
+    match move got {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+/// open, then a call through what it opened.
+fn open_and_call(servers: [Server], opts: Options, url: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } {
+    let got = try open(servers, opts)
+    match move got {
+        .Ok(s) => {
+            let session = s
+            let c = call(mut session, url)
+            if c.is_empty() { "" } else { "call: $c" }
+        },
+        .Err(e) => "open: ${e.text()}",
+    }
+}
+
+/// The root every test runs under: the host, threads, the HTTP client
+/// with looprail's Guard, the fake's desk and a Context that never ends.
+test "a sign-in is kept for the next run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options { scopes: ["issues:read"] }, { srv => kept_for_the_next_run(srv, dir) })? == ""
+    }
+}
+
+fn kept_for_the_next_run(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: url.clone(), scopes: .Some(["issues:read"]) }]
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let first = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_and_call(servers, opts, url) })
+    }
+    let r = looprail.mcpauth.mcpauthtest.Desk.report(1)
+    expect(mut f, first.is_empty(), "the first run: $first (${r.problem})")
+    let forms = r.forms
+    let shown = if forms.is_empty() { looprail.protocol.events.AuthorizeServer {} } else { (forms[0].servers ?? [])[0].clone() }
+    expect(mut f, !forms.is_empty() && shown.state == looprail.protocol.events.AUTHORIZE_OPEN && shown.issuer == looprail.mcpauth.mcpauthtest.issuer(srv) && !shown.link.is_empty(), "the forms ${forms.len()}")
+    expect(mut f, r.ended.len() == 1 && !forms.is_empty() && r.ended[0] == forms[0].id, "ended ${std.text.join(r.ended, ", ")}")
+    expect(mut f, mode_of(opts.store.dir) == 0o700, "the grants folder's mode ${mode_of(opts.store.dir)}")
+    let files: u64 = 0
+    for entry in std.sys.Fs.list(opts.store.dir) ?? [] {
+        if entry.name.ends_with(".json") {
+            files += 1
+            let m = mode_of(std.path.join(opts.store.dir, entry.name))
+            expect(mut f, m == 0o600, "${entry.name}'s mode $m")
+        }
+    }
+    expect(mut f, files == 1, "$files grant files")
+    looprail.mcpauth.mcpauthtest.Desk.hire(2, looprail.mcpauth.mcpauthtest.Person {})
+    let second = provide { looprail.mcpauth.mcpauthtest.Mailbox(2) } {
+        looprail.mcpauth.mcpauthtest.attended(2, { => open_and_call(servers, opts, url) })
+    }
+    expect(mut f, second.is_empty() && looprail.mcpauth.mcpauthtest.Desk.report(2).forms.is_empty(), "the second run: $second, ${looprail.mcpauth.mcpauthtest.Desk.report(2).forms.len()} forms")
+    expect(mut f, looprail.mcpauth.mcpauthtest.registrations(srv) == 1, "${looprail.mcpauth.mcpauthtest.registrations(srv)} clients registered, want 1")
+    looprail.mcpauth.mcpauthtest.revoke(srv)
+    let third = provide { looprail.mcpauth.mcpauthtest.Mailbox(2) } {
+        looprail.mcpauth.mcpauthtest.attended(2, { => open_text(servers, opts) })
+    }
+    expect(mut f, third.is_empty(), "after a revoke: $third")
+    expect(mut f, looprail.mcpauth.mcpauthtest.registrations(srv) == 1, "a sign-in again registered: ${looprail.mcpauth.mcpauthtest.registrations(srv)} clients")
+    f
+}
+
+/// A case of the pre-registered client's test.
+struct IssuerCase {
+    name: str
+    issuer: str = ""
+    slash: bool = false
+    /// Names the issuer as it is on the first look, and with a trailing
+    /// slash on the flow's, which go-sdk takes as the same.
+    slash_later: bool = false
+    /// Signs in first with no issuer, so a grant is kept when the file
+    /// names one.
+    kept: bool = false
+    fails: bool = false
+    /// Fails before the sign-in waits for the redirect address, which
+    /// another process holds.
+    early: bool = false
+}
+
+@timeout(secs: 200)
+test "a pre-registered client and its issuer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let cases = [
+            IssuerCase { name: "no issuer" },
+            IssuerCase { name: "the issuer", issuer: "same" },
+            IssuerCase { name: "a wrong issuer", issuer: "https://login.example.com", fails: true, early: true },
+            IssuerCase { name: "a trailing slash", issuer: "same", slash: true, fails: true, early: true },
+            IssuerCase { name: "a trailing slash on a later look", issuer: "same", slash_later: true, fails: true },
+            IssuerCase { name: "a wrong issuer on a kept grant", issuer: "https://login.example.com", kept: true, fails: true, early: true },
+        ]
+        let who: u64 = 10
+        for tt in cases {
+            who += 1
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let o = looprail.mcpauth.mcpauthtest.Options { client_id: "looprail-ci", client_secret: "s3cret", issuer_slash: tt.slash, issuer_slash_later: tt.slash_later }
+            let got = looprail.mcpauth.mcpauthtest.with_server(o, { srv => issuer_case(srv, dir, tt, who) })?
+            let named = if got.is_empty() { "" } else { "${tt.name}: $got" }
+            assert named == ""
+        }
+    }
+}
+
+fn issuer_case(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str, tt: IssuerCase, who: u64) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let issuer = if tt.issuer == "same" { looprail.mcpauth.mcpauthtest.issuer(srv) } else { tt.issuer.clone() }
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    // A sign-in that waits for the redirect address another process holds
+    // is cancelled, so a pin that fails late shows as a wait, not a hang.
+    looprail.mcpauth.mcpauthtest.Desk.hire(who, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true, cancel_on_wait: true })
+    if tt.kept {
+        let first = provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+            looprail.mcpauth.mcpauthtest.attended(who, { => open_text([Server { name: "tracker", url: url.clone(), client: .Some(Client { id: "looprail-ci", secret: "s3cret" }) }], opts) })
+        }
+        if !first.is_empty() { return "the first sign-in: $first" }
+    }
+    let servers = [Server { name: "tracker", url: url.clone(), client: .Some(Client { id: "looprail-ci", secret: "s3cret", issuer: issuer.clone() }) }]
+    let got = if tt.early {
+        let .Ok((_, port, _)) = try listen_addr(opts.redirect) else { return "no port in the redirect address" }
+        let .Ok((b, h)) = try http.BoundServer.bind(http.ServerConfig { port }) else { return "the redirect address could not be held" }
+        h.release()
+        let out = provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+            looprail.mcpauth.mcpauthtest.attended(who, { => open_and_call(servers, opts, url) })
+        }
+        b.close()
+        out
+    } else {
+        provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+            looprail.mcpauth.mcpauthtest.attended(who, { => open_and_call(servers, opts, url) })
+        }
+    }
+    let failed = looprail.mcpauth.mcpauthtest.Desk.report(who).failed
+    if tt.fails {
+        expect(mut f, got == "open: $DECLINED" && failed.contains(issuer) && failed.contains("authorization server is"), "err $got, failure $failed")
+        return f
+    }
+    expect(mut f, got.is_empty(), got)
+    expect(mut f, looprail.mcpauth.mcpauthtest.registrations(srv) == 0, "a pre-registered client registered")
+    f
+}
+
+test "a pasted address signs in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => pasted(srv, dir) })? == ""
+    }
+}
+
+fn pasted(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person { paste: true })
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_and_call([Server { name: "tracker", url: url.clone() }], opts, url) })
+    }
+    expect(mut f, got.is_empty(), "$got (${looprail.mcpauth.mcpauthtest.Desk.report(1).problem})")
+    let waits = redirect()
+    expect(mut f, (try deliver(waits, "https://example.com/callback?code=x")).is_err(), "an address of another machine was delivered")
+    // A local service, the fake, at an address that is not the one that
+    // waits: it is refused before anything is asked of it.
+    let other = looprail.mcpauth.mcpauthtest.issuer(srv)
+    for p in ["$other/callback?code=x&state=y", "${waits[0..waits.len() - 9]}/other?code=x"] {
+        let r = try deliver(waits, p)
+        let text = match move r {
+            .Ok(_) => "",
+            .Err(e) => e.text,
+        }
+        expect(mut f, text.contains("not the one the browser ended on"), "$p: $text")
+    }
+    expect(mut f, (try deliver(waits, "$waits?code=x&state=y")).is_err(), "an address nobody waits at was delivered")
+    f
+}
+
+test "servers of one url and client sign in once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options { scopes: ["a", "b"] }, { srv => one_url(srv, dir) })? == ""
+    }
+}
+
+fn one_url(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let servers = [Server { name: "tracker", url: url.clone(), scopes: .Some(["a"]) }, Server { name: "issues", url: url.clone(), scopes: .Some(["b"]) }]
+    let unattended = provide { Nobody } { open_text(servers, options(std.path.join(dir, "1"))) }
+    expect(mut f, unattended.contains("tracker, issues ($url)"), "unattended: $unattended")
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let opts = options(std.path.join(dir, "2"))
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_text(servers, opts) })
+    }
+    expect(mut f, got.is_empty(), got)
+    let forms = looprail.mcpauth.mcpauthtest.Desk.report(1).forms
+    let srvs = if forms.is_empty() { [] } else { forms[0].servers ?? [] }
+    expect(mut f, looprail.mcpauth.mcpauthtest.sign_ins(srv) == 1 && srvs.len() == 1, "sign-ins ${looprail.mcpauth.mcpauthtest.sign_ins(srv)}, servers ${srvs.len()}")
+    if srvs.len() == 1 {
+        expect(mut f, srvs[0].name == "tracker, issues" && std.text.join(srvs[0].scopes, " ") == "a b", "the form's server ${srvs[0].name}, scopes ${std.text.join(srvs[0].scopes, " ")}")
+    }
+    f
+}
+
+test "an expired grant renews with no question" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => renews(srv, dir) })? == ""
+    }
+}
+
+fn renews(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: url.clone() }]
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let first = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_text(servers, opts) })
+    }
+    if !first.is_empty() { return first }
+    let key = servers[0].key()
+    let .Some(g) = grant_of(opts.store, key) else { return "no grant kept" }
+    let .Some(exp) = expiry_of(g.token.expiry) else { return "the grant has no expiry" }
+    let aged = g.clone()
+    aged.token.expiry = expiry_text(exp.ns - 2 * 3_600_000_000_000)
+    if (try opts.store.save(key, aged)).is_err() { return "keeping the aged grant" }
+    looprail.mcpauth.mcpauthtest.expire(srv)
+    let opened = provide { Nobody } { try open(servers, opts) }
+    let s = match move opened {
+        .Ok(s) => s,
+        .Err(e) => return "open: ${e.text()}",
+    }
+    let .Some(renewed) = grant_of(opts.store, key) else { return "no renewed grant" }
+    expect(mut f, looprail.mcpauth.mcpauthtest.refreshes(srv) == 1 && renewed.token.access != g.token.access,
+        "refreshes ${looprail.mcpauth.mcpauthtest.refreshes(srv)}, token kept ${renewed.token.access != g.token.access}")
+    let c = provide { Nobody } { call(mut s, url) }
+    expect(mut f, c.is_empty(), "call: $c")
+    let hidden = s.secrets("tracker")
+    expect(mut f, (hidden.lookup(renewed.token.access) ?? "") == "oauth.tracker.access_token" && (hidden.lookup(renewed.token.refresh) ?? "") == "oauth.tracker.refresh_token",
+        "the renewed grant's tokens are not among the secrets: ${hidden.len()} of them")
+    f
+}
+
+test "the secrets hold every token and the client's secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => every_token(srv, dir) })? == ""
+    }
+}
+
+fn every_token(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: url.clone() }]
+    let key = servers[0].key()
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => secrets_after_revoke(srv, servers, opts, url, key) })
+    }
+    expect(mut f, got.is_empty(), got)
+    let with_client = new([Server { name: "tracker", url: url.clone(), client: .Some(Client { id: "pre", secret: "s3cret" }) }], opts)
+    let label = with_client.secrets("tracker").lookup("s3cret") ?? ""
+    expect(mut f, label == "oauth.tracker.client_secret", "the client's secret is hidden as $label")
+    f
+}
+
+fn secrets_after_revoke(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, servers: [Server], opts: Options, url: str, key: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } {
+    let f = ""
+    let opened = try open(servers, opts)
+    let s = match move opened {
+        .Ok(s) => s,
+        .Err(e) => return "open: ${e.text()}",
+    }
+    let .Some(first) = grant_of(opts.store, key) else { return "no first grant" }
+    looprail.mcpauth.mcpauthtest.revoke(srv)
+    let c = call(mut s, url)
+    if !c.is_empty() { return "call: $c" }
+    let .Some(second) = grant_of(opts.store, key) else { return "no second grant" }
+    let hidden = s.secrets("tracker")
+    for tok in [first.token.access.clone(), second.token.access.clone()] {
+        expect(mut f, (hidden.lookup(tok) ?? "") == "oauth.tracker.access_token", "a token the grant held is not a secret: ${hidden.len()} secrets")
+    }
+    expect(mut f, first.token.access != second.token.access, "the sign-in after the revoke kept the token")
+    f
+}
+
+test "a revoked grant asks again or fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => revoked(srv, dir) })? == ""
+    }
+}
+
+fn revoked(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: url.clone() }]
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => call_after_revoke(srv, servers, opts, url) })
+    }
+    expect(mut f, got.is_empty(), "attended: $got")
+    let ended = looprail.mcpauth.mcpauthtest.Desk.report(1).ended.len()
+    expect(mut f, ended == 2, "$ended forms, want a second")
+    looprail.mcpauth.mcpauthtest.revoke(srv)
+    let unattended = new(servers, opts)
+    let c = provide { Nobody } { call(mut unattended, url) }
+    expect(mut f, c.contains("nobody can be asked"), "unattended: $c")
+    f
+}
+
+fn call_after_revoke(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, servers: [Server], opts: Options, url: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } {
+    let opened = try open(servers, opts)
+    let s = match move opened {
+        .Ok(s) => s,
+        .Err(e) => return "open: ${e.text()}",
+    }
+    looprail.mcpauth.mcpauthtest.revoke(srv)
+    call(mut s, url)
+}
+
+test "two runs at once sign in once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => two_at_once(srv, dir) })? == ""
+    }
+}
+
+fn two_at_once(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: looprail.mcpauth.mcpauthtest.url(srv) }]
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    looprail.mcpauth.mcpauthtest.Desk.hire(2, looprail.mcpauth.mcpauthtest.Person {})
+    // Each run has an http.Client.Reactor of its own, as its person does.
+    let (a, b) = scope {
+        let x = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { one_run(1, servers, opts) }
+        }
+        let y = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { one_run(2, servers, opts) }
+        }
+        (std.tasks.Task.join_ok(move x), std.tasks.Task.join_ok(move y))
+    }
+    expect(mut f, a.is_empty() && b.is_empty(), "the runs: $a; $b")
+    let n = looprail.mcpauth.mcpauthtest.sign_ins(srv)
+    expect(mut f, n == 1, "$n sign-ins, want 1")
+    f
+}
+
+fn one_run(who: u64, servers: [Server], opts: Options) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+        looprail.mcpauth.mcpauthtest.attended(who, { => open_text(servers, opts) })
+    }
+}
+
+test "a sign-in follows no redirect" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options { moved: true }, { srv => no_redirect(srv, dir) })? == ""
+    }
+}
+
+fn no_redirect(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let opts = options(dir)
+    let moved = looprail.mcpauth.mcpauthtest.issuer(srv)
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true })
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_text([Server { name: "tracker", url: moved.clone() }], opts) })
+    }
+    let followed = looprail.mcpauth.mcpauthtest.followed(srv)
+    expect(mut f, got == DECLINED && followed == 0, "err $got, failure ${looprail.mcpauth.mcpauthtest.Desk.report(1).failed}, followed $followed")
+    f
+}
+
+test "a sign-in nobody can answer ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => nobody_answers(srv, dir) })? == ""
+    }
+}
+
+fn nobody_answers(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Context } {
+    let got = provide { looprail.mcpauth.mcpauthtest.Gone } { open_text([Server { name: "tracker", url: looprail.mcpauth.mcpauthtest.url(srv) }], options(dir)) }
+    if got.contains("nobody can answer the sign-in: stdin is closed") { "" } else { "err $got" }
+}
+
+// An authorization server named after the first look, as the flow's own
+// look finds it, is checked against auth.client.issuer before the client's
+// secret is sent anywhere.
+test "the pinned issuer holds for the server the sign-in uses" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let o = looprail.mcpauth.mcpauthtest.Options { client_id: "looprail-ci", client_secret: "s3cret", moves_to_other: true }
+        assert looprail.mcpauth.mcpauthtest.with_server(o, { srv => pinned_holds(srv, dir) })? == ""
+    }
+}
+
+fn pinned_holds(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let opts = options(dir)
+    let issuer = looprail.mcpauth.mcpauthtest.issuer(srv)
+    let other = looprail.mcpauth.mcpauthtest.other_issuer(srv)
+    let servers = [Server { name: "tracker", url: looprail.mcpauth.mcpauthtest.url(srv), client: .Some(Client { id: "looprail-ci", secret: "s3cret", issuer: issuer.clone() }) }]
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true })
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_text(servers, opts) })
+    }
+    let failed = looprail.mcpauth.mcpauthtest.Desk.report(1).failed
+    expect(mut f, got == DECLINED && failed.contains(issuer) && failed.contains(other), "err $got, failure $failed")
+    let n = looprail.mcpauth.mcpauthtest.other_secrets(srv)
+    expect(mut f, n == 0, "the other authorization server got the client's secret $n times")
+    expect(mut f, grant_of(opts.store, servers[0].key()).is_none(), "a grant is kept")
+    f
+}
+
+// What a failed sign-in shows names the token endpoint's status and error
+// code, and none of the rest it said, and an address built from a
+// variable shows the variable.
+test "a failed sign-in hides what the server said" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let o = looprail.mcpauth.mcpauthtest.Options { refuse: "token=Zq9xV3cR7tP1mW8yL2kD was refused" }
+        assert looprail.mcpauth.mcpauthtest.with_server(o, { srv => hides(srv, dir) })? == ""
+    }
+}
+
+fn hides(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true })
+    let opts1 = options(std.path.join(dir, "1"))
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_text([Server { name: "tracker", url: url.clone() }], opts1) })
+    }
+    let failed = looprail.mcpauth.mcpauthtest.Desk.report(1).failed
+    expect(mut f, got == DECLINED && failed.contains("400 Bad Request invalid_grant") && !failed.contains("Zq9x"), "err $got, failure $failed")
+    let key = "k3y-Vb8nQ2wE5rT"
+    let secrets: Map<str, str> = Map.new()
+    secrets.insert("TRACKER_KEY", key.clone())
+    let unattended = provide { Nobody } { open_text([Server { name: "tracker", url: "$url?key=$key", secrets }], options(std.path.join(dir, "2"))) }
+    expect(mut f, !unattended.is_empty() && !unattended.contains(key) && unattended.contains("?key=[env.TRACKER_KEY]"), "unattended: $unattended")
+    // An address that holds the value query-escaped, which the failure to
+    // reach it repeats, shows the variable too.
+    let gone = redirect()
+    let escaped = "k3y/Vb8n+Q2wE5rT"
+    let q = ""
+    std.url.encode_form(mut q, escaped)
+    let hidden: Map<str, str> = Map.new()
+    hidden.insert("TRACKER_KEY", escaped.clone())
+    looprail.mcpauth.mcpauthtest.Desk.hire(2, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true })
+    let opts3 = options(std.path.join(dir, "3"))
+    let unreachable = "${gone[0..gone.len() - 9]}/mcp?key=$q"
+    let third = provide { looprail.mcpauth.mcpauthtest.Mailbox(2) } {
+        looprail.mcpauth.mcpauthtest.attended(2, { => open_text([Server { name: "tracker", url: unreachable.clone(), secrets: hidden.clone() }], opts3) })
+    }
+    let failed3 = looprail.mcpauth.mcpauthtest.Desk.report(2).failed
+    expect(mut f, third == DECLINED && !failed3.contains("Vb8n") && failed3.contains("?key=[env.TRACKER_KEY]"), "err $third, failure $failed3")
+    f
+}
+
+// A grant whose token expired with no refresh token raises the form again
+// mid-step, and fails the step when nobody can be asked.
+test "a grant that cannot be renewed asks again or fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options { no_refresh: true }, { srv => cannot_renew(srv, dir) })? == ""
+    }
+}
+
+/// Saves the grant key of store with its token expired a minute ago.
+fn expire_grant(store: Store, key: str) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let .Some(g) = grant_of(store, key) else { return false }
+    let aged = g.clone()
+    aged.token.expiry = expiry_text(std.sys.Clock.wall().ns - 60_000_000_000)
+    (try store.save(key, aged)).is_ok()
+}
+
+fn cannot_renew(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: url.clone() }]
+    let key = servers[0].key()
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => {
+            let first = open_text(servers, opts)
+            if !first.is_empty() { "open: $first" } else if !expire_grant(opts.store, key) { "expiring the grant" } else {
+                let s = new(servers, opts)
+                call(mut s, url)
+            }
+        } })
+    }
+    expect(mut f, got.is_empty(), "attended: $got (${looprail.mcpauth.mcpauthtest.Desk.report(1).problem})")
+    let ended = looprail.mcpauth.mcpauthtest.Desk.report(1).ended.len()
+    expect(mut f, ended == 2, "$ended forms, want a second")
+    expect(mut f, expire_grant(opts.store, key), "expiring the grant again")
+    let s = new(servers, opts)
+    let c = provide { Nobody } { call(mut s, url) }
+    expect(mut f, c.contains("nobody can be asked"), "unattended: $c")
+    f
+}
+
+// A kept registration the authorization server refuses, in the browser or
+// at its token endpoint, has the next sign-in register once again.
+test "a registration the server forgot is made again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let who: u64 = 0
+        for (name, late) in [("in the browser", false), ("at the token endpoint", true)] {
+            who += 1
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let got = looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options { late_client_check: late }, { srv => forgot(srv, dir, who) })?
+            let named = if got.is_empty() { "" } else { "$name: $got" }
+            assert named == ""
+        }
+    }
+}
+
+fn forgot(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str, who: u64) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: looprail.mcpauth.mcpauthtest.url(srv) }]
+    let key = servers[0].key()
+    looprail.mcpauth.mcpauthtest.Desk.hire(who, looprail.mcpauth.mcpauthtest.Person { retry: true })
+    let first = provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+        looprail.mcpauth.mcpauthtest.attended(who, { => open_text(servers, opts) })
+    }
+    if !first.is_empty() { return "open: $first" }
+    looprail.mcpauth.mcpauthtest.forget(srv)
+    let .Some(g) = grant_of(opts.store, key) else { return "no grant" }
+    let gone = g.clone()
+    gone.token = Token { access: "gone", expiry: expiry_text(std.sys.Clock.wall().ns - 60_000_000_000) }
+    if (try opts.store.save(key, gone)).is_err() { return "keeping the gone grant" }
+    let second = provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+        looprail.mcpauth.mcpauthtest.attended(who, { => open_text(servers, opts) })
+    }
+    expect(mut f, second.is_empty(), "open again: $second")
+    let n = looprail.mcpauth.mcpauthtest.registrations(srv)
+    expect(mut f, n == 2, "$n clients registered, want 2")
+    let old = if g.registered is .Some(r) { r.client_id.clone() } else { "" }
+    let now_id = if grant_of(opts.store, key) is .Some(k) { if k.registered is .Some(r) { r.client_id.clone() } else { "" } } else { "" }
+    expect(mut f, !now_id.is_empty() && now_id != old, "the refused registration is kept")
+    f
+}
+
+/// A Context that ends on its fourth look, so a step that waits for a
+/// renewal another process holds is stopped while it waits, as a Go step's
+/// context is cancelled 100 ms in.
+priv layer StopOnFourthLook: Context {
+    let looks: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn done() -> Option<str> {
+        if looks.fetch_add(1, .AcqRel) >= 3 { .Some(CANCELED) } else { .None }
+    }
+}
+
+// A step stopped while it waits for another process's renewal of its
+// grant stops then.
+test "a stopped step stops waiting to renew" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert looprail.mcpauth.mcpauthtest.with_server(looprail.mcpauth.mcpauthtest.Options {}, { srv => stops_waiting(srv, dir) })? == ""
+    }
+}
+
+fn stops_waiting(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let opts = options(dir)
+    let servers = [Server { name: "tracker", url: url.clone() }]
+    let key = servers[0].key()
+    looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
+    let first = provide { looprail.mcpauth.mcpauthtest.Mailbox(1) } {
+        looprail.mcpauth.mcpauthtest.attended(1, { => open_text(servers, opts) })
+    }
+    if !first.is_empty() { return "open: $first" }
+    if !expire_grant(opts.store, key) { return "expiring the grant" }
+    let locked = try opts.store.try_lock(key)
+    let held = match move locked {
+        .Ok(l) => l,
+        .Err(e) => return e.text,
+    }
+    let .Some(fd) = held else { return "the lock is taken" }
+    // The test holds the lock until the call returns, so only the
+    // Context can have ended its wait: no clock is read.
+    let s = new(servers, opts)
+    let c = provide { looprail.mcpauth.mcpauthtest.Mailbox(1), StopOnFourthLook } { call(mut s, url) }
+    std.sys.close_quiet(move fd)
+    expect(mut f, c == CANCELED, "the call went on: $c")
+    f
+}

@@ -1,0 +1,102 @@
+namespace looprail.userconfig
+
+/// The table of the feature flags, which the file has as soon as one flag
+/// is registered.
+pub const FEATURES_SECTION: str = "features"
+
+/// The keys of the live flags: features.<name>, a boolean that is off by
+/// default, with LOOPRAIL_FEATURE_<NAME> over it.
+priv fn feature_keys(flags: [looprail.feature.Flag]) -> Vec<Key> {
+    let keys: Vec<Key> = []
+    for f in flags {
+        if f.stage != looprail.feature.PREVIEW {
+            continue
+        }
+        let k = plain_key("$FEATURES_SECTION.${f.name}", .Bool, "false", f.doc)
+        k.env = looprail.feature.env(f.name)
+        keys.push(k)
+    }
+    keys
+}
+
+/// A flag name that no live flag of the schema has, which Go's Feature
+/// panics on in a test binary: a programming error.
+pub struct NoSuchFlag {
+    /// The name asked for.
+    pub name: str
+}
+
+/// The text of the failure, as Go's panic says it.
+pub fn NoSuchFlag.text(e: NoSuchFlag) -> str {
+    "userconfig.Feature(${quote(e.name)}): there is no such flag in feature.Flags"
+}
+
+/// Whether the flag name is on: LOOPRAIL_FEATURE_<NAME> in e, then
+/// features.<name> in f, then off. f may be None, for no file. It is the
+/// only way code asks whether a flag is on. A variable that is no boolean
+/// counts as unset here: a command that loads settings has already stopped
+/// on it, with check_environment. A name that is no live flag fails.
+pub fn Schema.feature(s: Schema, f: Option<File>, e: Environment, name: str) -> bool fails { NoSuchFlag } {
+    let .Some(k) = s.lookup("$FEATURES_SECTION.$name") else {
+        fail NoSuchFlag { name: name.clone() }
+    }
+    let file = match f {
+        .Some(x) => x.clone(),
+        .None => empty_file(s),
+    }
+    file.setting(k, e).value == .Some(Value.Bool(true))
+}
+
+/// Schema.feature of the default schema, or of f's when there is one, with
+/// a name that is no live flag off, as Go's Feature outside a test binary.
+pub fn feature(f: Option<File>, e: Environment, name: str) -> bool {
+    let s = match f {
+        .Some(x) => x.schema.clone(),
+        .None => schema(),
+    }
+    let on = try s.feature(f, e, name)
+    on.ok() ?? false
+}
+
+/// Says what is wrong with the variables of e that outrank the file: a
+/// flag's variable that is not empty and no boolean.
+pub fn Schema.check_environment(s: Schema, e: Environment) fails { Error } {
+    for k in s.keys {
+        if k.section() != FEATURES_SECTION {
+            continue
+        }
+        let v = e.get(k.env)
+        if !v.is_empty() && parse_bool(v).is_none() {
+            fail plain("${k.env}=$v: ${k.name} takes on, off, true, false, 1, 0, yes or no")
+        }
+    }
+}
+
+/// check_environment of the default schema, Go's CheckEnvironment.
+pub fn check_environment(e: Environment) fails { Error } {
+    schema().check_environment(e)?
+}
+
+/// The line that says name, such as features.gen, is a flag that was
+/// removed, and how to take it out of the file, when it is one.
+pub fn Schema.retired(s: Schema, name: str) -> Option<str> {
+    let prefix = "$FEATURES_SECTION."
+    if !name.starts_with(prefix) {
+        return .None
+    }
+    let field = name[prefix.len()..].clone()
+    for f in s.flags {
+        if f.name == field {
+            if f.stage != looprail.feature.RETIRED {
+                return .None
+            }
+            return .Some("$name is no longer a flag (${f.why}); remove it with: looprail config unset $name")
+        }
+    }
+    .None
+}
+
+/// retired of the default schema, Go's Retired.
+pub fn retired(name: str) -> Option<str> {
+    schema().retired(name)
+}

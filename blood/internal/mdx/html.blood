@@ -1,0 +1,839 @@
+namespace looprail.mdx
+
+/// Says where a Markdown file sits on the page, so a link to it becomes an
+/// anchor: home when the link names no heading, prefix before one it names.
+@derive(Eq, Show)
+pub struct File {
+    /// The id a link to the file with no heading, or to its first, goes to.
+    pub home: str
+    /// What goes before the slug of a heading of the file a link names.
+    pub prefix: str
+}
+
+/// Where a link goes, as a link closure gives it: dest is the href drawn,
+/// and ok false draws only the link's text.
+@derive(Eq, Show)
+pub struct Href {
+    /// The href the link draws.
+    pub dest: str
+    /// Whether the link is drawn at all, or only its text.
+    pub ok: bool
+}
+
+/// One heading of a section, as html and sections list them under it.
+@derive(Eq, Show)
+pub struct Nav {
+    /// The heading's id, its prefix and all.
+    pub id: str
+    /// The heading's text, with no code marks, bold marks or links.
+    pub label: str
+}
+
+/// One section of a page, from sections. html is already rendered, and sub
+/// lists the headings inside it.
+@derive(Eq, Show)
+pub struct Block {
+    /// The id of the section's heading.
+    pub id: str
+    /// The heading's text, with no code marks, bold marks or links.
+    pub title: str
+    /// The section less its heading, rendered.
+    pub html: str
+    /// The headings inside it, one level under its own.
+    pub sub: Vec<Nav>
+}
+
+/// A rendered page: its HTML and its headings one level under a section's.
+@derive(Eq, Show)
+pub struct Page {
+    /// The page, rendered.
+    pub html: str
+    /// Its headings one level under a section's.
+    pub nav: Vec<Nav>
+}
+
+/// A page split at its top-level "## " headings: the HTML before the first,
+/// and one block for each.
+@derive(Eq, Show)
+pub struct Sections {
+    /// The text before the first "## " heading, rendered.
+    pub intro: str
+    /// One block for each "## " heading, in order.
+    pub blocks: Vec<Block>
+}
+
+/// How Markdown renders for a page, as Go's `lrinfo.MD` says: CommonMark and
+/// the GitHub tables, strikethrough, task lists and bare links. Headings get
+/// the ids `looprail.anchor.slug` makes, links are kept only when they work
+/// on a shared page, and the raw HTML the guides use (anchors, slots and SVG
+/// pictures) is drawn. Any other raw HTML is dropped, or shown as text when
+/// it sits inside a line. Go's `Link` and `Rewrite` are the closures of
+/// `html_with`, `sections_with` and `inline_with`.
+pub struct Options {
+    /// Goes before every heading id and in-page link, so two files on one
+    /// page cannot share an anchor.
+    pub prefix: str
+    /// Moves every heading down that many levels, to h6 at most.
+    pub demote: u64
+    /// The Markdown files this page holds, by their name or the end of their
+    /// path, as LRPS/README.md.
+    pub files: Map<str, File>
+    /// Replace a line that is only <div data-slot="name"></div>, with a blank
+    /// line before and after it, as a block of raw HTML has.
+    pub slots: Map<str, str>
+    /// SVG files by their file name. A line that is only an <img> of an .svg
+    /// file named here, between blank lines, becomes that SVG, drawn in the
+    /// page, with the image's alt text as its label.
+    pub pictures: Map<str, str>
+    /// Draws each line break inside a paragraph as one, a <br>.
+    pub breaks: bool
+    /// Opens every link in a new tab, with no opener and no referrer.
+    pub new_tab: bool
+    /// Shows a block of raw HTML as the text it is, in a paragraph, rather
+    /// than dropping it. Slots and pictures are then not drawn.
+    pub show_html: bool
+    /// Keeps a relative link, such as ../guide/#steps, for a page served
+    /// beside the pages and files it links.
+    pub relative: bool
+}
+
+/// Options that change nothing: no prefix, files, slots or pictures.
+pub fn Options.new() -> Options {
+    Options {
+        prefix: "",
+        demote: 0,
+        files: Map.new(),
+        slots: Map.new(),
+        pictures: Map.new(),
+        breaks: false,
+        new_tab: false,
+        show_html: false,
+        relative: false,
+    }
+}
+
+/// The link closure of the options: Go's `href`, then `keep`.
+priv fn Options.own_link(o: Options, dest: str) -> Href {
+    let href = o.href(dest)
+    let ok = o.keep(href)
+    Href { dest: href, ok }
+}
+
+/// Renders markdown, and lists its headings one level under a section's.
+pub fn Options.html(o: Options, markdown: str) -> Page {
+    render_page(o, events(markdown), { d => o.own_link(d) }, { s => s.clone() }, false)
+}
+
+/// Renders markdown as html does, with link in place of files, prefix and
+/// relative: it says where each link goes, and is also called with the src of
+/// an <img> in a block of raw HTML that draws no slot and no picture, so it
+/// can check that src. It is called once per link. rewrite changes prose
+/// before it is rendered: running text and the titles of sections and
+/// headings, never code.
+pub fn Options.html_with(o: Options, markdown: str, link: str -> Href, rewrite: str -> str) -> Page {
+    render_page(o, events(markdown), link, rewrite, true)
+}
+
+/// Splits markdown at its top-level "## " headings into one block each. The
+/// text before the first is the intro, rendered.
+pub fn Options.sections(o: Options, markdown: str) -> Sections {
+    render_sections(o, events(markdown), { d => o.own_link(d) }, { s => s.clone() }, false)
+}
+
+/// Splits markdown as sections does, with link and rewrite as html_with
+/// takes them.
+pub fn Options.sections_with(o: Options, markdown: str, link: str -> Href, rewrite: str -> str) -> Sections {
+    render_sections(o, events(markdown), link, rewrite, true)
+}
+
+/// Renders one line of text as inline HTML, with no paragraph around it: no
+/// line of it starts a heading, a list or any other block. Its paragraphs are
+/// joined by a line feed.
+pub fn Options.inline(o: Options, s: str) -> str {
+    render_inline(o, inline_events(s), { d => o.own_link(d) }, { s => s.clone() }, false)
+}
+
+/// Renders s as inline does, with link and rewrite as html_with takes them.
+pub fn Options.inline_with(o: Options, s: str, link: str -> Href, rewrite: str -> str) -> str {
+    render_inline(o, inline_events(s), link, rewrite, true)
+}
+
+/// s escaped for HTML text or an attribute value, as Go's
+/// `html.EscapeString` escapes it.
+pub fn esc(s: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let rep: view str = match s.byte(i) {
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '&' => "&amp;",
+            '\'' => "&#39;",
+            '"' => "&#34;",
+            _ => continue,
+        }
+        out.push(s[from..i])
+        out.push(rep)
+        from = i + 1
+    }
+    out.push(s[from..])
+    out
+}
+
+/// s escaped for HTML text as goldmark escapes it, with a NUL as U+FFFD.
+priv fn push_text(mut out: str, s: str) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let rep: view str = match s.byte(i) {
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '&' => "&amp;",
+            '"' => "&quot;",
+            0u8 => "\u{fffd}",
+            _ => continue,
+        }
+        out.push(s[from..i])
+        out.push(rep)
+        from = i + 1
+    }
+    out.push(s[from..])
+}
+
+/// The name a code block's language is read as.
+priv fn lang_name(lang: str) -> str {
+    match lang {
+        "toml" => "TOML",
+        "json" => "JSON",
+        "markdown" => "Markdown",
+        "ini" => "INI",
+        "sh" | "bash" | "shell" => "Shell",
+        "go" => "Go",
+        _ => lang.clone(),
+    }
+}
+
+/// Starts a code block in lang, "" for plain text. A block in a language
+/// sits in a figure named for it, so a screen reader says what the block
+/// holds. code_close(lang) ends what code_open(lang) starts.
+pub fn code_open(lang: str) -> str {
+    if lang.is_empty() {
+        return "<pre><code>"
+    }
+    "<figure class=\"code\" aria-label=\"${esc(lang_name(lang))} code\"><pre><code class=\"language-${esc(lang)}\">"
+}
+
+/// Ends the code block code_open(lang) starts.
+pub fn code_close(lang: str) -> str {
+    if lang.is_empty() { "</code></pre>" } else { "</code></pre></figure>" }
+}
+
+/// The line html replaces with the slot named name.
+pub fn slot(name: str) -> str {
+    "<div data-slot=\"${name}\"></div>"
+}
+
+/// The name of the slot the line is, or "": a line that is only
+/// <div data-slot="name"></div>, the name of lowercase letters, spaces and
+/// dashes.
+priv fn slot_name(line: str) -> str {
+    let t = line.trim()
+    let open = "<div data-slot=\""
+    let close = "\"></div>"
+    if !t.starts_with(open) || !t.ends_with(close) || t.len() <= open.len() + close.len() {
+        return ""
+    }
+    let name: view str = t[open.len()..t.len() - close.len()]
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'a' && b <= 'z') || b == ' ' || b == '-') { return "" }
+    }
+    name.to_owned()
+}
+
+/// The language of a code block, the first word of its info string.
+priv fn language(info: str) -> str {
+    let t = info.trim()
+    let end: u64 = 0
+    while end < t.len() && t.byte(end) != ' ' { end += 1 }
+    t[0..end].clone()
+}
+
+/// The code block's text less its last line feed.
+priv fn code_body(text: str) -> str {
+    if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+}
+
+/// The src and alt of a line that is only an <img> of an .svg file, as
+/// `^<img src="([^"]+\.svg)" alt="([^"]*)"[^>]*>$` reads it.
+priv fn svg_img(line: str) -> Option<(str, str)> {
+    let t = line.trim()
+    let open = "<img src=\""
+    if !t.starts_with(open) || !t.ends_with(">") { return .None }
+    let rest: view str = t[open.len()..]
+    let q = find_or(rest, "\"", 0, rest.len())
+    if q == rest.len() || q == 0 { return .None }
+    let src: view str = rest[0..q]
+    if !src.ends_with(".svg") || src.len() == 4 { return .None }
+    let after: view str = rest[q..]
+    let alt_open = "\" alt=\""
+    if !after.starts_with(alt_open) { return .None }
+    let alt_rest: view str = after[alt_open.len()..]
+    let aq = find_or(alt_rest, "\"", 0, alt_rest.len())
+    if aq == alt_rest.len() { return .None }
+    let tail: view str = alt_rest[aq + 1..]
+    if (try tail.find(">")) is .Ok(at) && at != tail.len() - 1 { return .None }
+    .Some((src.to_owned(), alt_rest[0..aq].clone()))
+}
+
+/// The src of the first <img> in a line of raw HTML, as
+/// `<img\b[^>]*\bsrc="([^"]+)"` finds it: in the first <img> that has one,
+/// the last src its greedy `[^>]*` reaches, so `data-src="a" src="b"` gives
+/// b.
+priv fn img_src(line: str) -> Option<str> {
+    let at: u64 = 0
+    while (try line.find_from("<img", at)) is .Ok(found) {
+        at = found + 1
+        let after = found + 4
+        if after < line.len() && is_word(line.byte(after)) { continue }
+        let end = find_or(line, ">", after, line.len())
+        let tag: view str = line[after..end]
+        let k: u64 = 0
+        let last: Option<str> = .None
+        while (try tag.find_from("src=\"", k)) is .Ok(s) {
+            k = s + 1
+            if s > 0 && is_word(tag.byte(s - 1)) { continue }
+            let vstart = s + 5
+            let rest: view str = line[after + vstart..]
+            let q = find_or(rest, "\"", 0, rest.len())
+            if q == rest.len() || q == 0 { continue }
+            last = .Some(rest[0..q].clone())
+        }
+        if last is .Some { return last }
+    }
+    .None
+}
+
+/// Whether b is a byte of a word, as `\b` in Go's regexp reads one.
+priv fn is_word(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || b == '_'
+}
+
+/// The SVG a line that is only an <img> of a known .svg file draws, as a
+/// figure the alt text captions, or "" for any other line. The caption is
+/// the picture's one label, so the SVG is hidden from a screen reader rather
+/// than named a second time.
+priv fn Options.picture(o: Options, line: str) -> str {
+    let .Some((src, alt)) = svg_img(line) else { return "" }
+    let .Some(name) = std.path.file_name_view(src) else { return "" }
+    let .Some(svg) = o.pictures.get_view(name) else { return "" }
+    let label = unescape_html(alt)
+    let drawn = replace_first(svg.trim(), "<svg ", "<svg aria-hidden=\"true\" ")
+    "<figure class=\"diagram\">${drawn}<figcaption>${esc(label)}</figcaption></figure>"
+}
+
+/// s with its first old replaced by new.
+priv fn replace_first(s: str, old: str, new: str) -> str {
+    let .Ok(at) = try s.find(old) else { return s.clone() }
+    "${s[0..at]}${new}${s[at + old.len()..]}"
+}
+
+/// The id of an <a id="x"> anchor's opening tag, as `^<a id="([^"]+)">$`
+/// reads it, or "".
+priv fn anchor_id(raw: str) -> str {
+    let open = "<a id=\""
+    if !raw.starts_with(open) || !raw.ends_with("\">") || raw.len() <= open.len() + 2 { return "" }
+    let id: view str = raw[open.len()..raw.len() - 2]
+    if id.contains("\"") { return "" }
+    id.to_owned()
+}
+
+/// Whether the event at i is raw HTML that is text.
+priv fn raw_at(evs: [Ev], i: u64, want: str) -> bool {
+    i < evs.len && evs[i] is .RawHtml { text } && text == want
+}
+
+/// Whether the event at i is the opening tag of an <a id> anchor.
+priv fn anchor_at(evs: [Ev], i: u64) -> bool {
+    i < evs.len && evs[i] is .RawHtml { text } && !anchor_id(text).is_empty()
+}
+
+/// Whether a page shows the inline raw HTML at evs[i] as text: it drops a
+/// comment and the tags of an <a id> anchor.
+priv fn raw_shown(evs: [Ev], i: u64) -> bool {
+    let .RawHtml { text } = evs[i] else { return false }
+    if text.starts_with("<!--") { return false }
+    if !anchor_id(text).is_empty() && raw_at(evs, i + 1, "</a>") { return false }
+    if text == "</a>" && i > 0 && anchor_at(evs, i - 1) { return false }
+    true
+}
+
+/// The ids of the headings of evs, in order: prefix and the slug of each,
+/// a slug taken by an earlier heading getting the first of -1, -2 and on
+/// that no heading took. next holds the number each slug tries first, so
+/// many headings of one slug take linear time, not quadratic.
+priv fn heading_ids(o: Options, evs: [Ev]) -> Vec<str> {
+    let ids: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let next: Map<str, u64> = Map.new()
+    for ev in evs {
+        if ev is .Heading { raw, .. } {
+            let slug = looprail.anchor.slug(raw)
+            if !slug.is_empty() {
+                if seen.contains(slug) {
+                    let n: u64 = next.get_cloned(slug) ?? 1
+                    while seen.contains("${slug}-${n}") { n += 1 }
+                    next.insert(slug.clone(), n + 1)
+                    slug = "${slug}-${n}"
+                }
+                seen.insert(slug.clone())
+            }
+            ids.push("${o.prefix}${slug}")
+        }
+    }
+    ids
+}
+
+/// The state of one render: the heading ids, how many headings it passed,
+/// whether each open link draws its tags, whether each open list is
+/// ordered, and whether a loose item already opened its paragraph.
+priv struct Walk {
+    priv ids: Vec<str>
+    priv heading: u64
+    priv links: Vec<bool>
+    priv in_link: u64
+    priv lists: Vec<bool>
+    priv para_open: bool
+}
+
+/// A walk that has passed no event.
+priv fn Walk.new(move ids: Vec<str>) -> Walk {
+    Walk { ids, heading: 0, links: [], in_link: 0, lists: [], para_open: false }
+}
+
+/// The level a heading draws at.
+priv fn Options.level(o: Options, level: u64) -> u64 {
+    std.num.min(level + o.demote, 6)
+}
+
+/// The tag that opens a link to href.
+priv fn Options.a(o: Options, href: str) -> str {
+    if o.new_tab {
+        return "<a href=\"${esc(href)}\" rel=\"noopener noreferrer\" target=\"_blank\">"
+    }
+    "<a href=\"${esc(href)}\">"
+}
+
+/// Writes the events evs[from..to] as HTML to out.
+priv fn Options.write(o: Options, mut out: str, mut w: Walk, evs: [Ev], from: u64, to: u64, link: str -> Href, rewrite: str -> str, custom: bool) {
+    for i in from..to {
+        match evs[i] {
+            .Quote => out.push("<blockquote>\n"),
+            .EndQuote => out.push("</blockquote>\n"),
+            .List { ordered, start, .. } => {
+                w.lists.push(ordered)
+                if !ordered { out.push("<ul>\n") } else if start != 1 { out.push("<ol start=\"${start}\">\n") } else { out.push("<ol>\n") }
+            }
+            .EndList => {
+                if (try w.lists.pop()) is .Ok(true) { out.push("</ol>\n") } else { out.push("</ul>\n") }
+            }
+            .Item { task, .. } => {
+                let task_box = match task {
+                    .Checked => "<input checked=\"\" disabled=\"\" type=\"checkbox\"> ",
+                    .Unchecked => "<input disabled=\"\" type=\"checkbox\"> ",
+                    .None => "",
+                }
+                let next_tight = i + 1 < evs.len && evs[i + 1] is .Para { tight } && tight
+                let next_end = i + 1 >= evs.len || evs[i + 1] is .EndItem
+                if next_tight || next_end {
+                    out.push("<li>${task_box}")
+                } else if evs[i + 1] is .Para { .. } {
+                    out.push("<li>\n<p>${task_box}")
+                    w.para_open = true
+                } else {
+                    out.push("<li>\n${task_box}")
+                }
+            }
+            .EndItem => out.push("</li>\n"),
+            .Heading { level, .. } => {
+                out.push("<h${o.level(level)} id=\"${esc(w.ids[w.heading])}\">")
+                w.heading += 1
+            }
+            .EndHeading => out.push("</h${o.level(heading_level(evs, i))}>\n"),
+            .Para { tight } => {
+                if w.para_open {
+                    w.para_open = false
+                } else if !tight {
+                    out.push("<p>")
+                }
+            }
+            .EndPara => {
+                if !para_tight(evs, i) { out.push("</p>\n") } else if i + 1 < evs.len && !(evs[i + 1] is .EndItem) { out.push("\n") }
+            }
+            .Rule => out.push("<hr>\n"),
+            .Code { info, text } => {
+                let lang = language(info)
+                out.push(code_open(lang))
+                out.push(esc(code_body(text)))
+                out.push(code_close(lang))
+                out.push("\n")
+            }
+            .HtmlBlock { text } => o.html_block(mut out, text, link, custom),
+            .Table => out.push("<div class=\"tablewrap\"><table>\n"),
+            .EndTable => {
+                if table_has_body(evs, i) { out.push("</tbody>\n") }
+                out.push("</table></div>\n")
+            }
+            .Row { head } => {
+                if head { out.push("<thead>\n") } else if i > 0 && evs[i - 1] is .EndRow && row_head_before(evs, i) { out.push("<tbody>\n") }
+                out.push("<tr>\n")
+            }
+            .EndRow => {
+                out.push("</tr>\n")
+                if row_head_before(evs, i + 1) { out.push("</thead>\n") }
+            }
+            .Cell { head, align } => {
+                let tag = if head { "th" } else { "td" }
+                match align {
+                    .None => out.push("<${tag}>"),
+                    .Left => out.push("<${tag} style=\"text-align:left\">"),
+                    .Right => out.push("<${tag} style=\"text-align:right\">"),
+                    .Center => out.push("<${tag} style=\"text-align:center\">"),
+                }
+            }
+            .EndCell => out.push(if cell_head(evs, i) { "</th>\n" } else { "</td>\n" }),
+            .Text { text } => push_text(mut out, rewrite(text)),
+            .CodeSpan { text } => {
+                out.push("<code>")
+                push_text(mut out, text)
+                out.push("</code>")
+            }
+            .RawHtml { text } => {
+                if text.starts_with("<!--") {
+                } else if !anchor_id(text).is_empty() && raw_at(evs, i + 1, "</a>") {
+                    out.push("<a id=\"${esc("${o.prefix}${anchor_id(text)}")}\"></a>")
+                } else if text == "</a>" && i > 0 && anchor_at(evs, i - 1) {
+                } else {
+                    out.push(esc(text))
+                }
+            }
+            .Autolink { kind, text } => o.autolink(mut out, kind, text, w.in_link > 0),
+            .Open { tag } => out.push(match tag { .Em => "<em>", .Strong => "<strong>", .Del => "<del>" }),
+            .Close { tag } => out.push(match tag { .Em => "</em>", .Strong => "</strong>", .Del => "</del>" }),
+            .Link { dest, safe } => {
+                let target = link(dest)
+                let drawn = target.ok && safe && dest_safe(target.dest)
+                if drawn { out.push(o.a(target.dest)) }
+                w.links.push(drawn)
+                w.in_link += 1
+            }
+            .EndLink => {
+                if (try w.links.pop()) is .Ok(true) { out.push("</a>") }
+                w.in_link -= 1
+            }
+            .Image { .. } | .EndImage => {}
+            .Break { hard } => {
+                if hard || o.breaks { out.push("<br>\n") } else { out.push("\n") }
+            }
+        }
+    }
+}
+
+/// Draws a block of raw HTML: as text with show_html, else its slots and
+/// pictures, checking with link the src of any other <img> when link is the
+/// caller's, and dropping the rest.
+priv fn Options.html_block(o: Options, mut out: str, text: str, link: str -> Href, custom: bool) {
+    let lines = text.split("\n")
+    if text.ends_with("\n") && !lines.is_empty() { lines.truncate(lines.len() - 1) }
+    if o.show_html {
+        let shown: Vec<str> = []
+        for line in lines { shown.push(esc(line.replace("\r", ""))) }
+        out.push("<p>${std.text.join(shown, "<br>\n")}</p>\n")
+        return
+    }
+    for line in lines {
+        let name = slot_name(line)
+        if !name.is_empty() {
+            let filled = o.slots.get_view(name)
+            if filled is .Some(html) { out.push(html) }
+            out.push("\n")
+            continue
+        }
+        let figure = o.picture(line)
+        if !figure.is_empty() {
+            out.push(figure)
+            out.push("\n")
+        } else if custom {
+            if img_src(line) is .Some(src) { let _ = link(src) }
+        }
+    }
+}
+
+/// Draws an autolink: a link to its address when the address is one a page
+/// keeps, else its text alone, as inside another link.
+priv fn Options.autolink(o: Options, mut out: str, kind: md.AutoKind, text: str, inside: bool) {
+    let href = match kind {
+        .Www => "http://${text}",
+        .Email => if starts_fold(text, "mailto:") { text.clone() } else { "mailto:${text}" },
+        .Uri | .Address => text.clone(),
+    }
+    if !inside && safe_href(href) {
+        out.push("${o.a(href)}${esc(text)}</a>")
+    } else {
+        out.push(esc(text))
+    }
+}
+
+/// The level of the heading closed at evs[i].
+priv fn heading_level(evs: [Ev], i: u64) -> u64 {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if evs[k] is .Heading { level, .. } { return level }
+    }
+    1
+}
+
+/// Whether the paragraph closed at evs[i] is tight.
+priv fn para_tight(evs: [Ev], i: u64) -> bool {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if evs[k] is .Para { tight } { return tight }
+    }
+    false
+}
+
+/// Whether the cell closed at evs[i] is a header cell.
+priv fn cell_head(evs: [Ev], i: u64) -> bool {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if evs[k] is .Cell { head, .. } { return head }
+    }
+    false
+}
+
+/// Whether the row that ends just before evs[i] is the header row.
+priv fn row_head_before(evs: [Ev], i: u64) -> bool {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if evs[k] is .Row { head } { return head }
+        if evs[k] is .Table { return false }
+    }
+    false
+}
+
+/// Whether the table closed at evs[i] has a body row.
+priv fn table_has_body(evs: [Ev], i: u64) -> bool {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if evs[k] is .Row { head } { return !head }
+    }
+    false
+}
+
+/// Whether a page keeps a link to href, the safe ones Go's `safeHref` keeps:
+/// in-page anchors and absolute web and mail links. A relative path is not
+/// kept: a shared page has no such file, so its link would be dead.
+priv fn safe_href(href: str) -> bool {
+    starts_fold(href, "http://") || starts_fold(href, "https://") || starts_fold(href, "mailto:") || href.starts_with("#")
+}
+
+/// Whether a page may draw a link to dest, whatever said to keep it: a
+/// destination safe_href keeps, or a path with no scheme and no host. So
+/// neither `md` nor a link closure can draw a `javascript:` or `data:` link,
+/// or one to another host.
+priv fn dest_safe(dest: str) -> bool {
+    safe_href(dest) || relative_path(dest)
+}
+
+/// Whether b is a control byte, which Go's `url.Parse` refuses.
+priv fn is_ctl(b: u8) -> bool {
+    b < 0x20 || b == 0x7f
+}
+
+/// Whether s holds only well-formed percent escapes, as Go's `url.Parse`
+/// wants of a path and a fragment.
+priv fn escapes_ok(s: view str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' {
+            if i + 2 >= s.len() { return false }
+            if !is_hex(s.byte(i + 1)) || !is_hex(s.byte(i + 2)) { return false }
+            i += 3
+            continue
+        }
+        i += 1
+    }
+    true
+}
+
+/// Whether b is a hexadecimal digit.
+priv fn is_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// Whether b is a slash, as a browser reads a backslash in a web address.
+priv fn is_slash(b: u8) -> bool {
+    b == '/' || b == '\\'
+}
+
+/// Whether Go's `url.Parse` reads href with no error, no scheme and no host,
+/// and a browser too. A browser drops leading spaces and reads a backslash
+/// as a slash, so ` //host` and `/\host` name a host, which Go misses.
+priv fn relative_path(href: str) -> bool {
+    if href.is_empty() || href.byte(0) == ' ' { return false }
+    if href.len() >= 2 && is_slash(href.byte(0)) && is_slash(href.byte(1)) { return false }
+    for i in 0..href.len() {
+        if is_ctl(href.byte(i)) { return false }
+    }
+    let hash = find_or(href, "#", 0, href.len())
+    let rest: view str = href[0..hash]
+    if hash < href.len() && !escapes_ok(href[hash + 1..]) { return false }
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { continue }
+        if (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' {
+            if i == 0 { break }
+            continue
+        }
+        if c == ':' { return false }
+        break
+    }
+    let q = find_or(rest, "?", 0, rest.len())
+    let p: view str = rest[0..q]
+    let slash = find_or(p, "/", 0, p.len())
+    if p[0..slash].contains(":") { return false }
+    escapes_ok(p)
+}
+
+/// Turns a link to a heading of this file, or to a Markdown file the page
+/// holds, into the anchor it has on the page, so a shared copy of the page
+/// does not point at a file that is not there.
+priv fn Options.href(o: Options, href: str) -> str {
+    let hash = find_or(href, "#", 0, href.len())
+    let path: view str = href[0..hash]
+    let frag: view str = if hash < href.len() { href[hash + 1..] } else { "" }
+    if path.is_empty() {
+        return "#${o.prefix}${frag}"
+    }
+    let .Some(file) = o.file(path) else { return href.clone() }
+    if frag.is_empty() || looprail.anchor.slug(frag) == file.home {
+        return "#${file.home}"
+    }
+    "#${file.prefix}${frag}"
+}
+
+/// The Markdown file a link's path names: the key the path ends with, the
+/// longest when several do, so docs/LRPS/README.md is not the README.md at
+/// the top.
+priv fn Options.file(o: Options, path: str) -> Option<File> {
+    let best: str = ""
+    let found = false
+    for k in o.files.keys_view() {
+        if (path == k || path.ends_with("/${k}")) && (!found || k.len() > best.len()) {
+            best = k.clone()
+            found = true
+        }
+    }
+    if !found { return .None }
+    o.files.get_cloned(best)
+}
+
+/// Whether the page keeps a link to href: one safe_href keeps, or, with
+/// relative, a path with no scheme and no host.
+priv fn Options.keep(o: Options, href: str) -> bool {
+    safe_href(href) || (o.relative && relative_path(href))
+}
+
+/// Renders evs as a page.
+priv fn render_page(o: Options, evs: Vec<Ev>, link: str -> Href, rewrite: str -> str, custom: bool) -> Page {
+    let w = Walk.new(move heading_ids(o, evs))
+    let nav = o.nav(evs, 0, evs.len(), w.ids, 0, rewrite)
+    let out: str = ""
+    o.write(mut out, mut w, evs, 0, evs.len(), link, rewrite, custom)
+    Page { html: out, nav }
+}
+
+/// The headings of evs[from..to] one level under a section's, as a page's
+/// navigation lists them. first is the index, in ids, of the first heading
+/// of evs[from..].
+priv fn Options.nav(o: Options, evs: [Ev], from: u64, to: u64, ids: [str], first: u64, rewrite: str -> str) -> Vec<Nav> {
+    let nav: Vec<Nav> = []
+    let n = first
+    for i in from..to {
+        if evs[i] is .Heading { level, raw } {
+            if level + o.demote == 3 {
+                nav.push(Nav { id: ids[n].clone(), label: rewrite(looprail.anchor.strip_inlines(raw)) })
+            }
+            n += 1
+        }
+    }
+    nav
+}
+
+/// Renders evs split at their top-level level-2 headings.
+priv fn render_sections(o: Options, evs: Vec<Ev>, link: str -> Href, rewrite: str -> str, custom: bool) -> Sections {
+    let w = Walk.new(move heading_ids(o, evs))
+    let cuts: Vec<u64> = []
+    let depth: u64 = 0
+    for i in 0..evs.len() {
+        match evs[i] {
+            .Quote | .List { .. } | .Table => depth += 1,
+            .EndQuote | .EndList | .EndTable => depth -= 1,
+            .Heading { level, .. } => {
+                if depth == 0 && level == 2 { cuts.push(i) }
+            }
+            _ => {}
+        }
+    }
+    let intro: str = ""
+    let intro_end = if cuts.is_empty() { evs.len() } else { cuts[0] }
+    o.write(mut intro, mut w, evs, 0, intro_end, link, rewrite, custom)
+    let blocks: Vec<Block> = []
+    for c in 0..cuts.len() {
+        let at = cuts[c]
+        let .Heading { raw, .. } = evs[at] else { continue }
+        let id = w.ids[w.heading].clone()
+        w.heading += 1
+        let body_from = at + 1
+        while body_from < evs.len() && !(evs[body_from - 1] is .EndHeading) { body_from += 1 }
+        let body_to = if c + 1 < cuts.len() { cuts[c + 1] } else { evs.len() }
+        let first = w.heading
+        let html: str = ""
+        o.write(mut html, mut w, evs, body_from, body_to, link, rewrite, custom)
+        let sub = o.nav(evs, body_from, body_to, w.ids, first, rewrite)
+        blocks.push(Block { id, title: rewrite(looprail.anchor.strip_inlines(raw)), html, sub })
+    }
+    Sections { intro, blocks }
+}
+
+/// Renders the paragraphs of evs as inline HTML, joined by a line feed.
+priv fn render_inline(o: Options, evs: Vec<Ev>, link: str -> Href, rewrite: str -> str, custom: bool) -> str {
+    let w = Walk.new(move [])
+    let out: str = ""
+    let start: u64 = 0
+    for i in 0..evs.len() {
+        if evs[i] is .Para { .. } {
+            start = i + 1
+            if i > 0 { out.push("\n") }
+        } else if evs[i] is .EndPara {
+            o.write(mut out, mut w, evs, start, i, link, rewrite, custom)
+        }
+    }
+    out
+}
+
+/// Where pat is first found in s from at on, or d when it is not.
+priv fn find_or(s: str, pat: str, at: u64, d: u64) -> u64 {
+    (try s.find_from(pat, at)).ok() ?? d
+}
+
+/// Whether s starts with prefix, ASCII letters in either case. prefix is
+/// ASCII, so s cannot start with it when its first prefix.len() bytes end
+/// inside a character, as in `abcdefé`, and is not cut there.
+priv fn starts_fold(s: str, prefix: str) -> bool {
+    s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && std.text.eq_ignore_ascii_case(s[0..prefix.len()], prefix)
+}

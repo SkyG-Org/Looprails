@@ -1,0 +1,44 @@
+namespace looprail.run.operator
+
+// A turn's lines are read as each was last written, in order, and a line
+// still being written is left out.
+test "a turn's lines are read as last written" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let turn = f.new_turn(TURN_ANSWER)?
+        let l = f.open_lines(turn.n)?
+        let wrote = try {
+            l.append(TurnLine { n: 0, kind: "thought", text: "Read" })?
+            l.append(TurnLine { n: 1, kind: "tool", text: "call: log_read" })?
+            l.append(TurnLine { n: 0, kind: "thought", text: "Reading the log." })?
+            true
+        } catch {
+            Error { .. } => false,
+        }
+        l.close()?
+        assert wrote
+        append_file(looprail.gostd.join(f.turn_dir(turn.n), LINES_FILE), std.bytes.of_str(r#"{"n":2,"kind":"mess"#))?
+        let got = f.lines(turn.n)?
+        assert got == [TurnLine { n: 0, kind: "thought", text: "Reading the log." }, TurnLine { n: 1, kind: "tool", text: "call: log_read" }]
+        assert turn_rel(turn.n) == "operator/turns/1"
+    }
+}
+
+// A turn's reply id goes with it through a call, and turn.json keeps neither
+// it nor the turn's id.
+test "turn.json keeps no reply" {
+    provide { std.sys.Host } {
+        assert reply_of(with_reply(Call {}, "r1")) == "r1"
+        assert reply_of(Call {}) == ""
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        let turn = f.new_turn(TURN_ANSWER)?
+        f.write_turn(TurnRecord { id: "t1", n: .Some(turn.n), kind: TURN_ANSWER, reply: "r1" })?
+        let b = std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(turn.n), TURN_FILE))?
+        assert !b.contains("r1")
+        assert !b.contains("t1")
+    }
+}

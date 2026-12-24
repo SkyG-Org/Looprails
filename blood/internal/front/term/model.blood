@@ -1,0 +1,105 @@
+namespace looprail.front.term
+
+/// Steps a table draws: those of a list at the indices pick, in that
+/// order. Go's tables take []*model.Step; this is its view of the run's
+/// steps, or of a list a caller holds, which costs no copy of a step.
+pub struct Shown {
+    /// The list.
+    pub steps: view Vec<looprail.front.model.Step>
+    /// The indices of the steps drawn.
+    pub pick: Vec<u64> = []
+}
+
+/// The steps of steps, all of them, in their order.
+pub fn shown(steps: Vec<looprail.front.model.Step>) -> Shown from { steps } {
+    let pick: Vec<u64> = []
+    for i in 0..steps.len() {
+        pick.push(i)
+    }
+    Shown { steps, pick }
+}
+
+/// The run's own steps in the model, as the step list draws them, in the
+/// order the events first named them. The steps of its looprail steps'
+/// runs, whose names hold a slash, are left out, as the run's record leaves
+/// them out.
+pub fn steps_of(run: looprail.front.model.Run) -> Shown from { run } {
+    let pick: Vec<u64> = []
+    for i in 0..run.steps.len() {
+        if !run.steps[i].name.contains("/") {
+            pick.push(i)
+        }
+    }
+    Shown { steps: run.steps, pick }
+}
+
+/// What agents spent on one line, as the table writes it, and empty for
+/// none: "120.4k in / 6.1k out", with ", 45.2k context" while a turn runs.
+/// A cut-off turn's unknown spend reads "unknown (cut off)" alone, or
+/// " + unknown" after the figures. The table's own, which writes "-" for
+/// none, is looprail.protocol.events.tokens_text, where the Blood port keeps
+/// it.
+pub fn tokens_text(t: looprail.protocol.events.Tokens) -> str {
+    let s = looprail.protocol.events.tokens_text(.Some(t))
+    if s == "-" {
+        return ""
+    }
+    s
+}
+
+/// A log record on one line: its time, step, source and kind, and the first
+/// line of its text, cut.
+pub fn record_line(r: looprail.run.logs.Record) -> str needs { std.sys.Clock } {
+    let step = if r.step == "" { "-" } else { r.step.clone() }
+    "${time_only(r.at)}  $step  ${r.source} ${r.kind}  ${looprail.front.live.summary(r)}"
+}
+
+/// The time of the RFC 3339 text at in the local zone as 15:04:05, in UTC
+/// when std reads no local zone; 00:00:00 for a text std cannot read.
+priv fn time_only(at: str) -> str needs { std.sys.Clock } {
+    let .Some(ts) = looprail.front.model.time_of(at) else { return "00:00:00" }
+    let local = try std.time.local(ts)
+    let dt = match local {
+        .Ok(d) => d,
+        .Err(_) => std.time.utc(ts),
+    }
+    let out = ""
+    pad2(mut out, dt.time.hour.to_u64())
+    out.push(":")
+    pad2(mut out, dt.time.minute.to_u64())
+    out.push(":")
+    pad2(mut out, dt.time.second.to_u64())
+    out
+}
+
+/// Writes n in two digits.
+priv fn pad2(mut out: str, n: u64) {
+    if n < 10 {
+        out.push("0")
+    }
+    std.text.push_u64(mut out, n)
+}
+
+/// The operator's response on one line: what happened and the answer it
+/// recommends, or that it found none, or that a person stopped it.
+pub fn response_line(r: looprail.protocol.events.OperatorResponse) -> str {
+    if r.verdict == looprail.protocol.events.VERDICT_STOPPED {
+        return "the operator was stopped before it answered"
+    }
+    let parts: Vec<str> = []
+    let happened = looprail.gostd.trim_space(r.what_happened)
+    let cut: Option<std.text.Pair> = try std.text.split_once(happened, "\n")
+    let what = if cut is .Some(pair) { pair.before.clone() } else { happened.clone() }
+    if what != "" {
+        parts.push(what)
+    }
+    if r.verdict == looprail.protocol.events.VERDICT_GIVE_UP {
+        parts.push("it found no answer")
+    } else if r.recommended is .Some(rec) {
+        if rec.choice != "" {
+            parts.push("it recommends ${rec.choice}")
+        }
+    }
+    std.text.join(parts, "; ")
+}
+

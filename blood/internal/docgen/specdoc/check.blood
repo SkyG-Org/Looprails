@@ -1,0 +1,411 @@
+namespace looprail.docgen.specdoc
+
+// Go's check.go: loading the examples, and the checks that hold the
+// reference to the code. Every rule has an example, or a reason in
+// no_example; every example loads, or breaks exactly its rule; every field
+// and kind has a since that names an implemented or accepted LRP.
+
+/// The rules no file can break, with the reason the spec shows. Every other
+/// rule needs an example.
+fn no_example() -> Map<str, str> {
+    let out = Map.new<str, str>()
+    out.insert("looprail-path", "it fails only when looprail cannot read its own working directory")
+    out.insert("json-encode", "every JSON value looprail accepts has a TOML form")
+    out.insert("spec-since", "every field and kind entered the format in 1.0.0 or before, so no file that declares a spec version looprail reads can use one that is newer")
+    out.insert("override-reusable-inline", "an override's agent takes only a name, so no override puts an inline command in place of a named agent")
+    out
+}
+
+/// What the spec shows in place of a text of the operating system, which
+/// differs between systems.
+const SYSTEM_ERROR: str = "<the system's error>"
+
+/// What the spec shows in place of a text of the JSON decoder, which differs
+/// between versions of it.
+const JSON_ERROR: str = "<the JSON decoder's error>"
+
+/// The section of an example shown only in the list of load rules. Go
+/// declares it in markdown.go, whose port is markdown.blood.
+const RULE_SECTION: str = ""
+
+/// The folder example_errors loads an example with no files in, which it
+/// never makes: such an example reads nothing that is there.
+const UNWRITTEN: str = "/looprail-spec-example"
+
+/// What loading an example gives: its error with the folder it was loaded
+/// in cut from each path, "" when it loads, and the rule of each error, each
+/// once, in order. Go's broken_rules gives "" for an error no rule built;
+/// every error spec gives here has a rule.
+struct Loaded {
+    msg: str
+    rules: Vec<str>
+}
+
+/// Loads e as Example.load does, and an error of the system as Go's load
+/// gives it: as the error, which no rule built.
+fn Example.load_checked(e: Example) -> Loaded needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } {
+    try { e.load()? } catch {
+        std.sys.IoError { kind, path } => Loaded { msg: "$path: ${kind.message()}", rules: [""] },
+    }
+}
+
+/// Whether the example loaded.
+fn Loaded.ok(l: Loaded) -> bool {
+    l.msg == ""
+}
+
+/// The rule of each error errs holds, each once, in order: Go's brokenRules.
+fn broken_rules(errs: looprail.spec.Errors) -> Vec<str> {
+    let ids: Vec<str> = []
+    for fe in errs.items {
+        if !ids.contains(fe.rule) {
+            ids.push(fe.rule.clone())
+        }
+    }
+    ids
+}
+
+/// Loads e with its files written to dir, as Go's loadIn does: a missing
+/// file with looprail.spec.load, as looprail doctor does, and otherwise its
+/// text, then the looprails it runs.
+fn Example.load_in(e: Example, dir: str) -> Loaded needs { std.sys.Fs, looprail.scriptworker.Check } fails { std.sys.IoError } {
+    for f in e.files {
+        let path = looprail.gostd.join(dir, f.0)
+        std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))?
+        std.sys.write_text(path, f.1)?
+    }
+    let read: Result<(), looprail.spec.Errors> = .Ok(())
+    if e.missing != "" {
+        let loaded = try looprail.spec.load(looprail.gostd.join(dir, e.missing))
+        if loaded is .Err(errs) {
+            read = .Err(errs)
+        }
+    } else {
+        let name = if e.json { "looprail.json" } else { "looprail.toml" }
+        let parsed = try looprail.spec.parse(std.bytes.of_str(e.toml), looprail.spec.Source { path: looprail.gostd.join(dir, name), dir: dir.clone(), json: e.json })
+        match parsed {
+            .Ok(f) => {
+                let ran = try f.load_runs(dir)
+                if ran is .Err(errs) {
+                    read = .Err(errs)
+                }
+            },
+            .Err(errs) => {
+                read = .Err(errs)
+            },
+        }
+    }
+    let .Err(errs) = read else { return Loaded { msg: "", rules: [] } }
+    Loaded { msg: errs.text().replace("$dir/", ""), rules: broken_rules(errs) }
+}
+
+/// Loads e in a new folder of its own, which it then removes, as Go's load.
+fn Example.load(e: Example) -> Loaded needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("looprail-spec-")?
+    defer tmp.close()?
+    e.load_in(tmp.path())?
+}
+
+/// msg with each text of the operating system and of the JSON decoder put
+/// as the placeholders the spec shows, so the spec stays the same wherever
+/// it is generated. The texts are std.sys's and std.json's, where Go's are
+/// its C library's and encoding/json's.
+fn normalize(msg: str) -> str {
+    let out = msg.clone()
+    let kinds: Vec<std.sys.IoKind> = [.NotFound, .NotDir, .IsDir, .Denied]
+    for k in kinds {
+        out = out.replace(k.message(), SYSTEM_ERROR)
+    }
+    elide_json(out)
+}
+
+/// msg with each syntax error of std.json put as JSON_ERROR: Go's
+/// (json: cannot unmarshal|invalid character|unexpected end of JSON
+/// input)[^\n]*, for the words of std.json.Bad.format_in, which tomldoc
+/// gives for a file that is no JSON.
+fn elide_json(msg: str) -> str {
+    replace_matches(JSON_SYNTAX, msg, JSON_ERROR)
+}
+
+/// text with each match of pattern replaced by with, taken as it is: Go's
+/// ReplaceAllLiteralString.
+fn replace_matches(pattern: str, text: str, with: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for f in find_all(pattern, text) {
+        let before: str = text[at..f.lo].clone()
+        out.push(before)
+        out.push(with)
+        at = f.hi
+    }
+    let rest: str = text[at..].clone()
+    out.push(rest)
+    out
+}
+
+/// What std.json.Bad.format_in writes, to the end of its line.
+const JSON_SYNTAX: str = "(?:field `[^`\\n]*`: )?expected [^\\n]*, found [^\\n]* at [0-9]+:[0-9]+ \\(byte [0-9]+\\)[^\\n]*"
+
+/// The text Blood's loader gives where an example's err is Go's own words,
+/// by one of the differences docs/contributing/blood-spec-differences.md and
+/// blood-toml.md record, with the reason. internal/spec's differential test
+/// holds the two loaders to each other there.
+fn blood_errs() -> Vec<(str, str, str)> {
+    [
+        ("toml-syntax", "line 10: column 1 in `step.a.run`: found the end of the file where ] to close the array goes", "Blood's TOML reader reports the end of the file, on the line after, in its own words"),
+        ("whole-number-range", "step.a.max_loops: line 11: 1e300 is not a whole number", "the vendored toml's JSON writer writes 1e300, where Go's json.Marshal writes 1e+300"),
+    ]
+}
+
+/// The text e must fail with in Blood: its err, or blood_errs' text for it.
+fn Example.blood_err(e: Example) -> str {
+    for b in blood_errs() {
+        if b.0 == e.name {
+            return b.1.clone()
+        }
+    }
+    e.err.clone()
+}
+
+/// checked_examples is check_examples once the kinds, providers and rule
+/// groups are each described.
+fn checked_examples(exs: Vec<Example>) -> Map<str, str> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    described("kind", looprail.spec.kinds(), kind_descs())?
+    described("provider", looprail.spec.providers(), provider_descs())?
+    let groups: Vec<str> = []
+    for g in looprail.spec.rules.GROUPS {
+        groups.push(g.id.clone())
+    }
+    described("rule group", groups, group_descs())?
+    check_examples(exs)?
+}
+
+/// What check_examples returns for examples that pass it: the error of each
+/// example that should fail, loading only those. Go loads them side by side;
+/// this loads them in turn, as the result is a map.
+fn example_errors(exs: Vec<Example>) -> Map<str, str> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } {
+    let got = Map.new<str, str>()
+    for e in exs {
+        if e.valid() {
+            continue
+        }
+        let msg = example_error(e)
+        if msg != "" {
+            got.insert(e.name.clone(), msg)
+        }
+    }
+    got
+}
+
+/// A script the builtin runtime starlark takes, which worker_works checks.
+const WORKER_PROBE: str = "def main(input):\n    return input\n"
+
+/// Fails when looprail.scriptworker.Check cannot check a script, as when
+/// the worker's program does not start. example_errors would show the
+/// worker's failure as the error of each example of a builtin runtime, and
+/// the pages served would hold it. Go checks scripts in its own process, so
+/// it has no such failure; checked_examples finds it as a valid example
+/// that fails.
+fn worker_works() needs { looprail.scriptworker.Check } fails { Failed } {
+    let problems = looprail.scriptworker.Check.check(looprail.scriptworker.RUNTIME_STARLARK, "probe", WORKER_PROBE)
+    if !problems.is_empty() {
+        fail Failed { text: "spec: the script worker cannot check the examples' scripts: ${std.text.join(problems, "; ")}" }
+    }
+}
+
+/// The error e fails with, as check_examples words it. An example with no
+/// files is loaded in UNWRITTEN, which is never made.
+fn example_error(e: Example) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } {
+    let got = if e.files.is_empty() && e.missing == "" {
+        try { e.load_in(UNWRITTEN)? } catch {
+            std.sys.IoError { kind, path } => Loaded { msg: "$path: ${kind.message()}", rules: [""] },
+        }
+    } else {
+        e.load_checked()
+    }
+    normalize(got.msg)
+}
+
+/// Fails on an example that does not do what it says: one with no name or
+/// another's, a missing file outside the list of rules or beside a text, a
+/// text that does not start with a newline, an expected text that differs
+/// between systems, a valid example that fails or names a rule, and an
+/// invalid one that loads, fails with another error, or breaks another
+/// rule. It returns the error of each invalid example, by name.
+fn check_examples(exs: Vec<Example>) -> Map<str, str> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Failed } {
+    let got = Map.new<str, str>()
+    let seen = Set.new<str>()
+    for e in exs {
+        if e.name == "" || !seen.insert(e.name.clone()) {
+            fail Failed { text: "spec: an example in examples.go has no name, or shares ${looprail.gostd.quote(e.name)}" }
+        }
+        if e.missing != "" && e.section != RULE_SECTION {
+            fail Failed { text: "spec: example ${e.name} loads a missing file, which only the list of rules can show; leave its Section empty" }
+        } else if e.missing != "" && e.toml != "" {
+            fail Failed { text: "spec: example ${e.name} loads the missing file ${e.missing}, so it shows no TOML; remove its TOML" }
+        } else if e.missing == "" && !e.toml.starts_with("\n") {
+            fail Failed { text: "spec: example ${e.name}: start its TOML with a newline, as the others do" }
+        } else if normalize(e.err) != e.err {
+            fail Failed { text: "spec: example ${e.name} expects text that differs between systems or Go versions; expect ${looprail.gostd.quote(SYSTEM_ERROR)} or ${looprail.gostd.quote(JSON_ERROR)} in its place" }
+        }
+        let loaded = e.load_checked()
+        let msg = normalize(loaded.msg)
+        if e.valid() && !loaded.ok() {
+            fail Failed { text: "spec: example ${e.name} should load, but fails:\n$msg" }
+        } else if e.valid() && e.rule != "" {
+            fail Failed { text: "spec: example ${e.name} loads, so it breaks no rule; remove its Rule" }
+        } else if !e.valid() && loaded.ok() {
+            fail Failed { text: "spec: example ${e.name} should fail with ${looprail.gostd.quote(e.err)}, but loads" }
+        } else if !e.valid() && !msg.contains(e.blood_err()) {
+            fail Failed { text: "spec: example ${e.name} should fail with ${looprail.gostd.quote(e.blood_err())}, but fails with:\n$msg" }
+        } else if !loaded.ok() {
+            if loaded.rules != [e.rule.clone()] {
+                fail Failed { text: "spec: example ${e.name} should break only the rule ${looprail.gostd.quote(e.rule)}, but breaks ${go_list(loaded.rules)}:\n$msg" }
+            }
+            got.insert(e.name.clone(), msg)
+        }
+    }
+    got
+}
+
+/// A list of texts as Go's %q writes a []string: ["a" "b"].
+fn go_list(items: Vec<str>) -> str {
+    let quoted: Vec<str> = []
+    for s in items {
+        quoted.push(looprail.gostd.quote(s))
+    }
+    "[${std.text.join(quoted, " ")}]"
+}
+
+/// Every rule a file can break, sorted by id: Go's rules.All. Go's spec and
+/// spec/tmpl each register theirs when the binary starts, since spec imports
+/// tmpl. Blood has no such start, so this registers both.
+fn all_rules() -> Vec<looprail.spec.rules.Rule> {
+    let registry = looprail.spec.rules.Registry.new()
+    let a = try looprail.spec.register(mut registry)
+    let b = try looprail.spec.tmpl.register(mut registry)
+    if a.is_err() || b.is_err() {
+        return []
+    }
+    looprail.spec.rules.all(registry)
+}
+
+/// The examples that break each rule, by its id. It fails on a rule with no
+/// example and no reason in no_example, and on an example that names no
+/// rule.
+fn rule_examples(exs: Vec<Example>) -> Map<str, Vec<Example>> fails { Failed } {
+    let by = Map.new<str, Vec<Example>>()
+    let ids = Set.new<str>()
+    let all = all_rules()
+    for r in all {
+        let _ = ids.insert(r.id.clone())
+    }
+    for e in exs {
+        if e.valid() {
+            continue
+        }
+        if !ids.contains(e.rule) {
+            fail Failed { text: "spec: example ${e.name} names the rule ${looprail.gostd.quote(e.rule)}, which does not exist; set Rule to the id of the rule it breaks" }
+        }
+        let list = by.lookup(e.rule) ?? []
+        list.push(e.clone())
+        by.insert(e.rule.clone(), list)
+    }
+    let exempt = no_example()
+    let errs: Vec<str> = []
+    for r in all {
+        let has = by.contains(r.id)
+        if exempt.contains(r.id) && has {
+            errs.push("the rule ${r.id} has an example, so remove it from noExample in check.go")
+        } else if !exempt.contains(r.id) && !has {
+            errs.push("the rule ${r.id} has no example; add an invalid example with Rule: ${looprail.gostd.quote(r.id)} to examples.go")
+        }
+    }
+    for id in exempt.keys_view() {
+        if !ids.contains(id) {
+            errs.push("noExample in check.go names $id, which is not a rule")
+        }
+    }
+    if !errs.is_empty() {
+        errs.sort()
+        fail Failed { text: "spec: ${std.text.join(errs, "\n")}" }
+    }
+    by
+}
+
+/// Fails on a field or kind with no entry in since, on an entry for
+/// neither, on one whose LRP is not implemented or accepted at its version,
+/// and on a looprail.spec.VERSION below the highest entry. places are the
+/// fields fields() describes, and the loader must name them the same.
+fn check_since(since: Map<str, looprail.spec.Since>, places: Vec<str>, set: looprail.lrp.Set) fails { Failed } {
+    let by_number = Map.new<i64, looprail.lrp.Proposal>()
+    for p in set.proposals() {
+        by_number.insert(p.number, p.clone())
+    }
+    let errs: Vec<str> = []
+    let kinds = Set.new<str>()
+    for k in looprail.spec.kinds() {
+        let place = looprail.spec.kind_place(k)
+        let _ = kinds.insert(place.clone())
+        if !since.contains(place) {
+            errs.push("the kind $k has no since; add ${looprail.gostd.quote(place)} to SinceTable in spec/since.go")
+        }
+    }
+    for p in places {
+        if !since.contains(p) {
+            errs.push("the field $p has no since; add ${looprail.gostd.quote(p)} to SinceTable in spec/since.go")
+        }
+    }
+    let keys: Vec<str> = []
+    for k in since.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    let highest = looprail.lrp.Version { major: 0, minor: 0, patch: 0 }
+    let at = ""
+    for place in keys {
+        let .Some(s) = since.lookup(place) else { continue }
+        if !kinds.contains(place) && !places.contains(place) {
+            errs.push("SinceTable in spec/since.go has $place, which is no field or kind; remove it")
+        }
+        let parsed = try looprail.spec.parse_version(s.version)
+        let v = match parsed {
+            .Ok(v) => v,
+            .Err(e) => {
+                errs.push("the since of $place: ${e.text()}")
+                continue
+            },
+        }
+        if v.compare(highest) > 0 {
+            highest = v
+            at = place.clone()
+        }
+        match by_number.lookup(s.lrp) {
+            .None => errs.push("the since of $place names ${looprail.lrp.id(s.lrp)}, which does not exist"),
+            .Some(p) => {
+                if p.status != looprail.lrp.IMPLEMENTED && p.status != looprail.lrp.ACCEPTED {
+                    errs.push("the since of $place names ${looprail.lrp.id(s.lrp)}, which is ${p.status}; name an implemented or accepted LRP")
+                } else if p.since != "" && p.since != s.version {
+                    errs.push("the since of $place is ${s.version}, but ${looprail.lrp.id(s.lrp)} was implemented in ${p.since}")
+                }
+            },
+        }
+    }
+    if at != "" && looprail.spec.current().compare(highest) < 0 {
+        errs.push("spec.Version is ${looprail.spec.VERSION}, lower than ${highest.text()}, the since of $at; raise it")
+    }
+    let loader = looprail.spec.places()
+    for p in loader {
+        if !places.contains(p) {
+            errs.push("the loader names the place $p, which fields.go does not describe; name it as fields.go does in placeTables or placeBases in spec/since.go")
+        }
+    }
+    for p in places {
+        if !loader.contains(p) {
+            errs.push("fields.go describes $p, which the loader does not name; name it so in placeTables or placeBases in spec/since.go")
+        }
+    }
+    if !errs.is_empty() {
+        fail Failed { text: "spec: ${std.text.join(errs, "\n")}" }
+    }
+}

@@ -99,21 +99,87 @@ def json-tests [args: list, filtered: bool, verbose: bool, json: bool, state: bo
   if $run.exit_code != 0 { exit $run.exit_code }
 }
 
-# Run tests. MODE is unit, affected, race or all.
+# One result per test of blood's --json REPORT, as {name, status, report}, as
+# test-results gives Go's: a test blood refused to run, such as one that does
+# not type-check, failed. A failure outside any test is one result of its own.
+export def blood-results [report: record, stderr: string, exit_code: int] {
+  let tests = $report.choices? | default [] | each {|t|
+    let seen = $t.observation? | default {}
+    let status = if ($t.refusal? | default "" | is-not-empty) { "failed" } else {
+      match ($seen.stop? | default "") { "Complete" => "passed", "Skipped" => "skipped", _ => "failed" }
+    }
+    let text = [($t.refusal? | default "") ($seen.detail? | default "") ($seen.stdout? | default "") ($seen.stderr? | default "") ($seen.rerun? | default "")]
+    { name: $t.name, status: $status, report: (if $status == "passed" { "" } else { $text | where {|p| $p != "" } | str join "\n" }) }
+  }
+  let refused = $report.refusals? | default [] | each {|r| { name: "blood test", status: failed, report: ($r | to json --raw) } }
+  let results = $tests ++ $refused
+  if $exit_code != 0 and ($results | where status == failed | is-empty) {
+    return ($results | append { name: "blood test", status: failed, report: $stderr })
+  }
+  $results
+}
+
+# blood test of PKGS, or of the whole workspace, from blood/. TSAN runs it
+# under ThreadSanitizer, which fails a test that races; it and COUNT bypass
+# blood's verdict cache, which otherwise skips a pure test whose code has not
+# changed. COUNT runs it that many times, stopping at the first failure.
+def blood-tests [tsan: bool, run: any, count: any, verbose: bool, json: bool, state: bool, pkgs: list<string>] {
+  require-blood
+  let top = root
+  let args = [
+    ...(if $tsan { [--tsan] } else { [] })
+    ...(if $run != null { [-k $run] } else { [] })
+    ...(if $verbose { [--show-output] } else { [] })
+    ...$pkgs
+  ]
+  let fresh = if $tsan or $count != null { { BLOOD_NO_VERDICT_CACHE: "1" } } else { {} }
+  # Some Blood tests run Go helpers on the Go packages, which need their generated files.
+  if ($top | path join looprail go.mod | path exists) { go-generate $top }
+  cd (blood-dir $top)
+  with-env ((blood-env $top $top) | merge $fresh) {
+    for _ in 1..($count | default 1) {
+      if not ($json or $state) {
+        ^blood test ...$args
+        continue
+      }
+      let tested = ^blood --json test ...$args | complete
+      print --stderr --no-newline $tested.stderr
+      let report = try { $tested.stdout | from json } catch { {} }
+      let tests = blood-results $report $tested.stderr $tested.exit_code
+      if $json { print ({ tests: $tests } | to json --raw) }
+      if $state {
+        for result in ($tests | where status == failed) { lr-append-state failures ($result | to json --raw) }
+      } else if $tested.exit_code != 0 {
+        exit $tested.exit_code
+      }
+    }
+  }
+}
+
+# Run tests. MODE is unit, affected, race, all, blood or blood-tsan.
 #
-#   unit      go test ./... from looprail/
-#   affected  go test of the packages the branch's changes reach
-#   race      go test -race of the affected packages
-#   all       go test ./... with -count=1, so nothing comes from the cache
+#   unit        go test ./... from looprail/
+#   affected    go test of the packages the branch's changes reach
+#   race        go test -race of the affected packages
+#   all         go test ./... with -count=1, so nothing comes from the cache
+#   blood       blood test of the Blood workspace, blood/
+#   blood-tsan  blood test --tsan, the counterpart of -race, none from the cache
+#
+# For the blood modes, PKGS are Blood packages, as `looprail-dev blood
+# packages` lists them, --run is blood test's -k and --verbose its
+# --show-output.
 export def "main test" [
-  mode: string@[unit affected race all] = "unit"
+  mode: string@[unit affected race all blood blood-tsan] = "unit"
   --run (-r): string # go test -run pattern
   --count (-n): int # go test -count
   --verbose (-v)
   --json # write the test results as JSON on stdout
   --state # append the failed results to a looprail's failures state and exit 0
-  ...pkgs: string # go packages instead of the mode's own selection
+  ...pkgs: string # go packages instead of the mode's own selection, or Blood packages
 ] {
+  if $mode in [blood blood-tsan] {
+    return (blood-tests ($mode == "blood-tsan") $run $count $verbose $json $state $pkgs)
+  }
   let extra = [
     ...(if $run != null { ["-run" $run] } else { [] })
     ...(if $count != null { [$"-count=($count)"] } else { [] })
@@ -125,7 +191,7 @@ export def "main test" [
     "unit" | "affected" => { [] }
     "race" => { ["-race"] }
     "all" => { ["-count=1"] }
-    _ => { error make --unspanned { msg: $"unknown test mode '($mode)': use unit, affected, race or all" } }
+    _ => { error make --unspanned { msg: $"unknown test mode '($mode)': use unit, affected, race, all, blood or blood-tsan" } }
   }
   let sel = if ($pkgs | is-not-empty) { $pkgs } else if $affected { affected-packages } else { ["./..."] }
   if ($sel | is-empty) {

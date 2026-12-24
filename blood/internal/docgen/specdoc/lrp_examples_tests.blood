@@ -1,0 +1,547 @@
+namespace looprail.docgen.specdoc
+
+// Go's lrp_examples_test.go: the examples embedded in the proposals load,
+// read through looprail.lrp's embedded pack, and fail at load as their
+// texts say.
+
+/// A TOML block of a proposal's Markdown, its text in group 1.
+const TOML_BLOCK: str = "(?s)```toml\n(.*?)```"
+
+/// A Markdown block of a proposal's Markdown, its text in group 1.
+const MARKDOWN_BLOCK: str = "(?s)```markdown\n(.*?)```"
+
+/// A file's spec_version.
+const SPEC_VERSION_LINE: str = "spec_version = \"[0-9.]+\""
+
+/// An inline claude agent, the model in group 1.
+const INLINE_AGENT: str = "agent = \\{ command = \\[\"claude-agent-acp\"\\](?:, model = \"([a-z]+)\")? \\}"
+
+/// text, a file of an LRP, whose text never changes, moved to the spec this
+/// looprail reads.
+fn at_current_spec(text: str) -> str {
+    replace_matches(SPEC_VERSION_LINE, text, "spec_version = \"${looprail.spec.VERSION}\"")
+}
+
+/// text with each inline claude agent given a named agent with one llm
+/// row, as the migration guide to 1.0.0 says.
+fn with_named_agents(text: str) -> str {
+    let tables = ""
+    let seen = Set.new<str>()
+    let out = ""
+    let at: u64 = 0
+    for m in find_all(INLINE_AGENT, text) {
+        let name = "claude"
+        let row = "provider = \"claude\"\n"
+        let model = m.groups[0].clone()
+        if model != "" {
+            name = "claude-$model"
+            row.push("model = \"$model\"\n")
+        }
+        if seen.insert(name.clone()) {
+            tables.push("\n[agents.$name]\nlifetime = \"step\"\n\n[[agents.$name.llm]]\n$row")
+        }
+        let before: str = text[at..m.lo].clone()
+        out.push(before)
+        out.push("agent = { name = \"$name\" }")
+        at = m.hi
+    }
+    let rest: str = text[at..].clone()
+    "$out$rest$tables"
+}
+
+/// The body of the embedded proposal number, or "".
+fn lrp_body(number: i64) -> str fails { looprail.lrp.Failed } {
+    for p in looprail.lrp.embedded()?.proposals() {
+        if p.number == number {
+            return p.body.clone()
+        }
+    }
+    ""
+}
+
+/// The TOML blocks of an LRP's examples, in order, as written.
+fn lrp_raw_blocks(number: i64) -> Vec<str> fails { looprail.lrp.Failed } {
+    let out: Vec<str> = []
+    for m in find_all(TOML_BLOCK, lrp_body(number)?) {
+        out.push(m.groups[0].clone())
+    }
+    out
+}
+
+/// The TOML blocks of an LRP's examples, in order, each moved to the spec
+/// this looprail reads.
+fn lrp_blocks(number: i64) -> Vec<str> fails { looprail.lrp.Failed } {
+    let out: Vec<str> = []
+    for b in lrp_raw_blocks(number)? {
+        out.push(with_schemas(at_current_spec(b)))
+    }
+    out
+}
+
+/// lrp_blocks with their inline agents named.
+fn lrp_files(number: i64) -> Vec<str> fails { looprail.lrp.Failed } {
+    let out: Vec<str> = []
+    for b in lrp_blocks(number)? {
+        out.push(with_named_agents(b))
+    }
+    out
+}
+
+/// text with its first from replaced by to. A from the text lacks is noted
+/// in misses, as Go's swap fails the test.
+fn swap(mut misses: Vec<str>, text: str, from: str, to: str) -> str {
+    let found = try text.find(from)
+    match found {
+        .Ok(at) => {
+            let head: str = text[..at].clone()
+            let tail: str = text[at + from.len()..].clone()
+            "$head$to$tail"
+        },
+        .Err(_) => {
+            misses.push("the example has no ${looprail.gostd.quote(from)}")
+            text.clone()
+        },
+    }
+}
+
+/// The text of the start of text up to its first sub, or all of it.
+fn before_first(text: str, sub: str) -> str {
+    let found = try text.find(sub)
+    match found {
+        .Ok(at) => text[..at].clone(),
+        .Err(_) => text.clone(),
+    }
+}
+
+/// One case of a table of LRP files: its name and text, and the rule and
+/// error it fails with, both "" when it loads.
+struct LrpCase {
+    name: str
+    text: str
+    rule: str = ""
+    err: str = ""
+}
+
+/// Why loading the case's text, with files beside it, does not do what it
+/// says, or "". With alone, its rule must be the only one broken, and
+/// otherwise one of them.
+fn lrp_case_wrong(tt: LrpCase, files: Vec<(str, str)>, alone: bool) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } {
+    let got = Example { name: tt.name.clone(), toml: tt.text.clone(), files: files.clone() }.load_checked()
+    if tt.rule == "" {
+        return if got.ok() { "" } else { "${tt.name}: ${got.msg}" }
+    }
+    let rules_ok = if alone { got.rules == [tt.rule.clone()] } else { got.rules.contains(tt.rule) }
+    if got.ok() || !got.msg.contains(tt.err) || !rules_ok {
+        return "${tt.name}: err = ${got.msg} (rules ${go_list(got.rules)}), want ${looprail.gostd.quote(tt.err)} from ${tt.rule}"
+    }
+    ""
+}
+
+/// The cases that do not do what they say, each with why.
+fn lrp_cases_wrong(cases: Vec<LrpCase>, files: Vec<(str, str)>, alone: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } {
+    let wrong: Vec<str> = []
+    for tt in cases {
+        let w = lrp_case_wrong(tt, files, alone)
+        if w != "" {
+            wrong.push(w)
+        }
+    }
+    wrong
+}
+
+/// The header of a file of this spec, as the tests put above an LRP's
+/// snippet.
+fn lrp_top() -> str {
+    "\n[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"x\"\n"
+}
+
+// LRP-0024's two files load as written, and fail at load as its text says.
+@timeout(secs: 300)
+test "LRP-0024's examples load" {
+    let files = lrp_files(24)?
+    std.test.assert_msg(files.len() == 2, "LRP-0024 has ${files.len()} TOML examples, want build.toml and release.toml")
+    let build = files[0].clone()
+    let release = files[1].clone()
+    let with_build: Vec<(str, str)> = [("build.toml", build.clone())]
+    let misses: Vec<str> = []
+    let exs: Vec<Example> = [
+        Example { name: "build", toml: "\n$build" },
+        Example { name: "release", toml: "\n$release", files: with_build.clone() },
+        Example { name: "no output", toml: "\n${swap(mut misses, release, "outputs.archive }}", "outputs.nope }}")}", files: with_build.clone(), rule: "no-such-output", err: "step \"child\" has no output \"nope\"" },
+        Example { name: "not a value", toml: "\n${swap(mut misses, release, "== 'full'", "== 'slow'")}", files: with_build.clone(), rule: "when-enum-value", err: "\"slow\" is not one of the values of steps.child.outputs.mode (fast, full)" },
+        Example { name: "from no step", toml: "\n${swap(mut misses, build, "{{ steps.build.outputs.path }}", "{{ steps.gone.outputs.path }}")}", rule: "no-such-step", err: "no step is named \"gone\"" },
+        Example { name: "from no output", toml: "\n${swap(mut misses, build, "{{ steps.build.outputs.path }}", "{{ steps.build.outputs.nope }}")}", rule: "no-such-output", err: "step \"build\" has no output \"nope\"" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let got = checked_or_fail(exs)
+            std.test.assert_msg(got.len() == 4, "failures ${got.len()}, want the four invalid examples")
+        }
+    }
+}
+
+// LRP-0025's file loads as written, with the brief its text gives, and so
+// does the spec's change example with the same [operator] table added.
+@timeout(secs: 300)
+test "LRP-0025's examples load" {
+    let files = lrp_files(25)?
+    std.test.assert_msg(files.len() == 1, "LRP-0025 has ${files.len()} TOML examples, want the change example")
+    let change = files[0].clone()
+    let found = find_all(MARKDOWN_BLOCK, lrp_body(25)?)
+    std.test.assert_msg(!found.is_empty(), "LRP-0025 has no briefs/operator.md")
+    let operator_md = found[0].groups[0].clone()
+    let briefs: Vec<(str, str)> = [("briefs/operator.md", operator_md.clone()), ("briefs/code.md", "Fix the issue.\n")]
+    let start = before_first(change, "[operator]").len()
+    let end = before_first(change, "[[step.code]]").len()
+    std.test.assert_msg(start < end && end < change.len(), "the LRP's example has no [operator] table before its steps")
+    let operator: str = change[start..end].clone()
+    let spec = Example {}
+    for e in section_examples() {
+        if e.name == "change" {
+            spec = e.clone()
+        }
+    }
+    std.test.assert_msg(spec.toml != "", "no change example in section_examples")
+    let spec_files: Vec<(str, str)> = [("briefs/operator.md", operator_md.clone())]
+    for f in spec.files {
+        spec_files.push(f.clone())
+    }
+    let exs: Vec<Example> = [
+        Example { name: "lrp change", toml: "\n$change", files: briefs },
+        Example { name: "spec change", toml: "${spec.toml}\n$operator", files: spec_files },
+        Example { name: "no brief", toml: "\n$change", files: [("briefs/code.md", "Fix the issue.\n")], rule: "brief-read", err: "operator.brief: open briefs/operator.md" },
+    ]
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let got = checked_or_fail(exs)
+            std.test.assert_msg(got.len() == 1, "failures ${got.len()}, want the one invalid example")
+        }
+    }
+}
+
+// LRP-0029's two files load as written, and fail at load as its text says.
+@timeout(secs: 300)
+test "LRP-0029's examples load" {
+    let files = lrp_files(29)?
+    std.test.assert_msg(files.len() == 2, "LRP-0029 has ${files.len()} TOML examples, want check-fix.toml and release.toml")
+    let check_fix = files[0].clone()
+    let release = files[1].clone()
+    let brief: Vec<(str, str)> = [("fix.md", "Fix the open errors.\n")]
+    let with_child: Vec<(str, str)> = [("check-fix.toml", check_fix.clone()), ("fix.md", "Fix the open errors.\n")]
+    let misses: Vec<str> = []
+    let exs: Vec<Example> = [
+        Example { name: "check-fix", toml: "\n$check_fix", files: brief.clone() },
+        Example { name: "release", toml: "\n$release", files: with_child },
+        Example { name: "no description", toml: "\n${swap(mut misses, check_fix, "description = \"The check failures not yet fixed.\"\n", "")}", files: brief.clone(), rule: "description-required", err: "state.errors.description: is required" },
+        Example { name: "no such state", toml: "\n${swap(mut misses, check_fix, "{{ state.passes }}", "{{ state.nope }}")}", files: brief.clone(), rule: "no-such-state", err: "{{ state.nope }}: no state is named \"nope\"" },
+        Example { name: "enum with no default", toml: "\n$check_fix\n[state.mode]\ndescription = \"How hard to check.\"\nschema = { type = \"string\", enum = [\"fast\", \"full\"] }\n", files: brief.clone(), rule: "state-default-required", err: "state.mode.default: is required" },
+        Example { name: "env sets the state", toml: "\n${swap(mut misses, check_fix, "brief = \"fix.md\"\n", "brief = \"fix.md\"\nenv = { LOOPRAIL_STATE_UPDATES = \"x\" }\n")}", files: brief.clone(), rule: "env-reserved", err: "LOOPRAIL_STATE_UPDATES is reserved" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let got = checked_or_fail(exs)
+            std.test.assert_msg(got.len() == 4, "failures ${got.len()}, want the four invalid examples")
+        }
+    }
+}
+
+// LRP-0026's examples load under a [metadata] of this spec, with the steps
+// they name added, and each bad step fails as its comment says.
+@timeout(secs: 300)
+test "LRP-0026's examples load" {
+    let files = lrp_files(26)?
+    std.test.assert_msg(files.len() == 3, "LRP-0026 has ${files.len()} TOML examples, want the build, the call and the bad steps")
+    let top = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n"
+    let code = "\n[[step.code]]\nkind = \"shell\"\ndescription = \"Codes.\"\nrun = [\"true\"]\n\n[step.code.outputs]\nsummary = { description = \"What changed.\", schema = { type = \"string\" } }\n"
+    let bad = files[2].split("\n[[step.")
+    std.test.assert_msg(bad.len() == 3, "the bad example has ${bad.len()} steps, want 3")
+    let coder = "\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n"
+    let exs: Vec<Example> = [
+        Example { name: "build", toml: "$top\n${files[0]}" },
+        Example { name: "notify", toml: "$top$code\n${files[1]}" },
+        Example { name: "bad timeout", toml: "$top\n${bad[0]}", rule: "timeout", err: "step.bad-timeout.timeout: \"0s\" is not a duration above zero" },
+        Example { name: "bad retries", toml: "$top\n[[step.${bad[1]}$coder", files: [("briefs/fix.md", "Fix the build.\n")], rule: "kind-has-no", err: "step.bad-retries.retries: an agent step has no retries" },
+        Example { name: "bad delay", toml: "$top\n[[step.${bad[2]}", rule: "retry-delay-alone", err: "step.bad-delay.retry_delay: there is no retry to pause before" },
+    ]
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let got = checked_or_fail(exs)
+            std.test.assert_msg(got.len() == 3, "failures ${got.len()}, want the three invalid examples")
+        }
+    }
+}
+
+// LRP-0032's examples load under a [metadata] of this spec, with the
+// agents, steps and child looprail they name added, and each file its text
+// says fails to load fails with the rule it breaks.
+@timeout(secs: 300)
+test "LRP-0032's examples load" {
+    let files = lrp_files(32)?
+    std.test.assert_msg(files.len() == 4, "LRP-0032 has ${files.len()} TOML examples, want the parent, its checks step, the review and the lint")
+    let parent = files[0].clone()
+    let two_outputs = files[1].clone()
+    let review = files[2].clone()
+    let lint = files[3].clone()
+    let top = lrp_top()
+    let agents = "\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n"
+    let reviewer = "\n[agents.reviewer]\nlifetime = \"step\"\n\n[[agents.reviewer.llm]]\nprovider = \"claude\"\n"
+    let code = "\n[[step.code]]\nkind = \"agent\"\ndescription = \"Codes.\"\nagent = { name = \"coder\" }\nbrief = \"code.md\"\n"
+    let list = "\n[[step.list]]\nkind = \"shell\"\ndescription = \"Lists the packages.\"\nrun = [\"true\"]\n\n[step.list.outputs]\npackages = {\n  description = \"The packages.\",\n  schema = {\n    type = \"array\",\n    items = { type = \"object\", required = [\"path\"], properties = { path = { type = \"string\" } } }\n  }\n}\n"
+    let failed = "{ description = \"What failed.\", schema = { type = \"array\", items = { type = \"object\", required = [\"name\", \"report\"], properties = { name = { type = \"string\" }, report = { type = \"string\" } } } } }"
+    let child = "[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"checks\"\n\n[[step.run]]\nkind = \"shell\"\ndescription = \"Runs the checks.\"\nrun = [\"true\"]\n\n[step.run.outputs]\nfailures = $failed\nchecks = $failed\ntests = $failed\n"
+    for name in ["failures", "checks", "tests"] {
+        child.push("\n[outputs.$name]\ndescription = \"What failed.\"\nfrom = \"{{ steps.run.outputs.$name }}\"\n")
+    }
+    let with_child: Vec<(str, str)> = [("checks.toml", child), ("code.md", "Fix the failures.\n"), ("review.md", "Review the change.\n")]
+    let state_decl = before_first(parent, "[[step.code]]")
+    let misses: Vec<str> = []
+    let cases: Vec<LrpCase> = [
+        LrpCase { name: "parent", text: "$top$parent$agents" },
+        LrpCase { name: "two outputs", text: "$top$state_decl$code$two_outputs$agents" },
+        LrpCase { name: "review", text: "$top$code$review$agents$reviewer" },
+        LrpCase { name: "lint", text: "$top$list$lint" },
+        LrpCase { name: "no such state", text: "$top${swap(mut misses, parent, "set = { failures =", "set = { nope =")}$agents", rule: "state-update-state", err: "no state is named \"nope\"; the looprail declares failures" },
+        LrpCase { name: "another step's output", text: "$top${swap(mut misses, parent, "{{ outputs.failures }}", "{{ steps.checks.outputs.failures }}")}$agents", rule: "state-update-value", err: "must be one reference to an output of this step" },
+        LrpCase { name: "text around it", text: "$top${swap(mut misses, parent, "\"{{ outputs.failures }}\"", "\"found: {{ outputs.failures }}\"")}$agents", rule: "state-update-value", err: "must be one reference to an output of this step" },
+        LrpCase { name: "a list into a string", text: "$top$list${swap(mut misses, lint, "append = [\n    { problems = \"{{ outputs.errors }}\" },", "set = { direction = \"{{ outputs.errors }}\" },\n  append = [")}", rule: "state-update-type", err: "outputs.errors is an array, and state direction is a string" },
+        LrpCase { name: "append to a string", text: "$top$list${swap(mut misses, lint, "set = { direction = \"{{ outputs.answer }}\" }", "append = [{ direction = \"{{ outputs.answer }}\" }]")}", rule: "state-update-append", err: "state direction is a string, and only a list takes append" },
+        LrpCase { name: "append a table", text: "$top$list${swap(mut misses, lint, "set = { direction = \"{{ outputs.answer }}\" }", "append = { problems = \"{{ outputs.errors }}\" }")}", rule: "toml-type", err: "is a table, but must be a list" },
+        LrpCase { name: "set with for_each", text: "$top$list${swap(mut misses, lint, "append = [\n    { problems = \"{{ outputs.errors }}\" },", "set = { problems = \"{{ outputs.errors }}\" },\n  append = [")}", rule: "state-update-for-each", err: "use append" },
+        LrpCase { name: "outputs in run", text: "$top$list${swap(mut misses, lint, "./lint.sh {{ each.path }}", "echo {{ outputs.errors }}")}", rule: "outputs-ref-place", err: "outputs may only be referenced in a step's state_update" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let wrong = lrp_cases_wrong(cases, with_child, false)
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}
+
+// LRP-0030 and LRP-0035 deprecated what 1.0.0 removes, and their texts
+// never change: the examples that used the deprecated form fail with the
+// removal's error, and the ones that moved to the named agent and the ACP
+// harness load.
+@timeout(secs: 300)
+test "LRP-0030's and LRP-0035's examples fail as they are removed" {
+    let top = lrp_top()
+    let briefs: Vec<(str, str)> = [("briefs/code.md", "Fix it.\n"), ("briefs/hello.md", "Say hello.\n")]
+    let inline = lrp_blocks(30)?
+    let named = lrp_blocks(35)?
+    std.test.assert_msg(inline.len() == 2 && named.len() == 4, "LRP-0030 has ${inline.len()} TOML examples and LRP-0035 has ${named.len()}, want 2 and 4")
+    let hello = "\n[[step.hello]]\nkind = \"agent\"\ndescription = \"Says hello.\"\nagent = { name = \"local\" }\nbrief = \"briefs/hello.md\"\n"
+    let gguf_row = "$top\n[agents.local]\nlifetime = \"step\"\n\n${named[3]}$hello"
+    let cases: Vec<(str, str, Vec<str>, str)> = [
+        ("an inline agent", "$top${inline[0]}", ["agent-field-removed"], "step.code.agent.provider: provider is no longer a field; spec 1.0.0 removed inline agents (LRP-0031)"),
+        ("the same step on a named agent", "$top${inline[1]}", [], ""),
+        ("a row on ollama with an endpoint", "$top${named[0]}", ["llm-field-removed", "llm-provider-removed"], "agents.local.llm[0].provider: \"ollama\" is no longer a provider; spec 1.0.0 runs ACP harnesses only (LRP-0031)"),
+        ("the same agent on pi", "$top${named[1]}", [], ""),
+        ("a harness of the file's own", "$top${named[2]}$hello", [], ""),
+        ("a .gguf row", gguf_row, ["llm-provider-removed"], "\"goinfer\" is no longer a provider"),
+    ]
+    let wrong: Vec<str> = []
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            for tt in cases {
+                let got = Example { name: tt.0.clone(), toml: tt.1.clone(), files: briefs.clone() }.load_checked()
+                if tt.2.is_empty() {
+                    if !got.ok() {
+                        wrong.push("${tt.0}: ${got.msg}")
+                    }
+                    continue
+                }
+                if got.ok() || !got.msg.contains(tt.3) {
+                    wrong.push("${tt.0}: err = ${got.msg}, want ${looprail.gostd.quote(tt.3)}")
+                    continue
+                }
+                let sorted = got.rules.clone()
+                sorted.sort()
+                if sorted != tt.2 {
+                    wrong.push("${tt.0}: rules ${go_list(got.rules)}, want ${go_list(tt.2)}")
+                }
+            }
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+// LRP-0040's files load as written, with the steps, agent, brief and child
+// looprail they name added, and each file its text says fails to load fails
+// with the rule it breaks.
+@timeout(secs: 300)
+test "LRP-0040's examples load" {
+    let files = lrp_raw_blocks(40)?
+    std.test.assert_msg(files.len() == 3, "LRP-0040 has ${files.len()} TOML examples, want the tickets, the channel and the form")
+    let tickets = files[0].clone()
+    let channel = files[1].clone()
+    let form = files[2].clone()
+    let top = lrp_top()
+    let fetch = "\n[[step.fetch]]\nkind = \"shell\"\ndescription = \"Fetches the tickets.\"\nrun = [\"true\"]\n"
+    let curator = "\n[agents.curator]\nlifetime = \"step\"\n\n[[agents.curator.llm]]\nprovider = \"claude\"\n"
+    let child = "[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"ticket\"\n\n[inputs.static]\nnumber = { description = \"The ticket's number.\", schema = { type = \"integer\" } }\ntitle = { description = \"The ticket's title.\", schema = { type = \"string\" } }\n\n[[step.work]]\nkind = \"shell\"\ndescription = \"Works on the ticket.\"\nrun = [\"echo {{ inputs.number }} {{ inputs.title }}\"]\n"
+    let with_child: Vec<(str, str)> = [("looprails/ticket.toml", child), ("briefs/curate.md", "Sort the tickets.\n")]
+    let options = "options = [\"stable\", \"beta\", \"internal\"]"
+    let misses: Vec<str> = []
+    let cases: Vec<LrpCase> = [
+        LrpCase { name: "tickets", text: "$top$fetch$tickets$curator" },
+        LrpCase { name: "channel", text: "$top$channel" },
+        LrpCase { name: "form", text: "$top$form" },
+        LrpCase { name: "choices beside input", text: "$top${swap(mut misses, channel, "ask = ", "choices = [\"yes\", \"no\"]\nask = ")}", rule: "human-input", err: "choices or input, not both" },
+        LrpCase { name: "no kind", text: "$top${swap(mut misses, channel, "kind = \"choice\",\n", "")}", rule: "human-input", err: "step.channel.input.kind: is required" },
+        LrpCase { name: "not a kind", text: "$top${swap(mut misses, channel, "kind = \"choice\"", "kind = \"multiple\"")}", rule: "human-input", err: "\"multiple\" is not a kind of input" },
+        LrpCase { name: "mixed options", text: "$top${swap(mut misses, channel, options, "options = [\"stable\", { id = \"beta\" }]")}", rule: "human-options-shape", err: "all strings or all objects" },
+        LrpCase { name: "an id twice", text: "$top${swap(mut misses, channel, options, "options = [\"beta\", \"beta\"]")}", rule: "human-option", err: "\"beta\", which is listed twice" },
+        LrpCase { name: "stop", text: "$top${swap(mut misses, channel, options, "options = [\"Stop\", \"go\"]")}", rule: "human-option", err: "\"Stop\", which ends the run" },
+        LrpCase { name: "no id", text: "$top${swap(mut misses, channel, options, "options = [{ label = \"Stable\" }]")}", rule: "human-option", err: "options[0]: has no id" },
+        LrpCase { name: "two selected", text: "$top${swap(mut misses, channel, options, "options = [{ id = \"a\", selected = true }, { id = \"b\", selected = true }]")}", rule: "human-option", err: "a choice has at most one option selected" },
+        LrpCase { name: "a choice's default", text: "$top${swap(mut misses, channel, options, "$options, default = \"beta\"")}", rule: "human-default", err: "a choice question takes no default" },
+        LrpCase { name: "not a value", text: "$top${swap(mut misses, channel, "!= 'internal'", "== 'nightly'")}", rule: "when-enum-value", err: "\"nightly\" is not one of the values of steps.channel.outputs.answer (stable, beta, internal)" },
+        LrpCase { name: "a field named answer", text: "$top${swap(mut misses, form, "notify = { type", "answer = { type = \"string\" },\n      notify = { type")}", rule: "human-form", err: "answer is an output every human step sets" },
+        LrpCase { name: "an object field", text: "$top${swap(mut misses, form, "notify = { type = \"boolean\"", "notify = { type = \"object\"")}", rule: "human-form", err: "may not be \"object\": a form is flat" },
+        LrpCase { name: "a format", text: "$top${swap(mut misses, form, "title = \"Version\",", "title = \"Version\", format = \"semver\",")}", rule: "human-form", err: "keyword \"format\" is outside the form subset" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let wrong = lrp_cases_wrong(cases, with_child, true)
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}
+
+// LRP-0041's and LRP-0042's files load as written, with the step they need
+// and the step header of a snippet added, and each file their text says
+// fails to load fails with the rule it breaks and names the field.
+@timeout(secs: 300)
+test "LRP-0041's and LRP-0042's examples load" {
+    let waits = lrp_blocks(41)?
+    let files = lrp_blocks(42)?
+    std.test.assert_msg(waits.len() == 1 && files.len() == 2, "LRP-0041 has ${waits.len()} TOML examples and LRP-0042 ${files.len()}, want the device queue, and the queue and its path alone")
+    let top = lrp_top()
+    let build = "\n[[step.build]]\nkind = \"shell\"\ndescription = \"Builds the app.\"\nrun = [\"true\"]\n"
+    let head = "\n[[step.devqueue]]\nkind = \"wait\"\ndescription = \"Waiting for the next batch device test\"\n"
+    let wait = "$top$build${waits[0]}"
+    let queue = "$top${files[0]}"
+    let path = "$top$head${files[1]}"
+    let until = "until = {\n  file = \".looprail/device_result.json\",\n}\n"
+    let outputs = "\n[step.devqueue.outputs]\nresult = { description = \"The result.\", schema = { type = \"string\" } }\n"
+    let misses: Vec<str> = []
+    let cases: Vec<LrpCase> = [
+        LrpCase { name: "the shared fields", text: wait.clone() },
+        LrpCase { name: "a file to remove", text: queue.clone() },
+        LrpCase { name: "the path alone", text: path.clone() },
+        LrpCase { name: "no until", text: swap(mut misses, wait, until, ""), rule: "wait-until", err: "step.devqueue.until: is required" },
+        LrpCase { name: "an empty until", text: swap(mut misses, wait, until, "until = {}\n"), rule: "wait-until", err: "step.devqueue.until: holds no condition" },
+        LrpCase { name: "two conditions", text: swap(mut misses, wait, until, "until = { file = \"done\", signal = true }\n"), rule: "wait-until", err: "step.devqueue.until: holds 2 conditions; a wait has exactly one" },
+        LrpCase { name: "no condition", text: swap(mut misses, wait, until, "until = { socket = \"/tmp/s\" }\n"), rule: "wait-until", err: "step.devqueue.until.socket: \"socket\" is not a condition" },
+        LrpCase { name: "a zero timeout", text: swap(mut misses, wait, "timeout = \"12h\"", "timeout = \"0s\""), rule: "wait-timeout", err: "step.devqueue.timeout: \"0s\" is not a duration above zero" },
+        LrpCase { name: "a delay with no retries", text: swap(mut misses, wait, "timeout = \"12h\"", "retry_delay = \"1m\""), rule: "wait-timeout", err: "step.devqueue.retry_delay: there is no retry to pause before" },
+        LrpCase { name: "a blank path", text: swap(mut misses, path, until, "until = { file = \"\" }\n"), rule: "wait-until-file", err: "step.devqueue.until.file: is blank" },
+        LrpCase { name: "no path", text: swap(mut misses, path, until, "until = { file = { delete_file = [\"on_success\"] } }\n"), rule: "wait-until-file", err: "step.devqueue.until.file.path: is required" },
+        LrpCase { name: "no such value", text: swap(mut misses, queue, "delete_file = [\"on_success\"]", "delete_file = [\"on_fail\"]"), rule: "wait-delete-file", err: "step.devqueue.until.file.delete_file[0]: \"on_fail\" is not on_wait_start, on_retry or on_success" },
+        LrpCase { name: "outputs", text: "$queue$outputs", rule: "wait-outputs", err: "step.devqueue.outputs: a wait on until.file sets no outputs" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let wrong = lrp_cases_wrong(cases, [], true)
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}
+
+// LRP-0045's files load as written, with the step they need and the step
+// header of a snippet added, and each file its text says fails to load
+// fails with the rule it breaks and names the field.
+@timeout(secs: 300)
+test "LRP-0045's examples load" {
+    let blocks = lrp_blocks(45)?
+    std.test.assert_msg(blocks.len() == 2, "LRP-0045 has ${blocks.len()} TOML examples, want the CI build and the health check")
+    let top = lrp_top()
+    let push = "\n[[step.code]]\nkind = \"shell\"\ndescription = \"Codes.\"\nrun = [\"true\"]\n\n[[step.push]]\nkind = \"shell\"\ndescription = \"Pushes.\"\nneeds = [\"code\"]\nrun = [\"true\"]\n\n[step.push.outputs]\nbuild = { description = \"The build.\", schema = { type = \"string\" } }\n"
+    let head = "\n[[step.health]]\nkind = \"wait\"\ndescription = \"The deploy to be up\"\n"
+    let ci = "$top$push${blocks[0]}"
+    let health = "$top$head${blocks[1]}"
+    let done = "    done = {\n      status = [200],\n      json = \"state\",\n      in = [\"passed\"],\n    },\n"
+    let misses: Vec<str> = []
+    let cases: Vec<LrpCase> = [
+        LrpCase { name: "the CI build", text: ci.clone() },
+        LrpCase { name: "the health check", text: health.clone() },
+        LrpCase { name: "a string", text: "$top${head}until = { api = \"https://example.com\" }\n", rule: "wait-until-api", err: "step.health.until.api: is a string, not a table" },
+        LrpCase { name: "poll on the step", text: "$top${head}poll = \"30s\"\n${blocks[1]}", rule: "unknown-field", err: "step.health.poll: unknown field" },
+        LrpCase { name: "an empty test", text: swap(mut misses, ci, done, "    done = {},\n"), rule: "wait-api-test", err: "step.ci.until.api.done: sets neither status nor json" },
+        LrpCase { name: "json with no in", text: swap(mut misses, ci, done, "    done = { json = \"state\" },\n"), rule: "wait-api-test-json", err: "step.ci.until.api.done.in: is required with json" },
+        LrpCase { name: "a status under 100", text: swap(mut misses, ci, done, "    done = { status = [99] },\n"), rule: "wait-api-test-status", err: "step.ci.until.api.done.status[0]: is 99" },
+        LrpCase { name: "a poll under 1s", text: swap(mut misses, ci, "poll = \"30s\"", "poll = \"500ms\""), rule: "wait-api-poll", err: "step.ci.until.api.poll: \"500ms\" is under 1s" },
+        LrpCase { name: "no unanswered", text: swap(mut misses, health, "poll = \"10s\",", "poll = \"10s\", max_unanswered = 0,"), rule: "wait-api-unanswered", err: "step.health.until.api.max_unanswered: is 0" },
+        LrpCase { name: "no wait_status", text: swap(mut misses, health, "wait_status = [502, 503],", ""), rule: "wait-until-api", err: "step.health.until.api.wait_status: is required" },
+        LrpCase { name: "no fail_status", text: swap(mut misses, health, "fail_status = [],", ""), rule: "wait-until-api", err: "step.health.until.api.fail_status: is required" },
+        LrpCase { name: "503 in both", text: swap(mut misses, health, "fail_status = [],", "fail_status = [503],"), rule: "wait-api-status", err: "step.health.until.api.fail_status: names 503, which wait_status names too" },
+        LrpCase { name: "poll beside another condition", text: swap(mut misses, health, "until = {\n", "until = {\n  poll = \"30s\",\n"), rule: "wait-until", err: "step.health.until.poll: \"poll\" is not a condition" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let wrong = lrp_cases_wrong(cases, [], true)
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}
+
+// LRP-0043's file loads as written, with the steps it needs added, and the
+// files its text says fail to load fail with wait-until-command, naming the
+// field.
+@timeout(secs: 300)
+test "LRP-0043's examples load" {
+    let blocks = lrp_blocks(43)?
+    std.test.assert_msg(blocks.len() == 1, "LRP-0043 has ${blocks.len()} TOML examples, want CI on a pull request")
+    let needs = "\n[[step.code]]\nkind = \"shell\"\ndescription = \"Makes the change.\"\nrun = [\"true\"]\n\n[[step.push]]\nkind = \"shell\"\ndescription = \"Pushes it.\"\nneeds = [\"code\"]\nrun = [\"true\"]\n\n[step.push.outputs]\npr = { description = \"The pull request.\", schema = { type = \"integer\" } }\n"
+    let ci = "${lrp_top()}$needs${blocks[0]}"
+    let until = "until = {\n  command = [\"sh ci-wait.sh {{ steps.push.outputs.pr }}\"],\n}\n"
+    std.test.assert_msg(ci.contains(until), "the example has no ${looprail.gostd.quote(until)}")
+    let misses: Vec<str> = []
+    let cases: Vec<LrpCase> = [
+        LrpCase { name: "CI on a pull request", text: ci.clone() },
+        LrpCase { name: "no command", text: swap(mut misses, ci, until, "until = { command = [] }\n"), rule: "wait-until-command", err: "step.ci.until.command: is empty" },
+        LrpCase { name: "a string alone", text: swap(mut misses, ci, until, "until = { command = \"sh ci-wait.sh\" }\n"), rule: "wait-until-command", err: "step.ci.until.command: is a string, not a list" },
+        LrpCase { name: "a blank entry", text: swap(mut misses, ci, until, "until = { command = [\"true\", \"\"] }\n"), rule: "wait-until-command", err: "step.ci.until.command[1]: is blank" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let wrong = lrp_cases_wrong(cases, [], true)
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}
+
+// LRP-0044's files load as written, with the steps the CI one needs, and
+// each file its text says fails to load fails with the rule it breaks and
+// names the field.
+@timeout(secs: 300)
+test "LRP-0044's examples load" {
+    let blocks = lrp_blocks(44)?
+    std.test.assert_msg(blocks.len() == 2, "LRP-0044 has ${blocks.len()} TOML examples, want the device queue and CI")
+    let top = lrp_top()
+    let steps = "\n[[step.code]]\nkind = \"shell\"\ndescription = \"Changes the code.\"\nrun = [\"true\"]\n\n[[step.push]]\nkind = \"shell\"\ndescription = \"Pushes the change.\"\nneeds = [\"code\"]\nrun = [\"true\"]\n"
+    let queue = "$top${blocks[0]}"
+    let ci = "$top$steps${blocks[1]}"
+    let until = "until = {\n  signal = true,\n}\n"
+    let misses: Vec<str> = []
+    let cases: Vec<LrpCase> = [
+        LrpCase { name: "the device queue", text: queue.clone() },
+        LrpCase { name: "CI", text: ci.clone() },
+        LrpCase { name: "false", text: swap(mut misses, queue, until, "until = { signal = false }\n"), rule: "wait-until-signal", err: "step.devqueue.until.signal: is false" },
+        LrpCase { name: "a string", text: swap(mut misses, queue, until, "until = { signal = \"yes\" }\n"), rule: "wait-until-signal", err: "step.devqueue.until.signal: is a string, not true" },
+        LrpCase { name: "outputs", text: "$ci\n[step.ci.outputs]\nresult = { description = \"The result.\", schema = { type = \"string\" } }\n", rule: "wait-outputs", err: "step.ci.outputs: a wait on until.signal sets no outputs" },
+    ]
+    std.test.assert_msg(misses.is_empty(), std.text.join(misses, "\n"))
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let wrong = lrp_cases_wrong(cases, [], true)
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}

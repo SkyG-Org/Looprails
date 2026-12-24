@@ -1,0 +1,296 @@
+namespace looprail.run.engine
+
+/// The [state] of Go's state tests.
+priv const STATE_DECLS: str = "
+[state.errors]
+description = \"The open errors.\"
+schema = {
+  type = \"array\",
+  items = { type = \"object\", required = [\"file\"], properties = { file = { type = \"string\" } } }
+}
+
+[state.passes]
+description = \"How many checks ran.\"
+schema = { type = \"integer\" }
+
+[state.ready]
+description = \"Whether the work is ready.\"
+schema = { type = \"boolean\" }
+"
+
+/// A shell step of the name, with body added, as Go's shell writes it.
+priv fn shell(name: str, body: str) -> str {
+    "\n[[step.$name]]\nkind = \"shell\"\ndescription = \"Runs it.\"\nrun = [\"true\"]\n$body\n"
+}
+
+/// The file of Go's loadState: the [state] above and text.
+priv fn load_state(text: str) -> looprail.spec.File needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Error } {
+    load_text("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n$STATE_DECLS$text")?
+}
+
+/// The list of the objects {file: name}, one per name, Go's files.
+priv fn files(names: Vec<str>) -> looprail.spec.schema.Value {
+    .List(entries(names))
+}
+
+/// The objects {file: name}, one per name.
+priv fn entries(names: Vec<str>) -> Vec<looprail.spec.schema.Value> {
+    let out: Vec<looprail.spec.schema.Value> = []
+    for n in names {
+        let m = Map.new<str, looprail.spec.schema.Value>()
+        m.insert("file", .Str(n.clone()))
+        out.push(.Object(m))
+    }
+    out
+}
+
+/// A list of one op.
+priv fn one_op(op: StateOp) -> Vec<StateOp> {
+    let v: Vec<StateOp> = []
+    v.push(op.clone())
+    v
+}
+
+/// A list of three ops.
+priv fn three_ops(a: StateOp, b: StateOp, c: StateOp) -> Vec<StateOp> {
+    let v: Vec<StateOp> = []
+    v.push(a.clone())
+    v.push(b.clone())
+    v.push(c.clone())
+    v
+}
+
+/// Whether got is want, by its JSON text: a schema.Value has no Eq.
+priv fn is_value(got: Option<looprail.spec.schema.Value>, want: looprail.spec.schema.Value) -> bool {
+    got is .Some(v) && looprail.spec.schema.json_text(v) == looprail.spec.schema.json_text(want)
+}
+
+/// A change the fake run applies to its own state, as Go's engine does.
+priv fn run_applies(f: looprail.spec.File, mut run: Map<str, looprail.spec.schema.Value>, mut asked: Vec<Option<RanCommand>>, ops: Vec<StateOp>, command: Option<RanCommand>) -> Applied needs { std.sys.Clock } {
+    asked.push(command.clone())
+    change_state(f, mut run, "a", StateChangeAsk { ops: ops.clone(), command: command.clone(), r#loop: 1 }).applied
+}
+
+test "a unit changes the state it sees and the run's" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_state(shell("a", ""))?
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let log = looprail.run.logs.open(tmp.path(), false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let run = initial_state(f, .None)
+        let w = looprail.run.logs.step(log, "a", 1, .None, looprail.run.logs.Hide {})
+        let st = State.of(run, changes_state(looprail.spec.KIND_SHELL), w)
+        assert st.writable() && st.declared(f).len() == 3
+        let asked: Vec<Option<RanCommand>> = []
+        let ops: Vec<StateOp> = [set_op("passes", .Int(2)), append_op("errors", entries(["a.go"])), set_op("ready", .Bool(true))]
+        let a = st.apply(f, log, ops, .Some(RanCommand { i: 0, outputs: "out" })) { held, cmd => run_applies(f, mut run, mut asked, held, cmd) }
+        if a.n != 3 { let _ = dbg(a.err.clone()) }
+        assert a == Applied { n: 3 }
+        assert is_value(st.get("passes"), .Int(2)) && is_value(run.lookup("passes"), .Int(2))
+        assert asked.len() == 1 && asked[0] == .Some(RanCommand { i: 0, outputs: "out" })
+        assert state_json(st.all()) == "{\"errors\":[{\"file\":\"a.go\"}],\"passes\":2,\"ready\":true}"
+        w.close(log)
+        looprail.run.logs.close(log)?
+    }
+}
+
+/// Go's TestAChangeThatBreaksTheDeclarationChangesNothing holds the texts of
+/// each change that fails; these are its four, through the hold alone.
+test "a change that breaks the declaration changes nothing" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_state("${shell("a", "")}${shell("b", "needs = [\"a\"]")}")?
+        let run = initial_state(f, .None)
+        let st = State.of(run, true, looprail.run.logs.Writer.none())
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let entry = Map.new<str, looprail.spec.schema.Value>()
+        entry.insert("line", .Int(1))
+        let cases: Vec<(StateOp, str)> = [
+            (set_op("errors", .Str("oops")), "state errors is an array: \"oops\" is not an array"),
+            (append_op("errors", [.Object(entry)]), "state errors is an array: [0]: has no file"),
+            (append_op("passes", [.Int(1)]), "state passes is a whole number, and only a list takes append"),
+            (set_op("nope", .Int(1)), "state nope is not declared"),
+        ]
+        let asked: Vec<Option<RanCommand>> = []
+        for (op, want) in cases {
+            let a = st.apply(f, log, one_op(op), .Some(RanCommand { i: 1 })) { held, cmd => run_applies(f, mut run, mut asked, held, cmd) }
+            assert a.n == 0 && a.err is .Some(e) && e.contains(want)
+        }
+        // No op held, and a command whose op failed is not recorded, so the
+        // run was never asked.
+        assert asked.is_empty()
+        assert state_json(run) == state_json(initial_state(f, .None))
+        assert state_json(st.all()) == state_json(initial_state(f, .None))
+        // The ops before a failing one hold; the command is then not
+        // recorded.
+        let a = st.apply(f, log, three_ops(set_op("passes", .Int(4)), set_op("ready", .Str("yes")), set_op("passes", .Int(5))), .Some(RanCommand { i: 2 })) { held, cmd => run_applies(f, mut run, mut asked, held, cmd) }
+        assert a.n == 1 && a.err is .Some(e) && e.contains("state ready is")
+        assert asked.len() == 1 && asked[0].is_none()
+        assert is_value(st.get("passes"), .Int(4)) && is_value(run.lookup("passes"), .Int(4))
+    }
+}
+
+test "a step that reads the state cannot change it" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_state(shell("a", ""))?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let st = State.of(initial_state(f, .None), changes_state(looprail.spec.KIND_SHELL_GATE), looprail.run.logs.Writer.none())
+        let called = false
+        let a = st.apply(f, log, one_op(set_op("passes", .Int(1))), .None) { _held, _cmd =>
+            called = true
+            Applied {}
+        }
+        assert !called && a == Applied { n: 0, err: .Some(STATE_READ_ONLY) }
+        let none = State.none()
+        assert !none.writable() && none.declared(f).is_empty() && none.all().is_empty() && none.get("passes").is_none()
+        assert changes_state(looprail.spec.KIND_AGENT) && !changes_state(looprail.spec.KIND_AGENT_GATE)
+    }
+}
+
+/// The run's own answer stops the hold, as Go's change func's error does:
+/// only the ops the run applied reach the view.
+test "the run's answer settles the hold" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_state(shell("a", ""))?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let st = State.of(initial_state(f, .None), true, looprail.run.logs.Writer.none())
+        let a = st.apply(f, log, three_ops(set_op("passes", .Int(1)), set_op("ready", .Bool(true)), set_op("ready", .Bool(true))), .None) { _held, _cmd =>
+            Applied { n: 1, err: .Some("context canceled") }
+        }
+        assert a == Applied { n: 1, err: .Some("context canceled") }
+        assert is_value(st.get("passes"), .Int(1)) && is_value(st.get("ready"), .Bool(false))
+    }
+}
+
+test "a kept value that no longer fits starts from the default" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_state(shell("a", ""))?
+        let kept = Map.new<str, looprail.spec.schema.Value>()
+        kept.insert("passes", .Str("many"))
+        kept.insert("ready", .Bool(true))
+        kept.insert("gone", .Int(1))
+        let got = initial_state(f, .Some(kept))
+        assert state_json(got) == "{\"errors\":[],\"passes\":0,\"ready\":true}"
+    }
+}
+
+test "an update holds all or none" {
+    provide { std.sys.Host, NoScripts } {
+        let count = "count = { description = \"How many ran.\", schema = { type = \"integer\" } }"
+        let list = "{ description = \"Files.\", schema = { type = \"array\", items = { type = \"object\", required = [\"file\"], properties = { file = { type = \"string\" } } } } }"
+        let upd = "state_update = { set = { passes = \"{{ outputs.count }}\" }, append = [{ errors = \"{{ outputs.findings }}\" }] }"
+        let f = load_state(shell("check", "$upd\n[step.check.outputs]\nfindings = $list\n$count"))?
+        let .Some(i) = f.step_index("check") else { assert false; return }
+        let updates = f.steps[i].updates.clone()
+        let state = initial_state(f, .None)
+        let good = Map.new<str, looprail.spec.schema.Value>()
+        good.insert("count", .Int(3))
+        good.insert("findings", files(["a.go", "b.go"]))
+        let item = Map.new<str, looprail.spec.schema.Value>()
+        item.insert("findings", files(["c.go"]))
+        let done = update(f, mut state, updates, [UnitOutputs { outputs: good.clone() }, UnitOutputs { item: .Some(1), outputs: item }])?
+        assert done.len() == 3
+        assert state_json(state) == "{\"errors\":[{\"file\":\"a.go\"},{\"file\":\"b.go\"},{\"file\":\"c.go\"}],\"passes\":3,\"ready\":false}"
+        assert done[2].item == .Some(1)
+        let changes = updated_changes("check", 2, done)
+        assert changes.len() == 3 && changes[0].name == "passes" && changes[1].op == "append" && changes[2].item == .Some(1) && changes[0].r#loop == 2
+
+        let line = Map.new<str, looprail.spec.schema.Value>()
+        line.insert("line", .Int(1))
+        let bad = Map.new<str, looprail.spec.schema.Value>()
+        bad.insert("count", .Int(9))
+        bad.insert("findings", .List([.Object(line)]))
+        let before = state_json(state)
+        let failed = try update(f, mut state, updates, [UnitOutputs { outputs: good.clone() }, UnitOutputs { item: .Some(4), outputs: bad.clone() }])
+        assert failed is .Err(e) && e.text == "item 4: step.check.state_update.append[0].errors: state errors is an array: [5]: has no file"
+        assert state_json(state) == before
+        assert update(f, mut state, [], [UnitOutputs { outputs: bad }])?.is_empty()
+    }
+}
+
+test "the start state is written as Go writes it" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_state(shell("a", ""))?
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let st = State.of(initial_state(f, .None), false, looprail.run.logs.Writer.none())
+        write_start_state(f, tmp.path(), st)?
+        let text = std.sys.Fs.read_text(looprail.gostd.join(tmp.path(), START_STATE_FILE))?
+        assert text == "{\"errors\":[],\"passes\":0,\"ready\":false}\n"
+        let plain = load_text("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n${shell("a", "")}")?
+        let other = looprail.gostd.join(tmp.path(), "other")
+        std.sys.Fs.make_dir_all(other)?
+        write_start_state(plain, other, st)?
+        assert !(std.sys.Fs.exists(looprail.gostd.join(other, START_STATE_FILE)) ?? true)
+    }
+}
+
+test "a state record shows the change" {
+    let e = state_entry("append", "errors", files(["a<b>.go"]))
+    assert e.kind == looprail.run.logs.KIND_STATE && e.source == looprail.run.logs.SOURCE_LOOPRAIL
+    assert e.text == "append errors [{\"file\":\"a<b>.go\"}]"
+    assert e.data == "{\"op\":\"append\",\"name\":\"errors\",\"value\":[{\"file\":\"a<b>.go\"}]}"
+    assert item_err(.Some(2), "bad") == "item 2: bad" && item_err(.None, "bad") == "bad"
+}
+
+/// The run's state behind a lock, as the engine's loop keeps it, applying
+/// what a unit of step a asks.
+priv fn run_locked(f: looprail.spec.File, run: std.sync.Mutex<Map<str, looprail.spec.schema.Value>>, ops: Vec<StateOp>, command: Option<RanCommand>) -> Applied needs { std.sys.Clock } {
+    run.with { mut r => change_state(f, mut r, "a", StateChangeAsk { ops: ops.clone(), command: command.clone(), r#loop: 1 }).applied }
+}
+
+/// Appends name to errors through the shared hold, the run answering once
+/// go is set, after it tells entered that it was asked.
+priv fn append_when(h: std.sync.Mutex<SharedState>, f: looprail.spec.File, log: std.sync.Mutex<looprail.run.logs.Log>, run: std.sync.Mutex<Map<str, looprail.spec.schema.Value>>, name: str, entered: std.sync.WaitFlag, go: std.sync.WaitFlag) -> Applied needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let ops: Vec<StateOp> = [append_op("errors", entries([name.clone()]))]
+    try {
+        shared_apply(h, f, log, ops, .None) { held, cmd =>
+            entered.notify_all()
+            let _ = go.wait_cancel(.None)
+            run_locked(f, run, held, cmd)
+        }?
+    } catch {
+        std.tasks.Cancelled { .. } => Applied { err: .Some("cancelled") },
+    }
+}
+
+/// Two tasks that change one shared hold at once change it one after the
+/// other, as Go's lock across the round trip has them: the second plans on
+/// the view the first left, so the unit's view and the run's state agree,
+/// and neither change is lost.
+test "changes to a shared hold wait for the one before" {
+    provide { std.sys.Host, NoScripts, std.tasks.PoolTasks } {
+        let f = load_state(shell("a", ""))?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let run = std.sync.Mutex.new(initial_state(f, .None))
+        let h = share_state(State.of(initial_state(f, .None), true, looprail.run.logs.Writer.none()))
+        let first_in = std.sync.WaitFlag.new()
+        let first_go = std.sync.WaitFlag.new()
+        let second_in = std.sync.WaitFlag.new()
+        let second_go = std.sync.WaitFlag.new()
+        second_go.notify_all()
+        let (a, b, waited) = scope {
+            let first = fork { append_when(h, f, log, run, "x.go", first_in, first_go) }
+            let _ = first_in.wait_cancel(.None)
+            let second = fork { append_when(h, f, log, run, "y.go", second_in, second_go) }
+            // The second waits for its turn while the run applies the first.
+            let waited = (try wait_shared_waiting(h, 1)).is_ok() && !second_in.is_set()
+            first_go.notify_all()
+            (first.join_ok(), second.join_ok(), waited)
+        }
+        assert waited && a == Applied { n: 1 } && b == Applied { n: 1 }
+        let want = "{\"errors\":[{\"file\":\"x.go\"},{\"file\":\"y.go\"}],\"passes\":0,\"ready\":false}"
+        assert state_json(shared_hold(h).all()) == want
+        assert state_json(std.sync.Mutex.into_inner(move run)) == want
+        let st = close_shared_state(move h)
+        assert st.writable()
+        std.sync.WaitFlag.close(move first_in)
+        std.sync.WaitFlag.close(move first_go)
+        std.sync.WaitFlag.close(move second_in)
+        std.sync.WaitFlag.close(move second_go)
+    }
+}

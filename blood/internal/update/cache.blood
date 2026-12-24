@@ -1,0 +1,129 @@
+namespace looprail.update
+
+// The two files the check keeps under ~/.looprail/update, which a later
+// run of either build reads back:
+//
+//   latest.json: Go's json.MarshalIndent of cacheEntry with two spaces and
+//   a newline, such as {"checked": "2026-12-03T10:00:00.5Z", "ok": true,
+//   "latest": "2026.12.3"} on five lines, "asking": true after "ok" while a
+//   check waits. checked is an RFC 3339 time in UTC with nanoseconds, as
+//   Go's time.Time writes it. std.json writes the same bytes.
+//
+//   notice: the time the notice was last shown, RFC 3339 in UTC to the
+//   second, and a newline.
+
+/// latest.json as it is written and read.
+@derive(std.Json)
+struct CacheJson {
+    checked: Option<str> = .None
+    ok: bool = false
+    @std.Json(omit_empty)
+    asking: Option<bool> = .None
+    @std.Json(omit_empty)
+    latest: str = ""
+}
+
+/// latest.json: when the check last asked, whether it got an answer, and
+/// the latest release it knows. asking marks a check that began at checked
+/// and has not ended, whose process may have exited first.
+struct CacheEntry {
+    /// When the check last asked, in nanoseconds since 1970; none for Go's
+    /// zero time.
+    checked: Option<i64> = .None
+    ok: bool = false
+    asking: bool = false
+    latest: str = ""
+}
+
+/// A minute, an hour and a day, in nanoseconds.
+const MINUTE_NS: i64 = 60_000_000_000
+const HOUR_NS: i64 = 3_600_000_000_000
+const DAY_NS: i64 = 86_400_000_000_000
+
+/// How long an entry holds off the next check: a day after an answer, an
+/// hour after a failure, and a minute after a check began that never ended.
+const OK_FOR_NS: i64 = DAY_NS
+const FAILED_FOR_NS: i64 = HOUR_NS
+const ASKING_FOR_NS: i64 = MINUTE_NS
+/// How often the notice shows at most.
+const NOTICE_EVERY_NS: i64 = DAY_NS
+
+/// Whether the entry is young enough that the check does not ask again.
+fn CacheEntry.fresh(e: CacheEntry, now: i64) -> bool {
+    let .Some(checked) = e.checked else { return false }
+    let age = now.saturating_sub(checked)
+    if age < 0 { return false }
+    if e.asking { return age < ASKING_FOR_NS }
+    if e.ok { return age < OK_FOR_NS }
+    age < FAILED_FOR_NS
+}
+
+/// The time an RFC 3339 text names, in nanoseconds since 1970, or none
+/// when std.time cannot read it.
+fn parse_time(s: str) -> Option<i64> {
+    let parsed = try std.time.parse_rfc3339(s)
+    match parsed {
+        .Ok(t) => .Some(t.ns),
+        .Err(_) => .None,
+    }
+}
+
+/// latest.json in dir.
+fn cache_path(dir: str) -> str { "$dir/latest.json" }
+
+/// notice in dir.
+fn shown_path(dir: str) -> str { "$dir/notice" }
+
+/// The most of latest.json or notice the check reads: either is a few lines.
+const READ_LIMIT: u64 = 1_048_576
+
+/// The text of the regular file path, or none for a file that is missing,
+/// larger than READ_LIMIT or no regular file. A FIFO in its place cannot
+/// hang the notice, where Go's os.ReadFile would wait on it. A byte that is
+/// no UTF-8 reads as U+FFFD, as Go's encoding/json reads it.
+fn read_small(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(b) = try std.sys.Fs.read_regular_bounded(path, READ_LIMIT) else { return .None }
+    .Some(std.bytes.Bytes.into_str_lossy(move b))
+}
+
+/// Reads latest.json. A missing or corrupt file, or one whose latest is no
+/// release, is the empty entry.
+fn read_cache(dir: str) -> CacheEntry needs { std.sys.Fs } {
+    let .Some(text) = read_small(cache_path(dir)) else { return CacheEntry {} }
+    let decoded = try std.json.decode<CacheJson>(text)
+    let .Ok(j) = decoded else { return CacheEntry {} }
+    let e = CacheEntry { ok: j.ok, asking: j.asking ?? false, latest: j.latest.clone() }
+    if j.checked is .Some(c) {
+        let .Some(ns) = parse_time(c) else { return CacheEntry {} }
+        e.checked = .Some(ns)
+    }
+    if parse_date(e.latest).is_none() { e.latest = "" }
+    e
+}
+
+/// The time ns as Go's time.Time writes it in JSON: RFC 3339 in UTC, with
+/// the nanoseconds that are not zero.
+fn format_time(ns: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns }) }
+
+/// Replaces latest.json with e, making dir if it is missing.
+fn write_cache(dir: str, e: CacheEntry) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let j = CacheJson { checked: .Some(format_time(e.checked ?? 0)), ok: e.ok, latest: e.latest.clone() }
+    if e.asking { j.asking = .Some(true) }
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(j, std.json.PrettyOptions { indent: 2 }, mut out)
+    out.push_str("\n")
+    (try looprail.fsx.replace(cache_path(dir), out.view_of(), looprail.fsx.Options { dir_mode: 0o700 })).is_ok()
+}
+
+/// When the notice was last shown.
+fn read_shown(dir: str) -> Option<i64> needs { std.sys.Fs } {
+    let .Some(text) = read_small(shown_path(dir)) else { return .None }
+    parse_time(looprail.gostd.trim_space(text))
+}
+
+/// Records now as when the notice was last shown, to the second.
+fn write_shown(dir: str, now: i64) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let second = now - ((now % 1_000_000_000) + 1_000_000_000) % 1_000_000_000
+    let text = "${format_time(second)}\n"
+    (try looprail.fsx.replace(shown_path(dir), std.bytes.of_str(text), looprail.fsx.Options { dir_mode: 0o700 })).is_ok()
+}

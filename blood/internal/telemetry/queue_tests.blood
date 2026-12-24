@@ -1,0 +1,234 @@
+namespace looprail.telemetry
+
+test "the queue keeps its last lines" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        let lines: Vec<str> = []
+        for i in 0..MAX_QUEUE_LINES { lines.push("{\"n\":$i}") }
+        assert write_queue(home, lines)
+        c.record(.Command(CommandEvent { command: "run" }))
+        let got = queue_lines(home)
+        assert got.len() == MAX_QUEUE_LINES
+        assert got[0] == "{\"n\":1}"
+        assert got[got.len() - 1].contains("\"event\":\"command\"")
+    }
+}
+
+test "the queue keeps under its size" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        let pad = std.text.repeat("x", 1000)
+        let lines: Vec<str> = []
+        for i in 0..MAX_QUEUE_BYTES / 1000 { lines.push("{\"n\":$i,\"pad\":\"$pad\"}") }
+        assert write_queue(home, lines)
+        c.record(.Command(CommandEvent { command: "run" }))
+        let st = std.sys.Fs.stat(queue_path(tdir(home)))?
+        assert st.len <= MAX_QUEUE_BYTES
+        let got = queue_lines(home)
+        assert !got[0].starts_with("{\"n\":0,")
+        assert got[got.len() - 1].contains("\"event\":\"command\"")
+    }
+}
+
+/// Records n command events of writer w into home's queue.
+priv fn write_events(home: str, w: i64, n: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.FsSys, std.os.Libc, std.os.UnameSys } {
+    let c = on(home, "http://127.0.0.1:9/t/v1")
+    c.pid = 1000 + w
+    for i in 0..n { c.record(.Command(CommandEvent { command: "run", ms: w * n + i })) }
+}
+
+// Two writers append at once, each on its own task with its own open
+// lock file, as two processes do. Every line in the queue is one whole
+// event, written once. A writer that waits past 250 ms for the lock drops
+// its event, as in Go, so the count is not held: corruption and doubles
+// are.
+test "two writers at once corrupt nothing" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let per: i64 = 200
+        scope {
+            let a = fork { write_events(home, 0, per) }
+            let b = fork { write_events(home, 1, per) }
+            a.join_ok()
+            b.join_ok()
+        }
+        let lines = queue_lines(home)
+        assert lines.len() > 0 && lines.len().to_i64() <= 2 * per
+        let seen: Vec<str> = []
+        for l in lines {
+            let v = json(l)
+            assert member_text(v, "event") == "\"command\"" && member_text(v, "command") == "\"run\""
+            let ms = member_text(v, "ms")
+            assert !seen.contains(ms)
+            seen.push(ms)
+        }
+    }
+}
+
+test "a malformed line is skipped" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        assert write_queue(home, ["not json", command_line(7, std.time.wall_ns()), "{\"event\":\"nonsense\",\"at\":\"2026-01-01T00:00:00Z\"}", "{\"half\":"])
+        c.record(.Command(CommandEvent { command: "validate" }))
+        assert queue_lines(home).len() == 5
+        let items = looprail.telemetry.telemetrytest.items_of(c.batch())
+        assert items.len() == 2
+        assert items[0].number("ms") == .Some(7.0)
+        assert items[1].text("command") == "validate"
+    }
+}
+
+// The time an event's at names is read only in the form Go's time.Parse
+// with time.RFC3339 reads, so no line Go drops is sent. Each case is the
+// text and Go 1.27's answer, from a throwaway Go program on 2026-12-24,
+// in seconds since 1970, or none where Go refuses it; Blood reads a subset
+// of what Go reads, the forms every writer writes and more, and a line it
+// reads, Go reads to the same time.
+test "at is read as Go reads it, or not at all" {
+    let cases: Vec<(str, Option<i64>, bool)> = [
+        ("2026-12-24T10:07:23Z", .Some(1798106843), true),
+        ("2026-12-24T10:07:23.5Z", .Some(1798106843), true),
+        ("2026-12-24T11:07:23+01:00", .Some(1798106843), true),
+        ("2026-12-24T09:07:23-01:00", .Some(1798106843), true),
+        ("2024-02-29T00:00:00Z", .Some(1709164800), true),
+        ("2026-02-29T00:00:00Z", .None, false),
+        ("2026-12-24T10:07:60Z", .None, false),
+        ("2026-12-24T24:00:00Z", .None, false),
+        ("2026-13-01T00:00:00Z", .None, false),
+        ("2026-12-24t10:07:23Z", .None, false),
+        ("2026-12-24T10:07:23z", .None, false),
+        ("2026-12-24T10:07:23", .None, false),
+        ("2026-12-24T10:07:23ZZ", .None, false),
+        ("2026-12-24 10:07:23Z", .None, false),
+        ("", .None, false),
+        // Go reads these too; Blood drops them, which sends less.
+        ("2026-12-24T1:07:23Z", .Some(1798074443), false),
+        ("2026-12-24T10:07:23+24:00", .Some(1798020443), false),
+        ("2026-12-24T10:07:23.Z", .None, false),
+        ("2026-12-24T10:07:23,5Z", .Some(1798106843), false),
+    ]
+    for c in cases {
+        let got = parse_at(c.0)
+        if c.2 {
+            assert got.is_some() && got == c.1.map { move s => s * 1_000_000_000 + (if c.0.contains(".5") { 500_000_000 } else { 0 }) }
+        } else {
+            assert got.is_none()
+        }
+    }
+}
+
+// A queue file anyone could have written cannot crash, hang or cause
+// anything but its own discard: a FIFO, a folder, a file larger than any
+// queue, bytes that are no UTF-8, a line nested deeper than any reader
+// takes, and a link to another file, which a record never appends to.
+test "a hostile queue is only discarded" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.os.UnameSys, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        assert looprail.telemetry.telemetrytest.with_collector { s, url =>
+            let f = ""
+            let deep = "${std.text.repeat("[", 20000)}${std.text.repeat("]", 20000)}"
+            let huge = std.text.repeat("x", QUEUE_READ_LIMIT + 1)
+            let names = ["fifo", "folder", "huge", "not utf-8", "deep", "link"]
+            let planted = "${command_line(99, std.time.wall_ns())}\n"
+            for i in 0..names.len() {
+                let home = home_in(root, names[i])
+                let dir = tdir(home)
+                let _ = (try std.sys.Fs.make_dir_all(dir)).is_ok()
+                let queue = queue_path(dir)
+                let outside = "$home/outside.txt"
+                let made = match i {
+                    0 => make_fifo(queue),
+                    1 => (try std.sys.Fs.make_dir_all(queue)).is_ok(),
+                    2 => (try std.sys.write_text(queue, huge)).is_ok(),
+                    3 => (try std.sys.Fs.write(queue, [0xffu8, 0xfeu8, '\n', 0xc3u8])).is_ok(),
+                    4 => (try std.sys.write_text(queue, "$deep\n${command_line(1, std.time.wall_ns())}\n")).is_ok(),
+                    // The file the link names holds an event a sender would send.
+                    _ => (try std.sys.write_text(outside, planted)).is_ok() && (try std.sys.Fs.symlink(outside, queue)).is_ok(),
+                }
+                expect(mut f, made, "${names[i]}: the queue could not be made")
+                let c = on(home, url)
+                let gate = std.sync.Mutex.new(Sends {})
+                c.record(.Command(CommandEvent { command: "run", ms: 2 }))
+                c.start(gate)
+                c.record(.Command(CommandEvent { command: "run", ms: 3 }))
+                c.flush(gate)
+                let _ = std.sync.Mutex.into_inner(move gate)
+                let _ = c.batch()
+                if i == 5 {
+                    let kept = std.sys.Fs.read_text(outside) ?? ""
+                    expect(mut f, kept == planted, "link: a record wrote through the link: $kept")
+                    for it in looprail.telemetry.telemetrytest.items(s) {
+                        expect(mut f, it.number("ms") != .Some(99.0), "link: the line of the file the link names was sent")
+                    }
+                }
+                if i == 4 {
+                    let sent: Vec<f64> = []
+                    for it in looprail.telemetry.telemetrytest.items(s) { sent.push(it.number("ms") ?? 0.0) }
+                    expect(mut f, sent.contains(1.0), "deep: the good line after the deep one was not sent")
+                }
+            }
+            for it in looprail.telemetry.telemetrytest.items(s) {
+                expect(mut f, it.name == "command" && it.text("command") == "run", "a hostile line reached the collector: ${std.json.Value.encode(it.data)}")
+            }
+            f
+        }? == ""
+    }
+}
+
+/// Makes a FIFO at path with mkfifo, and says whether it did.
+priv fn make_fifo(path: str) -> bool needs { std.sys.Process } {
+    let ran = try std.sys.run_argvs([["mkfifo", path.clone()]], 1)
+    match ran {
+        .Ok(outs) => outs.len() == 1 && outs[0].status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+}
+
+// A queue written by Go's telemetry, as Go 1.27 wrote it on 2026-12-24,
+// and the body Go's Batch gave for it, less the times: Blood sends the
+// same items, and Go reads the lines Blood writes, whose member names and
+// values are Go's, as "every kind of event serialises as Go's" holds.
+test "a queue Go wrote is sent as Go sends it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let now = std.time.wall_ns()
+        let at = format_at(now)
+        let lines: Vec<str> = []
+        for l in GO_QUEUE { lines.push(l.replace("AT", at)) }
+        assert write_queue(home, lines)
+        let c = on(home, "http://127.0.0.1:9/t/v1")
+        c.now_ns = .Some(now)
+        let got = json(c.batch())
+        let want = json(GO_BODY.replace("AT", at))
+        assert same_value(got, want)
+    }
+}
+
+/// Lines Go's telemetry queued, with AT for the time, and two hand-written
+/// ones a person could leave: a repeated key, a map and a list of every
+/// kind, and an event of another name.
+priv const GO_QUEUE: [str; 5] = [
+    r#"{"arch":"amd64","at":"AT","calls":{"looprail_<file>":2,"start_looprail":1},"client":"claude-code","errors":{"start_looprail":1},"event":"mcp","id":"8ab6f425-db42-4172-b5b2-3761ee7d804c","os":"linux","pages":{"index":4},"v":1,"version":"2026.1.1+0000000"}"#,
+    r#"{"arch":"amd64","at":"AT","event":"run_end","exit":1,"failed_kind":"agent-gate","gate_rejects":1,"harnesses":["claude","invalid","pi"],"id":"8ab6f425-db42-4172-b5b2-3761ee7d804c","loops_exhausted":true,"loops_used":2,"mode":"invalid","ms":99,"nested":5,"os":"linux","outcome":"failed","questions":3,"steps":{"agent":2,"invalid":1,"shell":3},"v":1,"version":"2026.1.1+0000000","via":"web","wait_ms":4}"#,
+    r#"{"event":"command","at":"AT","ms":1.50,"ms":2,"m":{"A-b":"x","n":null,"o":{},"e":"","t":true,"f":1e3},"l":["b","",1,"a"],"e":"","z":null,"big":12345678901234567890}"#,
+    r#"{"event":"install_script","at":"AT","os":"linux"}"#,
+    r#"{"event":"error","at":"1999-01-01T00:00:00Z"}"#,
+]
+
+/// The body Go's Batch gave for GO_QUEUE, with AT for the time.
+priv const GO_BODY: str = r#"[{"type":"event","payload":{"website":"2029b811-1b84-40f0-8bb9-dd904f2407a9","hostname":"looprail","url":"/mcp","name":"mcp","data":{"arch":"amd64","at":"AT","calls_looprail__file_":2,"calls_start_looprail":1,"client":"claude-code","errors_start_looprail":1,"id":"8ab6f425-db42-4172-b5b2-3761ee7d804c","os":"linux","pages_index":4,"v":1,"version":"2026.1.1+0000000"}}},{"type":"event","payload":{"website":"2029b811-1b84-40f0-8bb9-dd904f2407a9","hostname":"looprail","url":"/run_end","name":"run_end","data":{"arch":"amd64","at":"AT","exit":1,"failed_kind":"agent-gate","gate_rejects":1,"harnesses":"claude,invalid,pi","id":"8ab6f425-db42-4172-b5b2-3761ee7d804c","loops_exhausted":true,"loops_used":2,"mode":"invalid","ms":99,"nested":5,"os":"linux","outcome":"failed","questions":3,"steps_agent":2,"steps_invalid":1,"steps_shell":3,"v":1,"version":"2026.1.1+0000000","via":"web","wait_ms":4}}},{"type":"event","payload":{"website":"2029b811-1b84-40f0-8bb9-dd904f2407a9","hostname":"looprail","url":"/command","name":"command","data":{"at":"AT","big":12345678901234567890,"l":"a,b","m___b":"x","m_f":1e3,"m_t":true,"ms":2}}}]"#

@@ -1,0 +1,366 @@
+namespace looprail.lrp
+
+/// The folder of this package's sources: blood/lrp from the workspace's
+/// folder, where looprail-dev runs blood, or the package's own. A test runs
+/// in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("lrp/lrp.blood") ?? false { "lrp" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one and
+/// packfs, or "". A workspace member can use another's public names with no
+/// Dep in its manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        let ours = rest.starts_with("looprail.lrp.") || rest.starts_with("looprail.lrp ")
+        let packfs = rest.starts_with("looprail.packfs.") && !rest.starts_with("looprail.packfs.pack.")
+        if !ours && !packfs { return rest.to_owned() }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only packfs of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// Go's embeddedSet holds its pack to the files as it loads them in a test
+/// binary. Blood cannot tell one, so this test does: run looprail-dev gen
+/// after changing a proposal or a guide.
+test "the embedded pack holds the proposals and guides as they are" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        assert packed_roots() == ["proposals", "migrations"]
+        looprail.packfs.fresh("lrp", packed(), packed_roots()) { n => packed_keeps(n) }?
+    }
+}
+
+/// Blood reads a file that is not UTF-8 with U+FFFD where Go keeps its
+/// bytes. Every embedded file is UTF-8, so no reader of a proposal or a
+/// guide sees that difference.
+test "every embedded proposal and guide is UTF-8" {
+    let fs = looprail.packfs.open(packed())
+    defer looprail.packfs.close(move fs)
+    let seen: u64 = 0
+    for dir in packed_roots() {
+        for e in looprail.packfs.read_dir(fs, dir)? {
+            let data = looprail.packfs.read_file(fs, "$dir/${e.name}")?
+            if (try std.bytes.validate_utf8(data)).is_err() { std.test.fail_msg("$dir/${e.name} is not UTF-8") }
+            seen += 1
+        }
+    }
+    assert seen > 2
+}
+
+test "the embedded set passes its checks" {
+    check()?
+    let ps = proposals()?
+    assert ps.len() >= 2 && ps[0].number == 0 && ps[1].number == 1
+}
+
+test "the guide to 1.0.0 has its marked steps" {
+    let ms = migrations_between("0.10.0", "1.0.0")?
+    assert ms.len() == 1
+    let want: Vec<str> = [
+        "spec-version automatic", "schema-from-type automatic", "items-to-object automatic",
+        "state-default by hand", "shell-boolean by hand", "agent-named automatic",
+        "llm-removed-provider by hand", "command-endpoint automatic",
+    ]
+    let got: Vec<str> = []
+    for st in ms[0].steps {
+        let mark = if st.automatic { MARK_AUTOMATIC } else { MARK_BY_HAND }
+        got.push("${st.id} $mark")
+        assert st.text != "" && !st.text.starts_with("(")
+    }
+    assert std.text.join(got, ", ") == std.text.join(want, ", ")
+}
+
+test "guide steps keep their text" {
+    let files = valid()
+    put(mut files, "migrations/1.0.0.md", guide_with_steps("1.0.0", "0.1.0", "1",
+        "Each step has a mark.\n\n1. `first-fix` (by hand): change\n   this field.\n2. `second-fix` (automatic): set it.\n\nThen load it.\n"))
+    let s = load_files(files)?
+    s.check()?
+    let got = s.migrations()[0].steps.clone()
+    let want: Vec<Step> = [
+        Step { id: "first-fix", automatic: false, text: "change this field." },
+        Step { id: "second-fix", automatic: true, text: "set it." },
+    ]
+    assert got == want
+}
+
+test "migrations between versions of the embedded set" {
+    assert migrations_between("0.1.0", "0.1.0")?.is_empty()
+    assert (try migrations_between("0.1.0", "0.1")).is_err()
+    assert (try migrations_between("", "0.1.0")).is_err()
+}
+
+test "migrations between keep version order" {
+    let files = valid()
+    put(mut files, "proposals/0002-two.md", proposal_file("2", "implemented", "breaking", "2.0.0", "2.0.0"))
+    put(mut files, "proposals/0003-three.md", proposal_file("3", "implemented", "breaking", "10.0.0", "10.0.0"))
+    put(mut files, "migrations/2.0.0.md", guide_file("2.0.0", "1.0.0", "2"))
+    put(mut files, "migrations/10.0.0.md", guide_file("10.0.0", "2.0.0", "3"))
+    let s = load_files(files)?
+    s.check()?
+    let cases: Vec<(str, str, str)> = [
+        ("0.1.0", "10.0.0", "1.0.0 2.0.0 10.0.0"),
+        ("0.3.5", "2.0.0", "1.0.0 2.0.0"),
+        ("1.0.0", "2.0.0", "2.0.0"),
+        ("2.0.0", "2.1.0", ""),
+    ]
+    for c in cases {
+        let got: Vec<str> = []
+        for m in s.migrations_between(c.0, c.1)? { got.push(m.to.clone()) }
+        assert std.text.join(got, " ") == c.2
+    }
+}
+
+test "check passes a superseded LRP" {
+    let files = valid()
+    put(mut files, "proposals/0002-old.md", proposal_file("2", "superseded", "feature", "", ""))
+    put(mut files, "proposals/0003-new.md", superseding(proposal_file("3", "draft", "feature", "", ""), "2"))
+    load_files(files)?.check()?
+}
+
+test "parse_version reads only MAJOR.MINOR.PATCH" {
+    let good: Vec<(str, Version)> = [
+        ("0.1.0", Version { major: 0, minor: 1, patch: 0 }),
+        ("1.2.10", Version { major: 1, minor: 2, patch: 10 }),
+    ]
+    for c in good {
+        let v = parse_version(c.0)?
+        assert v == c.1 && v.text() == c.0
+    }
+    let bad: Vec<str> = ["01.2.3", "1.02.3", "1.2.00", "1.2", "1.2.", "1.2.3.4", "", "v1.2.3", "1.2.3-rc1", "1.+2.3", "1.-2.3", "1.2.99999999999999999999"]
+    for s in bad {
+        let .Err(e) = try parse_version(s) else { assert false; return }
+        assert e.text == "\"$s\" is not MAJOR.MINOR.PATCH, such as 0.1.0"
+    }
+}
+
+test "compare_version_strings orders versions before the rest" {
+    let cases: Vec<(str, str, i64)> = [
+        ("1.2.3", "1.2.3", 0),
+        ("1.2.3", "1.2.4", -1),
+        ("1.10.0", "1.9.0", 1),
+        ("2.0.0", "1.99.99", 1),
+        ("1.2.3", "bad", -1),
+        ("bad", "9.9.9", 1),
+        ("01.0.0", "9.9.9", 1),
+        ("a", "b", -1),
+        ("b", "a", 1),
+        ("1.02.0", "1.02.0", 0),
+    ]
+    for c in cases { assert compare_version_strings(c.0, c.1) == c.2 }
+}
+
+test "the changelog groups implemented LRPs by version" {
+    let files = valid()
+    put(mut files, "proposals/0001-one.md", proposal_file("1", "implemented", "feature", "0.1.0", ""))
+    put(mut files, "proposals/0002-two.md", proposal_file("2", "implemented", "feature", "0.2.0", ""))
+    put(mut files, "proposals/0003-three.md", proposal_file("3", "implemented", "clarification", "0.1.0", ""))
+    put(mut files, "proposals/0004-four.md", proposal_file("4", "accepted", "feature", "", ""))
+    let rs = load_files(files)?.changelog()
+    assert rs.len() == 2 && rs[0].version == "0.2.0" && rs[0].proposals.len() == 1
+    assert rs[1].version == "0.1.0" && rs[1].proposals.len() == 2 && rs[1].proposals[1].number == 3
+}
+
+/// One case of "check fails": the files of valid() less remove, with put
+/// written over them, and a text the error holds.
+priv struct Breaks {
+    put: Vec<(str, str)>
+    remove: str
+    want: str
+}
+
+test "check fails on what breaks the rules" {
+    let cases: Vec<Breaks> = [
+        // a duplicate number
+        Breaks { put: [("proposals/0001-again.md", proposal_file("1", "draft", "feature", "", ""))], remove: "", want: "are both LRP-0001" },
+        // an unknown status
+        Breaks { put: [("proposals/0002-x.md", proposal_file("2", "done", "feature", "", ""))], remove: "", want: "LRP-0002 (proposals/0002-x.md): unknown status \"done\"" },
+        // an unknown type
+        Breaks { put: [("proposals/0002-x.md", proposal_file("2", "draft", "tweak", "", ""))], remove: "", want: "unknown type \"tweak\"" },
+        // an implemented LRP without since
+        Breaks { put: [("proposals/0002-x.md", proposal_file("2", "implemented", "feature", "", ""))], remove: "", want: "LRP-0002 (proposals/0002-x.md) is implemented but has no since" },
+        // a breaking LRP without its guide
+        Breaks { put: [], remove: "migrations/1.0.0.md", want: "LRP-0001 (proposals/0001-one.md) is breaking, and its migration guide migrations/1.0.0.md does not exist" },
+        // a breaking LRP naming no guide
+        Breaks { put: [("proposals/0002-x.md", proposal_file("2", "draft", "breaking", "", ""))], remove: "", want: "LRP-0002 (proposals/0002-x.md) is breaking but names no migration guide" },
+        // a guide naming no LRP
+        Breaks { put: [("migrations/1.0.0.md", guide_file("1.0.0", "0.1.0", "1, 9"))], remove: "", want: "migrations/1.0.0.md names LRP-0009, which does not exist" },
+        // a bad from
+        Breaks { put: [("migrations/1.0.0.md", guide_file("1.0.0", "0.1", "1"))], remove: "", want: "migrations/1.0.0.md: from: \"0.1\" is not MAJOR.MINOR.PATCH" },
+        // a guide naming a clarification
+        Breaks { put: [("migrations/1.0.0.md", guide_file("1.0.0", "0.1.0", "1, 0"))], remove: "", want: "migrations/1.0.0.md names LRP-0000, which is clarification, not breaking" },
+        // a guide naming another version's LRP
+        Breaks {
+            put: [("proposals/0002-x.md", proposal_file("2", "draft", "breaking", "", "2.0.0")), ("migrations/2.0.0.md", guide_file("2.0.0", "1.0.0", "2, 1"))],
+            remove: "",
+            want: "migrations/2.0.0.md names LRP-0001, whose migration is 1.0.0, not 2.0.0",
+        },
+        // a guide that does not list its LRP
+        Breaks {
+            put: [("proposals/0002-x.md", proposal_file("2", "draft", "breaking", "", "1.0.0"))],
+            remove: "",
+            want: "LRP-0002 (proposals/0002-x.md) names migration guide 1.0.0, which does not list it; add 2 to lrp in migrations/1.0.0.md",
+        },
+        // a from not below to
+        Breaks { put: [("migrations/1.0.0.md", guide_file("1.0.0", "1.0.0", "1"))], remove: "", want: "migrations/1.0.0.md: from 1.0.0 is not below to 1.0.0" },
+        // an LRP superseding itself
+        Breaks {
+            put: [("proposals/0001-one.md", superseding(proposal_file("1", "superseded", "breaking", "", "1.0.0"), "1"))],
+            remove: "",
+            want: "LRP-0001 (proposals/0001-one.md) supersedes itself",
+        },
+        // superseding an LRP still in force
+        Breaks {
+            put: [("proposals/0002-x.md", superseding(proposal_file("2", "draft", "feature", "", ""), "0"))],
+            remove: "",
+            want: "LRP-0002 (proposals/0002-x.md) supersedes LRP-0000, which is accepted; set its status to superseded",
+        },
+        // a superseded LRP nothing supersedes
+        Breaks {
+            put: [("proposals/0002-x.md", proposal_file("2", "superseded", "feature", "", ""))],
+            remove: "",
+            want: "LRP-0002 (proposals/0002-x.md) is superseded, but no LRP names it in supersedes",
+        },
+        // a guide with no steps
+        Breaks { put: [("migrations/1.0.0.md", "---\nto: 1.0.0\nfrom: 0.1.0\nlrp: 1\n---\n\nWhat changed.\n")], remove: "", want: "migrations/1.0.0.md: has no ## Steps section" },
+        // a step with no id
+        Breaks {
+            put: [("migrations/1.0.0.md", guide_with_steps("1.0.0", "0.1.0", "1", "1. `a` (automatic): a.\n2. Do it.\n"))],
+            remove: "",
+            want: "migrations/1.0.0.md: step 2 has no fix id",
+        },
+        // an unmarked step
+        Breaks {
+            put: [("migrations/1.0.0.md", guide_with_steps("1.0.0", "0.1.0", "1", "1. `do-it`: do it.\n"))],
+            remove: "",
+            want: "migrations/1.0.0.md: step 1 (do-it) has no mark",
+        },
+        // an unknown mark
+        Breaks {
+            put: [("migrations/1.0.0.md", guide_with_steps("1.0.0", "0.1.0", "1", "1. `do-it` (manual): do it.\n"))],
+            remove: "",
+            want: "migrations/1.0.0.md: step 1 (do-it): unknown mark \"manual\"",
+        },
+        // a step with no colon after its mark
+        Breaks {
+            put: [("migrations/1.0.0.md", guide_with_steps("1.0.0", "0.1.0", "1", "1. `first-fix` (by hand): change it.\n2. `second-fix` (automatic) set it.\n"))],
+            remove: "",
+            want: "migrations/1.0.0.md: step 2 (second-fix) has no colon after its mark",
+        },
+        // a repeated id
+        Breaks {
+            put: [("migrations/1.0.0.md", guide_with_steps("1.0.0", "0.1.0", "1", "1. `do-it` (automatic): a.\n2. `do-it` (by hand): b.\n"))],
+            remove: "",
+            want: "migrations/1.0.0.md: steps 1 and 2 both have the fix id do-it",
+        },
+        // a bad since
+        Breaks { put: [("proposals/0002-x.md", proposal_file("2", "implemented", "feature", "v0.2", ""))], remove: "", want: "since: \"v0.2\" is not MAJOR.MINOR.PATCH" },
+    ]
+    for c in cases {
+        let files = valid()
+        if c.remove != "" { let _ = files.remove(c.remove) }
+        for f in c.put { put(mut files, f.0, f.1) }
+        let s = load_files(files)?
+        let .Err(e) = try s.check() else { std.test.fail_msg(c.want); return }
+        if !e.text.contains(c.want) { std.test.fail_msg("want ${c.want}, got ${e.text}") }
+    }
+}
+
+test "load fails on a file it cannot read" {
+    // name, file, text, want
+    let cases: Vec<(str, str, str, str)> = [
+        ("no front matter", "proposals/0002-x.md", "## Motivation\n", "does not start with front matter"),
+        ("no closing line", "proposals/0002-x.md", "---\nlrp: 2\n", "no closing --- line"),
+        ("an unknown key", "proposals/0002-x.md", replace_once(proposal_file("2", "draft", "feature", "", ""), "since:", "version:"), "unknown front matter key version"),
+        ("a missing title", "proposals/0002-x.md", replace_once(proposal_file("2", "draft", "feature", "", ""), "title: Two", "title:"), "front matter has no title"),
+        ("a name that does not match", "proposals/0003-x.md", proposal_file("2", "draft", "feature", "", ""), "its name must start with 0002-"),
+        ("a guide named for another version", "migrations/0.2.0.md", guide_file("0.3.0", "0.1.0", "1"), "it must be named 0.3.0.md"),
+        ("a guide with no from", "migrations/0.2.0.md", guide_file("0.2.0", "", "1"), "front matter has no from"),
+    ]
+    for c in cases {
+        let files = valid()
+        put(mut files, c.1, c.2)
+        let got = try load_files(files)
+        let text = match got {
+            .Ok(_) => "${c.0} loads",
+            .Err(e) => e.text,
+        }
+        assert text.contains("${c.1}: ") && text.contains(c.3)
+    }
+}
+
+/// The files every case starts from, by path.
+priv fn valid() -> Map<str, str> {
+    let files: Map<str, str> = Map.new()
+    files.insert("proposals/0000-process.md", proposal_file("0", "accepted", "clarification", "", ""))
+    files.insert("proposals/0001-one.md", proposal_file("1", "accepted", "breaking", "", "1.0.0"))
+    files.insert("migrations/1.0.0.md", guide_file("1.0.0", "0.1.0", "1"))
+    files.insert("migrations/README.md", "# Migration guides\n")
+    files
+}
+
+/// Sets the file name of files to text, as a write to fstest.MapFS does.
+priv fn put(mut files: Map<str, str>, name: str, text: str) {
+    let _ = files.remove(name)
+    files.insert(name.clone(), text.clone())
+}
+
+/// Loads files, as Go's tests load a fstest.MapFS: they are the base of a
+/// looprail.packfs.FS whose pack holds nothing.
+priv fn load_files(files: Map<str, str>) -> Set fails { Failed } {
+    let base: Map<str, Vec<u8>> = Map.new()
+    for name in files.keys() {
+        base.insert(name.clone(), std.bytes.of_str(files.lookup(name) ?? ""))
+    }
+    let fs = looprail.packfs.over(move base, std.compress.gzip.compress_level([], 9))
+    defer looprail.packfs.close(move fs)
+    load(fs)?
+}
+
+/// s with its first old replaced by new, as strings.Replace(s, old, new, 1).
+priv fn replace_once(s: str, old: str, new: str) -> str {
+    let .Some(at) = index_of(s, old, 0) else { return s.clone() }
+    "${s[..at]}$new${s[at + old.len()..]}"
+}
+
+priv fn proposal_file(n: str, status: str, kind: str, since: str, migration: str) -> str {
+    "---\nlrp: $n\ntitle: Two\nauthor: A. Writer\nstatus: $status\ntype: $kind\nsince: $since\nsupersedes:\nmigration: $migration\n---\n\n## Motivation\n\nBecause.\n"
+}
+
+priv fn superseding(proposal: str, numbers: str) -> str {
+    replace_once(proposal, "supersedes:\n", "supersedes: $numbers\n")
+}
+
+priv fn guide_file(to: str, from: str, lrps: str) -> str {
+    guide_with_steps(to, from, lrps, "1. `do-it` (automatic): do it.\n")
+}
+
+priv fn guide_with_steps(to: str, from: str, lrps: str, steps: str) -> str {
+    "---\nto: $to\nfrom: $from\nlrp: $lrps\n---\n\nWhat changed.\n\n## Steps\n\n$steps\n## After\n\nMore.\n"
+}

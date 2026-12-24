@@ -1,0 +1,343 @@
+namespace looprail.spec
+
+// Go's waitapi.go, until.api (LRP-0045): the request a
+// wait step sends again and again, and the tests each answer is put to. It
+// decodes itself from until's table, keeping what is wrong for validation.
+
+/// The defaults of until.api (LRP-0045): the pause between an answer and the
+/// next request, in nanoseconds, and how many requests in a row may get no
+/// answer.
+pub const DEFAULT_POLL: i64 = 30_000_000_000
+pub const DEFAULT_MAX_UNANSWERED: i64 = 5
+
+/// The shortest poll until.api may set, in nanoseconds.
+pub const MIN_POLL: i64 = 1_000_000_000
+
+/// The fields of until.api's table, Go's waitAPIKeys.
+priv fn wait_api_keys() -> Vec<str> {
+    ["url", "method", "headers", "body", "poll", "wait_status", "fail_status", "max_unanswered", "done", "fail"]
+}
+
+/// The fields of a test, done or fail, Go's waitTestKeys.
+priv fn wait_test_keys() -> Vec<str> {
+    ["status", "json", "in"]
+}
+
+/// until.api (LRP-0045): the request of an api step, sent again and again,
+/// and the tests each answer is put to.
+pub struct WaitAPI {
+    pub url: str = ""
+    pub method: str = ""
+    pub headers: Option<Map<str, str>> = .None
+    pub body: Option<toml.Value> = .None
+    pub poll: str = ""
+    pub wait_status: Option<Vec<i64>> = .None
+    pub fail_status: Option<Vec<i64>> = .None
+    pub max_unanswered: i64 = 0
+    pub done: Option<WaitTest> = .None
+    pub fail: Option<WaitTest> = .None
+    /// The url and the headers, parsed, once the file is validated.
+    pub url_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub headers_t: Map<str, looprail.spec.tmpl.Template> = Map.new()
+    /// The keys the table sets, and what is wrong with its shape, found as it
+    /// decoded.
+    pub set: Vec<str> = []
+    pub problems: Vec<WaitProblem> = []
+}
+
+/// A test on an answer, until.api's done or fail: it holds when every part
+/// it sets holds.
+pub struct WaitTest {
+    pub status: Option<Vec<i64>> = .None
+    pub json: str = ""
+    pub in: Option<Vec<toml.Value>> = .None
+    pub set: Vec<str> = []
+}
+
+/// The pause between an answer and the next request, in nanoseconds.
+pub fn WaitAPI.poll_every(a: WaitAPI) -> i64 {
+    parse_duration(a.poll) ?? DEFAULT_POLL
+}
+
+/// How many requests in a row may get no answer before the step fails.
+pub fn WaitAPI.unanswered(a: WaitAPI) -> i64 {
+    if a.max_unanswered > 0 { a.max_unanswered } else { DEFAULT_MAX_UNANSWERED }
+}
+
+priv fn WaitAPI.problem(mut a: WaitAPI, key: str, r: Option<RuleDef>, msg: str) {
+    a.problems.push(WaitProblem { key: key.clone(), rule: r.clone(), msg: msg.clone() })
+}
+
+/// until.api as its value decodes, Go's WaitAPI.decode: what does not fit
+/// is kept in problems.
+pub fn WaitAPI.decode(v: toml.Value) -> WaitAPI {
+    let a = WaitAPI {}
+    let .Table(entries) = v else {
+        a.problem("", .None, "is ${value_type(v)}, not a table; until.api is a table with url, wait_status and fail_status")
+        return a
+    }
+    for e in wait_entries(entries) {
+        let k = e.key.clone()
+        let x = e.value.clone()
+        if wait_api_keys().contains(k) {
+            a.set.push(k.clone())
+        }
+        if k == "url" {
+            match x {
+                .Str(s) => { a.url = s.clone() }
+                _ => { a.problem(k, .None, "is ${value_type(x)}, not a string") }
+            }
+        } else if k == "method" {
+            let all = std.text.join(methods(), ", ")
+            match x {
+                .Str(s) => {
+                    if s != "" && !methods().contains(s) {
+                        let args: Vec<looprail.spec.rules.Arg> = [.Text(s.clone()), .Text(all)]
+                        a.problem(k, .Some(RULE_WAIT_API_REQUEST), RULE_METHOD.msg(args))
+                    } else {
+                        a.method = s.clone()
+                    }
+                }
+                _ => { a.problem(k, .Some(RULE_WAIT_API_REQUEST), "is ${value_type(x)}, not a string; use one of $all") }
+            }
+        } else if k == "headers" {
+            a.decode_headers(x)
+        } else if k == "body" {
+            a.body = .Some(x)
+        } else if k == "poll" {
+            match x {
+                .Str(s) => {
+                    match parse_duration(s) {
+                        .None => { a.problem(k, .Some(RULE_WAIT_API_POLL), "${looprail.gostd.quote(s)} is not a duration such as \"30s\"") }
+                        .Some(d) => {
+                            if d < MIN_POLL {
+                                a.problem(k, .Some(RULE_WAIT_API_POLL), "${looprail.gostd.quote(s)} is under 1s")
+                            } else {
+                                a.poll = s.clone()
+                            }
+                        }
+                    }
+                }
+                _ => { a.problem(k, .Some(RULE_WAIT_API_POLL), "is ${value_type(x)}, not a duration such as \"30s\"") }
+            }
+        } else if k == "wait_status" {
+            a.wait_status = a.statuses(k, x)
+        } else if k == "fail_status" {
+            a.fail_status = a.statuses(k, x)
+        } else if k == "max_unanswered" {
+            match whole_number(x) {
+                .None => { a.problem(k, .Some(RULE_WAIT_API_UNANSWERED), "is ${value_type(x)}, not a whole number") }
+                .Some(n) => {
+                    if n < 1 {
+                        a.problem(k, .Some(RULE_WAIT_API_UNANSWERED), "is $n; it is at least 1")
+                    } else {
+                        a.max_unanswered = n
+                    }
+                }
+            }
+        } else if k == "done" {
+            a.done = .Some(a.decode_test(k, x))
+        } else if k == "fail" {
+            a.fail = .Some(a.decode_test(k, x))
+        } else {
+            a.problem(looprail.spec.tmpl.quote_name(k), .None, "${looprail.gostd.quote(k)} is not a field of until.api; use ${join_or(wait_api_keys())}")
+        }
+    }
+    let waits = a.wait_status.clone() ?? []
+    let fails = a.fail_status.clone() ?? []
+    for n in waits {
+        if fails.contains(n) {
+            a.problem("fail_status", .Some(RULE_WAIT_API_STATUS), "names $n, which wait_status names too; a status means not yet or a failure, not both")
+        }
+    }
+    a
+}
+
+priv fn WaitAPI.decode_headers(mut a: WaitAPI, x: toml.Value) {
+    let .Table(entries) = x else {
+        a.problem("headers", .Some(RULE_WAIT_API_REQUEST), "is ${value_type(x)}, not a table of header names to values")
+        return
+    }
+    let headers = Map.new<str, str>()
+    for e in wait_entries(entries) {
+        match e.value {
+            .Str(s) => { headers.insert(e.key.clone(), s.clone()) }
+            _ => { a.problem("headers.${looprail.spec.tmpl.quote_name(e.key)}", .Some(RULE_WAIT_API_REQUEST), "is ${value_type(e.value)}, not a string") }
+        }
+    }
+    a.headers = .Some(headers)
+}
+
+/// Decodes wait_status or fail_status: a list, maybe empty, of status codes,
+/// each named once.
+priv fn WaitAPI.statuses(mut a: WaitAPI, key: str, x: toml.Value) -> Option<Vec<i64>> {
+    let .Array(list) = x else {
+        a.problem(key, .Some(RULE_WAIT_API_STATUS), "is ${value_type(x)}, not a list of status codes from 100 to 599")
+        return .None
+    }
+    let out: Vec<i64> = []
+    for i in 0..list.len() {
+        let at = "$key[$i]"
+        match status_code(list[i]) {
+            .None => { a.problem(at, .Some(RULE_WAIT_API_STATUS), "is ${shown_value(list[i])}; a status code is a whole number from 100 to 599") }
+            .Some(n) => {
+                if out.contains(n) {
+                    a.problem(at, .Some(RULE_WAIT_API_STATUS), "names $n twice")
+                } else {
+                    out.push(n)
+                }
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// Decodes done or fail.
+priv fn WaitAPI.decode_test(mut a: WaitAPI, key: str, x: toml.Value) -> WaitTest {
+    let t = WaitTest {}
+    let .Table(entries) = x else {
+        a.problem(key, .Some(RULE_WAIT_API_TEST), "is ${value_type(x)}, not a table; a test sets status, json with in, or both")
+        return t
+    }
+    for e in wait_entries(entries) {
+        let k = e.key.clone()
+        let at = "$key.${looprail.spec.tmpl.quote_name(k)}"
+        if wait_test_keys().contains(k) {
+            t.set.push(k.clone())
+        }
+        if k == "status" {
+            let .Array(list) = e.value else {
+                a.problem(at, .Some(RULE_WAIT_API_TEST_STATUS), "is ${value_type(e.value)}, not a list of status codes from 100 to 599")
+                continue
+            }
+            if list.is_empty() {
+                a.problem(at, .Some(RULE_WAIT_API_TEST_STATUS), "is empty; list the status codes the test holds for")
+            }
+            let codes: Vec<i64> = []
+            for i in 0..list.len() {
+                match status_code(list[i]) {
+                    .None => { a.problem("$at[$i]", .Some(RULE_WAIT_API_TEST_STATUS), "is ${shown_value(list[i])}; a status code is a whole number from 100 to 599") }
+                    .Some(n) => { codes.push(n) }
+                }
+            }
+            t.status = .Some(codes)
+        } else if k == "json" {
+            match e.value {
+                .Str(s) => {
+                    if trim_space(s) == "" {
+                        a.problem(at, .Some(RULE_WAIT_API_TEST_JSON), "is blank; it is the path of a value in the answer's JSON, such as \"build.state\"")
+                    } else {
+                        t.json = s.clone()
+                    }
+                }
+                _ => { a.problem(at, .Some(RULE_WAIT_API_TEST_JSON), "is ${value_type(e.value)}, not a path such as \"build.state\"") }
+            }
+        } else if k == "in" {
+            let .Array(list) = e.value else {
+                a.problem(at, .Some(RULE_WAIT_API_TEST_JSON), "is ${value_type(e.value)}, not a list of strings, numbers or booleans")
+                continue
+            }
+            if list.is_empty() {
+                a.problem(at, .Some(RULE_WAIT_API_TEST_JSON), "is empty; list the values the test holds for")
+            }
+            let values: Vec<toml.Value> = []
+            for i in 0..list.len() {
+                match list[i] {
+                    .Str(_) | .Bool(_) | .Int(_) | .Float(_) => { values.push(list[i].clone()) }
+                    _ => { a.problem("$at[$i]", .Some(RULE_WAIT_API_TEST_JSON), "is ${value_type(list[i])}; in holds strings, numbers or booleans") }
+                }
+            }
+            t.in = .Some(values)
+        } else {
+            a.problem(at, .Some(RULE_WAIT_API_TEST), "${looprail.gostd.quote(k)} is not a field of a test; use ${join_or(wait_test_keys())}")
+        }
+    }
+    let has_json = t.set.contains("json")
+    let has_in = t.set.contains("in")
+    if !t.set.contains("status") && !has_json {
+        a.problem(key, .Some(RULE_WAIT_API_TEST), "sets neither status nor json; a test sets status, json with in, or both")
+    }
+    if has_json && !has_in {
+        a.problem("$key.in", .Some(RULE_WAIT_API_TEST_JSON), "is required with json: list the values the test holds for")
+    } else if has_in && !has_json {
+        a.problem("$key.json", .Some(RULE_WAIT_API_TEST_JSON), "is required with in: the path of the value in the answer's JSON")
+    }
+    t
+}
+
+/// v as an HTTP status code, a whole number from 100 to 599.
+priv fn status_code(v: toml.Value) -> Option<i64> {
+    let .Some(n) = whole_number(v) else { return .None }
+    if n < 100 || n > 599 {
+        return .None
+    }
+    .Some(n)
+}
+
+/// A decoded value as a message shows it: a number as Go's fmt.Sprint
+/// writes it, else its type.
+priv fn shown_value(v: toml.Value) -> str {
+    match v {
+        .Int(n) => "$n",
+        .Float(f) => looprail.spec.schema.sprint(.Float(f)),
+        _ => value_type(v),
+    }
+}
+
+/// Says why each required field of until.api is, Go's waitAPINeeds.
+priv fn wait_api_needs(k: str) -> str {
+    if k == "url" {
+        return ": the address the step asks"
+    }
+    if k == "wait_status" {
+        return ": the status codes that mean not yet, maybe none, as wait_status = []"
+    }
+    ": the status codes that fail the step at once, maybe none, as fail_status = []"
+}
+
+/// Checks until.api at field.
+fn Validator.wait_api(mut v: Validator, f: File, field: str, a: WaitAPI) {
+    let not_table = false
+    let bad_url = false
+    for p in a.problems {
+        let at = if p.key != "" { "$field.${p.key}" } else { "$field" }
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(p.msg.clone())]
+        v.add(at, p.rule.clone() ?? RULE_WAIT_UNTIL_API, args)
+        if p.key == "" {
+            not_table = true
+        }
+        if p.key == "url" {
+            bad_url = true
+        }
+    }
+    if not_table {
+        return
+    }
+    if a.set.contains("url") && trim_space(a.url) == "" && !bad_url {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("is blank; it is the address the step asks")]
+        v.add("$field.url", RULE_WAIT_UNTIL_API, args)
+    }
+    for k in ["url", "wait_status", "fail_status"] {
+        if !a.set.contains(k) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text("is required${wait_api_needs(k)}")]
+            v.add("$field.$k", RULE_WAIT_UNTIL_API, args)
+        }
+    }
+}
+
+/// Parses the request fields of step i's until.api, where env may be
+/// referenced, and records the variables they take, as an api step's.
+fn Validator.wait_api_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+    let .Some(u) = f.steps[i].until.clone() else { return }
+    let .Some(a) = u.api.clone() else { return }
+    let from = f.steps[i].templates.len()
+    let field = "${f.steps[i].field}.until.api"
+    let (url_t, headers_t) = v.request_templates(mut f, sc, field, a.url, a.headers.clone() ?? Map.new<str, str>(), a.body.clone())
+    a.url_t = url_t
+    a.headers_t = headers_t
+    let all = f.steps[i].templates.clone()
+    f.steps[i].env_refs = env_refs(all.slice(from, all.len()))
+    let now = f.steps[i].until.clone() ?? WaitUntil {}
+    now.api = .Some(a)
+    f.steps[i].until = .Some(now)
+}

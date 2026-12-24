@@ -1,0 +1,44 @@
+namespace looprail.install
+
+// HELD: goose's config.yaml. Go edits it with go.yaml.in/yaml/v3, which
+// keeps its comments, key order and line ends. Blood's yaml package cannot
+// edit a file in place: it drops comments, and refuses some files Go reads.
+// The port of this edit waits for the owner's choice, so this file holds
+// the seam: the functions the write path and the check call, with Go's
+// signatures, each saying the edit is not ported yet. Swap this file for
+// the port once it lands, and turn GOOSE_HELD off in check_tests.blood.
+
+/// What the seam fails with, as the report shows it for goose's file.
+pub const GOOSE_NOT_PORTED: str = "goose's config.yaml is not ported to Blood yet, so looprail left it as it was"
+
+/// goose's extensions map in config.yaml. Go keeps its comments, line
+/// ends, every other key and the entry's enabled and timeout, and writes
+/// the file with two-space indents. Not ported yet: it fails, and the write
+/// path leaves the file as it was and reports it failed.
+pub fn goose_yaml(_old: [u8], _e: Entry) -> Vec<u8> fails { Refused } {
+    fail Refused { text: GOOSE_NOT_PORTED }
+}
+
+/// The fields of goose's entry install owns, as canonical JSON; enabled and
+/// timeout are the user's once set.
+fn goose_want(e: Entry) -> str {
+    map_text([
+        ("type", .Some(json_string("stdio"))),
+        ("name", .Some(json_string(SERVER_NAME))),
+        ("description", .Some(json_string(DESCRIPTION))),
+        ("cmd", .Some(json_string(e.command))),
+        ("args", .Some(json_strings(e.args))),
+    ])
+}
+
+/// The entry in data as the fields install owns. Not ported yet: it fails,
+/// so the check reports the file outdated with the seam's text.
+fn goose_part(_data: [u8]) -> Option<str> fails { Refused } {
+    fail Refused { text: GOOSE_NOT_PORTED }
+}
+
+/// The marker above the extensions.looprail key, "" for none. Not ported
+/// yet: it finds none, as Go does in a file it cannot read.
+fn goose_marker(_data: [u8]) -> (str, bool) {
+    ("", true)
+}

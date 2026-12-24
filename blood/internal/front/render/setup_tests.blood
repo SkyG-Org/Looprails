@@ -1,0 +1,207 @@
+namespace looprail.front.render
+
+// Go's setup_test.go.
+
+/// The Setup section of page, or "".
+fn setup_section(page: str) -> str {
+    let found = try page.find(r#"<section class="setup""#)
+    let .Ok(i) = found else { return "" }
+    let rest: view str = page[i..]
+    let end = rest.find("\n</section>") ?? rest.len()
+    rest[..end].clone()
+}
+
+/// The part of text from the first from to the first to after it, or "".
+fn between(text: str, from: str, to: str) -> str {
+    let found = try text.find(from)
+    let .Ok(i) = found else { return "" }
+    let rest: view str = text[i..]
+    let end = rest.find(to) ?? rest.len()
+    rest[..end].clone()
+}
+
+/// The page of setup.toml, with sets applied.
+fn setup_page(sets: looprail.spec.Sets) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors, looprail.spec.SetError } {
+    let f = load_fixture("setup.toml")?
+    f.apply_sets(sets)?
+    html(f, DEV_VERSION).into_str()
+}
+
+/// Says a comes before b in text.
+fn before(text: str, a: str, b: str) -> bool {
+    let x = text.find(a) ?? text.len()
+    let y = text.find(b) ?? 0
+    x < y
+}
+
+// The Setup view lists every named agent, with its lifetime, its llm rows
+// in order, the file that defines it, the harness each row starts and its
+// limit key, and links each to the steps that name it.
+test "setup lists the named agents" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let setup = setup_section(setup_page(looprail.spec.Sets {})?)
+            let coder = between(setup, r#"data-agent="coder""#, r#"data-agent="prober""#)
+            let missing = lacking(coder, [
+                r#"<span class="type">lifetime item</span>"#, "counts against <code>agent.claude-agent-acp</code>",
+                r#"Defined in this looprail <span class="path">"#,
+                "<h4>llm 0</h4>", "<dd><code>claude</code></dd>", "<dd><code>opus</code></dd>", "<dd><code>effort = high</code></dd>",
+                r#"<dd><code>claude-agent-acp</code> <span class="note">the built-in claude harness</span></dd>"#,
+                "<h4>llm 1</h4>", r#"<dd><code>amp-acp --stdio</code> <span class="note">[harnesses.amp] of setup</span></dd>"#,
+                "<h4>llm 2</h4>", "<dd><code>openrouter/llama-3.3-70b-versatile</code></dd>",
+                r#"<dd><code>pi-acp</code> <span class="note">the built-in pi harness</span></dd>"#,
+                r##"Used by <a href="#step-code"><code>code</code></a>"##,
+            ])
+            std.test.assert_msg(missing == "", "the coder's card has no $missing")
+            assert before(coder, "llm 0", "llm 1") && before(coder, "llm 1", "llm 2")
+            let reviewer = between(setup, r#"data-agent="reviewer""#, r#"<div class="group smodels">"#)
+            let missing2 = lacking(reviewer, [
+                r#"<span class="type">lifetime step</span>"#, "counts against <code>agent.codex-acp</code>",
+                r#"Defined in <code>setup-review</code> <span class="path">setup-review.toml</span>"#,
+                r#"<dd><code>codex-acp</code> <span class="note">the built-in codex harness</span></dd>"#,
+                r##"Used by <a href="#step-review.review"><code>review/review</code></a>"##,
+            ])
+            std.test.assert_msg(missing2 == "", "the reviewer's card has no $missing2")
+        }
+    }
+}
+
+// A looprail that defines no named agent says so in its Setup view, in
+// place of the list.
+test "setup of a looprail with no named agent" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let setup = setup_section(fixture_page("docs.toml")?)
+            assert setup.contains(r#"<p class="empty">Defines no named agent.</p>"#)
+            assert !setup.contains("data-agent=")
+        }
+    }
+}
+
+// A --set @<name> pins show on the agent's card, the pinned row marked,
+// and an env value it sets never shows.
+test "setup shows what set pins" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let sets = looprail.spec.Sets {}
+            sets.add("@coder", looprail.spec.parse_set("@coder", "llm=1,config.effort=low")?)
+            let coder = setup_section(setup_page(sets)?)
+            let missing = lacking(coder, [
+                "Pinned for this run by <code>--set @coder</code>: <code>llm=1</code>, <code>config.effort=low</code>",
+                r#"<li class="pinned"><h4>llm 1 <span class="note">pinned</span></h4>"#,
+            ])
+            std.test.assert_msg(missing == "", "the pinned coder has no $missing")
+        }
+    }
+}
+
+// The decision models show their llm rows, the limit key of each row's
+// provider and the steps that name them. No section lists inline agents,
+// and no row names an endpoint or a key.
+test "setup lists decision models and nothing inline" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let setup = setup_section(setup_page(looprail.spec.Sets {})?)
+            let missing = lacking(setup, [
+                r#"<li class="sitem" data-model="triage">"#, "counts against <code>decision-model.typesafe</code>",
+                r#"<dt>llm 0</dt><dd><code>typesafe</code> <span class="note">model</span> <code>jev-latest</code></dd>"#,
+                r##"Used by <a href="#step-stale"><code>stale</code></a>"##,
+                r#"data-agent="prober""#, r#"data-agent="sorter""#, r##"Used by <a href="#step-probe"><code>probe</code></a>"##, r##"Used by <a href="#step-sort"><code>sort</code></a>"##,
+            ])
+            std.test.assert_msg(missing == "", "the Setup view has no $missing")
+            let found = holding(setup, ["Inline agents", r#"class="group sinline""#, "endpoint", "auth_env", "looprail calls", "runs over HTTP"])
+            std.test.assert_msg(found == "", "the Setup view holds $found")
+            let docs = setup_section(file_page()?)
+            let missing2 = lacking(docs, [
+                r#"data-model="triage""#, "Defined in <code>docs</code>", "<code>jev-1.14.0</code>", r##"<a href="#step-docs.stale"><code>docs/stale</code></a>"##,
+                r#"data-agent="coder""#, r#"data-agent="reviewer""#, r##"Used by <a href="#step-code"><code>code</code></a>"##,
+            ])
+            std.test.assert_msg(missing2 == "", "ship's Setup has no $missing2")
+        }
+    }
+}
+
+// The Limits table shows each key the run uses with its max_parallel and
+// where it comes from, and a key a step counts against that nothing sets
+// as no cap.
+test "setup shows the limits" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let setup = setup_section(setup_page(looprail.spec.Sets {})?)
+            let missing = lacking(setup, [
+                r##"<tr data-limit="shell" data-max="4"><td><code>shell</code></td><td class="lmax">4</td><td class="lsrc">from this file</td><td><a href="#step-lint"><code>lint</code></a></td></tr>"##,
+                r##"<tr data-limit="agent.claude-agent-acp" data-max="2"><td><code>agent.claude-agent-acp</code></td><td class="lmax">2</td><td class="lsrc">from this file</td><td><a href="#step-code"><code>code</code></a>, <a href="#step-probe"><code>probe</code></a></td></tr>"##,
+                r##"<td class="lsrc">from the looprail step <a href="#step-review"><code>review</code></a>, whose looprail setup-review sets the largest</td><td><a href="#step-review.review"><code>review/review</code></a></td>"##,
+                r##"<tr data-limit="agent.grok" data-max="0"><td><code>agent.grok</code></td><td class="lmax">no cap</td><td class="lsrc">nothing sets it: no cap</td><td><a href="#step-sort"><code>sort</code></a></td></tr>"##,
+                r#"<tr data-limit="decision-model.typesafe" data-max="0">"#,
+            ])
+            std.test.assert_msg(missing == "", "the Limits table has no $missing")
+            assert !setup.contains("<th>In use</th>") && !setup.contains("Kind limits")
+        }
+    }
+}
+
+// Every link of the Setup view lands on the page, and the header's
+// selector of the views of each looprail leads to its Line, as Expert, and
+// to its Setup.
+test "setup links land" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = body(setup_page(looprail.spec.Sets {})?)
+            let ids = Set.new<str>()
+            for id in attr_values(page, "id") {
+                let _ = ids.insert(id.clone())
+            }
+            for l in hash_links(setup_section(page)) {
+                std.test.assert_msg(ids.contains(l), "the link #$l lands nowhere")
+            }
+            let missing = lacking(page, [r##"<nav class="pageswitch js-only" data-el="view-selector" aria-label="Views of setup" data-view="overview"><a href="#overview~line" data-to="expert""##, r##">Expert</a><a href="#overview~setup" data-to="setup""##])
+            std.test.assert_msg(missing == "", "the page has no $missing")
+            let folder = body(folder_page()?)
+            assert folder.contains(r##"<a href="#ship~setup" data-to="setup""##) && folder.contains(r##"<a href="#docs~setup" data-to="setup""##)
+        }
+    }
+}
+
+// A folder's step named setup takes another id, so #<looprail>~setup
+// always opens the Setup view.
+test "a folder's step named setup keeps the address" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let tmp = std.r#test.TempDir.with_prefix("render-setup")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.join("x")?
+            std.sys.Fs.make_dir_all(dir)?
+            let file = std.path.join(dir, "x.toml")
+            std.sys.write_text(file, "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.setup]]\nkind = \"shell\"\ndescription = \"Sets up.\"\nrun = [\"true\"]\n")?
+            let f = looprail.spec.load(file)?
+            let page = folder(dir, dir, [Entry { path: file, file: .Some(f) }], DEV_VERSION).into_str()
+            assert !page.contains(r#"id="x~setup""#) && page.contains(r#"id="x~setup-2""#)
+        }
+    }
+}
+
+// testdata/setup.js opens the Setup view from the header and by its
+// address, in a browser. Without one, this holds what the browser test puts
+// on the page: the page of setup.toml with the script in its head. See
+// docs/contributing/blood-render.md for the browser tests.
+test "setup in the browser" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let wrong = browser_page(setup_page(looprail.spec.Sets {})?, ["setup.js"])
+            std.test.assert_msg(wrong == "", wrong)
+        }
+    }
+}
+
+// The live Setup view, drawn from the design, as testdata/live-setup.js
+// checks in a browser. Without one, this holds the live page it opens for
+// setup.toml.
+test "live setup" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let wrong = live_scenario("setup.toml", ["live-setup.js"], false)?
+            std.test.assert_msg(wrong == "", wrong)
+        }
+    }
+}

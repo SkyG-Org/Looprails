@@ -1,0 +1,456 @@
+namespace looprail.spec
+
+// The tests of Go's decisionmodels_test.go. TestDecisionModelLookup's limit
+// keys are limits_tests.blood's.
+
+priv const DM_TOP: str = "[metadata]\nspec_version = \"1.1.0\"\nname = \"x\"\n"
+priv const DM_STEP: str = "\n[[step.d]]\nkind = \"decision-model\"\ndescription = \"Decides.\"\nstate = \"s\"\n"
+priv const DM_YES_NO: str = "\n[step.d.questions.ok]\ntype = \"yes-no\"\n"
+priv const DM_ROW: str = "\n[[decision-models.triage.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.14.0\"\n"
+priv const DM_RUN: str = "\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"c.toml\"\n"
+priv const DM_AGENT: str = "\n[[step.code]]\nkind = \"agent\"\ndescription = \"Codes.\"\nbrief = \"b.md\"\nagent = { name = \"triage\" }\n\n[agents.triage]\nlifetime = \"step\"\n\n[[agents.triage.llm]]\nprovider = \"claude\"\n"
+priv const DM_LOCAL_ROW: str = "\n[[decision-models.triage.llm]]\nprovider = \"local\"\nmodel = \"jev-latest\"\n"
+priv const DM_LOCAL: str = "\n[decision-providers.local]\nformat = \"system-one\"\nendpoint = \"http://localhost:8080/v1/systemone\"\nauth_env = \"LOCAL_KEY\"\n"
+
+/// DM_STEP naming triage, Go's dmUses.
+priv fn dm_uses() -> str {
+    "${DM_STEP}decision-model = { name = \"triage\" }\n"
+}
+
+/// The step and a row of triage, Go's dmFile.
+priv fn dm_file() -> str {
+    "${dm_uses()}$DM_YES_NO$DM_ROW"
+}
+
+/// A looprail c whose step names triage, Go's dmChild.
+priv fn dm_child() -> str {
+    "[metadata]\nspec_version = \"1.1.0\"\nname = \"c\"\n${dm_uses()}$DM_YES_NO"
+}
+
+/// A question of step d, Go's dmQuestion.
+priv fn dm_question(name: str, body: str) -> str {
+    "\n[step.d.questions.$name]\n$body\n"
+}
+
+/// n yes-no questions, Go's manyQuestions.
+priv fn many_questions(n: u64) -> str {
+    let out = ""
+    for i in 0..n {
+        out.push(dm_question("q$i", "type = \"yes-no\""))
+    }
+    out
+}
+
+/// An inline table of n criteria, Go's manyCriteria.
+priv fn many_criteria(n: u64) -> str {
+    let parts: Vec<str> = []
+    for i in 0..n {
+        parts.push("c$i = \"C $i.\"")
+    }
+    "{ ${std.text.join(parts, ", ")} }"
+}
+
+/// Go's TestDecisionModelRules: each case loads, or breaks the rule it names
+/// and no other, at the field with a message that holds the text given.
+test "decision model rules" {
+    provide { std.sys.Host, GoCheck } {
+        let choice = "type = \"choice\"\ncriteria = { bug = \"A bug.\" }"
+        let old = DM_TOP.replace("1.1.0", "1.0.0")
+        let none: Vec<(str, str)> = []
+        let child_shell: Vec<(str, str)> = [("c.toml", "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n")]
+        // name, text, the files beside it, the rule, the field, what the
+        // message holds.
+        let cases: Vec<(str, str, Vec<(str, str)>, str, str, str)> = [
+            ("the row alone", "$DM_TOP${dm_file()}", none.clone(), "", "", ""),
+            ("with its header", "$DM_TOP${dm_uses()}$DM_YES_NO\n[decision-models.triage]\n$DM_ROW", none.clone(), "", "", ""),
+            ("child names the parent's", "$DM_TOP$DM_RUN$DM_ROW", [("c.toml", dm_child())], "", "", ""),
+            ("child defines it the same", "$DM_TOP$DM_RUN$DM_ROW", [("c.toml", "${dm_child()}$DM_ROW")], "", "", ""),
+            ("child defines it with the same provider of its own", "$DM_TOP$DM_RUN$DM_LOCAL_ROW$DM_LOCAL", [("c.toml", "${dm_child()}$DM_LOCAL_ROW$DM_LOCAL")], "", "", ""),
+            ("used only by a child", "$DM_TOP$DM_RUN$DM_ROW", [("c.toml", dm_child())], "", "", ""),
+            ("every preset", "$DM_TOP${dm_file()}\n[[decision-models.triage.llm]]\nprovider = \"commandcode\"\nmodel = \"typesafe/jev\"\n\n[[decision-models.triage.llm]]\nprovider = \"opencode\"\nmodel = \"jev-1.14\"\n\n[[decision-models.triage.llm]]\nprovider = \"openrouter\"\nmodel = \"typesafe/jev-1.14\"\nendpoint = \"https://openrouter.ai/api/alpha/decisions\"\n\n[[decision-models.triage.llm]]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"\n\n[[decision-models.triage.llm]]\nprovider = \"google\"\nmodel = \"gemini-decision-1\"\n", none.clone(), "", "", ""),
+            ("a provider of the file and its limit", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW$DM_LOCAL\n[limits.decision-model.local]\nmax_parallel = 2\n", none.clone(), "", "", ""),
+            ("a provider of the file with no key", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW\n[decision-providers.local]\nformat = \"openai-decisions\"\nendpoint = \"https://example.com/v1/decisions\"\n", none.clone(), "", "", ""),
+            ("100 questions on commandcode", "$DM_TOP${dm_uses()}${many_questions(100)}\n[[decision-models.triage.llm]]\nprovider = \"commandcode\"\nmodel = \"typesafe/jev\"\n", none.clone(), "", "", ""),
+            ("1 step provider", "$DM_TOP${dm_uses()}provider = \"typesafe\"\n$DM_YES_NO$DM_ROW", none.clone(), "step-provider", "step.d.provider", "[decision-models.<name>] and set decision-model = { name = \"...\" }"),
+            ("2 provider on the step's decision-model", "$DM_TOP${DM_STEP}decision-model = { name = \"triage\", provider = \"typesafe\" }\n$DM_YES_NO$DM_ROW", none.clone(), "decision-model-only-name", "step.d.decision-model.provider", "belongs on [[decision-models.<name>.llm]]"),
+            ("2 model on the step's decision-model", "$DM_TOP${DM_STEP}decision-model = { name = \"triage\", model = \"m\" }\n$DM_YES_NO$DM_ROW", none.clone(), "decision-model-only-name", "step.d.decision-model.model", "belongs on [[decision-models.<name>.llm]]"),
+            ("2 another field on the step's decision-model", "$DM_TOP${DM_STEP}decision-model = { name = \"triage\", lifetime = \"run\" }\n$DM_YES_NO$DM_ROW", none.clone(), "decision-model-only-name", "step.d.decision-model.lifetime", "has only name"),
+            ("2 no name", "$DM_TOP${DM_STEP}decision-model = {}\n$DM_YES_NO", none.clone(), "decision-model-name-required", "step.d.decision-model.name", "is required"),
+            ("2 unknown name", "$DM_TOP${dm_uses()}$DM_YES_NO", none.clone(), "decision-model-name-missing", "step.d.decision-model.name", "no decision model is named \"triage\""),
+            ("3 no rows", "$DM_TOP${dm_uses()}$DM_YES_NO\n[decision-models.triage]\n", none.clone(), "decision-models-llm-empty", "decision-models.triage.llm", "is required"),
+            ("3 row with no provider", "$DM_TOP${dm_uses()}$DM_YES_NO\n[[decision-models.triage.llm]]\nmodel = \"m\"\n", none.clone(), "decision-models-llm-provider", "decision-models.triage.llm[0].provider", "is required"),
+            ("3 row with an unknown provider", "$DM_TOP${dm_uses()}$DM_YES_NO\n[[decision-models.triage.llm]]\nprovider = \"gpt\"\nmodel = \"m\"\n", none.clone(), "decision-models-llm-provider", "decision-models.triage.llm[0].provider", "\"gpt\" is not a provider; use one of typesafe, commandcode, opencode, openrouter, openai, google, or a [decision-providers.<name>] of the file"),
+            ("3 row naming jev", "$DM_TOP${dm_uses()}$DM_YES_NO\n[[decision-models.triage.llm]]\nprovider = \"jev\"\nmodel = \"m\"\n", none.clone(), "decision-models-llm-provider", "decision-models.triage.llm[0].provider", "\"jev\" is \"typesafe\" since spec 1.1.0"),
+            ("3 row with no model", "$DM_TOP${dm_uses()}$DM_YES_NO\n[[decision-models.triage.llm]]\nprovider = \"typesafe\"\n", none.clone(), "decision-models-llm-model", "decision-models.triage.llm[0].model", "is required"),
+            ("3 row with a bad endpoint", "$DM_TOP${dm_file()}endpoint = \"ftp://example.com\"\n", none.clone(), "decision-endpoint", "decision-models.triage.llm[0].endpoint", "\"ftp://example.com\" is not an http or https URL"),
+            ("3 row endpoint at 1.0.0", "$old${dm_file()}endpoint = \"https://example.com\"\n", none.clone(), "spec-since", "decision-models.triage.llm.endpoint", "1.1.0"),
+            ("11 provider named like a preset", "$DM_TOP${dm_file()}\n[decision-providers.openai]\nformat = \"system-one\"\nendpoint = \"http://localhost:8080\"\n", none.clone(), "decision-providers-name", "decision-providers.openai", "\"openai\" is a preset"),
+            ("11 provider with no format", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW\n[decision-providers.local]\nendpoint = \"http://localhost:8080\"\n", none.clone(), "decision-providers-format", "decision-providers.local.format", "is required; use one of system-one, openai-decisions, gemini-decisions"),
+            ("11 provider with an unknown format", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW\n[decision-providers.local]\nformat = \"anthropic\"\nendpoint = \"http://localhost:8080\"\n", none.clone(), "decision-providers-format", "decision-providers.local.format", "\"anthropic\" is not a format"),
+            ("11 provider with no endpoint", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW\n[decision-providers.local]\nformat = \"system-one\"\n", none.clone(), "decision-providers-endpoint-required", "decision-providers.local.endpoint", "is required"),
+            ("11 provider with a bad endpoint", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW\n[decision-providers.local]\nformat = \"system-one\"\nendpoint = \"localhost:8080\"\n", none.clone(), "decision-endpoint", "decision-providers.local.endpoint", "is not an http or https URL"),
+            ("11 provider with a bad auth_env", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW\n[decision-providers.local]\nformat = \"system-one\"\nendpoint = \"http://localhost:8080\"\nauth_env = \"1KEY\"\n", none.clone(), "decision-providers-auth-env", "decision-providers.local.auth_env", "\"1KEY\" is not a variable's name"),
+            ("11 provider no row names", "$DM_TOP${dm_file()}$DM_LOCAL", none.clone(), "decision-providers-unused", "decision-providers.local", "no llm row names the decision provider \"local\""),
+            ("11 provider at 1.0.0", "$old${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW$DM_LOCAL", none.clone(), "spec-since", "decision-providers", "1.1.0"),
+            ("12 101 questions on commandcode", "$DM_TOP${dm_uses()}${many_questions(101)}$DM_ROW\n[[decision-models.triage.llm]]\nprovider = \"commandcode\"\nmodel = \"typesafe/jev\"\n", none.clone(), "questions-provider-cap", "step.d.questions", "commandcode takes at most 100 questions, and this has 101"),
+            ("12 256 criteria on typesafe", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"choice\"\ncriteria = ${many_criteria(256)}")}", none.clone(), "questions-provider-cap", "step.d.questions.q.criteria", "typesafe takes at most 255 criteria, and this has 256"),
+            ("13 limit on a provider the file lacks", "$DM_TOP${dm_file()}\n[limits.decision-model.local]\nmax_parallel = 2\n", none.clone(), "provider", "limits.decision-model.local", "\"local\" is not a provider"),
+            ("4 shares a name with an agent", "$DM_TOP${dm_file()}$DM_AGENT", none.clone(), "decision-models-agent-name", "decision-models.triage", "share the name \"triage\""),
+            ("5 unused", "$DM_TOP\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n$DM_ROW", none.clone(), "decision-models-unused", "decision-models.triage", "no step names the decision model \"triage\""),
+            ("5 unused by the file and what it runs", "$DM_TOP$DM_RUN$DM_ROW", child_shell, "decision-models-unused", "decision-models.triage", "no step names"),
+            ("6 child redefines it", "$DM_TOP$DM_RUN$DM_ROW", [("c.toml", "${dm_child()}${DM_ROW}endpoint = \"https://example.com/v1/systemone\"\n")], "decision-models-redefine", "step.c.looprail", "c.toml defines decision model \"triage\" with different llm rows"),
+            ("7 score with no levels", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"score\"")}", none.clone(), "score-levels", "step.d.questions.q.levels", "needs 2 to 10 levels"),
+            ("7 score with one level", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"score\"\nlevels = [\"a\"]")}", none.clone(), "score-levels", "step.d.questions.q.levels", "has 1"),
+            ("7 score with eleven levels", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"score\"\nlevels = [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\"]")}", none.clone(), "score-levels", "step.d.questions.q.levels", "has 11"),
+            ("8 levels on a choice", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "$choice\nlevels = [\"a\", \"b\"]")}", none.clone(), "levels-not-score", "step.d.questions.q.levels", "only a score has levels"),
+            ("8 levels on a yes-no", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"yes-no\"\nlevels = [\"a\", \"b\"]")}", none.clone(), "levels-not-score", "step.d.questions.q.levels", "only a score has levels"),
+            ("9 probabilities on a yes-no", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"yes-no\"\nprobabilities = false")}", none.clone(), "probabilities-yes-no", "step.d.questions.q.probabilities", "has no probabilities"),
+            ("10 named like a confidence", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("category", choice)}${dm_question("category_confidence", "type = \"yes-no\"")}", none.clone(), "question-output-name", "step.d.questions.category_confidence", "an output question \"category\" sets"),
+            ("10 named like probabilities", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("category", "$choice\nprobabilities = true")}${dm_question("category_probabilities", "type = \"yes-no\"")}", none.clone(), "question-output-name", "step.d.questions.category_probabilities", "an output question \"category\" sets"),
+            ("10 probabilities it does not set", "$DM_TOP${dm_uses()}$DM_ROW${dm_question("category", choice)}${dm_question("category_probabilities", "type = \"yes-no\"")}", none.clone(), "", "", ""),
+        ]
+        let bad: Vec<str> = []
+        for c in cases {
+            let got = load_agents(c.1, c.2)?
+            if c.3 == "" {
+                if !got.errs.is_empty() {
+                    bad.push("${c.0}: should load, but: ${agents_errors_text(got.errs)}")
+                }
+                continue
+            }
+            if got.errs.is_empty() {
+                bad.push("${c.0}: should fail with ${c.3}, but loads")
+                continue
+            }
+            let found = false
+            for e in got.errs {
+                if e.rule != c.3 {
+                    bad.push("${c.0}: breaks ${e.rule}, want only ${c.3}: ${agents_errors_text(got.errs)}")
+                }
+                if e.field == c.4 && e.msg.contains(c.5) {
+                    found = true
+                }
+            }
+            if !found {
+                bad.push("${c.0}: no error on ${c.4} with ${c.5}: ${agents_errors_text(got.errs)}")
+            }
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    }
+}
+
+/// Go's TestDecisionModelSharesNameWithInheritedAgent: a looprail that runs
+/// another may not give a decision model and a named agent one name, between
+/// them. Its own error comes nested in the looprail-invalid of the step that
+/// runs it.
+test "decision model shares name with inherited agent" {
+    provide { std.sys.Host, GoCheck } {
+        let parent_agent = "$DM_TOP$DM_RUN\n[agents.triage]\nlifetime = \"step\"\n\n[[agents.triage.llm]]\nprovider = \"claude\"\n"
+        let child_agent = "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n$DM_AGENT"
+        let cases: Vec<(str, str, str)> = [
+            ("the parent's agent", parent_agent, "${dm_child()}$DM_ROW"),
+            ("the parent's decision model", "$DM_TOP${dm_uses()}$DM_YES_NO$DM_ROW$DM_RUN", child_agent),
+        ]
+        let bad: Vec<str> = []
+        for c in cases {
+            let files: Vec<(str, str)> = [("c.toml", c.2.clone())]
+            let got = load_agents(c.1, files)?
+            if got.errs.len() != 1 || got.errs[0].rule != "looprail-invalid" {
+                bad.push("${c.0}: ${agents_errors_text(got.errs)}")
+                continue
+            }
+            let nested = got.errs[0].nested.clone()
+            if nested.len() != 1 || nested[0].rule != "decision-models-agent-name" {
+                bad.push("${c.0}: nested ${agents_errors_text(nested)}")
+            }
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    }
+}
+
+/// Go's TestDecisionModelLookup: a decision model is found by its name, in
+/// the file and in a looprail it runs, which has none of its own.
+test "decision model lookup" {
+    provide { std.sys.Host, GoCheck } {
+        let got = load_agents("$DM_TOP${dm_file()}$DM_RUN", [("c.toml", dm_child())])?
+        let .Some(f) = got.file else { std.test.fail_msg(agents_errors_text(got.errs)); return }
+        let .Some(m) = f.decision_model("triage") else { std.test.fail_msg("no decision model triage"); return }
+        assert m.name == "triage" && m.llm.len() == 1 && m.llm[0].provider == "typesafe" && m.llm[0].model == "jev-1.14.0"
+        let .Some(c) = f.step_index("c") else { std.test.fail_msg("no step c"); return }
+        let .Some(boxed) = f.steps[c].child else { std.test.fail_msg("step c has no child"); return }
+        let child = boxed.get().clone()
+        assert child.decision_models.len() == 0
+        assert child.decision_model("triage") == .Some(m.clone())
+        let .Some(d) = f.step_index("d") else { std.test.fail_msg("no step d"); return }
+        let .Some(cd) = child.step_index("d") else { std.test.fail_msg("no step d in c"); return }
+        let names: Vec<str> = []
+        if f.steps[d].decision_model is .Some(x) {
+            names.push(x.name.clone())
+        }
+        if child.steps[cd].decision_model is .Some(x) {
+            names.push(x.name.clone())
+        }
+        assert names == ["triage", "triage"]
+        assert f.decision_model(names[0]) == .Some(m.clone()) && child.decision_model(names[1]) == .Some(m.clone())
+    }
+}
+
+/// Go's TestDecisionLLMBackend: each row's requests go to its preset, or its
+/// provider of the file, with the row's endpoint in place of the URL.
+test "decision llm backend" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW$DM_LOCAL${DM_ROW}endpoint = \"https://example.com/v1/systemone\"\n\n[[decision-models.triage.llm]]\nprovider = \"google\"\nmodel = \"gemini-decision-1\"\n"
+        let none: Vec<(str, str)> = []
+        let got = load_agents(text, none)?
+        let .Some(f) = got.file else { std.test.fail_msg(agents_errors_text(got.errs)); return }
+        let .Some(m) = f.decision_model("triage") else { std.test.fail_msg("no decision model triage"); return }
+        let want: Vec<looprail.systemone.Backend> = [
+            looprail.systemone.Backend { endpoint: "http://localhost:8080/v1/systemone", auth_env: "LOCAL_KEY", format: looprail.systemone.FORMAT_SYSTEM_ONE },
+            looprail.systemone.Backend { endpoint: "https://example.com/v1/systemone", auth_env: "TYPESAFE_API_KEY", format: looprail.systemone.FORMAT_SYSTEM_ONE, max_choices: 255 },
+            looprail.systemone.Backend { endpoint: "https://generativelanguage.googleapis.com/v1beta/decisions", auth_env: "GEMINI_API_KEY", auth_header: "x-goog-api-key", format: looprail.systemone.FORMAT_GEMINI },
+        ]
+        assert m.llm.len() == 3
+        for i in 0..want.len() {
+            std.test.assert_msg(m.llm[i].backend() == .Some(want[i].clone()), "row $i")
+        }
+        let custom = m.llm[0].custom.clone() ?? DecisionProvider {}
+        assert custom.name == "local"
+    }
+}
+
+/// Go's TestQuestionOutputs: what each kind of question sets, and the
+/// schema of each.
+test "question outputs" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$DM_TOP${dm_uses()}$DM_ROW${dm_question("ok", "type = \"yes-no\"")}${dm_question("kind", "type = \"choice\"\ncriteria = { bug = \"A bug.\", docs = \"Docs.\" }")}${dm_question("pick", "type = \"choice\"\nprobabilities = true\ncriteria = { a = \"An a.\" }")}${dm_question("risk", "type = \"score\"\nlevels = [\"low\", \"mid\", \"high\"]")}${dm_question("size", "type = \"score\"\nprobabilities = true\nlevels = [\"s\", \"l\"]")}"
+        let none: Vec<(str, str)> = []
+        let got = load_agents(text, none)?
+        let .Some(f) = got.file else { std.test.fail_msg(agents_errors_text(got.errs)); return }
+        let .Some(d) = f.step_index("d") else { std.test.fail_msg("no step d"); return }
+        let questions = f.steps[d].questions.clone() ?? Map.new<str, Question>()
+        // A decision-model step's outputs are its questions'. The step's
+        // out, which step_outputs fills, holds them too.
+        let out = Map.new<str, Declaration>()
+        for name in sorted_keys(questions) {
+            let .Some(q) = questions.get_view(name) else { continue }
+            let set = q.to_owned().outputs(name)
+            for k in set.keys_view() {
+                if set.get_view(k) is .Some(decl) {
+                    out.insert(k.clone(), decl.to_owned())
+                }
+            }
+        }
+        let want: Vec<str> = ["kind", "kind_confidence", "ok", "pick", "pick_confidence", "pick_probabilities", "risk", "risk_confidence", "size", "size_confidence", "size_probabilities"]
+        std.test.assert_eq("outputs", sorted_keys(out), want)
+        std.test.assert_eq("the step's outputs", sorted_keys(f.steps[d].out ?? Map.new<str, Declaration>()), want)
+        let unit = r#"{"maximum":1,"minimum":0,"type":"number"}"#
+        let schemas: Vec<(str, str)> = [
+            ("ok", unit.clone()),
+            ("kind_confidence", unit.clone()),
+            ("risk_confidence", unit.clone()),
+            ("kind", r#"{"enum":["bug","docs"],"type":"string"}"#),
+            ("risk", r#"{"maximum":2,"minimum":0,"type":"number"}"#),
+            ("pick_probabilities", "{\"items\":{\"properties\":{\"probability\":$unit,\"value\":{\"enum\":[\"a\"],\"type\":\"string\"}},\"required\":[\"value\",\"probability\"],\"type\":\"object\"},\"type\":\"array\"}"),
+            ("size_probabilities", "{\"items\":{\"properties\":{\"level\":{\"maximum\":1,\"minimum\":0,\"type\":\"integer\"},\"probability\":$unit},\"required\":[\"level\",\"probability\"],\"type\":\"object\"},\"type\":\"array\"}"),
+        ]
+        let bad: Vec<str> = []
+        for c in schemas {
+            let .Some(decl) = out.get_cloned(c.0) else { bad.push("no output ${c.0}"); continue }
+            let .Some(schema) = decl.schema else { bad.push("${c.0} has no schema"); continue }
+            let got_json = looprail.spec.schema.json_text(.Object(schema.table().to_owned()))
+            if got_json != c.1 {
+                bad.push("${c.0}: schema $got_json, want ${c.1}")
+            }
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    }
+}
+
+/// The hooks of decisionmodels.blood that the check of each step calls:
+/// step_decision_model and question_caps give the rules of
+/// TestDecisionModelRules' cases 2 and 12, through the check of each step
+/// when the file fails to load, and on their own when it loads.
+test "a decision-model step names a decision model whose providers take its questions" {
+    provide { std.sys.Host, GoCheck } {
+        // A step that keeps triage used when d names another.
+        let user = "\n[[step.u]]\nkind = \"decision-model\"\ndescription = \"U.\"\nstate = \"s\"\ndecision-model = { name = \"triage\" }\n\n[step.u.questions.ok]\ntype = \"yes-no\"\n"
+        // text, the errors the two hooks give as Go's Errors.Error() writes them.
+        let cases: Vec<(str, str)> = [
+            ("$DM_TOP${dm_file()}", ""),
+            ("$DM_TOP${DM_STEP}decision-model = { name = \"\" }\n$DM_YES_NO$DM_ROW$user", "step.d.decision-model.name: is required; name a [decision-models.<name>]"),
+            ("$DM_TOP${DM_STEP}decision-model = { name = \"other\" }\n$DM_YES_NO$DM_ROW$user", "step.d.decision-model.name: no decision model is named \"other\""),
+            ("$DM_TOP${dm_uses()}${many_questions(101)}$DM_ROW\n[[decision-models.triage.llm]]\nprovider = \"commandcode\"\nmodel = \"typesafe/jev\"\n\n[[decision-models.triage.llm]]\nprovider = \"commandcode\"\nmodel = \"x\"\n", "step.d.questions: commandcode takes at most 100 questions, and this has 101"),
+            ("$DM_TOP${dm_uses()}$DM_ROW${dm_question("q", "type = \"choice\"\ncriteria = ${many_criteria(256)}")}", "step.d.questions.q.criteria: typesafe takes at most 255 criteria, and this has 256"),
+            ("$DM_TOP${dm_uses()}${many_questions(101)}$DM_LOCAL_ROW$DM_LOCAL", ""),
+        ]
+        let bad: Vec<str> = []
+        for c in cases {
+            let got = try parse(std.bytes.of_str(c.0), Source { dir: "." })
+            let f = match got {
+                .Ok(f) => f,
+                .Err(e) => {
+                    if e.text() != c.1 {
+                        bad.push("${c.0}: ${e.text()}, want ${c.1}")
+                    }
+                    continue
+                },
+            }
+            let .Some(d) = f.step_index("d") else { bad.push("no step d"); continue }
+            let v = Validator { options: Options.standard() }
+            f.named_models = Set.new()
+            v.step_decision_model(mut f, d)
+            v.question_caps(mut f, d)
+            let text = agents_errors_text(v.errs)
+            if text != c.1 {
+                bad.push("${c.0}: $text, want ${c.1}")
+            }
+            let name = match f.steps[d].decision_model {
+                .Some(x) => x.name.clone(),
+                .None => "",
+            }
+            if name != "" && !f.named_models.contains(name) {
+                bad.push("$name is not recorded as used")
+            }
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    }
+}
+
+/// An endpoint and an issuer keep looprail's own rules of a URL with a host
+/// on top of std.url's, so that each text they take is one Go's net/url
+/// takes too, read with the same host.
+test "an endpoint and an issuer keep looprail's own rules of a URL" {
+    // text, whether decision-endpoint takes it.
+    let cases: Vec<(str, bool)> = [
+        ("https://a.example.com/v1", true),
+        ("http://localhost:8080/v1/systemone", true),
+        ("HTTPS://A.COM/", true),
+        ("https://u:p@a.com/x?k=1#f", true),
+        ("http://[::1]:8080/", true),
+        ("https://a_b.example:/", true),
+        ("https://a.com/%41", true),
+        // The scheme is followed by // and a host.
+        ("http:///a", false),
+        ("http:/a", false),
+        ("http:a", false),
+        ("https:a.com", false),
+        ("https://:80/", false),
+        ("https://u@/", false),
+        // No space, control byte or backslash.
+        (" https://a.com", false),
+        ("\thttps://a.com", false),
+        ("https://a.com/\u{1}", false),
+        ("https://a.com/a b", false),
+        ("https://a.com#a b", false),
+        ("https://a.com\\x", false),
+        ("https:\\\\a.com", false),
+        // Each % starts an escape of two hex digits.
+        ("https://a.com/%zz", false),
+        ("https://a.com/%4", false),
+        ("https://a.com?%", false),
+        // The host is a name of letters, digits, -, ., _ and ~, or an IPv6
+        // address in brackets, with a port of digits.
+        ("https://a`b.com", false),
+        ("https://a{b.com", false),
+        ("https://a%41.com", false),
+        ("https://a!b.com", false),
+        ("https://a.com:8a/", false),
+        ("http://[fe80::1%25en0]/", false),
+        // std.url reads the host as it is written.
+        ("https://127.1/", false),
+        ("https://0x7f.0.0.1/", false),
+        ("https://2130706433/", false),
+        // std.url refuses these.
+        ("https://a:99999", false),
+        ("ftp://a.com", false),
+    ]
+    let bad: Vec<str> = []
+    for c in cases {
+        if http_url(c.0) != c.1 {
+            bad.push("${looprail.gostd.quote(c.0)}: ${!c.1}, want ${c.1}")
+        }
+    }
+    std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    // issuer, the problem issuer_problem gives.
+    let issuers: Vec<(str, str)> = [
+        ("https://login.example.com/tenant", ""),
+        ("http://login.example.com", "\"http://login.example.com\" is not an https URL with a host"),
+        ("https://login.example.com\\x", "\"https://login.example.com\\\\x\" is not an https URL with a host"),
+        ("https://a#%zz", "\"https://a#%zz\" is not an https URL with a host"),
+        ("https://a?", "\"https://a?\" has a query; an issuer has none"),
+        ("https://a#", "\"https://a#\" has a fragment; an issuer has none"),
+        ("https://id:pw@login.example.com/a b", "\"https://id:xxxxx@login.example.com/a b\" is not an https URL with a host"),
+    ]
+    for c in issuers {
+        std.test.assert_eq(c.0, issuer_problem(c.0), c.1)
+    }
+    // A message never shows the password of a URL's user.
+    let shown: Vec<(str, str)> = [
+        ("https://u:secret@a.com/x", "https://u:xxxxx@a.com/x"),
+        ("https://u@a.com/x", "https://u@a.com/x"),
+        ("https://u:p:q@a@b/", "https://u:xxxxx@b/"),
+        ("https://a.com/x:y@z", "https://a.com/x:y@z"),
+        ("https:\\\\u:secret@a.com", "https:\\\\u:xxxxx@a.com"),
+        ("http://[::1]:8080/", "http://[::1]:8080/"),
+        ("https://a.com:8080/x@y", "https://a.com:8080/x@y"),
+        ("https://:pw@a.com", "https://:xxxxx@a.com"),
+        ("not a url", "not a url"),
+    ]
+    for c in shown {
+        std.test.assert_eq(c.0, url_shown(c.0), c.1)
+    }
+}
+
+/// Go's TestSetPinsADecisionModel: --set @<name> llm=<row> pins the row of a
+/// decision model, in the file and in the looprail it runs, which finds the
+/// file's.
+test "a --set pins a decision model" {
+    provide { std.sys.Host, GoCheck } {
+        let second = "\n[[decision-models.triage.llm]]\nprovider = \"google\"\nmodel = \"gemini-decision-1\"\n"
+        let text = "$DM_TOP${dm_file()}$second$DM_RUN"
+        let child = "${dm_child()}$DM_ROW$second"
+        let files: Vec<(str, str)> = [("c.toml", child)]
+        let got = load_agents(text, files)?
+        let .Some(f) = got.file else { std.test.fail_msg(agents_errors_text(got.errs)); return }
+        let pin = Sets {}
+        pin.items.insert("@triage", AgentSet { llm: .Some(1) })
+        f.apply_sets(pin)?
+        let .Some(c) = f.step_index("c") else { std.test.fail_msg("no step c"); return }
+        let .Some(boxed) = f.steps[c].child else { std.test.fail_msg("step c has no child"); return }
+        let cf = boxed.view().to_owned()
+        let bad: Vec<str> = []
+        for g in [f, cf] {
+            let .Some(d) = g.step_index("d") else { bad.push("no step d"); continue }
+            let .Some(m) = g.decision_model("triage") else { bad.push("no triage"); continue }
+            if m.rows() != [1] || g.decision_limit_keys(g.steps[d]) != ["decision-model.google"] {
+                bad.push("${g.name}: rows ${std.text.join(g.decision_limit_keys(g.steps[d]), " ")}")
+            }
+        }
+        let cases: Vec<(AgentSet, str)> = [
+            (AgentSet { llm: .Some(2) }, "--set @triage: llm=2, but the decision model has 2 llm rows, from 0 to 1"),
+            (AgentSet { model: .Some("x") }, "--set @triage: a decision model takes only llm=<index>"),
+            (AgentSet { llm: .Some(0), config: .Some(Map.new<str, str>()) }, "a decision model takes only llm=<index>"),
+        ]
+        for k in cases {
+            let again = load_agents(text, files)?
+            let .Some(g) = again.file else { bad.push(agents_errors_text(again.errs)); continue }
+            let sets = Sets {}
+            sets.items.insert("@triage", k.0.clone())
+            let r = try g.apply_sets(sets)
+            match r {
+                .Ok(_) => bad.push("${k.1}: applied"),
+                .Err(e) => if !e.text.contains(k.1) { bad.push("${e.text}, want ${k.1}") },
+            }
+        }
+        let last = load_agents(text, files)?
+        let .Some(h) = last.file else { std.test.fail_msg(agents_errors_text(last.errs)); return }
+        let nosuch = Sets {}
+        nosuch.items.insert("@nosuch", AgentSet { llm: .Some(0) })
+        let r = try h.apply_sets(nosuch)
+        match r {
+            .Ok(_) => bad.push("@nosuch: applied"),
+            .Err(e) => if !e.text.contains("no named agent is named \"nosuch\"; the looprail has none; the decision models are triage") { bad.push("unknown name: ${e.text}") },
+        }
+        std.test.assert_msg(bad.is_empty(), std.text.join(bad, "\n"))
+    }
+}

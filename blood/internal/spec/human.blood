@@ -1,0 +1,733 @@
+namespace looprail.spec
+
+// Go's human.go, a human step's input (LRP-0040): the
+// kind of answer it asks for, its options, its form and its default, and the
+// outputs each kind sets.
+
+/// The kinds of a human step's input (LRP-0040), those of the ask_human tool.
+pub const INPUT_TEXT: str = "text"
+pub const INPUT_CONFIRM: str = "confirm"
+pub const INPUT_CHOICE: str = "choice"
+pub const INPUT_MULTI_CHOICE: str = "multi_choice"
+pub const INPUT_FORM: str = "form"
+
+/// The kinds an input may have, in Go's order.
+pub fn input_kinds() -> Vec<str> {
+    [INPUT_TEXT, INPUT_CONFIRM, INPUT_CHOICE, INPUT_MULTI_CHOICE, INPUT_FORM]
+}
+
+/// A human step's input: the kind of answer it asks for, and what goes with
+/// it.
+pub struct HumanInput {
+    pub kind: str = ""
+    pub options: Option<toml.Value> = .None
+    pub schema: Option<Map<str, toml.Value>> = .None
+    pub default: Option<toml.Value> = .None
+    pub attachments: Option<Vec<HumanAttachment>> = .None
+    /// The options the file writes, once the file is validated.
+    pub written: Vec<HumanOption> = []
+    /// The list options references, when it is one.
+    pub options_ref: Option<looprail.spec.tmpl.Ref> = .None
+    /// A form's schema as JSON, its properties in the order the file writes
+    /// them.
+    pub schema_json: Option<str> = .None
+    /// The attachments' paths, parsed.
+    pub paths_t: Vec<looprail.spec.tmpl.Template> = []
+    pub options_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub prop_order: Vec<str> = []
+}
+
+/// A file a human step's question shows.
+pub struct HumanAttachment {
+    pub path: str = ""
+    pub label: str = ""
+}
+
+/// Tells whether the input asks for a pick among options.
+pub fn HumanInput.choice(h: HumanInput) -> bool {
+    h.kind == INPUT_CHOICE || h.kind == INPUT_MULTI_CHOICE
+}
+
+/// The input's default as a JSON value, as a question carries it, or .None
+/// when it has none. As Go's DefaultValue, it goes through JSON and back, so
+/// each number is a float; a value JSON cannot write, such as NaN, stays as
+/// it is.
+pub fn HumanInput.default_value(h: HumanInput) -> Option<looprail.spec.schema.Value> {
+    let .Some(d) = h.default else { return .None }
+    let v = to_schema(d)
+    match looprail.askhuman.decode_json(looprail.spec.schema.json_text(v)) {
+        .Some(x) => .Some(x),
+        .None => .Some(v),
+    }
+}
+
+/// One option of a human step's choice or multi_choice question.
+pub struct HumanOption {
+    pub id: str = ""
+    pub label: str = ""
+    pub description: str = ""
+    pub group: str = ""
+    pub selected: bool = false
+    /// The option as its list gives it: a string, or the whole object with
+    /// every field it holds.
+    pub value: Option<toml.Value> = .None
+}
+
+/// What is wrong with a list of options. index is the option's, from 0.
+/// shape marks a list that mixes strings and objects, or an entry that is
+/// neither.
+pub struct OptionsError {
+    pub index: u64 = 0
+    pub shape: bool = false
+    pub msg: str = ""
+}
+
+/// The error as Go's Error() writes it, counting the options from 1.
+pub fn OptionsError.text(e: OptionsError) -> str {
+    "option ${e.index + 1} ${e.msg}"
+}
+
+/// A field of an object option the format reads, with the type it must have.
+priv struct OptionField {
+    name: str
+    kind: looprail.spec.schema.Kind
+}
+
+/// The fields of an object option the format reads, Go's optionFields.
+priv fn option_fields() -> Vec<OptionField> {
+    [
+        OptionField { name: "id", kind: .String },
+        OptionField { name: "label", kind: .String },
+        OptionField { name: "description", kind: .String },
+        OptionField { name: "group", kind: .String },
+        OptionField { name: "selected", kind: .Boolean },
+    ]
+}
+
+/// The fields of input, Go's inputKeys. decode.blood names them.
+pub fn input_keys() -> Vec<str> {
+    ["kind", "options", "schema", "default", "attachments"]
+}
+
+/// The fields of input that hold any value, whose keys are no fields of the
+/// format, Go's inputValueKeys. decode.blood reads it.
+pub fn input_value_keys() -> Vec<str> {
+    ["options", "schema", "default"]
+}
+
+/// Tells whether v is a string, Go's isString. mcpservers.blood reads it.
+pub fn is_string(v: toml.Value) -> bool {
+    v is .Str(_)
+}
+
+/// The entry key of the table v, or .None.
+priv fn option_entry(v: toml.Value, key: str) -> Option<toml.Value> {
+    let .Table(entries) = v else { return .None }
+    for e in entries {
+        if e.key == key {
+            return .Some(e.value.clone())
+        }
+    }
+    .None
+}
+
+/// Reads the options of a choice or multi_choice question of kind: a list
+/// all of strings, each its own id and label, or all of objects, each with
+/// an id. Ids are distinct, not blank, have no spaces around them and are not
+/// stop. A choice has at most one option selected. An empty list gives no
+/// options and no error.
+pub fn parse_options(kind: str, list: [toml.Value]) -> Vec<HumanOption> fails { OptionsError } {
+    let out: Vec<HumanOption> = []
+    let ids: Set<str> = Set.new()
+    let selected: u64 = 0
+    for i in 0..list.len() {
+        let v = list[i].clone()
+        let first = is_string(list[0])
+        if (v is .Table(_) && i > 0 && first) || (is_string(v) && i > 0 && !first) {
+            fail OptionsError { index: i, shape: true, msg: "is not of the shape of the first; a list of options is all strings or all objects" }
+        }
+        let parsed = try parse_option(v)
+        let o = match parsed {
+            .Ok(x) => x,
+            .Err(e) => {
+                fail OptionsError { index: i, shape: e.shape, msg: e.msg.clone() }
+            }
+        }
+        let trimmed = trim_space(o.id)
+        if trimmed == "" {
+            fail OptionsError { index: i, msg: "has a blank id" }
+        }
+        if trimmed != o.id {
+            fail OptionsError { index: i, msg: "has the id ${looprail.gostd.quote(o.id)}, which has spaces around it" }
+        }
+        if looprail.gostd.equal_fold_ascii(o.id, "stop") {
+            fail OptionsError { index: i, msg: "has the id ${looprail.gostd.quote(o.id)}, which ends the run when it is answered" }
+        }
+        if ids.contains(o.id) {
+            fail OptionsError { index: i, msg: "has the id ${looprail.gostd.quote(o.id)}, which is listed twice" }
+        }
+        let _ = ids.insert(o.id.clone())
+        if o.selected {
+            selected += 1
+        }
+        if kind == INPUT_CHOICE && selected > 1 {
+            fail OptionsError { index: i, msg: "is selected, and so is another; a choice has at most one option selected" }
+        }
+        out.push(o)
+    }
+    out
+}
+
+/// One option as its list gives it, its index left to the caller.
+priv fn parse_option(v: toml.Value) -> HumanOption fails { OptionsError } {
+    if v is .Str(t) {
+        return HumanOption { id: t.clone(), value: .Some(v.clone()) }
+    }
+    if !(v is .Table(_)) {
+        fail OptionsError { shape: true, msg: "is neither a string nor an object" }
+    }
+    let o = HumanOption { value: .Some(v.clone()) }
+    let .Some(id) = option_entry(v, "id") else { fail OptionsError { msg: "has no id" } }
+    let .Str(text) = id else { fail OptionsError { msg: "has an id that is no string" } }
+    o.id = text.clone()
+    let fields = option_fields()
+    for j in 1..fields.len() {
+        let name = fields[j].name.clone()
+        let .Some(x) = option_entry(v, name) else { continue }
+        let ok = match x {
+            .Str(s) => {
+                if name == "label" {
+                    o.label = s.clone()
+                } else if name == "description" {
+                    o.description = s.clone()
+                } else if name == "group" {
+                    o.group = s.clone()
+                }
+                name != "selected"
+            }
+            .Bool(b) => {
+                o.selected = b
+                name == "selected"
+            }
+            _ => false,
+        }
+        if !ok {
+            fail OptionsError { msg: "has a $name that is no ${fields[j].kind.text()}" }
+        }
+    }
+    o
+}
+
+/// The one argument of a rule whose format is %s.
+priv fn say(msg: str) -> Vec<looprail.spec.rules.Arg> {
+    [.Text(msg.clone())]
+}
+
+/// The outputs a human step sets: answer, and one per property of a form.
+/// src declares the list its options reference, .None when they reference
+/// none or what it holds is not known. steps.blood reads it. A form whose
+/// schema is missing, which breaks human-form, gives an answer of any object,
+/// where Go's loader panics.
+pub fn human_outputs(s: Step, src: Option<Declaration>) -> Map<str, Declaration> {
+    let out = Map.new<str, Declaration>()
+    let .Some(h) = s.input else {
+        out.insert("answer", type_decl("string"))
+        return out
+    }
+    if h.kind == INPUT_CONFIRM {
+        out.insert("answer", type_decl("boolean"))
+    } else if h.kind == INPUT_CHOICE {
+        out.insert("answer", derived_decl(choice_schema(h, src)))
+    } else if h.kind == INPUT_MULTI_CHOICE {
+        let t = Map.new<str, looprail.spec.schema.Value>()
+        t.insert("type", .Str("array"))
+        t.insert("items", choice_schema(h, src))
+        out.insert("answer", derived_decl(.Object(t)))
+    } else if h.kind == INPUT_FORM {
+        form_outputs(h, mut out)
+    } else {
+        out.insert("answer", type_decl("string"))
+    }
+    out
+}
+
+/// The outputs of a form into out: one per property, and answer.
+priv fn form_outputs(h: HumanInput, mut out: Map<str, Declaration>) {
+    let whole = Map.new<str, looprail.spec.schema.Value>()
+    if h.schema is .Some(m) {
+        let entries: Vec<toml.Entry> = []
+        for k in m.keys_view() {
+            if m.get_view(k) is .Some(x) {
+                entries.push(toml.Entry { key: k.clone(), value: x.to_owned() })
+            }
+        }
+        if to_schema(.Table(entries)) is .Object(t) {
+            whole = t.clone()
+        }
+    }
+    let props = Map.new<str, looprail.spec.schema.Value>()
+    if whole.get_view("properties") is .Some(pv) {
+        if pv.to_owned() is .Object(t) {
+            props = t.clone()
+        }
+    }
+    let _ = whole.shift_remove("description")
+    let bare = Map.new<str, looprail.spec.schema.Value>()
+    for name in props.keys_view() {
+        let t = Map.new<str, looprail.spec.schema.Value>()
+        if props.get_view(name) is .Some(pv) {
+            if pv.to_owned() is .Object(x) {
+                t = x.clone()
+            }
+        }
+        let _ = t.shift_remove("title")
+        let _ = t.shift_remove("description")
+        let _ = t.shift_remove("default")
+        // Go clones a property that is no table into a nil map, which its
+        // schema walker reads as a table with no keys.
+        bare.insert(name.clone(), .Object(t.clone()))
+        out.insert(name.clone(), derived_decl(.Object(t)))
+    }
+    whole.insert("properties", .Object(bare))
+    out.insert("answer", derived_decl(.Object(whole)))
+}
+
+/// The schema of one option a choice over the input's options picks: an enum
+/// of written strings, an object for written objects, and the items of a
+/// referenced list.
+priv fn choice_schema(h: HumanInput, src: Option<Declaration>) -> looprail.spec.schema.Value {
+    if h.options_ref.is_some() {
+        let .Some(d) = src else { return looprail.spec.schema.Value.object() }
+        let .Some(s) = d.schema else { return looprail.spec.schema.Value.object() }
+        let .Some(item) = s.items() else { return looprail.spec.schema.Value.object() }
+        if item.is_bool() is .Some(b) {
+            return .Bool(b)
+        }
+        return .Object(item.table().to_owned())
+    }
+    if h.written.is_empty() {
+        return looprail.spec.schema.Value.object()
+    }
+    let t = Map.new<str, looprail.spec.schema.Value>()
+    let first = h.written[0].value.clone() ?? toml.Value.Bool(false)
+    if !is_string(first) {
+        t.insert("type", .Str("object"))
+        return .Object(t)
+    }
+    let ids: Vec<looprail.spec.schema.Value> = []
+    for o in h.written {
+        ids.push(.Str(o.id.clone()))
+    }
+    t.insert("type", .Str("string"))
+    t.insert("enum", .List(ids))
+    .Object(t)
+}
+
+/// Declares an output whose schema is derived from the file. A schema the
+/// load rules refuse at its top, such as an item's that holds a description,
+/// declares nothing about the value.
+priv fn derived_decl(v: looprail.spec.schema.Value) -> Declaration {
+    let x = v.clone()
+    if v is .Object(t) {
+        let c = t.clone()
+        let _ = c.shift_remove("description")
+        x = .Object(c)
+    }
+    let (s, problems) = looprail.spec.schema.parse(x)
+    if s.is_none() || !problems.is_empty() {
+        return Declaration { schema: .Some(empty_schema()) }
+    }
+    Declaration { schema: s }
+}
+
+/// Checks step i's input, all but what its references name.
+fn Validator.human_input(mut v: Validator, mut f: File, i: u64) {
+    let .Some(h) = f.steps[i].input.clone() else { return }
+    let base = f.steps[i].field.clone()
+    let field = "$base.input"
+    if f.steps[i].choices.is_some() {
+        v.add(field, RULE_HUMAN_INPUT, say("a step sets choices or input, not both; a choice question takes options"))
+    }
+    if h.kind == "" {
+        v.add("$field.kind", RULE_HUMAN_INPUT, say("is required; use one of ${join_or(input_kinds())}"))
+        return
+    }
+    if !input_kinds().contains(h.kind) {
+        v.add("$field.kind", RULE_HUMAN_INPUT, say("${looprail.gostd.quote(h.kind)} is not a kind of input; use one of ${join_or(input_kinds())}"))
+        return
+    }
+    v.human_options(mut h, base)
+    v.human_form(mut h, base)
+    v.human_default(h, base)
+    v.human_attachments(h, base)
+    f.steps[i].input = .Some(h)
+}
+
+priv fn Validator.human_options(mut v: Validator, mut h: HumanInput, base: str) {
+    let field = "$base.input.options"
+    let kind = article(h.kind)
+    let .Some(options) = h.options.clone() else {
+        if h.choice() {
+            v.add(field, RULE_HUMAN_OPTIONS_KIND, say("is required; $kind question needs options"))
+        }
+        return
+    }
+    if !h.choice() {
+        v.add(field, RULE_HUMAN_OPTIONS_KIND, say("$kind question takes no options; only choice and multi_choice do"))
+        return
+    }
+    match options {
+        .Str(text) => {
+            let parsed = try looprail.spec.tmpl.parse(text)
+            let t = match parsed {
+                .Ok(x) => x,
+                .Err(e) => {
+                    v.errs.push(at_err(field, "", e))
+                    return
+                }
+            }
+            let .Some(r) = t.single() else {
+                v.add(field, RULE_HUMAN_OPTIONS_SHAPE, say("must be a list, or one reference to a list such as {{ steps.curate.outputs.options }}"))
+                return
+            }
+            h.options_ref = .Some(r)
+            h.options_t = t
+        }
+        .Array(items) => {
+            if items.is_empty() {
+                v.add(field, RULE_HUMAN_OPTIONS_KIND, say("is empty; $kind question needs at least one option"))
+                return
+            }
+            let parsed = try parse_options(h.kind, items)
+            match parsed {
+                .Ok(opts) => { h.written = opts }
+                .Err(e) => {
+                    let r = if e.shape { RULE_HUMAN_OPTIONS_SHAPE } else { RULE_HUMAN_OPTION }
+                    v.add("$field[${e.index}]", r, say(e.msg))
+                }
+            }
+        }
+        _ => { v.add(field, RULE_HUMAN_OPTIONS_SHAPE, say("must be a list, or one reference to a list")) }
+    }
+}
+
+priv fn Validator.human_form(mut v: Validator, mut h: HumanInput, base: str) {
+    let field = "$base.input.schema"
+    let .Some(schema) = h.schema.clone() else {
+        if h.kind == INPUT_FORM {
+            v.add(field, RULE_HUMAN_FORM, say("is required; a form needs a schema"))
+        }
+        return
+    }
+    if h.kind != INPUT_FORM {
+        v.add(field, RULE_HUMAN_FORM, say("${article(h.kind)} question takes no schema; only form does"))
+        return
+    }
+    let bad = unwritable(schema, h.prop_order)
+    if bad != "" {
+        v.add(field, RULE_HUMAN_FORM, say("json: unsupported value: $bad"))
+        return
+    }
+    let raw = ordered_json(schema, h.prop_order)
+    let parsed = try looprail.askhuman.parse_form(raw)
+    if parsed is .Err(se) {
+        let text = se.text()
+        if se.property != "" {
+            let prefix = "property ${looprail.gostd.quote(se.property)}: "
+            let msg = if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text.clone() }
+            v.add("$field.properties.${looprail.spec.tmpl.quote_name(se.property)}", RULE_HUMAN_FORM, say(msg))
+            return
+        }
+        let prefix = "the schema: "
+        let msg = if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text.clone() }
+        v.add(field, RULE_HUMAN_FORM, say(msg))
+        return
+    }
+    if schema.get_view("properties") is .Some(pv) {
+        if option_entry(pv.to_owned(), "answer").is_some() {
+            v.add("$field.properties.answer", RULE_HUMAN_FORM, say("answer is an output every human step sets; name the field otherwise"))
+            return
+        }
+    }
+    h.schema_json = .Some(raw)
+}
+
+priv fn Validator.human_default(mut v: Validator, h: HumanInput, base: str) {
+    if h.default.is_none() {
+        return
+    }
+    let field = "$base.input.default"
+    if h.choice() {
+        v.add(field, RULE_HUMAN_DEFAULT, say("${article(h.kind)} question takes no default; set selected on its options"))
+        return
+    }
+    if h.kind == INPUT_FORM && h.schema_json.is_none() {
+        return
+    }
+    let req = looprail.askhuman.Request {
+        prompt: "-",
+        kind: h.kind.clone(),
+        schema: h.schema_json.clone() ?? "",
+        default: h.default_value() ?? .Null,
+    }
+    let checked = try req.value(looprail.askhuman.Answer {})
+    if checked is .Err(e) {
+        v.add(field, RULE_HUMAN_DEFAULT, say("does not fit ${article(h.kind)} question: ${e.text()}"))
+    }
+}
+
+priv fn Validator.human_attachments(mut v: Validator, h: HumanInput, base: str) {
+    let atts = h.attachments.clone() ?? []
+    let field = "$base.input.attachments"
+    if atts.len() > looprail.askhuman.MAX_ATTACHMENTS {
+        v.add(field, RULE_HUMAN_ATTACHMENTS, say("holds ${atts.len()} files, more than the ${looprail.askhuman.MAX_ATTACHMENTS} a question shows"))
+    }
+    for j in 0..atts.len() {
+        if trim_space(atts[j].path) == "" {
+            v.add("$field[$j].path", RULE_HUMAN_ATTACHMENTS, say("is required, and must not be blank"))
+        }
+    }
+}
+
+/// Checks what step i's input references: the paths of its attachments, and
+/// the list its options reference, by the rules of a for_each reference.
+fn Validator.human_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+    let .Some(h) = f.steps[i].input.clone() else { return }
+    let base = f.steps[i].field.clone()
+    let atts = h.attachments.clone() ?? []
+    h.paths_t = []
+    for j in 0..atts.len() {
+        let t = v.template(mut f, sc, "$base.input.attachments[$j].path", atts[j].path)
+        h.paths_t.push(t)
+    }
+    f.steps[i].input = .Some(h.clone())
+    let .Some(r) = h.options_ref.clone() else { return }
+    f.steps[i].templates.push(h.options_t.clone())
+    let field = "$base.input.options"
+    let found = v.list_ref(f, i, field, r)
+    if found.not_list {
+        v.add(field, RULE_HUMAN_OPTIONS_REF, ref_say(r, "is not an array; options reference a list"))
+    }
+    if !found.ok {
+        return
+    }
+    let .Some(d) = found.decl else { return }
+    if d.schema is .Some(s) {
+        if s.items() is .Some(item) {
+            let msg = option_items(item)
+            if msg != "" {
+                v.add(field, RULE_HUMAN_OPTIONS_REF, ref_say(r, msg))
+            }
+            return
+        }
+    }
+    let (fields, closed) = v.item_shape(f, r)
+    if closed && !fields.contains("id") {
+        v.add(field, RULE_HUMAN_OPTIONS_REF, ref_say(r, "holds items with no id; an option needs one"))
+    }
+}
+
+/// The arguments of human-options-ref: the reference, then what is wrong.
+priv fn ref_say(r: looprail.spec.tmpl.Ref, msg: str) -> Vec<looprail.spec.rules.Arg> {
+    [.Text(r.text()), .Text(msg.clone())]
+}
+
+/// Says why items of the schema cannot be options, or "" when they can or
+/// their shape is not known.
+pub fn option_items(item: looprail.spec.schema.Schema) -> str {
+    let k = item.kind()
+    if k == looprail.spec.schema.Kind.String || k == looprail.spec.schema.Kind.Unknown {
+        return ""
+    }
+    if k != looprail.spec.schema.Kind.Object {
+        return "holds items of type ${k.text()}; options are strings or objects"
+    }
+    let props = item.properties()
+    if props.is_empty() {
+        return ""
+    }
+    let has_id = for p in props {
+        if p.name == "id" {
+            break true
+        }
+    } else {
+        false
+    }
+    if !has_id {
+        return "holds objects with no id property; an option needs one"
+    }
+    for of in option_fields() {
+        for p in props {
+            let pk = p.schema.kind()
+            if p.name == of.name && pk != of.kind && pk != looprail.spec.schema.Kind.Unknown {
+                return "holds objects whose ${of.name} is ${article(pk.text())}; an option's ${of.name} is ${article(of.kind.text())}"
+            }
+        }
+    }
+    ""
+}
+
+/// Works out the answer of each human step whose options reference a list,
+/// once the outputs of every step are known, upstream first so a list from
+/// another human step's answer is known too.
+fn Validator.option_outputs(mut v: Validator, mut f: File) {
+    for i in v.upstream_first(f) {
+        let s = f.steps[i].clone()
+        if s.kind != KIND_HUMAN {
+            continue
+        }
+        let .Some(h) = s.input else { continue }
+        let .Some(r) = h.options_ref else { continue }
+        let .Some(given) = s.out.clone() else { continue }
+        let out = given.clone()
+        let resolved = try v.resolve(f, Scope { step: i }, r)
+        let d: Option<Declaration> = match resolved {
+            .Ok(x) => x,
+            .Err(_) => Option<Declaration>.None,
+        }
+        let more = human_outputs(s, d)
+        for k in more.keys_view() {
+            if more.get_view(k) is .Some(x) {
+                out.insert(k.clone(), x.to_owned())
+            }
+        }
+        f.steps[i].out = .Some(out)
+    }
+}
+
+/// The indexes of the human steps whose options reference a list, each
+/// after every such step it needs: ordered by how many steps each needs,
+/// directly or through others, as Go's stable sort orders every step. Its
+/// two callers read these steps alone, and a stable sort keeps their order
+/// among themselves, so only theirs are counted: counting every step's would
+/// cost the square of a chain of needs.
+fn Validator.upstream_first(v: Validator, f: File) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let counts: Vec<u64> = []
+    for i in 0..f.steps.len() {
+        let s = f.steps[i]
+        let picks = s.kind == KIND_HUMAN && s.input is .Some(h) && h.options_ref.is_some()
+        counts.push(if picks { v.upstream_count(i) } else { 0 })
+        if picks {
+            out.push(i)
+        }
+    }
+    // Steps of the same count keep their file order, as a stable sort keeps
+    // them.
+    out.sort_by { (a: u64, b: u64) -> std.Ordering => if counts[a] == counts[b] { a.cmp(b) } else { counts[a].cmp(counts[b]) } }
+    out
+}
+
+/// The text Go's json.Marshal names for the first value of a schema table
+/// that JSON cannot write, NaN or an infinity, in the order ordered_json
+/// writes them, or "".
+priv fn unwritable(table: Map<str, toml.Value>, order: [str]) -> str {
+    let stack: Vec<toml.Value> = []
+    let keys = sorted_keys(table)
+    keys.reverse()
+    for k in keys {
+        let .Some(xv) = table.get_view(k) else { continue }
+        let val = xv.to_owned()
+        if k == "properties" && val is .Table(_) {
+            let props = ordered_entries(val, order)
+            props.reverse()
+            for e in props {
+                stack.push(e.value.clone())
+            }
+            continue
+        }
+        stack.push(val)
+    }
+    while !stack.is_empty() {
+        let top = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        match top {
+            .Float(f) => {
+                if f != f {
+                    return "NaN"
+                }
+                if !std.f64.is_finite(f) {
+                    return if f > 0.0 { "+Inf" } else { "-Inf" }
+                }
+            }
+            .Array(items) => {
+                let rev = items.clone()
+                rev.reverse()
+                stack.append_move(rev)
+            }
+            .Table(entries) => {
+                let sorted = entries.clone()
+                sorted.sort_by { (a: toml.Entry, b: toml.Entry) -> std.Ordering => b.key.cmp(a.key) }
+                for e in sorted {
+                    stack.push(e.value.clone())
+                }
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// The entries of the table v, those order names first in that order, then
+/// the rest by key, Go's ordered.
+priv fn ordered_entries(v: toml.Value, order: [str]) -> Vec<toml.Entry> {
+    let out: Vec<toml.Entry> = []
+    let .Table(entries) = v else { return out }
+    let at = Map.new<str, u64>()
+    for i in 0..entries.len() {
+        at.insert(entries[i].key.clone(), i)
+    }
+    let taken: Set<str> = Set.new()
+    for k in order {
+        if at.lookup(k) is .Some(i) {
+            if taken.insert(k.clone()) {
+                out.push(entries[i].clone())
+            }
+        }
+    }
+    let rest: Vec<toml.Entry> = []
+    for e in entries {
+        if !taken.contains(e.key) {
+            rest.push(e.clone())
+        }
+    }
+    rest.sort_by { (a: toml.Entry, b: toml.Entry) -> std.Ordering => a.key.cmp(b.key) }
+    out.append_move(rest)
+    out
+}
+
+/// A schema table as JSON, its properties in order and the rest sorted, so a
+/// form shows its fields as the file writes them, Go's orderedJSON. Each
+/// value is written by spec/schema's JSON writer, which leaves HTML alone,
+/// where Go's json.Marshal escapes <, > and &.
+priv fn ordered_json(table: Map<str, toml.Value>, order: [str]) -> str {
+    let out = "{"
+    let first = true
+    for k in sorted_keys(table) {
+        let .Some(xv) = table.get_view(k) else { continue }
+        let val = xv.to_owned()
+        if !first {
+            out.push(",")
+        }
+        first = false
+        out.push(looprail.spec.schema.json_text(.Str(k.clone())))
+        out.push(":")
+        if k != "properties" || !(val is .Table(_)) {
+            out.push(looprail.spec.schema.json_text(to_schema(val)))
+            continue
+        }
+        out.push("{")
+        let props = ordered_entries(val, order)
+        for j in 0..props.len() {
+            if j > 0 {
+                out.push(",")
+            }
+            out.push(looprail.spec.schema.json_text(.Str(props[j].key.clone())))
+            out.push(":")
+            out.push(looprail.spec.schema.json_text(to_schema(props[j].value)))
+        }
+        out.push("}")
+    }
+    out.push("}")
+    out
+}

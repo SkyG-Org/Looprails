@@ -1,0 +1,20 @@
+namespace looprail.front.tui
+
+// The vendored ui.tokens keeps no tests of its own, as docs/contributing/
+// blood.md says, so the package that draws with it holds this one, of the
+// change blood/vendor/tui-lint.patch makes to it.
+
+/// The DTCG document of one colour token whose value is value.
+priv fn color_doc(value: str) -> str {
+    "{\"primitive\": {\"c\": {\"$$type\": \"color\", \"$$value\": ${std.json.encode(value)}}}}"
+}
+
+// A multi-byte character where the colour's "oklch(" or its hue's unit
+// would end is refused as no colour, not a crash.
+test "a colour with a multi-byte character where its prefix or unit ends is refused" {
+    for value in ["oklc€0.5 0.1 120)", "oklché0.5 0.1 120)", "oklch(0.5 0.1 é12)", "oklch(0.5 0.1 é123)"] {
+        let parsed = ui.tokens.parse_dtcg(color_doc(value))
+        assert parsed is .Err(.InvalidValue { .. })
+    }
+    assert ui.tokens.parse_dtcg(color_doc("oklch(0.5 0.1 120deg)")).is_ok()
+}

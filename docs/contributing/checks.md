@@ -13,7 +13,7 @@ Enter `nix develop`, then run `looprail-dev check <name>` for one check, or `loo
 What runs them:
 
 - The [Git hooks](#git-hooks) run the fast checks at each commit, and the rest with the affected tests at each push.
-- CI runs every check, the auto-fixes and the tests on `main`, the tests under `-race` with one job per Go package. Its `lint` job fails when `looprail-dev auto-fix all` changes a tracked file or leaves an untracked one, which also covers stale generated files.
+- CI runs every check, the auto-fixes and the tests on `main` and on each pull request into it: the Go tests under `-race` with one job per Go package, and the Blood tests under `--tsan` with one job per Blood package. Its `lint` job fails when `looprail-dev auto-fix all` changes a tracked file or leaves an untracked one, which also covers stale generated files.
 - The `site` workflow builds and checks the site, as [The website](site.md#how-it-is-checked) says.
 - An agent runs only the checks and tests its change touches, and never all of them as a last pass unless its brief asks.
 
@@ -23,7 +23,7 @@ Checks change nothing. Review what a fixer rewrites yourself.
 
 - `looprail-dev auto-fix all` runs every fixer of the registry in `nix/dev/looprail-dev/autofix.nu`. Each rewrites files so the check it names passes: formatting, `go mod tidy`, the Python lint fixes and the generated files. The Python fixers leave alone every file that the checkout's `nix/dev/generated-files.toml` names.
 - `looprail-dev auto-fix <group>` or `<fixer>` runs only those. A fixer that fails prints its error and the others still run.
-- `looprail-dev lint [go|nix|all]` formats, then runs `go generate`, `go vet` and `staticcheck`, which only report: fix those by hand. `--watch` reruns it when a Go or Nix file changes.
+- `looprail-dev lint [go|blood|nix|all]` formats, then runs `go generate`, `go vet` and `staticcheck`, which only report: fix those by hand. `--watch` reruns it when a Go or Nix file changes.
 
 ## The checks
 
@@ -39,7 +39,9 @@ The registry in `nix/dev/looprail-dev/check.nu` is the only list of checks, and 
 | The protocols         | `std`, `mcp`, `acp`, `shell`                                                    | The `--std` wire, the MCP tools, the harness argv passed unchanged, and a shell step's environment                                      |
 | The front ends        | `parity`, `web`                                                                 | The page, the TUI and MCP show the same run, and the pages and the site work in headless Chromium                                       |
 | The module's design   | `structure`, `structure-vocabulary`                                             | No new copy, denied import or re-declared vocabulary, as [The structure checks](structure.md) say                                       |
+| Speed and size        | `bench-size`, `bench-start`, `bench-validate`, `bench-run`, `bench-std`, `bench-mcp`, `bench-web`, `bench-micro` | Instruction counts, peak RSS, sizes and bytes within their tolerances of `nix/dev/bench/baseline.json`, and a second binary within its tolerance of Go's, as [Benchmarks](benchmarks.md) says |
 | The repo's own tools  | `tooling`, `nix-build`                                                          | The `looprail-dev` commands and hooks, and the Nix packages when what they are built from changed                                       |
+| Blood                 | `blood-check`, `blood-lint`, `blood-build`, `blood-test`                        | The Blood rewrite under `blood/` type-checks, lints clean, builds and passes its tests, as [The Blood rewrite](blood.md#the-commands) says |
 
 - Go checks run with `-count=1` and a five-minute timeout per package. None calls a paid model or needs credentials.
 - The checks catch regressions. They do not prove backwards compatibility, or replace reviewing a deliberate format or protocol change.
@@ -88,10 +90,11 @@ The `internal/cli` tests hold every node of the command registry, as [Commands](
 ### Size and startup
 
 - The `nix build` of `looprail` fails when the Linux binary is over its size budget, `maxSize` in `nix/packages/looprail.nix`, and CI's `nix build` job builds it.
-  - The MCP SDK links `encoding/gob`, which its `mcp` package uses for page cursors, and `segmentio/encoding`, through its `internal/json`. The two come to about 250 KB. Release v1.9.1 still links both, so only a change upstream can drop them.
+  - The MCP SDK links `encoding/gob`, which its `mcp` package uses for page cursors, and `segmentio/encoding`, through its `internal/json`. The two come to about 250 KB. v1.8.0, the release `go.mod` pins, links both, so only a change upstream can drop them.
   - To check a newer release, copy `go.mod` and `go.sum` out of the checkout, `go get -modfile=<copy> github.com/modelcontextprotocol/go-sdk@latest`, then look for `encoding/gob` and `segmentio` in `go list -modfile=<copy> -deps ./cmd/looprail`.
 - `TestStartupStaysLight` in `cmd/looprail` fails when package init, which every command pays, allocates over its budget. It reads the runtime's own counts, which are the same on every machine.
-- `BenchmarkStartup` there times `version`, `statusline`, `validate`, `render` and `spec`, each a process of its own, on synthetic looprails. Compare two commits' runs with benchstat.
+- The `bench-*` checks gate the binary's size, its start and the other commands [Benchmarks](benchmarks.md) lists, on instruction counts, peak RSS and bytes against a committed baseline.
+- `BenchmarkStartup` there times `version`, `statusline`, `validate`, `render` and `spec`, each a process of its own, on synthetic looprails. Nothing compares its times: `looprail-dev bench start` is the gate.
   - The targets are 5 ms for `version` and `statusline`, and 40 ms for `spec`. Run `go test -run '^$' -bench BenchmarkStartup -count 5 ./cmd/looprail/` from `looprail/` on a quiet machine, since a busy one swamps a process's start.
   - Most of `spec`'s time goes to loading every example looprail that should fail, to print its error (`exampleErrors` in `internal/docgen/specdoc`).
 

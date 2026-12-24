@@ -1,0 +1,28 @@
+namespace looprail.front.content
+
+/// How deep Go's JSON decoder reads.
+const JSON_DEPTH: u64 = 10_000
+
+/// The state a run of a step, or of an item, saw at its start, from the
+/// start-state.json a step event's start_state names: the JSON text of an
+/// object, as the file holds it, and {} for a file that holds null. Go
+/// decodes it into a map, which a front end writes again as JSON; this
+/// hands over the text, checked as Go's decoder checks it, nested at most
+/// 10,000 levels, so no value is lost to std.json's 128.
+pub fn Reader.start_state(r: Reader, rel: str) -> str needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let bytes = r.output_from(rel, 0)?
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    let parsed = try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: JSON_DEPTH })
+    let doc = match move parsed {
+        .Ok(d) => d,
+        .Err(e) => fail plain("$rel: ${std.text.show(e)}"),
+    }
+    let root = doc.root()
+    if root.is_null() {
+        return "{}"
+    }
+    if !root.is_object() {
+        fail plain("$rel: the state is not a JSON object")
+    }
+    text
+}

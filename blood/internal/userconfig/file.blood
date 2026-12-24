@@ -1,0 +1,464 @@
+namespace looprail.userconfig
+
+/// The folder under the home that holds the config file.
+priv const DIR_NAME: str = ".looprail"
+/// The config file's name.
+priv const FILE_NAME: str = "config.toml"
+/// The lock every writer of the config file holds.
+priv const LOCK_NAME: str = "config.lock"
+
+/// The config file of home.
+pub fn path_of(home: str) -> str {
+    std.path.normalize("$home/$DIR_NAME/$FILE_NAME")
+}
+
+/// The config file as a person reads it, ~/.looprail/config.toml.
+pub const SHOWN_PATH: str = "~/.looprail/config.toml"
+
+/// A value of an older file not yet moved into the config file, which
+/// counts as the file's until it is.
+struct LegacyValue {
+    value: Value
+    path: str
+}
+
+/// The older files that still have something to move.
+struct LegacyFiles {
+    /// telemetry/config.json holding off, not yet marked migrated. The file
+    /// stays, as telemetry's state.
+    telemetry: bool = false
+    /// notify/config.json, which passed its owner and mode check.
+    notify: bool = false
+    /// The events value of notify/config.json when it is not valid, and
+    /// why. It is never copied: as before, it keeps notifications off.
+    bad_events: str = ""
+    bad_events_err: str = ""
+}
+
+fn LegacyFiles.any(l: LegacyFiles) -> bool {
+    l.telemetry || l.notify
+}
+
+/// The config file as loaded: its values, and those of an older file not
+/// yet moved into it.
+pub struct File {
+    /// The home the file is under, or "" for none.
+    pub home: str = ""
+    /// The file under the home.
+    pub path: str = ""
+    /// The file its links lead to.
+    pub resolved: str = ""
+    /// resolved with ~ for the home.
+    pub shown: str = ""
+    /// Whether the file is there.
+    pub exists: bool = false
+    /// A file owned by root that nobody else can write, such as one in the
+    /// nix store: it is read, and never written.
+    pub managed: bool = false
+    /// Said once on stderr by a command that loads settings, such as an
+    /// older notify file that is ignored.
+    pub warnings: Vec<str> = []
+    /// The schema the file was loaded with.
+    pub schema: Schema
+    values: Map<str, Value> = Map.new()
+    legacy: Map<str, LegacyValue> = Map.new()
+    src: Vec<u8> = []
+    pending: LegacyFiles = LegacyFiles {}
+}
+
+/// A file with nothing in it, of schema s.
+fn empty_file(s: Schema) -> File {
+    File { schema: s.clone() }
+}
+
+/// A value the file gives a setting, and where it came from.
+@derive(Eq, std.Show)
+pub struct Found {
+    /// The value.
+    pub value: Value
+    /// Where it came from: the file or an older file.
+    pub source: Source
+}
+
+/// Reads home's config file with the default schema, checking its owner
+/// and mode, and the older files not yet moved into it. It writes nothing.
+/// A home of "" has no file. Its Error names the file.
+pub fn load(home: str) -> File needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    load_with(home, schema())?
+}
+
+/// load with the schema s, as a test that registers flags does.
+pub fn load_with(home: str, s: Schema) -> File needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let f = File { home: home.clone(), schema: s.clone() }
+    if home.is_empty() {
+        return f
+    }
+    f.path = path_of(home)
+    let l = locate(home, f.path)?
+    f.resolved = l.resolved.clone()
+    f.shown = l.shown.clone()
+    f.exists = l.exists
+    if l.exists {
+        f.src = read_checked(mut l)?
+        f.managed = l.managed
+        let (values, warnings) = decode(s, f.shown, f.src)?
+        f.values = values
+        for w in warnings {
+            f.warnings.push(w.clone())
+        }
+    }
+    f.read_legacy()
+    f
+}
+
+/// Reads the file l found, checking the file it opened, so the file cannot
+/// be swapped between the check and the read. It opens it non-blocking, so
+/// a FIFO in its place fails the check rather than hang.
+fn read_checked(mut l: Located) -> Vec<u8> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let opened = try std.sys.Fs.open_os(std.path.OsPath.from_str(l.resolved), std.sys.OpenHow.ReadNonBlock)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail Error { path: l.shown.clone(), problem: "cannot be read: open ${l.resolved}: ${kind_reason(e.kind)}" },
+    }
+    let checked = try fd_check(mut l, fd)
+    if checked is .Err(e) {
+        std.os.close_quiet(move fd)
+        fail e
+    }
+    let read = read_bounded(fd.borrow(), CONFIG_LIMIT)
+    std.os.close_quiet(move fd)
+    match read {
+        .Data(data) => data,
+        .Failed(e) => fail Error { path: l.shown.clone(), problem: "cannot be read: read ${l.resolved}: ${errno_reason(e)}" },
+        .TooLarge => fail Error { path: l.shown.clone(), problem: "cannot be read: it is larger than $CONFIG_LIMIT bytes, more than a config file holds" },
+    }
+}
+
+/// The most of the config file read. Go reads any size; a file that grows
+/// without end while it is read stops here, and counts as unreadable.
+priv const CONFIG_LIMIT: u64 = 16_777_216
+
+/// What reading an open file to its end gives.
+enum Bounded {
+    Data(Vec<u8>),
+    Failed(std.os.Errno),
+    /// More than the limit: the file is not read further.
+    TooLarge,
+}
+
+/// Reads fd to its end, or until it holds more than limit bytes.
+fn read_bounded(fd: std.os.BorrowedFd, limit: u64) -> Bounded needs { std.os.Libc } {
+    let data: Vec<u8> = []
+    loop {
+        let got = try Vec.read_from_borrowed_fd(mut data, fd, 65536)
+        match got {
+            .Ok(n) => if n == 0 { return .Data(data) },
+            .Err(e) => return .Failed(e),
+        }
+        if data.len() > limit {
+            return .TooLarge
+        }
+    }
+}
+
+/// Checks the file fd holds open, as Go's readChecked checks fh.Stat().
+priv fn fd_check(mut l: Located, fd: std.os.Fd) needs { std.os.Libc } fails { Error } {
+    let st = try fd.fstat()
+    match st {
+        .Ok(s) => l.check(info_of(s))?,
+        .Err(e) => fail Error { path: l.shown.clone(), problem: "cannot be read: stat ${l.resolved}: ${errno_reason(e)}" },
+    }
+}
+
+/// The entries of a TOML table, sorted by key, as Go walks a map's keys. A
+/// table's keys are unique, so the order is the one Go's sort gives.
+priv fn sorted_entries(entries: [toml.Entry]) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..entries.len() {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => entries[a].key.cmp(entries[b].key) }
+    order
+}
+
+/// What is wrong with a file that starts with a UTF-8 byte order mark,
+/// which Go's reader skips and Blood's toml refuses.
+const BOM_PROBLEM: str = "the file starts with a byte order mark, which looprail does not read; save it as UTF-8 without one"
+
+/// Reads src against the schema: an unknown table or key, or a value of
+/// the wrong type, is an error at its line and column. A retired flag is
+/// left out, with a warning that says how to remove it. The TOML is 1.1,
+/// which Go's BurntSushi v1.6 reads: 1.0 alone would refuse files Go reads.
+fn decode(s: Schema, shown: str, src: [u8]) -> (Map<str, Value>, Vec<str>) fails { Error } {
+    if src.len >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
+        fail Error { path: shown.clone(), line: 1, col: 1, problem: BOM_PROBLEM }
+    }
+    let parsed = try toml.parse_bytes_with(src, .V1_1)
+    let raw = match parsed {
+        .Ok(v) => v,
+        .Err(e) => fail Error { path: shown.clone(), line: e.line.to_i64(), col: e.col.to_i64(), problem: e.msg.clone() },
+    }
+    let values = Map.new<str, Value>()
+    let warnings: Vec<str> = []
+    let .Table { entries } = raw else { return (values, warnings) }
+    let file = Decoded { text: std.text.from_utf8_lossy(src), shown: shown.clone() }
+    let secs = s.sections()
+    for i in sorted_entries(entries) {
+        let section = entries[i].key.clone()
+        if !secs.contains(section) {
+            let problem = "[$section] is not a table of the config file; its tables are ${std.text.join(secs, ", ")}"
+            let lower = std.text.lower(section)
+            for sec in secs {
+                if distance(lower, sec) <= 2 {
+                    problem = "[$section] is not a table of the config file; did you mean [$sec]?"
+                    break
+                }
+            }
+            fail at(file, section, "", problem)
+        }
+        let .Table { entries: fields } = entries[i].value else {
+            fail at(file, section, "", "$section is a table, [$section], not ${toml_type(entries[i].value)}")
+        }
+        for j in sorted_entries(fields) {
+            let field = fields[j].key.clone()
+            let name = "$section.$field"
+            let found = s.lookup(name)
+            if found.is_none() {
+                if s.retired(name) is .Some(line) {
+                    warnings.push(line)
+                    continue
+                }
+                fail at(file, section, field, s.unknown_key(name).text())
+            }
+            let k = found ?? plain_key("", .Bool, "", "")
+            let checked = try k.check_raw(fields[j].value)
+            match checked {
+                .Ok(v) => values.insert(name, v),
+                .Err(e) => fail at(file, section, field, e.text()),
+            }
+        }
+    }
+    (values, warnings)
+}
+
+/// The file decode reads: its text, and its path as a person reads it.
+struct Decoded {
+    text: str
+    shown: str
+}
+
+/// The error problem at the table section, or its key field, of the file.
+priv fn at(file: Decoded, section: str, field: str, problem: str) -> Error {
+    let (line, col) = position(file.text, section, field)
+    Error { path: file.shown.clone(), line, col, problem: problem.clone() }
+}
+
+/// The bytes of s at the start that are spaces and tabs.
+priv fn indent_len(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t') {
+        i += 1
+    }
+    i
+}
+
+/// Whether the byte b is one of the bytes of set.
+priv fn in_set(set: str, b: u8) -> bool {
+    let i: u64 = 0
+    while i < set.len() {
+        if set.byte(i) == b {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// s with the bytes of set cut from both ends, as Go's strings.Trim with an
+/// ASCII set. It compares bytes and never slices inside a character: an
+/// ASCII byte is never part of a longer one.
+priv fn trim_set(s: str, set: str) -> str {
+    let start: u64 = 0
+    let end = s.len()
+    while start < end && in_set(set, s.byte(start)) {
+        start += 1
+    }
+    while end > start && in_set(set, s.byte(end - 1)) {
+        end -= 1
+    }
+    s[start..end].clone()
+}
+
+/// The line and column of a table's header, or of a key, in src; 0, 0 when
+/// it is not found.
+fn position(src: str, section: str, field: str) -> (i64, i64) {
+    let current = ""
+    let lines = src.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        let trimmed = looprail.gostd.trim_space(line)
+        let indent = indent_len(line).to_i64()
+        if trimmed.is_empty() || trimmed.byte(0) == '#' {
+            continue
+        }
+        if trimmed.byte(0) == '[' {
+            let head = trimmed.clone()
+            if (try trimmed.find("#")) is .Ok(h) {
+                head = trimmed[..h].clone()
+            }
+            current = unquote(trim_set(looprail.gostd.trim_space(head), "[] \t"))
+            if field.is_empty() && current == section {
+                return (i.to_i64() + 1, indent + 1)
+            }
+            continue
+        }
+        let found = try trimmed.find("=")
+        let .Ok(eq) = found else { continue }
+        let full = unquote(looprail.gostd.trim_space(trimmed[..eq].clone()))
+        if !current.is_empty() {
+            full = "$current.$full"
+        }
+        let whole = "$section.$field"
+        if full == whole || (field.is_empty() && full.starts_with("$section.")) || (full == section && field.is_empty()) {
+            return (i.to_i64() + 1, indent + 1)
+        }
+    }
+    (0, 0)
+}
+
+/// A dotted key with each part's spaces and quotes cut.
+priv fn unquote(s: str) -> str {
+    let parts: Vec<str> = []
+    for p in s.split(".") {
+        parts.push(trim_set(looprail.gostd.trim_space(p), "\"'"))
+    }
+    std.text.join(parts, ".")
+}
+
+/// The file's own value of name, and where it came from: the file, or an
+/// older file not yet moved into it. A key of the file wins over the older
+/// file, but an older telemetry off beats telemetry.enabled = true.
+pub fn File.value(f: File, name: str) -> Option<Found> {
+    let in_file = f.values.lookup(name)
+    let in_legacy = f.legacy.lookup(name)
+    if in_legacy is .Some(l) {
+        if name == "telemetry.enabled" && l.value == Value.Bool(false) && in_file != .Some(Value.Bool(false)) {
+            return .Some(Found { value: Value.Bool(false), source: Source { kind: .Legacy, name: l.path.clone() } })
+        }
+    }
+    if in_file is .Some(v) {
+        return .Some(Found { value: v, source: Source { kind: .File } })
+    }
+    if in_legacy is .Some(l) {
+        return .Some(Found { value: l.value.clone(), source: Source { kind: .Legacy, name: l.path.clone() } })
+    }
+    .None
+}
+
+/// The file's boolean name, when it has one.
+pub fn File.bool(f: File, name: str) -> Option<bool> {
+    let .Some(found) = f.value(name) else { return .None }
+    match found.value {
+        .Bool(b) => .Some(b),
+        _ => .None,
+    }
+}
+
+/// The file's string name, when it has one.
+pub fn File.string(f: File, name: str) -> Option<str> {
+    let .Some(found) = f.value(name) else { return .None }
+    match found.value {
+        .Str(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+/// The notifier's settings the file holds.
+pub fn File.notify(f: File) -> looprail.notify.File {
+    let n = looprail.notify.File {}
+    if f.bool("notify.enabled") is .Some(on) {
+        n.enabled = .Some(on)
+    }
+    if f.string("notify.events") is .Some(events) {
+        n.events = .Some(events)
+    }
+    n.detail = f.bool("notify.detail") ?? false
+    n.command = f.string("notify.command") ?? ""
+    n
+}
+
+/// The global caps the file sets, by kind.
+pub fn File.kind_limits(f: File) -> Map<str, i64> {
+    let out = Map.new<str, i64>()
+    for k in f.schema.keys {
+        if k.section() != "global_limits" {
+            continue
+        }
+        if f.value(k.name) is .Some(found) {
+            if found.value is .Int(n) {
+                out.insert(k.field(), n)
+            }
+        }
+    }
+    out
+}
+
+/// The runs folder the file names, with ~ for the home, or "".
+pub fn File.run_dir(f: File) -> str {
+    let .Some(dir) = f.string("run.dir") else { return "" }
+    expand_home(f.home, dir)
+}
+
+/// path with a leading ~ made home.
+pub fn expand_home(home: str, path: str) -> str {
+    if home.is_empty() {
+        return path.clone()
+    }
+    if path == "~" {
+        return home.clone()
+    }
+    if path.starts_with("~/") {
+        return std.path.normalize("$home/${path[2..]}")
+    }
+    path.clone()
+}
+
+/// The runs folder home's config file names, or "" when it names none or
+/// cannot be read: a command that loads settings stops on a bad file on
+/// its own.
+pub fn run_dir(home: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let loaded = try load(home)
+    match loaded {
+        .Ok(f) => f.run_dir(),
+        .Err(_) => "",
+    }
+}
+
+/// Whether the config file itself sets name.
+pub fn File.has_key(f: File, name: str) -> bool {
+    f.values.contains(name)
+}
+
+/// The file's text, as it was loaded.
+pub fn File.text(f: File) -> Vec<u8> {
+    f.src.clone()
+}
+
+/// The page web.first_page names in home's config file, with
+/// LOOPRAIL_WEB_FIRST_PAGE in env over it: FIRST_PAGE_SIMPLE, the default,
+/// or FIRST_PAGE_EXPERT. A file that does not load, or a value that is
+/// neither, is an error that says so.
+pub fn first_page(home: str, env: Environment) -> str needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let f = load(home)?
+    let .Some(k) = f.schema.lookup("web.first_page") else { return FIRST_PAGE_SIMPLE }
+    let s = f.setting(k, env)
+    let .Some(Value.Str(v)) = s.value else { return FIRST_PAGE_SIMPLE }
+    let checked = try k.check(Value.Str(v.clone()))
+    if checked is .Err(e) {
+        if s.source.kind == SourceKind.Env {
+            fail plain("$ENV_FIRST_PAGE=$v: ${e.text()}")
+        }
+        fail e
+    }
+    v
+}

@@ -1,0 +1,289 @@
+namespace looprail.run.kinds
+
+/// The file a shell step's commands write their outputs to, as KEY=value
+/// lines or one JSON object.
+pub const OUTPUTS_ENV: str = "LOOPRAIL_OUTPUTS"
+
+/// The run folder.
+pub const CURRENT_RUN_DIR_ENV: str = "LOOPRAIL_CURRENT_RUN_DIR"
+
+/// The file holding the run's state as one JSON object, and the file a
+/// shell step's commands write their changes of it to, as KEY=value and
+/// KEY+=value lines. A file with no [state] gets both, empty. A shell-gate
+/// gets no STATE_UPDATES_ENV, not even one looprail inherited from a step
+/// of another run.
+pub const STATE_ENV: str = "LOOPRAIL_STATE"
+pub const STATE_UPDATES_ENV: str = "LOOPRAIL_STATE_UPDATES"
+
+/// The longest line a tool pipe or a step's output file may hold, Go's
+/// maxPipeLine.
+pub const MAX_PIPE_LINE: u64 = 16_777_216
+
+/// The lines of data as Go's bufio.Scanner with a buffer of MAX_PIPE_LINE
+/// reads them: split at each newline, a carriage return before it cut, the
+/// last line kept when no newline ends it. A line too long for the buffer
+/// stops it, with Go's error, after the lines before it.
+pub struct Scanned {
+    /// The lines, as Go's string of each reads.
+    pub lines: Vec<str> = []
+    /// Go's error, "" for none.
+    pub err: str = ""
+}
+
+/// data split as Scanned says.
+pub fn scan_lines(data: [u8]) -> Scanned {
+    let out = Scanned {}
+    let start: u64 = 0
+    while start < data.len() {
+        let end = std.bytes.find_byte(data, start, data.len(), '\n')
+        if end - start >= MAX_PIPE_LINE {
+            out.err = "bufio.Scanner: token too long"
+            return out
+        }
+        let cut = end
+        if end < data.len() && cut > start && data[cut - 1] == '\r' { cut -= 1 }
+        if end == data.len() && cut > start && data[cut - 1] == '\r' { cut -= 1 }
+        out.lines.push(looprail.gostd.go_text(data[start..cut]))
+        start = end + 1
+    }
+    out
+}
+
+/// The outputs file at path checked against decls, Go's readOutputs: .None
+/// when nothing is declared and nothing written.
+pub fn read_outputs(path: str, decls: Map<str, looprail.spec.Declaration>) -> Option<Map<str, looprail.spec.schema.Value>> needs { std.sys.Fs } fails { Error } {
+    let read = try std.sys.Fs.read(path)
+    let data = match read {
+        .Ok(d) => d,
+        .Err(e) => fail Error { text: read_file_text(path, e) },
+    }
+    let parsed = try parse_outputs(data.view_of(), decls)
+    let values = match parsed {
+        .Ok(v) => v,
+        .Err(e) => fail Error { text: "$OUTPUTS_ENV: ${e.text}" },
+    }
+    if decls.len() == 0 && values.len() == 0 { return .None }
+    let checked = try looprail.spec.check_outputs(decls, values)
+    match checked {
+        .Ok(out) => .Some(out),
+        .Err(e) => fail Error { text: e.text.clone() },
+    }
+}
+
+/// What an outputs file holds, Go's parseOutputs: one JSON object, when
+/// it starts with {, else KEY=value lines, each read by its declaration's
+/// schema, white lines passed over.
+pub fn parse_outputs(data: [u8], decls: Map<str, looprail.spec.Declaration>) -> Map<str, looprail.spec.schema.Value> fails { Error } {
+    if trimmed_starts_with_brace(data) {
+        let decoded = try decode_first(data)
+        let (v, _) = match decoded {
+            .Ok(d) => d,
+            .Err(e) => fail Error { text: "not a JSON object: ${e.text}" },
+        }
+        let .Object(m) = v else { fail Error { text: "not a JSON object: the value is no object" } }
+        return m
+    }
+    let values = Map.new<str, looprail.spec.schema.Value>()
+    let sc = scan_lines(data)
+    let n: u64 = 0
+    for line in sc.lines {
+        n += 1
+        if looprail.gostd.trim_space(line).is_empty() { continue }
+        let at = try line.find("=")
+        let .Ok(eq) = at else { fail Error { text: "line $n is not KEY=value" } }
+        let key = line[0..eq].clone()
+        let value = line[eq + 1..].clone()
+        let .Some(d) = decls.lookup(key) else { fail Error { text: "output $key is not declared" } }
+        let read = try looprail.spec.decl_schema(d).from_text(value)
+        match read {
+            .Ok(v) => values.insert(key.clone(), v),
+            .Err(e) => fail Error { text: "output $key: ${e.text()}" },
+        }
+    }
+    if !sc.err.is_empty() { fail Error { text: sc.err.clone() } }
+    values
+}
+
+/// Whether data, its white space trimmed as Go's bytes.TrimSpace trims it,
+/// starts with {.
+priv fn trimmed_starts_with_brace(data: [u8]) -> bool {
+    let i: u64 = 0
+    while i < data.len() {
+        let r = looprail.gostd.decode_rune(data, i)
+        if r.c == '{' { return true }
+        if r.len == 1 && r.c == 0xFFFD { return false }
+        if !std.text.is_whitespace(std.text.Char(r.c)) { return false }
+        i += r.len
+    }
+    false
+}
+
+/// What Go's os package says of a failed op on path.
+pub fn io_text(op: str, path: str, e: std.sys.IoError) -> str {
+    "$op $path: ${lower_first(e.kind.message())}"
+}
+
+/// Why Go's os.ReadFile of path failed with e: its open, or, for a
+/// folder, which opens, its read.
+pub fn read_file_text(path: str, e: std.sys.IoError) -> str {
+    io_text(if e.kind is .IsDir { "read" } else { "open" }, path, e)
+}
+
+/// s with its first letter in lower case, as Go's texts of the C library's
+/// errors are.
+pub fn lower_first(s: str) -> str {
+    if s.is_empty() || s.byte(0) < 'A' || s.byte(0) > 'Z' { return s.clone() }
+    "${std.text.lower(s[0..1])}${s[1..]}"
+}
+
+/// The state as the unit sees it, as its state file holds it, Go's
+/// writeStateFile: one JSON object, its names sorted, and a newline, or
+/// nothing for a file that declares no state.
+pub fn state_text(st: looprail.run.engine.State, f: looprail.spec.File) -> str {
+    if st.declared(f).is_empty() { return "" }
+    "${looprail.run.engine.state_json(st.all())}\n"
+}
+
+/// Writes the state as the unit sees it into path, Go's writeStateFile.
+pub fn write_state_file(st: looprail.run.engine.State, f: looprail.spec.File, path: str) needs { std.os.Libc } fails { Error } {
+    write_file(path, std.bytes.of_str(state_text(st, f)).view_of())?
+}
+
+/// Writes data into the file at path, through a symlink, keeping a mode it
+/// has and making it 0644, as Go's os.WriteFile does.
+pub fn write_file(path: str, data: [u8]) needs { std.os.Libc } fails { Error } {
+    let opened = try std.os.Libc.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 420u32)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail Error { text: "open $path: ${lower_first(e.message())}" },
+    }
+    let ok = write_all(fd, data)
+    std.os.close_quiet(std.os.from_raw(fd))
+    if !ok { fail Error { text: "write $path: input/output error" } }
+}
+
+/// Writes all of data to the descriptor raw, and says whether it did.
+pub fn write_all(raw: i32, data: [u8]) -> bool needs { std.os.Libc } {
+    let at: u64 = 0
+    while at < data.len() {
+        let wrote = try std.os.Libc.write(raw, data[at..data.len()])
+        match wrote {
+            .Ok(n) => {
+                if n <= 0 { return false }
+                at += n.to_u64()
+            },
+            .Err(e) => if e.code != std.os.EINTR { return false },
+        }
+    }
+    true
+}
+
+/// The unit's state file and, when its step may change the state, its
+/// empty updates file, both written, and their absolute paths, Go's
+/// stateFiles: "" for no updates file.
+pub fn state_files(t: looprail.run.engine.Task, u: looprail.run.engine.Unit, changes: bool) -> (str, str) needs { std.os.Libc, std.sys.Fs, std.sys.Env } fails { Error } {
+    let state = abs(looprail.gostd.join(t.dir, "state.json"))?
+    write_state_file(t.state, u.file, state)?
+    if !changes { return (state, "") }
+    let updates = abs(looprail.gostd.join(t.dir, "state-updates"))?
+    write_file(updates, [])?
+    (state, updates)
+}
+
+/// What the updates file said: the ops it holds, the line of each, and why
+/// a line did not read, "" for none, Go's readUpdates.
+pub struct Updates {
+    /// The ops, in order.
+    pub ops: Vec<looprail.run.engine.StateOp> = []
+    /// The line each op is on.
+    pub lines: Vec<u64> = []
+    /// Why the line after the last op did not read.
+    pub bad: str = ""
+}
+
+/// Reads the KEY=value and KEY+=value lines of the updates file as ops on
+/// the state of f, with the line of each, then empties it, Go's
+/// readUpdates. A line that does not read stops there, with the ops before
+/// it and the error naming its line. A file of white space alone is left
+/// as it is.
+pub fn read_updates(f: looprail.spec.File, updates: str) -> Updates needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let read = try std.sys.Fs.read(updates)
+    let data = match read {
+        .Ok(d) => d,
+        .Err(e) => fail Error { text: read_file_text(updates, e) },
+    }
+    if is_blank(data.view_of()) { return Updates {} }
+    write_file(updates, [])?
+    let out = Updates {}
+    let sc = scan_lines(data.view_of())
+    let n: u64 = 0
+    for line in sc.lines {
+        n += 1
+        if looprail.gostd.trim_space(line).is_empty() { continue }
+        let op = try read_update(f, line)
+        match op {
+            .Ok(o) => {
+                out.ops.push(o)
+                out.lines.push(n)
+            },
+            .Err(e) => {
+                out.bad = "line $n: ${e.text}"
+                return out
+            },
+        }
+    }
+    out.bad = sc.err.clone()
+    out
+}
+
+/// Whether data is white space alone, as Go's bytes.TrimSpace leaves it
+/// empty.
+priv fn is_blank(data: [u8]) -> bool {
+    let i: u64 = 0
+    while i < data.len() {
+        let r = looprail.gostd.decode_rune(data, i)
+        if r.len == 1 && r.c == 0xFFFD { return false }
+        if !std.text.is_whitespace(std.text.Char(r.c)) { return false }
+        i += r.len
+    }
+    true
+}
+
+/// One KEY=value or KEY+=value line as an op, Go's readUpdate. An entry
+/// appended to a list is JSON; any other value is read by the schema's text
+/// rule, as in OUTPUTS_ENV. An entry f does not declare is set to the text,
+/// which the state's check refuses.
+pub fn read_update(f: looprail.spec.File, line: str) -> looprail.run.engine.StateOp fails { Error } {
+    let at = try line.find("=")
+    let .Ok(eq) = at else { fail Error { text: "${looprail.gostd.quote(line)} is not KEY=value or KEY+=value" } }
+    let key = line[0..eq].clone()
+    let value = line[eq + 1..].clone()
+    let add = key.ends_with("+")
+    let name = if add { key[0..key.len() - 1].clone() } else { key.clone() }
+    let .Some(d) = f.state_decl(name) else {
+        return looprail.run.engine.set_op(name, .Str(value))
+    }
+    if add {
+        let entry = try decode_json(value)
+        return match entry {
+            .Ok(v) => looprail.run.engine.append_op(name, [v]),
+            .Err(e) => fail Error { text: "state $name: an appended entry is written as JSON: ${e.text}" },
+        }
+    }
+    let read = try looprail.spec.decl_schema(d).from_text(value)
+    match read {
+        .Ok(v) => looprail.run.engine.set_op(name, v),
+        .Err(e) => fail Error { text: "state $name: ${e.text()}" },
+    }
+}
+
+/// text as one JSON value, its numbers made Ints and Floats, Go's
+/// decodeJSON: the first value of the text, failing when another follows.
+pub fn decode_json(text: str) -> looprail.spec.schema.Value fails { JsonError } {
+    let b = std.bytes.of_str(text)
+    let (v, end) = decode_first(b.view_of())?
+    if json_more(b.view_of(), end) {
+        fail JsonError { text: "${looprail.gostd.quote(text)} holds more than one JSON value" }
+    }
+    looprail.spec.schema.numbers(v)
+}

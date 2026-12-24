@@ -1,0 +1,17 @@
+/// The fake ACP agent of looprail.agent.acptest, as a binary: its
+/// arguments are the marker and the flags acptest.command gives.
+namespace looprail.agent.acptest.fake
+
+/// Serves the fake on stdin and stdout.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let args = std.os.args()
+        let rest: Vec<str> = []
+        for i in 0..args.len() {
+            if i > 0 || args[i] != looprail.agent.acptest.MARKER {
+                rest.push(args[i].clone())
+            }
+        }
+        looprail.agent.acptest.serve(rest)
+    }
+}

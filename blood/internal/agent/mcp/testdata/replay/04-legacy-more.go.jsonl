@@ -1,0 +1,23 @@
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"resources":{"listChanged":true,"subscribe":true},"tools":{"listChanged":true}},"instructions":"probe instructions","protocolVersion":"2025-11-25","serverInfo":{"name":"probe","version":"1.0.0"}}}
+{"jsonrpc":"2.0","id":9,"result":{"ttlMs":0,"cacheScope":"public","nextCursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGZhaWwA","tools":[{"description":"echoes its arguments","inputSchema":{"type":"object"},"name":"echo"},{"annotations":{"idempotentHint":false,"readOnlyHint":true},"inputSchema":{"type":"object"},"name":"fail","title":"Fail"}]}}
+{"jsonrpc":"2.0","id":10,"result":{"ttlMs":0,"cacheScope":"public","tools":[]}}
+{"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"missing or invalid _meta field \"io.modelcontextprotocol/clientCapabilities\""}}
+{"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"missing or invalid _meta field \"io.modelcontextprotocol/clientCapabilities\""}}
+{"jsonrpc":"2.0","id":13,"result":{"ttlMs":0,"cacheScope":"public","nextCursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20A","tools":[{"description":"adds","inputSchema":{"type":"object","properties":{"a":{"type":"integer","description":"the first"},"b":{"type":"integer","description":"the second"}},"required":["a","b"],"additionalProperties":false},"name":"add","outputSchema":{"type":"object","properties":{"sum":{"type":"integer"}},"required":["sum"],"additionalProperties":false}},{"inputSchema":{"type":"object"},"name":"boom"}]}}
+{"jsonrpc":"2.0","id":14,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":15,"result":{}}
+{"jsonrpc":"2.0","method":"notifications/message","params":{"data":{"n":1},"level":"info","logger":"probe"}}
+{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"bad","level":"error"}}
+{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":3,"progress":1}}
+{"jsonrpc":"2.0","id":16,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":17,"result":{}}
+{"jsonrpc":"2.0","method":"notifications/message","params":{"data":{"n":1},"level":"info","logger":"probe"}}
+{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"bad","level":"error"}}
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"probe://a"}}
+{"jsonrpc":"2.0","id":18,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":19,"result":{}}
+{"jsonrpc":"2.0","method":"notifications/message","params":{"data":{"n":1},"level":"info","logger":"probe"}}
+{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"bad","level":"error"}}
+{"jsonrpc":"2.0","id":20,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":21,"result":{"content":[]}}
+{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}

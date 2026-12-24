@@ -1,0 +1,140 @@
+namespace looprail.askhuman
+
+/// A client's reply to a question.
+pub struct Answer {
+    /// A choice from the legacy view.
+    pub action: str = ""
+    /// Free text, including a legacy client's answer.
+    pub text: str = ""
+    /// A typed answer from a client that knows the question kinds.
+    pub values: looprail.spec.schema.Value = .Null
+}
+
+fn blank_text(v: looprail.spec.schema.Value) -> bool {
+    if v is .Str(s) { return looprail.gostd.trim_space(s) == "" }
+    false
+}
+
+fn blank_form(values: Map<str, looprail.spec.schema.Value>) -> bool {
+    for key in values.keys_view() {
+        if !blank_text(values.get(key) ?? .Null) { return false }
+    }
+    true
+}
+
+fn first_text(a: str, b: str) -> str {
+    if looprail.gostd.trim_space(a) != "" { return a.clone() }
+    if looprail.gostd.trim_space(b) != "" { return b.clone() }
+    ""
+}
+
+/// Returns the answer in the shape of the question. Blank text and a form
+/// with only blank fields take the whole default. An empty list picks none.
+/// A field problem carries the field name.
+pub fn Request.value(r: Request, a: Answer) -> looprail.spec.schema.Value fails { Error } {
+    let empty = looprail.gostd.trim_space(a.action) == "" && looprail.gostd.trim_space(a.text) == "" && (a.values is .Null || blank_text(a.values))
+    if empty && r.default is .Null { fail .Message("the answer is empty") }
+    let form = r.form()?
+    if empty { return r.shape(form, r.default)? }
+    let v = a.values.clone()
+    match r.effective_kind() {
+        "text" => {
+            let text = first_text(a.text, a.action)
+            if text != "" { v = .Str(text) }
+        }
+        "confirm" | "choice" => {
+            if v is .Null { v = .Str(first_text(a.action, a.text)) }
+        }
+        "multi_choice" => {
+            if v is .Null {
+                let .Some(list) = split_list(first_text(a.text, a.action), TYPE_STRING) else {
+                    fail .Message("answer with option ids separated by commas, or a JSON list of them")
+                }
+                v = list.clone()
+            }
+        }
+        "form" => {
+            if v is .Null {
+                v = decode_json(a.text) ?? .Null
+                if !(v is .Object(_)) { fail .Message("answer a form with a JSON object of its fields") }
+            }
+            if v is .Object(obj) {
+                if !(r.default is .Null) && blank_form(obj) { return r.shape(form, r.default)? }
+            }
+        }
+        _ => fail bad_kind(r.kind),
+    }
+    r.shape(form, v)?
+}
+
+fn Request.shape(r: Request, form: Option<Form>, v: looprail.spec.schema.Value) -> looprail.spec.schema.Value fails { Error } {
+    match r.effective_kind() {
+        "text" => {
+            if v is .Str(_) { return v.clone() }
+            fail .Message("a text answer is a string")
+        }
+        "confirm" => {
+            if v is .Bool(_) { return v.clone() }
+            if v is .Str(s) {
+                if yes_no(s) is .Some(b) { return .Bool(b) }
+            }
+            fail .Message("${json_text(v)} is not yes or no")
+        }
+        "choice" => .Str(r.selection(v, "one of")?),
+        "multi_choice" => {
+            let .List(list) = v else { fail .Message("${json_text(v)} is not a list of option ids") }
+            let ids: Vec<looprail.spec.schema.Value> = []
+            let seen = Set.new<str>()
+            for x in list {
+                let id = r.selection(x, "from")?
+                if !seen.insert(id.clone()) { fail .Message("option ${looprail.gostd.quote(id)} is given twice") }
+                ids.push(.Str(id))
+            }
+            .List(ids)
+        }
+        "form" => {
+            let .Object(obj) = v else { fail .Message("${json_text(v)} is not an object of the form's fields") }
+            let .Some(f) = form else { fail .Message("a form question needs a schema") }
+            .Object(f.value(obj)?)
+        }
+        _ => fail bad_kind(r.kind),
+    }
+}
+
+fn Request.selection(r: Request, v: looprail.spec.schema.Value, how: str) -> str fails { Error } {
+    let .Str(s) = v else { fail .Message("${json_text(v)} is not an option id") }
+    let id = looprail.gostd.trim_space(s)
+    for o in r.options {
+        if id == o.id { return id }
+    }
+    fail .Message("${looprail.gostd.quote(id)} is not an option; answer $how ${std.text.join(r.option_ids(), ", ")}")
+}
+
+/// The prompt and optional choices for a client that reads only ask and choices.
+pub fn Request.legacy(r: Request) -> (str, Option<Vec<str>>) {
+    let ask = r.prompt.clone()
+    let kind = r.effective_kind()
+    if kind == KIND_CONFIRM { return (ask, .Some(["yes", "no"])) }
+    if kind == KIND_CHOICE || kind == KIND_MULTI_CHOICE {
+        ask.push(if kind == KIND_CHOICE { "\n\nAnswer with one option's id.\n" } else { "\n\nAnswer with the ids of the options you pick, separated by commas.\n" })
+        for o in r.options {
+            ask.push("\n- `${o.id}`")
+            if o.label != "" { ask.push(": ${o.label}") }
+            if o.description != "" { ask.push(" (${o.description})") }
+        }
+        if kind == KIND_CHOICE { return (ask, .Some(r.option_ids())) }
+    }
+    if kind == KIND_FORM {
+        if (try parse_form(r.schema)) is .Ok(form) {
+            ask.push("\n\nAnswer with a JSON object of these fields:\n")
+            for f in form.fields {
+                ask.push("\n- `${f.name}` (${f.r#type}")
+                if !f.r#enum.is_empty() { ask.push(", one of ${std.text.join(f.r#enum, ", ")}") }
+                if f.required { ask.push(", required") }
+                ask.push(")")
+                if f.title != "" { ask.push(": ${f.title}") }
+            }
+        }
+    }
+    (ask, .None)
+}

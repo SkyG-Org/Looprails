@@ -1,0 +1,575 @@
+namespace looprail.spec.migrate
+
+// Go's v1.0.0.go: the migrator from 0.10.0 to 1.0.0.
+
+/// The migrator to 1.0.0.
+pub fn v1_0_0() -> Migrator {
+    Migrator {
+        from: "0.10.0",
+        to: "1.0.0",
+        fixes: [
+            spec_version_fix("1.0.0"),
+            Fix { id: "schema-from-type", auto: true, find: .TypedDecls, apply: .SchemaFromType },
+            Fix { id: "items-to-object", auto: true, find: .ItemDecls, apply: .ItemsToObject },
+            Fix { id: "state-default", auto: false, find: .StateWithoutDefault },
+            Fix { id: "shell-boolean", auto: false, find: .ShellBooleans },
+            Fix { id: "agent-named", auto: true, find: .InlineAgents, apply: .NameAgent },
+            Fix { id: "llm-removed-provider", auto: false, find: .RemovedProviders },
+            Fix { id: "command-endpoint", auto: true, find: .CommandEndpoints, apply: .RemoveEndpoint },
+        ],
+    }
+}
+
+/// The id of the fix every migrator starts with, which sets
+/// spec_version_key.
+pub const SPEC_VERSION_FIX: str = "spec-version"
+
+/// [metadata].spec_version.
+pub fn spec_version_key() -> Key {
+    key(["metadata", "spec_version"])
+}
+
+fn spec_version_note(from: str, to: str) -> str {
+    "spec_version ${looprail.gostd.quote(from)} is now ${looprail.gostd.quote(to)}"
+}
+
+/// The fix that sets [metadata].spec_version to to.
+pub fn spec_version_fix(to: str) -> Fix {
+    Fix { id: SPEC_VERSION_FIX, auto: true, find: .SpecVersion { to: to.clone() }, apply: .SpecVersion { to: to.clone() } }
+}
+
+fn spec_version_places(d: Doc, to: str) -> Vec<Place> {
+    let k = spec_version_key()
+    if (d.get_string(k) ?? "") == to {
+        return []
+    }
+    [Place { key: k.clone(), line: d.line(k) }]
+}
+
+fn set_spec_version(mut d: Doc, p: Place, to: str) -> str {
+    let from = d.get_string(p.key) ?? ""
+    let _ = (try d.set(p.key, text(to))).is_ok()
+    spec_version_note(from, to)
+}
+
+/// The declarations of d in file order: each entry of [inputs.static], each
+/// output of each step, and each [state] entry.
+fn declarations(d: Doc) -> Vec<Key> {
+    let out: Vec<Key> = []
+    let statics = key(["inputs", "static"])
+    for name in d.keys(statics) {
+        out.push(statics.add(name))
+    }
+    for s in steps(d) {
+        for name in d.keys(s.add("outputs")) {
+            out.push(s.add("outputs").add(name))
+        }
+    }
+    for name in d.keys(key(["state"])) {
+        out.push(key(["state", name.clone()]))
+    }
+    out
+}
+
+/// The key of each step of d, as step.code[0], in file order.
+fn steps(d: Doc) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for name in d.keys(key(["step"])) {
+        let s = key(["step", name.clone()])
+        for i in 0..d.len(s) {
+            out.push(s.at(i))
+        }
+    }
+    out
+}
+
+/// The JSON Schema type each 0.x type became.
+fn schema_type(t: str) -> Option<str> {
+    match t {
+        "string" => .Some("string"),
+        "enum" => .Some("string"),
+        "bool" => .Some("boolean"),
+        "int" => .Some("integer"),
+        "float" => .Some("number"),
+        "list" => .Some("array"),
+        _ => .None,
+    }
+}
+
+/// The 0.x bounds, each with the keyword it became.
+fn bounds() -> Vec<(str, str)> {
+    [("min_length", "minLength"), ("max_length", "maxLength"), ("min", "minimum"), ("max", "maximum")]
+}
+
+/// The schema the 0.x type, values and bounds of the declaration at k say,
+/// without items.
+fn old_schema(d: Doc, k: Key) -> Vec<KV> {
+    let typ = d.get_string(k.add("type")) ?? ""
+    let out: Vec<KV> = [KV { key: "type", value: text(schema_type(typ) ?? typ) }]
+    if d.get(k.add("values")) is .Some(v) {
+        out.push(KV { key: "enum", value: v })
+    }
+    for (old, keyword) in bounds() {
+        if d.get(k.add(old)) is .Some(v) {
+            out.push(KV { key: keyword.clone(), value: v })
+        }
+    }
+    out
+}
+
+fn typed_decls(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for k in declarations(d) {
+        if d.has(k.add("type")) && !d.has(k.add("schema")) {
+            let line = d.line(k.add("type"))
+            out.push(Place { key: k.clone(), line })
+        }
+    }
+    out
+}
+
+/// Writes schema where type was, so the declaration keeps its layout, and
+/// takes out the bounds it moved.
+fn schema_from_type(mut d: Doc, p: Place) -> str {
+    let typ = d.get_string(p.key.add("type")) ?? ""
+    let s: Value = .Table(old_schema(d, p.key))
+    let _ = (try d.rename(p.key.add("type"), "schema")).is_ok()
+    let _ = (try d.set(p.key.add("schema"), s)).is_ok()
+    let gone: Vec<str> = ["values"]
+    for (old, _) in bounds() {
+        gone.push(old.clone())
+    }
+    for old in gone {
+        if d.has(p.key.add(old)) {
+            let _ = (try d.remove(p.key.add(old))).is_ok()
+        }
+    }
+    let written = toml_text(s) ?? ""
+    "type ${looprail.gostd.quote(typ)} is now schema = $written"
+}
+
+fn item_decls(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for k in declarations(d) {
+        if d.has(k.add("items")) {
+            let line = d.line(k.add("items"))
+            out.push(Place { key: k.clone(), line })
+        }
+    }
+    out
+}
+
+fn items_to_object(mut d: Doc, p: Place) -> str {
+    let obj = object_schema(d, p.key.add("items"))
+    let _ = (try d.remove(p.key.add("items"))).is_ok()
+    let _ = (try d.set(p.key.add("schema").add("items"), obj)).is_ok()
+    "items is now schema.items, an object schema that requires every field items named"
+}
+
+/// The object schema of the 0.x items at k, its fields required in the
+/// order the file names them. Items nest as deep as the file does, at most
+/// as toml or std.json reads, so this recursion is bounded.
+fn object_schema(d: Doc, k: Key) -> Value {
+    let required: Vec<Value> = []
+    let props: Vec<KV> = []
+    for name in d.keys(k) {
+        required.push(text(name))
+        props.push(KV { key: name.clone(), value: field_schema(d, k.add(name)) })
+    }
+    // Go's required is a nil []any when items names no field, which TOML
+    // writes as [] and JSON as null.
+    let req: Value = if required.is_empty() { .NilList } else { list(move required) }
+    .Table([
+        KV { key: "type", value: text("object") },
+        KV { key: "required", value: req },
+        KV { key: "properties", value: .Table(props) },
+    ])
+}
+
+fn field_schema(d: Doc, k: Key) -> Value {
+    let s = old_schema(d, k)
+    if d.has(k.add("items")) {
+        s.push(KV { key: "items", value: object_schema(d, k.add("items")) })
+    }
+    if d.get(k.add("description")) is .Some(v) {
+        s.push(KV { key: "description", value: v })
+    }
+    .Table(s)
+}
+
+/// Each state entry with no default that cannot start from the empty value
+/// of its schema, which 1.0.0 requires a default of.
+fn state_without_default(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for name in d.keys(key(["state"])) {
+        let k = key(["state", name.clone()])
+        if d.has(k.add("default")) {
+            continue
+        }
+        let .Some(written) = d.get(k.add("schema")) else { continue }
+        let (parsed, problems) = looprail.spec.schema.parse(schema_value(written))
+        if !problems.is_empty() {
+            continue
+        }
+        let .Some(s) = parsed else { continue }
+        let .Some(empty) = s.empty() else {
+            out.push(Place { key: k.clone(), line: d.line(k), note: "state $name has no default, and its schema has no one empty value to start from: give it a default" })
+            continue
+        }
+        let checked = try s.check(empty)
+        if checked is .Err(e) {
+            out.push(Place { key: k.clone(), line: d.line(k), note: "state $name has no default, and the empty value of its schema fails it (${e.text()}): give it a default the schema takes" })
+        }
+    }
+    out
+}
+
+/// Each boolean output of a shell step, and each boolean state entry a
+/// shell step writes, by its state_update or in $$LOOPRAIL_STATE_UPDATES,
+/// where 1.0.0 takes only true or false.
+fn shell_booleans(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for s in steps(d) {
+        let kind = d.get_string(s.add("kind")) ?? ""
+        if kind != "shell" && kind != "shell-gate" {
+            continue
+        }
+        for name in d.keys(s.add("outputs")) {
+            let k = s.add("outputs").add(name)
+            if is_boolean(d, k) {
+                out.push(Place { key: k.clone(), line: d.line(k), note: "output $name of ${s.text()} is a boolean: write true or false to $$LOOPRAIL_OUTPUTS, not 1 or TRUE" })
+            }
+        }
+        if kind != "shell" {
+            continue
+        }
+        for name in shell_writes(d, s) {
+            let k = key(["state", name.clone()])
+            if is_boolean(d, k) {
+                out.push(Place { key: k.clone(), line: d.line(k), note: "${s.text()} writes state $name, a boolean: write true or false, not 1 or TRUE" })
+            }
+        }
+    }
+    out
+}
+
+/// The state entries the shell step s writes: those its state_update names,
+/// and those its run writes a line for to $$LOOPRAIL_STATE_UPDATES. A line
+/// whose name is computed, such as "$$K=true", may write any entry.
+fn shell_writes(d: Doc, s: Key) -> Vec<str> {
+    let run = ""
+    for i in 0..d.len(s.add("run")) {
+        run.push(d.get_string(s.add("run").at(i)) ?? "")
+        run.push("\n")
+    }
+    let (writes, computed) = state_writes(run)
+    let out: Vec<str> = []
+    for name in d.keys(key(["state"])) {
+        if d.has(s.add("state_update").add("set").add(name)) || appends(d, s, name) || computed || writes_line(writes, name) {
+            out.push(name.clone())
+        }
+    }
+    out
+}
+
+/// Go's \s, which reads ASCII white space but the vertical tab.
+const SPACE: str = r#"[\t\n\f\r ]"#
+
+/// Go's \w, ASCII letters, digits and _.
+const WORD: str = "[0-9A-Za-z_]"
+
+/// A redirect or a tee to $$LOOPRAIL_STATE_UPDATES, Go's stateRedirect, its
+/// classes spelled as Go reads them. \b reads ASCII words in byte mode.
+fn state_redirect() -> str {
+    "(?-u)(>>?|\\btee\\b($SPACE+-$WORD+)*)$SPACE*[\"']?\\$$\\{?LOOPRAIL_STATE_UPDATES\\b"
+}
+
+/// A name=value or name+=value whose name is a variable, Go's computedName.
+fn computed_name() -> str {
+    "\\$$\\{?$WORD+\\}?\\+?=([^=]|$$)"
+}
+
+/// A command that closes a block, whose output is what the block wrote,
+/// Go's blockEnd.
+fn block_end() -> str {
+    "(?-u)^$SPACE*(\\}|(done|fi|esac)\\b)"
+}
+
+/// The vendored regex's matcher of one of this file's patterns.
+fn matcher(pattern: str) -> Option<regex.Matcher> {
+    let compiled = try regex.Matcher.compile(pattern, regex.CompileOptions {})
+    compiled.ok()
+}
+
+/// Where pattern first matches s, or -1.
+fn match_at(pattern: str, s: str) -> i64 {
+    let .Some(m) = matcher(pattern) else { return -1 }
+    if m.find_bytes_at(std.bytes.of_str(s), 0) is .Some(sp) {
+        return sp.lo.to_i64()
+    }
+    -1
+}
+
+/// The commands of run, split on newlines and ;, with each line ending
+/// backslash joined to the next, and none empty.
+fn commands(run: str) -> Vec<str> {
+    let joined = run.replace("\\\n", " ")
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..joined.len() {
+        let c = joined.byte(i)
+        if c == '\n' || c == ';' {
+            if i > start {
+                out.push(joined[start..i].clone())
+            }
+            start = i + 1
+        }
+    }
+    if joined.len() > start {
+        out.push(joined[start..].clone())
+    }
+    out
+}
+
+/// The text of run that writes lines to $$LOOPRAIL_STATE_UPDATES: in each
+/// command, split on newlines and ;, that redirects or tees to it, the text
+/// before the redirect. When such a command closes a block, or holds a
+/// heredoc, which lines it writes is not in that command, and the text is
+/// the whole run. computed says a command writes a line whose name is
+/// computed.
+fn state_writes(run: str) -> (str, bool) {
+    let writes: Vec<str> = []
+    let computed = false
+    for unit in commands(run) {
+        let at = match_at(state_redirect(), unit)
+        if at < 0 {
+            continue
+        }
+        let before = unit[0..at.to_u64()].clone()
+        if unit.contains("<<") || match_at(block_end(), before) >= 0 || std.text.count(before, ")") > std.text.count(before, "(") {
+            return (run.clone(), computed)
+        }
+        computed = computed || match_at(computed_name(), before) >= 0
+        writes.push(before.clone())
+    }
+    (std.text.join(writes, "\n"), computed)
+}
+
+/// name with each character Go's regexp.QuoteMeta escapes escaped.
+fn quote_meta(name: str) -> str {
+    let out = ""
+    for c in name.chars() {
+        if c == '\\' || c == '.' || c == '+' || c == '*' || c == '?' || c == '(' || c == ')' || c == '|' || c == '[' || c == ']' || c == '{' || c == '}' || c == '^' || c == '$' {
+            out.push("\\")
+        }
+        std.text.push_scalar(mut out, c)
+    }
+    out
+}
+
+/// Whether text holds a name=value or name+=value for the state entry name:
+/// name starts no longer name, flag or variable, and = is not ==. Text that
+/// only reads name, or writes an entry whose name holds it, holds none.
+fn writes_line(text: str, name: str) -> bool {
+    match_at("(^|[^0-9A-Za-z_.$$-])${quote_meta(name)}\\+?=([^=]|$$)", text) >= 0
+}
+
+fn appends(d: Doc, s: Key, name: str) -> bool {
+    let rows = s.add("state_update").add("append")
+    for i in 0..d.len(rows) {
+        if d.has(rows.at(i).add(name)) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the declaration at k is a boolean, in either shape.
+fn is_boolean(d: Doc, k: Key) -> bool {
+    if (d.get_string(k.add("schema").add("type")) ?? "") == "boolean" {
+        return true
+    }
+    (d.get_string(k.add("type")) ?? "") == "bool"
+}
+
+/// The fields of an inline agent, in the order an llm row takes them.
+fn inline_fields() -> Vec<str> {
+    ["provider", "command", "model"]
+}
+
+/// Each agent written inline, on a step, an override or [operator].
+fn inline_agents(d: Doc) -> Vec<Place> {
+    let keys: Vec<Key> = []
+    for s in steps(d) {
+        keys.push(s.add("agent"))
+        for j in 0..d.len(s.add("override")) {
+            keys.push(s.add("override").at(j).add("agent"))
+        }
+    }
+    keys.push(key(["operator", "agent"]))
+    let out: Vec<Place> = []
+    for k in keys {
+        let inline = for f in inline_fields() {
+            if d.has(k.add(f)) {
+                break true
+            }
+        } else {
+            false
+        }
+        if inline {
+            let line = d.line(k)
+            out.push(Place { key: k.clone(), line })
+        }
+    }
+    out
+}
+
+/// Moves the inline agent at p into a named agent with lifetime = "step"
+/// and one llm row, which it shares with every equal inline agent.
+fn name_agent(mut d: Doc, p: Place) -> str {
+    let row: Vec<KV> = []
+    for f in inline_fields() {
+        if d.get(p.key.add(f)) is .Some(v) {
+            row.push(KV { key: f.clone(), value: v })
+        }
+    }
+    let shared_name = agent_for(d, row)
+    let shared = shared_name.is_some()
+    let name = shared_name ?? ""
+    if !shared {
+        name = free_agent_name(d, agent_base(p.key))
+        add_agent(mut d, name, row)
+    }
+    let _ = (try d.set(p.key.add("name"), text(name))).is_ok()
+    for f in inline_fields() {
+        if d.has(p.key.add(f)) {
+            let _ = (try d.remove(p.key.add(f))).is_ok()
+        }
+    }
+    let verb = if shared { "the equal" } else { "a new" }
+    "the inline agent is now agent = { name = ${looprail.gostd.quote(name)} }, $verb [agents.${toml_key(name)}] with lifetime = \"step\": its session now lasts through the on_fail retries that send the run back to the step"
+}
+
+/// Adds [agents.<name>] with lifetime = "step" and row as its one llm row:
+/// in TOML a table and an [[agents.<name>.llm]] row, as an author writes a
+/// named agent.
+fn add_agent(mut d: Doc, name: str, row: [KV]) {
+    let k = key(["agents", name.clone()])
+    // TOML forbids a [table] header under a key whose value is an inline
+    // table, which Go writes and BurntSushi reads: the agent goes inside
+    // its braces then.
+    let inline = !d.json() && d.inline_table(key(["agents"]))
+    if inline {
+        let _ = (try d.set(k, .Table([]))).is_ok()
+    } else {
+        let _ = (try d.insert_table(k)).is_ok()
+    }
+    let _ = (try d.set(k.add("lifetime"), text("step"))).is_ok()
+    if d.json() || inline {
+        let rows: Vec<Value> = [.Table(row.to_vec())]
+        let _ = (try d.set(k.add("llm"), list(move rows))).is_ok()
+        return
+    }
+    let _ = (try d.insert_table(k.add("llm").at(0))).is_ok()
+    for kv in row {
+        let _ = (try d.set(k.add("llm").at(0).add(kv.key), kv.value)).is_ok()
+    }
+}
+
+/// A named agent of d with lifetime = "step" and row as its one llm row, or
+/// None.
+fn agent_for(d: Doc, row: [KV]) -> Option<str> {
+    let want: Value = .Map(row.to_vec())
+    for name in d.keys(key(["agents"])) {
+        let k = key(["agents", name.clone()])
+        if (d.get_string(k.add("lifetime")) ?? "") != "step" || d.len(k.add("llm")) != 1 {
+            continue
+        }
+        let got = d.get(k.add("llm").at(0)) ?? .Null
+        if deep_equal(got, want) {
+            return .Some(name.clone())
+        }
+    }
+    .None
+}
+
+/// The name a named agent takes from where its inline agent was: the
+/// step's name, with -override for an override's, or operator.
+fn agent_base(k: Key) -> str {
+    if k.name_at(0) == "operator" {
+        return "operator"
+    }
+    let name = k.name_at(1)
+    if k.names("override") {
+        return "$name-override"
+    }
+    name
+}
+
+fn free_agent_name(d: Doc, base: str) -> str {
+    let name = base.clone()
+    let n: u64 = 2
+    while d.has(key(["agents", name.clone()])) {
+        name = "$base-$n"
+        n += 1
+    }
+    name
+}
+
+/// Each llm row that sets command with endpoint or auth_env, which 1.0.0
+/// has no field for. A removed provider's row, which sets no command, is
+/// left by hand.
+fn command_endpoints(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for name in d.keys(key(["agents"])) {
+        let rows = key(["agents", name.clone(), "llm"])
+        for i in 0..d.len(rows) {
+            let row = rows.at(i)
+            if !d.has(row.add("command")) || !d.has(row.add("endpoint")) && !d.has(row.add("auth_env")) {
+                continue
+            }
+            let line = d.line(row)
+            out.push(Place { key: row.clone(), line })
+        }
+    }
+    out
+}
+
+fn remove_endpoint(mut d: Doc, p: Place) -> str {
+    let gone: Vec<str> = []
+    for f in ["endpoint", "auth_env"] {
+        if d.has(p.key.add(f)) {
+            let _ = (try d.remove(p.key.add(f))).is_ok()
+            gone.push(f.clone())
+        }
+    }
+    "${std.text.join(gone, " and ")} removed: an ACP harness takes neither, and its own configuration holds where it calls and its key"
+}
+
+/// What spec 1.0.0 took out: the backends looprail called itself.
+fn removed() -> Vec<str> {
+    ["ollama", "openai", "openrouter", "openai-compatible", "commandcode", "goinfer"]
+}
+
+/// Each llm row of a named agent that names a removed provider and would
+/// not load: a row that sets command, or whose provider is a [harnesses]
+/// table of the file, still runs.
+fn removed_providers(d: Doc) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for name in d.keys(key(["agents"])) {
+        let rows = key(["agents", name.clone(), "llm"])
+        for i in 0..d.len(rows) {
+            let row = rows.at(i)
+            let provider = d.get_string(row.add("provider")) ?? ""
+            if !removed().contains(provider) || d.has(row.add("command")) || d.has(key(["harnesses", provider.clone()])) {
+                continue
+            }
+            out.push(Place {
+                key: row.clone(),
+                line: d.line(row.add("provider")),
+                note: "provider ${looprail.gostd.quote(provider)} is gone in 1.0.0: run the row on an ACP harness, such as pi or goose, and take out endpoint and auth_env",
+            })
+        }
+    }
+    out
+}

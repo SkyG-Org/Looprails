@@ -1,0 +1,839 @@
+namespace looprail.install
+
+// JSON as install reads and rewrites a harness's config: an object whose
+// members keep their order and the text of their values as written, which
+// Go keeps in its object of json.RawMessage members, and Go's encoder and
+// json.Indent around them. std.json cannot do this: it refuses text that is
+// not UTF-8, which Go keeps byte for byte, and it does not hand back a
+// value's text to write again. So the reader, the writers and the indent
+// below are ours, held to what Go's bytes are for the same file.
+
+/// The most a value nests, as Go's decoder has it.
+const MAX_DEPTH: u64 = 10000
+
+/// One member of an object: its key, decoded, and its value's text as
+/// written.
+struct Member {
+    key: str
+    val: Vec<u8>
+}
+
+/// A JSON object that keeps its members in order, duplicates too.
+struct Object {
+    members: Vec<Member>
+}
+
+/// Why JSON text is no object install can read.
+struct Bad {
+    text: str
+}
+
+fn skip_space(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len && std.json.is_ws(b[i]) {
+        i += 1
+    }
+    i
+}
+
+/// What a byte reads as in an error: the character, quoted.
+fn byte_text(c: u8) -> str {
+    if c >= 0x20 && c < 0x7f {
+        let out = "'"
+        std.text.push_byte(mut out, c)
+        out.push("'")
+        return out
+    }
+    let out = "byte 0x"
+    std.text.push_hex_u64(mut out, c.to_u64(), 2)
+    out
+}
+
+/// The error for the byte at at, or for the end of the text.
+fn bad_at(b: [u8], at: u64, what: str) -> Bad {
+    if at >= b.len {
+        return Bad { text: "unexpected end of JSON input" }
+    }
+    Bad { text: "invalid character ${byte_text(b[at])} $what at offset $at" }
+}
+
+fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+/// The end of the string whose quote is at at. A string may hold bytes
+/// that are not UTF-8, as Go's decoder lets it.
+fn scan_string(b: [u8], at: u64) -> u64 fails { Bad } {
+    let i = at + 1
+    while i < b.len {
+        let c = b[i]
+        if c == '"' {
+            return i + 1
+        }
+        if c == '\\' {
+            if i + 1 >= b.len {
+                fail bad_at(b, b.len, "")
+            }
+            let e = b[i + 1]
+            if e == 'u' {
+                let k: u64 = 0
+                while k < 4 {
+                    if i + 2 + k >= b.len {
+                        fail bad_at(b, b.len, "")
+                    }
+                    if !std.text.is_ascii_hexdigit(b[i + 2 + k]) {
+                        fail bad_at(b, i + 2 + k, "in a \\u escape")
+                    }
+                    k += 1
+                }
+                i += 6
+                continue
+            }
+            if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
+                i += 2
+                continue
+            }
+            fail bad_at(b, i + 1, "in a string escape")
+        }
+        if c < 0x20 {
+            fail bad_at(b, i, "in a string")
+        }
+        i += 1
+    }
+    fail bad_at(b, b.len, "")
+}
+
+/// The end of the number at at, as JSON's grammar has it.
+fn scan_number(b: [u8], at: u64) -> u64 fails { Bad } {
+    let i = at
+    if i < b.len && b[i] == '-' {
+        i += 1
+    }
+    if i >= b.len || !is_digit(b[i]) {
+        fail bad_at(b, i, "in a number")
+    }
+    if b[i] == '0' {
+        i += 1
+    } else {
+        while i < b.len && is_digit(b[i]) {
+            i += 1
+        }
+    }
+    if i < b.len && b[i] == '.' {
+        i += 1
+        if i >= b.len || !is_digit(b[i]) {
+            fail bad_at(b, i, "after a decimal point")
+        }
+        while i < b.len && is_digit(b[i]) {
+            i += 1
+        }
+    }
+    if i < b.len && (b[i] == 'e' || b[i] == 'E') {
+        i += 1
+        if i < b.len && (b[i] == '+' || b[i] == '-') {
+            i += 1
+        }
+        if i >= b.len || !is_digit(b[i]) {
+            fail bad_at(b, i, "in an exponent")
+        }
+        while i < b.len && is_digit(b[i]) {
+            i += 1
+        }
+    }
+    i
+}
+
+/// Whether b holds word at at.
+fn holds_at(b: [u8], at: u64, word: str) -> bool {
+    let w: [u8] = word
+    if at + w.len > b.len {
+        return false
+    }
+    std.bytes.eq(b[at..at + w.len], w)
+}
+
+/// The end of the key at at, its colon and the space after it: where its
+/// value starts.
+fn scan_key(b: [u8], at: u64) -> u64 fails { Bad } {
+    if at >= b.len || b[at] != '"' {
+        fail bad_at(b, at, "looking for the start of an object key")
+    }
+    let i = skip_space(b, scan_string(b, at)?)
+    if i >= b.len || b[i] != ':' {
+        fail bad_at(b, i, "after an object key")
+    }
+    skip_space(b, i + 1)
+}
+
+/// The end of the value at at, inside depth arrays and objects already. It
+/// keeps the arrays and objects it is inside on a stack of its own, not on
+/// the call stack, since Go reads a value nested 10000 deep.
+fn scan_value(b: [u8], at: u64, depth: u64) -> u64 fails { Bad } {
+    let open: Vec<u8> = []
+    let i = at
+    loop {
+        // A value starts at i.
+        i = skip_space(b, i)
+        if i >= b.len {
+            fail bad_at(b, i, "")
+        }
+        let c = b[i]
+        let ended = true
+        if c == '{' || c == '[' {
+            if depth + open.len() + 1 > MAX_DEPTH {
+                fail Bad { text: "exceeded max depth at offset $i" }
+            }
+            open.push(c)
+            i = skip_space(b, i + 1)
+            let close: u8 = if c == '{' { '}' } else { ']' }
+            if i < b.len && b[i] == close {
+                open.truncate(open.len() - 1)
+                i += 1
+            } else {
+                if c == '{' {
+                    i = scan_key(b, i)?
+                }
+                ended = false
+            }
+        } else if c == '"' {
+            i = scan_string(b, i)?
+        } else if c == '-' || is_digit(c) {
+            i = scan_number(b, i)?
+        } else if holds_at(b, i, "true") {
+            i += 4
+        } else if holds_at(b, i, "false") {
+            i += 5
+        } else if holds_at(b, i, "null") {
+            i += 4
+        } else {
+            fail bad_at(b, i, "looking for the start of a value")
+        }
+        // After a value: a comma, or the end of what holds it.
+        while ended {
+            if open.is_empty() {
+                return i
+            }
+            i = skip_space(b, i)
+            if i >= b.len {
+                fail bad_at(b, i, "")
+            }
+            let top = open[open.len() - 1]
+            let close: u8 = if top == '{' { '}' } else { ']' }
+            if b[i] == ',' {
+                i = skip_space(b, i + 1)
+                if top == '{' {
+                    i = scan_key(b, i)?
+                }
+                ended = false
+            } else if b[i] == close {
+                open.truncate(open.len() - 1)
+                i += 1
+            } else {
+                fail bad_at(b, i, "after an array element or object member")
+            }
+        }
+    }
+}
+
+/// Whether b is white space alone, as Go's bytes.TrimSpace finds it: each
+/// character one unicode.IsSpace takes, and none that is not UTF-8.
+fn only_space(b: [u8]) -> bool {
+    let i: u64 = 0
+    while i < b.len {
+        let (c, n) = decode_rune(b, i)
+        let .Some(ch) = std.text.Char.check(c) else { return false }
+        if c == 0xFFFD || !std.text.is_whitespace(ch) {
+            return false
+        }
+        i += n
+    }
+    true
+}
+
+/// The character at i of b and its length, as Go's utf8.DecodeRune reads
+/// it: U+FFFD and 1 for a byte that starts no character.
+fn decode_rune(b: [u8], i: u64) -> (u32, u64) {
+    let c0 = b[i].to_u32()
+    if c0 < 0x80 {
+        return (c0, 1)
+    }
+    let need: u64 = if c0 >= 0xC2 && c0 <= 0xDF { 1 } else if c0 >= 0xE0 && c0 <= 0xEF { 2 } else if c0 >= 0xF0 && c0 <= 0xF4 { 3 } else { 0 }
+    if need == 0 || i + need >= b.len {
+        return (0xFFFD, 1)
+    }
+    // The second byte's range depends on the first, as UTF-8 forbids
+    // overlong forms, surrogates and scalars past U+10FFFF.
+    let c1 = b[i + 1].to_u32()
+    let lo: u32 = if c0 == 0xE0 { 0xA0 } else if c0 == 0xF0 { 0x90 } else { 0x80 }
+    let hi: u32 = if c0 == 0xED { 0x9F } else if c0 == 0xF4 { 0x8F } else { 0xBF }
+    if c1 < lo || c1 > hi {
+        return (0xFFFD, 1)
+    }
+    if need == 1 {
+        return (((c0 & 0x1F) << 6) | (c1 & 0x3F), 2)
+    }
+    let c2 = b[i + 2].to_u32()
+    if c2 < 0x80 || c2 > 0xBF {
+        return (0xFFFD, 1)
+    }
+    if need == 2 {
+        return (((c0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F), 3)
+    }
+    let c3 = b[i + 3].to_u32()
+    if c3 < 0x80 || c3 > 0xBF {
+        return (0xFFFD, 1)
+    }
+    (((c0 & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F), 4)
+}
+
+/// The object b holds, as Go's parseObject reads it: white space alone is
+/// an empty one.
+fn parse_object(b: [u8]) -> Object fails { Refused } {
+    if only_space(b) {
+        return Object { members: [] }
+    }
+    let i = skip_space(b, 0)
+    if i >= b.len || b[i] != '{' {
+        fail Refused { text: "it is not a JSON object" }
+    }
+    let parsed = try members_of(b, i)
+    match parsed {
+        .Ok(o) => o,
+        .Err(e) => fail Refused { text: "it is not valid JSON: ${e.text}" },
+    }
+}
+
+/// The members of the object whose brace is at at, which must end b.
+fn members_of(b: [u8], at: u64) -> Object fails { Bad } {
+    let out = Object { members: [] }
+    let i = skip_space(b, at + 1)
+    if i < b.len && b[i] == '}' {
+        i += 1
+    } else {
+        loop {
+            if i >= b.len || b[i] != '"' {
+                fail bad_at(b, i, "looking for the start of an object key")
+            }
+            let key_end = scan_string(b, i)?
+            let key = unquote(b[i..key_end])
+            let v = scan_key(b, i)?
+            let end = scan_value(b, v, 1)?
+            out.members.push(Member { key, val: b[v..end].to_vec() })
+            i = skip_space(b, end)
+            if i < b.len && b[i] == ',' {
+                i = skip_space(b, i + 1)
+                continue
+            }
+            if i < b.len && b[i] == '}' {
+                i += 1
+                break
+            }
+            fail bad_at(b, i, "after an object member")
+        }
+    }
+    if skip_space(b, i) != b.len {
+        fail Bad { text: "it goes on after the object" }
+    }
+    out
+}
+
+/// The value of the four hex digits at at.
+fn hex4(b: [u8], at: u64) -> u32 {
+    let v: u32 = 0
+    for k in 0..4 {
+        let c = b[at + k]
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { c - 'A' + 10 }
+        v = v * 16 + d.to_u32()
+    }
+    v
+}
+
+/// The text of a string's JSON, quotes and all, which scan_string checked,
+/// as Go's decoder reads it: each byte that starts no character, and each
+/// surrogate escape that pairs with none, is U+FFFD.
+fn unquote(raw: [u8]) -> str {
+    let out = ""
+    let i: u64 = 1
+    let end = raw.len - 1
+    while i < end {
+        let c = raw[i]
+        if c == '\\' {
+            let e = raw[i + 1]
+            if e == 'u' {
+                let r = hex4(raw, i + 2)
+                i += 6
+                if r >= 0xD800 && r < 0xDC00 {
+                    if i + 6 <= end && raw[i] == '\\' && raw[i + 1] == 'u' {
+                        let r2 = hex4(raw, i + 2)
+                        if r2 >= 0xDC00 && r2 < 0xE000 {
+                            std.text.push_scalar(mut out, 0x10000 + ((r - 0xD800) << 10) + (r2 - 0xDC00))
+                            i += 6
+                            continue
+                        }
+                    }
+                    std.text.push_scalar(mut out, 0xFFFD)
+                } else if r >= 0xDC00 && r < 0xE000 {
+                    std.text.push_scalar(mut out, 0xFFFD)
+                } else {
+                    std.text.push_scalar(mut out, r)
+                }
+                continue
+            }
+            let ch: u32 = if e == 'b' { 0x08 } else if e == 'f' { 0x0C } else if e == 'n' { 0x0A } else if e == 'r' { 0x0D } else if e == 't' { 0x09 } else { e.to_u32() }
+            std.text.push_scalar(mut out, ch)
+            i += 2
+            continue
+        }
+        let (r, n) = decode_rune(raw, i)
+        std.text.push_scalar(mut out, r)
+        i += n
+    }
+    out
+}
+
+/// s as Go's encoder writes a string: a quote, a backslash and the control
+/// characters escaped, U+2028 and U+2029 too, and with html <, > and & as
+/// json.Marshal escapes them.
+fn push_quoted(mut out: str, s: str, html: bool) {
+    out.push("\"")
+    for c in s.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == 0x08 {
+            out.push("\\b")
+        } else if c == 0x0C {
+            out.push("\\f")
+        } else if c == 0x0A {
+            out.push("\\n")
+        } else if c == 0x0D {
+            out.push("\\r")
+        } else if c == 0x09 {
+            out.push("\\t")
+        } else if c < 0x20 || (html && (c == '<' || c == '>' || c == '&')) {
+            out.push("\\u00")
+            std.text.push_hex_u64(mut out, c.to_u64(), 2)
+        } else if c == 0x2028 || c == 0x2029 {
+            out.push("\\u202")
+            std.text.push_hex_u64(mut out, (c & 0xF).to_u64(), 1)
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out.push("\"")
+}
+
+/// s as JSON, as Go's Encoder with SetEscapeHTML(false) writes it.
+fn json_string(s: str) -> str {
+    let out = ""
+    push_quoted(mut out, s, false)
+    out
+}
+
+/// Each of ss as JSON, in an array.
+fn json_strings(ss: Vec<str>) -> str {
+    let out = "["
+    for i in 0..ss.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        push_quoted(mut out, ss[i], false)
+    }
+    out.push("]")
+    out
+}
+
+/// A value's text as Go's encoder writes a json.RawMessage: without the
+/// white space between its tokens, and with U+2028 and U+2029 escaped in
+/// its strings. Every other byte stays, escapes and numbers as written.
+fn compact(raw: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(raw.len)
+    let i: u64 = 0
+    let in_string = false
+    while i < raw.len {
+        let c = raw[i]
+        if in_string {
+            if c == '\\' {
+                out.push_bytes(raw[i..i + 2])
+                i += 2
+                continue
+            }
+            if c == '"' {
+                in_string = false
+            } else if c == 0xE2 && i + 2 < raw.len && raw[i + 1] == 0x80 && (raw[i + 2] == 0xA8 || raw[i + 2] == 0xA9) {
+                out.push_str(if raw[i + 2] == 0xA8 { "\\u2028" } else { "\\u2029" })
+                i += 3
+                continue
+            }
+            out.push_byte(c)
+        } else if !std.json.is_ws(c) {
+            if c == '"' {
+                in_string = true
+            }
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Each of vals as a json.RawMessage, in an array.
+fn compact_list(vals: Vec<Vec<u8>>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in 0..vals.len() {
+        if i > 0 {
+            out.push_byte(',')
+        }
+        out.push_bytes(compact(vals[i]))
+    }
+    out.push_byte(']')
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// valid JSON indented as Go's json.Indent does with no prefix and two
+/// spaces: each element and member on a line of its own, a space after
+/// each colon, and an empty array or object as [] or {}. Strings, numbers
+/// and literals stay as written.
+fn indent(src: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(src.len * 2)
+    let depth: u64 = 0
+    let need_indent = false
+    let i: u64 = 0
+    while i < src.len {
+        let c = src[i]
+        if std.json.is_ws(c) {
+            i += 1
+            continue
+        }
+        if need_indent && c != ']' && c != '}' {
+            need_indent = false
+            depth += 1
+            newline(mut out, depth)
+        }
+        if c == '"' {
+            // A string goes as it is, to its closing quote.
+            let j = i + 1
+            while j < src.len && src[j] != '"' {
+                j += if src[j] == '\\' { 2 } else { 1 }
+            }
+            out.push_bytes(src[i..j + 1])
+            i = j + 1
+            continue
+        }
+        if c == '{' || c == '[' {
+            need_indent = true
+            out.push_byte(c)
+        } else if c == ',' {
+            out.push_byte(c)
+            newline(mut out, depth)
+        } else if c == ':' {
+            out.push_byte(c)
+            out.push_byte(' ')
+        } else if c == '}' || c == ']' {
+            if need_indent {
+                need_indent = false
+            } else {
+                depth -= 1
+                newline(mut out, depth)
+            }
+            out.push_byte(c)
+        } else {
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn newline(mut out: std.bytes.Bytes, depth: u64) {
+    out.push_byte('\n')
+    for _ in 0..depth {
+        out.push_str("  ")
+    }
+}
+
+/// The object as JSON, with no white space between its members: each key
+/// as json.Marshal writes it, HTML escaped, and each value as it is held.
+fn Object.marshal(o: Object) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    for i in 0..o.members.len() {
+        if i > 0 {
+            out.push_byte(',')
+        }
+        let k = ""
+        push_quoted(mut k, o.members[i].key, true)
+        out.push_str(k)
+        out.push_byte(':')
+        out.push_bytes(o.members[i].val)
+    }
+    out.push_byte('}')
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The object's text indented, with a line end: what install writes.
+fn Object.indented(o: Object) -> Vec<u8> {
+    let out = indent(o.marshal())
+    out.push('\n')
+    out
+}
+
+/// The first member's value under key, as written.
+fn Object.get(o: Object, key: str) -> Option<Vec<u8>> {
+    for m in o.members {
+        if m.key == key {
+            return .Some(m.val.clone())
+        }
+    }
+    .None
+}
+
+/// Whether text is JSON's null.
+fn is_null(text: [u8]) -> bool {
+    std.bytes.eq(text, b"null")
+}
+
+/// The object under key, empty when the key is missing or null.
+fn Object.child(o: Object, key: str) -> Object fails { Refused } {
+    let .Some(val) = o.get(key) else { return Object { members: [] } }
+    if is_null(val) {
+        return Object { members: [] }
+    }
+    let parsed = try parse_object(val)
+    match parsed {
+        .Ok(c) => c,
+        .Err(_) => fail Refused { text: "\"$key\" is not a JSON object" },
+    }
+}
+
+/// The object with the first member under key set to text, or with a member
+/// added at its end: text is the value as Go's encoder writes it.
+fn Object.set(mut o: Object, key: str, text: [u8]) {
+    for i in 0..o.members.len() {
+        if o.members[i].key == key {
+            o.members[i].val = text.to_vec()
+            return
+        }
+    }
+    o.members.push(Member { key: key.clone(), val: text.to_vec() })
+}
+
+/// The elements of the array under key, each as written, and none when the
+/// key is missing or null.
+fn Object.array(o: Object, key: str) -> Vec<Vec<u8>> fails { Refused } {
+    let .Some(val) = o.get(key) else { return [] }
+    if is_null(val) {
+        return []
+    }
+    let .Some(items) = elements(val) else { fail Refused { text: "\"$key\" is not a JSON array" } }
+    items
+}
+
+/// The elements of the array whose text, which is valid, is val, each as
+/// written; none when val is no array.
+fn elements(val: [u8]) -> Option<Vec<Vec<u8>>> {
+    if val.len == 0 || val[0] != '[' {
+        return .None
+    }
+    let out: Vec<Vec<u8>> = []
+    let i = skip_space(val, 1)
+    if val[i] == ']' {
+        return .Some(out)
+    }
+    loop {
+        let .Some(end) = (try scan_value(val, i, 1)).ok() else { return .None }
+        out.push(val[i..end].to_vec())
+        i = skip_space(val, end)
+        if val[i] == ']' {
+            return .Some(out)
+        }
+        i = skip_space(val, i + 1)
+    }
+}
+
+/// The value under key as Go's decode reads it into a map: the last member
+/// under key whose value decodes, as its canonical text.
+fn Object.decoded(o: Object, key: str) -> Option<str> {
+    let i = o.members.len()
+    while i > 0 {
+        i -= 1
+        if o.members[i].key == key {
+            if canonical(o.members[i].val) is .Some(text) {
+                return .Some(text)
+            }
+        }
+    }
+    .None
+}
+
+/// The value under key, as decoded, when it is a string.
+fn Object.string(o: Object, key: str) -> Option<str> {
+    let i = o.members.len()
+    while i > 0 {
+        i -= 1
+        if o.members[i].key == key {
+            if canonical(o.members[i].val).is_some() {
+                let val = o.members[i].val.clone()
+                if val[0] == '"' {
+                    return .Some(unquote(val))
+                }
+                return .None
+            }
+        }
+    }
+    .None
+}
+
+/// One array or object canonical is inside: whether it is an object, the
+/// texts of what it holds so far, each with its key, and the key of the
+/// member being read.
+struct Open {
+    object: bool
+    items: Vec<(str, str)>
+    key: str
+}
+
+/// The text Go's encoder writes, with SetEscapeHTML(false), for the value
+/// json.Unmarshal reads from valid JSON text into an any: an object's keys
+/// sorted, each once with its last value, each number as a float64, each
+/// string decoded and written again. None when a number is past a float64's
+/// range, which json.Unmarshal refuses. It walks with a stack of its own,
+/// as a value may nest 10000 deep.
+///
+/// Two values that reflect.DeepEqual finds equal have the same text, but
+/// for a float of zero and one of minus zero; install compares values only
+/// with strings and lists of them, where the texts are equal exactly when
+/// Go's values are. And checksumOf hashes this text.
+fn canonical(raw: [u8]) -> Option<str> {
+    let stack: Vec<Open> = []
+    let i: u64 = 0
+    loop {
+        // A value starts at i.
+        i = skip_space(raw, i)
+        let c = raw[i]
+        let done: Option<str> = .None
+        if c == '{' || c == '[' {
+            i = skip_space(raw, i + 1)
+            let close: u8 = if c == '{' { '}' } else { ']' }
+            if raw[i] == close {
+                i += 1
+                done = .Some(if c == '{' { "{}" } else { "[]" })
+            } else {
+                let key = ""
+                if c == '{' {
+                    let end = scan_string(raw, i) ?? raw.len
+                    key = unquote(raw[i..end])
+                    i = skip_space(raw, end) + 1
+                }
+                stack.push(Open { object: c == '{', items: [], key })
+            }
+        } else if c == '"' {
+            let end = scan_string(raw, i) ?? raw.len
+            done = .Some(json_string(unquote(raw[i..end])))
+            i = end
+        } else if c == '-' || is_digit(c) {
+            let end = scan_number(raw, i) ?? raw.len
+            let text = std.text.from_utf8_lossy(raw[i..end])
+            let f = std.num.parse_f64(text) ?? std.f64.INFINITY
+            if std.f64.is_infinite(f) || std.f64.is_nan(f) {
+                return .None
+            }
+            done = .Some(number_text(f))
+            i = end
+        } else if c == 't' {
+            done = .Some("true")
+            i += 4
+        } else if c == 'f' {
+            done = .Some("false")
+            i += 5
+        } else {
+            done = .Some("null")
+            i += 4
+        }
+        // Each value that ended goes into what holds it, which may end too.
+        while done is .Some(text) {
+            if stack.is_empty() {
+                return .Some(text)
+            }
+            let top = stack.len() - 1
+            let key = stack[top].key.clone()
+            stack[top].items.push((key, text))
+            done = .None
+            i = skip_space(raw, i)
+            if raw[i] == ',' {
+                i = skip_space(raw, i + 1)
+                if stack[top].object {
+                    let end = scan_string(raw, i) ?? raw.len
+                    stack[top].key = unquote(raw[i..end])
+                    i = skip_space(raw, end) + 1
+                }
+            } else {
+                i += 1
+                let last = stack.remove(top) ?? Open { object: false, items: [], key: "" }
+                done = .Some(if last.object { object_text(last.items) } else { list_text(last.items) })
+            }
+        }
+    }
+}
+
+/// An array of the texts of items.
+fn list_text(items: Vec<(str, str)>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(items[i].1)
+    }
+    out.push("]")
+    out
+}
+
+/// An object of items, as Go's encoder writes a map: each key once, with
+/// the last value it was given, in sorted order.
+fn object_text(items: Vec<(str, str)>) -> str {
+    let last: Map<str, u64> = Map.new()
+    for i in 0..items.len() {
+        last.insert(items[i].0.clone(), i)
+    }
+    let keys: Vec<str> = []
+    for k in last.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    let out = "{"
+    for n in 0..keys.len() {
+        if n > 0 {
+            out.push(",")
+        }
+        push_quoted(mut out, keys[n], false)
+        out.push(":")
+        out.push(items[last.get(keys[n]) ?? 0].1)
+    }
+    out.push("}")
+    out
+}
+
+/// pairs as the text of a map Go's encoder writes: its keys sorted, each
+/// with its text, or null for none.
+fn map_text(pairs: Vec<(str, Option<str>)>) -> str {
+    let items: Vec<(str, str)> = []
+    for p in pairs {
+        items.push((p.0.clone(), p.1.clone() ?? "null"))
+    }
+    object_text(items)
+}
+
+/// A finite float's text in a value's canonical JSON: the shortest digits
+/// that read back as f, as std writes them. Go writes another layout, such
+/// as 1e+21 for 1e21, but no answer of install depends on it: install
+/// compares values only with strings and lists of them, and the checksums
+/// it stores are of those alone, so a number in a person's entry differs
+/// from them in either layout.
+fn number_text(f: f64) -> str {
+    let out = ""
+    std.text.push_f64_shortest(mut out, f)
+    out
+}

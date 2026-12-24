@@ -1,0 +1,92 @@
+/// Package render draws a self-contained Line, Detail and Setup page for a
+/// file, a folder of looprails, or a live run.
+///
+/// The page's CSP allows no external host, so a library the page uses is
+/// vendored, unmodified, in Go's assets/vendor/, with its licence; its
+/// README records each file's version, source and sha256, and a test fails
+/// when a file differs. ts/common/markdown.ts wraps markdown-it, and every
+/// view that shows agent text renders it through that wrapper.
+///
+/// Every page draws a value through the one value component, json.ts's
+/// value; value, in value.blood, draws the same markup on the server, for
+/// the Simple page and a page looprail render wrote.
+///
+/// Where Blood differs from Go:
+///
+/// - Go fills page.html.tmpl and selector.html.tmpl through html/template.
+///   Blood has no template engine, so page.blood writes the same markup on
+///   an http.HtmlBuf: the markup the template holds as it stands, and each
+///   value through the HtmlBuf call for where it lands, text through text,
+///   an attribute through attr and an address through attr_url. Go writes "
+///   as &#34; and + as &#43;, and Blood " as &quot; and + as it is. Go
+///   percent-encodes an address and writes #ZgotmplZ for a refused scheme;
+///   Blood leaves the encoding to the browser, and the refused href out.
+///   Both write a NUL as U+FFFD. docs/contributing/blood-render.md says the
+///   rest.
+/// - Go's Version is a package variable the executable sets at startup.
+///   Blood has none, so each page takes the version, and Go's error, which
+///   only a broken template gives, is no failure here.
+/// - Go reads its assets once, in a sync.OnceValue. Blood has no package
+///   variables, so page_assets decodes the pack on each call.
+/// - Go's value takes any Go value through json.Marshal. Blood's takes a
+///   Tree, which tree_of builds from spec/schema's Value, as Go's decoder
+///   reads JSON into an any.
+/// - Go recurses over a value, over the looprails a file runs and over the
+///   steps a step needs. Blood's stack does not grow, so each walk keeps a
+///   stack of its own.
+/// - Go's cards are pointers that several parts of the page share. Blood
+///   keeps the cards and the units of each looprail drawn in arenas, and
+///   names them by index.
+namespace looprail.front.render
+
+/// The version a page shows when the executable gives none.
+pub const DEV_VERSION: str = "dev"
+
+/// Draws the page of f, whose looprail steps must already be loaded, as
+/// version shows it.
+pub fn html(f: looprail.spec.File, version: str) -> http.SafeHtml needs { std.sys.Fs, std.sys.Env } {
+    execute(new_doc(f, version))
+}
+
+/// Draws the page of a live run: the run bar and the requests, and no
+/// looprail. With update_url, the version links "update available" to it.
+/// Its scripts draw the looprail from the run's design event, follow the
+/// run's events from the address events beside the page, and hand what a
+/// person does to reply and read what the events point to from content.
+pub fn live(version: str, update_url: str) -> http.SafeHtml {
+    let d = new_live_doc(version)
+    d.update_url = update_url.clone()
+    execute(d)
+}
+
+/// Draws the page live does as run --web serves it, beside the Simple page:
+/// its header switches to the Simple page, at simple, and draws the run's
+/// Ask Operator control, its inputs and its status bar from the Simple
+/// page's changes, at view.
+pub fn live_served(version: str, update_url: str) -> http.SafeHtml {
+    let d = new_live_doc(version)
+    d.update_url = update_url.clone()
+    d.simple_url = "simple"
+    execute(d)
+}
+
+/// Draws the files of the folder at path as one page. A looprail step's
+/// path is relative to base, as it was when the files loaded.
+pub fn folder(path: str, base: str, entries: Vec<Entry>, version: str) -> http.SafeHtml needs { std.sys.Fs, std.sys.Env } {
+    execute(new_folder_doc(path, base, entries, version))
+}
+
+/// Writes the page d with its assets.
+fn execute(move d: Doc) -> http.SafeHtml {
+    let assets = page_assets()
+    if !d.live {
+        for v in d.views {
+            if v.state.is_some() {
+                d.state = true
+            }
+        }
+    }
+    let b = http.HtmlBuf.with_capacity(assets.template.len() + assets.css.len() + assets.js.len() + assets.theme_js.len() + 65536)
+    write_page(mut b, d, assets)
+    b.finish()
+}

@@ -1,0 +1,334 @@
+namespace looprail.spec.migrate
+
+// Go's plan_test.go, and the helpers the package's tests share.
+
+/// The Go package's folder, whose testdata the tests read in place, from
+/// the folder the tests run in: blood/, or the package's own.
+priv fn go_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/migrate/doc.blood") ?? false { "../looprail/internal/spec/migrate" } else { "../../../../looprail/internal/spec/migrate" }
+}
+
+/// The top of the repo, from the folder the tests run in.
+priv fn repo_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/migrate/doc.blood") ?? false { ".." } else { "../../../.." }
+}
+
+/// The folder of this package's sources, from the folder the tests run in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/migrate/doc.blood") ?? false { "internal/spec/migrate" } else { "." }
+}
+
+/// The script check the spec's loader needs. No file these tests load runs
+/// a script, so any check fails the load.
+priv layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["migrate's tests check no $runtime script: $name"]
+    }
+}
+
+priv const HELLO: str = r##"# Says hello.
+[metadata]
+spec_version = "0.10.0"
+name = "hello"
+description = "Says hello."
+
+[[step.hello]]
+kind = "shell"
+description = "Says hello."
+run = ["echo hello"]
+"##
+
+priv const WITH_OLLAMA: str = r##"[metadata]
+spec_version = "0.10.0"
+name = "local"
+description = "Asks a local model."
+
+[agents.local]
+lifetime = "step"
+llm = [
+  { provider = "claude", model = "sonnet" },
+  { provider = "ollama", model = "qwen3:8b" },
+]
+
+[[step.ask]]
+kind = "agent"
+description = "Asks."
+agent = { name = "local" }
+prompt = "Say hi."
+"##
+
+/// Writes text to path, of mode 0640, making its folders of mode 0755, as
+/// Go's writeFile does.
+priv fn write_text(path: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { looprail.fsx.Failed } {
+    looprail.fsx.replace(path, std.bytes.of_str(text), looprail.fsx.Options { mode: 0o640, dir_mode: 0o755 })?
+}
+
+/// The plan of target toward 1.0.0, from base.
+priv fn plan_to_1(target: str, base: str) -> Result needs { std.sys.Fs, looprail.scriptworker.Check } fails { Failed } {
+    plan(target, Options { to: "1.0.0", base: base.clone() })?
+}
+
+/// The bytes of the file at path, or none.
+priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+/// Whether there is something at path.
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+/// The fix of each change.
+priv fn fixes_of(changes: [Change]) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in changes {
+        out.push(c.fix.clone())
+    }
+    out
+}
+
+test "a plan of the version alone, and its write" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-plan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let path = std.path.join(dir, "hello.toml")
+        write_text(path, HELLO)?
+        let r = plan_to_1(path, dir)?
+        assert r.files.len() == 1
+        let f = r.files[0]
+        std.test.assert_msg(f.status == Status.Rewrite && f.from == "0.10.0" && f.changes.len() == 1 && f.by_hand.is_empty() && f.loads.is_empty(), "plan: ${f.json()}")
+        assert f.changes[0].fix == "spec-version" && f.changes[0].line == 3
+        assert read_or_empty(path) == HELLO
+        let removed: Vec<str> = []
+        let added: Vec<str> = []
+        for line in f.diff.split("\n") {
+            if line.starts_with("---") || line.starts_with("+++") {
+                continue
+            }
+            if line.starts_with("-") {
+                removed.push(line.clone())
+            } else if line.starts_with("+") {
+                added.push(line.clone())
+            }
+        }
+        let want_removed: Vec<str> = [r#"-spec_version = "0.10.0""#]
+        let want_added: Vec<str> = [r#"+spec_version = "1.0.0""#]
+        std.test.assert_msg(removed == want_removed && added == want_added, "diff:\n${f.diff}")
+
+        write(mut r)?
+        assert r.files[0].written && r.files[0].backup == "$path.0.10.0.bak"
+        assert read_or_empty("$path.0.10.0.bak") == HELLO
+        let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        assert info.mode & 0o777 == 0o640
+        let loaded = try looprail.spec.load(path)
+        std.test.assert_msg(loaded.is_ok(), "the written file does not load")
+        let again = plan_to_1(path, dir)?
+        assert again.files[0].status == Status.Current && again.files[0].diff == ""
+        write(mut again)?
+        assert !again.files[0].written
+    }
+}
+
+test "a removed provider is left by hand" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-ollama")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let path = std.path.join(dir, "local.toml")
+        write_text(path, WITH_OLLAMA)?
+        let f = plan_to_1(path, dir)?.files[0]
+        assert f.by_hand.len() == 1
+        let h = f.by_hand[0]
+        std.test.assert_msg(h.fix == "llm-removed-provider" && h.line == 10 && h.key == "agents.local.llm[1]" && h.note.contains("ollama"), h.json())
+        assert f.after.contains(r#"  { provider = "ollama", model = "qwen3:8b" },"#)
+        assert !f.loads.is_empty()
+        assert f.json().contains(r#""key":"agents.local.llm[1]""#)
+    }
+}
+
+test "a plan follows looprail steps" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-follow")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        write_text(std.path.join(dir, "sub/hello.toml"), HELLO)?
+        let main = std.path.join(dir, "main.toml")
+        write_text(main, r##"[metadata]
+spec_version = "0.10.0"
+name = "main"
+description = "Runs hello twice."
+
+[[step.first]]
+kind = "looprail"
+description = "Runs hello."
+looprail = "sub/hello.toml"
+
+[[step.second]]
+kind = "looprail"
+description = "Runs hello again."
+needs = ["first"]
+looprail = "sub/hello.toml"
+"##)?
+        let r = plan_to_1(main, dir)?
+        assert r.files.len() == 2
+        let child = r.files[1]
+        let want: Vec<RunBy> = [RunBy { file: main.clone(), step: "first" }, RunBy { file: main.clone(), step: "second" }]
+        std.test.assert_msg(child.path == std.path.join(dir, "sub/hello.toml") && child.status == Status.Rewrite && child.run_by == want, child.json())
+        let folder = plan_to_1(dir, dir)?
+        assert folder.files.len() == 2
+    }
+}
+
+test "a plan of a project finds its .agents looprails, not the corpus" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-root")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let own = std.path.join(dir, ".agents/looprails/hello.toml")
+        write_text(own, HELLO)?
+        write_text(std.path.join(dir, ".git/hello.toml"), HELLO)?
+        write_text(std.path.join(dir, ".worktrees/other/.agents/looprails/hello.toml"), HELLO)?
+        let corpus = std.path.join(dir, "$OWN_TESTDATA/1.0.0/corpus")
+        write_text(std.path.join(corpus, ".agents/looprails/hello.toml"), HELLO)?
+        write_text(std.path.join(corpus, "docs/hello.toml"), HELLO)?
+        let r = plan_to_1(dir, dir)?
+        let got: Vec<str> = []
+        for f in r.files {
+            got.push(f.path.clone())
+        }
+        let want: Vec<str> = [own.clone()]
+        std.test.assert_msg(got == want, "planned ${std.text.join(got, ", ")}")
+    }
+}
+
+/// Runs git with args in dir, as a test does: isolated from the repo it
+/// runs in, as a user t, and with no hooks or signing.
+priv fn git(dir: str, args: [str]) needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("git")
+    for a in ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] {
+        std.sys.arg(mut cmd, a)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.cwd = dir.clone()
+    looprail.gittest.isolate(mut cmd)
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "write leaves the files git tracks to git" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-git")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        git(dir, ["init", "-q"])?
+        let tracked = std.path.join(dir, "tracked.toml")
+        let untracked = std.path.join(dir, "untracked.toml")
+        write_text(tracked, HELLO)?
+        git(dir, ["add", "tracked.toml"])?
+        git(dir, ["commit", "-q", "-m", "hello"])?
+        write_text(tracked, "$HELLO# edited\n")?
+        write_text(untracked, HELLO)?
+
+        let r = plan_to_1(dir, dir)?
+        write_with(mut r, WriteOptions { git_env: .Some(looprail.gittest.env()) })?
+        let seen: u64 = 0
+        for f in r.files {
+            if f.path == tracked {
+                seen += 1
+                std.test.assert_msg(f.written && f.tracked && f.uncommitted && f.backup == "", "tracked: ${f.json()}")
+            }
+            if f.path == untracked {
+                seen += 1
+                std.test.assert_msg(f.written && !f.tracked && f.backup == "$untracked.0.10.0.bak", "untracked: ${f.json()}")
+            }
+        }
+        assert seen == 2
+        assert !exists("$tracked.0.10.0.bak")
+    }
+}
+
+test "write keeps a file that changed since its plan" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-changed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        let path = std.path.join(dir, "hello.toml")
+        write_text(path, HELLO)?
+        let r = plan_to_1(path, dir)?
+        write_text(path, "$HELLO# edited\n")?
+        let wrote = try write(mut r)
+        std.test.assert_msg(wrote.is_err() && !r.files[0].written && r.files[0].write_error != "", "wrote a file that changed since its plan: ${r.files[0].json()}")
+        assert read_or_empty(path) == "$HELLO# edited\n"
+        assert !exists("$path.0.10.0.bak")
+    }
+}
+
+/// How many files testdata/1.0.0/corpus holds, so that a file lost from it
+/// fails the corpus tests rather than going untested.
+priv const CORPUS_FILES: u64 = 43
+
+/// What to do when the corpus count is wrong.
+priv const CORPUS_HINT: str = "a released migrator's test data is frozen, so restore a corpus file that went; when you add one, with its hand-moved copy under testdata/1.0.0/moved, raise CORPUS_FILES"
+
+test "each migrator moves a file between its guide's versions, and the corpus plans" {
+    provide { std.sys.Host, NoScripts } {
+        let guides = looprail.lrp.migrations()?
+        for m in migrators() {
+            let found = for g in guides {
+                if g.to == m.to {
+                    break g.from == m.from
+                }
+            } else {
+                false
+            }
+            std.test.assert_msg(found, "migrator to ${m.to} from ${m.from} has no guide from ${m.from}")
+        }
+        let chain = path("0.10.0", "1.0.0")?
+        assert chain.len() == 1 && chain[0].to == "1.0.0"
+        assert path("1.0.0", "1.0.0")?.is_empty()
+        // A file moves only by guides: it stops at the last one, and a file
+        // no guide reaches stays.
+        let cases: Vec<(str, Vec<str>)> = [("1.0.0", ["1.1.0"]), ("0.10.0", ["1.0.0", "1.1.0"]), ("1.1.0", [])]
+        for (from, want) in cases {
+            let got: Vec<str> = []
+            for m in path(from, "1.2.5")? {
+                got.push(m.to.clone())
+            }
+            std.test.assert_msg(got == want, "path($from, 1.2.5) = ${std.text.join(got, " ")}")
+        }
+
+        // The repo's looprails name their looprails from the top of the
+        // repo, the test fixtures from their own folder.
+        let corpus = std.path.join(go_dir(), "testdata/1.0.0/corpus")
+        let planned: u64 = 0
+        let targets: Vec<(str, str)> = [
+            (".agents/looprails", "."),
+            ("docs/examples", "."),
+            ("looprail/internal/cli/testdata/code-loop", "looprail/internal/cli/testdata/code-loop"),
+            ("looprail/internal/cli/testdata/demo", "looprail/internal/cli/testdata/demo"),
+            ("looprail/internal/front/render/testdata/looprails", "looprail/internal/front/render/testdata/looprails"),
+        ]
+        for (target, base) in targets {
+            let r = plan_to_1(std.path.join(corpus, target), std.path.normalize(std.path.join(corpus, base)))?
+            for f in r.files {
+                std.test.assert_msg(f.status == Status.Rewrite && f.error == "", "${f.path}: ${f.status.text()} ${f.error}")
+            }
+            planned += r.files.len()
+        }
+        std.test.assert_msg(planned == CORPUS_FILES, "planned $planned corpus files, not CORPUS_FILES, $CORPUS_FILES: $CORPUS_HINT")
+    }
+}
+
+test "a reason is never blank for a file that could not be planned" {
+    let cases: Vec<(File, str)> = [
+        (File { path: "", status: .Newer }, "above 1.0.0: no migrator takes a file back"),
+        (File { path: "", status: .Failed, error: "no such file" }, "no such file"),
+        (File { path: "", status: .Failed }, "no reason was recorded"),
+        (File { path: "", status: .Rewrite }, ""),
+    ]
+    for (f, want) in cases {
+        std.test.assert_msg(f.reason("1.0.0") == want, "${f.status.text()}: ${f.reason("1.0.0")}")
+    }
+}

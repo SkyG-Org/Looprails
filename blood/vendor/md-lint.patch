@@ -1,0 +1,11 @@
+diff -ru a/md/entity.blood b/md/entity.blood
+--- a/md/entity.blood
++++ b/md/entity.blood
+@@ -4268,7 +4268,6 @@
+ /// The spelling and decoded value of each name share one byte pool. Build
+ /// it once at compile time instead of shipping two arrays of 24-byte strings
+ /// and fixing up thousands of pointers at process startup.
+-@derive(Copy)
+ priv struct Entities {
+     priv bytes: [u8; 20220]
+     priv offsets: [u16; 4251]

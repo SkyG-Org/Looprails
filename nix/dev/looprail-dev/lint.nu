@@ -19,12 +19,29 @@ def go-lint-steps [] {
 
 def nix-lint-steps [] { [(formatter nix-format)] }
 
+# blood lint --fix, the auto-fix registry's blood-lint, then blood check and
+# blood lint, which report what the fix left.
+def blood-lint-steps [] {
+  let blood = {|...args|
+    let top = root
+    require-blood
+    cd (blood-dir $top)
+    with-env (blood-env $top $top) { ^blood ...$args }
+  }
+  [
+    (formatter blood-lint)
+    { name: "blood check", run: { do $blood check } }
+    { name: "blood lint", run: { do $blood lint } }
+  ]
+}
+
 def lint-steps [target: string] {
   match $target {
     "go" => (go-lint-steps)
     "nix" => (nix-lint-steps)
-    "all" => ((go-lint-steps) ++ (nix-lint-steps))
-    _ => (error make --unspanned { msg: $"unknown lint target '($target)': use go, nix or all" })
+    "blood" => (blood-lint-steps)
+    "all" => ((go-lint-steps) ++ (blood-lint-steps) ++ (nix-lint-steps))
+    _ => (error make --unspanned { msg: $"unknown lint target '($target)': use go, blood, nix or all" })
   }
 }
 
@@ -32,17 +49,18 @@ def lint-pattern [target: string] {
   match $target {
     "go" => '\.go$|^looprail/go\.(mod|sum)$'
     "nix" => '\.nix$'
-    _ => '\.go$|^looprail/go\.(mod|sum)$|\.nix$'
+    "blood" => '\.blood$'
+    _ => '\.go$|^looprail/go\.(mod|sum)$|\.nix$|\.blood$'
   }
 }
 
-# Fix and check formatting, vet and staticcheck. TARGET is go, nix or all.
+# Fix and check formatting, vet and staticcheck. TARGET is go, blood, nix or all.
 #
-# The formatters are the auto-fix registry's go-format and nix-format, which
-# rewrite files in place. go vet and staticcheck have no fixer, so they only
-# report.
+# The formatters are the auto-fix registry's go-format, blood-lint and
+# nix-format, which rewrite files in place. go vet, staticcheck, blood check
+# and what blood lint cannot fix only report.
 export def "main lint" [
-  target: string@[go nix all] = "all" # go, nix or all
+  target: string@[go blood nix all] = "all" # go, blood, nix or all
   --watch (-w) # rerun on every change
 ] {
   let steps = lint-steps $target
@@ -56,7 +74,7 @@ export def "main lint" [
   let top = root
   watch . --debounce 500ms {|op, path, _|
     let rel = $path | path relative-to $top
-    if $op in ["Write" "Create"] and ($rel =~ $pattern) and ($rel !~ '^(\.git|\.direnv|\.worktrees|result)/|/vendor/') {
+    if $op in ["Write" "Create"] and ($rel =~ $pattern) and ($rel !~ '^(\.git|\.direnv|\.worktrees|result)/|/vendor/|(^|/)\.blood/') {
       print $"(ansi default_dimmed)changed: ($rel)(ansi reset)"
       try { run-steps $steps }
     }

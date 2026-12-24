@@ -1,0 +1,80 @@
+/// Package gittest keeps a test that runs git in a folder of its own away
+/// from the repository the test binary was started in.
+///
+/// A test that runs git, itself or through the code it tests, isolates each
+/// git command first. Otherwise, run from a Git hook, it inherits GIT_DIR,
+/// GIT_INDEX_FILE and the other variables that point git at the outer
+/// repository, and writes to that repository's index.
+///
+/// Go's Isolate unsets the variables in the test process until the test
+/// ends. Blood 0.0.20 cannot change its own environment, and gives each
+/// child the environment its std.sys.Command names, so the simpler design
+/// is per command: isolate sets a command's environment to the one it would
+/// have had, less those variables. A test isolates every command that runs
+/// git, and passes env() to code under test that takes an environment.
+namespace looprail.gittest
+
+/// The variables through which git finds a repository, its index and its
+/// objects instead of looking in its working folder. A git hook exports
+/// several of them, so a git command a test runs from a pre-commit hook
+/// would otherwise read and write the outer repository.
+pub fn locating() -> Vec<str> {
+    [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_PREFIX",
+        "GIT_GRAFT_FILE",
+        "GIT_SHALLOW_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_INTERNAL_SUPER_PREFIX",
+    ]
+}
+
+/// Whether name is one of locating(), the case as it is: Linux and macOS
+/// match variable names by their bytes.
+pub fn is_locating(name: str) -> bool {
+    for l in locating() {
+        if l == name {
+            return true
+        }
+    }
+    false
+}
+
+/// The entries of env, each KEY=VALUE, in their order, less those of the
+/// variables locating() names, as Go's os.Environ reads after Isolate. An
+/// entry with no = is kept, as Go keeps it.
+pub fn isolated(env: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in env {
+        let name = if (try e.find("=")) is .Ok(at) { e[..at].clone() } else { e.clone() }
+        if !is_locating(name) {
+            out.push(e.clone())
+        }
+    }
+    out
+}
+
+/// This process's environment, each entry KEY=VALUE, less the variables
+/// locating() names: what a child of a Go test sees after Isolate.
+pub fn env() -> Vec<str> needs { std.sys.Env } {
+    let all: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        all.push("$k=$v")
+    }
+    isolated(all)
+}
+
+/// Sets cmd's environment to the one it would have had, less the variables
+/// locating() names: its own when it names one, else this process's. Every
+/// git cmd runs then finds the repository of the folder it runs in.
+pub fn isolate(mut cmd: std.sys.Command) needs { std.sys.Env } {
+    let next = if cmd.env is .Some(own) { isolated(own) } else { env() }
+    cmd.env = .Some(next)
+}

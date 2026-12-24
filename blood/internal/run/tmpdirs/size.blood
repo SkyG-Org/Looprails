@@ -1,0 +1,204 @@
+namespace looprail.run.tmpdirs
+
+/// A file of a folder, as measure lists it.
+struct File {
+    /// The file's path from the folder.
+    rel: str
+    /// The bytes it counts for.
+    size: i64
+    /// When it last changed, in nanoseconds since 1970, saturating at the
+    /// bounds of an i64.
+    changed: i64
+}
+
+/// The bytes the files under dir hold, and the files, in the order Go's
+/// filepath.WalkDir visits them: depth first, each folder's names in byte
+/// order. A symlink counts as the link, never what it points to. A file
+/// with several hard links counts once, and a sparse file counts for the
+/// space it takes. A file the filesystem reports no blocks for counts its
+/// whole size. It walks with a stack of its own, as a folder can nest
+/// deeper than Blood's stack. watch hears dir and locked once it is done.
+fn measure(dir: str, locked: bool, watch: (str, bool) -> ()) -> (i64, Vec<File>) needs { std.sys.Fs, std.os.Libc } {
+    let total: i64 = 0
+    let files: Vec<File> = []
+    let seen = std.Set.new<(u64, u64)>()
+    // The paths from dir still to visit, the next one last. dir itself is
+    // ".", and is walked only when it is a folder, not a link to one, as
+    // WalkDir does: a link in its place counts as the link.
+    let stack: Vec<str> = ["."]
+    while !stack.is_empty() {
+        let rel = stack.pop() ?? ""
+        let path = if rel == "." { "$dir" } else { "$dir/$rel" }
+        let .Ok(st) = try std.os.lstat_bytes(std.bytes.of_str(path)) else { continue }
+        if std.sys.stat_mode(st) & S_IFMT == S_IFDIR {
+            let names = sorted_names(path)
+            names.reverse()
+            for name in move names { stack.push(if rel == "." { name } else { "$rel/$name" }) }
+            continue
+        }
+        let size = std.sys.stat_size(st)
+        if std.sys.stat_nlink(st) > 1 {
+            if !seen.insert((std.sys.stat_dev(st), std.sys.stat_ino(st))) { continue }
+        }
+        let blocks = std.sys.stat_blocks(st)
+        if blocks > 0 { size = std.num.min(size, blocks * 512) }
+        let m = std.sys.stat_mtime(st)
+        total += size
+        files.push(File { rel, size, changed: m.sec.saturating_mul(1_000_000_000).saturating_add(m.nsec) })
+    }
+    watch(dir, locked)
+    (total, files)
+}
+
+/// The descriptor of the folder rel under root, opened without following
+/// a symlink at any step, so nothing reaches outside root. "." is root.
+fn open_in(root: std.os.DirFd, rel: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let cur = root.open_dir_at_nofollow(".")?
+    for part in rel.split("/") {
+        if part.is_empty() || part == "." { continue }
+        // measure never lists one, and os.Root refuses one that leaves root.
+        if part == ".." {
+            std.os.DirFd.close_quiet(move cur)
+            fail std.os.Errno { code: std.os.EINVAL }
+        }
+        let next = try cur.open_dir_at_nofollow(part)
+        std.os.DirFd.close_quiet(move cur)
+        match move next {
+            .Ok(d) => cur = d,
+            .Err(e) => fail e,
+        }
+    }
+    cur
+}
+
+/// Removes rel, a file or an empty folder, in root, as Go's os.Root.Remove
+/// does: it unlinks it, else removes it as a folder.
+fn remove_in(root: std.os.DirFd, rel: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let parent = open_in(root, looprail.gostd.dir_of(rel))?
+    defer std.os.DirFd.close_quiet(move parent)
+    let name = looprail.gostd.base_of(rel)
+    let first = try parent.unlink_at(name, 0)
+    let .Err(e) = first else { return }
+    let second = try parent.unlink_at(name, std.os.AT_REMOVEDIR)
+    let .Err(e1) = second else { return }
+    if e1.code != std.os.ENOTDIR { fail e1 }
+    fail e
+}
+
+/// Unlinks rel in root. A read-only folder above it, as a Go module cache
+/// holds, is made writable first, as far up as root. Neither reaches
+/// outside the folder, even through a symlink a step made. A file that is
+/// gone already counts as removed.
+fn remove(root: std.os.DirFd, rel: str) -> bool needs { std.os.Libc } {
+    let first = try remove_in(root, rel)
+    match first {
+        .Ok(_) => return true,
+        .Err(e) => if e.code == std.os.ENOENT { return true },
+    }
+    let dir = looprail.gostd.dir_of(rel)
+    loop {
+        let opened = try open_in(root, dir)
+        match move opened {
+            .Ok(d) => {
+                let s = std.sys.zero_stat()
+                if (try std.os.Libc.fstat(d.raw_fd(), mut s)).is_ok() {
+                    let mode = std.sys.stat_mode(s)
+                    let perm = (mode & 0o777).to_u32()
+                    if mode & S_IFMT == S_IFDIR && perm & 0o700 != 0o700 {
+                        let _ = (try std.os.fchmod(d.raw_fd(), perm | 0o700)).is_ok()
+                    }
+                }
+                std.os.DirFd.close_quiet(move d)
+            },
+            .Err(_) => {},
+        }
+        if dir == "." { break }
+        dir = looprail.gostd.dir_of(dir)
+    }
+    let again = try remove_in(root, rel)
+    match again {
+        .Ok(_) => true,
+        .Err(e) => e.code == std.os.ENOENT,
+    }
+}
+
+/// Measures the folder without its lock, so the steps that share it check
+/// at once. Only evicting takes the lock. It gives the failure of a folder
+/// that fails.
+fn check_folder(f: Folder, watch: (str, bool) -> ()) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let (total, _files) = measure(f.path, false, watch)
+    if total <= f.limit { return .None }
+    if f.fail {
+        return .Some("the temp folder ${f.name} holds ${format_size(total)}, over its max_size of ${f.max_size}")
+    }
+    let lock = try std.os.DirFd.open_dir_nofollow(f.path)
+    match move lock {
+        .Ok(d) => {
+            let _ = (try std.os.Libc.flock(d.raw_fd(), LOCK_EX)).is_ok()
+            evict(f, watch)
+            std.os.DirFd.close_quiet(move d)
+        },
+        .Err(_) => evict(f, watch),
+    }
+    // Evict never fails a step. A file that stayed, or the other hard link
+    // of one that went, is left for the next check.
+    .None
+}
+
+/// Measures the folder again, as another check may have evicted since, and
+/// removes the files changed least recently until the folder is under its
+/// limit, then the folders that emptied.
+fn evict(f: Folder, watch: (str, bool) -> ()) needs { std.sys.Fs, std.os.Libc } {
+    let (total, files) = measure(f.path, true, watch)
+    if total <= f.limit { return }
+    // Not through a link in the folder's place, which os.OpenRoot would
+    // follow: what it points to is no file of the folder's.
+    let opened = try std.os.DirFd.open_dir_nofollow(f.path)
+    let .Ok(root) = move opened else { return }
+    defer std.os.DirFd.close_quiet(move root)
+    files.sort_by { a, b => a.changed.cmp(b.changed) }
+    let lost: Vec<str> = []
+    for x in files {
+        if total <= f.limit { break }
+        if remove(root, x.rel) {
+            total -= x.size
+            let d = looprail.gostd.dir_of(x.rel)
+            if !lost.contains(d) { lost.push(d) }
+        }
+    }
+    prune_empty(root, lost)
+}
+
+/// Removes each folder that lost a file, and the folders above it, while
+/// they hold nothing. It keeps root, and an empty folder that lost no file,
+/// which a step may have just made.
+fn prune_empty(root: std.os.DirFd, dirs: [str]) needs { std.os.Libc } {
+    for start in dirs {
+        let dir = start.clone()
+        while dir != "." {
+            if (try remove_in(root, dir)).is_err() { break }
+            dir = looprail.gostd.dir_of(dir)
+        }
+    }
+}
+
+/// The units format_size steps through.
+const UNITS: [str; 4] = ["KB", "MB", "GB", "TB"]
+
+/// n in the largest decimal unit it reaches, rounded to a tenth, as Go's
+/// formatSize: 1500 is 1.5KB.
+fn format_size(n: i64) -> str {
+    let v = n.to_f64()
+    let unit = "B"
+    for u in UNITS {
+        if v < 1000.0 { break }
+        v = v / 1000.0
+        unit = "$u"
+    }
+    // Go writes float64(int64(v*10+0.5))/10 in its shortest form, which is
+    // the tenths as a whole number and at most one digit after the point.
+    let tenths = std.f64.trunc(v * 10.0 + 0.5).to_i64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    if frac == 0 { "$whole$unit" } else { "$whole.$frac$unit" }
+}

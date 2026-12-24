@@ -1,0 +1,574 @@
+namespace looprail.front.tui
+
+/// The view of the steps and the detail beside them.
+pub const STEPS_VIEW: str = "Steps"
+/// The view of the run's records. Surface of trail.go, TU5.
+pub const TRAIL_VIEW: str = "Trail"
+/// The view of the operator. Surface of oppane.go, TU5.
+pub const OPERATOR_VIEW: str = "Operator"
+/// The view of the agents and limits. Surface of setup.go, TU2.
+pub const SETUP_VIEW: str = "Setup"
+
+/// How long the box drops keys after it took them by itself, so a key
+/// meant for the screen never answers a question that popped up under it:
+/// 800 milliseconds.
+pub const GUARD_NS: u64 = 800_000_000
+
+/// The overlay drawn over the view.
+@derive(Copy, std.Eq)
+pub enum Overlay { None, Keys, Actions }
+
+/// A pane the keys can go to. Go finds the pane of a registry that is open
+/// and in the place the view shows; Blood names each.
+@derive(Copy, std.Eq)
+pub enum PaneName { None, Steps, Detail, Trail, Operator, Setup }
+
+/// The screen: the panes over one model of the run, and what the screen
+/// keeps of its own. left says a person left, and keep that they chose to
+/// leave the run going. until_over ends the screen once the run is over,
+/// as looprail run does, where status stays until a person leaves. view is
+/// the view shown, by its title. boxed says the box of what the run asks
+/// has the keys, and pending that a request came while the person was
+/// busy, so the box takes them once they are not; seen are the requests
+/// the box has seen. took is when, on the loop's clock, the box last took
+/// the keys by itself, and guard how long it drops keys after; now_ns is
+/// the loop's clock. dialog is a question of the screen itself, drawn in
+/// the box. overlay is the overlay drawn over the view; filter and pal are
+/// the action list's filter and selection, top the key sheet's first line,
+/// and reboxed says the box had the keys when the overlay opened. effects
+/// are what the screen asks the loop to do, and calls what the stand-ins
+/// of later batches' panes were asked to do. err is why attach ended, and
+/// returned the full-screen children the loop ran and how they ended.
+pub struct App {
+    st: State,
+    run: ShellRun = ShellRun {},
+    steps: StepsPane,
+    detail: DetailStandIn = DetailStandIn {},
+    trail: TrailStandIn = TrailStandIn {},
+    operator: OperatorStandIn = OperatorStandIn {},
+    controls: ControlsPane = ControlsPane {},
+    box: BoxStandIn = BoxStandIn {},
+    width: u64 = 100,
+    height: u64 = 40,
+    width_method: ui.tokens.WidthMethod = ui.tokens.WidthMethod.Unicode,
+    emoji: bool = false,
+    pid: u64 = 0,
+    left: bool = false,
+    keep: bool = false,
+    until_over: bool = false,
+    view: str = STEPS_VIEW,
+    boxed: bool = false,
+    pending: bool = false,
+    seen: Vec<str> = [],
+    took: Option<u64> = .None,
+    guard_ns: u64 = GUARD_NS,
+    now_ns: u64 = 0,
+    dialog: Option<Dialog> = .None,
+    overlay: Overlay = Overlay.None,
+    filter: tui.TextInputState,
+    pal: u64 = 0,
+    top: u64 = 0,
+    reboxed: bool = false,
+    notice: Notice = Notice {},
+    clock: Clock = Clock {},
+    effects: Vec<Effect> = [],
+    calls: Vec<str> = [],
+    err: str = "",
+    returned: Vec<Returned> = [],
+}
+
+/// A screen over an empty run.
+pub fn App.new() -> App {
+    let a = App { st: State {}, steps: StepsPane.new(), filter: tui.TextInputState.single_line() }
+    a.refocus()
+    a
+}
+
+/// The request the box shows: the one asked, else the first, as Go's
+/// current.
+pub fn App.current(a: App) -> Option<Request> {
+    if a.run.request(a.st.asking) is .Some(r) { return .Some(r) }
+    if a.run.requests.is_empty() { return .None }
+    .Some(a.run.requests[0].clone())
+}
+
+/// Hands a key to what is on top: an overlay, a dialog, the box, a line
+/// being typed in a view, which leaves only Ctrl-P to the action list,
+/// then the action table. Ctrl-C always leaves. The loop calls it with
+/// every key, which `tui` never sees, so Tab and Enter stay the table's.
+pub fn App.key(mut a: App, ev: terminal.Event) {
+    let name = key_name(ev)
+    if name.is_empty() { return }
+    let was = a.st.opened.clone()
+    if name == "ctrl+c" {
+        a.leave()
+    } else if a.overlay == Overlay.Keys {
+        a.sheet_key(name)
+    } else if a.overlay == Overlay.Actions {
+        a.palette_key(ev)
+    } else if a.dialog.is_some() {
+        a.dialog_key(name, ev)
+    } else if a.boxed && a.current().is_some() {
+        a.box_key(name, ev)
+    } else if !a.typing() {
+        a.do_key(name)
+    } else if name == "ctrl+p" {
+        a.open_overlay(.Actions)
+    } else {
+        a.typed(ev)
+    }
+    a.keyed()
+    if a.st.opened != was {
+        // The panes that show a step follow it, as Go hands them an
+        // OpenMsg: the trail narrows to it.
+        a.trail.scope_to(a.st.opened)
+        for r in a.run.requests {
+            if !a.st.opened.is_empty() && r.path == a.st.opened {
+                a.st.asking = r.id.clone()
+                break
+            }
+        }
+    }
+    a.settle()
+}
+
+/// Takes the text of a paste, which goes where a key would, as Go hands a
+/// paste over as a key: it closes the key sheet, as any key does; the
+/// action list drops it; a line being typed takes it; and the box drops it
+/// in the first moments after it took the keys by itself, as it drops
+/// keys then. A paste never does an action.
+pub fn App.paste(mut a: App, text: str) {
+    if a.overlay == Overlay.Keys {
+        a.close_overlay()
+    } else if a.overlay == Overlay.Actions {
+        // Go's action list takes no paste.
+    } else if a.dialog.is_some() {
+        if std.mem.take(mut a.dialog) is .Some(d) {
+            let _ = d.list.paste(text)
+            a.dialog = .Some(d)
+        }
+    } else if a.boxed && a.current().is_some() {
+        if !a.guarded() {
+            if a.current() is .Some(r) {
+                let i = a.box.list_of(r)
+                let _ = a.box.lists[i].list.paste(text)
+            }
+        }
+    } else if a.typing() {
+        match a.focused() {
+            .Steps => {
+                let _ = a.steps.paste(text)
+            },
+            .Trail => {
+                let _ = a.trail.find.paste(text)
+            },
+            .Operator => a.calls.push("operator.paste"),
+            _ => (),
+        }
+    }
+    a.keyed()
+    a.settle()
+}
+
+/// Brings the panes up to date after a key, as Go hands each a keyedMsg:
+/// the steps keep their selection on a shown row and select its step.
+pub fn App.keyed(mut a: App) {
+    let _ = a.steps.sync(a.run.steps, mut a.st)
+}
+
+/// Takes a key while the box has the keys. In the first moments after it
+/// took them by itself it drops all but q, which leaves.
+pub fn App.box_key(mut a: App, name: str, ev: terminal.Event) {
+    if a.guarded() {
+        if name == "q" { a.leave() }
+        return
+    }
+    let .Some(r) = a.current() else { return }
+    let typing = a.box.typing(r)
+    if name == "ctrl+p" {
+        a.open_overlay(.Actions)
+        return
+    }
+    if name == "ctrl+n" {
+        a.next_request()
+        return
+    }
+    if !typing && name == "?" {
+        a.open_overlay(.Keys)
+        return
+    }
+    if !typing && name == "q" {
+        a.leave()
+        return
+    }
+    if a.box.key(r, ev) {
+        a.boxed = false
+        a.pending = false
+    }
+}
+
+/// Whether the box took the keys by itself a moment ago, and drops them.
+pub fn App.guarded(a: App) -> bool {
+    match a.took {
+        .Some(t) => a.boxed && a.now_ns < t + a.guard_ns,
+        .None => false,
+    }
+}
+
+/// Shows the next request, when several wait.
+pub fn App.next_request(mut a: App) {
+    let reqs = a.run.requests
+    if reqs.is_empty() { return }
+    let next = 0u64
+    for i in 0..reqs.len() {
+        if reqs[i].id == a.st.asking {
+            next = (i + 1) % reqs.len()
+            break
+        }
+    }
+    a.st.asking = reqs[next].id.clone()
+}
+
+/// Leaves the screen. Of a run looprail run started that still goes, it
+/// asks first whether the run keeps going.
+pub fn App.leave(mut a: App) {
+    if a.until_over && a.run.exit.is_none() && !a.st.over {
+        let asking = match a.dialog {
+            .Some(d) => d.title == leave_dialog().title,
+            .None => false,
+        }
+        if !asking { a.dialog = .Some(leave_dialog()) }
+        return
+    }
+    a.left = true
+    a.effects.push(Effect.Quit)
+}
+
+/// Takes a key of the dialog: Esc leaves it as it was. A line being typed
+/// takes ? as text.
+pub fn App.dialog_key(mut a: App, name: str, ev: terminal.Event) {
+    let .Some(d) = std.mem.take(mut a.dialog) else { return }
+    if name == "?" && !d.list.typing {
+        a.dialog = .Some(d)
+        a.open_overlay(.Keys)
+        return
+    }
+    if name == "ctrl+p" {
+        a.dialog = .Some(d)
+        a.open_overlay(.Actions)
+        return
+    }
+    let m = d.list.key(ev)
+    if m.back { return }
+    let .Some(pick) = m.pick else {
+        a.dialog = .Some(d)
+        return
+    }
+    a.pick(d.kind, pick, m.text)
+}
+
+/// Does what the dialog of kind does with its choice i, and the line typed
+/// for it.
+pub fn App.pick(mut a: App, kind: DialogKind, i: u64, text: str) {
+    match kind {
+        .Kill => {
+            if i == 1 && a.controls_open() {
+                a.controls.send(a.run, a.st, looprail.protocol.events.CONTROL_KILL, a.pid, mut a.effects)
+            }
+        },
+        .Leave => {
+            if i == 0 { return }
+            a.left = true
+            a.keep = i == 1
+            a.effects.push(Effect.Quit)
+        },
+        .Signal { wait, failing } => {
+            if i == 0 || !a.st.attached { return }
+            let how = if failing { "fail" } else { "release" }
+            a.detail.sending = true
+            a.calls.push("detail.signal ${signal_place(wait.step, wait.item)} $how $text")
+        },
+    }
+}
+
+/// Opens the overlay o, keeping whether the box had the keys.
+pub fn App.open_overlay(mut a: App, o: Overlay) {
+    a.reboxed = a.reboxed || a.boxed
+    a.boxed = false
+    a.overlay = o
+    a.filter.clear()
+    a.pal = 0
+    a.top = 0
+}
+
+/// Closes the overlay, giving the box back the keys it had.
+pub fn App.close_overlay(mut a: App) {
+    a.overlay = .None
+    if a.reboxed && a.current().is_some() { a.boxed = true }
+    a.reboxed = false
+}
+
+/// Scrolls the key sheet; any other key closes it.
+pub fn App.sheet_key(mut a: App, name: str) {
+    if name == "down" || name == "j" {
+        a.top += 1
+    } else if name == "up" || name == "k" {
+        a.top = if a.top > 0 { a.top - 1 } else { 0u64 }
+    } else if name == "pgdown" || name == "ctrl+d" {
+        a.top += 10
+    } else if name == "pgup" || name == "ctrl+u" {
+        a.top = if a.top > 10 { a.top - 10 } else { 0u64 }
+    } else {
+        a.close_overlay()
+    }
+}
+
+/// Takes a key of the action list: typing filters it, Up and Down choose,
+/// and Enter does the action selected.
+pub fn App.palette_key(mut a: App, ev: terminal.Event) {
+    let list = a.matches()
+    // Go matches the key's type, which Alt does not change: Alt-Enter does
+    // the action as Enter does.
+    let k = plain_key(ev)
+    if k == "esc" {
+        a.close_overlay()
+    } else if k == "up" {
+        a.pal = if a.pal > 0 { a.pal - 1 } else { 0u64 }
+    } else if k == "down" {
+        let last = if list.is_empty() { 0u64 } else { list.len() - 1 }
+        a.pal = std.num.min(a.pal + 1, last)
+    } else if k == "enter" {
+        a.overlay = .None
+        a.reboxed = false
+        if a.pal < list.len() { a.act(list[a.pal]) }
+    } else {
+        let terminal.Event.Key { code, mods, kind, key: _, us_key: _ } = ev else { return }
+        let before = a.filter.text()
+        let _ = a.filter.handle_key(tui.KeyEvent { code, mods, kind })
+        if a.filter.text() != before { a.pal = 0 }
+    }
+}
+
+/// Keeps the box on what the run asks: a request that comes takes the
+/// keys, unless the person types elsewhere, is in an overlay or a dialog,
+/// when it takes them once they are not. It runs after every message.
+pub fn App.settle(mut a: App) {
+    let fresh = ""
+    for r in a.run.requests {
+        if !a.seen.contains(r.id) {
+            a.seen.push(r.id.clone())
+            if fresh.is_empty() { fresh = r.id.clone() }
+        }
+    }
+    let kept: Vec<str> = []
+    for id in a.seen {
+        if a.run.request(id).is_some() { kept.push(id.clone()) }
+    }
+    a.seen = kept
+    if !fresh.is_empty() && !a.boxed {
+        a.st.asking = fresh
+        a.pending = true
+    }
+    if a.run.requests.is_empty() {
+        a.boxed = false
+        a.pending = false
+        a.reboxed = false
+    }
+    if a.run.request(a.st.asking).is_none() {
+        a.st.asking = if a.run.requests.is_empty() { "" } else { a.run.requests[0].id.clone() }
+    }
+    if a.pending && !a.boxed && !a.busy() {
+        a.boxed = true
+        a.pending = false
+        a.took = if a.guard_ns > 0 { .Some(a.now_ns) } else { .None }
+    }
+    a.refocus()
+}
+
+/// Whether the person is somewhere a request must not take the keys from.
+pub fn App.busy(a: App) -> bool {
+    a.overlay != Overlay.None || a.dialog.is_some() || a.typing()
+}
+
+/// Names the pane the keys go to, and keeps the view on one the screen has.
+pub fn App.refocus(mut a: App) {
+    if !a.views().contains(a.view) { a.view = STEPS_VIEW }
+    if a.dialog.is_some() {
+        a.st.focus = "dialog"
+        return
+    }
+    if a.boxed && a.current().is_some() {
+        a.st.focus = "requests"
+        return
+    }
+    a.st.focus = match a.focused() {
+        .Steps => "steps",
+        .Detail => "detail",
+        .Trail => "trail",
+        .Operator => "operator",
+        .Setup => "setup",
+        .None => "",
+    }
+}
+
+/// The titles of the views the screen has, in the order of the tab line:
+/// the steps, then each view pane that is open.
+pub fn App.views(a: App) -> Vec<str> {
+    let out: Vec<str> = [STEPS_VIEW, TRAIL_VIEW]
+    if a.run.operator || a.run.ask { out.push(OPERATOR_VIEW.clone()) }
+    if a.run.setup { out.push(SETUP_VIEW.clone()) }
+    out
+}
+
+/// Shows the view by views on, back for a negative count.
+pub fn App.cycle(mut a: App, by: i64) {
+    let v = a.views()
+    let n = v.len().to_i64()
+    let i = 0i64
+    for j in 0..v.len() {
+        if v[j] == a.view { i = j.to_i64() }
+    }
+    let to = ((i + by) % n + n) % n
+    a.view = v[to.to_u64()].clone()
+}
+
+/// Whether the detail pane is open: a step is opened or selected.
+pub fn App.detail_open(a: App) -> bool {
+    !a.st.opened.is_empty() || !a.st.selected.is_empty()
+}
+
+/// The pane of the view shown that takes its keys: in the Steps view the
+/// detail once a step is opened, else the steps.
+pub fn App.focused(a: App) -> PaneName {
+    if a.view == TRAIL_VIEW { return .Trail }
+    if a.view == OPERATOR_VIEW { return if a.run.operator || a.run.ask { .Operator } else { .None } }
+    if a.view == SETUP_VIEW { return if a.run.setup { .Setup } else { .None } }
+    if !a.st.opened.is_empty() { return if a.detail_open() { .Detail } else { .None } }
+    .Steps
+}
+
+/// The focused pane when the action table moves through it: Go's
+/// navigable panes are the steps, the detail, the trail and the operator.
+pub fn App.nav(a: App) -> PaneName {
+    let p = a.focused()
+    if p == PaneName.Setup { return .None }
+    p
+}
+
+/// Whether the focused pane has a line a person types on, which takes
+/// every key while it is open.
+pub fn App.typing(a: App) -> bool {
+    match a.focused() {
+        .Steps => a.steps.is_typing(),
+        .Trail => a.trail.typing,
+        .Operator => a.operator.typing,
+        _ => false,
+    }
+}
+
+/// Hands a key to the line the focused pane types on.
+pub fn App.typed(mut a: App, ev: terminal.Event) {
+    match a.focused() {
+        .Steps => a.steps.typed(ev),
+        .Trail => a.trail.typed(ev),
+        .Operator => {
+            if plain_key(ev) == "esc" || plain_key(ev) == "enter" { a.operator.typing = false }
+            a.calls.push("operator.typed ${key_name(ev)}")
+        },
+        _ => (),
+    }
+}
+
+/// Whether the trail has the keys and reads the run's records.
+pub fn App.trail_keys(a: App) -> bool {
+    a.focused() == PaneName.Trail && a.trail.ready
+}
+
+/// Moves the focused pane by rows.
+pub fn App.nav_move(mut a: App, by: i64) {
+    match a.nav() {
+        .Steps => a.steps.move_rows(a.run.steps, by),
+        .Detail => {
+            let to = a.detail.top.to_i64() + by
+            a.detail.top = if to < 0 { 0u64 } else { to.to_u64() }
+        },
+        .Trail => a.calls.push("trail.move $by"),
+        .Operator => a.calls.push("operator.move $by"),
+        _ => (),
+    }
+}
+
+/// Moves the focused pane a page.
+pub fn App.nav_page(mut a: App, by: i64) {
+    match a.nav() {
+        .Steps => a.steps.page(a.run.steps, by),
+        .Detail => a.calls.push("detail.tail.scroll $by"),
+        .Trail => a.calls.push("trail.page $by"),
+        .Operator => a.calls.push("operator.page $by"),
+        _ => (),
+    }
+}
+
+/// Whether Enter opens anything in the focused pane.
+pub fn App.nav_opens(a: App) -> bool {
+    match a.nav() {
+        .Steps => a.steps.opens(a.run.steps),
+        .Trail => a.trail.ready && (a.trail.whole || a.trail.rows > 0),
+        .Operator => a.operator.opens || a.run.ask,
+        _ => false,
+    }
+}
+
+/// Opens what the focused pane selects.
+pub fn App.nav_open(mut a: App) {
+    match a.nav() {
+        .Steps => a.steps.open_selected(a.run.steps, mut a.st),
+        .Trail => a.calls.push("trail.open"),
+        .Operator => {
+            // The row selected first is the ask row, which opens the line
+            // a question to the operator is typed on.
+            if a.run.ask && !a.operator.opens { a.operator.typing = true }
+            a.calls.push("operator.open")
+        },
+        _ => (),
+    }
+}
+
+/// Whether Esc goes back in the focused pane.
+pub fn App.nav_backs(a: App) -> bool {
+    match a.nav() {
+        .Steps => a.steps.backs(),
+        .Detail => !a.st.opened.is_empty(),
+        .Trail => a.trail.whole || !a.trail.query.is_empty(),
+        .Operator => a.operator.unfolded,
+        _ => false,
+    }
+}
+
+/// Goes back in the focused pane.
+pub fn App.nav_back(mut a: App) {
+    match a.nav() {
+        .Steps => a.steps.back(),
+        .Detail => a.st.open(""),
+        .Trail => a.trail.back(),
+        .Operator => a.calls.push("operator.back"),
+        _ => (),
+    }
+}
+
+/// Whether the controls pane is open.
+pub fn App.controls_open(a: App) -> bool {
+    controls_available(a.run, a.st)
+}
+
+/// The wait the Steps view shows beside the steps that a person may
+/// release or fail from here, None when it shows none: the opened step's,
+/// else the selected step's, while the run goes and the screen can reply.
+pub fn App.signal_wait(a: App) -> Option<Wait> {
+    if a.view != STEPS_VIEW || !a.detail_open() || !a.st.attached || a.run.exit.is_some() { return .None }
+    let step = if a.st.opened.is_empty() { a.st.selected.clone() } else { a.st.opened.clone() }
+    if a.detail.sending { return .None }
+    let .Some(w) = a.run.wait_of(step, .None) else { return .None }
+    if !w.signalled() { return .None }
+    .Some(w)
+}

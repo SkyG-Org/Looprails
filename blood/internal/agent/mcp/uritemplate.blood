@@ -1,0 +1,133 @@
+/// The URI templates of RFC 6570 that a resource template may use, matched
+/// as go-sdk matches them with yosida95/uritemplate.
+namespace looprail.agent.mcp
+
+/// One part of a URI template: text a URI holds as it is, or an
+/// expression, which matches any run of the characters its kind allows,
+/// none too.
+pub enum UriPart {
+    Literal { text: str },
+    /// {name}, of unreserved characters, commas and percent escapes, or
+    /// {+name}, reserved characters too.
+    Var { name: str, reserved: bool },
+}
+
+/// The parts of template. Only {name} and {+name} expressions are read,
+/// which are all looprail's templates use: any other is refused, as is an
+/// unclosed brace.
+pub fn parse_template(template: str) -> Vec<UriPart> fails { BadTemplate } {
+    let parts: Vec<UriPart> = []
+    let text = ""
+    let i: u64 = 0
+    let n = template.len()
+    while i < n {
+        let b = template.byte(i)
+        if b == '}' {
+            fail BadTemplate { template: template.clone(), why: "an unopened }" }
+        }
+        if b != '{' {
+            let d = std.text.decode_char(template, i)
+            text.push(template[i..i + d.len])
+            i += d.len
+            continue
+        }
+        let found = try template.find_from("}", i)
+        let close = match found {
+            .Ok(at) => at,
+            .Err(_) => fail BadTemplate { template: template.clone(), why: "an unclosed {" },
+        }
+        let inner: view str = template[i + 1..close]
+        let reserved = inner.starts_with("+")
+        let name: view str = if reserved { inner[1..] } else { inner }
+        if name.is_empty() || !var_name(name) {
+            fail BadTemplate { template: template.clone(), why: "the expression {${inner}}, which is not {name} or {+name}" }
+        }
+        if !text.is_empty() {
+            parts.push(.Literal { text: std.mem.take(mut text) })
+        }
+        parts.push(.Var { name: name.to_owned(), reserved })
+        i = close + 1
+    }
+    if !text.is_empty() {
+        parts.push(.Literal { text })
+    }
+    parts
+}
+
+/// Whether name is a variable name RFC 6570 allows: letters, digits, _,
+/// percent escapes and inner dots.
+priv fn var_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '%' || c == '.' && i > 0 && i + 1 < name.len()
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether c is a character RFC 6570 calls unreserved.
+priv fn unreserved(c: u8) -> bool {
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
+}
+
+/// Whether c is a character RFC 6570 calls reserved.
+priv fn reserved_char(c: u8) -> bool {
+    c == ':' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' || c == '@' || c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' || c == '='
+}
+
+/// Whether b is a hex digit.
+priv fn hex_digit(b: u8) -> bool {
+    b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
+}
+
+/// How many bytes of uri at at one character of an expression takes: 1, 3
+/// for a percent escape, or 0 when it takes none there.
+priv fn var_step(uri: str, at: u64, reserved: bool) -> u64 {
+    let c = uri.byte(at)
+    if c == '%' {
+        return if at + 2 < uri.len() && hex_digit(uri.byte(at + 1)) && hex_digit(uri.byte(at + 2)) { 3 } else { 0 }
+    }
+    if unreserved(c) || c == ',' || reserved && reserved_char(c) {
+        return 1
+    }
+    0
+}
+
+/// Whether uri matches the template of parts, whole. An expression costs
+/// one pass over uri, as the regular expression go-sdk compiles does: the
+/// character it takes at a place does not depend on where it began, so
+/// the places it reaches are marked in one pass from the left.
+pub fn template_matches(parts: Vec<UriPart>, uri: str) -> bool {
+    let n = uri.len()
+    let at: Vec<bool> = [false for _ in 0..n + 1]
+    at.items[0] = true
+    for part in parts {
+        let next: Vec<bool> = [false for _ in 0..n + 1]
+        match part {
+            .Literal { text } => {
+                for p in 0..n + 1 {
+                    if at[p] && std.text.matches_at(uri, p, text) {
+                        next.items[p + text.len()] = true
+                    }
+                }
+            },
+            .Var { reserved, .. } => {
+                for q in 0..n + 1 {
+                    if at[q] {
+                        next.items[q] = true
+                    }
+                    if next[q] && q < n {
+                        let step = var_step(uri, q, reserved)
+                        if step > 0 {
+                            next.items[q + step] = true
+                        }
+                    }
+                }
+            },
+        }
+        at = next
+    }
+    at[n]
+}

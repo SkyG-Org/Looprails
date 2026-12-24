@@ -1,0 +1,156 @@
+namespace looprail.notify
+
+/// The keys of want in the order of keys, as parse_list returns them.
+priv fn sorted_keys(want: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in keys() {
+        if want.contains(key) {
+            out.push(key.clone())
+        }
+    }
+    out
+}
+
+/// v without x.
+priv fn without(v: Vec<str>, x: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in v {
+        if k != x {
+            out.push(k.clone())
+        }
+    }
+    out
+}
+
+test "parse_list reads keys and groups left to right" {
+    let both = group_keys(GROUP_NEEDS_INPUT)
+    both.append_move(move group_keys(GROUP_DONE))
+    let cases: Vec<(str, Vec<str>)> = [
+        ("", []),
+        ("done.passed", ["done.passed"]),
+        ("needs-input,done", both),
+        ("-done.passed", without(default_events(), "done.passed")),
+        ("all,-step.passed", without(keys(), "step.passed")),
+        ("default", default_events()),
+        ("error , -step.failed", without(group_keys(GROUP_ERROR), "step.failed")),
+    ]
+    for c in cases {
+        let got = try parse_list(c.0)
+        assert got.is_ok()
+        if got is .Ok(list) {
+            assert list == sorted_keys(c.1)
+        }
+    }
+    let bad = try parse_list("done,nope")
+    assert bad.is_err()
+    if bad is .Err(e) {
+        assert e.unknown_event
+        assert e.text() == "\"nope\" is not a notification event or group; the groups are needs-input, error and done, and looprail notify status lists the events"
+    }
+}
+
+priv struct Precedence {
+    name: str
+    flags: Flags
+    env: str
+    file: File
+    want: Vec<str>
+    sw: str
+    detail: bool
+}
+
+test "resolve: precedence" {
+    provide { std.sys.Host } {
+        let cases = [
+            Precedence { name: "default", flags: Flags {}, env: "", file: File {}, want: default_events(), sw: SWITCH_DEFAULT, detail: false },
+            Precedence { name: "file off", flags: Flags {}, env: "", file: File { enabled: .Some(false) }, want: [], sw: SWITCH_CONFIG, detail: false },
+            Precedence { name: "file on", flags: Flags {}, env: "", file: File { enabled: .Some(true) }, want: default_events(), sw: SWITCH_CONFIG, detail: false },
+            Precedence { name: "file events", flags: Flags {}, env: "", file: File { events: .Some("done") }, want: group_keys(GROUP_DONE), sw: SWITCH_CONFIG, detail: false },
+            Precedence { name: "file off over its events", flags: Flags {}, env: "", file: File { enabled: .Some(false), events: .Some("done") }, want: [], sw: SWITCH_CONFIG, detail: false },
+            Precedence { name: "file detail", flags: Flags {}, env: "", file: File { detail: true }, want: default_events(), sw: SWITCH_DEFAULT, detail: true },
+            Precedence { name: "env over file", flags: Flags {}, env: "needs-input", file: File { enabled: .Some(false) }, want: group_keys(GROUP_NEEDS_INPUT), sw: SWITCH_ENV, detail: false },
+            Precedence { name: "env off over file", flags: Flags {}, env: "off", file: File { events: .Some("all") }, want: [], sw: SWITCH_ENV, detail: false },
+            Precedence { name: "env 0", flags: Flags {}, env: "0", file: File {}, want: [], sw: SWITCH_ENV, detail: false },
+            Precedence { name: "flag over env", flags: Flags { list: "done.passed", given: true }, env: "off", file: File {}, want: ["done.passed"], sw: SWITCH_FLAG, detail: false },
+            Precedence { name: "no-notify over flag", flags: Flags { off: true, list: "all", given: true }, env: "all", file: File {}, want: [], sw: SWITCH_FLAG, detail: false },
+        ]
+        for c in cases {
+            let r = try resolve_settings(c.flags, .Some(["$ENV_NOTIFY=${c.env}"]), c.file)
+            assert r.is_ok()
+            if r is .Ok(got) {
+                if got.settings.events != c.want || got.switch != c.sw || got.settings.detail != c.detail {
+                    dbg("${c.name}: got ${std.text.show(got.settings.events)} ${got.switch}")
+                }
+                assert got.settings.events == c.want && got.switch == c.sw && got.settings.detail == c.detail
+            }
+        }
+    }
+}
+
+test "resolve refuses an unknown key" {
+    provide { std.sys.Host } {
+        let flag = try resolve_settings(Flags { list: "nope", given: true }, .Some([]), File {})
+        assert flag.is_err()
+        if flag is .Err(e) {
+            assert e.unknown_event && e.text().starts_with("--notify: \"nope\" is not")
+        }
+        let env = try resolve_settings(Flags {}, .Some(["$ENV_NOTIFY=done,nope"]), File {})
+        assert env.is_err()
+        if env is .Err(e) {
+            assert e.unknown_event && e.text().starts_with("LOOPRAIL_NOTIFY: \"nope\" is not")
+        }
+    }
+}
+
+// Go's TestResolveIsOffInATestBinary: a test binary notifies only into
+// ENV_TEST_SINK's file, whatever the environment and the file say. Blood
+// cannot tell a test binary, so the test says it is one.
+test "resolve is off in a test binary" {
+    provide { std.sys.Host } {
+        let file = File { events: .Some("all"), command: "true" }
+        let r = resolve(Flags {}, .Some(["$ENV_NOTIFY=all", "$ENV_NOTIFY_COMMAND=true"]), file, true)?
+        assert !r.settings.on() && r.switch == SWITCH_TEST_BINARY && r.settings.command == ""
+        let sink = "/tmp/a-test/sink.jsonl"
+        let with = resolve(Flags {}, .Some(["$ENV_TEST_SINK=$sink"]), file, true)?
+        assert with.settings.on() && with.settings.test_sink == sink
+        let outside = resolve(Flags {}, .Some(["$ENV_TEST_SINK=$sink"]), file, false)?
+        assert outside.settings.on() && outside.settings.test_sink == ""
+    }
+}
+
+priv struct CommandCase {
+    name: str
+    flags: Flags
+    env: str
+    file: str
+    want: str
+    sw: str
+}
+
+test "resolve: the command's precedence" {
+    provide { std.sys.Host } {
+        let cases = [
+            CommandCase { name: "none", flags: Flags {}, env: "", file: "", want: "", sw: "" },
+            CommandCase { name: "file", flags: Flags {}, env: "", file: "from-file", want: "from-file", sw: SWITCH_CONFIG },
+            CommandCase { name: "env over file", flags: Flags {}, env: "from-env", file: "from-file", want: "from-env", sw: SWITCH_ENV_COMMAND },
+            CommandCase { name: "flag over env", flags: Flags { command: "from-flag", command_given: true }, env: "from-env", file: "", want: "from-flag", sw: SWITCH_FLAG },
+            CommandCase { name: "an empty flag runs none", flags: Flags { command_given: true }, env: "from-env", file: "from-file", want: "", sw: "" },
+        ]
+        for c in cases {
+            let r = resolve_settings(c.flags, .Some(["$ENV_NOTIFY_COMMAND=${c.env}"]), File { command: c.file.clone() })?
+            if r.settings.command != c.want || r.command_switch != c.sw {
+                dbg("${c.name}: got ${r.settings.command} from ${r.command_switch}")
+            }
+            assert r.settings.command == c.want && r.command_switch == c.sw
+        }
+    }
+}
+
+test "settings read and write Go's members" {
+    let s = Settings { events: ["done.passed"], detail: true, started: STARTED_WEB, web_url: "http://127.0.0.1:1/t/", command: "notify-send x" }
+    let text = std.json.encode(s)
+    assert std.json.decode<Settings>(text)? == s
+    let go = std.json.decode<Settings>(r#"{"events":["done.passed"],"started":"web","test_sink":"/s"}"#)?
+    assert go.events == ["done.passed"] && !go.detail && !go.explicit && go.test_sink == "/s" && go.command == ""
+    assert std.json.encode(Settings {}) == r#"{"detail":false,"explicit":false}"#
+}

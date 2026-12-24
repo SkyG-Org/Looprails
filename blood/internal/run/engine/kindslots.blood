@@ -1,0 +1,119 @@
+namespace looprail.run.engine
+
+/// How often a step waiting for a kind slot tries again: 250ms.
+pub const KIND_SLOT_POLL_NS: i64 = 250_000_000
+
+priv const LOCK_EX: i32 = 2
+priv const LOCK_NB: i32 = 4
+
+/// The caps on the steps of each kind running at once across every process
+/// that names the same folder, so the runs of one home share them, Go's
+/// KindSlots. A running step holds a lock on one of
+/// <dir>/<kind>/slot-<n>.lock, with n below its process's limit, so
+/// processes started with different limits share the lower slots. A lock
+/// goes with its process, so a run that dies gives its slots back.
+///
+/// The lock is flock's exclusive lock on the file, as Go's is, so a Go and a
+/// Blood looprail of one home share the same slots.
+pub struct KindSlots {
+    /// The folder of the slots.
+    pub dir: str = ""
+    /// A kind to its limit. A kind not there, or under 1, takes no slot.
+    pub limits: Map<str, i64> = Map.new()
+    /// How often a step waiting for a slot tries again, in nanoseconds: 0
+    /// is KIND_SLOT_POLL_NS.
+    pub poll_ns: i64 = 0
+}
+
+/// A slot of a kind a step holds, the lock on its file, which
+/// release_kind_slot gives back, Go's release func. A step that takes no slot
+/// holds a lease with no file. A lease is linear: it is given back once,
+/// where Go's release func may be called again to no effect.
+pub linear struct KindLease {
+    priv fd: i32
+}
+
+/// A lease that holds no slot.
+pub fn KindLease.none() -> KindLease { KindLease { fd: -1 } }
+
+/// Whether the lease holds a slot.
+pub fn KindLease.holds(l: KindLease) -> bool { l.fd >= 0 }
+
+/// Gives the slot back: the lock goes with its file.
+pub fn release_kind_slot(move l: KindLease) needs { std.os.Libc } {
+    let KindLease { fd } = move l
+    if fd >= 0 { std.os.close_quiet(std.os.from_raw(fd)) }
+}
+
+/// The lock file of slot n of kind.
+fn kind_slot_path(dir: str, kind: str, n: i64) -> str {
+    looprail.gostd.join(looprail.gostd.join(dir, kind), "slot-$n.lock")
+}
+
+/// How long a waiting step waits before it tries again.
+priv fn KindSlots.poll(k: KindSlots) -> i64 {
+    if k.poll_ns > 0 { k.poll_ns } else { KIND_SLOT_POLL_NS }
+}
+
+/// The limit of kind, 0 for none.
+priv fn KindSlots.limit(k: KindSlots, kind: str) -> i64 {
+    k.limits.lookup(kind) ?? 0
+}
+
+/// Waits for a slot of kind and returns the lease that gives it back, Go's
+/// Acquire. waiting is called once if the step has to wait, with the
+/// limit. A kind with no limit, or "", takes no slot, nor does k .None, Go's
+/// nil KindSlots. It fails Cancelled once the calling scope is cancelled,
+/// Go's context's end, holding no slot, and fails Error when the slots'
+/// folder or a lock file cannot be made.
+pub fn acquire_kind_slot(k: Option<KindSlots>, kind: str, waiting: (i64) -> ()) -> KindLease
+    needs { std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    let .Some(ks) = k else { return KindLease.none() }
+    let max = ks.limit(kind)
+    if kind.is_empty() || max < 1 { return KindLease.none() }
+    let made = try looprail.run.tmpdirs.mkdir_all(looprail.gostd.join(ks.dir, kind), 0o755u32)
+    if made is .Err(e) { fail Error { text: "the $kind slots: ${e.text()}" } }
+    let waited = false
+    loop {
+        let fd = try { take_kind_slot(ks, kind, max)? } catch {
+            Error { text } => fail Error { text: "taking a $kind slot: $text" },
+        }
+        if fd >= 0 { return KindLease { fd } }
+        if !waited {
+            waiting(max)
+            waited = true
+        }
+        std.tasks.sleep(std.time.nanos(ks.poll().to_u64()))?
+    }
+}
+
+/// Tries each slot of kind below max once, and answers the descriptor of
+/// the first it locks, or -1 when every one is held. Go opens a lock file
+/// through a symbolic link; O_NOFOLLOW refuses one planted in the slots'
+/// folder, so no slot is a lock on a file outside it.
+priv fn take_kind_slot(k: KindSlots, kind: str, max: i64) -> i32 needs { std.os.Libc } fails { Error } {
+    for n in 0..max {
+        let path = kind_slot_path(k.dir, kind, n)
+        let opened = try std.os.Libc.open(path, std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o644u32)
+        let fd = match opened {
+            .Ok(fd) => fd,
+            .Err(e) => fail Error { text: "open $path: ${e.message()}" },
+        }
+        if (try std.os.Libc.flock(fd, LOCK_EX | LOCK_NB)).is_ok() { return fd }
+        std.os.close_quiet(std.os.from_raw(fd))
+    }
+    -1
+}
+
+/// Counts the slots of kind below max that some step holds, Go's Running.
+pub fn KindSlots.running(k: KindSlots, kind: str, max: i64) -> i64 needs { std.os.Libc } {
+    let held: i64 = 0
+    for n in 0..max {
+        let path = kind_slot_path(k.dir, kind, n)
+        let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow(), 0u32)
+        let .Ok(fd) = opened else { continue }
+        if (try std.os.Libc.flock(fd, LOCK_EX | LOCK_NB)).is_err() { held += 1 }
+        std.os.close_quiet(std.os.from_raw(fd))
+    }
+    held
+}

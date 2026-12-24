@@ -1,0 +1,20 @@
+{"name":"","out":"exec: \"\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"","out":"exec: \"\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"a","out":"exec: \"a\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"a","out":"exec: \"a\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"prog","out":"exec: \"prog\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"prog","out":"exec: \"prog\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"a b","out":"exec: \"a b\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"a b","out":"exec: \"a b\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"\"q\"","out":"exec: \"\\\"q\\\"\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"\"q\"","out":"exec: \"\\\"q\\\"\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"é","out":"exec: \"é\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"é","out":"exec: \"é\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"","out":"exec: \"\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"","out":"exec: \"\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"x\ty","out":"exec: \"x\\ty\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"x\ty","out":"exec: \"x\\ty\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":".","out":"exec: \".\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":".","out":"exec: \".\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}
+{"name":"..","out":"exec: \"..\": executable file not found in $PATH","why":"executable file not found in $PATH"}
+{"name":"..","out":"exec: \"..\": cannot run executable found relative to current directory","why":"cannot run executable found relative to current directory"}

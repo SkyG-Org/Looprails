@@ -1,0 +1,508 @@
+/// Package logs is every log a run writes: one JSONL record per line, under
+/// the run folder's logs/ folder.
+///
+///     <run folder>/logs/
+///       0001/                      a session: one per start or --continue of the run
+///         looprail/000001.jsonl    the run itself: step events, questions, answers
+///         operator/000001.jsonl    the operator's records after the run ended
+///         code~1/000001.jsonl      a step run: <step>~<loop>
+///         review~1~3/000001.jsonl  a for_each item: <step>~<loop>~<item>
+///       0002/ …
+///
+/// To write, open the run folder once per session, which starts its next
+/// session, and take a Writer for each producer from the Log: run for the
+/// run itself, step for each step run. A Writer has one method per kind of
+/// work: write for a whole record, start for one that opens a block, such
+/// as a call its result closes, thought and message for text that arrives
+/// a few words at a time, and output for the whole output of a failed call.
+/// Close the Log when the run ends.
+///
+/// To read, tail gives the last records, search pages through the ones a
+/// filter picks, either way or around one, follow hands over new records as
+/// they are written, and a Follower reads every record from the start, a
+/// read at a time. They read the run folders of looprail steps too, unless
+/// told not to.
+///
+/// The files are Go's: the same folders, file names, splits and keys, so a
+/// run folder Go wrote reads here and the reverse. What Blood does otherwise
+/// is the shape of the code, as Blood stores no function and starts no task
+/// that outlives its caller:
+///
+/// - A Log is the std.sync.Mutex<Log> that open makes, which the functions
+///   of this package take, and release frees. A Writer's methods that
+///   write take the Log it came from, as Blood 0.0.20 builds no Vec of a
+///   struct that holds a view. none() is Go's nil Log, and Writer.none()
+///   its nil Writer: both write nothing.
+/// - A hide is a Hide value, the run's own secrets through redact's
+///   Replacer and optionally redact.looks, not a function.
+/// - Go's observe function is a queue: open with observe set, or observe,
+///   keeps each record written, in seq order, until observed takes them.
+/// - A thought or message is flushed by time when tick runs, which the run
+///   calls every so often, or at its next piece once its wait passed, where
+///   Go's timer fires on its own.
+/// - follow is a Following whose run sends each record into a channel until
+///   a token is cancelled. It runs on the task that made it, as Blood moves
+///   no Following into a fork, and another task reads the channel.
+/// - Options and ReadOptions are structs, where Go takes option functions.
+namespace looprail.run.logs
+
+/// The format version every record holds in v.
+pub const VERSION: i64 = 1
+
+/// Go's zero time as encoding/json writes it: the time of a record whose
+/// line names none.
+pub const ZERO_TIME: str = "0001-01-01T00:00:00Z"
+
+/// One line of every log looprail writes. Every key is always written; an
+/// empty value as "", 0 or null.
+@derive(std.Json, std.Eq)
+pub struct Record {
+    /// The format version: VERSION.
+    pub v: i64 = 0
+    /// Orders the records of one run folder, rising across sessions and
+    /// files.
+    pub seq: u64 = 0
+    /// When the record was written, in UTC, as RFC 3339 with the fraction
+    /// Go's RFC3339Nano writes. It never falls within a run folder.
+    pub at: str = ZERO_TIME
+    /// Which start or --continue of the run wrote it: 1, 2, …
+    pub session: i64 = 0
+    /// Who the record comes from: one of the SOURCE_ constants.
+    pub source: str = ""
+    /// What the record is: one of the KIND_ constants.
+    pub kind: str = ""
+    /// The step's name, "" for the run itself. In a file it is the name
+    /// inside its own run folder; the readers prefix the steps of a nested
+    /// run folder, as in checks[1]/probe.
+    pub step: str = ""
+    /// Set by the readers on a record of a nested run folder: its step with
+    /// the loop of each looprail step in it, as w@2[0]/probe for
+    /// w[0]/probe. A file never holds it.
+    @std.Json(omit_empty) pub loop_path: str = ""
+    /// Which loop of the step.
+    pub r#loop: i64 = 0
+    /// The for_each item, or None.
+    pub item: Option<i64> = .None
+    /// Ties together the records of one thought, message, tool call or
+    /// failed output.
+    pub block: str = ""
+    /// The readable line: what the trail shows and search matches.
+    pub text: str = ""
+    /// The extra fields of the kind, one of the *Data types, as JSON, or
+    /// null.
+    @std.Json(raw) pub data: str = "null"
+}
+
+/// Why a log could not be opened, written or read.
+@derive(std.Eq)
+pub enum Error {
+    /// A file or folder failed, its text as "logs: <path>: <why>".
+    Io { text: str },
+    /// A query named a cursor that is no record's ID, or more than one
+    /// cursor: Go's ErrCursor.
+    Cursor { text: str },
+}
+
+/// What the error says, as Go's Error() does.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Io { text } => text.clone(),
+        .Cursor { text } => text.clone(),
+    }
+}
+
+/// The error of a failed file operation, as Go's "logs: %w" wraps it.
+fn io_error(e: std.sys.IoError) -> Error {
+    .Io { text: "logs: ${std.text.show(e)}" }
+}
+
+/// The source of looprail itself.
+pub const SOURCE_LOOPRAIL: str = "looprail"
+/// The source of an agent.
+pub const SOURCE_AGENT: str = "agent"
+/// The source of an agent harness's own output.
+pub const SOURCE_HARNESS: str = "harness"
+/// The source of a shell step.
+pub const SOURCE_SHELL: str = "shell"
+/// The source of an api step.
+pub const SOURCE_API: str = "api"
+/// The source of an MCP tool call.
+pub const SOURCE_MCP: str = "mcp"
+/// The source of a person.
+pub const SOURCE_HUMAN: str = "human"
+/// The run's operator, the agent of LRP-0025.
+pub const SOURCE_OPERATOR: str = "operator"
+
+/// A step event from looprail: its status as text, StepData.
+pub const KIND_STEP: str = "step"
+/// What looprail asked: QuestionData.
+pub const KIND_QUESTION: str = "question"
+/// What a human answered: AnswerData.
+pub const KIND_ANSWER: str = "answer"
+/// A question looprail stopped waiting for with no answer, its text why, as
+/// timed out: ClosedData.
+pub const KIND_CLOSED: str = "closed"
+/// A wait step that began to wait on its condition (LRP-0041), its text the
+/// step's description: WaitData. A later one with the same id shows the wait
+/// anew, and a closed record with its id ends it.
+pub const KIND_WAIT: str = "wait"
+/// A piece of an agent's thinking, with no data.
+pub const KIND_THOUGHT: str = "thought"
+/// A piece of an agent's message, with no data.
+pub const KIND_MESSAGE: str = "message"
+/// A call starting: an agent's tool title (AgentCallData), a shell command
+/// line (ShellCallData), "GET url" or "tool on server".
+pub const KIND_CALL: str = "call"
+/// A call ending: "done: edit (+3 -1)" (AgentResultData), "exit 1"
+/// (ShellResultData), "200" (APIResultData) or "ok" (MCPResultData).
+pub const KIND_RESULT: str = "result"
+/// A piece of a failed call's output, ShellOutputData for a shell.
+pub const KIND_OUTPUT: str = "output"
+/// A path an agent read or edited: FileData.
+pub const KIND_FILE: str = "file"
+/// An agent's background task update: TaskData.
+pub const KIND_TASK: str = "task"
+/// A line of the harness's own output, or of a started MCP server's stderr,
+/// with no data.
+pub const KIND_STDERR: str = "stderr"
+/// One thing the run's operator did, its text what it wrote: OperatorData.
+pub const KIND_OPERATOR: str = "operator"
+/// How a failure question was resolved, its text the answer given:
+/// ResolutionData.
+pub const KIND_RESOLUTION: str = "resolution"
+/// A change a step made to the run's state, its text the change as "set
+/// errors []": StateData.
+pub const KIND_STATE: str = "state"
+
+/// The data of a state record: set or append, the entry of [state] it
+/// changed, and the value set or the entries appended.
+@derive(std.Json, std.Eq)
+pub struct StateData {
+    /// set or append.
+    pub op: str = ""
+    /// The entry of [state].
+    pub name: str = ""
+    /// The value set or the entries appended.
+    pub value: std.json.Value = .Null
+}
+
+/// The data of a step record. It holds what looprail's step event holds.
+/// Tokens and Changes are looprail.protocol.events', as the --std protocol
+/// holds them. An omitted integer or boolean is None, as Go's omitempty
+/// leaves out its zero.
+@derive(std.Json, std.Eq)
+pub struct StepData {
+    /// The step's status.
+    pub status: str = ""
+    /// How many loops it ran.
+    pub loops: i64 = 0
+    /// Whether its result was accepted.
+    @std.Json(omit_empty) pub accepted: Option<bool> = .None
+    /// Why it failed.
+    @std.Json(omit_empty) pub error: str = ""
+    /// How it ended.
+    @std.Json(omit_empty) pub outcome: str = ""
+    /// When it started, RFC 3339.
+    @std.Json(omit_empty) pub started_at: Option<str> = .None
+    /// When it finished, RFC 3339.
+    @std.Json(omit_empty) pub finished_at: Option<str> = .None
+    /// The model its agent ran.
+    @std.Json(omit_empty) pub model: str = ""
+    /// Its brief.
+    @std.Json(omit_empty) pub brief: str = ""
+    /// What it was given.
+    @std.Json(omit_empty) pub input: str = ""
+    /// What it gave.
+    @std.Json(omit_empty) pub output: str = ""
+    /// What its agents spent.
+    @std.Json(omit_empty) pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// What its agents changed and read.
+    @std.Json(omit_empty) pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// What the run changed so far.
+    @std.Json(omit_empty) pub run_changes: Option<looprail.protocol.events.Changes> = .None
+    /// What it waits for.
+    @std.Json(omit_empty) pub waiting: str = ""
+    /// Which retry this is.
+    @std.Json(omit_empty) pub retry: Option<i64> = .None
+    /// The feedback it was given.
+    @std.Json(omit_empty) pub feedback: str = ""
+}
+
+/// The data of a question: its id, the choices it offers, and the failure it
+/// asks about: its error, and the rest of what the run page shows of it, so a
+/// page that reads the folder shows it too.
+@derive(std.Json, std.Eq)
+pub struct QuestionData {
+    /// The question's id.
+    pub id: str = ""
+    /// The choices it offers.
+    @std.Json(omit_empty) pub choices: Vec<str> = []
+    /// The failure it asks about.
+    @std.Json(omit_empty) pub failure: str = ""
+    /// The end of the failed command's output.
+    @std.Json(omit_empty) pub output: str = ""
+    /// The failed step run's log folder, relative to the run folder, as
+    /// logs/0001/ci~1.
+    @std.Json(omit_empty) pub log: str = ""
+    /// What the agent's live session said failed.
+    @std.Json(omit_empty) pub summary: str = ""
+    /// What the agent's live session answered the person's last ask.
+    @std.Json(omit_empty) pub reply: str = ""
+    /// Why the last ask to the agent's live session failed.
+    @std.Json(omit_empty) pub session_error: str = ""
+    /// The operator's response, an engine.OperatorResponse as JSON, once it
+    /// investigated.
+    @std.Json(omit_empty, raw) pub operator: str = ""
+    /// Some(true) marks a question that replaces the open one of the same
+    /// id.
+    @std.Json(omit_empty) pub revised: Option<bool> = .None
+    /// What a question about no step, the operator's, is about:
+    /// operator_queue or operator_command.
+    @std.Json(omit_empty) pub about: str = ""
+    /// agent for a question a step's agent asked.
+    @std.Json(omit_empty) pub source: str = ""
+    /// The agent's own prompt, without the answer instructions and options
+    /// the record's text adds.
+    @std.Json(omit_empty) pub prompt: str = ""
+    /// The shape of the answer the agent wants.
+    @std.Json(omit_empty) pub kind: str = ""
+    /// The options it offers.
+    @std.Json(omit_empty) pub options: Vec<looprail.protocol.events.QuestionOption> = []
+    /// The JSON Schema of the answer.
+    @std.Json(omit_empty, raw) pub schema: str = ""
+    /// The answer it starts with.
+    @std.Json(omit_empty) pub default: Option<std.json.Value> = .None
+    /// The files it shows.
+    @std.Json(omit_empty) pub attachments: Vec<looprail.protocol.events.Attachment> = []
+    /// The answer the run's operator proposed.
+    @std.Json(omit_empty) pub proposal: Option<looprail.protocol.events.Proposal> = .None
+}
+
+/// The data of an operator record: which event it is, one of the
+/// engine.Operator* kinds, what the turn spent, how an investigation ended,
+/// and whether a person edited the fix step they ran.
+@derive(std.Json, std.Eq)
+pub struct OperatorData {
+    /// Which event it is.
+    pub event: str = ""
+    /// What the turn spent.
+    @std.Json(omit_empty) pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// How long the turn took.
+    @std.Json(omit_empty) pub seconds: Option<f64> = .None
+    /// How an investigation ended.
+    @std.Json(omit_empty) pub verdict: str = ""
+    /// Some(true) when a person edited the fix step they ran.
+    @std.Json(omit_empty) pub edited: Option<bool> = .None
+}
+
+/// The data of a resolution record: the question's id, the answer given and
+/// the one the operator recommended, whether they match, how the operator's
+/// investigation ended, whether a fix step ran, the four times, and the two
+/// spans measured, in seconds: from the question to the answer, and from
+/// the failure to the run moving again.
+@derive(std.Json, std.Eq)
+pub struct ResolutionData {
+    /// The question's id.
+    pub id: str = ""
+    /// The answer given.
+    pub answer: str = ""
+    /// The answer the operator recommended.
+    @std.Json(omit_empty) pub recommended: str = ""
+    /// Whether they match.
+    pub matched: bool = false
+    /// How the operator's investigation ended.
+    @std.Json(omit_empty) pub verdict: str = ""
+    /// Some(true) when a fix step ran.
+    @std.Json(omit_empty) pub fixed: Option<bool> = .None
+    /// When the step failed, RFC 3339.
+    pub failed_at: str = ZERO_TIME
+    /// When the question was asked.
+    pub asked_at: str = ZERO_TIME
+    /// When it was answered.
+    pub answered_at: str = ZERO_TIME
+    /// When the run moved again.
+    pub moving_at: str = ZERO_TIME
+    /// Seconds from the question to the answer.
+    pub to_answer_seconds: f64 = 0.0
+    /// Seconds from the failure to the run moving again.
+    pub to_moving_seconds: f64 = 0.0
+}
+
+/// The data of a closed record: the id of the question nobody answered.
+@derive(std.Json, std.Eq)
+pub struct ClosedData {
+    /// The question's id.
+    pub id: str = ""
+}
+
+/// The data of a wait: its id, which the closed record that ends it names,
+/// the condition the step waits on, as file, command, signal or api, when it
+/// began to wait, and what the wait met so far, as engine.Wait has it.
+@derive(std.Json, std.Eq)
+pub struct WaitData {
+    /// The wait's id.
+    pub id: str = ""
+    /// file, command, signal or api.
+    pub until: str = ""
+    /// When it began to wait, RFC 3339.
+    pub since: str = ZERO_TIME
+    /// The attempt it is on.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+    /// How many attempts it has.
+    @std.Json(omit_empty) pub attempts: Option<i64> = .None
+    /// Its timeout.
+    @std.Json(omit_empty) pub timeout: str = ""
+    /// When it times out, RFC 3339.
+    @std.Json(omit_empty) pub timeout_at: Option<str> = .None
+    /// When it tries again, RFC 3339.
+    @std.Json(omit_empty) pub retry_at: Option<str> = .None
+    /// Some(true) when a signal releases it.
+    @std.Json(omit_empty) pub takes_signal: Option<bool> = .None
+    /// The command it runs.
+    @std.Json(omit_empty) pub runs: str = ""
+    /// What its requests met.
+    @std.Json(omit_empty) pub api: Option<looprail.protocol.events.WaitAPI> = .None
+}
+
+/// The data of an answer: the question's id and the choice taken, "" for a
+/// text answer. An answer to an agent's question also holds the value and
+/// the files it gave, and whether it declined, leaving the answer to the
+/// agent.
+@derive(std.Json, std.Eq)
+pub struct AnswerData {
+    /// The question's id.
+    pub id: str = ""
+    /// The choice taken.
+    @std.Json(omit_empty) pub choice: str = ""
+    /// The value it gave.
+    @std.Json(omit_empty) pub values: Option<std.json.Value> = .None
+    /// The files it gave.
+    @std.Json(omit_empty) pub files: Vec<str> = []
+    /// Some(true) when it declined.
+    @std.Json(omit_empty) pub declined: Option<bool> = .None
+}
+
+/// The data of an agent's tool call starting.
+@derive(std.Json, std.Eq)
+pub struct AgentCallData {
+    /// The call's id.
+    pub id: str = ""
+    /// The tool's name.
+    pub name: str = ""
+}
+
+/// The data of an agent's tool call ending, with the lines it added and
+/// removed, and for a failed call the text it returned, when it returned
+/// any.
+@derive(std.Json, std.Eq)
+pub struct AgentResultData {
+    /// The call's id.
+    pub id: str = ""
+    /// The lines it added.
+    pub added: i64 = 0
+    /// The lines it removed.
+    pub removed: i64 = 0
+    /// The text a failed call returned.
+    @std.Json(omit_empty) pub error: str = ""
+}
+
+/// How many characters of a failed tool call's error its result record
+/// holds, the trailing "…" of a cut error included.
+pub const ERROR_LIMIT: u64 = 2000
+
+/// The error text of an agent's failed tool call that the result record r
+/// holds, and "" for any other record.
+pub fn result_error(r: Record) -> str {
+    if r.source != SOURCE_AGENT || r.kind != KIND_RESULT || r.data.is_empty() {
+        return ""
+    }
+    let got: Result<AgentResultData, std.json.Bad> = try std.json.decode<AgentResultData>(r.data)
+    match got {
+        .Ok(d) => d.error,
+        .Err(_) => "",
+    }
+}
+
+/// A record's text, with the error of an agent's failed tool call on the
+/// lines under it. Every live view of a record shows it so.
+pub fn result_text(r: Record) -> str {
+    let e = result_error(r)
+    if e != "" { "${r.text}\n$e" } else { r.text.clone() }
+}
+
+/// The data of a shell command starting: its index in the step. Attempt,
+/// here and in the other data of a shell or api step's records, is the
+/// attempt that made it, from 1, on a step with retries, and None on one
+/// without.
+@derive(std.Json, std.Eq, Copy)
+pub struct ShellCallData {
+    /// The command's index in the step.
+    pub index: i64 = 0
+    /// The attempt that made it.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+}
+
+/// The data of a shell command ending.
+@derive(std.Json, std.Eq, Copy)
+pub struct ShellResultData {
+    /// The command's index in the step.
+    pub index: i64 = 0
+    /// Its exit status.
+    pub exit: i64 = 0
+    /// The attempt that made it.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+}
+
+/// The data of a piece of a failed shell command's output.
+@derive(std.Json, std.Eq, Copy)
+pub struct ShellOutputData {
+    /// The command's index in the step.
+    pub index: i64 = 0
+    /// The attempt that made it.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+}
+
+/// The data of an API call starting on a step with retries.
+@derive(std.Json, std.Eq, Copy)
+pub struct APICallData {
+    /// The attempt that made it.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+}
+
+/// The data of an API call ending: its HTTP status, 0 when no answer came.
+/// not_yet marks an answer a wait on until.api keeps waiting on (LRP-0045),
+/// which is no failure.
+@derive(std.Json, std.Eq, Copy)
+pub struct APIResultData {
+    /// The HTTP status.
+    pub status: i64 = 0
+    /// The attempt that made it.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+    /// Some(true) for an answer the wait keeps waiting on.
+    @std.Json(omit_empty) pub not_yet: Option<bool> = .None
+}
+
+/// The data of an MCP tool call ending.
+@derive(std.Json, std.Eq, Copy)
+pub struct MCPResultData {
+    /// Whether the tool answered with an error.
+    pub is_error: bool = false
+}
+
+/// The data of a file record: whether the agent read the path, edited it,
+/// or both.
+@derive(std.Json, std.Eq, Copy)
+pub struct FileData {
+    /// Whether the agent read it.
+    pub read: bool = false
+    /// Whether the agent edited it.
+    pub edited: bool = false
+}
+
+/// The data of a task record: the update as bgtask parsed it.
+@derive(std.Json)
+@std.Json(transparent)
+pub struct TaskData {
+    /// The update.
+    pub update: looprail.bgtask.Update
+}

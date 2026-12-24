@@ -1,0 +1,114 @@
+namespace looprail.spec.tmpl
+
+/// Literal text, or a reference when reference is set.
+pub struct Segment {
+    /// The text, empty when reference is set.
+    pub text: str
+    /// The reference, or .None for literal text.
+    pub reference: Option<Ref>
+}
+
+/// A parsed template: its text and references in order.
+pub struct Template {
+    /// The text and the references, in the order they are written.
+    pub segments: Vec<Segment>
+}
+
+/// Splits s into text and references. Each {{ }} holds one reference.
+pub fn parse(s: str) -> Template fails { looprail.spec.rules.Error } {
+    let segments: Vec<Segment> = []
+    // Go cuts s after each block, so a position counts from the cut.
+    let at: u64 = 0
+    while (try s.find_from("{{", at)) is .Ok(open) {
+        let found = try s.find_from("}}", open)
+        let .Ok(close) = found else { fail rule_err_at("template-unclosed", open - at + 1) }
+        let inner = s[open + 2..close].clone()
+        let parsed = try parse_expr(inner)
+        let e = match parsed {
+            .Ok(e) => e,
+            .Err(cause) => fail looprail.spec.rules.Error.Wrapped { context: "{{$inner}}", cause: Box.new(cause) },
+        }
+        let .Ref(target) = e.nodes[e.root] else {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(inner.clone())]
+            fail rule_err("template-expression", args)
+        }
+        if open > at {
+            segments.push(Segment { text: s[at..open].clone(), reference: .None })
+        }
+        segments.push(Segment { text: "", reference: .Some(target.clone()) })
+        at = close + 2
+    }
+    if at < s.len() {
+        segments.push(Segment { text: s[at..].clone(), reference: .None })
+    }
+    Template { segments }
+}
+
+/// Parses a when field, which is one {{ }} block holding an expression.
+pub fn parse_when(s: str) -> Expr fails { looprail.spec.rules.Error } {
+    let inner = looprail.gostd.trim_space(s)
+    if !inner.starts_with("{{") || !inner.ends_with("}}") || count(inner, "{{") != 1 {
+        fail rule_err0("when-form")
+    }
+    parse_expr(inner[2..inner.len() - 2].clone())?
+}
+
+/// The reference when the template is exactly one reference, allowing
+/// spaces around it.
+pub fn Template.single(t: Template) -> Option<Ref> {
+    let found: Option<Ref> = .None
+    for s in t.segments {
+        if s.reference is .Some(r) {
+            if found.is_some() {
+                return .None
+            }
+            found = .Some(r.clone())
+        } else if !looprail.gostd.trim_space(s.text).is_empty() {
+            return .None
+        }
+    }
+    found
+}
+
+/// The references of the template, in order.
+pub fn Template.refs(t: Template) -> Vec<Ref> {
+    let refs: Vec<Ref> = []
+    for s in t.segments {
+        if s.reference is .Some(r) {
+            refs.push(r.clone())
+        }
+    }
+    refs
+}
+
+/// The value of a reference, or an error when it has none.
+priv fn lookup<R: Resolver>(r: R, reference: Ref) -> Value fails { looprail.spec.rules.Error } {
+    let got = r.resolve(reference)?
+    let .Some(v) = got else {
+        fail looprail.spec.rules.Error.Other("${reference.text()} has no value")
+    }
+    v
+}
+
+/// An error with context before it, as Go's fmt.Errorf("%s: %w") writes it.
+priv fn wrap(context: str, move cause: looprail.spec.rules.Error) -> looprail.spec.rules.Error {
+    looprail.spec.rules.Error.Wrapped { context: context.clone(), cause: Box.new(cause) }
+}
+
+/// Renders the template as text. A list or an object is written as JSON.
+pub fn Template.plain<R: Resolver>(t: Template, r: R) -> str fails { looprail.spec.rules.Error } {
+    let out = ""
+    for s in t.segments {
+        let .Some(reference) = s.reference else {
+            out.push(s.text)
+            continue
+        }
+        let v = lookup(r, reference)?
+        let written = if v is .List(_) | .Object(_) { try marshal(move v) } else { try text(v) }
+        match written {
+            .Ok(w) => out.push(w),
+            .Err(cause) => fail wrap(reference.text(), cause),
+        }
+    }
+    out
+}

@@ -1,0 +1,398 @@
+namespace looprail.front.tui
+
+// The loop's test driver, which the tests of this package drive the screen
+// with: keys and resizes go in, frames come out, on a virtual clock. It
+// carries out the screen's effects as `run` does, and gives a full-screen
+// child to a fake, then draws on a fresh runtime, as `run` opens one.
+
+/// Where the virtual wall clock starts: 2026-11-24 10:00:00 UTC, as Go's
+/// drive's clock.
+const WALL0_NS: i64 = 1_795_514_400_000_000_000
+
+/// The screen driven a key at a time, with no terminal, on a clock the
+/// test moves. replies are the replies the loop appended, and reply_err
+/// the error appending gives when it is set. quit says the screen left.
+/// frames counts the runtimes the screen drew on, one more after each
+/// full-screen child.
+struct Driven {
+    app: tui.TestApp<u8>,
+    a: App,
+    clock: u64,
+    children: Children,
+    replies: Vec<str>,
+    reply_err: str,
+    quit: bool,
+    runtimes: u64,
+}
+
+/// The screen over run in a terminal width by 30, attached, with the key
+/// guard Go's screen has.
+fn drive(width: u16, move run: ShellRun) -> Driven {
+    drive_sized(width, 30u16, move run)
+}
+
+/// The screen over run in a terminal width by height.
+fn drive_sized(width: u16, height: u16, move run: ShellRun) -> Driven {
+    let d = Driven {
+        app: tui.TestApp.new<u8>(width, height),
+        a: App.new(),
+        clock: 1_000_000_000,
+        children: Children { fake: true },
+        replies: [],
+        reply_err: "",
+        quit: false,
+        runtimes: 1,
+    }
+    d.a.start(d.clock, wall(d.clock))
+    d.a.on_msg(Msg.Attached)
+    d.feed(move run)
+    d
+}
+
+/// The screen as Go's testApp makes it: its box takes keys at once after
+/// it opens.
+fn follows(move run: ShellRun) -> Driven {
+    let d = drive_sized(120u16, 40u16, ShellRun {})
+    d.a.guard_ns = 0
+    d.feed(move run)
+    d
+}
+
+/// The wall time at ns on the loop's clock.
+fn wall(ns: u64) -> std.time.Timestamp {
+    std.time.Timestamp { ns: WALL0_NS + ns.to_i64() }
+}
+
+/// Gives the screen the model after a change, as attach does.
+fn Driven.feed(mut d: Driven, move run: ShellRun) {
+    d.a.on_msg(Msg.Changed { run })
+    d.pump()
+}
+
+/// Presses the keys named, as Go's press names them.
+fn Driven.press(mut d: Driven, names: Vec<str>) {
+    for n in names {
+        if d.quit { return }
+        d.a.key(key_event(n))
+        d.pump()
+    }
+}
+
+/// Types bytes as a terminal sends them, through the decoder of `tui`,
+/// and hands the screen each event, as the loop does.
+fn Driven.typed(mut d: Driven, bytes: str) {
+    let events = d.app.feed_bytes(std.bytes.of_str(bytes))
+    for ev in events {
+        d.a.dispatch(mut d.app.rt, ev)
+        d.pump()
+    }
+}
+
+/// Moves the clock on by ns, firing what is due.
+fn Driven.after(mut d: Driven, ns: u64) {
+    d.clock += ns
+    let _ = d.a.advance(d.clock, wall(d.clock))
+    d.pump()
+}
+
+/// Carries out the screen's effects, as `run` does.
+fn Driven.pump(mut d: Driven) {
+    let effects = std.mem.take(mut d.a.effects)
+    for e in move effects {
+        match move e {
+            Effect.Quit => d.quit = true,
+            Effect.Reply { id, what, text } => {
+                if d.reply_err.is_empty() {
+                    d.replies.push(text)
+                } else {
+                    d.a.on_msg(Msg.ReplyFailed { id, what, err: d.reply_err.clone() })
+                }
+            },
+            Effect.Exec { argv, tag } => {
+                let cols = d.app.rt.cols
+                let rows = d.app.rt.rows
+                let end = d.children.run_fake(argv)
+                d.app = tui.TestApp.new<u8>(cols, rows)
+                d.runtimes += 1
+                d.a.on_msg(Msg.Returned { tag, end })
+            },
+        }
+    }
+}
+
+/// Resizes the terminal, as the host reports it.
+fn Driven.resize(mut d: Driven, cols: u16, rows: u16) {
+    d.app.resize(cols, rows)
+}
+
+/// Draws a frame and gives the screen's text.
+fn Driven.screen(mut d: Driven) -> str {
+    d.a.width = d.app.rt.cols.to_u64()
+    d.a.height = d.app.rt.rows.to_u64()
+    let _ = d.app.draw() { mut v => screen_view(mut v, mut d.a) }
+    d.app.text()
+}
+
+/// The screen's last line, the footer.
+fn Driven.footer(mut d: Driven) -> str {
+    let _ = d.screen()
+    d.app.row(d.app.rt.rows.to_u64() - 1)
+}
+
+/// The control of each reply appended, its id left out.
+fn Driven.controls_sent(d: Driven) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in d.replies {
+        let got = try std.json.decode<looprail.protocol.events.ControlReply>(r)
+        match got {
+            .Ok(c) => {
+                assert c.id.starts_with("tui")
+                out.push(c.control.clone())
+            },
+            .Err(_) => out.push("not a control reply: $r"),
+        }
+    }
+    out
+}
+
+/// The design of Go's designed and controlled events: steps approve, a
+/// human step, and ci, a shell step; the run takes controls and has an
+/// operator, and its limits give the Setup view.
+fn designed() -> ShellRun {
+    ShellRun {
+        steps: StepsRun { steps: [RunStep { path: "approve", kind: "human" }, RunStep { path: "ci", kind: "shell" }] },
+        controls: true,
+        operator: true,
+        ask: true,
+        setup: true,
+    }
+}
+
+/// Go's approveAsk: step approve asks "Ship it?", yes or no.
+fn approve_ask() -> Request {
+    Request { id: "q4", path: "approve", title: "Step approve asks", choices: ["yes", "no"] }
+}
+
+/// The design with approve's question open.
+fn asking() -> ShellRun {
+    let run = designed()
+    run.steps.steps[0].status = ASKING
+    run.requests.push(approve_ask())
+    run
+}
+
+/// A second from now on the loop's clock.
+const SECOND: u64 = 1_000_000_000
+
+test "the screen hosts the steps pane and the keys move through it" {
+    let d = drive(120u16, designed())
+    let screen = d.screen()
+    assert screen.contains(" Steps ")
+    assert screen.contains("approve")
+    assert d.a.st.focus == "steps"
+    assert d.a.st.selected == "approve"
+    d.press(["j"])
+    assert d.a.st.selected == "ci"
+    d.press(["enter"])
+    assert d.a.st.opened == "ci"
+    assert d.a.st.focus == "detail"
+    d.press(["esc"])
+    assert d.a.st.opened == ""
+    assert d.a.st.focus == "steps"
+}
+
+test "tab and shift+tab cycle the views and never move focus" {
+    let d = drive(120u16, designed())
+    d.press(["tab"])
+    assert d.a.view == TRAIL_VIEW
+    assert d.a.st.focus == "trail"
+    d.press(["tab", "tab"])
+    assert d.a.view == SETUP_VIEW
+    d.press(["tab"])
+    assert d.a.view == STEPS_VIEW
+    d.press(["shift+tab"])
+    assert d.a.view == SETUP_VIEW
+    // Tab as a terminal sends it, decoded by tui, goes to the table too.
+    d.typed("\t")
+    assert d.a.view == STEPS_VIEW
+    d.typed("\u{1b}[Z")
+    assert d.a.view == SETUP_VIEW
+}
+
+test "a filter typed takes every key but ctrl+p, and a paste goes into it" {
+    let d = drive(120u16, designed())
+    d.typed("/ci")
+    assert d.a.steps.is_typing()
+    assert d.a.steps.filter_text() == "ci"
+    d.press(["q", "tab"])
+    assert !d.quit
+    assert d.a.view == STEPS_VIEW
+    assert d.a.steps.filter_text() == "ciq"
+    assert d.footer().contains("enter confirms")
+    d.typed("\u{1b}[200~x\u{1b}[2Jy\u{1b}[201~")
+    assert d.a.steps.filter_text().starts_with("ciq")
+    assert !d.a.steps.filter_text().contains("\u{1b}")
+    d.press(["ctrl+p"])
+    assert d.a.overlay == Overlay.Actions
+}
+
+test "a key in the first moments after the box took the keys is dropped" {
+    let d = drive(120u16, designed())
+    d.feed(asking())
+    assert d.a.boxed
+    assert d.a.st.focus == "requests"
+    assert d.a.deadline() == d.clock + GUARD_NS
+    d.after(500_000_000)
+    d.press(["2", "down", "esc"])
+    assert d.a.box.sent_for("q4") == ""
+    assert d.a.boxed
+    assert d.footer().contains("in a moment")
+    d.after(400_000_000)
+    assert !d.a.guarded()
+    assert !d.footer().contains("in a moment")
+    d.press(["2"])
+    assert d.a.box.sent_for("q4") == "no"
+}
+
+test "q leaves even while the box drops the keys" {
+    let d = drive(120u16, designed())
+    d.feed(asking())
+    d.press(["q"])
+    assert d.quit
+    assert d.a.left
+}
+
+test "the box a person opens takes keys at once" {
+    let d = drive(120u16, designed())
+    d.feed(asking())
+    d.after(SECOND)
+    d.press(["esc", "a", "1"])
+    assert d.a.box.sent_for("q4") == "yes"
+}
+
+test "a request that comes while a person types waits until they are done" {
+    let d = drive(120u16, designed())
+    d.press(["/"])
+    d.feed(asking())
+    assert !d.a.boxed
+    assert d.a.pending
+    d.press(["enter"])
+    assert d.a.boxed
+    assert d.a.guarded()
+}
+
+test "the clock moves once a second on the loop's clock" {
+    let d = drive(120u16, designed())
+    let first = d.a.st.now
+    assert d.a.deadline() == d.clock + SECOND
+    d.after(SECOND - 1)
+    assert d.a.st.now == first
+    d.after(1)
+    assert d.a.st.now == wall(d.clock)
+    assert d.a.deadline() == d.clock + SECOND
+}
+
+test "a notice shows for eight seconds" {
+    let d = drive(120u16, designed())
+    d.a.say("The failure of ci closed.")
+    assert d.screen().contains("The failure of ci closed.")
+    d.after(7 * SECOND)
+    assert d.screen().contains("The failure of ci closed.")
+    d.after(SECOND)
+    assert !d.screen().contains("The failure of ci closed.")
+}
+
+test "a secret's line shows a mask, and is cleared once sent" {
+    let d = drive(120u16, designed())
+    d.a.dialog = .Some(Dialog {
+        kind: .Leave,
+        title: "Sign in?",
+        list: ChoiceList.new([Choice { label: "Cancel" }, Choice { label: "Type the code", text: true, secret: true }]),
+    })
+    d.press(["2"])
+    d.typed("hunter2é")
+    let screen = d.screen()
+    assert !screen.contains("hunter2")
+    assert screen.contains("> ••••••••")
+    assert d.app.rt.view.decl.inputs.len() == 1
+    let caret = d.app.rt.view.decl.inputs[0].cursor_col
+    assert caret == 8
+    d.press(["left", "left"])
+    let _ = d.screen()
+    assert d.app.rt.view.decl.inputs[0].cursor_col == 6
+    let .Some(dl) = d.a.dialog else { return }
+    assert dl.list.input.text() == "hunter2é"
+    d.press(["esc"])
+    let .Some(dl2) = d.a.dialog else { return }
+    assert dl2.list.input.text() == ""
+}
+
+test "a secret sent or left leaves nothing to undo" {
+    let l = ChoiceList.new([Choice { label: "Type the code", text: true, secret: true }])
+    let _ = l.key(key_event("enter"))
+    for c in ["h", "u", "n"] { let _ = l.key(key_event(c)) }
+    assert l.secret()
+    let m = l.key(key_event("enter"))
+    assert m.pick is .Some(0)
+    assert m.text == "hun"
+    assert l.input.text() == ""
+    assert l.input.undo_len() == 0
+    assert l.input.redo_len() == 0
+    let _ = l.key(key_event("enter"))
+    for c in ["h", "u", "n"] { let _ = l.key(key_event(c)) }
+    let _ = l.key(key_event("esc"))
+    assert l.input.text() == ""
+    assert l.input.undo_len() == 0
+    let _ = l.key(key_event("ctrl+z"))
+    assert l.input.text() == ""
+}
+
+test "a mask counts graphemes, not bytes or scalars" {
+    let s = tui.TextInputState.single_line()
+    s.set_text("e\u{301}👍🏽x")
+    assert masked(s) == "•••"
+    assert graphemes("", 0, 0) == 0
+}
+
+test "a full-screen child suspends the screen and it comes back on a fresh runtime" {
+    let d = drive(80u16, designed())
+    let before = d.screen()
+    assert before.contains("approve")
+    d.a.effects.push(Effect.Exec { argv: ["claude", "/login"], tag: "q7" })
+    d.children.code = 3
+    d.pump()
+    assert d.children.ran.len() == 1
+    assert d.children.ran[0] == ["claude", "/login"]
+    assert d.runtimes == 2
+    assert d.a.returned.len() == 1
+    assert d.a.returned[0].tag == "q7"
+    assert d.a.returned[0].end == ChildEnd.Exited { code: 3 }
+    assert d.screen() == before
+}
+
+test "a resize redraws the screen to the new size" {
+    let d = drive(120u16, designed())
+    let _ = d.screen()
+    d.resize(60u16, 12u16)
+    let screen = d.screen()
+    assert screen.lines().len() == 12
+    assert d.footer().ends_with(SUFFIX)
+    for l in screen.lines() { assert ui.tokens.str_width_with(l, ui.tokens.WidthMethod.Unicode) <= 60 }
+}
+
+test "key names are bubbletea's" {
+    let cases: Vec<(str, str)> = [
+        ("j", "j"), ("K", "K"), ("?", "?"), (" ", " "), ("\r", "enter"), ("\t", "tab"), ("\u{1b}[Z", "shift+tab"),
+        ("\u{1b}[A", "up"), ("\u{1b}[B", "down"), ("\u{1b}[5~", "pgup"), ("\u{1b}[6~", "pgdown"), ("\u{10}", "ctrl+p"),
+        ("\u{4}", "ctrl+d"), ("\u{15}", "ctrl+u"), ("\u{3}", "ctrl+c"), ("\u{e}", "ctrl+n"), ("\u{7f}", "backspace"),
+        ("\u{1b}[H", "home"), ("\u{1b}[F", "end"), ("\u{1b}\r", "alt+enter"), ("é", "é"),
+    ]
+    let app = tui.TestApp.new<u8>(10u16, 2u16)
+    for c in cases {
+        let events = app.feed_bytes(std.bytes.of_str(c.0))
+        assert events.len() == 1
+        assert key_name(events[0]) == c.1
+        assert key_name(key_event(c.1)) == c.1
+    }
+    assert key_name(terminal.Event.Key { code: 'a', mods: 0, kind: terminal.KEY_RELEASE }) == ""
+}

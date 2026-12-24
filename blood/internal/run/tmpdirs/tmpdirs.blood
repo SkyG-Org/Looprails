@@ -1,0 +1,458 @@
+/// Package tmpdirs makes the temp folders of a run, as [config.tmpdirs]
+/// asks: a new folder for each variable, which every step that starts a
+/// process sees, kept under its size and removed when the run ends.
+///
+/// The folders stay on disk under the looprails cache folder, whose path can
+/// be too long to bind a Unix socket in. Steps see them through a short
+/// symlink to the run's folder, made in $XDG_RUNTIME_DIR or in /tmp. The
+/// kernel resolves the link when a socket is bound, so only the path a step
+/// passes has to be short.
+///
+/// What it leaves on disk is Go's layout, so a run of either build sweeps
+/// the other's dead runs and leaves its live ones: a folder r<digits> under
+/// the cache, holding the empty file .lock, which the live run holds under
+/// an exclusive flock, and a folder 0, 1, ... for each name in sorted order;
+/// and a symlink lr-<6 of a-z and 2-7> to the run's folder.
+///
+/// Blood has no nil pointer and no stored closure, so the design is simpler
+/// than Go's in three places. Go's nil *Set is Set.none(), the set of a run
+/// no looprail step runs, and open takes it as the parent of a top run. Go
+/// guards each folder's eviction with a sync.Mutex shared between the sets
+/// that see it; Blood holds an exclusive flock on the folder itself while
+/// it evicts, which also keeps out a run of another process. Go's test
+/// swaps the measure variable to watch the checks; check_watched takes the
+/// watch as a parameter, which check passes as nothing.
+namespace looprail.run.tmpdirs
+
+/// The lock file of a run's folder.
+const LOCK_NAME: str = ".lock"
+/// How old a run's folder must be before the sweep may remove it, so one a
+/// run is still making is left alone: a minute.
+const STALE_AFTER_NS: i64 = 60_000_000_000
+/// The longest path a Unix socket can be bound at: sun_path holds 108
+/// bytes, with the NUL.
+const MAX_SOCKET: u64 = 107
+/// The room the path a step sees leaves, after its separator, for a Unix
+/// socket made in it. Chromium, as browsertest starts it, binds
+/// lr-chromium-<10 digits>/org.chromium.Chromium.XXXXXX/SingletonSocket
+/// under its TMPDIR: 12+10+1+22+6+1+15 = 67 bytes after the separator. 68
+/// leaves one byte to spare.
+const SOCKET_ROOM: u64 = 68
+/// The start of the name of a run's short symlink.
+const LINK_PREFIX: str = "lr-"
+/// How many names makeLink tries before it gives up.
+const LINK_TRIES: u64 = 100
+/// The folder of the short symlinks when $XDG_RUNTIME_DIR cannot hold them.
+const FALLBACK_DIR: str = "/tmp"
+
+const LOCK_EX: i32 = 2
+const LOCK_NB: i32 = 4
+const S_IFMT: u16 = 0o170000
+const S_IFDIR: u16 = 0o040000
+const S_IFLNK: u16 = 0o120000
+
+/// Why the folders could not be made, kept or removed, in Go's words.
+pub struct Error {
+    /// The error as Go writes it. Several are joined by newlines, as Go's
+    /// errors.Join joins them.
+    pub text: str
+}
+
+/// The error as Go writes it.
+pub fn Error.text(e: Error) -> str { e.text.clone() }
+
+/// One temp folder.
+struct Folder {
+    /// The variable that names it.
+    name: str
+    /// Where the folder is.
+    path: str
+    /// The path through the run's short symlink, which steps see.
+    env: str
+    /// max_size as written.
+    max_size: str
+    /// max_size in bytes, 0 for no limit.
+    limit: i64
+    /// Whether a folder over its limit fails the step, rather than evicting.
+    fail: bool
+}
+
+/// The temp folders one run sees: its own, and those of the runs above it
+/// that they share. The caller closes it when the run ends.
+pub struct Set {
+    /// Every folder the run sees, by its variable.
+    visible: Map<str, Folder> = Map.new()
+    /// The folders the runs this one runs see too.
+    shared: Map<str, Folder> = Map.new()
+    /// The run's folder under the cache, "" when the set made none.
+    root: str = ""
+    /// The run's short symlink, "" when it has none.
+    link: str = ""
+    /// The descriptor of root's .lock, held under an exclusive flock, or -1.
+    lock: i32 = -1
+}
+
+/// The set of a run no looprail step runs, with no folders: Go's nil *Set.
+pub fn Set.none() -> Set { Set {} }
+
+/// The text Go gives the errno e: the C library's message, lower case at
+/// its start.
+fn errno_text(e: std.os.Errno) -> str {
+    let m = e.message()
+    if m.is_empty() { return m }
+    let b = m.byte(0)
+    let out = ""
+    if b >= 'A' && b <= 'Z' { std.text.push_byte(mut out, b + 32) } else { return m }
+    out.push(m[1..])
+    out
+}
+
+/// Go's *PathError text: the operation, the path and why.
+fn path_error(op: str, path: str, e: std.os.Errno) -> str { "$op $path: ${errno_text(e)}" }
+
+/// The folder every run's folders are made under: looprails in
+/// $XDG_CACHE_HOME, or in ~/.cache.
+pub fn base() -> str needs { std.sys.Env } fails { Error } {
+    let dir = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if std.path.is_abs(dir) { return looprail.gostd.join(dir, "looprails") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { fail Error { text: "$$HOME is not defined" } }
+    looprail.gostd.join(looprail.gostd.join(home, ".cache"), "looprails")
+}
+
+/// Makes the folders the declared names ask for. A name parent shares uses
+/// parent's folder, whatever decl says of it. A run no looprail step runs
+/// passes Set.none(). The caller closes the set when the run ends.
+pub fn open(parent: Set, decl: Map<str, looprail.spec.Tmpdir>) -> Set
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } fails { Error } {
+    let s = Set {}
+    for name in parent.shared.keys_view() {
+        if parent.shared.lookup(name) is .Some(f) {
+            s.visible.insert(name.clone(), f.clone())
+            s.shared.insert(name.clone(), f.clone())
+        }
+    }
+    let declared: Vec<str> = []
+    for name in decl.keys_view() { declared.push(name.clone()) }
+    declared.sort()
+    let names: Vec<str> = []
+    for name in declared {
+        if !s.visible.contains(name) { names.push(name.clone()) }
+    }
+    if names.is_empty() { return s }
+    let made = try make(mut s, names, decl)
+    if made is .Err(e) {
+        let _ = (try s.close()).is_ok()
+        fail e
+    }
+    s
+}
+
+/// Makes the run's folder, its lock and link, and a folder for each of
+/// names, in order.
+fn make(mut s: Set, names: [str], decl: Map<str, looprail.spec.Tmpdir>)
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } fails { Error } {
+    let cache = try base()
+    let b = match cache {
+        .Ok(b) => b,
+        .Err(e) => fail Error { text: "finding where the temp folders go: ${e.text}" },
+    }
+    mkdir_all(b, 0o700)?
+    sweep(b)
+    s.root = mkdir_temp(b, "r")?
+    let lock_path = looprail.gostd.join(s.root, LOCK_NAME)
+    let opened = try std.os.Libc.open(lock_path, std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC, 0o600u32)
+    s.lock = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail Error { text: path_error("open", lock_path, e) },
+    }
+    if (try std.os.Libc.flock(s.lock, LOCK_EX)) is .Err(e) { fail Error { text: errno_text(e) } }
+    let linked = try make_link(s.root)
+    s.link = match linked {
+        .Ok(l) => l,
+        .Err(e) => fail Error { text: "making a short path to the temp folders: ${e.text}" },
+    }
+    let i: u64 = 0
+    for name in names {
+        let path = looprail.gostd.join(s.root, "$i")
+        let env = looprail.gostd.join(s.link, "$i")
+        i += 1
+        if env.len() + 1 + SOCKET_ROOM > MAX_SOCKET {
+            fail Error { text: "$env is too long to make a Unix socket in; set XDG_RUNTIME_DIR to a shorter folder" }
+        }
+        if (try std.os.mkdir(path, 0o700)) is .Err(e) { fail Error { text: path_error("mkdir", path, e) } }
+        let t = decl.lookup(name) ?? looprail.spec.Tmpdir {}
+        let f = Folder { name: name.clone(), path, env, max_size: t.max_size.clone(), limit: tmpdir_bytes(t), fail: !tmpdir_evicts(t) }
+        if tmpdir_shared(t) { s.shared.insert(name.clone(), f.clone()) }
+        s.visible.insert(name.clone(), f)
+    }
+}
+
+/// Makes path and the folders above it that are missing, as Go's
+/// os.MkdirAll does. It walks up to the first folder that is there, then
+/// makes the rest down, with no recursion: a path can be deeper than
+/// Blood's stack. It is not looprail.fsx.mkdir_all, which does the same,
+/// as Go's tmpdirs does not import fsx.
+fn mkdir_all(path: str, mode: u32) needs { std.os.Libc } fails { Error } {
+    // The folders to make, the deepest first.
+    let missing: Vec<str> = []
+    let at = path.clone()
+    loop {
+        if lstat_follow(at) is .Some(st) {
+            if st.0 & S_IFMT == S_IFDIR { break }
+            fail Error { text: path_error("mkdir", at, std.os.Errno { code: std.os.ENOTDIR }) }
+        }
+        missing.push(at.clone())
+        let parent = looprail.gostd.dir_of(at)
+        if parent == at || parent == "/" || parent == "." { break }
+        at = parent
+    }
+    while !missing.is_empty() {
+        let dir = missing.pop() ?? ""
+        if (try std.os.mkdir(dir, mode)) is .Err(e) {
+            // Another process may have made it since.
+            if lstat_follow(dir) is .Some(st) && st.0 & S_IFMT == S_IFDIR { continue }
+            fail Error { text: path_error("mkdir", dir, e) }
+        }
+    }
+}
+
+/// Makes a new folder in dir named prefix and random digits, as Go's
+/// os.MkdirTemp does, and returns its path.
+fn mkdir_temp(dir: str, prefix: str) -> str needs { std.os.Libc, std.sys.Random } fails { Error } {
+    let tries: u64 = 0
+    loop {
+        let name = looprail.gostd.join(dir, "$prefix${random_u32()}")
+        let made = try std.os.mkdir(name, 0o700)
+        match made {
+            .Ok(_) => return name,
+            .Err(e) => {
+                tries += 1
+                if e.code != std.os.EEXIST || tries >= 10000 {
+                    fail Error { text: path_error("mkdirtemp", looprail.gostd.join(dir, "$prefix*"), e) }
+                }
+            },
+        }
+    }
+}
+
+/// A random 32-bit number, 0 when the system gives no random bytes.
+fn random_u32() -> u64 needs { std.sys.Random } {
+    let .Ok(b) = try std.sys.Random.bytes(4) else { return 0 }
+    let n: u64 = 0
+    for x in b { n = n * 256 + x.to_u64() }
+    n
+}
+
+/// The base32 letters Go's crypto/rand.Text writes, in lower case.
+const TEXT_LETTERS: str = "abcdefghijklmnopqrstuvwxyz234567"
+
+/// n random letters of TEXT_LETTERS, as strings.ToLower(rand.Text()[:n]).
+fn random_text(n: u64) -> str needs { std.sys.Random } {
+    let out = ""
+    let .Ok(b) = try std.sys.Random.bytes(n) else { return out }
+    for x in b {
+        let i = (x % 32).to_u64()
+        out.push(TEXT_LETTERS[i..i + 1])
+    }
+    out
+}
+
+/// The mode and owner of path, following links, or none when it cannot be
+/// read.
+fn lstat_follow(path: str) -> Option<(u16, u32)> needs { std.os.Libc } {
+    let .Ok(st) = try std.os.stat_bytes(std.bytes.of_str(path)) else { return .None }
+    .Some((std.sys.stat_mode(st), std.sys.stat_uid(st)))
+}
+
+/// The mode and owner of path itself, not following a link, or none when
+/// it cannot be read.
+fn lstat_of(path: str) -> Option<(u16, u32)> needs { std.os.Libc } {
+    let .Ok(st) = try std.os.lstat_bytes(std.bytes.of_str(path)) else { return .None }
+    .Some((std.sys.stat_mode(st), std.sys.stat_uid(st)))
+}
+
+/// Whether uid is the user's.
+fn is_user(uid: u32) -> bool {
+    let .Some(me) = std.os.current_euid() else { return false }
+    uid == me
+}
+
+/// The variables of the set, each mapped to its folder through the short
+/// link, in the order of their names.
+pub fn Set.env(s: Set) -> Map<str, str> {
+    let names: Vec<str> = []
+    for name in s.visible.keys_view() { names.push(name.clone()) }
+    names.sort()
+    let env = Map.new<str, str>()
+    for name in names {
+        if s.visible.lookup(name) is .Some(f) { env.insert(name.clone(), f.env.clone()) }
+    }
+    env
+}
+
+/// Keeps each folder of the set under its max_size, as a step that sees it
+/// ends. A folder that evicts loses the files changed least recently and
+/// never fails. A folder that fails gives the error of the step.
+pub fn Set.check(s: Set) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    check_watched(s) { _dir, _locked => }?
+}
+
+/// check, calling watch with each folder's path once it has measured it,
+/// and whether it holds the folder's eviction lock then.
+fn check_watched(s: Set, watch: (str, bool) -> ()) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let names: Vec<str> = []
+    for name in s.visible.keys_view() { names.push(name.clone()) }
+    names.sort()
+    let errs: Vec<str> = []
+    for name in names {
+        let .Some(f) = s.visible.lookup(name) else { continue }
+        if f.limit > 0 {
+            if check_folder(f, watch) is .Some(e) { errs.push(e) }
+        }
+    }
+    if !errs.is_empty() { fail Error { text: std.text.join(errs, "\n") } }
+}
+
+/// Removes the folders the set made, and its link. A set that made none
+/// removes nothing, and the folders it shares are its parent's to remove.
+/// A second close does nothing.
+pub fn Set.close(mut s: Set) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    if s.root.is_empty() { return }
+    let errs: Vec<str> = []
+    if !s.link.is_empty() && own_link(s.link, s.root) {
+        if (try std.os.unlink(s.link)) is .Err(e) { errs.push(path_error("remove", s.link, e)) }
+    }
+    if remove_all(s.root) is .Some(e) { errs.push(e) }
+    if s.lock >= 0 {
+        std.os.close_quiet(std.os.from_raw(s.lock))
+        s.lock = -1
+    }
+    s.root = ""
+    s.link = ""
+    if !errs.is_empty() { fail Error { text: std.text.join(errs, "\n") } }
+}
+
+/// The folders the short links go in: $XDG_RUNTIME_DIR when it is an
+/// absolute path to a folder the user owns, then FALLBACK_DIR.
+fn link_dirs() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if !std.path.is_abs(dir) { return [FALLBACK_DIR] }
+    let .Some(st) = lstat_follow(dir) else { return [FALLBACK_DIR] }
+    if st.0 & S_IFMT != S_IFDIR || !is_user(st.1) { return [FALLBACK_DIR] }
+    [dir, FALLBACK_DIR]
+}
+
+/// Makes a new symlink to root in the first of link_dirs, under a name no
+/// other file has.
+fn make_link(root: str) -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random } fails { Error } {
+    let dir = link_dirs()[0].clone()
+    for _ in 0..LINK_TRIES {
+        let link = looprail.gostd.join(dir, "$LINK_PREFIX${random_text(6)}")
+        let made = try std.os.symlink(root, link)
+        if made is .Err(e) {
+            if e.code == std.os.EEXIST { continue }
+            fail Error { text: "symlink $root $link: ${errno_text(e)}" }
+        }
+        // In a folder others write to, check the file is the link just made.
+        if !own_link(link, root) { fail Error { text: "$link is not the symlink looprail made" } }
+        return link
+    }
+    fail Error { text: "no free name for a symlink in $dir after $LINK_TRIES tries" }
+}
+
+/// Whether link is a symlink of the user's to target.
+fn own_link(link: str, target: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(st) = lstat_of(link) else { return false }
+    if st.0 & S_IFMT != S_IFLNK || !is_user(st.1) { return false }
+    let .Ok(to) = try std.sys.Fs.read_link(link) else { return false }
+    to == target
+}
+
+/// Removes the folders of runs that died, which hold no lock or have none,
+/// then the links left pointing at a folder that is gone.
+fn sweep(b: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = std.time.wall_ns()
+    for name in sorted_names(b) {
+        let dir = looprail.gostd.join(b, name)
+        let .Ok(st) = try std.os.lstat_bytes(std.bytes.of_str(dir)) else { continue }
+        if std.sys.stat_mode(st) & S_IFMT != S_IFDIR { continue }
+        let m = std.sys.stat_mtime(st)
+        // now - mtime < a minute, as Go's time.Since; a time to come is young.
+        // Both saturate, as a time past 2262 is beyond an i64 of nanoseconds.
+        if m.sec.saturating_mul(1_000_000_000).saturating_add(m.nsec) > now.saturating_sub(STALE_AFTER_NS) { continue }
+        let opened = try std.os.Libc.open(looprail.gostd.join(dir, LOCK_NAME), std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)
+        match opened {
+            .Err(e) => {
+                // A run killed between making its folder and its lock.
+                if e.code == std.os.ENOENT && name.starts_with("r") { let _ = remove_all(dir) }
+            },
+            .Ok(fd) => {
+                if (try std.os.Libc.flock(fd, LOCK_EX | LOCK_NB)).is_ok() { let _ = remove_all(dir) }
+                std.os.close_quiet(std.os.from_raw(fd))
+            },
+        }
+    }
+    sweep_links(b)
+}
+
+/// The names in dir, in byte order, as Go's os.ReadDir lists them, or none
+/// when it cannot be read.
+fn sorted_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return names }
+    for e in entries { names.push(e.name.clone()) }
+    names.sort()
+    names
+}
+
+/// Removes the user's short links that point at a run's folder under b that
+/// is gone: one sweep removed, or one a crashed run's folder left. It never
+/// follows a link, and leaves every other file.
+fn sweep_links(b: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    for dir in link_dirs() {
+        for name in sorted_names(dir) {
+            if !name.starts_with(LINK_PREFIX) { continue }
+            let link = looprail.gostd.join(dir, name)
+            let .Some(st) = lstat_of(link) else { continue }
+            if st.0 & S_IFMT != S_IFLNK { continue }
+            let .Ok(target) = try std.sys.Fs.read_link(link) else { continue }
+            if !std.path.is_abs(target) || looprail.gostd.dir_of(target) != b { continue }
+            let gone = try std.os.lstat_bytes(std.bytes.of_str(target))
+            let missing = match gone {
+                .Ok(_) => false,
+                .Err(e) => e.code == std.os.ENOENT,
+            }
+            if !missing { continue }
+            if own_link(link, target) { let _ = (try std.os.unlink(link)).is_ok() }
+        }
+    }
+}
+
+/// Removes path and all it holds, without following a symlink out of it,
+/// and says why it could not. A read-only folder, such as a Go module cache
+/// holds, is made writable first.
+fn remove_all(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if (try std.os.remove_all(path)).is_ok() { return .None }
+    // Walk the folders, as Go's filepath.WalkDir does, never through a link.
+    let stack: Vec<str> = [path.clone()]
+    while !stack.is_empty() {
+        let dir = stack.pop() ?? ""
+        let .Some(st) = lstat_of(dir) else { continue }
+        if st.0 & S_IFMT != S_IFDIR { continue }
+        let d = try std.os.DirFd.open_dir_nofollow(dir)
+        match move d {
+            .Ok(fd) => {
+                let _ = (try std.os.fchmod(fd.raw_fd(), 0o700)).is_ok()
+                std.os.DirFd.close_quiet(move fd)
+            },
+            .Err(_) => {},
+        }
+        for name in sorted_names(dir) { stack.push(looprail.gostd.join(dir, name)) }
+    }
+    let again = try std.os.remove_all(path)
+    match again {
+        .Ok(_) => .None,
+        .Err(e) => .Some(path_error("unlinkat", path, e)),
+    }
+}

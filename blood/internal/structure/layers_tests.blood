@@ -1,0 +1,166 @@
+namespace looprail.structure
+
+/// The trees the layer and import gates read: the workspace's Blood
+/// packages, with what each uses, and Go's, from the table of Go's imports.
+priv struct Trees {
+    blood: Vec<Pkg>
+    go: Vec<Pkg>
+}
+
+/// The workspace's trees, read once per test.
+priv fn trees() -> Trees needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { GateError } {
+    let ws = this_workspace()
+    Trees { blood: blood_tree(ws)?, go: go_tree(read_file(std.path.join(ws.root, GO_IMPORTS))?) }
+}
+
+/// The layer table's rules.
+priv fn layer_table() -> Vec<LayerRule> needs { std.sys.Fs } fails { GateError } {
+    layer_rules(LAYERS_PATH, read_file(std.path.join(workspace(), LAYERS_FILE))?)?
+}
+
+/// The why of Go's one rule, as its failures give it.
+priv const RULE_WHY: str = "a front end attaches to the runner, never the other way round; the --std protocol lives in internal/protocol/events"
+
+/// A rule like the table's, with the exemptions given.
+priv fn invented(exempt: Vec<LayerExempt>) -> LayerRule {
+    LayerRule {
+        name: "run-imports-no-front-end",
+        from: ["internal/run/...", "internal/spec/..."],
+        deny: ["internal/front/..."],
+        why: "a front end attaches to the runner",
+        exempt: exempt.clone(),
+    }
+}
+
+/// pkgs with pkg using imp too.
+priv fn with_use(pkgs: Vec<Pkg>, pkg: str, imp: str) -> Vec<Pkg> {
+    let out: Vec<Pkg> = []
+    for p in pkgs {
+        if p.path == pkg {
+            let uses = p.uses.clone()
+            uses.push(imp.clone())
+            out.push(Pkg { path: p.path.clone(), uses })
+        } else {
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// The layer gate's problems in the workspace.
+priv fn layer_gate() -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { GateError } {
+    let t = trees()?
+    if t.blood.len() < 50 {
+        fail GateError { message: "blood map found ${t.blood.len()} packages, too few" }
+    }
+    layer_problems(layer_table()?, t.blood, t.go)
+}
+
+/// No package a rule of the layer table holds uses what the rule denies,
+/// unless an exemption covers the edge, and every exemption covers an edge
+/// of one of the trees.
+@timeout(secs: 900)
+test "layer rules hold" {
+    provide { std.sys.Host } {
+        assert clean(caught(try layer_gate()))
+    }
+}
+
+/// A use of a front end by run/logs fails, naming the rule and its why.
+@timeout(secs: 900)
+test "layer a use of a front end by run/logs is named" {
+    provide { std.sys.Host } {
+        let t = trees()?
+        let blood = with_use(t.blood, "internal/run/logs", "internal/front/tui")
+        std.test.assert_eq("problems", layer_problems(layer_table()?, blood, t.go), [
+            "internal/run/logs uses internal/front/tui, which the rule run-and-spec-import-no-front-end denies: $RULE_WHY.\n  Drop the use, or add { from = \"internal/run/logs\", to = \"internal/front/tui\", keep = \"<reason>\" } to the rule's exempt in looprail/internal/structure/layers.toml.",
+        ])
+    }
+}
+
+/// An edge that only Go has needs its exemption still, and one Blood
+/// gains needs one too.
+test "layer removing a needed exemption fails" {
+    let rule = invented([LayerExempt { from: "internal/run/supervisor", to: "internal/front/attach", debt: "ST-01" }])
+    let go = [Pkg { path: "internal/run/supervisor", uses: ["internal/front/attach"] }]
+    std.test.assert_eq("problems", layer_problems([rule], [], go), [])
+    let blood = [Pkg { path: "internal/run/supervisor", uses: ["internal/front/attach"] }]
+    std.test.assert_eq("problems", layer_problems([invented([])], blood, []), [
+        "internal/run/supervisor uses internal/front/attach, which the rule run-imports-no-front-end denies: a front end attaches to the runner.\n  Drop the use, or add { from = \"internal/run/supervisor\", to = \"internal/front/attach\", keep = \"<reason>\" } to the rule's exempt in looprail/internal/structure/layers.toml.",
+    ])
+}
+
+test "layer a stale exemption fails" {
+    let rule = invented([
+        LayerExempt { from: "internal/run/flow", to: "internal/front/attach", debt: "ST-01" },
+        LayerExempt { from: "internal/run/flow", to: "internal/front/tui", keep: "a reason" },
+        LayerExempt { from: "internal/runner", to: "internal/front/std", keep: "a reason" },
+    ])
+    let blood = [Pkg { path: "internal/run/flow", uses: ["internal/front/tui"] }, Pkg { path: "internal/runner", uses: ["internal/front/std"] }]
+    std.test.assert_eq("problems", layer_problems([rule], blood, []), [
+        "looprail/internal/structure/layers.toml: the rule run-imports-no-front-end exempts internal/run/flow -> internal/front/attach, which neither tree has. Delete the exemption.",
+        "looprail/internal/structure/layers.toml: the rule run-imports-no-front-end exempts internal/runner -> internal/front/std, which the rule does not deny. Delete the exemption.",
+    ])
+}
+
+test "layer an exemption needs one of debt and keep" {
+    let blood = [Pkg { path: "internal/run/flow", uses: ["internal/front/tui"] }]
+    let cases: Vec<(LayerExempt, str)> = [
+        (LayerExempt { debt: "#1561" }, ""),
+        (LayerExempt { debt: "ST-01" }, ""),
+        (LayerExempt { keep: "a reason" }, ""),
+        (LayerExempt { debt: "ST-03" }, r##"has debt = "ST-03", which names no issue as #<number>"##),
+        (LayerExempt { debt: "1561" }, r##"has debt = "1561", which names no issue as #<number>"##),
+        (LayerExempt { debt: "#1561", keep: "a reason" }, "has both debt and keep; give it one of them"),
+        (LayerExempt {}, r##"has neither debt nor keep; give it debt = "#<issue>", the open issue whose fix removes it, or keep = "<reason>""##),
+    ]
+    for c in cases {
+        let e = LayerExempt { from: "internal/run/flow", to: "internal/front/tui", debt: c.0.debt.clone(), keep: c.0.keep.clone() }
+        let want: Vec<str> = []
+        if !c.1.is_empty() {
+            want.push("looprail/internal/structure/layers.toml: the exemption internal/run/flow -> internal/front/tui of the rule run-imports-no-front-end ${c.1}.")
+        }
+        std.test.assert_eq("problems", layer_problems([invented([e])], blood, []), want)
+    }
+}
+
+test "layer a rule with no why fails" {
+    let rule = invented([])
+    rule.why = ""
+    std.test.assert_eq("problems", layer_problems([rule], [], []), ["looprail/internal/structure/layers.toml: the rule run-imports-no-front-end has no why; say why it holds."])
+}
+
+test "layer a pattern matches by path segment" {
+    let cases: Vec<(str, str, bool)> = [
+        ("internal/run/...", "internal/run", true),
+        ("internal/run/...", "internal/run/flow", true),
+        ("internal/run/...", "internal/run/operator/oprun", true),
+        ("internal/run/...", "internal/runner", false),
+        ("internal/run", "internal/run", true),
+        ("internal/run", "internal/run/flow", false),
+    ]
+    for c in cases {
+        std.test.assert_eq("${c.0} matches ${c.1}", layer_matches(c.0, c.1), c.2)
+    }
+}
+
+test "layer the runner is not held and an allowed use passes" {
+    let rule = invented([])
+    rule.allow = ["internal/front/model"]
+    let blood = [
+        Pkg { path: "internal/runner", uses: ["internal/front/std"] },
+        Pkg { path: "internal/run/operator/optools", uses: ["internal/front/model", "internal/run/rundir"] },
+        Pkg { path: "internal/protocol/events", uses: ["internal/spec"] },
+        Pkg { path: "internal/spec/schema" },
+        Pkg { path: "internal/front/mcpserver", uses: ["internal/run/supervisor"] },
+        Pkg { path: "internal/run/operator/notfront", uses: ["internal/frontier"] },
+    ]
+    std.test.assert_eq("problems", layer_problems([rule], blood, []), [])
+}
+
+test "layer a key no rule reads fails" {
+    let got = try { layer_rules("/x/l.toml", "[[rule]]\nname = \"r\"\nexempt = [{ from = \"a\", to = \"b\", kep = \"typo\" }]\n")?; "" } catch {
+        GateError { message } => message,
+    }
+    std.test.assert_eq("error", got, "l.toml has keys no gate reads: rule.exempt.kep")
+}

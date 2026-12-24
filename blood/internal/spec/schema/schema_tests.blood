@@ -1,0 +1,355 @@
+namespace looprail.spec.schema
+
+/// The value JSON text holds, each number as Go's test tables write it: an
+/// Int when the text is whole, as int64(1), and a Float when it has a
+/// fraction or an exponent, as 2.5 or 2.0. It is Numbers of the JSON.
+priv fn v(text: str) -> Value {
+    let decoded = decode_json(text)
+    if decoded.is_none() {
+        let _ = dbg(text.clone())
+    }
+    assert decoded.is_some()
+    numbers(decoded ?? .Null)
+}
+
+/// The value JSON text holds as a Decoder with UseNumber decodes it, as the
+/// Go tests' decode does: each number as written.
+priv fn decoded(text: str) -> Value {
+    let got = decode_json(text)
+    if got.is_none() {
+        let _ = dbg(text.clone())
+    }
+    assert got.is_some()
+    got ?? .Null
+}
+
+/// An object of one field.
+priv fn one(key: str, value: Value) -> Value {
+    let m = Map.new<str, Value>()
+    m.insert(key.clone(), value.clone())
+    .Object(m)
+}
+
+/// The schema of JSON text, which must load clean.
+priv fn parsed(text: str) -> Schema {
+    parsed_value(v(text))
+}
+
+priv fn parsed_value(value: Value) -> Schema {
+    let (s, ps) = parse(value)
+    if ps.len() > 0 {
+        let _ = dbg(problems_text(ps))
+    }
+    assert ps.len() == 0
+    s ?? Schema { table: Map.new<str, Value>(), boolean: .None }
+}
+
+/// The problems Parse finds in the value of JSON text.
+priv fn problems_of(text: str) -> Vec<Problem> {
+    let (_, ps) = parse(v(text))
+    ps
+}
+
+/// Problems one to a line, as rule | path | message.
+priv fn problems_text(ps: Vec<Problem>) -> str {
+    let out = ""
+    for p in ps {
+        out.push("${p.rule} | ${p.path} | ${p.message}\n")
+    }
+    out
+}
+
+/// Whether got is want, showing both and the case's name when it is not.
+priv fn same(name: str, got: str, want: str) -> bool {
+    if got != want {
+        let _ = dbg(name.clone())
+        let _ = dbg(got.clone())
+        let _ = dbg(want.clone())
+    }
+    got == want
+}
+
+/// Whether two values are the same as Go's reflect.DeepEqual has it: of one
+/// kind, so an Int is never a Float, and equal field by field.
+priv fn deep_equal(a: Value, b: Value) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Int(x) => if b is .Int(y) { x == y } else { false },
+        .Float(x) => if b is .Float(y) { x == y } else { false },
+        .Number(x) => if b is .Number(y) { x == y } else { false },
+        .Str(x) => if b is .Str(y) { x == y } else { false },
+        .List(x) => {
+            let .List(y) = b else { return false }
+            if x.len() != y.len() {
+                return false
+            }
+            for i in 0..x.len() {
+                if !deep_equal(x[i], y[i]) {
+                    return false
+                }
+            }
+            true
+        }
+        .Object(x) => {
+            let .Object(y) = b else { return false }
+            if x.len() != y.len() {
+                return false
+            }
+            for k in x.keys_view() {
+                let .Some(e) = x.get_view(k) else { return false }
+                let .Some(o) = y.get_view(k) else { return false }
+                if !deep_equal(e, o) {
+                    return false
+                }
+            }
+            true
+        }
+    }
+}
+
+/// A value with its kind, so a test failure shows an Int from a Float.
+priv fn shown(value: Value) -> str {
+    match value {
+        .Int(n) => "int64($n)",
+        .Float(f) => "float64(${looprail.gostd.format_g(f)})",
+        _ => json_text(value),
+    }
+}
+
+/// The value of a TOML document as Go's BurntSushi/toml decodes it into an
+/// any: a table an object, an array a list, a date its text.
+priv fn from_toml(t: toml.Value) -> Value {
+    match t {
+        .Str(s) => .Str(s.clone()),
+        .Int(n) => .Int(n),
+        .Float(f) => .Float(f),
+        .Bool(b) => .Bool(b),
+        .DateTime { raw, .. } => .Str(raw.clone()),
+        .Array(items) => {
+            let out: Vec<Value> = []
+            for e in items {
+                out.push(from_toml(e))
+            }
+            .List(out)
+        }
+        .Table(entries) => {
+            let m = Map.new<str, Value>()
+            for e in entries {
+                m.insert(e.key.clone(), from_toml(e.value))
+            }
+            .Object(m)
+        }
+    }
+}
+
+/// The `schema` a TOML document holds, Null when it holds none.
+priv fn toml_schema(src: str) -> Value {
+    let doc = try toml.parse(src)
+    if doc.is_err() {
+        let _ = dbg(src.clone())
+    }
+    assert doc.is_ok()
+    let .Ok(t) = doc else { return .Null }
+    let value = from_toml(t)
+    if value is .Object(m) {
+        if m.get_view("schema") is .Some(s) {
+            return s.to_owned()
+        }
+    }
+    .Null
+}
+
+priv struct KindCase {
+    name: str
+    schema: str
+    want: Kind
+}
+
+test "kind" {
+    let cases: Vec<KindCase> = [
+        KindCase { name: "string", schema: r#"{"type": "string"}"#, want: Kind.String },
+        KindCase { name: "integer is a number", schema: r#"{"type": "integer"}"#, want: Kind.Number },
+        KindCase { name: "number", schema: r#"{"type": "number"}"#, want: Kind.Number },
+        KindCase { name: "boolean", schema: r#"{"type": "boolean"}"#, want: Kind.Boolean },
+        KindCase { name: "array", schema: r#"{"type": "array"}"#, want: Kind.Array },
+        KindCase { name: "object", schema: r#"{"type": "object"}"#, want: Kind.Object },
+        KindCase { name: "a list of one type", schema: r#"{"type": ["string"]}"#, want: Kind.String },
+        KindCase { name: "a list of two types", schema: r#"{"type": ["string", "integer"]}"#, want: Kind.Unknown },
+        KindCase { name: "integer and number are one kind", schema: r#"{"type": ["integer", "number"]}"#, want: Kind.Number },
+        KindCase { name: "a list of types and an enum", schema: r#"{"type": ["string", "integer"], "enum": ["a", "b"]}"#, want: Kind.String },
+        KindCase { name: "enum of strings", schema: r#"{"enum": ["a", "b"]}"#, want: Kind.String },
+        KindCase { name: "enum of numbers", schema: r#"{"enum": [1, 2.5]}"#, want: Kind.Number },
+        KindCase { name: "enum of mixed values", schema: r#"{"enum": ["a", 1]}"#, want: Kind.Unknown },
+        KindCase { name: "const string", schema: r#"{"const": "a"}"#, want: Kind.String },
+        KindCase { name: "const boolean", schema: r#"{"const": false}"#, want: Kind.Boolean },
+        KindCase { name: "const object", schema: r#"{"const": {"a": 1}}"#, want: Kind.Object },
+        KindCase { name: "const array", schema: r#"{"const": ["a"]}"#, want: Kind.Array },
+        KindCase { name: "enum and const agree", schema: r#"{"enum": ["a"], "const": "a"}"#, want: Kind.String },
+        KindCase { name: "enum and const differ", schema: r#"{"enum": ["a"], "const": 1}"#, want: Kind.Unknown },
+        KindCase { name: "type wins over enum", schema: r#"{"type": "string", "enum": ["a"]}"#, want: Kind.String },
+        KindCase { name: "no type", schema: r#"{"minLength": 1}"#, want: Kind.Unknown },
+        KindCase { name: "empty", schema: r#"{}"#, want: Kind.Unknown },
+    ]
+    for c in cases {
+        assert same(c.name, parsed(c.schema).kind().text(), c.want.text())
+    }
+}
+
+priv struct ValuesCase {
+    name: str
+    schema: str
+    want: str
+    ok: bool
+}
+
+test "values" {
+    let cases: Vec<ValuesCase> = [
+        ValuesCase { name: "enum", schema: r#"{"enum": ["a", "b"]}"#, want: r#"["a", "b"]"#, ok: true },
+        ValuesCase { name: "const", schema: r#"{"const": "a"}"#, want: r#"["a"]"#, ok: true },
+        ValuesCase { name: "enum wins", schema: r#"{"enum": ["a", "b"], "const": "a"}"#, want: r#"["a", "b"]"#, ok: true },
+        ValuesCase { name: "neither", schema: r#"{"type": "string"}"#, want: "", ok: false },
+    ]
+    for c in cases {
+        let got = parsed(c.schema).values()
+        assert same(c.name, if got.is_some() { "ok" } else { "none" }, if c.ok { "ok" } else { "none" })
+        if got is .Some(values) {
+            assert deep_equal(.List(values.clone()), v(c.want))
+        }
+    }
+}
+
+test "items and properties" {
+    let s = parsed(r#"{"type": "array", "items": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+            "title": {"type": "string", "minLength": 1},
+            "line": {"type": "integer"},
+            "any": true
+        }
+    }}"#)
+    let .Some(items) = s.items() else {
+        assert false
+        return
+    }
+    assert items.kind() == Kind.Object
+    let props = items.properties()
+    let names: Vec<str> = []
+    for p in props {
+        names.push(p.name.clone())
+    }
+    assert same("names", std.text.join(names, ","), "any,line,title")
+    assert props[1].schema.kind() == Kind.Number
+    assert props[2].schema.kind() == Kind.String
+    assert props[0].schema.is_bool() is .Some(true)
+
+    assert parsed(r#"{"type": "array"}"#).items().is_none()
+    assert parsed(r#"{"type": "string"}"#).properties().len() == 0
+    let b = parsed(r#"{"items": false}"#).items()
+    assert b.is_some()
+    if b is .Some(sch) {
+        assert sch.is_bool() is .Some(false)
+    }
+}
+
+priv struct EmptyCase {
+    name: str
+    schema: str
+    want: Option<Value>
+}
+
+test "empty" {
+    let cases: Vec<EmptyCase> = [
+        EmptyCase { name: "string", schema: r#"{"type": "string"}"#, want: .Some(.Str("")) },
+        EmptyCase { name: "boolean", schema: r#"{"type": "boolean"}"#, want: .Some(.Bool(false)) },
+        EmptyCase { name: "integer", schema: r#"{"type": "integer"}"#, want: .Some(.Int(0)) },
+        EmptyCase { name: "number", schema: r#"{"type": "number"}"#, want: .Some(.Float(0.0)) },
+        EmptyCase { name: "array", schema: r#"{"type": "array"}"#, want: .Some(.List([])) },
+        EmptyCase { name: "object", schema: r#"{"type": "object"}"#, want: .Some(Value.object()) },
+        EmptyCase { name: "a list of one type", schema: r#"{"type": ["integer"]}"#, want: .Some(.Int(0)) },
+        EmptyCase { name: "two types", schema: r#"{"type": ["integer", "number"]}"#, want: .None },
+        EmptyCase { name: "no type", schema: r#"{"enum": ["a"]}"#, want: .None },
+        EmptyCase { name: "empty", schema: r#"{}"#, want: .None },
+    ]
+    for c in cases {
+        let got = parsed(c.schema).empty()
+        let got_text = if got is .Some(g) { shown(g) } else { "none" }
+        let want_text = if c.want is .Some(w) { shown(w) } else { "none" }
+        assert same(c.name, got_text, want_text)
+        if got is .Some(g) {
+            if c.want is .Some(w) {
+                assert deep_equal(g, w)
+            }
+        }
+    }
+}
+
+// TOML decodes an array of tables as Go's []map[string]any, a list too.
+test "toml array of tables" {
+    let src = "[schema]\ntype = \"array\"\n[[schema.allOf]]\nminItems = 1\n[[schema.prefixItems]]\ntype = \"string\"\n"
+    let schema = toml_schema(src)
+    let all_of_len: u64 = 0
+    if schema is .Object(m) {
+        if m.get_view("allOf") is .Some(a) {
+            if a is .List(items) {
+                all_of_len = items.len()
+                assert items[0] is .Object(_)
+            }
+        }
+    }
+    assert all_of_len == 1
+    let _ = parsed_value(schema)
+
+    let bad = toml_schema("[[schema.allOf]]\nminItems = -1\n")
+    assert same("bad", problems_text(parse(bad).1), "schema-keyword-value | allOf[0].minItems | minItems must be a whole number of 0 or more\n")
+    let k = parsed_value(toml_schema("[[schema.const]]\na = \"b\"\n")).kind()
+    assert k == Kind.Array
+}
+
+/// The folder of this package's sources: blood/internal/spec/schema from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/schema/schema.blood") ?? false { "internal/spec/schema" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.spec.schema.") && !rest.starts_with("looprail.spec.schema ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+// Go's package imports no package of looprail: internal/spec imports it.
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

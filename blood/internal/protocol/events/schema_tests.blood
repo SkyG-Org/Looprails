@@ -1,0 +1,357 @@
+namespace looprail.protocol.events
+
+// The tests of schema.blood and type_schema.blood. Go's check a value
+// against the schema with jsonschema-go's validator; these use the checker
+// of looprail.spec.schema, which reads no $ref, so a definition's $refs are
+// put in place first. Only the tests use it: the package's code uses no
+// other package of looprail.
+
+/// The schema Go's looprail-gen writes, committed where it is.
+priv const COMMITTED: str = "../looprail/looprail-std.schema.json"
+
+/// The member key of the object v, or Null.
+priv fn member(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+/// The strings of the list v holds.
+priv fn strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .List { items } = v else { return out }
+    for i in 0..items.len() {
+        if items[i] is .Str(s) { out.push(s.clone()) }
+    }
+    out
+}
+
+/// The definition name a $ref names.
+priv fn ref_name(r: str) -> str {
+    if r.starts_with("#/$$defs/") { r["#/$$defs/".len()..].clone() } else { r.clone() }
+}
+
+/// The definition names the $refs of the list v name.
+priv fn refs(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .List { items } = v else { return out }
+    for i in 0..items.len() {
+        if member(items[i], "$$ref") is .Str(s) { out.push(ref_name(s)) }
+    }
+    out
+}
+
+/// The definition name of the schema root.
+priv fn definition(root: std.json.Value, name: str) -> std.json.Value {
+    member(member(root, "$$defs"), name)
+}
+
+/// v as looprail.spec.schema reads a value, each $ref to one of defs put
+/// in its place. A schema nests as deep as its types, a few levels.
+priv fn spec_value(v: std.json.Value, defs: std.json.Value) -> looprail.spec.schema.Value {
+    match v {
+        .Null => .Null,
+        .Bool { value } => .Bool(value),
+        .Number { value } => .Number(value.text.clone()),
+        .Str { value } => .Str(value.clone()),
+        .List { items } => {
+            let out: Vec<looprail.spec.schema.Value> = []
+            for i in 0..items.len() { out.push(spec_value(items[i], defs)) }
+            .List(out)
+        }
+        .Object { keys, values } => {
+            if member(v, "$$ref") is .Str(r) {
+                return spec_value(member(defs, ref_name(r)), defs)
+            }
+            let out = Map.new<str, looprail.spec.schema.Value>()
+            let nullable = false
+            for i in 0..keys.len() {
+                if keys[i] == "type" && strings(values[i]).contains("null") {
+                    nullable = true
+                    let rest: Vec<looprail.spec.schema.Value> = []
+                    for t in strings(values[i]) {
+                        if t != "null" { rest.push(.Str(t.clone())) }
+                    }
+                    out.insert("type", .List(rest))
+                } else {
+                    out.insert(keys[i].clone(), spec_value(values[i], defs))
+                }
+            }
+            if !nullable { return .Object(out) }
+            // The checker knows no null type: a type that allows null is
+            // null or the other types.
+            let null = Map.new<str, looprail.spec.schema.Value>()
+            null.insert("const", .Null)
+            let any = Map.new<str, looprail.spec.schema.Value>()
+            any.insert("anyOf", .List([.Object(null), .Object(out)]))
+            .Object(any)
+        }
+    }
+}
+
+/// v as looprail.spec.schema reads a value, as it is: a line's value is
+/// no schema, so a member named $ref or type in it is kept.
+priv fn plain_value(v: std.json.Value) -> looprail.spec.schema.Value {
+    match v {
+        .Null => .Null,
+        .Bool { value } => .Bool(value),
+        .Number { value } => .Number(value.text.clone()),
+        .Str { value } => .Str(value.clone()),
+        .List { items } => {
+            let out: Vec<looprail.spec.schema.Value> = []
+            for i in 0..items.len() { out.push(plain_value(items[i])) }
+            .List(out)
+        }
+        .Object { keys, values } => {
+            let out = Map.new<str, looprail.spec.schema.Value>()
+            for i in 0..keys.len() { out.insert(keys[i].clone(), plain_value(values[i])) }
+            .Object(out)
+        }
+    }
+}
+
+/// Whether the JSON line matches the definition def of the schema root.
+/// The checker reads a looprail author's schema, so it reports format,
+/// description and a const of null, though it checks a value against them
+/// as Go's validator does. It must know every keyword and load the
+/// definition, so no line passes or fails unchecked.
+priv fn valid(root: std.json.Value, def: str, line: str) -> bool {
+    let defs = member(root, "$$defs")
+    let (s, problems) = looprail.spec.schema.parse(spec_value(member(defs, def), defs))
+    for p in problems { assert p.rule != looprail.spec.schema.RULE_UNKNOWN_KEYWORD }
+    assert s.is_some()
+    let .Some(sch) = s else { return false }
+    let parsed = try std.json.Value.parse(line)
+    let .Ok(value) = parsed else { return false }
+    (try sch.check(plain_value(value))).is_ok()
+}
+
+// The schema is the one Go's looprail-gen writes and commits, as the same
+// JSON value and the same bytes.
+test "the schema is the one Go writes" {
+    provide { std.sys.Host } {
+        let want = std.sys.Fs.read_text(COMMITTED)?
+        let got = json_schema()?
+        assert canonical_text(got) == canonical_text(want)
+        assert got == want
+    }
+}
+
+// Every registered line has a definition, which event or reply names, a
+// line added by a test included.
+test "the schema defines every line" {
+    let t = table()
+    register(mut t, throwaway())?
+    let entries = sorted_of(t)
+    let s = schema_of(entries)?
+    let events = refs(member(definition(s, EVENT_DEF), "oneOf"))
+    let replies = refs(member(definition(s, REPLY_DEF), "anyOf"))
+    for e in entries {
+        let name = def_name(e.direction, e.name)
+        assert !(definition(s, name) is .Null)
+        if e.direction == DIR_REPLY { assert replies.contains(name) } else { assert events.contains(name) }
+    }
+    assert member(s, "$$defs").len() == entries.len() + 2
+    assert events.len() + replies.len() == entries.len()
+    assert events.contains("throwaway_event")
+}
+
+// Every example, and every full value, matches its line's definition and
+// the definition of its direction; an event's event is its name, and a
+// reply's key is required.
+test "every example matches the schema" {
+    let s = schema()?
+    for e in sorted() {
+        let name = def_name(e.direction, e.name)
+        let def = definition(s, name)
+        let dir = if e.direction == DIR_REPLY { REPLY_DEF } else { EVENT_DEF }
+        if e.direction == DIR_REPLY {
+            assert strings(member(def, "required")).contains(e.key)
+        } else {
+            assert member(member(member(def, "properties"), "event"), "const") == .Str(e.name.clone())
+        }
+        let values: Vec<LineValue> = [e.example.clone()]
+        if e.full is .Some(f) { values.push(f.clone()) }
+        for v in values {
+            let line = encode(v)
+            assert valid(s, name, line)
+            assert valid(s, dir, line)
+        }
+    }
+}
+
+// A field the schema does not know is let through, at the top and nested,
+// since a client ignores it; a documented field of the wrong type is not,
+// nor an event of the wrong name or a reply with no key.
+test "the schema is open but typed" {
+    let s = schema()?
+    let cases: Vec<(str, str, bool)> = [
+        (r#"{"event":"step","step":"a","status":"running","loops":1,"new_field":[1]}"#, EVENT_DEF, true),
+        (r#"{"event":"step","step":"a","status":"running","loops":1,"tokens":{"in":1,"out":2,"cached":3}}"#, EVENT_DEF, true),
+        (r#"{"event":"step","step":"a","status":"running","loops":1,"started_at":"2026-11-09T10:00:00Z"}"#, EVENT_DEF, true),
+        (r#"{"event":"step","step":"a","status":"running","loops":"one"}"#, EVENT_DEF, false),
+        (r#"{"event":"step","step":"a","status":"running","loops":1,"tokens":{"in":"1","out":2}}"#, EVENT_DEF, false),
+        (r#"{"event":"step","step":"a","status":"running"}"#, EVENT_DEF, false),
+        (r#"{"event":"steps","step":"a","status":"running","loops":1}"#, EVENT_DEF, false),
+        (r#"{"event":"step","step":"a","status":"running","loops":1,"accepted":null}"#, EVENT_DEF, false),
+        (r#"{"event":"checkpoint","dir":"d","saved":"2026-11-09T10:00:00Z","finished":null}"#, EVENT_DEF, true),
+        (r#"{"answer":"q1","text":"yes","later":true}"#, REPLY_DEF, true),
+        (r#"{"answer":"q1","values":{"any":["shape"]}}"#, REPLY_DEF, true),
+        (r#"{"answer":1}"#, REPLY_DEF, false),
+        (r#"{"continue":null}"#, REPLY_DEF, false),
+        (r#"{"text":"yes"}"#, REPLY_DEF, false),
+    ]
+    for c in cases {
+        let (line, def, ok) = c
+        assert valid(s, def, line) == ok
+    }
+}
+
+// time_fields is kept by hand, since Blood holds a time as a str: a field
+// is a date-time exactly when its doc says it is RFC 3339, and each field
+// the list names is a date-time of some line. A time field added without
+// the list, or a listed one renamed or removed, fails here.
+test "a time field is a date-time" {
+    let found: Vec<str> = []
+    for e in sorted() {
+        let nodes = e.schema()?
+        for n in nodes {
+            for j in 0..n.names.len() {
+                let p = nodes[n.props[j]].clone()
+                assert (p.format == "date-time") == p.description.contains("RFC 3339")
+                if p.format == "date-time" && !found.contains(n.names[j]) { found.push(n.names[j].clone()) }
+            }
+        }
+    }
+    let listed: Vec<str> = []
+    for key in time_fields() {
+        let parts: Vec<str> = []
+        for part in key.split(".") { parts.push(part.clone()) }
+        assert parts.len() == 2
+        assert found.contains(parts[1])
+        listed.push(parts[1].clone())
+    }
+    for name in found { assert listed.contains(name) }
+    assert time_fields().len() == 13
+}
+
+/// The schema of the field at a doc path, going into arrays' items and
+/// maps' values as a path does; Null when there is none.
+priv fn property(s: std.json.Value, path: str) -> std.json.Value {
+    let at = s.clone()
+    for name in path.split(".") {
+        let key = name.starts_with("<")
+        while !(member(at, "items") is .Null) || (member(at, "properties") is .Null && !(member(at, "additionalProperties") is .Null) && !key) {
+            at = if !(member(at, "items") is .Null) { member(at, "items") } else { member(at, "additionalProperties") }
+        }
+        at = if key { member(at, "additionalProperties") } else { member(member(at, "properties"), name) }
+        if at is .Null { return .Null }
+    }
+    at
+}
+
+// Each field's doc is its property's description.
+test "every field doc is a description" {
+    let s = schema()?
+    for e in sorted() {
+        let def = definition(s, def_name(e.direction, e.name))
+        assert member(def, "description") == .Str(e.summary.clone())
+        let docs = e.docs()
+        docs.for_each(|path, d| assert member(property(def, path), "description") == .Str(d.what.clone()))
+    }
+}
+
+// A field with no doc, and a doc of no field, fail the schema.
+test "the schema needs a doc for each field" {
+    let t = table()
+    register(mut t, bare())?
+    let got = try schema_of(sorted_of(t))
+    assert got.is_err()
+    if got is .Err(e) { assert e.message.contains("event bare has no description for id, reply") }
+    let t2 = table()
+    let extra = Entry {
+        order: 1, name: "extra", direction: DIR_EVENT, summary: "Never.",
+        example: .Closed(Closed { event: "extra" }),
+        fields: docs_of([("event", "string", "Always extra."), ("id", "string", "A note."), ("reply", "string", "A reply."), ("gone", "string", "Gone.")]),
+    }
+    register(mut t2, extra)?
+    let got2 = try schema_of(sorted_of(t2))
+    assert got2.is_err()
+    if got2 is .Err(e) { assert e.message.contains("event extra describes gone") }
+}
+
+// The written schema holds <, > and & as they are, and a JSON string that
+// holds the text of an escape keeps it. Go undoes the escapes its encoder
+// writes; std.json writes none, so it holds them already.
+test "the schema has no html escapes" {
+    let b = json_schema()?
+    for esc in ["\\u003c", "\\u003e", "\\u0026"] {
+        assert !b.contains(esc)
+    }
+    assert b.contains("agent.<command>")
+    let want = "<a> & \\u003c \\"
+    let m = std.json.encode(want)
+    assert std.json.decode<str>(m)? == want
+    assert std.json.decode<str>(pretty(m))? == want
+}
+
+/// A struct whose fields are named as std.Json names them: by a rename, or
+/// by the field's own name. std.Json has no field it leaves out always, so
+/// Go's json:"-" has no case here.
+@derive(std.Json, TypeSchema)
+priv struct OmitNullFields {
+    @std.Json(rename: "tagged", omit_empty) pub tagged_field: Option<OmitNullInner> = .None
+    pub bare: Option<OmitNullInner> = .None
+    @std.Json(omit_empty) pub omitted: Option<OmitNullInner> = .None
+}
+
+@derive(std.Json)
+priv struct OmitNullInner {
+    @std.Json(omit_empty) pub list: Vec<str> = []
+}
+
+// A field with no rename gets the null handling of a renamed one, under the
+// name std.Json writes it with.
+test "omit null names fields as json does" {
+    let s = std.json.Value.parse(TypeSchema.type_schema(Option<OmitNullFields>.None))?
+    let props = member(s, "properties")
+    let cases: Vec<(str, bool)> = [("tagged", false), ("bare", true), ("omitted", false)]
+    for c in cases {
+        let (name, want) = c
+        let p = member(props, name)
+        assert !(p is .Null)
+        assert strings(member(p, "type")).contains("null") == want
+        let list = member(member(p, "properties"), "list")
+        assert !(list is .Null)
+        assert member(list, "type") == .Str("array")
+    }
+    assert member(props, "tagged_field") is .Null
+}
+
+// The micro-benchmarks' decode, as one round: every line Go's --std front
+// end wrote decodes.
+test "decode reads the bench events" {
+    provide { std.sys.Host } {
+        let n: u64 = 0
+        for raw in std.sys.Fs.read_text(BENCH)?.trim().lines() {
+            let _ = decode(raw)?
+            n += 1
+        }
+        assert n > 0
+    }
+}
+
+// The micro-benchmarks' encode, as one round: each decoded event writes, as
+// the --std front end writes one.
+test "encode writes the bench events" {
+    provide { std.sys.Host } {
+        let values: Vec<LineValue> = []
+        for raw in std.sys.Fs.read_text(BENCH)?.trim().lines() {
+            let line = decode(raw)?
+            values.push(line.value)
+        }
+        assert !values.is_empty()
+        for v in values {
+            assert encode(v) != ""
+        }
+    }
+}

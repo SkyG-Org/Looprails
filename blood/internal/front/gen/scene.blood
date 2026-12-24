@@ -1,0 +1,451 @@
+namespace looprail.front.gen
+
+/// The picture the Gen view draws of what the run does now: the part of the
+/// run it is inside (frame), the things worked on inside it (pieces), an
+/// outer for_each that groups them in rows (lanes), and the few stages a
+/// piece moves through (places). The page puts every live value on it:
+/// where each piece is, its state, clock, round and count.
+@derive(std.Eq)
+pub struct Scene {
+    /// A ref of a looprail step, at any depth, or of one item of one; empty
+    /// for the whole run.
+    pub frame: str = ""
+    /// A for_each step that groups the pieces, one row per item; None for
+    /// one row.
+    pub lanes: Option<Group> = .None
+    /// The for_each step whose items move through the places; None for one
+    /// piece, the frame itself.
+    pub pieces: Option<Group> = .None
+    /// The stages, in the run's order.
+    pub places: Vec<Place> = []
+}
+
+/// The for_each step of lanes or pieces: of, its design key, as
+/// outer/inner; noun, what one item is, as the page counts them; label, a
+/// path into an item's own value, as $.name, that names it, the item's
+/// label when empty.
+@derive(std.Eq)
+pub struct Group {
+    /// The for_each step's design key.
+    pub of: str = ""
+    /// What one item is.
+    pub noun: str = ""
+    /// A path into an item's own value.
+    pub label: str = ""
+}
+
+/// One stage of a scene: a group of steps, by their design keys, with the
+/// operator's label and icon, and one live fact it shows.
+@derive(std.Eq)
+pub struct Place {
+    /// The operator's label.
+    pub label: str = ""
+    /// One of icons(), or empty.
+    pub icon: str = ""
+    /// The steps it holds.
+    pub refs: Vec<str> = []
+    /// The live fact it shows.
+    pub show: Option<Show> = .None
+}
+
+/// The one live fact a place draws: the live step's last line, the round
+/// of its loop, or the value of an output or a state entry.
+@derive(std.Eq)
+pub struct Show {
+    /// The live step's last line.
+    pub last: bool = false
+    /// The round of its loop.
+    pub round: bool = false
+    /// An output or a state entry.
+    pub value: str = ""
+    /// The value's label.
+    pub label: str = ""
+}
+
+/// The design key of the step ref names, its items and round left out:
+/// outer[1]/inner@2 is outer/inner.
+pub fn design_key(ref: str) -> str {
+    let .Some(r) = parse_step(ref) else { return "" }
+    let key = ""
+    for sg in r.segs {
+        key = join_key(key, sg.name)
+    }
+    key
+}
+
+/// Whether the design key k is key or a step under it; every key is under
+/// the run's, "".
+fn under_key(k: str, key: str) -> bool {
+    key == "" || k == key || k.starts_with("$key/")
+}
+
+/// The design key of the scene's frame, "" for the run.
+pub fn Scene.frame_key(s: Scene) -> str {
+    design_key(s.frame)
+}
+
+/// The design key of the looprail a piece moves through: the pieces' step,
+/// or the frame for one piece.
+pub fn Scene.piece_key(s: Scene) -> str {
+    if s.pieces is .Some(p) {
+        return p.of.clone()
+    }
+    s.frame_key()
+}
+
+/// The place that holds the step of design key k, None for none: a step is
+/// in a place that names it or a looprail step above it.
+pub fn Scene.place_of(s: Scene, k: str) -> Option<u64> {
+    for i in 0..s.places.len() {
+        for r in s.places[i].refs {
+            if k == r || k.starts_with("$r/") {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
+
+/// Whether the step named key in the events, as outer[1]/inner, runs inside
+/// the scene's frame: under its looprail step, and in its item when the
+/// frame names one.
+pub fn Scene.in_frame(s: Scene, key: str) -> bool {
+    if s.frame == "" {
+        return true
+    }
+    let .Some(f) = parse_step(s.frame) else { return false }
+    let .Some(r) = parse_step(key) else { return false }
+    if r.segs.len() <= f.segs.len() {
+        return false
+    }
+    for i in 0..f.segs.len() {
+        if r.segs[i].name != f.segs[i].name || f.segs[i].item >= 0 && r.segs[i].item != f.segs[i].item {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether the scene draws the step named key in the events: it runs
+/// inside the frame, in a place.
+pub fn Scene.shows(s: Scene, key: str) -> bool {
+    s.in_frame(key) && s.place_of(design_key(key)).is_some()
+}
+
+/// Whether a step or a piece in the state st is one a scene draws: it runs,
+/// asks, waits or failed.
+pub fn live(st: str) -> bool {
+    looprail.front.progress.live(st) || st == looprail.front.progress.STOPPED || st == looprail.front.progress.OPEN
+}
+
+/// Checks a focus of the shape scene, its fields m: None when nothing of it
+/// is kept.
+fn Checker.scene(mut c: Checker, m: Map<str, str>) -> Option<Scene> {
+    let s = Scene { frame: c.ref(member(m, "frame"), "focus.frame") }
+    if s.frame != "" {
+        if c.shape.frame_of(s.frame).is_none() {
+            c.wrong("focus.frame: ${s.frame} is no looprail step of this run, nor an item of one; copy a ref from run.outline, or leave frame out for the whole run")
+            s.frame = ""
+        }
+    }
+    let frame = s.frame_key()
+    s.pieces = c.group(member(m, "pieces"), "focus.pieces", s, frame, true)
+    s.lanes = c.group(member(m, "lanes"), "focus.lanes", s, frame, false)
+    s.places = c.places(member(m, "places"), s)
+    if s.places.is_empty() {
+        c.drop("focus: no place of the scene is kept, so the page draws no picture")
+        return .None
+    }
+    .Some(s)
+}
+
+/// What is wrong with the step key of the scene s's pieces, when pieces is
+/// set, or of its lanes, empty when nothing is.
+fn group_wrong(s: Scene, frame: str, key: str, pieces: bool) -> str {
+    if pieces {
+        let last_item = if parse_step(s.frame) is .Some(f) { f.segs.len() > 0 && f.segs[f.segs.len() - 1].item >= 0 } else { false }
+        if !under_key(key, frame) || key == frame && s.frame != "" && last_item {
+            return "is not inside the frame"
+        }
+        return ""
+    }
+    let .Some(p) = s.pieces else { return "groups no pieces: lanes need pieces" }
+    if !under_key(key, frame) {
+        return "is not inside the frame"
+    }
+    if !p.of.starts_with("$key/") {
+        return "is not above the pieces' step ${p.of}"
+    }
+    ""
+}
+
+/// Checks the lanes or the pieces at of the scene s, whose frame's design
+/// key is frame.
+fn Checker.group(mut c: Checker, raw: Option<str>, at: str, s: Scene, frame: str, pieces: bool) -> Option<Group> {
+    if raw.is_none() || raw == .Some("null") {
+        return .None
+    }
+    let .Some(m) = struct_fields(raw, ["of", "noun", "label"]) else {
+        c.wrong("$at: an object with of, noun and label")
+        return .None
+    }
+    let of = c.ref(member(m, "of"), "$at.of")
+    let d = c.shape.design(of)
+    let key = design_key(of)
+    if of == "" {
+        c.wrong("$at: it needs of, the ref of a step with for_each")
+        return .None
+    }
+    let .Some(step) = d else {
+        c.wrong("$at.of: $of is no step of this run; copy a ref from run.outline")
+        return .None
+    }
+    if of.contains("@") {
+        c.wrong("$at.of: $of is no step of this run; copy a ref from run.outline")
+        return .None
+    }
+    if step.for_each == "" {
+        c.wrong("$at.of: $of is no step with for_each")
+        return .None
+    }
+    let why = group_wrong(s, frame, key, pieces)
+    if why != "" {
+        c.wrong("$at.of: $of $why")
+        return .None
+    }
+    let g = Group { of: key }
+    let (noun, _) = c.text(member(m, "noun"), "$at.noun", MAX_NOUN)
+    g.noun = std.text.join(looprail.gostd.fields(noun), " ")
+    if !c.still(g.noun, "$at.noun") {
+        g.noun = ""
+    }
+    let (label, _) = c.text(member(m, "label"), "$at.label", MAX_PLACE_LABEL)
+    if label != "" {
+        if match_span(c.patterns.label_path, label, 0).is_some() {
+            g.label = label
+        } else {
+            c.drop("$at.label: ${looprail.gostd.quote(label)} is no path into an item's value, as $$.name; the item's label is used")
+        }
+    }
+    .Some(g)
+}
+
+/// One place of a scene as the report writes it.
+struct RawPlace {
+    label: Option<str>
+    icon: Option<str>
+    refs: Vec<str>
+    show: Option<str>
+}
+
+/// The places of a scene as the report writes them, None when Go's decoder
+/// fails on them.
+fn raw_places(raw: Option<str>) -> Option<Vec<RawPlace>> {
+    let (items, ok) = items_of(raw)
+    if !ok {
+        return .None
+    }
+    let out: Vec<RawPlace> = []
+    for x in items ?? [] {
+        let .Some(f) = struct_fields(.Some(x.clone()), ["label", "icon", "refs=strs", "show"]) else { return .None }
+        let (refs, refs_ok) = strs_of_or_absent(member(f, "refs"))
+        if !refs_ok {
+            return .None
+        }
+        out.push(RawPlace { label: member(f, "label"), icon: member(f, "icon"), refs, show: member(f, "show") })
+    }
+    .Some(out)
+}
+
+/// Checks the places of the scene s, whose frame and pieces are checked.
+fn Checker.places(mut c: Checker, raw: Option<str>, s: Scene) -> Vec<Place> {
+    let .Some(all) = raw_places(raw) else {
+        c.wrong("focus.places: a list of {label, icon, refs, show}")
+        return []
+    }
+    let list = all
+    if list.len() > MAX_PLACES {
+        c.wrong("focus.places: ${list.len()} places, ${list.len() - MAX_PLACES} over the limit of $MAX_PLACES: group the steps into fewer stages")
+        list = list.slice(0, MAX_PLACES)
+    }
+    let home = s.piece_key()
+    let home_kind = if c.shape.design(home) is .Some(hd) { hd.kind.clone() } else { "" }
+    let out: Vec<Place> = []
+    let taken = Map.new<str, u64>()
+    let where_ = if home == "" { "the run" } else { home.clone() }
+    for i in 0..list.len() {
+        let at = "focus.places[$i]"
+        let (got, ok) = c.text(list[i].label, "$at.label", MAX_PLACE_LABEL)
+        let label = std.text.join(looprail.gostd.fields(got), " ")
+        if !ok {
+            c.wrong("$at: a place needs a label, in your own words")
+            continue
+        }
+        if !c.still(label, "$at.label") {
+            continue
+        }
+        if c.address(label) {
+            c.drop("$at.label: it holds a web address")
+            continue
+        }
+        let pl = Place { label: label.clone(), icon: c.icon(list[i].icon, "$at.icon") }
+        for r in list[i].refs {
+            let key = design_key(looprail.gostd.trim_space(r))
+            if key == "" || !c.shape.has_design(key) {
+                c.wrong("$at.refs: $r is no step of this run; copy a ref from run.outline")
+            } else if !place_inside(s, home, home_kind, key) {
+                c.wrong("$at.refs: $r is not a step a piece moves through, inside $where_")
+            } else if (taken.lookup(key) ?? 0) > 0 {
+                c.wrong("$at.refs: $r is in places[${(taken.lookup(key) ?? 1) - 1}] already, where it is kept")
+            } else {
+                taken.insert(key.clone(), i + 1)
+                pl.refs.push(key)
+            }
+        }
+        if pl.refs.is_empty() {
+            c.drop("$at: a place needs a step of the run in refs")
+            continue
+        }
+        let step = c.shape.named_by(label, pl.refs)
+        if step != "" {
+            if c.refuse {
+                c.wrong("$at.label: ${looprail.gostd.quote(label)} is the name or the description of its step $step: name the stage in your own words")
+                continue
+            }
+            c.drop("$at.label: ${looprail.gostd.quote(label)} is the name or the description of its step $step; it is kept on this last try, so name the stage in your own words next time")
+        }
+        pl.show = c.show(list[i].show, "$at.show")
+        out.push(pl)
+    }
+    if c.one_to_one(out, home) {
+        c.wrong("focus.places: they are the steps of $where_ one to one, which the Simple page draws already: group the steps into a few stages, and leave out what a person need not see")
+    }
+    out
+}
+
+/// Whether the step of design key key is one a piece of the scene s moves
+/// through, inside home, whose kind is home_kind.
+fn place_inside(s: Scene, home: str, home_kind: str, key: str) -> bool {
+    if s.pieces.is_some() && home_kind != looprail.spec.KIND_LOOPRAIL {
+        return key == home
+    }
+    home == "" || key.starts_with("$home/")
+}
+
+/// Whether the places are the steps of the looprail of home one to one:
+/// each place one of its steps, and each of its steps in a place.
+fn Checker.one_to_one(c: Checker, places: Vec<Place>, home: str) -> bool {
+    let kids = c.shape.kids.get_cloned(home) ?? []
+    if kids.len() < 2 || places.len() != kids.len() {
+        return false
+    }
+    for p in places {
+        if p.refs.len() != 1 {
+            return false
+        }
+        let (parent, name) = looprail.front.progress.split_last(p.refs[0])
+        if parent != home || !kids.contains(name) {
+            return false
+        }
+    }
+    true
+}
+
+/// The icon at, empty when it is none of icons().
+fn Checker.icon(mut c: Checker, raw: Option<str>, at: str) -> str {
+    if raw.is_none() {
+        return ""
+    }
+    let (s, _) = str_of(raw)
+    if !icons().contains(s) {
+        c.drop("$at: ${looprail.gostd.quote(s)} is none of the icons, ${std.text.join(icons(), ", ")}")
+        return ""
+    }
+    s
+}
+
+/// Checks the live fact of a place.
+fn Checker.show(mut c: Checker, raw: Option<str>, at: str) -> Option<Show> {
+    if raw.is_none() || raw == .Some("null") {
+        return .None
+    }
+    let fields = struct_fields(raw, ["last=bool", "round=bool", "value", "label"])
+    let m = fields ?? Map.new<str, str>()
+    let (last, a) = bool_of_or_absent(member(m, "last"))
+    let (round, b) = bool_of_or_absent(member(m, "round"))
+    if fields.is_none() || !a || !b {
+        c.drop("$at: one of {\"last\": true}, {\"round\": true} or {\"value\": \"<ref>\", \"label\": \"...\"}")
+        return .None
+    }
+    let sh = Show { last, round }
+    let v = c.ref(member(m, "value"), "$at.value")
+    if v != "" {
+        if !(v.starts_with(REF_OUTPUT) || v.starts_with(REF_STATE)) || !c.shape.has(v) {
+            c.drop("$at.value: $v is no output or state entry of this run")
+        } else {
+            sh.value = v
+            let (label, _) = c.text(member(m, "label"), "$at.label", MAX_PLACE_LABEL)
+            sh.label = label
+            if !c.still(sh.label, "$at.label") {
+                sh.label = ""
+            }
+        }
+    }
+    let n: i64 = 0
+    if sh.last { n += 1 }
+    if sh.round { n += 1 }
+    if sh.value != "" { n += 1 }
+    if n == 0 {
+        return .None
+    }
+    if n > 1 {
+        c.drop("$at: a place shows one fact, so only the first is kept")
+        if sh.last {
+            sh.round = false
+            sh.value = ""
+            sh.label = ""
+        } else if sh.round {
+            sh.value = ""
+            sh.label = ""
+        }
+    }
+    .Some(sh)
+}
+
+/// Whether text, at at, holds no count, status, time or round, which the
+/// page draws live beside it and which would go out of date. When it holds
+/// one it is wrong: refused while the checker refuses, and else dropped.
+fn Checker.still(mut c: Checker, text: str, at: str) -> bool {
+    let m = first_match(c.patterns.states, text)
+    if m != "" {
+        c.wrong("$at: ${looprail.gostd.quote(text)} says ${looprail.gostd.quote(m)}, a count or a status: the page draws each live")
+        return false
+    }
+    let k = first_match(c.patterns.clocks, text)
+    if k != "" {
+        c.wrong("$at: ${looprail.gostd.quote(text)} says ${looprail.gostd.quote(k)}, a time or a round: the page draws each live")
+        return false
+    }
+    true
+}
+
+/// x as namedBy compares a label: its words on one line, lower case, with
+/// the spaces and . ! ? : ; at its ends trimmed.
+fn norm_label(x: str) -> str {
+    std.text.lower(looprail.gostd.trim(std.text.join(looprail.gostd.fields(x), " "), " .!?:;"))
+}
+
+/// The design key of the step of refs, the place's own steps, whose own
+/// name or description the label is, empty for none.
+fn Shape.named_by(s: Shape, label: str, refs: Vec<str>) -> str {
+    let l = norm_label(label)
+    for key in refs {
+        let d = s.designs.get_cloned(key) ?? looprail.protocol.events.DesignStep {}
+        let (_, name) = looprail.front.progress.split_last(key)
+        let spaced = name.replace("_", " ").replace("-", " ")
+        if l == norm_label(name) || l == norm_label(spaced) || d.description != "" && l == norm_label(d.description) {
+            return key.clone()
+        }
+    }
+    ""
+}

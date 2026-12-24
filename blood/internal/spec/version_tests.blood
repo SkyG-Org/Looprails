@@ -1,0 +1,41 @@
+namespace looprail.spec
+
+/// A version, Go's SpecVersion literal.
+priv fn ver(major: i64, minor: i64, patch: i64) -> looprail.lrp.Version {
+    looprail.lrp.Version { major, minor, patch }
+}
+
+test "parse version reads MAJOR.MINOR.PATCH and nothing else" {
+    let good: Vec<(str, looprail.lrp.Version)> = [("0.1.0", ver(0, 1, 0)), ("1.2.3", ver(1, 2, 3)), ("10.20.30", ver(10, 20, 30))]
+    for g in good {
+        let got = parse_version(g.0)?
+        assert got == g.1
+        assert got.text() == g.0
+    }
+    for bad in ["", "0.1", "v0.1", "v0.1.0", "0.1.0-rc1", "0.1.0+b", "1.2.3.4", "01.1.0", "0.01.0", "0..1", "a.b.c", "-1.0.0", " 0.1.0", "0.1.0 ", "+1.0.0"] {
+        let got = try parse_version(bad)
+        let .Err(e) = got else { assert false; continue }
+        assert looprail.spec.rules.of(e) is .Some(r) && r.id == "spec-version-format"
+        assert e.text() == "\"$bad\" is not MAJOR.MINOR.PATCH, such as \"1.2.8\""
+    }
+}
+
+test "versions compare by major, minor and patch" {
+    let cases: Vec<(str, str, i64)> = [("1.2.3", "1.2.3", 0), ("1.2.3", "1.2.4", -1), ("1.3.0", "1.2.9", 1), ("2.0.0", "1.9.9", 1), ("0.10.0", "0.9.0", 1)]
+    for c in cases {
+        assert parse_version(c.0)?.compare(parse_version(c.1)?) == c.2
+    }
+}
+
+test "a reader loads its own major up to its version" {
+    let reader = parse_version("1.2.3")?
+    let cases: Vec<(str, bool)> = [("1.0.1", true), ("1.2.0", true), ("1.2.3", true), ("1.2.4", false), ("1.3.0", false), ("0.3.5", false), ("2.0.1", false)]
+    for c in cases {
+        assert parse_version(c.0)?.supported_by(reader) == c.1
+    }
+}
+
+test "this looprail reads its own spec and no newer minor" {
+    assert supports(current()) && current().text() == VERSION
+    assert !supports(ver(current().major, current().minor + 1, 0))
+}

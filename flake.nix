@@ -34,6 +34,13 @@
           };
           default = looprail system;
           looprail-dev = looprailDev system;
+          # The Blood rewrite, built beside the Go binary, which stays the shipped one.
+          looprail-blood = import ./nix/packages/looprail-blood.nix {
+            inherit pkgs;
+            blood = import ./nix/packages/blood.nix { inherit pkgs; };
+            src = ./blood;
+            version = versions.dev;
+          };
         });
 
       # Not applied to this flake's nixpkgs: a consumer's python.withPackages

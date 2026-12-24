@@ -1,0 +1,743 @@
+namespace looprail.spec.migrate
+
+// Go's v1.0.0_test.go.
+
+/// The files whose hand-moved copy chose a model for an inline agent that
+/// left it to the harness, which the migrator does not choose.
+priv fn pinned(rel: str) -> bool {
+    rel == "looprail/internal/front/render/testdata/looprails/ahead.toml" || rel == "looprail/internal/front/render/testdata/looprails/fanout.toml" || rel == "looprail/internal/front/render/testdata/looprails/ship.toml"
+}
+
+/// The first and last line, from 1, of the text the key at k and
+/// everything under it are written in, or (0, 0).
+priv fn key_lines(d: Doc, k: Key) -> (u64, u64) {
+    let n = d.find(k)
+    if n < 0 {
+        return (0, 0)
+    }
+    let lo = d.src.len()
+    let hi: i64 = -1
+    let todo: Vec<u64> = [n.to_u64()]
+    while !todo.is_empty() {
+        let at = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let spans: Vec<toml.Span> = []
+        for df in d.tree.nodes[at].defs {
+            let def = d.tree.defs[df]
+            spans.push(def.seg)
+            spans.push(def.val)
+            spans.push(def.line)
+            if def.sec >= 0 && d.tree.nodes[at].parent >= 0 {
+                let s = d.tree.secs[def.sec.to_u64()]
+                spans.push(toml.Span { start: s.start, end: s.content })
+            }
+        }
+        for s in spans {
+            if s.end > s.start {
+                lo = std.num.min(lo, s.start)
+                hi = std.num.max(hi, (s.end - 1).to_i64())
+            }
+        }
+        for c in d.tree.nodes[at].children {
+            todo.push(c)
+        }
+    }
+    if hi < 0 {
+        return (0, 0)
+    }
+    (1 + count_newlines(d.src, lo), 1 + count_newlines(d.src, hi.to_u64()))
+}
+
+/// The lines of orig that the migration took out or changed outside every
+/// place a change names.
+priv fn changed_lines(orig: Doc, d: Doc, changes: [Change]) -> Vec<str> {
+    let places: Vec<(u64, u64)> = []
+    for c in changes {
+        let (from, to) = key_lines(orig, c.path)
+        if from > 0 {
+            places.push((from, to))
+        }
+    }
+    let out: Vec<str> = []
+    for op in line_ops(split_lines(orig.text()), split_lines(d.text())) {
+        if op.kind != '-' {
+            continue
+        }
+        let inside = for (from, to) in places {
+            if op.a_line >= from && op.a_line <= to {
+                break true
+            }
+        } else {
+            false
+        }
+        if !inside {
+            out.push("line ${op.a_line} changed, in no place a change names: ${looprail.gostd.quote(op.text)}")
+        }
+    }
+    out
+}
+
+/// Moves a 1.0.0 file on through the migrators after 1.0.0, since the
+/// loader reads only the output of the last.
+priv fn later_hops(rel: str, data: [u8]) -> Vec<u8> fails { Failed } {
+    let d = parse(rel, data)?
+    if (d.get_string(spec_version_key()) ?? "") != "1.0.0" {
+        return data.to_vec()
+    }
+    let chain = path("1.0.0", looprail.spec.VERSION)?
+    let _ = run(mut d, chain)?
+    d.bytes()
+}
+
+/// Loads the file as looprail does, from the folder dir, which it writes
+/// with a brief for each brief the file names.
+priv fn load_in(dir: str, rel: str, data: [u8]) -> std.Result<looprail.spec.File, looprail.spec.Errors> needs { std.sys.Fs, std.sys.Random, looprail.scriptworker.Check } fails { Failed, looprail.fsx.Failed } {
+    let moved = later_hops(rel, data)?
+    let path = std.path.join(dir, looprail.gostd.base_of(rel))
+    write_text(path, std.text.from_utf8_lossy(moved))?
+    let d = parse(rel, moved)?
+    let briefs: Vec<Key> = [key(["operator", "brief"])]
+    for s in steps(d) {
+        briefs.push(s.add("brief"))
+    }
+    for k in briefs {
+        if d.get_string(k) is .Some(b) {
+            write_text(std.path.join(dir, b), "Do the step.\n")?
+        }
+    }
+    try looprail.spec.load(path)
+}
+
+/// The field each load error names.
+priv fn load_fields(r: std.Result<looprail.spec.File, looprail.spec.Errors>) -> Vec<str> {
+    let out: Vec<str> = []
+    if r is .Err(errs) {
+        for e in errs.items {
+            out.push(e.field.clone())
+        }
+    }
+    out
+}
+
+/// Whether the load error e reads an output of a human or wait step of d,
+/// which no step has until batch B6 of the spec's port gives them theirs.
+/// When B6 lands, delete this and its uses.
+priv fn unlanded_output(d: Doc, e: looprail.spec.FieldError) -> bool {
+    e.rule == "no-such-output" && b6_output(d, e.msg)
+}
+
+/// Whether msg, the text of a load error, says a step of d has no output,
+/// where the step is a human or wait step. No such step has an output until
+/// batch B6 of the spec's port gives them theirs.
+priv fn b6_output(d: Doc, msg: str) -> bool {
+    let at = try msg.find(": step \"")
+    let .Ok(start) = at else { return false }
+    let rest: view str = msg[start + 8..]
+    let end = try rest.find("\" has no output \"")
+    let .Ok(stop) = end else { return false }
+    let name = rest[..stop].clone()
+    for s in steps(d) {
+        if s.name_at(1) == name {
+            let kind = d.get_string(s.add("kind")) ?? ""
+            return kind == "human" || kind == "wait"
+        }
+    }
+    false
+}
+
+/// The field of each load error but those unlanded_output names.
+priv fn landed_fields(d: Doc, r: std.Result<looprail.spec.File, looprail.spec.Errors>) -> Vec<str> {
+    let out: Vec<str> = []
+    if r is .Err(errs) {
+        for e in errs.items {
+            if !unlanded_output(d, e) {
+                out.push(e.field.clone())
+            }
+        }
+    }
+    out
+}
+
+/// Whether r fails, and only for errors unlanded_output names.
+priv fn waits_on_b6(d: Doc, r: std.Result<looprail.spec.File, looprail.spec.Errors>) -> bool {
+    let .Err(errs) = r else { return false }
+    if errs.items.is_empty() {
+        return false
+    }
+    for e in errs.items {
+        if !unlanded_output(d, e) {
+            return false
+        }
+    }
+    true
+}
+
+/// The text of r's load errors, or "" when it loads.
+priv fn load_text(r: std.Result<looprail.spec.File, looprail.spec.Errors>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+/// Makes the change c leaves by hand as the hand-moved copy hand made it.
+priv fn do_by_hand(mut d: Doc, hand: Doc, c: Change) fails { Failed } {
+    if c.fix == "llm-removed-provider" {
+        for k in d.keys(c.path) {
+            if !hand.keys(c.path).contains(k) {
+                let _ = (try d.remove(c.path.add(k))).is_ok()
+            }
+        }
+        for k in hand.keys(c.path) {
+            let v = hand.get(c.path.add(k)) ?? .Null
+            let _ = (try d.set(c.path.add(k), v)).is_ok()
+        }
+    } else if c.fix == "state-default" {
+        let v = hand.get(c.path.add("default")) ?? .Null
+        let _ = (try d.set(c.path.add("default"), v)).is_ok()
+    }
+    if d.take_err() is .Some(e) {
+        fail failed("doing ${c.fix} by hand: ${e.text}")
+    }
+}
+
+/// A toml value of the loader as a Value, to compare as Go's DeepEqual
+/// compares two decoded values.
+priv fn plain(v: Option<toml.Value>) -> Value {
+    match v {
+        .Some(x) => toml_value_of(x, Tree.new(), -1),
+        .None => .Null,
+    }
+}
+
+/// One declaration of a loaded file: where it is, its schema as written
+/// and its default.
+priv struct Decl {
+    at: str
+    schema: Value
+    default: Value
+}
+
+/// The schemas of the inputs, outputs and state of a loaded file.
+priv fn decls(f: looprail.spec.File) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    for i in f.static {
+        out.push(Decl { at: "inputs.${i.name}", schema: plain(i.decl.written), default: plain(i.decl.default) })
+    }
+    for s in f.steps {
+        if s.outputs is .Some(outs) {
+            for name in outs.keys_view() {
+                let o = outs.get_cloned(name) ?? looprail.spec.Declaration {}
+                out.push(Decl { at: "${s.field}.outputs.$name", schema: plain(o.written), default: .Null })
+            }
+        }
+    }
+    for s in f.state {
+        out.push(Decl { at: "state.${s.name}", schema: plain(s.decl.written), default: plain(s.decl.default) })
+    }
+    out
+}
+
+/// One llm row as an agent runs it.
+priv struct Row {
+    argv: Vec<str>
+    model: str
+    config: Value
+}
+
+/// The agent a step, an override or the operator runs on, whatever its
+/// name.
+priv struct RunsOn {
+    at: str
+    lifetime: str
+    rows: Vec<Row>
+}
+
+priv fn runs_on(f: looprail.spec.File, at: str, a: looprail.spec.Agent, extra: Map<str, Vec<str>>) -> RunsOn fails { Failed } {
+    let .Some(n) = f.named_agent(a.name) else { fail failed("no agent ${a.name}") }
+    let rows: Vec<Row> = []
+    for l in n.llm {
+        let argv = try looprail.agent.harness.resolve_command(l.provider, l.command ?? [], extra)
+        let .Ok(cmd) = argv else { fail failed("$at: no harness ${l.provider}") }
+        let config: Value = if l.config is .Some(m) {
+            let entries: Vec<KV> = []
+            for k in m.keys_view() {
+                entries.push(KV { key: k.clone(), value: plain(m.get_cloned(k)) })
+            }
+            .Map(entries)
+        } else {
+            .Null
+        }
+        rows.push(Row { argv: cmd, model: l.model.clone(), config })
+    }
+    RunsOn { at: at.clone(), lifetime: n.lifetime.clone(), rows }
+}
+
+/// The agent each step, override and operator runs on.
+priv fn agents(f: looprail.spec.File) -> Vec<RunsOn> fails { Failed } {
+    let extra: Map<str, Vec<str>> = Map.new()
+    for name in f.harnesses.keys_view() {
+        let h = f.harnesses.get_cloned(name) ?? looprail.spec.Harness {}
+        extra.insert(name.clone(), h.command ?? [])
+    }
+    let out: Vec<RunsOn> = []
+    for s in f.steps {
+        if s.agent is .Some(a) {
+            out.push(runs_on(f, s.field, a, extra)?)
+        }
+        if s.override is .Some(overrides) {
+            for i in 0..overrides.len() {
+                if overrides[i].agent is .Some(a) {
+                    out.push(runs_on(f, "${s.field}.override$i", a, extra)?)
+                }
+            }
+        }
+    }
+    if f.operator is .Some(op) {
+        if op.agent is .Some(a) {
+            out.push(runs_on(f, "operator", a, extra)?)
+        }
+    }
+    out
+}
+
+/// Takes out of want's rows the model each row of got leaves to its
+/// harness.
+priv fn unpin(got: looprail.spec.File, mut want: looprail.spec.File) {
+    for s in got.steps {
+        let .Some(a) = s.agent else { continue }
+        let w = for i in 0..want.steps.len() {
+            if want.steps[i].field == s.field {
+                break i
+            }
+        } else {
+            want.steps.len()
+        }
+        if w == want.steps.len() {
+            continue
+        }
+        let .Some(wa) = want.steps[w].agent.clone() else { continue }
+        let .Some(g) = got.named_agent(a.name) else { continue }
+        let .Some(h) = want.named_agents.get_cloned(wa.name) else { continue }
+        let n = std.num.min(g.llm.len(), h.llm.len())
+        for i in 0..n {
+            if g.llm[i].model == "" {
+                h.llm[i].model = ""
+            }
+        }
+        want.named_agents.insert(wa.name.clone(), h)
+    }
+}
+
+/// What differs between two loaded files: the schemas of their
+/// declarations, and the agent each step, override and operator runs on.
+priv fn compare_loaded(got: looprail.spec.File, want: looprail.spec.File) -> Vec<str> fails { Failed } {
+    let out: Vec<str> = []
+    let g = decls(got)
+    let w = decls(want)
+    let same = g.len() == w.len() && for i in 0..g.len() {
+        let found = for x in w {
+            if x.at == g[i].at {
+                break deep_equal(x.schema, g[i].schema) && deep_equal(x.default, g[i].default)
+            }
+        } else {
+            false
+        }
+        if !found {
+            break false
+        }
+    } else {
+        true
+    }
+    if !same {
+        out.push("declarations differ")
+    }
+    let ga = agents(got)?
+    let wa = agents(want)?
+    let same_agents = ga.len() == wa.len() && for a in ga {
+        let found = for b in wa {
+            if b.at == a.at {
+                break b.lifetime == a.lifetime && same_rows(a.rows, b.rows)
+            }
+        } else {
+            false
+        }
+        if !found {
+            break false
+        }
+    } else {
+        true
+    }
+    if !same_agents {
+        out.push("agents differ")
+    }
+    out
+}
+
+priv fn same_rows(a: [Row], b: [Row]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i].argv != b[i].argv || a[i].model != b[i].model || !deep_equal(a[i].config, b[i].config) {
+            return false
+        }
+    }
+    true
+}
+
+/// The paths under dir, relative to it, sorted.
+priv fn rel_files(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for f in files_under(dir)? {
+        out.push(f[dir.len() + 1..].clone())
+    }
+    out
+}
+
+// Migrates every file of the corpus, the repo's looprails at 0.10.0. Only
+// the lines of the places a fix names change, a second run changes nothing,
+// and once the places left by hand are done as the hand-moved copy did
+// them, the file loads to the same schemas and agents as that copy.
+@timeout(secs: 300)
+test "the corpus migrates to what its hand-moved copies load to" {
+    provide { std.sys.Host, NoScripts } {
+        let corpus = std.path.join(go_dir(), "testdata/1.0.0/corpus")
+        let moved = std.path.join(go_dir(), "testdata/1.0.0/moved")
+        let files = rel_files(corpus)?
+        std.test.assert_msg(files.len() == CORPUS_FILES, "found ${files.len()} files under $corpus, not CORPUS_FILES, $CORPUS_FILES: $CORPUS_HINT")
+        let tmp = std.r#test.TempDir.with_prefix("migrate-corpus")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let errs: Vec<str> = []
+        let n: u64 = 0
+        let waited: u64 = 0
+        for rel in files {
+            n += 1
+            let src = std.sys.Fs.read(std.path.join(corpus, rel))?
+            let orig = parse(rel, src)?
+            let d = parse(rel, src)?
+            let found = run(mut d, [v1_0_0()])?
+            let all: Vec<Change> = found.changes.clone()
+            for c in found.by_hand {
+                all.push(c.clone())
+            }
+            for e in changed_lines(orig, d, all) {
+                errs.push("$rel: $e")
+            }
+            let again = parse(rel, d.bytes())?
+            let more = run(mut again, [v1_0_0()])?
+            if !more.changes.is_empty() || again.text() != d.text() {
+                errs.push("$rel: a second run changed ${std.text.join(fixes_of(more.changes), " ")}")
+            }
+            let base = std.path.join(tmp.path(), "$n")
+            for e in landed_fields(d, load_in(std.path.join(base, "first"), rel, d.bytes())?) {
+                let at_hand = for c in found.by_hand {
+                    if e.starts_with(c.key) {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if !at_hand {
+                    errs.push("$rel: load error at no place left by hand: $e")
+                }
+            }
+            let hand = parse(rel, std.sys.Fs.read(std.path.join(moved, rel))?)?
+            for c in found.by_hand {
+                do_by_hand(mut d, hand, c)?
+            }
+            let got_r = load_in(std.path.join(base, "got"), rel, d.bytes())?
+            let want_r = load_in(std.path.join(base, "want"), rel, hand.bytes())?
+            if waits_on_b6(d, got_r) && waits_on_b6(hand, want_r) {
+                // Both fail alike until batch B6 gives human and wait steps
+                // their outputs.
+                if load_text(got_r) != load_text(want_r) {
+                    errs.push("$rel: done by hand, it fails ${load_text(got_r)}, the hand-moved copy ${load_text(want_r)}")
+                }
+                waited += 1
+                continue
+            }
+            let got = match got_r {
+                .Ok(f) => f,
+                .Err(e) => {
+                    errs.push("$rel: done by hand, it does not load: ${e.text()}")
+                    continue
+                },
+            }
+            let want = match want_r {
+                .Ok(f) => f,
+                .Err(e) => {
+                    errs.push("$rel: the hand-moved copy does not load: ${e.text()}")
+                    continue
+                },
+            }
+            if pinned(rel) {
+                unpin(got, mut want)
+            }
+            for e in compare_loaded(got, want)? {
+                errs.push("$rel: $e")
+            }
+        }
+        std.test.assert_msg(errs.is_empty(), std.text.join(errs, "\n"))
+        // ship.toml alone reads a human step's output, until B6 lands.
+        std.test.assert_msg(waited <= 1, "$waited files wait on batch B6")
+    }
+}
+
+priv const BY_HAND_FILE: str = r##"[metadata]
+spec_version = "0.10.0"
+name = "byhand"
+description = "Leaves three places by hand."
+
+[agents.local]
+lifetime = "step"
+
+[[agents.local.llm]]
+provider = "ollama" # a local model
+model = "qwen3:8b"
+endpoint = "http://localhost:11434"
+auth_env = "OLLAMA_KEY"
+
+[state.phase]
+type = "enum"
+description = "Where the work is."
+values = ["plan", "build"]
+
+[[step.check]]
+kind = "shell"
+description = "Checks."
+run = ["./check.sh > $LOOPRAIL_OUTPUTS"]
+
+[step.check.outputs]
+clean = { type = "bool", description = "Whether it passed." }
+
+[[step.ask]]
+kind = "agent"
+description = "Asks."
+agent = { name = "local" }
+prompt = "Say hi."
+"##
+
+/// The start of the line each fix left by hand names.
+priv fn by_hand_line(fix: str) -> str {
+    match fix {
+        "state-default" => "[state.phase]",
+        "shell-boolean" => "clean = ",
+        "llm-removed-provider" => "[[agents.local.llm]]",
+        _ => "",
+    }
+}
+
+// The places left by hand keep their text, and each is named with its
+// line.
+test "the places left by hand keep their text" {
+    let d = parse("byhand.toml", std.bytes.of_str(BY_HAND_FILE))?
+    let found = run(mut d, [v1_0_0()])?
+    let lines = d.text().split("\n")
+    for c in found.by_hand {
+        std.test.assert_msg(c.line >= 1 && c.line <= lines.len() && c.note != "", "${c.json()} names no line")
+        std.test.assert_msg(lines[c.line - 1].starts_with(by_hand_line(c.fix)), "${c.fix} names line ${c.line}, ${lines[c.line - 1]}")
+    }
+    let want: Vec<str> = ["state-default", "shell-boolean", "llm-removed-provider"]
+    std.test.assert_msg(fixes_of(found.by_hand) == want, "left by hand ${std.text.join(fixes_of(found.by_hand), " ")}")
+    let row = "[[agents.local.llm]]\nprovider = \"ollama\" # a local model\nmodel = \"qwen3:8b\"\nendpoint = \"http://localhost:11434\"\nauth_env = \"OLLAMA_KEY\"\n"
+    std.test.assert_msg(d.text().contains(row), "the removed provider's row changed:\n${d.text()}")
+    assert !d.has(key(["state", "phase", "default"]))
+}
+
+/// The entries the step s of the file t writes, sorted.
+priv fn writes_of(t: str) -> str fails { Failed } {
+    let d = parse("writes.toml", std.bytes.of_str(t))?
+    let got = shell_writes(d, key(["step", "s"]).at(0))
+    got.sort()
+    std.text.join(got, " ")
+}
+
+// A shell step writes only the state entries its run writes a line for,
+// not those it reads or that a longer name, a flag or a comparison holds.
+test "a shell step writes the state its run writes a line for" {
+    let file = r##"[metadata]
+spec_version = "1.0.0"
+name = "writes"
+description = "Writes state."
+
+[state.done]
+schema = { type = "boolean" }
+[state.ok]
+schema = { type = "boolean" }
+[state.mode]
+schema = { type = "boolean" }
+[state.count]
+schema = { type = "integer" }
+[state.list]
+schema = { type = "array" }
+[state.set]
+schema = { type = "boolean" }
+
+[[step.s]]
+kind = "shell"
+description = "Writes."
+state_update = { set = { set = "outputs.x" } }
+run = [
+  'if [ "$(jq .done $LOOPRAIL_STATE)" == true ]; then echo ok=true >> $LOOPRAIL_STATE_UPDATES; fi',
+  './build --mode=fast',
+  'echo "modes=1" >> $LOOPRAIL_STATE_UPDATES',
+  "echo 'list+=[1]' >> $LOOPRAIL_STATE_UPDATES",
+  'printf "count=%d\n" 3 >> $LOOPRAIL_STATE_UPDATES',
+]
+"##
+    let got = writes_of(file)?
+    std.test.assert_msg(got == "count list ok set", "shell_writes = $got")
+
+    // Each run also writes list. An assignment that reaches no write is
+    // none, a computed name may be any entry, and a block's output is what
+    // it holds.
+    let cases: Vec<(str, str)> = [
+        (r#"local ok=1"#, "list"),
+        (r#"done=$(cat f)"#, "list"),
+        (r#"env mode=x cmd"#, "list"),
+        (r#"echo "$K=true" >> $LOOPRAIL_STATE_UPDATES"#, "done list mode ok"),
+        (r#"[ mode==fast ] || [ $mode==fast ] && echo ok=true >> $LOOPRAIL_STATE_UPDATES"#, "list ok"),
+        (r#"echo 'list+=[1]' >> $LOOPRAIL_STATE_UPDATES"#, "list"),
+        (r#"{ echo ok=true; echo done=false; } >> $LOOPRAIL_STATE_UPDATES"#, "done list ok"),
+    ]
+    let head = r##"[metadata]
+spec_version = "1.0.0"
+name = "writes"
+description = "Writes state."
+
+[state.done]
+schema = { type = "boolean" }
+[state.ok]
+schema = { type = "boolean" }
+[state.mode]
+schema = { type = "boolean" }
+[state.list]
+schema = { type = "array" }
+
+[[step.s]]
+kind = "shell"
+description = "Writes."
+run = ['echo list=[] >> $LOOPRAIL_STATE_UPDATES', "##
+    for (line, want) in cases {
+        let got = writes_of("$head${looprail.gostd.quote(line)}]\n")?
+        std.test.assert_msg(got == want, "$line: shell_writes = $got, want $want")
+    }
+}
+
+// Equal inline agents share one named agent, different ones get one each,
+// and every change says the session now lasts through the on_fail
+// retries.
+test "equal inline agents share one named agent" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-named")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for name in ["before.toml", "before.json"] {
+            let d = parse(name, std.sys.Fs.read(std.path.join(go_dir(), "testdata/1.0.0/agent-named/$name"))?)?
+            let found = run(mut d, [v1_0_0()])?
+            let code = d.get_string(key(["step", "code"]).at(0).add("agent").add("name")) ?? ""
+            let review = d.get_string(key(["step", "review"]).at(0).add("agent").add("name")) ?? ""
+            let fix = d.get_string(key(["step", "fix"]).at(0).add("agent").add("name")) ?? ""
+            std.test.assert_msg(code != "" && code == fix && review != code && review != "review", "$name: agents $code $review $fix")
+            let want: Vec<str> = ["review", "code", "review-2", "region-override", "operator"]
+            std.test.assert_msg(d.keys(key(["agents"])) == want, "$name: agents ${std.text.join(d.keys(key(["agents"])), " ")}")
+            let named: u64 = 0
+            for c in found.changes {
+                if c.fix == "agent-named" {
+                    named += 1
+                    std.test.assert_msg(c.note.contains("on_fail retries"), "$name: ${c.key}: the note says nothing of the session: ${c.note}")
+                }
+            }
+            std.test.assert_msg(named == 5, "$name: $named agents named, want 5")
+            let loaded = load_in(std.path.join(tmp.path(), name), name, d.bytes())?
+            std.test.assert_msg(loaded.is_ok(), "$name: ${std.text.join(load_fields(loaded), " ")}")
+        }
+    }
+}
+
+// Go writes [agents.code] and [[agents.code.llm]] under the inline table
+// agents, which TOML forbids and BurntSushi reads. This package writes the
+// agent into the inline table instead.
+test "an agent named into an inline table of agents goes inside it" {
+    provide { std.sys.Host, NoScripts } {
+        let src = r##"agents = { review = { lifetime = "run", llm = [{ provider = "codex" }] } }
+
+[metadata]
+spec_version = "0.10.0"
+name = "x"
+description = "d"
+
+[[step.code]]
+kind = "agent"
+description = "c"
+agent = { provider = "claude", model = "opus" }
+brief = "brief.md"
+"##
+        let d = parse("inline.toml", std.bytes.of_str(src))?
+        let found = run(mut d, [v1_0_0()])?
+        let want = r##"agents = { review = { lifetime = "run", llm = [{ provider = "codex" }] }, code = { lifetime = "step", llm = [{ provider = "claude", model = "opus" }] } }"##
+        std.test.assert_msg(d.text().starts_with("$want\n"), d.text())
+        std.test.assert_msg(d.get_string(key(["step", "code"]).at(0).add("agent").add("name")) == .Some("code"), d.text())
+        let named = for c in found.changes {
+            if c.fix == "agent-named" {
+                break true
+            }
+        } else {
+            false
+        }
+        assert named
+        let again = try parse("inline.toml", d.bytes())
+        std.test.assert_msg(again.is_ok(), "the migrated file does not read")
+    }
+}
+
+/// The step id of the mark automatic.
+priv fn step(id: str, automatic: bool) -> looprail.lrp.Step {
+    looprail.lrp.Step { id: id.clone(), automatic, text: "" }
+}
+
+// The guides and migrators of the repo agree, and the check fails on a
+// step with no fix, a mark that differs, an order that differs, and a fix
+// with no pair.
+test "the guides and the migrators agree" {
+    provide { std.sys.Host } {
+        let pairs = std.path.join(go_dir(), "testdata")
+        let all = try check(pairs)
+        std.test.assert_msg(all.is_ok(), if all is .Err(e) { e.text } else { "" })
+        let m0 = v1_0_0()
+        let fixes: Vec<Fix> = [m0.fixes[0].clone(), m0.fixes[3].clone()]
+        let guide = for g in looprail.lrp.migrations()? {
+            if g.to == "1.0.0" {
+                break g.clone()
+            }
+        } else {
+            looprail.lrp.migrations()?[0].clone()
+        }
+        guide.steps = [step("spec-version", true), step("state-default", false)]
+        let m = Migrator { to: "1.0.0", from: "0.10.0", fixes: fixes.clone() }
+        let agree = try check_with([guide.clone()], [m], pairs)
+        std.test.assert_msg(agree.is_ok(), "a guide and migrator that agree: ${if agree is .Err(e) { e.text } else { "" }}")
+        let unpaired = Fix { id: "unpaired", auto: true, find: .SpecVersion { to: "1.0.0" }, apply: .SpecVersion { to: "1.0.0" } }
+        let with_unpaired = fixes.clone()
+        with_unpaired.push(unpaired)
+        let cases: Vec<(str, Vec<looprail.lrp.Step>, Vec<Fix>, str, str)> = [
+            ("a step with no fix", [step("spec-version", true), step("state-default", false), step("shell-boolean", false)], fixes.clone(), "1.0.0", "step shell-boolean has no fix"),
+            ("a fix with no step", [step("spec-version", true)], fixes.clone(), "1.0.0", "fix state-default has no step"),
+            ("a mark that differs", [step("spec-version", true), step("state-default", true)], fixes.clone(), "1.0.0", "step state-default is automatic, and its fix by hand"),
+            ("an order that differs", [step("state-default", false), step("spec-version", true)], fixes.clone(), "1.0.0", "lists its steps as [state-default spec-version]"),
+            ("a fix with no pair", [step("spec-version", true), step("state-default", false), step("unpaired", true)], with_unpaired, "1.0.0", "fix unpaired of 1.0.0 has no before.toml"),
+            ("a migrator with no guide", [step("spec-version", true), step("state-default", false)], fixes.clone(), "2.0.0", "the migrator to 2.0.0 has no guide"),
+        ]
+        for (name, steps, fs, to, failed) in cases {
+            let g = guide.clone()
+            g.steps = steps.clone()
+            let r = try check_with([g], [Migrator { to: to.clone(), from: "0.10.0", fixes: fs.clone() }], pairs)
+            let text = if r is .Err(e) { e.text } else { "" }
+            std.test.assert_msg(text.contains(failed), "$name: $text, want $failed")
+        }
+        let wrong = Fix { id: "spec-version", auto: true, find: .SpecVersion { to: "1.0.0" }, apply: .Nothing }
+        let r = try check_with([guide.clone()], [Migrator { to: "1.0.0", from: "0.10.0", fixes: [wrong, fixes[1].clone()] }], pairs)
+        let text = if r is .Err(e) { e.text } else { "" }
+        std.test.assert_msg(text.contains("turns before.toml into"), "a fix that does not give its after file: $text")
+    }
+}

@@ -1,0 +1,185 @@
+namespace looprail.run.rundir
+
+/// The folder of the run folder that holds, for each step or item that
+/// waits on until.signal (LRP-0044), named by its place as a signal names
+/// it: <place>.waiting while it waits, which a stop of the run leaves, so a
+/// signal sent once the run stopped is kept; and <place>.json, the signal
+/// kept, which the step applies when the run resumes.
+const SIGNALS_DIR: str = "signals"
+
+/// The end of a place's file while it waits.
+const WAITING_EXT: str = ".waiting"
+
+/// The end of the file of the signal kept for a place.
+const KEPT_EXT: str = ".json"
+
+/// The most bytes of a kept signal read.
+const SIGNAL_READ_CAP: u64 = 1 << 20
+
+/// The file of place with ext in the run folder dir.
+fn signal_file(dir: str, place: str, ext: str) -> str {
+    looprail.gostd.join(looprail.gostd.join(dir, SIGNALS_DIR), "$place$ext")
+}
+
+/// Records that place waits on a signal.
+pub fn signal_waiting(dir: str, place: str) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    mkdir(looprail.gostd.join(dir, SIGNALS_DIR))?
+    make_empty(signal_file(dir, place, WAITING_EXT))?
+}
+
+/// Removes path, and says whether it could. A caller drops the answer, as
+/// Go drops os.Remove's error.
+fn remove_quiet(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.remove(path)).is_ok()
+}
+
+/// Records that place no longer waits on a signal, so none is kept for it.
+pub fn signal_done(dir: str, place: str) needs { std.sys.Fs } {
+    let _ = remove_quiet(signal_file(dir, place, WAITING_EXT))
+}
+
+/// Forgets place's wait and the signal kept for it.
+pub fn drop_signal(dir: str, place: str) needs { std.sys.Fs } {
+    let _ = remove_quiet(signal_file(dir, place, WAITING_EXT))
+    let _ = remove_quiet(signal_file(dir, place, KEPT_EXT))
+}
+
+/// Forgets every wait and kept signal, for a run that starts over.
+pub fn clear_signals(dir: str) needs { std.sys.Fs } fails { Error } {
+    let path = looprail.gostd.join(dir, SIGNALS_DIR)
+    if !exists(path) { return }
+    let removed = try std.sys.Fs.remove_tree(path)
+    if removed is .Err(e) && !(e.kind is .NotFound) { fail io_error(e) }
+}
+
+/// The signal kept for place, which it forgets, or None when none is kept.
+/// A kept file that is no signal is forgotten too, and fails.
+pub fn take_signal(dir: str, place: str) -> Option<looprail.run.engine.Signal> needs { std.sys.Fs } fails { Error } {
+    let file = signal_file(dir, place, KEPT_EXT)
+    let .Some(text) = read_small(file, SIGNAL_READ_CAP)? else { return .None }
+    let decoded = try std.json.decode<looprail.run.engine.Signal>(text)
+    let sig = match move decoded {
+        .Ok(s) => s,
+        .Err(e) => {
+            let _ = remove_quiet(file)
+            fail err_of("$file: ${e.format()}")
+        },
+    }
+    let removed = try std.sys.Fs.remove(file)
+    if removed is .Err(e) { fail io_error(e) }
+    .Some(sig)
+}
+
+/// Keeps sig in the run folder for the step it names, which was waiting
+/// when the run stopped, in place of one kept before. It refuses a signal
+/// to a step that was not.
+pub fn keep_signal(dir: str, sig: looprail.run.engine.Signal) -> looprail.run.engine.SignalAnswer needs { std.sys.Fs, std.sys.Random } {
+    let place = sig.place()
+    if !exists(signal_file(dir, place, WAITING_EXT)) {
+        return looprail.run.engine.refuse_signal("step $place was not waiting on until.signal when the run stopped")
+    }
+    let file = signal_file(dir, place, KEPT_EXT)
+    let outcome = if exists(file) { looprail.run.engine.SIGNAL_REPLACED } else { looprail.run.engine.SIGNAL_KEPT }
+    let wrote = try looprail.fsx.replace(file, std.bytes.of_str(std.json.encode(sig)).view_of(), looprail.fsx.Options { mode: 0o644u32 })
+    if wrote is .Err(e) {
+        return looprail.run.engine.refuse_signal("keeping the signal: ${e.text()}")
+    }
+    looprail.run.engine.SignalAnswer { outcome }
+}
+
+/// Sends a signal to the run in dir that no process runs: to target, a
+/// step's name or <step>[<index>], a release or, with failure, a failure,
+/// with message, one line or none. A step that was waiting on until.signal
+/// when the run stopped keeps it, the last one kept winning, and the run's
+/// last run event is appended to its events again with the signal kept;
+/// anything else refuses it. A live run takes its signals through its own
+/// engine Signals.
+pub fn signal_stopped_run(dir: str, target: str, failure: bool, message: str) -> looprail.run.engine.SignalAnswer
+    needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let parsed = try looprail.run.engine.parse_signal(target, failure, message)
+    let sig = match move parsed {
+        .Ok(s) => s,
+        .Err(e) => return looprail.run.engine.refuse_signal(e.text),
+    }
+    if running(dir) {
+        return looprail.run.engine.refuse_signal("the run in $dir is live: its own process takes the signal")
+    }
+    let got = try read(dir)
+    let st = match move got {
+        .Ok(s) => s,
+        .Err(e) => return looprail.run.engine.refuse_signal("$dir holds no run: ${e.message}"),
+    }
+    if st.finished.is_some() && st.end != END_CANCELLED && st.end != END_INTERRUPTED {
+        return looprail.run.engine.refuse_signal("the run has ended")
+    }
+    if exists(signal_file(dir, sig.place(), WAITING_EXT)) {
+        let answer = keep_signal(dir, sig)
+        if answer.outcome != looprail.run.engine.SIGNAL_REFUSED {
+            // The signal is kept whether or not the events show it, so the
+            // sender is told it was kept, and that a reader of the events
+            // does not see it.
+            let shown = try append_signals_event(dir, waiting_signals(dir))
+            if shown is .Err(e) {
+                answer.reason = "the run's events do not show it, so a reader of them, as --std, does not see it until the run resumes: ${e.message}"
+            }
+        }
+        return answer
+    }
+    let .Some(i) = step_index(st.steps, sig.step) else {
+        return looprail.run.engine.refuse_signal("the run has no step ${sig.step}")
+    }
+    if st.steps[i].kind != looprail.spec.KIND_WAIT {
+        return looprail.run.engine.refuse_signal("step ${sig.step} is a ${st.steps[i].kind} step: only a wait step on until.signal takes a signal")
+    }
+    if sig.item.is_none() && !st.steps[i].items.is_empty() {
+        return looprail.run.engine.refuse_signal("step ${sig.step} has for_each: name one item, as ${sig.step}[<index>]")
+    }
+    looprail.run.engine.refuse_signal("step ${sig.place()} was not waiting on until.signal when the run stopped")
+}
+
+/// The steps and items of the stopped run in dir that keep a signal, as
+/// waiting_signals finds them. A run whose process lives, or that ended
+/// other than stopped, keeps none.
+pub fn signal_keepers(dir: str) -> Vec<looprail.protocol.events.SignalKeeper> needs { std.sys.Fs, std.os.Libc } {
+    if running(dir) { return [] }
+    let got = try read(dir)
+    let .Ok(st) = got else { return [] }
+    if st.finished.is_some() && st.end != END_CANCELLED && st.end != END_INTERRUPTED { return [] }
+    waiting_signals(dir)
+}
+
+/// The steps and items the run folder dir records as waiting on
+/// until.signal, by their place, with the signal kept for each. Once the
+/// run stopped, they are what keeps a signal sent to it: its runner reads
+/// them as it stops, before it lets the folder go.
+pub fn waiting_signals(dir: str) -> Vec<looprail.protocol.events.SignalKeeper> needs { std.sys.Fs } {
+    let out: Vec<looprail.protocol.events.SignalKeeper> = []
+    for e in sorted_entries(looprail.gostd.join(dir, SIGNALS_DIR)) {
+        if !e.name.ends_with(WAITING_EXT) { continue }
+        let place = e.name[0..e.name.len() - WAITING_EXT.len()].clone()
+        let parsed = try looprail.run.engine.parse_signal(place, false, "")
+        let .Ok(sig) = parsed else { continue }
+        let k = looprail.protocol.events.SignalKeeper { step: sig.step.clone(), item: sig.item }
+        let got = try read_small(signal_file(dir, place, KEPT_EXT), SIGNAL_READ_CAP)
+        if got is .Ok(.Some(text)) {
+            let decoded = try std.json.decode<looprail.run.engine.Signal>(text)
+            if decoded is .Ok(kept) {
+                k.kept = .Some(looprail.protocol.events.KeptSignal { fail: if kept.fails() { .Some(true) } else { .None }, message: kept.message.clone() })
+            }
+        }
+        out.push(k)
+    }
+    out
+}
+
+/// Appends the last run event of the stopped run's events again, with
+/// signals, the steps that keep a signal, in place of its own, so a front
+/// that reads the events, as --std, sees the signal kept, and nothing else
+/// changes.
+fn append_signals_event(dir: str, signals: Vec<looprail.protocol.events.SignalKeeper>) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let add: Vec<Member> = []
+    if !signals.is_empty() {
+        add.push(Member { key: "signals", raw: std.json.encode(signals) })
+    }
+    append_run_event(dir, ["signals"], add)?
+}

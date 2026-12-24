@@ -1,0 +1,291 @@
+/// Holds the few functions of Go's standard library that looprail's own
+/// logic reads and Blood's std does not give with Go's results, once, for
+/// every package to share: strings.TrimSpace, Trim, TrimRight,
+/// LastIndexAny, Fields and EqualFold against an ASCII name,
+/// strconv.IsPrint, Quote, QuoteRune and FormatFloat's shortest 'g' and
+/// 'f', utf8.DecodeRune and the text Go's range reads of bytes,
+/// encoding/json's text of a string and of a float64, path/filepath's Dir,
+/// Base, Ext, Join, Rel and Abs on Unix, os.Getwd, os/exec's LookPath,
+/// environment and error texts, url.PathEscape and PathUnescape,
+/// time.ParseDuration and Duration's Round and String, and the names
+/// syscall.Signal.String gives. It has no Go package of its own: it stands
+/// with std, so any package may use it, whatever its Go package imports.
+///
+/// Nothing goes in it that std can do. std.text.is_whitespace is Go's
+/// unicode.IsSpace, std.path.normalize is filepath.Clean and std.path.is_abs
+/// is filepath.IsAbs, each checked against Go, so they are not here. Each
+/// function here is held to Go's answers in testdata/, which
+/// testdata/gen.go writes. It uses no package of looprail.
+namespace looprail.gostd
+
+/// The byte range of s without the white space around it.
+priv fn trimmed(s: str) -> (u64, u64) {
+    let start: u64 = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !std.text.is_whitespace(d.c) {
+            if start == s.len() {
+                start = at
+            }
+            end = at + d.len
+        }
+        at += d.len
+    }
+    if start == s.len() { (0, 0) } else { (start, end) }
+}
+
+/// s without the white space at either end, as Go's strings.TrimSpace,
+/// which trims what unicode.IsSpace finds, where Blood's str.trim trims
+/// ASCII white space alone.
+pub fn trim_space(s: str) -> str {
+    let (from, to) = trimmed(s)
+    s[from..to].clone()
+}
+
+/// s without the characters of cutset at its end, as Go's
+/// strings.TrimRight.
+pub fn trim_right(s: str, cutset: str) -> str {
+    let end = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        if !in_cutset(std.text.decode_char(s, at).c, cutset) {
+            break
+        }
+        end = at
+    }
+    s[..end].clone()
+}
+
+/// s without the characters of cutset at either end, as Go's strings.Trim.
+pub fn trim(s: str, cutset: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !in_cutset(d.c, cutset) {
+            break
+        }
+        start += d.len
+    }
+    trim_right(s[start..].clone(), cutset)
+}
+
+/// The byte index of the last character of s that is one of chars, as Go's
+/// strings.LastIndexAny, None where Go's gives -1.
+pub fn last_index_any(s: str, chars: str) -> Option<u64> {
+    let end = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        if in_cutset(std.text.decode_char(s, at).c, chars) {
+            return .Some(at)
+        }
+        end = at
+    }
+    .None
+}
+
+/// Whether c is one of the characters of set.
+priv fn in_cutset(c: u32, set: str) -> bool {
+    for x in set.chars() {
+        if x == c {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether c is a control character, as Go's unicode.IsControl: C0, DEL
+/// and C1.
+pub fn is_control(c: u32) -> bool {
+    c < 0x20 || c >= 0x7F && c < 0xA0
+}
+
+/// The words of s, split at runs of white space, as Go's strings.Fields,
+/// where std.text.split_whitespace splits at ASCII white space alone.
+pub fn fields(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: u64 = s.len()
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if std.text.is_whitespace(d.c) {
+            if word < at {
+                out.push(s[word..at].clone())
+            }
+            word = s.len()
+        } else if word == s.len() {
+            word = at
+        }
+        at += d.len
+    }
+    if word < s.len() {
+        out.push(s[word..].clone())
+    }
+    out
+}
+
+/// All of path but its last element, cleaned, as Go's filepath.Dir has it
+/// on Unix: "." for a bare name or "", "/" for the root. std.path.parent
+/// gives "" for a bare name and fails on the root.
+pub fn dir_of(path: str) -> str {
+    let slash = path.len()
+    while slash > 0 && path.byte(slash - 1) != '/' {
+        slash -= 1
+    }
+    if slash == 0 {
+        return "."
+    }
+    std.path.normalize(path[..slash].clone())
+}
+
+/// The last element of path, as Go's filepath.Base has it on Unix: trailing
+/// slashes dropped, "." for "" and "/" for a path of slashes alone.
+/// std.path.file_name fails on those, and on "." and "..".
+pub fn base_of(path: str) -> str {
+    if path.is_empty() {
+        return "."
+    }
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' {
+        end -= 1
+    }
+    if end == 0 {
+        return "/"
+    }
+    let start = end
+    while start > 0 && path.byte(start - 1) != '/' {
+        start -= 1
+    }
+    path[start..end].clone()
+}
+
+/// The extension of path, as Go's filepath.Ext has it: from the last dot of
+/// its last element, the dot included, or "". std.path.extension leaves the
+/// dot out and finds none in a name that starts with its only dot.
+pub fn ext(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' {
+        if path.byte(i - 1) == '.' {
+            return path[i - 1..].clone()
+        }
+        i -= 1
+    }
+    ""
+}
+
+/// a and b joined by a slash and cleaned, as Go's filepath.Join of two
+/// elements: an empty one is left out, and two give "". std.path.join is
+/// not it, as an absolute b replaces a there.
+pub fn join(a: str, b: str) -> str {
+    if a.is_empty() && b.is_empty() {
+        return ""
+    }
+    if a.is_empty() {
+        return std.path.normalize(b)
+    }
+    if b.is_empty() {
+        return std.path.normalize(a)
+    }
+    std.path.normalize("$a/$b")
+}
+
+/// Why Go's filepath.Rel finds no path between two, as its error says it.
+pub struct RelError { pub text: str }
+
+/// A path to targ_path from base_path, as Go's filepath.Rel has it on Unix,
+/// or the error it fails with.
+pub fn rel(base_path: str, targ_path: str) -> str fails { RelError } {
+    let b = std.path.normalize(base_path)
+    let t = std.path.normalize(targ_path)
+    if t == b { return "." }
+    if b == "." { b = "" }
+    let base_slashed = !b.is_empty() && b.byte(0) == '/'
+    let targ_slashed = !t.is_empty() && t.byte(0) == '/'
+    let cannot = RelError { text: "Rel: can't make $targ_path relative to $base_path" }
+    if base_slashed != targ_slashed { fail cannot }
+    let bl = b.len()
+    let tl = t.len()
+    let b0: u64 = 0
+    let bi: u64 = 0
+    let t0: u64 = 0
+    let ti: u64 = 0
+    loop {
+        while bi < bl && b.byte(bi) != '/' { bi += 1 }
+        while ti < tl && t.byte(ti) != '/' { ti += 1 }
+        if t[t0..ti] != b[b0..bi] { break }
+        if bi < bl { bi += 1 }
+        if ti < tl { ti += 1 }
+        b0 = bi
+        t0 = ti
+        // Go's loop ends here too once both are used up: they would be equal.
+        if b0 >= bl && t0 >= tl { break }
+    }
+    if b[b0..bi] == ".." { fail cannot }
+    if b0 != bl {
+        let seps: u64 = 0
+        for i in b0..bl {
+            if b.byte(i) == '/' { seps += 1 }
+        }
+        let out = ".."
+        for _ in 0..seps { out.push("/..") }
+        if t0 != tl { out.push("/${t[t0..]}") }
+        return std.path.normalize(out)
+    }
+    t[t0..].clone()
+}
+
+/// Whether Go's url.PathEscape leaves the byte b as it is: A-Z, a-z, 0-9,
+/// -, _, ., ~, $, &, +, :, = and @.
+priv fn path_safe(b: u8) -> bool {
+    std.text.is_ascii_upper(b) || std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b)
+        || b == '-' || b == '_' || b == '.' || b == '~' || b == '$' || b == '&' || b == '+' || b == ':' || b == '=' || b == '@'
+}
+
+/// s as Go's url.PathEscape writes it, for one element of a path: every
+/// byte but those path_safe keeps as %XX, in upper case. No set of
+/// std.enc.push_percent is it: Path keeps / and Component escapes $.
+pub fn path_escape(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out: str = ""
+    for k in 0..s.len() {
+        let b = s.byte(k)
+        if b < 128 && path_safe(b) {
+            std.text.push_byte(mut out, b)
+        } else {
+            let i = b.to_u64()
+            out.push("%")
+            out.push(hex[i / 16..i / 16 + 1])
+            out.push(hex[i % 16..i % 16 + 1])
+        }
+    }
+    out
+}
+
+/// s with each %XX read back, as Go's url.PathUnescape reads it, or None
+/// where Go fails, at a % without two hex digits after it, and where the
+/// bytes it gives make no UTF-8, which a str cannot hold.
+pub fn path_unescape(s: str) -> Option<str> {
+    let got = try std.enc.percent_decode_bytes(std.bytes.of_str(s).view_of())
+    let .Ok(raw) = got else { return .None }
+    let text = try std.text.from_utf8(raw.clone())
+    text.ok()
+}
+
+/// Whether s and the ASCII name are equal as Go's strings.EqualFold finds
+/// them: under simple case folding, where k and s also match the Kelvin sign
+/// and the long s. Go's encoding/json matches an object key to a field so.
+pub fn equal_fold_ascii(s: str, name: str) -> bool {
+    let at: u64 = 0
+    for i in 0..name.len() {
+        if at >= s.len() { return false }
+        let d = std.text.decode_char(s, at)
+        at += d.len
+        let c = name.byte(i).to_u32()
+        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        let upper = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        let same = d.c == lower || d.c == upper || (lower == 'k' && d.c == 0x212A) || (lower == 's' && d.c == 0x17F)
+        if !same { return false }
+    }
+    at == s.len()
+}

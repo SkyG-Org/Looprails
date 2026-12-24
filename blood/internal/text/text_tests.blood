@@ -1,0 +1,216 @@
+namespace looprail.text
+
+priv struct Cut {
+    s: str
+    n: u64
+    want: str
+}
+
+priv struct Fold {
+    s: str
+    want: str
+}
+
+priv fn cut(s: str, n: u64, want: str) -> Cut {
+    Cut { s: s.clone(), n, want: want.clone() }
+}
+
+priv fn fold(s: str, want: str) -> Fold {
+    Fold { s: s.clone(), want: want.clone() }
+}
+
+priv fn is_utf8(s: str) -> bool {
+    std.bytes.is_valid_utf8(std.bytes.of_str(s))
+}
+
+test "clip cuts prose at a word past half its width" {
+    let cases = [
+        cut("short", 10, "short"),
+        cut("exactly10!", 10, "exactly10!"),
+        cut("the quick brown fox jumps over the lazy dog", 24, "the quick brown fox…"),
+        cut("abcdefghijklmnopqrstuvwxyz0123", 24, "abcdefghijklmnopqrstuvw…"),
+        cut("one two, three four", 11, "one two…"),
+        cut("a bcdefghijklmnop", 10, "a bcdefgh…"),
+        cut("ééééééééé", 5, "éééé…"),
+        cut("日本語 のテキストです", 8, "日本語 のテキ…"),
+        cut("日本語のテキストです", 4, "日本語…"),
+        cut("abc", 0, "…"),
+    ]
+    for c in cases {
+        let got = clip(c.s, c.n)
+        assert got == c.want
+        assert is_utf8(got)
+    }
+}
+
+test "clip_hard cuts at exactly its width" {
+    let cases = [
+        cut("short", 10, "short"),
+        cut("exactly10!", 10, "exactly10!"),
+        cut("the quick brown fox", 10, "the quick…"),
+        cut("ab ", 2, "a…"),
+        cut("ééééé", 3, "éé…"),
+        cut("a日本語b", 3, "a日…"),
+        cut("🙂🙂🙂🙂", 2, "🙂…"),
+        cut("abc", 1, "…"),
+    ]
+    for c in cases {
+        let got = clip_hard(c.s, c.n)
+        assert got == c.want
+        assert std.text.char_count(got) <= std.num.max(c.n, 1)
+    }
+}
+
+priv fn cut_bytes_line(m: u64) -> str {
+    let out = cut_bytes(m)
+    out.push("\n")
+    out
+}
+
+test "clip_bytes keeps whole characters within its byte bound" {
+    let with_count = [
+        cut("short", 10, "short"),
+        cut("abcdef", 3, "abc… (cut: 3 more bytes)"),
+        cut("aé", 2, "a… (cut: 2 more bytes)"),
+        cut("日本", 2, "… (cut: 6 more bytes)"),
+    ]
+    for c in with_count {
+        let got = clip_bytes(c.s, c.n) { m => cut_bytes(m) }
+        assert got == c.want
+        assert is_utf8(got)
+    }
+    let with_ellipsis = [
+        cut("aéb", 3, "aé…"),
+        cut("日本", 4, "日…"),
+    ]
+    for c in with_ellipsis {
+        let got = clip_bytes_ellipsis(c.s, c.n)
+        assert got == c.want
+        assert is_utf8(got)
+    }
+    assert clip_bytes("abcdef", 3) { m => cut_bytes_line(m) } == "abc… (cut: 3 more bytes)\n"
+}
+
+test "first_line is the first line that is not blank, trimmed" {
+    let cases = [
+        fold("", ""),
+        fold("one", "one"),
+        fold("one\ntwo", "one"),
+        fold("\n\n  one  \ntwo", "one"),
+        fold("  \t\n\r\none\r\ntwo", "one"),
+        fold(" \n \n", ""),
+        fold("é日本\nb", "é日本"),
+        fold("\u{a0}\n\u{3000}one\u{2009}\n", "one"),
+    ]
+    for c in cases {
+        assert first_line(c.s) == c.want
+    }
+}
+
+test "one_line joins the words by single spaces" {
+    let cases = [
+        fold("", ""),
+        fold("one", "one"),
+        fold("\n  one\ttwo\n\nthree  ", "one two three"),
+        fold("é\n日本", "é 日本"),
+        fold("one\u{a0}two\u{2028}three", "one two three"),
+    ]
+    for c in cases {
+        assert one_line(c.s) == c.want
+    }
+}
+
+priv struct Span {
+    start: Option<std.time.Timestamp>
+    end: Option<std.time.Timestamp>
+    now: std.time.Timestamp
+    want: str
+}
+
+const SECOND: i64 = 1_000_000_000
+
+priv fn after(t: std.time.Timestamp, d: i64) -> Option<std.time.Timestamp> {
+    .Some(std.time.Timestamp { ns: t.ns + d })
+}
+
+test "trim_space and fields find white space as Go's unicode.IsSpace does" {
+    assert trim_space("\u{a0}\u{2028} a b\t\u{3000}") == "a b"
+    assert trim_space(" \u{85} ") == ""
+    assert trim_space("é") == "é"
+    let words = fields("\u{2003}a\u{85}bé  c\n")
+    assert words.len() == 3
+    assert words[0] == "a" && words[1] == "bé" && words[2] == "c"
+    assert fields(" \t ").is_empty()
+}
+
+test "elapsed says how long something ran" {
+    let start = std.time.Timestamp { ns: 1_767_323_045 * SECOND }
+    let zero = std.time.Timestamp { ns: 0 }
+    let cases: Vec<Span> = [
+        Span { start: .None, end: .None, now: start, want: "-" },
+        Span { start: .Some(start), end: after(start, 12 * SECOND), now: zero, want: "12s" },
+        Span { start: .Some(start), end: after(start, 400_000_000), now: zero, want: "0s" },
+        Span { start: .Some(start), end: after(start, 185 * SECOND), now: zero, want: "3m05s" },
+        Span { start: .Some(start), end: after(start, 3750 * SECOND), now: zero, want: "1h02m" },
+        Span { start: .Some(start), end: .None, now: std.time.Timestamp { ns: start.ns + 42 * SECOND }, want: "42s" },
+        Span { start: .Some(start), end: after(start, -60 * SECOND), now: zero, want: "0s" },
+    ]
+    // Times further apart than a duration holds saturate, as Go's Sub and
+    // Round do, where a plain difference would trap.
+    let first = std.time.Timestamp { ns: std.i64.MIN }
+    let last = std.time.Timestamp { ns: std.i64.MAX }
+    let near = std.time.Timestamp { ns: std.i64.MAX - 400_000_000 }
+    cases.push(Span { start: .Some(first), end: .Some(last), now: zero, want: "2562047h47m" })
+    cases.push(Span { start: .Some(last), end: .Some(first), now: zero, want: "0s" })
+    cases.push(Span { start: .Some(first), end: .None, now: near, want: "2562047h47m" })
+    cases.push(Span { start: .Some(zero), end: .Some(last), now: zero, want: "2562047h47m" })
+    for c in cases {
+        assert elapsed(c.start, c.end, c.now) == c.want
+    }
+}
+
+/// The folder of this package's sources: blood/internal/text from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/text/text.blood") ?? false { "internal/text" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.text.") && !rest.starts_with("looprail.text ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

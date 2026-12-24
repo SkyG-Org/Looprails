@@ -1,0 +1,71 @@
+{"in":"0","out":"signal 0"}
+{"in":"1","out":"hangup"}
+{"in":"2","out":"interrupt"}
+{"in":"3","out":"quit"}
+{"in":"4","out":"illegal instruction"}
+{"in":"5","out":"trace/breakpoint trap"}
+{"in":"6","out":"aborted"}
+{"in":"7","out":"bus error"}
+{"in":"8","out":"floating point exception"}
+{"in":"9","out":"killed"}
+{"in":"10","out":"user defined signal 1"}
+{"in":"11","out":"segmentation fault"}
+{"in":"12","out":"user defined signal 2"}
+{"in":"13","out":"broken pipe"}
+{"in":"14","out":"alarm clock"}
+{"in":"15","out":"terminated"}
+{"in":"16","out":"stack fault"}
+{"in":"17","out":"child exited"}
+{"in":"18","out":"continued"}
+{"in":"19","out":"stopped (signal)"}
+{"in":"20","out":"stopped"}
+{"in":"21","out":"stopped (tty input)"}
+{"in":"22","out":"stopped (tty output)"}
+{"in":"23","out":"urgent I/O condition"}
+{"in":"24","out":"CPU time limit exceeded"}
+{"in":"25","out":"file size limit exceeded"}
+{"in":"26","out":"virtual timer expired"}
+{"in":"27","out":"profiling timer expired"}
+{"in":"28","out":"window changed"}
+{"in":"29","out":"I/O possible"}
+{"in":"30","out":"power failure"}
+{"in":"31","out":"bad system call"}
+{"in":"32","out":"signal 32"}
+{"in":"33","out":"signal 33"}
+{"in":"34","out":"signal 34"}
+{"in":"35","out":"signal 35"}
+{"in":"36","out":"signal 36"}
+{"in":"37","out":"signal 37"}
+{"in":"38","out":"signal 38"}
+{"in":"39","out":"signal 39"}
+{"in":"40","out":"signal 40"}
+{"in":"41","out":"signal 41"}
+{"in":"42","out":"signal 42"}
+{"in":"43","out":"signal 43"}
+{"in":"44","out":"signal 44"}
+{"in":"45","out":"signal 45"}
+{"in":"46","out":"signal 46"}
+{"in":"47","out":"signal 47"}
+{"in":"48","out":"signal 48"}
+{"in":"49","out":"signal 49"}
+{"in":"50","out":"signal 50"}
+{"in":"51","out":"signal 51"}
+{"in":"52","out":"signal 52"}
+{"in":"53","out":"signal 53"}
+{"in":"54","out":"signal 54"}
+{"in":"55","out":"signal 55"}
+{"in":"56","out":"signal 56"}
+{"in":"57","out":"signal 57"}
+{"in":"58","out":"signal 58"}
+{"in":"59","out":"signal 59"}
+{"in":"60","out":"signal 60"}
+{"in":"61","out":"signal 61"}
+{"in":"62","out":"signal 62"}
+{"in":"63","out":"signal 63"}
+{"in":"64","out":"signal 64"}
+{"in":"65","out":"signal 65"}
+{"in":"66","out":"signal 66"}
+{"in":"67","out":"signal 67"}
+{"in":"68","out":"signal 68"}
+{"in":"69","out":"signal 69"}
+{"in":"70","out":"signal 70"}

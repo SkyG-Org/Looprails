@@ -1,0 +1,310 @@
+namespace looprail.httpd
+
+// The tests drive the server with curl, a client no Blood code wrote, and
+// with raw sockets where curl cannot stall on purpose. Every wait is on a
+// condition, with a bound far above what a loaded machine needs.
+
+/// The longest any wait of these tests lasts before it gives up.
+priv const PATIENCE_NS: u64 = 60_000_000_000
+
+/// What the test's client and the server's handler share.
+priv shareable service Probe {
+    fn mark_started()
+    fn started() -> bool
+    fn set_closed(reason: u64)
+    fn closed() -> u64
+}
+
+priv layer ProbeMem: Probe {
+    let begun: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let reason: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn mark_started() { begun.store(true, .Release) }
+    fn started() -> bool { begun.load(.Acquire) }
+    fn set_closed(r: u64) { reason.store(r, .Release) }
+    fn closed() -> u64 { reason.load(.Acquire) }
+}
+
+/// The number on_close records for each reason, 0 while no stream closed.
+priv fn reason_number(r: http.StreamCloseReason) -> u64 {
+    match r {
+        .PeerClosed => 1,
+        .Overflow => 2,
+        .WriteTimeout => 3,
+        .IoError => 4,
+        .Closed => 5,
+        .Shutdown => 6,
+    }
+}
+
+/// Lines GET /lines streams, one per pull, before it ends.
+priv const LINES: u64 = 5
+
+priv layer Routes: http.Exchange needs { Probe, http.SseHub } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/hello/{name}", 1u32)?
+        b.add(http.Method.Post, "/echo", 2u32)?
+        b.add(http.Method.Get, "/lines", 3u32)?
+        b.add_stream(http.Method.Get, "/events", 4u32)?
+    }
+    // A request starts once its head is in, before its body.
+    fn check_head(_meta: http.RequestMeta, _req: http.Request) -> http.ExchangeHeadVerdict {
+        Probe.mark_started()
+        http.ExchangeHeadVerdict.Proceed
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        match req.route_id() {
+            1u32 => http.Outcome.Reply(http.Response.text(200u16, "hello ${req.param(0) ?? ""}")),
+            2u32 => http.Outcome.Reply(http.Response.bytes(200u16, std.slice.to_vec(req.body_bytes()))),
+            3u32 => http.Outcome.Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(0u64) },
+            4u32 => {
+                let _ = http.SseHub.subscribe(meta.conn_id, "t")
+                http.Outcome.Sse { head: http.ResponseHead.sse(), config: http.SseConfig { max_queue_bytes: 4096u64, heartbeat_ms: 20u64 } }
+            },
+            _ => http.Outcome.Reply(http.unmatched_response(req) ?? http.Response.status(404u16)),
+        }
+    }
+    fn pull(_meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        out.push_str(std.text.repeat("line\n", LINES))
+        http.PullStep.Done
+    }
+    fn on_close(_meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        Probe.set_closed(reason_number(reason))
+    }
+}
+
+/// curl's standard output, with its error and exit appended when it fails.
+priv fn curl(args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    for a in args { std.sys.arg(mut cmd, a) }
+    try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.Nonzero { output } => "${output.stdout}<curl: ${output.stderr.trim()}>",
+        std.sys.IoError { .. } => "<curl did not start>",
+    }
+}
+
+/// Reads child's standard output until it holds want, it ends or
+/// PATIENCE_NS passes, and returns what it read.
+priv fn read_until(mut child: std.sys.IoChild, want: str) -> str needs { std.sys.Clock } {
+    let buf = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    loop {
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        if text.contains(want) || std.sys.Clock.now() - start > PATIENCE_NS { return text }
+        let got = try child.read_stdout_within(mut buf, 100_000_000)
+        if got is .Ok(0) { return std.text.from_utf8_lossy(buf.view_of()) }
+    }
+}
+
+/// Waits until cond holds, or PATIENCE_NS passes, and says whether it held.
+priv fn eventually(cond: () -> bool) -> bool needs { std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    loop {
+        if cond() { return true }
+        if std.sys.Clock.now() - start > PATIENCE_NS { return false }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+}
+
+/// Connects to port on loopback and sends text, leaving the socket open.
+priv fn connect_send(port: u16, text: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str(text).view_of())?
+    fd
+}
+
+/// Reads fd to its end, or PATIENCE_NS, and returns what came.
+priv fn read_to_end(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    let buf = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    loop {
+        if std.sys.Clock.now() - start > PATIENCE_NS { break }
+        let got = try std.sys.Net.recv_upto(fd, mut buf, 65536)
+        match got {
+            .Ok(n) => if n == 0 { break },
+            .Err(_) => break,
+        }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+/// The port of a base URL such as http://127.0.0.1:4242.
+priv fn port_of(url: str) -> u16 {
+    let at = url.find_from(":", 6) ?? 0
+    let n: Option<u64> = try std.num.parse_u64(url[at + 1..].clone())
+    (n ?? 0).to_u16()
+}
+
+@timeout(secs: 300)
+test "a server on port 0 reports its port and routes by method and path" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        // A server bound on port 0 has a port of its own, which its URL names.
+        let (s, h) = http.BoundServer.bind(http.ServerConfig {})?
+        let bound_port = h.port()
+        let named = base_url(h) == "http://127.0.0.1:$bound_port"
+        h.release()
+        s.close()
+        assert bound_port > 0u16 && named
+        let got = with_server(http.ServerConfig {}) { url, _stop =>
+            if port_of(url) == 0u16 || url != "http://127.0.0.1:${port_of(url)}" { return false }
+            let seen: Vec<str> = [curl(["-s", "-w", " %{http_code}", "$url/hello/blood"]),
+                curl(["-s", "-o", "/dev/null", "-w", "%{http_code}", "$url/nowhere"]),
+                curl(["-s", "-o", "/dev/null", "-w", "%{http_code} %header{allow}", "-X", "DELETE", "$url/hello/x"]),
+                curl(["-s", "-I", "-o", "/dev/null", "-w", "%{http_code} %header{content-length}", "$url/hello/abc"]),
+                curl(["-s", "--data-binary", "body bytes", "$url/echo"])]
+            let seen = std.text.join(seen, "|")
+            seen == "hello blood 200|404|405 GET, HEAD|200 9|body bytes"
+        }?
+        assert got
+    }
+}
+
+@timeout(secs: 300)
+test "a server on a Unix socket answers curl through the socket" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        let dir = std.r#test.TempDir.with_prefix("httpd")?
+        defer { dir.close() ?? () }
+        let path = dir.join("s.sock")?
+        let got = with_unix_server(path, http.ServerConfig {}) { url, _stop =>
+            url == "http://localhost" &&
+            curl(["-s", "--unix-socket", path.clone(), "$url/hello/unix"]) == "hello unix"
+        }?
+        assert got
+    }
+}
+
+@timeout(secs: 300)
+test "a body over the limit is refused before the handler sees it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        let got = with_server(http.ServerConfig { config: http.Config { max_body: 16u64 } }) { url, _stop =>
+            curl(["-s", "--data-binary", "sixteen bytes ok", "$url/echo"]) == "sixteen bytes ok" &&
+                curl(["-s", "-o", "/dev/null", "-w", "%{http_code}", "--data-binary", "seventeen bytes!!", "$url/echo"]) == "413" &&
+                curl(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Transfer-Encoding: chunked", "--data-binary", std.text.repeat("x", 100), "$url/echo"]) == "413"
+        }?
+        assert got
+    }
+}
+
+/// curl's arguments for a GET of url with n header fields of its own,
+/// beside the Host, User-Agent and Accept it sends, each value size bytes.
+priv fn many_fields(url: str, n: u64, size: u64) -> Vec<str> {
+    let args: Vec<str> = ["-s", "-o", "/dev/null", "-w", "%{http_code}"]
+    for i in 0..n {
+        args.push("-H")
+        args.push("X-Field-$i: ${std.text.repeat("v", size)}")
+    }
+    args.push("$url/hello/x")
+    args
+}
+
+@timeout(secs: 300)
+test "a request head over 32 fields or 8 KiB is refused with 431" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        // pkg/http fixes both bounds, and ServerConfig sets neither.
+        let got = with_server(http.ServerConfig {}) { url, _stop =>
+            let seen: Vec<str> = [curl(many_fields(url, 29, 1)), curl(many_fields(url, 30, 1)), curl(many_fields(url, 2, 3000)), curl(many_fields(url, 3, 3000))]
+            std.text.join(seen, "|") == "200|431|200|431"
+        }?
+        assert got
+    }
+}
+
+@timeout(secs: 300)
+test "a client that stalls in its head is cut off by the read timeout" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        let got = with_server(http.ServerConfig { config: http.Config { read_progress_ms: 100u64, idle_ms: 100u64 } }) { url, _stop =>
+            let .Ok(fd) = try connect_send(port_of(url), "GET /hello/x HTTP/1.1\r\nHost: x\r\n") else { return false }
+            let answer = read_to_end(fd)
+            std.sys.Net.close_quiet(move fd)
+            answer.starts_with("HTTP/1.1 408")
+        }?
+        assert got
+    }
+}
+
+@timeout(secs: 300)
+test "a pulled body streams chunked to curl -N" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        let got = with_server(http.ServerConfig {}) { url, _stop =>
+            let cmd = std.sys.command("curl")
+            for a in ["-s", "-N", "-i", "$url/lines"] { std.sys.arg(mut cmd, a) }
+            let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) else { return false }
+            let text = read_until(mut child, std.text.repeat("line\n", LINES))
+            child.abort()
+            std.text.lower(text).contains("transfer-encoding: chunked") && text.ends_with("\r\n\r\n${std.text.repeat("line\n", LINES)}")
+        }?
+        assert got
+    }
+}
+
+@timeout(secs: 300)
+test "SSE reaches curl -N with heartbeats, and a reader that stops reading is dropped" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        // A frame published from this task reaches the stream at the
+        // server's next tick.
+        let got = with_server(http.ServerConfig {}) { url, _stop =>
+            let cmd = std.sys.command("curl")
+            for a in ["-s", "-N", "$url/events"] { std.sys.arg(mut cmd, a) }
+            let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) else { return false }
+            let subscribed = eventually { => http.SseHub.subscriber_count("t") == 1u64 }
+            let _ = http.SseHub.publish("t", http.SseFrame { event: "tick", id: "1", data: "one" })
+            let text = read_until(mut child, ": keepalive\n\n")
+            child.abort()
+            let streamed = subscribed && text.contains("event: tick\nid: 1\ndata: one\n\n") && text.contains(": keepalive\n\n")
+            // A reader that never reads: frames pile up past the queue's
+            // bound and the server closes the stream as an overflow.
+            let gone = eventually { => http.SseHub.subscriber_count("t") == 0u64 }
+            let .Ok(fd) = try connect_send(port_of(url), "GET /events HTTP/1.1\r\nHost: x\r\n\r\n") else { return false }
+            let stalled = eventually { => http.SseHub.subscriber_count("t") == 1u64 }
+            let big = std.text.repeat("x", 60000)
+            let dropped = eventually { =>
+                let _ = http.SseHub.publish("t", http.SseFrame.data(big.clone()))
+                Probe.closed() == reason_number(.Overflow)
+            }
+            std.sys.Net.close_quiet(move fd)
+            streamed && gone && stalled && dropped
+        }?
+        assert got
+    }
+}
+
+@timeout(secs: 300)
+test "a graceful stop lets a request in flight finish and refuses new connections" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.WorkerLane.None, http.PipeLane.None, http.SseHub.Memory(http.SseHubConfig {}), ProbeMem, Routes } {
+        let got = with_server(http.ServerConfig { drain_ms: PATIENCE_NS / 1_000_000 }) { url, stop =>
+            // curl sends its body at 1,000 bytes a second, so the stop comes
+            // while the server still reads it.
+            let body = std.text.repeat("x", 2000)
+            let cmd = std.sys.command("curl")
+            for a in ["-s", "--limit-rate", "1000", "--data-binary", body.clone(), "$url/echo"] { std.sys.arg(mut cmd, a) }
+            let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) else { return false }
+            let started = eventually { => Probe.started() }
+            stop.store(true, .Release)
+            let refused = eventually { => curl(["-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "$url/hello/late"]) != "200" }
+            let text = read_until(mut child, body)
+            let exit = try child.wait()
+            started && refused && text == body && exit is .Ok(.Code { code: 0 })
+        }?
+        assert got
+    }
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = if std.sys.Fs.exists("internal/httpd/httpd.blood") ?? false { "internal/httpd" } else { "." }
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    let t = line.trim()
+                    if !t.starts_with("//") && !t.starts_with("namespace ") {
+                        assert !line.replace("looprail.httpd.", "").contains("looprail.")
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

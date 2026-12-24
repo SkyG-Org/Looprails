@@ -1,0 +1,139 @@
+namespace looprail.notify
+
+// Go's D-Bus tests start a dbus-daemon of their own and serve a fake
+// notification server on it. Blood has no D-Bus client, so these hold what
+// Go's sink sends and does with what the server says: the Notify calls,
+// their icons and their clicks, and the stand-in that reports the bus
+// unreachable.
+
+/// The caps of the fake server of Go's TestDBusSink.
+priv fn full_server() -> Vec<str> {
+    ["body", "body-markup", "actions"]
+}
+
+test "the D-Bus sink's calls, icons and clicks" {
+    provide { std.sys.Host, std.os.Libc } {
+        let cache = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move cache)
+        let icons = icon_files(cache.path())
+        let c = dbus_caps(full_server())
+        assert c.replace && c.close && c.actions
+        let page = "http://127.0.0.1:4242/secret-token/"
+        let n = Notification { key: "question.human", group: GROUP_NEEDS_INPUT, looprail: "fix", step: "a<b", started: STARTED_WEB, web_url: page.clone() }
+        let links = Links {}
+        let first = notify_call(n, full_server(), icons)
+        let id: u32 = 1
+        links.sent(first, id, n.web_url)
+        let again = n.clone()
+        again.replaces = id
+        let revision = notify_call(again, full_server(), icons)
+        links.sent(revision, id, again.web_url)
+        let done = Notification { key: "done.passed", group: GROUP_DONE, looprail: "fix", started: STARTED_WEB }
+        let finished = notify_call(done, full_server(), icons)
+        let done_id: u32 = 2
+        links.sent(finished, done_id, done.web_url)
+        // A person clicks the done notification, then the question.
+        let opened: Vec<str> = []
+        for clicked in [done_id, id] {
+            if links.signal("$BUS_IFACE.ActionInvoked", clicked, ACTION_OPEN) is .Some(url) {
+                opened.push(url)
+            }
+        }
+        assert opened == [page]
+        links.closed(id)
+        assert links.signal("$BUS_IFACE.ActionInvoked", id, ACTION_OPEN).is_none()
+
+        assert first.app == APP_NAME && first.replaces == 0 && first.timeout == 0 - 1
+        assert first.actions == [ACTION_OPEN, "Open the run's page"]
+        assert first.category == "im.received"
+        assert first.body.contains("step a&lt;b") && !"${first.summary}${first.body}".contains("secret-token")
+        assert first.icon != ""
+        assert std.sys.Fs.read_text(first.icon)? == (looprail.front.icons.svg(looprail.front.icons.WAITING) ?? "")
+        assert revision.replaces == id
+        assert finished.actions.is_empty() && finished.category == "transfer.complete"
+        let passed = icons.lookup(looprail.front.icons.PASSED) ?? "none"
+        assert finished.icon == passed
+        // The icons are written again only when they changed.
+        assert icon_files(cache.path()) == icons
+        assert icon_of(Notification { key: "step.failed", group: GROUP_ERROR }) == looprail.front.icons.FAILED
+        assert icon(Notification { key: "run.started", group: GROUP_INFO }, icons) == ""
+        assert icon(n, Map.new<str, str>()) == "dialog-question"
+    }
+}
+
+test "the D-Bus sink without actions" {
+    let caps: Vec<str> = ["body"]
+    assert !dbus_caps(caps).actions
+    let call = notify_call(Notification { key: "step.failed", group: GROUP_ERROR, step: "a<b", web_url: "http://127.0.0.1:1/t/" }, caps, Map.new<str, str>())
+    assert call.actions.is_empty() && call.body.contains("step a<b") && call.category == ""
+    assert call.icon == "dialog-error"
+}
+
+// Go's TestDBusSinkWithNoServer: a bus with no notification server fails
+// the sink. The stand-in fails on any bus, and the notifier goes on with the
+// notify command alone.
+test "the D-Bus sink with no server" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let env: Vec<str> = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus"]
+        let sink = system_sink(.Some(env.clone()))
+        assert sink.is_err() == std.os.linux()
+        if sink is .Err(e) {
+            assert e.text() == "connecting to the session bus: $ERR_NO_CLIENT"
+        }
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = std.path.join(dir.path(), "events.jsonl")
+        let n = start(Config { settings: Settings { events: default_events(), command: append_command(out) }, env: .Some(env) })
+        scope {
+            let t = fork { n.run() }
+            let _ = n.write(lines([RUNNING, r#"{"event":"done","exit":0,"end":"passed"}"#]))
+            n.close()
+            std.tasks.Task.join_ok(move t)
+        }
+        let logged: Vec<str> = []
+        n.take_log(mut logged)
+        free(move n)
+        if std.os.linux() {
+            assert logged == ["notifications: connecting to the session bus: $ERR_NO_CLIENT"]
+        }
+        let got = hook_events(out)
+        assert got.len() == 1 && got[0].event == "done.passed"
+    }
+}
+
+test "the bus's address" {
+    provide { std.sys.Host } {
+        let runtime = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move runtime)
+        let base_env: Vec<str> = ["FLATPAK_ID=", "SNAP=", "XDG_RUNTIME_DIR=${runtime.path()}"]
+        let cases = [("", ""), ("disabled:", ""), ("unix:path=/run/user/1/bus", "unix:path=/run/user/1/bus")]
+        for c in cases {
+            let env = base_env.clone()
+            env.push("DBUS_SESSION_BUS_ADDRESS=${c.0}")
+            let got = bus_address(.Some(env))
+            match got {
+                .Ok(addr) => assert addr == c.1,
+                .Err(e) => assert c.1 == "" && e == .NoBus { message: ERR_NO_BUS },
+            }
+        }
+        let sandboxed = base_env.clone()
+        sandboxed.push("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus")
+        sandboxed.push("FLATPAK_ID=org.example.App")
+        let got = bus_address(.Some(sandboxed))
+        assert got.is_err()
+        if got is .Err(e) {
+            assert e is .NoBus(_) && e.text() == "no session bus (in a sandbox)"
+        }
+    }
+}
+
+test "escape_markup escapes what a server's markup reads" {
+  provide { std.sys.Host } {
+    assert escape_markup("a<b>&\"c'") == "a&lt;b&gt;&amp;&quot;c&apos;"
+    assert category(Notification { key: "done.failed", group: GROUP_DONE }) == "transfer.error"
+    assert category(Notification { key: "done.invalid", group: GROUP_ERROR }) == ""
+    assert user_cache_dir(.Some(["HOME=/h"])) == .Some("/h/.cache")
+    assert user_cache_dir(.Some(["XDG_CACHE_HOME=/c", "HOME=/h"])) == .Some("/c")
+    assert user_cache_dir(.Some(["XDG_CACHE_HOME=rel"])).is_none()
+  }
+}

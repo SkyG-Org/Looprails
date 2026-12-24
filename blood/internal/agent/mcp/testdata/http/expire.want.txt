@@ -1,0 +1,5 @@
+connected: 2025-11-25
+expire: {"content":[{"type":"text","text":"expiring"}]}
+echo: error: calling "tools/call": sending "tools/call": failed to connect (session ID: JT55DY4RPP22C7MQ5TWDW6FUDW): session not found
+echo: error: connection closed: calling "tools/call": client is closing: sending "tools/call": failed to connect (session ID: JT55DY4RPP22C7MQ5TWDW6FUDW): session not found
+closed

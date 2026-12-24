@@ -1,0 +1,287 @@
+namespace looprail.askhuman
+
+const FORM_SCHEMA: str = r#"{
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "title": "Name", "description": "Your full name", "minLength": 1},
+        "age": {"type": "integer", "minimum": 0, "default": 30},
+        "ratio": {"type": "number", "exclusiveMaximum": 1},
+        "ok": {"type": "boolean"},
+        "color": {"type": "string", "enum": ["red", "blue"]},
+        "tags": {"type": "array", "items": {"type": "string", "enum": ["x", "y"]}, "uniqueItems": true},
+        "code": {"type": "string", "pattern": "^[A-Z]+$"}
+    },
+    "required": ["name", "age"]
+}"#
+
+fn abc() -> Vec<ChoiceOption> {
+    [ChoiceOption { id: "a", label: "Alpha", description: "the first" }, ChoiceOption { id: "b" }, ChoiceOption { id: "c" }]
+}
+
+fn obj(entries: Vec<(str, looprail.spec.schema.Value)>) -> looprail.spec.schema.Value {
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    for (k, v) in entries { m.insert(k.clone(), v.clone()) }
+    .Object(m)
+}
+
+struct CheckCase { name: str, req: Request, want: str }
+
+test "request check" {
+    let many: Vec<Attachment> = []
+    for _ in 0..MAX_ATTACHMENTS + 1 { many.push(Attachment {}) }
+    let cases: Vec<CheckCase> = [
+        CheckCase { name: "text", req: Request { prompt: "Why?" }, want: "" },
+        CheckCase { name: "text default", req: Request { prompt: "Why?", kind: KIND_TEXT, default: .Str("because") }, want: "" },
+        CheckCase { name: "text bad default", req: Request { prompt: "Why?", default: .Bool(true) }, want: "default does not fit" },
+        CheckCase { name: "unknown kind", req: Request { prompt: "Why?", kind: "essay" }, want: r#"kind "essay" is not one of"# },
+        CheckCase { name: "no prompt", req: Request { prompt: "  ", kind: KIND_CONFIRM }, want: "prompt is empty" },
+        CheckCase { name: "confirm", req: Request { prompt: "Go?", kind: KIND_CONFIRM, default: .Bool(true) }, want: "" },
+        CheckCase { name: "confirm bad default", req: Request { prompt: "Go?", kind: KIND_CONFIRM, default: .Str("maybe") }, want: "default does not fit" },
+        CheckCase { name: "confirm options", req: Request { prompt: "Go?", kind: KIND_CONFIRM, options: abc() }, want: "takes no options" },
+        CheckCase { name: "choice", req: Request { prompt: "Pick", kind: KIND_CHOICE, options: abc(), default: .Str("b") }, want: "" },
+        CheckCase { name: "choice no options", req: Request { prompt: "Pick", kind: KIND_CHOICE }, want: "needs options" },
+        CheckCase { name: "choice empty id", req: Request { prompt: "Pick", kind: KIND_CHOICE, options: [ChoiceOption { id: "a" }, ChoiceOption { id: "" }] }, want: "option 2 has no id" },
+        CheckCase { name: "choice repeated id", req: Request { prompt: "Pick", kind: KIND_CHOICE, options: [ChoiceOption { id: "a" }, ChoiceOption { id: "a" }] }, want: r#"option id "a" is repeated"# },
+        CheckCase { name: "choice bad default", req: Request { prompt: "Pick", kind: KIND_CHOICE, options: abc(), default: .Str("z") }, want: "default does not fit" },
+        CheckCase { name: "multi", req: Request { prompt: "Pick", kind: KIND_MULTI_CHOICE, options: abc(), default: .List([.Str("a"), .Str("c")]) }, want: "" },
+        CheckCase { name: "multi no options", req: Request { prompt: "Pick", kind: KIND_MULTI_CHOICE }, want: "needs options" },
+        CheckCase { name: "multi repeated default", req: Request { prompt: "Pick", kind: KIND_MULTI_CHOICE, options: abc(), default: .List([.Str("a"), .Str("a")]) }, want: "given twice" },
+        CheckCase { name: "form", req: Request { prompt: "Fill", kind: KIND_FORM, schema: FORM_SCHEMA, default: obj([("age", .Float(30.0)), ("color", .Str("red")), ("name", .Str("Ann"))]) }, want: "" },
+        CheckCase { name: "form partial default", req: Request { prompt: "Fill", kind: KIND_FORM, schema: FORM_SCHEMA, default: obj([("color", .Str("red"))]) }, want: r#"field "name": is required"# },
+        CheckCase { name: "form no schema", req: Request { prompt: "Fill", kind: KIND_FORM }, want: "needs a schema" },
+        CheckCase { name: "form bad schema", req: Request { prompt: "Fill", kind: KIND_FORM, schema: "{\"type\":\"object\",\"properties\":{\"a\":{\"$$ref\":\"#/x\"}}}" }, want: r#"keyword "$ref""# },
+        CheckCase { name: "form bad default", req: Request { prompt: "Fill", kind: KIND_FORM, schema: FORM_SCHEMA, default: obj([("color", .Str("green"))]) }, want: r#"field "color""# },
+        CheckCase { name: "schema on text", req: Request { prompt: "Why?", schema: FORM_SCHEMA }, want: "takes no schema" },
+        CheckCase { name: "attachment no path", req: Request { prompt: "See", attachments: [Attachment { label: "x" }] }, want: "attachment 1 has no path" },
+        CheckCase { name: "too many attachments", req: Request { prompt: "See", attachments: many }, want: "more than the" },
+    ]
+    for c in cases {
+        let got = try c.req.check()
+        if got is .Err(e) {
+            if c.want == "" || !e.text().contains(c.want) { let _ = dbg((c.name.clone(), e.text())) }
+            assert c.want != "" && e.text().contains(c.want)
+        } else {
+            assert c.want == ""
+        }
+    }
+}
+
+struct ValueCase {
+    name: str
+    req: Request
+    answer: Answer
+    want: looprail.spec.schema.Value = .Null
+    error: str = ""
+    field: str = ""
+}
+
+test "value of an answer" {
+    let text = Request { prompt: "Why?" }
+    let confirm = Request { prompt: "Go?", kind: KIND_CONFIRM }
+    let confirm_default = Request { prompt: "Go?", kind: KIND_CONFIRM, default: .Bool(false) }
+    let choice = Request { prompt: "Pick", kind: KIND_CHOICE, options: abc() }
+    let multi_choice = Request { prompt: "Pick", kind: KIND_MULTI_CHOICE, options: abc() }
+    let form = Request { prompt: "Fill", kind: KIND_FORM, schema: FORM_SCHEMA }
+    let form_default = Request { prompt: "Fill", kind: KIND_FORM, schema: FORM_SCHEMA, default: obj([("age", .Float(30.0)), ("name", .Str("Ann"))]) }
+    let text_default = Request { prompt: "Why?", default: .Str("because") }
+    let optional = Request { prompt: "Fill", kind: KIND_FORM, schema: r#"{"type":"object","properties":{"note":{"type":"string"}}}"# }
+    let cases: Vec<ValueCase> = [
+        ValueCase { name: "text", req: text.clone(), answer: Answer { text: "because" }, want: .Str("because") },
+        ValueCase { name: "text as action", req: text.clone(), answer: Answer { action: "because" }, want: .Str("because") },
+        ValueCase { name: "text empty", req: text.clone(), answer: Answer {}, error: "empty" },
+        ValueCase { name: "text not a string", req: text.clone(), answer: Answer { values: .Float(3.0) }, error: "is a string" },
+        ValueCase { name: "confirm values", req: confirm.clone(), answer: Answer { values: .Bool(true) }, want: .Bool(true) },
+        ValueCase { name: "confirm action yes", req: confirm.clone(), answer: Answer { action: "yes" }, want: .Bool(true) },
+        ValueCase { name: "confirm action no", req: confirm.clone(), answer: Answer { action: "no" }, want: .Bool(false) },
+        ValueCase { name: "confirm text yes", req: confirm.clone(), answer: Answer { text: "Yes" }, want: .Bool(true) },
+        ValueCase { name: "confirm text no", req: confirm.clone(), answer: Answer { text: "no" }, want: .Bool(false) },
+        ValueCase { name: "confirm bad", req: confirm.clone(), answer: Answer { text: "maybe" }, error: "not yes or no" },
+        ValueCase { name: "confirm default", req: confirm_default.clone(), answer: Answer {}, want: .Bool(false) },
+        ValueCase { name: "choice values", req: choice.clone(), answer: Answer { values: .Str("b") }, want: .Str("b") },
+        ValueCase { name: "choice action", req: choice.clone(), answer: Answer { action: "a" }, want: .Str("a") },
+        ValueCase { name: "choice text", req: choice.clone(), answer: Answer { text: " c " }, want: .Str("c") },
+        ValueCase { name: "choice bad", req: choice.clone(), answer: Answer { action: "z" }, error: r#""z" is not an option"# },
+        ValueCase { name: "multi values", req: multi_choice.clone(), answer: Answer { values: .List([.Str("c"), .Str("a")]) }, want: .List([.Str("c"), .Str("a")]) },
+        ValueCase { name: "multi text", req: multi_choice.clone(), answer: Answer { text: "a, b" }, want: .List([.Str("a"), .Str("b")]) },
+        ValueCase { name: "multi json text", req: multi_choice.clone(), answer: Answer { text: r#"["b"]"# }, want: .List([.Str("b")]) },
+        ValueCase { name: "multi action", req: multi_choice.clone(), answer: Answer { action: "c" }, want: .List([.Str("c")]) },
+        ValueCase { name: "multi none", req: multi_choice.clone(), answer: Answer { values: .List([]) }, want: .List([]) },
+        ValueCase { name: "multi repeated", req: multi_choice.clone(), answer: Answer { values: .List([.Str("a"), .Str("a")]) }, error: "given twice" },
+        ValueCase { name: "multi unknown", req: multi_choice.clone(), answer: Answer { text: "a,z" }, error: r#""z" is not an option"# },
+        ValueCase { name: "form values", req: form.clone(), answer: Answer { values: obj([("age", .Float(4.0)), ("name", .Str("Ann")), ("tags", .List([.Str("x")]))]) }, want: obj([("age", .Int(4)), ("name", .Str("Ann")), ("tags", .List([.Str("x")]))]) },
+        ValueCase { name: "form typed text", req: form.clone(), answer: Answer { values: obj([("age", .Str("4")), ("color", .Str("blue")), ("name", .Str("Ann")), ("ok", .Str("yes")), ("ratio", .Str("0.5")), ("tags", .Str("x, y"))]) }, want: obj([("age", .Int(4)), ("color", .Str("blue")), ("name", .Str("Ann")), ("ok", .Bool(true)), ("ratio", .Float(0.5)), ("tags", .List([.Str("x"), .Str("y")]))]) },
+        ValueCase { name: "form blank optional", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("name", .Str("Ann")), ("ratio", .Str(""))]) }, want: obj([("age", .Int(1)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form as text", req: form.clone(), answer: Answer { text: r#"{"name":"Ann","age":2}"# }, want: obj([("age", .Int(2)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form missing required", req: form.clone(), answer: Answer { values: obj([("name", .Str("Ann"))]) }, error: "is required", field: "age" },
+        ValueCase { name: "form below minimum", req: form.clone(), answer: Answer { values: obj([("age", .Float(-1.0)), ("name", .Str("Ann"))]) }, error: "-1 is below minimum 0", field: "age" },
+        ValueCase { name: "form not a number", req: form.clone(), answer: Answer { values: obj([("age", .Str("old")), ("name", .Str("Ann"))]) }, error: "not a whole number", field: "age" },
+        ValueCase { name: "form bad enum", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("color", .Str("green")), ("name", .Str("Ann"))]) }, error: r#""green" is not one of "red", "blue""#, field: "color" },
+        ValueCase { name: "form bad item", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("name", .Str("Ann")), ("tags", .List([.Str("z")]))]) }, error: r#""z" is not one of "x", "y""#, field: "tags" },
+        ValueCase { name: "form repeated item", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("name", .Str("Ann")), ("tags", .List([.Str("x"), .Str("x")]))]) }, error: "items 0 and 1 are equal", field: "tags" },
+        ValueCase { name: "form unknown field", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("name", .Str("Ann")), ("zip", .Str("1"))]) }, error: "not a field", field: "zip" },
+        ValueCase { name: "form not an object", req: form.clone(), answer: Answer { text: "hello" }, error: "JSON object" },
+        ValueCase { name: "form default", req: form_default.clone(), answer: Answer {}, want: obj([("age", .Int(30)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "text blank values", req: text.clone(), answer: Answer { values: .Str("") }, error: "empty" },
+        ValueCase { name: "text spaces values", req: text.clone(), answer: Answer { values: .Str("  ") }, error: "empty" },
+        ValueCase { name: "text blank values default", req: text_default.clone(), answer: Answer { values: .Str("") }, want: .Str("because") },
+        ValueCase { name: "text spaces values default", req: text_default.clone(), answer: Answer { values: .Str("  ") }, want: .Str("because") },
+        ValueCase { name: "confirm blank values default", req: confirm_default.clone(), answer: Answer { values: .Str(" ") }, want: .Bool(false) },
+        ValueCase { name: "choice blank values", req: choice.clone(), answer: Answer { values: .Str("") }, error: "empty" },
+        ValueCase { name: "form blank optional enum", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("color", .Str("")), ("name", .Str("Ann"))]) }, want: obj([("age", .Int(1)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form blank optional pattern", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("code", .Str(" ")), ("name", .Str("Ann"))]) }, want: obj([("age", .Int(1)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form blank optional of each type", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("name", .Str("Ann")), ("ok", .Str("")), ("ratio", .Str(" ")), ("tags", .Str("\n"))]) }, want: obj([("age", .Int(1)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form bad pattern", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("code", .Str("ab")), ("name", .Str("Ann"))]) }, error: "does not match pattern", field: "code" },
+        ValueCase { name: "form blank required string", req: form.clone(), answer: Answer { values: obj([("age", .Float(1.0)), ("name", .Str(""))]) }, error: "is required", field: "name" },
+        ValueCase { name: "form blank required integer", req: form.clone(), answer: Answer { values: obj([("age", .Str(" ")), ("name", .Str("Ann"))]) }, error: "is required", field: "age" },
+        ValueCase { name: "form empty object default", req: form_default.clone(), answer: Answer { values: obj([]) }, want: obj([("age", .Int(30)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form blank fields default", req: form_default.clone(), answer: Answer { values: obj([("color", .Str("")), ("name", .Str(" "))]) }, want: obj([("age", .Int(30)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form empty text default", req: form_default.clone(), answer: Answer { text: "{}" }, want: obj([("age", .Int(30)), ("name", .Str("Ann"))]) },
+        ValueCase { name: "form empty object required", req: form.clone(), answer: Answer { values: obj([]) }, error: "is required", field: "name" },
+        ValueCase { name: "form empty object optional", req: optional.clone(), answer: Answer { values: obj([]) }, want: obj([]) },
+        ValueCase { name: "form blank fields optional", req: optional.clone(), answer: Answer { values: obj([("note", .Str(""))]) }, want: obj([]) },
+    ]
+    for c in cases {
+        let got = try c.req.value(c.answer)
+        match got {
+            .Ok(v) => {
+                if c.error != "" || !equal(v, c.want) { let _ = dbg((c.name.clone(), json_text(v))) }
+                assert c.error == "" && equal(v, c.want)
+            }
+            .Err(e) => {
+                if c.error == "" || !e.text().contains(c.error) { let _ = dbg((c.name.clone(), e.text())) }
+                assert c.error != "" && e.text().contains(c.error)
+                if c.field != "" {
+                    assert e is .Field(_)
+                    if e is .Field(p) { assert p.field == c.field }
+                }
+            }
+        }
+    }
+}
+
+struct LegacyCase { req: Request, ask: Vec<str>, choices: Option<Vec<str>> }
+
+test "legacy view" {
+    let cases: Vec<LegacyCase> = [
+        LegacyCase { req: Request { prompt: "Why?" }, ask: ["Why?"], choices: .None },
+        LegacyCase { req: Request { prompt: "Go?", kind: KIND_CONFIRM }, ask: ["Go?"], choices: .Some(["yes", "no"]) },
+        LegacyCase { req: Request { prompt: "Pick", kind: KIND_CHOICE, options: abc() }, ask: ["Pick", "- `a`: Alpha (the first)", "- `c`"], choices: .Some(["a", "b", "c"]) },
+        LegacyCase { req: Request { prompt: "Pick", kind: KIND_MULTI_CHOICE, options: abc() }, ask: ["Pick", "separated by commas", "- `b`"], choices: .None },
+        LegacyCase { req: Request { prompt: "Fill", kind: KIND_FORM, schema: FORM_SCHEMA }, ask: ["Fill", "- `name` (string, required): Name", "- `color` (string, one of red, blue)"], choices: .None },
+    ]
+    for c in cases {
+        let (ask, choices) = c.req.legacy()
+        for want in c.ask { assert ask.contains(want) }
+        assert choices == c.choices
+    }
+}
+
+test "tool result" {
+    let cases: Vec<(ToolResult, str)> = [
+        (answered(.Bool(false), "", []), r#"{"status":"answered","value":false}"#),
+        (answered(.Str("x"), "see file", ["/r/q/a.txt"]), r#"{"status":"answered","value":"x","text":"see file","files":["/r/q/a.txt"]}"#),
+        (declined(), "{\"status\":\"declined\",\"guidance\":\"$GUIDANCE\"}"),
+        (cancelled(), "{\"status\":\"cancelled\",\"guidance\":\"$GUIDANCE\"}"),
+    ]
+    for (res, want) in cases {
+        assert encode_result(res)? == want
+        assert std.json.encode(res) == want
+        let back = decode_result(want)?
+        assert encode_result(back)? == want
+        assert std.json.encode(std.json.decode<ToolResult>(want)?) == want
+    }
+}
+
+// As with reflect.DeepEqual, an Int and a Float with the same digits differ.
+priv fn equal(a: looprail.spec.schema.Value, b: looprail.spec.schema.Value) -> bool {
+    let pending: Vec<(looprail.spec.schema.Value, looprail.spec.schema.Value)> = [(a.clone(), b.clone())]
+    while (try pending.pop()) is .Ok(pair) {
+        let (left, right) = pair
+        let same = match left {
+            .Null => right is .Null,
+            .Bool(x) => if right is .Bool(y) { x == y } else { false },
+            .Int(x) => if right is .Int(y) { x == y } else { false },
+            .Float(x) => if right is .Float(y) { x == y } else { false },
+            .Number(x) => if right is .Number(y) { x == y } else { false },
+            .Str(x) => if right is .Str(y) { x == y } else { false },
+            .List(x) => {
+                let .List(y) = right else { return false }
+                if x.len() != y.len() { return false }
+                for i in 0..x.len() { pending.push((x[i].clone(), y[i].clone())) }
+                true
+            }
+            .Object(x) => {
+                let .Object(y) = right else { return false }
+                if x.len() != y.len() { return false }
+                for k in x.keys_view() {
+                    let .Some(v) = y.lookup(k) else { return false }
+                    pending.push((x.get(k) ?? .Null, v))
+                }
+                true
+            }
+        }
+        if !same { return false }
+    }
+    true
+}
+
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/askhuman/request.blood") ?? false { "internal/askhuman" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.askhuman.") && !rest.starts_with("looprail.spec.schema.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only spec.schema from looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name != ".blood" && entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+test "question and answer JSON preserve empty values and deep objects" {
+    let raw = r#"{"Prompt":"<go>","kind":"choice","options":[{"ID":"x","selected":false},{"id":"y","group":"g","selected":true}],"default":false,"attachments":[{"path":"f","size":0},{"path":"g","size":7,"type":"t"}]}"#
+    let req = std.json.decode<Request>(raw)?
+    assert std.json.encode(req) == r#"{"prompt":"\u003cgo\u003e","kind":"choice","options":[{"id":"x"},{"id":"y","group":"g","selected":true}],"default":false,"attachments":[{"path":"f"},{"path":"g","size":7,"type":"t"}]}"#
+    let form = std.json.decode<Request>(r#"{"prompt":"p","schema":{ "z": 1e2, "a": "a b" }}"#)?
+    assert form.schema == r#"{ "z": 1e2, "a": "a b" }"#
+    assert std.json.encode(form) == r#"{"prompt":"p","schema":{"z":1e2,"a":"a b"}}"#
+    for v in ["false", "[]", "{}", "\"\""] {
+        let data = "{\"values\":$v}"
+        assert std.json.encode(std.json.decode<Answer>(data)?) == data
+    }
+    let open = std.text.repeat("[", 9999)
+    let close = std.text.repeat("]", 9999)
+    let deep = "{\"values\":${open}0$close}"
+    assert std.json.encode(std.json.decode<Answer>(deep)?) == deep
+    assert (try std.json.decode<Answer>("{\"values\":[${open}0$close]}")).is_err()
+}

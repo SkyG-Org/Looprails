@@ -1,0 +1,55 @@
+namespace looprail.gostd
+
+// Go's utf8.DecodeRune, and the rune quoting of Go's encoding/json errors.
+
+/// The scalar at b[at], how many bytes it takes, and whether they are
+/// UTF-8, as Go's utf8.DecodeRune reads them: a byte that starts no
+/// character is U+FFFD of one byte.
+@derive(Copy)
+pub struct Rune {
+    /// The scalar, or U+FFFD.
+    pub c: u32
+    /// How many bytes it takes.
+    pub len: u64
+    /// Whether the bytes are UTF-8.
+    pub ok: bool
+}
+
+/// The scalar at b[at] as Go's utf8.DecodeRune reads it. at is inside b.
+pub fn decode_rune(b: [u8], at: u64) -> Rune {
+    let step = try std.bytes.utf8_step(b, at)
+    let .Ok(n) = step else { return Rune { c: 0xFFFD, len: 1, ok: false } }
+    let lead = b[at].to_u32()
+    let c = if n == 1 { lead } else if n == 2 { lead & 0x1F } else if n == 3 { lead & 0x0F } else { lead & 0x07 }
+    for i in 1..n { c = c << 6 | (b[at + i].to_u32() & 0x3F) }
+    Rune { c, len: n, ok: true }
+}
+
+/// The first character of b in single quotes, as encoding/json's QuoteRune
+/// writes it: a byte that starts no character as '\xhh', where Go's
+/// strconv.QuoteRune would write U+FFFD, and any other as QuoteRune does.
+/// b is not empty.
+pub fn quote_first_rune(b: [u8]) -> str {
+    let r = decode_rune(b, 0)
+    if r.ok { return quote_rune(r.c) }
+    let out = "'\\x"
+    std.text.push_hex_u64(mut out, b[0].to_u64(), 2)
+    out.push("'")
+    out
+}
+
+/// b as Go reads it into a string where it becomes text: each byte that
+/// starts no character, as utf8.DecodeRune finds them, a U+FFFD, as Go's
+/// range and its JSON encoder read them. std.text.from_utf8_lossy writes
+/// one for each broken sequence instead.
+pub fn go_text(b: [u8]) -> str {
+    if (try std.text.from_utf8_slice(b)) is .Ok(s) { return s.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < b.len() {
+        let r = decode_rune(b, at)
+        std.text.push_scalar(mut out, r.c)
+        at += r.len
+    }
+    out
+}

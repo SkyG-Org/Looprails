@@ -1,0 +1,699 @@
+namespace looprail.front.gen
+
+// What parse reads of a saved report, as Go's json.Unmarshal decodes it
+// into a Report: member by member, in order. A repeated member is decoded
+// into what the one before it left: a later object fills the struct an
+// earlier one made, a later list fills the items an earlier one made, and
+// a null leaves a string, a number, a bool or a time as it was, where it
+// makes a pointer or a list nil. A member of the wrong type anywhere, an
+// earlier one of a name too, fails the whole report, as Go's decoder fails
+// it. Each function decodes in place, as Go's does, so a repeated member
+// costs what it holds, and gives false when Go's decoder fails.
+
+/// Whether the member name key fills the field name, as Go's decoder
+/// matches a struct's fields: ASCII letters in either case, and ſ and the
+/// Kelvin sign for s and k, whose fold sets hold S and K, the runes Go's
+/// foldRune folds them to.
+fn go_name(key: str, name: str) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < key.len() {
+        if j >= name.len() {
+            return false
+        }
+        let d = std.text.decode_char(key, i)
+        let want = name.byte(j)
+        let got: u32 = d.c
+        if got >= 'A' && got <= 'Z' {
+            got += 32
+        } else if got == 0x17F {
+            got = 's'
+        } else if got == 0x212A {
+            got = 'k'
+        }
+        let low: u32 = if want >= 'A' && want <= 'Z' { want.to_u32() + 32 } else { want.to_u32() }
+        if got != low {
+            return false
+        }
+        i += d.len
+        j += 1
+    }
+    j == name.len()
+}
+
+/// The members of the JSON text raw in order, each its name and the text
+/// of its value: None when raw is neither an object nor null, an inner
+/// None for null.
+fn ordered_members(raw: str) -> Option<Option<Vec<(str, str)>>> {
+    let parsed = try std.json.Doc.parse_with(raw, json_options())
+    let .Ok(doc) = parsed else { return .None }
+    let root = doc.root()
+    if root.is_null() {
+        return .Some(.None)
+    }
+    if !root.is_object() {
+        return .None
+    }
+    let out: Vec<(str, str)> = []
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        out.push((f.key_str(), raw_text(f.value)))
+    }
+    .Some(.Some(out))
+}
+
+/// Decodes the member v of a string field into dst.
+fn str_into(mut dst: str, v: str) -> bool {
+    match scalar_of(.Some(v.clone())) {
+        .Text { s } => {
+            dst = s
+            true
+        },
+        .Null => true,
+        _ => false,
+    }
+}
+
+/// Decodes the member v of an int field into dst.
+fn int_into(mut dst: i64, v: str) -> bool {
+    if v == "null" {
+        return true
+    }
+    let (n, ok) = int_of(.Some(v.clone()))
+    if ok {
+        dst = n
+    }
+    ok
+}
+
+/// Decodes the member v of a uint64 field into dst.
+fn u64_into(mut dst: u64, v: str) -> bool {
+    if v == "null" {
+        return true
+    }
+    let (n, ok) = u64_of(.Some(v.clone()))
+    if ok {
+        dst = n
+    }
+    ok
+}
+
+/// Decodes the member v of a bool field into dst.
+fn bool_into(mut dst: bool, v: str) -> bool {
+    match scalar_of(.Some(v.clone())) {
+        .Truth { b } => {
+            dst = b
+            true
+        },
+        .Null => true,
+        _ => false,
+    }
+}
+
+/// Decodes the member v of a time.Time field into dst, kept as its text,
+/// zero for Go's zero time: null leaves it, and a text Go's strict RFC 3339
+/// reader refuses fails, as one std cannot read does.
+fn time_into(mut dst: str, v: str, zero: str) -> bool {
+    if v == "null" {
+        return true
+    }
+    let .Some(t) = time_text(v, zero) else { return false }
+    dst = t
+    true
+}
+
+/// The time the JSON text v holds, zero for Go's zero time, None when Go's
+/// reader or std refuses it.
+fn time_text(v: str, zero: str) -> Option<str> {
+    let (s, ok) = str_of(.Some(v.clone()))
+    if !ok {
+        return .None
+    }
+    if s == ZERO_TIME {
+        return .Some(zero.clone())
+    }
+    // Go's reader takes T and Z in upper case only, where std takes either.
+    if s.contains("t") || s.contains("z") || looprail.front.model.time_of(s).is_none() {
+        return .None
+    }
+    .Some(s)
+}
+
+/// The items of the list member v: None when it is neither a list nor
+/// null, an inner None for null.
+fn list_members(v: str) -> Option<Option<Vec<str>>> {
+    let (items, ok) = items_of(.Some(v.clone()))
+    if !ok {
+        return .None
+    }
+    .Some(items)
+}
+
+/// Decodes the member v of a []string field into dst: null makes it nil,
+/// and each item fills the item before it, a null item leaving it.
+fn strs_into(mut dst: Vec<str>, v: str) -> bool {
+    let .Some(items) = list_members(v) else { return false }
+    let .Some(texts) = items else {
+        dst = []
+        return true
+    }
+    for i in 0..texts.len() {
+        if i < dst.len() {
+            let was = try dst.replace(i, "")
+            let s = was.ok() ?? ""
+            let good = str_into(mut s, texts[i])
+            if (try dst.replace(i, move s)).is_err() {
+                return false
+            }
+            if !good {
+                return false
+            }
+        } else {
+            let s = ""
+            if !str_into(mut s, texts[i]) {
+                return false
+            }
+            dst.push(s)
+        }
+    }
+    dst.truncate(texts.len())
+    true
+}
+
+/// Decodes the member v of a *Group field into dst.
+fn group_into(mut dst: Option<Group>, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else {
+        dst = .None
+        return true
+    }
+    let g = std.mem.take(mut dst) ?? Group {}
+    for (k, x) in list {
+        let ok = if go_name(k, "of") { str_into(mut g.of, x) } else if go_name(k, "noun") { str_into(mut g.noun, x) } else if go_name(k, "label") { str_into(mut g.label, x) } else { true }
+        if !ok {
+            return false
+        }
+    }
+    dst = .Some(g)
+    true
+}
+
+/// Decodes the member v of a *Show field into dst.
+fn show_into(mut dst: Option<Show>, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else {
+        dst = .None
+        return true
+    }
+    let sh = std.mem.take(mut dst) ?? Show {}
+    for (k, x) in list {
+        let ok = if go_name(k, "last") {
+            bool_into(mut sh.last, x)
+        } else if go_name(k, "round") {
+            bool_into(mut sh.round, x)
+        } else if go_name(k, "value") {
+            str_into(mut sh.value, x)
+        } else if go_name(k, "label") {
+            str_into(mut sh.label, x)
+        } else {
+            true
+        }
+        if !ok {
+            return false
+        }
+    }
+    dst = .Some(sh)
+    true
+}
+
+/// Decodes the item v of a []Place into p, a null item leaving it.
+fn place_into(mut p: Place, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else { return true }
+    for (k, x) in list {
+        let ok = if go_name(k, "label") {
+            str_into(mut p.label, x)
+        } else if go_name(k, "icon") {
+            str_into(mut p.icon, x)
+        } else if go_name(k, "refs") {
+            strs_into(mut p.refs, x)
+        } else if go_name(k, "show") {
+            show_into(mut p.show, x)
+        } else {
+            true
+        }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Decodes the member v of a []Place field into dst.
+fn places_into(mut dst: Vec<Place>, v: str) -> bool {
+    let .Some(items) = list_members(v) else { return false }
+    let .Some(texts) = items else {
+        dst = []
+        return true
+    }
+    for i in 0..texts.len() {
+        if i < dst.len() {
+            let was = try dst.replace(i, Place {})
+            let p = was.ok() ?? Place {}
+            let good = place_into(mut p, texts[i])
+            if (try dst.replace(i, move p)).is_err() {
+                return false
+            }
+            if !good {
+                return false
+            }
+        } else {
+            let p = Place {}
+            if !place_into(mut p, texts[i]) {
+                return false
+            }
+            dst.push(p)
+        }
+    }
+    dst.truncate(texts.len())
+    true
+}
+
+/// Decodes the object or null v into the Focus f: a null leaves it.
+fn focus_fill(mut f: Focus, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else { return true }
+    for (k, x) in list {
+        let ok = if go_name(k, "each") {
+            places_into(mut f.each, x)
+        } else if go_name(k, "places") {
+            places_into(mut f.places, x)
+        } else if go_name(k, "lanes") {
+            group_into(mut f.lanes, x)
+        } else if go_name(k, "pieces") {
+            group_into(mut f.pieces, x)
+        } else if go_name(k, "shape") {
+            str_into(mut f.shape, x)
+        } else if go_name(k, "why") {
+            str_into(mut f.why, x)
+        } else if go_name(k, "ref") {
+            str_into(mut f.ref, x)
+        } else if go_name(k, "value") {
+            str_into(mut f.value, x)
+        } else if go_name(k, "label") {
+            str_into(mut f.label, x)
+        } else if go_name(k, "of") {
+            str_into(mut f.of, x)
+        } else if go_name(k, "noun") {
+            str_into(mut f.noun, x)
+        } else if go_name(k, "work") {
+            str_into(mut f.work, x)
+        } else if go_name(k, "judge") {
+            str_into(mut f.judge, x)
+        } else if go_name(k, "pass") {
+            str_into(mut f.pass, x)
+        } else if go_name(k, "fail") {
+            str_into(mut f.r#fail, x)
+        } else if go_name(k, "frame") {
+            str_into(mut f.frame, x)
+        } else {
+            true
+        }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Decodes the member v of a *Focus field into dst.
+fn focus_into(mut dst: Option<Focus>, v: str) -> bool {
+    if v == "null" {
+        dst = .None
+        return true
+    }
+    let f = std.mem.take(mut dst) ?? Focus {}
+    let ok = focus_fill(mut f, v)
+    dst = .Some(f)
+    ok
+}
+
+/// Decodes the member v of a []Focus field into dst.
+fn focuses_into(mut dst: Vec<Focus>, v: str) -> bool {
+    let .Some(items) = list_members(v) else { return false }
+    let .Some(texts) = items else {
+        dst = []
+        return true
+    }
+    for i in 0..texts.len() {
+        if i < dst.len() {
+            let was = try dst.replace(i, Focus {})
+            let f = was.ok() ?? Focus {}
+            let good = focus_fill(mut f, texts[i])
+            if (try dst.replace(i, move f)).is_err() {
+                return false
+            }
+            if !good {
+                return false
+            }
+        } else {
+            let f = Focus {}
+            if !focus_fill(mut f, texts[i]) {
+                return false
+            }
+            dst.push(f)
+        }
+    }
+    dst.truncate(texts.len())
+    true
+}
+
+/// Decodes the member v of a *Pin field into dst.
+fn pin_into(mut dst: Option<Pin>, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else {
+        dst = .None
+        return true
+    }
+    let p = std.mem.take(mut dst) ?? Pin {}
+    for (k, x) in list {
+        let ok = if go_name(k, "ref") { str_into(mut p.ref, x) } else if go_name(k, "seq") { u64_into(mut p.seq, x) } else if go_name(k, "because") { str_into(mut p.because, x) } else { true }
+        if !ok {
+            return false
+        }
+    }
+    dst = .Some(p)
+    true
+}
+
+/// Decodes the member v of an *Agent field into dst.
+fn agent_into(mut dst: Option<Agent>, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else {
+        dst = .None
+        return true
+    }
+    let a = std.mem.take(mut dst) ?? Agent {}
+    for (k, x) in list {
+        let ok = if go_name(k, "ref") {
+            str_into(mut a.ref, x)
+        } else if go_name(k, "as") {
+            str_into(mut a.r#as, x)
+        } else if go_name(k, "doing") {
+            str_into(mut a.doing, x)
+        } else if go_name(k, "next") {
+            str_into(mut a.next, x)
+        } else if go_name(k, "pin") {
+            pin_into(mut a.pin, x)
+        } else if go_name(k, "quiet_ok") {
+            str_into(mut a.quiet_ok, x)
+        } else if go_name(k, "plan") {
+            strs_into(mut a.parts, x)
+        } else if go_name(k, "at") {
+            int_into(mut a.at, x)
+        } else {
+            true
+        }
+        if !ok {
+            return false
+        }
+    }
+    dst = .Some(a)
+    true
+}
+
+/// Decodes the item v of a []Note into n, a null item leaving it.
+fn note_into(mut n: Note, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else { return true }
+    for (k, x) in list {
+        let ok = if go_name(k, "ref") {
+            str_into(mut n.ref, x)
+        } else if go_name(k, "crux") {
+            str_into(mut n.crux, x)
+        } else if go_name(k, "lean") {
+            str_into(mut n.lean, x)
+        } else if go_name(k, "sure") {
+            str_into(mut n.sure, x)
+        } else if go_name(k, "why") {
+            str_into(mut n.why, x)
+        } else {
+            true
+        }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Decodes the member v of a []Note field into dst.
+fn notes_into(mut dst: Vec<Note>, v: str) -> bool {
+    let .Some(items) = list_members(v) else { return false }
+    let .Some(texts) = items else {
+        dst = []
+        return true
+    }
+    for i in 0..texts.len() {
+        if i < dst.len() {
+            let was = try dst.replace(i, Note {})
+            let n = was.ok() ?? Note {}
+            let good = note_into(mut n, texts[i])
+            if (try dst.replace(i, move n)).is_err() {
+                return false
+            }
+            if !good {
+                return false
+            }
+        } else {
+            let n = Note {}
+            if !note_into(mut n, texts[i]) {
+                return false
+            }
+            dst.push(n)
+        }
+    }
+    dst.truncate(texts.len())
+    true
+}
+
+/// Decodes the item v of a []Said into s, a null item leaving it.
+fn said_into(mut s: Said, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else { return true }
+    for (k, x) in list {
+        let ok = if go_name(k, "now") { str_into(mut s.now, x) } else if go_name(k, "at") { time_into(mut s.at, x, ZERO_TIME) } else { true }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Decodes the member v of a []Said field into dst.
+fn saids_into(mut dst: Vec<Said>, v: str) -> bool {
+    let .Some(items) = list_members(v) else { return false }
+    let .Some(texts) = items else {
+        dst = []
+        return true
+    }
+    for i in 0..texts.len() {
+        if i < dst.len() {
+            let was = try dst.replace(i, Said {})
+            let s = was.ok() ?? Said {}
+            let good = said_into(mut s, texts[i])
+            if (try dst.replace(i, move s)).is_err() {
+                return false
+            }
+            if !good {
+                return false
+            }
+        } else {
+            let s = Said {}
+            if !said_into(mut s, texts[i]) {
+                return false
+            }
+            dst.push(s)
+        }
+    }
+    dst.truncate(texts.len())
+    true
+}
+
+/// The report of version 3 raw, as Go's json.Unmarshal decodes it into a
+/// Report, None when Go's fails.
+fn read_report(raw: str) -> Option<Report> {
+    let .Some(ms) = ordered_members(raw) else { return .None }
+    let r = Report {}
+    for (k, x) in ms ?? [] {
+        let ok = if go_name(k, "v") {
+            int_into(mut r.v, x)
+        } else if go_name(k, "matters") {
+            str_into(mut r.matters, x)
+        } else if go_name(k, "now") {
+            str_into(mut r.now, x)
+        } else if go_name(k, "because") {
+            str_into(mut r.because, x)
+        } else if go_name(k, "focus") {
+            focus_into(mut r.focus, x)
+        } else if go_name(k, "agent") {
+            agent_into(mut r.agent, x)
+        } else if go_name(k, "attention") {
+            notes_into(mut r.attention, x)
+        } else if go_name(k, "more") {
+            strs_into(mut r.more, x)
+        } else if go_name(k, "posted") {
+            time_into(mut r.posted, x, "")
+        } else if go_name(k, "notes") {
+            int_into(mut r.notes, x)
+        } else if go_name(k, "drawn") {
+            time_into(mut r.drawn, x, "")
+        } else if go_name(k, "said") {
+            str_into(mut r.said, x)
+        } else if go_name(k, "earlier") {
+            saids_into(mut r.earlier, x)
+        } else if go_name(k, "shelf") {
+            focuses_into(mut r.shelf, x)
+        } else {
+            true
+        }
+        if !ok {
+            return .None
+        }
+    }
+    .Some(r)
+}
+
+/// One mark of a report of version 2: Go's struct of the untagged fields
+/// Ref, Tag and Why.
+struct Mark {
+    ref: str = ""
+    tag: str = ""
+    why: str = ""
+}
+
+/// Decodes the item v of a list of marks into m, a null item leaving it.
+fn mark_into(mut m: Mark, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else { return true }
+    for (k, x) in list {
+        let ok = if go_name(k, "ref") { str_into(mut m.ref, x) } else if go_name(k, "tag") { str_into(mut m.tag, x) } else if go_name(k, "why") { str_into(mut m.why, x) } else { true }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Decodes the member v of a list of marks into dst.
+fn marks_into(mut dst: Vec<Mark>, v: str) -> bool {
+    let .Some(items) = list_members(v) else { return false }
+    let .Some(texts) = items else {
+        dst = []
+        return true
+    }
+    for i in 0..texts.len() {
+        if i < dst.len() {
+            let was = try dst.replace(i, Mark {})
+            let m = was.ok() ?? Mark {}
+            let good = mark_into(mut m, texts[i])
+            if (try dst.replace(i, move m)).is_err() {
+                return false
+            }
+            if !good {
+                return false
+            }
+        } else {
+            let m = Mark {}
+            if !mark_into(mut m, texts[i]) {
+                return false
+            }
+            dst.push(m)
+        }
+    }
+    dst.truncate(texts.len())
+    true
+}
+
+/// Decodes the member v of the *Scene field of a report of version 2 into
+/// dst.
+fn scene_into(mut dst: Option<Scene>, v: str) -> bool {
+    let .Some(ms) = ordered_members(v) else { return false }
+    let .Some(list) = ms else {
+        dst = .None
+        return true
+    }
+    let s = std.mem.take(mut dst) ?? Scene {}
+    for (k, x) in list {
+        let ok = if go_name(k, "frame") {
+            str_into(mut s.frame, x)
+        } else if go_name(k, "lanes") {
+            group_into(mut s.lanes, x)
+        } else if go_name(k, "pieces") {
+            group_into(mut s.pieces, x)
+        } else if go_name(k, "places") {
+            places_into(mut s.places, x)
+        } else {
+            true
+        }
+        if !ok {
+            return false
+        }
+    }
+    dst = .Some(s)
+    true
+}
+
+/// A report of version 1 or 2, v, as parse reads it.
+fn read_old(raw: str, v: i64) -> Option<Report> {
+    let .Some(ms) = ordered_members(raw) else { return .None }
+    let title = ""
+    let why = ""
+    let posted = ""
+    let drawn = ""
+    let scene: Option<Scene> = .None
+    let marks: Vec<Mark> = []
+    for (k, x) in ms ?? [] {
+        let ok = if go_name(k, "title") {
+            str_into(mut title, x)
+        } else if go_name(k, "why") {
+            str_into(mut why, x)
+        } else if go_name(k, "scene") {
+            scene_into(mut scene, x)
+        } else if go_name(k, "posted") {
+            time_into(mut posted, x, "")
+        } else if go_name(k, "drawn") {
+            time_into(mut drawn, x, "")
+        } else if go_name(k, "marks") {
+            marks_into(mut marks, x)
+        } else {
+            true
+        }
+        if !ok {
+            return .None
+        }
+    }
+    let r = Report { v: VERSION, now: title, because: why, posted, drawn }
+    if v == 2 {
+        if scene is .Some(s) {
+            r.focus = .Some(Focus { shape: SHAPE_SCENE, frame: s.frame.clone(), lanes: s.lanes.clone(), pieces: s.pieces.clone(), places: s.places.clone() })
+        }
+    }
+    for mk in marks {
+        if mk.tag == "do" && mk.ref.starts_with(REF_REQUEST) && r.note_on(mk.ref).is_none() {
+            r.attention.push(Note { ref: mk.ref.clone(), crux: mk.why.clone() })
+        }
+    }
+    .Some(r)
+}
+
+/// A focus as Go's decoder reads it: None when it fails, an inner None for
+/// absent or null.
+fn read_focus(raw: Option<str>) -> Option<Option<Focus>> {
+    let .Some(v) = raw else { return .Some(.None) }
+    let f: Option<Focus> = .None
+    if !focus_into(mut f, v) {
+        return .None
+    }
+    .Some(f)
+}

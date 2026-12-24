@@ -1,0 +1,457 @@
+namespace looprail.docgen.specdoc
+
+// The tests of check.blood, ported from Go's spec_test.go: the examples do
+// what they say, every rule has one, and every since is checked.
+//
+// A script step on a builtin runtime is checked by the service
+// looprail.scriptworker.Check. GoAnswers answers it with what Go's
+// checkStarlark and checkJQ gave for each script the examples hold, as a
+// throwaway Go test recorded them, so the tests hold what the loader makes
+// of each answer. The worker's own tests hold its answers to Go's.
+
+/// Go's checkStarlark and checkJQ of each script the examples check: the
+/// runtime, the name, the text and the problems.
+fn go_script_answers() -> Vec<(str, str, str, Vec<str>)> {
+    [
+        ("starlark", "script", "def main(input):\n    return {\"total\": len(input[\"issues\"])}\n", []),
+        ("jq", "script", "{ titles: [.issues[] | select(.state == \"open\") | .title] }", []),
+        ("jq", "script", ".sizes | all(. <= 1000)", []),
+        ("starlark", "script", "def main(input):\n    for issue in input[\"issues\"]:\n        if \"blocker\" in issue.get(\"labels\", []):\n            return False\n    return True\n", []),
+        ("starlark", "script", "def main(input)\n    return 1\n", ["line 2, column 1: got newline, want ':'"]),
+        ("starlark", "count.star", "def count(input):\n    return 1\n", ["script must define def main(input) at top level"]),
+        ("jq", "script", ".issues | length)", ["line 1, column 17: unexpected token \")\""]),
+        ("starlark", "script", "def main(input):\n    return 1\n", []),
+        // worker_works' own script, which no example holds.
+        ("starlark", "probe", WORKER_PROBE, []),
+    ]
+}
+
+/// looprail.scriptworker.Check, answered as Go's checks answer. A script
+/// the table lacks gets a problem that says so, so its example fails.
+layer GoAnswers: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        for a in go_script_answers() {
+            if a.0 == runtime && a.1 == name && a.2 == text {
+                return a.3.clone()
+            }
+        }
+        ["no Go answer for $runtime ${looprail.gostd.quote(name)} ${looprail.gostd.quote(text)}"]
+    }
+}
+
+/// The text of a failure f of a check, or "" when it passed.
+fn failed_text(r: Result<(), Failed>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text.clone(),
+    }
+}
+
+/// check_examples of exs, failing the test with check_examples' own text,
+/// which a bare ? would not show.
+fn checked_or_fail(exs: Vec<Example>) -> Map<str, str> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check, std.test.Asserts } {
+    let r = try check_examples(exs)
+    match r {
+        .Ok(m) => m,
+        .Err(e) => {
+            std.test.fail_msg(e.text)
+            Map.new()
+        },
+    }
+}
+
+// Every example does what it says, as the generator checks it before it
+// writes a page, and example_errors, which serves the pages, gives the
+// errors check_examples gives.
+@timeout(secs: 900)
+test "every example does what it says" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let exs = examples()
+            let checked = try checked_examples(exs)
+            let got = match checked {
+                .Ok(m) => m,
+                .Err(e) => {
+                    std.test.fail_msg(e.text)
+                    return
+                },
+            }
+            let invalid: u64 = 0
+            for e in exs {
+                if !e.valid() {
+                    invalid += 1
+                }
+            }
+            assert got.len() == invalid
+            let served = example_errors(exs)
+            assert served.len() == got.len()
+            for e in exs {
+                if !e.valid() {
+                    std.test.assert_eq(e.name, served.lookup(e.name) ?? "", got.lookup(e.name) ?? "")
+                }
+            }
+        }
+    }
+}
+
+// The examples are Go's in its order: their count, the names of the first
+// and last of each list, and how many fail and how many the schema refuses.
+test "the examples are Go's" {
+    let exs = examples()
+    assert exs.len() == 347
+    assert exs[71].name == "file-read"
+    assert exs[exs.len() - 1].name == "tmpdir-share-type"
+    let invalid: u64 = 0
+    let rejects: u64 = 0
+    let missing: u64 = 0
+    for e in exs {
+        if !e.valid() {
+            invalid += 1
+        }
+        if e.schema_rejects {
+            rejects += 1
+        }
+        if e.missing != "" {
+            missing += 1
+        }
+    }
+    assert invalid == 290
+    assert rejects == 148
+    assert missing == 1
+}
+
+// check_examples fails on an example that does not do what it says, and
+// shows an error relative to the example's folder: Go's
+// TestExamplesMustDoWhatTheySay.
+@timeout(secs: 300)
+test "examples must do what they say" {
+    let good = Example { name: "good", toml: "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n" }
+    let broken = good.clone()
+    broken.name = "broken"
+    broken.toml = good.toml.replace("run = [\"true\"]", "run = []")
+    let twice = broken.clone()
+    twice.name = "twice"
+    twice.toml = broken.toml.replace("kind = \"shell\"", "kind = \"shell\"\nneeds = [\"nope\"]")
+    twice.err = "is empty"
+    twice.rule = "run-empty"
+    let cases: Vec<(Example, str)> = [
+        (broken.clone(), "example broken should load, but fails:\nstep.a.run: is empty"),
+        (Example { name: "loads", toml: good.toml.clone(), err: "unknown field" }, "example loads should fail with \"unknown field\", but loads"),
+        (Example { name: "other", toml: broken.toml.clone(), err: "unknown field" }, "example other should fail with \"unknown field\", but fails with:"),
+        (Example { name: "valid-rule", toml: good.toml.clone(), rule: "run-empty" }, "example valid-rule loads, so it breaks no rule"),
+        (Example { name: "wrong-rule", toml: broken.toml.clone(), err: "is empty", rule: "kind" }, "example wrong-rule should break only the rule \"kind\", but breaks [\"run-empty\"]"),
+        (twice, "example twice should break only the rule \"run-empty\", but breaks [\"run-empty\" \"no-such-step\"]"),
+    ]
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            for tt in cases {
+                let r = try check_examples([good.clone(), tt.0.clone()])
+                let text = match r {
+                    .Ok(_) => "",
+                    .Err(e) => e.text.clone(),
+                }
+                std.test.assert_msg(text.contains(tt.1), "${tt.0.name}: want ${looprail.gostd.quote(tt.1)}, got ${looprail.gostd.quote(text)}")
+            }
+            let brief = Example {
+                name: "brief",
+                toml: "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nagent = { name = \"a\" }\nbrief = \"b/brief.md\"\n\n[agents.a]\nlifetime = \"step\"\n\n[[agents.a.llm]]\nprovider = \"claude\"\n",
+                files: [("b/brief.md", "{{ inputs.nope }}")],
+                err: "no input",
+                rule: "no-such-input",
+            }
+            let got = checked_or_fail([good.clone(), brief])
+            std.test.assert_eq("the brief's error", got.lookup("brief") ?? "", "step.a.brief: {{ inputs.nope }}: no input is named \"nope\"")
+        }
+    }
+}
+
+// Every rule has an example, or a reason in no_example, and every example
+// names a rule: Go's TestEveryRuleNeedsAnExample.
+test "every rule needs an example" {
+    let exs = examples()
+    let ruled = try rule_examples(exs)
+    let by = match ruled {
+        .Ok(m) => m,
+        .Err(e) => {
+            std.test.fail_msg(e.text)
+            return
+        },
+    }
+    assert by.lookup("needs-cycle").is_some()
+    let without: Vec<Example> = []
+    for e in exs {
+        if e.rule != "needs-cycle" {
+            without.push(e.clone())
+        }
+    }
+    let unknown = exs.clone()
+    unknown.push(Example { name: "made-up", err: "x", rule: "made-up" })
+    let exempt = exs.clone()
+    exempt.push(Example { name: "path", err: "x", rule: "looprail-path" })
+    let cases: Vec<(str, Vec<Example>, str)> = [
+        ("a rule with no example", without, "the rule needs-cycle has no example; add an invalid example with Rule: \"needs-cycle\""),
+        ("an unknown rule", unknown, "example made-up names the rule \"made-up\", which does not exist"),
+        ("an exempt rule with an example", exempt, "the rule looprail-path has an example, so remove it from noExample"),
+    ]
+    for tt in cases {
+        let r = try rule_examples(tt.1)
+        let text = match r {
+            .Ok(_) => "",
+            .Err(e) => e.text.clone(),
+        }
+        std.test.assert_msg(text.contains(tt.2), "${tt.0}: want ${looprail.gostd.quote(tt.2)}, got ${looprail.gostd.quote(text)}")
+    }
+}
+
+/// The places fields() describes, sorted, as Go's test passes
+/// slices.Sorted(maps.Keys(fields)).
+fn described_places() -> Vec<str> {
+    let out: Vec<str> = []
+    for k in fields().keys_view() {
+        out.push(k.clone())
+    }
+    out.sort()
+    out
+}
+
+/// looprail.spec.since_table() with one entry set or removed.
+fn since_edited(place: str, set: Option<looprail.spec.Since>) -> Map<str, looprail.spec.Since> {
+    let table = looprail.spec.since_table()
+    let _ = table.shift_remove(place)
+    if set is .Some(s) {
+        table.insert(place.clone(), s.clone())
+    }
+    table
+}
+
+// The since table passes, and each fault of it fails with Go's text: Go's
+// TestEverySinceIsChecked. A since changed to another version fails too,
+// as its LRP was implemented in the one the table had.
+test "every since is checked" {
+    let set = looprail.lrp.embedded()?
+    let places = described_places()
+    let passed = failed_text(try check_since(looprail.spec.since_table(), places, set))
+    std.test.assert_msg(passed == "", passed)
+    let cases: Vec<(str, Map<str, looprail.spec.Since>, str)> = [
+        ("a field with none", since_edited("agent.name", .None), "the field agent.name has no since; add \"agent.name\" to SinceTable"),
+        ("a kind with none", since_edited(looprail.spec.kind_place("mcp"), .None), "the kind mcp has no since; add \"kind:mcp\""),
+        ("no such place", since_edited("step.owner", .Some(looprail.spec.Since { version: "0.1.0", lrp: 1 })), "SinceTable in spec/since.go has step.owner, which is no field or kind"),
+        ("no such LRP", since_edited("step.when", .Some(looprail.spec.Since { version: "0.1.0", lrp: 999 })), "the since of step.when names LRP-0999, which does not exist"),
+        ("a bad version", since_edited("step.when", .Some(looprail.spec.Since { version: "0.1", lrp: 1 })), "the since of step.when: \"0.1\" is not MAJOR.MINOR.PATCH"),
+        ("above spec.Version", since_edited("step.when", .Some(looprail.spec.Since { version: ex_next_minor(), lrp: 1 })), "spec.Version is ${looprail.spec.VERSION}, lower than ${ex_next_minor()}, the since of step.when; raise it"),
+        ("another version", since_edited("step.when", .Some(looprail.spec.Since { version: "0.2.0", lrp: 19 })), "the since of step.when is 0.2.0, but LRP-0019 was implemented in 0.1.0"),
+    ]
+    for tt in cases {
+        let got = failed_text(try check_since(tt.1, places, set))
+        std.test.assert_msg(got.contains(tt.2), "${tt.0}: want ${looprail.gostd.quote(tt.2)}, got ${looprail.gostd.quote(got)}")
+    }
+}
+
+/// The folder of looprail/lrp, from the workspace's folder or the package's.
+fn lrp_source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("../looprail/lrp/proposals") ?? false { "../looprail/lrp" } else { "../../../../looprail/lrp" }
+}
+
+/// Loads files, as Go's tests load a fstest.MapFS: they are the base of a
+/// looprail.packfs.FS whose pack holds nothing.
+fn load_lrp_files(files: Map<str, str>) -> looprail.lrp.Set fails { looprail.lrp.Failed } {
+    let base: Map<str, Vec<u8>> = Map.new()
+    for name in files.keys() {
+        base.insert(name.clone(), std.bytes.of_str(files.lookup(name) ?? ""))
+    }
+    let fs = looprail.packfs.over(move base, std.compress.gzip.compress_level([], 9))
+    defer looprail.packfs.close(move fs)
+    looprail.lrp.load(fs)?
+}
+
+// A since that names a draft LRP fails: Go's
+// TestASinceNeedsAnImplementedOrAcceptedLRP.
+test "a since needs an implemented or accepted LRP" {
+    let files = Map.new<str, str>()
+    files.insert("proposals/0001-spec-versioning.md", "---\nlrp: 1\ntitle: T\nauthor: A\nstatus: draft\ntype: feature\n---\n")
+    let set = load_lrp_files(files)?
+    let want = "the since of metadata.name names LRP-0001, which is draft; name an implemented or accepted LRP"
+    let got = failed_text(try check_since(looprail.spec.since_table(), described_places(), set))
+    std.test.assert_msg(got.contains(want), "want ${looprail.gostd.quote(want)}, got ${looprail.gostd.quote(got)}")
+}
+
+// A breaking proposal with no migration guide fails the LRPs' check, which
+// the generator runs first, and with its guide the guide is a page: Go's
+// TestABreakingProposalNeedsItsGuide, on the LRPs of looprail/lrp. As Go's
+// test does, it builds every page, and holds the check, the guide's record
+// page and the guide's page among the pages.
+@timeout(secs: 900)
+test "a breaking proposal needs its guide" {
+    provide { std.sys.Host } {
+        let dir = lrp_source_dir()
+        let files = Map.new<str, str>()
+        for sub in ["proposals", "migrations"] {
+            for entry in std.sys.Fs.list("$dir/$sub")? {
+                if entry.name.ends_with(".md") {
+                    files.insert("$sub/${entry.name}", std.sys.Fs.read_text("$dir/$sub/${entry.name}")?)
+                }
+            }
+        }
+        // The made-up proposal takes the number after the highest real
+        // one, so a new real LRP never collides with it.
+        let real = load_lrp_files(files)?
+        let n: i64 = 0
+        for p in real.proposals() {
+            if p.number + 1 > n {
+                n = p.number + 1
+            }
+        }
+        let file = "proposals/${proposal_number(n)}-a-break.md"
+        files.insert(file.clone(), "---\nlrp: $n\ntitle: A break\nauthor: A. Writer\nstatus: draft\ntype: breaking\nsince:\nsupersedes:\nmigration: 9.0.0\n---\n\n## Motivation\n\nBecause.\n")
+        let set = load_lrp_files(files)?
+        let want = "${looprail.lrp.id(n)} ($file) is breaking, and its migration guide migrations/9.0.0.md does not exist"
+        let checked = try set.check()
+        let got = match checked {
+            .Ok(_) => "",
+            .Err(e) => e.text.clone(),
+        }
+        std.test.assert_msg(got.contains(want), "want ${looprail.gostd.quote(want)}, got ${looprail.gostd.quote(got)}")
+        files.insert("migrations/9.0.0.md", "---\nto: 9.0.0\nfrom: 0.5.0\nlrp: $n\n---\n\n## Steps\n\n1. `do-it` (automatic): do it.\n")
+        let with_guide = load_lrp_files(files)?
+        with_guide.check()?
+        let found = false
+        for d in record_defs(with_guide) {
+            if d.page.name == "migrations/9.0.0" {
+                found = d.page.path == "migrations/9.0.0.md" && d.body.contains("## Steps (to 9.0.0)")
+            }
+        }
+        std.test.assert_msg(found, "no guide page to 9.0.0")
+        // The pages check the LRPs first, and render the guide's page.
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let m = new_model()?
+            let templates = embedded_templates()?
+            let broken = pages_failure(try m.pages(templates, examples(), set, spec_tables()))
+            std.test.assert_msg(broken.contains(want), "want ${looprail.gostd.quote(want)}, got ${looprail.gostd.quote(broken)}")
+            let rendered = m.pages(templates, examples(), with_guide, spec_tables())?
+            let shown = false
+            for p in rendered {
+                if p.name == "migrations/9.0.0" {
+                    shown = p.path == "migrations/9.0.0.md" && p.text.contains("## Steps (to 9.0.0)")
+                }
+            }
+            std.test.assert_msg(shown, "no guide page to 9.0.0 in ${rendered.len()} pages")
+        }
+    }
+}
+
+// all_rules holds every rule Go's rules.go and spec/tmpl's rules.go
+// declare, read from their sources: Go's TestAllHoldsEveryPackagesRules.
+// A package whose rules all_rules did not register would have none listed.
+test "all holds every package's rules" {
+    let ids = Set.new<str>()
+    for r in all_rules() {
+        let _ = ids.insert(r.id.clone())
+    }
+    provide { std.sys.Host } {
+        let root = if std.sys.Fs.exists("../looprail/internal/spec/rules.go") ?? false { "../looprail/internal/spec" } else { "../../../../looprail/internal/spec" }
+        for file in ["$root/rules.go", "$root/tmpl/rules.go"] {
+            let src = std.sys.Fs.read_text(file)?
+            let found = find_all("rules\\.New\\(rules\\.\\w+, \"([^\"]+)\"", src)
+            std.test.assert_msg(!found.is_empty(), "$file declares no rules")
+            for m in found {
+                std.test.assert_msg(ids.contains(m.groups[0]), "all_rules() lacks ${m.groups[0]} from $file, so the spec would not list it; register its package in all_rules")
+            }
+        }
+    }
+}
+
+/// The rule ids the Blood loader's sources name: each RuleDef and tmpl Def
+/// literal, each schema RULE_ constant, and each rule: literal of a
+/// FieldError, read from every file of internal/spec and its packages but
+/// their tests.
+fn loader_rule_ids(root: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<(str, str)> = []
+    let patterns = [
+        "Def \\{ group: [^,]+, id: \"([^\"]+)\"",
+        "pub const RULE_\\w+: str = \"([^\"]+)\"",
+        "FieldError \\{[^}]*rule: \"([^\"]+)\"",
+    ]
+    let dirs: Vec<str> = [root.clone()]
+    let i: u64 = 0
+    while i < dirs.len() {
+        let dir = dirs[i].clone()
+        i += 1
+        for entry in std.sys.Fs.list(dir)? {
+            let path = "$dir/${entry.name}"
+            if entry.kind is .Dir {
+                if entry.name != "testdata" {
+                    dirs.push(path)
+                }
+                continue
+            }
+            if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") {
+                continue
+            }
+            let src = std.sys.Fs.read_text(path)?
+            for p in patterns {
+                for m in find_all(p, src) {
+                    out.push((m.groups[0].clone(), path.clone()))
+                }
+            }
+        }
+    }
+    out
+}
+
+// all_rules holds every rule the Blood loader can raise, read from its own
+// sources: a RuleDef, a rule of another package of internal/spec, or a rule
+// named in a FieldError that no register adds would have no example, and
+// the spec would not list it. QUOTE_RULE only quotes, and no error names it.
+test "all holds every rule the loader raises" {
+    let ids = Set.new<str>()
+    for r in all_rules() {
+        let _ = ids.insert(r.id.clone())
+    }
+    provide { std.sys.Host } {
+        let root = if std.sys.Fs.exists("internal/spec/rules.blood") ?? false { "internal/spec" } else { "../../spec" }
+        let found = loader_rule_ids(root)?
+        std.test.assert_msg(found.len() > 200, "found only ${found.len()} rules under $root")
+        let seen = Set.new<str>()
+        for f in found {
+            let _ = seen.insert(f.0.clone())
+            if f.0 != "quote" {
+                std.test.assert_msg(ids.contains(f.0), "all_rules() lacks ${f.0} from ${f.1}, so the spec would not list it; register it in all_rules")
+            }
+        }
+        for r in all_rules() {
+            std.test.assert_msg(seen.contains(r.id), "all_rules() has ${r.id}, which no loader source names")
+        }
+    }
+}
+
+// A text of the operating system and one of the JSON decoder read as the
+// placeholders the spec shows: Go's TestPlatformTextIsElided, with
+// std.sys's and std.json's texts.
+test "platform text is elided" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("looprail-spec-")?
+        defer tmp.close()?
+        let path = std.path.join(tmp.path(), "missing.toml")
+        let read = try std.sys.Fs.read(path)
+        let os_err = match read {
+            .Ok(_) => "",
+            .Err(e) => e.kind.message(),
+        }
+        assert os_err != ""
+        let src = std.bytes.of_str("[\"x\"")
+        let decoded = try std.json.decode_value_bytes(src, 128)
+        let json_err = match decoded {
+            .Ok(_) => "",
+            .Err(b) => b.format_in(src),
+        }
+        assert json_err != ""
+        let cases: Vec<(str, str)> = [
+            ("step.a.brief: open $path: $os_err", "step.a.brief: open $path: $SYSTEM_ERROR"),
+            ("the file is not a JSON object: $json_err", "the file is not a JSON object: $JSON_ERROR"),
+            ("step.b.when: unexpected \"> 1 \" at position 16", "step.b.when: unexpected \"> 1 \" at position 16"),
+        ]
+        for tt in cases {
+            std.test.assert_eq("normalize(${looprail.gostd.quote(tt.0)})", normalize(tt.0), tt.1)
+        }
+    }
+}

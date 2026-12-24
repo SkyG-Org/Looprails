@@ -1,0 +1,112 @@
+namespace looprail.spec.tomldoc
+
+// The spec's ground truth: Go's specdump writes, for each text of every
+// corpus, the keys BurntSushi's MetaData.Keys lists, or the error it fails
+// with. Blood's toml reads every TOML text of the corpora as BurntSushi
+// does, accepts and refuses the same ones and writes the same keys in the
+// same order, as docs/contributing/blood-toml.md reports; this test holds
+// it to that.
+
+@derive(std.Json)
+priv struct DumpKey {
+    key: Vec<str>
+}
+
+@derive(std.Json)
+priv struct DumpError {
+    kind: str
+    message: str = ""
+}
+
+@derive(std.Json)
+priv struct DumpFieldError {
+    rule: str
+}
+
+@derive(std.Json)
+priv struct DumpLine {
+    id: str
+    json: bool
+    text: str
+    keys: Option<Vec<DumpKey>> = .None
+    error: Option<DumpError> = .None
+    from_json: Option<str> = .None
+    from_json_error: Option<Vec<DumpFieldError>> = .None
+}
+
+/// The looprail folder, from the folder the tests run in.
+priv fn looprail_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/tomldoc/doc.blood") ?? false { "../looprail" } else { "../../../../looprail" }
+}
+
+/// What differs on one line of toml.jsonl, or "".
+priv fn check_line(line: DumpLine) -> str {
+    if line.json {
+        let r = try from_json(std.bytes.of_str(line.text))
+        let go_ok = line.from_json.is_some()
+        let reader_rule = if line.from_json_error is .Some(errs) {
+            errs.len() > 0 && (errs[0].rule == "json-object" || errs[0].rule == "json-null" || errs[0].rule == "json-number")
+        } else {
+            false
+        }
+        if go_ok && r.is_err() {
+            return "refused where Go reads it"
+        }
+        if reader_rule && r.is_ok() {
+            return "read where Go's reader refuses it"
+        }
+        return ""
+    }
+    let r = try parse(std.bytes.of_str(line.text))
+    let syntax = if line.error is .Some(e) { e.kind == "parse" && !e.message.ends_with(" is not a whole number") } else { false }
+    match r {
+        .Err(e) => if syntax { "" } else { "refused: ${e.message()}" },
+        .Ok(doc) => {
+            if syntax {
+                return "accepted where Go refuses it"
+            }
+            if line.keys is .Some(want) {
+                if want.len() != doc.keys.len() {
+                    return "other keys"
+                }
+                for i in 0..want.len() {
+                    if want[i].key != doc.keys[i].path {
+                        return "other key at ${i}"
+                    }
+                }
+            }
+            ""
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "every text of the corpora reads as Go's loader reads it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let out = tmp.join("specdump")?
+        let cmd = std.sys.command("go")
+        std.sys.arg(mut cmd, "-C")
+        std.sys.arg(mut cmd, looprail_dir())
+        std.sys.arg(mut cmd, "run")
+        std.sys.arg(mut cmd, "./internal/spec/testdata/specdump")
+        std.sys.arg(mut cmd, out)
+        let ran = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return },
+            _ => ?,
+        }
+        let _ = ran
+        let seen: u64 = 0
+        for text in std.sys.Fs.read_text(std.path.join(out, "toml.jsonl"))?.lines() {
+            if text.is_empty() {
+                continue
+            }
+            let line = std.json.decode<DumpLine>(text)?
+            seen += 1
+            let id = line.id.clone()
+            std.test.assert_eq(id, check_line(line), "")
+        }
+        assert seen > 700
+    }
+}

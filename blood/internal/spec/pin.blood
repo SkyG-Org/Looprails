@@ -1,0 +1,189 @@
+namespace looprail.spec
+
+// Go's pin.go: the named agents and decision models a person may pin an llm
+// row of for one run, the limit keys a file counts against, and the steps
+// --set takes. A pin reaches every copy of the agent, the ones the looprails
+// the file runs inherit too, as sets.blood says.
+
+/// The row's model as a person chooses it, its provider and its model, never
+/// its command, Go's Label.
+pub fn LLM.label(l: LLM) -> str {
+    let who = l.provider.clone()
+    if who == "" {
+        if l.command is .Some(c) && !c.is_empty() {
+            who = c[0].clone()
+        }
+    }
+    if l.model == "" {
+        return trim_space("$who (default model)")
+    }
+    if who == "" {
+        return l.model.clone()
+    }
+    "$who ${l.model}"
+}
+
+/// A named agent or a decision model and its llm rows, which a person
+/// chooses from for one run when there is more than one, Go's AgentChoice.
+@derive(Eq)
+pub struct AgentChoice {
+    pub name: str = ""
+    /// The label of each row, in order.
+    pub models: Vec<str> = []
+    /// The row the run is pinned to, .None when the rows are used in order.
+    pub pinned: Option<i64> = .None
+}
+
+/// Why a pin does not hold, in Go's text.
+pub struct PinError {
+    pub text: str
+}
+
+/// The named agents of the file, and of the looprails it runs, by name, Go's
+/// AgentChoices.
+pub fn File.agent_choices(f: File) -> Vec<AgentChoice> {
+    let boxes = f.all_named_agents()
+    let out: Vec<AgentChoice> = []
+    for name in sorted_keys(boxes) {
+        let found = boxes.get_cloned(name) ?? []
+        if found.is_empty() {
+            continue
+        }
+        let a = found[0].clone()
+        let c = AgentChoice { name: name.clone() }
+        for l in a.llm {
+            c.models.push(l.label())
+        }
+        if a.pinned() {
+            if a.set is .Some(s) {
+                c.pinned = s.llm
+            }
+        }
+        out.push(c)
+    }
+    out
+}
+
+/// Pins the named agent to llm row row, as --set @<name> llm=<row> does, or
+/// with .None leaves it to use its rows in order, Go's PinAgent. What else
+/// --set @<name> set stays.
+pub fn File.pin_agent(mut f: File, name: str, row: Option<i64>) fails { PinError } {
+    let found = f.all_named_agents().get_cloned(name) ?? []
+    if found.is_empty() {
+        fail PinError { text: "no named agent is named ${looprail.gostd.quote(name)}" }
+    }
+    let n = found[0].llm.len().to_i64()
+    if row is .Some(r) && (r < 0 || r >= n) {
+        fail PinError { text: "llm=$r, but the agent has $n llm rows, from 0 to ${n - 1}" }
+    }
+    f.pin_copies(name, row)
+}
+
+/// The set of a named agent once row pins it: what else it sets stays, and
+/// a set that then sets nothing is none.
+priv fn pinned_set(a: NamedAgent, row: Option<i64>) -> Option<AgentSet> {
+    let set = a.set.clone() ?? AgentSet {}
+    set.llm = row
+    if set.empty() {
+        return .None
+    }
+    .Some(set)
+}
+
+/// Pins every copy of the named agent, in the file and in the looprails it
+/// runs, to row.
+priv fn File.pin_copies(mut f: File, name: str, row: Option<i64>) {
+    if f.named_agents.get_cloned(name) is .Some(a) {
+        a.set = pinned_set(a, row)
+        f.named_agents.insert(name.clone(), a)
+    }
+    if f.inherited.agents.get_cloned(name) is .Some(a) {
+        a.set = pinned_set(a, row)
+        f.inherited.agents.insert(name.clone(), a)
+    }
+    for s in mut f.steps {
+        let taken = std.mem.take(mut s.child)
+        if move taken is .Some(b) {
+            let child = std.Box.take(mut b)
+            child.pin_copies(name, row)
+            s.child = .Some(std.Box.new(move child))
+        }
+    }
+}
+
+/// The limit keys the steps of the file, and of the looprails it runs, count
+/// against, sorted, Go's LimitKeys.
+/// Each key is kept once in a set, where Go's slices.Contains scans the
+/// list for each.
+pub fn File.limit_keys(f: File) -> Vec<str> {
+    let keys: Set<str> = Set.new()
+    f.add_limit_keys(mut keys)
+    let boxes = f.all_named_agents()
+    for name in boxes.keys_view() {
+        let found = boxes.get_cloned(name) ?? []
+        if found.is_empty() {
+            continue
+        }
+        let k = f.agent_limit_key(found[0])
+        if k != "" {
+            let _ = keys.insert(k)
+        }
+    }
+    let out: Vec<str> = []
+    for k in keys.items_view() {
+        out.push(k.clone())
+    }
+    out.sort()
+    out
+}
+
+/// Adds the limit keys of each step of f, and of the looprails it runs, to
+/// keys.
+priv fn File.add_limit_keys(f: File, mut keys: Set<str>) {
+    for s in f.steps {
+        let all = f.decision_limit_keys(s)
+        all.push(s.limit_key())
+        for k in all {
+            if k != "" {
+                let _ = keys.insert(k.clone())
+            }
+        }
+        if s.child is .Some(c) {
+            c.view().add_limit_keys(mut keys)
+        }
+    }
+}
+
+/// The decision models of the file, and of the looprails it runs, by name,
+/// with a label for each llm row, which a person may pin one of for one run
+/// with --set @<name> llm=<row>, Go's DecisionModelChoices.
+pub fn File.decision_model_choices(f: File) -> Vec<AgentChoice> {
+    let models = f.all_decision_models()
+    let out: Vec<AgentChoice> = []
+    for name in sorted_keys(models) {
+        let found = models.get_cloned(name) ?? []
+        if found.is_empty() {
+            continue
+        }
+        let m = found[0].clone()
+        let c = AgentChoice { name: name.clone(), pinned: m.pin }
+        for l in m.llm {
+            c.models.push(trim_space("${l.provider} ${l.model}"))
+        }
+        out.push(c)
+    }
+    out
+}
+
+/// The steps --set takes, the agent and agent-gate steps of the file and of
+/// the looprails it runs, a looprail step's own as <step>/<its step>, in file
+/// order, Go's AgentSteps.
+pub fn File.agent_steps(f: File) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in f.walk_steps() {
+        if w.agent {
+            out.push(w.name.clone())
+        }
+    }
+    out
+}

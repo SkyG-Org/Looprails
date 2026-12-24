@@ -1,0 +1,185 @@
+namespace looprail.askhuman
+
+// Each want is what Go 1.27's json.Unmarshal into a fresh record, and then
+// json.Marshal of it, gave: U: and its error when Unmarshal failed.
+priv fn round_trip(kind: str, text: str) -> str {
+    if kind == "req" {
+        let got = try decode_request(text)
+        return match move got {
+            .Ok(r) => std.json.encode(r),
+            .Err(e) => "U:${e.text()}",
+        }
+    }
+    if kind == "ans" {
+        let got = try decode_answer(text)
+        return match move got {
+            .Ok(a) => std.json.encode(a),
+            .Err(e) => "U:${e.text()}",
+        }
+    }
+    let got = try decode_result(text)
+    match move got {
+        .Ok(res) => std.json.encode(res),
+        .Err(e) => "U:${e.text()}",
+    }
+}
+
+test "json reads as go unmarshal does" {
+    let cases: Vec<(str, str, str)> = [
+        ("req", r#"{"kind":1,"prompt":2}"#, r#"U:json: cannot unmarshal number into Go struct field Request.kind of type askhuman.Kind"#),
+        ("req", r#"{"prompt":"a","prompt":1}"#, r#"U:json: cannot unmarshal number into Go struct field Request.prompt of type string"#),
+        ("req", r#"{"prompt":1,"prompt":"a"}"#, r#"U:json: cannot unmarshal number into Go struct field Request.prompt of type string"#),
+        ("req", r#"{"options":[{"id":"a","label":"q"}],"options":[{"id":"b"}]}"#, r#"{"prompt":"","options":[{"id":"b","label":"q"}]}"#),
+        ("req", r#"{"options":[{"id":"a","selected":true}],"options":[null]}"#, r#"{"prompt":"","options":[{"id":"a","selected":true}]}"#),
+        ("req", r#"{"options":[{"id":1}]}"#, r#"U:json: cannot unmarshal number into Go struct field Request.options.0.id of type string"#),
+        ("req", r#"{"options":[{"selected":"x"}]}"#, r#"U:json: cannot unmarshal string into Go struct field Request.options.0.selected of type bool"#),
+        ("req", r#"{"options":["x"]}"#, r#"U:json: cannot unmarshal string into Request.options.0 of type askhuman.Option"#),
+        ("req", r#"{"options":{}}"#, r#"U:json: cannot unmarshal object into Go struct field Request.options of type []askhuman.Option"#),
+        ("req", r#"{"attachments":[{"size":1.5}]}"#, r#"U:json: cannot unmarshal number 1.5 into Go struct field Request.attachments.0.size of type int64"#),
+        ("req", r#"{"attachments":[{"size":9223372036854775808}]}"#, r#"U:json: cannot unmarshal number 9223372036854775808 into Go struct field Request.attachments.0.size of type int64"#),
+        ("req", r#"{"attachments":[{"size":"1"}]}"#, r#"U:json: cannot unmarshal string into Go struct field Request.attachments.0.size of type int64"#),
+        ("req", r#"{"attachments":[null,{"path":"x","size":-0}]}"#, r#"{"prompt":"","attachments":[{"path":""},{"path":"x"}]}"#),
+        ("req", r#"{"default":{"a":[1,{"b":1e400}]}}"#, r#"U:json: cannot unmarshal number 1e400 into Go struct field Request.default.a.1.b of type float64"#),
+        ("req", r#"{"default":[1,1e400]}"#, r#"U:json: cannot unmarshal number 1e400 into Request.default.1 of type float64"#),
+        ("req", r#"{"PROMPT":1}"#, r#"U:json: cannot unmarshal number into Go struct field Request.PROMPT of type string"#),
+        ("req", r#"{"ſchema":{ "z": 1e2, "a": "<b>" }}"#, r#"{"prompt":"","schema":{"z":1e2,"a":"\u003cb\u003e"}}"#),
+        ("req", r#"{"KİND":1}"#, r#"{"prompt":""}"#),
+        ("req", r#"[1]"#, r#"U:json: cannot unmarshal array into Go value of type askhuman.Request"#),
+        ("req", r#"null"#, r#"{"prompt":""}"#),
+        ("req", r#""#, r#"U:unexpected end of JSON input"#),
+        ("req", r#"{"prompt":"a",}"#, r#"U:invalid character '}' looking for beginning of object key string"#),
+        ("req", r#"{"prompt":"a"} x"#, r#"U:invalid character 'x' after top-level value"#),
+        ("req", r#"{"prompt":"\x"}"#, r#"U:invalid escape sequence `\x` in string"#),
+        ("req", r#"{"prompt":"\u12"}"#, r#"U:invalid escape sequence `\u12"}` in string"#),
+        ("req", r#"{"a":nul}"#, r#"U:invalid character '}' in literal null (expecting 'l')"#),
+        ("req", r#"{"a":01}"#, r#"U:invalid character '1' after object key:value pair"#),
+        ("req", r#"{"a" 1}"#, r#"U:invalid character '1' after object key"#),
+        ("req", r#"[1 2]"#, r#"U:invalid character '2' after array element"#),
+        ("ans", r#"{"text":5,"values":1e400}"#, r#"U:json: cannot unmarshal number into Go struct field Answer.text of type string"#),
+        ("ans", r#"{"values":{"a":{"b":-1e400}}}"#, r#"U:json: cannot unmarshal number -1e400 into Go struct field Answer.values.a.b of type float64"#),
+        ("ans", r#"{"Values":"x","VALUES":2}"#, r#"{"values":2}"#),
+        ("ans", r#""x""#, r#"U:json: cannot unmarshal string into Go value of type askhuman.Answer"#),
+        ("res", r#"{"status":1}"#, r#"U:json: cannot unmarshal number into Go struct field Result.status of type askhuman.Status"#),
+        ("res", r#"{"files":["a",1]}"#, r#"U:json: cannot unmarshal number into Result.files.1 of type string"#),
+        ("res", r#"{"files":"a"}"#, r#"U:json: cannot unmarshal string into Go struct field Result.files of type []string"#),
+        ("res", r#"{"files":["a","b"],"files":[null]}"#, r#"{"status":"","files":["a"]}"#),
+    ]
+    for (kind, text, want) in cases {
+        let got = round_trip(kind, text)
+        if got != want { let _ = dbg((text.clone(), got.clone())) }
+        assert got == want
+    }
+    let open = std.text.repeat("[", 9999)
+    let close = std.text.repeat("]", 9999)
+    assert round_trip("ans", "{\"values\":$open$close}") == "{\"values\":$open$close}"
+    assert round_trip("ans", "{\"values\":[$open$close]}") == "U:exceeded max depth"
+    assert round_trip("ans", "{\"x\":[$open$close]}") == "U:exceeded max depth"
+}
+
+priv fn nested(n: u64) -> looprail.spec.schema.Value {
+    let v = looprail.spec.schema.Value.Float(1.0)
+    for _ in 0..n { v = .List([v]) }
+    v
+}
+
+priv fn encoded(r: Request) -> str {
+    let got = try encode_request(r)
+    match move got {
+        .Ok(s) => s,
+        .Err(e) => "M:${e.text()}",
+    }
+}
+
+priv fn failure(r: Result<str, Error>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+test "json writes as go marshal does" {
+    let raws: Vec<(str, str)> = [
+        ("{", "M:json: error calling MarshalJSON for type *jsontext.Value: unexpected end of JSON input"),
+        ("1 2", "M:json: error calling MarshalJSON for type *jsontext.Value: invalid character '2' after top-level value"),
+        ("\u{2028}", "M:json: error calling MarshalJSON for type *jsontext.Value: invalid character '\\u2028' looking for beginning of value"),
+        (r#"{"a":1,}"#, "M:json: error calling MarshalJSON for type *jsontext.Value: invalid character '}' looking for beginning of object key string"),
+        ("  ", "M:json: error calling MarshalJSON for type *jsontext.Value: unexpected end of JSON input"),
+        ("null", r#"{"prompt":"p","schema":null}"#),
+        (r#" { "a" : [1, 2] } "#, r#"{"prompt":"p","schema":{"a":[1,2]}}"#),
+        (r#"{"a":"<&>"}"#, r#"{"prompt":"p","schema":{"a":"\u003c\u0026\u003e"}}"#),
+        ("\"\u{2028} x\"", r#"{"prompt":"p","schema":"\u2028 x"}"#),
+        (r#"{"a":1e400}"#, r#"{"prompt":"p","schema":{"a":1e400}}"#),
+        ("-0", r#"{"prompt":"p","schema":-0}"#),
+    ]
+    for (raw, want) in raws {
+        let got = encoded(Request { prompt: "p", schema: raw.clone() })
+        if got != want { let _ = dbg((raw.clone(), got.clone())) }
+        assert got == want
+    }
+    let deep = "${std.text.repeat("[", 10000)}${std.text.repeat("]", 10000)}"
+    assert encoded(Request { prompt: "p", schema: deep }) == "M:json: error calling MarshalJSON for type *jsontext.Value: exceeded max depth"
+    let shallower = "${std.text.repeat("[", 9999)}${std.text.repeat("]", 9999)}"
+    assert encoded(Request { prompt: "p", schema: shallower }).starts_with("{")
+    let nan = std.f64.from_bits(0x7FF8000000000000)
+    let inf = std.f64.from_bits(0x7FF0000000000000)
+    let ninf = std.f64.from_bits(0xFFF0000000000000)
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    m.insert("b", .Float(nan))
+    m.insert("a", .Float(inf))
+    let values: Vec<(looprail.spec.schema.Value, str)> = [
+        (.Float(nan), "json: unsupported value: NaN"),
+        (.Float(inf), "json: unsupported value: +Inf"),
+        (.Float(ninf), "json: unsupported value: -Inf"),
+        (.Object(m), "json: unsupported value: +Inf"),
+        (.List([.Float(1.0), .Float(ninf)]), "json: unsupported value: -Inf"),
+        (nested(10000), "exceeded max depth"),
+    ]
+    for (v, want) in values {
+        let a = try encode_answer(Answer { values: v.clone() })
+        assert failure(a) == want
+        let res = try encode_result(answered(v, "", []))
+        assert failure(res) == want
+        assert encoded(Request { prompt: "p", default: v.clone() }) == "M:$want"
+        // A schema Marshal cannot write fails before the default.
+        assert encoded(Request { prompt: "p", schema: "{", default: v.clone() }) == "M:json: error calling MarshalJSON for type *jsontext.Value: unexpected end of JSON input"
+    }
+    assert (try encode_answer(Answer { values: nested(9999) })).is_ok()
+}
+
+test "std json reads a repeated field as go does" {
+    // The first value of the wrong kind fails, even when a later one fits.
+    assert (try std.json.decode<Request>(r#"{"prompt":1,"prompt":"a"}"#)).is_err()
+    assert (try std.json.decode<Answer>(r#"{"text":5,"text":"a"}"#)).is_err()
+    let r = std.json.decode<Request>(r#"{"options":[{"id":"a","label":"q"}],"options":[{"id":"b"}]}"#)?
+    assert std.json.encode(r) == r#"{"prompt":"","options":[{"id":"b","label":"q"}]}"#
+    let res = std.json.decode<ToolResult>(r#"{"files":["a","b"],"files":[null]}"#)?
+    assert res.files == ["a"]
+}
+
+// An object nested 9990 deep, as Go's decoder reads one: no walk of an
+// answer may recurse over it.
+priv fn deep_object() -> looprail.spec.schema.Value {
+    let t = "${std.text.repeat("{\"a\":", 9990)}1${std.text.repeat("}", 9990)}"
+    decode_json(t) ?? .Null
+}
+
+test "form answers nested 9990 deep" {
+    let s = r#"{"type":"object","properties":{"tags":{"type":"array","items":{"type":"object"}},"name":{"type":"string"},"n":{"type":"number"}}}"#
+    let form = parse_form(s)?
+    let m = Map.new<str, looprail.spec.schema.Value>()
+    m.insert("tags", .List([deep_object()]))
+    let got = try form.value(m)
+    assert got.is_ok()
+    let f = form.field("tags") ?? Field {}
+    let t = "[${std.text.repeat("{\"a\":", 9990)}1${std.text.repeat("}", 9990)}]"
+    assert (try f.from_text(t)).is_ok()
+    let req = decode_request("{\"prompt\":\"p\",\"kind\":\"form\",\"schema\":$s}")?
+    let o = Map.new<str, looprail.spec.schema.Value>()
+    o.insert("tags", .List([deep_object()]))
+    let v = req.value(Answer { values: .Object(o) })?
+    assert v is .Object(_)
+    let text = encode_answer(Answer { values: v })?
+    assert text.len() > 9990 * 5
+    let back = decode_answer(text)?
+    assert back.values is .Object(_)
+}

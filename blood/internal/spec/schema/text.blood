@@ -1,0 +1,38 @@
+namespace looprail.spec.schema
+
+/// Reads a value that arrived as text, a shell step's KEY=value line or an
+/// input a caller gave as text, and checks it (LRP-0031's "Text").
+///
+/// With type "string" the text is the value. With a type that names no
+/// string, the text is read as JSON, and text that is not JSON fails as
+/// `type` does. Otherwise the text is read as JSON when that is JSON and
+/// passes the schema, and is the text itself when not.
+pub fn Schema.from_text(s: Schema, text: str) -> Value fails { ValueError } {
+    let types = s.types()
+    if types.len() == 1 && types[0] == "string" {
+        return s.check(.Str(text.clone()))?
+    }
+    if types.len() > 0 && !types.contains("string") {
+        let .Some(v) = read_json(text) else {
+            fail ValueError { at: "", message: "${json_text(.Str(text.clone()))} is not ${type_name_of(types)}" }
+        }
+        return s.check(v)?
+    }
+    if read_json(text) is .Some(v) {
+        let r = try s.check(v)
+        if r is .Ok(checked) {
+            return checked.clone()
+        }
+    }
+    s.check(.Str(text.clone()))?
+}
+
+/// Reads text that is one JSON value, none of it null: no value in a looprail
+/// is null.
+fn read_json(text: str) -> Option<Value> {
+    let .Some(v) = decode_json(text) else { return .None }
+    if has_null(v) {
+        return .None
+    }
+    .Some(v)
+}

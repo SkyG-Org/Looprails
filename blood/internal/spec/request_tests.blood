@@ -1,0 +1,166 @@
+namespace looprail.spec
+
+// The tests of Go's request_test.go: the request fields of an api or mcp
+// step, and the rendering of a body or arguments value. refs_tests.blood
+// holds the helpers.
+
+/// requestTOML of Go's request_test.go.
+priv const REQUEST_TOML: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "post"
+
+[inputs.static]
+channel = { description = "The channel.", schema = { type = "string" } }
+
+[[step.find]]
+kind = "shell"
+description = "Finds the ids."
+run = ["true"]
+
+[step.find.outputs]
+ids = { description = "The ids.", schema = { type = "array" } }
+
+[[step.post]]
+kind = "mcp"
+description = "Posts."
+needs = ["find"]
+url = "https://{{ env.HOST }}/mcp"
+headers = { Authorization = "Bearer {{ env.TOKEN }}" }
+tool = "post"
+
+[step.post.arguments]
+channel = "{{ inputs.channel }}"
+ids = "{{ steps.find.outputs.ids }}"
+blocks = [{ text = "key {{ env.KEY }}" }]
+
+[step.post.arguments.meta]
+count = 2
+note = "{{ env.TOKEN }}"
+"#
+
+/// A resolver of the values it holds by the text of each reference, Go's
+/// resolver.
+priv struct RequestResolver {
+    values: Map<str, looprail.spec.tmpl.Value>
+}
+
+impl looprail.spec.tmpl.Resolver for RequestResolver {
+    fn resolve(r: RequestResolver, reference: looprail.spec.tmpl.Ref) -> Option<looprail.spec.tmpl.Value> fails { looprail.spec.rules.Error } {
+        r.values.lookup(reference.text())
+    }
+}
+
+/// A rendered value as text, each kind named, an object's fields sorted, so
+/// two values compare as Go's reflect.DeepEqual compares them.
+fn template_text(v: looprail.spec.tmpl.Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(n) => "int $n",
+        .Float(x) => "float ${std.text.show(x)}",
+        .Number(t) => "number $t",
+        .Str(s) => looprail.spec.schema.quote(s),
+        .List(items) => {
+            let out: Vec<str> = []
+            for x in items {
+                out.push(template_text(x))
+            }
+            "[${std.text.join(out, ", ")}]"
+        }
+        .Object(fields) => {
+            let keys: Vec<str> = []
+            for k in fields.keys_view() {
+                keys.push(k.clone())
+            }
+            keys.sort()
+            let out: Vec<str> = []
+            for k in keys {
+                out.push("$k: ${template_text(fields.lookup(k) ?? .Null)}")
+            }
+            "{${std.text.join(out, ", ")}}"
+        }
+    }
+}
+
+/// The arguments of the step named post, as one table.
+priv fn post_arguments(f: File) -> toml.Value {
+    let entries: Vec<toml.Entry> = []
+    let .Some(i) = f.step_index("post") else { return .Table(entries) }
+    if f.steps[i].arguments is .Some(args) {
+        for k in args.keys_view() {
+            entries.push(toml.Entry { key: k.clone(), value: args.lookup(k) ?? .Bool(false) })
+        }
+    }
+    .Table(entries)
+}
+
+/// Go's TestRequestRefs: an mcp step records the variables its request takes
+/// from looprail's environment, and its arguments render with each string
+/// that is one reference taking the referenced value as it is. The step has
+/// the text output of its kind.
+test "a request records its env variables and renders its arguments" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(REQUEST_TOML, dir, false)?
+        let .Some(post) = f.step_index("post") else { std.test.fail_msg("no step post"); return }
+        std.test.assert_eq("env refs", std.text.join(f.steps[post].env_refs, " "), "HOST KEY TOKEN")
+        let values = Map.new<str, looprail.spec.tmpl.Value>()
+        values.insert("inputs.channel", .Str("C1"))
+        values.insert("steps.find.outputs.ids", .List([.Str("a"), .Str("b")]))
+        values.insert("env.TOKEN", .Str("t"))
+        values.insert("env.KEY", .Str("k"))
+        let r = RequestResolver { values }
+        let got = render_value(post_arguments(f), r)?
+        std.test.assert_eq("arguments", template_text(got), "{blocks: [{text: \"key k\"}], channel: \"C1\", ids: [\"a\", \"b\"], meta: {count: int 2, note: \"t\"}}")
+        let text: Option<Declaration> = match f.steps[post].out {
+            .Some(out) => out.lookup("text"),
+            .None => .None,
+        }
+        let .Some(d) = text else { std.test.fail_msg("no output text"); return }
+        assert decl_schema(d).kind() == looprail.spec.schema.Kind.String
+    }
+}
+
+/// Go's TestRequestRefsAreChecked: the references in an mcp step's arguments
+/// are checked, each at its own field.
+test "the references of a request's arguments are checked" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let text = REQUEST_TOML.replace("channel = \"{{ inputs.channel }}\"", "channel = \"{{ inputs.nope }}\"").replace("count = 2", "count = \"{{ env.A.B }}\"")
+        let all = errors_text(parse_at(text, dir, false))
+        for want in [
+            "step.post.arguments.channel: {{ inputs.nope }}: no input is named \"nope\"",
+            "step.post.arguments.meta.count: {{ env.A.B }}: write a variable as env.<NAME>",
+        ] {
+            std.test.assert_msg(all.contains(want), "error $all, want $want")
+        }
+    }
+}
+
+/// A body renders the error of the first value that fails in the order the
+/// file writes them, under the keys and indexes that lead to it, and
+/// render_text renders a text plainly.
+test "a body names where its rendering fails" {
+    provide { std.sys.Host, GoCheck } {
+        let values = Map.new<str, looprail.spec.tmpl.Value>()
+        values.insert("inputs.a", .Str("A"))
+        let r = RequestResolver { values }
+        let body: toml.Value = .Table([
+            toml.Entry { key: "ok", value: .Str("{{ inputs.a }}!") },
+            toml.Entry { key: "list one", value: .Array([.Int(1), .Table([toml.Entry { key: "x", value: .Str("{{ inputs.b }}") }])]) },
+        ])
+        let failed = try render_value(body, r)
+        assert failed.is_err()
+        let .Err(e) = failed else { std.test.fail_msg("rendered a missing value"); return }
+        std.test.assert_eq("error", e.text(), "\"list one\": [1]: x: inputs.b has no value")
+        std.test.assert_eq("text", render_text("a {{ inputs.a }}", r)?, "a A")
+        let bad = try render_text("{{ inputs.a", r)
+        assert bad.is_err()
+        std.test.assert_eq("scalar", template_text(render_value(.Int(3), r)?), "int 3")
+    }
+}

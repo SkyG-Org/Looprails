@@ -1,0 +1,4 @@
+connected: 2025-11-25
+tools: error: calling "tools/list": mismatching session IDs "s1" and "s2"
+tools: error: connection closed: calling "tools/list": client is closing: mismatching session IDs "s1" and "s2"
+closed

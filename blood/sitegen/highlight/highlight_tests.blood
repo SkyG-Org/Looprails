@@ -1,0 +1,129 @@
+namespace looprail.sitegen.highlight
+
+test "HTML" {
+    let cases: Vec<(str, str, str, str)> = [
+        (
+            r#"toml header"#,
+            r#"toml"#,
+            r#"[[steps]] # first"#,
+            r#"[[<span class="tk-h">steps</span>]] <span class="tk-c"># first</span>"#,
+        ),
+        (
+            r#"toml comment at the start of a line"#,
+            r#"toml"#,
+            r#"# llm=<index>, "so" it 3 moves"#,
+            r#"<span class="tk-c"># llm=&lt;index&gt;, &#34;so&#34; it 3 moves</span>"#,
+        ),
+        (
+            r#"toml indented comment and comment after a value"#,
+            r#"toml"#,
+            "  # top\nx = 1 # one",
+            "  <span class=\"tk-c\"># top</span>\n<span class=\"tk-k\">x</span> = <span class=\"tk-n\">1</span> <span class=\"tk-c\"># one</span>",
+        ),
+        (
+            r#"toml key and string with a template"#,
+            r#"toml"#,
+            r#"prompt = "fix {{ inputs.task }}""#,
+            r#"<span class="tk-k">prompt</span> = <span class="tk-s">&#34;fix <span class="tk-t">{{ inputs.task }}</span>&#34;</span>"#,
+        ),
+        (
+            r#"toml number, bool and inline table"#,
+            r#"toml"#,
+            r#"retry = { max = 3, on = true }"#,
+            r#"<span class="tk-k">retry</span> = { <span class="tk-k">max</span> = <span class="tk-n">3</span>, <span class="tk-k">on</span> = <span class="tk-b">true</span> }"#,
+        ),
+        (
+            r#"toml multi-line string"#,
+            r#"toml"#,
+            "brief = \"\"\"\nuse # here\n\"\"\"\nx = 1",
+            "<span class=\"tk-k\">brief</span> = <span class=\"tk-s\">&#34;&#34;&#34;</span>\n<span class=\"tk-s\">use # here</span>\n<span class=\"tk-s\">&#34;&#34;&#34;</span>\n<span class=\"tk-k\">x</span> = <span class=\"tk-n\">1</span>",
+        ),
+        (
+            r#"shell"#,
+            r#"sh"#,
+            r#"$ looprail run --web change.toml # go"#,
+            r#"$ <span class="tk-h">looprail</span> run <span class="tk-k">--web</span> change.toml <span class="tk-c"># go</span>"#,
+        ),
+        (
+            r#"shell pipe, string and variable"#,
+            r#"bash"#,
+            r#"FOO=1 echo "$HOME" | grep -c x"#,
+            r#"FOO=1 <span class="tk-h">echo</span> <span class="tk-s">&#34;$HOME&#34;</span> | <span class="tk-h">grep</span> <span class="tk-k">-c</span> x"#,
+        ),
+        (
+            r#"shell variable"#,
+            r#"shell"#,
+            r#"cd $TOP"#,
+            r#"<span class="tk-h">cd</span> <span class="tk-t">$TOP</span>"#,
+        ),
+        (
+            r#"json"#,
+            r#"json"#,
+            r#"{"a": "b", "n": -1.5, "ok": null}"#,
+            r#"{<span class="tk-k">&#34;a&#34;</span>: <span class="tk-s">&#34;b&#34;</span>, <span class="tk-k">&#34;n&#34;</span>: <span class="tk-n">-1.5</span>, <span class="tk-k">&#34;ok&#34;</span>: <span class="tk-b">null</span>}"#,
+        ),
+        (
+            r#"unknown language"#,
+            r#"go"#,
+            r#"a < b && "c""#,
+            r#"a &lt; b &amp;&amp; &#34;c&#34;"#,
+        ),
+        (
+            r#"escapes inside tokens"#,
+            r#"toml"#,
+            r#"k = "<b>""#,
+            r#"<span class="tk-k">k</span> = <span class="tk-s">&#34;&lt;b&gt;&#34;</span>"#,
+        ),
+    ]
+    for c in cases {
+        let got = html(c.1, c.2)
+        assert got == c.3
+    }
+}
+
+test "Lang" {
+    for c in [("a.toml", "toml"), ("a.json", "json"), ("a.sh", "shell"), ("a.md", "")] {
+        assert lang(c.0) == c.1
+    }
+}
+
+/// The folder of this package's sources: blood/sitegen/highlight from the workspace's
+/// folder, where looprail-dev runs blood, or the package's own. A test runs
+/// in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("sitegen/highlight/highlight.blood") ?? false { "sitegen/highlight" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.sitegen.highlight.") && !rest.starts_with("looprail.sitegen.highlight ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

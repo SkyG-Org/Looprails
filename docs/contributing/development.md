@@ -13,7 +13,7 @@ This page covers working on this repo's code: the environment, where code goes, 
 
 `looprail-dev` has two kinds of commands:
 
-- The day-to-day commands for working on the code: `check`, `hook`, `auto-fix`, `lint`, `test`, `gen`, `diff`, `scratch`, `run` and `demo`.
+- The day-to-day commands for working on the code: `check`, `hook`, `auto-fix`, `lint`, `test`, `gen`, `diff`, `scratch`, `run`, `demo`, `blood` and `bench`.
 - The workflow helpers, the shell steps of the looprails in `.agents/looprails/`: `merge`, `branch`, `worktree`, `ticket`, `pr`, `scope`, `wave`, `followup`, `planned`, `release`, `fix-main` and `decide`.
 
 Each use is one nushell module in `nix/dev/looprail-dev/`, and the helpers several uses share are in `shared.nu`. A use with one action of its own is a top-level command, such as `looprail-dev diff`. A use with several nests them as `looprail-dev <group> <action>`, such as `looprail-dev merge start`.
@@ -48,6 +48,7 @@ Run `looprail-dev --help` for the list of commands, and `looprail-dev <command> 
 - `looprail/lrp`: the LRPs and the migration guides, as [Proposals in the code](#proposals-in-the-code) says.
 - `looprail/sitegen/`: the site generator, which [The website](site.md) covers.
 - `looprail/bgtask` and `looprail/lrinfo`: outside `internal/`, because another repo imports them.
+- `blood/`: the rewrite of `looprail/` in Blood, laid out as it is, which [The Blood rewrite](blood.md) covers.
 - `python/`: the `looprail` Python package. Its layout, version and release are [The Python package](#the-python-package).
 - `nix/` and `flake.nix`: the Nix files. `nix/dev/looprail-dev/` is `looprail-dev`: one nushell module per use, and the helpers several uses share in `shared.nu`.
 - `.githooks/`: the Git hooks, which call `looprail-dev hook`, as [Git hooks](checks.md#git-hooks) says.
@@ -67,7 +68,7 @@ Each command of `looprail` is a node of the registry, `internal/cli/registry.go`
 
 ### The packages looprail-dev runs
 
-`nix/dev/go-packages.toml` holds the Go packages and build targets `looprail-dev` runs: each Go check's packages and filters, the generator, the site generator, the binary's build target, the demo folder, and the packages whose tests read repo files.
+`nix/dev/go-packages.toml` holds the Go packages and build targets `looprail-dev` runs: each Go check's packages and filters, the generator, the Blood generator of embedded files, the site generator, the binary's build target, the demo folder, and the packages whose tests read repo files.
 
 - `looprail-dev` reads it from the checkout on every command. A change that moves a package updates that file and needs no re-entry of the shell.
 - Never write a package path into the `.nu` sources.
@@ -165,6 +166,7 @@ Run tests through `looprail-dev test <mode>` inside `nix develop`. Outside it `g
 | `affected` | The packages the branch's changes reach.                    | After changing the code. The pre-push hook runs it. |
 | `race`     | `affected` with `-race`                                     | To prove a race fix on the test itself.     |
 | `all`      | `go test -count=1 ./...`                                    | A full run with nothing from the cache.     |
+| `blood`, `blood-tsan` | `blood test` of `blood/`, and under ThreadSanitizer | After changing the Blood code, as [The commands](blood.md#the-commands) says. |
 
 - `affected` covers the changed packages, everything importing them, and the packages whose tests read a changed file. Those are `read_by_tests` in `nix/dev/go-packages.toml`.
 - `affected` runs everything when `go.mod`, `go.sum` or the flake changed.
@@ -199,6 +201,8 @@ Tests stay small and few. What costs time is what a test starts: each fake agent
 ## Generated files
 
 `looprail-gen` writes the generated files, and `looprail-dev gen` runs it. Run it after a change to a source, commit what it rewrites, and never edit a generated file by hand. The files are `looprail/looprail.schema.json`, `looprail/looprail-std.schema.json`, `python/src/looprail/protocol.py`, `python/src/looprail/looprail_model.py` and `python/src/looprail/options.py`.
+
+`looprail-dev gen` then writes the `embed_gen.blood` of each Blood package that stands in for a Go package's `go:embed`, as [Embedded files in Blood](blood-embed.md) says.
 
 [`nix/dev/generated-files.toml`](../../nix/dev/generated-files.toml) lists each with the source it is generated from. `looprail-dev scope` reads it to refuse a plan that names a generated file, and `looprail-dev gen --help` points to it.
 
@@ -267,6 +271,7 @@ Update the matching doc in the same change.
 | A harness or provider looprail knows | [Setting up agents](../../site/mds/agent-setup.md) |
 | A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and a site event its entry of `SiteEvents`, which `site/static/site.js` must match (`TestThePagesSendTheEventsTheTelemetryPageLists`). |
 | A check or a contract test | [Repository checks](checks.md) |
+| A benchmark, its fixture, its tolerance or its baseline | [Benchmarks](benchmarks.md) |
 | The site: Home, Docs' recipes, the cheat sheet, its build or what it publishes | [The website](site.md), and the page's sources as [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says |
 | A term the docs use | [Glossary](../../site/mds/glossary.md) |
 | Looprail in `docs/examples/`, or quickstart runs | [Examples](../../site/mds/examples.md), and [Quick start](../../site/mds/quickstart.md) when it changes what `tidy` prints |

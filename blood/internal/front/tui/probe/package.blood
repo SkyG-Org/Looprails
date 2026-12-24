@@ -1,0 +1,6 @@
+Package {
+    name: "looprail.front.tui.probe"
+    entry: "looprail.front.tui.probe.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "tui", source: .Path { path: "../../../../vendor/tui" }, caps: [.Env], allow_ffi: true }]
+}

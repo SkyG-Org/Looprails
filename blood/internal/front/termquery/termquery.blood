@@ -1,0 +1,18 @@
+/// Go's termquery stops bubbletea from querying the terminal when a program
+/// starts: bubbletea v1's package init asks lipgloss whether the background
+/// is dark, which writes ESC ]11;? and ESC [6n to a terminal on stdout and
+/// waits for the answers, so its init stores a background first.
+///
+/// Blood has no package init, and its full screens are built on the
+/// vendored terminal package, whose Host asks the terminal only when a
+/// screen opens it. So no Blood command asks the terminal at its start, and
+/// nothing is left to stop: this package keeps only what Go's stored, the
+/// background a screen takes when it cannot tell. It uses no other package
+/// of looprail, as Go's imports only lipgloss.
+namespace looprail.front.termquery
+
+/// Whether a screen takes the background for dark when the terminal does
+/// not say: it does, as lipgloss and termenv assume.
+pub fn assumed_dark() -> bool {
+    true
+}

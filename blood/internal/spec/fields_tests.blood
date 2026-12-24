@@ -1,0 +1,112 @@
+namespace looprail.spec
+
+/// When a field entered the format, as fields.json writes it.
+@derive(std.Json)
+priv struct DumpSince {
+    version: str
+    lrp: i64
+}
+
+/// One field of a table of fields.json.
+@derive(std.Json)
+priv struct DumpField {
+    key: str
+    shape: str
+    place: str
+    removed: bool
+    since: Option<DumpSince>
+    unmarshaler: bool
+    table: Option<str>
+}
+
+/// One table of fields.json.
+@derive(std.Json)
+priv struct DumpTable {
+    fields: Vec<DumpField>
+}
+
+/// What fields.json holds of Go's field table, the struct tags its
+/// reflection reads, and the tables beside it.
+@derive(std.Json)
+priv struct DumpFields {
+    tables: Map<str, DumpTable>
+    places: Vec<str>
+    place_tables: Map<str, str>
+    since: Map<str, DumpSince>
+    deprecated: Map<str, DumpSince>
+    kinds: Vec<str>
+    kind_fields: Map<str, Vec<str>>
+    metadata_keys: Vec<str>
+    config_keys: Vec<str>
+    tmpdir_keys: Vec<str>
+}
+
+/// Runs Go's specdump into dir and reads its fields.json, as "The spec's
+/// ground truth" in docs/contributing/blood-porting.md says.
+priv fn dump_fields(dir: str) -> DumpFields needs { std.sys.Process, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let cmd = std.sys.command("go")
+    for a in ["-C", "../looprail", "run", "./internal/spec/testdata/specdump", dir.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    let ran = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return DumpFields { tables: Map.new(), places: [], place_tables: Map.new(), since: Map.new(), deprecated: Map.new(), kinds: [], kind_fields: Map.new(), metadata_keys: [], config_keys: [], tmpdir_keys: [] } },
+        _ => ?,
+    }
+    let _ = ran
+    std.json.decode<DumpFields>(std.sys.Fs.read_text(std.path.join(dir, "fields.json"))?)?
+}
+
+/// The field table and the tables beside it are those Go derives by
+/// reflection: each table's keys in Go's field order, with their shape,
+/// place, removed flag, since, decoder and sub-table.
+@timeout(secs: 600)
+test "the field table is the one Go derives" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("spec-fields")?
+        defer tmp.close()?
+        let go = dump_fields(tmp.path())?
+        let since = since_table()
+        let ours = field_tables()
+        std.test.assert_eq("tables", ours.len(), go.tables.len())
+        for t in ours {
+            let .Some(gt) = go.tables.get_view(t.name) else { std.test.fail_msg("Go has no table ${t.name}"); continue }
+            std.test.assert_eq("fields of ${t.name}", t.fields.len(), gt.fields.len())
+            let table = if t.name == "file" { "" } else { t.name.clone() }
+            for i in 0..t.fields.len() {
+                let fd = t.fields[i]
+                let gf = gt.fields[i]
+                let place = place_in(table, fd.key)
+                std.test.assert_eq("key", fd.key, gf.key)
+                std.test.assert_eq("shape of $place", fd.shape.text(), gf.shape)
+                std.test.assert_eq("place", place, gf.place)
+                std.test.assert_eq("removed of $place", fd.removed, gf.removed)
+                std.test.assert_eq("unmarshaler of $place", fd.unmarshaler, gf.unmarshaler)
+                std.test.assert_msg(if gf.table is .Some(t) { t == fd.table } else { fd.table == "" }, "table of $place")
+                let ours_since = since.get_view(place)
+                match gf.since {
+                    .Some(s) => std.test.assert_msg(ours_since is .Some(x) && x.version == s.version && x.lrp == s.lrp, "since of $place"),
+                    .None => std.test.assert_msg(ours_since.is_none(), "since of $place"),
+                }
+            }
+        }
+        assert places() == go.places
+        std.test.assert_eq("place tables", place_tables().len(), go.place_tables.len())
+        for e in place_tables() {
+            std.test.assert_msg(go.place_tables.get_view(e.0) is .Some(t) && t.to_owned() == e.1, "place table of ${e.0}")
+        }
+        std.test.assert_eq("since entries", since.len(), go.since.len())
+        for p in since.keys_view() {
+            let ours_since = since.get_view(p)
+            std.test.assert_msg(go.since.get_view(p) is .Some(g) && ours_since is .Some(o) && g.version == o.version && g.lrp == o.lrp, "since of $p")
+        }
+        assert go.deprecated.len() == deprecated_table().len()
+        assert kinds() == go.kinds
+        std.test.assert_eq("kind fields", kind_fields_table().len(), go.kind_fields.len())
+        for e in kind_fields_table() {
+            std.test.assert_msg(go.kind_fields.get_view(e.0) is .Some(f) && f.to_owned() == e.1, "kind fields of ${e.0}")
+        }
+        assert metadata_keys() == go.metadata_keys
+        assert config_keys() == go.config_keys
+        assert tmpdir_keys() == go.tmpdir_keys
+    }
+}

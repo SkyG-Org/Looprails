@@ -1,0 +1,264 @@
+namespace looprail.mcpauth
+
+// Tests of what a hostile server or web page can do to a sign-in, which
+// Go's tests do not hold: what the listener answers a browser, where the
+// code, the verifier and the client's secret go, and what a token answer
+// cannot crash.
+
+/// An Asker no one answers, for the listener alone.
+priv layer Silent: Asker {
+    fn can_ask() -> bool { true }
+    fn show(_form: looprail.protocol.events.Authorize) fails { AskFailed } {}
+    fn answer(_id: str) -> Option<looprail.protocol.events.AuthorizeChoice> fails { AskFailed } { .None }
+    fn ended(_id: str) {}
+}
+
+/// The status and body a request of method to url answers, 0 and the
+/// failure when it fails, with header h set to v when h is not empty.
+fn ask(method: http.Method, url: str, h: str, v: str) -> (u16, str) needs { http.Client } {
+    let req = http.ClientRequest.new(method, url)
+    if !h.is_empty() {
+        if (try req.headers.set(h, v)).is_err() { return (0u16, "header") }
+    }
+    let opened = try http.Client.open(req)
+    match move opened {
+        .Ok(o) => {
+            let (status, _headers, body) = o.into_parts()
+            let chunk = try http.Client.read_body(mut body, 65536)
+            http.Client.close_body_quiet(move body)
+            let text = match move chunk {
+                .Ok(c) => std.text.from_utf8_lossy(c.data.view_of()),
+                .Err(_) => "",
+            }
+            (status, text)
+        },
+        .Err(e) => (0u16, e.describe()),
+    }
+}
+
+/// What the server at port on loopback answers a GET of target whose Host
+/// header is host, as a browser sends it after DNS rebinding, which no
+/// client of pkg/http lets a caller set: the whole answer, "" when the
+/// request could not be made.
+fn raw_get(port: u16, target: str, host: str) -> str needs { std.sys.Net } {
+    let .Ok(fd) = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) else { return "" }
+    let text = "GET $target HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
+    let buf = std.bytes.Bytes.new()
+    if (try std.sys.Net.send(fd, std.bytes.of_str(text).view_of())).is_ok() {
+        loop {
+            let got = try std.sys.Net.recv_upto(fd, mut buf, 65536)
+            match got {
+                .Ok(n) => if n == 0 { break },
+                .Err(_) => break,
+            }
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+/// What a web page in the person's browser sends the listener at base
+/// while state waits, and what the listener must answer each; then the
+/// browser's own return, with an error that holds markup.
+fn web_page(base: str, port: u16, state: str) -> str needs { http.Client, std.sys.Net } {
+    let f = ""
+    let cb = "$base/callback"
+    let cases: Vec<(str, u16)> = [
+        ("$cb?code=x", 409u16), ("$cb?code=x&state=wrong", 409u16), ("$cb?error=access_denied&state=wrong", 409u16),
+        ("$cb?error=access_denied", 409u16), ("$cb?state=$state", 400u16), ("$cb?code=x&state=${state}x", 409u16),
+        ("$cb?code=x&state=${state[0..state.len() - 1]}", 409u16), ("$base/other?code=x&state=$state", 404u16),
+        ("$cb/?code=x&state=$state", 404u16),
+    ]
+    for (url, want) in cases {
+        let (got, body) = ask(http.Method.Get, url, "", "")
+        expect(mut f, got == want, "$url answered $got, want $want")
+        expect(mut f, !body.contains(state), "$url showed the state")
+    }
+    // Another method, a host that is not this machine's, as DNS
+    // rebinding sends, and a query past what the server reads.
+    let (post, _) = ask(http.Method.Post, "$cb?code=x&state=$state", "", "")
+    expect(mut f, post != 200 && post != 0, "a POST answered $post")
+    let rebound = raw_get(port, "/callback?code=x&state=guess", "evil.example:$port")
+    expect(mut f, rebound.starts_with("HTTP/1.1 409") && !rebound.contains(state), "a rebound request answered ${rebound.len()} bytes")
+    let rebound_ok = raw_get(port, "/callback?state=$state", "evil.example")
+    expect(mut f, rebound_ok.starts_with("HTTP/1.1 400"), "a rebound request with no code answered ${rebound_ok.len()} bytes")
+    let long = ""
+    for _ in 0..70_000 { long.push("a") }
+    let huge = "$cb?code=$long&state=$state"
+    let (big, _) = ask(http.Method.Get, huge, "", "")
+    expect(mut f, big != 200, "a huge query answered $big")
+    // The browser's return: an error, with markup the page must escape.
+    let (status, body) = ask(http.Method.Get, "$cb?error=%3Cscript%3Ealert(1)%3C%2Fscript%3E&error_description=%22%27%26&state=$state", "", "")
+    expect(mut f, status == 200 && body.contains("&lt;script&gt;") && !body.contains("<script>") && body.contains("&quot;&#39;&amp;"), "the return answered $status: $body")
+    f
+}
+
+test "the listener answers a web page nothing, and keeps only the return that waits" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, Silent, Background } {
+        let redirect = redirect()
+        let base = redirect[0..redirect.len() - 9].clone()
+        let state = new_state()?
+        assert state.len() == 26
+        let (_addr, port, _path) = listen_addr(redirect)?
+        let .Some(server) = bind(redirect)? else { fail std.Malformed { at: 0 } }
+        let (cb, problems) = scope {
+            let t = fork { web_page(base, port, state) }
+            let got = try serve(move server, "/callback", state, "authorize-1")
+            let found = std.tasks.Task.join_ok(move t)
+            (got, found)
+        }
+        assert problems == ""
+        let .Ok(back) = cb else { fail std.Malformed { at: 1 } }
+        assert back.err == "<script>alert(1)</script>: \"'&" && back.err_code == "<script>alert(1)</script>" && back.code.is_empty()
+        // The listener stopped: the address is free again.
+        let again = bind(redirect)?
+        assert again.is_some()
+        match move again {
+            .Some(s) => s.close(),
+            .None => (),
+        }
+    }
+}
+
+test "the verifier and the state are new on each sign-in, of the lengths RFC 7636 asks" {
+    provide { std.sys.Random.Fixed } {
+        let a = new_verifier()?
+        let b = new_verifier()?
+        // A root's fixed Random still gets bytes from the operating system.
+        assert a != b && a.len() == 43 && new_state()? != new_state()?
+        for c in std.bytes.of_str(a) {
+            let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+            assert ok
+        }
+    }
+}
+
+test "a Context with a deadline that passed says so" {
+    provide { std.sys.Host } {
+        let why = provide { Deadline(0) } { Context.done() }
+        assert why == .Some(DEADLINE_EXCEEDED)
+        let canceled = provide { Cancel(std.sync.Atomic.new(true)) } { Context.done() }
+        assert canceled == .Some(CANCELED)
+    }
+}
+
+test "no token answer traps, and its expiry is reckoned as oauth2 does" {
+    let now: i64 = 1_766_000_000_000_000_000
+    for body in [r#"{"access_token":"a","expires_in":-9000000000000000000}"#, r#"{"access_token":"a","expires_in":"-9223372036854775808"}"#,
+        r#"{"access_token":"a","expires_in":2147483647}"#] {
+        let t = read_token(200, "application/json", body, now)?
+        assert t.access == "a" && !expiry_text(t.expiry_ns).is_empty()
+    }
+    // A form answer's expires_in past i64 is held to its end, as Atoi does,
+    // and the duration wraps as Go's does, never trapping.
+    for exp in ["9223372036854775807", "99999999999999999999", "-9223372036854775808", "-99999999999999999999"] {
+        let t = read_token(200, "application/x-www-form-urlencoded", "access_token=a&expires_in=$exp", now)?
+        assert t.access == "a" && !expiry_text(t.expiry_ns).is_empty()
+    }
+    // go_int32 keeps the low 32 bits, as Go's int32 conversion does.
+    assert go_int32(-9_000_000_000_000_000_000) == 494_665_728 && go_int32(-2_147_483_649) == 2_147_483_647 && go_int32(-4_294_967_296) == 0
+    let hour = read_token(200, "application/json", r#"{"access_token":"a","expires_in":3600}"#, now)?
+    assert hour.expiry_ns == now + 3_600_000_000_000
+    assert expiry_after(9_223_372_036_854_775_000, 10) == 9_223_372_036_854_775_807
+    // Deep nesting fails, with no trap: std.json bounds it.
+    let deep = ""
+    for _ in 0..100_000 { deep.push("[") }
+    let object = ""
+    for _ in 0..100_000 { object.push("{\"a\":") }
+    for text in [deep, object] {
+        assert (try read_token(200, "application/json", text, now)).is_err()
+        assert (try decode<ServerMeta>(text)).is_err()
+        assert (try decode<ResourceMeta>(text)).is_err()
+    }
+}
+
+/// A case of a hostile authorization server.
+struct Hostile {
+    name: str
+    opts: looprail.mcpauth.mcpauthtest.Options
+    /// What the failure the form shows must hold.
+    says: str
+    /// Whether the person's browser came back with a code.
+    coded: bool = false
+    /// Whether the person cancels once the browser's return went wrong.
+    browser_fails: bool = false
+}
+
+/// The fake with a client registered ahead of time, with a secret.
+fn pre_registered() -> looprail.mcpauth.mcpauthtest.Options {
+    looprail.mcpauth.mcpauthtest.Options { client_id: "looprail-ci", client_secret: "s3cret" }
+}
+
+// Each check go-sdk makes before it sends the code, the verifier or the
+// client's secret holds: a hostile authorization server's endpoints, its
+// iss, and a state the browser did not take from the link get nothing.
+@timeout(secs: 300)
+test "a hostile authorization server gets no code, verifier or secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.mcpauth.mcpauthtest.Office, Background } {
+        let cases: Vec<Hostile> = []
+        // Plain http off this machine is refused by Guard too, and the
+        // others reach this machine if dialled, so no case leaves it.
+        for (name, token_at, says) in [("a token endpoint off this machine on plain http", "http://192.0.2.1/token", "token_endpoint"),
+            ("a token endpoint at the unspecified address", "https://0.0.0.0:{port}/token", "non-public"),
+            ("a token endpoint at a mapped unspecified address", "https://[::ffff:0.0.0.0]:{port}/token", "non-public"),
+            ("a token endpoint with userinfo", "http://user:pw@{host}/token", "token_endpoint"),
+            ("a token endpoint with an escaped host", "https://127.0.0%2e1:{port}/token", "token_endpoint"),
+            ("a javascript token endpoint", "javascript:alert(1)", "disallowed scheme")] {
+            let o = pre_registered()
+            o.token_endpoint = token_at.clone()
+            cases.push(Hostile { name: name.clone(), opts: o, says: says.clone() })
+        }
+        cases.push(Hostile { name: "a registration endpoint off this machine on plain http",
+            opts: looprail.mcpauth.mcpauthtest.Options { registration_endpoint: "http://192.0.2.1/register" }, says: "registration_endpoint" })
+        let wrong = pre_registered()
+        wrong.iss = "https://evil.example"
+        wrong.iss_supported = true
+        cases.push(Hostile { name: "an iss of another server", opts: wrong, says: "does not match expected issuer", coded: true })
+        let unsaid = pre_registered()
+        unsaid.iss = "{base}"
+        cases.push(Hostile { name: "an iss the server does not say it sends", opts: unsaid, says: "does not advertise", coded: true })
+        let missing = pre_registered()
+        missing.iss_supported = true
+        cases.push(Hostile { name: "no iss from a server that says it sends one", opts: missing, says: "none was received", coded: true })
+        let forged = pre_registered()
+        forged.state = "forged"
+        cases.push(Hostile { name: "a state the link did not hold", opts: forged, says: "", coded: true, browser_fails: true })
+        let who: u64 = 100
+        for tt in cases {
+            who += 1
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let got = looprail.mcpauth.mcpauthtest.with_server(tt.opts, { srv => hostile_case(srv, dir, tt, who) })?
+            let named = if got.is_empty() { "" } else { "${tt.name}: $got" }
+            assert named == ""
+        }
+    }
+}
+
+fn hostile_case(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str, tt: Hostile, who: u64) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    let f = ""
+    let url = looprail.mcpauth.mcpauthtest.url(srv)
+    let issuer = looprail.mcpauth.mcpauthtest.issuer(srv)
+    let client: Option<Client> = if tt.opts.client_id.is_empty() { .None } else { .Some(Client { id: tt.opts.client_id.clone(), secret: tt.opts.client_secret.clone() }) }
+    let servers = [Server { name: "tracker", url: url.clone(), client }]
+    looprail.mcpauth.mcpauthtest.Desk.hire(who, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true, cancel_after_error: tt.browser_fails })
+    let opts = options(dir)
+    let got = provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
+        looprail.mcpauth.mcpauthtest.attended(who, { => open_text(servers, opts) })
+    }
+    let r = looprail.mcpauth.mcpauthtest.Desk.report(who)
+    expect(mut f, got == DECLINED, "err $got")
+    expect(mut f, r.failed.contains(tt.says.replace("{base}", issuer)), "failure ${r.failed}, want ${tt.says}")
+    expect(mut f, !r.failed.contains("s3cret"), "the failure shows the secret")
+    if tt.browser_fails { expect(mut f, r.problem.contains("409"), "the browser's return: ${r.problem}") }
+    let codes = looprail.mcpauth.mcpauthtest.sign_ins(srv)
+    expect(mut f, codes == (if tt.coded { 1u64 } else { 0u64 }), "$codes codes given")
+    expect(mut f, looprail.mcpauth.mcpauthtest.exchanges(srv) == 0, "${looprail.mcpauth.mcpauthtest.exchanges(srv)} codes sent to the token endpoint")
+    expect(mut f, looprail.mcpauth.mcpauthtest.secrets(srv) == 0 && looprail.mcpauth.mcpauthtest.other_secrets(srv) == 0, "the client's secret was sent")
+    expect(mut f, looprail.mcpauth.mcpauthtest.verifiers_elsewhere(srv) == 0, "a verifier went elsewhere")
+    expect(mut f, looprail.mcpauth.mcpauthtest.registrations(srv) == 0, "a client registered")
+    expect(mut f, grant_of(opts.store, servers[0].key()).is_none(), "a grant is kept")
+    f
+}

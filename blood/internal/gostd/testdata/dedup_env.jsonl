@@ -1,0 +1,165 @@
+{"env":[],"err":"","out":[]}
+{"env":["A=1"],"err":"","out":["A=1"]}
+{"env":["A=1","A=2"],"err":"","out":["A=2"]}
+{"env":["=C=1","=C=2"],"err":"","out":["=C=2"]}
+{"env":["NOEQ","NOEQ"],"err":"","out":["NOEQ","NOEQ"]}
+{"env":["",""],"err":"","out":[]}
+{"env":["A=1","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["NOEQ"],"err":"","out":["NOEQ"]}
+{"env":["A=2"],"err":"","out":["A=2"]}
+{"env":["A=1","PATH=/bin","=","=="],"err":"","out":["A=1","PATH=/bin","=","=="]}
+{"env":["","B=x","K=é","A=2","B=y=z","="],"err":"","out":["K=é","A=2","B=y=z","="]}
+{"env":["=C=2"],"err":"","out":["=C=2"]}
+{"env":["=C=2","A=2"],"err":"","out":["=C=2","A=2"]}
+{"env":["=C=1"],"err":"","out":["=C=1"]}
+{"env":["B=y=z","A=2"],"err":"","out":["B=y=z","A=2"]}
+{"env":["==","A=","=C=2","=C=1","a=3","=="],"err":"","out":["A=","=C=1","a=3","=="]}
+{"env":["NOEQ","A=2","NOEQ"],"err":"","out":["NOEQ","A=2","NOEQ"]}
+{"env":["=C=1","=","\u0000=1","NOEQ"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=x","=C=2","PATH=/bin","A=1",""],"err":"","out":["B=x","=C=2","PATH=/bin","A=1"]}
+{"env":["B=x","A=2"],"err":"","out":["B=x","A=2"]}
+{"env":["\u0000=1",""],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=x","=","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["","","=C=1","a=3","=="],"err":"","out":["=C=1","a=3","=="]}
+{"env":["=","B=y=z"],"err":"","out":["=","B=y=z"]}
+{"env":["\u0000=1","","B=y=z","=","B=x"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=C=2","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["NOEQ","=C=2","A=1"],"err":"","out":["NOEQ","=C=2","A=1"]}
+{"env":["B=y=z","\u0000=1","A=2","PATH=/bin","A=2","K=é"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=","\u0000=1","B=x","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=1","NOEQ","PATH=/bin"],"err":"","out":["A=1","NOEQ","PATH=/bin"]}
+{"env":["PATH=/bin","","K=é","NOEQ","B=y=z"],"err":"","out":["PATH=/bin","K=é","NOEQ","B=y=z"]}
+{"env":["NOEQ","==","NOEQ","K=é","=C=1"],"err":"","out":["NOEQ","==","NOEQ","K=é","=C=1"]}
+{"env":["A=2","=","=","N=\u0000","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","=","=C=2",""],"err":"","out":["==","=","=C=2"]}
+{"env":["K=é","K=é","PATH=/bin","=","","PATH=/bin"],"err":"","out":["K=é","=","PATH=/bin"]}
+{"env":["A=2","\u0000=1","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["\u0000=1","B=y=z","a=3","A=2"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=1","=C=2","K=é",""],"err":"","out":["A=1","=C=2","K=é"]}
+{"env":["=C=1","B=x","NOEQ","=C=2","=C=1"],"err":"","out":["B=x","NOEQ","=C=1"]}
+{"env":["B=x","","PATH=/bin","a=3"],"err":"","out":["B=x","PATH=/bin","a=3"]}
+{"env":["K=é","\u0000=1","A=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=","=C=1","=","\u0000=1","A=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=","a=3","\u0000=1","=C=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=x","=C=2","B=y=z","B=y=z","A=2"],"err":"","out":["=C=2","B=y=z","A=2"]}
+{"env":["\u0000=1","","K=é","A=2"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["NOEQ","A=","PATH=/bin","K=é","=C=2"],"err":"","out":["NOEQ","A=","PATH=/bin","K=é","=C=2"]}
+{"env":["K=é"],"err":"","out":["K=é"]}
+{"env":["A=2","","=="],"err":"","out":["A=2","=="]}
+{"env":["a=3","NOEQ","A="],"err":"","out":["a=3","NOEQ","A="]}
+{"env":["B=y=z",""],"err":"","out":["B=y=z"]}
+{"env":["A=","NOEQ","==","\u0000=1","=C=2","=C=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","K=é","\u0000=1","="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","A="],"err":"","out":["==","A="]}
+{"env":["a=3","N=\u0000","K=é","K=é","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=1","NOEQ","NOEQ","PATH=/bin","=="],"err":"","out":["A=1","NOEQ","NOEQ","PATH=/bin","=="]}
+{"env":["A=","A=1","N=\u0000","K=é"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["","A=","=C=2","N=\u0000","=C=2"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","PATH=/bin","","N=\u0000","A=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","PATH=/bin","B=y=z","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=y=z","=C=1"],"err":"","out":["B=y=z","=C=1"]}
+{"env":["N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","=C=2"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["PATH=/bin","NOEQ","a=3","A=1","PATH=/bin"],"err":"","out":["NOEQ","a=3","A=1","PATH=/bin"]}
+{"env":["=","=","=",""],"err":"","out":["="]}
+{"env":["NOEQ","B=x","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["\u0000=1","PATH=/bin","","B=y=z","A=2","a=3"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["a=3"],"err":"","out":["a=3"]}
+{"env":["=C=2","N=\u0000","A=","B=x"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","PATH=/bin","A=","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=="],"err":"","out":["=="]}
+{"env":["K=é","A=1"],"err":"","out":["K=é","A=1"]}
+{"env":["K=é","N=\u0000","PATH=/bin","=C=2"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=x"],"err":"","out":["B=x"]}
+{"env":["=","PATH=/bin","A=1","K=é"],"err":"","out":["=","PATH=/bin","A=1","K=é"]}
+{"env":["B=x","A=2","B=y=z","a=3"],"err":"","out":["A=2","B=y=z","a=3"]}
+{"env":["K=é","=","==","B=x","NOEQ"],"err":"","out":["K=é","=","==","B=x","NOEQ"]}
+{"env":["\u0000=1","==","=C=1","A=1","B=x","B=y=z"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["="],"err":"","out":["="]}
+{"env":["B=x","a=3","B=x"],"err":"","out":["a=3","B=x"]}
+{"env":["==","PATH=/bin","K=é","K=é"],"err":"","out":["==","PATH=/bin","K=é"]}
+{"env":["=","a=3","B=x"],"err":"","out":["=","a=3","B=x"]}
+{"env":["B=y=z","A=2","a=3","=C=1"],"err":"","out":["B=y=z","A=2","a=3","=C=1"]}
+{"env":["A=","=="],"err":"","out":["A=","=="]}
+{"env":["a=3","=C=1","NOEQ","PATH=/bin"],"err":"","out":["a=3","=C=1","NOEQ","PATH=/bin"]}
+{"env":["NOEQ","="],"err":"","out":["NOEQ","="]}
+{"env":["N=\u0000","N=\u0000","B=x","=C=1","=="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["PATH=/bin","=C=2","=C=2","\u0000=1","B=y=z"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=C=1","B=x","A=2"],"err":"","out":["=C=1","B=x","A=2"]}
+{"env":["B=x","\u0000=1","K=é","=C=2","=","B=y=z"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=","==","=C=2","B=x","="],"err":"","out":["A=","==","=C=2","B=x","="]}
+{"env":["","=","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["a=3","A=","==","A="],"err":"","out":["a=3","==","A="]}
+{"env":["B=y=z","A=2","NOEQ","\u0000=1","B=y=z"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["a=3","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["\u0000=1","A=1","K=é","K=é","K=é"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["PATH=/bin","A=2","==","K=é","B=y=z"],"err":"","out":["PATH=/bin","A=2","==","K=é","B=y=z"]}
+{"env":["PATH=/bin","N=\u0000","a=3","B=x"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=1","NOEQ","PATH=/bin","a=3","A=2","NOEQ"],"err":"","out":["NOEQ","PATH=/bin","a=3","A=2","NOEQ"]}
+{"env":["=C=1","A=1","=C=2"],"err":"","out":["A=1","=C=2"]}
+{"env":["A=2","A=2","K=é","a=3","\u0000=1","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=C=2","PATH=/bin","PATH=/bin","=C=2","NOEQ"],"err":"","out":["PATH=/bin","=C=2","NOEQ"]}
+{"env":["a=3","K=é","NOEQ","A="],"err":"","out":["a=3","K=é","NOEQ","A="]}
+{"env":["B=x","a=3"],"err":"","out":["B=x","a=3"]}
+{"env":["A=","A=2","B=y=z"],"err":"","out":["A=2","B=y=z"]}
+{"env":["B=y=z","PATH=/bin","K=é"],"err":"","out":["B=y=z","PATH=/bin","K=é"]}
+{"env":["==","\u0000=1","B=y=z","a=3","A=1","K=é"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","=","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["PATH=/bin","=","","=C=2","\u0000=1","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","=","A="],"err":"","out":["==","=","A="]}
+{"env":["","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=y=z","PATH=/bin","\u0000=1","PATH=/bin"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","N=\u0000","K=é","K=é","NOEQ"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=2","\u0000=1","=","=","=C=2",""],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","NOEQ","N=\u0000","A=1","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","=C=2","NOEQ","A=1"],"err":"","out":["==","=C=2","NOEQ","A=1"]}
+{"env":["N=\u0000","=C=2","A=1","B=x"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["","K=é"],"err":"","out":["K=é"]}
+{"env":["==","N=\u0000","A=1","","K=é"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["B=x","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["K=é","K=é",""],"err":"","out":["K=é"]}
+{"env":["B=y=z","==","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=","==","","a=3",""],"err":"","out":["=","==","a=3"]}
+{"env":["B=x","a=3","A="],"err":"","out":["B=x","a=3","A="]}
+{"env":["B=x","A=1"],"err":"","out":["B=x","A=1"]}
+{"env":["B=x","B=x","N=\u0000","A=1","A=2","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=C=1","="],"err":"","out":["=C=1","="]}
+{"env":["K=é","NOEQ","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=C=2","=","\u0000=1","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["","NOEQ","=C=1","PATH=/bin"],"err":"","out":["NOEQ","=C=1","PATH=/bin"]}
+{"env":["A=1","K=é","PATH=/bin","","NOEQ"],"err":"","out":["A=1","K=é","PATH=/bin","NOEQ"]}
+{"env":["B=y=z","PATH=/bin","\u0000=1","A=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["NOEQ","NOEQ","\u0000=1","B=x","a=3","=C=2"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=1","NOEQ","NOEQ","","A="],"err":"","out":["NOEQ","NOEQ","A="]}
+{"env":["\u0000=1","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["==","==","A=1"],"err":"","out":["==","A=1"]}
+{"env":["","B=y=z"],"err":"","out":["B=y=z"]}
+{"env":["A=1","=C=1","\u0000=1","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["\u0000=1","B=x","PATH=/bin","K=é","=C=2","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["a=3","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=2","=","A=1","B=y=z","A=1"],"err":"","out":["=","B=y=z","A=1"]}
+{"env":["=C=1","NOEQ","A=2"],"err":"","out":["=C=1","NOEQ","A=2"]}
+{"env":["","A=1","==","a=3","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["K=é","\u0000=1","NOEQ","=="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["N=\u0000","B=y=z","A=","N=\u0000","\u0000=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["=","B=x","PATH=/bin","K=é","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["\u0000=1","=C=1","=C=2","=C=2",""],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["K=é","A=","B=x"],"err":"","out":["K=é","A=","B=x"]}
+{"env":["","=C=2","=","NOEQ"],"err":"","out":["=C=2","=","NOEQ"]}
+{"env":["A=2","B=y=z","NOEQ","==","B=y=z"],"err":"","out":["A=2","NOEQ","==","B=y=z"]}
+{"env":["B=x","=","PATH=/bin"],"err":"","out":["B=x","=","PATH=/bin"]}
+{"env":["=C=1","A=2","B=x"],"err":"","out":["=C=1","A=2","B=x"]}
+{"env":["==","PATH=/bin","==","a=3"],"err":"","out":["PATH=/bin","==","a=3"]}
+{"env":["PATH=/bin","==","A=1","A=2","A=1","A="],"err":"","out":["PATH=/bin","==","A="]}
+{"env":["","A=","N=\u0000"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=1","N=\u0000","=C=2","N=\u0000","B=x","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=2","NOEQ","N=\u0000","","K=é"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["A=","A=","K=é"],"err":"","out":["A=","K=é"]}
+{"env":["PATH=/bin","","=="],"err":"","out":["PATH=/bin","=="]}
+{"env":["A=2","B=x","PATH=/bin"],"err":"","out":["A=2","B=x","PATH=/bin"]}
+{"env":["","","A=2","A=2"],"err":"","out":["A=2"]}
+{"env":["N=\u0000","=","PATH=/bin","a=3","A="],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["","PATH=/bin"],"err":"","out":["PATH=/bin"]}
+{"env":["","N=\u0000","A=1"],"err":"exec: environment variable contains NUL","out":[]}
+{"env":["NOEQ","B=y=z","=C=2","B=x","B=y=z","B=y=z"],"err":"","out":["NOEQ","=C=2","B=y=z"]}

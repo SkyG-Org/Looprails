@@ -1,0 +1,798 @@
+namespace looprail.spec
+
+// Go's refs.go: the references of each step and of [outputs]. Templates and
+// when expressions are parsed by spec/tmpl. An expression and a chain of
+// for_each steps are walked with stacks of their own, as Blood's stack does
+// not grow.
+
+/// What a step's references may see.
+pub struct Scope {
+    /// The index of the step in f.steps.
+    pub step: u64 = 0
+    /// Set in a step with for_each, where each may be referenced.
+    pub each: bool = false
+    /// What the items of the step's for_each list are known to hold.
+    pub fields: Map<str, Declaration> = Map.new()
+    /// Set when the items hold nothing but fields.
+    pub closed: bool = false
+    /// The schema of an item of the list, when it is known.
+    pub item: Option<looprail.spec.schema.Schema> = .None
+    /// Set in the request fields of an api or mcp step, the only place an env
+    /// reference may go.
+    pub env: bool = false
+}
+
+/// What list_ref finds: the declaration of the list a reference names, and
+/// whether it named one; not_list is set when it named a value that is no
+/// list, where Go calls its notList.
+pub struct ListRef {
+    pub decl: Option<Declaration> = .None
+    pub ok: bool = false
+    pub not_list: bool = false
+}
+
+/// The declaration of steps.<name>.outputs of a for_each step, Go's listDecl.
+fn list_decl() -> Declaration {
+    type_decl("array")
+}
+
+/// The schema of a declaration. Every declaration has one once it is
+/// checked; one that has none takes any value.
+fn decl_schema(d: Declaration) -> looprail.spec.schema.Schema {
+    d.schema.clone() ?? empty_schema()
+}
+
+/// The index of the step of the name, as Go's byName finds it.
+fn Validator.step_named(v: Validator, name: str) -> Option<u64> {
+    match v.by_name.get_view(name) {
+        .Some(i) => .Some(i.to_owned()),
+        .None => .None,
+    }
+}
+
+/// Checks and parses the references of step i. It reads the step's brief,
+/// through Validator.read_brief.
+fn Validator.refs(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
+    f.steps[i].templates = []
+    let sc = Scope { step: i }
+    // The step is read in place, never copied whole: each text is taken as
+    // it is parsed, and no check here changes a text it has not parsed yet.
+    let field = f.steps[i].field.clone()
+    let kind = f.steps[i].kind.clone()
+    if f.steps[i].for_each != "" {
+        v.for_each(mut f, i, mut sc)
+    }
+    if f.steps[i].when != "" {
+        let at = "$field.when"
+        let parsed = try looprail.spec.tmpl.parse_when(f.steps[i].when)
+        match parsed {
+            .Err(e) => v.errs.push(at_err(at, "", e)),
+            .Ok(e) => {
+                let t = v.expr_type(f, sc, at, e)
+                if t != "" && t != "boolean" {
+                    v.add0(at, RULE_WHEN_NOT_BOOL)
+                } else {
+                    f.steps[i].when_expr = .Some(e)
+                }
+            }
+        }
+    }
+    let cwd = f.steps[i].cwd.clone()
+    f.steps[i].cwd_t = v.template(mut f, sc, "$field.cwd", cwd)
+    let ask = f.steps[i].ask.clone()
+    f.steps[i].ask_t = v.template(mut f, sc, "$field.ask", ask)
+    let state = f.steps[i].state.clone()
+    f.steps[i].state_t = v.template(mut f, sc, "$field.state", state)
+    let run = f.steps[i].run.clone() ?? []
+    f.steps[i].commands = v.commands(mut f, sc, "$field.run", run)
+    if f.steps[i].brief != "" {
+        let at = "$field.brief"
+        let brief = f.steps[i].brief.clone()
+        if v.read_brief(mut f, at, brief) is .Some(text) {
+            f.steps[i].brief_text = text.clone()
+            f.steps[i].brief_t = v.template(mut f, sc, at, text)
+        }
+    }
+    if kind == KIND_API || kind == KIND_MCP {
+        v.request_refs(mut f, sc, i)
+    }
+    if kind == KIND_HUMAN && f.steps[i].input.is_some() {
+        v.human_refs(mut f, sc, i)
+    }
+    if is_script(kind) {
+        if f.steps[i].script_input.is_some() {
+            let input = f.steps[i].script_input.clone() ?? toml.Value.Bool { v: false }
+            v.script_refs(mut f, sc, "$field.input", input)
+        }
+    }
+    if kind == KIND_WAIT && f.steps[i].until.is_some() {
+        v.wait_refs(mut f, sc, i)
+    }
+}
+
+/// Parses a list of shell commands, a shell step's run or a wait step's
+/// until.command, each a template under the shell quoting rules.
+fn Validator.commands(mut v: Validator, mut f: File, sc: Scope, field: str, run: [str]) -> Vec<looprail.spec.tmpl.Template> {
+    let out: Vec<looprail.spec.tmpl.Template> = []
+    for i in 0..run.len() {
+        let at = "$field[$i]"
+        let t = v.template(mut f, sc, at, run[i])
+        let checked = try t.check_shell()
+        if checked is .Err(e) {
+            v.errs.push(at_err(at, "", e))
+        }
+        out.push(t)
+    }
+    out
+}
+
+/// Checks step i's for_each, one reference to a list, and fills in what the
+/// items are known to hold.
+fn Validator.for_each(mut v: Validator, mut f: File, i: u64, mut sc: Scope) {
+    let field = "${f.steps[i].field}.for_each"
+    let parsed = try looprail.spec.tmpl.parse(f.steps[i].for_each)
+    let t = match parsed {
+        .Ok(t) => t,
+        .Err(e) => {
+            v.errs.push(at_err(field, "", e))
+            return
+        }
+    }
+    let .Some(r) = t.single() else {
+        v.add0(field, RULE_FOR_EACH_SINGLE)
+        return
+    }
+    let found = v.list_ref(f, i, field, r)
+    if found.not_list {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(r.text())]
+        v.add(field, RULE_FOR_EACH_LIST, args)
+    }
+    if !found.ok {
+        return
+    }
+    f.steps[i].for_each_ref = .Some(r.clone())
+    sc.each = true
+    let .Some(d) = found.decl else { return }
+    sc.item = decl_schema(d).items()
+    let (fields, closed) = v.item_shape(f, r)
+    sc.fields = fields
+    sc.closed = closed
+}
+
+/// Checks r as one reference to a list, by the rules of a for_each
+/// reference: it resolves from step i, and names an array. not_list is set
+/// for one that names something else. The declaration is .None when what r
+/// names is not known until the looprail it comes from loads.
+fn Validator.list_ref(mut v: Validator, f: File, i: u64, field: str, r: looprail.spec.tmpl.Ref) -> ListRef {
+    let (d, ok) = v.ref(f, Scope { step: i }, field, r)
+    if !ok {
+        return ListRef {}
+    }
+    match d {
+        .None => {
+            if v.unloaded(f, r) {
+                return ListRef { ok: true }
+            }
+            ListRef { not_list: true }
+        }
+        .Some(decl) => {
+            if !is_array(decl) {
+                return ListRef { not_list: true }
+            }
+            ListRef { decl: .Some(decl.clone()), ok: true }
+        }
+    }
+}
+
+/// Parses text at field and checks its references, and adds the template to
+/// the templates of the step sc names, as Go's template does. It gives no
+/// segments for an empty text or one that does not parse, where Go gives nil,
+/// and adds neither to the step's templates.
+fn Validator.template(mut v: Validator, mut f: File, sc: Scope, field: str, text: str) -> looprail.spec.tmpl.Template {
+    let none = looprail.spec.tmpl.Template { segments: [] }
+    if text == "" {
+        return none
+    }
+    let parsed = try looprail.spec.tmpl.parse(text)
+    let t = match parsed {
+        .Ok(t) => t,
+        .Err(e) => {
+            v.errs.push(at_err(field, "", e))
+            return none
+        }
+    }
+    for r in t.refs() {
+        v.check_ref(f, sc, field, r)
+    }
+    f.steps[sc.step].templates.push(t.clone())
+    t
+}
+
+/// Checks that a reference resolves from the step, adding the error at field
+/// when it does not, and gives its declaration when its type is known.
+fn Validator.ref(mut v: Validator, f: File, sc: Scope, field: str, r: looprail.spec.tmpl.Ref) -> (Option<Declaration>, bool) {
+    let resolved = try v.resolve(f, sc, r)
+    match resolved {
+        .Ok(d) => (d, true),
+        .Err(e) => {
+            v.errs.push(at_err(field, "{{ ${r.text()} }}: ", e))
+            (.None, false)
+        }
+    }
+}
+
+/// Checks the reference r at field as Validator.ref does, for a caller that
+/// reads no declaration: none is built or copied.
+fn Validator.check_ref(mut v: Validator, f: File, sc: Scope, field: str, r: looprail.spec.tmpl.Ref) {
+    let resolved = try v.resolve_as(f, sc, r, false)
+    if resolved is .Err(e) {
+        v.errs.push(at_err(field, "{{ ${r.text()} }}: ", e))
+    }
+}
+
+/// The declaration a reference names, .None for one whose type is not known,
+/// as for a looprail step whose looprail has not loaded.
+fn Validator.resolve(v: Validator, f: File, sc: Scope, r: looprail.spec.tmpl.Ref) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    v.resolve_as(f, sc, r, true)?
+}
+
+/// resolve, which builds the declaration only when want is set, and else
+/// gives .None where it would give one. It fails the same either way.
+fn Validator.resolve_as(v: Validator, f: File, sc: Scope, r: looprail.spec.tmpl.Ref, want: bool) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    let p = r.parts
+    if p.is_empty() {
+        // spec/tmpl gives every reference a part, as Go's p[0] needs.
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("")]
+        fail RULE_NAMESPACE.err(args)
+    }
+    let ns = p[0]
+    if ns == "inputs" {
+        return v.input_as(f, p, want)?
+    }
+    if ns == "steps" {
+        return v.step_ref(f, sc, p, want)?
+    }
+    if ns == STATE_NAMESPACE {
+        return v.state_ref_as(f, p, want)?
+    }
+    if ns == "each" {
+        if !sc.each {
+            fail RULE_EACH_OUTSIDE.err([])
+        }
+        return each_field(sc, p, want)?
+    }
+    if ns == ENV_NAMESPACE {
+        let d = env_ref_as(sc, p, want)?
+        return if want { .Some(d) } else { .None }
+    }
+    if ns == OUTPUTS_NAMESPACE {
+        fail RULE_OUTPUTS_PLACE.err([])
+    }
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(ns.clone())]
+    fail RULE_NAMESPACE.err(args)
+}
+
+/// The declaration of the input the parts of a reference name: a derived
+/// input is a string.
+fn Validator.input(v: Validator, f: File, p: [str]) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    v.input_as(f, p, true)?
+}
+
+/// input, which builds the declaration only when want is set.
+fn Validator.input_as(v: Validator, f: File, p: [str], want: bool) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if p.len() != 2 {
+        fail RULE_INPUT_FORM.err([])
+    }
+    for input in f.static {
+        if input.name == p[1] {
+            return if want { .Some(input.decl.clone()) } else { .None }
+        }
+    }
+    for d in f.derived {
+        if d.name == p[1] {
+            return if want { .Some(type_decl("string")) } else { .None }
+        }
+    }
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
+    fail RULE_NO_SUCH_INPUT.err(args)
+}
+
+/// The declaration of a reference to a step: its status, loops, accepted or
+/// outputs, from a step this one reaches through needs.
+fn Validator.step_ref(v: Validator, f: File, sc: Scope, p: [str], want: bool) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if p.len() < 3 {
+        fail RULE_STEP_REF_FORM.err([])
+    }
+    let .Some(target) = v.step_named(p[1]) else {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
+        fail RULE_NO_SUCH_STEP.err(args)
+    }
+    let reached = v.upstream_of(sc.step, target)
+    if !reached {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
+        fail RULE_UNREACHABLE.err(args)
+    }
+    if p[2] != "outputs" {
+        if p.len() > 3 {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(p[2].clone())]
+            fail RULE_STEP_FIELD_PARTS.err(args)
+        }
+        if p[2] == "status" {
+            return if want { .Some(status_decl()) } else { .None }
+        }
+        if p[2] == "loops" {
+            return if want { .Some(type_decl("integer")) } else { .None }
+        }
+        if p[2] == "accepted" {
+            return if want { .Some(type_decl("boolean")) } else { .None }
+        }
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(p[2].clone())]
+        fail RULE_STEP_FIELD.err(args)
+    }
+    step_output_as(f.steps[target], p, want)?
+}
+
+/// Resolves steps.<name>.outputs, or one output of it. An output of a
+/// looprail step whose looprail has not loaded is accepted, with no
+/// declaration: load_runs checks it once the looprail loads.
+fn step_output(target: Step, p: [str]) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    step_output_as(target, p, true)?
+}
+
+/// step_output, which builds the declaration only when want is set.
+fn step_output_as(target: Step, p: [str], want: bool) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if target.for_each != "" {
+        if p.len() > 3 {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
+            fail RULE_FOR_EACH_OUTPUTS.err(args)
+        }
+        return if want { .Some(list_decl()) } else { .None }
+    }
+    if p.len() != 4 {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(looprail.spec.tmpl.quote_name(p[1]))]
+        fail RULE_OUTPUT_FORM.err(args)
+    }
+    if target.kind == KIND_LOOPRAIL && target.child.is_none() {
+        return .None
+    }
+    if target.out is .Some(out) {
+        if out.get_view(p[3]) is .Some(d) {
+            return if want { .Some(d.to_owned()) } else { .None }
+        }
+    }
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone()), .Text(p[3].clone()), .Text(describe_outputs(target))]
+    fail RULE_NO_SUCH_OUTPUT.err(args)
+}
+
+/// The names of the step's outputs, sorted, as a message lists them, or
+/// none.
+fn describe_outputs(s: Step) -> str {
+    let names: Vec<str> = match s.out {
+        .Some(out) => sorted_keys(out),
+        .None => [],
+    }
+    if names.is_empty() {
+        return "none"
+    }
+    std.text.join(names, ", ")
+}
+
+/// Where a walk of an expression is at a node: how many of its operands it
+/// has visited.
+@derive(Copy)
+priv struct WhenVisit {
+    node: u64
+    done: u64
+}
+
+/// Checks a when expression and returns its type: boolean, string, number,
+/// array, object, or "" when it is not known until the run. It walks the
+/// expression with a stack of its own, adding the errors in the order Go's
+/// recursion adds them: an operand of && or || is checked as soon as it is
+/// typed, before the next one is visited.
+fn Validator.expr_type(mut v: Validator, f: File, sc: Scope, field: str, e: looprail.spec.tmpl.Expr) -> str {
+    let types: Vec<str> = []
+    for _ in 0..e.nodes.len() {
+        types.push("")
+    }
+    let stack: Vec<WhenVisit> = [WhenVisit { node: e.root, done: 0 }]
+    while !stack.is_empty() {
+        let top = stack[stack.len() - 1]
+        let n = top.node
+        match e.nodes[n] {
+            .Lit(value) => {
+                types[n] = lit_type(value)
+                stack.truncate(stack.len() - 1)
+            }
+            .Ref(target) => {
+                let (d, _) = v.ref(f, sc, field, target)
+                if d is .Some(decl) {
+                    types[n] = decl_schema(decl).kind().text()
+                }
+                stack.truncate(stack.len() - 1)
+            }
+            .Not(x) => {
+                if top.done == 0 {
+                    stack[stack.len() - 1].done = 1
+                    stack.push(WhenVisit { node: x, done: 0 })
+                } else {
+                    v.bool_operand(field, "!", types[x])
+                    types[n] = "boolean"
+                    stack.truncate(stack.len() - 1)
+                }
+            }
+            .Binary { op, l, r } => {
+                let logical = op == "&&" || op == "||"
+                if top.done == 0 {
+                    stack[stack.len() - 1].done = 1
+                    stack.push(WhenVisit { node: l, done: 0 })
+                } else if top.done == 1 {
+                    if logical {
+                        v.bool_operand(field, op, types[l])
+                    }
+                    stack[stack.len() - 1].done = 2
+                    stack.push(WhenVisit { node: r, done: 0 })
+                } else {
+                    if logical {
+                        v.bool_operand(field, op, types[r])
+                    } else {
+                        v.compare(f, sc, field, e, n, types[l], types[r])
+                    }
+                    types[n] = "boolean"
+                    stack.truncate(stack.len() - 1)
+                }
+            }
+        }
+    }
+    types[e.root].clone()
+}
+
+/// Adds when-operand when an operand of op, of type t, is known not to be
+/// true or false.
+fn Validator.bool_operand(mut v: Validator, field: str, op: str, t: str) {
+    if t != "" && t != "boolean" {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(op.clone()), .Text(article(t))]
+        v.add(field, RULE_WHEN_OPERAND, args)
+    }
+}
+
+/// Checks the == or != comparison at node n, whose sides are of the types lt
+/// and rt: both must be of one type, and a choice or enum compared with a
+/// literal must name one of its values.
+fn Validator.compare(mut v: Validator, f: File, sc: Scope, field: str, e: looprail.spec.tmpl.Expr, n: u64, lt: str, rt: str) {
+    let .Binary { op, l, r } = e.nodes[n] else { return }
+    if lt != "" && rt != "" && lt != rt {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(op.clone()), .Text(article(lt)), .Text(article(rt))]
+        v.add(field, RULE_WHEN_TYPES, args)
+        return
+    }
+    for pair in [(l, r), (r, l)] {
+        let .Ref(target) = e.nodes[pair.0] else { continue }
+        let .Lit(value) = e.nodes[pair.1] else { continue }
+        let resolved = try v.resolve(f, sc, target)
+        let .Ok(found) = resolved else { continue }
+        let .Some(d) = found else { continue }
+        let .Some(values) = decl_schema(d).values() else { continue }
+        if value is .Str(s) {
+            if !has_value(values, s) {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text(s.clone()), .Text(target.text()), .Text(std.text.join(value_texts(values), ", "))]
+                v.add(field, RULE_WHEN_ENUM, args)
+            }
+        }
+    }
+}
+
+/// The type of a literal of a when expression.
+fn lit_type(v: looprail.spec.tmpl.Value) -> str {
+    match v {
+        .Str(_) => "string",
+        .Bool(_) => "boolean",
+        _ => "number",
+    }
+}
+
+/// Tells whether a value of the declaration may be an array: its type is
+/// array, or not known.
+fn is_array(d: Declaration) -> bool {
+    let k = decl_schema(d).kind()
+    k == looprail.spec.schema.Kind.Array || k == looprail.spec.schema.Kind.Unknown
+}
+
+/// Looks up the static inputs a derived input reads, Go's inputValues.
+priv struct InputValues {
+    values: Map<str, looprail.spec.schema.Value>
+}
+
+impl looprail.spec.tmpl.Resolver for InputValues {
+    fn resolve(r: InputValues, reference: looprail.spec.tmpl.Ref) -> Option<looprail.spec.tmpl.Value> fails { looprail.spec.rules.Error } {
+        if reference.parts.len() != 2 || reference.parts[0] != "inputs" {
+            fail looprail.spec.rules.Error.Other("${reference.text()} is not an input")
+        }
+        match r.values.get_view(reference.parts[1]) {
+            .Some(v) => .Some(to_tmpl(v.to_owned())),
+            .None => .None,
+        }
+    }
+}
+
+/// Computes the derived inputs from the static ones and returns both, Go's
+/// Derive. A derived input is the text its template renders.
+pub fn File.derive(f: File, static: Map<str, looprail.spec.schema.Value>) -> Map<str, looprail.spec.schema.Value> fails { looprail.spec.rules.Error } {
+    let all = static.clone()
+    let values = InputValues { values: static.clone() }
+    for d in f.derived {
+        let rendered = try d.t.plain(values)
+        match rendered {
+            .Ok(text) => all.insert(d.name.clone(), .Str(text)),
+            .Err(e) => fail looprail.spec.rules.Error.Wrapped { context: "inputs.derived.${looprail.spec.tmpl.quote_name(d.name)}", cause: Box.new(e) },
+        }
+    }
+    all
+}
+
+/// One link of a chain of for_each steps that item_shape follows: the step
+/// whose outputs the reference names, and the reference.
+priv struct ShapeLink {
+    src: u64
+    reference: looprail.spec.tmpl.Ref
+}
+
+/// What the items of a for_each list hold, as item_shape gives it: their
+/// fields, and whether every field is declared.
+pub struct ItemShape {
+    pub fields: Map<str, Declaration> = Map.new()
+    pub closed: bool = false
+}
+
+/// Works out what the items of a for_each list hold: the items of a list
+/// output declare theirs with items, and the entries of a for_each step hold
+/// its source's item fields plus its own outputs. The shape is closed only
+/// when every field is declared. It follows a chain of for_each steps in a
+/// list of its own, where Go recurses; a chain that comes back to a step it
+/// passed ends there with nothing known, where Go's recursion never ends.
+/// The shape of each link of a chain that ends is kept in v.shapes, so a
+/// later walk stops at the first link it has seen and a chain is walked
+/// once, where Go's itemShape walks it again from each step.
+fn Validator.item_shape(mut v: Validator, f: File, r: looprail.spec.tmpl.Ref) -> (Map<str, Declaration>, bool) {
+    let chain: Vec<ShapeLink> = []
+    let seen: Set<u64> = Set.new()
+    let at = r.clone()
+    let unknown = Map.new<str, Declaration>()
+    let looped = false
+    let base: (Map<str, Declaration>, bool) = loop {
+        let p = at.parts.clone()
+        if p.len() == 2 && p[0] == STATE_NAMESPACE {
+            if f.state_decl(p[1]) is .Some(d) {
+                if item_fields(decl_schema(d)) is .Some(fields) {
+                    break (fields, true)
+                }
+            }
+            break (unknown.clone(), false)
+        }
+        if p.len() < 3 || p[0] != "steps" {
+            break (unknown.clone(), false)
+        }
+        let .Some(src) = v.step_named(p[1]) else { break (unknown.clone(), false) }
+        if p.len() == 4 {
+            let declared: Option<Declaration> = match f.steps[src].out {
+                .Some(out) => out.lookup(p[3]),
+                .None => .None,
+            }
+            if declared is .Some(d) {
+                if item_fields(decl_schema(d)) is .Some(fields) {
+                    break (fields, true)
+                }
+            }
+            break (unknown.clone(), false)
+        }
+        if v.shapes.get_cloned(at.text()) is .Some(known) {
+            break (known.fields, known.closed)
+        }
+        chain.push(ShapeLink { src, reference: at.clone() })
+        if !seen.insert(src) {
+            looped = true
+            break (unknown.clone(), false)
+        }
+        let parsed = try looprail.spec.tmpl.parse(f.steps[src].for_each)
+        let .Ok(t) = parsed else { break (unknown.clone(), false) }
+        let .Some(next) = t.single() else { break (unknown.clone(), false) }
+        at = next
+    }
+    let (fields, closed) = base
+    let k = chain.len()
+    while k > 0 {
+        k -= 1
+        let link = chain[k]
+        if f.steps[link.src].out is .Some(out) {
+            for name in out.keys_view() {
+                if out.get_view(name) is .Some(d) {
+                    fields.insert(name.clone(), d.to_owned())
+                }
+            }
+        }
+        closed = closed && !v.unloaded(f, link.reference)
+        if !looped {
+            // A link of a loop would hold the steps of the loop the walk
+            // passed before it, so only a chain that ends is kept.
+            v.shapes.insert(link.reference.text(), ItemShape { fields: fields.clone(), closed })
+        }
+    }
+    (fields, closed)
+}
+
+/// The properties of the items of an array schema, or .None when the items
+/// name none: no field is then known not to exist.
+fn item_fields(arr: looprail.spec.schema.Schema) -> Option<Map<str, Declaration>> {
+    let .Some(items) = arr.items() else { return .None }
+    let props = items.properties()
+    if props.is_empty() {
+        return .None
+    }
+    let out = Map.new<str, Declaration>()
+    for p in props {
+        out.insert(p.name.clone(), Declaration { schema: .Some(p.schema.clone()) })
+    }
+    .Some(out)
+}
+
+/// Tells whether r names a looprail step whose looprail has not loaded yet,
+/// so what its outputs are is not known.
+fn Validator.unloaded(v: Validator, f: File, r: looprail.spec.tmpl.Ref) -> bool {
+    let p = r.parts
+    if p.len() < 2 || p[0] != "steps" {
+        return false
+    }
+    let .Some(i) = v.step_named(p[1]) else { return false }
+    f.steps[i].kind == KIND_LOOPRAIL && f.steps[i].child.is_none()
+}
+
+/// Checks the entries of [outputs]: each has a description, and its from is
+/// one reference to the outputs of a step of the file, or to an entry of its
+/// state.
+fn Validator.file_outputs(mut v: Validator, mut f: File) {
+    for i in 0..f.outputs.len() {
+        let field = "outputs.${looprail.spec.tmpl.quote_name(f.outputs[i].name)}"
+        let desc = f.outputs[i].description.clone()
+        v.description(field, desc)
+        v.output_from(mut f, "$field.from", i)
+    }
+}
+
+/// Checks the from of output i at field, and records what it references.
+fn Validator.output_from(mut v: Validator, mut f: File, field: str, i: u64) {
+    let parsed = try looprail.spec.tmpl.parse(f.outputs[i].from)
+    let t = match parsed {
+        .Ok(t) => t,
+        .Err(e) => {
+            v.errs.push(at_err(field, "", e))
+            return
+        }
+    }
+    if t.single() is .Some(r) {
+        let prefix = "{{ ${r.text()} }}: "
+        let ns = r.parts[0].clone()
+        if ns == OUTPUTS_NAMESPACE {
+            v.errs.push(at_err(field, prefix, RULE_OUTPUTS_PLACE.err([])))
+            return
+        }
+        if ns == STATE_NAMESPACE {
+            let resolved = try v.state_ref(f, r.parts)
+            match resolved {
+                .Ok(d) => {
+                    f.outputs[i].reference = r.clone()
+                    f.outputs[i].declaration = d
+                }
+                .Err(e) => v.errs.push(at_err(field, prefix, e)),
+            }
+            return
+        }
+        if ns == "steps" && r.parts.len() >= 3 && r.parts[2] == "outputs" {
+            let .Some(target) = v.step_named(r.parts[1]) else {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text(r.parts[1].clone())]
+                v.errs.push(at_err(field, prefix, RULE_NO_SUCH_STEP.err(args)))
+                return
+            }
+            let resolved = try step_output(f.steps[target], r.parts)
+            match resolved {
+                .Ok(d) => {
+                    f.outputs[i].reference = r.clone()
+                    f.outputs[i].declaration = d
+                }
+                .Err(e) => v.errs.push(at_err(field, prefix, e)),
+            }
+            return
+        }
+    }
+    v.add0(field, RULE_OUTPUT_FROM)
+}
+
+/// Declares what each entry of [outputs] holds, as the looprail step that
+/// runs the file reads it, Go's outputDecls. runs.blood reads it.
+fn File.output_decls(f: File) -> Map<str, Declaration> {
+    let out = Map.new<str, Declaration>()
+    for o in f.outputs {
+        let d = o.declaration.clone() ?? Declaration {}
+        d.description = o.description.clone()
+        out.insert(o.name.clone(), d)
+    }
+    out
+}
+
+/// The declaration of an each reference, whose parts are p, from the items
+/// sc knows of.
+fn each_field(sc: Scope, p: [str], want: bool) -> Option<Declaration> fails { looprail.spec.rules.Error } {
+    if p.len() == 1 {
+        if !want {
+            return .None
+        }
+        return match sc.item {
+            .Some(item) => .Some(Declaration { schema: .Some(item.clone()) }),
+            .None => .None,
+        }
+    }
+    if !want && p.len() == 2 && sc.fields.contains(p[1]) {
+        return .None
+    }
+    let .Some(d) = sc.fields.lookup(p[1]) else {
+        if sc.closed {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone()), .Text(std.text.join(sorted_keys(sc.fields), ", "))]
+            fail RULE_NO_SUCH_ITEM.err(args)
+        }
+        return .None
+    }
+    if p.len() > 2 {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(looprail.spec.tmpl.quote_name(p[1])), .Text(ref_type_name(decl_schema(d)))]
+        fail RULE_EACH_FIELD_PARTS.err(args)
+    }
+    .Some(d)
+}
+
+/// The references the step's templates and its when expression hold, the
+/// for_each source included, once the file has loaded. A reference may
+/// appear more than once. The templates are the ones the validator checked,
+/// so a templated field the validator learns is listed here too.
+pub fn Step.refs(s: Step) -> Vec<looprail.spec.tmpl.Ref> {
+    let out: Vec<looprail.spec.tmpl.Ref> = []
+    if s.for_each_ref is .Some(r) {
+        out.push(r.clone())
+    }
+    if s.when_expr is .Some(e) {
+        out.append_move(expr_refs(e))
+    }
+    for t in s.templates {
+        out.append_move(t.refs())
+    }
+    out
+}
+
+/// The references of an expression, left to right, walked with a stack of
+/// its own.
+pub fn expr_refs(e: looprail.spec.tmpl.Expr) -> Vec<looprail.spec.tmpl.Ref> {
+    let out: Vec<looprail.spec.tmpl.Ref> = []
+    let stack: Vec<u64> = [e.root]
+    while !stack.is_empty() {
+        let n = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        match e.nodes[n] {
+            .Ref(target) => out.push(target.clone()),
+            .Not(x) => stack.push(x),
+            .Binary { l, r, .. } => {
+                stack.push(r)
+                stack.push(l)
+            }
+            .Lit(_) => {}
+        }
+    }
+    out
+}
+
+/// Names the type of a schema as a load message does: a string, a number, a
+/// boolean, an array or an object, and the schema's own types when it has no
+/// one kind.
+fn ref_type_name(s: looprail.spec.schema.Schema) -> str {
+    let k = s.kind()
+    if k != looprail.spec.schema.Kind.Unknown {
+        return article(k.text())
+    }
+    s.type_name()
+}

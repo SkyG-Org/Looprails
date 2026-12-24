@@ -1,0 +1,235 @@
+namespace looprail.run.engine
+
+/// The spec's check of a script step, which the files the tests load have
+/// none of.
+priv layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        let _ = runtime
+        let _ = name
+        let _ = text
+        []
+    }
+}
+
+/// The file of Go's signal tests.
+priv fn signal_file() -> str {
+    let top = "[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"t\"\n"
+    "$top
+[[step.sh]]
+kind = \"shell\"
+description = \"Builds.\"
+run = [\"true\"]
+
+[step.sh.outputs]
+devices = { description = \"The devices.\", schema = { type = \"array\", items = { type = \"string\" } } }
+
+[[step.fw]]
+kind = \"wait\"
+description = \"The result file\"
+until = { file = \"done\" }
+
+[[step.q]]
+kind = \"wait\"
+description = \"The device test\"
+needs = [\"sh\"]
+until = { signal = true }
+
+[[step.items]]
+kind = \"wait\"
+description = \"Each device\"
+needs = [\"sh\"]
+for_each = \"{{ steps.sh.outputs.devices }}\"
+until = { signal = true }
+"
+}
+
+/// The file text loads from a folder of its own, or the errors it has.
+priv fn load_text(text: str) -> looprail.spec.File needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Error } {
+    let dir = try std.r#test.TempDir.with_prefix("engine")
+    let .Ok(d) = dir else { fail Error { text: "no temp folder" } }
+    defer std.r#test.TempDir.close(move d) ?? ()
+    let loaded = try looprail.spec.parse(std.bytes.of_str(text), looprail.spec.Source { dir: d.path() })
+    match loaded {
+        .Ok(f) => f,
+        .Err(e) => fail Error { text: e.text() },
+    }
+}
+
+/// A keep that keeps nothing, for a run that keeps no signal.
+priv fn kept_none(sig: Signal) -> SignalAnswer {
+    refuse_signal("kept ${sig.place()}")
+}
+
+/// Sends a signal to s that keeps nothing.
+priv fn send(s: std.sync.Mutex<Signals>, target: str, failure: bool, message: str) -> SignalAnswer {
+    send_signal(s, target, failure, message) { sig => kept_none(sig) }
+}
+
+/// Whether a is refused, not as early, with reason in its text.
+priv fn refused(a: SignalAnswer, reason: str) -> bool {
+    a.outcome == SIGNAL_REFUSED && !a.is_early() && a.reason.contains(reason)
+}
+
+/// Whether a is refused as early, with reason in its text.
+priv fn early(a: SignalAnswer, reason: str) -> bool {
+    a.outcome == SIGNAL_REFUSED && a.is_early() && a.reason.contains(reason)
+}
+
+/// Every signal the table of LRP-0044 refuses is refused with its reason,
+/// and changes nothing: the waiting step still takes the first signal sent
+/// to it, and only that one.
+test "signals refuse what no waiting signal step takes" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_text(signal_file())?
+        let s = new_signals()
+        defer close_signals(move s)
+        let kept: Vec<Signal> = []
+        // A signal that came before the step waits is refused as early, so
+        // its sender can tell it from the rest and send it again.
+        assert early(send_signal(s, "q", false, "") { sig => kept_none(sig) }, "has not started its steps")
+        open_signals(s, f, true)
+        assert early(send(s, "q", false, ""), "step q has not started to wait: a signal sent early is not kept")
+        assert refused(send(s, "nope", false, ""), "the run has no step nope")
+        assert refused(send(s, "sh", false, ""), "step sh is a shell step")
+        assert refused(send(s, "fw", true, ""), "step fw waits on until.file, not until.signal")
+        assert refused(send(s, "items", false, ""), "step items has for_each: name one item, as items[<index>]")
+        assert refused(send(s, "q[1]", false, ""), "step q has no for_each, so it has no item 1")
+        assert refused(send(s, "q[x]", false, ""), "\"q[x]\" names no step")
+        assert refused(send(s, "q", true, "two\nlines"), "one line")
+
+        let w = await_signal(s, "q", .None)
+        let wi = await_signal(s, "items", .Some(1))
+        assert early(send(s, "items[0]", false, ""), "step items[0] has not started to wait")
+        assert send(s, "items[1]", true, "device b failed").outcome == SIGNAL_TAKEN
+        let got = wi.received(s)
+        assert got is .Some(g) && g.fails() && g.message == "device b failed" && g.place() == "items[1]"
+        assert send(s, " q ", false, "tested").outcome == SIGNAL_TAKEN
+        assert refused(send(s, "q", true, ""), "step q is not waiting: it has settled")
+        let took = w.close(s)
+        assert took is .Some(t) && !t.fails() && t.message == "tested"
+
+        mark_signal(s, "q", .None, SignalState.Retrying)
+        assert early(send(s, "q", false, ""), "step q is in its retry_delay")
+        mark_signal(s, "q", .None, SignalState.Stopped)
+        assert early(send(s, "q", false, ""), "step q is not waiting: the run is ending its steps")
+        assert kept.is_empty()
+        end_signals(s, true)
+        let a = send_signal(s, "q", false, "after the stop") { sig =>
+            kept.push(sig.clone())
+            SignalAnswer { outcome: SIGNAL_KEPT }
+        }
+        assert a.outcome == SIGNAL_KEPT
+        assert kept.len() == 1 && kept[0].message == "after the stop"
+        end_signals(s, false)
+        assert refused(send(s, "q", false, ""), "the run has ended")
+    }
+}
+
+/// A wait closed as its attempt ends hands on the signal taken just before,
+/// and refuses any after it.
+test "a signal wait closed keeps the signal it took" {
+    provide { std.sys.Host, NoScripts } {
+        let f = load_text(signal_file())?
+        let s = new_signals()
+        defer close_signals(move s)
+        open_signals(s, f, false)
+        let w = await_signal(s, "q", .None)
+        assert w.close(s).is_none()
+        assert send_signal(s, "q", false, "") { sig => kept_none(sig) }.outcome == SIGNAL_REFUSED
+        let none = none_signals()
+        defer close_signals(move none)
+        assert send_signal(none, "q", false, "") { sig => kept_none(sig) }.outcome == SIGNAL_REFUSED
+        let nw = await_signal(none, "q", .None)
+        assert !nw.reachable && nw.close(none).is_none()
+    }
+}
+
+/// Waits for the signal w takes, and gives its message, or "cancelled".
+priv fn waited_message(w: SignalWait, s: std.sync.Mutex<Signals>) -> str needs { std.tasks.Tasks } {
+    try { w.wait(s)?.message } catch {
+        std.tasks.Cancelled { .. } => "cancelled",
+    }
+}
+
+/// Keeps a signal for a stopped run, counting in busy the keeps under way,
+/// and says whether it was the only one.
+priv fn keep_alone(s: std.sync.Mutex<Signals>, busy: std.sync.Atomic<i64>, overlap: std.sync.Atomic<bool>) -> str {
+    send_signal(s, "q", false, "kept") { _sig =>
+        if busy.fetch_add(1, std.sync.Ordering.SeqCst) != 0 { overlap.store(true, std.sync.Ordering.SeqCst) }
+        let _ = busy.fetch_sub(1, std.sync.Ordering.SeqCst)
+        SignalAnswer { outcome: SIGNAL_KEPT }
+    }.outcome
+}
+
+/// A step's wait, on a task of its own, takes the signal another task sends;
+/// a wait whose scope is cancelled ends; and two signals kept at once are
+/// kept one after the other, as Go keeps them under its lock.
+test "a wait takes a signal from another task" {
+    provide { std.sys.Host, NoScripts, std.tasks.PoolTasks } {
+        let f = load_text(signal_file())?
+        let s = new_signals()
+        defer close_signals(move s)
+        open_signals(s, f, true)
+        let w = await_signal(s, "items", .Some(0))
+        let (sent, got) = scope {
+            let t = fork { waited_message(w, s) }
+            let sent = send(s, "items[0]", false, "go")
+            (sent, t.join_ok())
+        }
+        assert sent.outcome == SIGNAL_TAKEN && got == "go"
+        let quiet = await_signal(s, "q", .None)
+        let ended = std.sync.Atomic.new(false)
+        scope {
+            let t = fork { ended.store(waited_message(quiet, s) == "cancelled", std.sync.Ordering.SeqCst) }
+            t.cancel()
+        }
+        assert ended.load(std.sync.Ordering.SeqCst)
+        let busy = std.sync.Atomic.new(0i64)
+        let overlap = std.sync.Atomic.new(false)
+        end_signals(s, true)
+        let outcomes = scope {
+            let tasks = Vec.new_linear()
+            for _i in 0..8 {
+                tasks.push_linear(fork { keep_alone(s, busy, overlap) })
+            }
+            let all: Vec<str> = []
+            Vec.drain_with(move tasks) { move t => all.push(std.tasks.Task.join_ok(move t)) }
+            all
+        }
+        for o in outcomes { assert o == SIGNAL_KEPT }
+        assert !overlap.load(std.sync.Ordering.SeqCst)
+        // A sender whose scope is cancelled still waits its turn to keep.
+        let cancelled = scope {
+            std.tasks.scope_token().cancel()
+            let tasks = Vec.new_linear()
+            for _i in 0..4 {
+                tasks.push_linear(fork { keep_alone(s, busy, overlap) })
+            }
+            let all: Vec<str> = []
+            Vec.drain_with(move tasks) { move t => all.push(std.tasks.Task.join_ok(move t)) }
+            all
+        }
+        for o in cancelled { assert o == SIGNAL_KEPT }
+        assert !overlap.load(std.sync.Ordering.SeqCst)
+    }
+}
+
+/// A kept signal read back from a file half written, or written by hand,
+/// fails as JSON std.json refuses, and never traps: deep nesting, numbers
+/// too large for an index, and members of the wrong kind among them.
+test "a signal file that is no signal fails cleanly" {
+    let deep = ""
+    for _i in 0..100000 { deep.push("[") }
+    let bad: Vec<str> = [
+        "", "{", "{\"step\":", "{\"step\":1}", "{\"step\":\"q\",\"item\":1e30}",
+        "{\"step\":\"q\",\"item\":99999999999999999999}", "{\"step\":\"q\",\"fail\":\"yes\"}",
+        "null", "[]", deep, "{\"step\":\"q\"} {", "{\"step\":\"q\",\"item\":1.5}",
+    ]
+    for text in bad {
+        let got = try std.json.decode<Signal>(text)
+        if got.is_ok() { let _ = dbg(text.clone()) }
+        assert got.is_err()
+    }
+    let odd = try std.json.decode<Signal>("{\"step\":\"q\",\"item\":-1,\"message\":\"a<b>\",\"extra\":{\"x\":[1,{}]}}")
+    assert odd is .Ok(s) && s.item == .Some(-1) && s.message == "a<b>" && s.place() == "q[-1]"
+}

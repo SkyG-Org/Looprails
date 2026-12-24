@@ -1,0 +1,196 @@
+namespace looprail.structure
+
+/// The census's baseline, for kind.
+priv fn baseline_of(kind: CopyKind) -> Vec<CopyEntry> needs { std.sys.Fs } fails { GateError } {
+    baseline(BASELINE_PATH, read_file(std.path.join(workspace(), BASELINE_PATH))?, kind)?
+}
+
+/// The problems of kind's census in the workspace.
+priv fn copy_gate(kind: CopyKind) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { GateError } {
+    let ws = this_workspace()
+    let groups = if kind.table == "function" { function_groups(ws)? } else { struct_groups(ws)? }
+    if groups.is_empty() {
+        fail GateError { message: "the census found no ${kind.noun} at all" }
+    }
+    copy_problems(kind, groups, baseline_of(kind)?)
+}
+
+/// No function body is in a second package unless the baseline lists its
+/// group.
+@timeout(secs: 900)
+test "no new copies" {
+    provide { std.sys.Host } {
+        assert clean(caught(try copy_gate(function_copies())))
+    }
+}
+
+/// No struct's fields are in a second package unless the baseline lists
+/// its group.
+@timeout(secs: 900)
+test "no new struct copies" {
+    provide { std.sys.Host } {
+        assert clean(caught(try copy_gate(struct_copies())))
+    }
+}
+
+/// A function body long enough to count, and another one.
+priv const BODY: str = "{\n    let n: i64 = 0\n    for x in xs {\n        if x == want {\n            n += 1\n        }\n    }\n    n > 0 && n < 100\n}\n"
+priv const OTHER: str = "{\n    let n: i64 = 0\n    for x in xs {\n        if x != want {\n            n += 1\n        }\n    }\n    n > 0 && n < 100\n}\n"
+
+/// Three packages that hold one body, under other names for the function,
+/// its parameters and its locals, with other comments and spacing, one of
+/// them as T.same, and a fourth that holds a function of the same name
+/// with another body.
+priv fn tree_files() -> Vec<(str, str)> {
+    [
+        ("a/a.blood", "namespace fx.a\n\npub fn same(xs: Vec<i64>, want: i64) -> bool $BODY"),
+        ("b/b.blood", "namespace fx.b\n\n/// has says so.\npub fn has(ys: Vec<i64>, wanted: i64) -> bool {\n    // look\n    let n: i64 = 0\n    for y in ys { if y == wanted { n += 1 } }\n    n > 0 && n < 100\n}\n"),
+        ("c/c.blood", "namespace fx.c\n\npub struct T { n: i64 }\n\npub fn T.same(xs: Vec<i64>, want: i64) -> bool $BODY"),
+        ("d/d.blood", "namespace fx.d\n\npub fn same(xs: Vec<i64>, want: i64) -> bool $OTHER"),
+    ]
+}
+
+/// The function groups of the invented tree files, in packages members.
+priv fn census(members: Vec<str>, files: Vec<(str, str)>) -> Vec<CopyGroup> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, GateError } {
+    function_groups(fixture(members, files)?)?
+}
+
+@timeout(secs: 900)
+test "copies are grouped by their body" {
+    provide { std.sys.Host } {
+        let groups = census(["a", "b", "c", "d"], tree_files())?
+        std.test.assert_eq("groups", groups.len(), 1)
+        std.test.assert_eq("group", keys_of(groups[0]), ["a/a.blood same", "b/b.blood has", "c/c.blood T.same"])
+    }
+}
+
+/// A short body does not count, nor does a function of a test file, nor
+/// one whose parameters have other types, which blood's hash keeps.
+@timeout(secs: 900)
+test "a short body and a test file do not count" {
+    provide { std.sys.Host } {
+        let short = "{ xs.len() > 0 && xs[0] == want }\n"
+        let groups = census(["a", "b", "c", "d", "e"], [
+            ("a/a.blood", "namespace fx.a\n\npub fn first(xs: Vec<i64>, want: i64) -> bool $short"),
+            ("b/b.blood", "namespace fx.b\n\npub fn first(xs: Vec<i64>, want: i64) -> bool $short"),
+            ("c/c.blood", "namespace fx.c\n\npub fn same(xs: Vec<i64>, want: i64) -> bool $BODY"),
+            ("d/d.blood", "namespace fx.d\n\npub fn keep() -> bool { true }\n"),
+            ("d/d_tests.blood", "namespace fx.d\n\npub fn same(xs: Vec<i64>, want: i64) -> bool $BODY"),
+            ("e/e.blood", "namespace fx.e\n\npub fn same(xs: Vec<u64>, want: u64) -> bool $BODY"),
+        ])?
+        std.test.assert_eq("groups", groups.len(), 0)
+    }
+}
+
+/// The places of the invented tree's group as an entry lists them.
+priv fn tree_entry(places: Vec<str>, debt: str, keep: str) -> CopyEntry {
+    CopyEntry { places: places.clone(), debt: debt.clone(), keep: keep.clone() }
+}
+
+@timeout(secs: 900)
+test "a new copy is named" {
+    provide { std.sys.Host } {
+        let groups = census(["a", "b", "c", "d"], tree_files())?
+        let got = copy_problems(function_copies(), groups, [tree_entry(["a/a.blood same", "c/c.blood T.same"], "#1561", "")])
+        std.test.assert_eq("problems", got, ["b/b.blood:4: has has the body of 2 functions in other packages:\n    a/a.blood:3  same\n    c/c.blood:5  T.same\n  baseline.toml lists this group as debt, with 2 places; this change makes it 3.\n  Call one of them, or move it to a package both use. To keep a copy, give the group keep = \"<reason>\" in internal/structure/baseline.toml."])
+    }
+}
+
+@timeout(secs: 900)
+test "a group no entry lists is named" {
+    provide { std.sys.Host } {
+        let got = copy_problems(function_copies(), census(["a", "b", "c", "d"], tree_files())?, [])
+        std.test.assert_eq("problems", got, ["a/a.blood:3: same has the body of 2 functions in other packages:\n    b/b.blood:4  has\n    c/c.blood:5  T.same\n  baseline.toml lists no such group; this change makes one of 3 places.\n  Call one of them, or move it to a package both use. To keep a copy, give the group keep = \"<reason>\" in internal/structure/baseline.toml."])
+    }
+}
+
+@timeout(secs: 900)
+test "a stale place is named" {
+    provide { std.sys.Host } {
+        let got = copy_problems(function_copies(), census(["a", "b", "c", "d"], tree_files())?, [
+            tree_entry(["a/a.blood same", "b/b.blood has", "c/c.blood T.same", "d/d.blood same"], "", "a reason"),
+            tree_entry(["e/e.blood gone", "f/f.blood gone"], "#1561", ""),
+        ])
+        std.test.assert_eq("problems", got, [
+            "internal/structure/baseline.toml: the [[function]] entry of a/a.blood same lists d/d.blood same, which no longer has the group's body. Delete it from the entry's places, and the entry when fewer than two are left.",
+            "internal/structure/baseline.toml: the [[function]] entry of e/e.blood gone lists e/e.blood gone, which no longer has the group's body. Delete it from the entry's places, and the entry when fewer than two are left.",
+            "internal/structure/baseline.toml: the [[function]] entry of e/e.blood gone lists f/f.blood gone, which no longer has the group's body. Delete it from the entry's places, and the entry when fewer than two are left.",
+        ])
+    }
+}
+
+@timeout(secs: 900)
+test "an entry with both keys or neither is named" {
+    provide { std.sys.Host } {
+        let groups = census(["a", "b", "c", "d"], tree_files())?
+        let places: Vec<str> = ["a/a.blood same", "b/b.blood has", "c/c.blood T.same"]
+        std.test.assert_eq("both", copy_problems(function_copies(), groups, [tree_entry(places, "#1561", "a reason")]), ["internal/structure/baseline.toml: the [[function]] entry of a/a.blood same has both debt and keep; give it one of them."])
+        std.test.assert_eq("neither", copy_problems(function_copies(), groups, [tree_entry(places, "", "")]), [r##"internal/structure/baseline.toml: the [[function]] entry of a/a.blood same has neither debt nor keep; give it debt = "#<issue>", the open issue whose fix removes it, or keep = "<reason>"."##])
+        std.test.assert_eq("a finding", copy_problems(function_copies(), groups, [tree_entry(places, "BS-01", "")]), [])
+        std.test.assert_eq("two entries", copy_problems(function_copies(), groups, [tree_entry(["a/a.blood same", "b/b.blood has"], "#1561", ""), tree_entry(["c/c.blood T.same", "a/a.blood same"], "#1561", "")]), ["internal/structure/baseline.toml: the [[function]] entries of a/a.blood same and c/c.blood T.same list one group; merge them into one."])
+    }
+}
+
+/// Three packages that hold one struct's fields, under other names, with
+/// other comments and spacing, one on one line, and a fourth that holds
+/// them in another order and with another attribute.
+priv fn struct_files() -> Vec<(str, str)> {
+    [
+        ("a/a.blood", "namespace fx.a\n\n@derive(std.Json)\npub struct Usage {\n    pub reader: Vec<u8>\n    @std.Json(rename: \"in_use\") pub in_use: i64\n    pub max: i64 = 0\n}\n"),
+        ("b/b.blood", "namespace fx.b\n\n/// View is a view.\n@derive(std.Json)\npub struct View {\n    pub reader: Vec<u8> // read\n\n    @std.Json(rename: \"in_use\")\n    pub in_use: i64\n    /// max caps it.\n    pub max: i64 = 0\n}\n"),
+        ("c/c.blood", "namespace fx.c\n\npub const OTHER: i64 = 1\n@derive(std.Json)\npub struct Slot { pub reader: Vec<u8>, @std.Json(rename: \"in_use\") pub in_use: i64, pub max: i64 = 0 }\n"),
+        ("d/d.blood", "namespace fx.d\n\n@derive(std.Json)\npub struct Swapped {\n    pub reader: Vec<u8>\n    pub max: i64 = 0\n    @std.Json(rename: \"in_use\") pub in_use: i64\n}\n\n@derive(std.Json)\npub struct Tagged {\n    pub reader: Vec<u8>\n    @std.Json(rename: \"used\") pub in_use: i64\n    pub max: i64 = 0\n}\n"),
+    ]
+}
+
+/// The struct groups of the invented tree files, in packages members.
+priv fn struct_census(members: Vec<str>, files: Vec<(str, str)>) -> Vec<CopyGroup> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, GateError } {
+    struct_groups(fixture(members, files)?)?
+}
+
+@timeout(secs: 900)
+test "struct copies are grouped by their fields" {
+    provide { std.sys.Host } {
+        let groups = struct_census(["a", "b", "c", "d"], struct_files())?
+        std.test.assert_eq("groups", groups.len(), 1)
+        std.test.assert_eq("group", keys_of(groups[0]), ["a/a.blood Usage", "b/b.blood View", "c/c.blood Slot"])
+    }
+}
+
+@timeout(secs: 900)
+test "a pair and a test file do not count as struct copies" {
+    provide { std.sys.Host } {
+        let fields = "{\n    in_use: i64\n    max: i64\n    key: str\n}\n"
+        let groups = struct_census(["a", "b", "c", "f"], [
+            ("a/a.blood", "namespace fx.a\n\npub struct Pair {\n    in_use: i64\n    max: i64\n}\n"),
+            ("b/b.blood", "namespace fx.b\n\npub struct Pair {\n    in_use: i64\n    max: i64\n}\n"),
+            ("c/c.blood", "namespace fx.c\n\npub struct Usage $fields"),
+            ("f/f.blood", "namespace fx.f\n\npub const KEEP: i64 = 1\n"),
+            ("f/f_tests.blood", "namespace fx.f\n\npub struct Usage $fields"),
+        ])?
+        std.test.assert_eq("groups", groups.len(), 0)
+    }
+}
+
+@timeout(secs: 900)
+test "a new struct copy is named" {
+    provide { std.sys.Host } {
+        let got = copy_problems(struct_copies(), struct_census(["a", "b", "c", "d"], struct_files())?, [tree_entry(["a/a.blood Usage", "b/b.blood View"], "", "a reason")])
+        std.test.assert_eq("problems", got, ["c/c.blood:5: Slot has the fields of 2 structs in other packages:\n    a/a.blood:4  Usage\n    b/b.blood:5  View\n  baseline.toml lists this group as keep, with 2 places; this change makes it 3.\n  Use the other type. To keep a copy, give the group keep = \"<reason>\" in internal/structure/baseline.toml."])
+    }
+}
+
+@timeout(secs: 900)
+test "a stale struct place is named" {
+    provide { std.sys.Host } {
+        let got = copy_problems(struct_copies(), struct_census(["a", "b", "c", "d"], struct_files())?, [tree_entry(["a/a.blood Usage", "b/b.blood View", "c/c.blood Slot", "d/d.blood Swapped"], "#1561", "")])
+        std.test.assert_eq("problems", got, ["internal/structure/baseline.toml: the [[struct]] entry of a/a.blood Usage lists d/d.blood Swapped, which no longer has the group's fields. Delete it from the entry's places, and the entry when fewer than two are left."])
+    }
+}
+
+test "the fields of a struct leave out its comments and spacing" {
+    let (one, n) = struct_fields("namespace x;\n/// Doc.\n@derive(Copy)\npub struct A<T> {\n    // a comment, \"quoted\"\n    @std.Json(rename: \"a//b\") pub a: Map<str, T> // trailing\n    f: (i64, i64) -> bool\n    c: str = \"x: y\"\n}")
+    std.test.assert_eq("fields", one, "<T>\n@std.Json(rename:\"a//b\")puba:Map<str,T>\nf:(i64,i64)->bool\nc:str=\"x:y\"")
+    std.test.assert_eq("count", n, 3)
+    std.test.assert_eq("no struct", struct_fields("namespace x;\npub const A: i64 = 1"), ("", 0))
+}

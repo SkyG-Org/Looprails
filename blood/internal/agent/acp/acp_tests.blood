@@ -1,0 +1,31 @@
+namespace looprail.agent.acp
+
+test "a request error reads as Go writes it" {
+    assert auth_required().text() == r#"{"code":-32000,"message":"Authentication required"}"#
+    assert method_not_found("x").text() == r#"{"code":-32601,"message":"Method not found","data":{"method":"x"}}"#
+}
+
+test "a line parses as its message" {
+    let m = parse(r#"{"jsonrpc":"2.0","id":3,"result":{"a":1}}"#)
+    assert m is .Some(.Response { .. })
+    let n = parse(r#"{"jsonrpc":"2.0","method":"session/update","params":{"x":1}}"#)
+    assert n is .Some(.Notification { .. })
+    assert parse("not json").is_none()
+}
+
+test "a session update decodes as the SDK decodes it" {
+    let got = session_update(r#"{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"edit","content":[{"type":"diff","path":"/f","newText":"b","oldText":"a"}],"_meta":{"claudeCode":{"toolName":"Edit"}}}}"#)
+    assert got is .Some(_)
+    if got is .Some((s, .ToolCall { call })) {
+        assert s == "s"
+        assert call.title == .Some("")
+        assert call.kind == .Some("edit")
+        assert call.content.is_some()
+        assert call.meta.is_some()
+    } else {
+        assert false
+    }
+    let other = session_update(r#"{"sessionId":"s","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"b1","toolCallId":"x"}}"#)
+    assert other is .Some((_, .Other { .. }))
+    assert session_update(r#"{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":"x"}}"#).is_none()
+}

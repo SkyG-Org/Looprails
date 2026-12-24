@@ -1,0 +1,77 @@
+namespace looprail.spec.catalog
+
+// The [metadata] name that name_of reads, as Go reads it into a struct of
+// one field: BurntSushi/toml for a TOML file, encoding/json for a JSON one.
+// Both match a key that differs in case, and take only a string. In TOML any
+// other value of name, or of metadata, ends the read. encoding/json skips
+// such a value and reads on, so a later member still sets the name. A JSON
+// null leaves the field as it was.
+
+/// The deepest JSON name_of reads, Go's decoder's limit.
+priv const JSON_DEPTH: u64 = 10_000
+
+/// Whether path ends in .json in any case, as Go's strings.EqualFold finds
+/// it.
+priv fn is_json(path: str) -> bool {
+    looprail.gostd.equal_fold_ascii(looprail.gostd.ext(path), ".json")
+}
+
+/// The index of the entry of entries named want, the one written exactly
+/// if there is one, else the first in any case.
+priv fn entry_of(entries: [toml.Entry], want: str) -> Option<u64> {
+    let folded: Option<u64> = .None
+    for i in 0..entries.len() {
+        if entries[i].key == want {
+            return .Some(i)
+        }
+        if folded.is_none() && looprail.gostd.equal_fold_ascii(entries[i].key, want) {
+            folded = .Some(i)
+        }
+    }
+    folded
+}
+
+/// The [metadata] name of a TOML text, "" when it has none that is a
+/// string.
+priv fn toml_name(data: [u8]) -> str {
+    let parsed = try toml.parse_bytes(data)
+    let .Ok(doc) = parsed else { return "" }
+    let .Table { entries } = doc else { return "" }
+    let .Some(i) = entry_of(entries, "metadata") else { return "" }
+    let .Table { entries: meta } = entries[i].value else { return "" }
+    let .Some(j) = entry_of(meta, "name") else { return "" }
+    let .Str { v } = meta[j].value else { return "" }
+    v.clone()
+}
+
+/// The metadata name of a JSON text, "" when it has none that is a string.
+/// Each member is taken in the order written, a later one over an earlier,
+/// and one of the wrong kind is skipped, as encoding/json skips it.
+priv fn json_name(data: [u8]) -> str {
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return "" }
+    let .Ok(doc) = try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: JSON_DEPTH }) else { return "" }
+    let root = doc.root()
+    if !root.is_object() {
+        return ""
+    }
+    let name = ""
+    let fields = root.fields()
+    while fields.next(root) is .Some(f) {
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), "metadata") {
+            continue
+        }
+        let meta = f.value
+        if !meta.is_object() {
+            continue
+        }
+        let inner = meta.fields()
+        while inner.next(meta) is .Some(g) {
+            if !looprail.gostd.equal_fold_ascii(g.key_str(), "name") || g.value.is_null() {
+                continue
+            }
+            let .Some(s) = g.value.as_str() else { continue }
+            name = s.clone()
+        }
+    }
+    name
+}

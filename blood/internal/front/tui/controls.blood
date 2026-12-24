@@ -1,0 +1,64 @@
+namespace looprail.front.tui
+
+// The controls pane is the page's pause, resume and kill: the action
+// table's p pauses a running run and resumes a paused one, and K kills it
+// after a confirm in the box. It is open only while the run takes controls,
+// so the keys do nothing, and the footer does not list them, on a run that
+// ended. Its line says what came of the latest control: a refusal, or why
+// it could not be appended.
+
+/// Whether the run offers the controls: it takes them, it has not ended, a
+/// runner still runs it and a reply can be appended.
+pub fn controls_available(run: ShellRun, st: State) -> bool {
+    run.controls && run.exit.is_none() && !st.over && st.attached
+}
+
+/// What the controls pane keeps: how many replies it appended and the id
+/// of the latest, and why appending it failed.
+pub struct ControlsPane {
+    sent: u64 = 0,
+    last: str = "",
+    failed: str = "",
+}
+
+/// Pauses a running run and resumes a paused one.
+pub fn ControlsPane.toggle(mut p: ControlsPane, run: ShellRun, st: State, pid: u64, mut out: Vec<Effect>) {
+    let action = if run.pause.is_empty() { looprail.protocol.events.CONTROL_PAUSE } else { looprail.protocol.events.CONTROL_RESUME }
+    p.send(run, st, action, pid, mut out)
+}
+
+/// Appends the control reply for action, as an effect the loop carries out.
+/// Its id is `tui<pid>-<n>`, as Go's is. The run answers a refusal with an
+/// error event that names the reply.
+pub fn ControlsPane.send(mut p: ControlsPane, run: ShellRun, st: State, action: str, pid: u64, mut out: Vec<Effect>) {
+    if !controls_available(run, st) { return }
+    p.sent += 1
+    p.last = "tui$pid-${p.sent}"
+    p.failed = ""
+    let reply = looprail.protocol.events.ControlReply { id: p.last.clone(), control: action.clone() }
+    out.push(Effect.Reply { id: p.last.clone(), what: action.clone(), text: std.json.encode(reply) })
+}
+
+/// Takes the error of a reply the loop could not append: the line says
+/// why, when it is the latest the pane sent.
+pub fn ControlsPane.reply_failed(mut p: ControlsPane, id: str, what: str, err: str) {
+    if id != p.last { return }
+    p.failed = "could not send the $what: $err"
+}
+
+/// Why the run refused the latest reply, "" when it did not.
+pub fn ControlsPane.refusal(p: ControlsPane, run: ShellRun) -> str {
+    if p.last.is_empty() { return "" }
+    for e in run.errors {
+        if e.reply != p.last { continue }
+        if !e.message.is_empty() { return "${e.error}: ${e.message}" }
+        return e.error.clone()
+    }
+    ""
+}
+
+/// The pane's line, "" when it has nothing to say.
+pub fn ControlsPane.line(p: ControlsPane, run: ShellRun) -> str {
+    if !p.failed.is_empty() { return p.failed.clone() }
+    p.refusal(run)
+}

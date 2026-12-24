@@ -1,0 +1,241 @@
+namespace looprail.install
+
+/// The PostToolUse matcher of the hook install adds: the looprail tools
+/// whose answers name a run, a looprail's own tools among them.
+pub const HOOK_MATCHER: str = "mcp__looprail__(start_looprail|resume_looprail|cancel_looprail|get_looprail_status|provide_looprail_input|looprail_.+)"
+
+/// How a settings file takes the hook and the status line, Go's
+/// SettingsFormat func.
+@derive(Copy, Eq)
+pub enum SettingsFormat {
+    /// claude_settings.
+    Claude,
+}
+
+/// What a settings format wrote: the file's bytes, and whether the file
+/// already has a status line that does not run looprail, which is left as
+/// it is.
+pub struct Settled {
+    pub out: Vec<u8>
+    pub kept: bool
+}
+
+/// The hook and the status line merged into a settings file's bytes.
+/// command starts looprail, as a shell command line. The status line is
+/// added only when add_line is set.
+pub fn SettingsFormat.merge(f: SettingsFormat, old: [u8], command: str, add_line: bool) -> Settled fails { Refused } {
+    match f {
+        .Claude => claude_settings(old, command, add_line)?,
+    }
+}
+
+/// Claude Code's settings.json: a PostToolUse hook that runs "<command> hook
+/// post-tool-use", and a status line that runs "<command> statusline" when
+/// the file sets none and add_line is set. Every other key, and every other
+/// hook, keeps its place and value.
+pub fn claude_settings(old: [u8], command: str, add_line: bool) -> Settled fails { Refused } {
+    let top = parse_object(old)?
+    let hooks = top.child("hooks")?
+    let groups = hooks.array("PostToolUse")?
+    let changed = merge_hook(mut groups, command)
+    if changed {
+        hooks.set("PostToolUse", compact_list(groups))
+        top.set("hooks", compact(hooks.marshal()))
+    }
+    let kept = false
+    let line = top.get("statusLine")
+    let unset = if line is .Some(text) { is_null(text) } else { true }
+    if unset {
+        if add_line {
+            top.set("statusLine", std.bytes.of_str(map_text([("type", .Some(json_string("command"))), ("command", .Some(json_string("$command statusline")))])))
+            changed = true
+        }
+    } else {
+        kept = !runs_statusline(status_command(line ?? []), command)
+    }
+    if !changed {
+        return Settled { out: old.to_vec(), kept }
+    }
+    Settled { out: top.indented(), kept }
+}
+
+/// The command of a status line's value, as Go's json.Unmarshal fills a
+/// struct of one string field from it: its last member named command, in
+/// any case, that holds a string; "" when it is no object.
+fn status_command(text: [u8]) -> str {
+    let parsed = try parse_object(text)
+    let .Ok(o) = parsed else { return "" }
+    if only_space(text) {
+        return ""
+    }
+    let out = ""
+    for m in o.members {
+        if std.text.lower(m.key) == "command" && m.val.len() > 0 && m.val[0] == '"' {
+            out = unquote(m.val)
+        }
+    }
+    out
+}
+
+/// Whether a status line's command runs looprail's, command being how this
+/// build starts looprail.
+fn runs_statusline(line: str, command: str) -> bool {
+    line == "$command statusline" || line.contains("looprail") && line.contains("statusline")
+}
+
+/// Whether a hook's command, in a group with matcher, runs looprail's hook:
+/// one that names looprail, the one this build's command runs, or any
+/// post-tool-use hook in a group with install's own matcher, so a binary
+/// not named looprail is found again once its path changes.
+fn own_hook(cmd: str, matcher: str, command: str) -> bool {
+    let hook = trim_space(cmd).ends_with("hook post-tool-use")
+    cmd == "$command hook post-tool-use" || hook && (cmd.contains("looprail") || matcher == HOOK_MATCHER)
+}
+
+/// The part of a Claude Code settings file install owns, as canonical
+/// JSON: the matcher and command of looprail's hook, and whether the status
+/// line runs looprail's. None when it has neither.
+fn settings_part(data: [u8], command: str) -> Option<str> fails { Refused } {
+    let top = parse_object(data)?
+    let hooks = top.child("hooks")?
+    let groups = hooks.array("PostToolUse")?
+    let hook: Option<str> = .None
+    if find_hook(groups, command) is .Some((matcher, cmd)) {
+        hook = .Some(map_text([("matcher", .Some(json_string(matcher))), ("command", .Some(json_string(cmd)))]))
+    }
+    let line = false
+    if status_line(top) is .Some(have) {
+        line = runs_statusline(have, command)
+    }
+    if hook.is_none() && !line {
+        return .None
+    }
+    .Some(map_text([("hook", hook), ("status_line", .Some(if line { "true" } else { "false" }))]))
+}
+
+/// The part settings_part reads that install writes into data: its hook,
+/// and its status line when data has looprail's, or has none and add_line
+/// is set.
+fn settings_want(data: [u8], command: str, add_line: bool) -> str {
+    let line = add_line
+    let parsed = try parse_object(data)
+    if parsed is .Ok(top) {
+        if status_line(top) is .Some(have) {
+            line = runs_statusline(have, command)
+        }
+    }
+    let hook = map_text([("matcher", .Some(json_string(HOOK_MATCHER))), ("command", .Some(json_string("$command hook post-tool-use")))])
+    map_text([("hook", .Some(hook)), ("status_line", .Some(if line { "true" } else { "false" }))])
+}
+
+/// The command of the file's status line, none when it sets none.
+fn status_line(top: Object) -> Option<str> {
+    let .Some(line) = top.get("statusLine") else { return .None }
+    if is_null(line) {
+        return .None
+    }
+    .Some(status_command(line))
+}
+
+/// The matcher and command of looprail's hook in groups.
+fn find_hook(groups: Vec<Vec<u8>>, command: str) -> Option<(str, str)> {
+    for raw in groups {
+        let parsed = try parse_object(raw)
+        let .Ok(group) = parsed else { continue }
+        let listed = try group.array("hooks")
+        let .Ok(list) = listed else { continue }
+        let matcher = group.string("matcher") ?? ""
+        for h in list {
+            let hp = try parse_object(h)
+            let .Ok(hook) = hp else { continue }
+            let cmd = hook.string("command") ?? ""
+            if own_hook(cmd, matcher, command) {
+                return .Some((matcher, cmd))
+            }
+        }
+    }
+    .None
+}
+
+/// Finds the group that runs looprail's hook and brings its matcher and
+/// command to the ones wanted, or adds a group when none runs it, and says
+/// whether it changed groups. A group whose matcher differs and that runs
+/// other hooks too keeps its matcher, and looprail's hook moves to a group
+/// of its own.
+fn merge_hook(mut groups: Vec<Vec<u8>>, looprail: str) -> bool {
+    let command = "$looprail hook post-tool-use"
+    for i in 0..groups.len() {
+        let parsed = try parse_object(groups[i])
+        let .Ok(group) = parsed else { continue }
+        let listed = try group.array("hooks")
+        let .Ok(list) = listed else { continue }
+        for j in 0..list.len() {
+            let hp = try parse_object(list[j])
+            let .Ok(hook) = hp else { continue }
+            let cmd = hook.string("command") ?? ""
+            let matcher = group.string("matcher") ?? ""
+            if !own_hook(cmd, matcher, looprail) {
+                continue
+            }
+            if cmd == command && hook.decoded("type") == .Some(json_string("command")) && matcher == HOOK_MATCHER {
+                return false
+            }
+            hook.set("type", json_string("command"))
+            hook.set("command", json_string(command))
+            let own = hook.marshal()
+            if matcher == HOOK_MATCHER || list.len() == 1 {
+                list[j] = own
+                group.set("matcher", json_string(HOOK_MATCHER))
+                group.set("hooks", compact_list(list))
+                groups[i] = group.marshal()
+                return true
+            }
+            let rest: Vec<Vec<u8>> = []
+            for k in 0..list.len() {
+                if k != j {
+                    rest.push(list[k].clone())
+                }
+            }
+            group.set("hooks", compact_list(rest))
+            groups[i] = group.marshal()
+            let add = Object { members: [] }
+            add.set("matcher", json_string(HOOK_MATCHER))
+            add.set("hooks", compact_list([own]))
+            groups.push(add.marshal())
+            return true
+        }
+    }
+    let add = Object { members: [] }
+    add.set("matcher", json_string(HOOK_MATCHER))
+    add.set("hooks", std.bytes.of_str("[${map_text([("type", .Some(json_string("command"))), ("command", .Some(json_string(command)))])}]"))
+    groups.push(add.marshal())
+    true
+}
+
+/// A command line that runs args, each quoted for the shell when it needs
+/// it.
+pub fn shell_command(args: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for a in args {
+        parts.push(shell_quote(a))
+    }
+    std.text.join(parts, " ")
+}
+
+/// Whether c may stand unquoted in a shell word.
+fn shell_safe(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '/' || c == '=' || c == ':' || c == ',' || c == '+' || c == '@' || c == '%'
+}
+
+fn shell_quote(s: str) -> str {
+    let safe = !s.is_empty()
+    for i in 0..s.len() {
+        if !shell_safe(s.byte(i)) {
+            safe = false
+        }
+    }
+    if safe {
+        return s.clone()
+    }
+    "'${s.replace("'", "'\\''")}'"
+}

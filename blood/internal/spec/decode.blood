@@ -1,0 +1,1308 @@
+namespace looprail.spec
+
+// Go's file.go from line 724: Load, Parse and the build of a File from the
+// decoded document, with the checks of [metadata] and of the keys the format
+// does not have.
+//
+// A file is read through spec/tomldoc: a TOML file with Blood's toml, a JSON
+// one with std.json, each into the same tree, in document order, with every
+// key the document writes and where. The spec's own decoder then walks that
+// tree against the field table of fields.blood, as Go's BurntSushi decodes
+// into the raw file's structs:
+//
+// - A value of the wrong type for its field fails with toml-type, at the
+//   key's dotted path and line, saying what the value is and what the field
+//   takes; a field that takes a whole number fails with whole-number or
+//   whole-number-range, as Go's Int does. Go's decoder stops at the first such
+//   error it meets in its random map order, and so does this one, in
+//   document order. A step's input is decoded after the rest, by the step's
+//   kind, the steps in the order of their names, as Go's decodeInputs does.
+// - A key matches a field exactly, case and all. A key that matches none is
+//   unknown, found by tomldoc's Doc.unknown in document order. What Go's
+//   decoder never marks as decoded, the keys inside a value of any type, is
+//   unknown here too, and undecoded passes over it as Go's does. The keys
+//   under a value that decodes itself, until and an [mcp-servers.<name>], are
+//   never unknown.
+// - A JSON file's step is an object of step name to step, each step an
+//   object or a list holding one, which decode wraps in a list of one, as Go's
+//   fromJSON does, and its inputs must be an object.
+//
+// Every list of the file is kept in the order the file writes it, so Go's
+// order, which reads md.Keys() for a TOML file and jsonKeys for a JSON one,
+// is the tree's own. Each value is kept as the toml.Value the tree holds.
+
+/// Loads and validates the looprail file at path. A file whose name ends in
+/// .json is JSON, any other TOML.
+pub fn load(path: str) -> File needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    let files = Files.new()
+    files.load(path)?
+}
+
+/// Tells a JSON file from a TOML one when there is no file name: its text
+/// starts with {, after white space, as Go's LooksLikeJSON has it. A byte
+/// that is no UTF-8 is no space, as in Go.
+pub fn looks_like_json(data: [u8]) -> bool {
+    trim_space(std.text.from_utf8_lossy(data)).starts_with("{")
+}
+
+/// Parses and validates a looprail file's text, from source. It reads the
+/// briefs and the script files its steps name.
+pub fn parse(data: [u8], source: Source) -> File needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    parse_in(data, source, InheritedNames { continuing: source.continuing }, Options.standard())?
+}
+
+/// parse with the tables options holds in place of this looprail's own, as
+/// Go's tests swap SinceTable and current.
+pub fn parse_with(data: [u8], source: Source, options: Options) -> File needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    parse_in(data, source, InheritedNames { continuing: source.continuing }, options)?
+}
+
+/// parse for a looprail that the looprail passing inherited runs, Go's
+/// parseWith. It is every load's last step, and the one Files and the
+/// loading of the looprails a file runs call.
+pub fn parse_in(data: [u8], source: Source, inherited: InheritedNames, options: Options) -> File needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    let h = std.crypto.Sha256.new()
+    h.update(data)
+    let hash = std.enc.hex_32(h.finish())
+    let d = decode(data, source.json, options)?
+    let f = File { path: source.path.clone(), dir: source.dir.clone(), hash, inherited: inherited.clone() }
+    let (errs, ok) = f.read_metadata(d.metadata, d.doc.value, options)
+    if !ok {
+        fail Errors { items: errs }
+    }
+    for e in move undecoded(d.unknown, d.scripts) {
+        errs.push(e)
+    }
+    f.build(d.doc.value, mut errs)
+    f.fields = std.mem.take(mut d.fields)
+    if errs.is_empty() {
+        errs = validate(mut f, options)
+    }
+    if !errs.is_empty() {
+        fail Errors { items: errs }
+    }
+    f
+}
+
+/// What a file's text decodes to, before anything that depends on where it
+/// loads from or which looprail runs it, Go's decoded.
+struct Decoded {
+    doc: looprail.spec.tomldoc.Doc
+    /// The file defines [metadata].
+    metadata: bool
+    /// The keys no field takes, in document order.
+    unknown: Vec<looprail.spec.tomldoc.Key>
+    /// The names of the script and script-gate steps, whose input holds any
+    /// value.
+    scripts: Set<str>
+    fields: Vec<PlaceUse>
+}
+
+/// Reads data and checks every value against its field, Go's decode. A
+/// value of the wrong type fails it, with the errors of [metadata] in its
+/// place when the file is of a spec this looprail cannot read.
+fn decode(data: [u8], json: bool, options: Options) -> Decoded fails { Errors } {
+    let doc = read_doc(data, json)?
+    let index = FieldIndex.new()
+    let problem = check_types(index, doc.value)
+    if problem.is_none() {
+        problem = check_inputs(index, doc.value)
+    }
+    if problem is .Some(p) {
+        if unreadable(doc.value, options) is .Some(errs) {
+            fail Errors { items: errs }
+        }
+        fail Errors { items: [p.error(doc, json)] }
+    }
+    let scripts = script_steps(doc.value)
+    let unknown = doc.unknown { k => known(index, scripts, k) }
+    let fields = field_uses(index, doc.keys)
+    let metadata = has_key(doc.value, "metadata")
+    Decoded { doc, metadata, unknown, scripts, fields }
+}
+
+/// The tree of a TOML or JSON file, or the error of a file that is neither.
+fn read_doc(data: [u8], json: bool) -> looprail.spec.tomldoc.Doc fails { Errors } {
+    if !json {
+        let read = try looprail.spec.tomldoc.parse(data)
+        match read {
+            .Ok(doc) => return doc,
+            .Err(e) => {
+                let args: Vec<looprail.spec.rules.Arg> = [.Int(e.line.to_i64()), .Text(e.message())]
+                fail Errors { items: [at("", RULE_TOML_SYNTAX, args)] }
+            }
+        }
+    }
+    let read = try looprail.spec.tomldoc.from_json(data)
+    let doc = match read {
+        .Ok(d) => d,
+        .Err(e) => fail Errors { items: [json_error(data, e)] },
+    }
+    let value = std.mem.replace(mut doc.value, toml.Value.Bool(false))
+    doc.value = json_shape(move value)?
+    doc
+}
+
+/// The error a JSON file that tomldoc cannot read breaks. Text after the
+/// object breaks json-shape, as in Go, unless what comes before it breaks
+/// another rule, which Go checks first.
+fn json_error(data: [u8], e: looprail.spec.tomldoc.JsonError) -> FieldError {
+    match e {
+        .Syntax { line, col, why } => {
+            if why.starts_with("expected the end of the input") {
+                let end = offset_of(data, line, col)
+                let first = try looprail.spec.tomldoc.from_json(data[0..end])
+                if first is .Err(e2) {
+                    if !(e2 is .Syntax { .. }) {
+                        return json_error(data, e2)
+                    }
+                }
+                let args: Vec<looprail.spec.rules.Arg> = [.Error(why.clone())]
+                return at("", RULE_JSON_SHAPE, args)
+            }
+            let args: Vec<looprail.spec.rules.Arg> = [.Error(why.clone())]
+            at("", RULE_JSON_OBJECT, args)
+        }
+        .NotObject { found } => {
+            let args: Vec<looprail.spec.rules.Arg> = [.Error("it is $found")]
+            at("", RULE_JSON_OBJECT, args)
+        }
+        .Null { path } => at0(path, RULE_JSON_NULL),
+        .Number { path, text } => {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(text.clone())]
+            at(path, RULE_JSON_NUMBER, args)
+        }
+        .Duplicate { path } => {
+            let args: Vec<looprail.spec.rules.Arg> = [.Error("$path is written twice")]
+            at("", RULE_JSON_OBJECT, args)
+        }
+    }
+}
+
+/// The byte offset of a line and a column in bytes, each from 1.
+fn offset_of(data: [u8], line: u64, col: u64) -> u64 {
+    let at: u64 = 0
+    let l: u64 = 1
+    while l < line && at < data.len() {
+        if data[at] == '\n' {
+            l += 1
+        }
+        at += 1
+    }
+    let end = if col == 0 { at } else { at + col - 1 }
+    if end > data.len() { data.len() } else { end }
+}
+
+/// A JSON file's tree in the shape a TOML file's has, as Go's fromJSON gives
+/// it: its inputs must be an object, its step an object of step name to
+/// step, and each step, an object or a list holding one object, becomes a
+/// list of one.
+fn json_shape(move v: toml.Value) -> toml.Value fails { Errors } {
+    let entries: Vec<toml.Entry> = match move v {
+        .Table(es) => es,
+        other => return other,
+    }
+    for e in entries {
+        if e.key == "inputs" && !(e.value is .Table(_)) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Error(plain_json(e.value))]
+            fail Errors { items: [at("inputs", RULE_JSON_SHAPE, args)] }
+        }
+    }
+    let out: Vec<toml.Entry> = []
+    for e in move entries {
+        if e.key != "step" {
+            out.push(e)
+            continue
+        }
+        let toml.Entry { key, value } = e
+        let steps: Vec<toml.Entry> = match move value {
+            .Table(s) => s,
+            _ => fail Errors { items: [at0("step", RULE_JSON_STEP)] },
+        }
+        let wrapped: Vec<toml.Entry> = []
+        for st in move steps {
+            let toml.Entry { key: name, value: sv } = st
+            let one: toml.Value = match move sv {
+                .Array(items) => {
+                    let list = items
+                    if list.len() == 1 { list.pop() ?? toml.Value.Bool(false) } else { toml.Value.Array(list) }
+                }
+                other => other,
+            }
+            if !(one is .Table(_)) {
+                fail Errors { items: [at0("step.${looprail.spec.tmpl.quote_name(name)}", RULE_JSON_STEP_ENTRY)] }
+            }
+            wrapped.push(toml.Entry { key: name, value: toml.Value.Array([one]) })
+        }
+        out.push(toml.Entry { key, value: toml.Value.Table(wrapped) })
+    }
+    toml.Value.Table(out)
+}
+
+/// A value of the wrong type for its field: the key's path and the error,
+/// toml-type or that of a whole number, before its line.
+struct TypeProblem {
+    path: Vec<str>
+    err: looprail.spec.rules.Error
+}
+
+/// The error at the key's dotted path, after the line its key is last
+/// written on in a TOML file, as Go's decodeError writes it.
+fn TypeProblem.error(p: TypeProblem, doc: looprail.spec.tomldoc.Doc, json: bool) -> FieldError {
+    let prefix = if json {
+        ""
+    } else {
+        match doc.position(p.path) {
+            .Some(pos) => "line ${pos.line}: ",
+            .None => "",
+        }
+    }
+    at_err(looprail.spec.tomldoc.dotted(p.path), prefix, p.err)
+}
+
+/// The toml-type problem of v, found where a field of the shape goes.
+fn mismatch(v: toml.Value, shape: Shape, path: [str]) -> Option<TypeProblem> {
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(plain_toml(v, shape))]
+    .Some(TypeProblem { path: path.to_vec(), err: RULE_TOML_TYPE.err(args) })
+}
+
+/// The first value of the file, in document order, of the wrong type for
+/// its field, but for a step's input, which check_inputs decodes.
+fn check_types(index: FieldIndex, top: toml.Value) -> Option<TypeProblem> {
+    let path: Vec<str> = []
+    match top {
+        .Table(entries) => check_table(index, entries, "file", mut path),
+        _ => .None,
+    }
+}
+
+/// The first entry of a table of the format whose value is of the wrong
+/// type. An entry no field takes is left to the check of unknown keys. path
+/// is the path of the table, which each entry extends and gives back as it
+/// was, so a walk copies it only for the problem it reports.
+fn check_table(index: FieldIndex, entries: [toml.Entry], table: str, mut path: Vec<str>) -> Option<TypeProblem> {
+    for e in entries {
+        let .Some(at) = index.find(table, e.key) else { continue }
+        if table == "step" && e.key == "input" {
+            continue
+        }
+        let facts = index.facts_at(at)
+        path.push(e.key.clone())
+        // Whether the value, or each value of its map, decodes itself, as
+        // Go's toml.Unmarshaler does: until, and each server of
+        // [mcp-servers], Go's MCPServer.UnmarshalTOML, which the field
+        // table does not flag, since Go's dump reads the flag of the map
+        // alone. Such a value takes any type, and no key under it is
+        // unknown: its own check reports what is wrong with it.
+        let itself = (facts.unmarshaler && !facts.whole) || (table == "file" && e.key == "mcp-servers")
+        let p: Option<TypeProblem> = if itself {
+            if facts.map && !(e.value is .Table(_)) { mismatch(e.value, index.shape_at(at), path) } else { .None }
+        } else {
+            check_value(index, e.value, index.shape_at(at), index.table_view(at), mut path)
+        }
+        path.truncate(path.len() - 1)
+        if p.is_some() {
+            return p
+        }
+    }
+    .None
+}
+
+/// The first part of v of the wrong type for a field of the shape, whose
+/// tables are fields of table, with path the path of v. The recursion is as
+/// deep as the field table, not the file: a value of any type is not
+/// walked.
+fn check_value(index: FieldIndex, v: toml.Value, shape: Shape, table: str, mut path: Vec<str>) -> Option<TypeProblem> {
+    match shape {
+        .Str => if v is .Str(_) { .None } else { mismatch(v, shape, path) },
+        .Bool => if v is .Bool(_) { .None } else { mismatch(v, shape, path) },
+        .Int => if v is .Int(_) { .None } else { mismatch(v, shape, path) },
+        .Float => if v is .Float(_) | .Int(_) { .None } else { mismatch(v, shape, path) },
+        .Any => .None,
+        .Whole => {
+            let r = try whole_field(v)
+            match r {
+                .Ok(_) => .None,
+                .Err(e) => .Some(TypeProblem { path: path.clone(), err: e }),
+            }
+        }
+        .Table => match v {
+            .Table(entries) => check_table(index, entries, table, mut path),
+            _ => mismatch(v, shape, path),
+        },
+        .List(of) => match v {
+            .Array(items) => {
+                for item in items {
+                    let p = check_value(index, item, of.get(), table, mut path)
+                    if p.is_some() {
+                        return p
+                    }
+                }
+                .None
+            }
+            _ => mismatch(v, shape, path),
+        },
+        .Map(of) => match v {
+            .Table(entries) => {
+                for e in entries {
+                    path.push(e.key.clone())
+                    let p = check_value(index, e.value, of.get(), table, mut path)
+                    path.truncate(path.len() - 1)
+                    if p.is_some() {
+                        return p
+                    }
+                }
+                .None
+            }
+            _ => mismatch(v, shape, path),
+        },
+    }
+}
+
+/// The first step's input, in the order of the steps' names, of the wrong
+/// type for a human step's input: the input of every step but a script or
+/// script-gate one, whose input holds any value, as Go's decodeInputs.
+fn check_inputs(index: FieldIndex, top: toml.Value) -> Option<TypeProblem> {
+    let .Table(entries) = top else { return .None }
+    for e in entries {
+        if e.key != "step" {
+            continue
+        }
+        let .Table(steps) = e.value else { return .None }
+        // A table's keys are unique, so sorting the steps' places by name
+        // visits each once, where a search by name would cost the square
+        // of the steps.
+        let order: Vec<u64> = []
+        for i in 0..steps.len() {
+            order.push(i)
+        }
+        order.sort_by { (a: u64, b: u64) -> std.Ordering => steps[a].key.cmp(steps[b].key) }
+        for i in order {
+            let st = steps[i]
+            let .Array(items) = st.value else { continue }
+            for item in items {
+                let .Table(fields) = item else { continue }
+                let kind = entry_text(fields, "kind")
+                for x in fields {
+                    if x.key == "input" && !is_script(kind) {
+                        let path: Vec<str> = ["step", st.key.clone(), "input"]
+                        let p = check_value(index, x.value, .Table, "human-input", mut path)
+                        if p.is_some() {
+                            return p
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// The text of the entry key of a table, or "".
+fn entry_text(entries: [toml.Entry], key: str) -> str {
+    for e in entries {
+        if e.key == key {
+            return text(e.value)
+        }
+    }
+    ""
+}
+
+/// Whether the table v holds the key.
+fn has_key(v: toml.Value, key: str) -> bool {
+    let .Table(entries) = v else { return false }
+    for e in entries {
+        if e.key == key {
+            return true
+        }
+    }
+    false
+}
+
+/// The names of the script and script-gate steps of the file, whose input
+/// holds any value, Go's scriptSteps.
+fn script_steps(top: toml.Value) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let .Table(entries) = top else { return out }
+    for e in entries {
+        if e.key != "step" {
+            continue
+        }
+        let .Table(steps) = e.value else { continue }
+        for st in steps {
+            let .Array(items) = st.value else { continue }
+            for item in items {
+                if item is .Table(fields) {
+                    if is_script(entry_text(fields, "kind")) {
+                        let _ = out.insert(st.key.clone())
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the decoder takes the key k as Go's marks it decoded: each part a
+/// field of its table, or a key of a map, down to the key. A key under a
+/// value of any type is not, nor one under a script step's input, which
+/// holds any value. A key under a value that decodes itself is. Past a
+/// field, the walk passes each list, which a path does not index, and each
+/// map key, to the table of its value, as the field's facts count them.
+fn known(index: FieldIndex, scripts: Set<str>, k: [str]) -> bool {
+    let table = "file"
+    let i: u64 = 0
+    while i < k.len() {
+        let .Some(at) = index.find(table, k[i]) else { return false }
+        if i + 1 == k.len() {
+            return true
+        }
+        let facts = index.facts_at(at)
+        if table == "step" && k[i] == "input" {
+            if i == 0 || scripts.contains(k[i - 1]) {
+                return false
+            }
+            table = "human-input"
+            i += 1
+            continue
+        }
+        // A field that decodes itself, as check_table tells one, from the facts.
+        if facts.unmarshaler || (table == "file" && k[i] == "mcp-servers") {
+            return true
+        }
+        let j = i + 1
+        for _ in 0..facts.maps {
+            if j + 1 == k.len() {
+                return true
+            }
+            j += 1
+        }
+        if !facts.table {
+            return false
+        }
+        table = index.table_at(at)
+        i = j
+    }
+    true
+}
+
+/// The index of the field of a declaration that key names, as in
+/// inputs.static.<name>.<field>, state.<name>.<field> and
+/// step.<step>.outputs.<name>.<field>, and 0 when key is not inside a
+/// declaration, Go's declField.
+fn decl_field(key: [str]) -> u64 {
+    let n = key.len()
+    if n > 3 && key[0] == "inputs" && key[1] == "static" {
+        return 3
+    }
+    if n > 2 && key[0] == "state" {
+        return 2
+    }
+    if n > 4 && key[0] == "step" && key[2] == "outputs" {
+        return 4
+    }
+    0
+}
+
+/// The errors of the keys no field takes, in document order, Go's
+/// undecoded: each one's rule, at the key as far as the rule names it, and
+/// once for the keys under a key already reported.
+fn undecoded(keys: [looprail.spec.tomldoc.Key], scripts: Set<str>) -> Vec<FieldError> {
+    let errs: Vec<FieldError> = []
+    // The names reported so far. A name is under one when that one is the
+    // whole name or the part of it before one of its dots, so each name is
+    // looked up at its dots, not compared with every name before it.
+    let reported: Set<str> = Set.new()
+    for key in keys {
+        // The keys a declaration's schema or default hold, the most of a
+        // file's unknown keys, are passed over before the path is copied.
+        let decl_at = decl_field(key.path)
+        if decl_at > 0 && (key.path[decl_at] == "schema" || key.path[decl_at] == "default") {
+            continue
+        }
+        let k = key.path.clone()
+        let n = k.len()
+        // body and arguments hold any value, whose keys the decoder does not
+        // mark as decoded, and so do a script step's input and a runtime's
+        // command.
+        if n > 3 && k[0] == "step" && (k[2] == "body" || k[2] == "arguments" || (k[2] == "input" && scripts.contains(k[1]))) {
+            continue
+        }
+        if n > 3 && k[0] == "runtimes" && k[2] == "command" {
+            continue
+        }
+        if n > 4 && k[0] == "agents" && k[2] == "llm" && k[3] == "config" {
+            continue
+        }
+        let rule = RULE_UNKNOWN_FIELD
+        let args: Vec<looprail.spec.rules.Arg> = []
+        let i = decl_field(k)
+        if i > 0 {
+            if k[i] == "schema" || k[i] == "default" {
+                continue
+            }
+            if removed_fields().contains(k[i]) {
+                k.truncate(i + 1)
+                rule = RULE_DECL_FIELD_REMOVED
+                args = [.Text(k[i].clone())]
+            }
+        } else if n >= 4 && k[0] == "step" && k[2] == "input" {
+            if input_value_keys().contains(k[3]) {
+                continue
+            }
+            if k[3] == "attachments" && n >= 5 {
+                k.truncate(5)
+                rule = RULE_HUMAN_ATTACHMENTS
+                args = [.Text("${looprail.gostd.quote(k[4])} is not a field of an attachment; use path or label")]
+            } else {
+                k.truncate(4)
+                rule = RULE_HUMAN_INPUT
+                args = [.Text("${looprail.gostd.quote(k[3])} is not a field of input; use ${join_or(input_keys())}")]
+            }
+        } else if n >= 4 && k[0] == "step" && k[2] == "override" {
+            k.truncate(4)
+            rule = RULE_OVERRIDE_STEP
+        } else if n >= 4 && k[0] == "step" && k[2] == "state_update" {
+            k.truncate(4)
+            rule = RULE_STATE_UPDATE_KEY
+            args = [.Text(k[3].clone())]
+        } else if n >= 4 && k[0] == "step" && k[2] == "decision-model" {
+            k.truncate(4)
+            rule = RULE_DECISION_MODEL_ONLY_NAME
+            args = [.Text(step_decision_model_field(k[3]))]
+        } else if n >= 3 && k[0] == "runtimes" {
+            k.truncate(3)
+            rule = RULE_RUNTIMES_TABLE
+            args = [.Text("${looprail.gostd.quote(k[2])} is not a field of a runtime; use command")]
+        } else if n >= 2 && k[0] == "metadata" {
+            k.truncate(2)
+            rule = RULE_METADATA_KEY
+            args = [.Text(k[1].clone()), .Text(join_or(metadata_keys()))]
+        } else if n >= 4 && k[0] == "config" && k[1] == "tmpdirs" {
+            k.truncate(4)
+            rule = RULE_TMPDIR_KEY
+            args = [.Text(k[3].clone()), .Text(join_or(tmpdir_keys()))]
+        } else if n >= 2 && k[0] == "config" {
+            k.truncate(2)
+            rule = RULE_CONFIG_KEY
+            args = [.Text(k[1].clone()), .Text(join_or(config_keys()))]
+        }
+        let name = looprail.spec.tomldoc.dotted(k)
+        if reported_under(reported, name) {
+            continue
+        }
+        let _ = reported.insert(name.clone())
+        errs.push(at(name, rule, args))
+    }
+    errs
+}
+
+/// Whether name is one of reported, or starts with one of them and a dot.
+fn reported_under(reported: Set<str>, name: str) -> bool {
+    if reported.contains(name) {
+        return true
+    }
+    let b: [u8] = name
+    for i in 0..b.len() {
+        if b[i] == '.' {
+            let head: view str = name[..i]
+            if reported.contains(head.to_owned()) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The field of the spec version, which its errors name.
+const SPEC_VERSION_FIELD: str = "metadata.spec_version"
+
+/// The error of a spec version this looprail does not load, and false when
+/// the file is of a spec it cannot read at all, Go's checkVersion against
+/// the version options reads.
+fn check_version(s: str, options: Options) -> (Option<FieldError>, bool) {
+    if trim_space(s) == "" {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(VERSION)]
+        return (.Some(at(SPEC_VERSION_FIELD, RULE_SPEC_REQUIRED, args)), true)
+    }
+    let parsed = try parse_version(s)
+    let v = match parsed {
+        .Ok(v) => v,
+        .Err(e) => return (.Some(at_err(SPEC_VERSION_FIELD, "", e)), true),
+    }
+    let cur = options.current
+    if v.major > cur.major {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(v.text()), .Int(cur.major), .Text(", so upgrade looprail")]
+        return (.Some(at(SPEC_VERSION_FIELD, RULE_SPEC_MAJOR, args)), false)
+    }
+    if v.major < cur.major {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(v.text()), .Int(cur.major), .Text(". See migration ${cur.major}.0.0 (get_looprail_migration)")]
+        return (.Some(at(SPEC_VERSION_FIELD, RULE_SPEC_MAJOR, args)), false)
+    }
+    if !v.supported_by(cur) {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(v.text()), .Text(VERSION)]
+        return (.Some(at(SPEC_VERSION_FIELD, RULE_SPEC_TOO_NEW, args)), false)
+    }
+    (.None, true)
+}
+
+/// The errors of [metadata], and false when the file has no [metadata] or
+/// is of a spec this looprail cannot read, so that nothing else about it is
+/// reported, Go's checkMetadata.
+fn check_metadata(defined: bool, spec_version: str, options: Options) -> (Vec<FieldError>, bool) {
+    if !defined {
+        return ([at0("metadata", RULE_META_REQUIRED)], false)
+    }
+    let (fe, ok) = check_version(spec_version, options)
+    match fe {
+        .Some(e) => ([e], ok),
+        .None => ([], true),
+    }
+}
+
+/// The errors of [metadata] alone, for a file whose decode fails, when they
+/// hide everything else, Go's unreadable: a file of a spec this looprail
+/// cannot read reports that over a wrong value. A wrong value in [metadata]
+/// itself gives .None, and the decode's error stands.
+fn unreadable(top: toml.Value, options: Options) -> Option<Vec<FieldError>> {
+    let defined = false
+    let version = ""
+    let .Table(entries) = top else { return .None }
+    for e in entries {
+        if e.key != "metadata" {
+            continue
+        }
+        defined = true
+        let .Table(fields) = e.value else { return .None }
+        for x in fields {
+            let ours = x.key == "spec_version" || x.key == "name" || x.key == "description"
+            if ours && !(x.value is .Str(_)) {
+                return .None
+            }
+            if x.key == "spec_version" {
+                version = text(x.value)
+            }
+        }
+    }
+    let (errs, ok) = check_metadata(defined, version, options)
+    if ok { .None } else { .Some(errs) }
+}
+
+/// Takes the name, description and spec version from [metadata], and checks
+/// them, Go's readMetadata. It returns false when the file has no
+/// [metadata] or is of a spec this looprail cannot read.
+fn File.read_metadata(mut f: File, defined: bool, top: toml.Value, options: Options) -> (Vec<FieldError>, bool) {
+    if top is .Table(entries) {
+        for e in entries {
+            if e.key == "metadata" {
+                f.name = table_text(e.value, "name")
+                f.description = table_text(e.value, "description")
+                f.spec_version = table_text(e.value, "spec_version")
+            }
+        }
+    }
+    check_metadata(defined, f.spec_version, options)
+}
+
+/// The text of the entry key of the table v, or "".
+fn table_text(v: toml.Value, key: str) -> str {
+    let .Table(entries) = v else { return "" }
+    entry_text(entries, key)
+}
+
+/// Fills the file from its tree, Go's build: the inputs, outputs, state and
+/// steps in the order the file writes them, and each named table with its
+/// name. It adds step-twice for a name two steps share, then what resolving
+/// [limits] finds, to errs.
+fn File.build(mut f: File, top: toml.Value, mut errs: Vec<FieldError>) {
+    let limits = RawLimits {}
+    let .Table(entries) = top else { return }
+    for e in entries {
+        let v = e.value
+        match e.key {
+            "inputs" => f.inputs_of(v),
+            "agents" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        let a = named_agent_of(x.value)
+                        a.name = x.key.clone()
+                        f.named_agents.insert(x.key.clone(), a)
+                    }
+                }
+            }
+            "harnesses" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        f.harnesses.insert(x.key.clone(), Harness { command: opt_texts(x.value, "command") })
+                    }
+                }
+            }
+            "decision-models" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        let m = DecisionModel { llm: decision_llms(x.value), name: x.key.clone() }
+                        f.decision_models.insert(x.key.clone(), m)
+                    }
+                }
+            }
+            "decision-providers" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        let p = DecisionProvider {
+                            format: table_text(x.value, "format"),
+                            endpoint: table_text(x.value, "endpoint"),
+                            auth_env: table_text(x.value, "auth_env"),
+                            name: x.key.clone(),
+                        }
+                        f.decision_providers.insert(x.key.clone(), p)
+                    }
+                }
+            }
+            "mcp-servers" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        let s = MCPServer.decode(x.value)
+                        s.name = x.key.clone()
+                        f.mcp_servers.insert(x.key.clone(), s)
+                    }
+                }
+            }
+            "runtimes" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        let r = Runtime { raw_command: entry_of(x.value, "command"), name: x.key.clone() }
+                        f.runtimes.insert(x.key.clone(), r)
+                    }
+                }
+            }
+            "step" => f.steps_of(v, mut errs),
+            "outputs" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        f.outputs.push(Output { name: x.key.clone(), description: table_text(x.value, "description"), from: table_text(x.value, "from") })
+                    }
+                }
+            }
+            "state" => {
+                if v is .Table(entries) {
+                    for x in entries {
+                        f.state.push(StateValue { name: x.key.clone(), decl: declaration_of(x.value) })
+                    }
+                }
+            }
+            "limits" => {
+                limits = raw_limits_of(v)
+            }
+            "config" => {
+                f.config = config_of(v)
+            }
+            "operator" => {
+                f.operator = .Some(operator_of(v))
+            }
+            _ => {}
+        }
+    }
+    f.limits = limits.resolve(mut errs, f.decision_providers)
+}
+
+/// Fills the static and derived inputs from [inputs], in file order.
+fn File.inputs_of(mut f: File, v: toml.Value) {
+    if v is .Table(entries) {
+        for e in entries {
+            if e.key == "static" {
+                if e.value is .Table(inner_entries) {
+                    for x in inner_entries {
+                        f.static.push(Input { name: x.key.clone(), decl: declaration_of(x.value) })
+                    }
+                }
+            }
+            if e.key == "derived" {
+                if e.value is .Table(inner_entries) {
+                    for x in inner_entries {
+                        f.derived.push(Derived { name: x.key.clone(), value: text(x.value) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Fills the steps from the [[step.<name>]] tables, in file order, each
+/// named and with its field. A name with other than one table breaks
+/// step-twice.
+fn File.steps_of(mut f: File, v: toml.Value, mut errs: Vec<FieldError>) {
+    if v is .Table(entries) {
+        // A Step is large: the list is made once at its size, not grown.
+        if f.steps.is_empty() {
+            f.steps = Vec.with_capacity<Step>(entries.len())
+        }
+        for st in entries {
+            let field = "step.${looprail.spec.tmpl.quote_name(st.key)}"
+            let one = match st.value {
+                .Array(items) => items.len() == 1,
+                _ => false,
+            }
+            if !one {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text(st.key.clone())]
+                errs.push(at(field, RULE_STEP_TWICE, args))
+                continue
+            }
+            if st.value is .Array(items) {
+                let s = step_of(items[0])
+                s.name = st.key.clone()
+                s.field = field
+                f.steps.push(s)
+            }
+        }
+    }
+}
+
+/// The entries of the table v, or none.
+fn entries_of(v: toml.Value) -> Vec<toml.Entry> {
+    match v {
+        .Table(entries) => entries.clone(),
+        _ => [],
+    }
+}
+
+/// The items of the list v, or none.
+fn items_of(v: toml.Value) -> Vec<toml.Value> {
+    match v {
+        .Array(items) => items.clone(),
+        _ => [],
+    }
+}
+
+/// The value of the entry key of the table v, or .None.
+fn entry_of(v: toml.Value, key: str) -> Option<toml.Value> {
+    let .Table(entries) = v else { return .None }
+    for e in entries {
+        if e.key == key {
+            return .Some(e.value.clone())
+        }
+    }
+    .None
+}
+
+/// The string v holds, or "".
+fn text(v: toml.Value) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        _ => "",
+    }
+}
+
+/// The strings the list v holds.
+fn texts(v: toml.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Array(items) {
+        out = Vec.with_capacity<str>(items.len())
+        for item in items {
+            out.push(text(item))
+        }
+    }
+    out
+}
+
+/// The strings of the list at key of the table v, or .None when it has none.
+fn opt_texts(v: toml.Value, key: str) -> Option<Vec<str>> {
+    match entry_of(v, key) {
+        .Some(x) => .Some(texts(x)),
+        .None => .None,
+    }
+}
+
+/// The table v of strings, in file order.
+fn text_map(v: toml.Value) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    if v is .Table(entries) {
+        for e in entries {
+            out.insert(e.key.clone(), text(e.value))
+        }
+    }
+    out
+}
+
+/// The table v of any values, in file order.
+fn value_map(v: toml.Value) -> Map<str, toml.Value> {
+    let out = Map.new<str, toml.Value>()
+    if v is .Table(entries) {
+        for e in entries {
+            out.insert(e.key.clone(), e.value.clone())
+        }
+    }
+    out
+}
+
+/// The whole number v holds, which the check of types has passed.
+fn whole_of(v: toml.Value) -> i64 {
+    whole_number(v) ?? 0
+}
+
+/// The boolean v holds, or false.
+fn flag(v: toml.Value) -> bool {
+    match v {
+        .Bool(b) => b,
+        _ => false,
+    }
+}
+
+/// An agent table: a step's, an override's or the operator's.
+fn agent_of(v: toml.Value) -> Agent {
+    let a = Agent {}
+    if v is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            match e.key {
+                "name" => { a.name = text(x) }
+                "lifetime" => { a.lifetime = text(x) }
+                "provider" => { a.provider = .Some(text(x)) }
+                "command" => { a.command = .Some(texts(x)) }
+                "model" => { a.model = .Some(text(x)) }
+                _ => {}
+            }
+        }
+    }
+    a
+}
+
+/// An [agents.<name>] table, its name left to the caller.
+fn named_agent_of(v: toml.Value) -> NamedAgent {
+    let a = NamedAgent {}
+    if v is .Table(entries) {
+        for e in entries {
+            if e.key == "lifetime" {
+                a.lifetime = text(e.value)
+            }
+            if e.key == "llm" {
+                if e.value is .Array(inner_items) {
+                    for row in inner_items {
+                        a.llm.push(llm_of(row))
+                    }
+                }
+            }
+        }
+    }
+    a
+}
+
+/// One row of a named agent's llm list.
+fn llm_of(v: toml.Value) -> LLM {
+    let l = LLM {}
+    if v is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            match e.key {
+                "provider" => { l.provider = text(x) }
+                "model" => { l.model = text(x) }
+                "command" => { l.command = .Some(texts(x)) }
+                "config" => { l.config = .Some(value_map(x)) }
+                "endpoint" => { l.endpoint = .Some(text(x)) }
+                "auth_env" => { l.auth_env = .Some(text(x)) }
+                _ => {}
+            }
+        }
+    }
+    l
+}
+
+/// The llm rows of a [decision-models.<name>] table.
+fn decision_llms(v: toml.Value) -> Vec<DecisionLLM> {
+    let out: Vec<DecisionLLM> = []
+    let .Some(rows) = entry_of(v, "llm") else { return out }
+    if rows is .Array(items) {
+        for row in items {
+            out.push(DecisionLLM { provider: table_text(row, "provider"), model: table_text(row, "model"), endpoint: table_text(row, "endpoint") })
+        }
+    }
+    out
+}
+
+/// A declaration: an input's, an output's or a state entry's.
+fn declaration_of(v: toml.Value) -> Declaration {
+    Declaration { description: table_text(v, "description"), default: entry_of(v, "default"), written: entry_of(v, "schema") }
+}
+
+/// A question of a decision-model step.
+fn question_of(v: toml.Value) -> Question {
+    let q = Question {}
+    if v is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            match e.key {
+                "type" => { q.type = text(x) }
+                "instructions" => { q.instructions = text(x) }
+                "criteria" => { q.criteria = .Some(text_map(x)) }
+                "levels" => { q.levels = .Some(texts(x)) }
+                "probabilities" => { q.probabilities = .Some(flag(x)) }
+                _ => {}
+            }
+        }
+    }
+    q
+}
+
+/// A human step's input, with the properties of its form's schema in the
+/// order the file writes them.
+fn human_input_of(v: toml.Value) -> HumanInput {
+    let h = HumanInput {}
+    if v is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            match e.key {
+                "kind" => { h.kind = text(x) }
+                "options" => { h.options = .Some(x.clone()) }
+                "schema" => {
+                    h.schema = .Some(value_map(x))
+                    if entry_of(x, "properties") is .Some(props) {
+                        if props is .Table(inner_entries) {
+                            for p in inner_entries {
+                                h.prop_order.push(p.key.clone())
+                            }
+                        }
+                    }
+                }
+                "default" => { h.default = .Some(x.clone()) }
+                "attachments" => {
+                    let list: Vec<HumanAttachment> = []
+                    if x is .Array(inner_items) {
+                        for a in inner_items {
+                            list.push(HumanAttachment { path: table_text(a, "path"), label: table_text(a, "label") })
+                        }
+                    }
+                    h.attachments = .Some(list)
+                }
+                _ => {}
+            }
+        }
+    }
+    h
+}
+
+/// A step's state_update table.
+fn state_updates_of(v: toml.Value) -> StateUpdates {
+    let u = StateUpdates {}
+    if v is .Table(entries) {
+        for e in entries {
+            if e.key == "set" {
+                u.set = .Some(text_map(e.value))
+            }
+            if e.key == "append" {
+                let list: Vec<Map<str, str>> = []
+                if e.value is .Array(inner_items) {
+                    for item in inner_items {
+                        list.push(text_map(item))
+                    }
+                }
+                u.append = .Some(list)
+            }
+        }
+    }
+    u
+}
+
+/// The outputs a step declares.
+fn outputs_of(v: toml.Value) -> Map<str, Declaration> {
+    let out = Map.new<str, Declaration>()
+    if v is .Table(entries) {
+        // Made at its size, as an empty map grows to sixteen slots at its
+        // first key.
+        out = Map.with_capacity<str, Declaration>(entries.len())
+        for e in entries {
+            out.insert(e.key.clone(), declaration_of(e.value))
+        }
+    }
+    out
+}
+
+/// One step's table, its name and field left to the caller. Its input is
+/// decoded by its kind: a script or script-gate step's as any value, and any
+/// other's as a human step's input.
+fn step_of(v: toml.Value) -> Step {
+    let s = Step {}
+    let input: Option<toml.Value> = .None
+    if v is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            match e.key {
+                "kind" => { s.kind = text(x) }
+                "description" => { s.description = text(x) }
+                "needs" => { s.needs = texts(x) }
+                "when" => { s.when = text(x) }
+                "cwd" => { s.cwd = text(x) }
+                "failover" => { s.failover = text(x) }
+                "on_fail" => { s.on_fail = text(x) }
+                "max_loops" => { s.max_loops = .Some(whole_of(x)) }
+                "max_retries" => { s.max_retries = .Some(whole_of(x)) }
+                "for_each" => { s.for_each = text(x) }
+                "run" => { s.run = .Some(texts(x)) }
+                "accept_exit" => {
+                    let codes: Vec<i64> = []
+                    if x is .Array(inner_items) {
+                        for c in inner_items {
+                            codes.push(whole_of(c))
+                        }
+                    }
+                    s.accept_exit = .Some(codes)
+                }
+                "timeout" => { s.timeout = text(x) }
+                "retries" => { s.auto_retries = .Some(whole_of(x)) }
+                "retry_delay" => { s.retry_delay = text(x) }
+                "agent" => { s.agent = .Some(agent_of(x)) }
+                "env" => { s.env = .Some(text_map(x)) }
+                "brief" => { s.brief = text(x) }
+                "accept" => { s.accept = text(x) }
+                "idle_limit" => { s.idle_limit = text(x) }
+                "decision-model" => { s.decision_model = .Some(StepDecisionModel { name: table_text(x, "name") }) }
+                "state" => { s.state = text(x) }
+                "questions" => {
+                    let qs = Map.new<str, Question>()
+                    if x is .Table(inner_entries) {
+                        for q in inner_entries {
+                            qs.insert(q.key.clone(), question_of(q.value))
+                        }
+                    }
+                    s.questions = .Some(qs)
+                }
+                "ask" => { s.ask = text(x) }
+                "choices" => { s.choices = .Some(texts(x)) }
+                "input" => { input = .Some(x.clone()) }
+                "method" => { s.method = text(x) }
+                "url" => { s.url = text(x) }
+                "headers" => { s.headers = .Some(text_map(x)) }
+                "body" => { s.body = .Some(x.clone()) }
+                "command" => { s.command = .Some(texts(x)) }
+                "server" => { s.server = text(x) }
+                "tool" => { s.tool = text(x) }
+                "arguments" => { s.arguments = .Some(value_map(x)) }
+                "outputs" => { s.outputs = .Some(outputs_of(x)) }
+                "state_update" => { s.state_update = .Some(state_updates_of(x)) }
+                "looprail" => { s.looprail = text(x) }
+                "override" => {
+                    let list: Vec<Override> = []
+                    if x is .Array(inner_items) {
+                        for o in inner_items {
+                            let m = entry_of(o, "match")
+                            let a = entry_of(o, "agent")
+                            list.push(Override {
+                                r#match: if m is .Some(t) { .Some(value_map(t)) } else { .None },
+                                agent: if a is .Some(t) { .Some(agent_of(t)) } else { .None },
+                            })
+                        }
+                    }
+                    s.override = .Some(list)
+                }
+                "until" => { s.until = .Some(WaitUntil.decode(x)) }
+                "runtime" => { s.runtime = text(x) }
+                "script" => { s.script = text(x) }
+                "file" => { s.script_file = text(x) }
+                "provider" => { s.old_provider = .Some(text(x)) }
+                _ => {}
+            }
+        }
+    }
+    if input is .Some(i) {
+        s.has_input = true
+        s.raw_input = .Some(i.clone())
+        if is_script(s.kind) {
+            s.script_input = .Some(i.clone())
+        } else {
+            s.input = .Some(human_input_of(i))
+        }
+    }
+    s
+}
+
+/// The [operator] table.
+fn operator_of(v: toml.Value) -> Operator {
+    let o = Operator {}
+    if v is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            match e.key {
+                "enabled" => { o.enabled = .Some(flag(x)) }
+                "agent" => { o.agent = .Some(agent_of(x)) }
+                "brief" => { o.brief = text(x) }
+                "stuck_after" => { o.stuck_after = text(x) }
+                "status_every" => { o.status_every = text(x) }
+                "budget" => {
+                    let b = OperatorBudget {}
+                    if x is .Table(inner_entries) {
+                        for y in inner_entries {
+                            if y.key == "max_turn_seconds" {
+                                b.max_turn_seconds = .Some(whole_of(y.value))
+                            }
+                            if y.key == "max_tokens_per_investigation" {
+                                b.max_tokens_per_investigation = .Some(whole_of(y.value))
+                            }
+                        }
+                    }
+                    o.budget = .Some(b)
+                }
+                _ => {}
+            }
+        }
+    }
+    o
+}
+
+/// The [config] table.
+fn config_of(v: toml.Value) -> Config {
+    let c = Config {}
+    if v is .Table(entries) {
+        for e in entries {
+            if e.key == "enable_nix" {
+                c.enable_nix = flag(e.value)
+            }
+            if e.key == "tmpdirs" {
+                if e.value is .Table(inner_entries) {
+                    for t in inner_entries {
+                        let d = Tmpdir { max_size: table_text(t.value, "max_size"), on_full: table_text(t.value, "on_full") }
+                        if entry_of(t.value, "share") is .Some(share) {
+                            d.share = .Some(flag(share))
+                        }
+                        c.tmpdirs.insert(t.key.clone(), d)
+                    }
+                }
+            }
+        }
+    }
+    c
+}
+
+/// A limit of [limits].
+fn raw_limit_of(v: toml.Value) -> RawLimit {
+    match entry_of(v, "max_parallel") {
+        .Some(n) => RawLimit { max_parallel: .Some(whole_of(n)) },
+        .None => RawLimit {},
+    }
+}
+
+/// The [limits] table as the file writes it.
+fn raw_limits_of(v: toml.Value) -> RawLimits {
+    let l = RawLimits {}
+    if v is .Table(entries) {
+        for e in entries {
+            match e.key {
+                "agent" => {
+                    if e.value is .Table(inner_entries) {
+                        for x in inner_entries {
+                            l.agent.insert(x.key.clone(), raw_limit_of(x.value))
+                        }
+                    }
+                }
+                "shell" => { l.shell = .Some(raw_limit_of(e.value)) }
+                "script" => { l.script = .Some(raw_limit_of(e.value)) }
+                "decision-model" => {
+                    if e.value is .Table(inner_entries) {
+                        for x in inner_entries {
+                            l.decision_model.insert(x.key.clone(), raw_limit_of(x.value))
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    l
+}

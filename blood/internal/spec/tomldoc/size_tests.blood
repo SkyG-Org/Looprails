@@ -1,0 +1,91 @@
+namespace looprail.spec.tomldoc
+
+// Each of these reads a document of one shape at a size where work in
+// proportion to the square of its keys takes longer than the test's time
+// limit, natively and under ThreadSanitizer, and work in proportion to its
+// keys well under a second natively, as docs/contributing/blood-toml.md
+// reports. The limit leaves room for ThreadSanitizer on a loaded runner.
+
+/// The keys of an inline table on one line.
+priv const LINE_KEYS: u64 = 450000
+
+/// The text of each value of that table: 90 bytes, quoted.
+priv const LINE_VALUE: str = "\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\""
+
+/// The unknown keys at the top of a document.
+priv const UNKNOWN_KEYS: u64 = 400000
+
+/// The keys of one JSON object.
+priv const JSON_KEYS: u64 = 600000
+
+/// An inline table of n keys on one line, after a key of two characters
+/// that are two bytes each: `"éé" = { k0 = "v…", k1 = "v…", … }`.
+priv fn one_line_table(n: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("\"éé\" = { ")
+    for i in 0..n {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str("k")
+        out.push_u64(i)
+        out.push_str(" = ")
+        out.push_str(LINE_VALUE)
+    }
+    out.push_str(" }\n")
+    out
+}
+
+// A column is counted from the block of the line it is in, not from the
+// start of the line.
+@timeout(secs: 900)
+test "the keys of a long line take time in proportion to the keys" {
+    let text = one_line_table(LINE_KEYS)
+    let doc = parse(text.view_of())?
+    assert doc.keys.len() == LINE_KEYS + 1
+    let last = doc.keys[LINE_KEYS].pos
+    // The last key starts before its own `kN = "v…" }` and the newline,
+    // and the two characters of the first key are four bytes.
+    let after = 1 + "${LINE_KEYS - 1}".len() + 3 + LINE_VALUE.len() + 3
+    assert last.line == 1
+    assert last.col == text.len() - after - 2 + 1
+}
+
+// The keys refused so far are a set, looked up by each prefix of a key:
+// the y.a at the end is under the y refused before it.
+@timeout(secs: 900)
+test "a document of many unknown keys finds them in proportion to the keys" {
+    let text = std.bytes.Bytes.new()
+    for i in 0..UNKNOWN_KEYS {
+        text.push_str("x")
+        text.push_u64(i)
+        text.push_str(" = 1\n")
+    }
+    text.push_str("y = { a = 1 }\n")
+    let doc = parse(text.view_of())?
+    assert doc.keys.len() == UNKNOWN_KEYS + 2
+    let unknown = doc.unknown { _ => false }
+    assert unknown.len() == UNKNOWN_KEYS + 1
+    assert unknown[UNKNOWN_KEYS].path == ["y"]
+    assert unknown[UNKNOWN_KEYS].pos == Pos { line: UNKNOWN_KEYS + 1, col: 1 }
+}
+
+// The keys an object has written so far are a set.
+@timeout(secs: 900)
+test "a JSON object of many keys reads in proportion to the keys" {
+    let text = std.bytes.Bytes.new()
+    text.push_str("{")
+    for i in 0..JSON_KEYS {
+        text.push_str("\"k")
+        text.push_u64(i)
+        text.push_str("\": 1, ")
+    }
+    text.push_str("\"k0\": 2}")
+    let r = try from_json(text.view_of())
+    assert r is .Err(.Duplicate { path: "k0" })
+    let whole = std.bytes.Bytes.new()
+    whole.push_bytes(text.view_of()[..text.len() - 10])
+    whole.push_str("}")
+    let doc = from_json(whole.view_of())?
+    assert doc.keys.len() == JSON_KEYS
+}

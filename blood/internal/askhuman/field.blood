@@ -1,0 +1,169 @@
+namespace looprail.askhuman
+
+/// Checks the given fields by name, ignoring blank text, then checks the
+/// required fields in display order and the whole object against its schema.
+pub fn Form.value(f: Form, values: Map<str, looprail.spec.schema.Value>) -> Map<str, looprail.spec.schema.Value> fails { Error } {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    for name in looprail.spec.schema.sorted_keys(values) {
+        let .Some(field) = f.field(name) else { fail .Field(FieldError { field: name.clone(), message: "is not a field of the form" }) }
+        let v = values.get(name) ?? .Null
+        if blank_text(v) { continue }
+        let result = try field.check(v)
+        match move result {
+            .Ok(checked) => out.insert(name.clone(), checked),
+            .Err(e) => fail .Field(e),
+        }
+    }
+    for field in f.fields {
+        if field.required && !out.contains(field.name) {
+            fail .Field(FieldError { field: field.name.clone(), message: "is required" })
+        }
+    }
+    if (try f.schema.check(.Object(out.clone()))) is .Err(e) {
+        fail .Message("the form does not fit its schema: ${e.text()}")
+    }
+    out
+}
+
+/// Checks typed input, reading text for a non-string field as from_text does.
+/// A whole number in the answer is an Int.
+pub fn Field.check(f: Field, v: looprail.spec.schema.Value) -> looprail.spec.schema.Value fails { FieldError } {
+    if v is .Str(s) {
+        if f.r#type != TYPE_STRING { return f.from_text(s)? }
+    }
+    f.checked(v)?
+}
+
+fn Field.checked(f: Field, v: looprail.spec.schema.Value) -> looprail.spec.schema.Value fails { FieldError } {
+    let result = try f.schema.check(v)
+    match move result {
+        .Ok(x) => x,
+        .Err(e) => fail FieldError { field: f.name.clone(), message: e.text() },
+    }
+}
+
+/// Reads what a person typed as in LRP-0031. Booleans also take yes and no,
+/// and primitive lists take items separated by commas or newlines.
+pub fn Field.from_text(f: Field, text: str) -> looprail.spec.schema.Value fails { FieldError } {
+    if f.r#type == TYPE_BOOLEAN {
+        if yes_no(text) is .Some(b) { return f.checked(.Bool(b))? }
+    }
+    if f.r#type == TYPE_ARRAY {
+        let t = if f.items is .Some(it) { it.get().field.r#type.clone() } else { TYPE_STRING }
+        if split_list(text, t) is .Some(v) { return f.checked(v)? }
+    }
+    let result = try f.schema.from_text(text)
+    match move result {
+        .Ok(v) => v,
+        .Err(e) => fail FieldError { field: f.name.clone(), message: e.text() },
+    }
+}
+
+fn yes_no(s: str) -> Option<bool> {
+    match std.text.lower(looprail.gostd.trim_space(s)) {
+        "yes" | "true" => .Some(true),
+        "no" | "false" => .Some(false),
+        _ => .None,
+    }
+}
+
+fn split_list(text: str, t: str) -> Option<looprail.spec.schema.Value> {
+    let s = looprail.gostd.trim_space(text)
+    if s.starts_with("[") { return decode_json(s) }
+    if t == TYPE_OBJECT { return .None }
+    let out: Vec<looprail.spec.schema.Value> = []
+    for part in s.replace("\n", ",").split(",") {
+        let p = looprail.gostd.trim_space(part)
+        if p != "" { out.push(item_of(p, t)) }
+    }
+    .Some(.List(out))
+}
+
+fn item_of(text: str, t: str) -> looprail.spec.schema.Value {
+    if t == TYPE_NUMBER || t == TYPE_INTEGER {
+        if list_number(text) is .Some(n) { return .Float(n) }
+    } else if t == TYPE_BOOLEAN {
+        if yes_no(text) is .Some(b) { return .Bool(b) }
+    }
+    .Str(text.clone())
+}
+
+// strconv.ParseFloat also reads digit separators and hexadecimal floats.
+// Only a digit (or the 0x prefix) may precede a separator.
+fn list_number(text: str) -> Option<f64> {
+    let start: u64 = if text.starts_with("+") || text.starts_with("-") { 1 } else { 0 }
+    let hex = text[start..].starts_with("0x") || text[start..].starts_with("0X")
+    let first = if hex { start + 2 } else { start }
+    if text.contains("_") {
+        let in_hex = hex
+        let digit = hex
+        for i in first..text.len() {
+            let b = text.byte(i)
+            if b == 'p' || b == 'P' { in_hex = false }
+            if b == '_' {
+                if !digit || i + 1 == text.len() { return .None }
+                let next = text.byte(i + 1)
+                if !is_digit(next) && !(in_hex && std.enc.hex_nibble(next).is_some()) { return .None }
+            }
+            digit = is_digit(b) || (in_hex && std.enc.hex_nibble(b).is_some())
+        }
+    }
+    let s = text.replace("_", "")
+    if hex { return hex_float(s, first) }
+    let .Ok(n) = try std.num.parse_f64(s) else { return .None }
+    if std.f64.is_finite(n) { .Some(n) } else { .None }
+}
+
+// Keep the leading 53 bits, the rounding bit and whether anything follows.
+// Subnormals have fewer significant bits. Round once, ties to even.
+fn hex_float(s: str, start: u64) -> Option<f64> {
+    let i = start
+    let point = false
+    let digits = false
+    let exp: i64 = -1
+    let mant: u64 = 0
+    let sticky = false
+    while i < s.len() {
+        let b = s.byte(i)
+        i += 1
+        if b == 'p' || b == 'P' { break }
+        if b == '.' && !point {
+            point = true
+            continue
+        }
+        let .Some(n) = std.enc.hex_nibble(b) else { return .None }
+        digits = true
+        for j in 0..4 {
+            let bit = (n.to_u64() >> (3 - j)) & 1
+            if !point { exp += 1 }
+            if mant == 0 && bit == 0 { exp -= 1 }
+            if mant < (1u64 << 53) { mant = (mant << 1) | bit }
+            else if bit != 0 { sticky = true }
+        }
+    }
+    if !digits || i >= s.len() { return .None }
+    let negative = s.byte(i) == '-'
+    if negative || s.byte(i) == '+' { i += 1 }
+    if i == s.len() { return .None }
+    let power: i64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if !is_digit(b) { return .None }
+        if power < 1000000 { power = power * 10 + (b - '0').to_i64() }
+        i += 1
+    }
+    exp += if negative { 0 - power } else { power }
+    let sign: u64 = if s.starts_with("-") { 1u64 << 63 } else { 0 }
+    if mant == 0 || exp < -1075 { return .Some(std.f64.from_bits(sign)) }
+    if exp > 1023 { return .None }
+    while mant < (1u64 << 53) { mant = mant << 1 }
+    while exp < -1022 {
+        sticky = sticky || (mant & 1) != 0
+        mant = mant >> 1
+        exp += 1
+    }
+    let round = (mant & 1) != 0 && (sticky || (mant & 2) != 0)
+    let bits = ((exp + 1022).to_u64() << 52) + (mant >> 1) + (if round { 1u64 } else { 0u64 })
+    let n = std.f64.from_bits(sign | bits)
+    if std.f64.is_finite(n) { .Some(n) } else { .None }
+}

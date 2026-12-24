@@ -1,0 +1,278 @@
+namespace looprail.systemone
+
+/// The reason a provider failed.
+@derive(Copy, Eq)
+pub enum Kind { KeyRejected, UnknownModel, Overloaded, RequestRejected, Refused, Network, Unexpected }
+
+/// Text of the failure class.
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .KeyRejected => "the API key was rejected",
+        .UnknownModel => "the model is unknown",
+        .Overloaded => "the provider is overloaded",
+        .RequestRejected => "the request was rejected",
+        .Refused => "the model refused to answer",
+        .Network => "the provider could not be reached",
+        .Unexpected => "the provider answered unexpectedly",
+    }
+}
+
+/// A transport failure, scrubbed before it leaves the client.
+pub struct Network {
+    /// Cause of the failure.
+    pub message: str
+}
+
+/// A failed call. Status is zero when no response came.
+pub struct Error {
+    /// Class of provider failure.
+    pub kind: Kind
+    /// HTTP response status.
+    pub status: i64 = 0
+    /// Explanation from the response or decoder.
+    pub message: str = ""
+    /// Underlying transport failure, if any.
+    pub cause: Option<Network> = .None
+}
+
+/// Whether a different provider might answer the same request.
+pub fn Error.failover(e: Error) -> bool {
+    e.kind != Kind.RequestRejected && e.kind != Kind.Refused
+}
+
+/// Full error text, including status and cause when present.
+pub fn Error.text(e: Error) -> str {
+    let out = e.kind.text()
+    if e.status != 0 { out.push(" (status ${e.status})") }
+    if !e.message.is_empty() { out.push(": ${e.message}") }
+    if e.cause is .Some(cause) { out.push(": ${cause.message}") }
+    out
+}
+
+/// Cancellation and local construction errors stay distinct from provider errors.
+pub enum Failure { Provider { error: Error }, Cancelled { message: str }, Other { message: str } }
+
+/// Full error text for any failed decision.
+pub fn Failure.text(f: Failure) -> str {
+    match f { .Provider(e) => e.text(), .Cancelled(s) => s.clone(), .Other(s) => s.clone() }
+}
+
+fn hide(c: Client, text: str) -> str {
+    if c.key.is_empty() { text.clone() } else { text.replace(c.key, "[hidden]") }
+}
+
+/// text with each run of the key replaced, as Go's strings.ReplaceAll
+/// replaces it in bytes that need not be UTF-8.
+priv fn hide_bytes(c: Client, text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let key = std.bytes.of_str(c.key)
+    let at: u64 = 0
+    while at < text.len() {
+        if !key.is_empty() && at + key.len() <= text.len() && std.bytes.find(text, at, at + key.len(), key.view_of()) == at {
+            for b in std.bytes.of_str("[hidden]") { out.push(b) }
+            at += key.len()
+        } else {
+            out.push(text[at])
+            at += 1
+        }
+    }
+    out
+}
+
+/// A message as Go's clean makes it: the key hidden before the clip at 300
+/// bytes, so a clip cannot leave part of it, and every byte that starts no
+/// character dropped, as strings.ToValidUTF8 with "" drops them. Dropping
+/// bytes can join a key Go then shows: it is hidden again here.
+fn clean_bytes(c: Client, text: [u8]) -> str {
+    let b = hide_bytes(c, text)
+    if b.len() > 300 {
+        b.truncate(300)
+        for x in std.bytes.of_str("…") { b.push(x) }
+    }
+    let out = ""
+    let at: u64 = 0
+    while at < b.len() {
+        let r = looprail.gostd.decode_rune(b.view_of(), at)
+        if r.ok { std.text.push_scalar(mut out, r.c) }
+        at += r.len
+    }
+    hide(c, out)
+}
+
+fn clean(c: Client, text: str) -> str { clean_bytes(c, std.bytes.of_str(text)) }
+
+fn bad_answer(c: Client, message: str) -> Failure {
+    .Provider(Error { kind: .Unexpected, status: 200, message: clean(c, message) })
+}
+
+/// The fields every provider's error body is read from, as Go's envelope
+/// has them: TypeSafe's detail, the error object most others send, and a
+/// bare message, each an interface.
+fn envelope_types() -> Vec<GoType> {
+    let types: Vec<GoType> = [go_struct("", ["detail", "error", "message"], [1, 1, 1]), go_type(.Any, "interface {}")]
+    types
+}
+
+/// Whether text holds needle.
+priv fn holds(text: [u8], needle: str) -> bool {
+    let n = std.bytes.of_str(needle)
+    text.len() >= n.len() && std.bytes.find(text, 0, text.len(), n.view_of()) < text.len()
+}
+
+fn status_error(c: Client, status: i64, body: [u8]) -> Error {
+    let message = ""
+    let auth = false
+    let model = false
+    // Go's envelope fails on a body that is no JSON object or null, or that
+    // holds a number no float64 holds in one of its fields.
+    let text = if (try checked(body)) is .Ok(t) { t.clone() } else { "" }
+    if (try decode_checked(text, envelope_types(), "")) is .Ok(doc) {
+        let root = doc.root()
+        for name in ["detail", "message", "error"] {
+            if field(root, name) is .Some(v) {
+                let text = render(v, .Detail)
+                if !text.is_empty() {
+                    message = text
+                    break
+                }
+            }
+        }
+        auth = auth_error(root) || holds(body, "API_KEY_INVALID")
+        if (status == 400 || status == 422) && !holds(body, "max_tokens_exceeded") {
+            model = names_model(root)
+        }
+    }
+    let kind = if auth || status == 401 || status == 403 { Kind.KeyRejected }
+        else if status == 404 || model { Kind.UnknownModel }
+        else if status == 429 || status >= 500 { Kind.Overloaded }
+        else if status == 400 || status == 422 || status == 413 || status == 415 { Kind.RequestRejected }
+        else { Kind.Unexpected }
+    let text = if message.is_empty() { clean_bytes(c, trim_space(body)) } else { clean(c, message) }
+    Error { kind, status, message: text }
+}
+
+fn auth_error(root: std.json.DocNode) -> bool {
+    for name in ["detail", "error"] {
+        let .Some(obj) = field(root, name) else { continue }
+        for key in ["error_type", "type", "code", "status"] {
+            if obj.get(key) is .Some(v) && v.as_str() is .Some(s) {
+                match std.text.lower(s) {
+                    "authentication_error" | "autherror" | "invalid_api_key" | "api_key_invalid" => return true,
+                    _ => (),
+                }
+            }
+        }
+    }
+    false
+}
+
+fn model_field(v: std.json.DocNode) -> bool {
+    let .Some(loc) = v.get("loc") else { return false }
+    if !loc.is_array() || loc.len() != 2 { return false }
+    if v.get("type") is .Some(t) && t.as_str() == .Some("missing") { return false }
+    let .Some(a) = loc.at(0) else { return false }
+    let .Some(b) = loc.at(1) else { return false }
+    a.as_str() == .Some("body") && b.as_str() == .Some("model")
+}
+
+fn names_model(root: std.json.DocNode) -> bool {
+    if field(root, "detail") is .Some(list) && list.is_array() {
+        let it = list.elems()
+        while it.next(list) is .Some(entry) {
+            if model_field(entry) { return true }
+        }
+        return false
+    }
+    for name in ["detail", "error", "message"] {
+        let .Some(v) = field(root, name) else { continue }
+        if v.as_str() is .Some(s) && complains_of_model(s) { return true }
+        if model_field(v) { return true }
+        for key in ["param", "field"] {
+            if v.get(key) is .Some(p) && p.as_str() == .Some("model") { return true }
+        }
+        if v.get("code") is .Some(code) && code.as_str() == .Some("cmd_zdr_no_providers") { return true }
+        for key in ["code", "type", "error", "message", "msg"] {
+            if v.get(key) is .Some(p) && p.as_str() is .Some(s) && complains_of_model(s) { return true }
+        }
+    }
+    false
+}
+
+/// The words before " model" that name a model unknown, and those after
+/// "model" that do.
+priv const BEFORE_MODEL: [str; 5] = ["unknown", "invalid", "unsupported", "unrecognized", "no such"]
+priv const AFTER_MODEL: [str; 9] = ["not found", "unknown", "does not exist", "doesn't exist", "not available",
+    "unavailable", "not supported", "unsupported", "invalid"]
+
+/// Whether text, its underscores read as spaces, matches Go's
+/// (?is)\b(unknown|invalid|unsupported|unrecognized|no such)\s+model\b and
+/// \bmodel\b.*\b(not found|unknown|does not exist|doesn't exist|not available|unavailable|not supported|unsupported|invalid)\b,
+/// matched by hand as RE2 reads them: \b and \s are ASCII, and (?i) folds
+/// k to the Kelvin sign and s to the long s.
+fn complains_of_model(text: str) -> bool {
+    let folded: Vec<u32> = []
+    let word: Vec<bool> = []
+    for c in text.chars() {
+        let f: u32 = if c == '_' { 0x20 } else if c >= 'A' && c <= 'Z' { c + 32 } else if c == 0x212A { 0x6B } else if c == 0x17F { 0x73 } else { c }
+        folded.push(f)
+        word.push((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+    }
+    // The model after a word of BEFORE_MODEL, or the first model with a word
+    // of AFTER_MODEL after it.
+    let first_model = folded.len() + 1
+    for i in 0..folded.len() {
+        if !boundary(word, i) { continue }
+        let m = literal_at(folded, i, "model")
+        if m > 0 && boundary(word, m) && first_model > folded.len() { first_model = m }
+        for w in BEFORE_MODEL {
+            let j = literal_at(folded, i, w)
+            if j == 0 { continue }
+            let k = j
+            while k < folded.len() && (folded[k] == ' ' || folded[k] == '\t' || folded[k] == '\n' || folded[k] == 0x0C || folded[k] == '\r') { k += 1 }
+            let e = if k > j { literal_at(folded, k, "model") } else { 0 }
+            if e > 0 && boundary(word, e) { return true }
+        }
+    }
+    if first_model > folded.len() { return false }
+    for q in first_model..folded.len() {
+        if !boundary(word, q) { continue }
+        for w in AFTER_MODEL {
+            let e = literal_at(folded, q, w)
+            if e > 0 && boundary(word, e) { return true }
+        }
+    }
+    false
+}
+
+/// Whether RE2's ASCII \b holds before the character at i.
+priv fn boundary(word: Vec<bool>, i: u64) -> bool {
+    let before = i > 0 && word[i - 1]
+    let after = i < word.len() && word[i]
+    before != after
+}
+
+/// The end of lit in folded at i, or 0 when it is not there.
+priv fn literal_at(folded: Vec<u32>, i: u64, lit: str) -> u64 {
+    if i + lit.len() > folded.len() { return 0 }
+    for k in 0..lit.len() {
+        if folded[i + k] != lit.byte(k).to_u32() { return 0 }
+    }
+    i + lit.len()
+}
+
+/// b less the white space at each end, as Go's strings.TrimSpace finds
+/// it: a byte that starts no character is not space.
+fn trim_space(b: [u8]) -> [u8] from { b } {
+    let start = b.len()
+    let end: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let r = looprail.gostd.decode_rune(b, i)
+        if !(r.ok && std.text.is_whitespace(std.text.Char(r.c))) {
+            start = std.num.min(i, start)
+            end = i + r.len
+        }
+        i += r.len
+    }
+    if end == 0 { b[0..0] } else { b[start..end] }
+}

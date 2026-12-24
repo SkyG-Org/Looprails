@@ -1,0 +1,78 @@
+namespace looprail.browser
+
+/// The folder of this package's sources: blood/internal/browser from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/browser/browser.blood") ?? false { "internal/browser" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.browser.") && !rest.starts_with("looprail.browser ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+test "the opener receives the page as one last argument" {
+    provide { std.sys.Host, Reaper } { provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("BROWSER", "  /bin/sh　-c\ttrue ")
+        assert argv()? == ["/bin/sh", "-c", "true"]
+        open("two words")?
+        start("two words")?
+        std.sys.Env.Test.set("BROWSER", "/bin/sh -c false")
+        let .Err(err) = try open("page") else { assert false; return }
+        assert err.text == "/bin/sh: exit status 1"
+        std.sys.Env.Test.set("BROWSER", "/bin/sh -c kill$${IFS}-9$${IFS}$$$$")
+        let .Err(err) = try open("page") else { assert false; return }
+        assert err.text == "/bin/sh: signal: killed"
+        std.sys.Env.Test.set("BROWSER", "/no/such/opener")
+        let .Err(err) = try start("page") else { assert false; return }
+        assert err.text == "/no/such/opener: fork/exec /no/such/opener: no such file or directory"
+        std.sys.Env.Test.set("BROWSER", "looprail-no-such-opener")
+        let .Err(err) = try open("page") else { assert false; return }
+        assert err.text == "looprail-no-such-opener: exec: \"looprail-no-such-opener\": executable file not found in $$PATH"
+        if std.os.linux() {
+            std.sys.Env.Test.set("BROWSER", " ")
+            std.sys.Env.Test.set("DISPLAY", "")
+            std.sys.Env.Test.set("WAYLAND_DISPLAY", "")
+            let .Err(err) = try argv() else { assert false; return }
+            assert err.text == "no display: DISPLAY and WAYLAND_DISPLAY are unset"
+            std.sys.Env.Test.set("WAYLAND_DISPLAY", "wayland-0")
+            assert argv()? == ["xdg-open"]
+        }
+    }
+    }
+}

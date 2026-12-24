@@ -1,0 +1,87 @@
+namespace looprail.run.engine
+
+/// What the waiters of a lock's state park on until the state changes, as
+/// Go's waiters on a channel or a condition do: a std.sync.WaitFlag shared
+/// with each waiter, which a ring sets and replaces, as looprail.bgtask's
+/// tracker does.
+///
+/// A flag a waiter still holds is kept in retired until the waiter has let
+/// go of it, and the bell frees it then, after it read the count with
+/// acquire order. ThreadSanitizer cannot see the fence behind which std
+/// frees a std.sync.Shared another task released last, and reports a race
+/// that is none, so no waiter ever frees a flag.
+pub linear struct Bell {
+    priv now: std.sync.Shared<std.sync.WaitFlag>
+    priv retired: Vec<std.sync.Shared<std.sync.WaitFlag>>
+}
+
+/// A bell that has not rung.
+fn Bell.new() -> Bell {
+    Bell { now: std.sync.Shared.new(std.sync.WaitFlag.new()), retired: Vec.new_linear() }
+}
+
+/// The flag to park on until the next ring, which park lets go of.
+fn Bell.share(b: Bell) -> std.sync.Shared<std.sync.WaitFlag> {
+    b.now.share()
+}
+
+/// Wakes every waiter, puts a fresh flag in place, and frees each flag no
+/// waiter holds any more.
+fn Bell.ring(mut b: Bell) {
+    let previous = std.mem.replace(mut b.now, std.sync.Shared.new(std.sync.WaitFlag.new()))
+    previous.with { flag => flag.notify_all() }
+    b.retired.push_linear(previous)
+    let kept = Vec.new_linear()
+    let all = std.mem.replace(mut b.retired, Vec.new_linear())
+    Vec.drain_with(move all) { move flag =>
+        if flag.strong_count() == 1 {
+            release_flag(move flag)
+        } else {
+            kept.push_linear(flag)
+        }
+    }
+    let _empty = std.mem.replace(mut b.retired, kept)
+    Vec.drain_with(move _empty) { move flag => release_flag(move flag) }
+}
+
+/// Frees the bell once no waiter holds a flag of it.
+fn Bell.close(move b: Bell) {
+    let Bell { now, retired } = move b
+    let _ = now.strong_count()
+    release_flag(move now)
+    Vec.drain_with(move retired) { move flag =>
+        let _ = flag.strong_count()
+        release_flag(move flag)
+    }
+}
+
+/// Frees a flag.
+priv fn release_flag(move change: std.sync.Shared<std.sync.WaitFlag>) {
+    std.sync.Shared.release_with(move change) { move flag => std.sync.WaitFlag.close(move flag) }
+}
+
+/// Waits on flag until a ring, or until the calling scope is cancelled,
+/// and lets go of it. The bell holds the flag too until it sees this let go,
+/// so the waiter's release only counts down and never frees. It answers
+/// whether the ring came.
+fn park(move flag: std.sync.Shared<std.sync.WaitFlag>) -> bool {
+    let woken = flag.with { f => f.wait_cancel(.None) }
+    release_flag(move flag)
+    woken
+}
+
+/// Waits on flag until a ring, whether or not the calling scope is
+/// cancelled, and lets go of it, as a wait on Go's sync.Mutex does. A wait
+/// that a cancelled scope ends at once would spin. Each wait is capped at a
+/// second, and waits again, so no deadline decides anything.
+fn park_through(move flag: std.sync.Shared<std.sync.WaitFlag>) {
+    flag.with { f =>
+        while !f.wait_timeout(1_000_000_000) {}
+    }
+    release_flag(move flag)
+}
+
+/// Lets go of a flag without waiting on it: the bell frees it.
+fn let_go(move flag: std.sync.Shared<std.sync.WaitFlag>) {
+    release_flag(move flag)
+}

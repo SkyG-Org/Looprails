@@ -1,0 +1,251 @@
+namespace looprail.front.gen
+
+/// The prefix of a reference to an open request.
+pub const REF_REQUEST: str = "request:"
+/// The prefix of a reference to an input of the run.
+pub const REF_INPUT: str = "input:"
+/// The prefix of a reference to an output.
+pub const REF_OUTPUT: str = "output:"
+/// The prefix of a reference to a state entry.
+pub const REF_STATE: str = "state:"
+
+/// One step of a reference: a step's own name, and the item it goes into,
+/// from 0, or -1 for none.
+struct Seg {
+    name: str
+    item: i64 = -1
+}
+
+/// A reference to a step, an item or a round: outer/inner for a step of a
+/// looprail step's run, step[2] for an item, step@2 for a round.
+struct StepPath {
+    segs: Vec<Seg> = []
+    round: i64 = 0
+}
+
+/// The reference ref to a step, None when it is none: a round only on its
+/// last step. Each part between slashes is Go's ^(.+?)(?:\[(\d+)\])?(?:@(\d+))?$,
+/// matched by hand, as the model matches its own references: Go's . takes
+/// any character but a line feed, and a number past an int is the largest,
+/// as Go's strconv.Atoi gives it.
+fn parse_step(ref: str) -> Option<StepPath> {
+    if ref == "" || ref.contains(":") {
+        return .None
+    }
+    let parts = ref.split("/")
+    let r = StepPath {}
+    for i in 0..parts.len() {
+        let .Some((name, item, round)) = parse_seg(parts[i]) else { return .None }
+        if round >= 0 {
+            if i != parts.len() - 1 {
+                return .None
+            }
+            r.round = round
+            if r.round < 1 {
+                return .None
+            }
+        }
+        r.segs.push(Seg { name, item })
+    }
+    .Some(r)
+}
+
+/// One part of a reference: its name, its item and its round, each -1 for
+/// none, as Go's lazy name takes the shortest name the rest matches after.
+fn parse_seg(p: str) -> Option<(str, i64, i64)> {
+    if p == "" || p.contains("\n") {
+        return .None
+    }
+    // The rest after the name starts with [ or @, or is empty, so only
+    // those places are tried: the shortest name first, as Go's lazy one.
+    let k = std.text.decode_char(p, 0).len
+    while k <= p.len() {
+        if k == p.len() || p.byte(k) == '[' || p.byte(k) == '@' {
+            if seg_suffix(p, k) is .Some((item, round)) {
+                return .Some((p[..k].clone(), item, round))
+            }
+        }
+        k += 1
+    }
+    .None
+}
+
+/// The item and round of p from at, when the rest of p is (\[\d+\])?(@\d+)?.
+fn seg_suffix(p: str, at: u64) -> Option<(i64, i64)> {
+    let i = at
+    let item: i64 = -1
+    let round: i64 = -1
+    if i < p.len() && p.byte(i) == '[' {
+        let end = digits_to(p, i + 1)
+        if end == i + 1 || end >= p.len() || p.byte(end) != ']' {
+            return .None
+        }
+        item = atoi(p[i + 1..end])
+        i = end + 1
+    }
+    if i < p.len() && p.byte(i) == '@' {
+        let end = digits_to(p, i + 1)
+        if end == i + 1 {
+            return .None
+        }
+        round = atoi(p[i + 1..end])
+        i = end
+    }
+    if i != p.len() {
+        return .None
+    }
+    .Some((item, round))
+}
+
+/// The end of the ASCII digits of s from at.
+fn digits_to(s: str, at: u64) -> u64 {
+    loop (i: u64 = at) {
+        if i >= s.len() || !std.text.is_ascii_digit(s.byte(i)) {
+            break i
+        }
+        continue(i + 1)
+    }
+}
+
+/// The ASCII digits s as a number, the largest i64 past it, as Go's
+/// strconv.Atoi gives it with its range error.
+fn atoi(s: str) -> i64 {
+    let n: i64 = 0
+    for i in 0..s.len() {
+        let d = (s.byte(i) - '0').to_i64()
+        if n > (std.i64.MAX - d) / 10 {
+            return std.i64.MAX
+        }
+        n = n * 10 + d
+    }
+    n
+}
+
+/// What a report is checked against: the steps of the run's design, by
+/// their design names, its inputs, outputs and state, and its open
+/// requests.
+struct Shape {
+    designs: Map<str, looprail.protocol.events.DesignStep> = Map.new<str, looprail.protocol.events.DesignStep>()
+    kids: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    inputs: std.Set<str> = std.Set.new<str>()
+    outputs: std.Set<str> = std.Set.new<str>()
+    states: std.Set<str> = std.Set.new<str>()
+    requests: std.Set<str> = std.Set.new<str>()
+}
+
+/// The shape of run.
+fn shape_of(run: looprail.front.model.Run) -> Shape {
+    let s = Shape {}
+    if run.design is .Some(d) {
+        if d.steps is .Some(steps) {
+            for st in steps {
+                s.designs.insert(st.step.clone(), st.clone())
+                let (parent, name) = looprail.front.progress.split_last(st.step)
+                let list = s.kids.get_cloned(parent) ?? []
+                list.push(name)
+                s.kids.insert(parent, list)
+            }
+        }
+        for st in d.state {
+            let _ = s.states.insert(st.name.clone())
+        }
+    }
+    if run.inputs.get_view("") is .Some(values) {
+        if values is .Some(m) {
+            for name in m.keys_view() {
+                let _ = s.inputs.insert(name.clone())
+            }
+        }
+    }
+    for name in run.outputs.keys_view() {
+        let _ = s.outputs.insert(name.clone())
+    }
+    for st in run.states {
+        if st.key == "" {
+            if st.values is .Some(vs) {
+                for k in vs.keys_view() {
+                    let _ = s.states.insert(k.clone())
+                }
+            }
+        }
+    }
+    for r in run.requests {
+        let _ = s.requests.insert(r.id.clone())
+    }
+    s
+}
+
+/// The design of the step ref names, None when the run has no such step,
+/// or ref names an item of a step with no for_each, or a round of a step
+/// that loops none.
+fn Shape.design(s: Shape, ref: str) -> Option<looprail.protocol.events.DesignStep> {
+    let .Some(r) = parse_step(ref) else { return .None }
+    let key = ""
+    let found: Option<looprail.protocol.events.DesignStep> = .None
+    for sg in r.segs {
+        if key != "" {
+            key.push("/")
+        }
+        key.push(sg.name)
+        let d: Option<looprail.protocol.events.DesignStep> = s.designs.get_cloned(key)
+        let .Some(step) = d else { return .None }
+        if sg.item >= 0 && step.for_each == "" {
+            return .None
+        }
+        found = .Some(step)
+    }
+    let .Some(d) = found else { return .None }
+    if r.round > 0 && d.on_fail == "" && d.kind != looprail.spec.KIND_LOOPRAIL {
+        return .None
+    }
+    .Some(d)
+}
+
+/// Whether ref names a part of the run: a step, an item or a round, an
+/// open request, an input, a state entry, or an output, which a run has
+/// only once it ended, so any name is one until then.
+fn Shape.has(s: Shape, ref: str) -> bool {
+    if ref.starts_with(REF_REQUEST) {
+        return s.requests.contains(ref[REF_REQUEST.len()..].clone())
+    }
+    if ref.starts_with(REF_INPUT) {
+        return s.inputs.contains(ref[REF_INPUT.len()..].clone())
+    }
+    if ref.starts_with(REF_STATE) {
+        return s.states.contains(ref[REF_STATE.len()..].clone())
+    }
+    if ref.starts_with(REF_OUTPUT) {
+        let name = ref[REF_OUTPUT.len()..].clone()
+        if step_output(name) is .Some((step, out)) {
+            return s.design(step).is_some() && out != ""
+        }
+        return name != "" && (s.outputs.len() == 0 || s.outputs.contains(name))
+    }
+    s.design(ref).is_some()
+}
+
+/// The name of an output: reference that names one output of one step, as
+/// step/name or outer/inner/name, split into the step and the output,
+/// which the run has while it goes, before the run's own outputs; None for
+/// a name of the run's own outputs.
+pub fn step_output(name: str) -> Option<(str, str)> {
+    let found = try name.rfind("/")
+    let .Ok(i) = found else { return .None }
+    if i == 0 {
+        return .None
+    }
+    .Some((name[..i].clone(), name[i + 1..].clone()))
+}
+
+/// The design key of the looprail of of: the run's, "", for "", a looprail
+/// step's or an item's of one; None when of names none.
+fn Shape.frame_of(s: Shape, of: str) -> Option<str> {
+    if of == "" {
+        return .Some("")
+    }
+    let .Some(d) = s.design(of) else { return .None }
+    if d.kind != looprail.spec.KIND_LOOPRAIL || of.contains("@") {
+        return .None
+    }
+    .Some(d.step.clone())
+}

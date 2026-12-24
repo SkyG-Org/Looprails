@@ -1,0 +1,143 @@
+/// Package systemone calls decision models such as Jev, GPT 6 Luna and
+/// Gemini Decision 1. Request and Response follow System One. decide
+/// translates between that and the three wire formats the presets speak.
+/// It knows nothing of looprail files. The fake server is in systemonetest.
+///
+/// Transport supplies one POST, and HttpClient, its implementation, sends it
+/// through the http.Client the root provides: looprail.httpclient's Guard
+/// over pkg/http's client, which reaches the presets' HTTPS endpoints on
+/// pkg/tls and speaks plain HTTP to this machine alone, for the fake.
+/// Blood's own documentation calls that TLS unaudited, and the owner chose
+/// to use it. Blood cannot store a closure, so decide_with_wait takes the
+/// retry wait at the call. Cancellation uses a task token.
+namespace looprail.systemone
+
+/// A yes or no question.
+pub const TYPE_NOUL: str = "noul"
+/// A question with named alternatives.
+pub const TYPE_CHOICE: str = "choice"
+/// A question with ordered levels.
+pub const TYPE_SCORE: str = "score"
+/// TypeSafe's limit on choices.
+pub const MAX_CHOICES: u64 = 255
+/// TypeSafe's limit on score levels.
+pub const MAX_LEVELS: u64 = 10
+/// The largest request body the fake accepts.
+pub const MAX_REQUEST_BODY: u64 = 32 << 20
+const MAX_RESPONSE: u64 = 16 << 20
+
+/// The subject of a decision, as plain text or encoded JSON.
+pub enum State { Text { text: str }, Json { raw: str } }
+
+/// Asks each question about the same state.
+pub struct Request {
+    /// Model name or alias.
+    pub model: str
+    /// Subject of the questions.
+    pub state: State
+    /// Questions by name.
+    pub questions: Map<str, Question> = Map.new()
+}
+
+/// One question, with criteria appropriate to its type.
+pub struct Question {
+    /// One of TYPE_NOUL, TYPE_CHOICE and TYPE_SCORE.
+    pub kind: str
+    /// What to ask.
+    pub instructions: str = ""
+    /// Choice names and their descriptions.
+    pub choices: Map<str, str> = Map.new()
+    /// Score levels, lowest first.
+    pub levels: Vec<str> = []
+}
+
+/// Counts of tokens the provider reports.
+@derive(Eq, Copy, std.Json)
+pub struct Usage {
+    /// Tokens in the request.
+    pub input_tokens: i64 = 0
+    /// Tokens in the answer.
+    pub output_tokens: i64 = 0
+}
+
+/// One answer. Probabilities are keyed by choice name or decimal level.
+pub struct Answer {
+    /// The question type this answers.
+    pub kind: str
+    /// Probability of yes.
+    pub noul: f64 = 0.0
+    /// Chosen name.
+    pub choice: str = ""
+    /// Score, possibly between levels.
+    pub score: f64 = 0.0
+    /// Confidence in a choice or score.
+    pub confidence: f64 = 0.0
+    /// Decimal level to JSON value, absent on formats with no legend.
+    pub legend: Option<Map<str, str>> = .None
+    /// Absent for noul and some Gemini answers.
+    pub probabilities: Option<Map<str, f64>> = .None
+}
+
+/// All the answers to one request.
+pub struct Response {
+    /// Actual model, which may differ from the alias requested.
+    pub model: str = ""
+    /// One answer per question.
+    pub answers: Map<str, Answer> = Map.new()
+    /// Usage for the whole request.
+    pub usage: Usage = Usage {}
+}
+
+/// Settings for one provider.
+pub struct Client {
+    /// Full URL for a decision.
+    pub endpoint: str
+    /// Empty selects System One.
+    pub format: str = ""
+    /// Empty selects an Authorization bearer token.
+    pub auth_header: str = ""
+    /// Empty sends no key.
+    pub key: str = ""
+}
+
+/// Decides with exponential backoff, interrupted by cancellation.
+pub fn decide(c: Client, ctx: std.tasks.CancelToken, req: Request) -> Response
+    needs { Transport, std.tasks.Tasks } fails { Failure } {
+    decide_with_wait(c, ctx, req, |ms| {
+        if ctx.wait_timeout(ms * 1_000_000) { .Some("context canceled") } else { .None }
+    })?
+}
+
+/// As decide, with a wait that takes milliseconds and returns the reason
+/// for an interrupted wait, or None after the delay.
+pub fn decide_with_wait(c: Client, ctx: std.tasks.CancelToken, req: Request, wait: (u64) -> Option<str>) -> Response
+    needs { Transport, std.tasks.Tasks } fails { Failure } {
+    let body = try { encode_request(c.format, req)? } catch {
+        Invalid { message } => fail Failure.Other("encoding the request: $message"),
+    }
+    let post = build_post(c, body)?
+    let delay: u64 = 500
+    loop {
+        if ctx.is_cancelled() { fail Failure.Cancelled("the call was stopped: context canceled") }
+        let result = try Transport.post(post, ctx)
+        let .Ok(reply) = result else {
+            if ctx.is_cancelled() { fail Failure.Cancelled("the call was stopped: context canceled") }
+            let cause = result.err() ?? Network { message: "" }
+            fail Failure.Provider(Error { kind: .Network, cause: .Some(Network { message: hide(c, cause.message) }) })
+        }
+        if reply.status == 200 {
+            if reply.body.len() > MAX_RESPONSE {
+                fail bad_answer(c, "the response is larger than $MAX_RESPONSE bytes")
+            }
+            return decode_response(c, req, reply.body.view_of())?
+        }
+        let e = status_error(c, reply.status, reply.body.view_of())
+        if e.kind != Kind.Overloaded || delay > 2000 { fail Failure.Provider(e) }
+        if wait(delay) is .Some(reason) {
+            let message = "waiting to retry: $reason"
+            if ctx.is_cancelled() { fail Failure.Cancelled(message) }
+            fail Failure.Other(message)
+        }
+        delay *= 2
+    }
+}

@@ -1,0 +1,180 @@
+namespace looprail.front.ts.tsbuild
+
+/// The folder of this package's sources: blood/internal/front/ts/tsbuild
+/// from the workspace's folder, where looprail-dev runs blood, or the
+/// package's own. A test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/ts/tsbuild/tsbuild.blood") ?? false { "internal/front/ts/tsbuild" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one and
+/// packfs, or "". A workspace member can use another's public names with no
+/// Dep in its manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        let ours = rest.starts_with("looprail.front.ts.tsbuild.") || rest.starts_with("looprail.front.ts.tsbuild ")
+        let packfs = rest.starts_with("looprail.packfs.") && !rest.starts_with("looprail.packfs.pack.")
+        if !ours && !packfs { return rest.to_owned() }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only packfs of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// A test of any package finds a page's sources in the checkout, so it
+/// fails on scripts older than them. Go's test runs it again in a folder
+/// outside the checkout, where its binary still finds them from the path it
+/// was compiled at. Blood finds them only from the folder the test runs in,
+/// so from a folder outside the checkout it finds no module and checks
+/// nothing, which the second half holds it to.
+test "a test of any package fails on stale scripts" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        let .Some(module) = looprail.packfs.checkout() else { assert false; return }
+        let built = hash(looprail.gostd.join(module, "internal/front/ts/expert"))?
+        fresh("internal/front/ts/expert", built)?
+        let .Err(e) = try fresh("internal/front/ts/expert", "an older hash") else { assert false; return }
+        assert e.text.contains("run \"go generate ./...\" in looprail/") && e.text.contains("internal/front/ts/expert")
+        // A folder outside the checkout, where a test cannot run: no module
+        // holds it, so fresh checks nothing, even an older hash.
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let outside = try looprail.packfs.module_root(tmp.path())
+        assert outside.is_err()
+        fresh_in(outside.ok(), "internal/front/ts/expert", "an older hash")?
+        let .Err(again) = try fresh_in(.Some(module.clone()), "internal/front/ts/expert", "an older hash") else { assert false; return }
+        assert again.text == e.text
+    }
+}
+
+/// Writes the files of a page under tmp/ts, as Go's page helper does, and
+/// gives the page's tsconfig folder.
+priv fn page(tmp: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = [
+        ("page/tsconfig.json", "{\"compilerOptions\": {\"rootDir\": \"..\", \"outDir\": \"../../out/gen\"}, \"include\": [\"**/*.ts\", \"../common/**/*.ts\"]}"),
+        ("page/a.ts", "a"),
+        ("page/sub/b.ts", "b"),
+        ("common/c.ts", "c"),
+        ("other/d.ts", "d"),
+    ]
+    for f in files {
+        let p = looprail.gostd.join(looprail.gostd.join(tmp, "ts"), f.0)
+        std.sys.Fs.make_dir_all(looprail.gostd.dir_of(p))?
+        std.sys.write_text(p, f.1)?
+    }
+    looprail.gostd.join(looprail.gostd.join(tmp, "ts"), "page")
+}
+
+test "the hash follows the sources a page compiles" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = page(tmp.path())?
+        let c = read(dir)?
+        assert c.out() == looprail.gostd.join(looprail.gostd.join(looprail.gostd.dir_of(looprail.gostd.dir_of(dir)), "out"), "gen")
+        let before = hash(dir)?
+        stale(dir, before)?
+        std.sys.write_text(looprail.gostd.join(dir, "../other/d.ts"), "d2")?
+        // A file the page does not compile leaves it fresh.
+        stale(dir, before)?
+        for name in ["sub/b.ts", "../common/c.ts", "tsconfig.json"] {
+            let p = looprail.gostd.join(dir, name)
+            let b = std.sys.Fs.read(p)?
+            let more = b.clone()
+            more.push(' ')
+            std.sys.Fs.write(p, more)?
+            let .Err(e) = try stale(dir, before) else { std.test.fail_msg("a change to $name"); return }
+            assert e.text.contains("run \"go generate ./...\" in looprail/")
+            std.sys.Fs.write(p, b)?
+        }
+        stale(dir, before)?
+    }
+}
+
+test "the hash is the one Go gives the same files" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = page(tmp.path())?
+        // Go's tsbuild.Hash of the page, and of its sources by name.
+        assert hash(dir)? == "dc3bac17c3387657e9a01b329de992af1266417b97d10ab730fa28ad0aa91116"
+        let names: Vec<str> = []
+        for f in read(dir)?.sources()? { names.push(looprail.gostd.rel(tmp.path(), f)?) }
+        assert names == ["ts/page/tsconfig.json", "ts/common/c.ts", "ts/page/a.ts", "ts/page/sub/b.ts"]
+    }
+}
+
+test "packs and written pick the files a pack holds" {
+    assert packs("assets/gen/a.js") && packs("a.json")
+    assert !packs("assets/gen/scripts.pack") && !packs("scripts.pack") && !packs("assets/gen/a.js.tmp")
+    let packed: Vec<str> = ["assets/gen", "assets/gen/x.js", "assets/general", "assets/page.tmpl", "assets/gen2"]
+    assert written("assets/gen", packed) == ["assets/general", "assets/page.tmpl", "assets/gen2"]
+}
+
+/// Go's error for each tsconfig.json, after its path, or "" for one it reads.
+test "read fails as Go's json.Unmarshal does" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cases: Vec<(str, str)> = [
+            ("", "unexpected end of JSON input"),
+            ("x", "invalid character 'x' looking for beginning of value"),
+            ("{\"a\":1}x", "invalid character 'x' after top-level value"),
+            ("[1]", "json: cannot unmarshal array into Go value of type $TOP_TYPE"),
+            ("{\"compilerOptions\": 5}", "json: cannot unmarshal number into Go struct field .compilerOptions of type $OPTIONS_TYPE"),
+            ("{\"compilerOptions\": {\"rootDir\": 5}}", "json: cannot unmarshal number into Go struct field .compilerOptions.rootDir of type string"),
+            ("{\"include\": [1, \"a\", true]}", "json: cannot unmarshal number into .include.0 of type string"),
+            ("{\"INCLUDE\": \"x\"}", "json: cannot unmarshal string into Go struct field .INCLUDE of type []string"),
+            ("{\"a\":\"\u{1}\"}", "invalid character '\\x01' in string"),
+            ("{\"a\":tru}", "invalid character '}' in literal true (expecting 'e')"),
+            ("{\"a\":-}", "invalid character '}' in numeric literal"),
+            ("{\"a\":\"\\x\"}", "invalid escape sequence `\\x` in string"),
+            ("{\"a\":\"\\u12\"}", "invalid escape sequence `\\u12\"}` in string"),
+            ("{'a':1}", "invalid character '\\'' looking for beginning of object key string"),
+            ("{\"a\" 1}", "invalid character '1' after object key"),
+            ("[1 2]", "invalid character '2' after array element"),
+            ("{\"a\":01}", "invalid character '1' after object key:value pair"),
+            ("\u{feff}{}", "invalid character '\\ufeff' looking for beginning of value"),
+            ("{\"compilerOptions\": {\"ROOTDIR\": \"r\", \"outdir\": \"o\"}}", ""),
+        ]
+        for c in cases {
+            let dir = looprail.gostd.join(tmp.path(), "case")
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(looprail.gostd.join(dir, "tsconfig.json"), c.0)?
+            let got = try read(dir)
+            match got {
+                .Ok(cfg) => assert c.1 == "" && cfg.root_dir == "r" && cfg.out_dir == "o",
+                .Err(e) => if e.text != "${looprail.gostd.join(dir, "tsconfig.json")}: ${c.1}" { std.test.fail_msg("${c.0}: ${e.text}") },
+            }
+        }
+        std.sys.write_text(looprail.gostd.join(tmp.path(), "tsconfig.json"), "{\"compilerOptions\": {\"rootDir\": \"r\"}}")?
+        let .Err(e) = try read(tmp.path()) else { assert false; return }
+        assert e.text == "${looprail.gostd.join(tmp.path(), "tsconfig.json")} sets no rootDir or no outDir"
+        let .Err(missing) = try read(looprail.gostd.join(tmp.path(), "none")) else { assert false; return }
+        assert missing.text == "open ${looprail.gostd.join(tmp.path(), "none")}/tsconfig.json: no such file or directory"
+    }
+}

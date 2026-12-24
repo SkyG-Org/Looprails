@@ -1,0 +1,653 @@
+namespace looprail.spec
+
+// The tests of Go's runs_test.go and outputs_test.go, the second half of
+// TestFilesReadASharedLooprailOnce of files_test.go and
+// TestNestedLooprailsCheckTheirOwnVersion of metadata_test.go: the
+// looprails a file's looprail steps run, loaded and checked. The tests after
+// them hold the bounds and the reads load_runs adds over Go's.
+
+/// Writes each of files, a path and its text, under dir, Go's writeFiles.
+fn write_run_files(dir: str, files: [(str, str)]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        let path = std.path.join(dir, f.0)
+        std.sys.Fs.make_dir_all(looprail.gostd.dir_of(path))?
+        std.sys.write_text(path, f.1)?
+    }
+}
+
+/// Loads the file name of dir, then the looprails it runs from dir, Go's
+/// loadWithRuns: the errors of the load or of load_runs, or the file.
+fn load_with_runs(dir: str, name: str) -> Result<File, Errors> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let loaded = try load(std.path.join(dir, name))
+    let f = match loaded {
+        .Ok(f) => f,
+        .Err(e) => return .Err(e),
+    }
+    let ran = try f.load_runs(dir)
+    match ran {
+        .Ok(_) => .Ok(f),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// The text of the errors of r, "" when it loaded.
+fn run_errors(r: Result<File, Errors>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => e.text(),
+    }
+}
+
+/// A shell step s, Go's shellStep.
+priv const RUN_SHELL: str = "\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n"
+
+/// A file of spec 1.0.0 of the name, with body after its [metadata].
+priv fn run_file(name: str, body: str) -> str {
+    "[metadata]\nspec_version = \"1.0.0\"\nname = \"$name\"\n$body"
+}
+
+/// A looprail step of the name that runs path.
+priv fn run_step(name: str, path: str) -> str {
+    "\n[[step.$name]]\nkind = \"looprail\"\ndescription = \"Runs $name.\"\nlooprail = \"$path\"\n"
+}
+
+/// The step of the name of f, or an empty step.
+priv fn run_named(f: File, name: str) -> Step {
+    match f.step_index(name) {
+        .Some(i) => f.steps[i].clone(),
+        .None => Step {},
+    }
+}
+
+/// The looprail the step of the name of f runs, or an empty File.
+priv fn run_child(f: File, name: str) -> File {
+    let s = run_named(f, name)
+    match s.child {
+        .Some(c) => c.view().to_owned(),
+        .None => File {},
+    }
+}
+
+/// Go's TestLimitsResolvePerKeyAcrossRuns.
+test "limits resolve per key across the looprails a file runs" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [
+            ("parent.toml", run_file("p", "[limits.agent.claude-agent-acp]\nmax_parallel = 2\n${run_step("one", "a.toml")}${run_step("two", "b.toml")}")),
+            ("a.toml", run_file("a", "[limits.agent.claude-agent-acp]\nmax_parallel = 5\n[limits.shell]\nmax_parallel = 2\n$RUN_SHELL")),
+            ("b.toml", run_file("b", "[limits.shell]\nmax_parallel = 4\n${run_step("run", "c.toml")}$RUN_SHELL")),
+            ("c.toml", run_file("c", "[limits.decision-model.typesafe]\nmax_parallel = 3\n[limits.shell]\nmax_parallel = 9\n$RUN_SHELL")),
+        ])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        let overrides = Map.new<str, i64>()
+        overrides.insert("agent.codex-acp", 1)
+        let got = resolve_limits(f.limits, f.child_limits(), overrides)
+        let want: Vec<(str, i64)> = [("agent.claude-agent-acp", 2), ("shell", 4), ("decision-model.typesafe", 3), ("agent.codex-acp", 1)]
+        assert got.len() == want.len()
+        for w in want {
+            std.test.assert_msg(got.lookup(w.0) == .Some(w.1), "limit ${w.0} is ${got.lookup(w.0) ?? -1}, want ${w.1}")
+        }
+        let files = f.files_read()
+        assert files.len() == 3 && (files.get_cloned("c.toml") ?? "") != ""
+    }
+}
+
+/// Go's TestLoadRunsErrors.
+test "load_runs reports a looprail that runs itself, an override with no agent and a missing looprail" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [
+            ("loop.toml", run_file("loop", run_step("run", "loop2.toml"))),
+            ("loop2.toml", run_file("loop2", run_step("run", "loop.toml"))),
+            ("noagent.toml", run_file("n", RUN_SHELL)),
+            ("over.toml", run_file("o", "${run_step("run", "noagent.toml")}[[step.run.override]]\nmatch = { label = \"x\" }\nagent = { name = \"fast\" }\n[agents.fast]\nlifetime = \"step\"\n[[agents.fast.llm]]\nprovider = \"codex\"\n")),
+            ("missing.toml", run_file("m", run_step("run", "nowhere.toml"))),
+        ])?
+        let cases: Vec<(str, str)> = [
+            ("loop.toml", "loop.toml runs itself"),
+            ("over.toml", "step.run.override: noagent.toml has no agent or agent-gate step"),
+            ("missing.toml", "step.run.looprail: nowhere.toml is not valid"),
+        ]
+        for c in cases {
+            let got = run_errors(load_with_runs(dir, c.0))
+            std.test.assert_msg(got.contains(c.1), "${c.0}: ${got}, want ${c.1}")
+        }
+        let looped = run_errors(load_with_runs(dir, "loop.toml"))
+        std.test.assert_eq("loop", looped, "step.run.looprail: loop2.toml:\nstep.run.looprail: loop.toml runs itself, through ${std.path.join(dir, "loop2.toml")}")
+    }
+}
+
+/// An item of fields, each a string.
+priv fn run_item(fields: [(str, str)]) -> looprail.spec.tmpl.Value {
+    let m = Map.new<str, looprail.spec.tmpl.Value>()
+    for f in fields {
+        m.insert(f.0.clone(), looprail.spec.tmpl.Value.Str { value: f.1.clone() })
+    }
+    looprail.spec.tmpl.Value.Object { fields: m }
+}
+
+/// The name of the agent of the step of the name of f, or "".
+priv fn run_agent(f: File, name: str) -> str {
+    match run_named(f, name).agent {
+        .Some(a) => a.name.clone(),
+        .None => "",
+    }
+}
+
+/// The parent and the child of Go's TestWithOverrides.
+priv fn override_files() -> Vec<(str, str)> {
+    [
+        ("brief.md", "do it"),
+        ("parent.toml", run_file("p", "${run_step("run", "child.toml")}[[step.run.override]]\nmatch = { label = \"needs-evidence\" }\nagent = { name = \"fast\" }\n[agents.fast]\nlifetime = \"step\"\n[[agents.fast.llm]]\nprovider = \"codex\"\nmodel = \"gpt-5.5\"\n")),
+        ("child.toml", run_file("c", "[[step.code]]\nkind = \"agent\"\ndescription = \"Runs code.\"\nagent = { name = \"coder\" }\nbrief = \"brief.md\"\n[agents.coder]\nlifetime = \"step\"\n[[agents.coder.llm]]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n$RUN_SHELL")),
+    ]
+}
+
+/// Go's TestWithOverrides.
+test "an override replaces the agents of the looprail for the items it matches" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, override_files())?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        let run = f.steps[0].clone()
+        let .Some(same) = run.with_overrides(run_item([("label", "bug")])) else { std.test.fail_msg("no looprail"); return }
+        std.test.assert_msg(run_agent(same, "code") == "coder" && same.steps.len() == 2, "an item no override matches got a changed looprail")
+        let .Some(got) = run.with_overrides(run_item([("label", "needs-evidence")])) else { std.test.fail_msg("no looprail"); return }
+        std.test.assert_eq("code agent", run_agent(got, "code"), "fast")
+        std.test.assert_msg(run_agent(run_child(f, "run"), "code") == "coder", "the override changed the loaded looprail")
+        std.test.assert_msg(got.steps.len() == 2 && got.step_index("s").is_some(), "the override changed the steps")
+        assert run_named(got, "s").agent.is_none()
+        assert run.with_overrides(.Null) is .Some(_) && Step {}.with_overrides(.Null).is_none()
+    }
+}
+
+/// Go's TestPassedInputs.
+test "a looprail step passes the inputs its looprail shares with the file" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let parent = run_file("p", "[inputs.static]\ntag = { description = \"The tag.\", schema = { type = \"string\" } }\nother = { description = \"Not the child's.\", schema = { type = \"string\" } }\n[inputs.derived]\nbranch = \"release/{{ inputs.tag }}\"\n[[step.list]]\nkind = \"shell\"\ndescription = \"Lists.\"\nrun = [\"true\"]\n[step.list.outputs]\nitems = { description = \"The items.\", schema = { type = \"array\" } }\n${run_step("once", "child.toml")}${run_step("each", "child.toml")}for_each = \"{{ steps.list.outputs.items }}\"\nneeds = [\"list\"]\n")
+        let child = run_file("c", "[inputs.static]\ntag = { description = \"The tag.\", schema = { type = \"string\" } }\nbranch = { description = \"The branch.\", schema = { type = \"string\" } }\nmissing = { description = \"Has a default.\", schema = { type = \"string\" }, default = \"x\" }\n$RUN_SHELL")
+        write_run_files(dir, [("parent.toml", parent), ("child.toml", child)])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        std.test.assert_eq("once", std.text.join(run_named(f, "once").passed_inputs(f), " "), "tag branch")
+        assert run_named(f, "each").passed_inputs(f).is_empty()
+        assert run_named(f, "list").passed_inputs(f).is_empty()
+    }
+}
+
+/// The second half of Go's TestFilesReadASharedLooprailOnce: a looprail
+/// that two others run, under one parent, is read once by the Files the
+/// command loads them through, and each step still gets a File of its own.
+/// Blood's Files stores no reading function to count reads with, so the test
+/// holds that Files keeps one copy of each file, and that a load through it
+/// after shared.toml changed on disk still sees what it first read.
+test "files read a looprail that two others run once" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let shared = run_file("shared", RUN_SHELL)
+        write_run_files(dir, [
+            ("parent.toml", run_file("x", "${run_step("a", "a.toml")}${run_step("b", "b.toml")}")),
+            ("a.toml", run_file("x", run_step("s", "shared.toml"))),
+            ("b.toml", run_file("x", run_step("s", "shared.toml"))),
+            ("shared.toml", shared.clone()),
+        ])?
+        let files = Files.new()
+        let f = files.load(std.path.join(dir, "parent.toml"))?
+        files.load_runs(mut f, dir)?
+        assert files.data.len() == 4
+        let a = run_child(run_child(f, "a"), "s")
+        let b = run_child(run_child(f, "b"), "s")
+        assert a.name == "shared" && b.name == "shared" && a.steps.len() == 1 && b.steps.len() == 1
+        std.sys.write_text(std.path.join(dir, "shared.toml"), shared.replace("name = \"shared\"", "name = \"changed\""))?
+        let again = files.load(std.path.join(dir, "a.toml"))?
+        files.load_runs(mut again, dir)?
+        std.test.assert_eq("through the same Files", run_child(again, "s").name, "shared")
+        assert files.data.len() == 4
+        let fresh = load(std.path.join(dir, "a.toml"))?
+        fresh.load_runs(dir)?
+        std.test.assert_eq("through a new Files", run_child(fresh, "s").name, "changed")
+    }
+}
+
+/// Go's TestNestedLooprailsCheckTheirOwnVersion.
+test "each looprail a file runs checks its own spec version" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let parent = run_file("parent", "\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n")
+        let step = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+        let c = current()
+        let next = "${c.major}.${c.minor + 1}.0"
+        let cases: Vec<(str, str, str, str)> = [
+            ("child with no metadata", "name = \"child\"\n$step", "", "metadata: is required"),
+            ("same version", "[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n$step", "1.0.0", ""),
+            ("an older major than its caller", "[metadata]\nspec_version = \"0.10.0\"\nname = \"child\"\n$step", "", "metadata.spec_version: this file is spec 0.10.0; this looprail reads 1.x. See migration 1.0.0"),
+            ("a newer major than its caller", "[metadata]\nspec_version = \"2.0.0\"\nname = \"child\"\n$step", "", "metadata.spec_version: this file is spec 2.0.0; this looprail reads 1.x, so upgrade looprail"),
+            ("newest", "[metadata]\nspec_version = \"$VERSION\"\nname = \"child\"\n$step", VERSION, ""),
+            ("too new", "[metadata]\nspec_version = \"$next\"\nname = \"child\"\n$step", "", "metadata.spec_version: this file needs spec $next"),
+            ("bad format", "[metadata]\nspec_version = \"1.0\"\nname = \"child\"\n$step", "", "metadata.spec_version: \"1.0\" is not MAJOR.MINOR.PATCH"),
+        ]
+        let wrong: Vec<str> = []
+        for k in 0..cases.len() {
+            let tc = cases[k].clone()
+            let dir = tmp.join("case-$k")?
+            write_run_files(dir, [("parent.toml", parent.clone()), ("child.toml", tc.1.clone())])?
+            let r = load_with_runs(dir, "parent.toml")
+            if tc.3 == "" {
+                match r {
+                    .Ok(f) => {
+                        let got = run_child(f, "c").spec_version
+                        if got != tc.2 {
+                            wrong.push("${tc.0}: child spec version $got, want ${tc.2}")
+                        }
+                    }
+                    .Err(e) => wrong.push("${tc.0}: ${e.text()}"),
+                }
+                continue
+            }
+            match r {
+                .Ok(_) => wrong.push("${tc.0}: loaded"),
+                .Err(e) => {
+                    if e.items.len() != 1 || e.items[0].rule != "looprail-invalid" || !e.items[0].msg.contains(tc.3) {
+                        wrong.push("${tc.0}: ${e.text()}, want ${tc.3}")
+                    }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// childWithOutputs of Go's outputs_test.go.
+priv const CHILD_WITH_OUTPUTS: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "child"
+
+[[step.build]]
+kind = "shell"
+description = "Builds."
+run = ["echo path=out >> $LOOPRAIL_OUTPUTS"]
+
+[step.build.outputs]
+path = { description = "The built file.", schema = { type = "string" } }
+mode = { description = "The mode.", schema = { type = "string", enum = ["fast", "full"] } }
+files = {
+  description = "The files.",
+  schema = {
+    type = "array",
+    items = { type = "object", required = ["name"], properties = { name = { type = "string" } } }
+  }
+}
+
+[outputs.built]
+description = "What was built."
+from = "{{ steps.build.outputs.path }}"
+
+[outputs.mode]
+description = "The mode it built in."
+from = "{{ steps.build.outputs.mode }}"
+
+[outputs.files]
+description = "The files it built."
+from = "{{ steps.build.outputs.files }}"
+"#
+
+/// A parent whose step child runs child.toml, with steps after it, Go's
+/// parent.
+priv fn outputs_parent(steps: str) -> str {
+    "[metadata]\nspec_version = \"1.0.0\"\nname = \"parent\"\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n$steps"
+}
+
+/// Go's TestLooprailOutputsLoad.
+test "a looprail's outputs load into the looprail step that runs it" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let uses = "\n[[step.use]]\nkind = \"shell\"\ndescription = \"Uses it.\"\nneeds = [\"child\"]\nwhen = \"{{ steps.child.outputs.mode == 'full' }}\"\nrun = [\"cat {{ steps.child.outputs.built }}\"]\n\n[[step.each]]\nkind = \"shell\"\ndescription = \"Goes over the files.\"\nneeds = [\"child\"]\nfor_each = \"{{ steps.child.outputs.files }}\"\nrun = [\"echo {{ each.name }}\"]\n"
+        write_run_files(dir, [("child.toml", CHILD_WITH_OUTPUTS), ("parent.toml", outputs_parent(uses))])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        let child = run_child(f, "child")
+        std.test.assert_msg(child.outputs.len() == 3 && child.outputs[0].name == "built" && child.outputs[2].name == "files", "outputs want built, mode and files in file order")
+        let out = run_named(f, "child").out ?? Map.new<str, Declaration>()
+        let .Some(built) = out.get_cloned("built") else { std.test.fail_msg("no output built"); return }
+        let .Some(bs) = built.schema else { std.test.fail_msg("built has no schema"); return }
+        assert bs.types() == ["string"] && built.description == "What was built."
+        let .Some(files) = out.get_cloned("files") else { std.test.fail_msg("no output files"); return }
+        let .Some(fs) = files.schema else { std.test.fail_msg("files has no schema"); return }
+        let .Some(items) = fs.items() else { std.test.fail_msg("files has no items"); return }
+        assert items.properties().len() > 0 && items.properties()[0].name == "name"
+    }
+}
+
+/// Go's TestLooprailOutputsFailToLoad.
+test "a looprail's outputs, and what a parent reads of them, fail to load" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let uses = "\n[[step.use]]\nkind = \"shell\"\ndescription = \"Uses it.\"\nneeds = [\"child\"]\n"
+        let cases: Vec<(str, str, str, str)> = [
+            ("missing step output", CHILD_WITH_OUTPUTS.replace("outputs.path }}", "outputs.nope }}"), "", "outputs.built.from: {{ steps.build.outputs.nope }}: step \"build\" has no output \"nope\" (it has files, mode, path)"),
+            ("no such step", CHILD_WITH_OUTPUTS.replace("steps.build.outputs.path", "steps.gone.outputs.path"), "", "outputs.built.from: {{ steps.gone.outputs.path }}: no step is named \"gone\""),
+            ("not a step output", CHILD_WITH_OUTPUTS.replace("{{ steps.build.outputs.path }}", "{{ steps.build.status }}"), "", "outputs.built.from: must be one reference to a step's outputs"),
+            ("text around it", CHILD_WITH_OUTPUTS.replace("{{ steps.build.outputs.path }}", "at {{ steps.build.outputs.path }}"), "", "outputs.built.from: must be one reference to a step's outputs"),
+            ("no description", CHILD_WITH_OUTPUTS.replace("description = \"What was built.\"", ""), "", "outputs.built.description: is required"),
+            ("parent names an output the child lacks", CHILD_WITH_OUTPUTS, outputs_parent("${uses}run = [\"cat {{ steps.child.outputs.nope }}\"]\n"), "step.use.run[0]: {{ steps.child.outputs.nope }}: step \"child\" has no output \"nope\" (it has built, files, mode)"),
+            ("parent compares an enum output with another value", CHILD_WITH_OUTPUTS, outputs_parent("${uses}when = \"{{ steps.child.outputs.mode == 'slow' }}\"\nrun = [\"true\"]\n"), "step.use.when: \"slow\" is not one of the values of steps.child.outputs.mode (fast, full)"),
+            ("parent goes over a field the items lack", CHILD_WITH_OUTPUTS, outputs_parent("${uses}for_each = \"{{ steps.child.outputs.files }}\"\nrun = [\"echo {{ each.size }}\"]\n"), "step.use.run[0]: {{ each.size }}: the items have no field \"size\" (they have name)"),
+            ("parent goes over an output that is not a list", CHILD_WITH_OUTPUTS, outputs_parent("${uses}for_each = \"{{ steps.child.outputs.built }}\"\nrun = [\"true\"]\n"), "step.use.for_each: {{ steps.child.outputs.built }} is not an array"),
+        ]
+        let wrong: Vec<str> = []
+        for k in 0..cases.len() {
+            let tc = cases[k].clone()
+            let dir = tmp.join("case-$k")?
+            let p = if tc.2 == "" { outputs_parent("") } else { tc.2.clone() }
+            write_run_files(dir, [("child.toml", tc.1.clone()), ("parent.toml", p)])?
+            let got = run_errors(load_with_runs(dir, "parent.toml"))
+            if !got.contains(tc.3) {
+                wrong.push("${tc.0}: got $got, want ${tc.3}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// Go's TestLooprailOutputsThroughTwoLevels.
+test "a looprail's outputs pass through a looprail that runs it" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let middle = "[metadata]\nspec_version = \"1.0.0\"\nname = \"middle\"\n\n[[step.leaf]]\nkind = \"looprail\"\ndescription = \"Runs the leaf.\"\nlooprail = \"leaf.toml\"\n\n[outputs.built]\ndescription = \"What the leaf built.\"\nfrom = \"{{ steps.leaf.outputs.built }}\"\n\n[outputs.missing]\ndescription = \"What the leaf never sets.\"\nfrom = \"{{ steps.leaf.outputs.missing }}\"\n"
+        write_run_files(dir, [("leaf.toml", CHILD_WITH_OUTPUTS), ("child.toml", middle), ("parent.toml", outputs_parent(""))])?
+        let got = run_errors(load_with_runs(dir, "parent.toml"))
+        std.test.assert_msg(got.contains("outputs.missing.from: {{ steps.leaf.outputs.missing }}: step \"leaf\" has no output \"missing\""), got)
+    }
+}
+
+/// Go's TestLooprailOutputsBeforeTheChildLoads.
+test "a reference to a looprail step's output loads before its looprail does" {
+    provide { std.sys.Host, GoCheck } {
+        let text = outputs_parent("\n[[step.use]]\nkind = \"shell\"\ndescription = \"Uses it.\"\nneeds = [\"child\"]\nrun = [\"cat {{ steps.child.outputs.anything }}\"]\n")
+        let f = parse(std.bytes.of_str(text), Source { path: "parent.toml" })?
+        assert run_named(f, "use").refs().len() == 1
+    }
+}
+
+/// Go's TestLooprailOutputsKeepJSONOrder.
+test "a JSON looprail's outputs keep the order it writes them in" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"j\"},\n\"step\": {\"a\": {\"kind\": \"shell\", \"description\": \"Runs a.\", \"run\": [\"true\"], \"outputs\": {\"x\": {\"description\": \"X.\", \"schema\": {\"type\": \"string\"}}}}},\n\"outputs\": {\"zed\": {\"description\": \"Z.\", \"from\": \"{{ steps.a.outputs.x }}\"}, \"alpha\": {\"description\": \"A.\", \"from\": \"{{ steps.a.outputs.x }}\"}}}"
+        let f = parse(std.bytes.of_str(text), Source { path: "j.json", json: true })?
+        assert f.outputs.len() == 2 && f.outputs[0].name == "zed" && f.outputs[1].name == "alpha"
+    }
+}
+
+/// Go's TestLooprailOutputsNeedTheirSpec, with the tables of Go's laterSpec.
+test "a looprail's outputs need their spec" {
+    provide { std.sys.Host, GoCheck } {
+        let options = later_spec(["outputs"])
+        let got = since_errors(try parse_with(std.bytes.of_str(CHILD_WITH_OUTPUTS), Source { path: "child.toml" }, options))
+        std.test.assert_msg(got.len() > 0 && got[0].field == "outputs" && got[0].msg == "needs spec_version 1.0.1; this file declares 1.0.0", Errors { items: got }.text())
+        let newer = CHILD_WITH_OUTPUTS.replace("spec_version = \"1.0.0\"", "spec_version = \"1.0.1\"")
+        let r = try parse_with(std.bytes.of_str(newer), Source { path: "child.toml" }, options)
+        std.test.assert_msg(r.is_ok(), errors_text(r))
+    }
+}
+
+/// Files c0.toml to c<n>.toml in dir, each running the next, the last a
+/// shell step.
+priv fn write_chain(dir: str, n: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for k in 0..n {
+        std.sys.write_text(std.path.join(dir, "c$k.toml"), run_file("c$k", run_step("next", "c${k + 1}.toml")))?
+    }
+    std.sys.write_text(std.path.join(dir, "c$n.toml"), run_file("c$n", RUN_SHELL))?
+}
+
+/// The error the errors of a chain nest deepest, through each first error.
+priv fn deepest(errs: Vec<FieldError>) -> (FieldError, u64) {
+    let e = errs[0].clone()
+    let depth: u64 = 1
+    while !e.nested.is_empty() {
+        let inner = e.nested[0].clone()
+        e = inner
+        depth += 1
+    }
+    (e, depth)
+}
+
+/// load_runs walks a chain of looprails with a stack of its own: a chain
+/// MAX_RUN_DEPTH looprails deep loads, and its files read what they read, and
+/// a looprail deeper breaks looprail-invalid at the step that runs it, nested
+/// in the looprail-nested of each looprail above it.
+@timeout(secs: 600)
+test "a chain of looprails loads as deep as MAX_RUN_DEPTH and no deeper" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_chain(dir, MAX_RUN_DEPTH)?
+        let r = load_with_runs(dir, "c0.toml")
+        let .Ok(f) = r else { std.test.fail_msg(run_errors(r)); return }
+        assert f.files_read().len() == MAX_RUN_DEPTH && f.briefs_read().is_empty() && f.scripts_read().is_empty()
+        assert f.child_limits().len() == 1 && f.walk_steps().len() == MAX_RUN_DEPTH + 1
+        // A copy of the chain of owned Box<File>s is whole, and both drop.
+        let copy = f.clone()
+        assert copy.walk_steps().len() == MAX_RUN_DEPTH + 1 && copy.files_read() == f.files_read()
+        let deeper = tmp.join("deeper")?
+        std.sys.Fs.make_dir_all(deeper)?
+        write_chain(deeper, MAX_RUN_DEPTH + 1)?
+        let bad = load_with_runs(deeper, "c0.toml")
+        let .Err(e) = bad else { std.test.fail_msg("a chain deeper than MAX_RUN_DEPTH loaded"); return }
+        assert e.items.len() == 1 && e.items[0].rule == "looprail-nested"
+        let (last, depth) = deepest(e.items)
+        // The error of each of c0 to c1000, the last of which is too deep.
+        std.test.assert_msg(depth == MAX_RUN_DEPTH + 1, "the errors nest $depth deep")
+        let want = "step.next.looprail: c${MAX_RUN_DEPTH + 1}.toml is not valid:\nit is more than $MAX_RUN_DEPTH looprails below the file loaded, through looprails that run each other"
+        std.test.assert_msg(last.rule == "looprail-invalid" && last.text() == want, last.text())
+        assert last.looprail == "c${MAX_RUN_DEPTH + 1}.toml" && last.nested.is_empty()
+    }
+}
+
+/// A file of the name that runs each of paths from a step of its own.
+priv fn runs_each(name: str, paths: [str]) -> str {
+    let body = ""
+    for k in 0..paths.len() {
+        body.push(run_step("s$k", paths[k]))
+    }
+    run_file(name, body)
+}
+
+/// Each run of a looprail is a looprail of its own, as in Go: a few files
+/// that each run the next from two steps run 2^n looprails. load_runs loads
+/// at most MAX_RUNS in all, parsing a looprail no names are passed to once,
+/// and the step that would load one more breaks looprail-invalid.
+@timeout(secs: 600)
+test "a looprail loads at most MAX_RUNS looprails in all" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        // Levels 1 to 13 of two files each, each file running both of the
+        // next level: 2 + 4 + ... + 2^13 = 16,382 runs.
+        let levels: u64 = 13
+        for l in 1..levels {
+            for x in ["a", "b"] {
+                std.sys.write_text(std.path.join(dir, "$x$l.toml"), runs_each("$x$l", ["a${l + 1}.toml", "b${l + 1}.toml"]))?
+            }
+        }
+        for x in ["a", "b"] {
+            std.sys.write_text(std.path.join(dir, "$x$levels.toml"), run_file("$x$levels", RUN_SHELL))?
+        }
+        std.sys.write_text(std.path.join(dir, "root.toml"), runs_each("root", ["a1.toml", "b1.toml"]))?
+        std.sys.write_text(std.path.join(dir, "small.toml"), runs_each("small", ["a9.toml", "b9.toml"]))?
+        let small = load_with_runs(dir, "small.toml")
+        let .Ok(f) = small else { std.test.fail_msg(run_errors(small)); return }
+        // 2 + 4 + 8 + 16 + 32 runs below small, and the file.
+        std.test.assert_eq("steps", f.walk_steps().len(), 62 + 32)
+        let r = load_with_runs(dir, "root.toml")
+        let .Err(e) = r else { std.test.fail_msg("a file that runs 16,382 looprails loaded"); return }
+        let (last, _) = deepest(e.items)
+        std.test.assert_msg(last.rule == "looprail-invalid" && last.msg.ends_with("is not valid:\nthe file loaded and the looprails it runs run more than $MAX_RUNS looprails in all"), last.text())
+    }
+}
+
+/// A looprail that runs itself breaks looprail-self however the path is
+/// spelled, and through a symbolic link to it at the second turn, as in Go,
+/// whose chain holds each path made absolute and cleaned, links and all.
+test "a looprail that runs itself is found through another spelling and a link" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [
+            ("self.toml", run_file("self", run_step("again", "./sub/../self.toml"))),
+            ("viaLink.toml", run_file("via", run_step("again", "link.toml"))),
+        ])?
+        std.sys.Fs.symlink(std.path.join(dir, "viaLink.toml"), std.path.join(dir, "link.toml"))?
+        std.test.assert_eq("spelling", run_errors(load_with_runs(dir, "self.toml")), "step.again.looprail: ./sub/../self.toml runs itself")
+        let link = std.path.join(dir, "link.toml")
+        std.test.assert_eq("link", run_errors(load_with_runs(dir, "viaLink.toml")), "step.again.looprail: link.toml:\nstep.again.looprail: link.toml runs itself, through $link")
+    }
+}
+
+/// A looprail that is a FIFO or a folder breaks file-read at once, where
+/// Go's os.ReadFile waits on a FIFO for a writer.
+test "a looprail that is no regular file breaks file-read at once" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let fifo = std.sys.command("mkfifo")
+        std.sys.arg(mut fifo, std.path.join(dir, "pipe.toml"))
+        let _ = std.sys.Process.run(fifo)?
+        std.sys.Fs.make_dir_all(std.path.join(dir, "folder.toml"))?
+        write_run_files(dir, [("parent.toml", runs_each("p", ["pipe.toml", "folder.toml"]))])?
+        let r = load_with_runs(dir, "parent.toml")
+        let .Err(e) = r else { std.test.fail_msg("a FIFO and a folder loaded"); return }
+        assert e.items.len() == 2
+        for k in 0..2 {
+            let fe = e.items[k].clone()
+            std.test.assert_msg(fe.rule == "looprail-invalid" && fe.nested.len() == 1 && fe.nested[0].rule == "file-read", e.text())
+        }
+        assert e.items[0].field == "step.s0.looprail" && e.items[1].nested[0].msg.starts_with("read ")
+    }
+}
+
+/// A looprail step's path resolves as Go's does, on the answers a Go
+/// program gave for the same tree: a relative path against base, the folder
+/// load_runs is given, at every level of the chain, never against the folder
+/// of the file that names it; an absolute path as it is; a path cleaned of
+/// . and ..; and a link kept in the path, so a cycle through a linked
+/// folder is reported at its second turn, and a file reached through a
+/// link and by its own name loads twice.
+test "a looprail's path resolves against base as Go's does" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [
+            ("leaf.toml", run_file("leaf", RUN_SHELL)),
+            ("sub/leaf.toml", run_file("subleaf", RUN_SHELL)),
+            ("sub/mid.toml", run_file("mid", run_step("l", "leaf.toml"))),
+            ("p1.toml", run_file("p1", run_step("m", "sub/mid.toml"))),
+            ("p2.toml", run_file("p2", run_step("a", std.path.join(dir, "leaf.toml")))),
+            ("p3.toml", run_file("p3", "${run_step("a", "sub/../leaf.toml")}${run_step("b", "./leaf.toml")}${run_step("c", "sub/./../sub/leaf.toml")}")),
+            ("cyc.toml", run_file("cyc", run_step("again", "lnk/cyc.toml"))),
+            ("p4.toml", run_file("p4", "${run_step("a", "leaf.toml")}${run_step("b", "leaflink.toml")}")),
+            ("p6.toml", run_file("p6", run_step("a", std.path.join(dir, "p6.toml")))),
+            ("p7.toml", run_file("p7", run_step("a", "lnk/lnk/p7.toml"))),
+        ])?
+        std.sys.Fs.symlink(dir, std.path.join(dir, "lnk"))?
+        std.sys.Fs.symlink(std.path.join(dir, "leaf.toml"), std.path.join(dir, "leaflink.toml"))?
+        let p1 = load_with_runs(dir, "p1.toml")
+        let .Ok(f1) = p1 else { std.test.fail_msg(run_errors(p1)); return }
+        std.test.assert_eq("sub/mid.toml's leaf.toml", run_child(run_child(f1, "m"), "l").name, "leaf")
+        assert f1.files_read().len() == 2
+        let from_sub = try load(std.path.join(dir, "p1.toml"))
+        let .Ok(g) = from_sub else { std.test.fail_msg("p1.toml did not load"); return }
+        let sub = std.path.join(dir, "sub")
+        let r = try g.load_runs(sub)
+        let .Err(e) = r else { std.test.fail_msg("sub/mid.toml loaded against sub"); return }
+        std.test.assert_msg(e.items.len() == 1 && e.items[0].rule == "looprail-invalid" && e.items[0].nested[0].rule == "file-read", e.text())
+        let p2 = load_with_runs(dir, "p2.toml")
+        let .Ok(f2) = p2 else { std.test.fail_msg(run_errors(p2)); return }
+        std.test.assert_eq("an absolute path", run_child(f2, "a").name, "leaf")
+        let p3 = load_with_runs(dir, "p3.toml")
+        let .Ok(f3) = p3 else { std.test.fail_msg(run_errors(p3)); return }
+        assert f3.files_read().len() == 3 && run_child(f3, "c").name == "subleaf"
+        let lnk = std.path.join(dir, "lnk")
+        std.test.assert_eq("a cycle through a linked folder", run_errors(load_with_runs(dir, "cyc.toml")), "step.again.looprail: lnk/cyc.toml:\nstep.again.looprail: lnk/cyc.toml runs itself, through ${std.path.join(lnk, "cyc.toml")}")
+        let p4 = load_with_runs(dir, "p4.toml")
+        let .Ok(f4) = p4 else { std.test.fail_msg(run_errors(p4)); return }
+        assert f4.files_read().len() == 2 && run_child(f4, "b").name == "leaf"
+        std.test.assert_eq("itself by its absolute path", run_errors(load_with_runs(dir, "p6.toml")), "step.a.looprail: ${std.path.join(dir, "p6.toml")} runs itself")
+        std.test.assert_eq("a cycle through a link twice over", run_errors(load_with_runs(dir, "p7.toml")), "step.a.looprail: lnk/lnk/p7.toml:\nstep.a.looprail: lnk/lnk/p7.toml runs itself, through ${std.path.join(dir, "lnk/lnk/p7.toml")}")
+    }
+}
+
+/// A looprail that is a device breaks file-read, as a FIFO does: Go reads
+/// /dev/null as an empty file, which breaks metadata-required, and would
+/// read /dev/zero until memory runs out.
+test "a looprail that is a device breaks file-read" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-runs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_run_files(dir, [("p.toml", runs_each("p", ["/dev/null", "/dev/zero"]))])?
+        let r = load_with_runs(dir, "p.toml")
+        let .Err(e) = r else { std.test.fail_msg("a device loaded"); return }
+        assert e.items.len() == 2
+        for fe in e.items {
+            std.test.assert_msg(fe.rule == "looprail-invalid" && fe.nested.len() == 1 && fe.nested[0].rule == "file-read", e.text())
+        }
+    }
+}
+
+/// The file Files loads is read as the looprails it runs are: a FIFO, a file
+/// over MAX_RUN_BYTES and a folder each break file-read at once, saying why
+/// as a looprail a step runs says it, where Go's os.ReadFile waits on a FIFO
+/// for a writer and reads any size.
+test "a file to load that is no regular file or is too big breaks file-read at once" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-files")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let pipe = std.path.join(dir, "pipe.toml")
+        let fifo = std.sys.command("mkfifo")
+        std.sys.arg(mut fifo, pipe)
+        let _ = std.sys.Process.run(fifo)?
+        let big = std.path.join(dir, "big.toml")
+        let grow = std.sys.command("truncate")
+        std.sys.arg(mut grow, "-s")
+        std.sys.arg(mut grow, "${MAX_RUN_BYTES + 1}")
+        std.sys.arg(mut grow, big)
+        let _ = std.sys.Process.run(grow)?
+        let folder = std.path.join(dir, "folder.toml")
+        std.sys.Fs.make_dir_all(folder)?
+        let cases: Vec<(str, str)> = [(pipe, "open "), (big, "open "), (folder, "read ")]
+        for c in cases {
+            let files = Files.new()
+            let r = try files.load(c.0)
+            let .Err(e) = r else { std.test.fail_msg("${c.0} loaded"); return }
+            std.test.assert_msg(e.items.len() == 1 && e.items[0].rule == "file-read" && e.items[0].field == "", e.text())
+            std.test.assert_msg(e.items[0].msg.starts_with("${c.1}${c.0}: "), e.items[0].msg)
+            let read = try files.read_file(c.0)
+            assert read.is_err()
+        }
+    }
+}

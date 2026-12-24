@@ -1,0 +1,29 @@
+namespace looprail.front.follow
+
+// Go's follow has no test of its own: the tests of internal/cli wrap each
+// command's front end through it. This one follows a run that ended and
+// checks the command's name comes with each event, in order, to the end.
+test "a command follows a run through attach" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let lines = "{\"event\":\"run\",\"state\":\"running\"}\n{\"event\":\"done\",\"exit\":0}\n"
+        std.sys.write_text(looprail.gostd.join(dir, looprail.run.rundir.EVENTS_FILE), lines)?
+        let f = attach("runs status", dir, "test")?
+        defer f.close()
+        let names: Vec<str> = []
+        loop {
+            let step = f.wait_next()?
+            match move step {
+                .Event { decoded, .. } => {
+                    if decoded is .Ok(line) { names.push("${f.command} ${line.name}") }
+                },
+                .End => break,
+                _ => {},
+            }
+        }
+        assert std.text.join(names, ",") == "runs status run,runs status done"
+        assert f.follower.mode() == "test"
+    }
+}

@@ -1,0 +1,251 @@
+namespace looprail.spec.schema
+
+// Go reads a JSON value nested 10000 deep, and walks it by recursion on a
+// stack that grows. Blood's stack does not grow, and recursion that deep
+// overflows it, so these walk a value with stacks of their own: the
+// containers they are inside, innermost last, each with the children it has
+// left, reversed, and an object's keys beside them.
+
+fn is_container(v: Value) -> bool {
+    v is .List(_) | .Object(_)
+}
+
+/// The children of a container, reversed, and an object's keys, reversed
+/// with them, in the order of their names.
+pub fn children_of(move v: Value) -> (Vec<Value>, Vec<str>) {
+    match move v {
+        .List(items) => {
+            let out = items
+            out.reverse()
+            (out, [])
+        }
+        .Object(fields) => {
+            let m = fields
+            let names = sorted_keys(m)
+            names.reverse()
+            let out: Vec<Value> = Vec.with_capacity<Value>(names.len())
+            for k in names {
+                out.push(m.remove(k) ?? .Null)
+            }
+            (out, names)
+        }
+        _ => ([], []),
+    }
+}
+
+/// The containers rebuild is inside: the children each has left, their keys,
+/// whether it is an object, what it has rebuilt, and the key it takes in the
+/// container around it.
+struct Rebuilding {
+    todo: Vec<Vec<Value>>
+    names: Vec<Vec<str>>
+    object: Vec<bool>
+    lists: Vec<Vec<Value>>
+    maps: Vec<Map<str, Value>>
+    key: Vec<str>
+}
+
+/// A leaf as rebuild gives it. A JSON number as written is an Int when it is
+/// whole and fits 64 bits, else a Float, as Go's json.Number reads it; with
+/// whole, a Float with no fraction that fits an i64 is an Int too.
+fn rebuilt_leaf(v: Value, whole: bool) -> Value {
+    match v {
+        .Number(text) => {
+            let n: Option<i64> = try std.num.parse_i64(text)
+            if n is .Some(i) {
+                return .Int(i)
+            }
+            let f = parse_float(text)
+            if whole { whole_or_float(f) } else { .Float(f) }
+        }
+        .Float(f) => if whole { whole_or_float(f) } else { .Float(f) },
+        _ => v.clone(),
+    }
+}
+
+fn open_rebuild(mut b: Rebuilding, move v: Value, key: str) {
+    let object = v is .Object(_)
+    let (todo, names) = children_of(move v)
+    b.lists.push(Vec.with_capacity<Value>(if object { 0 } else { todo.len() }))
+    b.todo.push(todo)
+    b.names.push(names)
+    b.object.push(object)
+    b.maps.push(Map.new<str, Value>())
+    b.key.push(key.clone())
+}
+
+fn add_rebuilt(mut b: Rebuilding, move v: Value, key: str) {
+    let n = b.object.len()
+    if b.object[n - 1] {
+        b.maps[n - 1].insert(key.clone(), v)
+    } else {
+        b.lists[n - 1].push(v)
+    }
+}
+
+/// Closes the innermost container, and gives it with the key it takes.
+fn close_rebuild(mut b: Rebuilding) -> (Value, str) {
+    let _ = b.todo.pop() ?? []
+    let _ = b.names.pop() ?? []
+    let object = b.object.pop() ?? false
+    let items = b.lists.pop() ?? []
+    let fields = b.maps.pop() ?? Map.new<str, Value>()
+    let key = b.key.pop() ?? ""
+    (if object { .Object(fields) } else { .List(items) }, key)
+}
+
+/// A copy of v with each number as rebuilt_leaf gives it.
+fn rebuild(v: Value, whole: bool) -> Value {
+    let root = v.clone()
+    if !is_container(root) {
+        return rebuilt_leaf(root, whole)
+    }
+    let b = Rebuilding { todo: [], names: [], object: [], lists: [], maps: [], key: [] }
+    open_rebuild(mut b, move root, "")
+    loop {
+        let n = b.todo.len()
+        if b.todo[n - 1].is_empty() {
+            let (done, key) = close_rebuild(mut b)
+            if b.todo.is_empty() {
+                return done
+            }
+            add_rebuilt(mut b, move done, key)
+            continue
+        }
+        let child = b.todo[n - 1].pop() ?? .Null
+        let key = if b.object[n - 1] { b.names[n - 1].pop() ?? "" } else { "" }
+        if is_container(child) {
+            open_rebuild(mut b, move child, key)
+        } else {
+            add_rebuilt(mut b, rebuilt_leaf(child, whole), key)
+        }
+    }
+}
+
+/// How write_tree writes a value: as Go's JSON encoder, as Go's fmt.Sprint,
+/// or as the fingerprint first_equal compares.
+@derive(Copy, Eq)
+enum Style {
+    Json,
+    Sprint,
+    Fingerprint,
+}
+
+/// The containers write_tree is inside: the children each has left, their
+/// keys, whether it is an object, and whether it has written a child.
+struct Writing {
+    todo: Vec<Vec<Value>>
+    names: Vec<Vec<str>>
+    object: Vec<bool>
+    first: Vec<bool>
+}
+
+fn open_write(mut w: Writing, mut out: str, move v: Value, style: Style) {
+    let object = v is .Object(_)
+    if !object {
+        out.push("[")
+    } else if style == Style.Sprint {
+        out.push("map[")
+    } else {
+        out.push("{")
+    }
+    let (todo, names) = children_of(move v)
+    w.todo.push(todo)
+    w.names.push(names)
+    w.object.push(object)
+    w.first.push(true)
+}
+
+fn close_write(mut w: Writing, mut out: str, style: Style) {
+    let _ = w.todo.pop() ?? []
+    let _ = w.names.pop() ?? []
+    let object = w.object.pop() ?? false
+    let first = w.first.pop() ?? true
+    // A fingerprint ends each item with a comma.
+    if style == Style.Fingerprint && !first {
+        out.push(",")
+    }
+    out.push(if object && style != Style.Sprint { "}" } else { "]" })
+}
+
+/// Writes a value that is no array and no object, and reports false for one
+/// JSON cannot write: NaN or an infinity.
+fn write_leaf(mut out: str, v: Value, style: Style) -> bool {
+    match v {
+        .Null => out.push(if style == Style.Sprint { "<nil>" } else { "null" }),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(n) => {
+            if style == Style.Fingerprint {
+                push_fingerprint_number(mut out, n.to_f64())
+            } else {
+                std.text.push_i64(mut out, n)
+            }
+        }
+        .Float(f) => {
+            if style == Style.Fingerprint {
+                push_fingerprint_number(mut out, f)
+            } else if style == Style.Sprint {
+                out.push(looprail.gostd.format_g(f))
+            } else {
+                if !std.f64.is_finite(f) {
+                    return false
+                }
+                out.push(looprail.gostd.format_json_float(f))
+            }
+        }
+        .Number(text) => out.push(if style == Style.Fingerprint { "?" } else { text }),
+        .Str(s) => {
+            if style == Style.Json {
+                push_json_string(mut out, s)
+            } else if style == Style.Sprint {
+                out.push(s)
+            } else {
+                out.push(quote(s))
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+fn write_key(mut out: str, k: str, style: Style) {
+    if style == Style.Json {
+        push_json_string(mut out, k)
+    } else if style == Style.Sprint {
+        out.push(k)
+    } else {
+        out.push(quote(k))
+    }
+    out.push(":")
+}
+
+/// Writes v in the style, and reports false for a value JSON cannot write.
+fn write_tree(mut out: str, v: Value, style: Style) -> bool {
+    let root = v.clone()
+    if !is_container(root) {
+        return write_leaf(mut out, root, style)
+    }
+    let w = Writing { todo: [], names: [], object: [], first: [] }
+    open_write(mut w, mut out, move root, style)
+    while !w.todo.is_empty() {
+        let n = w.todo.len()
+        if w.todo[n - 1].is_empty() {
+            close_write(mut w, mut out, style)
+            continue
+        }
+        if !w.first[n - 1] {
+            out.push(if style == Style.Sprint { " " } else { "," })
+        }
+        w.first[n - 1] = false
+        let child = w.todo[n - 1].pop() ?? .Null
+        if w.object[n - 1] {
+            write_key(mut out, w.names[n - 1].pop() ?? "", style)
+        }
+        if is_container(child) {
+            open_write(mut w, mut out, move child, style)
+        } else if !write_leaf(mut out, child, style) {
+            return false
+        }
+    }
+    true
+}

@@ -1,0 +1,25 @@
+namespace looprail.front.render
+
+// These tests hold embed_gen.blood, which looprail-dev gen writes, to the
+// files Go's go:embed takes from looprail/internal/front/render: Blood 0.0.20
+// embeds no file. A port of the package keeps this file and adds its own
+// beside it, as docs/contributing/blood-embed.md says.
+
+test "the embedded files are those of the Go package" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        assert embedded_names().len() == 3
+        looprail.packfs.fresh_files("internal/front/render", embedded_names()) { n => embedded(n) ?? "" }?
+        assert embedded("none").is_none()
+    }
+}
+
+test "the embedded scripts are built from their sources and hold the files as they are" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        assert BUILT_PACKAGE == "internal/front/render"
+        looprail.front.ts.tsbuild.fresh(BUILT_SOURCES, BUILT_FROM)?
+        looprail.packfs.fresh(BUILT_PACKAGE, built_pack(), looprail.front.ts.tsbuild.written(BUILT_DIR, built_packed())) { n => looprail.front.ts.tsbuild.packs(n) }?
+        let fs = looprail.packfs.open(built_pack())
+        defer looprail.packfs.close(move fs)
+        assert !looprail.packfs.read_dir(fs, BUILT_DIR)?.is_empty()
+    }
+}

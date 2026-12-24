@@ -1,0 +1,167 @@
+namespace looprail.telemetry
+
+/// The most of the collector's answer read.
+const REPLY_LIMIT: u64 = 4096
+
+/// What a sender claimed: the lines it sends and the body that holds them.
+struct Taken {
+    sent: Vec<str>
+    body: str
+}
+
+/// One send: claims the queue, posts it, and gives it back to the queue
+/// when the post fails, or drops it when the collector asks this version to
+/// stop. Without the queue's lock after the post, the claim stays, and a
+/// later send of this process returns it.
+fn Client.send_once(c: Client) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let s = c.settings()
+    if !s.state.on { return }
+    let now = c.now()
+    let .Some(taken) = take(s.dir, c.pid, now) else { return }
+    let claimed = claim_path(s.dir, c.pid)
+    let (disable, ok) = c.post(s.endpoint, s.version, taken.body)
+    let .Some(lock) = lock_queue(s.dir) else { return }
+    if disable {
+        let _ = update_config(s.dir, .Disable(s.version.clone()))
+        let _ = (try std.sys.Fs.remove(queue_path(s.dir))).is_ok()
+    } else if !ok {
+        if !requeue(s.dir, taken.sent) {
+            unlock_queue(lock)
+            return
+        }
+    }
+    let _ = (try std.sys.Fs.remove(claimed)).is_ok()
+    unlock_queue(lock)
+}
+
+/// Tidies the folder and claims the queue, holding the queue's lock so no
+/// record writes into the claim after it was read.
+fn take(dir: str, pid: i64, now: i64) -> Option<Taken> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let .Some(lock) = lock_queue(dir) else { return .None }
+    remove_old(dir, now)
+    recover_claims(dir, pid, now)
+    let taken = claim(dir, pid, now)
+    unlock_queue(lock)
+    taken
+}
+
+/// The time a file was last changed, in nanoseconds since 1970, or none
+/// when it cannot be read.
+fn mtime(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat(path)
+    match st {
+        .Ok(info) => .Some(info.modified.ns),
+        .Err(_) => .None,
+    }
+}
+
+/// Deletes queue and temporary files nobody touched for 30 days. The ID and
+/// config.json stay: deleting the config could turn telemetry back on.
+fn remove_old(dir: str, now: i64) needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
+    for e in entries {
+        if !e.name.starts_with("queue.") && !e.name.ends_with(".tmp") { continue }
+        let path = looprail.gostd.join(dir, e.name)
+        if mtime(path) is .Some(t) {
+            if t < now - MAX_AGE_NS { let _ = (try std.sys.Fs.remove(path)).is_ok() }
+        }
+    }
+}
+
+/// Returns to the queue the claims a sender left behind: this process's
+/// own, which no send of it still holds, and others older than five
+/// minutes. Age decides, not whether the pid lives, since run can exec
+/// itself and keep its pid. Renaming a claim to this process's name first
+/// makes sure only one sender returns it.
+fn recover_claims(dir: str, pid: i64, now: i64) needs { std.sys.Fs, std.sys.Random } {
+    let own = claim_path(dir, pid)
+    return_claim(dir, own)
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
+    for e in entries {
+        let path = looprail.gostd.join(dir, e.name)
+        if !is_claim(e.name) || path == own { continue }
+        let .Some(t) = mtime(path) else { continue }
+        if t >= now - STALE_CLAIM_NS { continue }
+        if (try std.sys.Fs.rename(path, own)).is_ok() { return_claim(dir, own) }
+    }
+}
+
+/// Puts the claim path back at the head of the queue, and removes it.
+fn return_claim(dir: str, path: str) needs { std.sys.Fs, std.sys.Random } {
+    let .Some(lines) = read_lines(path) else { return }
+    if !requeue(dir, lines) { return }
+    let _ = (try std.sys.Fs.remove(path)).is_ok()
+}
+
+/// Takes the queue for this process, so no other sends the same events.
+/// The touch before the rename keeps the claim from looking stale at once.
+/// Lines that do not fit in one body go back to the queue.
+fn claim(dir: str, pid: i64, now: i64) -> Option<Taken> needs { std.sys.Fs, std.sys.Random } {
+    let queue = queue_path(dir)
+    let own = claim_path(dir, pid)
+    // A queue that is a link is dropped, not touched: setting its times
+    // would set those of the file it names.
+    let st = try std.sys.Fs.lstat(queue)
+    if st is .Ok(info) {
+        if info.kind is .Symlink {
+            let _ = (try std.sys.Fs.remove(queue)).is_ok()
+            return .None
+        }
+    }
+    let at = std.sys.FileTime.At { value: std.time.Timestamp { ns: now } }
+    if (try std.sys.Fs.set_times(queue, at, at)).is_err() { return .None }
+    if (try std.sys.Fs.rename(queue, own)).is_err() { return .None }
+    let .Some(lines) = read_lines(own) else { return .None }
+    let built = build_body(lines, now, .Some(MAX_BODY_BYTES))
+    if !built.rest.is_empty() {
+        if !write_lines(own, built.sent) || !requeue(dir, built.rest) { return .None }
+    }
+    if built.sent.is_empty() {
+        let _ = (try std.sys.Fs.remove(own)).is_ok()
+        return .None
+    }
+    .Some(Taken { sent: built.sent, body: built.body })
+}
+
+/// The POST of body to url, with Go's three headers.
+fn request(url: str, version: str, body: str) -> http.ClientRequest fails { http.InvalidHeader } {
+    http.ClientRequest.post(url).with_json_body(body).with_header("Content-Type", "application/json")?
+        .with_header("User-Agent", "looprail/$version")?.with_header(KEY_HEADER, KEY)?
+}
+
+/// Sends one batch. It says whether the collector asked this version to
+/// stop, and whether the send worked: a 2xx, or such an ask.
+fn Client.post(c: Client, url: str, version: str, body: str) -> (bool, bool) needs { http.Client } {
+    let built = try request(url, version, body)
+    let .Ok(req) = built else { return (false, false) }
+    let ms = c.timeout_ms
+    req.timeout = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+    let opened = try http.Client.open(req)
+    let (status, _headers, reply) = match move opened {
+        .Ok(r) => r.into_parts(),
+        .Err(_) => return (false, false),
+    }
+    let answer = std.bytes.Bytes.new()
+    let failed = false
+    loop {
+        if answer.len() >= REPLY_LIMIT { break }
+        let chunk = try http.Client.read_body(mut reply, REPLY_LIMIT - answer.len())
+        match move chunk {
+            .Ok(part) => {
+                answer.push_bytes(part.data.view_of())
+                if part.done { break }
+            },
+            .Err(_) => {
+                failed = true
+                break
+            },
+        }
+    }
+    http.Client.close_body_quiet(move reply)
+    if failed { return (false, false) }
+    let text = std.text.from_utf8_lossy(answer.view_of())
+    if go_fields(text, ["disable"], [true]) is .Some(f) {
+        if bool_field(f[0]) { return (true, true) }
+    }
+    (false, status >= 200 && status <= 299)
+}

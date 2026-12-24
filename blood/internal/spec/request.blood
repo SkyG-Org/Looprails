@@ -1,0 +1,320 @@
+namespace looprail.spec
+
+// Go's request.go: the request of an api or mcp step, the env references it
+// may hold, and the rendering of a body or arguments value. A value is
+// walked with stacks of its own, as Blood's stack does not grow.
+
+/// Starts a reference to a variable of looprail's own environment, as in
+/// {{ env.TOKEN }}. Only the request fields of an api or mcp step, or of a
+/// wait step's until.api, may hold one, and its value is hidden from
+/// everything the step writes.
+pub const ENV_NAMESPACE: str = "env"
+
+/// The variables, sorted, templates take from looprail's environment with
+/// {{ env.<NAME> }}, Go's envRefs. mcpservers.blood and waitapi.blood read
+/// it.
+pub fn env_refs(templates: [looprail.spec.tmpl.Template]) -> Vec<str> {
+    let refs: Set<str> = Set.new()
+    for t in templates {
+        for r in t.refs() {
+            if r.parts.len() == 2 && r.parts[0] == ENV_NAMESPACE {
+                let _ = refs.insert(r.parts[1].clone())
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for name in refs.items_view() {
+        out.push(name.clone())
+    }
+    out.sort()
+    out
+}
+
+/// The declaration of an env reference, whose parts are p: a string, where
+/// sc lets one be, Go's envRef. refs.blood and mcpservers.blood call it.
+pub fn env_ref(sc: Scope, p: [str]) -> Declaration fails { looprail.spec.rules.Error } {
+    env_ref_as(sc, p, true)?
+}
+
+/// env_ref, which builds the declaration only when want is set, and else
+/// gives an empty one.
+fn env_ref_as(sc: Scope, p: [str], want: bool) -> Declaration fails { looprail.spec.rules.Error } {
+    if !sc.env {
+        fail RULE_ENV_PLACE.err([])
+    }
+    if p.len() != 2 || !env_name(p[1]) {
+        fail RULE_ENV_FORM.err([])
+    }
+    if want { type_decl("string") } else { Declaration {} }
+}
+
+/// Checks the request of step i: an api step's method, and how an mcp step
+/// reaches its server. steps.blood calls it.
+fn Validator.request(mut v: Validator, mut f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].method == "" && f.steps[i].kind != KIND_MCP {
+        return
+    }
+    let s = f.steps[i].clone()
+    if s.method != "" && !methods().contains(s.method) {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(s.method.clone()), .Text(std.text.join(methods(), ", "))]
+        v.add("${s.field}.method", RULE_METHOD, args)
+    }
+    if s.kind != KIND_MCP {
+        return
+    }
+    let reached: Vec<str> = []
+    if s.url != "" {
+        reached.push("url")
+    }
+    if s.command.is_some() {
+        reached.push("command")
+    }
+    if s.server != "" {
+        reached.push("server")
+    }
+    if reached.is_empty() {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("needs url, command or server")]
+        v.add(s.field, RULE_MCP_SERVER, args)
+    } else if reached.len() == 2 {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("sets both ${reached[0]} and ${reached[1]}; set one")]
+        v.add(s.field, RULE_MCP_SERVER, args)
+    } else if reached.len() > 2 {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("sets url, command and server; set one")]
+        v.add(s.field, RULE_MCP_SERVER, args)
+    } else if s.server != "" {
+        v.step_server(mut f, i)
+    } else if s.command.is_some() && s.headers.is_some() {
+        v.add0("${s.field}.headers", RULE_MCP_HEADERS)
+    } else if s.url != "" && s.env.is_some() {
+        v.add0("${s.field}.env", RULE_MCP_ENV)
+    }
+    if s.command is .Some(command) {
+        if command.is_empty() {
+            v.add0("${s.field}.command", RULE_MCP_COMMAND)
+        }
+        for j in 0..command.len() {
+            if command[j] == "" {
+                v.add0("${s.field}.command[$j]", RULE_MCP_COMMAND)
+            }
+        }
+    }
+}
+
+/// Parses the request fields of step i, an api or mcp step, the only fields
+/// where env may be referenced, and records the variables they take.
+fn Validator.request_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+    let rsc = Scope { env: true, ..sc.clone() }
+    let from = f.steps[i].templates.len()
+    let s = f.steps[i].clone()
+    let (url_t, headers_t) = v.request_templates(mut f, rsc, s.field, s.url, s.headers.clone() ?? Map.new<str, str>(), s.body)
+    f.steps[i].url_t = url_t
+    f.steps[i].headers_t = headers_t
+    let command = s.command.clone() ?? []
+    let command_t: Vec<looprail.spec.tmpl.Template> = []
+    for j in 0..command.len() {
+        command_t.push(v.template(mut f, rsc, "${s.field}.command[$j]", command[j]))
+    }
+    f.steps[i].command_t = command_t
+    if s.arguments is .Some(arguments) {
+        let entries: Vec<toml.Entry> = []
+        for k in arguments.keys_view() {
+            if arguments.get_view(k) is .Some(x) {
+                entries.push(toml.Entry { key: k.clone(), value: x.to_owned() })
+            }
+        }
+        v.value_refs(mut f, rsc, "${s.field}.arguments", .Table(entries))
+    }
+    let all = f.steps[i].templates.clone()
+    let refs = env_refs(all.view_of()[from..all.len()].to_vec())
+    if s.server != "" && s.url == "" && s.command.is_none() {
+        if f.mcp_servers.get_view(s.server) is .Some(server) {
+            // Go's MCPServer is set once request finds the server the step
+            // reaches by server alone; its variables join the step's, sorted
+            // and each once.
+            for name in server.env_refs {
+                if !refs.contains(name) {
+                    refs.push(name.clone())
+                }
+            }
+            refs.sort()
+        }
+    }
+    f.steps[i].env_refs = refs
+}
+
+/// Parses the url, the headers and the body of a request whose fields are
+/// at field, where env may be referenced. waitapi.blood calls it.
+fn Validator.request_templates(mut v: Validator, mut f: File, sc: Scope, field: str, url: str, headers: Map<str, str>, body: Option<toml.Value>) -> (looprail.spec.tmpl.Template, Map<str, looprail.spec.tmpl.Template>) {
+    let rsc = Scope { env: true, ..sc.clone() }
+    let url_t = v.template(mut f, rsc, "$field.url", url)
+    let headers_t = Map.new<str, looprail.spec.tmpl.Template>()
+    for name in sorted_keys(headers) {
+        let text = headers.lookup(name) ?? ""
+        let t = v.template(mut f, rsc, "$field.headers.${looprail.spec.tmpl.quote_name(name)}", text)
+        headers_t.insert(name.clone(), t)
+    }
+    if body is .Some(b) {
+        v.value_refs(mut f, rsc, "$field.body", b)
+    }
+    (url_t, headers_t)
+}
+
+/// A value of a body or arguments, and the field that names it.
+priv struct BodyValue {
+    field: str
+    value: toml.Value
+}
+
+/// Checks the templates in every string of a body or arguments value, a
+/// table's keys sorted, as Go's valueRefs does.
+fn Validator.value_refs(mut v: Validator, mut f: File, sc: Scope, field: str, value: toml.Value) {
+    let stack: Vec<BodyValue> = [BodyValue { field: field.clone(), value: value.clone() }]
+    while !stack.is_empty() {
+        let top = stack.pop() ?? BodyValue { field: "", value: .Bool(false) }
+        match top.value {
+            .Str(text) => {
+                let _ = v.template(mut f, sc, top.field, text)
+            }
+            .Table(entries) => {
+                // A table's keys are its own, so each names one entry.
+                let at = Map.new<str, u64>()
+                let keys: Vec<str> = []
+                for j in 0..entries.len() {
+                    keys.push(entries[j].key.clone())
+                    at.insert(entries[j].key.clone(), j)
+                }
+                keys.sort()
+                let k = keys.len()
+                while k > 0 {
+                    k -= 1
+                    let j = at.lookup(keys[k]) ?? 0
+                    stack.push(BodyValue { field: "${top.field}.${looprail.spec.tmpl.quote_name(keys[k])}", value: entries[j].value.clone() })
+                }
+            }
+            .Array(items) => {
+                let k = items.len()
+                while k > 0 {
+                    k -= 1
+                    stack.push(BodyValue { field: "${top.field}[$k]", value: items[k].clone() })
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A value being rendered: the value, the context an error in it is put
+/// under, and what has been rendered of its children so far.
+priv struct RenderFrame {
+    value: toml.Value
+    context: str
+    keys: Vec<str>
+    done: Vec<looprail.spec.tmpl.Value>
+}
+
+/// The children of a table or an array, in order, with a table's keys.
+priv fn render_children(v: toml.Value) -> (Vec<toml.Value>, Vec<str>) {
+    let kids: Vec<toml.Value> = []
+    let keys: Vec<str> = []
+    match v {
+        .Table(entries) => {
+            for e in entries {
+                keys.push(e.key.clone())
+                kids.push(e.value.clone())
+            }
+        }
+        .Array(items) => {
+            for x in items {
+                kids.push(x.clone())
+            }
+        }
+        _ => {}
+    }
+    (kids, keys)
+}
+
+/// Renders one string of a body or arguments value.
+priv fn render_string<R: looprail.spec.tmpl.Resolver>(text: str, r: R) -> looprail.spec.tmpl.Value fails { looprail.spec.rules.Error } {
+    let t = looprail.spec.tmpl.parse(text)?
+    if t.single() is .Some(reference) {
+        let got = looprail.spec.tmpl.Resolver.resolve(r, reference)?
+        let .Some(v) = got else {
+            fail looprail.spec.rules.Error.Other("${reference.text()} has no value")
+        }
+        return v
+    }
+    .Str(t.plain(r)?)
+}
+
+/// Renders a body or arguments value: every string is a template, and a
+/// string that is one reference alone takes the referenced value as it is,
+/// so a list or a number keeps its type, Go's RenderValue. A date renders as
+/// its text. Of a table's values, the first in the order the file writes
+/// them that fails names the error, where Go's map order picks one at
+/// random. The value is walked with stacks of its own.
+pub fn render_value<R: looprail.spec.tmpl.Resolver>(value: toml.Value, r: R) -> looprail.spec.tmpl.Value fails { looprail.spec.rules.Error } {
+    if !(value is .Table(_) | .Array(_)) {
+        if value is .Str(text) {
+            return render_string(text, r)?
+        }
+        return to_tmpl(to_schema(value))
+    }
+    let (kids, keys) = render_children(value)
+    let stack: Vec<RenderFrame> = [RenderFrame { value: value.clone(), context: "", keys, done: [] }]
+    let pending: Vec<Vec<toml.Value>> = [kids]
+    loop {
+        let n = stack.len()
+        let next = stack[n - 1].done.len()
+        if next == pending[n - 1].len() {
+            let top = stack.pop() ?? RenderFrame { value: .Bool(false), context: "", keys: [], done: [] }
+            pending.truncate(n - 1)
+            let made: looprail.spec.tmpl.Value = if top.value is .Table(_) {
+                let fields = Map.new<str, looprail.spec.tmpl.Value>()
+                let items = top.done
+                for j in 0..items.len() {
+                    fields.insert(top.keys[j].clone(), items[j].clone())
+                }
+                .Object(fields)
+            } else {
+                .List(top.done)
+            }
+            if n == 1 {
+                return made
+            }
+            stack[n - 2].done.push(made)
+            continue
+        }
+        let child = pending[n - 1][next].clone()
+        let context = if stack[n - 1].value is .Table(_) {
+            looprail.spec.tmpl.quote_name(stack[n - 1].keys[next])
+        } else {
+            "[$next]"
+        }
+        if child is .Table(_) | .Array(_) {
+            let (grand, grand_keys) = render_children(child)
+            stack.push(RenderFrame { value: child, context, keys: grand_keys, done: [] })
+            pending.push(grand)
+            continue
+        }
+        let rendered: Result<looprail.spec.tmpl.Value, looprail.spec.rules.Error> = if child is .Str(text) { try render_string(text, r) } else { .Ok(to_tmpl(to_schema(child))) }
+        match rendered {
+            .Ok(x) => stack[n - 1].done.push(x),
+            .Err(e) => {
+                let err = looprail.spec.rules.Error.Wrapped { context, cause: Box.new(e) }
+                let k = n
+                while k > 1 {
+                    k -= 1
+                    err = looprail.spec.rules.Error.Wrapped { context: stack[k].context.clone(), cause: Box.new(err) }
+                }
+                fail err
+            }
+        }
+    }
+}
+
+/// Renders a string as a template, as plain text, Go's RenderText.
+pub fn render_text<R: looprail.spec.tmpl.Resolver>(text: str, r: R) -> str fails { looprail.spec.rules.Error } {
+    let t = looprail.spec.tmpl.parse(text)?
+    t.plain(r)?
+}

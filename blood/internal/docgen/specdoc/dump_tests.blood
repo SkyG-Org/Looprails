@@ -1,0 +1,134 @@
+namespace looprail.docgen.specdoc
+
+// Go's dump_test.go: the inputs of internal/spec's differential test, the
+// spec's examples and the TOML blocks of the LRPs. Go's TestSpecDumpInputs
+// writes them for Go's TestSpecDump, and internal/spec's differential test
+// reads both from Go's dump. This holds the inputs Blood builds from its
+// own examples and LRP pack equal to the ones Go writes, so a port of an
+// example or of declmove that drifts fails here.
+
+/// One case of the differential dump of internal/spec, as Go's dumpInput
+/// writes it and TestSpecDump reads it.
+@derive(std.Json)
+struct DumpInput {
+    id: str
+    corpus: str
+    load: str
+    path: str
+    json: bool
+    text: str
+    files: Map<str, str>
+    @std.Json(default)
+    rule: str
+    @std.Json(default)
+    err: str
+}
+
+/// The dump's case of each example, as Go's TestSpecDumpInputs makes them.
+fn spec_dump_inputs() -> Vec<DumpInput> {
+    let out: Vec<DumpInput> = []
+    for e in examples() {
+        let files = Map.new<str, str>()
+        for f in e.files {
+            files.insert(f.0.clone(), f.1.clone())
+        }
+        let input = DumpInput { id: "specdoc/${e.name}", corpus: "specdoc", load: "parse", path: if e.json { "looprail.json" } else { "looprail.toml" }, json: e.json, text: e.toml.clone(), files, rule: e.rule.clone(), err: e.err.clone() }
+        if e.missing != "" {
+            input.load = "missing"
+            input.path = e.missing.clone()
+        }
+        out.push(input)
+    }
+    out
+}
+
+/// Each TOML block of each LRP, moved to the spec this looprail reads as
+/// lrp_blocks does, under a [metadata] when it has none, and once more with
+/// its inline agents named as lrp_files does, when that changes it: Go's
+/// lrpDumpInputs.
+fn lrp_dump_inputs() -> Vec<DumpInput> fails { looprail.lrp.Failed } {
+    let top = "\n[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"x\"\n"
+    let out: Vec<DumpInput> = []
+    for p in looprail.lrp.embedded()?.proposals() {
+        let found = find_all(TOML_BLOCK, p.body)
+        for i in 0..found.len() {
+            let text = with_schemas(at_current_spec(found[i].groups[0]))
+            if !text.contains("[metadata]") {
+                text = "$top\n$text"
+            }
+            let id = "lrp/${looprail.lrp.id(p.number)}/${i + 1}"
+            out.push(DumpInput { id: id.clone(), corpus: "lrp", load: "parse", path: "looprail.toml", json: false, text: text.clone(), files: Map.new(), rule: "", err: "" })
+            let named = with_named_agents(text)
+            if named != text {
+                out.push(DumpInput { id: "$id/named", corpus: "lrp", load: "parse", path: "looprail.toml", json: false, text: named, files: Map.new(), rule: "", err: "" })
+            }
+        }
+    }
+    out
+}
+
+/// Runs Go's TestSpecDumpInputs, which writes its inputs under dir, and
+/// reads the file of one corpus.
+fn go_dump_inputs(dir: str, corpus: str) -> Vec<DumpInput> needs { std.sys.Process, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let path = std.path.join(std.path.join(dir, "inputs"), "$corpus.jsonl")
+    if !(std.sys.Fs.exists(path) ?? false) {
+        let cmd = std.sys.command("env")
+        for a in ["LOOPRAIL_SPEC_DUMP=$dir", "go", "-C", "../looprail", "test", "-count=1", "-run", "^TestSpecDumpInputs$$", "./internal/docgen/specdoc/"] {
+            std.sys.arg(mut cmd, a)
+        }
+        let ran = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.Nonzero { output } => { std.test.fail_msg("${output.stdout}${output.stderr}"); return [] },
+            _ => ?,
+        }
+        let _ = ran
+    }
+    let out: Vec<DumpInput> = []
+    for line in std.sys.Fs.read_text(path)?.lines() {
+        if line != "" {
+            out.push(std.json.decode<DumpInput>(line)?)
+        }
+    }
+    out
+}
+
+/// Why ours is not theirs, case by case, or nothing.
+fn dump_inputs_wrong(corpus: str, ours: Vec<DumpInput>, theirs: Vec<DumpInput>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    if ours.len() != theirs.len() {
+        wrong.push("$corpus: ${ours.len()} cases, Go has ${theirs.len()}")
+    }
+    let n = if ours.len() < theirs.len() { ours.len() } else { theirs.len() }
+    for i in 0..n {
+        let a = ours[i].clone()
+        let b = theirs[i].clone()
+        let same_files = a.files.len() == b.files.len()
+        for k in a.files.keys_view() {
+            if (a.files.lookup(k) ?? "") != (b.files.lookup(k) ?? "<no such file>") {
+                wrong.push("${b.id}: the file $k differs")
+            }
+        }
+        if a.id != b.id || a.corpus != b.corpus || a.load != b.load || a.path != b.path || a.json != b.json || a.rule != b.rule || a.err != b.err || !same_files {
+            wrong.push("${b.id}: ours is ${a.id} ${a.corpus} ${a.load} ${a.path} ${a.json} ${a.rule} ${looprail.gostd.quote(a.err)}, Go's ${b.id} ${b.corpus} ${b.load} ${b.path} ${b.json} ${b.rule} ${looprail.gostd.quote(b.err)}")
+        }
+        if a.text != b.text {
+            wrong.push("${b.id}: the text differs:\n${looprail.gostd.quote(a.text)}\nGo's:\n${looprail.gostd.quote(b.text)}")
+        }
+    }
+    wrong
+}
+
+// The cases this package gives internal/spec's differential test are Go's,
+// text for text: Go's TestSpecDumpInputs, held against what it writes.
+@timeout(secs: 900)
+test "the spec dump's inputs are Go's" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("specdoc-dump")?
+        defer tmp.close()?
+        let wrong = dump_inputs_wrong("specdoc", spec_dump_inputs(), go_dump_inputs(tmp.path(), "specdoc")?)
+        for w in dump_inputs_wrong("lrp", lrp_dump_inputs()?, go_dump_inputs(tmp.path(), "lrp")?) {
+            wrong.push(w.clone())
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        assert spec_dump_inputs().len() == examples().len()
+    }
+}

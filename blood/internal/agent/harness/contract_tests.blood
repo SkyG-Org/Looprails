@@ -1,0 +1,450 @@
+namespace looprail.agent.harness
+
+// The contract tests run each built-in harness that is on PATH, as Go's
+// do: one that is not passes with nothing checked, as Go's skip, unless
+// LOOPRAIL_HARNESS_TESTS=1, which fails it.
+
+/// How long a handshake may take, and one that speaks no ACP; pi's own.
+const CONTRACT_WAIT: u64 = 30_000_000_000
+const PI_WAIT: u64 = 120_000_000_000
+const BROKEN_WAIT: u64 = 5_000_000_000
+
+/// The built-in argv of provider, .None when its binary is not on PATH.
+fn recipe_command(provider: str) -> Option<Vec<str>> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    for r in recipes() {
+        if r.provider == provider {
+            if looprail.agent.acptest.look_path(r.command[0]).is_none() {
+                if (std.sys.Env.var("LOOPRAIL_HARNESS_TESTS") ?? "") == "1" {
+                    std.r#test.fail_msg("${r.command[0]} is not on PATH, and LOOPRAIL_HARNESS_TESTS=1")
+                }
+                skip("${r.command[0]} is not on PATH")
+                return .None
+            }
+            return .Some(r.command.clone())
+        }
+    }
+    std.r#test.fail_msg("no built-in recipe for $provider")
+    .None
+}
+
+/// Starts command as Start does for a step, in a temporary folder with an
+/// empty home, and gives the session or the error that stopped it.
+fn handshake(root: str, command: Vec<str>, wait: u64, mut h: Rec) -> Result<Session, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let spec = Spec { command: command.clone(), cwd: scratch(root, "cwd"), env: .Some(looprail.agent.acptest.isolated_env(scratch(root, "home"))), stderr: std.path.join(scratch(root, "log"), "stderr") }
+    let got = try start(spec, background().timeout(wait), mut h)
+    match move got {
+        .Ok(s) => .Ok(s),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Whether err is how a harness with no login or no provider refuses
+/// session/new: ACP's auth_required, or goose's internal error for a
+/// missing GOOSE_PROVIDER, which names it in its data.
+fn not_logged_in(err: Error) -> bool {
+    match err.rpc() {
+        .Some(r) => r.code == looprail.agent.acp.AUTH_REQUIRED || (r.code == looprail.agent.acp.INTERNAL_ERROR && r.text().contains("Configuration value not found")),
+        .None => false,
+    }
+}
+
+/// Runs the built-in recipe of provider and gives what is wrong with the
+/// part of ACP every step needs: initialize agrees on the protocol version
+/// and session/new returns a session id, or is refused the way
+/// not_logged_in knows.
+fn check_contract(root: str, provider: str, wait: u64) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let command = match recipe_command(provider) {
+        .Some(c) => c,
+        .None => return "",
+    }
+    let h = Rec {}
+    let got = handshake(root, command, wait, mut h)
+    match move got {
+        .Ok(s) => {
+            let protocol = s.protocol
+            let id = s.id()
+            close_claude(s)
+            if protocol != looprail.agent.acp.PROTOCOL_VERSION {
+                return "$provider agreed to ACP version $protocol"
+            }
+            if id.is_empty() {
+                return "$provider returned no session id"
+            }
+            ""
+        },
+        .Err(e) => {
+            if e.start() is .Some(se) && se.stage == "session/new" && not_logged_in(se.inner) {
+                if se.protocol != looprail.agent.acp.PROTOCOL_VERSION {
+                    return "$provider agreed to ACP version ${se.protocol}"
+                }
+                return ""
+            }
+            "$provider did not start: ${e.text()}"
+        },
+    }
+}
+
+fn contract_claude(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let command = match recipe_command("claude") {
+        .Some(c) => c,
+        .None => return "",
+    }
+    let h = Rec {}
+    let work = ""
+    let started = start_claude(root, Spec { read_only: true, command }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let protocol = s.protocol
+    let id = s.id()
+    let (turn, err) = s.prompt(background().timeout(CONTRACT_WAIT), mut h, "Answer with {} and nothing else.")
+    close_claude(s)
+    let _ = looprail.agent.acptest.sent(api)
+    if protocol != looprail.agent.acp.PROTOCOL_VERSION {
+        return "claude-agent-acp agreed to ACP version $protocol"
+    }
+    if id.is_empty() {
+        return "claude-agent-acp returned no session id"
+    }
+    if err is .Some(e) {
+        return e.text()
+    }
+    if looprail.gostd.trim_space(turn.text) != "{}" {
+        return "last message ${turn.text}"
+    }
+    ""
+}
+
+@timeout(secs: 600)
+test "ACP contract claude" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: "{}" })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = contract_claude(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+@timeout(secs: 600)
+test "ACP contract codex" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_contract(root, "codex", CONTRACT_WAIT) == ""
+    }
+}
+
+@timeout(secs: 600)
+test "ACP contract grok" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_contract(root, "grok", CONTRACT_WAIT) == ""
+    }
+}
+
+@timeout(secs: 600)
+test "ACP contract goose" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_contract(root, "goose", CONTRACT_WAIT) == ""
+    }
+}
+
+@timeout(secs: 600)
+test "ACP contract pi" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_contract(root, "pi", PI_WAIT) == ""
+    }
+}
+
+/// grok without "agent stdio" speaks no ACP: the handshake must fail
+/// instead of hanging.
+@timeout(secs: 600)
+test "ACP contract fails on a broken command" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        let command = match recipe_command("grok") {
+            .Some(c) => c,
+            .None => return,
+        }
+        let began = std.sys.Clock.now()
+        let h = Rec {}
+        let got = handshake(root, [command[0].clone()], BROKEN_WAIT, mut h)
+        let failure = match move got {
+            .Ok(s) => {
+                s.close()
+                "grok with no agent stdio opened a session"
+            },
+            .Err(e) => match e.start() {
+                .Some(se) => if se.stage != "initialize" { "grok with no agent stdio failed past initialize: ${e.text()}" } else if se.protocol != 0 { "grok agreed to ACP version ${se.protocol}" } else { "" },
+                .None => "grok with no agent stdio failed past initialize: ${e.text()}",
+            },
+        }
+        assert failure == ""
+        assert std.sys.Clock.now() - began <= BROKEN_WAIT + CLOSE_WAIT + KILL_WAIT
+    }
+}
+
+@timeout(secs: 600)
+test "not logged in" {
+    let failures: Vec<str> = []
+    let goose = looprail.agent.acp.internal_error(.Some(.Str { value: "Failed to resolve provider: Configuration value not found: GOOSE_PROVIDER" }))
+    let cases: Vec<(str, Error, bool)> = [
+        ("auth_required", .Wrap { prefix: "session/new", inner: .Rpc { error: looprail.agent.acp.auth_required() } }, true),
+        ("goose with no provider", .Wrap { prefix: "session/new", inner: .Rpc { error: goose } }, true),
+        ("another internal error", .Wrap { prefix: "session/new", inner: .Rpc { error: looprail.agent.acp.internal_error(.Some(.Str { value: "usage limit reached" })) } }, false),
+        ("another request error", .Wrap { prefix: "session/new", inner: .Rpc { error: looprail.agent.acp.invalid_params(.None) } }, false),
+        ("no request error", .Text { text: "session/new: the harness exited" }, false),
+    ]
+    for c in cases {
+        if not_logged_in(c.1) != c.2 {
+            failures.push("${c.0}: not_logged_in(${c.1.text()}) is not ${c.2}")
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+/// Go sets the process's variables with t.Setenv; isolated_env_of takes
+/// the environment it filters.
+@timeout(secs: 600)
+test "isolated env hides the developers home" {
+    let environ: Vec<str> = ["HOME=/home/dev", "XDG_DATA_HOME=/home/dev/.local/share", "ANTHROPIC_API_KEY=sk-ant", "GOOSE_PROVIDER=anthropic", "PI_CODING_AGENT_DIR=/home/dev/.pi",
+        "COMMAND_CODE_API_KEY=user_dev", "COMMANDCODE_API_KEY=user_dev", "COMMANDCODE_MODELS_URL=https://api.commandcode.ai/models", "OPENROUTER_API_KEY=sk-or",
+        "HF_TOKEN=hf_dev", "AWS_ACCESS_KEY_ID=AKIA", "PATH=/usr/bin:/bin"]
+    let home = "/tmp/empty-home"
+    let env = looprail.agent.acptest.isolated_env_of(environ, home)
+    let wants: Vec<(str, str)> = [("HOME", home), ("XDG_CONFIG_HOME", "/tmp/empty-home/.config"), ("PATH", "/usr/bin:/bin"), ("COMMANDCODE_MODELS_URL", looprail.agent.acptest.CLOSED_CATALOG)]
+    for w in wants {
+        let got: Vec<str> = []
+        for kv in env {
+            if kv.starts_with("${w.0}=") {
+                got.push(kv[w.0.len() + 1..].clone())
+            }
+        }
+        if got != [w.1.clone()] {
+            std.r#test.fail_msg("${w.0} is ${std.text.join(got, ", ")}, want ${w.1}")
+        }
+    }
+    for k in ["XDG_DATA_HOME", "ANTHROPIC_API_KEY", "GOOSE_PROVIDER", "PI_CODING_AGENT_DIR", "COMMAND_CODE_API_KEY", "COMMANDCODE_API_KEY", "OPENROUTER_API_KEY", "HF_TOKEN", "AWS_ACCESS_KEY_ID"] {
+        for kv in env {
+            assert !kv.starts_with("$k=")
+        }
+    }
+}
+
+/// What a harness's sign-in does, as looprail's sign-in relies on it: the
+/// types of the methods it advertises to a client that runs terminal
+/// sign-ins, whether session/new refuses it with auth_required when it is
+/// not signed in, and, for its agent method, whether a browser stand-in
+/// first on PATH catches the link it opens and whether that link comes
+/// back to a loopback address.
+struct AuthContract {
+    methods: Vec<str>
+    agent: str = ""
+    refuses_new: bool = false
+    link: bool = false
+    loopback: bool = false
+    returns_at_once: bool = false
+}
+
+fn auth_contract(provider: str) -> AuthContract {
+    if provider == "claude" { return AuthContract { methods: [AUTH_TERMINAL, AUTH_TERMINAL] } }
+    if provider == "codex" { return AuthContract { methods: [AUTH_AGENT, AUTH_AGENT], agent: "chat-gpt", refuses_new: true, link: true, loopback: true } }
+    if provider == "grok" { return AuthContract { methods: [AUTH_AGENT], agent: "grok.com", refuses_new: true, link: true } }
+    if provider == "goose" { return AuthContract { methods: [AUTH_AGENT], agent: "goose-provider", returns_at_once: true } }
+    AuthContract { methods: [AUTH_TERMINAL], refuses_new: true }
+}
+
+/// A folder of commands that stand in for a browser, and the file each
+/// appends its arguments to.
+fn browser_stand_in(root: str) -> (str, str) needs { std.sys.Host, std.os.Libc } {
+    let dir = scratch(root, "shim")
+    let log = std.path.join(dir, "links")
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> '$log'\n"
+    for name in ["xdg-open", "open", "gio", "sensible-browser", "x-www-browser", "www-browser"] {
+        let path = std.path.join(dir, name)
+        let opened = try std.os.Libc.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 448u32)
+        if opened is .Ok(raw) {
+            let _ = (try std.os.write_raw_all(raw, std.bytes.of_str(script).view_of())).is_ok()
+            std.os.close_quiet(std.os.from_raw(raw))
+        }
+    }
+    (dir, log)
+}
+
+/// The first http or https link of text, as Go's https?://\S+ finds it.
+fn any_link(text: str) -> str {
+    let at = try text.find("http")
+    let i = match at {
+        .Ok(x) => x,
+        .Err(_) => return "",
+    }
+    let rest: str = text[i..].clone()
+    if !rest.starts_with("http://") && !rest.starts_with("https://") {
+        return any_link(text[i + 4..].clone())
+    }
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != ' ' && rest.byte(end) != '\n' && rest.byte(end) != '\t' && rest.byte(end) != '\r' {
+        end += 1
+    }
+    rest[0..end].clone()
+}
+
+/// The value of a query parameter of link, decoded.
+fn query_param(link: str, name: str) -> str {
+    let q = try link.find("?")
+    let start = match q {
+        .Ok(i) => i + 1,
+        .Err(_) => return "",
+    }
+    let tail: str = link[start..].clone()
+    for pair in tail.split("&") {
+        if pair.starts_with("$name=") {
+            return url_decode(pair[name.len() + 1..].clone())
+        }
+    }
+    ""
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None }
+}
+
+/// s with its %XX escapes and pluses decoded, as Go's url.Query does.
+fn url_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '%' && i + 2 < s.len() {
+            if hex_digit(s.byte(i + 1)) is .Some(hi) && hex_digit(s.byte(i + 2)) is .Some(lo) {
+                out.push_byte(hi * 16 + lo)
+                i += 3
+                continue
+            }
+        }
+        out.push_byte(if b == '+' { ' ' } else { b })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The host of a URL, without its port.
+fn host_of(url: str) -> str {
+    let at = try url.find("://")
+    let rest = match at {
+        .Ok(i) => url[i + 3..].clone(),
+        .Err(_) => return "",
+    }
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != ':' && rest.byte(end) != '?' {
+        end += 1
+    }
+    rest[0..end].clone()
+}
+
+fn check_auth(root: str, provider: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let want = auth_contract(provider)
+    let command = match recipe_command(provider) {
+        .Some(c) => c,
+        .None => return "",
+    }
+    let wait = if provider == "pi" { PI_WAIT } else { CONTRACT_WAIT }
+    let (shim, log) = browser_stand_in(root)
+    let over: Map<str, str> = Map.new()
+    over.insert("PATH", "$shim:${std.sys.Env.var("PATH") ?? ""}")
+    over.insert("BROWSER", std.path.join(shim, "xdg-open"))
+    let env = merge_env(looprail.agent.acptest.isolated_env(scratch(root, "home")), over)
+    let ctx = background().timeout(wait)
+    let h = Rec {}
+    let got = try start(Spec { command, cwd: scratch(root, "cwd"), env: .Some(env), stderr: std.path.join(scratch(root, "log"), "stderr"), auth_only: true }, ctx, mut h)
+    let s = match move got {
+        .Ok(x) => x,
+        .Err(e) => return "$provider did not start to sign in: ${e.text()}",
+    }
+    let types: Vec<str> = []
+    let agent: Option<str> = .None
+    for m in s.auth_methods {
+        types.push(m.r#type.clone())
+        if m.r#type == AUTH_AGENT && m.id == want.agent && agent.is_none() {
+            agent = .Some(m.id.clone())
+        }
+    }
+    let refused = (s.check_session(ctx, mut h) ?? Error.Text { text: "" }).is_auth_required()
+    let returned = false
+    let link = ""
+    if agent is .Some(id) {
+        let actx = ctx.timeout(10_000_000_000)
+        let _ = s.authenticate(actx, mut h, id)
+        returned = std.sys.Clock.now() < actx.deadline
+        // Only what the stand-in was given counts.
+        link = any_link(std.sys.Fs.read_text(log) ?? "")
+    }
+    s.kill()
+    let host = host_of(query_param(link, "redirect_uri"))
+    let loopback = host == "127.0.0.1" || host == "localhost"
+    if types != want.methods {
+        return "$provider advertises methods of types ${std.text.join(types, ", ")}"
+    }
+    if refused != want.refuses_new {
+        return "$provider: session/new refused with auth_required $refused"
+    }
+    if want.returns_at_once && !returned {
+        return "$provider: authenticate did not return in time"
+    }
+    if want.loopback && !loopback {
+        return "$provider: the link $link comes back to no loopback address"
+    }
+    if want.link && link.is_empty() {
+        return "$provider: the browser stand-in caught no link"
+    }
+    if !want.link && !link.is_empty() {
+        return "$provider: the browser stand-in caught the link $link, want none"
+    }
+    ""
+}
+
+/// Starts each built-in harness to sign in, with an empty home, and checks
+/// what its sign-in does against auth_contract.
+@timeout(secs: 600)
+test "ACP contract auth" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        for provider in providers() {
+            let got = check_auth(root, provider)
+            if !got.is_empty() {
+                std.r#test.fail_msg(got)
+            }
+        }
+    }
+}

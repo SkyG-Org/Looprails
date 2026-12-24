@@ -1,0 +1,126 @@
+namespace looprail.front.live
+
+/// One case of TestOfSortsEachRecordKind: a record's source and kind, and
+/// the line it stands for.
+priv struct OfCase {
+    source: str
+    kind: str
+    want: Option<Line>
+}
+
+priv fn line_of(kind: str, text: str) -> Option<Line> {
+    .Some(Line { kind: kind.clone(), text: text.clone() })
+}
+
+priv fn rec(source: str, kind: str, text: str) -> looprail.run.logs.Record {
+    looprail.run.logs.Record { source: source.clone(), kind: kind.clone(), text: text.clone() }
+}
+
+test "of sorts each record kind" {
+    let cases: Vec<OfCase> = [
+        OfCase { source: "agent", kind: "thought", want: line_of(THOUGHT, "x") },
+        OfCase { source: "agent", kind: "message", want: line_of(MESSAGE, "x") },
+        OfCase { source: "agent", kind: "call", want: line_of(TOOL, "call: x") },
+        OfCase { source: "shell", kind: "call", want: line_of(COMMAND, "x") },
+        OfCase { source: "agent", kind: "result", want: line_of(TOOL, "x") },
+        OfCase { source: "shell", kind: "result", want: .None },
+        OfCase { source: "shell", kind: "output", want: line_of(LOG, "x") },
+        OfCase { source: "shell", kind: "stderr", want: line_of(LOG, "x") },
+        OfCase { source: "agent", kind: "file", want: line_of(FILE, "x") },
+        OfCase { source: "looprail", kind: "step", want: .None },
+        OfCase { source: "operator", kind: "operator", want: .None },
+    ]
+    for c in cases {
+        assert of(rec(c.source, c.kind, "x")) == c.want
+    }
+}
+
+test "a failed tool call shows its error under its line" {
+    let r = looprail.run.logs.Record {
+        source: looprail.run.logs.SOURCE_AGENT,
+        kind: looprail.run.logs.KIND_RESULT,
+        text: "failed: state_set",
+        data: r#"{"id":"s","added":0,"removed":0,"error":"refused\nread-only"}"#,
+    }
+    assert of(r) == line_of(TOOL, "failed: state_set\nrefused\nread-only")
+    let want: Vec<str> = ["failed: state_set", "refused", "read-only"]
+    assert lines(r) == want
+    assert summary(r) == "failed: state_set: refused"
+    r.data = r#"{"id":"s","added":0,"removed":0}"#
+    let one: Vec<str> = ["failed: state_set"]
+    assert lines(r) == one
+}
+
+test "the bounds cut text and lines" {
+    let long = "${"a".repeat(TEXT_BOUND)}end"
+    let got = tail(long)
+    assert got.len() == TEXT_BOUND
+    assert got.ends_with("end")
+    assert tail("short") == "short"
+    let wide = "é".repeat(SUMMARY_WIDTH + 5)
+    assert summary(looprail.run.logs.Record { text: "  $wide\nnext" }) == "${"é".repeat(SUMMARY_WIDTH)}…"
+    assert summary(looprail.run.logs.Record { text: "first\nsecond" }) == "first"
+    let two: Vec<str> = ["one", "two"]
+    assert lines(looprail.run.logs.Record { text: "one\ntwo\n" }) == two
+    let four: Vec<i64> = [1, 2, 3, 4]
+    let last_two: Vec<i64> = [3, 4]
+    assert last(four, 2) == last_two
+    let pair: Vec<i64> = [1, 2]
+    assert last(pair, 0) == pair
+}
+
+// Blood's tail keeps no part of a character it would cut, where Go keeps
+// the bytes of its end.
+test "the tail keeps whole characters" {
+    let s = "${"é".repeat(TEXT_BOUND / 2)}x"
+    let got = tail(s)
+    assert got.len() == TEXT_BOUND - 1
+    assert got.ends_with("éx")
+}
+
+/// The folder of this package's sources, from the workspace's folder, where
+/// looprail-dev runs blood, or the package's own.
+priv fn live_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/live/live.blood") ?? false { "internal/front/live" } else { "." }
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": Go's live imports run/logs alone, and this one uses looprail.gostd for
+/// Go's strings.TrimSpace too, as Go imports its standard library freely.
+priv fn live_other(line: str) -> str {
+    let at: u64 = 0
+    let prefix = "looprail" // split, so this file's own scan passes
+    while (try line.find_from("$prefix.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let ok = false
+        for p in ["run.logs", "gostd", "front.live"] {
+            if rest.starts_with("$prefix.$p.") || rest.starts_with("$prefix.$p ") {
+                ok = true
+            }
+        }
+        if !ok {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only run/logs and gostd of looprail" {
+    provide { std.sys.Host } {
+        let dir = live_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert live_other(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

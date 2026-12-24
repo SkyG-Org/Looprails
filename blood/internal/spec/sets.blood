@@ -1,0 +1,786 @@
+namespace looprail.spec
+
+// Go's sets.go: what --set and --set-file change, on the agent steps of a
+// file and of the looprails it runs, and on their named agents and decision
+// models.
+//
+// Where Blood differs from Go:
+//
+// - Go's Sets is a map type, and Blood's a struct that holds the map.
+// - A command given as a JSON array is read with std.json, from its [ to the
+//   ] that closes it. Go reads it with encoding/json's Decoder, so the reason
+//   after "command is not a JSON array of strings: " is std.json's, or ours,
+//   where Go's names Go's types. The commands each takes and refuses are the
+//   same.
+// - A --set-file is read with std.json, so "not JSON, at byte <n>" counts
+//   the bytes as std.json does, and a JSON file nested more than 128 deep is
+//   not JSON, where Go's is no object of lists. Both refuse it.
+// - parse_set and parse_agent_set walk the text with an index, and gather
+//   config in place, so a --set of many keys parses in linear time. Go's
+//   strings.Cut takes the rest of the text for each key, and its mergeEnv
+//   copies the options for each, which grows with the square of their number.
+// - InheritedNames holds copies of the named agents and decision models a
+//   parent passes, where Go shares the parent's own. apply_sets and
+//   pin_agent therefore change each copy, through every looprail the file
+//   runs, as Go's change reaches them through the pointer.
+
+/// The --set step that stands for every agent and agent-gate step, Go's
+/// AllSteps.
+pub const ALL_STEPS: str = "*"
+
+/// Starts a --set that names a named agent, as @coder, Go's AgentPrefix.
+pub const AGENT_PREFIX: str = "@"
+
+/// What one --set changes: on an agent step, its idle_limit and variables of
+/// its env, and on a named agent, @<agent>, its command, model, provider,
+/// llm, the index of the llm row to pin, and config, options of the session.
+/// A field left .None is as the file has it, and env replaces only the
+/// variables it names in the step's env.
+@derive(Eq)
+pub struct AgentSet {
+    pub command: Option<Vec<str>> = .None
+    pub model: Option<str> = .None
+    pub idle_limit: Option<str> = .None
+    pub env: Option<Map<str, str>> = .None
+    pub provider: Option<str> = .None
+    pub llm: Option<i64> = .None
+    pub config: Option<Map<str, str>> = .None
+}
+
+/// a with the keys b sets replacing a's, Go's over. env and config replace
+/// only the keys b names.
+pub fn AgentSet.over(a: AgentSet, b: AgentSet) -> AgentSet {
+    let out = a.clone()
+    if b.command is .Some(c) {
+        out.command = .Some(c.clone())
+    }
+    if b.model is .Some(m) {
+        out.model = .Some(m.clone())
+    }
+    if b.idle_limit is .Some(l) {
+        out.idle_limit = .Some(l.clone())
+    }
+    if b.env is .Some(e) {
+        out.env = .Some(merge_env(a.env, e))
+    }
+    if b.provider is .Some(p) {
+        out.provider = .Some(p.clone())
+    }
+    if b.llm is .Some(n) {
+        out.llm = .Some(n)
+    }
+    if b.config is .Some(c) {
+        out.config = .Some(merge_env(a.config, c))
+    }
+    out
+}
+
+/// Tells whether the set changes nothing.
+pub fn AgentSet.empty(a: AgentSet) -> bool {
+    a.command.is_none() && a.model.is_none() && a.idle_limit.is_none() && a.env.is_none() &&
+        a.provider.is_none() && a.llm.is_none() && a.config.is_none()
+}
+
+/// A new map with over's variables replacing env's, Go's mergeEnv.
+pub fn merge_env(env: Option<Map<str, str>>, over: Map<str, str>) -> Map<str, str> {
+    let out = env.clone() ?? Map.new<str, str>()
+    for k in over.keys_view() {
+        if over.get_view(k) is .Some(v) {
+            out.insert(k.clone(), v.to_owned())
+        }
+    }
+    out
+}
+
+/// The --sets of a run, Go's Sets: what each changes, by the step it names,
+/// as doctor and the --std events name it (code, or run/fix for a step of a
+/// looprail step's looprail), or ALL_STEPS, or @<agent>.
+@derive(Eq)
+pub struct Sets {
+    pub items: Map<str, AgentSet> = Map.new()
+}
+
+/// Records one --set, Go's Add. A key set again for the same step wins.
+pub fn Sets.add(mut s: Sets, step: str, a: AgentSet) {
+    let had = s.items.get_cloned(step) ?? AgentSet {}
+    s.items.insert(step.clone(), had.over(a))
+}
+
+/// What the sets change on step, nothing when they name it not.
+pub fn Sets.of(s: Sets, step: str) -> AgentSet {
+    s.items.get_cloned(step) ?? AgentSet {}
+}
+
+/// The sets of named agents, @<agent>, alone, Go's Agents. They hold no env
+/// value, which only a step's set takes.
+pub fn Sets.agents(s: Sets) -> Sets {
+    let out = Sets {}
+    for name in s.items.keys_view() {
+        if name.starts_with(AGENT_PREFIX) {
+            out.items.insert(name.clone(), s.of(name))
+        }
+    }
+    out
+}
+
+/// Why a --set, a --set-file or the change they make does not hold, in Go's
+/// text.
+pub struct SetError {
+    pub text: str
+}
+
+/// The index of the first byte b of text at or after from, or .None. The
+/// parsers below walk a --set with an index, where Go's strings.Cut takes
+/// the rest of it each time, so a text of many keys parses in linear time.
+priv fn set_find(text: str, from: u64, b: u8) -> Option<u64> {
+    let i = from
+    while i < text.len() {
+        if text.byte(i) == b {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The bytes of text from a to b, which are no byte inside a character.
+priv fn set_part(text: str, a: u64, b: u64) -> str {
+    let part: view str = text[a..b]
+    part.to_owned()
+}
+
+/// s after prefix, and whether it starts with it, Go's strings.CutPrefix.
+priv fn set_cut_prefix(s: str, prefix: str) -> (str, bool) {
+    if !s.starts_with(prefix) {
+        return (s.clone(), false)
+    }
+    let after: view str = s[prefix.len()..]
+    (after.to_owned(), true)
+}
+
+/// The error of a --set of a step or of ALL_STEPS that sets a model or a
+/// command, Go's errModelCommand: they belong to a named agent.
+priv fn model_command_error(key: str) -> str {
+    "a step has no $key: the named agent it uses holds it; set it with --set @<agent>"
+}
+
+/// The error of any --set of the operator, which runs on a named agent, Go's
+/// errOperator.
+pub const OPERATOR_SET_ERROR: str = "the operator runs on a named agent; set its model, provider or command with --set @<agent>"
+
+/// Parses the settings of one --set of a step or of ALL_STEPS, Go's
+/// ParseSet: idle_limit=<limit>, or env.<NAME>=<value> after it. The limit is
+/// a duration such as 10m, or unlimited. An env value runs to the end of the
+/// text, commas included, and may be empty, so a --set names one variable;
+/// the names a step's env may not set are refused. A step has no model or
+/// command: they belong to a named agent, which --set @<agent> changes, and
+/// so does the operator's, which runs on one. An error shows the text only up
+/// to env., since what follows may be a secret.
+pub fn parse_set(step: str, text: str) -> AgentSet fails { SetError } {
+    let shown = text.clone()
+    let at_env = try text.find("env.")
+    if at_env is .Ok(i) {
+        let head: view str = text[..i]
+        shown = "${head.to_owned()}env.…"
+    }
+    let wrap = "--set $step $shown: "
+    if step == "" || step == AGENT_PREFIX {
+        fail SetError { text: "${wrap}name a step, '*' for every agent step, or @<agent> for a named agent" }
+    }
+    if step.starts_with(AGENT_PREFIX) {
+        let parsed = try parse_agent_set(text)
+        return match parsed {
+            .Ok(a) => a,
+            .Err(e) => fail SetError { text: "$wrap${e.text}" },
+        }
+    }
+    if step == OPERATOR_SET {
+        fail SetError { text: "$wrap$OPERATOR_SET_ERROR" }
+    }
+    let a = AgentSet {}
+    let pos: u64 = 0
+    let more = true
+    while more {
+        let .Some(eq) = set_find(text, pos, '=') else {
+            fail SetError { text: "${wrap}write it as idle_limit=<limit> or env.<NAME>=<value>" }
+        }
+        let key = set_part(text, pos, eq)
+        let (name, is_env) = set_cut_prefix(key, "env.")
+        if is_env {
+            let value = set_part(text, eq + 1, text.len())
+            let problem = set_env_problem(name, value)
+            if problem != "" {
+                // The value is left out, since it may be a secret.
+                fail SetError { text: "--set $step env.$name: $problem" }
+            }
+            let env = Map.new<str, str>()
+            env.insert(name, value)
+            a.env = .Some(env)
+            return a
+        }
+        if key == "idle_limit" {
+            if a.idle_limit.is_some() {
+                fail SetError { text: "${wrap}idle_limit is given twice" }
+            }
+            let comma = set_find(text, eq + 1, ',')
+            let stop = comma ?? text.len()
+            let limit = set_part(text, eq + 1, stop)
+            pos = stop + 1
+            more = comma.is_some()
+            let d: Option<i64> = try parse_idle_limit(limit)
+            if d.is_none() {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text(limit.clone())]
+                fail SetError { text: "$wrap${RULE_IDLE_LIMIT.msg(args)}" }
+            }
+            a.idle_limit = .Some(limit)
+        } else if key == "model" || key == "command" {
+            fail SetError { text: "$wrap${model_command_error(key)}" }
+        } else {
+            fail SetError { text: "$wrap${looprail.gostd.quote(key)} is not a key; use idle_limit or env.<NAME>" }
+        }
+    }
+    a
+}
+
+/// Parses a --set-file, Go's ParseSetFile: a JSON object of a step, '*',
+/// @<agent> or OPERATOR_SET, to a list of settings, each one --set's as
+/// parse_set takes them, applied in turn, the steps in the order of their
+/// names. It lets a caller pass an env value, such as a token, without
+/// putting it in the arguments, which other users can read. An error never
+/// shows the text, since it may hold a secret. A step written twice takes its
+/// last list, and a null list or setting is none, as Go's json.Unmarshal
+/// reads them.
+pub fn parse_set_file(data: [u8]) -> Sets fails { SetError } {
+    let shape = "write it as a JSON object of a step to a list of its settings, as {\"code\": [\"model=opus\", \"env.TOKEN=…\"]}"
+    let text = std.text.from_utf8_lossy(data)
+    let parsed = try std.json.Value.parse(text)
+    let value = match parsed {
+        .Ok(v) => v,
+        .Err(e) => fail SetError { text: "not JSON, at byte ${e.at}" },
+    }
+    let raw = Map.new<str, Vec<str>>()
+    match value {
+        .Null => {}
+        .Object { keys, values } => {
+            for j in 0..keys.len() {
+                let texts: Vec<str> = []
+                let item = values.get(j)
+                match item {
+                    .Null => {}
+                    .List(items) => {
+                        for k in 0..items.len() {
+                            match items.get(k) {
+                                .Str(s) => texts.push(s.clone()),
+                                .Null => texts.push(""),
+                                _ => fail SetError { text: shape },
+                            }
+                        }
+                    }
+                    _ => fail SetError { text: shape },
+                }
+                raw.insert(keys.get(j).clone(), texts)
+            }
+        }
+        _ => fail SetError { text: shape },
+    }
+    let sets = Sets {}
+    for step in sorted_keys(raw) {
+        for text in raw.get_cloned(step) ?? [] {
+            let a = parse_set(step, text)?
+            sets.add(step, a)
+        }
+    }
+    sets
+}
+
+/// Parses the settings of a --set @<agent>, Go's parseAgentSet:
+/// model=<model>,provider=<provider>,command=<command>,llm=<index> and
+/// config.<option>=<value>, any of them.
+priv fn parse_agent_set(text: str) -> AgentSet fails { SetError } {
+    let a = AgentSet {}
+    // The options of config.<option>, gathered in place and set at the end.
+    let config = Map.new<str, str>()
+    let has_config = false
+    let pos: u64 = 0
+    let more = true
+    while more {
+        let .Some(eq) = set_find(text, pos, '=') else {
+            fail SetError { text: "write it as model=<model>,provider=<provider>,command=<command>,llm=<index> or config.<option>=<value>, any of them" }
+        }
+        let key = set_part(text, pos, eq)
+        if key == "command" {
+            if a.command.is_some() {
+                fail SetError { text: "$key is given twice" }
+            }
+            let (cmd, next, comma) = parse_command(text, eq + 1)?
+            a.command = .Some(cmd)
+            pos = next
+            more = comma
+            continue
+        }
+        let comma = set_find(text, eq + 1, ',')
+        let stop = comma ?? text.len()
+        let v = set_part(text, eq + 1, stop)
+        pos = stop + 1
+        more = comma.is_some()
+        let (option, is_config) = set_cut_prefix(key, "config.")
+        if is_config {
+            if option == "" {
+                fail SetError { text: "name the option, as config.effort=high" }
+            }
+            if config.contains(option) {
+                fail SetError { text: "$key is given twice" }
+            }
+            config.insert(option, v)
+            has_config = true
+            continue
+        }
+        if key == "model" {
+            if a.model.is_some() {
+                fail SetError { text: "$key is given twice" }
+            }
+            a.model = .Some(v)
+        } else if key == "provider" {
+            if a.provider.is_some() {
+                fail SetError { text: "$key is given twice" }
+            }
+            a.provider = .Some(v)
+        } else if key == "llm" {
+            if a.llm.is_some() {
+                fail SetError { text: "$key is given twice" }
+            }
+            let .Some(n) = go_atoi(v) else {
+                fail SetError { text: "llm is ${looprail.gostd.quote(v)}; give the index of an llm row, from 0" }
+            }
+            if n < 0 {
+                fail SetError { text: "llm is ${looprail.gostd.quote(v)}; give the index of an llm row, from 0" }
+            }
+            a.llm = .Some(n)
+        } else {
+            fail SetError { text: "${looprail.gostd.quote(key)} is not a key of a named agent; use model, provider, command, llm or config.<option>" }
+        }
+    }
+    if has_config {
+        a.config = .Some(config)
+    }
+    a
+}
+
+/// s as Go's strconv.Atoi reads it: an optional sign and one or more decimal
+/// digits, within the range of an i64, or .None.
+priv fn go_atoi(s: str) -> Option<i64> {
+    let i: u64 = 0
+    let negative = false
+    if s.len() > 0 && (s.byte(0) == '+' || s.byte(0) == '-') {
+        negative = s.byte(0) == '-'
+        i = 1
+    }
+    if i >= s.len() {
+        return .None
+    }
+    // The value as a negative number, which reaches the i64's least.
+    let n: i64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let d = (b - '0').to_i64()
+        if n < (-9_223_372_036_854_775_807 - 1 + d) / 10 {
+            return .None
+        }
+        n = n * 10 - d
+        i += 1
+    }
+    if negative {
+        return .Some(n)
+    }
+    if n == -9_223_372_036_854_775_807 - 1 {
+        return .None
+    }
+    .Some(0 - n)
+}
+
+/// What is wrong with setting the variable name to value from --set, Go's
+/// setEnv, or "".
+priv fn set_env_problem(name: str, value: str) -> str {
+    if !env_name(name) {
+        return RULE_ENV_NAME.msg([])
+    }
+    if env_reserved(name) {
+        let args: Vec<looprail.spec.rules.Arg> = [
+            .Text(name.clone()), .Text("--set"), .Text(std.text.join(reserved_env(), ", ")), .Text(RESERVED_ENV_PREFIX),
+        ]
+        return RULE_ENV_RESERVED.msg(args)
+    }
+    if value.contains("\u{0}") {
+        return "the value ${RULE_ENV_NUL.msg([])}"
+    }
+    ""
+}
+
+/// Reads a command off text from the index from, up to the next comma, Go's
+/// parseCommand: the command, the index after the comma, and whether there
+/// was one. A command that starts with [ is a JSON array of strings, and any
+/// other is split at white space.
+priv fn parse_command(text: str, from: u64) -> (Vec<str>, u64, bool) fails { SetError } {
+    let cmd: Vec<str> = []
+    let next = text.len()
+    let more = false
+    if from < text.len() && text.byte(from) == '[' {
+        let .Some(end) = json_value_end(text, from) else {
+            fail SetError { text: "command is not a JSON array of strings: the array does not end" }
+        }
+        let parsed = try std.json.Value.parse(set_part(text, from, end))
+        let value = match parsed {
+            .Ok(v) => v,
+            .Err(e) => fail SetError { text: "command is not a JSON array of strings: it does not read as JSON at byte ${e.at}" },
+        }
+        let .List(items) = value else {
+            fail SetError { text: "command is not a JSON array of strings: it is no array" }
+        }
+        for k in 0..items.len() {
+            match items.get(k) {
+                .Str(s) => cmd.push(s.clone()),
+                // A null leaves its string empty, as Go's json.Unmarshal does.
+                .Null => cmd.push(""),
+                _ => fail SetError { text: "command is not a JSON array of strings: item $k is no string" },
+            }
+        }
+        if end < text.len() {
+            if text.byte(end) != ',' {
+                fail SetError { text: "command: a comma must follow the array" }
+            }
+            next = end + 1
+            more = true
+        }
+    } else {
+        let comma = set_find(text, from, ',')
+        let stop = comma ?? text.len()
+        cmd = looprail.gostd.fields(set_part(text, from, stop))
+        next = stop + 1
+        more = comma.is_some()
+    }
+    if cmd.is_empty() {
+        fail SetError { text: "command is empty" }
+    }
+    if cmd.contains("") {
+        fail SetError { text: "command holds an empty argument" }
+    }
+    (cmd, next, more)
+}
+
+/// The index just after the JSON value at the index from of text, an array or
+/// an object, where the bracket that opens it closes, passing over the
+/// brackets inside its strings; .None when it does not close.
+priv fn json_value_end(text: str, from: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let in_string = false
+    let i = from
+    while i < text.len() {
+        let b = text.byte(i)
+        if in_string {
+            if b == '\\' {
+                i += 1
+            } else if b == '"' {
+                in_string = false
+            }
+        } else if b == '"' {
+            in_string = true
+        } else if b == '[' || b == '{' {
+            depth += 1
+        } else if b == ']' || b == '}' {
+            if depth == 0 {
+                return .None
+            }
+            depth -= 1
+            if depth == 0 {
+                return .Some(i + 1)
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Changes the agents of the steps the sets name, Go's ApplySets: those of
+/// the file and of the looprails its looprail steps run. A step named in the
+/// sets wins over ALL_STEPS, key by key. An override still replaces a looprail
+/// step's agents for the items it matches, and the sets then apply over it,
+/// so a --set always has the last word. A step that does not exist, or is not
+/// an agent or agent-gate step, is an error, as is a model or a command for a
+/// step or ALL_STEPS, or any setting of OPERATOR_SET: they belong to a named
+/// agent. A @<name> that names a decision model takes only llm=<index>, which
+/// pins that llm row of it for the run; a decision model and a named agent
+/// never share a name. A failed apply_sets changes nothing.
+pub fn File.apply_sets(mut f: File, sets: Sets) fails { SetError } {
+    if sets.items.is_empty() {
+        return
+    }
+    let walked = f.walk_steps()
+    let last: Map<str, u64> = Map.new()
+    let agents: Vec<str> = []
+    for j in 0..walked.len() {
+        last.insert(walked[j].name.clone(), j)
+        if walked[j].agent {
+            agents.push(walked[j].name.clone())
+        }
+    }
+    let boxes = f.all_named_agents()
+    let models = f.all_decision_models()
+    let errs: Vec<str> = []
+    for name in sorted_keys(sets.items) {
+        let set = sets.of(name)
+        let (b, is_box) = set_cut_prefix(name, AGENT_PREFIX)
+        if is_box {
+            let found = models.get_cloned(b) ?? []
+            if !found.is_empty() {
+                errs.append_move(check_model_set(name, set, found))
+                continue
+            }
+            errs.append_move(check_agent_set(name, set, boxes.get_cloned(b) ?? [], boxes, models))
+            continue
+        }
+        if name == OPERATOR_SET {
+            errs.push("--set $name: $OPERATOR_SET_ERROR")
+            continue
+        }
+        if set.model.is_some() {
+            errs.push("--set $name: ${model_command_error("model")}")
+        }
+        if set.command.is_some() {
+            errs.push("--set $name: ${model_command_error("command")}")
+        }
+        if name == ALL_STEPS {
+            if agents.is_empty() {
+                errs.push("--set '*': the looprail has no agent or agent-gate step")
+            }
+            continue
+        }
+        let .Some(j) = last.get_cloned(name) else {
+            errs.push("--set $name: no step is named ${looprail.gostd.quote(name)}; the agent steps are ${std.text.join(agents, ", ")}")
+            continue
+        }
+        if !walked[j].agent {
+            let what = if walked[j].kind == KIND_LOOPRAIL {
+                "a looprail step; name its steps as $name/<step>"
+            } else {
+                "a ${walked[j].kind} step"
+            }
+            errs.push("--set $name: $name is $what; only agent and agent-gate steps take --set")
+        }
+    }
+    if !errs.is_empty() {
+        fail SetError { text: std.text.join(errs, "\n") }
+    }
+    f.set_names(sets)
+    let done: Set<str> = Set.new()
+    for name in agents {
+        if !done.insert(name.clone()) {
+            continue
+        }
+        let set = sets.of(ALL_STEPS).over(sets.of(name))
+        let .Some(j) = last.get_cloned(name) else { continue }
+        f.set_step(walked[j].path, set)
+    }
+}
+
+/// Those of sets that name a named agent or a decision model the file, or a
+/// looprail it runs, still defines, Go's Defined. A run's record keeps the
+/// @<agent> sets the run started with, and the looprail may have lost one of
+/// those since.
+pub fn File.defined(f: File, sets: Sets) -> Sets {
+    let boxes = f.all_named_agents()
+    let models = f.all_decision_models()
+    let out = Sets {}
+    for name in sets.items.keys_view() {
+        let (b, is_box) = set_cut_prefix(name, AGENT_PREFIX)
+        if !is_box || (!boxes.contains(b) && !models.contains(b)) {
+            continue
+        }
+        out.items.insert(name.clone(), sets.of(name))
+    }
+    out
+}
+
+/// What is wrong with the --set key of a named agent, Go's checkAgentSet:
+/// found holds every definition of the agent, boxes and models the named
+/// agents and decision models of the file and of the looprails it runs.
+priv fn check_agent_set(key: str, set: AgentSet, found: Vec<NamedAgent>, boxes: Map<str, Vec<NamedAgent>>, models: Map<str, Vec<DecisionModel>>) -> Vec<str> {
+    if found.is_empty() {
+        let names = if boxes.is_empty() { "the looprail has none" } else { "the named agents are ${std.text.join(sorted_keys(boxes), ", ")}" }
+        if !models.is_empty() {
+            names.push("; the decision models are ${std.text.join(sorted_keys(models), ", ")}")
+        }
+        let (bare, _) = set_cut_prefix(key, AGENT_PREFIX)
+        return ["--set $key: no named agent is named ${looprail.gostd.quote(bare)}; $names"]
+    }
+    if set.idle_limit.is_some() || set.env.is_some() {
+        return ["--set $key: a named agent takes model, provider, command, llm or config.<option>"]
+    }
+    let n = found[0].llm.len().to_i64()
+    if set.llm is .Some(row) && row >= n {
+        return ["--set $key: llm=$row, but the agent has $n llm rows, from 0 to ${n - 1}"]
+    }
+    []
+}
+
+/// What is wrong with the --set key of a decision model, Go's
+/// checkModelSet: it takes only llm=<index>, the row it pins for the run.
+priv fn check_model_set(key: str, set: AgentSet, found: Vec<DecisionModel>) -> Vec<str> {
+    let only = set.command.is_none() && set.model.is_none() && set.provider.is_none() && set.config.is_none() && set.idle_limit.is_none() && set.env.is_none()
+    let .Some(row) = set.llm else { return ["--set $key: a decision model takes only llm=<index>, the llm row to pin"] }
+    if !only {
+        return ["--set $key: a decision model takes only llm=<index>, the llm row to pin"]
+    }
+    let n = found[0].llm.len().to_i64()
+    if row >= n {
+        return ["--set $key: llm=$row, but the decision model has $n llm rows, from 0 to ${n - 1}"]
+    }
+    []
+}
+
+/// The decision models the file and the looprails it runs define, by name,
+/// Go's allDecisionModels: a looprail it runs may define one again, the same,
+/// and each definition is listed, the file's first.
+pub fn File.all_decision_models(f: File) -> Map<str, Vec<DecisionModel>> {
+    let out: Map<str, Vec<DecisionModel>> = Map.new()
+    f.add_decision_models(mut out)
+    out
+}
+
+priv fn File.add_decision_models(f: File, mut out: Map<str, Vec<DecisionModel>>) {
+    for name in f.decision_models.keys_view() {
+        let list = out.get_cloned(name) ?? []
+        list.push(f.decision_models.get_cloned(name) ?? DecisionModel {})
+        out.insert(name.clone(), list)
+    }
+    for s in f.steps {
+        if s.child is .Some(c) {
+            c.view().add_decision_models(mut out)
+        }
+    }
+}
+
+/// The named agents of the file and of the looprails it runs, by name, Go's
+/// allNamedAgents: a looprail it runs may define one again, the same, and
+/// each definition is listed, the file's first.
+pub fn File.all_named_agents(f: File) -> Map<str, Vec<NamedAgent>> {
+    let out: Map<str, Vec<NamedAgent>> = Map.new()
+    f.add_named_agents(mut out)
+    out
+}
+
+priv fn File.add_named_agents(f: File, mut out: Map<str, Vec<NamedAgent>>) {
+    for name in f.named_agents.keys_view() {
+        let list = out.get_cloned(name) ?? []
+        list.push(f.named_agents.get_cloned(name) ?? NamedAgent {})
+        out.insert(name.clone(), list)
+    }
+    for s in f.steps {
+        if s.child is .Some(c) {
+            c.view().add_named_agents(mut out)
+        }
+    }
+}
+
+/// A step of the file or of a looprail it runs, as walk_steps finds it: its
+/// name, a looprail step's own as <step>/<its step>, its kind, whether it is
+/// an agent or agent-gate step, and the index of each step on the way to it.
+pub struct WalkedStep {
+    pub name: str = ""
+    pub kind: str = ""
+    pub agent: bool = false
+    pub path: Vec<u64> = []
+}
+
+/// Each step of the file and of the looprails its looprail steps run, Go's
+/// walk: in file order, each looprail step before the steps of its looprail.
+pub fn File.walk_steps(f: File) -> Vec<WalkedStep> {
+    let out: Vec<WalkedStep> = []
+    let path: Vec<u64> = []
+    f.walk_into("", mut path, mut out)
+    out
+}
+
+priv fn File.walk_into(f: File, prefix: str, mut path: Vec<u64>, mut out: Vec<WalkedStep>) {
+    for i in 0..f.steps.len() {
+        let s = f.steps[i]
+        path.push(i)
+        out.push(WalkedStep { name: "$prefix${s.name}", kind: s.kind.clone(), agent: is_agent(s), path: path.clone() })
+        if s.child is .Some(c) {
+            c.view().walk_into("$prefix${s.name}/", mut path, mut out)
+        }
+        path.truncate(path.len() - 1)
+    }
+}
+
+/// Sets the env and idle_limit set changes on the step at path, as
+/// walk_steps gives it.
+priv fn File.set_step(mut f: File, path: [u64], set: AgentSet) {
+    if path.is_empty() {
+        return
+    }
+    let i = path[0]
+    if path.len() == 1 {
+        if set.env is .Some(e) {
+            f.steps[i].env = .Some(merge_env(f.steps[i].env, e))
+        }
+        if set.idle_limit is .Some(l) {
+            f.steps[i].idle_limit = l.clone()
+        }
+        return
+    }
+    let taken = std.mem.take(mut f.steps[i].child)
+    if move taken is .Some(b) {
+        let child = std.Box.take(mut b)
+        child.set_step(path[1..], set)
+        f.steps[i].child = .Some(std.Box.new(move child))
+    }
+}
+
+/// Gives each named agent that sets names as @<agent> its set, and each
+/// decision model its pin, in the file and in every looprail it runs, the
+/// copies a looprail inherits too.
+priv fn File.set_names(mut f: File, sets: Sets) {
+    for name in sorted_keys(f.named_agents) {
+        if sets.items.get_cloned("$AGENT_PREFIX$name") is .Some(set) {
+            if f.named_agents.get_cloned(name) is .Some(a) {
+                a.set = .Some(set)
+                f.named_agents.insert(name.clone(), a)
+            }
+        }
+    }
+    for name in sorted_keys(f.inherited.agents) {
+        if sets.items.get_cloned("$AGENT_PREFIX$name") is .Some(set) {
+            if f.inherited.agents.get_cloned(name) is .Some(a) {
+                a.set = .Some(set)
+                f.inherited.agents.insert(name.clone(), a)
+            }
+        }
+    }
+    for name in sorted_keys(f.decision_models) {
+        if sets.items.get_view("$AGENT_PREFIX$name") is .Some(set) {
+            if f.decision_models.get_cloned(name) is .Some(m) {
+                m.pin = set.to_owned().llm
+                f.decision_models.insert(name.clone(), m)
+            }
+        }
+    }
+    for name in sorted_keys(f.inherited.models) {
+        if sets.items.get_view("$AGENT_PREFIX$name") is .Some(set) {
+            if f.inherited.models.get_cloned(name) is .Some(m) {
+                m.pin = set.to_owned().llm
+                f.inherited.models.insert(name.clone(), m)
+            }
+        }
+    }
+    for s in mut f.steps {
+        let taken = std.mem.take(mut s.child)
+        if move taken is .Some(b) {
+            let child = std.Box.take(mut b)
+            child.set_names(sets)
+            s.child = .Some(std.Box.new(move child))
+        }
+    }
+}

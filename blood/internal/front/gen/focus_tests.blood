@@ -1,0 +1,129 @@
+namespace looprail.front.gen
+
+// Each of the six shapes is kept as written, at any depth of nested
+// looprails.
+test "each shape is kept" {
+    let cases: Vec<(str, str)> = [
+        (SHAPE_FACT, r#"{"shape": "fact", "why": "One clock says it.", "ref": "edition/langs/parts/write", "value": "{clock:edition/langs/parts/write}", "label": "writing the parts"}"#),
+        (SHAPE_FLOW, r#"{"shape": "flow", "why": "Two stages.", "places": [{"label": "Planning", "refs": ["plan"]}, {"label": "The edition", "refs": ["edition"]}]}"#),
+        (SHAPE_ITEMS, r#"{"shape": "items", "why": "Many parts.", "of": "edition/langs/parts", "noun": "part", "each": [{"label": "Writing", "refs": ["edition/langs/parts/write"]}, {"label": "Set", "refs": ["edition/langs/parts/set"]}]}"#),
+        (SHAPE_LOOP, r#"{"shape": "loop", "why": "Rounds.", "ref": "edition/langs/parts/check", "work": "edition/langs/parts/write", "judge": "edition/langs/parts/check", "noun": "draft"}"#),
+        (SHAPE_FORK, r#"{"shape": "fork", "why": "Which way.", "ref": "edition/langs/parts/check", "pass": "The part is set.", "fail": "It is written again."}"#),
+    ]
+    let wrong: Vec<str> = []
+    for (shape, focus) in cases {
+        let res = check_run("{\"v\": 3, \"now\": \"Parts are written\", \"focus\": $focus}", nested_run(), looprail.front.model.MINUTE, Options { refuse: true })
+        let kept = if res.report.focus is .Some(f) { f.shape == shape && f.why != "" } else { false }
+        if res.refusals.len() + res.drops.len() > 0 || !kept {
+            wrong.push("$shape: refusals ${std.text.join(res.refusals, "; ")}, drops ${std.text.join(res.drops, "; ")}")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+// A focus of no known shape, with a field missing, or a field that breaks
+// its shape's rule is refused; one with no why is warned of.
+test "a focus that breaks its shape is refused" {
+    let cases: Vec<(str, str)> = [
+        (r#"[{"shape": "fact"}]"#, "one picture"),
+        (r#"{"shape": "map"}"#, r#""map" is none of fact, flow, items, loop, fork or scene"#),
+        (r#"{"shape": "fact", "ref": "work", "label": "working"}"#, "a fact needs ref, value, label"),
+        (r#"{"shape": "fact", "ref": "work", "value": "about {clock:work}", "label": "working"}"#, "is not one token"),
+        (r#"{"shape": "flow", "places": [{"label": "Only", "refs": ["work"]}]}"#, "give 2 to 5"),
+        (r#"{"shape": "flow", "places": [{"label": "A", "refs": ["work"]}, {"label": "B", "refs": ["nowhere"]}]}"#, "nowhere is no step"),
+        (r#"{"shape": "items", "of": "prepare", "noun": "x", "each": []}"#, "prepare is no step with for_each"),
+        (r#"{"shape": "items", "of": "work", "noun": "part", "each": [{"label": "A", "refs": ["work/do"]}, {"label": "B", "refs": ["gate"]}]}"#, "gate is not a step of work"),
+        (r#"{"shape": "loop", "ref": "work/do", "work": "work/do", "judge": "work/do", "noun": "draft"}"#, "is no gate"),
+        (r#"{"shape": "fork", "ref": "gate", "pass": "On", "fail": "Back {count:work} times"}"#, ""),
+    ]
+    let wrong: Vec<str> = []
+    for (focus, want) in cases {
+        let res = check_with("{\"v\": 3, \"now\": \"Waiting\", \"focus\": $focus}", Options { refuse: true })
+        if !refused_as(res, want) {
+            wrong.push("$focus: refusals ${refusals_of(res)}, want $want")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    let res = check_with(r#"{"v": 3, "now": "Waiting", "focus": {"shape": "fact", "ref": "work", "value": "{count:work}", "label": "parts done"}}"#, Options { refuse: true })
+    assert res.refusals.is_empty() && std.text.join(res.warnings, "\n").contains("focus has no why")
+}
+
+// A focus of the shape none clears the picture: the report holds none and
+// keeps none of the last's, and what else it names is dropped.
+test "a focus of none clears the picture" {
+    let last = Report { v: VERSION, now: "Old", focus: .Some(Focus { shape: SHAPE_FACT, ref: "work", value: "{clock:work}", label: "working" }) }
+    let res = check_with(r#"{"v": 3, "now": "Waiting", "focus": {"shape": "none", "ref": "work"}}"#, Options { refuse: true, last: .Some(last.clone()) })
+    let r = res.report.clone()
+    r.carry(.Some(last))
+    assert res.refusals.is_empty() && r.cleared && r.focus.is_none() && std.text.join(res.drops, "\n").contains("focus.ref")
+}
+
+// A picture shows the steps it names at any depth, and a scene those in
+// its frame and places.
+test "a picture shows its steps" {
+    let f = Focus { shape: SHAPE_LOOP, ref: "edition/langs/parts/check", work: "edition/langs/parts/write", judge: "edition/langs/parts/check" }
+    assert f.shows("edition/langs[1]/parts[0]/write") && !f.shows("edition/langs[1]/parts[0]/set") && f.name() == "loop:edition/langs/parts/check"
+    let it = Focus { shape: SHAPE_ITEMS, of: "edition/langs[0]/parts" }
+    assert it.shows("edition/langs[0]/parts[1]/set") && !it.shows("edition/langs[1]/parts[1]/set")
+}
+
+// The tokens are filled with the run's live values: a clock that counts
+// on while its part runs, counts, rounds, what is left of a loop, an agent
+// step's tool calls, files and silence, and how long a request waited.
+test "the tokens are filled" {
+    let run = test_run()
+    let now = at_after(90 * looprail.front.model.SECOND)
+    let w = looprail.front.progress.new_waits(now)
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    let a = Activity {}
+    a.add(1, Sign { seq: 3, at: .Some(at_after(20 * looprail.front.model.SECOND)), kind: SIGN_THOUGHT, block: "3", text: "Reading." })
+    a.add(1, Sign { seq: 5, at: .Some(at_after(30 * looprail.front.model.SECOND)), kind: SIGN_CALL, block: "5", tool: "Edit" })
+    a.add(1, Sign { seq: 6, at: .Some(at_after(31 * looprail.front.model.SECOND)), kind: SIGN_RESULT, block: "5" })
+    a.add(1, Sign { seq: 7, at: .Some(at_after(31 * looprail.front.model.SECOND)), kind: SIGN_FILE, path: "a.go", edited: true })
+    let logs = Map.new<str, Activity>()
+    for n in snap.tree.nodes {
+        logs.insert(n.key.clone(), a.clone())
+    }
+    let v = Values { snap, now, logs: .Some(logs) }
+    let cases: Vec<(str, str)> = [
+        ("{clock:work}", "1 min 30 s"),
+        ("{clock:prepare}", "0 s"),
+        ("{clock:gate}", "not started"),
+        ("{count:work}", "0 of 2"),
+        ("{count:work:running}", "1"),
+        ("{round:work/do}", "1"),
+        ("{left:gate}", "some"),
+        ("{tools:work/do}", "1"),
+        ("{files:work/do}", "1"),
+        ("{silence:work/do}", "59 s"),
+    ]
+    let wrong: Vec<str> = []
+    for (tok, want) in cases {
+        let parts = v.fill("x $tok")
+        let got = plain(parts)
+        if got != "x $want" {
+            wrong.push("$tok = $got, want $want")
+        }
+        if parts.len() != 2 || !parts[1].token {
+            wrong.push("$tok: ${parts.len()} parts")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    let p = v.fill("{clock:work}")
+    std.test.assert_msg(p[0].since.is_some(), "a live clock does not count on")
+}
+
+// On a short run a fact on its live step is kept, and on a run with a gate
+// loop a loop of its critic and a fork of it; neither draws a step the
+// other names.
+test "shapes on a short run and a gate loop" {
+    let res = check_run(r#"{"v": 3, "now": "Sorting", "focus": {"shape": "fact", "why": "x", "ref": "sort", "value": "{clock:sort}", "label": "sorting"}}"#, flat_run(), looprail.front.model.MINUTE, Options { refuse: true })
+    assert res.refusals.is_empty() && res.report.draws("sort", "") && !res.report.draws("send", "")
+    for focus in [
+        r#"{"shape": "loop", "why": "x", "ref": "critic", "work": "write", "judge": "critic", "noun": "draft"}"#,
+        r#"{"shape": "fork", "why": "x", "ref": "critic", "pass": "It is published.", "fail": "It is written again."}"#,
+    ] {
+        let got = check_run("{\"v\": 3, \"now\": \"Writing\", \"focus\": $focus}", loop_run(), looprail.front.model.MINUTE, Options { refuse: true })
+        std.test.assert_msg(got.refusals.is_empty() && got.report.draws("critic", "") && !got.report.draws("publish", ""), "$focus: ${refusals_of(got)}")
+    }
+}

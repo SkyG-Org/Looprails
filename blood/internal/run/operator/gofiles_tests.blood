@@ -1,0 +1,180 @@
+namespace looprail.run.operator
+
+// The bytes Go's operator package wrote for a run folder, hiding s3cret as
+// [env.TOKEN], which a Blood folder reads and writes again. Go's go test of
+// the same records gave each of them.
+
+/// Go's proposals/1.toml.
+priv fn go_proposal() -> str {
+    std.text.join([
+        r#"kind = "shell""#,
+        r#"description = "Use [env.TOKEN].""#,
+        r#"commands = ["login ''\"${TOKEN}\"''", "echo \"${API}\"\ttab\u0001"]"#,
+        r#"verify = ["check"]"#,
+        r#"reverts = "undo""#,
+        r#"checked = ["a", "b"]"#,
+        "",
+    ], "\n")
+}
+
+/// Go's commands/1.json, which json.MarshalIndent wrote.
+priv fn go_command() -> str {
+    std.text.join([
+        "{",
+        r#"  "n": 1,"#,
+        r#"  "turn": 2,"#,
+        r#"  "command": "run ${TOKEN}","#,
+        r#"  "cwd": "/w","#,
+        r#"  "why": "because","#,
+        r#"  "asked": "2026-12-06T10:00:00Z","#,
+        r#"  "state": "asked","#,
+        r#"  "ran": "x","#,
+        r#"  "edited": true,"#,
+        r#"  "exit": 3,"#,
+        r#"  "error": "boom","#,
+        r#"  "ended": "2026-12-06T11:30:00Z","#,
+        r#"  "bytes": 12,"#,
+        r#"  "cut": true"#,
+        "}",
+        "",
+    ], "\n")
+}
+
+/// Go's turns/1/turn.json.
+priv const GO_TURN_RECORD: str = r#"{"n":1,"kind":"note","step":"s","item":2,"steps":["s","t"],"session":"4-2","ask":"q [env.TOKEN]","queued":"2026-12-06T10:00:00Z","started":"2026-12-06T10:00:00Z","ended":"2026-12-06T11:30:00Z","outcome":"done","verdict":"answer","result":"r","error":"e"}"#
+
+/// Go's turns/current-4-2.json.
+priv const GO_CURRENT: str = r#"{"n":2,"kind":"investigation","wrap_up":true,"fixes_tried":2,"redraw_seconds":60,"quiet_seconds":30}"#
+
+/// Go's two lines of status.jsonl.
+priv const GO_STATUS_1: str = r#"{"time":"2026-12-06T10:00:00Z","headline":"Tests pass [env.TOKEN]","detail":"d","worries":["w1"],"eta":{"from":"2026-12-06T10:00:00Z","to":"2026-12-06T11:30:00Z","basis":"b c","source":"operator"},"confidence":"medium"}"#
+priv const GO_STATUS_2: str = r#"{"time":"2026-12-06T11:30:00Z","headline":"Second","confidence":"high"}"#
+
+/// Go's scripts/count.1.json.
+priv const GO_SCRIPT_RUN: str = r#"{"input":{"a":[1,2,{"b":"[env.TOKEN]"}]},"result":"[env.TOKEN]"}"#
+
+/// Go's turns/1/tools.jsonl.
+priv const GO_TOOL_CALL: str = r#"{"at":"2026-12-06T10:00:00Z","tool":"fs_read","bytes":10,"full_bytes":20,"error":true}"#
+
+/// Go's turns/3/question.json: the options lost their group and selected.
+priv const GO_QUESTION: str = r#"{"prompt":"Use [env.TOKEN]?","kind":"choice","options":[{"id":"[env.TOKEN]","label":"L"},{"id":"no"}],"default":"[env.TOKEN]","attachments":[{"path":"a.txt","label":"[env.TOKEN].txt","size":3}]}"#
+
+/// Three of Go's lines of turns/2/journal.jsonl: Go sorts a report's keys.
+priv const GO_JOURNAL_1: str = r#"{"kind":"give_up","time":"2026-12-06T10:00:00Z","give_up":{"looked_at":["x"],"ruled_out":null,"would_help":null}}"#
+priv const GO_JOURNAL_2: str = r#"{"kind":"proposed_answer","time":"2026-12-06T10:00:00Z","proposed":{"value":{"k":["[env.TOKEN]",4.5,true,null]},"text":"t"}}"#
+priv const GO_JOURNAL_3: str = r#"{"kind":"report","time":"2026-12-06T10:00:00Z","report":{"n":[1,2.5],"now":"[env.TOKEN]","v":3}}"#
+
+/// Go's notes.md.
+priv fn go_notes() -> str {
+    "## run\n\nThe run started with [env.TOKEN].\n\nIssues seen: none.\n\n## step code\n\nTwo files.\n\nIssues seen:\n\n- skipped [env.TOKEN]\n- warn\n\n"
+}
+
+/// The record Go wrote turns/1/turn.json from.
+priv fn record_written() -> TurnRecord {
+    TurnRecord { id: "x", n: .Some(1), kind: TURN_NOTE, step: "s", item: .Some(2), steps: ["s", "t"], session: "4-2", ask: "q s3cret",
+        queued: "2026-12-06T10:00:00Z", started: .Some("2026-12-06T10:00:00Z"), ended: .Some("2026-12-06T11:30:00Z"),
+        outcome: OUTCOME_DONE, verdict: "answer", result: "r", error: "e", reply: "rp" }
+}
+
+/// The command Go wrote commands/1.json from.
+priv fn command_written() -> Command {
+    Command { turn: 2, command: "run s3cret", cwd: "/w", why: "because", asked: "2026-12-06T10:00:00Z", ran: "x", edited: .Some(true),
+        exit: .Some(3), error: "boom", ended: .Some("2026-12-06T11:30:00Z"), bytes: .Some(12), cut: .Some(true) }
+}
+
+/// The first status Go appended.
+priv fn status_written() -> Status {
+    Status { time: "2026-12-06T10:00:00Z", headline: "Tests\npass s3cret", detail: " d ", worries: ["w1", " "],
+        eta: .Some(looprail.protocol.events.ETA { from: "2026-12-06T10:00:00Z", to: "2026-12-06T11:30:00Z", basis: "b\nc", source: "operator" }),
+        confidence: CONFIDENCE_MEDIUM }
+}
+
+/// The question Go wrote turns/3/question.json from.
+priv fn question_written() -> looprail.askhuman.Request {
+    looprail.askhuman.Request { prompt: "Use s3cret?", kind: looprail.askhuman.KIND_CHOICE, default: .Str("s3cret"),
+        options: [looprail.askhuman.ChoiceOption { id: "s3cret", label: "L", group: "g", selected: true }, looprail.askhuman.ChoiceOption { id: "no" }],
+        attachments: [looprail.askhuman.Attachment { path: "a.txt", label: "s3cret.txt", size: 3 }] }
+}
+
+/// Puts text at rel inside the operator folder of f, making its folder.
+priv fn put(f: Folder, rel: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = looprail.gostd.join(f.root(), rel)
+    std.sys.Fs.make_dir_all(looprail.fsx.dir_of(path))?
+    std.sys.write_text(path, text)?
+}
+
+test "it reads the files Go writes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        put(f, "proposals/1.toml", go_proposal())?
+        put(f, "commands/1.json", go_command())?
+        put(f, "turns/1/turn.json", "$GO_TURN_RECORD\n")?
+        put(f, "turns/2/journal.jsonl", "$GO_JOURNAL_1\n$GO_JOURNAL_2\n$GO_JOURNAL_3\n")?
+        put(f, "turns/3/question.json", "$GO_QUESTION\n")?
+        put(f, "turns/current-4-2.json", "$GO_CURRENT\n")?
+        put(f, "status.jsonl", "$GO_STATUS_1\n$GO_STATUS_2\n")?
+        put(f, "scripts/count.1.json", "$GO_SCRIPT_RUN\n")?
+        put(f, "notes.md", go_notes())?
+        assert f.read_proposal(1)? == Proposal { kind: PROPOSAL_SHELL, description: "Use [env.TOKEN].",
+            commands: [r#"login ''"${TOKEN}"''"#, "echo \"$${API}\"\ttab\x01"], verify: ["check"], reverts: "undo", checked: ["a", "b"] }
+        let c = command_written().hidden(Hide.replacing("s3cret", "[env.TOKEN]"))
+        c.n = 1
+        c.state = COMMAND_ASKED
+        assert f.read_command(1)? == c
+        let r = record_written()
+        r.id = ""
+        r.reply = ""
+        r.ask = "q [env.TOKEN]"
+        assert f.turns()? == [r]
+        assert f.current("4-2")? == Turn { n: 2, kind: TURN_INVESTIGATION, wrap_up: .Some(true), fixes_tried: .Some(2), redraw_seconds: .Some(60), quiet_seconds: .Some(30) }
+        let s = status_written().tidy().hidden(Hide.replacing("s3cret", "[env.TOKEN]"))
+        assert f.statuses()? == [s, Status { time: "2026-12-06T11:30:00Z", headline: "Second", confidence: CONFIDENCE_HIGH }]
+        assert f.read_script_run("count", 1)? == ScriptRun { input: r#"{"a":[1,2,{"b":"[env.TOKEN]"}]}"#, result: r#""[env.TOKEN]""# }
+        let q = f.read_question(3)?
+        assert q.prompt == "Use [env.TOKEN]?" && q.options.len() == 2 && q.options[0].id == "[env.TOKEN]" && q.options[0].group == ""
+        assert q.attachments.len() == 1 && q.attachments[0].label == "[env.TOKEN].txt" && q.attachments[0].size == 3
+        let read = f.journal(2)?.since(0)
+        assert read.error.is_none() && read.entries.len() == 3
+        assert read.entries[0].give_up == .Some(GiveUp { looked_at: .Some(["x"]) })
+        assert std.json.encode(read.entries[1].proposed ?? ProposedAnswer {}) == r#"{"value":{"k":["[env.TOKEN]",4.5,true,null]},"text":"t"}"#
+        assert read.entries[2].report == r#"{"n":[1,2.5],"now":"[env.TOKEN]","v":3}"#
+        assert f.notes()? == [Note { text: "The run started with [env.TOKEN]." }, Note { step: "code", text: "Two files.", issues: ["skipped [env.TOKEN]", "warn"] }]
+    }
+}
+
+test "it writes the bytes Go writes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(Hide.replacing("s3cret", "[env.TOKEN]"))
+        let _n = f.write_proposal(Proposal { kind: PROPOSAL_SHELL, description: "Use s3cret.", commands: ["login 's3cret'", "echo \"[env.API]\"\ttab\x01"], verify: ["check"], reverts: "undo", checked: ["a", "b"] })?
+        assert std.sys.Fs.read_text(f.proposal_path(1))? == go_proposal()
+        let _c = f.write_command(command_written())?
+        assert std.sys.Fs.read_text(f.command_path(1))? == go_command()
+        let _t1 = f.new_turn(TURN_NOTE)?
+        let _t2 = f.new_turn(TURN_INVESTIGATION)?
+        let _t3 = f.new_turn(TURN_PROPOSAL)?
+        f.write_turn(record_written())?
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(1), TURN_FILE))? == "$GO_TURN_RECORD\n"
+        f.set_current("4-2", Turn { n: 2, kind: TURN_INVESTIGATION, wrap_up: .Some(true), fixes_tried: .Some(2), redraw_seconds: .Some(60), quiet_seconds: .Some(30) })?
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.root(), "turns/current-4-2.json"))? == "$GO_CURRENT\n"
+        f.append_status(status_written())?
+        f.append_status(Status { time: "2026-12-06T11:30:00Z", headline: "Second", confidence: CONFIDENCE_HIGH })?
+        assert std.sys.Fs.read_text(f.status_path())? == "$GO_STATUS_1\n$GO_STATUS_2\n"
+        let _r = f.record_script_run("count", ScriptRun { input: r#"{"a":[1,2,{"b":"s3cret"}]}"#, result: r#""s3cret""# })?
+        assert std.sys.Fs.read_text(f.script_run_path("count", 1)?)? == "$GO_SCRIPT_RUN\n"
+        f.append_tool_call(1, ToolCall { at: "2026-12-06T10:00:00Z", tool: "fs_read", bytes: 10, full_bytes: 20, error: true })?
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(1), TOOLS_FILE))? == "$GO_TOOL_CALL\n"
+        f.write_question(3, question_written())?
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(3), QUESTION_FILE))? == "$GO_QUESTION\n"
+        f.append_note(Note { text: "The run started with s3cret." })?
+        f.append_note(Note { step: "code", text: "Two files.", issues: ["skipped s3cret", "warn"] })?
+        assert std.sys.Fs.read_text(f.notes_path())? == go_notes()
+        let j = f.journal(2)?
+        j.append(Entry { kind: ENTRY_GIVE_UP, time: "2026-12-06T10:00:00Z", give_up: .Some(GiveUp { looked_at: .Some(["x"]) }) })?
+        assert std.sys.Fs.read_text(j.path())? == "$GO_JOURNAL_1\n"
+    }
+}

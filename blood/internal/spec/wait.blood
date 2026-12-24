@@ -1,0 +1,358 @@
+namespace looprail.spec
+
+// Go's wait.go, a wait step's until (LRP-0041 to LRP-0044). until decodes itself, keeping what does not fit, so that what is
+// wrong with it breaks the wait rules rather than the decoder's.
+
+/// The conditions a wait step's until may hold (LRP-0041). Each has an LRP of
+/// its own, and a condition that is not implemented is no key of until.
+pub const UNTIL_FILE: str = "file"
+pub const UNTIL_COMMAND: str = "command"
+pub const UNTIL_SIGNAL: str = "signal"
+pub const UNTIL_API: str = "api"
+
+/// The conditions until may hold, in Go's order.
+pub fn until_conditions() -> Vec<str> {
+    [UNTIL_FILE, UNTIL_COMMAND, UNTIL_SIGNAL, UNTIL_API]
+}
+
+/// When a file wait removes its file (LRP-0042): each time it starts to
+/// wait, each time it starts to wait again after an earlier pass, and once
+/// the file is there, before the step passes.
+pub const DELETE_ON_WAIT_START: str = "on_wait_start"
+pub const DELETE_ON_RETRY: str = "on_retry"
+pub const DELETE_ON_SUCCESS: str = "on_success"
+
+/// The values delete_file may hold, in Go's order.
+pub fn delete_file_whens() -> Vec<str> {
+    [DELETE_ON_WAIT_START, DELETE_ON_RETRY, DELETE_ON_SUCCESS]
+}
+
+/// The fields of until.file's table, Go's waitFileKeys.
+priv fn wait_file_keys() -> Vec<str> {
+    ["path", "delete_file"]
+}
+
+/// The condition until holds, as a run shows it, or "" when it holds none.
+pub fn WaitUntil.condition(u: WaitUntil) -> str {
+    if u.file.is_some() {
+        return UNTIL_FILE
+    }
+    if u.command.is_some() {
+        return UNTIL_COMMAND
+    }
+    if u.signal.is_some() {
+        return UNTIL_SIGNAL
+    }
+    if u.api.is_some() {
+        return UNTIL_API
+    }
+    ""
+}
+
+/// How many conditions until holds.
+priv fn WaitUntil.conditions(u: WaitUntil) -> u64 {
+    let n: u64 = 0
+    for set in [u.file.is_some(), u.command.is_some(), u.signal.is_some(), u.api.is_some()] {
+        if set {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The condition the step's until holds, "" for a step without one, as Go's
+/// Condition gives it on a nil until.
+pub fn Step.until_condition(s: Step) -> str {
+    if s.until is .Some(u) {
+        return u.condition()
+    }
+    ""
+}
+
+/// The TOML type of a decoded value, as a message names it, Go's valueType.
+/// mcpservers.blood reads it.
+pub fn value_type(v: toml.Value) -> str {
+    match v {
+        .Str(_) => "a string",
+        .Table(_) => "a table",
+        .Array(_) => "a list",
+        .Bool(_) => "a boolean",
+        .Int(_) => "an integer",
+        .Float(_) => "a float",
+        .DateTime { .. } => "a date or time",
+    }
+}
+
+/// The entries of a table a wait condition decodes, sorted by key, as Go's
+/// sortedKeys walks them. waitapi.blood reads it.
+fn wait_entries(entries: [toml.Entry]) -> Vec<toml.Entry> {
+    let out = entries.to_vec()
+    out.sort_by { (a: toml.Entry, b: toml.Entry) -> std.Ordering => a.key.cmp(b.key) }
+    out
+}
+
+/// The until a step's value decodes to, Go's WaitUntil.UnmarshalTOML: what
+/// does not fit is kept for validation, so decoding never fails.
+/// decode.blood calls it.
+pub fn WaitUntil.decode(v: toml.Value) -> WaitUntil {
+    let u = WaitUntil {}
+    let .Table(entries) = v else {
+        u.not_table = value_type(v)
+        return u
+    }
+    for e in wait_entries(entries) {
+        let k = e.key.clone()
+        let x = e.value.clone()
+        if k == UNTIL_FILE {
+            u.file = .Some(WaitFile.decode(x))
+        } else if k == UNTIL_COMMAND {
+            u.decode_command(x)
+        } else if k == UNTIL_SIGNAL {
+            let b = match x {
+                .Bool(b) => b,
+                _ => {
+                    u.signal_type = value_type(x)
+                    false
+                }
+            }
+            u.signal = .Some(b)
+        } else if k == UNTIL_API {
+            u.api = .Some(WaitAPI.decode(x))
+        } else {
+            u.unknown.push(k)
+        }
+    }
+    u
+}
+
+/// Decodes until.command, a list of commands that are not blank, as a shell
+/// step's run is.
+priv fn WaitUntil.decode_command(mut u: WaitUntil, v: toml.Value) {
+    u.command = .Some([])
+    let .Array(list) = v else {
+        u.command_problems.push(WaitProblem { msg: "is ${value_type(v)}, not a list; until.command is a list of commands, as run is, such as [\"sh ci-wait.sh\"]" })
+        return
+    }
+    if list.is_empty() {
+        u.command_problems.push(WaitProblem { msg: "is empty; a wait on until.command needs at least one command" })
+    }
+    let commands: Vec<str> = []
+    for i in 0..list.len() {
+        let key = "[$i]"
+        match list[i] {
+            .Str(s) => {
+                if trim_space(s) == "" {
+                    u.command_problems.push(WaitProblem { key, msg: "is blank; each entry is a command" })
+                } else {
+                    commands.push(s.clone())
+                }
+            }
+            _ => { u.command_problems.push(WaitProblem { key, msg: "is ${value_type(list[i])}, not a string" }) }
+        }
+    }
+    u.command = .Some(if u.command_problems.is_empty() { commands } else { [] })
+}
+
+/// until.file as its value decodes: a path, or a table with path and
+/// delete_file.
+pub fn WaitFile.decode(v: toml.Value) -> WaitFile {
+    let f = WaitFile {}
+    match v {
+        .Str(s) => { f.path = s.clone() }
+        .Table(entries) => {
+            f.table = true
+            for e in wait_entries(entries) {
+                let k = e.key.clone()
+                if k == "path" {
+                    match e.value {
+                        .Str(s) => { f.path = s.clone() }
+                        _ => { f.problems.push(WaitProblem { key: "path", msg: "is ${value_type(e.value)}, not a string" }) }
+                    }
+                } else if k == "delete_file" {
+                    f.decode_delete(e.value)
+                } else {
+                    f.problems.push(WaitProblem { key: k.clone(), msg: "${looprail.gostd.quote(k)} is not a field of until.file; use ${join_or(wait_file_keys())}" })
+                }
+            }
+        }
+        _ => { f.problems.push(WaitProblem { msg: "is ${value_type(v)}; until.file is a path, or a table with path and delete_file" }) }
+    }
+    f
+}
+
+priv fn WaitFile.decode_delete(mut f: WaitFile, v: toml.Value) {
+    let whens = join_or(delete_file_whens())
+    let .Array(list) = v else {
+        f.problems.push(WaitProblem { key: "delete_file", rule: .Some(RULE_WAIT_DELETE_FILE), msg: "is ${value_type(v)}, not a list; list any of $whens" })
+        return
+    }
+    let kept: Vec<str> = []
+    for i in 0..list.len() {
+        let key = "delete_file[$i]"
+        match list[i] {
+            .Str(s) => {
+                if !delete_file_whens().contains(s) {
+                    f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "${looprail.gostd.quote(s)} is not $whens" })
+                } else if kept.contains(s) {
+                    f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "${looprail.gostd.quote(s)} is listed twice" })
+                } else {
+                    kept.push(s.clone())
+                }
+            }
+            _ => { f.problems.push(WaitProblem { key, rule: .Some(RULE_WAIT_DELETE_FILE), msg: "is ${value_type(list[i])}, not one of $whens" }) }
+        }
+    }
+    f.delete_file = .Some(kept)
+}
+
+/// Tells whether the file wait removes its file at when, one of
+/// delete_file_whens.
+pub fn WaitFile.deletes(f: WaitFile, when: str) -> bool {
+    if f.delete_file is .Some(list) {
+        return list.contains(when)
+    }
+    false
+}
+
+/// A wait step's until: the one condition it waits on. It decodes itself, so
+/// that what is wrong with it breaks the rules of LRP-0041 to LRP-0045 rather
+/// than the decoder's.
+pub struct WaitUntil {
+    pub file: Option<WaitFile> = .None
+    /// until.command (LRP-0043): the shell commands the step runs in order,
+    /// set once until holds the key, even when what it holds does not load.
+    pub command: Option<Vec<str>> = .None
+    /// until.signal (LRP-0044): a wait that only a signal from outside the run
+    /// ends.
+    pub signal: Option<bool> = .None
+    pub api: Option<WaitAPI> = .None
+    /// The commands, parsed, once the step is validated.
+    pub commands: Vec<looprail.spec.tmpl.Template> = []
+    /// The type until has when it is no table.
+    pub not_table: str = ""
+    /// The keys it holds that are no condition, sorted.
+    pub unknown: Vec<str> = []
+    /// What is wrong with until.command, each keyed by the entry it is about,
+    /// "" for the list.
+    pub command_problems: Vec<WaitProblem> = []
+    /// The type until.signal has when it is no boolean.
+    pub signal_type: str = ""
+}
+
+/// until.file: the path whose file a step waits for, and when the step
+/// removes it. A string is the same as a table with path alone.
+pub struct WaitFile {
+    pub path: str = ""
+    pub delete_file: Option<Vec<str>> = .None
+    /// The path, parsed, once the file is validated.
+    pub path_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    /// Set when until.file is a table.
+    pub table: bool = false
+    /// What is wrong with its shape, found as it decoded.
+    pub problems: Vec<WaitProblem> = []
+}
+
+/// What is wrong with the shape of a condition, found as it decoded: the key
+/// it is at, "" for the condition itself, the rule it breaks, .None for the
+/// condition's own rule, and the message.
+pub struct WaitProblem {
+    pub key: str = ""
+    pub rule: Option<RuleDef> = .None
+    pub msg: str = ""
+}
+
+/// The one argument of a rule whose format is %s.
+priv fn wait_say(msg: str) -> Vec<looprail.spec.rules.Arg> {
+    [.Text(msg.clone())]
+}
+
+/// Checks step i's until and the condition it holds, and that the step
+/// declares no outputs its condition does not set.
+fn Validator.wait_until(mut v: Validator, mut f: File, i: u64) {
+    let s = f.steps[i].clone()
+    let field = "${s.field}.until"
+    let .Some(u) = s.until else {
+        v.add(field, RULE_WAIT_UNTIL, wait_say("is required: a wait step waits until its condition holds, such as until = { file = \"done\" }"))
+        return
+    }
+    let conditions = join_or(until_conditions())
+    if u.not_table != "" {
+        v.add(field, RULE_WAIT_UNTIL, wait_say("is ${u.not_table}, not a table; until holds one condition: $conditions"))
+        return
+    }
+    for k in u.unknown {
+        v.add("$field.${looprail.spec.tmpl.quote_name(k)}", RULE_WAIT_UNTIL, wait_say("${looprail.gostd.quote(k)} is not a condition; until holds one of $conditions"))
+    }
+    let n = u.conditions()
+    if n == 0 && u.unknown.is_empty() {
+        v.add(field, RULE_WAIT_UNTIL, wait_say("holds no condition; set one of $conditions"))
+    } else if n > 1 {
+        v.add(field, RULE_WAIT_UNTIL, wait_say("holds $n conditions; a wait has exactly one"))
+    }
+    if u.file is .Some(wf) {
+        v.wait_file("$field.file", wf)
+    }
+    for p in u.command_problems {
+        v.add("$field.command${p.key}", RULE_WAIT_UNTIL_COMMAND, wait_say(p.msg))
+    }
+    if u.signal is .Some(b) {
+        if u.signal_type != "" {
+            v.add("$field.signal", RULE_WAIT_UNTIL_SIGNAL, wait_say("is ${u.signal_type}, not true; until.signal is true, for a wait that only a signal from outside the run ends"))
+        } else if !b {
+            v.add("$field.signal", RULE_WAIT_UNTIL_SIGNAL, wait_say("is false; a wait with no signal sets another condition, such as file"))
+        }
+    }
+    if u.api is .Some(a) {
+        v.wait_api(f, "$field.api", a)
+    }
+    let c = u.condition()
+    if s.outputs.is_some() && (c == UNTIL_FILE || c == UNTIL_SIGNAL) {
+        v.add("${s.field}.outputs", RULE_WAIT_OUTPUTS, wait_say("a wait on until.$c sets no outputs, so it declares none"))
+    }
+}
+
+priv fn Validator.wait_file(mut v: Validator, field: str, f: WaitFile) {
+    let whole = false
+    for p in f.problems {
+        let at = if p.key != "" { "$field.${p.key}" } else { "$field" }
+        v.add(at, p.rule.clone() ?? RULE_WAIT_UNTIL_FILE, wait_say(p.msg))
+        if p.key == "path" || p.key == "" {
+            whole = true
+        }
+    }
+    if trim_space(f.path) != "" || whole {
+        return
+    }
+    if f.table {
+        v.add("$field.path", RULE_WAIT_UNTIL_FILE, wait_say("is required, and must not be blank"))
+        return
+    }
+    v.add(field, RULE_WAIT_UNTIL_FILE, wait_say("is blank; until.file is the path of the file to wait for"))
+}
+
+/// Parses the path of step i's file wait, a template rendered as plain text,
+/// the commands of a command wait, under the shell quoting rules as a shell
+/// step's run is, and the request fields of an api wait.
+fn Validator.wait_refs(mut v: Validator, mut f: File, sc: Scope, i: u64) {
+    let .Some(u) = f.steps[i].until.clone() else { return }
+    let base = f.steps[i].field.clone()
+    if u.command is .Some(run) {
+        let parsed = v.commands(mut f, sc, "$base.until.command", run)
+        let now = f.steps[i].until.clone() ?? WaitUntil {}
+        now.commands = parsed
+        f.steps[i].until = .Some(now)
+    }
+    if u.api.is_some() {
+        v.wait_api_refs(mut f, sc, i)
+    }
+    let .Some(wf) = u.file else { return }
+    let field = if wf.table { "$base.until.file.path" } else { "$base.until.file" }
+    let t = v.template(mut f, sc, field, wf.path)
+    let now = f.steps[i].until.clone() ?? WaitUntil {}
+    if now.file is .Some(nf) {
+        let g = nf.clone()
+        g.path_t = t
+        now.file = .Some(g)
+    }
+    f.steps[i].until = .Some(now)
+}

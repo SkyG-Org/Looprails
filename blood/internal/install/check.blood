@@ -1,0 +1,329 @@
+namespace looprail.install
+
+/// Compares the install in one scope with what this build writes. It reads
+/// and hashes only: it merges nothing, writes nothing and asks no network.
+/// The report lists each file that is outdated, missing or to remove, and
+/// says whether the scope is installed and outdated. A scope is outdated
+/// only when it is installed: a harness config registers looprail there, or
+/// the manifest lists files install wrote there. A stray marked file alone
+/// does not make a scope installed.
+pub fn check(o: Options) -> Report needs { std.sys.Fs } {
+    let p = new_plan(o)
+    let m = read_manifest(o.home)
+    let r = p.report.clone()
+    r.files = []
+    let installed = false
+    m.files.for_each { _path, e =>
+        if e.scope == p.scope {
+            installed = true
+        }
+    }
+    for it in p.items {
+        let (f, registers) = it.check(m)
+        installed = installed || registers
+        if f.status != UNCHANGED {
+            r.files.push(f)
+        }
+    }
+    for f in move p.stale(m) {
+        f.status = TO_REMOVE
+        r.files.push(f)
+    }
+    for n in move left_notes(p.left_configs(m)) {
+        r.notes.push(n)
+    }
+    let outdated = installed && !r.files.is_empty()
+    r.installed = .Some(installed)
+    r.outdated = .Some(outdated)
+    r.update = update_command(o.global)
+    r
+}
+
+/// The command that brings the install of a scope up to date: the global
+/// one, or the project's.
+pub fn update_command(global: bool) -> str {
+    if global { "looprail install --global" } else { "looprail install" }
+}
+
+/// Compares one file with what this build writes, and says whether it is a
+/// harness config that holds looprail's entry.
+fn Item.check(it: Item, m: Manifest) -> (File, bool) needs { std.sys.Fs } {
+    let f = it.file.clone()
+    let read = try read_file(it.file.path, READ_LIMIT, false)
+    let data: Vec<u8> = []
+    match read {
+        .Ok(b) => data = b,
+        .Err(e) => {
+            if e.not_found {
+                f.status = MISSING
+            } else {
+                f.status = OUTDATED
+                f.reason = e.text
+            }
+            return (f, false)
+        }
+    }
+    let summed = try it.sum(data)
+    let have = ""
+    match summed {
+        .Err(e) => {
+            f.status = OUTDATED
+            f.reason = e.text
+            return (f, false)
+        }
+        .Ok(.None) => {
+            f.status = MISSING
+            return (f, false)
+        }
+        .Ok(.Some(sum)) => have = sum,
+    }
+    let stamp = ""
+    let held = false
+    if it.has_marker() {
+        let (s, h) = it.marker(data)
+        stamp = s
+        held = h
+    }
+    if m.files.lookup(it.file.path) is .Some(e) {
+        if !held {
+            stamp = e.sum.clone()
+        }
+    }
+    f.status = OUTDATED
+    if stamp.is_empty() {
+        f.reason = REASON_NO_MARKER
+    } else if stamp != have {
+        f.reason = REASON_EDITED
+    } else if have != it.want(data) {
+        f.reason = REASON_OLDER
+    } else {
+        f.status = UNCHANGED
+    }
+    (f, it.config())
+}
+
+/// How much of a file stale reads to find a marker: the marker is the first
+/// line, or follows a short front matter.
+const STALE_SCAN_LIMIT: u64 = 8192
+
+/// The paths of the files this build writes in this scope, cleaned.
+fn Plan.planned(p: Plan) -> Set<str> {
+    let planned: Set<str> = Set.new()
+    for it in p.items {
+        let _ = planned.insert(std.path.normalize(it.file.path))
+    }
+    planned
+}
+
+/// Whether the plan skipped the harness name, which it did not find.
+fn Plan.skipped(p: Plan, name: str) -> bool {
+    for s in p.report.skipped {
+        if s == name {
+            return true
+        }
+    }
+    false
+}
+
+/// The manifest's entries for this scope that this build no longer writes,
+/// by path in sorted order. An entry of a harness install does not find is
+/// kept, as that harness's files are; one of a harness this build no longer
+/// knows is retired. The tombi.toml entry is never one: whether install
+/// writes it is the project's choice, which --tombi=no drops.
+fn Plan.retired(p: Plan, m: Manifest) -> Vec<(str, ManifestEntry)> {
+    let planned = p.planned()
+    let paths: Vec<str> = []
+    for k in m.files.keys_view() {
+        paths.push(k.clone())
+    }
+    paths.sort()
+    let out: Vec<(str, ManifestEntry)> = []
+    for path in paths {
+        let .Some(e) = m.files.lookup(path) else { continue }
+        if e.scope != p.scope || planned.contains(std.path.normalize(path)) || e.kind == KIND_TOMBI {
+            continue
+        }
+        if !e.harnesses.is_empty() {
+            let any_found = false
+            for h in e.harnesses {
+                if !p.skipped(h) {
+                    any_found = true
+                }
+            }
+            if !any_found {
+                continue
+            }
+        }
+        out.push((path.clone(), e))
+    }
+    out
+}
+
+/// Whether install writes files of kind whole, so it may delete one; it
+/// only merges its entry into a config, which it never deletes.
+fn whole_file(kind: str) -> bool {
+    kind == KIND_SKILL || kind == KIND_EXTENSION
+}
+
+/// The configs the manifest lists for this scope that hold looprail's
+/// entry and that this build no longer writes, sorted. They are the user's
+/// files too, so install leaves them and says so.
+fn Plan.left_configs(p: Plan, m: Manifest) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for re in p.retired(m) {
+        if whole_file(re.1.kind) {
+            continue
+        }
+        if (try std.sys.Fs.lstat(re.0)).is_ok() {
+            out.push(re.0.clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+/// What install says of the configs it leaves.
+fn left_notes(paths: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in paths {
+        out.push("$path was written by an older looprail install, and this looprail no longer writes it: remove its $SERVER_NAME entry by hand if no harness uses it.")
+    }
+    out
+}
+
+/// The files stale has found so far, and the paths it has seen.
+struct Stale {
+    planned: Set<str>
+    seen: Set<str>
+    out: Vec<File>
+}
+
+/// Adds the file at path to the stale files when it is a plain file that
+/// carries the marker, or that holds no comments and the manifest lists for
+/// this scope.
+fn Stale.consider(mut s: Stale, path: str, kind: str, listed: bool, harnesses: Vec<str>) needs { std.sys.Fs } {
+    let clean = std.path.normalize(path)
+    if s.planned.contains(clean) || s.seen.contains(clean) {
+        return
+    }
+    let st = try std.sys.Fs.lstat(clean)
+    let .Ok(info) = st else { return }
+    if !(info.kind is .File) {
+        return
+    }
+    let (_, _, comments) = comment_style(clean)
+    if !(listed && !comments) && !has_marker(clean) {
+        return
+    }
+    let _ = s.seen.insert(clean.clone())
+    s.out.push(File { path: clean, kind: kind.clone(), harnesses: harnesses.clone() })
+}
+
+/// One folder stale walks: its path, the names in it sorted, and the next
+/// one to visit.
+struct Walk {
+    dir: str
+    names: Vec<(str, bool)>
+    next: u64
+}
+
+/// The entries of dir sorted by name, each with whether it is a folder,
+/// as Go's fs.ReadDir lists them; none when it cannot be read.
+fn read_dir(dir: str) -> Option<Vec<(str, bool)>> needs { std.sys.Fs } {
+    let listed = try std.sys.Fs.list(dir)
+    let .Ok(entries) = listed else { return .None }
+    let out: Vec<(str, bool)> = []
+    for e in entries {
+        out.push((e.name.clone(), e.kind is .Dir))
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    .Some(out)
+}
+
+/// The files install wrote in this scope that this build no longer writes:
+/// a file the manifest lists for this scope, or one in the looprail folder
+/// of a skill or extension of a harness install finds, that carries the
+/// marker, or that holds no comments and the manifest lists for this scope.
+/// A file that carries neither is never one, a config is never one, and a
+/// harness install does not find keeps its files.
+fn Plan.stale(p: Plan, m: Manifest) -> Vec<File> needs { std.sys.Fs } {
+    let s = Stale { planned: p.planned(), seen: Set.new(), out: [] }
+    for re in p.retired(m) {
+        if whole_file(re.1.kind) && deletable(re.0) {
+            s.consider(re.0, re.1.kind, true, re.1.harnesses)
+        }
+    }
+    for dir in p.dirs {
+        let kind = KIND_EXTENSION
+        for it in p.items {
+            if it.file.kind == KIND_SKILL && looprail.fsx.dir_of(it.file.path) == dir {
+                kind = KIND_SKILL
+            }
+        }
+        // fs.WalkDir from dir: a root that is no folder is visited alone,
+        // and below it each folder in name order, before the names after
+        // it, but for node_modules and those whose names start with a dot.
+        let root = try std.sys.Fs.lstat(dir)
+        let .Ok(info) = root else { continue }
+        if !(info.kind is .Dir) {
+            s.consider_listed(dir, kind, m, p.scope)
+            continue
+        }
+        let .Some(top) = read_dir(dir) else { continue }
+        let stack: Vec<Walk> = [Walk { dir: dir.clone(), names: top, next: 0 }]
+        while !stack.is_empty() {
+            let at = stack.len() - 1
+            if stack[at].next >= stack[at].names.len() {
+                stack.truncate(at)
+                continue
+            }
+            let (name, is_dir) = stack[at].names[stack[at].next].clone()
+            stack[at].next += 1
+            let path = join(stack[at].dir, name)
+            if is_dir {
+                if name == "node_modules" || name.starts_with(".") {
+                    continue
+                }
+                if read_dir(path) is .Some(names) {
+                    stack.push(Walk { dir: path, names, next: 0 })
+                }
+                continue
+            }
+            s.consider_listed(path, kind, m, p.scope)
+        }
+    }
+    s.out
+}
+
+/// Whether install may delete the file the manifest lists at path, as one
+/// it wrote: an absolute path already clean, so with no "..", holding no
+/// NUL, and whose folder is reached through no link, as install writes no
+/// path that is not so. Go deletes a file at any path the manifest lists,
+/// so a manifest edited by hand or another program could have it delete a
+/// file anywhere, even one relative to the working folder.
+fn deletable(path: str) -> bool needs { std.sys.Fs } {
+    if !path.starts_with("/") || std.path.normalize(path) != path {
+        return false
+    }
+    for i in 0..path.len() {
+        if path.byte(i) == 0 {
+            return false
+        }
+    }
+    let dir = looprail.fsx.dir_of(path)
+    if eval_symlinks(dir) is .Some(real) { real == dir } else { false }
+}
+
+/// consider for a file found in a looprail folder: listed when the
+/// manifest lists it for scope.
+fn Stale.consider_listed(mut s: Stale, path: str, kind: str, m: Manifest, scope: str) needs { std.sys.Fs } {
+    let listed = if m.files.lookup(path) is .Some(e) { e.scope == scope } else { false }
+    s.consider(path, kind, listed, [])
+}
+
+/// Whether the file at path carries the marker near its top.
+fn has_marker(path: str) -> bool needs { std.sys.Fs } {
+    let read = try read_file(path, STALE_SCAN_LIMIT, true)
+    let .Ok(data) = read else { return false }
+    !read_marker(data).is_empty()
+}

@@ -1,0 +1,223 @@
+/// The notifier of a run: it turns the run's --std events into
+/// notifications, when a run needs a person, fails or ends, and hands them to
+/// sinks: the freedesktop notification server on Linux, and the person's
+/// notify command, which reads each as JSON on stdin. It runs in the runner,
+/// the one writer of a run's events. It holds the notifier's settings, the
+/// classifier of the events and the rate-limited dispatcher. The guide's
+/// Notifications page, site/mds/notifications.md, says what a person sees,
+/// and docs/contributing/blood-notify.md what differs from Go's.
+///
+/// Of looprail it uses protocol.events, text, feature and front.icons, as
+/// Go's package imports them. Go's imports procgroup and browser too: a
+/// Blood task cannot start a process through procgroup, so the notify
+/// command runs in a process group of its own from std, and the D-Bus sink
+/// has no client yet to hear a click, which browser would open.
+///
+/// Notifications are off in a Go test binary, the runners it starts
+/// included. Blood cannot tell a test binary, so the caller says it is one:
+/// resolve, Config.test_binary, send_test and probe take that flag, and a
+/// test binary notifies only into the file ENV_TEST_SINK names, as JSON
+/// lines. The runner honours Settings.test_sink whatever it is, since only a
+/// resolve told it runs in a test binary sets it.
+///
+/// Blood has no D-Bus client, so the desktop sink on Linux is a stand-in
+/// that reports the session bus unreachable, after the checks Go makes before
+/// it connects: the notifier then logs one line and sends to the notify
+/// command alone, as Go's does on a machine whose bus does not answer.
+/// dbus.blood builds each call Go's sink makes, its icons and its clicks, for
+/// the client that replaces the stand-in.
+///
+/// Go's Notifier starts goroutines that outlive Start. A Blood task cannot
+/// outlive the function that starts it, so start makes the notifier, and its
+/// caller runs Notifier.run in a task of its own while it writes. Blood
+/// stores no closure, so the notifier keeps its log lines for its caller to
+/// take, where Go's Config takes a log func, and a sink is a SinkSpec, which
+/// the notifier opens in the sink's task, where Go's is a value of an
+/// interface. The tests' fake sink is the Memory spec, whose calls the
+/// notifier's Hub records.
+namespace looprail.notify
+
+/// The group of the events of a run that needs a person.
+pub const GROUP_NEEDS_INPUT: str = "needs-input"
+/// The group of the events of a run that has an error.
+pub const GROUP_ERROR: str = "error"
+/// The group of the events of a run that ended, or a step that did.
+pub const GROUP_DONE: str = "done"
+/// The keys no group name selects.
+const GROUP_INFO: str = "info"
+
+/// The list word for the default events.
+const LIST_DEFAULT: str = "default"
+/// The list word for every event.
+const LIST_ALL: str = "all"
+
+/// One event key, its group and whether it is on by default.
+priv struct KeyInfo {
+    key: str
+    group: str
+    on: bool
+}
+
+priv fn k(key: str, group: str, on: bool) -> KeyInfo {
+    KeyInfo { key: key.clone(), group: group.clone(), on }
+}
+
+/// Every event key, in the order status lists them.
+priv fn key_table() -> Vec<KeyInfo> {
+    [
+        k("question.human", GROUP_NEEDS_INPUT, true),
+        k("question.failure", GROUP_NEEDS_INPUT, true),
+        k("question.agent", GROUP_NEEDS_INPUT, true),
+        k("question.revised", GROUP_NEEDS_INPUT, false),
+        k("question.operator-queue", GROUP_NEEDS_INPUT, false),
+        k("question.operator-command", GROUP_NEEDS_INPUT, true),
+        k("migrate", GROUP_NEEDS_INPUT, false),
+        k("confirm", GROUP_NEEDS_INPUT, false),
+        k("inputs", GROUP_NEEDS_INPUT, false),
+        k("checkpoint", GROUP_NEEDS_INPUT, false),
+        k("proceed", GROUP_NEEDS_INPUT, false),
+        k("authorize", GROUP_NEEDS_INPUT, true),
+        k("step.failed", GROUP_ERROR, true),
+        k("step.limited", GROUP_ERROR, true),
+        k("step.rejected", GROUP_ERROR, false),
+        k("step.item-failed", GROUP_ERROR, false),
+        k("error.older-spec", GROUP_ERROR, true),
+        k("error.reply", GROUP_ERROR, false),
+        k("done.invalid", GROUP_ERROR, false),
+        k("operator.failed", GROUP_ERROR, true),
+        k("operator.gave-up", GROUP_ERROR, false),
+        k("operator.proposal", GROUP_ERROR, false),
+        k("step.session-replaced", GROUP_ERROR, false),
+        k("done.passed", GROUP_DONE, true),
+        k("done.failed", GROUP_DONE, true),
+        k("done.cancelled", GROUP_DONE, true),
+        k("done.interrupted", GROUP_DONE, true),
+        k("step.passed", GROUP_DONE, false),
+        k("step.retry", GROUP_DONE, false),
+        k("run.paused", GROUP_INFO, false),
+        k("run.started", GROUP_INFO, false),
+        k("migrated", GROUP_INFO, false),
+        k("operator.note", GROUP_INFO, false),
+        k("operator.title", GROUP_INFO, false),
+        k("operator.investigation", GROUP_INFO, false),
+        k("operator.script", GROUP_INFO, false),
+        k("operator.reflect", GROUP_INFO, false),
+        k("operator.fix", GROUP_INFO, false),
+        k("operator.started", GROUP_INFO, false),
+        k("operator.replaced", GROUP_INFO, false),
+    ]
+}
+
+/// Every event key, in a fixed order.
+pub fn keys() -> Vec<str> {
+    let out: Vec<str> = []
+    for e in key_table() {
+        out.push(e.key.clone())
+    }
+    out
+}
+
+/// The keys on with nothing configured.
+pub fn default_events() -> Vec<str> {
+    let out: Vec<str> = []
+    for e in key_table() {
+        if e.on {
+            out.push(e.key.clone())
+        }
+    }
+    out
+}
+
+/// The keys of group, in the order of keys.
+fn group_keys(group: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in key_table() {
+        if e.group == group {
+            out.push(e.key.clone())
+        }
+    }
+    out
+}
+
+/// The group of key, or "" for no key.
+fn group_of(key: str) -> str {
+    for e in key_table() {
+        if e.key == key {
+            return e.group.clone()
+        }
+    }
+    ""
+}
+
+/// The keys one word of a list names: a key, a group, default or all; None
+/// for a word that names none.
+priv fn expand(word: str) -> Option<Vec<str>> {
+    if word == LIST_DEFAULT { return .Some(default_events()) }
+    if word == LIST_ALL { return .Some(keys()) }
+    if word == GROUP_NEEDS_INPUT || word == GROUP_ERROR || word == GROUP_DONE { return .Some(group_keys(word)) }
+    if group_of(word) != "" { return .Some([word.clone()]) }
+    .None
+}
+
+/// The text of Go's ErrUnknownEvent.
+pub const ERR_UNKNOWN_EVENT: str = "not a notification event or group"
+
+/// The error of a list that names no event or group: Go's error wraps
+/// ErrUnknownEvent, which unknown_event says.
+@derive(std.Eq)
+pub struct ListError {
+    /// The whole text, as Go's error reads.
+    pub message: str
+    /// Whether it is Go's ErrUnknownEvent, which errors.Is finds.
+    pub unknown_event: bool = true
+}
+
+/// The text of the error.
+pub fn ListError.text(e: ListError) -> str {
+    e.message.clone()
+}
+
+/// The keys on, in the order of keys, of a list of event keys and groups,
+/// comma-separated, read left to right from the empty set: a word adds what
+/// it names, and -word removes it. A list that starts with a -word starts
+/// from the default set.
+pub fn parse_list(list: str) -> Vec<str> fails { ListError } {
+    let on: Set<str> = Set.new()
+    let first = true
+    for raw in list.split(",") {
+        let word = looprail.text.trim_space(raw)
+        if word == "" {
+            continue
+        }
+        let remove = word.starts_with("-")
+        let name: str = if remove { word[1..].clone() } else { word.clone() }
+        let .Some(named) = expand(name) else {
+            fail ListError { message: "${looprail.gostd.quote(name)} is $ERR_UNKNOWN_EVENT; the groups are needs-input, error and done, and looprail notify status lists the events" }
+        }
+        if first && remove {
+            for d in default_events() {
+                let _ = on.insert(d.clone())
+            }
+        }
+        first = false
+        for key in named {
+            if remove {
+                let _ = on.remove(key)
+            } else {
+                let _ = on.insert(key.clone())
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for e in key_table() {
+        if on.contains(e.key) {
+            out.push(e.key.clone())
+        }
+    }
+    out
+}
+
+/// Whether key is among events.
+fn enabled(events: Vec<str>, key: str) -> bool {
+    events.contains(key)
+}

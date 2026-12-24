@@ -1,0 +1,512 @@
+namespace looprail.agent.harness
+
+/// What a session heard, handed to its caller by next and poll: Go's
+/// hooks, each an event, in the order they hear it, and the end of the
+/// turn. The caller acts on each, with any I/O it needs, before it reads
+/// on.
+pub enum Event {
+    /// A chunk of what the agent says, as Go's OnMessage hears it.
+    Message { text: str },
+    /// A chunk of the agent's thinking, as OnThought hears it.
+    Thought { text: str },
+    /// A tool call that started or ended, as OnTool hears it.
+    Tool { event: ToolEvent },
+    /// A file a finished call wrote or read, as OnFile hears it.
+    File { event: FileEvent },
+    /// What a call that ended changed or read, as OnChange hears it.
+    Change { change: Change },
+    /// The context's size and the window's, as OnContext hears them.
+    Context { used: i64, size: i64 },
+    /// A compaction, as OnCompaction hears it.
+    Compaction { compaction: Compaction },
+    /// What the turn waits for, "" once the wait ends, as OnWaiting hears it.
+    Waiting { text: str },
+    /// A background task update, as OnTask hears it.
+    Task { update: looprail.bgtask.Update },
+    /// A call a ReadOnly session would refuse, put to the caller because
+    /// Spec.override is set, as Go asks its Override: the harness waits
+    /// for Session.decide with this ask.
+    Permission { ask: u64, call: RefusedCall },
+    /// The end of the turn, with its error, as Go's Prompt returns them.
+    Done { turn: Turn, err: Option<Error> },
+}
+
+/// Passes e to its hook. A Permission and a Done have none.
+pub fn tell_hooks<H: Hooks>(mut h: H, e: Event) {
+    match e {
+        .Message { text } => h.on_message(text),
+        .Thought { text } => h.on_thought(text),
+        .Tool { event } => h.on_tool(event),
+        .File { event } => h.on_file(event),
+        .Change { change } => h.on_change(change),
+        .Context { used, size } => h.on_context(used, size),
+        .Compaction { compaction } => h.on_compaction(compaction),
+        .Waiting { text } => h.on_waiting(text),
+        .Task { update } => h.on_task(update),
+        .Permission { .. } => (),
+        .Done { .. } => (),
+    }
+}
+
+/// The phases of a turn next moves along, in order: Go's Prompt is one
+/// call that runs them, and next runs each until it must read the harness.
+priv const PH_DROPPED: u8 = 0
+priv const PH_SEND: u8 = 1
+priv const PH_AWAIT: u8 = 2
+priv const PH_ANSWERED: u8 = 3
+priv const PH_WAIT_START: u8 = 4
+priv const PH_WAIT_TOP: u8 = 5
+priv const PH_WAIT_IDLE: u8 = 6
+priv const PH_SETTLE: u8 = 7
+priv const PH_ABANDON: u8 = 8
+priv const PH_ABANDON_STOPS: u8 = 9
+priv const PH_ABANDON_DROPPED: u8 = 10
+priv const PH_FINISH: u8 = 11
+
+/// A turn in progress: its phase, and what each phase keeps for the next.
+priv struct TurnState {
+    phase: u8
+    ctx: Ctx
+    text: str = ""
+    /// Set for a wait wait_tasks or abandon runs alone, which ends with no
+    /// Done.
+    wait_only: bool = false
+    /// The id of session/prompt, and its answer once it came.
+    id: i64 = 0
+    got: Option<Result<str, Error>> = .None
+    resp: str = "null"
+    err: Option<Error> = .None
+    /// The deadline of the wait for a task yet to be reported, and whether
+    /// a task was live when the last look began.
+    deadline: u64 = 0
+    busy: bool = false
+    /// The abandoned tasks, the stops' first index, their deadline, and
+    /// the final message the turn ends with.
+    live: Vec<looprail.bgtask.Task> = []
+    first: u64 = 0
+    stop_deadline: u64 = 0
+    last: str = ""
+    abandoned: Option<(Vec<looprail.bgtask.Task>, str)> = .None
+}
+
+/// What a wait the session runs alone, wait_tasks or abandon, ended with.
+priv struct WaitEnd {
+    result: Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> = .Ok(.None)
+}
+
+/// Starts a turn, as Go's Prompt does before it sends session/prompt, and
+/// returns at once: next then runs it. ctx bounds the whole turn, and its
+/// cancel ends it at once, also while next waits. It first reads what the
+/// harness sent since the last call, without waiting, and answers its
+/// requests: what that tells is in the events it returns, which belong to
+/// no turn. A turn that is still running is left as it is, and nothing is
+/// read.
+pub fn Session.begin_prompt<H: Hooks>(mut s: Session, ctx: Ctx, h: H, text: str) -> Vec<Event> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.step.is_some() {
+        return []
+    }
+    s.cancelled = false
+    loop {
+        let got = s.pump(h, 0)
+        if got != .Line {
+            break
+        }
+    }
+    let before = std.mem.replace(mut s.client.events, [])
+    s.client.begin(s.id)
+    s.prompt_opened()
+    s.step = .Some(TurnState { phase: PH_DROPPED, ctx, text: text.clone() })
+    before
+}
+
+/// The next event of the turn begin_prompt started, read as it comes: it
+/// waits for the harness until there is one, and answers what the harness
+/// asks meanwhile, as Go's SDK does in goroutines of its own. Done ends the
+/// turn, with Go's Prompt results; next with no turn running gives a Done
+/// with an error that says so. The decisions it needs of the caller, h
+/// gives.
+pub fn Session.next<H: Hooks>(mut s: Session, h: H) -> Event needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    loop {
+        if !s.client.events.is_empty() {
+            let e = s.client.events[0].clone()
+            s.client.events = s.client.events.slice(1, s.client.events.len())
+            return e
+        }
+        if s.step.is_none() {
+            return .Done { turn: Turn {}, err: .Some(.Text { text: "no prompt is running" }) }
+        }
+        let need = s.turn_step(h)
+        if !s.client.events.is_empty() {
+            continue
+        }
+        if need is .Some(until) {
+            s.read_turn(h, until)
+        }
+    }
+}
+
+/// Reads one message of the turn by until, watching the turn's cancel
+/// until a cancel was heard.
+fn Session.read_turn<H: Hooks>(mut s: Session, h: H, until: u64) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let cancel = match s.step {
+        .Some(st) => st.ctx.cancel,
+        .None => -1,
+    }
+    s.t.set_cancel(if s.cancelled { -1 } else { cancel })
+    let _ = s.pump(h, until)
+    s.t.set_cancel(-1)
+}
+
+/// Ends the running turn as a cancel of its context does in Go: with
+/// cause, or as Go's context.Canceled when cause is .None. next then gives
+/// the Done that follows, once session/cancel went out.
+pub fn Session.cancel_turn(mut s: Session, cause: Option<Error>) {
+    match cause {
+        .Some(e) => s.client.fail(e.clone()),
+        .None => s.cancelled = true,
+    }
+}
+
+/// Answers the Permission event ask with what a person decided, and says
+/// whether it was still waiting: the harness has its answer at once. A
+/// request the harness cancelled meanwhile was answered Refuse, as Go's
+/// Override is cancelled with it. An ask no Permission gave, such as 0,
+/// answers nothing.
+pub fn Session.decide<H: Hooks>(mut s: Session, h: H, ask: u64, a: Allowance) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let found = false
+    for i in 0..s.parked.len() {
+        if ask > 0 && s.parked[i].ask == ask && s.parked[i].decided.is_none() {
+            s.parked[i].decided = .Some(a)
+            found = true
+        }
+    }
+    if found {
+        s.serve_parked(h)
+    }
+    found
+}
+
+/// Reads what the harness sends between calls, by ctx, and answers each
+/// request at once, as Go's SDK does on its own: a permission request, a
+/// file read or write, and the stops of tasks an abandon left. It gives the
+/// first event that comes, or .None once ctx ends, its cancel fires or
+/// the harness closed. A caller's event loop calls it while no turn runs;
+/// while one does, it gives .None at once, and next reads.
+pub fn Session.poll<H: Hooks>(mut s: Session, ctx: Ctx, h: H) -> Option<Event> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.step.is_some() {
+        return .None
+    }
+    loop {
+        if !s.client.events.is_empty() {
+            let e = s.client.events[0].clone()
+            s.client.events = s.client.events.slice(1, s.client.events.len())
+            return .Some(e)
+        }
+        if s.closed || s.t.now() >= ctx.deadline {
+            return .None
+        }
+        s.t.set_cancel(ctx.cancel)
+        let got = s.pump(h, ctx.deadline)
+        s.t.set_cancel(-1)
+        if got == .Cancelled {
+            s.cancelled = false
+            if s.client.events.is_empty() {
+                return .None
+            }
+        }
+    }
+}
+
+/// Passes every queued event to the hooks, answering a Permission with
+/// the hooks' override, and asks the hooks whether to cancel the call.
+fn Session.flush<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    while !s.client.events.is_empty() {
+        let e = s.client.events[0].clone()
+        s.client.events = s.client.events.slice(1, s.client.events.len())
+        s.deliver(mut h, e)
+    }
+    if h.cancel() {
+        s.cancelled = true
+    }
+}
+
+/// Passes e to the hooks, as the one-call calls do.
+fn Session.deliver<H: Hooks>(mut s: Session, mut h: H, e: Event) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if e is .Permission { ask, call } {
+        let a = h.override(call)
+        let _ = s.decide(h, ask, a)
+        return
+    }
+    tell_hooks(mut h, e)
+}
+
+/// Moves the turn along as far as it goes without reading the harness,
+/// and says by when to read it next: .None once the turn ended.
+fn Session.turn_step<H: Hooks>(mut s: Session, h: H) -> Option<u64> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let taken = std.mem.replace(mut s.step, .None)
+    let st = match move taken {
+        .Some(x) => x,
+        .None => return .None,
+    }
+    let ctx = st.ctx
+    loop {
+        if st.phase == PH_DROPPED {
+            // The stops of dropped turns started before the prompt end
+            // first: once it is open, no new stop cancels a turn, and the
+            // session/cancel of an earlier one goes out before
+            // session/prompt does.
+            if s.dropped_look(ctx) is .Some(until) {
+                s.step = .Some(st)
+                return .Some(until)
+            }
+            st.phase = PH_SEND
+        } else if st.phase == PH_SEND {
+            s.next_id += 1
+            st.id = s.next_id
+            let params = "{\"prompt\":[{\"text\":${looprail.agent.acp.go_quote(st.text)},\"type\":\"text\"}],\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"
+            // The write reads the harness meanwhile, and gives up once
+            // ctx is cancelled: a harness that reads nothing cannot hold
+            // the turn.
+            s.t.set_cancel(ctx.cancel)
+            let sent = s.t.write_line(looprail.agent.acp.request_line(st.id, "session/prompt", params), true, 0)
+            s.t.set_cancel(-1)
+            match sent {
+                .Done => st.phase = PH_AWAIT,
+                .Cancelled => {
+                    s.cancelled = true
+                    st.got = .Some(.Err(.Wrap { prefix: "session/prompt", inner: .Rpc { error: request_error_of(s.cause()) } }))
+                    st.phase = PH_ANSWERED
+                },
+                .Failed => {
+                    st.got = .Some(s.gone("session/prompt"))
+                    st.phase = PH_ANSWERED
+                },
+            }
+        } else if st.phase == PH_AWAIT {
+            match s.response_look(ctx, "session/prompt", "session/prompt", st.id) {
+                .Some(r) => {
+                    st.got = .Some(r)
+                    st.phase = PH_ANSWERED
+                },
+                .None => {
+                    s.step = .Some(st)
+                    return .Some(ctx.deadline)
+                },
+            }
+        } else if st.phase == PH_ANSWERED {
+            looprail.bgtask.prompt_ended(s.tasks)
+            let got = st.got ?? .Err(.Text { text: "session/prompt: no answer" })
+            match got {
+                .Ok(r) => st.resp = r.clone(),
+                .Err(e) => st.err = .Some(e.clone()),
+            }
+            let stop = member_str(.Some(parse_value(st.resp)), "stopReason")
+            st.phase = PH_FINISH
+            if st.err.is_none() && stop == looprail.agent.acp.STOP_END_TURN && !s.done(ctx) && !is_limit_text(s.client.text.text()) {
+                st.phase = PH_WAIT_START
+            }
+        } else if st.phase == PH_WAIT_START {
+            s.set_waiting(true)
+            st.deadline = s.t.now() + grace_of(s.spec).to_u64()
+            st.phase = PH_WAIT_TOP
+        } else if st.phase == PH_WAIT_TOP {
+            // A task reported between this look and the wait's own is
+            // waited for with the deadline left as it was.
+            s.sync()
+            st.busy = looprail.bgtask.busy(s.tasks)
+            st.phase = PH_WAIT_IDLE
+        } else if st.phase == PH_WAIT_IDLE {
+            match s.idle_look(ctx) {
+                .Pending { until } => {
+                    s.step = .Some(st)
+                    return .Some(until)
+                },
+                .Failed { error } => {
+                    let text = s.client.text.text()
+                    if error.idle() is .Some(idle) && h.is_final(text) == .Some(true) {
+                        st.live = idle.live.clone()
+                        st.last = text
+                        st.phase = PH_ABANDON
+                    } else {
+                        s.wait_end(mut st, .Err(error))
+                    }
+                },
+                .Ready { .. } => {
+                    if st.busy {
+                        st.deadline = s.t.now() + grace_of(s.spec).to_u64()
+                    }
+                    s.report_waiting()
+                    let fin = h.is_final(s.client.text.text())
+                    if fin != .Some(false) || !s.background_tasks() {
+                        s.wait_end(mut st, .Ok(.None))
+                    } else if s.settle_first() {
+                        st.phase = PH_WAIT_TOP
+                    } else {
+                        st.phase = PH_SETTLE
+                    }
+                },
+            }
+        } else if st.phase == PH_SETTLE {
+            match s.settle_look(ctx, st.deadline) {
+                .Pending { until } => {
+                    s.step = .Some(st)
+                    return .Some(until)
+                },
+                .Ready { yes } => {
+                    if yes {
+                        st.phase = PH_WAIT_TOP
+                    } else {
+                        s.wait_end(mut st, .Ok(.None))
+                    }
+                },
+                .Failed { error } => s.wait_end(mut st, .Err(error)),
+            }
+        } else if st.phase == PH_ABANDON {
+            // It forgets the tasks, so no later turn waits for them, then
+            // asks the harness to stop each, all at once and within one
+            // STOP_WAIT. No prompt is open: abandon runs after
+            // session/prompt returned.
+            let ids: Vec<str> = []
+            for task in st.live {
+                ids.push(task.id.clone())
+            }
+            s.sync()
+            looprail.bgtask.abandon(s.tasks, ids)
+            st.stop_deadline = std.num.min(ctx.deadline, s.t.now() + STOP_WAIT)
+            st.first = s.stops.len()
+            for task in st.live {
+                s.stop_abandoned(task, st.stop_deadline)
+            }
+            st.phase = PH_ABANDON_STOPS
+        } else if st.phase == PH_ABANDON_STOPS {
+            if s.stopping(false) && !s.closed {
+                let until = st.stop_deadline
+                s.step = .Some(st)
+                return .Some(until)
+            }
+            for i in 0..st.live.len() {
+                let task = st.live[i]
+                let name = if task.turn() { task.label() } else { "background task ${go_q(task.label())}" }
+                let note = s.stops[st.first + i].note.clone()
+                s.client.logf("looprail: abandoned $name: $note\n")
+            }
+            st.phase = PH_ABANDON_DROPPED
+        } else if st.phase == PH_ABANDON_DROPPED {
+            // The stops of autonomous turns dropped meanwhile end within
+            // the same STOP_WAIT.
+            if s.dropped_look(Ctx { deadline: st.stop_deadline, cancel: ctx.cancel }) is .Some(until) {
+                s.step = .Some(st)
+                return .Some(until)
+            }
+            let live = st.live.clone()
+            let last = st.last.clone()
+            s.wait_end(mut st, .Ok(.Some((live, last))))
+        } else {
+            if st.wait_only {
+                return .None
+            }
+            s.finish_turn(st)
+            return .None
+        }
+    }
+}
+
+/// Ends the wait for background tasks with r: what it waits for is
+/// cleared, and the turn moves on to its end.
+fn Session.wait_end(mut s: Session, mut st: TurnState, r: Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error>) needs { std.sys.Clock } {
+    s.set_waiting(false)
+    match r {
+        .Ok(a) => st.abandoned = a.clone(),
+        .Err(e) => st.err = .Some(e.clone()),
+    }
+    if st.wait_only {
+        s.wait_result = .Some(WaitEnd { result: r.clone() })
+    }
+    st.phase = PH_FINISH
+}
+
+/// Queues the Done of the turn st ran, with Go's Prompt results.
+fn Session.finish_turn(mut s: Session, st: TurnState) needs { std.sys.Clock } {
+    let ctx = st.ctx
+    let resp = parse_value(st.resp)
+    let stop = member_str(.Some(resp.clone()), "stopReason")
+    let err = st.err.clone()
+    let ctx_ended = s.done(ctx)
+    let cause: Option<Error> = if ctx_ended { .Some(s.cause()) } else { .None }
+    let turn = s.client.end()
+    if st.abandoned is .Some((tasks, last)) {
+        turn.abandoned = tasks.clone()
+        turn.text = last.clone()
+    }
+    if member(resp, "usage") is .Some(u) && u.is_object() {
+        turn.usage = Usage {
+            input_tokens: opt_int(u, "inputTokens") ?? 0, output_tokens: opt_int(u, "outputTokens") ?? 0, total_tokens: opt_int(u, "totalTokens") ?? 0,
+            cached_read: opt_int(u, "cachedReadTokens") ?? 0, cached_write: opt_int(u, "cachedWriteTokens") ?? 0, thought: opt_int(u, "thoughtTokens") ?? 0,
+            context_used: turn.usage.context_used,
+        }
+    }
+    turn.usage.lower_bound = true
+    turn.stop = stop.clone()
+    // A cancelled turn's usage is never reported: the SDK drops the response
+    // once the context ends, and the harnesses answer session/cancel with no
+    // usage or with zeros.
+    let cut_off = ctx_ended || stop == looprail.agent.acp.STOP_CANCELLED
+    if cut_off && turn.usage.input_tokens == 0 && turn.usage.output_tokens == 0 {
+        turn.usage.unknown = true
+    }
+    let out: Option<Error> = .None
+    if cause is .Some(c) && !c.is_canceled() {
+        out = .Some(c.clone())
+    } else if err is .Some(e) {
+        out = if is_limit_error(e) { .Some(.Limited { msg: e.text() }) } else { .Some(auth_required(e.clone())) }
+    } else if turn.stop == looprail.agent.acp.STOP_REFUSAL {
+        out = .Some(.Text { text: "the harness refused the prompt" })
+    } else if is_limit_text(turn.text) {
+        out = .Some(.Limited { msg: "${turn.stop}: ${last_line(turn.text)}" })
+    } else if turn.stop != looprail.agent.acp.STOP_END_TURN {
+        out = .Some(.Text { text: "the turn ended with ${turn.stop}, not end_turn" })
+    }
+    s.client.events.push(.Done { turn, err: out })
+}
+
+/// Runs a wait of the session's turn alone, from phase, as Go's tests call
+/// waitTasks and abandon, passing what it hears to the hooks.
+fn Session.run_wait<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, phase: u8, live: Vec<looprail.bgtask.Task>, last: str) -> Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.wait_result = .None
+    s.step = .Some(TurnState { phase, ctx, wait_only: true, live: live.clone(), last: last.clone() })
+    loop {
+        s.flush(mut h)
+        match s.turn_step(h) {
+            .Some(until) => {
+                if s.client.events.is_empty() {
+                    s.read_turn(h, until)
+                }
+            },
+            .None => break,
+        }
+    }
+    s.flush(mut h)
+    let end = std.mem.replace(mut s.wait_result, .None)
+    match end {
+        .Some(w) => w.result.clone(),
+        .None => .Ok(.None),
+    }
+}
+
+/// Keeps the session's turn going after session/prompt returned while a
+/// background task or an autonomous turn is live, as next does, passing
+/// what it hears to the hooks: see Session.prompt.
+pub fn Session.wait_tasks<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.run_wait(mut h, ctx, PH_WAIT_START, [], "")
+}
+
+/// Gives up on the live tasks of a turn that has its answer: it forgets
+/// them all, so no later turn waits for them, stopped or not, then asks the
+/// harness to stop each, all at once and within one STOP_WAIT. The agent's
+/// own turn is stopped too, with session/cancel when the harness does not
+/// stop it as a task. The log names each task, and whether it stopped. It
+/// returns once the stops of autonomous turns dropped meanwhile are done,
+/// all within the one STOP_WAIT.
+pub fn Session.abandon<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, live: Vec<looprail.bgtask.Task>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let _ = s.run_wait(mut h, ctx, PH_ABANDON, live, "")
+}

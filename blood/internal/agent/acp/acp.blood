@@ -1,0 +1,286 @@
+/// Package acp is the part of the Agent Client Protocol that looprail speaks:
+/// JSON-RPC 2.0 over a pair of pipes, one line a message, in both
+/// directions, and the ACP messages harness and acptest send and read. Go's
+/// harness uses github.com/coder/acp-go-sdk, which has no Blood port, so
+/// this package holds what of it they need, on Blood's JSON, the vendored
+/// jsonrpc and looprail.agent.rpc.
+///
+/// Go's SDK reads in goroutines of its own and hands each request to a
+/// goroutine of its own. Blood has no task that outlives the function that
+/// starts it, so a peer here is read by its caller: looprail.agent.rpc's
+/// Transport.recv gives the next line, and the caller's loop answers
+/// requests and notifications in the order they came, and its own requests'
+/// responses. A response is handled only after the notifications sent
+/// before it, as the SDK's barrier does.
+///
+/// It uses no other package of looprail but looprail.agent.rpc, the
+/// connection it shares with the MCP layer.
+namespace looprail.agent.acp
+
+/// The ACP version the SDK speaks, and looprail with it.
+pub const PROTOCOL_VERSION: i64 = 1
+
+/// ACP's auth_required error code.
+pub const AUTH_REQUIRED: i64 = -32000
+/// JSON-RPC's internal error code.
+pub const INTERNAL_ERROR: i64 = -32603
+/// JSON-RPC's invalid params code.
+pub const INVALID_PARAMS: i64 = -32602
+/// JSON-RPC's method not found code.
+pub const METHOD_NOT_FOUND: i64 = -32601
+/// ACP's request cancelled code.
+pub const REQUEST_CANCELLED: i64 = -32800
+
+/// A JSON-RPC error as Go's acp.RequestError holds it: data is the decoded
+/// value, .None for none or JSON null.
+pub struct RpcError {
+    pub code: i64
+    pub message: str
+    pub data: Option<std.json.Value> = .None
+}
+
+/// The error's text, as Go's RequestError.Error writes it: the error as
+/// JSON, its data written as Go's json.Marshal writes the value it decoded.
+pub fn RpcError.text(e: RpcError) -> str {
+    let out = "{\"code\":"
+    std.text.push_i64(mut out, e.code)
+    out.push(",\"message\":")
+    out.push(go_quote(e.message))
+    if e.data is .Some(d) {
+        out.push(",\"data\":")
+        out.push(go_json(d))
+    }
+    out.push("}")
+    out
+}
+
+/// The error as a jsonrpc error object holds it.
+priv fn RpcError.wire(e: RpcError) -> jsonrpc.RpcError {
+    let data: Option<str> = match e.data {
+        .Some(d) => .Some(go_json(d)),
+        .None => .None,
+    }
+    jsonrpc.RpcError { code: e.code.to_i32(), message: e.message.clone(), data }
+}
+
+/// ACP's auth_required, as Go's acp.NewAuthRequired(nil) makes it.
+pub fn auth_required() -> RpcError {
+    RpcError { code: AUTH_REQUIRED, message: "Authentication required" }
+}
+
+/// Go's acp.NewInternalError with data.
+pub fn internal_error(move data: Option<std.json.Value>) -> RpcError {
+    RpcError { code: INTERNAL_ERROR, message: "Internal error", data }
+}
+
+/// Go's acp.NewInvalidParams with data.
+pub fn invalid_params(move data: Option<std.json.Value>) -> RpcError {
+    RpcError { code: INVALID_PARAMS, message: "Invalid params", data }
+}
+
+/// Go's acp.NewMethodNotFound for method.
+pub fn method_not_found(method: str) -> RpcError {
+    RpcError { code: METHOD_NOT_FOUND, message: "Method not found", data: .Some(object1("method", .Str { value: method.clone() })) }
+}
+
+/// The internal error Go's SDK answers when a handler returns a plain Go
+/// error, toReqErr: {"error": text} as its data.
+pub fn handler_error(text: str) -> RpcError {
+    internal_error(move .Some(object1("error", .Str { value: text.clone() })))
+}
+
+/// The error Go's SDK fails a request with when its context is cancelled:
+/// Request cancelled with {"error": "context canceled"}.
+pub fn cancelled_error() -> RpcError {
+    RpcError { code: REQUEST_CANCELLED, message: "Request cancelled", data: .Some(object1("error", .Str { value: "context canceled" })) }
+}
+
+/// The error Go's SDK fails a request with when its context's deadline
+/// passes.
+pub fn deadline_error() -> RpcError {
+    handler_error("context deadline exceeded")
+}
+
+/// The error Go's SDK fails a request with when the peer goes before it
+/// answers.
+pub fn disconnected_error() -> RpcError {
+    handler_error("peer disconnected before response")
+}
+
+/// A JSON object of one member.
+pub fn object1(key: str, move value: std.json.Value) -> std.json.Value {
+    let keys: Vec<str> = [key.clone()]
+    let values: Vec<std.json.Value> = []
+    values.push(move value)
+    std.json.Value.Object { keys: keys.items, values: values.items }
+}
+
+/// One JSON-RPC message a peer read. id, params and result are raw JSON:
+/// an id as jsonrpc encodes it, params and result as the line holds them,
+/// .None when the message has none. A $/cancel_request with no id is a
+/// Notification of that method.
+pub enum Message {
+    Request { id: str, method: str, params: Option<str> },
+    Notification { method: str, params: Option<str> },
+    Response { id: str, result: Option<str>, error: Option<RpcError> },
+}
+
+/// The message on one line, as the vendored jsonrpc reads it, or .None for
+/// a line it refuses, which the session logs and skips. An id of null is
+/// no id, as the SDK takes it.
+///
+/// One input jsonrpc refuses is read anyway, as there is no choice: a
+/// string with a lone UTF-16 surrogate escape. A harness written in
+/// JavaScript sends one when a title or a text it cuts splits a pair,
+/// since JSON.stringify escapes the half it keeps. Dropped, a permission
+/// request of that call is never answered, and the turn waits for ever.
+/// Such a line is read with each lone surrogate as U+FFFD.
+pub fn parse(line: str) -> Option<Message> {
+    let m = looprail.agent.rpc.read_message(line)?
+    .Some(message_of(m))
+}
+
+/// The id of a request on a line parse refuses, as JSON text, so the
+/// session can answer it Invalid Request: a harness waits for the answer
+/// to each request, and a turn would wait with it. .None for a line that is
+/// no JSON object std.json reads, or holds no method and integer or string
+/// id.
+pub fn refused_request_id(line: str) -> Option<str> {
+    let parsed = try std.json.Value.parse(line)
+    let v = match move parsed {
+        .Ok(x) => x,
+        .Err(_) => return .None,
+    }
+    if !v.is_object() {
+        return .None
+    }
+    let method = v.get_view("method")?
+    if !method.is_str() {
+        return .None
+    }
+    let id = v.get_view("id")?
+    if id.is_str() {
+        return .Some(go_quote(id.as_str() ?? ""))
+    }
+    match id.as_i64() {
+        .Some(n) => .Some("$n"),
+        .None => .None,
+    }
+}
+
+/// Go's JSON-RPC Invalid Request error.
+pub fn invalid_request() -> RpcError {
+    RpcError { code: jsonrpc.ERR_INVALID_REQUEST.to_i64(), message: "Invalid Request" }
+}
+
+/// id as JSON text.
+priv fn id_text(id: jsonrpc.Id) -> str {
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_id_into(id, mut out)
+    bytes_text(move out)
+}
+
+/// jsonrpc's message as the session reads it.
+priv fn message_of(move m: jsonrpc.Message) -> Message {
+    match move m {
+        .Request { request } => {
+            if request.id == jsonrpc.Id.Null {
+                return .Notification { method: request.method.clone(), params: request.params.clone() }
+            }
+            .Request { id: id_text(request.id), method: request.method.clone(), params: request.params.clone() }
+        },
+        .Notification { notification } => .Notification { method: notification.method.clone(), params: notification.params.clone() },
+        .Response { response } => {
+            let id = id_text(response.id)
+            match response.outcome {
+                .Result { raw } => .Response { id, result: .Some(raw.clone()), error: .None },
+                .Error { error } => {
+                    let data: Option<std.json.Value> = match error.data {
+                        .Some(d) => if d.trim() == "null" { .None } else { (try std.json.Value.parse(d)).ok() },
+                        .None => .None,
+                    }
+                    .Response { id, result: .None, error: .Some(RpcError { code: error.code.to_i64(), message: error.message.clone(), data }) }
+                },
+            }
+        },
+    }
+}
+
+/// The key a response's or a cancel's id is matched by: the id as jsonrpc
+/// encodes it, or raw as it is when jsonrpc reads no id in it.
+pub fn id_key(raw: str) -> str {
+    let id = try jsonrpc.parse_id(raw.trim())
+    match move id {
+        .Ok(x) => id_text(x),
+        .Err(_) => raw.trim(),
+    }
+}
+
+/// The integer id raw names: .None for any other id.
+pub fn id_int(raw: str) -> Option<i64> {
+    let id = try jsonrpc.parse_id(raw.trim())
+    match move id {
+        .Ok(jsonrpc.Id.Int { value }) => .Some(value),
+        _ => .None,
+    }
+}
+
+/// The line of a request with id, method and params, raw JSON, with no
+/// newline.
+pub fn request_line(id: i64, method: str, params: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_i64(id)
+    out.push_str(",\"method\":")
+    out.push_str(go_quote(method))
+    out.push_str(",\"params\":")
+    out.push_str(params)
+    out.push_str("}")
+    bytes_text(move out)
+}
+
+/// The line of a notification of method with params, raw JSON.
+pub fn notification_line(method: str, params: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"jsonrpc\":\"2.0\",\"method\":")
+    out.push_str(go_quote(method))
+    out.push_str(",\"params\":")
+    out.push_str(params)
+    out.push_str("}")
+    bytes_text(move out)
+}
+
+/// The line of a response to id, raw JSON as the request held it, with
+/// result, raw JSON.
+pub fn result_line(id: str, result: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id)
+    out.push_str(",\"result\":")
+    out.push_str(result)
+    out.push_str("}")
+    bytes_text(move out)
+}
+
+/// The line of an error response to id, raw JSON as the request held it.
+pub fn error_line(id: str, e: RpcError) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id)
+    out.push_str(",\"error\":")
+    jsonrpc.encode_rpc_error_object_into(e.wire(), mut out)
+    out.push_str("}")
+    bytes_text(move out)
+}
+
+priv fn bytes_text(move b: std.bytes.Bytes) -> str {
+    let s = try std.bytes.Bytes.into_str(move b)
+    match move s {
+        .Ok(t) => t,
+        .Err(_) => "",
+    }
+}
+
+/// The longest line read, its newline included, as looprail.agent.rpc's
+/// Transport reads it.
+pub const MAX_LINE: u64 = looprail.agent.rpc.MAX_LINE

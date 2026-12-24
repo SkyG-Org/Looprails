@@ -1,0 +1,397 @@
+namespace looprail.notify
+
+/// Whether name is one of the forms a run shows before it starts, each a
+/// needs-input key of its own. Each closes once the run leaves starting, or
+/// ends.
+priv fn is_form(name: str) -> bool {
+    name == "migrate" || name == "confirm" || name == "inputs" || name == "checkpoint" || name == "proceed"
+}
+
+/// The ref every operator.failed shares, so the operator event and the
+/// operator_turn of one failure raise one.
+const OPERATOR_FAILED_REF: str = "operator.failed"
+
+/// What classify remembers between events of one run.
+pub struct State {
+    priv settings: Settings
+    /// When this runner started: a continued run sends the steps its
+    /// checkpoint marks finished, and its operator's old turns, again, and
+    /// those are not news. None is Go's zero time.
+    priv since: Option<std.time.Timestamp>
+    priv looprail: str
+    priv title: str = ""
+    priv run_dir: str = ""
+    priv resume: str = ""
+    priv run_state: str = ""
+    priv paused: bool = false
+    priv saw_run: bool = false
+    /// Each question and form that waits, by its ref, and whether it was
+    /// shown.
+    priv open: Map<str, bool> = Map.new<str, bool>()
+    /// The steps whose failure question waits, and failure_of each such
+    /// question's step.
+    priv asked_failure: Set<str> = Set.new<str>()
+    priv failure_of: Map<str, str> = Map.new<str, str>()
+    priv steps: Map<str, str> = Map.new<str, str>()
+    priv seen: Set<str> = Set.new<str>()
+    priv last_failed: str = ""
+}
+
+/// The state of a run with settings s, of the looprail named name,
+/// whose runner started at since, None for Go's zero time.
+pub fn new_state(s: Settings, name: str, since: Option<std.time.Timestamp>) -> State {
+    State { settings: s.clone(), since, looprail: name.clone() }
+}
+
+/// The name a notification gives the looprail at path: its file name
+/// without the extension.
+pub fn looprail_name(path: str) -> str {
+    if path == "" || path == "-" { return "" }
+    let b = looprail.gostd.base_of(path)
+    let e = looprail.gostd.ext(b)
+    if e != "" && b.ends_with(e) { b[..b.len() - e.len()].clone() } else { b }
+}
+
+/// The notifications one event of the run raises, closes or holds back, as
+/// the settings in st say; it updates st.
+pub fn classify(line: looprail.protocol.events.Line, mut st: State) -> Vec<Notification> {
+    if line.direction != looprail.protocol.events.DIR_EVENT {
+        return []
+    }
+    match line.value {
+        .Design(v) => {
+            if st.looprail == "" {
+                st.looprail = looprail_name(v.path)
+            }
+            []
+        },
+        .Run(v) => st_run(mut st, v),
+        .Question(q) => st_question(mut st, q),
+        .Closed(v) => close_ref(mut st, v.id),
+        .Step(v) => st_step(mut st, v),
+        .Error(v) => st_error(mut st, v),
+        .Operator(v) => st_operator(mut st, v),
+        .OperatorTurn(v) => st_operator_turn(mut st, v),
+        .Done(v) => st_done(mut st, v),
+        .Migrated(_) => raise(st, "migrated", Notification {}),
+        .Migrate(_) | .Confirm(_) | .Inputs(_) | .Checkpoint(_) | .Proceed(_) => st_form(mut st, line.name),
+        .Authorize(v) => st_authorize(mut st, v),
+        _ => [],
+    }
+}
+
+/// n as key, with what the run is, when key is on.
+priv fn raise(st: State, key: str, n: Notification) -> Vec<Notification> {
+    if !enabled(st.settings.events, key) {
+        return []
+    }
+    [fill(st, key, n)]
+}
+
+priv fn fill(st: State, key: str, n: Notification) -> Notification {
+    let out = n.clone()
+    out.key = key.clone()
+    out.group = group_of(key)
+    out.title = st.title.clone()
+    out.looprail = st.looprail.clone()
+    out.run_dir = st.run_dir.clone()
+    out.started = st.settings.started.clone()
+    if st.run_dir != "" {
+        out.run_id = looprail.gostd.base_of(st.run_dir)
+    }
+    if !st.settings.detail {
+        out.detail = ""
+    }
+    // A done notification gets no click: the runner, which would hear it,
+    // ends right after.
+    if st.settings.web_url != "" && (out.group == GROUP_NEEDS_INPUT || out.group == GROUP_ERROR) && !key.starts_with("done.") {
+        out.web_url = st.settings.web_url.clone()
+    }
+    out
+}
+
+/// The refs of open, sorted.
+priv fn sorted_open(st: State) -> Vec<str> {
+    let refs: Vec<str> = []
+    for r in st.open.keys_view() {
+        refs.push(r.clone())
+    }
+    refs.sort()
+    refs
+}
+
+priv fn st_run(mut st: State, v: looprail.protocol.events.Run) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    let starting = looprail.protocol.events.RUN_STARTING
+    if v.state == starting && st.run_state != "" && st.run_state != starting {
+        // A new session of the run: its questions start again at q1.
+        out.append_move(move close_all(mut st))
+    }
+    if v.title != "" {
+        st.title = v.title.clone()
+    }
+    if v.dir != "" {
+        st.run_dir = v.dir.clone()
+    }
+    st.resume = v.resume.clone()
+    st.saw_run = true
+    let prev = std.mem.replace(mut st.run_state, v.state.clone())
+    if prev == starting && v.state != starting {
+        for r in sorted_open(st) {
+            if is_form(r) {
+                out.append_move(move close_ref(mut st, r))
+            }
+        }
+    }
+    let running = looprail.protocol.events.RUN_RUNNING
+    if v.state == running && prev != running {
+        out.append_move(move raise(st, "run.started", Notification {}))
+    }
+    let paused = v.pause == "paused"
+    if paused && !st.paused {
+        out.append_move(move raise(st, "run.paused", Notification {}))
+    }
+    st.paused = paused
+    out
+}
+
+priv fn st_form(mut st: State, name: str) -> Vec<Notification> {
+    if st.open.contains(name) {
+        return []
+    }
+    let out = raise(st, name, Notification { r#ref: name.clone() })
+    st.open.insert(name.clone(), !out.is_empty())
+    out
+}
+
+/// A step, or one item of it.
+fn step_key(step: str, item: Option<i64>) -> str {
+    match item {
+        .None => step.clone(),
+        .Some(i) => "$step[$i]",
+    }
+}
+
+/// The hold key every item of step shares.
+priv fn all_items(step: str) -> str {
+    "$step[*]"
+}
+
+priv fn question_key(q: looprail.protocol.events.Question) -> str {
+    if q.about == looprail.protocol.events.ABOUT_OPERATOR_QUEUE { return "question.operator-queue" }
+    if q.about == looprail.protocol.events.ABOUT_OPERATOR_COMMAND { return "question.operator-command" }
+    if q.failure.is_some() { return "question.failure" }
+    if q.source == looprail.protocol.events.SOURCE_AGENT { return "question.agent" }
+    "question.human"
+}
+
+/// Raises a question for a person. A wait step waiting on its condition is
+/// sent as a question too, but asks nobody, so it raises nothing and its
+/// closed event finds nothing open.
+priv fn st_question(mut st: State, q: looprail.protocol.events.Question) -> Vec<Notification> {
+    if q.waiting_on == looprail.protocol.events.WAITING_ON_WAIT {
+        return []
+    }
+    let n = Notification { step: q.step.clone(), item: q.item, r#ref: q.id.clone(), detail: detail_of(q.ask) }
+    if st.open.get_view(q.id) is .Some(shown) {
+        if !shown || !enabled(st.settings.events, "question.revised") {
+            return []
+        }
+        n.revise = true
+        return [fill(st, question_key(q), n)]
+    }
+    if q.failure.is_some() {
+        let key = step_key(q.step, q.item)
+        let _ = st.asked_failure.insert(key.clone())
+        st.failure_of.insert(q.id.clone(), key.clone())
+        n.cancel = [key.clone()]
+        if q.item.is_none() {
+            n.cancel.push(all_items(q.step))
+        }
+    }
+    let key = question_key(q)
+    if !enabled(st.settings.events, key) {
+        st.open.insert(q.id.clone(), false)
+        if !n.cancel.is_empty() {
+            return [Notification { cancel: n.cancel.clone() }]
+        }
+        return []
+    }
+    st.open.insert(q.id.clone(), true)
+    [fill(st, key, n)]
+}
+
+/// Closes ref's notification, when it was shown.
+priv fn close_ref(mut st: State, r: str) -> Vec<Notification> {
+    let was = st.open.remove(r)
+    if st.failure_of.remove(r) is .Some(key) {
+        let _ = st.asked_failure.remove(key)
+    }
+    if was is .Some(true) {
+        return [Notification { r#ref: r.clone(), close: true }]
+    }
+    []
+}
+
+priv fn close_all(mut st: State) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    for r in sorted_open(st) {
+        out.append_move(move close_ref(mut st, r))
+    }
+    out
+}
+
+/// Whether t is from before this runner started.
+priv fn is_old(st: State, t: Option<str>) -> bool {
+    let .Some(text) = t else { return false }
+    let .Some(since) = st.since else { return false }
+    let parsed = try std.time.parse_rfc3339(text)
+    match parsed {
+        .Ok(at) => at.ns < since.ns,
+        .Err(_) => false,
+    }
+}
+
+/// Whether id is new, and remembers it.
+priv fn once(mut st: State, id: str) -> bool {
+    st.seen.insert(id.clone())
+}
+
+priv fn st_step(mut st: State, v: looprail.protocol.events.Step) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    let who = if v.loop_path == "" { v.step.clone() } else { v.loop_path.clone() }
+    let loops = v.loops
+    let retry = v.retry ?? 0
+    let id = "${step_key(who, v.item)}|$loops|$retry"
+    if retry > 0 && v.item.is_none() && once(mut st, "retry|$id") {
+        out.append_move(move raise(st, "step.retry", Notification { step: v.step.clone(), item: v.item }))
+    }
+    if v.session != "" && once(mut st, "session|$id|${v.session}") {
+        out.append_move(move raise(st, "step.session-replaced", Notification { step: v.step.clone(), item: v.item }))
+    }
+    let sk = step_key(who, v.item)
+    let prev = st.steps.lookup(sk) ?? ""
+    st.steps.insert(sk.clone(), v.status.clone())
+    if prev == v.status || is_old(st, v.finished_at) {
+        return out
+    }
+    if v.status == "passed" {
+        out.append_move(move raise(st, "step.passed", Notification { step: v.step.clone(), item: v.item }))
+    } else if v.status == "failed" {
+        if v.item.is_none() {
+            st.last_failed = v.step.clone()
+        }
+        out.append_move(move st_failed(st, v))
+    }
+    out
+}
+
+/// A failed step's notification, held back a while so that a failure
+/// question that follows for the same step shows alone.
+priv fn st_failed(st: State, v: looprail.protocol.events.Step) -> Vec<Notification> {
+    let key = if v.outcome == "limited" {
+        "step.limited"
+    } else if v.outcome == "rejected" {
+        "step.rejected"
+    } else if v.item.is_some() {
+        "step.item-failed"
+    } else {
+        "step.failed"
+    }
+    if st.asked_failure.contains(step_key(v.step, v.item)) || st.asked_failure.contains(v.step) {
+        return []
+    }
+    let n = Notification { step: v.step.clone(), item: v.item, detail: detail_of(v.error), hold: [step_key(v.step, v.item)] }
+    if v.item.is_some() {
+        // A question about the whole step gives way for its items too.
+        n.hold.push(all_items(v.step))
+    }
+    raise(st, key, n)
+}
+
+priv fn st_error(mut st: State, v: looprail.protocol.events.Error) -> Vec<Notification> {
+    if v.error == looprail.protocol.events.OLDER_SPEC {
+        return raise(st, "error.older-spec", Notification { step: v.step.clone(), detail: detail_of(v.message) })
+    }
+    if v.error == looprail.protocol.events.BAD_INPUT || v.error == looprail.protocol.events.NOT_WAITING || v.error == looprail.protocol.events.REFUSED {
+        return raise(st, "error.reply", Notification { step: v.step.clone(), detail: detail_of(v.message) })
+    }
+    []
+}
+
+priv fn st_operator(mut st: State, v: looprail.protocol.events.Operator) -> Vec<Notification> {
+    let n = Notification { step: v.step.clone(), item: v.item, detail: detail_of(v.text) }
+    if v.kind == "failed" { return operator_failed(mut st, n) }
+    if v.kind == "gave_up" || v.verdict == "give_up" { return raise(st, "operator.gave-up", n) }
+    if v.kind == "proposal" { return raise(st, "operator.proposal", n) }
+    match v.kind {
+        "note" | "title" | "investigation" | "script" | "reflect" | "fix" | "started" | "replaced" => raise(st, "operator.${v.kind}", n),
+        _ => [],
+    }
+}
+
+/// Raises operator.failed for a turn that failed or ran out, except a
+/// routine status turn that ran out: the next one follows.
+priv fn st_operator_turn(mut st: State, v: looprail.protocol.events.OperatorTurn) -> Vec<Notification> {
+    let t = v.turn
+    if (t.outcome != "failed" && t.outcome != "ran_out") || is_old(st, t.ended) {
+        return []
+    }
+    if t.kind == "status" && t.outcome == "ran_out" {
+        return []
+    }
+    operator_failed(mut st, Notification { step: t.step.clone(), item: t.item, detail: detail_of(t.error) })
+}
+
+/// Raises one operator.failed for the run, and replaces it in place for
+/// the next.
+priv fn operator_failed(mut st: State, n: Notification) -> Vec<Notification> {
+    let note = n.clone()
+    note.r#ref = OPERATOR_FAILED_REF
+    if st.seen.contains(OPERATOR_FAILED_REF) {
+        note.revise = true
+    }
+    let out = raise(st, "operator.failed", note)
+    if !out.is_empty() {
+        let _ = st.seen.insert(OPERATOR_FAILED_REF.clone())
+    }
+    out
+}
+
+priv fn st_done(mut st: State, v: looprail.protocol.events.Done) -> Vec<Notification> {
+    let out = close_all(mut st)
+    if v.exit == 2 && !st.saw_run {
+        out.append_move(move raise(st, "done.invalid", Notification {}))
+        return out
+    }
+    let end = looprail.protocol.events.end_of(v.end, .Some(v.exit))
+    let n = Notification { resume: st.resume.clone() }
+    if end == looprail.protocol.events.END_PASSED {
+        n.changes = v.changes
+    } else if end == looprail.protocol.events.END_FAILED {
+        n.failed = st.last_failed.clone()
+    }
+    out.append_move(move raise(st, "done.$end", n))
+    out
+}
+
+/// Raises the sign-in form once, by its id, which its closed event closes:
+/// the form is sent again each time a server's or a harness's state
+/// changes.
+priv fn st_authorize(mut st: State, v: looprail.protocol.events.Authorize) -> Vec<Notification> {
+    if st.open.contains(v.id) {
+        return []
+    }
+    let names: Vec<str> = []
+    if v.servers is .Some(servers) {
+        for s in servers {
+            names.push(s.name.clone())
+        }
+    }
+    for h in v.harnesses {
+        names.push(h.name.clone())
+    }
+    let out = raise(st, "authorize", Notification { r#ref: v.id.clone(), step: v.step.clone(), detail: "Sign in to ${std.text.join(names, ", ")}" })
+    st.open.insert(v.id.clone(), !out.is_empty())
+    out
+}

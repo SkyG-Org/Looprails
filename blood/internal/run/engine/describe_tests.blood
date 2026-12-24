@@ -1,0 +1,129 @@
+namespace looprail.run.engine
+
+/// s, n times.
+priv fn times(s: str, n: u64) -> str {
+    let out = ""
+    for _i in 0..n { out.push(s) }
+    out
+}
+
+/// A step's input and output keep SUMMARY_WIDTH characters on one line, and
+/// a longer one ends in the ASCII "..." that --std carries.
+test "a summary line is one line cut to its width" {
+    let cases: Vec<(str, str, str)> = [
+        ("multi-byte at the cut", "é\n\t${times("é", 2 * SUMMARY_WIDTH)}", "é ${times("é", SUMMARY_WIDTH - 2)}..."),
+        ("one over the width", times("a", SUMMARY_WIDTH + 1), "${times("a", SUMMARY_WIDTH)}..."),
+        ("at the width", times("a", SUMMARY_WIDTH), times("a", SUMMARY_WIDTH)),
+        ("short", "  short\n line ", "short line"),
+    ]
+    for (name, input, want) in cases {
+        let got = summary_line(input)
+        if got != want { let _ = dbg(name.clone()) }
+        assert got == want
+    }
+}
+
+/// The steps describe reads, each with what Go's describe gives it.
+priv fn describe_file() -> str {
+    "[metadata]
+spec_version = \"${looprail.spec.VERSION}\"
+name = \"d\"
+
+[harnesses.mine]
+command = [\"my-acp\"]
+
+[agents.coder]
+lifetime = \"step\"
+llm = [{ provider = \"mine\", model = \"m1\" }]
+
+[[step.build]]
+kind = \"shell\"
+description = \"Builds.\"
+run = [\"make\", \"make test\", \"make lint\"]
+
+[[step.one]]
+kind = \"shell\"
+description = \"Says hi.\"
+run = [\"echo hi\"]
+needs = [\"build\"]
+
+[[step.code]]
+kind = \"agent\"
+description = \"Codes.\"
+agent = { name = \"coder\" }
+brief = \"b.md\"
+needs = [\"build\", \"one\"]
+
+[[step.ask]]
+kind = \"human\"
+description = \"Asks.\"
+ask = \"Ship it?\"
+
+[[step.call]]
+kind = \"api\"
+description = \"Calls.\"
+url = \"https://example.com/x\"
+
+[[step.tool]]
+kind = \"mcp\"
+description = \"Uses a tool.\"
+server = \"files\"
+tool = \"read\"
+
+[[step.w]]
+kind = \"wait\"
+description = \"The result file\"
+until = { file = \"done\" }
+
+[mcp-servers.files]
+url = \"https://mcp.example.com/mcp\"
+"
+}
+
+test "describe says what a step runs on and is given" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(looprail.gostd.join(tmp.path(), "b.md"), "do it")?
+        let loaded = try looprail.spec.parse(std.bytes.of_str(describe_file()), looprail.spec.Source { dir: tmp.path() })
+        let f = match loaded {
+            .Ok(f) => f,
+            .Err(e) => {
+                let _ = dbg(e.text())
+                looprail.spec.File {}
+            },
+        }
+        let want: Vec<(str, str, str, str)> = [
+            ("build", "", "", "Builds."),
+            ("one", "", "", "Says hi. [needs build]"),
+            ("code", "my-acp m1", looprail.gostd.join(tmp.path(), "b.md"), "brief b.md [needs build, one]"),
+            ("ask", "", "", "Ship it?"),
+            ("call", "", "", "GET https://example.com/x"),
+            ("tool", "", "", "tool read"),
+            ("w", "", "", "waiting for: The result file"),
+        ]
+        assert f.steps.len() == want.len()
+        for (name, model, brief, input) in want {
+            let .Some(i) = f.step_index(name) else { assert false; continue }
+            let d = describe(f, f.steps[i])
+            if d.model != model || d.brief != brief || d.input != input { let _ = dbg((name.clone(), d.model.clone(), d.brief.clone(), d.input.clone())) }
+            assert d.model == model && d.brief == brief && d.input == input
+        }
+        // A step no file can hold, with commands and no description.
+        let bare = looprail.spec.Step { kind: looprail.spec.KIND_SHELL, run: .Some(["make", "make test", "make lint"]) }
+        assert describe(f, bare).input == "make (+2 more)"
+        let script = looprail.spec.Step { kind: looprail.spec.KIND_SCRIPT, runtime: "jq" }
+        assert describe(f, script).input == "runtime jq: an inline script"
+        assert runtime_of(script) == "jq" && runtime_of(bare) == ""
+    }
+}
+
+test "summarize is a one-line view of a step's outputs" {
+    let outputs = Map.new<str, looprail.spec.schema.Value>()
+    outputs.insert("z", .Str("last"))
+    outputs.insert("a", .Float(1000000.0))
+    outputs.insert("m", .List([.Int(1), .Str("two"), .Null]))
+    assert summarize(3, outputs) == "3 items"
+    assert summarize(0, outputs) == "a=1e+06; m=[1 two <nil>]; z=last"
+    assert summarize(0, Map.new()) == ""
+}

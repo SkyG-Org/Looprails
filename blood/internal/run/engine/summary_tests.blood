@@ -1,0 +1,47 @@
+namespace looprail.run.engine
+
+/// An agent step of the name, with body added.
+priv fn agent_step(name: str, body: str) -> str {
+    "\n[[step.$name]]\nkind = \"agent\"\ndescription = \"Codes.\"\nagent = { name = \"coder\" }\nbrief = \"b.md\"\n$body\n"
+}
+
+/// The name of step i of f, or "".
+priv fn named(f: looprail.spec.File, i: Option<u64>) -> str {
+    if i is .Some(n) { f.steps[n].name.clone() } else { "" }
+}
+
+/// The nearest agent a step needs is found level by level, through steps
+/// that run none, and a step with none upstream has none: what Go's summary
+/// tests rest on to ask a live session for a failure's summary.
+test "the nearest agent a step needs gives its failure's summary" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(looprail.gostd.join(tmp.path(), "b.md"), "do it")?
+        let text = "[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"t\"\n\n[agents.coder]\nlifetime = \"run\"\nllm = [{ provider = \"claude\" }]\n"
+        let steps = "${shell("lint", "")}${agent_step("code", "")}${shell("build", "needs = [\"lint\", \"code\"]")}${agent_step("review", "needs = [\"build\"]")}${shell("ship", "needs = [\"build\", \"review\"]")}${shell("alone", "needs = [\"lint\"]")}"
+        let loaded = try looprail.spec.parse(std.bytes.of_str("$text$steps"), looprail.spec.Source { dir: tmp.path() })
+        let .Ok(f) = loaded else { assert false; return }
+        assert named(f, upstream_agent(f, "build")) == "code"
+        assert named(f, upstream_agent(f, "ship")) == "review"
+        assert named(f, upstream_agent(f, "review")) == "code"
+        assert upstream_agent(f, "alone").is_none()
+        assert upstream_agent(f, "lint").is_none()
+        assert upstream_agent(f, "nope").is_none()
+        assert is_agent(looprail.spec.KIND_AGENT) && is_agent(looprail.spec.KIND_AGENT_GATE) && !is_agent(looprail.spec.KIND_SHELL)
+    }
+}
+
+test "a failure's summary is saved in the step's folder" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        write_failure_summary(tmp.path(), "The build broke.\n\n\n")?
+        let path = looprail.gostd.join(tmp.path(), FAILURE_SUMMARY_FILE)
+        assert std.sys.Fs.read_text(path)? == "The build broke.\n"
+        write_failure_summary(tmp.path(), "Twice.")?
+        assert std.sys.Fs.read_text(path)? == "Twice.\n"
+        let failed = try write_failure_summary(looprail.gostd.join(tmp.path(), "missing"), "x")
+        assert failed.is_err()
+    }
+}

@@ -1,0 +1,40 @@
+namespace looprail.protocol.events
+
+/// Each action as "[key] label".
+priv fn labels(m: Migrate) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in m.actions() { out.push("[${a.key}] ${a.label}") }
+    out
+}
+
+// The migrate event gives every front end the same counts and labels, and
+// offers to update only what is automatic once a step is left by hand.
+test "the migrate events words" {
+    let m = Migrate { files: .Some([MigrateFile { automatic: 14 }, MigrateFile { automatic: 6 }]) }
+    let files = m.files.clone() ?? []
+    assert files[0].counts() == "14 automatic, 0 by hand"
+    let got = labels(m)
+    assert !m.by_hand()
+    assert got[0] == "[u] update the files and start the run"
+    assert got[1] == "[d] show the diff"
+    assert got[2] == "[c] cancel"
+    m.files = .Some([MigrateFile { automatic: 14 }, MigrateFile { automatic: 6, by_hand: 1 }])
+    assert m.by_hand()
+    assert labels(m)[0] == "[u] update what is automatic and stop"
+}
+
+test "a migrate warning reads as its line" {
+    let newer = MigrateWarning { path: "deploy.toml", step: "ship", kind: WARN_NEWER, version: "2.0.0", messages: .Some(["above 1.0.0"]) }
+    assert newer.line() == "deploy.toml is spec 2.0.0 (run by step ship), above 1.0.0"
+    assert newer.listed().is_empty()
+    let failed = MigrateWarning { path: "a.toml", kind: WARN_FAILED, messages: .Some(["x", "y"]) }
+    assert failed.line() == "a.toml cannot be updated: x; y"
+    let load = MigrateWarning { path: "b.toml", kind: WARN_DOES_NOT_LOAD, messages: .Some(["e1", "e2"]) }
+    assert load.line() == "b.toml does not load once updated:"
+    assert load.listed() == ["e1", "e2"]
+    let f = MigrateFile { tracked: .Some(true), dirty: .Some(true), writable: .Some(false) }
+    assert f.uncommitted()
+    assert f.unwritable()
+    assert !MigrateFile {}.uncommitted()
+    assert !MigrateFile {}.unwritable()
+}

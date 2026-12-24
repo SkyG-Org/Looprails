@@ -1,0 +1,1173 @@
+namespace looprail.agent.acptest
+
+/// The flags of the fake, as Go's acptest takes them.
+priv struct Options {
+    models: str = ""
+    auth_required: bool = false
+    no_apply: bool = false
+    reply: str = ""
+    failover_reply: str = ""
+    edit: bool = false
+    ask: str = ""
+    call: str = ""
+    ask_times: i64 = 1
+    run_anyway: bool = false
+    context: i64 = 0
+    announce_as: str = ""
+    write: str = ""
+    limit: bool = false
+    err_msg: str = ""
+    err_kind: str = ""
+    err_status: i64 = 0
+    err_on: str = ""
+    crash: bool = false
+    prompts: str = ""
+    replies: str = ""
+    calls: str = ""
+    env_file: str = ""
+    argv_file: str = ""
+    think: str = ""
+    air: bool = false
+    keep_tasks: bool = false
+    stop_turn: bool = false
+    before: str = ""
+    between: str = ""
+    after: str = ""
+    log: str = ""
+    config: str = ""
+    hang: bool = false
+    play: str = ""
+    sessions: str = ""
+    auth_file: str = ""
+    auth_methods: str = ""
+    auth_on_prompt: bool = false
+    terminal_login: bool = false
+    tools_stub: str = ""
+    blocking_stub: str = ""
+}
+
+priv const BOOL_FLAGS: [str; 13] = ["auth-required", "auth-on-prompt", "terminal-login", "no-apply", "edit", "run-anyway", "limit", "crash", "air", "keep-tasks", "stop-turn", "hang", "keep"]
+
+priv fn is_bool_flag(name: str) -> bool {
+    for b in BOOL_FLAGS {
+        if b == name {
+            return true
+        }
+    }
+    false
+}
+
+/// Why the flags do not parse.
+priv struct BadFlag {
+    message: str
+}
+
+priv fn set_flag(mut o: Options, name: str, value: str) fails { BadFlag } {
+    let on = value == "true" || value == "1"
+    let n: i64 = if name == "ask-times" || name == "context" || name == "error-status" {
+        let p: Option<i64> = try std.num.parse_i64(value)
+        match p {
+            .Some(x) => x,
+            .None => fail BadFlag { message: "invalid value \"$value\" for flag -$name: parse error" },
+        }
+    } else { 0 }
+    if name == "models" { o.models = value.clone() }
+    else if name == "auth-required" { o.auth_required = on }
+    else if name == "auth-on-prompt" { o.auth_on_prompt = on }
+    else if name == "auth-file" { o.auth_file = value.clone() }
+    else if name == "auth-methods" { o.auth_methods = value.clone() }
+    else if name == "terminal-login" { o.terminal_login = on }
+    else if name == "no-apply" { o.no_apply = on }
+    else if name == "reply" { o.reply = value.clone() }
+    else if name == "failover-reply" { o.failover_reply = value.clone() }
+    else if name == "edit" { o.edit = on }
+    else if name == "ask" { o.ask = value.clone() }
+    else if name == "ask-times" { o.ask_times = n }
+    else if name == "announce-as" { o.announce_as = value.clone() }
+    else if name == "context" { o.context = n }
+    else if name == "run-anyway" { o.run_anyway = on }
+    else if name == "call" { o.call = value.clone() }
+    else if name == "write" { o.write = value.clone() }
+    else if name == "limit" { o.limit = on }
+    else if name == "error" { o.err_msg = value.clone() }
+    else if name == "error-kind" { o.err_kind = value.clone() }
+    else if name == "error-status" { o.err_status = n }
+    else if name == "error-on" { o.err_on = value.clone() }
+    else if name == "crash" { o.crash = on }
+    else if name == "prompts" { o.prompts = value.clone() }
+    else if name == "replies" { o.replies = value.clone() }
+    else if name == "calls" { o.calls = value.clone() }
+    else if name == "env-file" { o.env_file = value.clone() }
+    else if name == "argv-file" { o.argv_file = value.clone() }
+    else if name == "think" { o.think = value.clone() }
+    else if name == "air" { o.air = on }
+    else if name == "keep-tasks" { o.keep_tasks = on }
+    else if name == "stop-turn" { o.stop_turn = on }
+    else if name == "before" { o.before = value.clone() }
+    else if name == "between" { o.between = value.clone() }
+    else if name == "after" { o.after = value.clone() }
+    else if name == "log" { o.log = value.clone() }
+    else if name == "config" { o.config = value.clone() }
+    else if name == "hang" { o.hang = on }
+    else if name == "play" { o.play = value.clone() }
+    else if name == "sessions" { o.sessions = value.clone() }
+    else if name == "tools-stub" { o.tools_stub = value.clone() }
+    else if name == "blocking-stub" { o.blocking_stub = value.clone() }
+    else { fail BadFlag { message: "flag provided but not defined: -$name" } }
+}
+
+/// The flags of args, as Go's flag package reads them: -name value,
+/// -name=value, --name, and a bool flag alone.
+priv fn parse_flags(args: Vec<str>) -> Options fails { BadFlag } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "--" || !a.starts_with("-") || a == "-" {
+            break
+        }
+        let name = if a.starts_with("--") { a[2..].clone() } else { a[1..].clone() }
+        let eq = try name.find("=")
+        if eq is .Ok(at) {
+            let key = name[0..at].clone()
+            let value = name[at + 1..].clone()
+            set_flag(mut o, key, value)?
+            continue
+        }
+        if is_bool_flag(name) {
+            set_flag(mut o, name, "true")?
+            continue
+        }
+        if i >= args.len() {
+            fail BadFlag { message: "flag needs an argument: -$name" }
+        }
+        let value = args[i].clone()
+        i += 1
+        set_flag(mut o, name, value)?
+    }
+    o
+}
+
+/// The fake agent: its flags, its connection to the client and what the
+/// session holds.
+priv linear struct Agent {
+    opt: Options
+    t: looprail.agent.rpc.Transport
+    model: str = ""
+    /// The values of the -config options.
+    config: Map<str, str> = Map.new()
+    /// Set once the agent advertised the asyncTasks capability.
+    air: bool = false
+    /// The environment session/new gave the stdio MCP servers.
+    mcp_env: Map<str, str> = Map.new()
+    /// The autonomous turns a script started and did not end.
+    turns: Vec<str> = []
+    next_id: i64 = 0
+    /// The client's responses to the agent's requests, not yet taken.
+    responses: Vec<looprail.agent.acp.Message> = []
+    /// Requests that came while a handler ran, served after it.
+    queued: Vec<looprail.agent.acp.Message> = []
+    /// The id of the request a handler serves, whose $/cancel_request
+    /// cancels it.
+    serving: Option<str> = .None
+    /// Set when the request being served was cancelled: by session/cancel
+    /// for a prompt, by $/cancel_request, or by the end of stdin.
+    cancelled: bool = false
+    prompting: bool = false
+    closed: bool = false
+}
+
+/// What a handler ends with: its result, raw JSON, or an error.
+priv enum Answer {
+    Ok { result: str },
+    Err { error: looprail.agent.acp.RpcError },
+}
+
+priv fn q(s: str) -> str {
+    looprail.agent.acp.go_quote(s)
+}
+
+/// Serves the fake on stdin and stdout, with args after the marker, and
+/// answers its exit status.
+pub fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let parsed = try parse_flags(args)
+    let opt = match move parsed {
+        .Ok(o) => o,
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.message)
+            return 2
+        },
+    }
+    if opt.terminal_login {
+        return terminal_login(opt.auth_file)
+    }
+    if !opt.tools_stub.is_empty() || !opt.blocking_stub.is_empty() {
+        return mcp_stub(opt.tools_stub, opt.blocking_stub)
+    }
+    let a = Agent { opt, t: looprail.agent.rpc.Transport.pipe(0, 1) }
+    let models = models_of(a)
+    if !models.is_empty() {
+        a.model = models[0].clone()
+    }
+    std.sys.Stdio.eprintln("fake agent: started")
+    loop {
+        if !a.queued.is_empty() {
+            let m = a.queued[0].clone()
+            a.queued = a.queued.slice(1, a.queued.len())
+            handle(mut a, m)
+            continue
+        }
+        if a.closed {
+            break
+        }
+        let got = a.t.recv(std.u64.MAX)
+        match got {
+            .Line { line } => {
+                if looprail.agent.acp.parse(line) is .Some(m) {
+                    handle(mut a, m)
+                }
+            },
+            .Closed => a.closed = true,
+            _ => (),
+        }
+    }
+    let hang = a.opt.hang
+    let Agent { t, .. } = move a
+    t.close()
+    if hang {
+        sleep_forever()
+    }
+    0
+}
+
+priv fn sleep_forever() needs { std.sys.Clock } {
+    let forever = true
+    while forever {
+        std.sys.Clock.sleep(std.time.seconds(3600))
+    }
+}
+
+/// Handles one message the client sent.
+priv fn handle(mut a: Agent, m: looprail.agent.acp.Message) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    match m {
+        .Request { id, method, params } => {
+            a.serving = .Some(id.clone())
+            a.cancelled = false
+            let p = parse_params(params)
+            let answer = request(mut a, method, p)
+            a.serving = .None
+            let line = match answer {
+                .Ok { result } => looprail.agent.acp.result_line(id, result),
+                .Err { error } => looprail.agent.acp.error_line(id, error),
+            }
+            let _ = a.t.send(line)
+            if method == "session/prompt" && !a.opt.after.is_empty() {
+                // The -after updates go out once the prompt's response did.
+                let sid = str_at(p, "sessionId")
+                if script_out(mut a, sid, a.opt.after.clone()) is .Some(e) {
+                    std.sys.Stdio.eprintln("fake agent: $e")
+                }
+            }
+        },
+        .Notification { method, params } => notification(mut a, method, parse_params(params)),
+        .Response { .. } => a.responses.push(m.clone()),
+    }
+}
+
+priv fn parse_params(params: Option<str>) -> std.json.Value {
+    match params {
+        .Some(raw) => {
+            let v = try std.json.Value.parse(raw)
+            match move v {
+                .Ok(x) => x,
+                .Err(_) => std.json.Value.Null,
+            }
+        },
+        .None => std.json.Value.Null,
+    }
+}
+
+priv fn str_at(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn bool_at(v: std.json.Value, key: str) -> bool {
+    match v.get_view(key) {
+        .Some(x) => x.as_bool() ?? false,
+        .None => false,
+    }
+}
+
+/// The value at the path of keys of v, Null where there is none.
+priv fn at_path(v: std.json.Value, keys: Vec<str>) -> std.json.Value {
+    let cur = v.clone()
+    for k in keys {
+        let next = match cur.get_view(k) {
+            .Some(x) => x.to_owned(),
+            .None => return std.json.Value.Null,
+        }
+        cur = next
+    }
+    cur
+}
+
+priv fn notification(mut a: Agent, method: str, p: std.json.Value) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if method == "session/cancel" {
+        if a.prompting {
+            a.cancelled = true
+        }
+        cancel_turns(mut a, str_at(p, "sessionId"))
+        return
+    }
+    if method == "$/cancel_request" {
+        if a.serving is .Some(id) {
+            if p.get_view("requestId") is .Some(r) {
+                if looprail.agent.acp.id_key(r.to_owned().encode()) == looprail.agent.acp.id_key(id) {
+                    a.cancelled = true
+                }
+            }
+        }
+    }
+}
+
+/// Reads one message the client sent, by deadline: a notification is
+/// handled, a response kept, and a request queued until the handler that
+/// runs ends.
+priv fn pump(mut a: Agent, deadline: u64) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if a.closed {
+        return
+    }
+    let got = a.t.recv(deadline)
+    match got {
+        .Line { line } => {
+            match looprail.agent.acp.parse(line) {
+                .Some(.Notification { method, params }) => notification(mut a, method, parse_params(params)),
+                .Some(.Response { id, result, error }) => a.responses.push(.Response { id, result, error }),
+                .Some(m) => a.queued.push(m),
+                .None => (),
+            }
+        },
+        .Closed => {
+            a.closed = true
+            a.cancelled = true
+        },
+        _ => (),
+    }
+}
+
+/// Reads what the client already sent, without waiting.
+priv fn pump_ready(mut a: Agent) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let before = a.responses.len() + a.queued.len()
+    loop {
+        let was_cancelled = a.cancelled
+        let n = a.responses.len() + a.queued.len()
+        pump(mut a, 0)
+        if a.closed || (a.responses.len() + a.queued.len() == n && a.cancelled == was_cancelled) {
+            break
+        }
+    }
+    let _ = before
+}
+
+/// Waits until the request being served is cancelled.
+priv fn wait_cancel(mut a: Agent) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    while !a.cancelled {
+        pump(mut a, std.u64.MAX)
+    }
+}
+
+/// Waits d, reading the client meanwhile; true when the request was
+/// cancelled.
+priv fn nap(mut a: Agent, d: u64) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let until = std.sys.Clock.now() + d
+    while !a.cancelled && std.sys.Clock.now() < until {
+        pump(mut a, until)
+    }
+    a.cancelled
+}
+
+/// The error Go's SDK gives a client call made once the request's context
+/// is done.
+priv fn done_error() -> looprail.agent.acp.RpcError {
+    looprail.agent.acp.handler_error("context canceled")
+}
+
+/// Sends a session/update with an update object, raw JSON, through the
+/// request's context: none goes out once it is cancelled.
+priv fn session_update(mut a: Agent, sid: str, update: str) -> Option<looprail.agent.acp.RpcError> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    pump_ready(mut a)
+    if a.cancelled {
+        return .Some(done_error())
+    }
+    let _ = a.t.send(looprail.agent.acp.notification_line("session/update", "{\"sessionId\":${q(sid)},\"update\":$update}"))
+    .None
+}
+
+/// Sends a session/update with no regard for the request's context, as
+/// the fake's raw writes do.
+priv fn raw_update(mut a: Agent, sid: str, update: str) needs { std.os.Libc, std.sys.Process } {
+    let _ = a.t.send(looprail.agent.acp.notification_line("session/update", "{\"sessionId\":${q(sid)},\"update\":$update}"))
+}
+
+priv fn say(mut a: Agent, sid: str, text: str) -> Option<looprail.agent.acp.RpcError> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    session_update(mut a, sid, "{\"content\":{\"text\":${q(text)},\"type\":\"text\"},\"sessionUpdate\":\"agent_message_chunk\"}")
+}
+
+/// Sends a request to the client and waits for its answer, reading the
+/// client meanwhile: an error once the request being served is cancelled.
+priv fn call_client(mut a: Agent, method: str, params: str) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    pump_ready(mut a)
+    if a.cancelled {
+        return .Err { error: done_error() }
+    }
+    a.next_id += 1
+    let id = a.next_id
+    let _ = a.t.send(looprail.agent.acp.request_line(id, method, params))
+    loop {
+        for i in 0..a.responses.len() {
+            let r = a.responses[i].clone()
+            if r is .Response { id: rid, result, error } && looprail.agent.acp.id_int(rid) == .Some(id) {
+                let _ = (try a.responses.remove(i)).is_ok()
+                if error is .Some(e) {
+                    return .Err { error: e }
+                }
+                return .Ok { result: result ?? "null" }
+            }
+        }
+        if a.cancelled {
+            return .Err { error: done_error() }
+        }
+        pump(mut a, std.u64.MAX)
+    }
+}
+
+/// Appends text to the file at path, creating it.
+priv fn append_text(path: str, text: str) -> bool needs { std.os.Libc } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND | std.os.O_CLOEXEC
+    let opened = try std.os.Libc.open(path, flags, 420u32)
+    match opened {
+        .Ok(raw) => {
+            let wrote = try std.os.write_raw_all(raw, std.bytes.of_str(text).view_of())
+            std.os.close_quiet(std.os.from_raw(raw))
+            wrote.is_ok()
+        },
+        .Err(_) => false,
+    }
+}
+
+/// Appends line to the -log file.
+priv fn record(a: Agent, line: str) -> Option<looprail.agent.acp.RpcError> needs { std.os.Libc } {
+    if a.opt.log.is_empty() {
+        return .None
+    }
+    if !append_text(a.opt.log, "$line\n") {
+        return .Some(looprail.agent.acp.handler_error("open ${a.opt.log}: cannot append"))
+    }
+    .None
+}
+
+priv fn models_of(a: Agent) -> Vec<str> {
+    if a.opt.models.is_empty() {
+        return []
+    }
+    a.opt.models.split(",")
+}
+
+/// The -config options, by id in their order: their values, or .None for a
+/// boolean.
+priv fn extra(a: Agent) -> Vec<(str, Option<Vec<str>>)> {
+    let out: Vec<(str, Option<Vec<str>>)> = []
+    if a.opt.config.is_empty() {
+        return out
+    }
+    for o in a.opt.config.split(",") {
+        let at = try o.find("=")
+        let (id, values) = match at {
+            .Ok(i) => (o[0..i].clone(), o[i + 1..].clone()),
+            .Err(_) => (o.clone(), ""),
+        }
+        // A later option of the same id replaces an earlier one.
+        let j: u64 = 0
+        let found = false
+        while j < out.len() {
+            if out[j].0 == id {
+                found = true
+                break
+            }
+            j += 1
+        }
+        let v: Option<Vec<str>> = if values == "bool" { .None } else { .Some(values.split("|")) }
+        if found {
+            let _ = (try std.Vec.replace(mut out, j, (id, v))).is_ok()
+        } else {
+            out.push((id, v))
+        }
+    }
+    out
+}
+
+priv fn extra_values(a: Agent, id: str) -> Option<Option<Vec<str>>> {
+    for e in extra(a) {
+        if e.0 == id {
+            return .Some(e.1.clone())
+        }
+    }
+    .None
+}
+
+priv fn select_option(id: str, values: Vec<str>, current: str, model: bool) -> str {
+    let out = "{"
+    if model {
+        out.push("\"category\":\"model\",")
+    }
+    out.push("\"currentValue\":${q(current)},\"id\":${q(id)},\"name\":${q(id)},\"options\":[")
+    for i in 0..values.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{\"name\":${q(values[i])},\"value\":${q(values[i])}}")
+    }
+    out.push("],\"type\":\"select\"}")
+    out
+}
+
+priv fn config_options(a: Agent) -> str {
+    let parts: Vec<str> = []
+    let models = models_of(a)
+    if !models.is_empty() {
+        parts.push(select_option("model", models, a.model, true))
+    }
+    let ex = extra(a)
+    let ids: Vec<str> = []
+    for e in ex {
+        ids.push(e.0.clone())
+    }
+    ids.sort()
+    for id in ids {
+        match extra_values(a, id) {
+            .Some(.None) => {
+                let on = (a.config.lookup(id) ?? "") == "true"
+                parts.push("{\"currentValue\":${if on { "true" } else { "false" }},\"id\":${q(id)},\"name\":${q(id)},\"type\":\"boolean\"}")
+            },
+            .Some(.Some(values)) => {
+                let cur = a.config.lookup(id) ?? ""
+                let current = if cur.is_empty() { values[0].clone() } else { cur }
+                parts.push(select_option(id, values, current, false))
+            },
+            .None => (),
+        }
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn request(mut a: Agent, method: str, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if method == "initialize" { return initialize(mut a, p) }
+    if method == "session/new" { return new_session(mut a, p) }
+    if method == "session/load" { return load_session(mut a, p) }
+    if method == "session/set_config_option" { return set_config(mut a, p) }
+    if method == "session/prompt" {
+        a.prompting = true
+        let out = prompt(mut a, p)
+        a.prompting = false
+        return out
+    }
+    if method == "authenticate" { return authenticate(mut a, p) }
+    if method == "logout" { return logout(a) }
+    if method == "session/close" || method == "session/list" || method == "session/set_mode" {
+        return .Ok { result: "{}" }
+    }
+    if method == "session/resume" {
+        return .Err { error: looprail.agent.acp.handler_error("not supported") }
+    }
+    if method.starts_with("_") {
+        return extension(mut a, method, p)
+    }
+    .Err { error: looprail.agent.acp.method_not_found(method) }
+}
+
+priv fn initialize(mut a: Agent, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let caps = at_path(p, ["clientCapabilities"])
+    let terminal = bool_at(at_path(caps, ["auth"]), "terminal")
+    let methods = if a.opt.auth_methods.is_empty() { "[]" } else { auth_methods(a, terminal) }
+    let agent_caps = "{"
+    let fields: Vec<str> = []
+    if !a.opt.auth_file.is_empty() {
+        fields.push("\"auth\":{\"logout\":{}}")
+    } else {
+        fields.push("\"auth\":{}")
+    }
+    if !a.opt.sessions.is_empty() {
+        fields.push("\"loadSession\":true")
+    }
+    fields.push("\"mcpCapabilities\":{}")
+    fields.push("\"promptCapabilities\":{}")
+    fields.push("\"sessionCapabilities\":{}")
+    agent_caps.push(std.text.join(fields, ","))
+    agent_caps.push("}")
+    if !terminal {
+        if write_start(a) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    let meta = ""
+    let client_meta = at_path(caps, ["_meta"])
+    if a.opt.air && looprail.bgtask.advertised(client_meta) {
+        meta = "\"_meta\":${looprail.agent.acp.go_json(looprail.bgtask.client_meta(std.json.Value.Null))},"
+        a.air = true
+    }
+    .Ok { result: "{$meta\"agentCapabilities\":$agent_caps,\"agentInfo\":{\"name\":\"fake\",\"version\":\"1\"},\"authMethods\":$methods,\"protocolVersion\":1}" }
+}
+
+/// The arguments the fake was started with, its own name first, as Go's
+/// os.Args holds them.
+priv fn own_args() -> Vec<str> needs { std.sys.Fs } {
+    let raw = try std.sys.Fs.read("/proc/self/cmdline")
+    match move raw {
+        .Ok(b) => {
+            let out: Vec<str> = []
+            let start: u64 = 0
+            for i in 0..b.len() {
+                if b[i] == 0 {
+                    out.push(std.text.from_utf8_lossy(b.view_of()[start..i]))
+                    start = i + 1
+                }
+            }
+            out
+        },
+        .Err(_) => [],
+    }
+}
+
+/// Writes the -env-file and the -argv-file. A client that runs terminal
+/// sign-ins is looprail checking the harness's sign-in, which is no start
+/// of a step's session, so it writes neither.
+priv fn write_start(a: Agent) -> Option<looprail.agent.acp.RpcError> needs { std.sys.Host, std.sys.ProcSys } {
+    if !a.opt.env_file.is_empty() {
+        let env = std.sys.inherited_env()
+        let text = std.text.join(env, "\n")
+        text.push("\n")
+        if (try std.sys.write_text(a.opt.env_file, text)).is_err() {
+            return .Some(looprail.agent.acp.handler_error("open ${a.opt.env_file}: cannot write"))
+        }
+    }
+    if !a.opt.argv_file.is_empty() {
+        let text = std.text.join(own_args(), "\n")
+        text.push("\n")
+        if (try std.sys.write_text(a.opt.argv_file, text)).is_err() {
+            return .Some(looprail.agent.acp.handler_error("open ${a.opt.argv_file}: cannot write"))
+        }
+    }
+    .None
+}
+
+/// The process id of the fake.
+priv fn own_pid() -> str needs { std.sys.Fs } {
+    let link = try std.sys.Fs.resolve("/proc/self")
+    match move link {
+        .Ok(p) => std.path.file_name(p) ?? "0",
+        .Err(_) => "0",
+    }
+}
+
+priv fn new_session(mut a: Agent, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if p.get_view("mcpServers") is .Some(servers) {
+        for i in 0..servers.len() {
+            if servers.at_view(i) is .Some(m) {
+                if m.get_view("command").is_some() {
+                    if m.get_view("env") is .Some(env) {
+                        for j in 0..env.len() {
+                            if env.at_view(j) is .Some(e) {
+                                a.mcp_env.insert(str_at(e, "name"), str_at(e, "value"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if record(a, "session/new") is .Some(e) {
+        return .Err { error: e }
+    }
+    if refused(a, a.opt.auth_required) {
+        return .Err { error: looprail.agent.acp.auth_required() }
+    }
+    let id = "s-1"
+    if !a.opt.sessions.is_empty() {
+        id = "s-${own_pid()}"
+        if !append_text(a.opt.sessions, "$id\n") {
+            return .Err { error: looprail.agent.acp.handler_error("open ${a.opt.sessions}: cannot append") }
+        }
+    }
+    .Ok { result: "{\"configOptions\":${config_options(a)},\"sessionId\":${q(id)}}" }
+}
+
+/// Continues a session of the -sessions file, replaying -reply as its
+/// history first, as a harness replays the earlier turns.
+priv fn load_session(mut a: Agent, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let sid = str_at(p, "sessionId")
+    if record(a, "session/load $sid") is .Some(e) {
+        return .Err { error: e }
+    }
+    let text = std.sys.Fs.read_text(a.opt.sessions) ?? ""
+    let known = false
+    for w in text.split_whitespace() {
+        if w == sid {
+            known = true
+        }
+    }
+    if !known {
+        return .Err { error: looprail.agent.acp.RpcError { code: -32002, message: "Resource not found: $sid" } }
+    }
+    if say(mut a, sid, "replayed: ${a.opt.reply}") is .Some(e) {
+        return .Err { error: e }
+    }
+    .Ok { result: "{\"configOptions\":${config_options(a)}}" }
+}
+
+priv fn set_config(mut a: Agent, p: std.json.Value) -> Answer needs { std.os.Libc } {
+    let unknown = looprail.agent.acp.invalid_params(.Some(.Str { value: "unknown option" }))
+    let id = str_at(p, "configId")
+    if str_at(p, "type") == "boolean" {
+        let value = bool_at(p, "value")
+        match extra_values(a, id) {
+            .Some(.None) => (),
+            _ => return .Err { error: unknown },
+        }
+        let v = if value { "true" } else { "false" }
+        if record(a, "session/set_config_option $id=$v") is .Some(e) {
+            return .Err { error: e }
+        }
+        a.config.insert(id.clone(), v)
+        return .Ok { result: "{\"configOptions\":${config_options(a)}}" }
+    }
+    let value = str_at(p, "value")
+    if id.is_empty() && value.is_empty() {
+        return .Err { error: unknown }
+    }
+    if id != "model" {
+        let ok = match extra_values(a, id) {
+            .Some(.Some(values)) => values.contains(value),
+            _ => false,
+        }
+        if !ok {
+            return .Err { error: unknown }
+        }
+    }
+    if record(a, "session/set_config_option $id=$value") is .Some(e) {
+        return .Err { error: e }
+    }
+    if id != "model" {
+        a.config.insert(id.clone(), value.clone())
+        return .Ok { result: "{\"configOptions\":${config_options(a)}}" }
+    }
+    if !a.opt.no_apply {
+        a.model = value.clone()
+    }
+    .Ok { result: "{\"configOptions\":${config_options(a)}}" }
+}
+
+/// Whether session/new or a prompt is refused for want of a sign-in.
+priv fn refused(a: Agent, on: bool) -> bool needs { std.sys.Fs } {
+    on && !signed_in(a)
+}
+
+priv fn signed_in(a: Agent) -> bool needs { std.sys.Fs } {
+    !a.opt.auth_file.is_empty() && (std.sys.Fs.exists(a.opt.auth_file) ?? false)
+}
+
+/// A tool call's announcement, raw JSON.
+priv struct ToolStart {
+    id: str
+    title: str
+    kind: str
+    status: str
+}
+
+priv fn start_tool_call(c: ToolStart) -> str {
+    let id = c.id.clone()
+    let title = c.title.clone()
+    let kind = c.kind.clone()
+    let status = c.status.clone()
+    let out = "{"
+    if !kind.is_empty() {
+        out.push("\"kind\":${q(kind)},")
+    }
+    out.push("\"sessionUpdate\":\"tool_call\",")
+    if !status.is_empty() {
+        out.push("\"status\":${q(status)},")
+    }
+    out.push("\"title\":${q(title)},\"toolCallId\":${q(id)}}")
+    out
+}
+
+/// A tool call's update to status, raw JSON.
+priv fn update_tool_call(id: str, status: str) -> str {
+    "{\"sessionUpdate\":\"tool_call_update\",\"status\":${q(status)},\"toolCallId\":${q(id)}}"
+}
+
+/// The prompt's response with the stop reason and the usage, raw JSON.
+priv fn prompt_result(stop: str, usage: str) -> str {
+    if usage.is_empty() {
+        return "{\"stopReason\":${q(stop)}}"
+    }
+    "{\"stopReason\":${q(stop)},\"usage\":$usage}"
+}
+
+priv fn cancelled_turn() -> Answer {
+    .Ok { result: prompt_result("cancelled", "") }
+}
+
+priv fn prompt(mut a: Agent, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let sid = str_at(p, "sessionId")
+    let text = ""
+    if p.get_view("prompt") is .Some(blocks) {
+        for i in 0..blocks.len() {
+            if blocks.at_view(i) is .Some(b) {
+                if str_at(b, "type") == "text" {
+                    text.push(str_at(b, "text"))
+                }
+            }
+        }
+    }
+    if record(a, "session/prompt") is .Some(e) {
+        return .Err { error: e }
+    }
+    if refused(a, a.opt.auth_on_prompt) {
+        return .Err { error: looprail.agent.acp.auth_required() }
+    }
+    if !a.opt.prompts.is_empty() {
+        let _ = append_text(a.opt.prompts, "$text$PROMPT_SEPARATOR")
+    }
+    if !a.opt.play.is_empty() {
+        return play_prompt(mut a, sid, text)
+    }
+    if a.opt.crash {
+        std.os.exit(3)
+    }
+    if a.opt.limit {
+        return .Err { error: looprail.agent.acp.RpcError { code: -32603, message: "Internal error: You've hit your limit · resets 5pm (UTC)" } }
+    }
+    if (!a.opt.err_msg.is_empty() || !a.opt.err_kind.is_empty() || a.opt.err_status != 0) && text.contains(a.opt.err_on) {
+        let e = looprail.agent.acp.RpcError { code: -32603, message: "Internal error: ${a.opt.err_msg}" }
+        let keys: Vec<str> = []
+        let values: Vec<std.json.Value> = []
+        if !a.opt.err_kind.is_empty() {
+            keys.push("errorKind")
+            values.push(.Str { value: a.opt.err_kind.clone() })
+        }
+        if a.opt.err_status != 0 {
+            keys.push("status")
+            values.push(std.json.Value.from_i64(a.opt.err_status))
+        }
+        if !keys.is_empty() {
+            e.data = .Some(.Object { keys: keys.items, values: values.items })
+        }
+        return .Err { error: e }
+    }
+    let rest = a.opt.think.clone()
+    while !rest.is_empty() {
+        let cut = std.text.floor_char_boundary(rest, std.num.min(rest.len(), 7))
+        if cut == 0 {
+            cut = rest.len()
+        }
+        let chunk = rest[0..cut].clone()
+        rest = rest[cut..].clone()
+        if session_update(mut a, sid, "{\"content\":{\"text\":${q(chunk)},\"type\":\"text\"},\"sessionUpdate\":\"agent_thought_chunk\"}") is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if say(mut a, sid, "Working on it.\n") is .Some(e) {
+        return .Err { error: e }
+    }
+    if a.opt.edit {
+        a.opt.ask = "edit"
+    }
+    let times = std.num.max(a.opt.ask_times, 1)
+    for i in 0..times.to_u64() {
+        if a.opt.ask.is_empty() {
+            break
+        }
+        let kind = a.opt.ask.clone()
+        let title = if kind == "edit" { "Edit main.go" } else { "Use $kind" }
+        // Claude Code announces a call, pending, before it asks for it.
+        let id = "t-1-$i"
+        let announced = if a.opt.announce_as.is_empty() { kind.clone() } else { a.opt.announce_as.clone() }
+        if session_update(mut a, sid, start_tool_call(ToolStart { id: id.clone(), title: title.clone(), kind: announced.clone(), status: "pending" })) is .Some(e) {
+            return .Err { error: e }
+        }
+        let kind_field = if kind == "none" { "" } else { "\"kind\":${q(kind)}," }
+        let params = "{\"options\":[{\"kind\":\"allow_once\",\"name\":\"Allow\",\"optionId\":\"allow\"},{\"kind\":\"reject_once\",\"name\":\"Reject\",\"optionId\":\"reject\"}],\"sessionId\":${q(sid)},\"toolCall\":{${kind_field}\"title\":${q(title)},\"toolCallId\":${q(id)}}}"
+        let answer = call_client(mut a, "session/request_permission", params)
+        let selected: Option<str> = match answer {
+            .Ok { result } => selected_option(result),
+            .Err { .. } => .None,
+        }
+        let option = match selected {
+            .Some(o) => o,
+            .None => {
+                wait_cancel(mut a)
+                return cancelled_turn()
+            },
+        }
+        let status = "completed"
+        if option == "allow" && !a.opt.announce_as.is_empty() {
+            if session_update(mut a, sid, update_tool_call(id, "in_progress")) is .Some(e) {
+                return .Err { error: e }
+            }
+        }
+        if option != "allow" {
+            status = if a.opt.run_anyway { "in_progress" } else { "failed" }
+        }
+        if session_update(mut a, sid, update_tool_call(id, status)) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if a.opt.hang {
+        sleep_forever()
+    }
+    if !a.opt.call.is_empty() {
+        if session_update(mut a, sid, start_tool_call(ToolStart { id: "t-3", title: "Use ${a.opt.call}", kind: a.opt.call.clone(), status: "in_progress" })) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if !a.opt.write.is_empty() {
+        // A refused write is an error for the agent, which goes on.
+        let _ = call_client(mut a, "fs/write_text_file", "{\"content\":\"written\\n\",\"path\":${q(a.opt.write)},\"sessionId\":${q(sid)}}")
+    }
+    if session_update(mut a, sid, start_tool_call(ToolStart { id: "t-2", title: "Read files", kind: "read", status: "" })) is .Some(e) {
+        return .Err { error: e }
+    }
+    let reply = a.opt.reply.clone()
+    if !a.opt.replies.is_empty() {
+        let n = count_call(a.opt.calls)
+        let all = a.opt.replies.split(REPLY_SEPARATOR)
+        let at = std.num.min(n, all.len())
+        reply = if at == 0 { "" } else { all[at - 1].clone() }
+    }
+    if !a.opt.failover_reply.is_empty() && text.contains("A previous attempt at this step failed") {
+        reply = a.opt.failover_reply.clone()
+    }
+    if a.opt.context > 0 {
+        if session_update(mut a, sid, "{\"sessionUpdate\":\"usage_update\",\"size\":200000,\"used\":${a.opt.context}}") is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if script_out(mut a, sid, a.opt.before.clone()) is .Some(e) {
+        return .Err { error: looprail.agent.acp.handler_error(e) }
+    }
+    let half = std.text.floor_char_boundary(reply, reply.len() / 2)
+    if half > 0 {
+        if say(mut a, sid, "Done.\n${reply[0..half]}") is .Some(e) {
+            return .Err { error: e }
+        }
+        if script_out(mut a, sid, a.opt.between.clone()) is .Some(e) {
+            return .Err { error: looprail.agent.acp.handler_error(e) }
+        }
+        if say(mut a, sid, reply[half..].clone()) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    .Ok { result: prompt_result("end_turn", "{\"cachedReadTokens\":100,\"inputTokens\":10,\"outputTokens\":5,\"totalTokens\":115}") }
+}
+
+/// The option a permission's answer selected, .None for a cancelled one.
+priv fn selected_option(result: str) -> Option<str> {
+    let parsed = try std.json.Value.parse(result)
+    let v = match move parsed {
+        .Ok(x) => x,
+        .Err(_) => return .None,
+    }
+    let outcome = at_path(v, ["outcome"])
+    if str_at(outcome, "outcome") != "selected" {
+        return .None
+    }
+    .Some(str_at(outcome, "optionId"))
+}
+
+/// Records one more call in path and returns how many there were.
+priv fn count_call(path: str) -> u64 needs { std.os.Libc, std.sys.Fs } {
+    let _ = append_text(path, "call\n")
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Ends the autonomous turns still live and reports each stopped, as
+/// claude-agent-acp does when it interrupts one.
+priv fn cancel_turns(mut a: Agent, sid: str) needs { std.os.Libc, std.sys.Process } {
+    let ids = std.mem.replace(mut a.turns, [])
+    ids.sort()
+    if !a.air {
+        return
+    }
+    for id in ids {
+        raw_update(mut a, sid, "{\"asyncTaskId\":${q(id)},\"sessionUpdate\":${q(looprail.bgtask.KIND_STATE)},\"state\":\"stopped\"}")
+    }
+}
+
+priv fn set_turn(mut a: Agent, id: str, live: bool) {
+    let i: u64 = 0
+    while i < a.turns.len() {
+        if a.turns[i] == id {
+            let _ = (try a.turns.remove(i)).is_ok()
+        } else {
+            i += 1
+        }
+    }
+    if live {
+        a.turns.push(id.clone())
+    }
+}
+
+/// Answers bgtask's stop method as claude-agent-acp does: it reports the
+/// task stopped, to an AIR client, and answers {stopped}. It stops an
+/// autonomous turn's task too. With -keep-tasks it stops none. With
+/// -stop-turn it then starts an autonomous turn for the stop of a task that
+/// is no turn, which never ends, before it answers.
+priv fn extension(mut a: Agent, method: str, p: std.json.Value) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if method != looprail.bgtask.STOP_METHOD {
+        return .Err { error: looprail.agent.acp.method_not_found(method) }
+    }
+    let sid = str_at(p, "sessionId")
+    let task = str_at(p, "asyncTaskId")
+    if sid.is_empty() || task.is_empty() {
+        let data = looprail.agent.acp.object1("error", .Str { value: "async task stop params require a sessionId and an asyncTaskId" })
+        return .Err { error: looprail.agent.acp.invalid_params(.Some(data)) }
+    }
+    if !a.air || a.opt.keep_tasks {
+        return .Ok { result: "{\"stopped\":false}" }
+    }
+    raw_update(mut a, sid, "{\"asyncTaskId\":${q(task)},\"sessionUpdate\":${q(looprail.bgtask.KIND_STATE)},\"state\":\"stopped\"}")
+    set_turn(mut a, task, false)
+    if a.opt.stop_turn && !task.starts_with("autonomous-turn-") {
+        if script_out(mut a, sid, script(["turn:$task", "say:The task $task was stopped."])) is .Some(e) {
+            return .Err { error: looprail.agent.acp.handler_error(e) }
+        }
+    }
+    .Ok { result: "{\"stopped\":true}" }
+}
+
+/// Sends the updates of a Script, and answers why one could not go.
+priv fn script_out(mut a: Agent, sid: str, text: str) -> Option<str> needs { std.os.Libc, std.sys.Process } {
+    if text.is_empty() {
+        return .None
+    }
+    for line in text.split(SCRIPT_SEPARATOR) {
+        let at = try line.find(":")
+        let (verb, rest) = match at {
+            .Ok(i) => (line[0..i].clone(), line[i + 1..].clone()),
+            .Err(_) => (line.clone(), ""),
+        }
+        let args = split_n(rest, ":", 3)
+        let arg0 = args.get(0) ?? ""
+        let arg1 = args.get(1) ?? ""
+        let arg2 = args.get(2) ?? ""
+        let u = ""
+        let kind = ""
+        if verb == "say" {
+            kind = "agent_message_chunk"
+            u = "{\"content\":{\"text\":${q(rest)},\"type\":\"text\"},\"sessionUpdate\":\"agent_message_chunk\"}"
+        } else if verb == "spawn" {
+            kind = looprail.bgtask.KIND_SPAWNED
+            u = "{\"asyncTaskId\":${q(arg0)},\"canStop\":true,\"description\":${q(arg2)},\"name\":\"Bash\",\"sessionUpdate\":\"async_task_spawned\",\"showInTranscript\":true,\"taskType\":${q(arg1)},\"toolCallId\":${q("tc-$arg0")}}"
+        } else if verb == "progress" {
+            kind = looprail.bgtask.KIND_PROGRESS
+            u = "{\"asyncTaskId\":${q(arg0)},\"description\":${q(arg1)},\"sessionUpdate\":\"async_task_progress\"}"
+        } else if verb == "state" {
+            kind = looprail.bgtask.KIND_STATE
+            u = "{\"asyncTaskId\":${q(arg0)},\"sessionUpdate\":\"async_task_state_update\",\"state\":${q(arg1)},\"toolCallId\":${q("tc-$arg0")}}"
+        } else if verb == "turn" {
+            kind = looprail.bgtask.KIND_SPAWNED
+            u = "{\"asyncTaskId\":${q("autonomous-turn-$arg0")},\"canStop\":true,\"name\":\"Claude is working\",\"sessionUpdate\":\"async_task_spawned\",\"showInTranscript\":false,\"taskType\":\"turn\"}"
+            set_turn(mut a, "autonomous-turn-$arg0", true)
+        } else if verb == "turn-end" {
+            kind = looprail.bgtask.KIND_STATE
+            u = "{\"asyncTaskId\":${q("autonomous-turn-$arg0")},\"sessionUpdate\":\"async_task_state_update\",\"state\":\"completed\"}"
+            set_turn(mut a, "autonomous-turn-$arg0", false)
+        } else if verb == "compact" {
+            kind = "tool_call"
+            let meta = if arg0 == "claude" {
+                "\"_meta\":{\"claudeCode\":{\"toolName\":\"compact\"}},"
+            } else if arg0 == "codex" {
+                ""
+            } else {
+                return .Some("unknown compaction shape ${looprail.agent.acp.go_quote(line)}")
+            }
+            u = "{${meta}\"kind\":\"think\",\"sessionUpdate\":\"tool_call\",\"status\":\"in_progress\",\"title\":\"Compact conversation\",\"toolCallId\":${q(arg1)}}"
+        } else if verb == "compacted" {
+            kind = "tool_call_update"
+            let raw = ""
+            if !arg2.is_empty() {
+                let parsed = try std.json.Value.parse(arg2)
+                match move parsed {
+                    .Ok(v) => raw = "\"rawOutput\":${looprail.agent.acp.go_json(v)},",
+                    .Err(_) => return .Some("invalid JSON $arg2"),
+                }
+            }
+            u = "{$raw\"sessionUpdate\":\"tool_call_update\",\"status\":${q(arg1)},\"toolCallId\":${q(arg0)}}"
+        } else if verb == "usage" {
+            kind = "usage_update"
+            let used: Option<i64> = try std.num.parse_i64(arg0)
+            let s = if arg1.is_empty() { "0" } else { arg1.clone() }
+            let size: Option<i64> = try std.num.parse_i64(s)
+            if used.is_none() || size.is_none() {
+                return .Some("strconv.Atoi: parsing ${looprail.agent.acp.go_quote(if used.is_none() { arg0 } else { s })}: invalid syntax")
+            }
+            u = "{\"sessionUpdate\":\"usage_update\",\"size\":${size ?? 0},\"used\":${used ?? 0}}"
+        } else if verb == "raw" {
+            let parsed = try std.json.Value.parse(rest)
+            match move parsed {
+                .Ok(v) => {
+                    kind = str_at(v, "sessionUpdate")
+                    u = looprail.agent.acp.go_json(v)
+                },
+                .Err(_) => return .Some("invalid JSON $rest"),
+            }
+        } else if verb == "notify" {
+            let cut = try rest.find(":")
+            let i = match cut {
+                .Ok(x) => x,
+                .Err(_) => rest.len(),
+            }
+            let method = rest[0..i].clone()
+            let params = if i < rest.len() { rest[i + 1..].clone() } else { "" }
+            let _ = a.t.send("{\"jsonrpc\":\"2.0\",\"method\":${q(method)},\"params\":$params}")
+            continue
+        } else {
+            return .Some("unknown script update ${looprail.agent.acp.go_quote(line)}")
+        }
+        if looprail.bgtask.is_kind(kind) && !a.air {
+            // The adapter tells only an AIR client of its tasks.
+            continue
+        }
+        raw_update(mut a, sid, u)
+    }
+    .None
+}
+
+/// s split at sep into at most n parts, as Go's strings.SplitN.
+priv fn split_n(s: str, sep: str, n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = s.clone()
+    while out.len() + 1 < n {
+        let at = try rest.find(sep)
+        match at {
+            .Ok(i) => {
+                out.push(rest[0..i].clone())
+                rest = rest[i + sep.len()..].clone()
+            },
+            .Err(_) => break,
+        }
+    }
+    out.push(rest)
+    out
+}

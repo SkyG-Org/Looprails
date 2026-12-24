@@ -1,0 +1,652 @@
+namespace looprail.mcpauth
+
+/// Says when the work of a sign-in must stop: Go's context.Context, as a
+/// service, since Blood has none. The sign-in asks it each time it waits.
+pub shareable service Context {
+    /// Why the work must stop, CANCELED or DEADLINE_EXCEEDED, or None
+    /// while it may go on.
+    fn done() -> Option<str>
+}
+
+/// A Context that never ends, as Go's context.Background.
+pub layer Background: Context {
+    fn done() -> Option<str> { .None }
+}
+
+/// A Context that ends once stop holds true, as a cancelled Go context.
+pub layer Cancel(stop: std.sync.Atomic<bool>): Context {
+    fn done() -> Option<str> {
+        if stop.load(.Acquire) { .Some(CANCELED) } else { .None }
+    }
+}
+
+/// A Context that ends once the monotonic clock reads at_ns, as a Go
+/// context with a deadline.
+pub layer Deadline(at_ns: u64): Context needs { std.sys.Clock } {
+    fn done() -> Option<str> {
+        if std.sys.Clock.now() >= at_ns { .Some(DEADLINE_EXCEEDED) } else { .None }
+    }
+}
+
+/// Shows the authorize form to a person and takes their answers: Go's
+/// Asker, as a service whose answer the sign-in polls, since Blood cannot
+/// store the callback Go's blocks in. A paste goes to the redirect
+/// address, and never reaches the Asker.
+pub shareable service Asker {
+    /// Whether anybody can be asked. With nobody, a sign-in fails with
+    /// Error.Need, as Go's does with a nil Asker.
+    fn can_ask() -> bool
+    /// Shows form, anew under its id on each call.
+    fn show(form: looprail.protocol.events.Authorize) fails { AskFailed }
+    /// The person's next answer to the form id since it was shown, None
+    /// while there is none. Only retry and cancel move a sign-in.
+    fn answer(id: str) -> Option<looprail.protocol.events.AuthorizeChoice> fails { AskFailed }
+    /// Ends the form id.
+    fn ended(id: str)
+}
+
+/// The Asker of a run nobody watches: Go's nil Asker.
+pub layer Nobody: Asker {
+    fn can_ask() -> bool { false }
+    fn show(_form: looprail.protocol.events.Authorize) fails { AskFailed } {
+        fail AskFailed { text: "nobody can be asked" }
+    }
+    fn answer(_id: str) -> Option<looprail.protocol.events.AuthorizeChoice> fails { AskFailed } {
+        fail AskFailed { text: "nobody can be asked" }
+    }
+    fn ended(_id: str) {}
+}
+
+/// What a Session signs in with. Go's Ask is the Asker service, and its
+/// Transport the http.Client the root provides.
+@derive(std.Eq)
+pub struct Options {
+    /// Where the grants are kept.
+    pub store: Store
+    /// The address the browser comes back to, DEFAULT_REDIRECT when
+    /// empty.
+    pub redirect: str = ""
+    /// The file whose servers these are, on the form.
+    pub file: str = ""
+    /// The step whose servers these are, on the form.
+    pub step: str = ""
+}
+
+/// One grant of the session: the servers that share a url and client.
+struct Entry {
+    key: str
+    server: Server
+    names: Vec<str>
+    /// The scopes the servers ask for together, and server_scopes is set
+    /// when one of them asks for those the server asks for.
+    scopes: Vec<str> = []
+    server_scopes: bool = false
+    grant: Option<Grant> = .None
+    /// The authorization server, as far as this session knows it: none
+    /// before its first look.
+    issuer: str = ""
+    /// The access token the server refused, which a grant kept with it
+    /// does not count as signed in.
+    refused: str = ""
+    /// The client id of the registration the authorization server refused,
+    /// which the entry does not reuse.
+    forgot: str = ""
+    /// The secrets of each grant the entry held in this session, each to
+    /// what it is, which stay hidden from what a step writes when the grant
+    /// is renewed or signed in to again.
+    held: Map<str, str> = Map.new()
+}
+
+/// Makes g e's grant, and keeps its secrets among those e held.
+fn Entry.hold(mut e: Entry, g: Grant) {
+    if !g.token.access.is_empty() { e.held.insert(g.token.access.clone(), "access_token") }
+    if !g.token.refresh.is_empty() { e.held.insert(g.token.refresh.clone(), "refresh_token") }
+    if g.registered is .Some(r) {
+        if !r.client_secret.is_empty() { e.held.insert(r.client_secret.clone(), "client_secret") }
+    }
+    e.grant = .Some(g.clone())
+}
+
+/// The server's address as a person may read it: the values of the
+/// variables it takes hidden, as [env.NAME].
+fn Entry.url(e: Entry) -> str {
+    let (hide, _) = looprail.redact.exact(e.server.secrets, Map.new())
+    hide.replace(e.server.url)
+}
+
+/// The entry's servers and address, as a failure names them.
+fn Entry.label(e: Entry) -> str {
+    "${std.text.join(e.names, ", ")} (${e.url()})"
+}
+
+/// The sign-ins of one run of a file: the grant of each server with auth
+/// its steps name, which the steps' calls are authorized with. Its caller
+/// owns it: a step's call takes it as mut, where Go's steps share one
+/// behind mutexes.
+pub struct Session {
+    priv opts: Options
+    priv entries: Vec<Entry>
+    priv by_name: Map<str, u64>
+}
+
+/// The services a sign-in needs: the root's HTTP client, the files, the
+/// random source, the clock, the listener's sockets, the Asker and the
+/// Context.
+pub fn new(servers: [Server], opts: Options) -> Session {
+    let o = opts.clone()
+    if o.redirect.is_empty() { o.redirect = DEFAULT_REDIRECT }
+    let s = Session { opts: o, entries: [], by_name: Map.new() }
+    for srv in servers {
+        let key = srv.key()
+        let i = match find_entry(s.entries, key) {
+            .Some(k) => k,
+            .None => {
+                s.entries.push(Entry { key, server: srv.clone(), names: [] })
+                s.entries.len() - 1
+            },
+        }
+        s.entries[i].names.push(srv.name.clone())
+        if srv.scopes.is_none() { s.entries[i].server_scopes = true }
+        s.entries[i].scopes = union(s.entries[i].scopes, srv.asked())
+        s.by_name.insert(srv.name.clone(), i)
+    }
+    s
+}
+
+/// The index of the entry of key, None with none.
+fn find_entry(entries: [Entry], key: str) -> Option<u64> {
+    for k in 0..entries.len() {
+        if entries[k].key == key { return .Some(k) }
+    }
+    .None
+}
+
+/// Resolves the sign-ins of servers: each server with no grant that
+/// covers its scopes is signed in to, through the Asker, before open
+/// returns. An expired grant that can be renewed is renewed, with no
+/// question.
+pub fn open(servers: [Server], opts: Options) -> Session
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Error } {
+    let s = new(servers, opts)
+    let need: Vec<u64> = []
+    for i in 0..s.entries.len() {
+        if !s.check(i) { need.push(i) }
+    }
+    if need.is_empty() { return s }
+    if !Asker.can_ask() {
+        let names: Vec<str> = []
+        for i in need { names.push(s.entries[i].label()) }
+        fail Error.Need { servers: names }
+    }
+    let step = s.opts.step.clone()
+    let signed = try s.sign_in(need, step)
+    if signed is .Err(f) { fail f.error() }
+    s
+}
+
+/// The wall clock's reading.
+fn now() -> std.time.Timestamp needs { std.sys.Clock } {
+    std.sys.Clock.wall()
+}
+
+/// Loads the grant of entry i, and renews it when it expired: it says
+/// whether the entry needs no sign-in. A grant another authorization
+/// server gave than the one auth.client.issuer names needs one, which
+/// compares them.
+fn Session.check(mut s: Session, i: u64) -> bool
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, Context } {
+    let .Ok(loaded) = try s.opts.store.load(s.entries[i].key) else { return false }
+    let .Some(g) = loaded else { return false }
+    if !g.from(s.entries[i].server.issuer()) || !g.covers(s.entries[i].scopes) || !g.usable(now()) { return false }
+    s.entries[i].hold(g)
+    if g.token.valid(now()) { return true }
+    (try s.renew(i, "")).is_ok()
+}
+
+/// The authorize form of the entries need, before any is signed in to.
+struct Form {
+    id: str
+    file: str
+    step: str
+    redirect: str
+    servers: Vec<looprail.protocol.events.AuthorizeServer>
+}
+
+/// The form as the Asker shows it.
+fn Form.event(f: Form) -> looprail.protocol.events.Authorize {
+    looprail.protocol.events.Authorize {
+        event: "authorize", id: f.id.clone(), file: f.file.clone(), step: f.step.clone(), redirect: f.redirect.clone(),
+        servers: .Some(f.servers.clone()),
+    }
+}
+
+/// A new form id. Go numbers the forms of a process; Blood has no package
+/// variable, so the number is drawn from the random source, which keeps
+/// the forms of a run and of the looprails it runs apart.
+fn form_id() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(6) ?? []
+    let n: u64 = 0
+    for b in bytes { n = n * 256 + b.to_u64() }
+    "authorize-$n"
+}
+
+fn Session.new_form(s: Session, need: [u64], step: str) -> Form needs { std.sys.Random } {
+    let f = Form { id: form_id(), file: s.opts.file.clone(), step: step.clone(), redirect: s.opts.redirect.clone(), servers: [] }
+    for i in need {
+        let e = s.entries[i]
+        f.servers.push(looprail.protocol.events.AuthorizeServer {
+            name: std.text.join(e.names, ", "), url: e.url(), issuer: e.issuer.clone(), scopes: e.scopes.clone(),
+            state: looprail.protocol.events.AUTHORIZE_PENDING,
+        })
+    }
+    f
+}
+
+/// srv with state and msg, and no link.
+fn settled(srv: looprail.protocol.events.AuthorizeServer, state: str, msg: str) -> looprail.protocol.events.AuthorizeServer {
+    let out = srv.clone()
+    out.state = state.clone()
+    out.error = msg.clone()
+    out.link = ""
+    out
+}
+
+/// How often, in milliseconds, a form that waits for a person's retry or
+/// cancel looks for one.
+const ANSWER_POLL_MS: i64 = 5
+
+/// Shows form, as the Asker's failure or the Context's words say.
+fn show(form: Form) needs { Asker, Context } fails { Fault } {
+    if (try Asker.show(form.event())) is .Err(e) {
+        if Context.done() is .Some(why) { fail Fault.Stopped { cause: why } }
+        fail Fault.Ask { cause: e.text }
+    }
+}
+
+/// Shows form, which shows a failure, and waits for the person's retry,
+/// or their cancel, which fails Declined.
+fn wait_retry(form: Form) needs { Asker, Context, std.sys.Clock } fails { Fault } {
+    show(form)?
+    loop {
+        if Context.done() is .Some(why) { fail Fault.Stopped { cause: why } }
+        let answered = try Asker.answer(form.id)
+        match move answered {
+            .Ok(c) => if c is .Some(choice) {
+                if choice.action == looprail.protocol.events.AUTHORIZE_CANCEL { fail Fault.Declined }
+                return
+            },
+            .Err(e) => fail Fault.Ask { cause: e.text },
+        }
+        std.sys.Clock.sleep(std.time.millis(ANSWER_POLL_MS))
+    }
+}
+
+/// Asks a person to sign in to each of need, one at a time, on one form,
+/// which a failed sign-in stays on until the person tries again or
+/// cancels.
+fn Session.sign_in(mut s: Session, need: [u64], step: str)
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Fault } {
+    let form = s.new_form(need, step)
+    let id = form.id.clone()
+    let result = try s.sign_in_each(mut form, need)
+    Asker.ended(id)
+    if result is .Err(f) { fail f }
+}
+
+/// sign_in's work on form, before the form ends.
+fn Session.sign_in_each(mut s: Session, mut form: Form, need: [u64])
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Fault } {
+    for k in 0..need.len() {
+        let i = need[k]
+        loop {
+            let one = try s.sign_in_one(mut form, k, i)
+            match move one {
+                .Ok(_) => {
+                    form.servers[k] = settled(form.servers[k], looprail.protocol.events.AUTHORIZE_SIGNED_IN, "")
+                    break
+                },
+                .Err(f) => {
+                    if f is .Declined | .Ask { .. } | .Stopped { .. } { fail f }
+                    if Context.done() is .Some(why) { fail Fault.Stopped { cause: why } }
+                    if f is .Retry { continue }
+                    form.servers[k] = settled(form.servers[k], looprail.protocol.events.AUTHORIZE_FAILED, s.say(i, f))
+                    wait_retry(form)?
+                },
+            }
+        }
+    }
+}
+
+/// Takes the lock of entry i's grant. While another process holds it, the
+/// form shows the server as waiting, and a person may cancel.
+fn Session.lock_for(s: Session, form: Form, k: u64, i: u64) -> std.os.Fd
+    needs { std.sys.Fs, std.sys.Clock, Asker, Context } fails { Fault } {
+    let shown = false
+    loop {
+        let tried = try s.opts.store.try_lock(s.entries[i].key)
+        let got = match move tried {
+            .Ok(got) => got,
+            .Err(e) => fail Fault.Other { text: e.text },
+        }
+        match move got {
+            .Some(fd) => return fd,
+            .None => (),
+        }
+        waiting(form, k, "another looprail process signs in to this server; this run goes on with what it keeps", mut shown)?
+        std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
+    }
+}
+
+/// One look of a wait for another process, as Go's waitFor: the first
+/// shows form with server k waiting, for why; each fails Declined on the
+/// person's cancel, and as the Context ends.
+fn waiting(form: Form, k: u64, why: str, mut shown: bool) needs { Asker, Context } fails { Fault } {
+    let f = form.clone()
+    f.servers[k] = settled(f.servers[k], looprail.protocol.events.AUTHORIZE_WAITING, why)
+    if !shown {
+        show(f)?
+        shown = true
+    } else {
+        let answered = try Asker.answer(f.id)
+        match move answered {
+            .Ok(c) => if c is .Some(choice) {
+                if choice.action == looprail.protocol.events.AUTHORIZE_CANCEL { fail Fault.Declined }
+                show(f)?
+            },
+            .Err(e) => fail Fault.Ask { cause: e.text },
+        }
+    }
+    if Context.done() is .Some(why2) { fail Fault.Stopped { cause: why2 } }
+}
+
+/// Signs in to entry i, under its grant's lock: a grant another process
+/// kept meanwhile ends it with no sign-in.
+fn Session.sign_in_one(mut s: Session, mut form: Form, k: u64, i: u64)
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Fault } {
+    let lock = s.lock_for(form, k, i)?
+    defer std.sys.close_quiet(move lock)
+    let loaded = try s.opts.store.load(s.entries[i].key)
+    let kept = match move loaded {
+        .Ok(g) => g,
+        .Err(e) => fail Fault.Other { text: e.text },
+    }
+    if kept is .Some(g) {
+        let e = s.entries[i]
+        if g.from(e.server.issuer()) && g.covers(e.scopes) && g.token.valid(now()) && g.token.access != e.refused {
+            s.entries[i].hold(g)
+            return
+        }
+    }
+    if s.entries[i].issuer.is_empty() {
+        let issuer = s.discover(i)?
+        s.entries[i].issuer = issuer.clone()
+        form.servers[k].issuer = issuer
+    }
+    // A wrong pin fails here, before the sign-in waits for the redirect
+    // address; the flow checks the server it then uses.
+    s.entries[i].pin(s.entries[i].issuer)?
+    s.authorize(mut form, k, i, kept)?
+}
+
+/// The one place a sign-in compares an authorization server with
+/// auth.client.issuer. It compares exactly, as LRP-0046 says: an issuer
+/// that differs by a trailing slash fails too, which go-sdk takes as the
+/// same.
+fn Entry.pin(e: Entry, issuer: str) fails { Fault } {
+    let pin = e.server.issuer()
+    if !pin.is_empty() && issuer != pin {
+        fail Fault.Other { text: "the server's authorization server is ${quote(issuer)}, and auth.client.issuer is ${quote(pin)}; they must be the same, exactly" }
+    }
+}
+
+/// Signs in to entry i, and keeps the grant it ends with. kept is the
+/// grant the entry had, whose scopes it reuses, and whose registration it
+/// reuses too. An authorization server that refuses that registration, at
+/// its token endpoint or in the browser's return, or a person who asks for
+/// a new link because the browser showed an error, has the entry register
+/// again, once.
+fn Session.authorize(mut s: Session, mut form: Form, k: u64, i: u64, kept: Option<Grant>)
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Fault } {
+    let reuse = s.reusable(i, kept)
+    let first = try s.flow(mut form, k, i, kept, reuse)
+    let got = match move first {
+        .Ok(g) => g,
+        .Err(f) => {
+            let .Some(r) = reuse else { fail f }
+            if !refuses_client(f) { fail f }
+            s.entries[i].forgot = r.client_id.clone()
+            s.flow(mut form, k, i, kept, .None)?
+        },
+    }
+    if (try s.opts.store.save(s.entries[i].key, got)) is .Err(e) {
+        fail Fault.Other { text: "keeping the grant: ${e.text}" }
+    }
+    s.entries[i].hold(got)
+}
+
+/// The client looprail registered itself at the authorization server the
+/// entry's sign-in goes to, for the redirect address, that kept holds,
+/// None when there is none or that server refused it in this session.
+fn Session.reusable(s: Session, i: u64, kept: Option<Grant>) -> Option<Registration> {
+    let e = s.entries[i]
+    if e.server.client.is_some() { return .None }
+    let .Some(g) = kept else { return .None }
+    let .Some(r) = g.registered else { return .None }
+    if r.redirect_url != s.opts.redirect || g.issuer != e.issuer || r.client_id == e.forgot { return .None }
+    .Some(r.clone())
+}
+
+/// Whether f is a sign-in that may have ended because the authorization
+/// server does not know the client: the server said so, at its token
+/// endpoint or in the browser's return, or the person asked for a new
+/// link, as after a browser that showed the server's error page.
+fn refuses_client(f: Fault) -> bool {
+    match f {
+        .Retry => true,
+        .Token { code, .. } => client_error(code),
+        .Answered { code, .. } => client_error(code),
+        _ => false,
+    }
+}
+
+fn client_error(code: str) -> bool {
+    code == "invalid_client" || code == "unauthorized_client"
+}
+
+/// The request an MCP client opens with.
+const PROBE_BODY: str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"looprail","version":"1"}}}"#
+
+/// Sends the server the request an MCP client opens with, with no token
+/// and none of the server's headers: a server that needs a sign-in answers
+/// it 401, with where to sign in. It gives the status and the
+/// WWW-Authenticate headers, and reads none of the body.
+fn Session.probe(s: Session, i: u64) -> (u16, Vec<str>) needs { http.Client } fails { Fault } {
+    let url = s.entries[i].server.url.clone()
+    let req = http.ClientRequest.post(url)
+    let typed = try req.headers.set("Content-Type", "application/json")
+    let accepts = try req.headers.set("Accept", "application/json, text/event-stream")
+    if typed.is_err() || accepts.is_err() { fail Fault.Other { text: "reaching $url: invalid request" } }
+    req.body = http.ClientBody.Json { data: PROBE_BODY }
+    let sent = try send(req, false)
+    let a = match move sent {
+        .Ok(a) => a,
+        .Err(f) => fail Fault.Other { text: "reaching $url: ${f.text()}" },
+    }
+    (a.status, a.headers.get_all("WWW-Authenticate"))
+}
+
+/// The entry's authorization server, as the flow will find it, so the form
+/// shows it before the link.
+fn Session.discover(s: Session, i: u64) -> str needs { http.Client } fails { Fault } {
+    let (_status, www) = s.probe(i)?
+    let parsed = try parse_www_authenticate(www)
+    let challenges = match move parsed {
+        .Ok(c) => c,
+        .Err(_) => [],
+    }
+    let url = s.entries[i].server.url.clone()
+    let server = ""
+    for m in resource_metadata_urls(challenges, url) {
+        if (try resource_meta(m.url, m.resource)) is .Ok(prm) {
+            if !prm.authorization_servers.is_empty() { server = prm.authorization_servers[0].clone() }
+            break
+        }
+    }
+    if server.is_empty() {
+        let root = parse_link(url)?
+        root.path = ""
+        root.query = .None
+        server = root.text()
+    }
+    let found = try server_meta(server)
+    match move found {
+        .Ok(asm) => if asm is .Some(m) { m.issuer.clone() } else { server },
+        .Err(e) => fail Fault.Other { text: "the authorization server $server: ${e.text()}" },
+    }
+}
+
+/// Where a server's protected resource metadata may be, in the order the
+/// MCP specification tries them, as looprail's discover looks: the query
+/// of the server's address left out.
+fn resource_metadata_urls(challenges: [Challenge], server: str) -> Vec<MetaUrl> {
+    let out: Vec<MetaUrl> = []
+    let named = resource_metadata_of(challenges)
+    if !named.is_empty() { out.push(MetaUrl { url: named, resource: server.clone() }) }
+    let .Ok(u) = try parse_link(server) else { return out }
+    let at = u.clone()
+    at.query = .None
+    at.path = "/.well-known/oauth-protected-resource/${trim_left_slashes(u.path)}"
+    out.push(MetaUrl { url: at.text(), resource: server.clone() })
+    at.path = "/.well-known/oauth-protected-resource"
+    let root = u.clone()
+    root.path = ""
+    root.query = .None
+    out.push(MetaUrl { url: at.text(), resource: root.text() })
+    out
+}
+
+/// a and the names of b it lacks.
+fn union(a: [str], b: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in a { out.push(n.clone()) }
+    for n in b {
+        if !out.contains(n) { out.push(n.clone()) }
+    }
+    out
+}
+
+/// The go-sdk's authorization code flow for entry i, with the link on the
+/// form, as the client reuse names, or one it registers with no reuse:
+/// go-sdk's AuthorizationCodeHandler.Authorize, as looprail configures
+/// it, ported step for step.
+fn Session.flow(mut s: Session, mut form: Form, k: u64, i: u64, kept: Option<Grant>, reuse: Option<Registration>) -> Grant
+    needs { http.Client, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Fault } {
+    let e = s.entries[i].clone()
+    let redirect = s.opts.redirect.clone()
+    let choice = if e.server.client is .Some(c) {
+        // With no issuer: pin checks auth.client.issuer, exactly, where
+        // go-sdk would take it with a trailing slash too.
+        ClientChoice.Preregistered { id: c.id.clone(), secret: c.secret.clone(), issuer: "" }
+    } else if reuse is .Some(r) {
+        // go-sdk sends the registration only to the authorization server
+        // that gave it.
+        let issuer = if kept is .Some(g) { g.issuer.clone() } else { "" }
+        ClientChoice.Preregistered { id: r.client_id.clone(), secret: r.client_secret.clone(), issuer }
+    } else {
+        ClientChoice.Register { redirect: redirect.clone() }
+    }
+    let (status, www) = s.probe(i)?
+    if status != 401 && status != 403 {
+        fail Fault.Other { text: "${e.url()} answered ${status_text(status)}, and asked for no sign-in" }
+    }
+    let parsed = try parse_www_authenticate(www)
+    let challenges = match move parsed {
+        .Ok(c) => c,
+        .Err(f) => fail Fault.Other { text: "failed to parse WWW-Authenticate header: ${f.text()}" },
+    }
+    if status == 403 && bearer_param(challenges, "error") != "insufficient_scope" {
+        fail Fault.Other { text: "the sign-in ended with no token" }
+    }
+    let prm = sdk_resource_meta(challenges, e.server.url)?
+    let server = prm.authorization_servers[0].clone()
+    let found = try server_meta(server)
+    let asm = match move found {
+        .Ok(m) => m ?? ServerMeta {
+            issuer: server.clone(), authorization_endpoint: "$server/authorize", token_endpoint: "$server/token",
+            registration_endpoint: "$server/register",
+        },
+        .Err(f) => fail Fault.Other { text: "failed to get authorization server metadata: ${f.text()}" },
+    }
+    let client = resolve_client(asm, choice)?
+    let requested = looprail.gostd.fields(bearer_param(challenges, "scope"))
+    if requested.is_empty() && !prm.scopes_supported.is_empty() { requested = prm.scopes_supported.clone() }
+    // looprail's ScopeFilter.
+    let asked = e.scopes.clone()
+    if e.server_scopes || asked.is_empty() { asked = union(asked, requested) }
+    if kept is .Some(g) { asked = union(asked, g.scopes) }
+    if asm.scopes_supported.contains("offline_access") && !asked.contains("offline_access") { asked.push("offline_access") }
+    let verifier = new_verifier()?
+    let state = new_state()?
+    let link = auth_code_url(asm.authorization_endpoint, client.id, redirect, asked, state, verifier, prm.resource)
+    let cb = s.fetch(mut form, k, i, link, state, asm.issuer)?
+    if !same_state(cb.state, state) { fail Fault.Other { text: "state mismatch" } }
+    validate_iss(cb.iss, asm.issuer, asm.authorization_response_iss_parameter_supported)?
+    let values: Vec<(str, str)> = [("grant_type", "authorization_code"), ("code", cb.code.clone()), ("redirect_uri", redirect.clone()),
+        ("code_verifier", verifier.clone()), ("resource", prm.resource.clone())]
+    let exchanged = try retrieve_token(asm.token_endpoint, client.id, client.secret, values, client.style, now().ns)
+    let tok = match move exchanged {
+        .Ok(t) => t,
+        .Err(f) => fail f.wrap("token exchange failed"),
+    }
+    s.grant_of(i, asm.token_endpoint, client, asked, tok)
+}
+
+/// Shows the link on the form, once the authorization server it is of
+/// passes the pin, and waits for the browser's return at the redirect
+/// address, a paste that goes there, or the person's retry or cancel. The
+/// redirect address is listened at from here until the answer: while
+/// another process listens there, the form shows the server waiting.
+fn Session.fetch(mut s: Session, mut form: Form, k: u64, i: u64, link: str, state: str, issuer: str) -> Callback
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Fault } {
+    s.entries[i].pin(issuer)?
+    s.entries[i].issuer = issuer.clone()
+    form.servers[k].issuer = issuer.clone()
+    let redirect = s.opts.redirect.clone()
+    let (_addr, _port, path) = listen_addr(redirect)?
+    let shown = false
+    let server = loop {
+        if bind(redirect)? is .Some(b) { break b }
+        waiting(form, k, "another looprail process waits at $redirect for its sign-in; this run waits its turn", mut shown)?
+        std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
+    }
+    form.servers[k] = settled(form.servers[k], looprail.protocol.events.AUTHORIZE_OPEN, "")
+    form.servers[k].link = link.clone()
+    if (try show(form)) is .Err(f) {
+        server.close()
+        fail f
+    }
+    let cb = serve(move server, path, state, form.id)?
+    if !cb.err.is_empty() { fail answered_error(cb) }
+    cb
+}
+
+/// The grant a sign-in to entry i ended with: the token, and the client
+/// and endpoints the flow used.
+fn Session.grant_of(s: Session, i: u64, token_url: str, client: Resolved, asked: [str], tok: Tok) -> Grant {
+    let e = s.entries[i]
+    let scopes: Vec<str> = []
+    for x in asked { scopes.push(x.clone()) }
+    if !tok.scope.is_empty() { scopes = looprail.gostd.fields(tok.scope) }
+    let g = Grant {
+        url: e.server.url.clone(), issuer: e.issuer.clone(), token_url: token_url.clone(),
+        auth_style: if client.style == AUTH_STYLE_AUTO { .None } else { .Some(client.style) }, scopes,
+        token: Token { access: tok.access.clone(), refresh: tok.refresh.clone(), r#type: tok.r#type.clone(),
+            expiry: if tok.expiry_ns == 0 { "" } else { expiry_text(tok.expiry_ns) } },
+    }
+    if e.server.client is .Some(c) {
+        g.client = c.id.clone()
+    } else {
+        g.registered = .Some(Registration { client_id: client.id.clone(), client_secret: client.secret.clone(), redirect_url: s.opts.redirect.clone() })
+    }
+    g
+}

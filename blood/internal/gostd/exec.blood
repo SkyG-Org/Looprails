@@ -1,0 +1,121 @@
+namespace looprail.gostd
+
+// Go's os/exec: how exec.LookPath finds a program, how exec.Cmd builds a
+// command's environment, and the texts of its errors.
+
+/// A failure of Go's os/exec, as its error says it.
+pub struct ExecError { pub text: str }
+
+priv const NOT_FOUND: str = "executable file not found in $$PATH"
+priv const DOT: str = "cannot run executable found relative to current directory"
+
+/// Go's *exec.Error for name, which failed for why.
+pub fn exec_error(name: str, why: str) -> ExecError {
+    ExecError { text: "exec: ${quote(name)}: $why" }
+}
+
+/// The path of the program file, a name with no slash, from the process's
+/// PATH, as Go's exec.LookPath finds it.
+///
+/// Go asks the kernel whether looprail may run a file, with eaccess, and
+/// Blood binds no eaccess: a file counts when any of its execute bits is
+/// set, as Go falls back to where eaccess is missing.
+pub fn look_path(file: str) -> str needs { std.sys.Fs, std.sys.Env } fails { ExecError } {
+    if file == "." || file == ".." {
+        fail exec_error(file, NOT_FOUND)
+    }
+    let path = std.sys.Env.var("PATH") ?? ""
+    if path.is_empty() {
+        fail exec_error(file, NOT_FOUND)
+    }
+    for dir in path.split(":") {
+        let d = if dir.is_empty() { "." } else { dir.clone() }
+        let cand = std.path.normalize("$d/$file")
+        if executable(cand) {
+            if !cand.starts_with("/") {
+                fail exec_error(file, DOT)
+            }
+            return cand
+        }
+    }
+    fail exec_error(file, NOT_FOUND)
+}
+
+/// Whether path is a file, after its links, that is no folder and has an
+/// execute bit.
+priv fn executable(path: str) -> bool needs { std.sys.Fs } {
+    let st = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch { std.sys.IoError { .. } => return false }
+    if st.kind is .Dir {
+        return false
+    }
+    (st.mode & 73u16) != 0u16
+}
+
+/// The environment a command starts with, as Go's exec.Cmd builds it: env,
+/// or the process's own with PWD set to dir when dir is set, each key once,
+/// the last of it winning. It fails as Go's does when dir cannot be made
+/// absolute, or when an entry holds a NUL.
+pub fn environ(env: Option<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.ProcSys, std.sys.Fs, std.sys.Env } fails { ExecError, GetwdError } {
+    let all = match env {
+        .Some(e) => e.clone(),
+        .None => {
+            let e = std.sys.inherited_env()
+            if !dir.is_empty() {
+                let pwd = abs(dir)?
+                e.push("PWD=$pwd")
+            }
+            e
+        },
+    }
+    dedup_env(all)?
+}
+
+/// env with each key once, the last of it winning, in the order of the
+/// entries kept, as Go's dedupEnv does. An entry with a NUL fails it.
+pub fn dedup_env(env: Vec<str>) -> Vec<str> fails { ExecError } {
+    let out: Vec<str> = []
+    let saw: Set<str> = Set.new()
+    let nul = false
+    let n = env.len()
+    while n > 0 {
+        n -= 1
+        let kv = env[n]
+        if kv.contains("\x00") {
+            nul = true
+            continue
+        }
+        let at = try kv.find("=")
+        let key: Option<str> = match at {
+            .Ok(i) => {
+                if i == 0 {
+                    let rest = try kv.find_from("=", 1)
+                    match rest {
+                        .Ok(j) => .Some(kv[..j].clone()),
+                        .Err(_) => .Some(""),
+                    }
+                } else {
+                    .Some(kv[..i].clone())
+                }
+            },
+            .Err(_) => .None,
+        }
+        match key {
+            .None => {
+                if !kv.is_empty() {
+                    out.push(kv.clone())
+                }
+            },
+            .Some(k) => {
+                if !saw.contains(k) {
+                    let _ = saw.insert(k)
+                    out.push(kv.clone())
+                }
+            },
+        }
+    }
+    if nul {
+        fail ExecError { text: "exec: environment variable contains NUL" }
+    }
+    out.reverse()
+    out
+}

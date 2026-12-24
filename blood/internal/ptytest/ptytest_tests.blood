@@ -1,0 +1,287 @@
+namespace looprail.ptytest
+
+// Go's ptytest has no test of its own: its callers' tests rely on it. These
+// hold what they rely on: both ends are terminals, a process started on the
+// terminal end as a shell's command sees it as its controlling terminal,
+// with its size, reads what is typed at the controlling end, and is read
+// there, and closing the controlling end hangs it up. Where open finds no
+// pseudo-terminal they pass with nothing checked, unless CI is set.
+
+/// TIOCSWINSZ of Linux: sets a terminal's size.
+priv const TIOCSWINSZ: u64 = 0x5414
+
+/// Sets the size of the terminal raw to rows by cols, and says whether it
+/// did.
+priv fn set_size(raw: i32, rows: u16, cols: u16) -> bool needs { std.os.Libc } {
+    let value = std.os.SockValue { bytes: [0; 128] }
+    value.put_u32_le(0, (cols.to_u32() << 16u32) | rows.to_u32())
+    (try std.os.Libc.ioctl(raw, TIOCSWINSZ, mut value)).is_ok()
+}
+
+/// Starts sh -c script in a session of its own, with tty_name, opened
+/// there, its stdin, stdout and stderr, so it is the session's controlling
+/// terminal, as Go's Setsid and Setctty make it. SIGHUP and SIGINT are
+/// back to their defaults. Answers the pid, or 0.
+priv fn start_on(tty_name: str, script: str) -> i32 needs { std.sys.ProcSys, std.sys.Env } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        env.push("$k=$v")
+    }
+    let actions = std.sys.SpawnActions { words: [0; 12] }
+    if std.sys.ProcSys.actions_init(mut actions) != 0 {
+        return 0
+    }
+    let rc = std.sys.ProcSys.actions_open(mut actions, 0, tty_name, std.os.O_RDWR, 0u16)
+    if rc == 0 {
+        rc = std.sys.ProcSys.actions_dup(mut actions, 0, 1)
+    }
+    if rc == 0 {
+        rc = std.sys.ProcSys.actions_dup(mut actions, 0, 2)
+    }
+    let attrs = std.sys.SpawnAttrs { words: [0; 48] }
+    if rc == 0 {
+        rc = std.sys.ProcSys.attrs_init(mut attrs)
+    }
+    let defaults = std.sys.SigSet { words: [0; 16] }
+    defaults.words[0] = (1u64 << (std.os.SIGHUP - 1).to_u64()) | (1u64 << (std.os.SIGINT - 1).to_u64()) | (1u64 << (std.sys.SIGPIPE - 1).to_u64())
+    if rc == 0 {
+        rc = std.sys.ProcSys.attrs_flags(mut attrs, std.sys.SPAWN_SETSID | std.sys.SPAWN_SETSIGDEF)
+    }
+    if rc == 0 {
+        rc = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut defaults)
+    }
+    let pid = std.sys.SpawnPid { value: 0 }
+    if rc == 0 {
+        let started = try std.sys.ProcSys.spawn_attrs(mut pid, "sh", .Some(actions), .Some(attrs), ["sh", "-c", script.clone()], env)
+        rc = match started {
+            .Ok(code) => code,
+            .Err(e) => e.code,
+        }
+    }
+    let _ = std.sys.ProcSys.attrs_destroy(mut attrs)
+    let _ = std.sys.ProcSys.actions_destroy(mut actions)
+    if rc != 0 { 0 } else { pid.value }
+}
+
+/// Waits for pid and reaps it.
+priv fn reap(pid: i32) -> std.sys.Exit needs { std.sys.ProcSys } {
+    let status = std.sys.SpawnStatus { value: 0 }
+    loop {
+        let got = try std.sys.ProcSys.wait(pid, mut status, 0)
+        match got {
+            .Ok(_) => return std.sys.wait_exit(status.value),
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    return .Unknown
+                }
+            },
+        }
+    }
+}
+
+test "open gives both ends of a terminal, which share its size" {
+    provide { std.sys.Host, std.os.Libc } {
+        let opened = try open()
+        match move opened {
+            .Err(e) => assert skipped(e),
+            .Ok(t) => {
+                defer close(move t)
+                assert t.tty_name.starts_with("/dev/pts/")
+                let number: Option<u64> = try std.num.parse_u64(t.tty_name["/dev/pts/".len()..].clone())
+                assert number.is_some()
+                assert std.sys.Stdio.is_tty(t.master.borrow().raw_fd())
+                assert std.sys.Stdio.is_tty(t.tty.borrow().raw_fd())
+                assert set_size(t.tty.borrow().raw_fd(), 33u16, 101u16)
+                let size = std.os.term_winsize(t.master.borrow().raw_fd())?
+                assert size.rows == 33u16
+                assert size.cols == 101u16
+            },
+        }
+        // A failure open does not skip on always fails the test, and one it
+        // skips on fails it under CI.
+        assert !skipped(Failed { text: "not a skip", skip: false })
+        let ci = (std.sys.Env.var("CI") ?? "") != ""
+        assert skipped(Failed { text: "a skip", skip: true }) == !ci
+        let pair = std.sys.PipePair { read: -1, write: -1 }
+        provide { std.sys.ProcSys } {
+            assert (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+        }
+        assert !std.sys.Stdio.is_tty(pair.read)
+        assert !std.sys.Stdio.is_tty(pair.write)
+        std.os.close_quiet(std.os.from_raw(pair.read))
+        std.os.close_quiet(std.os.from_raw(pair.write))
+    }
+}
+
+test "a process on the terminal end sees its terminal and size, reads what is typed, and is read" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let opened = try open()
+        let t = match move opened {
+            .Err(e) => {
+                assert skipped(e)
+                return
+            },
+            .Ok(t) => t,
+        }
+        let Terminal { master, tty, tty_name } = move t
+        defer std.os.close_quiet(master)
+        assert set_size(tty.borrow().raw_fd(), 33u16, 101u16)
+        let script = r#"[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo terminal=yes
+exec 3</dev/tty && echo controlling=yes
+stty size
+IFS= read -r line
+printf 'got:%s|\n' "$line""#
+        let pid = start_on(tty_name, script)
+        assert pid > 0
+        let first = try read_until(master, MASTER, "33 101")
+        let shown = if first is .Ok(s) { s } else { "" }
+        assert shown.contains("terminal=yes")
+        assert shown.contains("controlling=yes")
+        assert shown.contains("terminal=yes\r\ncontrolling=yes\r\n33 101")
+        assert (try std.os.write_raw_all(master.borrow().raw_fd(), std.bytes.of_str("hello there\n"))).is_ok()
+        let then = try read_until(master, MASTER, "got:hello there|")
+        let answered = if then is .Ok(s) { s } else { "" }
+        // The terminal echoes what is typed, a newline as \r\n.
+        assert answered.contains("hello there\r\n")
+        assert answered.contains("got:hello there|")
+        assert reap(pid) is .Code { code: 0 }
+        // With no process left on the terminal end, the read fails.
+        std.os.close_quiet(tty)
+        let ended = try read_until(master, MASTER, "never written")
+        let why = if ended is .Err(e) { e.text } else { "" }
+        assert why.starts_with("reading the terminal after \"")
+        assert why.ends_with("\": read /dev/ptmx: Input/output error")
+    }
+}
+
+test "closing the controlling end hangs up the process on the terminal end" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let opened = try open()
+        let t = match move opened {
+            .Err(e) => {
+                assert skipped(e)
+                return
+            },
+            .Ok(t) => t,
+        }
+        let Terminal { master, tty, tty_name } = move t
+        let pid = start_on(tty_name, "echo ready; IFS= read -r line; echo not hung up")
+        assert pid > 0
+        std.os.close_quiet(tty)
+        let said = try read_until(master, MASTER, "ready")
+        assert said is .Ok(_)
+        std.os.close_quiet(master)
+        assert reap(pid) is .Signal { number: 1 }
+    }
+}
+
+test "a read once the process on the terminal end is gone fails in Go's words" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let opened = try open()
+        let t = match move opened {
+            .Err(e) => {
+                assert skipped(e)
+                return
+            },
+            .Ok(t) => t,
+        }
+        let Terminal { master, tty, tty_name } = move t
+        defer std.os.close_quiet(master)
+        let pid = start_on(tty_name, "printf done")
+        assert pid > 0
+        assert reap(pid) is .Code { code: 0 }
+        std.os.close_quiet(tty)
+        let ended = try read_until(master, MASTER, "never written")
+        let why = if ended is .Err(e) { e.text } else { "" }
+        assert why == "reading the terminal after \"done\": read /dev/ptmx: Input/output error"
+    }
+}
+
+/// What read_until gives for data read from a pipe, its writer closed:
+/// what it read, or why it failed.
+priv fn from_pipe(data: [u8], end: str) -> str needs { std.os.Libc, std.sys.ProcSys } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    if (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_err() {
+        return "no pipe"
+    }
+    let _ = (try std.os.write_raw_all(pair.write, data)).is_ok()
+    std.os.close_quiet(std.os.from_raw(pair.write))
+    let r = std.os.from_raw(pair.read)
+    let got = try read_until(r, "|0", end)
+    std.os.close_quiet(r)
+    match got {
+        .Ok(s) => "ok $s",
+        .Err(e) => "err ${e.text}",
+    }
+}
+
+priv struct ReadCase {
+    data: Vec<u8>,
+    end: str,
+    want: str,
+}
+
+test "read_until reads until what it read holds the end, and fails at the end as Go's test does" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let long: Vec<u8> = []
+        for _i in 0..300 {
+            long.push('a')
+        }
+        long.push('b')
+        let long_text = std.text.from_utf8_lossy(long)
+        let cases = [
+            ReadCase { data: std.bytes.of_str("abc"), end: "b", want: "ok abc" },
+            ReadCase { data: std.bytes.of_str("abc"), end: "", want: "ok " },
+            ReadCase { data: [], end: "x", want: "err reading the terminal after \"\": EOF" },
+            ReadCase { data: std.bytes.of_str("abc"), end: "abcd", want: "err reading the terminal after \"abc\": EOF" },
+            ReadCase { data: [0xFF, 0, 0xC3, 0xA9, 0x1B, '[', '6', 'n'], end: "[6n", want: "ok \u{FFFD}\u{0}é\u{1B}[6n" },
+            ReadCase { data: [0xFF, 0, 0xC3, 0xA9, 0x1B, '"', '\\', 0x7F, 0xE2, 0x80, 0xA8, 0xF0, 0x9F, 0x98, 0x80, 0xC3], end: "zz", want: "err reading the terminal after \"\u{FFFD}\\0é\\x1b\\\"\\\\\\x7f\u{2028}😀\u{FFFD}\": EOF" },
+            ReadCase { data: long.clone(), end: "b", want: "ok $long_text" },
+            ReadCase { data: long.clone(), end: "a", want: "ok ${long_text[..256].clone()}" },
+        ]
+        for c in cases {
+            assert from_pipe(c.data, c.end) == c.want
+        }
+    }
+}
+
+/// The folder of this package's sources: blood/internal/ptytest from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+/// A test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/ptytest/ptytest.blood") ?? false { "internal/ptytest" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or
+/// "". A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.ptytest.") && !rest.starts_with("looprail.ptytest ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" && entry.name != ".blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

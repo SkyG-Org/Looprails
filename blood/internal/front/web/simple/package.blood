@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.front.web.simple"
+    ffi: Ffi {}
+}

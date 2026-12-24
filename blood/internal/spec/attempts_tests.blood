@@ -1,0 +1,59 @@
+namespace looprail.spec
+
+// The tests of timeout, retries and retry_delay, ported from Go's
+// attempts_test.go. A duration is in nanoseconds.
+
+/// The [metadata] the tests of attempts.go start from, Go's attemptsTop.
+priv const ATTEMPTS_TOP: str = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n"
+
+/// The shell step s, Go's shellStep.
+const SHELL_S: str = "\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n"
+
+priv const SECONDS: i64 = 1_000_000_000
+
+/// Go's TestAStepWithoutAttemptFieldsRunsOnceWithNoLimit.
+test "a step without attempt fields runs once with no limit" {
+    provide { std.sys.Host, GoCheck } {
+        let f = parse(std.bytes.of_str("$ATTEMPTS_TOP$SHELL_S"), Source { dir: "." })?
+        let s = step_named(f, "s")
+        assert s.time_limit() == 0 && s.attempts() == 1 && s.retry_pause() == 0
+    }
+}
+
+/// Go's TestAttemptFieldsReadTheSameFromTOMLAndJSON.
+test "attempt fields read the same from TOML and JSON" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$ATTEMPTS_TOP${SHELL_S}timeout = \"1m30s\"\nretries = 4\nretry_delay = \"250ms\"\n\n[[step.call]]\nkind = \"api\"\ndescription = \"Calls.\"\nurl = \"https://example.com\"\ntimeout = \"20s\"\nretries = 100\n"
+        let from_toml = parse(std.bytes.of_str(text), Source { dir: "." })?
+        let from_json = parse(std.bytes.of_str(json_form(text)?), Source { dir: ".", json: true })?
+        for f in [from_toml, from_json] {
+            let s = step_named(f, "s")
+            let call = step_named(f, "call")
+            std.test.assert_msg(s.time_limit() == 90 * SECONDS && s.attempts() == 5 && s.retry_pause() == 250_000_000, "shell: timeout ${s.time_limit()}, attempts ${s.attempts()}, pause ${s.retry_pause()}")
+            std.test.assert_msg(call.time_limit() == 20 * SECONDS && call.attempts() == 101 && call.retry_pause() == 0, "api: timeout ${call.time_limit()}, attempts ${call.attempts()}, pause ${call.retry_pause()}")
+        }
+    }
+}
+
+/// Go's TestAttemptFieldsOnlyLoadOnTheirKinds.
+test "attempt fields only load on their kinds" {
+    provide { std.sys.Host, GoCheck } {
+        let human = "\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"Ok?\"\n"
+        let cases: Vec<(str, str, str)> = [
+            ("timeout on a human step", "${human}timeout = \"1m\"\n", "step.h.timeout: a human step has no timeout"),
+            ("retry_delay on a human step", "${human}retry_delay = \"1s\"\n", "step.h.retry_delay: a human step has no retry_delay"),
+            ("negative timeout", "${SHELL_S}timeout = \"-1s\"\n", "step.s.timeout: \"-1s\" is not a duration above zero"),
+            ("unlimited timeout", "${SHELL_S}timeout = \"unlimited\"\n", "step.s.timeout: \"unlimited\" is not a duration above zero"),
+            ("zero delay", "${SHELL_S}retries = 1\nretry_delay = \"0ms\"\n", "step.s.retry_delay: \"0ms\" is not a duration above zero"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let got = errors_text(parse_at("$ATTEMPTS_TOP${c.1}", ".", false))
+            if !got.contains(c.2) {
+                wrong.push("${c.0}: error $got, want ${c.2}")
+            }
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}

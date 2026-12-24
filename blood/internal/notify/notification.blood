@@ -1,0 +1,207 @@
+namespace looprail.notify
+
+/// The application name every notification carries.
+pub const APP_NAME: str = "Looprail"
+
+/// The key of the sample notification looprail notify test sends.
+const KEY_TEST: str = "test"
+
+/// The sample notification looprail notify test sends.
+fn test_notification() -> Notification {
+    Notification { key: KEY_TEST }
+}
+
+/// The most characters of a question or an error the body shows with detail
+/// on.
+const DETAIL_MAX: u64 = 300
+
+/// One notification, as data: the built-in sinks format it, and a sink that
+/// writes it out can write it unchanged.
+@derive(std.Eq)
+pub struct Notification {
+    /// The event key, such as question.human, or summary.<group> for a
+    /// summary of a rate limit's window.
+    pub key: str = ""
+    /// The key's group.
+    pub group: str = ""
+    /// The run's title.
+    pub title: str = ""
+    /// The looprail's file name.
+    pub looprail: str = ""
+    /// The run's id, its folder's name.
+    pub run_id: str = ""
+    /// The run's folder.
+    pub run_dir: str = ""
+    /// How the run was started: detached, web, tui or std.
+    pub started: str = ""
+    /// The step it is about.
+    pub step: str = ""
+    /// The for_each item it is about.
+    pub item: Option<i64> = .None
+    /// The step that failed, on done.failed.
+    pub failed: str = ""
+    /// How to resume the run.
+    pub resume: str = ""
+    /// What the run's agents changed, on done.passed.
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// How many notifications a summary of a rate limit's window stands for.
+    pub count: i64 = 0
+    /// The first line of the question or the error, with detail on.
+    pub detail: str = ""
+    /// The run's page, which a click opens. It holds the page's token, so it
+    /// is never written out.
+    pub web_url: str = ""
+    /// What a later notification replaces or closes, such as a question's
+    /// id.
+    r#ref: str = ""
+    /// Asks the sinks to close ref's notification, and shows nothing.
+    close: bool = false
+    /// Replaces ref's notification, and is dropped where it cannot.
+    revise: bool = false
+    /// Holds the notification back a while; a cancel drops a held one that
+    /// has any of its keys: a failed step's notification gives way to its
+    /// question.
+    hold: Vec<str> = []
+    /// The hold keys whose held notifications this one drops.
+    cancel: Vec<str> = []
+    /// The id of the sink's notification this one replaces.
+    replaces: u32 = 0
+}
+
+/// Whether the notification says how the run ended, a done. key: a full
+/// queue keeps room for it, and the rate limit lets it through.
+fn Notification.run_end(n: Notification) -> bool {
+    n.key.starts_with("done.")
+}
+
+/// The id of the sink's notification n replaces, or 0.
+pub fn Notification.replaces_id(n: Notification) -> u32 {
+    n.replaces
+}
+
+/// How the notification names the run: its title, else the looprail's file
+/// name.
+pub fn Notification.run_name(n: Notification) -> str {
+    if n.title != "" { return n.title.clone() }
+    if n.looprail != "" { return n.looprail.clone() }
+    "a run"
+}
+
+/// The notification's one line: the group and the run.
+pub fn Notification.summary(n: Notification) -> str {
+    if n.key == KEY_TEST {
+        return "$APP_NAME: notifications work"
+    }
+    let run = n.run_name()
+    if n.count > 0 {
+        return "$APP_NAME: ${count_text(n.group, n.count, run)}"
+    }
+    "$APP_NAME: $run ${what_text(n.key)}"
+}
+
+priv fn count_text(group: str, count: i64, run: str) -> str {
+    if group == GROUP_NEEDS_INPUT { return "$count more ${plural(count, "question", "questions")} wait in $run" }
+    if group == GROUP_ERROR { return "$count more ${plural(count, "step", "steps")} failed in $run" }
+    if group == GROUP_DONE { return "$count more ${plural(count, "step", "steps")} finished in $run" }
+    "$count more ${plural(count, "update", "updates")} in $run"
+}
+
+priv fn plural(n: i64, one: str, many: str) -> str {
+    if n == 1 { one.clone() } else { many.clone() }
+}
+
+/// What happened, after the run's name.
+priv fn what_text(key: str) -> str {
+    match key {
+        "step.failed" => "has a failed step",
+        "step.limited" => "hit a usage limit or an API error",
+        "step.rejected" => "has a gate that did not accept",
+        "step.item-failed" => "has a failed item",
+        "error.older-spec" => "could not start",
+        "error.reply" => "refused a reply",
+        "done.invalid" => "could not start: the file or the invocation is wrong",
+        "operator.failed" => "has an operator that failed",
+        "operator.gave-up" => "has an operator that gave up",
+        "operator.proposal" => "has a proposal from its operator",
+        "step.session-replaced" => "gave an agent a new session",
+        "done.passed" => "passed",
+        "done.failed" => "failed",
+        "done.cancelled" => "was cancelled",
+        "done.interrupted" => "was interrupted",
+        "step.passed" => "has a step that passed",
+        "step.retry" => "retries a step",
+        "run.paused" => "is paused",
+        "run.started" => "started",
+        "migrated" => "updated its files",
+        "operator.note" => "has a note from its operator",
+        "operator.title" => "has a title from its operator",
+        "operator.investigation" => "has an investigation from its operator",
+        "operator.script" => "has a script its operator ran",
+        "operator.reflect" => "has a reflection from its operator",
+        "operator.fix" => "ran its operator's fix",
+        "operator.started" => "started its operator",
+        "operator.replaced" => "replaced a session of its operator",
+        _ => if group_of(key) == GROUP_NEEDS_INPUT { "needs an answer" } else { key.clone() },
+    }
+}
+
+/// How the body says the run was started.
+priv fn started_text(started: str) -> str {
+    if started == STARTED_DETACHED { return "started with --detach" }
+    if started == STARTED_WEB { return "started with --web" }
+    if started == STARTED_TUI { return "started with --tui" }
+    "started with --std"
+}
+
+/// The notification's body, a line each: the step, how the run was started
+/// and its id, its folder, what a done adds, how to respond and, with
+/// detail on, the first line of the question or the error.
+pub fn Notification.body_lines(n: Notification) -> Vec<str> {
+    if n.key == KEY_TEST {
+        return ["sent by looprail notify test"]
+    }
+    let lines: Vec<str> = []
+    if n.step != "" {
+        let step = "step ${n.step}"
+        if n.item is .Some(i) {
+            step.push(", item $i")
+        }
+        lines.push(step)
+    }
+    if n.failed != "" {
+        lines.push("failed at step ${n.failed}")
+    }
+    let started = started_text(n.started)
+    if n.run_id != "" {
+        started.push(", run ${n.run_id}")
+    }
+    lines.push(started)
+    if n.run_dir != "" {
+        lines.push(n.run_dir.clone())
+    }
+    if n.changes is .Some(c) {
+        let edited = c.files_edited ?? 0
+        if c.added > 0 || c.removed > 0 || edited > 0 {
+            lines.push("+${c.added} -${c.removed}, $edited ${plural(edited, "file", "files")}")
+        }
+    }
+    if n.resume != "" {
+        lines.push(n.resume.clone())
+    } else if n.run_id != "" {
+        lines.push("looprail runs status ${n.run_id}")
+    }
+    if n.detail != "" {
+        lines.push(n.detail.clone())
+    }
+    lines
+}
+
+/// body_lines joined.
+pub fn Notification.body(n: Notification) -> str {
+    std.text.join(n.body_lines(), "\n")
+}
+
+/// The first line of s that is not blank, cut to DETAIL_MAX characters.
+fn detail_of(s: str) -> str {
+    looprail.text.clip_hard(looprail.text.first_line(s), DETAIL_MAX)
+}

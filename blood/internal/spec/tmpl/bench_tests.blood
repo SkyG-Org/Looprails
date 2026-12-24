@@ -1,0 +1,133 @@
+namespace looprail.spec.tmpl
+
+// Go's micro-benchmarks read nix/dev/bench/fixtures/templates.json, which
+// gen.py writes, so a port of the package renders the same templates. Each
+// test here does one round of a benchmark's work and asserts what it does:
+// that every template and when in the fixture renders with no error.
+
+/// Looks a reference up by walking its parts down nested objects.
+priv struct TreeResolver {
+    root: Value
+}
+
+impl Resolver for TreeResolver {
+    fn resolve(t: TreeResolver, reference: Ref) -> Option<Value> fails { looprail.spec.rules.Error } {
+        let v = t.root.clone()
+        for p in reference.parts {
+            let .Object(fields) = v else { return .None }
+            let .Some(next) = fields.get_view(p) else { return .None }
+            v = next.to_owned()
+        }
+        .Some(v)
+    }
+}
+
+/// A JSON value as Go's json.Unmarshal into an any gives it: each number a
+/// Float, an object's last duplicate winning.
+priv fn from_json(j: std.json.Value) -> Value {
+    match j {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .Number(n) => .Float(parse_float(n.text) ?? 0.0),
+        .Str(text) => .Str(text.clone()),
+        .List(items) => {
+            let out: Vec<Value> = []
+            for i in 0..items.len() {
+                out.push(from_json(items[i]))
+            }
+            .List(out)
+        }
+        .Object { keys, values } => {
+            let out = Map.new<str, Value>()
+            for i in 0..keys.len() {
+                out.insert(keys[i].clone(), from_json(values[i]))
+            }
+            .Object(out)
+        }
+    }
+}
+
+priv struct BenchInput {
+    templates: Vec<str>
+    whens: Vec<str>
+    values: TreeResolver
+}
+
+priv fn strings_of(j: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if j is .List(items) {
+        for i in 0..items.len() {
+            if items[i] is .Str(text) {
+                out.push(text.clone())
+            }
+        }
+    }
+    out
+}
+
+/// The fixture, read from the checkout's root.
+priv fn bench_input() -> BenchInput needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text("../nix/dev/bench/fixtures/templates.json")?
+    let doc = std.json.Value.parse(text)?
+    let input = BenchInput { templates: [], whens: [], values: TreeResolver { root: .Null } }
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "templates" {
+                input.templates = strings_of(values[i])
+            } else if keys[i] == "whens" {
+                input.whens = strings_of(values[i])
+            } else if keys[i] == "values" {
+                input.values = TreeResolver { root: from_json(values[i]) }
+            }
+        }
+    }
+    std.test.assert_msg(input.templates.len() > 0 && input.whens.len() > 0, "the fixture has no templates or no whens")
+    input
+}
+
+test "the bench templates parse" {
+    provide { std.sys.Host } {
+        let input = bench_input()?
+        for s in input.templates {
+            let parsed = try parse(s)
+            let text = match parsed {
+                .Ok(_) => "",
+                .Err(e) => e.text(),
+            }
+            std.test.assert_msg(text == "", "$s: $text")
+        }
+    }
+}
+
+test "the bench templates render as plain text" {
+    provide { std.sys.Host } {
+        let input = bench_input()?
+        for s in input.templates {
+            let t = parse(s)?
+            let got = try t.plain(input.values)
+            std.test.assert_msg(got.is_ok(), "$s: ${err_text(got)}")
+        }
+    }
+}
+
+test "the bench templates render as shell commands" {
+    provide { std.sys.Host } {
+        let input = bench_input()?
+        for s in input.templates {
+            let t = parse(s)?
+            let got = try t.shell(input.values)
+            std.test.assert_msg(got.is_ok(), "$s: ${err_text(got)}")
+        }
+    }
+}
+
+test "the bench whens evaluate" {
+    provide { std.sys.Host } {
+        let input = bench_input()?
+        for s in input.whens {
+            let e = parse_when(s)?
+            let got = try eval(e, input.values)
+            std.test.assert_msg(got.is_ok(), "$s: evaluation failed")
+        }
+    }
+}

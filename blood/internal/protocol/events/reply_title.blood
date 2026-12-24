@@ -1,0 +1,29 @@
+namespace looprail.protocol.events
+
+/// The title reply: a person's title for the run.
+@derive(std.Json, TypeSchema, std.Eq)
+pub struct TitleReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// The run's title, or empty to clear a person's title.
+    pub title: str = ""
+}
+
+fn register_reply_title(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 60, name: "title", direction: DIR_REPLY, key: "title",
+        summary: "Sets the run's title a person gives, while the run goes.",
+        details: [
+            "The title is kept on one line of at most 80 characters, with control characters dropped and the values of the variables the file's steps take as {{ env.<NAME> }} hidden.",
+            "The run keeps it in its folder, sends the run event with it, and its operator sets no title while it stands.",
+            "An empty title clears it, and the operator's last title is the run's again.",
+            "Anything but a string gets bad input with field title, and one while the run takes none, before its folder is known or once it ended, gets not waiting.",
+        ],
+        example: .TitleReply(TitleReply { id: "r4", title: "Fix the login fixture" }),
+        fields: docs_of([
+            ("title", "string", "The run's title, or empty to clear a person's title and give the title back to the operator."),
+        ]),
+    })?
+}

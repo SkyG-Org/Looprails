@@ -1,0 +1,200 @@
+namespace looprail.harnessauth
+
+/// The form a sign-in shows, which changes as it goes, and what the intake
+/// and the sign-in share: each change shows it anew, under its id.
+struct Live {
+    form: looprail.protocol.events.Authorize
+    /// Set while a terminal method runs: an input is typed into it.
+    terminal: bool = false
+    /// The lines the intake took for the terminal, each with its number,
+    /// which the sign-in types in order.
+    inputs: Vec<(u64, str)> = []
+    /// What typing each line did, by its number: "" when it went in.
+    typed: Vec<(u64, str)> = []
+    /// The number of the next line the intake takes.
+    next: u64 = 0
+    /// Why the Asker could not show the form, which ends the sign-in.
+    cannot: Option<str> = .None
+    /// The intake's address once it listens, or why it could not.
+    intake: Option<Result<str, str>> = .None
+    /// Set once the sign-in ended: the intake stops.
+    stop: bool = false
+}
+
+/// Shows the form as it is now. An Asker that cannot show it is noted, and
+/// ends the sign-in at its next look.
+fn show(live: std.sync.Mutex<Live>) needs { looprail.mcpauth.Asker } {
+    let form = live.with { x => x.form.clone() }
+    if (try looprail.mcpauth.Asker.show(form)) is .Err(e) {
+        live.with { mut x => note_cannot(mut x, e.text) }
+    }
+}
+
+fn note_cannot(mut x: Live, why: str) {
+    if x.cannot.is_none() { x.cannot = .Some(why.clone()) }
+}
+
+/// Says a and b show the same, as Go compares a harness before and after
+/// a change.
+fn same(a: looprail.protocol.events.AuthorizeHarness, b: looprail.protocol.events.AuthorizeHarness) -> bool {
+    a.state == b.state && a.error == b.error && a.method == b.method && a.link == b.link && a.redirect == b.redirect &&
+        a.terminal == b.terminal && a.methods.len() == b.methods.len()
+}
+
+/// What a change does to harness i of the form.
+enum Change {
+    /// Sets its state and why, and drops what its sign-in showed, but for
+    /// the terminal's last lines of a failure, which may say why.
+    Settle { state: str, msg: str },
+    /// Shows the ways it offers to sign in.
+    Methods { methods: Vec<looprail.agent.harness.AuthMethod> },
+    /// Shows it signing in with the method id.
+    Open { id: str },
+    /// Shows the link of its sign-in, and its terminal's last lines when
+    /// it has one.
+    Link { link: str, lines: Option<Vec<str>> },
+}
+
+/// Applies c to harness i of x's form, and says whether it shows anew.
+fn apply(mut x: Live, i: u64, c: Change) -> bool {
+    let before = x.form.harnesses[i].clone()
+    let h = x.form.harnesses[i].clone()
+    match c {
+        .Settle { state, msg } => {
+            h.state = state.clone()
+            h.error = msg.clone()
+            h.link = ""
+            h.redirect = ""
+            if state != looprail.protocol.events.AUTHORIZE_FAILED { h.terminal = [] }
+        },
+        .Methods { methods } => {
+            h.methods = []
+            for m in methods {
+                let typ = if m.r#type == looprail.agent.harness.AUTH_TERMINAL { looprail.protocol.events.METHOD_TERMINAL } else { looprail.protocol.events.METHOD_AGENT }
+                h.methods.push(looprail.protocol.events.AuthorizeMethod { id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), r#type: typ.clone(), args: m.args.clone() })
+            }
+        },
+        .Open { id } => {
+            h.state = looprail.protocol.events.AUTHORIZE_OPEN
+            h.method = id.clone()
+            h.error = ""
+            h.link = ""
+            h.redirect = ""
+            h.terminal = []
+        },
+        .Link { link, lines } => {
+            if !link.is_empty() {
+                h.link = link.clone()
+                h.redirect = loopback_redirect(link)
+            }
+            if lines is .Some(l) { h.terminal = l.clone() }
+        },
+    }
+    let changed = !same(before, h)
+    x.form.harnesses[i] = h
+    changed
+}
+
+/// Changes harness i of the form with c, and shows the form when that
+/// changed what it shows.
+fn change(live: std.sync.Mutex<Live>, i: u64, c: Change) needs { looprail.mcpauth.Asker } {
+    let changed = live.with { mut x => apply(mut x, i, c) }
+    if changed { show(live) }
+}
+
+/// Sets harness i's state, as Change.Settle.
+fn settle(live: std.sync.Mutex<Live>, i: u64, state: str, msg: str) needs { looprail.mcpauth.Asker } {
+    change(live, i, Change.Settle { state: state.clone(), msg: msg.clone() })
+}
+
+/// What c, an answer that reached the intake or the form, is to the
+/// sign-in that runs: Go's take. A paste goes to the redirect address of
+/// the harness whose sign-in runs, and an input is typed into its
+/// terminal: from the intake, wait says to wait until it was typed. It
+/// gives why it was not taken, None when it was.
+fn take(live: std.sync.Mutex<Live>, c: looprail.protocol.events.AuthorizeChoice, wait: bool) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Clock } {
+    let checked = c.clone()
+    if checked.check() is .Some(r) { return .Some(r.text()) }
+    let (id, terminal, acting) = live.with { x => (x.form.id.clone(), x.terminal, x.form.acting_harness()) }
+    if checked.form != id { return .Some("no authorize form ${checked.form} is open") }
+    let .Some((h, _)) = acting else { return .Some("no harness's sign-in runs") }
+    if h.state != looprail.protocol.events.AUTHORIZE_OPEN { return .Some("no harness's sign-in runs") }
+    if checked.action == looprail.protocol.events.AUTHORIZE_PASTE {
+        if h.redirect.is_empty() { return .Some("this sign-in takes no address: follow the link, and its page signs the harness in") }
+        return to_redirect(h.redirect, checked.url)
+    }
+    if checked.action == looprail.protocol.events.AUTHORIZE_INPUT {
+        if !terminal { return .Some(NO_INPUT) }
+        let queued = live.with { mut x => queue_input(mut x, checked.text) }
+        let .Some(n) = queued else { return .Some(NO_INPUT) }
+        if !wait { return .None }
+        return wait_typed(live, n)
+    }
+    .Some("only a paste or an input goes to the intake")
+}
+
+/// Why an input was not taken: no terminal method runs.
+const NO_INPUT: str = "this sign-in reads no input: follow the link instead"
+
+/// Queues line for the terminal, and gives its number, None when no
+/// terminal method runs.
+fn queue_input(mut x: Live, line: str) -> Option<u64> {
+    if !x.terminal { return .None }
+    let n = x.next
+    x.next += 1
+    x.inputs.push((n, line.clone()))
+    .Some(n)
+}
+
+/// How often, in milliseconds, the intake looks whether its line was
+/// typed, and the sign-in looks for answers.
+const POLL_MS: i64 = 5
+
+/// Waits until the line numbered n was typed, and gives why it was not.
+fn wait_typed(live: std.sync.Mutex<Live>, n: u64) -> Option<str> needs { std.sys.Clock } {
+    loop {
+        let got = live.with { mut x => typed_of(mut x, n) }
+        if got is .Some(r) { return r }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+}
+
+/// What typing line n did, taken out: Some(None) when it went in, None
+/// while it waits.
+fn typed_of(mut x: Live, n: u64) -> Option<Option<str>> {
+    let found: Option<u64> = .None
+    for k in 0..x.typed.len() {
+        if x.typed[k].0 == n { found = .Some(k) }
+    }
+    let .Some(k) = found else { return .None }
+    let why = x.typed[k].1.clone()
+    let rest: Vec<(u64, str)> = []
+    for j in 0..x.typed.len() {
+        if j != k { rest.push(x.typed[j].clone()) }
+    }
+    x.typed = rest
+    .Some(if why.is_empty() { .None } else { .Some(why) })
+}
+
+/// The lines queued for the terminal, taken out.
+fn take_inputs(live: std.sync.Mutex<Live>) -> Vec<(u64, str)> {
+    live.with { mut x => std.mem.take(mut x.inputs) }
+}
+
+/// Notes what typing line n did.
+fn note_typed(live: std.sync.Mutex<Live>, n: u64, why: str) {
+    live.with { mut x => x.typed.push((n, why.clone())) }
+}
+
+/// Starts or ends the terminal: a line queued for it when it ends is not
+/// typed.
+fn set_terminal(live: std.sync.Mutex<Live>, on: bool) {
+    live.with { mut x => terminal_of(mut x, on) }
+}
+
+fn terminal_of(mut x: Live, on: bool) {
+    x.terminal = on
+    if on { return }
+    let left = std.mem.take(mut x.inputs)
+    for (n, _) in left { x.typed.push((n, NO_INPUT)) }
+}

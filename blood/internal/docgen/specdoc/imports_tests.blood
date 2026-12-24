@@ -1,0 +1,86 @@
+namespace looprail.docgen.specdoc
+
+/// The folder of this package's sources, from the workspace's folder,
+/// where looprail-dev runs blood, or the package's own.
+priv fn specdoc_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/docgen/specdoc/model.blood") ?? false { "internal/docgen/specdoc" } else { "." }
+}
+
+/// Whether b continues a name: a letter, a digit, _ or the dot before a
+/// field.
+priv fn specdoc_name_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 46
+}
+
+/// The first use in line of a looprail package this one may not use, or
+/// "": those Go's specdoc imports, anchor, agent/harness, install, spec,
+/// spec/rules, spec/schema and lrp, and gostd, which every package may use,
+/// and packfs, which reads the embedded pages. run/kinds is Go's too, and
+/// kinds_surface.blood stands for it until it is ported. scriptworker's
+/// Check is the effect loading an example needs, and spec/tmpl's register
+/// adds the rules Go's spec/tmpl registers when the binary starts.
+fn specdoc_other(line: str) -> str {
+    let at: u64 = 0
+    let marker = "looprail."
+    while (try line.find_from(marker, at)) is .Ok(found) {
+        at = found + 1
+        if found > 0 && specdoc_name_byte(line.byte(found - 1)) {
+            continue
+        }
+        let next = found + marker.len()
+        if next >= line.len() || line.byte(next) < 'a' || line.byte(next) > 'z' {
+            continue
+        }
+        let rest: view str = line[found..]
+        // A file's name, as an example's looprail.toml or SCHEMA_FILE,
+        // names no package: it starts a string or follows a folder.
+        if rest.starts_with("${marker}toml") || rest.starts_with("${marker}json") || found > 0 && (line.byte(found - 1) == 34 || line.byte(found - 1) == 47) {
+            continue
+        }
+        let ok = false
+        for p in ["docgen.specdoc", "anchor", "agent.harness", "install", "spec", "lrp", "gostd", "packfs", "scriptworker"] {
+            if rest.starts_with("$marker$p.") || rest.starts_with("$marker$p ") {
+                ok = true
+            }
+        }
+        for p in ["tmpl", "tomldoc", "migrate", "catalog"] {
+            if rest.starts_with("${marker}spec.$p.") && !rest.starts_with("${marker}spec.tmpl.register(") {
+                ok = false
+            }
+        }
+        if !ok {
+            return rest.to_owned()
+        }
+    }
+    ""
+}
+
+test "it uses only the looprail packages Go's specdoc imports" {
+    assert specdoc_other("looprail.spec.field_tables()") == ""
+    assert specdoc_other("looprail.spec.schema.Value") == ""
+    assert specdoc_other("looprail.spec.rules.GROUPS") == ""
+    assert specdoc_other("looprail.agent.harness.recipes()") == ""
+    assert specdoc_other("looprail.spec.tmpl.parse(s)") != ""
+    assert specdoc_other("looprail.spec.tmpl.register(mut r)") == ""
+    assert specdoc_other("needs { looprail.scriptworker.Check }") == ""
+    assert specdoc_other("looprail.agent.acp.x") != ""
+    assert specdoc_other("looprail.text.trim_space(s)") != ""
+    assert specdoc_other("a looprail. It says") == ""
+    assert specdoc_other("name = \"looprail.toml\"") == ""
+    provide { std.sys.Host } {
+        let dir = specdoc_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        std.test.assert_msg(specdoc_other(line) == "", "${entry.name}: $line")
+                    }
+                }
+            }
+        }
+        assert seen >= 10
+    }
+}

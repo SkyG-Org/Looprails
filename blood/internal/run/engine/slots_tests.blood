@@ -1,0 +1,203 @@
+namespace looprail.run.engine
+
+/// Whether two usages of every key are the same, as Go's maps.Equal.
+priv fn same_usage(a: Map<str, looprail.protocol.events.Limit>, b: Map<str, looprail.protocol.events.Limit>) -> bool {
+    if a.len() != b.len() { return false }
+    for k in a.keys_view() {
+        if a.lookup(k) != b.lookup(k) { return false }
+    }
+    true
+}
+
+/// Waits until the latest usage the slots left is want, keeping each taken
+/// in all. It waits on the slots' changes, so it needs no deadline.
+priv fn wait_usage(s: std.sync.Mutex<Slots>, mut all: Vec<Map<str, looprail.protocol.events.Limit>>, want: Map<str, looprail.protocol.events.Limit>) -> bool needs { std.tasks.Tasks } {
+    loop {
+        let seen = slots_generation(s)
+        if observed_slots(s) is .Some(u) { all.push(u) }
+        if !all.is_empty() && same_usage(all[all.len() - 1], want) { return true }
+        if (try wait_slots_change(s, seen)).is_err() { return false }
+    }
+}
+
+/// A usage map of the entries given.
+priv fn usages(entries: Vec<(str, looprail.protocol.events.Limit)>) -> Map<str, looprail.protocol.events.Limit> {
+    let m = Map.new<str, looprail.protocol.events.Limit>()
+    for (k, u) in entries { m.insert(k.clone(), u) }
+    m
+}
+
+/// A slot of key, or a lease of none when the wait fails.
+priv fn slot(s: std.sync.Mutex<Slots>, key: str) -> SlotLease needs { std.tasks.Tasks } {
+    try { acquire_slot(s, key)? } catch {
+        std.tasks.Cancelled { .. } => SlotLease.none(),
+    }
+}
+
+/// Waits for a slot of key, gives it back, and says whether it got one.
+priv fn takes(s: std.sync.Mutex<Slots>, key: str) -> bool needs { std.tasks.Tasks } {
+    let got = try acquire_slot(s, key)
+    match move got {
+        .Ok(lease) => {
+            release_slot(s, move lease)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+test "slots count" {
+    provide { std.tasks.PoolTasks } {
+        let limits = Map.new<str, i64>()
+        limits.insert("agent.a", 1)
+        let s = new_slots(limits)
+        defer close_slots(move s)
+        observe_slots(s)
+        let all: Vec<Map<str, looprail.protocol.events.Limit>> = []
+        assert wait_usage(s, mut all, usages([("agent.a", usage_of(1, 0, 0))]))
+
+        let first = slot(s, "agent.a")
+        let shell = slot(s, "shell")
+        let human = slot(s, "")
+        assert wait_usage(s, mut all, usages([("agent.a", usage_of(1, 1, 0)), ("shell", usage_of(0, 1, 0))]))
+
+        let third_took = std.sync.Atomic.new(false)
+        let (snapshot, second_took) = scope {
+            let second = fork { takes(s, "agent.a") }
+            // Task.cancel cancels the scope it is in, so the wait to cancel
+            // has a scope of its own, which it leaves joined.
+            let snapshot = scope {
+                let third = fork { third_took.store(takes(s, "agent.a"), std.sync.Ordering.SeqCst) }
+                let both = wait_usage(s, mut all, usages([("agent.a", usage_of(1, 1, 2)), ("shell", usage_of(0, 1, 0))]))
+                let snapshot = slots_usage(s)
+                third.cancel()
+                (snapshot, both)
+            }
+            assert snapshot.1
+            // A cancelled wait leaves the queue and takes no slot.
+            assert wait_usage(s, mut all, usages([("agent.a", usage_of(1, 1, 1)), ("shell", usage_of(0, 1, 0))]))
+            release_slot(s, move first)
+            let got = second.join_ok()
+            (snapshot.0, got)
+        }
+        assert second_took && !third_took.load(std.sync.Ordering.SeqCst)
+        release_slot(s, move shell)
+        release_slot(s, move human)
+        assert wait_usage(s, mut all, usages([("agent.a", usage_of(1, 0, 0)), ("shell", usage_of(0, 0, 0))]))
+
+        let kept = snapshot.lookup("agent.a") ?? looprail.protocol.events.Limit {}
+        assert kept.waiting == .Some(2)
+        for u in all {
+            let a = u.lookup("agent.a") ?? looprail.protocol.events.Limit {}
+            let sh = u.lookup("shell") ?? looprail.protocol.events.Limit {}
+            assert a.in_use <= 1 && a.in_use >= 0 && sh.in_use >= 0
+        }
+    }
+}
+
+/// Waits until key has waiting units waiting.
+priv fn wait_waiting(s: std.sync.Mutex<Slots>, key: str, waiting: i64) -> bool needs { std.tasks.Tasks } {
+    loop {
+        let seen = slots_generation(s)
+        let u = slots_usage(s).lookup(key) ?? looprail.protocol.events.Limit {}
+        if (u.waiting ?? 0) == waiting { return true }
+        if (try wait_slots_change(s, seen)).is_err() { return false }
+    }
+}
+
+/// Takes a slot of key, notes who in order, and gives it back.
+priv fn take_in_turn(s: std.sync.Mutex<Slots>, key: str, who: i64, order: std.sync.Mutex<Vec<i64>>) needs { std.tasks.Tasks } {
+    let got = try acquire_slot(s, key)
+    match move got {
+        .Ok(lease) => {
+            order.with { mut o => o.push(who) }
+            release_slot(s, move lease)
+        },
+        .Err(_) => order.with { mut o => o.push(0 - who) },
+    }
+}
+
+/// A freed slot goes to the unit that has waited longest, as Go's channel
+/// hands it on, and a unit that comes after the release waits behind those
+/// already waiting, though the slot is free until the first wakes.
+test "a freed slot goes to the earliest waiter" {
+    provide { std.tasks.PoolTasks } {
+        for _round in 0..20 {
+            let limits = Map.new<str, i64>()
+            limits.insert("k", 1)
+            let s = new_slots(limits)
+            let order = std.sync.Mutex.new(Vec.new<i64>())
+            let held = slot(s, "k")
+            scope {
+                let tasks = Vec.new_linear()
+                for who in [1i64, 2, 3, 4] {
+                    tasks.push_linear(fork { take_in_turn(s, "k", who, order) })
+                    assert wait_waiting(s, "k", who)
+                }
+                release_slot(s, move held)
+                tasks.push_linear(fork { take_in_turn(s, "k", 5, order) })
+                Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
+            }
+            let got = std.sync.Mutex.into_inner(move order)
+            assert got == [1, 2, 3, 4, 5]
+            let u = slots_usage(s).lookup("k") ?? looprail.protocol.events.Limit {}
+            assert u.in_use == 0 && u.waiting.is_none()
+            close_slots(move s)
+        }
+    }
+}
+
+/// Whether one more slot of key is free now: a wait in a cancelled scope
+/// takes it only if it is.
+priv fn free_now(s: std.sync.Mutex<Slots>, key: str) -> bool needs { std.tasks.Tasks } {
+    let lease = try acquire_slot(s, key)
+    match move lease {
+        .Ok(l) => {
+            release_slot(s, move l)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+/// A wait cancelled before it parks, while it is parked, or as a release
+/// hands it the slot, takes no slot and leaves none taken: the next unit
+/// takes the slot at once.
+test "a cancelled wait neither takes nor leaks a slot" {
+    provide { std.tasks.PoolTasks } {
+        let limits = Map.new<str, i64>()
+        limits.insert("k", 1)
+        let s = new_slots(limits)
+        defer close_slots(move s)
+        // Before it parks: its scope is cancelled already.
+        let held = slot(s, "k")
+        let before = scope {
+            std.tasks.scope_token().cancel()
+            free_now(s, "k")
+        }
+        assert !before && wait_waiting(s, "k", 0)
+        // While it is parked.
+        let took = std.sync.Atomic.new(false)
+        scope {
+            let t = fork { took.store(free_now(s, "k"), std.sync.Ordering.SeqCst) }
+            assert wait_waiting(s, "k", 1)
+            t.cancel()
+        }
+        assert !took.load(std.sync.Ordering.SeqCst) && wait_waiting(s, "k", 0)
+        release_slot(s, move held)
+        // As a release hands it the slot: the cancel and the release come
+        // together, so either may win; both ways the slot is free after.
+        for _round in 0..200 {
+            let held = slot(s, "k")
+            scope {
+                let t = fork { free_now(s, "k") }
+                assert wait_waiting(s, "k", 1)
+                release_slot(s, move held)
+                t.cancel()
+            }
+            let u = slots_usage(s).lookup("k") ?? looprail.protocol.events.Limit {}
+            assert u.in_use == 0 && u.waiting.is_none()
+            assert free_now(s, "k")
+        }
+    }
+}

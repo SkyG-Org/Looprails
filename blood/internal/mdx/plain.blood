@@ -1,0 +1,158 @@
+namespace looprail.mdx
+
+/// s with each character reference that ends in ";", such as "&amp;" or
+/// "&#39;", read as the text it stands for, by `md`'s own table of them.
+priv fn unescape_html(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let out: str = ""
+    md.parse_events("x", .Gfm, { _, mut inl =>
+        let from: u64 = 0
+        let at: u64 = 0
+        while (try s.find_from("&", at)) is .Ok(amp) {
+            at = amp + 1
+            let semi = find_or(s, ";", amp, s.len())
+            if semi == s.len() || semi - amp > 40 { continue }
+            let reference: view str = s[amp..semi + 1]
+            let decoded: str = ""
+            let parts: u64 = 0
+            inl.parse(reference, { e =>
+                parts += 1
+                if e is .Text { text } { decoded = text_of(text) }
+            })
+            if parts == 1 && decoded != reference {
+                out.push(s[from..amp])
+                out.push(decoded)
+                from = semi + 1
+                at = from
+            }
+        }
+        out.push(s[from..])
+    })
+    out
+}
+
+/// The words of s, parted by white space and joined by one space, as Go's
+/// `strings.Join(strings.Fields(s), " ")` gives them. Unicode's White_Space,
+/// which `std.text.is_whitespace` reads, is the set Go's `unicode.IsSpace`
+/// holds.
+priv fn words(s: str) -> str {
+    let out: str = ""
+    let word: str = ""
+    for c in s.chars() {
+        if std.text.is_whitespace(c) {
+            if !word.is_empty() {
+                if !out.is_empty() { out.push(" ") }
+                out.push(std.mem.take(mut word))
+            }
+        } else {
+            std.text.push_char(mut word, c)
+        }
+    }
+    if !word.is_empty() {
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+/// Ends the line b holds: its words go to lines, with angle quotes for its
+/// angle brackets, when it has any.
+priv fn end_line(mut lines: Vec<str>, mut b: str) {
+    let t = words(b)
+    if !t.is_empty() {
+        lines.push(t.replace("<", "‹").replace(">", "›"))
+    }
+    b.clear()
+}
+
+/// Whether ev opens or closes a block.
+priv fn is_block(ev: Ev) -> bool {
+    match ev {
+        .Quote | .EndQuote | .List { .. } | .EndList | .Item { .. } | .EndItem
+            | .Heading { .. } | .EndHeading | .Para { .. } | .EndPara | .Rule
+            | .Table | .EndTable | .Row { .. } | .EndRow | .Cell { .. } | .EndCell => true,
+        _ => false,
+    }
+}
+
+/// Appends each line of the block text to lines, one line of plain text
+/// each.
+priv fn push_block_lines(mut lines: Vec<str>, text: str) {
+    let b: str = ""
+    for line in text.split("\n") {
+        b.push(line)
+        end_line(mut lines, mut b)
+    }
+}
+
+/// The text of the Markdown s, one line for each block that holds text: no
+/// heading marks, bullets, backticks, links' addresses, images or angle
+/// brackets. Raw HTML inside a line stays as the text a page shows, so "use
+/// <T> here" keeps its words, with angle quotes for its brackets; a comment
+/// and the tags of an <a id> anchor are dropped. The lines inside a
+/// paragraph are joined with a space, and each line of a code block or of a
+/// block of raw HTML is a line of its own.
+pub fn plain_lines(s: str) -> Vec<str> {
+    let evs = events(s)
+    let lines: Vec<str> = []
+    let b: str = ""
+    let image: u64 = 0
+    for i in 0..evs.len() {
+        match evs[i] {
+            .Image { .. } => image += 1,
+            .EndImage => image -= 1,
+            .Text { text } => {
+                if image == 0 { b.push(text) }
+            }
+            .CodeSpan { text } => {
+                if image == 0 { b.push(text) }
+            }
+            .Autolink { text, .. } => {
+                if image == 0 { b.push(text) }
+            }
+            .Break { .. } => {
+                if image == 0 { b.push(" ") }
+            }
+            .RawHtml { text } => {
+                if image == 0 && raw_shown(evs, i) { b.push(text) }
+            }
+            .HtmlBlock { text } => {
+                end_line(mut lines, mut b)
+                push_block_lines(mut lines, text)
+            }
+            .Code { text, .. } => {
+                end_line(mut lines, mut b)
+                push_block_lines(mut lines, text)
+            }
+            _ => {
+                if is_block(evs[i]) { end_line(mut lines, mut b) }
+            }
+        }
+    }
+    end_line(mut lines, mut b)
+    lines
+}
+
+/// One target of a document, from targets: a link's or an image's
+/// destination, or the text of raw HTML, which may hold more.
+@derive(Eq, Show)
+pub enum Target {
+    /// The destination of a link or an image.
+    Dest { dest: str }
+    /// A tag of raw HTML inside a line, or a block of raw HTML.
+    Raw { html: str }
+}
+
+/// The link and image targets of the Markdown s, and its raw HTML, in
+/// order: never what sits in code.
+pub fn targets(s: str) -> Vec<Target> {
+    let out: Vec<Target> = []
+    for ev in events(s) {
+        match ev {
+            .Link { dest, .. } | .Image { dest, .. } => out.push(.Dest { dest: dest.clone() }),
+            .RawHtml { text } | .HtmlBlock { text } => out.push(.Raw { html: text.clone() }),
+            _ => {}
+        }
+    }
+    out
+}

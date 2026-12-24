@@ -1,0 +1,257 @@
+namespace looprail.run.operator
+
+/// The name of the file of the operator's progress reports, one JSON line
+/// each, oldest first, each as report.post validated it.
+const REPORTS_FILE: str = "reports.jsonl"
+
+/// How deep JSON may nest, as Go's encoding/json allows.
+const JSON_DEPTH: u64 = 10000
+
+/// Why text is no JSON value, as std.json says it, or None when it is one.
+fn json_problem(text: str) -> Option<str> {
+    let parsed = try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: JSON_DEPTH })
+    match move parsed {
+        .Ok(_doc) => .None,
+        .Err(e) => .Some(e.format()),
+    }
+}
+
+/// Whether b may be in a JSON number.
+priv fn is_number_byte(b: u8) -> bool {
+    std.text.is_ascii_digit(b) || b == '-' || b == '+' || b == '.' || b == 'e' || b == 'E'
+}
+
+/// The end of the JSON string that starts at text[at], its closing quote
+/// included.
+priv fn string_end(text: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '"' {
+            return i + 1
+        }
+        i += 1
+    }
+    text.len()
+}
+
+/// text, a JSON value, written compact with hide applied to each string
+/// that is a value, and each number whose text hide changes written as the
+/// string hiding leaves: Go's hideJSON of the value json.Decoder reads with
+/// UseNumber. A string is hidden as the text it decodes to, so a secret is
+/// found whatever escapes the JSON wrote it with. The names of an object's
+/// members stay as written, in the order written. It walks the tokens, with
+/// no stack, so a value of any depth is one pass. text must be valid JSON.
+fn hide_json(hide: Hide, text: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if std.json.is_ws(b) {
+            i += 1
+            continue
+        }
+        if b == '"' {
+            let end = string_end(text, i)
+            let token: str = text[i..end].clone()
+            let next = end
+            while next < text.len() && std.json.is_ws(text.byte(next)) {
+                next += 1
+            }
+            if next < text.len() && text.byte(next) == ':' {
+                out.push(token)
+            } else {
+                let decoded: Result<str, std.json.Bad> = try std.json.decode<str>(token)
+                match move decoded {
+                    .Ok(s) => out.push(std.json.encode(hide.apply(s))),
+                    // A string std.json cannot read is hidden as written.
+                    .Err(_e) => out.push(hide.apply(token)),
+                }
+            }
+            i = end
+            continue
+        }
+        if b == '-' || std.text.is_ascii_digit(b) {
+            let end = i
+            while end < text.len() && is_number_byte(text.byte(end)) {
+                end += 1
+            }
+            let number: str = text[i..end].clone()
+            let shown = hide.apply(number)
+            if shown != number {
+                out.push(std.json.encode(shown))
+            } else {
+                out.push(number)
+            }
+            i = end
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && std.text.is_ascii_alpha(text.byte(end)) {
+            end += 1
+        }
+        out.push(text[i..end])
+        i = end
+    }
+    out
+}
+
+/// The end of the JSON number that starts at text[at], as Go's scanner reads
+/// one: a minus, 0 or digits that start with no 0, then a fraction and an
+/// exponent, each when the bytes that start one follow. A number cut short,
+/// as "1.", ends where it stops, which the check then refuses.
+priv fn number_end(text: str, at: u64) -> u64 {
+    let n = text.len()
+    let i = at
+    if i < n && text.byte(i) == '-' {
+        i += 1
+    }
+    if i < n && text.byte(i) == '0' {
+        i += 1
+    } else {
+        while i < n && std.text.is_ascii_digit(text.byte(i)) {
+            i += 1
+        }
+    }
+    if i < n && text.byte(i) == '.' {
+        i += 1
+        while i < n && std.text.is_ascii_digit(text.byte(i)) {
+            i += 1
+        }
+    }
+    if i < n && (text.byte(i) == 'e' || text.byte(i) == 'E') {
+        i += 1
+        if i < n && (text.byte(i) == '+' || text.byte(i) == '-') {
+            i += 1
+        }
+        while i < n && std.text.is_ascii_digit(text.byte(i)) {
+            i += 1
+        }
+    }
+    i
+}
+
+/// Where the first JSON value of text starts and ends, as Go's json.Decoder
+/// reads one value and leaves what follows it unread. The span is that
+/// value's when it is well formed; when it is not, the span holds the bytes
+/// a check refuses.
+fn first_value(text: str) -> (u64, u64) {
+    let n = text.len()
+    let start: u64 = 0
+    while start < n && std.json.is_ws(text.byte(start)) {
+        start += 1
+    }
+    if start >= n {
+        return (start, n)
+    }
+    let b = text.byte(start)
+    if b == '"' {
+        return (start, string_end(text, start))
+    }
+    if b == '{' || b == '[' {
+        let depth: u64 = 0
+        let i = start
+        while i < n {
+            let c = text.byte(i)
+            if c == '"' {
+                i = string_end(text, i)
+                continue
+            }
+            if c == '{' || c == '[' {
+                depth += 1
+            } else if c == '}' || c == ']' {
+                depth -= 1
+                if depth == 0 {
+                    return (start, i + 1)
+                }
+            }
+            i += 1
+        }
+        return (start, n)
+    }
+    if b == '-' || std.text.is_ascii_digit(b) {
+        return (start, number_end(text, start))
+    }
+    for lit in ["true", "false", "null"] {
+        if std.text.matches_at(text, start, lit) {
+            return (start, start + lit.len())
+        }
+    }
+    (start, n)
+}
+
+/// The report r with hide applied to each of its strings, or the error that
+/// says it is no JSON. As Go's json.Decoder, it reads the first value of r
+/// and drops what follows it.
+fn hide_report(hide: Hide, r: str) -> str fails { Error } {
+    let (from, to) = first_value(r)
+    let value: str = r[from..to].clone()
+    if json_problem(value) is .Some(why) {
+        fail plain("the report: $why")
+    }
+    hide_json(hide, value)
+}
+
+/// v, a value in a question's kind, with hide applied to each of its
+/// strings. A number a secret is hidden from becomes the text that hiding
+/// leaves. A value with no secret in it is v as it is.
+///
+/// Go asks first whether hide changes the value's JSON text, which holds a
+/// string as Go's encoder escapes it. Blood's encoder escapes otherwise, as
+/// it leaves <, > and & as they are, so that text may hide no form of a
+/// secret a string holds: each string is hidden as the text it decodes to.
+fn hide_value(hide: Hide, v: std.json.Value) -> std.json.Value {
+    let text = std.json.encode(v)
+    let hidden = hide_json(hide, text)
+    if hidden == text {
+        return v.clone()
+    }
+    let parsed = try std.json.decode_value_bytes(std.bytes.of_str(hidden), JSON_DEPTH)
+    match move parsed {
+        .Ok(x) => x,
+        .Err(_e) => .Str(hide.apply(text)),
+    }
+}
+
+/// The path of reports.jsonl.
+pub fn Folder.reports_path(f: Folder) -> str {
+    looprail.gostd.join(f.root, REPORTS_FILE)
+}
+
+/// Adds the report r, JSON, its secrets hidden, as one line to the end of
+/// reports.jsonl, and returns it as saved: compact.
+pub fn Folder.append_report(f: Folder, r: str) -> str needs { std.sys.Fs } fails { Error } {
+    let saved = hide_report(f.hide, r)?
+    mkdir_all(f.root)?
+    // One write, so two processes appending at once do not interleave.
+    append_file(f.reports_path(), std.bytes.of_str("$saved\n"))?
+    saved
+}
+
+/// Reads every report in reports.jsonl, oldest first, each as its line holds
+/// it. With no reports.jsonl there are none.
+pub fn Folder.reports(f: Folder) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(f.reports_path())
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => if e.kind is .NotExist { return [] } else { fail e },
+    }
+    let out: Vec<str> = []
+    let n: u64 = 0
+    for raw in scan_lines(text) {
+        n += 1
+        let line = looprail.text.trim_space(raw)
+        if line.is_empty() {
+            continue
+        }
+        if json_problem(line).is_some() {
+            fail plain("$REPORTS_FILE: line $n is no JSON")
+        }
+        out.push(line)
+    }
+    out
+}

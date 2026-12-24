@@ -1,0 +1,243 @@
+namespace looprail.agent.mcp
+
+/// The initialize line of a client of version.
+fn init_line(id: i64, version: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$version\",\"capabilities\":{},\"clientInfo\":{\"name\":\"c\",\"version\":\"1\"}}}"
+}
+
+/// A server of opts on a simulated client that sends lines, one a tick.
+fn sim_server(opts: ServerOptions, lines: Vec<str>) -> Server {
+    let t = looprail.agent.rpc.Transport.sim()
+    for i in 0..lines.len() {
+        t.at(i + 1, .Line { line: lines[i].clone() })
+    }
+    t.at(lines.len() + 1, .Close)
+    Server.new(move t, opts)
+}
+
+test "a server declares logging, and tools and resources once it has some" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let s = sim_server(ServerOptions {}, [])
+        assert std.json.encode(s.capabilities()) == r#"{"logging":{}}"#
+        s.add_tool(Tool { name: "t", input_schema: empty_object() })
+        s.add_resource(Resource { uri: "a://b", name: "b" })
+        assert std.json.encode(s.capabilities()) == r#"{"logging":{},"resources":{"listChanged":true},"tools":{"listChanged":true}}"#
+        s.close()
+        let given = sim_server(ServerOptions { capabilities: .Some(ServerCapabilities { tools: .Some(ListChanged {}) }), subscriptions: true }, [])
+        let _ = (try given.add_resource_template(ResourceTemplate { uri_template: "a://{x}", name: "x" })).is_ok()
+        given.add_tool(Tool { name: "t", input_schema: empty_object() })
+        assert std.json.encode(given.capabilities()) == r#"{"resources":{"listChanged":true,"subscribe":true},"tools":{}}"#
+        given.close()
+    }
+}
+
+test "a change of the tools sends one list_changed once the session started, none before" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let s = sim_server(ServerOptions {}, [init_line(1, VERSION_2025_11_25), r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#])
+        s.add_tool(Tool { name: "a", input_schema: empty_object() })
+        assert s.next(1) is .Timeout
+        s.add_tool(Tool { name: "b", input_schema: empty_object() })
+        s.add_tool(Tool { name: "c", input_schema: empty_object() })
+        s.remove_tools(["a", "zz"])
+        assert s.next(100) is .Closed
+        let sent = s.sent()
+        assert sent.len() == 3
+        assert sent[0].contains("\"protocolVersion\":\"2025-11-25\"")
+        assert sent[1] == r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}"#
+        assert sent[2] == r#"{"jsonrpc":"2.0","result":{},"id":2}"#
+        assert [t.name.clone() for t in s.tools()] == ["b", "c"]
+        s.close()
+    }
+}
+
+test "a method of the options goes to the caller, any other is not found" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let s = sim_server(ServerOptions { methods: ["tasks/get"] }, [
+            init_line(1, VERSION_2025_11_25),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"taskId":"r-1"}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tasks/list"}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tasks/get","params":{"taskId":"r-2"}}"#,
+        ])
+        let e = s.next(100)
+        match move e {
+            .Request { call, params } => {
+                assert call.method == "tasks/get"
+                assert params == .Some(r#"{"taskId":"r-1"}"#)
+                let got = try std.json.decode<TaskParams>(params ?? "{}")
+                assert got is .Ok(p) && p.task_id == "r-1"
+                s.reply_raw(call, std.json.encode(ListTasksResult {}))
+            },
+            _ => assert false,
+        }
+        let e2 = s.next(100)
+        match move e2 {
+            .Request { call, .. } => s.abandon(call),
+            _ => assert false,
+        }
+        assert s.next(100) is .Closed
+        let sent = s.sent()
+        assert sent.len() == 3
+        assert sent[1] == r#"{"jsonrpc":"2.0","result":{"tasks":[]},"id":2}"#
+        assert sent[2] == r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"method not found: \"tasks/list\""},"id":3}"#
+        s.close()
+    }
+}
+
+test "a log message goes at or above the level the client set, and none before" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let s = sim_server(ServerOptions {}, [init_line(1, VERSION_2025_11_25), r#"{"jsonrpc":"2.0","id":2,"method":"logging/setLevel","params":{"level":"warning"}}"#])
+        assert s.next(1) is .Timeout
+        s.log(.None, LogParams { level: "emergency", data: .Str { value: "unset" } })
+        assert s.next(2) is .Timeout
+        assert s.session().log_level == "warning"
+        s.log(.None, LogParams { level: "info", data: .Str { value: "low" } })
+        s.log(.None, LogParams { level: "error", logger: "l", data: .Str { value: "high" } })
+        let within = Call { id: .Int { value: 9 }, method: "tools/call", new_protocol: true, log_level: "debug" }
+        s.log(.Some(within), LogParams { level: "debug", data: .Str { value: "asked" } })
+        let quiet = Call { id: .Int { value: 10 }, method: "tools/call", new_protocol: true }
+        s.log(.Some(quiet), LogParams { level: "error", data: .Str { value: "never" } })
+        let sent = s.sent()
+        assert sent.len() == 4
+        assert sent[2] == r#"{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"high","level":"error","logger":"l"}}"#
+        assert sent[3] == r#"{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"asked","level":"debug"}}"#
+        s.close()
+    }
+}
+
+test "a line that is no JSON-RPC message ends the session, as go-sdk ends it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        for line in ["not json", "[]", r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#, r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#, r#"{"jsonrpc":"2.0","method":7}"#] {
+            let s = sim_server(ServerOptions {}, [line.clone(), r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#])
+            let e = s.next(100)
+            assert e is .Broken { .. }
+            assert s.gone()
+            assert s.sent().is_empty()
+            s.close()
+        }
+        // What go-sdk reads although jsonrpc does not: a fractional id it
+        // cuts, an answer to nothing, params of no object.
+        let s = sim_server(ServerOptions {}, [
+            init_line(1, VERSION_2025_11_25),
+            r#"{"jsonrpc":"2.0","id":7.5,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":5}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"ping","params":"x"}"#,
+        ])
+        assert s.next(100) is .Closed
+        let sent = s.sent()
+        assert sent.len() == 3
+        assert sent[1] == r#"{"jsonrpc":"2.0","result":{},"id":7}"#
+        assert sent[2].contains("\"code\":-32602") && sent[2].contains("handling 'ping': invalid params")
+        s.close()
+    }
+}
+
+test "the cancel descriptor wakes the server, and a cancelled call is the caller to end" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let t = looprail.agent.rpc.Transport.sim()
+        t.at(1, .Line { line: init_line(1, VERSION_2025_11_25) })
+        t.at(2, .Line { line: r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t","_meta":{"progressToken":"p"}}}"# })
+        t.at(3, .Line { line: r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":"enough"}}"# })
+        t.at(4, .Line { line: r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"# })
+        t.at(5, .Cancel)
+        let s = Server.new(move t, ServerOptions {})
+        s.add_tool(Tool { name: "t", input_schema: empty_object() })
+        let e = s.next(100)
+        match move e {
+            .CallTool { call, params } => {
+                assert params.name == "t"
+                assert call.token == .Some(std.json.Value.Str { value: "p" })
+                s.progress(ProgressParams { token: call.token.clone() ?? std.json.Value.Null, progress: 1.0 })
+                let c2 = s.next(100)
+                assert c2 is .Cancelled { id: .Int { value: 2 }, reason: "enough" }
+                s.reply_error(call, plain_error("context canceled"))
+            },
+            _ => assert false,
+        }
+        // The call is answered: a second cancel of it is no news.
+        assert s.next(100) is .Woken
+        let sent = s.sent()
+        assert sent.len() == 3
+        assert sent[2] == r#"{"jsonrpc":"2.0","error":{"code":0,"message":"context canceled"},"id":2}"#
+        s.close()
+    }
+}
+
+test "a read of a template fills the URI and MIME type of each of its contents" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let s = sim_server(ServerOptions {}, [init_line(1, VERSION_2025_11_25), r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"a://x/1"}}"#])
+        let _ = (try s.add_resource_template(ResourceTemplate { uri_template: "a://x/{n}", name: "x", mime_type: "text/plain" })).is_ok()
+        let e = s.next(100)
+        match move e {
+            .ReadResource { call, uri, template, mime_type } => {
+                assert template == "a://x/{n}"
+                s.reply_resource(call, uri, mime_type, ReadResourceResult { contents: [ResourceContents { text: "one" }, ResourceContents { uri: "a://other", mime_type: "text/x", text: "two" }] })
+            },
+            _ => assert false,
+        }
+        let sent = s.sent()
+        assert sent[1] == r#"{"jsonrpc":"2.0","result":{"ttlMs":0,"cacheScope":"public","contents":[{"uri":"a://x/1","mimeType":"text/plain","text":"one"},{"uri":"a://other","mimeType":"text/x","text":"two"}]},"id":2}"#
+        assert negotiated_version("2025-06-18", supported_versions()) == "2025-06-18"
+        assert negotiated_version("2026-07-28", supported_versions()) == "2025-11-25"
+        assert negotiated_version("1999-01-01", ["2025-03-26"]) == "2025-03-26"
+        s.close()
+    }
+}
+
+test "a call whose id an open call holds is refused unanswered, as go-sdk's jsonrpc2 refuses it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let s = sim_server(ServerOptions {}, [
+            init_line(1, VERSION_2025_11_25),
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t"}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t"}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#,
+        ])
+        s.add_tool(Tool { name: "t", input_schema: empty_object() })
+        let e = s.next(100)
+        match move e {
+            .CallTool { call, .. } => {
+                // The two calls of id 5 that came while it was open are
+                // dropped, and the cancel still reaches it.
+                assert s.next(100) is .Cancelled { id: .Int { value: 5 }, .. }
+                s.reply_error(call, plain_error("context canceled"))
+            },
+            _ => assert false,
+        }
+        assert s.next(100) is .Closed
+        let sent = s.sent()
+        assert sent.len() == 3
+        assert sent[1] == r#"{"jsonrpc":"2.0","error":{"code":0,"message":"context canceled"},"id":5}"#
+        assert sent[2] == r#"{"jsonrpc":"2.0","result":{},"id":6}"#
+        s.close()
+    }
+}
+
+test "a session that began with the 2026-07-28 protocol types each result of a tool or a resource" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        // As go-sdk, by the version the client's initialize asked for,
+        // though it agrees an older one.
+        let s = sim_server(ServerOptions {}, [
+            init_line(1, VERSION_2026_07_28),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t"}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"a://b"}}"#,
+        ])
+        s.add_tool(Tool { name: "t", input_schema: empty_object() })
+        s.add_resource(Resource { uri: "a://b", name: "b" })
+        let e = s.next(100)
+        match move e {
+            .CallTool { call, .. } => s.reply_tool(call, CallToolResult.texts(["ok"])),
+            _ => assert false,
+        }
+        let r = s.next(100)
+        match move r {
+            .ReadResource { call, uri, mime_type, .. } => s.reply_resource(call, uri, mime_type, ReadResourceResult { contents: [ResourceContents { text: "B" }] }),
+            _ => assert false,
+        }
+        let sent = s.sent()
+        assert sent[0].contains("\"protocolVersion\":\"2025-11-25\"")
+        assert sent[1] == r#"{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"ok"}],"resultType":"complete"},"id":2}"#
+        assert sent[2] == r#"{"jsonrpc":"2.0","result":{"ttlMs":0,"cacheScope":"public","contents":[{"uri":"a://b","text":"B"}],"resultType":"complete"},"id":3}"#
+        s.close()
+    }
+}

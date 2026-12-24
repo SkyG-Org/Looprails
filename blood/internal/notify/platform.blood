@@ -1,0 +1,38 @@
+namespace looprail.notify
+
+/// The sink of this machine: Settings.test_sink's file when it names one;
+/// else, in a test binary, none; else the desktop's notification server.
+fn platform_sink(s: Settings, test_binary: bool, env: Option<Vec<str>>) -> Result<Opened, Failed> needs { std.sys.Fs, std.sys.Env } {
+    if s.test_sink != "" {
+        return .Ok(Opened { kind: .File, path: s.test_sink.clone() })
+    }
+    if test_binary {
+        return .Err(.TestBinary)
+    }
+    system_sink(env)
+}
+
+/// Sends one sample notification to this machine's notification server,
+/// and says which server took it. In a test binary only Settings.test_sink's
+/// file takes it.
+pub fn send_test(s: Settings, test_binary: bool) -> Server needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Failed } {
+    if test_binary && s.test_sink != "" {
+        if write_record(s.test_sink, record_of(test_notification(), 1)) is .Some(e) {
+            fail .Other { message: e }
+        }
+        return Server { name: "test sink" }
+    }
+    if test_binary {
+        fail .TestBinary
+    }
+    dbus_send_test()?
+}
+
+/// Says which notification server this machine has, without showing
+/// anything. In a test binary it finds none.
+pub fn probe(test_binary: bool) -> Server needs { std.sys.Fs, std.sys.Env } fails { Failed } {
+    if test_binary {
+        fail .TestBinary
+    }
+    dbus_probe()?
+}

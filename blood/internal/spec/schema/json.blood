@@ -1,0 +1,345 @@
+namespace looprail.spec.schema
+
+// JSON as Go's encoding/json reads and writes it, which the messages quote:
+// a reader that keeps each number as written, as a Decoder with UseNumber
+// does, and a writer that escapes as an Encoder with SetEscapeHTML(false)
+// does. And the float formats of Go's strconv and fmt.
+
+/// The most a value nests, as Go's decoder has it.
+const MAX_DEPTH: u64 = 10000
+
+struct Reader {
+    text: str
+    at: u64
+}
+
+fn skip_space(mut r: Reader) {
+    r.at = std.json.skip_ws(r.text, r.at)
+}
+
+/// Reads text that is one JSON value and white space around it, as a Go
+/// Decoder's Decode and then Token at the end of the text read it: None for
+/// anything else. Each number is a Value.Number of its text.
+///
+/// It keeps the arrays and objects it is inside on stacks of its own, not on
+/// the call stack, since Go reads a value nested 10000 deep.
+fn decode_json(text: str) -> Option<Value> {
+    let r = Reader { text: text.clone(), at: 0 }
+    let open = Opened { object: [], lists: [], maps: [], keys: [] }
+    loop {
+        // A value starts here.
+        skip_space(mut r)
+        if r.at >= r.text.len() {
+            return .None
+        }
+        let b = r.text.byte(r.at)
+        let value = Value.Null
+        if b == '[' || b == '{' {
+            if open.object.len() + 1 > MAX_DEPTH {
+                return .None
+            }
+            r.at += 1
+            skip_space(mut r)
+            let close: u8 = if b == '[' { ']' } else { '}' }
+            if r.at < r.text.len() && r.text.byte(r.at) == close {
+                r.at += 1
+                value = if b == '[' { Value.List([]) } else { Value.object() }
+            } else {
+                let key = ""
+                if b == '{' {
+                    let .Some(k) = read_key_at(r.text, mut r.at) else { return .None }
+                    key = k
+                }
+                open.object.push(b == '{')
+                open.lists.push([])
+                open.maps.push(Map.new<str, Value>())
+                open.keys.push(key)
+                continue
+            }
+        } else {
+            let .Some(v) = read_scalar(mut r) else { return .None }
+            value = v
+        }
+        // Hand the value to the containers it ends, until one goes on.
+        loop {
+            skip_space(mut r)
+            let n = open.object.len()
+            if n == 0 {
+                if r.at != r.text.len() {
+                    return .None
+                }
+                return .Some(value)
+            }
+            if r.at >= r.text.len() {
+                return .None
+            }
+            let c = r.text.byte(r.at)
+            r.at += 1
+            if open.object[n - 1] {
+                let key = open.keys[n - 1].clone()
+                open.maps[n - 1].insert(key, value)
+                if c == ',' {
+                    let .Some(k) = read_key_at(r.text, mut r.at) else { return .None }
+                    open.keys[n - 1] = k
+                    break
+                }
+                if c != '}' {
+                    return .None
+                }
+            } else {
+                open.lists[n - 1].push(value)
+                if c == ',' {
+                    break
+                }
+                if c != ']' {
+                    return .None
+                }
+            }
+            value = close_opened(mut open)
+        }
+    }
+}
+
+/// The arrays and objects a JSON reader is inside, innermost last: whether
+/// each is an object, what each holds so far, and the key of an object's
+/// value being read.
+pub struct Opened {
+    /// Whether each is an object.
+    pub object: Vec<bool>
+    /// What each array holds so far.
+    pub lists: Vec<Vec<Value>>
+    /// What each object holds so far.
+    pub maps: Vec<Map<str, Value>>
+    /// The key of each object's value being read.
+    pub keys: Vec<str>
+}
+
+/// Closes the innermost container, and gives it as a value.
+pub fn close_opened(mut open: Opened) -> Value {
+    let object = open.object.pop() ?? false
+    let items = open.lists.pop() ?? []
+    let fields = open.maps.pop() ?? Map.new<str, Value>()
+    let _ = open.keys.pop() ?? ""
+    if object { .Object(fields) } else { .List(items) }
+}
+
+/// An object's key and the colon after it, at the white space before the
+/// key in text, as Go's encoding/json reads it. at ends after the colon.
+pub fn read_key_at(text: str, mut at: u64) -> Option<str> {
+    at = std.json.skip_ws(text, at)
+    if at >= text.len() || text.byte(at) != '"' {
+        return .None
+    }
+    let .Some(key) = read_string_at(text, mut at) else { return .None }
+    at = std.json.skip_ws(text, at)
+    if at >= text.len() || text.byte(at) != ':' {
+        return .None
+    }
+    at += 1
+    .Some(key)
+}
+
+/// A string, a number, true, false or null at the reader.
+fn read_scalar(mut r: Reader) -> Option<Value> {
+    let b = r.text.byte(r.at)
+    if b == '"' {
+        let .Some(s) = read_string_at(r.text, mut r.at) else { return .None }
+        return .Some(.Str(s))
+    }
+    if b == '-' || (b >= '0' && b <= '9') {
+        return read_number(mut r)
+    }
+    if r.text[r.at..].starts_with("true") {
+        r.at += 4
+        return .Some(.Bool(true))
+    }
+    if r.text[r.at..].starts_with("false") {
+        r.at += 5
+        return .Some(.Bool(false))
+    }
+    if r.text[r.at..].starts_with("null") {
+        r.at += 4
+        return .Some(.Null)
+    }
+    .None
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// How many ASCII digits text has from at, which ends after them.
+pub fn skip_digits_at(text: str, mut at: u64) -> u64 {
+    let start = at
+    while at < text.len() && is_digit(text.byte(at)) {
+        at += 1
+    }
+    at - start
+}
+
+/// A number as JSON's grammar has it: a minus, an integer with no leading
+/// zero, then a fraction and an exponent.
+fn read_number(mut r: Reader) -> Option<Value> {
+    let start = r.at
+    if r.text.byte(r.at) == '-' {
+        r.at += 1
+    }
+    if r.at >= r.text.len() {
+        return .None
+    }
+    if r.text.byte(r.at) == '0' {
+        r.at += 1
+    } else if skip_digits_at(r.text, mut r.at) == 0 {
+        return .None
+    }
+    if r.at < r.text.len() && r.text.byte(r.at) == '.' {
+        r.at += 1
+        if skip_digits_at(r.text, mut r.at) == 0 {
+            return .None
+        }
+    }
+    if r.at < r.text.len() && (r.text.byte(r.at) == 'e' || r.text.byte(r.at) == 'E') {
+        r.at += 1
+        if r.at < r.text.len() && (r.text.byte(r.at) == '+' || r.text.byte(r.at) == '-') {
+            r.at += 1
+        }
+        if skip_digits_at(r.text, mut r.at) == 0 {
+            return .None
+        }
+    }
+    .Some(.Number(r.text[start..r.at].clone()))
+}
+
+/// The four hex digits of a \u escape at at, or None.
+fn u4(text: str, at: u64) -> Option<u32> {
+    if at + 6 > text.len() || text.byte(at) != '\\' || text.byte(at + 1) != 'u' {
+        return .None
+    }
+    let v: u32 = 0
+    for i in 2..6 {
+        let .Some(h) = std.enc.hex_nibble(text.byte(at + i)) else { return .None }
+        v = v * 16 + h.to_u32()
+    }
+    .Some(v)
+}
+
+/// The JSON string at the quote at at in text, its escapes read as Go's
+/// encoding/json reads them: a lone surrogate is U+FFFD. at ends after its
+/// closing quote.
+pub fn read_string_at(text: str, mut at: u64) -> Option<str> {
+    at += 1
+    let out = ""
+    let run = at
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '"' {
+            out.push(text[run..at])
+            at += 1
+            return .Some(out)
+        }
+        if b < 0x20 {
+            return .None
+        }
+        if b != '\\' {
+            at += 1
+            continue
+        }
+        out.push(text[run..at])
+        if at + 1 >= text.len() {
+            return .None
+        }
+        let e = text.byte(at + 1)
+        if e == 'u' {
+            let .Some(c) = u4(text, at) else { return .None }
+            at += 6
+            if c >= 0xD800 && c < 0xE000 {
+                let pair = if c < 0xDC00 { u4(text, at) } else { Option<u32>.None }
+                if pair is .Some(lo) {
+                    if lo >= 0xDC00 && lo < 0xE000 {
+                        at += 6
+                        std.text.push_scalar(mut out, 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00))
+                        run = at
+                        continue
+                    }
+                }
+                std.text.push_scalar(mut out, 0xFFFD)
+            } else {
+                std.text.push_scalar(mut out, c)
+            }
+        } else {
+            if e == '"' {
+                out.push("\"")
+            } else if e == '\\' {
+                out.push("\\")
+            } else if e == '/' {
+                out.push("/")
+            } else if e == 'b' {
+                std.text.push_scalar(mut out, 0x08)
+            } else if e == 'f' {
+                std.text.push_scalar(mut out, 0x0C)
+            } else if e == 'n' {
+                out.push("\n")
+            } else if e == 'r' {
+                out.push("\r")
+            } else if e == 't' {
+                out.push("\t")
+            } else {
+                return .None
+            }
+            at += 2
+        }
+        run = at
+    }
+    .None
+}
+
+/// A value as JSON, a string quoted, as Go's jsonText writes it. A value that
+/// holds a float JSON cannot write, NaN or an infinity, is written as Go's
+/// fmt.Sprint writes it.
+pub fn json_text(v: Value) -> str {
+    let out = ""
+    if !write_tree(mut out, v, Style.Json) {
+        return sprint(v)
+    }
+    out
+}
+
+/// A string as Go's encoder writes it with HTML left alone: a quote, a
+/// backslash and the control characters escaped, U+2028 and U+2029 too.
+fn push_json_string(mut out: str, s: str) {
+    out.push("\"")
+    for c in s.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == 0x08 {
+            out.push("\\b")
+        } else if c == 0x0C {
+            out.push("\\f")
+        } else if c == 0x0A {
+            out.push("\\n")
+        } else if c == 0x0D {
+            out.push("\\r")
+        } else if c == 0x09 {
+            out.push("\\t")
+        } else if c < 0x20 {
+            out.push("\\u00")
+            std.text.push_hex_u64(mut out, c.to_u64(), 2)
+        } else if c == 0x2028 || c == 0x2029 {
+            out.push("\\u202")
+            std.text.push_hex_u64(mut out, (c & 0xF).to_u64(), 1)
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out.push("\"")
+}
+
+/// A value as Go's fmt.Sprint writes it: a string bare, a list as [a b] and
+/// an object as map[k:v], its keys sorted.
+fn sprint(v: Value) -> str {
+    let out = ""
+    let _ = write_tree(mut out, v, Style.Sprint)
+    out
+}

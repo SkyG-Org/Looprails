@@ -1,0 +1,458 @@
+namespace looprail.spec.migrate
+
+// Where each key of a file is: Go's node, def, list and section, and the
+// scans of toml.go and json.go. A TOML file's places come from the lossless
+// tree of the vendored toml, parse_cst_bytes_with, which keeps the byte span
+// of every key, value, comma and line. A JSON file's come from a scan of its
+// own, as std.json gives no byte positions: like Go's, it runs only on text
+// std.json has read, so it checks nothing.
+
+/// What a def is.
+@derive(Copy, Eq)
+enum DefKind {
+    /// A key segment that names the node in a header or a dotted key, and
+    /// nothing more.
+    Seg,
+    /// A [table] or [[array]] section, or the top of a TOML file.
+    Header,
+    /// A key with its value: a line of a section, or an element of an inline
+    /// table, an array or a JSON object.
+    Entry,
+}
+
+/// One place a node is named. Spans are byte ranges of the file; -1 is no
+/// list, section or comma.
+@derive(Copy)
+struct Def {
+    kind: DefKind
+    seg: toml.Span = toml.Span { start: 0, end: 0 }
+    /// A section's key/value line, from the start of its line to after its
+    /// newline.
+    line: toml.Span = toml.Span { start: 0, end: 0 }
+    val: toml.Span = toml.Span { start: 0, end: 0 }
+    /// The list the entry is element item of.
+    in_list: i64 = -1
+    item: u64 = 0
+    /// The entry's value when it is an inline table or an array.
+    list: i64 = -1
+    /// The section a header starts.
+    sec: i64 = -1
+}
+
+/// One key or array element of the file. A TOML key can be named in several
+/// places, each a def: a header, a dotted key, a key/value line.
+struct Node {
+    key: str
+    /// The element's index, or -1 for a key.
+    index: i64
+    /// The node above, or -1 at the top.
+    parent: i64
+    children: Vec<u64> = []
+    /// The first key child of each name, so a table of many keys is not
+    /// scanned once per key.
+    named: Map<str, u64> = Map.new()
+    defs: Vec<u64> = []
+    /// Whether it is an array of tables.
+    aot: bool = false
+}
+
+/// One element of a list: its text, and the comma after it, or -1.
+@derive(Copy)
+struct ListItem {
+    start: u64
+    end: u64
+    comma: i64
+}
+
+/// An inline table, an array or a JSON object: where it opens and closes,
+/// and each element's text with the comma after it.
+struct List {
+    open: u64
+    close: u64
+    table: bool
+    items: Vec<ListItem> = []
+}
+
+/// A TOML header and the key/value lines under it: start is the start of
+/// the header's line, and content the end of its last key/value line, or of
+/// the header's line when it has none.
+@derive(Copy)
+struct Section {
+    node: u64
+    start: u64
+    content: u64
+}
+
+/// The places of a file: its nodes, the first the top, and its defs, lists
+/// and sections, which refer to each other by index. order lists the
+/// sections a header starts, in file order.
+struct Tree {
+    nodes: Vec<Node>
+    defs: Vec<Def> = []
+    lists: Vec<List> = []
+    secs: Vec<Section> = []
+    order: Vec<u64> = []
+}
+
+/// A tree of the top node alone.
+fn Tree.new() -> Tree {
+    let nodes: Vec<Node> = [Node { key: "", index: -1, parent: -1 }]
+    Tree { nodes }
+}
+
+/// The key child of n, or -1.
+fn Tree.child(t: Tree, n: u64, key: str) -> i64 {
+    match t.nodes[n].named.get_cloned(key) {
+        .Some(c) => c.to_i64(),
+        .None => -1,
+    }
+}
+
+/// The element i of n, or -1.
+fn Tree.elem(t: Tree, n: u64, i: u64) -> i64 {
+    // An array's elements are its children in order.
+    let kids = t.nodes[n].children.len()
+    if i < kids {
+        let c = t.nodes[n].children[i]
+        if t.nodes[c].index == i.to_i64() {
+            return c.to_i64()
+        }
+    }
+    for c in t.nodes[n].children {
+        if t.nodes[c].index == i.to_i64() {
+            return c.to_i64()
+        }
+    }
+    -1
+}
+
+/// Adds a child to n: the key key, or the element index when it is not -1.
+fn Tree.add(mut t: Tree, n: u64, key: str, index: i64) -> u64 {
+    let c = t.nodes.len()
+    t.nodes.push(Node { key: key.clone(), index, parent: n.to_i64() })
+    t.nodes[n].children.push(c)
+    if index < 0 && !t.nodes[n].named.contains(key) {
+        t.nodes[n].named.insert(key.clone(), c)
+    }
+    c
+}
+
+/// The key child of n, added when there is none.
+fn Tree.child_or_add(mut t: Tree, n: u64, key: str) -> u64 {
+    let c = t.child(n, key)
+    if c >= 0 {
+        return c.to_u64()
+    }
+    t.add(n, key, -1)
+}
+
+/// The element of n that comes next.
+fn Tree.next_elem(mut t: Tree, n: u64) -> u64 {
+    let i = t.nodes[n].children.len().to_i64()
+    t.add(n, "", i)
+}
+
+fn Tree.add_def(mut t: Tree, n: u64, d: Def) {
+    let i = t.defs.len()
+    t.defs.push(d)
+    t.nodes[n].defs.push(i)
+}
+
+/// n's def that holds a value, or -1.
+fn Tree.entry(t: Tree, n: u64) -> i64 {
+    for d in t.nodes[n].defs {
+        if t.defs[d].kind == DefKind.Entry {
+            return d.to_i64()
+        }
+    }
+    -1
+}
+
+/// n's def that holds its keys, a section or a list, or -1.
+fn Tree.container(t: Tree, n: u64) -> i64 {
+    for d in t.nodes[n].defs {
+        if t.defs[d].sec >= 0 || t.defs[d].list >= 0 {
+            return d.to_i64()
+        }
+    }
+    -1
+}
+
+/// Whether n is anc or under it.
+fn Tree.under(t: Tree, n: u64, anc: u64) -> bool {
+    let at = n.to_i64()
+    while at >= 0 {
+        if at.to_u64() == anc {
+            return true
+        }
+        at = t.nodes[at.to_u64()].parent
+    }
+    false
+}
+
+/// How many nodes are above n.
+fn Tree.depth(t: Tree, n: u64) -> u64 {
+    let d: u64 = 0
+    let p = t.nodes[n].parent
+    while p >= 0 {
+        d += 1
+        p = t.nodes[p.to_u64()].parent
+    }
+    d
+}
+
+/// The node at p, or -1.
+fn Tree.find(t: Tree, p: Key) -> i64 {
+    let n: i64 = 0
+    for s in p.segs {
+        n = match s {
+            .Name(name) => t.child(n.to_u64(), name),
+            .Index(i) => t.elem(n.to_u64(), i),
+        }
+        if n < 0 {
+            return -1
+        }
+    }
+    n
+}
+
+/// Where the def d names its node, for the line it is on, or -1.
+fn Tree.def_at(t: Tree, d: u64) -> i64 {
+    let df = t.defs[d]
+    if df.seg.end > df.seg.start {
+        return df.seg.start.to_i64()
+    }
+    if df.kind == DefKind.Entry {
+        return df.val.start.to_i64()
+    }
+    if df.sec >= 0 {
+        let s = t.secs[df.sec.to_u64()]
+        if t.nodes[s.node].parent >= 0 {
+            return s.start.to_i64()
+        }
+    }
+    -1
+}
+
+/// The places of a TOML file that toml reads, from its lossless tree, in
+/// the order Go's tomlScan finds them.
+fn scan_toml(src: [u8]) -> Tree fails { Failed } {
+    let cst = try { toml.parse_cst_bytes_with(src, toml.Spec.V1_1)? } catch {
+        toml.Error { msg, .. } => fail failed(msg),
+    }
+    let t = Tree.new()
+    t.secs.push(Section { node: 0, start: 0, content: 0 })
+    t.add_def(0, Def { kind: .Header, sec: 0 })
+    let cur: u64 = 0
+    let sec: u64 = 0
+    for s in cst.sections.view_of() {
+        if s.kind != toml.HeaderKind.Root && !s.header_keys.is_empty() {
+            let (c, si) = scan_header(mut t, s)
+            cur = c
+            sec = si
+        }
+        for it in s.items.view_of() {
+            if it is .Entry { entry } {
+                let (leaf, seg) = scan_leaf(mut t, cur, entry.keys)
+                let (val, l) = scan_value(mut t, leaf, entry.value, entry.value_span)
+                t.add_def(leaf, Def { kind: .Entry, seg, line: entry.line_span, val, list: l })
+                t.secs[sec].content = entry.line_span.end
+            }
+        }
+    }
+    t
+}
+
+/// The node and section a [table] or [[array]] header starts.
+fn scan_header(mut t: Tree, s: toml.CstSection) -> (u64, u64) {
+    let si = t.secs.len()
+    t.secs.push(Section { node: 0, start: s.header_line_span.start, content: s.header_line_span.end })
+    let keys = s.header_keys.view_of()
+    let n = scan_walk(mut t, 0, keys, keys.len() - 1)
+    let last = keys[keys.len() - 1]
+    let c = t.child_or_add(n, last.name)
+    if s.kind == toml.HeaderKind.ArrayTable {
+        t.nodes[c].aot = true
+        t.add_def(c, Def { kind: .Seg, seg: last.span })
+        c = t.next_elem(c)
+        t.add_def(c, Def { kind: .Header, sec: si.to_i64() })
+    } else {
+        t.add_def(c, Def { kind: .Header, seg: last.span, sec: si.to_i64() })
+    }
+    t.secs[si].node = c
+    t.order.push(si)
+    (c, si)
+}
+
+/// Follows the first count dotted keys of segs from n, adding each as it
+/// goes; a key that is an array of tables leads to its last element.
+fn scan_walk(mut t: Tree, n: u64, segs: [toml.KeySegment], count: u64) -> u64 {
+    let at = n
+    for i in 0..count {
+        let c = t.child_or_add(at, segs[i].name)
+        t.add_def(c, Def { kind: .Seg, seg: segs[i].span })
+        at = c
+        let kids = t.nodes[c].children.len()
+        if t.nodes[c].aot && kids > 0 {
+            at = t.nodes[c].children[kids - 1]
+        }
+    }
+    at
+}
+
+/// The node `key =` names under n, and the span of its last part.
+fn scan_leaf(mut t: Tree, n: u64, segs: [toml.KeySegment]) -> (u64, toml.Span) {
+    let at = scan_walk(mut t, n, segs, segs.len() - 1)
+    let last = segs[segs.len() - 1]
+    (t.child_or_add(at, last.name), last.span)
+}
+
+/// The span of the value v of node n, and its list, or -1, adding a node
+/// for each element and key it holds. toml nests values at most 64 deep, so
+/// this recursion is bounded.
+fn scan_value(mut t: Tree, n: u64, v: toml.CstValue, span: toml.Span) -> (toml.Span, i64) {
+    match v {
+        .Scalar { .. } => (span, -1),
+        .Array(arr) => {
+            let li = t.lists.len()
+            t.lists.push(List { open: arr.span.start, close: arr.span.end - 1, table: false })
+            for it in arr.items.view_of() {
+                let e = t.next_elem(n)
+                let (val, sub) = scan_value(mut t, e, it.value, it.value_span)
+                let item = t.lists[li].items.len()
+                t.add_def(e, Def { kind: .Entry, val, list: sub, in_list: li.to_i64(), item })
+                let comma = if it.comma_span is .Some(c) { c.start.to_i64() } else { -1 }
+                t.lists[li].items.push(ListItem { start: val.start, end: val.end, comma })
+            }
+            (span, li.to_i64())
+        },
+        .InlineTable(table) => {
+            let li = t.lists.len()
+            t.lists.push(List { open: table.span.start, close: table.span.end - 1, table: true })
+            for en in table.entries.view_of() {
+                let (leaf, seg) = scan_leaf(mut t, n, en.keys)
+                let (val, sub) = scan_value(mut t, leaf, en.value, en.value_span)
+                let item = t.lists[li].items.len()
+                t.add_def(leaf, Def { kind: .Entry, seg, val, list: sub, in_list: li.to_i64(), item })
+                let comma = if en.comma_span is .Some(c) { c.start.to_i64() } else { -1 }
+                t.lists[li].items.push(ListItem { start: en.key_span.start, end: val.end, comma })
+            }
+            (span, li.to_i64())
+        },
+    }
+}
+
+/// Go's jsonScan: the places of a JSON file std.json has read.
+@derive(Copy)
+struct JsonScan {
+    pos: u64
+}
+
+/// The places of a JSON file std.json has read. std.json nests at most 128
+/// levels, so the scan's recursion is bounded.
+fn scan_json(src: [u8]) -> Tree {
+    let t = Tree.new()
+    let p = JsonScan { pos: 0 }
+    p.space(src)
+    let (val, l) = p.value(mut t, src, 0)
+    t.add_def(0, Def { kind: .Entry, val, list: l })
+    t
+}
+
+fn JsonScan.value(mut p: JsonScan, mut t: Tree, src: [u8], n: u64) -> (toml.Span, i64) {
+    let start = p.pos
+    if p.pos >= src.len() {
+        return (toml.Span { start, end: start }, -1)
+    }
+    let l: i64 = -1
+    let c = src[p.pos]
+    if c == '{' {
+        l = p.object(mut t, src, n)
+    } else if c == '[' {
+        l = p.array(mut t, src, n)
+    } else if c == '"' {
+        p.pos = key_end(src, p.pos)
+    } else {
+        while p.pos < src.len() && !is_json_stop(src[p.pos]) {
+            p.pos += 1
+        }
+    }
+    (toml.Span { start, end: p.pos }, l)
+}
+
+fn is_json_stop(c: u8) -> bool {
+    c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+fn JsonScan.object(mut p: JsonScan, mut t: Tree, src: [u8], n: u64) -> i64 {
+    let li = t.lists.len()
+    t.lists.push(List { open: p.pos, close: 0, table: true })
+    p.pos += 1
+    p.space(src)
+    while p.pos < src.len() && src[p.pos] != '}' {
+        let start = p.pos
+        p.pos = key_end(src, p.pos)
+        let seg = toml.Span { start, end: p.pos }
+        let quoted = std.text.from_utf8_slice(src[start..p.pos]) ?? ""
+        let name = std.json.decode<str>(quoted) ?? ""
+        p.space(src)
+        p.pos += 1
+        p.space(src)
+        let c = t.child_or_add(n, name)
+        let (val, sub) = p.value(mut t, src, c)
+        let item = t.lists[li].items.len()
+        t.add_def(c, Def { kind: .Entry, seg, val, list: sub, in_list: li.to_i64(), item })
+        let comma = p.comma(src)
+        t.lists[li].items.push(ListItem { start, end: val.end, comma })
+        p.space(src)
+    }
+    t.lists[li].close = p.pos
+    p.pos += 1
+    li.to_i64()
+}
+
+fn JsonScan.array(mut p: JsonScan, mut t: Tree, src: [u8], n: u64) -> i64 {
+    let li = t.lists.len()
+    t.lists.push(List { open: p.pos, close: 0, table: false })
+    p.pos += 1
+    p.space(src)
+    while p.pos < src.len() && src[p.pos] != ']' {
+        let e = t.next_elem(n)
+        let (val, sub) = p.value(mut t, src, e)
+        let item = t.lists[li].items.len()
+        t.add_def(e, Def { kind: .Entry, val, list: sub, in_list: li.to_i64(), item })
+        let comma = p.comma(src)
+        t.lists[li].items.push(ListItem { start: val.start, end: val.end, comma })
+        p.space(src)
+    }
+    t.lists[li].close = p.pos
+    p.pos += 1
+    li.to_i64()
+}
+
+/// The comma after an element, past the space before it, or -1.
+fn JsonScan.comma(mut p: JsonScan, src: [u8]) -> i64 {
+    p.space(src)
+    if p.pos < src.len() && src[p.pos] == ',' {
+        let at = p.pos.to_i64()
+        p.pos += 1
+        return at
+    }
+    -1
+}
+
+/// The end of the JSON string that starts at start.
+fn key_end(src: [u8], start: u64) -> u64 {
+    let i = start + 1
+    while i < src.len() && src[i] != '"' {
+        if src[i] == '\\' {
+            i += 1
+        }
+        i += 1
+    }
+    i + 1
+}
+
+fn JsonScan.space(mut p: JsonScan, src: [u8]) {
+    p.pos = std.json.skip_ws(src, p.pos)
+}

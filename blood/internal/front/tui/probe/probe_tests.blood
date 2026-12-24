@@ -1,0 +1,19 @@
+namespace looprail.front.tui.probe
+
+test "the probe says what came of the screen" {
+    let a = screen(["sign-in", "--now"])
+    a.left = true
+    a.returned.push(looprail.front.tui.Returned { tag: "probe", end: .Exited { code: 7 } })
+    assert said(a, [["sign-in", "--now"]], 0) == "probe: left=true ran=sign-in --now returned=probe exited 7 status=0"
+}
+
+test "the probe asks for its child before the first frame" {
+    let a = screen(["sh", "-c", "exit 3"])
+    assert a.effects.len() == 1
+    assert a.run.controls
+    let argv: Vec<str> = match a.effects[0] {
+        looprail.front.tui.Effect.Exec { argv, tag: _ } => argv.clone(),
+        _ => [],
+    }
+    assert argv == ["sh", "-c", "exit 3"]
+}

@@ -1,0 +1,292 @@
+namespace looprail.spec.tmpl
+
+/// Makes s one single-quoted shell word.
+pub fn quote(s: str) -> str {
+    "'${s.replace("'", "'\\''")}'"
+}
+
+priv fn alnum(b: u8) -> bool {
+    b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+/// Whether w is a plain flag word, as Go's ^--?[A-Za-z0-9][A-Za-z0-9_.-]*$
+/// matches it.
+priv fn is_flag_word(w: str) -> bool {
+    if w.len() < 2 || w.byte(0) != '-' {
+        return false
+    }
+    let i: u64 = if w.byte(1) == '-' { 2 } else { 1 }
+    if i >= w.len() || !alnum(w.byte(i)) {
+        return false
+    }
+    i += 1
+    while i < w.len() {
+        let b = w.byte(i)
+        if !(alnum(b) || b == '_' || b == '.' || b == '-') {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Where a reference sits in a command, worked out from the command's own
+/// text and never from the values put in it.
+priv struct Place {
+    /// The id of the shell rule the place breaks, or "".
+    rule: str
+    /// Set when a shell word starts at the reference.
+    alone: bool
+    /// The plain flag word before the reference, with only blanks between
+    /// them, and where it starts in the text before.
+    flag: str
+    flag_at: u64
+}
+
+@derive(Copy)
+priv struct Lexer {
+    quote: u8
+    heredoc: bool
+    /// Set once the command opens a context the lexer does not follow: $(,
+    /// ${, $((, $', $", $[, a backtick or ((. Inside one the shell quotes
+    /// afresh, so no later reference can be checked.
+    nested: bool
+    /// Set once a # starts a word outside quotes. The shell ignores quotes
+    /// inside a comment, so no later reference can be checked.
+    comment: bool
+    /// Set by a backslash-newline outside single quotes. The shell deletes it
+    /// before reading the command, so the bytes on either side join into
+    /// tokens the lexer never saw.
+    continued: bool
+    escape: bool
+    dollar: bool
+    in_word: bool
+    /// Where the current word starts in the segment, or -1 when it started
+    /// in an earlier one.
+    word_at: i64
+    /// The last whole word of the segment, and blank_after is set while only
+    /// blanks follow it.
+    last_start: i64
+    last_end: i64
+    blank_after: bool
+}
+
+priv fn is_blank(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n'
+}
+
+priv fn is_boundary(c: u8) -> bool {
+    is_blank(c) || c == ';' || c == '|' || c == '&' || c == '<' || c == '>' || c == '(' || c == ')'
+}
+
+priv fn Lexer.segment(mut l: Lexer, s: str) {
+    l.word_at = -1
+    l.last_start = -1
+    l.last_end = -1
+    l.blank_after = false
+    for i in 0..s.len() {
+        l.step(s, i)
+    }
+}
+
+priv fn Lexer.step(mut l: Lexer, s: str, i: u64) {
+    let c = s.byte(i)
+    if l.opens_nested(s, i) {
+        l.nested = true
+    }
+    l.dollar = false
+    if l.escape {
+        l.escape = false
+        if c == '\n' {
+            l.continued = true
+        }
+        l.word(i)
+    } else if l.quote == '\'' {
+        if c == '\'' {
+            l.quote = 0
+        }
+    } else if l.quote != 0 {
+        if c == '\\' {
+            l.escape = true
+        } else if c == l.quote {
+            l.quote = 0
+        }
+    } else if is_boundary(c) {
+        if l.in_word {
+            l.in_word = false
+            l.last_start = l.word_at
+            l.last_end = i.to_i64()
+            l.blank_after = true
+        }
+        if !is_blank(c) {
+            l.blank_after = false
+        }
+        if std.text.matches_at(s, i, "<<") && !std.text.matches_at(s, i, "<<<") && (i == 0 || s.byte(i - 1) != '<') {
+            l.heredoc = true
+        }
+    } else {
+        if c == '#' && !l.in_word {
+            l.comment = true
+        }
+        l.word(i)
+        if c == '\\' {
+            l.escape = true
+        } else if c == '\'' || c == '"' || c == '`' {
+            l.quote = c
+        } else if c == '$' {
+            l.dollar = true
+        }
+    }
+}
+
+priv fn Lexer.opens_nested(l: Lexer, s: str, i: u64) -> bool {
+    if l.escape || l.quote == '\'' {
+        return false
+    }
+    let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+    let c = s.byte(i)
+    if c == '`' {
+        return true
+    }
+    if c == '$' {
+        return next == '(' || next == '{' || next == '[' || next == '\'' || next == '"'
+    }
+    if c == '(' {
+        return l.quote == 0 && (next == '(' || i > 0 && s.byte(i - 1) == '(')
+    }
+    false
+}
+
+priv fn Lexer.word(mut l: Lexer, i: u64) {
+    if !l.in_word {
+        l.in_word = true
+        l.word_at = i.to_i64()
+    }
+}
+
+priv fn Lexer.at(l: Lexer, before: str) -> Place {
+    let broken = if l.nested {
+        "shell-nested"
+    } else if l.continued {
+        "shell-continued"
+    } else if l.comment {
+        "shell-comment"
+    } else if l.quote != 0 {
+        "shell-in-quotes"
+    } else if l.heredoc {
+        "shell-heredoc"
+    } else if l.escape {
+        "shell-backslash"
+    } else if l.dollar {
+        "shell-dollar"
+    } else {
+        ""
+    }
+    if !broken.is_empty() {
+        return Place { rule: broken, alone: false, flag: "", flag_at: 0 }
+    }
+    let p = Place { rule: "", alone: !l.in_word, flag: "", flag_at: 0 }
+    if p.alone && l.blank_after && l.last_start >= 0 {
+        let w = before[l.last_start.to_u64()..l.last_end.to_u64()].clone()
+        if is_flag_word(w) {
+            p.flag = w
+            p.flag_at = l.last_start.to_u64()
+        }
+    }
+    p
+}
+
+/// The place of each segment; a text segment's is empty.
+priv fn Template.places(t: Template) -> Vec<Place> {
+    let l = Lexer {
+        quote: 0, heredoc: false, nested: false, comment: false, continued: false, escape: false,
+        dollar: false, in_word: false, word_at: -1, last_start: 0, last_end: 0, blank_after: false,
+    }
+    let out: Vec<Place> = Vec.with_capacity<Place>(t.segments.len())
+    let before = ""
+    for s in t.segments {
+        if s.reference.is_none() {
+            l.segment(s.text)
+            before = s.text.clone()
+            out.push(Place { rule: "", alone: false, flag: "", flag_at: 0 })
+            continue
+        }
+        out.push(l.at(before))
+        l.in_word = true
+        l.blank_after = false
+        before = ""
+    }
+    out
+}
+
+/// Reports a reference that does not sit in the command as its own shell
+/// word: one inside the command's own quotes or a here-document, right after
+/// a backslash or a $, or anywhere after the command opens a command
+/// substitution, a ${...}, arithmetic, a backtick or a # comment. A reference
+/// may be glued to plain text, as in --title={{ x }} or {{ x }}/sub, because
+/// the quoted value stays part of that one word.
+pub fn Template.check_shell(t: Template) fails { looprail.spec.rules.Error } {
+    let places = t.places()
+    for i in 0..places.len() {
+        if !places[i].rule.is_empty() && t.segments[i].reference is .Some(r) {
+            fail shell_err(places[i].rule, r)
+        }
+    }
+}
+
+/// Renders the template as a shell command. Each reference becomes one
+/// quoted word. A list repeats the flag before it once per element, when the
+/// command's own text has a flag word there, and otherwise becomes one
+/// quoted word per element.
+pub fn Template.shell<R: Resolver>(t: Template, r: R) -> str fails { looprail.spec.rules.Error } {
+    let places = t.places()
+    let out = ""
+    let n = t.segments.len()
+    for i in 0..n {
+        let s = t.segments[i]
+        let .Some(reference) = s.reference else {
+            out.push(s.text)
+            continue
+        }
+        let p = places[i]
+        if !p.rule.is_empty() {
+            fail shell_err(p.rule, reference)
+        }
+        let v = lookup(r, reference)?
+        let .List(list) = v else {
+            let written = try text(v)
+            match written {
+                .Ok(w) => out.push(quote(w)),
+                .Err(cause) => fail wrap(reference.text(), cause),
+            }
+            continue
+        }
+        let glued = i + 1 < n && (t.segments[i + 1].reference.is_some() || !is_boundary(t.segments[i + 1].text.byte(0)))
+        if !p.alone || glued {
+            fail looprail.spec.rules.Error.Other("${reference.text()} is a list, so it must stand alone as a word")
+        }
+        let words: Vec<str> = []
+        for j in 0..list.len() {
+            let written = try text(list[j])
+            match written {
+                .Ok(w) => words.push(quote(w)),
+                .Err(cause) => fail wrap("${reference.text()}[$j]", cause),
+            }
+        }
+        if p.flag.is_empty() {
+            out.push(std.text.join(words, " "))
+            continue
+        }
+        let keep = out.len() - t.segments[i - 1].text.len() + p.flag_at
+        out = out[0..keep].clone()
+        for j in 0..words.len() {
+            if j > 0 {
+                out.push(" ")
+            }
+            out.push(p.flag)
+            out.push(" ")
+            out.push(words[j])
+        }
+    }
+    out
+}

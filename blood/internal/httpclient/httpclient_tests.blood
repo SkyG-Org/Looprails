@@ -1,0 +1,488 @@
+namespace looprail.httpclient
+
+// The tests run the client against Go's net/http, in a server that
+// testdata/goserver.go starts from scratch: one plain HTTP port and one
+// TLS port per certificate case, with a test CA made at its start.
+
+/// The ports and the test CA goserver.go prints.
+@derive(std.Json)
+priv struct GoServer {
+    http: u16
+    valid: u16
+    expired: u16
+    wrong_host: u16
+    self_signed: u16
+    wrong_ca: u16
+    tls12: u16
+    not_yet: u16
+    client_only: u16
+    under_leaf: u16
+    ca: str
+}
+
+/// The folder of this package's sources, from the workspace's folder or
+/// the package's own. A test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/httpclient/httpclient.blood") ?? false { "internal/httpclient" } else { "." }
+}
+
+/// Starts goserver.go, runs use_server with what it prints, then stops it.
+/// It says whether use_server returned true, and false when the server
+/// did not start, with what it wrote on standard error.
+priv fn with_go_server(use_server: (GoServer) -> bool) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let cmd = std.sys.command("go")
+    std.sys.arg(mut cmd, "run")
+    std.sys.arg(mut cmd, std.path.join(source_dir(), "testdata/goserver.go"))
+    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) else { return false }
+    let buf = std.bytes.Bytes.new()
+    // Building net/http on a cold cache takes a while on a loaded machine.
+    let start = std.sys.Clock.now()
+    while !std.text.from_utf8_lossy(buf.view_of()).contains("\n") && std.sys.Clock.now() - start < 600_000_000_000 {
+        let got = try child.read_stdout_within(mut buf, 100_000_000)
+        if got is .Ok(0) { break }
+    }
+    let line = std.text.from_utf8_lossy(buf.view_of())
+    let decoded = try std.json.decode<GoServer>(line.trim())
+    let ok = match decoded {
+        .Ok(server) => use_server(server),
+        .Err(_) => false,
+    }
+    child.close_stdin()
+    let output = try child.close()
+    if !ok && output is .Ok(o) { std.sys.Stdio.eprintln(o.stderr) }
+    ok
+}
+
+/// The status and body of a GET of url, or the kind of its failure.
+priv fn get(url: str) -> str needs { http.Client } {
+    let req = http.ClientRequest.get(url)
+    outcome(req)
+}
+
+/// The status and body an exchange gives, or the kind of its failure.
+priv fn outcome(req: http.ClientRequest) -> str needs { http.Client } {
+    let result = try http.Client.open(req)
+    match move result {
+        .Ok(r) => {
+            let (status, _headers, body) = r.into_parts()
+            let text = std.bytes.Bytes.new()
+            loop {
+                let chunk = try http.Client.read_body(mut body, 65536)
+                match move chunk {
+                    .Ok(c) => {
+                        text.push_bytes(c.data.view_of())
+                        if c.done { break }
+                    },
+                    .Err(e) => { text.push_str("<${kind(e)}>"); break },
+                }
+            }
+            http.Client.close_body_quiet(move body)
+            "$status ${std.text.from_utf8_lossy(text.view_of())}"
+        },
+        .Err(e) => kind(e),
+    }
+}
+
+/// The name of a failure's kind, and its TLS kind for a TLS failure.
+priv fn kind(e: http.ClientError) -> str {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Insecure => "insecure",
+            .Tls { kind: tls, .. } => "tls ${std.text.show(tls)}",
+            .Timeout { phase } => "timeout ${std.text.show(phase)}",
+            .Cancelled => "cancelled",
+            .Connect { .. } => "connect",
+            .TooManyRedirects { .. } => "redirects",
+            other => "request ${std.text.show(other)}",
+        },
+        .Response { status, .. } => "response $status",
+    }
+}
+
+/// Why a GET of url failed TLS, as pkg/tls words it, or what it got.
+priv fn tls_reason(url: str) -> str needs { http.Client } {
+    let result = try http.Client.open(http.ClientRequest.get(url))
+    match move result {
+        .Ok(r) => {
+            let (status, _headers, body) = r.into_parts()
+            http.Client.close_body_quiet(move body)
+            "status $status"
+        },
+        .Err(e) => match e {
+            .Request { kind: .Tls { detail, .. }, .. } => detail.clone(),
+            other => kind(other),
+        },
+    }
+}
+
+/// The status and body length of a buffered GET of url that keeps at most
+/// max bytes, or the kind of its failure.
+priv fn buffered(url: str, max: u64) -> str needs { http.Client } {
+    let reqs: Vec<http.ClientRequest> = [http.ClientRequest.get(url).with_max_response_bytes(max)]
+    let answers = http.Client.execute_all(reqs, 0)
+    let .Some(first) = answers.get_view(0) else { return "no answer" }
+    match first {
+        .Ok(r) => "${r.status} ${r.body.len()}",
+        .Err(e) => kind(e),
+    }
+}
+
+priv fn json_field(body: str, key: str) -> str {
+    let at = body.find("{") ?? return ""
+    let .Ok(v) = try std.json.Value.parse(body[at..].clone()) else { return "" }
+    match v.get_view(key) {
+        .Some(x) => if x.is_str() { x.as_str() ?? "" } else { std.json.Value.encode(x) },
+        .None => "",
+    }
+}
+
+@timeout(secs: 900)
+test "plain HTTP reaches Go's net/http on loopback and streams its bodies" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        assert with_go_server { s =>
+            let base = "http://127.0.0.1:${s.http}"
+            let req = http.ClientRequest.post("$base/echo?a=1").with_header("X-Probe", "yes") ?? http.ClientRequest.post("")
+            let echoed = outcome(req.with_text_body("hello"))
+            echoed.starts_with("200 ") && json_field(echoed, "method") == "POST" && json_field(echoed, "body") == "hello" &&
+                json_field(echoed, "query") == "a=1" && echoed.contains("X-Probe: yes") &&
+                get("http://localhost:${s.http}/status/418") == "418 status 418" &&
+                get("$base/chunks/3") == "200 line 0\nline 1\nline 2\n" &&
+                get("$base/events") == "200 id: 0\nevent: tick\ndata: n=0\n\nid: 1\nevent: tick\ndata: n=1\n\nid: 2\nevent: tick\ndata: n=2\n\n" &&
+                buffered("$base/big/2000", 1000) == "response 200" && buffered("$base/big/2000", 2000) == "200 2000" &&
+                get("$base/big/2000").len() == 2004
+        }
+    }
+}
+
+test "plain HTTP off this machine is refused before it is sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        // A host Guard does not read as loopback is refused, even where
+        // another parser would: a name ending in a number, a trailing dot,
+        // a short, hex, octal or integer quad, a mapped address off the
+        // machine, and a userinfo or fragment that hides the real host.
+        for url in ["http://192.0.2.1/", "http://example.com/", "http://127.0.0.1.example.invalid/", "http://localhost.example/", "HTTP://10.0.0.1/",
+            "hTtP://example.com/", "http://[::2]/", "http://[::ffff:192.0.2.1]/", "http://1.2.3.4.5/", "http://example.com.999/", "http://256.0.0.1/",
+            "http://127.0.0.1./", "http://localhost./", "http://0x7f.0.0.1/", "http://0x7f000001/", "http://2130706433/", "http://127.1/",
+            "http://0127.0.0.1/", "http://example.com#@127.0.0.1/", "http://example.com?@127.0.0.1/", "http://ex%61mple.com/"] {
+            assert !allowed(url)
+            assert get(url) == "insecure"
+        }
+        // A URL pkg/http cannot parse goes on to it, and it refuses it
+        // before it dials: userinfo, a backslash, a space or a zone.
+        for url in ["http://example.com@127.0.0.1/", "http://127.0.0.1@example.com/", "http://example.com\\@127.0.0.1/", " http://example.com/",
+            "http://[::1%25eth0]/", "http:example.com/"] {
+            assert get(url).starts_with("request RequestError.InvalidUrl")
+        }
+        for url in ["http://127.0.0.1:1/", "http://localhost/", "http://LOCALHOST/", "http://[::1]:1/", "http://[::ffff:127.0.0.1]/", "https://example.com/", "http://127.9.9.9/"] {
+            assert allowed(url)
+        }
+        let reqs: Vec<http.ClientRequest> = [http.ClientRequest.get("http://192.0.2.1/"), http.ClientRequest.get("http://127.0.0.1:1/")]
+        let answers = http.Client.execute_all(reqs, 0)
+        assert answers.len() == 2
+        if answers[0] is .Err(e) { assert kind(e) == "insecure" } else { assert false }
+        if answers[1] is .Err(e) { assert kind(e) == "connect" } else { assert false }
+    }
+}
+
+@timeout(secs: 900)
+test "a redirect comes back as it is unless the caller follows it, and every hop is guarded" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        assert with_go_server { s =>
+            let base = "http://127.0.0.1:${s.http}"
+            let as_is = get("$base/redirect").starts_with("302 ")
+            let followed = provide { http.Client.Redirects(http.RedirectConfig {}) } {
+                let r = get("$base/redirect")
+                r.starts_with("200 ") && json_field(r, "query") == "from=redirect" && get("$base/away") == "insecure" &&
+                    buffered("$base/redirect", 4096).starts_with("200 ") && buffered("$base/away", 4096) == "insecure"
+            }
+            as_is && followed
+        }
+    }
+}
+
+@timeout(secs: 900)
+test "HTTPS verifies the chain, the name and the dates, and refuses TLS 1.2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+      provide { std.sys.TlsRoots.Test } {
+       provide { http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        assert with_go_server { s =>
+            std.sys.TlsRoots.TestControl.set_pem(std.bytes.of_str(s.ca).view_of())
+            let host = "https://localhost"
+            let valid = get("$host:${s.valid}/status/200")
+            let seen: Vec<str> = [valid, get("https://127.0.0.1:${s.valid}/status/200"), get("$host:${s.expired}/echo"), get("$host:${s.wrong_host}/echo"),
+                get("$host:${s.self_signed}/echo"), get("$host:${s.wrong_ca}/echo"), get("$host:${s.tls12}/echo")]
+            // Each bad certificate fails for its own fault, which pkg/tls
+            // names, and TLS 1.2 on the server's protocol_version alert.
+            let reasons: Vec<str> = [tls_reason("$host:${s.expired}/"), tls_reason("$host:${s.not_yet}/"), tls_reason("$host:${s.wrong_host}/"),
+                tls_reason("https://127.0.0.1:${s.wrong_host}/"), tls_reason("$host:${s.self_signed}/"), tls_reason("$host:${s.wrong_ca}/"),
+                tls_reason("$host:${s.client_only}/"), tls_reason("$host:${s.under_leaf}/"), tls_reason("$host:${s.tls12}/")]
+            std.text.join(seen, "|") == "200 status 200|200 status 200|tls TlsErrorKind.Expired|tls TlsErrorKind.HostnameMismatch|tls TlsErrorKind.UnknownCa|tls TlsErrorKind.UnknownCa|tls TlsErrorKind.Handshake" &&
+                std.text.join(reasons, "|") == std.text.join(["Error.Cert { fault: CertError.Expired, depth: 0 }", "Error.Cert { fault: CertError.NotYetValid, depth: 0 }",
+                    "Error.Cert { fault: CertError.NameMismatch, depth: 0 }", "Error.Cert { fault: CertError.NameMismatch, depth: 0 }",
+                    "Error.Cert { fault: CertError.UnknownIssuer, depth: 0 }", "Error.Cert { fault: CertError.UnknownIssuer, depth: 0 }",
+                    "Error.Cert { fault: CertError.ExtendedKeyUsage, depth: 0 }", "Error.Cert { fault: CertError.NotCa, depth: 1 }",
+                    "Error.Alert { code: 70, at: Phase.ServerHello }"], "|")
+        }
+       }
+      }
+    }
+}
+
+/// A machine with no trust store at any path.
+priv layer NoRoots: std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        fail std.sys.io(.NotFound, "/etc/ssl/certs/ca-certificates.crt")
+    }
+}
+
+/// A machine whose trust store is an empty file.
+priv layer EmptyRoots: std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        std.sys.RootSource.Pem { bytes: std.bytes.Bytes.new() }
+    }
+}
+
+@timeout(secs: 900)
+test "HTTPS fails closed with no trust store, or an empty one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let none = provide { NoRoots } {
+            provide { http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+                with_go_server { s => get("https://localhost:${s.valid}/status/200") == "tls TlsErrorKind.Handshake" }
+            }
+        }
+        let empty = provide { EmptyRoots } {
+            provide { http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+                with_go_server { s => get("https://localhost:${s.valid}/status/200") == "tls TlsErrorKind.UnknownCa" }
+            }
+        }
+        assert none && empty
+    }
+}
+
+@timeout(secs: 900)
+test "the system's roots do not hold the test CA" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        assert with_go_server { s => get("https://localhost:${s.valid}/echo") == "tls TlsErrorKind.UnknownCa" }
+    }
+}
+
+/// The text of every way a request carrying secret, in a header and in
+/// the query of url, can fail, joined with newlines.
+priv fn failures(url: str, secret: str) -> str needs { http.Client } {
+    let req = http.ClientRequest.get(url).with_header("Authorization", "Bearer $secret") ?? http.ClientRequest.get("")
+    let req = req.with_header("X-Api-Key", secret) ?? http.ClientRequest.get("")
+    let req = req.with_timeout(http.ClientTimeout { idle_ms: 200 })
+    let result = try http.Client.open(req)
+    match move result {
+        .Ok(r) => {
+            let (_status, _headers, body) = r.into_parts()
+            let text = ""
+            loop {
+                let chunk = try http.Client.read_body(mut body, 65536)
+                match move chunk {
+                    .Ok(c) => if c.done { break },
+                    .Err(e) => { text = "${e.describe()}\n${std.text.show(e)}"; break },
+                }
+            }
+            http.Client.close_body_quiet(move body)
+            text
+        },
+        .Err(e) => "${e.describe()}\n${std.text.show(e)}",
+    }
+}
+
+@timeout(secs: 900)
+test "a failing request names no header value, and names its URL" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        assert with_go_server { s =>
+            let secret = "sk-secret-4711"
+            // Refused by Guard, refused to connect, an unknown CA, an idle
+            // timeout and a name that does not resolve.
+            let seen: Vec<str> = [failures("http://192.0.2.1/?k=q", secret), failures("http://127.0.0.1:1/?k=q", secret),
+                failures("https://localhost:${s.valid}/?k=q", secret), failures("http://127.0.0.1:${s.http}/hang?k=q", secret),
+                failures("https://name.invalid/?k=q", secret)]
+            let clean = true
+            for text in seen {
+                if text.is_empty() || text.contains(secret) || !text.contains("?k=q") { clean = false }
+            }
+            clean
+        }
+    }
+}
+
+@timeout(secs: 900)
+test "timeouts and cancellation end a request the server holds" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(reactor_config()), Guard } {
+        assert with_go_server { s =>
+            let url = "http://127.0.0.1:${s.http}/hang"
+            let idle = outcome(http.ClientRequest.get(url).with_timeout(http.ClientTimeout { idle_ms: 200 }))
+            let cancelled = try {
+                let _ = with_timeout(std.time.millis(300)) { get(url) }
+                false
+            } catch {
+                std.tasks.Timeout { .. } => true,
+            }
+            idle == "200 started\n<timeout TimeoutPhase.Idle>" && cancelled
+        }
+    }
+}
+
+/// text with each line that is only a comment left out: a comment may
+/// name what code must not.
+priv fn code_of(text: str) -> str {
+    let out = ""
+    for line in text.lines() {
+        if !line.trim().starts_with("//") {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// Whether the TlsRoots at at in code is one entry of a needs row, which
+/// asks for the roots and chooses none: std.sys.TlsRoots, after a needs {
+/// that no } has closed, and followed by a comma, a space or the }.
+priv fn asks_for_roots(code: str, at: u64) -> bool {
+    let prefix = "std.sys."
+    if at < prefix.len() || code[at - prefix.len()..at] != prefix {
+        return false
+    }
+    let after = at + "TlsRoots".len()
+    if after < code.len() {
+        let b = code.byte(after)
+        if b != ',' && b != ' ' && b != '}' && b != '\n' {
+            return false
+        }
+    }
+    let i = at
+    while i > 0 {
+        i -= 1
+        let b = code.byte(i)
+        if b == '}' {
+            return false
+        }
+        if b == '{' {
+            return code[..i].trim_end().ends_with("needs")
+        }
+    }
+    false
+}
+
+/// What in the source text could choose the TLS roots, replace the
+/// verifier, or reach a server past Guard: a provider or a layer of
+/// TlsRoots, a trust store of its own, pkg/tls or the TLS layer used
+/// directly, a socket dialled by hand, or a Reactor provided without
+/// Guard after it. It gives one line for each.
+priv fn tls_bypasses(text: str) -> Vec<str> {
+    let code = code_of(text)
+    let bad: Vec<str> = []
+    let at: u64 = 0
+    while (try code.find_from("TlsRoots", at)) is .Ok(found) {
+        if !asks_for_roots(code, found) {
+            bad.push("names TlsRoots other than in a needs row")
+        }
+        at = found + 1
+    }
+    for word in ["RootSource", "TrustStore", "prepare_request", "native_tls", "http.Tls", "http.tls", "std.sys.Net.connect", "std.sys.Net.socket"] {
+        if code.contains(word) {
+            bad.push("names $word")
+        }
+    }
+    // pkg/tls itself, as tls.Something; pkg/tls in a text is no use of it.
+    let t: u64 = 0
+    while (try code.find_from("tls.", t)) is .Ok(found) {
+        let before = if found == 0 { ' ' } else { code.byte(found - 1) }
+        if !std.text.is_ascii_alnum(before) && before != '_' && before != '/' {
+            bad.push("uses pkg/tls")
+        }
+        t = found + 1
+    }
+    let r: u64 = 0
+    while (try code.find_from("http.Client.Reactor(", r)) is .Ok(found) {
+        let rest: str = code[found..].clone()
+        let close = (try rest.find("}")).ok() ?? rest.len()
+        if !rest[..close].contains("Guard") {
+            bad.push("provides http.Client.Reactor without Guard after it")
+        }
+        r = found + 1
+    }
+    bad
+}
+
+test "the check of the TLS roots finds each way code could choose them or go past Guard" {
+    let fine: Vec<str> = [
+        "fn run() needs { std.sys.Net, std.sys.TlsRoots, http.HostLookup } {\n}",
+        "fn run()\n    needs { std.sys.Clock,\n        std.sys.TlsRoots }\n{\n}",
+        "/// Not std.sys.TlsRoots.Test, which a test provides.\nfn f() {}",
+        "fn f() { provide { http.Client.Reactor(reactor_config()), looprail.httpclient.Guard } { g() } }",
+        "fn f() -> str { \"see pkg/tls.\" }",
+    ]
+    for text in fine {
+        assert tls_bypasses(text).is_empty()
+    }
+    let hostile: Vec<str> = [
+        "fn f() { provide { std.sys.TlsRoots.Test } { g() } }",
+        "fn f() { provide { std.sys.TlsRoots.Empty } { g() } }",
+        "layer Mine: std.sys.TlsRoots {\n    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } { x() }\n}",
+        "layer Mine: http.Client, std.sys.TlsRoots needs { std.sys.Fs } {\n}",
+        "layer Roots = { std.sys.TlsRoots.Live }",
+        "fn f() needs { std.sys.TlsRoots.TestControl } {}",
+        "fn f() { let t = tls.TrustStore.new() }",
+        "fn f() { let p = c.prepare_request(req, .None, []) }",
+        "layer Insecure: http.Tls {\n}",
+        "fn f() { let fd = std.sys.Net.connect(addr, .None)? }",
+        "fn f() { let fd = std.sys.Net.socket(.V4, .Stream)? }",
+        "fn f() { provide { http.Client.Reactor(reactor_config()) } { g() } }",
+        "fn f() { let c = tls.connect(fd) }",
+    ]
+    for text in hostile {
+        assert !tls_bypasses(text).is_empty()
+    }
+}
+
+test "no code of looprail but a test chooses the TLS roots" {
+    provide { std.sys.Host } {
+        // From the workspace's folder, or from this package's own.
+        let root = if std.sys.Fs.exists("internal/httpclient/httpclient.blood") ?? false { "." } else { "../.." }
+        let dirs: Vec<str> = [std.path.join(root, "internal"), std.path.join(root, "cmd")]
+        let seen: u64 = 0
+        let bad: Vec<str> = []
+        while !dirs.is_empty() {
+            let dir = dirs.pop()?
+            for entry in std.sys.Fs.list(dir)? {
+                let path = std.path.join(dir, entry.name)
+                if entry.kind is .Dir {
+                    dirs.push(path)
+                } else if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") {
+                    seen += 1
+                    for why in tls_bypasses(std.sys.Fs.read_text(path)?) {
+                        bad.push("$path: $why")
+                    }
+                }
+            }
+        }
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty() && seen > 100
+    }
+}
+
+test "it uses only httpx of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    let t = line.trim()
+                    if !t.starts_with("//") && !t.starts_with("namespace ") {
+                        assert !line.replace("looprail.httpclient.", "").replace("looprail.httpx.", "").contains("looprail.")
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

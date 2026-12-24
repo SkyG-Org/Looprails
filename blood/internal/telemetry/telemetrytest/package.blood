@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.telemetry.telemetrytest"
+    ffi: Ffi {}
+}

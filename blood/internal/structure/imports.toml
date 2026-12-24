@@ -1,0 +1,184 @@
+# What a Blood package may use beyond the looprail packages its Go package
+# imports, which goimports.txt lists, and all that a package with no Go
+# package at its folder may use. Every package may use internal/gostd, and
+# any package under vendor/. Each [[allow]] names the package's path, the
+# packages it may use and why. docs/contributing/blood-structure.md says
+# what the gate fails on.
+
+# The packages that stand for a library Go takes from outside the module.
+
+[[allow]]
+path = "internal/agent/rpc"
+uses = []
+why = "the JSON-RPC connection that ACP and MCP share, on the vendored jsonrpc"
+
+[[allow]]
+path = "internal/agent/acp"
+uses = ["internal/agent/rpc"]
+why = "the ACP wire types Go takes from acp-go-sdk, on the shared JSON-RPC connection"
+
+[[allow]]
+path = "internal/agent/mcp"
+uses = ["internal/agent/rpc", "internal/httpclient"]
+why = "the MCP layer Go takes from go-sdk, over the shared JSON-RPC connection and the guarded HTTP client"
+
+[[allow]]
+path = "internal/httpd"
+uses = []
+why = "looprail's HTTP server over the vendored http, which stands in for Go's net/http"
+
+[[allow]]
+path = "internal/httpclient"
+uses = ["internal/httpx"]
+why = "looprail's HTTP client over the vendored http, which stands in for Go's net/http"
+
+[[allow]]
+path = "internal/mdx"
+uses = ["internal/anchor"]
+why = "the Markdown Go takes from goldmark, with the heading anchors of internal/anchor"
+
+[[allow]]
+path = "internal/scriptworker"
+uses = ["internal/procgroup"]
+why = "the client of the Go worker that runs jq and Starlark, started in a process group"
+
+[[allow]]
+path = "internal/spec/tomldoc"
+uses = []
+why = "the TOML document Go takes from BurntSushi/toml, on the vendored toml"
+
+[[allow]]
+path = "internal/gostd"
+uses = []
+why = "the parts of Go's standard library that std does not give"
+
+[[allow]]
+path = "internal/procgroup/libc"
+uses = []
+why = "the C calls std binds nowhere, which Go's syscall package makes"
+
+# The binaries that tests build, which Go has no package for.
+
+[[allow]]
+path = "internal/agent/acptest/fake"
+uses = ["internal/agent/acptest"]
+why = "the binary of acptest's fake agent, which Go's tests run from the test binary itself"
+
+[[allow]]
+path = "internal/run/rundir/holdrun"
+uses = ["internal/httpclient", "internal/run/rundir"]
+why = "the binary rundir's tests build to hold a record or append replies in a process of its own, where Go's tests run their own binary again; a reply may reach a sign-in through the guarded HTTP client"
+
+[[allow]]
+path = "internal/front/tui/probe"
+uses = ["internal/front/tui"]
+why = "the binary that front/tui's terminal tests run on a pseudo-terminal"
+
+[[allow]]
+path = "internal/front/ui/probe"
+uses = ["internal/front/ui"]
+why = "the binary that front/ui's terminal tests run on a pseudo-terminal"
+
+# The packages that use one of the above in place of a Go library.
+
+[[allow]]
+path = "internal/front/tui"
+uses = ["internal/mdx"]
+why = "Go's front/tui imports goldmark, whose Markdown Blood reads with internal/mdx"
+
+[[allow]]
+path = "internal/agent/acptest"
+uses = ["internal/agent/acp", "internal/agent/rpc"]
+why = "Go's acptest imports acp-go-sdk"
+
+[[allow]]
+path = "internal/agent/harness"
+uses = ["internal/agent/acp", "internal/agent/rpc"]
+why = "Go's harness imports acp-go-sdk"
+
+[[allow]]
+path = "internal/spec"
+uses = ["internal/scriptworker", "internal/spec/tomldoc"]
+why = "Go's spec imports internal/jq and internal/scripting, which stay on Go behind the worker, and BurntSushi/toml"
+
+[[allow]]
+path = "internal/spec/migrate"
+uses = ["internal/scriptworker", "internal/spec/tomldoc"]
+why = "the TOML document Go takes from BurntSushi/toml, and the worker's Check effect, which a plan's load of each file through spec.parse needs"
+
+[[allow]]
+path = "internal/spec/catalog"
+uses = ["internal/scriptworker", "internal/spec/schema"]
+why = "the worker's Check effect, which loading a file needs, and the schema an input's default and JSON are written from, which Go reaches through spec's types"
+
+[[allow]]
+path = "lrinfo"
+uses = [
+  "internal/mdx",
+  "internal/scriptworker",
+  "internal/spec/schema",
+  "internal/spec/tomldoc"
+]
+why = "Go's lrinfo renders Markdown with goldmark, for which Blood has the one Markdown layer internal/mdx; loading a file and building the spec's pages need the worker's Check effect; an input's default and schema are spec/schema values, which Go reaches through spec's types; and outline reads a file with the loader's reader, tomldoc, where Go takes BurntSushi/toml"
+
+[[allow]]
+path = "internal/systemone/systemonetest"
+uses = ["internal/httpd"]
+why = "Go's systemonetest serves with net/http/httptest"
+
+[[allow]]
+path = "internal/mcpauth"
+uses = ["internal/httpclient", "internal/spec/rules"]
+why = "Go's mcpauth makes its requests with net/http, where every outbound request of Blood goes through looprail.httpclient's Guard; and its Scope implements tmpl.Resolver, whose resolve fails with rules.Error, where Go's returns an error"
+
+[[allow]]
+path = "internal/mcpauth/mcpauthtest"
+uses = ["internal/httpd", "internal/httpclient"]
+why = "Go's mcpauthtest serves with net/http/httptest; and its fake person sends through a guarded reactor of its own, as each task must"
+
+[[allow]]
+path = "internal/harnessauth"
+uses = ["internal/httpclient"]
+why = "Go's harnessauth delivers a pasted link with net/http, where every outbound request of Blood goes through looprail.httpclient's Guard"
+
+[[allow]]
+path = "internal/run/kinds"
+uses = ["internal/run/tmpdirs", "internal/spec/rules", "internal/spec/schema"]
+why = "a step's outputs and the state are spec/schema's Value, where Go holds an any; a command's template fails with spec/rules' Error, where Go's returns an error; and a unit's temp folders are a run/tmpdirs Set, which Go reaches through the engine's Task"
+
+[[allow]]
+path = "internal/run/engine"
+uses = ["internal/spec/schema", "internal/spec/rules"]
+why = "the run's state, a step's outputs and a state op's value are spec/schema's Value, the type spec checks them in, where Go holds them in an any; and a unit's scope is a spec/tmpl Resolver, which fails with spec/rules' Error, where Go's returns an error"
+
+[[allow]]
+path = "internal/run/rundir"
+uses = ["internal/spec/schema"]
+why = "default_dir hashes the inputs as Go's json.Marshal writes them, through spec/schema's json_text of the Value spec holds them in, so both builds find one run folder"
+
+# What Blood's design adds beside Go's.
+
+[[allow]]
+path = "internal/docgen/specdoc"
+uses = ["internal/packfs", "internal/scriptworker", "internal/spec/tmpl"]
+why = "its embedded files are a pack that packfs reads, where Go embeds an embed.FS; loading an example through spec.parse needs the worker's Check effect; and rules.All holds the rules spec/tmpl registers when Go's binary starts, which Blood, with no start, registers itself"
+
+[[allow]]
+path = "sitegen/guide"
+uses = ["internal/packfs"]
+why = "its embedded files are a pack that packfs reads, where Go embeds an embed.FS"
+
+[[allow]]
+path = "internal/packfs/pack"
+uses = ["internal/front/ts/tsbuild"]
+why = "the generator of embed.blood reads a page's tsconfig with tsbuild, as stamp does"
+
+[[allow]]
+path = "internal/run/logs"
+uses = ["internal/redact"]
+why = "a writer's hide is a value of redact's Replacer, where Go takes any function"
+
+[[allow]]
+path = "internal/front/design"
+uses = ["internal/spec/schema"]
+why = "a state entry's schema is a value of spec/schema, whose json_text writes it as Go's encoder does, where Go hands the map it holds to encoding/json"

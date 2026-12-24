@@ -1,0 +1,29 @@
+namespace looprail.spec
+
+/// The spec version this looprail reads. It loads any file of the same major
+/// whose version is no higher.
+pub const VERSION: str = "1.2.8"
+
+/// Reads a strict MAJOR.MINOR.PATCH, as lrp.parse_version does, and fails
+/// with the rule a bad spec_version breaks. A spec version is lrp's Version,
+/// which parses and orders them.
+pub fn parse_version(s: str) -> looprail.lrp.Version fails { looprail.spec.rules.Error } {
+    let parsed = try looprail.lrp.parse_version(s)
+    match parsed {
+        .Ok(v) => v,
+        .Err(_) => {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(s.clone()), .Text(VERSION)]
+            fail RULE_SPEC_FORMAT.err(args)
+        }
+    }
+}
+
+/// Tells whether this looprail loads a file of spec v.
+pub fn supports(v: looprail.lrp.Version) -> bool {
+    v.supported_by(current())
+}
+
+/// VERSION, parsed.
+pub fn current() -> looprail.lrp.Version {
+    looprail.lrp.parse_version(VERSION) ?? looprail.lrp.Version { major: 0, minor: 0, patch: 0 }
+}

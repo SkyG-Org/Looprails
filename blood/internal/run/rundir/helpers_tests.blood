@@ -1,0 +1,51 @@
+namespace looprail.run.rundir
+
+// What the tests of this package share: a record's state, a read that gives
+// an empty state where it fails, a finish that says whether it worked, and
+// a record written as Go's tests write one with json.Marshal.
+
+/// A record of the looprail named looprail, started at started.
+fn state_at(looprail: str, started: str) -> State {
+    State { looprail: looprail.clone(), started: started.clone() }
+}
+
+/// The record of dir, or an empty one when it cannot be read.
+fn read_or_empty(dir: str) -> State needs { std.sys.Fs } {
+    let got = try read(dir)
+    match move got {
+        .Ok(st) => st,
+        .Err(_) => State {},
+    }
+}
+
+/// Finishes r, and says whether it worked.
+fn finish_ok(move r: Record, exit: i64, end: str) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc } {
+    (try r.finish(exit, end)).is_ok()
+}
+
+/// Writes st as dir's record, making dir, and says whether it could.
+fn write_record(dir: str, st: State) -> bool needs { std.sys.Fs } {
+    let made = try std.sys.Fs.make_dir_all(dir)
+    if made.is_err() { return false }
+    let bytes = state_bytes(st)
+    (try std.sys.Fs.write(looprail.gostd.join(dir, STATE_FILE), bytes)).is_ok()
+}
+
+/// Writes text to path, and says whether it could.
+fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.write_text(path, text)).is_ok()
+}
+
+/// A step of kind, with status and loops.
+fn step_of(name: str, kind: str, status: str, loops: i64) -> looprail.run.engine.StepState {
+    looprail.run.engine.StepState { name: name.clone(), kind: kind.clone(), status: status.clone(), loops }
+}
+
+/// A JSON value of text, null when it is no JSON.
+fn json_of(text: str) -> std.json.Value {
+    let got = try std.json.Value.parse(text)
+    match move got {
+        .Ok(v) => v,
+        .Err(_) => .Null,
+    }
+}

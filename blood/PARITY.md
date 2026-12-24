@@ -1,0 +1,117 @@
+# Blood test parity
+
+How many tests each Go package under `looprail/` has, beside the Blood package at the same path under `blood/`. `looprail-dev blood parity` writes this page: run it again after porting a package or adding tests, and never edit it by hand.
+
+- A Go count is the `func Test…`, `func Fuzz…`, `func Benchmark…` and `func Example…` of the package's `_test.go` files, without `TestMain`.
+- A Blood count is the `test "…"` blocks of the `.blood` files directly in its folder, 0 for a package not ported yet. `-` is a Blood package with no Go package at its path. A package vendored under `blood/vendor/` is left out.
+- A package counts as ported once its folder holds Blood code: one with only `package.blood`, generated `*_gen.blood` files and tests, such as a package's `embed_gen.blood` before its port, does not.
+
+| Go package | Go tests | Blood tests |
+| ---------- | -------: | ----------: |
+| `bgtask` | 17 | 18 |
+| `cmd/looprail` | 4 | 3 |
+| `cmd/looprail-gen` | 2 | 0 |
+| `cmd/looprail-scriptworker` | 19 | 0 |
+| `internal/agent/acptest` | 0 | 4 |
+| `internal/agent/harness` | 109 | 144 |
+| `internal/anchor` | 1 | 2 |
+| `internal/askhuman` | 13 | 19 |
+| `internal/browser` | 0 | 2 |
+| `internal/cli` | 588 | 0 |
+| `internal/docgen/python` | 15 | 0 |
+| `internal/docgen/specdoc` | 38 | 56 |
+| `internal/feature` | 5 | 7 |
+| `internal/front/attach` | 6 | 10 |
+| `internal/front/confirm` | 10 | 15 |
+| `internal/front/content` | 8 | 10 |
+| `internal/front/design` | 8 | 12 |
+| `internal/front/follow` | 0 | 2 |
+| `internal/front/gen` | 25 | 30 |
+| `internal/front/icons` | 0 | 3 |
+| `internal/front/live` | 3 | 5 |
+| `internal/front/mcpserver` | 126 | 1 |
+| `internal/front/model` | 45 | 48 |
+| `internal/front/parity` | 40 | 0 |
+| `internal/front/progress` | 9 | 15 |
+| `internal/front/render` | 118 | 129 |
+| `internal/front/render/browsertest` | 2 | 0 |
+| `internal/front/std` | 56 | 0 |
+| `internal/front/term` | 14 | 19 |
+| `internal/front/termquery` | 0 | 2 |
+| `internal/front/ts/stamp` | 0 | 3 |
+| `internal/front/ts/tsbuild` | 2 | 6 |
+| `internal/front/tui` | 175 | 70 |
+| `internal/front/ui` | 16 | 21 |
+| `internal/front/web` | 90 | 0 |
+| `internal/front/web/simple` | 91 | 1 |
+| `internal/fsx` | 7 | 11 |
+| `internal/gittest` | 0 | 4 |
+| `internal/harnessauth` | 4 | 15 |
+| `internal/httpx` | 0 | 2 |
+| `internal/install` | 20 | 31 |
+| `internal/install/pi` | 10 | 12 |
+| `internal/jq` | 5 | 0 |
+| `internal/mcpauth` | 15 | 28 |
+| `internal/mcpauth/mcpauthtest` | 0 | 1 |
+| `internal/memo` | 2 | 3 |
+| `internal/nixshell` | 8 | 9 |
+| `internal/notify` | 40 | 44 |
+| `internal/packfs` | 2 | 9 |
+| `internal/packfs/pack` | 0 | 6 |
+| `internal/procgroup` | 5 | 8 |
+| `internal/procpty` | 4 | 8 |
+| `internal/protocol/events` | 31 | 44 |
+| `internal/ptytest` | 0 | 6 |
+| `internal/redact` | 3 | 7 |
+| `internal/redact/redacttest` | 0 | 2 |
+| `internal/run/engine` | 141 | 73 |
+| `internal/run/flow` | 70 | 0 |
+| `internal/run/kinds` | 187 | 50 |
+| `internal/run/logs` | 39 | 46 |
+| `internal/run/operator` | 37 | 43 |
+| `internal/run/operator/oprun` | 99 | 1 |
+| `internal/run/operator/optools` | 60 | 0 |
+| `internal/run/rundir` | 62 | 71 |
+| `internal/run/supervisor` | 30 | 0 |
+| `internal/run/tmpdirs` | 17 | 23 |
+| `internal/runner` | 37 | 0 |
+| `internal/scripting` | 35 | 0 |
+| `internal/scripting/internal/convert` | 9 | 0 |
+| `internal/spec` | 121 | 172 |
+| `internal/spec/catalog` | 3 | 11 |
+| `internal/spec/migrate` | 24 | 28 |
+| `internal/spec/rules` | 1 | 4 |
+| `internal/spec/schema` | 25 | 30 |
+| `internal/spec/tmpl` | 13 | 16 |
+| `internal/structure` | 27 | 37 |
+| `internal/systemone` | 41 | 49 |
+| `internal/systemone/systemonetest` | 0 | 4 |
+| `internal/telemetry` | 26 | 43 |
+| `internal/telemetry/telemetrytest` | 0 | 4 |
+| `internal/text` | 7 | 8 |
+| `internal/update` | 12 | 17 |
+| `internal/userconfig` | 36 | 41 |
+| `internal/waitfor` | 1 | 2 |
+| `lrinfo` | 23 | 27 |
+| `lrp` | 11 | 14 |
+| `sitegen` | 3 | 0 |
+| `sitegen/build` | 7 | 0 |
+| `sitegen/guide` | 18 | 1 |
+| `sitegen/highlight` | 2 | 3 |
+| `sitegen/linkcheck` | 3 | 0 |
+| `sitegen/sitetest` | 35 | 0 |
+| `internal/agent/acp` | - | 11 |
+| `internal/agent/acptest/fake` | - | 1 |
+| `internal/agent/mcp` | - | 41 |
+| `internal/agent/rpc` | - | 8 |
+| `internal/front/tui/probe` | - | 2 |
+| `internal/front/ui/probe` | - | 1 |
+| `internal/gostd` | - | 37 |
+| `internal/httpclient` | - | 11 |
+| `internal/httpd` | - | 9 |
+| `internal/mdx` | - | 27 |
+| `internal/procgroup/libc` | - | 1 |
+| `internal/run/rundir/holdrun` | - | 1 |
+| `internal/scriptworker` | - | 25 |
+| `internal/spec/tomldoc` | - | 11 |
+| **Total**, 83 of 106 packages ported | 3073 | 1911 |

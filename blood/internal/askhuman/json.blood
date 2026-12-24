@@ -1,0 +1,318 @@
+namespace looprail.askhuman
+
+// Adapted from spec/schema's private JSON codec. Here json.Unmarshal
+// reads numbers as float64 and Marshal escapes HTML. The first occurrence
+// of a key gives its position, the last its value.
+
+/// The most a value nests, as Go's decoder has it.
+const MAX_DEPTH: u64 = 10000
+
+struct Reader {
+    text: str
+    at: u64
+    depth: u64 = 0
+    raw_numbers: bool = false
+    first: bool = false
+    duplicate: bool = false
+}
+
+fn skip_space(mut r: Reader) {
+    r.at = std.json.skip_ws(r.text, r.at)
+}
+
+/// Reads text that is one JSON value and white space around it, as a Go
+/// Decoder's Decode and then Token at the end of the text read it: None for
+/// anything else. A number must fit a finite float.
+///
+/// It keeps the arrays and objects it is inside on stacks of its own, not on
+/// the call stack, since Go reads a value nested 10000 deep.
+fn decode_json(text: str) -> Option<looprail.spec.schema.Value> {
+    let r = Reader { text: text.clone(), at: 0 }
+    complete(mut r)
+}
+
+fn complete(mut r: Reader) -> Option<looprail.spec.schema.Value> {
+    let value = read_value(mut r)
+    skip_space(mut r)
+    if r.at == r.text.len() { value } else { .None }
+}
+
+fn read_value(mut r: Reader) -> Option<looprail.spec.schema.Value> {
+    let open = looprail.spec.schema.Opened { object: [], lists: [], maps: [], keys: [] }
+    loop {
+        // A value starts here.
+        skip_space(mut r)
+        if r.at >= r.text.len() {
+            return .None
+        }
+        let b = r.text.byte(r.at)
+        let value = looprail.spec.schema.Value.Null
+        if b == '[' || b == '{' {
+            if r.depth + open.object.len() >= MAX_DEPTH {
+                return .None
+            }
+            r.at += 1
+            skip_space(mut r)
+            let close: u8 = if b == '[' { ']' } else { '}' }
+            if r.at < r.text.len() && r.text.byte(r.at) == close {
+                r.at += 1
+                value = if b == '[' { looprail.spec.schema.Value.List([]) } else { looprail.spec.schema.Value.object() }
+            } else {
+                let key = ""
+                if b == '{' {
+                    let .Some(k) = looprail.spec.schema.read_key_at(r.text, mut r.at) else { return .None }
+                    key = k
+                }
+                open.object.push(b == '{')
+                open.lists.push([])
+                open.maps.push(Map.new<str, looprail.spec.schema.Value>())
+                open.keys.push(key)
+                continue
+            }
+        } else {
+            let .Some(v) = read_scalar(mut r) else { return .None }
+            value = v
+        }
+        // Hand the value to the containers it ends, until one goes on.
+        loop {
+            let n = open.object.len()
+            if n == 0 { return .Some(value) }
+            skip_space(mut r)
+            if r.at >= r.text.len() {
+                return .None
+            }
+            let c = r.text.byte(r.at)
+            r.at += 1
+            if open.object[n - 1] {
+                let key = open.keys[n - 1].clone()
+                let duplicate = open.maps[n - 1].contains(key)
+                if duplicate { r.duplicate = true }
+                if !duplicate || !r.first { open.maps[n - 1].insert(key, value) }
+                if c == ',' {
+                    let .Some(k) = looprail.spec.schema.read_key_at(r.text, mut r.at) else { return .None }
+                    open.keys[n - 1] = k
+                    break
+                }
+                if c != '}' {
+                    return .None
+                }
+            } else {
+                open.lists[n - 1].push(value)
+                if c == ',' {
+                    break
+                }
+                if c != ']' {
+                    return .None
+                }
+            }
+            value = looprail.spec.schema.close_opened(mut open)
+        }
+    }
+}
+
+/// A string, a number, true, false or null at the reader.
+// Not spec/schema's: its read_number reads a number as a float64, as json.Unmarshal does, where schema's keeps the text.
+fn read_scalar(mut r: Reader) -> Option<looprail.spec.schema.Value> {
+    let b = r.text.byte(r.at)
+    if b == '"' {
+        let .Some(s) = looprail.spec.schema.read_string_at(r.text, mut r.at) else { return .None }
+        return .Some(.Str(s))
+    }
+    if b == '-' || (b >= '0' && b <= '9') {
+        return read_number(mut r)
+    }
+    if r.text[r.at..].starts_with("true") {
+        r.at += 4
+        return .Some(.Bool(true))
+    }
+    if r.text[r.at..].starts_with("false") {
+        r.at += 5
+        return .Some(.Bool(false))
+    }
+    if r.text[r.at..].starts_with("null") {
+        r.at += 4
+        return .Some(.Null)
+    }
+    .None
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// A number as JSON's grammar has it: a minus, an integer with no leading
+/// zero, then a fraction and an exponent.
+fn read_number(mut r: Reader) -> Option<looprail.spec.schema.Value> {
+    let start = r.at
+    if r.text.byte(r.at) == '-' {
+        r.at += 1
+    }
+    if r.at >= r.text.len() {
+        return .None
+    }
+    if r.text.byte(r.at) == '0' {
+        r.at += 1
+    } else if looprail.spec.schema.skip_digits_at(r.text, mut r.at) == 0 {
+        return .None
+    }
+    if r.at < r.text.len() && r.text.byte(r.at) == '.' {
+        r.at += 1
+        if looprail.spec.schema.skip_digits_at(r.text, mut r.at) == 0 {
+            return .None
+        }
+    }
+    if r.at < r.text.len() && (r.text.byte(r.at) == 'e' || r.text.byte(r.at) == 'E') {
+        r.at += 1
+        if r.at < r.text.len() && (r.text.byte(r.at) == '+' || r.text.byte(r.at) == '-') {
+            r.at += 1
+        }
+        if looprail.spec.schema.skip_digits_at(r.text, mut r.at) == 0 {
+            return .None
+        }
+    }
+    if r.raw_numbers { return .Some(.Number(r.text[start..r.at].clone())) }
+    let .Ok(n) = try std.num.parse_f64(r.text[start..r.at]) else { return .None }
+    if !std.f64.is_finite(n) { return .None }
+    .Some(.Float(n))
+}
+
+/// A value as JSON, a string quoted, as Go's jsonText writes it. A value that
+/// holds a float JSON cannot write, NaN or an infinity, is written as Go's
+/// fmt.Sprint writes it.
+// Not spec/schema's: its write_tree escapes HTML, as json.Marshal does, where schema's leaves it.
+fn json_text(v: looprail.spec.schema.Value) -> str {
+    let out = ""
+    if !write_tree(mut out, v, Style.Json) {
+        return sprint(v)
+    }
+    out
+}
+
+/// A value as Go's fmt.Sprint writes it: a string bare, a list as [a b] and
+/// an object as map[k:v], its keys sorted.
+fn sprint(v: looprail.spec.schema.Value) -> str {
+    let out = ""
+    let _ = write_tree(mut out, v, Style.Sprint)
+    out
+}
+
+fn is_container(v: looprail.spec.schema.Value) -> bool {
+    v is .List(_) | .Object(_)
+}
+
+@derive(Copy, Eq)
+enum Style {
+    Json,
+    Sprint,
+}
+
+/// The containers write_tree is inside: the children each has left, their
+/// keys, whether it is an object, and whether it has written a child.
+struct Writing {
+    todo: Vec<Vec<looprail.spec.schema.Value>>
+    names: Vec<Vec<str>>
+    object: Vec<bool>
+    first: Vec<bool>
+}
+
+// Not spec/schema's: it goes with this write_tree, which escapes HTML, as json.Marshal does.
+fn open_write(mut w: Writing, mut out: str, move v: looprail.spec.schema.Value, style: Style) {
+    let object = v is .Object(_)
+    if !object {
+        out.push("[")
+    } else if style == Style.Sprint {
+        out.push("map[")
+    } else {
+        out.push("{")
+    }
+    let (todo, names) = looprail.spec.schema.children_of(move v)
+    w.todo.push(todo)
+    w.names.push(names)
+    w.object.push(object)
+    w.first.push(true)
+}
+
+fn close_write(mut w: Writing, mut out: str, style: Style) {
+    let _ = w.todo.pop() ?? []
+    let _ = w.names.pop() ?? []
+    let object = w.object.pop() ?? false
+    let _ = w.first.pop() ?? true
+    out.push(if object && style != Style.Sprint { "}" } else { "]" })
+}
+
+/// Writes a value that is no array and no object, and reports false for one
+/// JSON cannot write: NaN or an infinity.
+fn write_leaf(mut out: str, v: looprail.spec.schema.Value, style: Style) -> bool {
+    match v {
+        .Null => out.push(if style == Style.Sprint { "<nil>" } else { "null" }),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(n) => std.text.push_i64(mut out, n),
+        .Float(f) => {
+            if style == Style.Sprint {
+                out.push(looprail.gostd.format_g(f))
+            } else {
+                if !std.f64.is_finite(f) {
+                    return false
+                }
+                out.push(looprail.gostd.format_json_float(f))
+            }
+        }
+        .Number(text) => {
+            if style == Style.Json {
+                let r = Reader { text: text.clone(), at: 0, raw_numbers: true }
+                if text == "" || read_number(mut r).is_none() || r.at != text.len() { return false }
+            }
+            out.push(text)
+        }
+        .Str(s) => {
+            if style == Style.Json {
+                looprail.gostd.push_json_string(mut out, s)
+            } else {
+                out.push(s)
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+fn write_key(mut out: str, k: str, style: Style) {
+    if style == Style.Json {
+        looprail.gostd.push_json_string(mut out, k)
+    } else {
+        out.push(k)
+    }
+    out.push(":")
+}
+
+/// Writes v in the style, and reports false for a value JSON cannot write.
+// Not spec/schema's: its write_leaf escapes HTML, as json.Marshal does, and checks a Number, where schema's does neither.
+fn write_tree(mut out: str, v: looprail.spec.schema.Value, style: Style) -> bool {
+    let root = v.clone()
+    if !is_container(root) {
+        return write_leaf(mut out, root, style)
+    }
+    let w = Writing { todo: [], names: [], object: [], first: [] }
+    open_write(mut w, mut out, move root, style)
+    while !w.todo.is_empty() {
+        let n = w.todo.len()
+        if w.todo[n - 1].is_empty() {
+            close_write(mut w, mut out, style)
+            continue
+        }
+        if !w.first[n - 1] {
+            out.push(if style == Style.Sprint { " " } else { "," })
+        }
+        w.first[n - 1] = false
+        let child = w.todo[n - 1].pop() ?? .Null
+        if w.object[n - 1] {
+            write_key(mut out, w.names[n - 1].pop() ?? "", style)
+        }
+        if is_container(child) {
+            open_write(mut w, mut out, move child, style)
+        } else if !write_leaf(mut out, child, style) {
+            return false
+        }
+    }
+    true
+}

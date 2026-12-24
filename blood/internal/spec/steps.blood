@@ -1,0 +1,978 @@
+namespace looprail.spec
+
+// Go's validate.go, but for the pipeline, which validate.blood holds: the
+// inputs, the names, each step by its kind, the graph, on_fail and the
+// outputs of each step, and the briefs the steps and the operator read.
+//
+// Where Blood differs from Go:
+//
+// - The graph is walked with a stack of its own, where Go's visit recurses
+//   once per need, so a chain of steps as long as a file can hold never
+//   overflows Blood's fixed stack. It visits the steps and reports a cycle
+//   in Go's order, with Go's path.
+// - A brief that is no UTF-8 reads with each byte that is no character as
+//   U+FFFD, since a Blood str holds UTF-8 alone. Go keeps the bytes.
+// - resolved makes a path absolute from std.sys.Fs.resolve("."), the real
+//   path of the working folder, where Go's filepath.Abs starts from Getwd,
+//   which may keep a symbolic link. Both resolve the links next, so they
+//   give the same path, unless a relative path climbs with .. out of a
+//   working folder reached through a link, which Go cleans against the
+//   link's path.
+// - A brief is read only when it is a regular file of at most
+//   MAX_BRIEF_BYTES, so a FIFO fails where Go waits for a writer.
+// - A map Go ranges over in a random order, such as the questions whose
+//   outputs a decision-model step gets, is taken in the order of its names.
+
+/// The optional fields of each kind, besides outputs and the fields every
+/// kind may set, Go's KindOptional[kind]: none for a name that is no kind.
+pub fn kind_optional(kind: str) -> Vec<str> {
+    if kind == KIND_SHELL || kind == KIND_SHELL_GATE || kind == KIND_WAIT {
+        return attempt_fields()
+    }
+    if kind == KIND_AGENT || kind == KIND_AGENT_GATE {
+        return ["env", "idle_limit"]
+    }
+    if kind == KIND_API {
+        let out: Vec<str> = ["method", "headers", "body"]
+        out.append_move(attempt_fields())
+        return out
+    }
+    if kind == KIND_MCP {
+        return ["url", "headers", "command", "server", "env", "arguments"]
+    }
+    if kind == KIND_LOOPRAIL {
+        return ["override"]
+    }
+    if kind == KIND_HUMAN {
+        return ["choices", "input"]
+    }
+    if kind == KIND_SCRIPT || kind == KIND_SCRIPT_GATE {
+        let out: Vec<str> = ["script", "file", "input"]
+        out.append_move(attempt_fields())
+        return out
+    }
+    []
+}
+
+/// The fields every kind may set, besides kind, description, needs, for_each
+/// and state_update, unless kind_denies names them, Go's CommonFields.
+pub fn common_fields() -> Vec<str> {
+    ["when", "cwd", "failover", "on_fail", "max_loops", "max_retries"]
+}
+
+/// The common fields a kind may not set, and state_update on a kind that has
+/// no outputs to put in the state, Go's KindDenies[kind]. state.blood reads
+/// it.
+pub fn kind_denies(kind: str) -> Vec<str> {
+    if kind == KIND_LOOPRAIL {
+        return common_fields()
+    }
+    if kind == KIND_SCRIPT_GATE {
+        return ["state_update"]
+    }
+    []
+}
+
+/// Whether name is one of common_fields, without building the list.
+fn is_common_field(name: str) -> bool {
+    match name {
+        "when" | "cwd" | "failover" | "on_fail" | "max_loops" | "max_retries" => true,
+        _ => false,
+    }
+}
+
+/// Whether kind_denies(kind) holds name, without building the list.
+fn kind_denies_field(kind: str, name: str) -> bool {
+    (kind == KIND_LOOPRAIL && is_common_field(name)) || (kind == KIND_SCRIPT_GATE && name == "state_update")
+}
+
+/// Whether kind_optional(kind) holds name, without building the list.
+fn kind_optional_field(kind: str, name: str) -> bool {
+    let attempt = name == "timeout" || name == "retries" || name == "retry_delay"
+    match kind {
+        "shell" | "shell-gate" | "wait" => attempt,
+        "agent" | "agent-gate" => name == "env" || name == "idle_limit",
+        "api" => attempt || name == "method" || name == "headers" || name == "body",
+        "mcp" => match name {
+            "url" | "headers" | "command" | "server" | "env" | "arguments" => true,
+            _ => false,
+        },
+        "looprail" => name == "override",
+        "human" => name == "choices" || name == "input",
+        "script" | "script-gate" => attempt || name == "script" || name == "file" || name == "input",
+        _ => false,
+    }
+}
+
+/// Whether the list o holds is empty: false for no list.
+fn is_empty_list<T>(o: Option<Vec<T>>) -> bool {
+    match o {
+        .Some(l) => l.is_empty(),
+        .None => false,
+    }
+}
+
+/// The outputs an api or mcp step sets itself, besides the ones it
+/// declares, each name with its type, sorted by name, Go's KindOutputs[kind].
+pub fn kind_outputs(kind: str) -> Vec<(str, str)> {
+    if kind == KIND_API {
+        return [("body", "string"), ("status_code", "integer")]
+    }
+    if kind == KIND_MCP {
+        return [("text", "string")]
+    }
+    []
+}
+
+/// The outputs the step sets itself, besides the ones it declares, each name
+/// with its type, sorted by name, Go's OwnOutputs: those of its kind, and on a
+/// wait step those of its condition. A wait on until.api sets those of an api
+/// step (LRP-0045).
+pub fn Step.own_outputs(s: Step) -> Vec<(str, str)> {
+    if s.kind == KIND_WAIT && s.until_condition() == UNTIL_API {
+        return kind_outputs(KIND_API)
+    }
+    kind_outputs(s.kind)
+}
+
+/// Tells whether the step sets the output name itself, as own_outputs lists
+/// it.
+pub fn Step.owns_output(s: Step, name: str) -> bool {
+    for o in s.own_outputs() {
+        if o.0 == name {
+            return true
+        }
+    }
+    false
+}
+
+/// Tells whether a step of the kind may declare outputs, Go's HasOutputs. A
+/// human or decision-model step's outputs are set by its kind, a looprail
+/// step's are the [outputs] of the looprail it runs, and a script-gate's
+/// result is its verdict, which holds none.
+pub fn has_outputs(kind: str) -> bool {
+    kind != KIND_DECISION_MODEL && kind != KIND_HUMAN && kind != KIND_LOOPRAIL && kind != KIND_SCRIPT_GATE
+}
+
+/// The fields the step sets, in Go's order, Go's setFields. Each is pushed
+/// as it is found, where a table of every field and whether it is set would
+/// be built for each step.
+fn set_fields(s: Step) -> Vec<str> {
+    let set: Vec<str> = []
+    if s.when != "" {
+        set.push("when")
+    }
+    if s.cwd != "" {
+        set.push("cwd")
+    }
+    if s.failover != "" {
+        set.push("failover")
+    }
+    if s.on_fail != "" {
+        set.push("on_fail")
+    }
+    if s.max_loops.is_some() {
+        set.push("max_loops")
+    }
+    if s.max_retries.is_some() {
+        set.push("max_retries")
+    }
+    if s.run.is_some() {
+        set.push("run")
+    }
+    if s.accept_exit.is_some() {
+        set.push("accept_exit")
+    }
+    if s.timeout != "" {
+        set.push("timeout")
+    }
+    if s.auto_retries.is_some() {
+        set.push("retries")
+    }
+    if s.retry_delay != "" {
+        set.push("retry_delay")
+    }
+    if s.agent.is_some() {
+        set.push("agent")
+    }
+    if s.env.is_some() {
+        set.push("env")
+    }
+    if s.brief != "" {
+        set.push("brief")
+    }
+    if s.accept != "" {
+        set.push("accept")
+    }
+    if s.idle_limit != "" {
+        set.push("idle_limit")
+    }
+    if s.decision_model.is_some() {
+        set.push("decision-model")
+    }
+    if s.old_provider.is_some() {
+        set.push("provider")
+    }
+    if s.state != "" {
+        set.push("state")
+    }
+    if s.questions.is_some() {
+        set.push("questions")
+    }
+    if s.ask != "" {
+        set.push("ask")
+    }
+    if s.choices.is_some() {
+        set.push("choices")
+    }
+    if s.has_input {
+        set.push("input")
+    }
+    if s.method != "" {
+        set.push("method")
+    }
+    if s.url != "" {
+        set.push("url")
+    }
+    if s.headers.is_some() {
+        set.push("headers")
+    }
+    if s.body.is_some() {
+        set.push("body")
+    }
+    if s.command.is_some() {
+        set.push("command")
+    }
+    if s.server != "" {
+        set.push("server")
+    }
+    if s.tool != "" {
+        set.push("tool")
+    }
+    if s.arguments.is_some() {
+        set.push("arguments")
+    }
+    if s.outputs.is_some() {
+        set.push("outputs")
+    }
+    if s.looprail != "" {
+        set.push("looprail")
+    }
+    if s.override.is_some() {
+        set.push("override")
+    }
+    if s.until.is_some() {
+        set.push("until")
+    }
+    if s.runtime != "" {
+        set.push("runtime")
+    }
+    if s.script != "" {
+        set.push("script")
+    }
+    if s.script_file != "" {
+        set.push("file")
+    }
+    set
+}
+
+/// One text argument of a rule.
+priv fn arg(s: str) -> Vec<looprail.spec.rules.Arg> {
+    [.Text(s.clone())]
+}
+
+/// Two text arguments of a rule.
+priv fn args2(a: str, b: str) -> Vec<looprail.spec.rules.Arg> {
+    [.Text(a.clone()), .Text(b.clone())]
+}
+
+/// Checks the static and derived inputs: each static input's description and
+/// declaration, and that each derived input references static inputs alone.
+fn Validator.inputs(mut v: Validator, mut f: File) {
+    let static: Set<str> = Set.new()
+    for input in mut f.static {
+        let name = input.name.clone()
+        let _ = static.insert(name.clone())
+        let field = "inputs.static.${looprail.spec.tmpl.quote_name(name)}"
+        v.description(field, input.decl.description)
+        let errs = input.decl.check(field)
+        v.errs.append_move(errs)
+    }
+    for i in 0..f.derived.len() {
+        let name = f.derived[i].name.clone()
+        let field = "inputs.derived.${looprail.spec.tmpl.quote_name(name)}"
+        if static.contains(name) {
+            v.add(field, RULE_DERIVED_SHARED, arg(name))
+        }
+        let parsed = try looprail.spec.tmpl.parse(f.derived[i].value)
+        if parsed is .Err(e) {
+            v.errs.push(at_err(field, "", e))
+            continue
+        }
+        let .Ok(t) = parsed else { continue }
+        f.derived[i].t = t.clone()
+        for r in t.refs() {
+            if r.parts[0] == OUTPUTS_NAMESPACE {
+                let none: Vec<looprail.spec.rules.Arg> = []
+                v.errs.push(at_err(field, "{{ ${r.text()} }}: ", RULE_OUTPUTS_PLACE.err(none)))
+                continue
+            }
+            if r.parts.len() != 2 || r.parts[0] != "inputs" || !static.contains(r.parts[1]) {
+                v.add(field, RULE_DERIVED_REF, arg(r.text()))
+            }
+        }
+    }
+}
+
+/// Checks the names of the steps, and keeps the index of each step by its
+/// name: a later step of a name takes its place, as in Go's byName.
+fn Validator.names(mut v: Validator, mut f: File) {
+    for i in 0..f.steps.len() {
+        let name = f.steps[i].name.clone()
+        if name == "" || name.contains("\"") || name.contains("{") || name.contains("}") {
+            v.add0(f.steps[i].field, RULE_STEP_NAME)
+        }
+        v.by_name.insert(name, i)
+    }
+}
+
+/// Checks the choices of human step i.
+fn Validator.choices(mut v: Validator, f: File, i: u64) {
+    let s = f.steps[i].clone()
+    let .Some(choices) = s.choices else { return }
+    if choices.is_empty() {
+        v.add("${s.field}.choices", RULE_CHOICES, arg("is empty"))
+    }
+    let first = first_indexes(choices)
+    for j in 0..choices.len() {
+        let c = choices[j].clone()
+        let field = "${s.field}.choices[$j]"
+        if trim_space(c) == "" {
+            v.add(field, RULE_CHOICES, arg("is blank"))
+            continue
+        }
+        if (first.lookup(c) ?? j) < j {
+            v.add(field, RULE_CHOICES, arg("${looprail.gostd.quote(c)} is listed twice"))
+        }
+    }
+}
+
+/// The index of the first item of list that is each of its items, as Go's
+/// slices.Index finds it, so a check of each item is not a scan of the list.
+/// The longest list Validator.graph scans for repeats, where a longer one
+/// is looked up in a map.
+priv const SHORT_LIST: u64 = 8
+
+/// The index of the first n in list, which holds it.
+priv fn first_index(list: [str], n: str) -> u64 {
+    for i in 0..list.len() {
+        if list[i] == n {
+            return i
+        }
+    }
+    list.len()
+}
+
+priv fn first_indexes(list: [str]) -> Map<str, u64> {
+    let out = Map.new<str, u64>()
+    for i in 0..list.len() {
+        if !out.contains(list[i]) {
+            out.insert(list[i].clone(), i)
+        }
+    }
+    out
+}
+
+/// Adds description-required at field when desc is blank.
+fn Validator.description(mut v: Validator, field: str, desc: str) {
+    if trim_space(desc) == "" {
+        v.add0("$field.description", RULE_DESCRIPTION)
+    }
+}
+
+/// Checks step i by its kind: what its kind needs and may set, and each of
+/// its fields, with the checks of the other areas in Go's order. It reads a
+/// script step's file, through Validator.script.
+fn Validator.step(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    // The step is read in place, never copied whole: none of the checks
+    // below changes a field this one reads after them.
+    let field = f.steps[i].field.clone()
+    let kind = f.steps[i].kind.clone()
+    v.description(field, f.steps[i].description)
+    let .Some(fields) = kind_fields(kind) else {
+        v.add("$field.kind", RULE_KIND, args2(kind, std.text.join(kinds(), ", ")))
+        return
+    }
+    let set = set_fields(f.steps[i])
+    for name in fields {
+        // A wait step with no until breaks wait-until, which says what until
+        // holds.
+        if !set.contains(name) && name != "until" {
+            v.add("$field.$name", RULE_KIND_NEEDS, args2(article(kind), name))
+        }
+    }
+    if fields.contains("run") && is_empty_list(f.steps[i].run) {
+        v.add("$field.run", RULE_RUN_EMPTY, arg(article(kind)))
+    }
+    if fields.contains("accept_exit") && is_empty_list(f.steps[i].accept_exit) {
+        v.add0("$field.accept_exit", RULE_ACCEPT_EMPTY)
+    }
+    if kind == KIND_HUMAN {
+        v.choices(f, i)
+        v.human_input(mut f, i)
+    }
+    if kind == KIND_WAIT {
+        v.wait_until(mut f, i)
+    }
+    if is_script(kind) {
+        v.script(mut f, i)
+    }
+    for name in set {
+        if name == "provider" && kind == KIND_DECISION_MODEL {
+            v.add0("$field.provider", RULE_STEP_PROVIDER)
+            continue
+        }
+        let shared = is_common_field(name) && !kind_denies_field(kind, name)
+        if !shared && !fields.contains(name) && !kind_optional_field(kind, name) && (name != "outputs" || !has_outputs(kind)) {
+            v.add("$field.$name", RULE_KIND_HAS_NO, args2(article(kind), name))
+        }
+    }
+    if kind == KIND_LOOPRAIL {
+        v.overrides(mut f, i)
+        return
+    }
+    let failover = f.steps[i].failover.clone()
+    if failover == FAILOVER_AGENT {
+        if !is_agent(f.steps[i]) {
+            v.add0("$field.failover", RULE_FAILOVER_AGENT)
+        }
+    } else if failover != "" && failover != FAILOVER_HUMAN {
+        v.add("$field.failover", RULE_FAILOVER, args2(failover, std.text.join(failovers(), " or ")))
+    }
+    if f.steps[i].max_loops is .Some(n) {
+        if f.steps[i].on_fail == "" {
+            v.add0("$field.max_loops", RULE_MAX_LOOPS_ALONE)
+        } else if n < 1 {
+            let args: Vec<looprail.spec.rules.Arg> = [.Int(n)]
+            v.add("$field.max_loops", RULE_MAX_LOOPS_LOW, args)
+        }
+    }
+    if f.steps[i].max_retries is .Some(n) {
+        if n < 0 {
+            let args: Vec<looprail.spec.rules.Arg> = [.Int(n)]
+            v.add("$field.max_retries", RULE_MAX_RETRIES_LOW, args)
+        }
+    }
+    if f.steps[i].agent.is_some() {
+        let a = f.steps[i].agent.clone() ?? Agent {}
+        v.agent(mut f, "$field.agent", a)
+    }
+    v.idle_limit(f.steps[i])
+    v.attempts(mut f, i)
+    v.env(mut f, i)
+    v.request(mut f, i)
+    v.step_decision_model(mut f, i)
+    v.questions(f, i)
+    v.question_caps(mut f, i)
+    if f.steps[i].outputs.is_some() {
+        let names = match f.steps[i].outputs {
+            .Some(outs) => sorted_keys(outs),
+            .None => [],
+        }
+        for name in names {
+            v.output(mut f, i, name)
+        }
+    }
+}
+
+/// Checks the questions of step i.
+fn Validator.questions(mut v: Validator, f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].questions.is_none() {
+        return
+    }
+    let s = f.steps[i].clone()
+    let .Some(qs) = s.questions else { return }
+    if qs.is_empty() {
+        v.add0("${s.field}.questions", RULE_QUESTIONS_NONE)
+    }
+    for name in sorted_keys(qs) {
+        let .Some(q) = qs.lookup(name) else { continue }
+        let field = "${s.field}.questions.${looprail.spec.tmpl.quote_name(name)}"
+        if q.type == QUESTION_CHOICE {
+            let none = match q.criteria {
+                .Some(c) => c.is_empty(),
+                .None => true,
+            }
+            if none {
+                v.add0("$field.criteria", RULE_CRITERIA_NONE)
+            }
+        } else if q.type == QUESTION_YES_NO || q.type == QUESTION_SCORE {
+            if q.criteria.is_some() {
+                v.add0("$field.criteria", RULE_CRITERIA_NOT)
+            }
+        } else {
+            v.add("$field.type", RULE_QUESTION_TYPE, args2(q.type, std.text.join(question_types(), ", ")))
+            continue
+        }
+        v.levels(field, q)
+        if q.type == QUESTION_YES_NO && q.probabilities.is_some() {
+            v.add0("$field.probabilities", RULE_PROBS_YES_NO)
+        }
+        for out in sorted_keys(q.outputs(name)) {
+            if out != name && qs.contains(out) {
+                v.add("${s.field}.questions.${looprail.spec.tmpl.quote_name(out)}", RULE_QUESTION_OUTPUT, args2(out, name))
+            }
+        }
+    }
+}
+
+/// Checks the levels of the question q at field: a score has from
+/// MIN_LEVELS to MAX_LEVELS, and no other type has any.
+fn Validator.levels(mut v: Validator, field: str, q: Question) {
+    if q.type != QUESTION_SCORE {
+        if q.levels.is_some() {
+            v.add0("$field.levels", RULE_LEVELS_NOT_SCORE)
+        }
+        return
+    }
+    let n = match q.levels {
+        .Some(l) => l.len().to_i64(),
+        .None => 0,
+    }
+    if n < MIN_LEVELS || n > MAX_LEVELS {
+        let args: Vec<looprail.spec.rules.Arg> = [.Int(MIN_LEVELS), .Int(MAX_LEVELS), .Int(n)]
+        v.add("$field.levels", RULE_SCORE_LEVELS, args)
+    }
+}
+
+/// Checks the output name step i declares, which ends up with its schema and
+/// no default.
+fn Validator.output(mut v: Validator, mut f: File, i: u64, name: str) {
+    // The outputs are taken out before anything of the step is read, and
+    // the step is never copied whole, so each output costs its own size and
+    // not that of all the step's outputs.
+    let taken = std.mem.replace(mut f.steps[i].outputs, .None)
+    let .Some(outs) = taken else { return }
+    let field = "${f.steps[i].field}.outputs.${looprail.spec.tmpl.quote_name(name)}"
+    let kind = f.steps[i].kind.clone()
+    let owns = f.steps[i].owns_output(name)
+    // The declaration is checked where the map holds it, not copied out
+    // and back.
+    let .Some(at) = outs.index_of_str_opt(name) else {
+        outs.insert(name.clone(), Declaration {})
+        f.steps[i].outputs = .Some(outs)
+        v.output(mut f, i, name)
+        return
+    }
+    let decls = outs.values_view_mut()
+    if kind == KIND_AGENT_GATE && name == "verdict" {
+        v.add0(field, RULE_VERDICT)
+    } else if owns {
+        v.add(field, RULE_KIND_OUTPUT, args2(name, article(kind)))
+    } else {
+        v.description(field, decls[at].description)
+    }
+    if decls[at].default.is_some() {
+        v.add0("$field.default", RULE_OUTPUT_DEFAULT)
+        decls[at].default = .None
+    }
+    let errs = decls[at].check(field)
+    v.errs.append_move(errs)
+    f.steps[i].outputs = .Some(outs)
+}
+
+/// Checks the override list of looprail step i.
+fn Validator.overrides(mut v: Validator, mut f: File, i: u64) {
+    let s = f.steps[i].clone()
+    let .Some(list) = s.override else { return }
+    for j in 0..list.len() {
+        let o = list[j].clone()
+        let field = "${s.field}.override[$j]"
+        let values = o.r#match ?? Map.new<str, toml.Value>()
+        if values.is_empty() {
+            v.add0("$field.match", RULE_MATCH_NONE)
+        }
+        for k in sorted_keys(values) {
+            let scalar = match values.lookup(k) {
+                .Some(.Str(_)) => true,
+                .Some(.Int(_)) => true,
+                .Some(.Float(_)) => true,
+                .Some(.Bool(_)) => true,
+                _ => false,
+            }
+            if !scalar {
+                v.add0("$field.match.${looprail.spec.tmpl.quote_name(k)}", RULE_MATCH_VALUE)
+            }
+        }
+        let .Some(a) = o.agent else {
+            v.add0("$field.agent", RULE_OVERRIDE_AGENT)
+            continue
+        }
+        v.agent(mut f, "$field.agent", a)
+    }
+}
+
+/// A step the walk of the graph is in: its index and the next of its needs
+/// to visit.
+@derive(Copy)
+priv struct Visit {
+    step: u64
+    next: u64 = 0
+}
+
+/// Checks needs and works out the order of the steps, Go's graph; false when
+/// the needs are too broken to check references, which stops the checks that
+/// need it. It walks each step's needs depth first, with a stack of its own,
+/// as Go's visit recurses, and keeps each step's needs by index and its place
+/// in the order the walk finishes the steps, which upstream_of reads. Go's
+/// graph keeps the whole set of steps upstream of each step instead.
+fn Validator.graph(mut v: Validator, mut f: File) -> bool {
+    let ok = true
+    for s in f.steps {
+        // A short list is scanned for the first of each name, which builds
+        // no map; a long one is looked up in a map, so it takes time in line
+        // with its length.
+        let short = s.needs.len() <= SHORT_LIST
+        let first = if short { Map.new<str, u64>() } else { first_indexes(s.needs) }
+        for j in 0..s.needs.len() {
+            let n = s.needs[j].clone()
+            let field = "${s.field}.needs[$j]"
+            let earliest = if short { first_index(s.needs, n) } else { first.lookup(n) ?? j }
+            if !v.by_name.contains(n) {
+                v.add(field, RULE_NO_SUCH_STEP, arg(n))
+                ok = false
+            } else if n == s.name {
+                v.add0(field, RULE_NEEDS_SELF)
+                ok = false
+            } else if earliest != j {
+                v.add(field, RULE_NEEDS_TWICE, arg(n))
+            }
+        }
+    }
+    v.needs_at = []
+    v.entered = []
+    v.finished = []
+    if !ok {
+        return false
+    }
+    let count = f.steps.len()
+    let needs_at: Vec<Vec<u64>> = Vec.with_capacity<Vec<u64>>(count)
+    for s in f.steps {
+        let at: Vec<u64> = Vec.with_capacity<u64>(s.needs.len())
+        for n in s.needs {
+            at.push(v.by_name.lookup(n) ?? 0)
+        }
+        needs_at.push(at)
+    }
+    // 1 while a step is being visited, 2 once it is done, by index. A name
+    // taken twice breaks step-twice before validate, so each name is one
+    // step.
+    let state: Vec<u8> = Vec.with_capacity<u8>(count)
+    for _ in 0..count {
+        state.push(0)
+    }
+    // One stack serves every root: each walk ends with it empty.
+    let stack: Vec<Visit> = []
+    for root in 0..count {
+        if state[root] == 2 {
+            continue
+        }
+        state[root] = 1
+        stack.push(Visit { step: root })
+        while !stack.is_empty() {
+            let top = stack.len() - 1
+            let at = stack[top].step
+            let next = stack[top].next
+            if next < needs_at[at].len() {
+                let child = needs_at[at][next]
+                let seen = state[child]
+                if seen == 1 {
+                    let path: Vec<str> = []
+                    for frame in stack {
+                        path.push(f.steps[frame.step].name.clone())
+                    }
+                    path.push(f.steps[child].name.clone())
+                    v.add("${f.steps[child].field}.needs", RULE_NEEDS_CYCLE, arg(std.text.join(path, " -> ")))
+                    return false
+                }
+                stack[top].next += 1
+                if seen == 0 {
+                    state[child] = 1
+                    stack.push(Visit { step: child })
+                }
+                continue
+            }
+            state[at] = 2
+            stack.truncate(top)
+        }
+    }
+    v.needs_at = needs_at
+    v.label()
+    true
+}
+
+/// Numbers the steps for upstream_of with a walk of the needs, depth first
+/// from the last step back to the first: when each is entered and when it is
+/// finished. The graph holds no cycle. Walking from the last step makes a
+/// chain of needs one tree, whose steps upstream_of answers at once.
+priv fn Validator.label(mut v: Validator) {
+    let count = v.needs_at.len()
+    let entered: Vec<u64> = Vec.with_capacity<u64>(count)
+    let finished: Vec<u64> = Vec.with_capacity<u64>(count)
+    for _ in 0..count {
+        entered.push(UNLABELLED)
+        finished.push(0)
+    }
+    let clock: u64 = 0
+    let done: u64 = 0
+    // One stack serves every root: each walk ends with it empty.
+    let stack: Vec<Visit> = []
+    for k in 0..count {
+        let root = count - 1 - k
+        if entered[root] != UNLABELLED {
+            continue
+        }
+        entered[root] = clock
+        clock += 1
+        stack.push(Visit { step: root })
+        while !stack.is_empty() {
+            let top = stack.len() - 1
+            let at = stack[top].step
+            let next = stack[top].next
+            if next < v.needs_at[at].len() {
+                let child = v.needs_at[at][next]
+                stack[top].next += 1
+                if entered[child] == UNLABELLED {
+                    entered[child] = clock
+                    clock += 1
+                    stack.push(Visit { step: child })
+                }
+                continue
+            }
+            finished[at] = done
+            done += 1
+            stack.truncate(top)
+        }
+    }
+    v.entered = entered
+    v.finished = finished
+}
+
+/// The mark of a step label has not entered yet.
+priv const UNLABELLED: u64 = 0xffff_ffff_ffff_ffff
+
+/// Whether step x is step y or one the walk of label entered below it, so
+/// that y needs x, directly or through others.
+priv fn Validator.below(v: Validator, x: u64, y: u64) -> bool {
+    v.entered[y] <= v.entered[x] && v.finished[x] <= v.finished[y]
+}
+
+/// Whether step a needs step b, directly or through others, both by their
+/// indexes: false until the graph holds, as Go's upstream is empty until
+/// then. A step label entered below a, or below a step a needs, is upstream
+/// of a. Label finishes each step after every step it needs, so a step it
+/// finished before b cannot need b, and the walk from a never enters one:
+/// it visits only steps upstream of a, and stops once one has b below it.
+fn Validator.upstream_of(v: Validator, a: u64, b: u64) -> bool {
+    if a >= v.finished.len() || b >= v.finished.len() || a == b {
+        return false
+    }
+    let floor = v.finished[b]
+    if floor >= v.finished[a] {
+        return false
+    }
+    if v.below(b, a) {
+        return true
+    }
+    let seen: Set<u64> = Set.new()
+    let stack: Vec<u64> = [a]
+    while !stack.is_empty() {
+        let at = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        for n in v.needs_at[at] {
+            if v.below(b, n) {
+                return true
+            }
+            if v.finished[n] > floor && seen.insert(n) {
+                stack.push(n)
+            }
+        }
+    }
+    false
+}
+
+/// How many steps step a needs, directly or through others, Go's
+/// len(upstream[a]): 0 until the graph holds.
+fn Validator.upstream_count(v: Validator, a: u64) -> u64 {
+    if a >= v.finished.len() {
+        return 0
+    }
+    let seen: Set<u64> = Set.new()
+    let stack: Vec<u64> = [a]
+    while !stack.is_empty() {
+        let at = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        for n in v.needs_at[at] {
+            if seen.insert(n) {
+                stack.push(n)
+            }
+        }
+    }
+    seen.len()
+}
+
+/// Whether the step named a needs, directly or through others, the step
+/// named b.
+fn Validator.needs_step(v: Validator, a: str, b: str) -> bool {
+    let .Some(i) = v.step_named(a) else { return false }
+    let .Some(j) = v.step_named(b) else { return false }
+    v.upstream_of(i, j)
+}
+
+/// Checks step i's on_fail, and sets ahead on a gate that sends its
+/// rejection ahead.
+fn Validator.on_fail(mut v: Validator, mut f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].on_fail == "" || f.steps[i].kind == KIND_LOOPRAIL {
+        return
+    }
+    let s = f.steps[i].clone()
+    if s.on_fail == "" || s.kind == KIND_LOOPRAIL {
+        return
+    }
+    let field = "${s.field}.on_fail"
+    if !v.by_name.contains(s.on_fail) {
+        v.add(field, RULE_NO_SUCH_STEP, arg(s.on_fail))
+    } else if s.on_fail == s.name || v.needs_step(s.name, s.on_fail) {
+        return
+    } else if !v.needs_step(s.on_fail, s.name) {
+        v.add(field, RULE_ON_FAIL_ASIDE, arg(s.on_fail))
+    } else if !is_gate(s.kind) || s.for_each != "" {
+        v.add(field, RULE_ON_FAIL_AHEAD, arg(s.on_fail))
+    } else {
+        f.steps[i].ahead = true
+        if s.max_loops.is_none() {
+            v.add("${s.field}.max_loops", RULE_AHEAD_LOOPS, arg(s.on_fail))
+        }
+    }
+}
+
+/// Every output step i has, Go's outputs(s): the declared ones, plus what its
+/// kind sets.
+fn step_outputs(f: File, i: u64) -> Map<str, Declaration> {
+    let s = f.steps[i]
+    let out = s.outputs.clone() ?? Map.new<str, Declaration>()
+    if s.kind == KIND_HUMAN {
+        let own = human_outputs(s, .None)
+        for k in sorted_keys(own) {
+            if own.lookup(k) is .Some(d) {
+                out.insert(k.clone(), d.clone())
+            }
+        }
+    } else if s.kind == KIND_AGENT_GATE {
+        out.insert("verdict", type_decl("string"))
+    } else if s.kind == KIND_DECISION_MODEL {
+        let qs = s.questions ?? Map.new<str, Question>()
+        for name in sorted_keys(qs) {
+            let .Some(q) = qs.lookup(name) else { continue }
+            let own = q.outputs(name)
+            for k in sorted_keys(own) {
+                if own.lookup(k) is .Some(d) {
+                    out.insert(k.clone(), d.clone())
+                }
+            }
+        }
+    }
+    for o in s.own_outputs() {
+        out.insert(o.0.clone(), type_decl(o.1))
+    }
+    out
+}
+
+/// The most bytes a brief may hold, 64 MiB.
+priv const MAX_BRIEF_BYTES: u64 = 67_108_864
+
+/// The text of the brief at path, relative to the file's folder, whose
+/// SHA-256 it keeps in f.briefs, by its resolved path, for the checkpoint; or
+/// .None after adding brief-read at field. The message says why as std.sys
+/// does. Only a regular file of at most MAX_BRIEF_BYTES is read, so a brief
+/// that is a FIFO fails where Go's os.ReadFile waits for a writer, and a
+/// huge one fails where Go reads it whole.
+fn Validator.read_brief(mut v: Validator, mut f: File, field: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let full = if path.starts_with("/") { path.clone() } else { looprail.gostd.join(f.dir, path) }
+    let read = try std.sys.Fs.read_regular_bounded(full, MAX_BRIEF_BYTES)
+    let data = match read {
+        .Ok(d) => std.bytes.Bytes.into_vec(move d),
+        .Err(e) => {
+            let args: Vec<looprail.spec.rules.Arg> = [.Error(io_text("open", full, e))]
+            v.add(field, RULE_BRIEF, args)
+            return .None
+        }
+    }
+    let h = std.crypto.Sha256.new()
+    h.update(data)
+    f.briefs.insert(resolved(full), std.enc.hex_32(h.finish()))
+    .Some(std.text.from_utf8_lossy(data))
+}
+
+/// p made absolute with its symbolic links resolved, Go's Resolved, so a
+/// folder reached through a link and through its real path give the same
+/// path. When p is gone, its nearest folder that is not is resolved and the
+/// rest of p joined to it, so a file keeps its path once it is removed. It is
+/// p cleaned when p cannot be made absolute. Compare paths and key by them
+/// with it, but show and record the path as it was typed. script.blood calls
+/// it.
+pub fn resolved(p: str) -> str needs { std.sys.Fs } {
+    let abs = if p.starts_with("/") {
+        std.path.normalize(p)
+    } else {
+        let cwd = try std.sys.Fs.resolve(".")
+        let .Ok(c) = cwd else { return std.path.normalize(p) }
+        looprail.gostd.join(c, p)
+    }
+    let dir = abs.clone()
+    let rest = ""
+    while true {
+        let real = try std.sys.Fs.resolve(dir)
+        if real is .Ok(r) {
+            return looprail.gostd.join(r, rest)
+        }
+        let parent = looprail.gostd.dir_of(dir)
+        if parent == dir {
+            return abs
+        }
+        rest = looprail.gostd.join(looprail.gostd.base_of(dir), rest)
+        dir = parent
+    }
+    abs
+}
+
+/// bgtask.parse_limit under a name of its own, Go's parseIdleLimit: the
+/// idle_limit of a step, and every duration of the file, read as a --limit's
+/// is.
+fn parse_idle_limit(s: str) -> i64 fails { looprail.bgtask.InvalidLimit } {
+    looprail.bgtask.parse_limit(s)?
+}
+
+/// Checks the idle_limit of the step s.
+fn Validator.idle_limit(mut v: Validator, s: Step) {
+    if s.idle_limit == "" {
+        return
+    }
+    let d: Option<i64> = try parse_idle_limit(s.idle_limit)
+    if d.is_none() {
+        v.add("${s.field}.idle_limit", RULE_IDLE_LIMIT, arg(s.idle_limit))
+    }
+}
+
+/// How long the step's agent may wait for its background tasks with no
+/// update, in nanoseconds, Go's IdleWait: its idle_limit, or
+/// bgtask.DEFAULT_IDLE_LIMIT when it has none. Zero waits without limit.
+pub fn Step.idle_wait(s: Step) -> i64 {
+    if s.idle_limit == "" {
+        return looprail.bgtask.DEFAULT_IDLE_LIMIT
+    }
+    let d: Option<i64> = try parse_idle_limit(s.idle_limit)
+    d ?? looprail.bgtask.DEFAULT_IDLE_LIMIT
+}

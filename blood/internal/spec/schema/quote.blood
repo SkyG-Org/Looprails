@@ -1,0 +1,5 @@
+namespace looprail.spec.schema
+
+/// s in double quotes as Go's %q writes it, which is looprail.gostd's quote.
+/// internal/front/confirm quotes a limit's text with it, as Go's does with %q.
+pub fn quote(s: str) -> str { looprail.gostd.quote(s) }

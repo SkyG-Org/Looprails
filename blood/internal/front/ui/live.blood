@@ -1,0 +1,241 @@
+namespace looprail.front.ui
+
+/// A block of lines a live Out redraws in place, such as doctor's checklist
+/// or status --watch. Go's holds its Out; Blood's is passed the Out it draws
+/// on at each call.
+@derive(Copy)
+pub struct Region {
+    priv drawn: i64 = 0
+    priv hidden: bool = false
+}
+
+/// A live block at the cursor.
+pub fn Out.region(_o: Out) -> Region {
+    Region {}
+}
+
+/// Hides the cursor and draws lines over the last frame, each cut to the
+/// width so it takes one row. A frame as tall as the screen's rows or
+/// taller keeps its first lines and ends with a note of how many it leaves
+/// out.
+pub fn Region.draw(mut r: Region, mut o: Out, lines: [str]) needs { std.os.Libc } {
+    if !o.live {
+        return
+    }
+    let b: str = ""
+    r.hide(mut b)
+    r.up(mut b)
+    r.frame(mut b, o, lines)
+    o.emit(b)
+}
+
+/// Hides the cursor, clears the screen and draws lines at its top, fitted
+/// to the screen as draw fits them.
+pub fn Region.screen(mut r: Region, mut o: Out, lines: [str]) needs { std.os.Libc } {
+    if !o.live {
+        return
+    }
+    let b: str = ""
+    r.hide(mut b)
+    b.push("${ESC}H${ESC}J")
+    r.frame(mut b, o, lines)
+    o.emit(b)
+}
+
+/// Draws a screen as screen does, with keep under head and tail under
+/// keep, and gives keep the screen first. head's and tail's lines are cut
+/// to the width, so each takes one row. keep's lines are never cut to the
+/// width: each is drawn whole, on as many rows as the terminal wraps it to.
+/// When the three are taller than the screen, tail goes first, whole, then
+/// head keeps its first lines and ends with a note of how many it leaves
+/// out. When keep alone is too tall, the screen holds keep's first lines
+/// that fit and a note of how many it leaves out, and a first line taller
+/// than the screen keeps the start that fits, so the terminal never scrolls
+/// it away.
+pub fn Region.screen_keep(mut r: Region, mut o: Out, head_lines: [str], keep_lines: [str], tail_lines: [str]) needs { std.os.Libc } {
+    if !o.live {
+        return
+    }
+    let head = split_lines(head_lines)
+    let keep = split_lines(keep_lines)
+    let tail = split_lines(tail_lines)
+    let most = std.num.max(o.rows - 1, 1)
+    if o.rows <= 0 || head.len().to_i64() + o.height(keep) + tail.len().to_i64() <= most {
+        // All of it fits.
+    } else if o.height(keep) <= most {
+        head = r.cut(o, head, most - o.height(keep))
+        tail = []
+    } else {
+        head = []
+        let n: u64 = 0
+        while n < keep.len() && o.height(keep.view_of()[..n + 1]) <= most - 1 {
+            n += 1
+        }
+        if n == 0 {
+            keep = [o.clip(keep[0], most * o.width)]
+            tail = []
+        } else {
+            tail = [r.more(o, keep.len() - n)]
+            keep.truncate(n)
+        }
+    }
+    let b: str = ""
+    r.hide(mut b)
+    b.push("${ESC}H${ESC}J")
+    r.drawn = 0
+    r.cut_lines(mut b, o, head, true)
+    for l in keep {
+        b.push("${ESC}2K$l\n")
+    }
+    r.drawn += o.height(keep)
+    r.cut_lines(mut b, o, tail, true)
+    b.push("${ESC}J")
+    o.emit(b)
+}
+
+/// Whether lines, drawn whole as screen_keep draws its keep, fit on the
+/// screen. Any lines fit a screen whose rows are unknown.
+pub fn Region.fits(_r: Region, o: Out, lines: [str]) -> bool {
+    o.rows <= 0 || o.height(lines) <= std.num.max(o.rows - 1, 1)
+}
+
+/// How many rows lines take drawn whole, as the terminal breaks them at each
+/// newline and wraps each row at the width.
+pub fn Out.height(o: Out, lines: [str]) -> i64 {
+    let rows: i64 = 0
+    for l in split_lines(lines) {
+        rows += 1
+        let n = width(l)
+        if o.width > 0 && n > o.width {
+            rows += (n - 1) / o.width
+        }
+    }
+    rows
+}
+
+/// s cut to cols columns as cut does, but left whole when cols is 0 or
+/// less, as it is when the screen's width is unknown.
+priv fn Out.clip(o: Out, s: str, cols: i64) -> str {
+    if cols <= 0 {
+        return s.clone()
+    }
+    o.cut(s, cols)
+}
+
+/// lines broken at their newlines, so each is one line.
+priv fn split_lines(lines: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        for part in std.text.split(l, "\n") {
+            out.push(part.clone())
+        }
+    }
+    out
+}
+
+/// Replaces the frame with lines, which stay, and shows the cursor. On an
+/// Out that is not live it writes lines.
+pub fn Region.done(mut r: Region, mut o: Out, lines: [str]) needs { std.os.Libc } {
+    if !o.live {
+        o.write(lines)
+        return
+    }
+    let b: str = ""
+    r.up(mut b)
+    b.push("${ESC}J")
+    for l in lines {
+        b.push("$l\n")
+    }
+    r.drawn = 0
+    r.show(mut b)
+    o.emit(b)
+}
+
+/// Shows the cursor if the region hid it, leaving the frame as it is.
+pub fn Region.close(mut r: Region, mut o: Out) needs { std.os.Libc } {
+    let b: str = ""
+    r.show(mut b)
+    o.emit(b)
+}
+
+/// The sequence that shows or hides the cursor, as the vendored terminal
+/// package writes DEC mode 25.
+priv fn cursor(show: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    terminal.write_private_mode(mut out, 25, show)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn Region.hide(mut r: Region, mut b: str) {
+    if !r.hidden {
+        b.push(cursor(false))
+        r.hidden = true
+    }
+}
+
+priv fn Region.show(mut r: Region, mut b: str) {
+    if r.hidden {
+        b.push(cursor(true))
+        r.hidden = false
+    }
+}
+
+priv fn Region.up(r: Region, mut b: str) {
+    if r.drawn > 0 {
+        b.push(ESC)
+        std.text.push_i64(mut b, r.drawn)
+        b.push("F")
+    }
+}
+
+/// A frame kept below the screen's rows, so the cursor can climb back over
+/// all of it: a taller frame keeps its first lines and ends with a faint
+/// note of how many it leaves out.
+priv fn Region.fit(r: Region, o: Out, lines: [str]) -> Vec<str> {
+    if o.rows <= 0 {
+        return lines.to_vec()
+    }
+    r.cut(o, lines, std.num.max(o.rows - 1, 1))
+}
+
+/// lines kept to most rows: more lines keep their first ones and end with a
+/// faint note of how many they leave out, and a single row keeps the first
+/// line.
+priv fn Region.cut(r: Region, o: Out, lines: [str], most: i64) -> Vec<str> {
+    if lines.len().to_i64() <= most {
+        return lines.to_vec()
+    }
+    if most <= 0 {
+        return []
+    }
+    if most == 1 {
+        return [lines[0].clone()]
+    }
+    let kept: Vec<str> = lines[..(most - 1).to_u64()].to_vec()
+    let left = lines.len() - kept.len()
+    kept.push(r.more(o, left))
+    kept
+}
+
+/// The faint note of n lines left out.
+priv fn Region.more(_r: Region, o: Out, n: u64) -> str {
+    let more = if o.color { "…" } else { "..." }
+    o.faint("$more $n more lines")
+}
+
+priv fn Region.frame(mut r: Region, mut b: str, o: Out, lines: [str]) {
+    r.drawn = 0
+    let fitted = r.fit(o, lines)
+    r.cut_lines(mut b, o, fitted, false)
+    b.push("${ESC}J")
+}
+
+/// Writes lines, each cut to the width, with clip when clip is set, else
+/// with cut, so it takes one row, and counts them as drawn.
+priv fn Region.cut_lines(mut r: Region, mut b: str, o: Out, lines: [str], clip: bool) {
+    for l in lines {
+        let line = if clip { o.clip(l, o.width) } else { o.cut(l, o.width) }
+        b.push("${ESC}2K$line\n")
+    }
+    r.drawn += lines.len().to_i64()
+}

@@ -1,0 +1,522 @@
+/// Package operator owns the operator folder, <run folder>/operator/: the
+/// layout site/mds/run-folder.md gives it, its typed files, the journal
+/// through which the operator's tool server tells the run's process what a
+/// tool call did, and the handle a front end holds on the run's operator.
+///
+/// The files keep Go's layout, names and formats, so a run folder Go wrote
+/// reads here and the reverse: Markdown for notes.md, the answers and
+/// reflection.md, TOML for the proposals, one JSON object a line for the
+/// journals, turn lines, tool calls, status.jsonl and reports.jsonl, and
+/// JSON for the markers, turn records, commands, questions and script runs.
+/// JSON is Blood's std.json: the members, their kinds and when each is left
+/// out are Go's, as internal/protocol/events says, and a time is its RFC 3339
+/// text, events.ZERO_TIME for Go's zero time.
+///
+/// Where Go needs what Blood lacks, the simpler design stands:
+///
+/// - Go's folder holds a hide function. Blood stores no closure, so a
+///   Folder holds a Hide, the texts to replace and what each shows, which is
+///   what Go's hide is: redact.Exact's strings.Replacer, or a test's
+///   strings.ReplaceAll. The Hidden methods take a Hide too.
+/// - Go's context carries a --std reply's id, WithReply and ReplyOf. Here a
+///   Call holds it, which a caller hands on.
+/// - Go's Handle, Stopper and Watcher are interfaces oprun's operator
+///   implements. A Blood trait cannot do I/O, so a front end calls oprun's
+///   operator directly, and what Go's Watcher hears is a Heard value oprun
+///   hands its caller.
+/// - Go's regular expressions are the vendored regex's, compiled on each
+///   call: Blood has no package variable.
+namespace looprail.run.operator
+
+/// The operator folder's name inside a run folder.
+pub const DIR: str = "operator"
+
+/// The name of notes.md.
+const NOTES_FILE: str = "notes.md"
+/// The name of reflection.md.
+const REFLECTION_FILE: str = "reflection.md"
+/// The name of title.txt.
+const TITLE_FILE: str = "title.txt"
+/// The folder of the answers.
+const ANSWERS_DIR: str = "answers"
+/// The folder of the proposals.
+const PROPOSALS_DIR: str = "proposals"
+/// The folder of the scripts and their runs.
+const SCRIPTS_DIR: str = "scripts"
+/// The folder of the turns.
+const TURNS_DIR: str = "turns"
+
+/// The text of the error for a path that leaves the operator folder, Go's
+/// ErrEscapes.
+pub const ESCAPES: str = "the path leaves the operator folder"
+
+/// What an error is, for a caller that asks as Go's errors.Is does.
+@derive(Copy, std.Eq)
+pub enum ErrorKind {
+    /// Any other error.
+    Other,
+    /// A path that leaves the operator folder: Go's ErrEscapes.
+    Escapes,
+    /// No turn was marked: Go's ErrNoTurn.
+    NoTurn,
+    /// A file or folder that is not there: Go's fs.ErrNotExist.
+    NotExist,
+}
+
+/// An error of the operator folder: its text, as Go's error says it, and
+/// what it is.
+@derive(std.Eq)
+pub struct Error {
+    /// The error's text.
+    pub text: str
+    /// What it is.
+    pub kind: ErrorKind = .Other
+}
+
+/// An error that is no more than its text.
+fn plain(text: str) -> Error {
+    Error { text: text.clone() }
+}
+
+/// The error with context in front of its text, as Go's fmt.Errorf("context:
+/// %w") wraps it, still the kind it was.
+fn wrapped(context: str, e: Error) -> Error {
+    Error { text: "$context: ${e.text}", kind: e.kind }
+}
+
+/// Why kind failed, as Go's error for its errno says it: the C library's
+/// text, in lower case at its start.
+fn reason_of(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) {
+        return text
+    }
+    "${std.text.ascii_lower_str(text[0..1].clone())}${text[1..].clone()}"
+}
+
+/// The failure of op on path, as Go's *fs.PathError says it.
+fn io_failed(op: str, path: str, e: std.sys.IoError) -> Error {
+    let kind: ErrorKind = if e.kind is .NotFound { .NotExist } else { .Other }
+    Error { text: "$op $path: ${reason_of(e.kind)}", kind }
+}
+
+/// The failure fsx gave, still a missing file when it was one.
+fn fsx_failed(f: looprail.fsx.Failed) -> Error {
+    let kind: ErrorKind = if f.not_exist() { .NotExist } else { .Other }
+    Error { text: f.text(), kind }
+}
+
+/// s quoted, for an error that names it as Go's %q does.
+fn quote(s: str) -> str {
+    let out = ""
+    std.text.push_quoted(mut out, s)
+    out
+}
+
+/// One text a Hide replaces, and what it shows in its place.
+pub struct Replacement {
+    /// The text to hide.
+    pub text: str
+    /// What shows in its place.
+    pub shown: str
+}
+
+/// What a folder hides from what it writes: the run's secrets, as LRP-0025
+/// has them hidden from everything the run writes. Each text is replaced by
+/// what it shows, as Go's strings.Replacer of the same pairs does: from the
+/// left, the first pair that matches at a byte wins, and the text after it
+/// is searched next. No replacement hides nothing.
+pub struct Hide {
+    /// The pairs, in the order they are tried.
+    pub replacements: Vec<Replacement> = []
+}
+
+/// A Hide that shows shown in place of text.
+pub fn Hide.replacing(text: str, shown: str) -> Hide {
+    Hide { replacements: [Replacement { text: text.clone(), shown: shown.clone() }] }
+}
+
+/// Whether h hides nothing.
+pub fn Hide.is_empty(h: Hide) -> bool {
+    h.replacements.is_empty()
+}
+
+/// s with h's texts replaced.
+pub fn Hide.apply(h: Hide, s: str) -> str {
+    if h.replacements.is_empty() {
+        return s.clone()
+    }
+    let out: str = ""
+    let at: u64 = 0
+    let copied: u64 = 0
+    while at < s.len() {
+        let found = for r in h.replacements {
+            if !r.text.is_empty() && std.text.matches_at(s, at, r.text) {
+                out.push(s[copied..at])
+                out.push(r.shown)
+                at += r.text.len()
+                copied = at
+                break true
+            }
+        } else {
+            false
+        }
+        if !found {
+            at += 1
+            while at < s.len() && !s.is_char_boundary(at) {
+                at += 1
+            }
+        }
+    }
+    out.push(s[copied..])
+    out
+}
+
+/// lines with h applied to each.
+fn hide_all(h: Hide, lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        out.push(h.apply(l))
+    }
+    out
+}
+
+/// lines with h applied to each, None for none.
+fn hide_all_opt(h: Hide, lines: Option<Vec<str>>) -> Option<Vec<str>> {
+    match lines {
+        .Some(ls) => .Some(hide_all(h, ls)),
+        .None => .None,
+    }
+}
+
+/// The operator folder of one run. It writes nowhere else.
+pub struct Folder {
+    priv root: str
+    /// Applied to the text of what the folder writes.
+    priv hide: Hide = Hide {}
+}
+
+/// Has the folder hide what it writes with hide: the run's secrets, as
+/// LRP-0025 has them hidden from everything the run writes. It covers
+/// notes.md, title.txt, the answers, reflection.md, the proposals, the
+/// scripts and their runs, a proposal turn's question.json and the journal
+/// entries.
+pub fn Folder.hide_with(mut f: Folder, hide: Hide) {
+    f.hide = hide.clone()
+}
+
+/// s with the folder's secrets hidden.
+fn Folder.hidden(f: Folder, s: str) -> str {
+    f.hide.apply(s)
+}
+
+/// The folder's Hide.
+pub fn Folder.hiding(f: Folder) -> Hide {
+    f.hide.clone()
+}
+
+/// Opens the operator folder of the run folder run_dir, which must exist.
+/// The operator folder itself is made on the first write.
+pub fn open(run_dir: str) -> Folder needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let abs = absolute(run_dir)?
+    let stat = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(abs))
+    match stat {
+        .Ok(st) => {
+            if !(st.kind is .Dir) {
+                fail plain("run folder $abs is not a folder")
+            }
+        }
+        .Err(e) => fail wrapped("run folder", io_failed("stat", abs, e)),
+    }
+    Folder { root: looprail.gostd.join(abs, DIR) }
+}
+
+/// Opens the operator folder of run_dir, the run folder of a looprail step's
+/// run inside this folder's run, hiding what it writes as this folder does.
+/// The run's operator writes only its title there.
+pub fn Folder.nested(f: Folder, run_dir: str) -> Folder needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let n = open(run_dir)?
+    n.hide = f.hide.clone()
+    n
+}
+
+/// The operator folder's absolute path.
+pub fn Folder.root(f: Folder) -> str {
+    f.root.clone()
+}
+
+/// Resolves rel, a slash-separated path relative to the operator folder,
+/// and refuses one that leaves it.
+pub fn Folder.path(f: Folder, rel: str) -> str fails { Error } {
+    let escapes = Error { text: "${quote(rel)}: $ESCAPES", kind: .Escapes }
+    if rel.is_empty() || rel.starts_with("/") {
+        fail escapes
+    }
+    let p = looprail.gostd.join(f.root, rel)
+    if !p.starts_with("${f.root}/") {
+        fail escapes
+    }
+    p
+}
+
+/// The path of notes.md.
+pub fn Folder.notes_path(f: Folder) -> str {
+    looprail.gostd.join(f.root, NOTES_FILE)
+}
+
+/// The path of title.txt.
+pub fn Folder.title_path(f: Folder) -> str {
+    looprail.gostd.join(f.root, TITLE_FILE)
+}
+
+/// The path of reflection.md.
+pub fn Folder.reflection_path(f: Folder) -> str {
+    looprail.gostd.join(f.root, REFLECTION_FILE)
+}
+
+/// The path of answers/<n>.md.
+pub fn Folder.answer_path(f: Folder, n: i64) -> str {
+    looprail.gostd.join(f.root, "$ANSWERS_DIR/$n.md")
+}
+
+/// The path of proposals/<n>.toml.
+pub fn Folder.proposal_path(f: Folder, n: i64) -> str {
+    looprail.gostd.join(f.root, "$PROPOSALS_DIR/$n.toml")
+}
+
+/// The path of turns/<n>/.
+pub fn Folder.turn_dir(f: Folder, n: i64) -> str {
+    looprail.gostd.join(f.root, "$TURNS_DIR/$n")
+}
+
+/// turns/<n>/ relative to the run folder, slash-separated, as
+/// operator/turns/3.
+pub fn turn_rel(n: i64) -> str {
+    "$DIR/$TURNS_DIR/$n"
+}
+
+/// Makes rel, inside the folder, with its parents, and gives its path.
+fn Folder.mkdir(f: Folder, rel: str) -> str needs { std.sys.Fs } fails { Error } {
+    let p = f.path(rel)?
+    mkdir_all(p)?
+    p
+}
+
+/// Makes path and its missing parents, each at 0755, as Go's
+/// os.MkdirAll(path, 0o755) does, through fsx.mkdir_all.
+fn mkdir_all(path: str) needs { std.sys.Fs } fails { Error } {
+    if (try looprail.fsx.mkdir_all(path, 0o755)) is .Err(e) {
+        fail fsx_failed(e)
+    }
+}
+
+/// The pattern of the names in a folder that hold a number: prefix, the
+/// number, then suffix.
+pub struct Numbered {
+    /// What comes before the number.
+    pub prefix: str = ""
+    /// What comes after it.
+    pub suffix: str = ""
+}
+
+/// The name that holds n.
+pub fn Numbered.name(p: Numbered, n: i64) -> str {
+    "${p.prefix}$n${p.suffix}"
+}
+
+/// The number name holds, when it holds one: digits with no leading zero
+/// between the prefix and the suffix.
+pub fn Numbered.number(p: Numbered, name: str) -> Option<i64> {
+    if !name.starts_with(p.prefix) || name.len() < p.prefix.len() + p.suffix.len() {
+        return .None
+    }
+    let rest: view str = name[p.prefix.len()..]
+    if !rest.ends_with(p.suffix) {
+        return .None
+    }
+    let digits: str = rest[..rest.len() - p.suffix.len()].clone()
+    if digits.is_empty() || digits.byte(0) == '0' {
+        return .None
+    }
+    for i in 0..digits.len() {
+        if !std.text.is_ascii_digit(digits.byte(i)) {
+            return .None
+        }
+    }
+    let parsed: Option<i64> = try std.num.parse_i64(digits)
+    parsed
+}
+
+/// The numbers of the names in dir that match p, in order. A folder that is
+/// not there holds none.
+fn numbers(dir: str, p: Numbered) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
+    let listed = try std.sys.Fs.list(dir)
+    let entries = match move listed {
+        .Ok(es) => es,
+        .Err(e) => {
+            if e.kind is .NotFound {
+                return []
+            }
+            fail io_failed("open", dir, e)
+        }
+    }
+    let out: Vec<i64> = []
+    for e in entries {
+        if p.number(e.name) is .Some(n) {
+            out.push(n)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// What a claim of a numbered path came to.
+pub enum Claimed {
+    /// The path is the claimer's now.
+    Done,
+    /// Another writer holds the path, as Go's os.ErrExist says.
+    Taken,
+    /// The claim failed otherwise.
+    Failed { error: Error },
+}
+
+/// How many numbers a writer tries when other writers keep taking them
+/// first.
+const MAX_TRIES: u64 = 1000
+
+/// Takes the first free number in dir above the highest in use, calling
+/// claim with each candidate path until one is Done. claim answers Taken
+/// when another writer holds the path, so two processes writing at once get
+/// different numbers.
+fn allocate(dir: str, p: Numbered, claim: str -> Claimed) -> i64 needs { std.sys.Fs } fails { Error } {
+    let ns = numbers(dir, p)?
+    let n: i64 = 1
+    if !ns.is_empty() {
+        n = ns[ns.len() - 1] + 1
+    }
+    for _try in 0..MAX_TRIES {
+        match claim(looprail.gostd.join(dir, p.name(n))) {
+            .Done => return n,
+            .Taken => {}
+            .Failed(e) => fail e.clone(),
+        }
+        n += 1
+    }
+    fail plain("no free number in $dir after $MAX_TRIES tries")
+}
+
+/// Removes path, and says whether it could: a caller drops the answer, as
+/// Go drops os.Remove's error.
+fn remove_quiet(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.remove(path)).is_ok()
+}
+
+/// Writes data to the first free name of p in dir. The file appears whole:
+/// it is written aside and linked into place, which fails when the name is
+/// taken.
+fn create_numbered(dir: str, p: Numbered, data: [u8]) -> i64 needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    // fsx.create_temp_in, not create_temp, which needs std.sys.Env: a fork
+    // cannot reach it, and the tool server writes from forks.
+    let written = try looprail.fsx.create_temp_in(dir, "write", data, 0)
+    let tmp = match move written {
+        .Ok(t) => t,
+        .Err(e) => fail fsx_failed(e),
+    }
+    let n = try allocate(dir, p) { path =>
+        let linked = try std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))
+        match linked {
+            .Ok(_l) => Claimed.Done,
+            .Err(e) => if e.kind is .Exists { Claimed.Taken } else { Claimed.Failed { error: io_failed("link", "$tmp $path", e) } },
+        }
+    }
+    let _ = remove_quiet(tmp)
+    match move n {
+        .Ok(got) => got,
+        .Err(e) => fail e,
+    }
+}
+
+/// Writes data to path whole, through fsx.replace, as Go's fsx.Replace with
+/// no options does.
+fn replace(path: str, data: [u8]) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    if (try looprail.fsx.replace(path, data, looprail.fsx.Options {})) is .Err(e) {
+        fail fsx_failed(e)
+    }
+}
+
+/// Appends data to path in one write, making it at 0644, so two processes
+/// appending at once do not interleave.
+fn append_file(path: str, data: [u8]) needs { std.sys.Fs } fails { Error } {
+    let opened = try std.sys.Fs.open(path, std.sys.OpenHow.Append)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail io_failed("open", path, e),
+    }
+    if (try std.sys.Fs.write_all(fd, data)) is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail io_failed("write", path, e)
+    }
+    if (try std.sys.Fs.close(move fd)) is .Err(e) {
+        fail io_failed("close", path, e)
+    }
+}
+
+/// The bytes of path, as Go's os.ReadFile reads them.
+fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let read = try std.sys.Fs.read(path)
+    match move read {
+        .Ok(b) => b,
+        .Err(e) => fail io_failed("open", path, e),
+    }
+}
+
+/// The text of path, each byte that starts no character as U+FFFD, as Go's
+/// string of the bytes reads where it becomes text.
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    std.text.from_utf8_lossy(read_bytes(path)?)
+}
+
+/// Whether path is a folder, following links, as Go's os.Stat and IsDir
+/// say.
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let stat = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if stat is .Ok(st) { st.kind is .Dir } else { false }
+}
+
+/// path made absolute against the working folder and cleaned, as Go's
+/// filepath.Abs does.
+fn absolute(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    if path.starts_with("/") {
+        return std.path.normalize(path)
+    }
+    std.path.normalize("${getwd()?}/$path")
+}
+
+/// The working folder, as Go's os.Getwd finds it: $PWD when it is absolute
+/// and names the same folder as ".", else the folder "." resolves to.
+fn getwd() -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let dot = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))
+    let here = match dot {
+        .Ok(st) => st,
+        .Err(e) => fail io_failed("stat", ".", e),
+    }
+    let pwd = std.sys.Env.var("PWD") ?? ""
+    if pwd.starts_with("/") {
+        let named = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(pwd))
+        if named is .Ok(st) {
+            if st.dev == here.dev && st.inode == here.inode {
+                return pwd
+            }
+        }
+    }
+    let resolved = try std.sys.Fs.resolve(".")
+    match move resolved {
+        .Ok(p) => p,
+        .Err(e) => fail io_failed("getwd", ".", e),
+    }
+}
+
+/// s ending with a line break.
+fn with_newline(s: str) -> str {
+    if s.ends_with("\n") { s.clone() } else { "$s\n" }
+}

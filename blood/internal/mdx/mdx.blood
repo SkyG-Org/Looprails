@@ -1,0 +1,259 @@
+/// Reads Markdown with Blood's `md` and gives looprail what its three users
+/// of Go's goldmark need on top of it: the page renderer of `lrinfo`, which
+/// the site, the Spec page and `--web` draw with, the plain text of
+/// `--web`'s summaries, and the link targets the site's checks read. It has
+/// no Go package: Go's `lrinfo`, `front/web/simple`, `front/tui` and
+/// `sitegen/guide` each walked goldmark's tree, and their Blood ports walk
+/// this package's events.
+///
+/// - `events` reads a document once with `md`, in its GFM flavour, and
+///   gives its blocks and inlines as one flat list, each container opened
+///   and closed by a pair of events, so a walk needs no recursion. The
+///   terminal's Markdown layer walks it into spans.
+/// - `Options` renders that list as HTML the way Go's `lrinfo.MD` does:
+///   heading ids from `looprail.anchor.slug`, links kept only when they work,
+///   and raw HTML dropped or shown as text, save the anchors, slots and
+///   pictures the guides use. Go's `Link` and `Rewrite` func fields cannot be
+///   stored in Blood, so `html_with`, `sections_with` and `inline_with` take
+///   them as closures.
+/// - `plain_lines` is the text of a document, one line per block, as
+///   `--web` shows it where it takes no HTML.
+/// - `targets` lists the link and image targets, and the raw HTML, of a
+///   document.
+///
+/// Everything `md` renders itself it renders its own way, not goldmark's:
+/// docs/contributing/blood-markdown.md lists what a reader notices.
+namespace looprail.mdx
+
+/// One event of a document: a block or inline that opens, closes or stands
+/// alone. A container's events come between its opening and closing ones.
+/// Text is decoded: its escapes and character references are resolved.
+@derive(Eq, Show)
+pub enum Ev {
+    /// A block quote opens.
+    Quote
+    /// A block quote closes.
+    EndQuote
+    /// A list opens: ordered or not, the number of its first item, and
+    /// whether it is tight, so its items' paragraphs take no `<p>`.
+    List { ordered: bool, start: u64, tight: bool }
+    /// A list closes.
+    EndList
+    /// A list item opens, with its number in an ordered list and its task
+    /// box.
+    Item { number: u64, task: md.TaskState }
+    /// A list item closes.
+    EndItem
+    /// A heading opens: its level and its Markdown as written, which its id
+    /// is made from.
+    Heading { level: u64, raw: str }
+    /// A heading closes.
+    EndHeading
+    /// A paragraph opens; a tight one sits in a tight list.
+    Para { tight: bool }
+    /// A paragraph closes.
+    EndPara
+    /// A thematic break.
+    Rule
+    /// A fenced or indented code block: its info string as written, "" for
+    /// none, and its text, each line ended by a line feed.
+    Code { info: str, text: str }
+    /// A block of raw HTML, its lines each ended by a line feed.
+    HtmlBlock { text: str }
+    /// A table opens.
+    Table
+    /// A table closes.
+    EndTable
+    /// A row opens, the header's or the body's.
+    Row { head: bool }
+    /// A row closes.
+    EndRow
+    /// A cell opens, with its column's alignment.
+    Cell { head: bool, align: md.Align }
+    /// A cell closes.
+    EndCell
+    /// Running text.
+    Text { text: str }
+    /// A code span's text.
+    CodeSpan { text: str }
+    /// Raw HTML inside a line: one tag, comment or declaration.
+    RawHtml { text: str }
+    /// An autolink, written `<…>` or bare: its kind and its text.
+    Autolink { kind: md.AutoKind, text: str }
+    /// Emphasis, strong emphasis or strikethrough opens.
+    Open { tag: md.Tag }
+    /// Emphasis, strong emphasis or strikethrough closes.
+    Close { tag: md.Tag }
+    /// A link opens: its destination, and whether `md` finds its scheme
+    /// safe: a relative path, a fragment, `http`, `https` or `mailto`.
+    Link { dest: str, safe: bool }
+    /// A link closes.
+    EndLink
+    /// An image opens; its description follows as inline events.
+    Image { dest: str, safe: bool }
+    /// An image closes.
+    EndImage
+    /// A line break inside a paragraph: hard, as two spaces or a backslash
+    /// write it, or soft.
+    Break { hard: bool }
+}
+
+/// The text of the bytes b, which `md` takes from valid UTF-8.
+priv fn text_of(b: [u8]) -> str {
+    std.text.from_utf8_lossy(b)
+}
+
+/// Appends the inline events of the inline Markdown text to evs. A table
+/// cell's text goes through `parse_cell`, which unescapes its `\|`.
+priv fn push_inlines(mut evs: Vec<Ev>, mut inl: md.Inlines, text: [u8], cell: bool) {
+    if cell {
+        inl.parse_cell(text, { e => evs.push(inline_ev(e)) })
+    } else {
+        inl.parse(text, { e => evs.push(inline_ev(e)) })
+    }
+}
+
+/// The event of one of `md`'s inline events.
+priv fn inline_ev(e: md.Inline) -> Ev {
+    match e {
+        .Text { text } => .Text { text: text_of(text) },
+        .Code { text } => .CodeSpan { text: text_of(text) },
+        .Html { text } => .RawHtml { text: text_of(text) },
+        .Autolink { kind, text, .. } => .Autolink { kind, text: text_of(text) },
+        .Open { tag } => .Open { tag },
+        .Close { tag } => .Close { tag },
+        .Link { dest, safe, .. } => .Link { dest: text_of(dest), safe },
+        .EndLink => .EndLink,
+        .Image { dest, safe, .. } => .Image { dest: text_of(dest), safe },
+        .EndImage => .EndImage,
+        .Break { kind } => .Break { hard: kind is .Hard },
+    }
+}
+
+/// Appends a table's events: its header row from the columns, then each
+/// body row, cut at its pipes. A row with fewer cells than the header gets
+/// empty ones with no alignment, as goldmark's, and its cells past the
+/// header's are dropped, as GFM says.
+priv fn push_table(mut evs: Vec<Ev>, mut inl: md.Inlines, t: [u8], cols: [md.TableColumn], body: u64) {
+    evs.push(.Table)
+    evs.push(.Row { head: true })
+    for c in cols {
+        evs.push(.Cell { head: true, align: c.align })
+        push_inlines(mut evs, mut inl, c.cell.slice(t), true)
+        evs.push(.EndCell)
+    }
+    evs.push(.EndRow)
+    let at = body
+    let spans: Vec<md.Span> = []
+    while at < t.len {
+        let end = std.bytes.find_byte(t, at, t.len, '\n')
+        let row = t[at..end]
+        spans.clear()
+        md.split_table_row(row, mut spans)
+        evs.push(.Row { head: false })
+        for k in 0..cols.len {
+            if k < spans.len() {
+                evs.push(.Cell { head: false, align: cols[k].align })
+                push_inlines(mut evs, mut inl, spans[k].slice(row), true)
+            } else {
+                evs.push(.Cell { head: false, align: .None })
+            }
+            evs.push(.EndCell)
+        }
+        evs.push(.EndRow)
+        at = end + 1
+    }
+    evs.push(.EndTable)
+}
+
+/// The events of the Markdown src, read as GFM: tables, task lists,
+/// strikethrough and bare links, besides CommonMark.
+pub fn events(src: str) -> Vec<Ev> {
+    let evs: Vec<Ev> = []
+    md.parse_events(src, .Gfm, { batch, mut inl =>
+        let s = batch.text
+        for i in 0..batch.events.len {
+            match batch.events[i] {
+                .Quote { count } => {
+                    for _ in 0..count { evs.push(.Quote) }
+                }
+                .EndQuote { count } => {
+                    for _ in 0..count { evs.push(.EndQuote) }
+                }
+                .Item { kind, position, task } => {
+                    let number: u64 = if kind is .Ordered { start } { start } else { 0 }
+                    if position is .First { fit } {
+                        evs.push(.List { ordered: kind is .Ordered { .. }, start: number, tight: fit is .Tight })
+                    }
+                    evs.push(.Item { number, task })
+                }
+                .EndItem => evs.push(.EndItem),
+                .EndList { count, .. } => {
+                    for _ in 0..count {
+                        evs.push(.EndItem)
+                        evs.push(.EndList)
+                    }
+                }
+                .Heading { level, text } => {
+                    let raw = text.slice(s)
+                    evs.push(.Heading { level, raw: text_of(raw) })
+                    push_inlines(mut evs, mut inl, raw, false)
+                    evs.push(.EndHeading)
+                }
+                .Para { text, .. } => {
+                    evs.push(.Para { tight: md.is_tight_para(batch.events, i) })
+                    push_inlines(mut evs, mut inl, text.slice(s), false)
+                    evs.push(.EndPara)
+                }
+                .Rule => evs.push(.Rule),
+                .Code { info, text } => evs.push(.Code { info: text_of(info.slice(s)), text: text_of(text.slice(s)) }),
+                .Raw { text } => evs.push(.HtmlBlock { text: text_of(text.slice(s)) }),
+                .Table { text, layout } => {
+                    push_table(mut evs, mut inl, text.slice(s), batch.columns[layout.start..layout.end], layout.body)
+                }
+            }
+        }
+    })
+    evs
+}
+
+/// Whether the line holds only spaces and tabs.
+priv fn blank(line: str) -> bool {
+    line.trim().is_empty()
+}
+
+/// The paragraphs of src as a parser that knows only paragraphs reads them:
+/// blank lines part them, and each line loses its leading spaces and tabs.
+priv fn paragraphs(src: str) -> Vec<str> {
+    let paras: Vec<str> = []
+    let cur: str = ""
+    for line in src.replace("\r\n", "\n").split("\n") {
+        if blank(line) {
+            if !cur.is_empty() { paras.push(std.mem.take(mut cur)) }
+            continue
+        }
+        let at: u64 = 0
+        while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t') { at += 1 }
+        if !cur.is_empty() { cur.push("\n") }
+        cur.push(line[at..])
+    }
+    if !cur.is_empty() { paras.push(cur) }
+    paras
+}
+
+/// The events of src read as inline text only: each run of lines between
+/// blank lines is a paragraph, and no line starts a heading, a list or any
+/// other block. A link reference definition is text too.
+pub fn inline_events(src: str) -> Vec<Ev> {
+    let evs: Vec<Ev> = []
+    let paras = paragraphs(src)
+    if paras.is_empty() { return evs }
+    md.parse_events("x", .Gfm, { _, mut inl =>
+        for p in paras {
+            evs.push(.Para { tight: false })
+            push_inlines(mut evs, mut inl, p.trim(), false)
+            evs.push(.EndPara)
+        }
+    })
+    evs
+}

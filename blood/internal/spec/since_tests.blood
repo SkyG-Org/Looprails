@@ -1,0 +1,118 @@
+namespace looprail.spec
+
+test "every place has a since" {
+    let since = since_table()
+    for p in places() {
+        std.test.assert_msg(since.contains(p), "the place $p has no entry in since_table")
+    }
+    for k in kinds() {
+        std.test.assert_msg(since.contains(kind_place(k)), "the kind $k has no entry in since_table")
+    }
+}
+
+/// The fields spec 1.0.0 removed are no places of the format, though the
+/// loader still names them in its errors.
+test "removed fields are no places" {
+    let since = since_table()
+    let all = places()
+    for p in ["agent.provider", "agent.command", "agent.model", "llm.endpoint", "llm.auth_env"] {
+        std.test.assert_msg(!since.contains(p), "since_table has $p")
+        std.test.assert_msg(!all.contains(p), "places lists $p")
+    }
+}
+
+test "every deprecation is a place" {
+    let known: Set<str> = Set.new()
+    for p in places() {
+        let _ = known.insert(p.clone())
+    }
+    for k in kinds() {
+        let _ = known.insert(kind_place(k))
+    }
+    let table = deprecated_table()
+    for p in table.keys_view() {
+        std.test.assert_msg(known.contains(p), "deprecated_table names $p, which is no place of the format")
+    }
+    assert known.contains("step.kind") && known.contains("kind:shell")
+}
+
+/// The tables of Go's laterSpec: this looprail reads 1.0.1, and the places
+/// enter the format in it.
+fn later_spec(places: [str]) -> Options {
+    let o = Options.standard()
+    o.current = looprail.lrp.Version { major: 1, minor: 0, patch: 1 }
+    for p in places {
+        o.since.insert(p.clone(), Since { version: "1.0.1", lrp: 1 })
+    }
+    o
+}
+
+/// The spec-since errors of r, Go's sinceErrors.
+fn since_errors(r: Result<File, Errors>) -> Vec<FieldError> {
+    let out: Vec<FieldError> = []
+    if r is .Err(e) {
+        for fe in e.items {
+            if fe.rule == "spec-since" {
+                out.push(fe.clone())
+            }
+        }
+    }
+    out
+}
+
+/// A file of spec v with body after its [metadata], Go's versioned.
+priv fn since_versioned(v: str, body: str) -> str {
+    "[metadata]\nspec_version = \"$v\"\nname = \"x\"\n$body"
+}
+
+/// The shell step a, Go's metaStep.
+priv const SINCE_STEP: str = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+
+/// Go's TestSinceGatesEachPlace.
+test "since gates each place" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-since")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(std.path.join(dir, "b.md"), "Do it.")?
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("step field", "step.when", "${SINCE_STEP}when = \"{{ true }}\"\n", "step.a.when", ""),
+            ("nested field", "llm.model", "\n[[step.a]]\nkind = \"agent\"\ndescription = \"Runs a.\"\nbrief = \"b.md\"\nagent = { name = \"x\" }\n\n[agents.x]\nlifetime = \"step\"\n\n[[agents.x.llm]]\nprovider = \"claude\"\nmodel = \"m\"\n", "agents.x.llm.model", ""),
+            ("base field", "input.default", "\n[inputs.static.who]\ndescription = \"Who.\"\nschema = { type = \"string\" }\ndefault = \"x\"\n$SINCE_STEP", "inputs.static.who.default", ""),
+            ("implicit table", "agents", "\n[[agents.x.llm]]\nprovider = \"claude\"\n$SINCE_STEP", "agents", ""),
+            ("kind", kind_place(KIND_SHELL), SINCE_STEP, "step.a.kind", "the kind shell "),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let options = later_spec([c.1.clone()])
+            let source = Source { path: "test.toml", dir: dir.clone() }
+            let got = since_errors(try parse_with(std.bytes.of_str(since_versioned("1.0.0", c.2)), source, options))
+            let want = "${c.4}needs spec_version 1.0.1; this file declares 1.0.0"
+            if got.len() != 1 || got[0].field != c.3 || got[0].msg != want {
+                wrong.push("${c.0}: 1.0.0: got ${Errors { items: got }.text()}, want ${c.3}: $want")
+            }
+            let later = since_errors(try parse_with(std.bytes.of_str(since_versioned("1.0.1", c.2)), source, options))
+            if !later.is_empty() {
+                wrong.push("${c.0}: 1.0.1: ${Errors { items: later }.text()}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// Go's TestSinceLoadsAtTheDeclaredVersion.
+test "since loads at the declared version" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-since")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_test_dir(dir, [])?
+        let options = later_spec(["step.when", kind_place(KIND_SHELL)])
+        let body = "${SINCE_STEP}when = \"{{ true }}\"\n"
+        let ok = try parse_with(std.bytes.of_str(since_versioned("1.0.1", body)), Source { path: "test.toml", dir: dir.clone() }, options)
+        std.test.assert_msg(ok.is_ok(), errors_text(ok))
+        let json = "{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\"}, \"step\": {\"a\": {\"kind\": \"shell\", \"description\": \"Runs a.\", \"run\": [\"true\"], \"when\": \"{{ true }}\"}}}"
+        let errs = errors_of(try parse_with(std.bytes.of_str(json), Source { json: true }, options))
+        std.test.assert_msg(errs.len() == 2 && errs[0].field == "step.a.when" && errs[1].field == "step.a.kind", Errors { items: errs }.text())
+    }
+}

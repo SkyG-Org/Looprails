@@ -1,0 +1,244 @@
+namespace looprail.spec
+
+// Go's limits.go: the file's [limits], the limit keys a step counts against,
+// and --limit. A --limit argument that does not parse fails with a
+// LimitError of Go's text, where Go returns an error.
+
+/// A limit of [limits] as the file writes it.
+@derive(Copy)
+pub struct RawLimit {
+    pub max_parallel: Option<i64> = .None
+}
+
+/// The [limits] table as the file writes it, which loading resolves into
+/// File.limits.
+pub struct RawLimits {
+    pub agent: Map<str, RawLimit> = Map.new()
+    pub shell: Option<RawLimit> = .None
+    pub script: Option<RawLimit> = .None
+    pub decision_model: Map<str, RawLimit> = Map.new()
+}
+
+/// File.limits from the [limits] the file writes, each error added to errs
+/// in Go's order: the agents', shell, script, then the decision models', each
+/// group by its keys sorted. custom holds the file's [decision-providers]. decode.blood
+/// calls it.
+pub fn RawLimits.resolve(l: RawLimits, mut errs: Vec<FieldError>, custom: Map<str, DecisionProvider>) -> Map<str, i64> {
+    let out = Map.new<str, i64>()
+    for cmd in sorted_keys(l.agent) {
+        add_limit(mut out, mut errs, "agent.$cmd", l.agent.lookup(cmd) ?? RawLimit {})
+    }
+    if l.shell is .Some(s) {
+        add_limit(mut out, mut errs, "shell", s)
+    }
+    if l.script is .Some(s) {
+        add_limit(mut out, mut errs, "script", s)
+    }
+    for p in sorted_keys(l.decision_model) {
+        if !providers().contains(p) && !custom.contains(p) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(provider_problem(p))]
+            errs.push(at("limits.decision-model.$p", RULE_PROVIDER, args))
+            continue
+        }
+        add_limit(mut out, mut errs, "decision-model.$p", l.decision_model.lookup(p) ?? RawLimit {})
+    }
+    out
+}
+
+/// Puts the limit of key into out, or its error into errs.
+priv fn add_limit(mut out: Map<str, i64>, mut errs: Vec<FieldError>, key: str, lim: RawLimit) {
+    let field = "limits.$key.max_parallel"
+    match lim.max_parallel {
+        .None => errs.push(at0(field, RULE_LIMIT_NONE)),
+        .Some(n) => {
+            if n < 1 {
+                let args: Vec<looprail.spec.rules.Arg> = [.Int(n)]
+                errs.push(at(field, RULE_LIMIT_LOW, args))
+            } else {
+                out.insert(key.clone(), n)
+            }
+        }
+    }
+}
+
+/// How many retries a step without max_retries allows.
+pub const DEFAULT_RETRIES: i64 = 3
+
+/// How many times a person may answer the step's failure with retry, Go's
+/// Retries.
+pub fn Step.retries(s: Step) -> i64 {
+    s.max_retries ?? DEFAULT_RETRIES
+}
+
+/// The limit a step counts against, Go's LimitKey, or "" for a step that
+/// takes no slot before it runs. A decision-model step takes the slot of
+/// each llm row as it tries it, by decision_limit_key.
+pub fn Step.limit_key(s: Step) -> str {
+    if s.kind == KIND_SHELL || s.kind == KIND_SHELL_GATE {
+        return "shell"
+    }
+    if s.kind == KIND_SCRIPT || s.kind == KIND_SCRIPT_GATE {
+        return "script"
+    }
+    ""
+}
+
+/// The limit a call to the provider of a decision model's llm row counts
+/// against, Go's DecisionLimitKey.
+pub fn decision_limit_key(provider: str) -> str {
+    "decision-model.$provider"
+}
+
+/// The limit key of the harness a named agent's session starts on, Go's
+/// AgentLimitKey: that of its pinned llm row, or of its first; "" when the
+/// row or its harness is not there. A pin of a row out of range, which Go
+/// would index with, gives "".
+pub fn File.agent_limit_key(f: File, a: NamedAgent) -> str {
+    let i: i64 = 0
+    if a.set is .Some(s) {
+        if s.llm is .Some(n) {
+            i = n
+        }
+    }
+    if i < 0 || i >= a.llm.len().to_i64() {
+        return ""
+    }
+    let row = a.llm[i.to_u64()].clone()
+    let provider = row.provider.clone()
+    let command = row.command ?? []
+    if a.set is .Some(s) {
+        if s.provider is .Some(p) {
+            provider = p.clone()
+        }
+        if s.command is .Some(c) {
+            command = c.clone()
+        }
+    }
+    let extra = Map.new<str, Vec<str>>()
+    for name in f.harnesses.keys_view() {
+        if f.harnesses.get_view(name) is .Some(h) {
+            extra.insert(name.clone(), h.command.clone() ?? [])
+        }
+    }
+    let argv = try looprail.agent.harness.resolve_command(provider, command, extra)
+    match argv {
+        .Ok(cmd) => if cmd.is_empty() { "" } else { "agent.${cmd[0]}" },
+        .Err(_) => "",
+    }
+}
+
+/// Why a --limit or --kind-limit argument does not parse, in Go's text.
+pub struct LimitError {
+    pub message: str
+}
+
+/// The text of the error.
+pub fn LimitError.text(e: LimitError) -> str {
+    e.message.clone()
+}
+
+/// The whole number of at least 1 value writes, or .None, as Go's
+/// strconv.Atoi and a test of n < 1 read it: an optional +, then decimal
+/// digits, within an int64. A - makes any number Atoi reads below 1.
+fn count_of(value: str) -> Option<i64> {
+    let start: u64 = if value.starts_with("+") { 1 } else { 0 }
+    if start == value.len() {
+        return .None
+    }
+    let n: i64 = 0
+    for i in start..value.len() {
+        let b = value.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let d = b.to_i64() - 48
+        if n > (9223372036854775807 - d) / 10 {
+            return .None
+        }
+        n = n * 10 + d
+    }
+    if n < 1 { .None } else { .Some(n) }
+}
+
+/// A --limit argument, key=N, as its key and N, Go's ParseLimit.
+pub fn parse_limit(arg: str) -> (str, i64) fails { LimitError } {
+    let found = try arg.find("=")
+    let .Ok(eq) = found else {
+        fail LimitError { message: "--limit $arg: write it as key=N, such as shell=4" }
+    }
+    let key = arg[..eq].clone()
+    let value = arg[eq + 1..].clone()
+    let problem = check_limit_key(key)
+    if problem != "" {
+        fail LimitError { message: "--limit $arg: $problem" }
+    }
+    let .Some(n) = count_of(value) else {
+        fail LimitError { message: "--limit $arg: ${looprail.gostd.quote(value)} is not a whole number of at least 1" }
+    }
+    (key, n)
+}
+
+/// What is wrong with a limit key, or "" for one that is a limit key, Go's
+/// checkLimitKey.
+priv fn check_limit_key(key: str) -> str {
+    let found = try key.find(".")
+    let (kind, rest) = match found {
+        .Ok(dot) => (key[..dot].clone(), key[dot + 1..].clone()),
+        .Err(_) => (key.clone(), ""),
+    }
+    if key == "shell" || key == "script" {
+        return ""
+    }
+    if kind == "agent" && rest != "" {
+        return ""
+    }
+    if kind == "decision-model" && (providers().contains(rest) || (rest != "" && !bad_name(rest))) {
+        return ""
+    }
+    if kind == "decision-model" {
+        return provider_problem(rest)
+    }
+    "${looprail.gostd.quote(key)} is not a limit key; use shell, script, agent.<command> or decision-model.<provider>"
+}
+
+/// The limits per key, Go's ResolveLimits: a key the parent sets wins, a key
+/// it leaves unset takes the largest value any child sets, and the caller's
+/// overrides win over both.
+pub fn resolve_limits(parent: Map<str, i64>, children: [Map<str, i64>], overrides: Map<str, i64>) -> Map<str, i64> {
+    let out = Map.new<str, i64>()
+    for child in children {
+        for k in child.keys_view() {
+            let n = child.lookup(k) ?? 0
+            let had = out.lookup(k) ?? 0
+            out.insert(k.clone(), if n > had { n } else { had })
+        }
+    }
+    for k in parent.keys_view() {
+        out.insert(k.clone(), parent.lookup(k) ?? 0)
+    }
+    for k in overrides.keys_view() {
+        out.insert(k.clone(), overrides.lookup(k) ?? 0)
+    }
+    out
+}
+
+/// The limits a decision-model step may count against, Go's
+/// DecisionLimitKeys: that of the provider of each llm row of its decision
+/// model it may try, in row order, once each. None for a step whose decision
+/// model the file does not have.
+pub fn File.decision_limit_keys(f: File, s: Step) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(dm) = s.decision_model else { return out }
+    let .Some(m) = f.decision_model(dm.name) else { return out }
+    for i in m.rows() {
+        if i < 0 || i >= m.llm.len().to_i64() {
+            continue
+        }
+        let l = m.llm[i.to_u64()].clone()
+        let k = decision_limit_key(l.provider)
+        if l.provider != "" && !out.contains(k) {
+            out.push(k)
+        }
+    }
+    out
+}

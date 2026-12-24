@@ -1,0 +1,1141 @@
+/// The streamable HTTP link, as go-sdk's StreamableClientTransport speaks
+/// it: each message the client writes is POSTed, and its answer, a JSON
+/// body or an SSE stream, comes back as lines.
+///
+/// Blood has no task that outlives the function that starts it, and a read
+/// of an HTTP body cannot end at a deadline without ending its request. So
+/// the HTTP side is a pump the caller runs in a task of its own, and the
+/// Link the client holds reads and writes the pump's two pipes as it reads
+/// and writes a child's. Its deadlines and its cancel descriptor then work
+/// as they do on stdio, and the client does not change.
+///
+/// The pump reads the link's lines in order and hands each to one of
+/// HTTP_MAX_REQUESTS workers, as go-sdk sends each from the caller's
+/// goroutine. Each worker has an http.Client.Reactor of its own under
+/// looprail.httpclient.Guard, so plain HTTP goes only to this machine and
+/// no redirect is followed, as run/kinds sets httpx.NoRedirects. A worker
+/// writes what its answer holds to the link's pipe, one line a message, so
+/// the client sees notifications and requests that come mid-call as it does
+/// on stdio. A line that starts with # is the pump's own: the negotiated
+/// version from the link, and why the session ended from the pump.
+namespace looprail.agent.mcp
+
+/// The most requests the pump has open at once. A call past them fails at
+/// once, as go-sdk's would were its transport to refuse it, so a server
+/// that holds every stream open cannot stall the link.
+pub const HTTP_MAX_REQUESTS: u64 = 8
+
+/// The longest Mcp-Session-Id a link keeps. A longer one, or one with a
+/// byte that is not visible ASCII, ends the session.
+pub const MAX_SESSION_ID: u64 = 1024
+
+/// The most bytes of an answer's head, its status line and headers.
+pub const MAX_HEAD_BYTES: u64 = 65536
+
+/// The most bytes of a JSON answer: one message, as rpc.MAX_LINE bounds a
+/// line.
+pub const MAX_JSON_ANSWER: u64 = looprail.agent.rpc.MAX_LINE - 1
+
+/// The most bytes of a refused answer's body read to find a JSON-RPC error.
+priv const MAX_ERROR_BODY: u64 = 65536
+
+/// How much one read of a body asks for.
+priv const READ_BYTES: u64 = 65536
+
+/// The default of HttpOptions.stall_ns: five minutes.
+pub const DEFAULT_STALL_NS: u64 = 300_000_000_000
+
+/// The code of an error the link makes for a call the transport refused,
+/// go-sdk's jsonrpc2.ErrRejected.
+pub const CODE_REJECTED: i32 = -32005
+
+/// The text go-sdk's ErrRejected says.
+priv const REJECTED: str = "rejected by transport"
+
+/// How long the pump waits for the head of an answer before it sends the
+/// next line: the answer to a notification, a response, or a call before
+/// the version is agreed. A server that holds it longer fails the request,
+/// so it cannot keep the link from closing.
+pub const ACK_HEAD_MS: u64 = 30_000
+
+/// How long the DELETE at close may take, go-sdk's closeDeleteTimeout.
+priv const DELETE_TIMEOUT_MS: u64 = 5000
+
+/// The time a stream's reads count: the system's clock, or for a test a
+/// clock of each stream's own that moves step_ns at each read and never
+/// waits, so a test of a stream that stalls sleeps not at all.
+@derive(Copy, std.Eq)
+pub enum LinkClock {
+    Real,
+    Steps { step_ns: u64 },
+}
+
+/// How a link reaches an MCP server over streamable HTTP, as run/kinds
+/// sets go-sdk's StreamableClientTransport up: url is the endpoint, and
+/// headers go on every request, in place of any of the same name, as
+/// run/kinds' headerTransport sets them.
+///
+/// standalone_sse opens the GET stream for what the server sends outside a
+/// call, which go-sdk opens unless DisableStandaloneSSE, below protocol
+/// 2026-07-28; looprail sets DisableStandaloneSSE. max_retries is how often
+/// a stream that ends early is resumed with Last-Event-ID, go-sdk's
+/// MaxRetries, which looprail sets to -1, that is 0. reconnect_delay_ms is
+/// the first wait before a resume, go-sdk's one second, which grows by half
+/// each time to at most 30 seconds.
+///
+/// stall_ns bounds how long a body may go on dripping bytes without a line
+/// break, on clock, before the link drops it as go-sdk drops a stream that
+/// breaks. A pause between lines is never bounded.
+pub struct HttpOptions {
+    pub url: str = ""
+    pub headers: Vec<(str, str)> = []
+    pub standalone_sse: bool = false
+    pub max_retries: u64 = 0
+    pub reconnect_delay_ms: u64 = 1000
+    pub stall_ns: u64 = DEFAULT_STALL_NS
+    pub clock: LinkClock = .Real
+}
+
+/// A server's refusal of a request until the user signs in: its status,
+/// 401 or 403, and its WWW-Authenticate header, "" when it sent none. The
+/// sign-in of internal/mcpauth starts from it.
+@derive(std.Eq, std.Json)
+pub struct SignIn {
+    pub status: u16
+    pub www_authenticate: str = ""
+}
+
+/// What the pump says on its last line.
+@derive(std.Json)
+priv struct LinkEnd {
+    why: str
+    sign_in: Option<SignIn> = .None
+}
+
+/// The HTTP side of a link: the caller runs it in a task of its own while
+/// the client uses the Link that Link.http takes from it, and it ends once
+/// the client closes the link, after the DELETE that ends the session.
+///
+/// A fork may borrow plain data but take no linear value, so a pump is
+/// plain data that a fork borrows: run it exactly once, or the descriptors
+/// it holds stay open.
+pub struct HttpPump {
+    priv opts: HttpOptions
+    /// The end the pump reads the link's lines from.
+    priv rfd: i32 = -1
+    /// The end the pump writes the link's lines to.
+    priv wfd: i32 = -1
+    /// The link's ends, until Link.http takes them.
+    priv link_r: i32 = -1
+    priv link_w: i32 = -1
+}
+
+/// A pipe's ends, raw: read, then write.
+priv fn pipe_pair() -> (i32, i32) needs { std.sys.ProcSys } fails { McpError } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let got = try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)
+    if got.is_err() || pair.read < 0 {
+        fail McpError { text: "pipe: cannot make the link's pipes" }
+    }
+    (pair.read, pair.write)
+}
+
+/// A pump for opts, with the pipes between it and its link.
+pub fn HttpPump.new(opts: HttpOptions) -> HttpPump needs { std.sys.ProcSys, std.os.Libc } fails { McpError } {
+    let (to_pump_r, to_pump_w) = pipe_pair()?
+    let got = try pipe_pair()
+    match got {
+        .Ok((to_link_r, to_link_w)) => HttpPump { opts: opts.clone(), rfd: to_pump_r, wfd: to_link_w, link_r: to_link_r, link_w: to_pump_w },
+        .Err(e) => {
+            std.os.close_quiet(std.os.from_raw(to_pump_r))
+            std.os.close_quiet(std.os.from_raw(to_pump_w))
+            fail e
+        },
+    }
+}
+
+/// The link of pump p, which the client reads and writes: the first call
+/// takes its pipes, and another gets a link that is closed.
+pub fn Link.http(mut p: HttpPump) -> Link {
+    let t = looprail.agent.rpc.Transport.pipe(p.link_r, p.link_w)
+    p.link_r = -1
+    p.link_w = -1
+    Link { t, http: true }
+}
+
+/// The request a worker sends.
+priv enum Job {
+    /// A POST of line, a message of method; id is a call's, and ack says
+    /// the pump waits for its answer's head before it sends the next.
+    /// cancels is the id, as text, of the call a notifications/cancelled
+    /// cancels, "" for any other message.
+    Post { line: str, method: str, id: Option<jsonrpc.Id>, summary: str, version: str, name: Option<str>, ack: bool, cancels: str = "" },
+    /// The standalone GET stream.
+    Listen,
+}
+
+/// What the pump's tasks share.
+priv struct Shared {
+    session_id: str = ""
+    /// The version Link.negotiated gave.
+    version: str = ""
+    /// Why the session ended, "" while it lives.
+    failed: str = ""
+    /// Whether it ended as go-sdk's ErrSessionMissing does: no DELETE.
+    missing: bool = false
+    sign_in: Option<SignIn> = .None
+    /// The calls whose answer's head is not in yet, by id as text, each
+    /// with the notifications/cancelled that waits for that head, or "".
+    /// As go-sdk's Write returns once a call's head is in, a cancel never
+    /// reaches the server before its call: the call's worker sends it.
+    heads: Vec<(str, str)> = []
+    /// The workers that wait for a job.
+    idle: u64 = HTTP_MAX_REQUESTS
+}
+
+/// The link's end the pump writes, -1 once the session ended.
+@derive(Copy)
+priv struct Out {
+    fd: i32
+}
+
+/// The session id the pump has.
+priv fn session_of(s: std.sync.Mutex<Shared>) -> str {
+    s.with { v => v.session_id.clone() }
+}
+
+/// Writes line and its newline to the link, and says whether it went:
+/// false once the session ended or the link closed its end.
+priv fn emit(out: std.sync.Mutex<Out>, line: str) -> bool needs { std.os.Libc, std.sys.Process } {
+    out.with { mut o =>
+        if o.fd < 0 {
+            false
+        } else {
+            let ok = write_all(o.fd, line)
+            if !ok {
+                std.os.close_quiet(std.os.from_raw(o.fd))
+                o.fd = -1
+            }
+            ok
+        }
+    }
+}
+
+/// Writes line and a newline to fd, blocking, with SIGPIPE ignored.
+priv fn write_all(fd: i32, line: str) -> bool needs { std.os.Libc, std.sys.Process } {
+    let b = std.bytes.of_str(line)
+    b.push('\n')
+    let quiet = try std.sys.ignore_sigpipe_scoped()
+    let at: u64 = 0
+    let ok = true
+    while at < b.len() {
+        let w = try std.os.Libc.write(fd, b.view_of()[at..b.len()])
+        match w {
+            .Ok(n) => if n <= 0 { ok = false; break } else { at += n.to_u64() },
+            .Err(e) => if e.code != std.os.EINTR && e.code != std.os.EAGAIN { ok = false; break },
+        }
+    }
+    match move quiet {
+        .Ok(q) => q.restore(),
+        .Err(_) => (),
+    }
+    ok
+}
+
+/// Ends the session with why, the first time: the link reads why on the
+/// pump's last line, then the end of its pipe. missing marks go-sdk's
+/// ErrSessionMissing, which skips the DELETE.
+priv fn end_session(out: std.sync.Mutex<Out>, s: std.sync.Mutex<Shared>, why: str, missing: bool) needs { std.os.Libc, std.sys.Process } {
+    if mark_ended(s, why, missing) {
+        say_ended(out, s, why)
+    }
+}
+
+/// Marks the session ended with why, and says whether it was the first
+/// time: the pump sends nothing more from then on.
+priv fn mark_ended(s: std.sync.Mutex<Shared>, why: str, missing: bool) -> bool {
+    s.with { mut v =>
+        if v.failed.is_empty() {
+            v.failed = why.clone()
+            v.missing = missing
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Writes why the session ended on the pump's last line.
+priv fn say_ended(out: std.sync.Mutex<Out>, s: std.sync.Mutex<Shared>, why: str) needs { std.os.Libc, std.sys.Process } {
+    let sign_in = s.with { v => v.sign_in.clone() }
+    close_out(out, LinkEnd { why: why.clone(), sign_in })
+}
+
+/// Ends the session with why for a request the pump may wait on: it is
+/// marked ended, the pump is let go, and only then is the last line
+/// written. That write may wait for the link to read, and the link may be
+/// waiting for the pump to read what it writes.
+priv fn end_then_ack(out: std.sync.Mutex<Out>, s: std.sync.Mutex<Shared>, acks: std.sync.Channel<bool>, ack: bool, why: str, missing: bool)
+    needs { std.os.Libc, std.sys.Process } {
+    let first = mark_ended(s, why, missing)
+    acked(acks, ack)
+    if first {
+        say_ended(out, s, why)
+    }
+}
+
+/// Writes the pump's last line, then closes the link's pipe.
+priv fn close_out(out: std.sync.Mutex<Out>, end: LinkEnd) needs { std.os.Libc, std.sys.Process } {
+    out.with { mut o =>
+        if o.fd >= 0 {
+            let _ = write_all(o.fd, "#end ${std.json.encode(end)}")
+            std.os.close_quiet(std.os.from_raw(o.fd))
+            o.fd = -1
+        }
+    }
+}
+
+/// The settings of each worker's Reactor: httpclient's, with the head of
+/// an answer bounded by MAX_HEAD_BYTES.
+priv fn reactor() -> http.ClientReactorConfig {
+    looprail.httpclient.reactor_config().with_max_head_bytes(MAX_HEAD_BYTES)
+}
+
+/// Runs the pump until its link closes: it POSTs each line the link
+/// writes, writes back what the answers hold, and at the end sends the
+/// DELETE that ends the session, as go-sdk's Close does.
+pub fn HttpPump.run(p: HttpPump)
+    needs { std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    let opts = p.opts.clone()
+    let rfd = p.rfd
+    let wfd = p.wfd
+    if p.link_r >= 0 {
+        std.os.close_quiet(std.os.from_raw(p.link_r))
+    }
+    if p.link_w >= 0 {
+        std.os.close_quiet(std.os.from_raw(p.link_w))
+    }
+    let shared = std.sync.Mutex.new(Shared {})
+    let out = std.sync.Mutex.new(Out { fd: wfd })
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let acks: std.sync.Channel<bool> = std.sync.Channel.new(1)
+    scope {
+        let workers = Vec.new_linear()
+        for _i in 0..HTTP_MAX_REQUESTS {
+            workers.push_linear(fork {
+                provide { http.Client.Reactor(reactor()), looprail.httpclient.Guard } {
+                    work(opts, shared, out, jobs, acks)
+                }
+            })
+        }
+        provide { http.Client.Reactor(reactor()), looprail.httpclient.Guard } {
+            post_lines(opts, shared, out, jobs, acks, rfd)
+        }
+        std.sync.Channel.close(jobs)
+        for w in move workers {
+            std.tasks.Task.cancel(move w)
+        }
+    }
+    close_out(out, LinkEnd { why: "EOF" })
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move acks)
+    let _ = std.sync.Mutex.into_inner(move out)
+    let _ = std.sync.Mutex.into_inner(move shared)
+}
+
+/// The protocol version a request's _meta carries, as go-sdk's
+/// protocolVersionFromMessage reads it, or "".
+priv fn meta_version(params: Option<str>) -> str {
+    let .Some(raw) = params else { return "" }
+    let got = try std.json.Value.parse(raw)
+    let .Some(v) = got.ok() else { return "" }
+    let .Some(meta) = v.get_view("_meta") else { return "" }
+    let .Some(pv) = meta.get_view(META_PROTOCOL_VERSION) else { return "" }
+    if pv is .Str { value } { value.clone() } else { "" }
+}
+
+/// The Mcp-Name of a request of method, as go-sdk's extractName: the tool
+/// or prompt name, or the resource's URI, "" when params has none or null.
+/// None goes when go-sdk's decode of params fails: no params, params that
+/// are no object, or a name that is no string.
+priv fn request_name(method: str, params: Option<str>) -> Option<str> {
+    let key = if method == "tools/call" || method == "prompts/get" { "name" } else if method == "resources/read" { "uri" } else { return .None }
+    let .Some(raw) = params else { return .None }
+    let got = try std.json.Value.parse(raw)
+    let .Some(v) = got.ok() else { return .None }
+    if !(v is .Object { .. }) {
+        return .None
+    }
+    match v.get_view(key) {
+        .None => .Some(""),
+        .Some(m) => if m is .Str { value } { .Some(value.clone()) } else if m is .Null { .Some("") } else { .None },
+    }
+}
+
+/// Reads the link's lines from rfd until it closes, and hands each to a
+/// worker, then sends the DELETE.
+priv fn post_lines(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, jobs: std.sync.Channel<Job>, acks: std.sync.Channel<bool>, rfd: i32)
+    needs { http.Client, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let t = looprail.agent.rpc.Transport.pipe(rfd, -1)
+    let listening = false
+    loop {
+        let got = t.recv(std.u64.MAX)
+        let line = match got {
+            .Line { line } => line,
+            .Closed => break,
+            .Timeout => continue,
+            .Cancelled => continue,
+        }
+        if line.starts_with("#version ") {
+            let v: str = line[9..].clone()
+            shared.with { mut s => s.version = v.clone() }
+            if opts.standalone_sse && !listening && !v.is_empty() && v < VERSION_2026_07_28 {
+                listening = true
+                if take_worker(shared) {
+                    let _ = std.sync.Channel.send(jobs, Job.Listen).is_ok()
+                }
+            }
+            continue
+        }
+        if !(shared.with { s => s.failed.is_empty() }) {
+            continue
+        }
+        let .Some(job) = job_of(shared, line) else { continue }
+        dispatch(shared, out, jobs, acks, move job)
+    }
+    t.close()
+    delete_session(opts, shared)
+}
+
+/// Takes an idle worker for a job, and says whether one was.
+priv fn take_worker(shared: std.sync.Mutex<Shared>) -> bool {
+    shared.with { mut s =>
+        if s.idle == 0 {
+            false
+        } else {
+            s.idle -= 1
+            true
+        }
+    }
+}
+
+/// The job of a line the link wrote, .None for one that is no message.
+priv fn job_of(shared: std.sync.Mutex<Shared>, line: str) -> Option<Job> {
+    let msg = looprail.agent.rpc.read_message(line)?
+    let negotiated = shared.with { s => s.version.clone() }
+    match msg {
+        .Request { request } => {
+            let call = request.id != jsonrpc.Id.Null
+            let v = meta_version(request.params)
+            .Some(Job.Post {
+                line: line.clone(),
+                method: request.method.clone(),
+                id: if call { .Some(request.id.clone()) } else { .None },
+                summary: "sending ${quoted(request.method)}",
+                version: if v.is_empty() { negotiated } else { v },
+                name: request_name(request.method, request.params),
+                ack: !call || negotiated.is_empty(),
+            })
+        },
+        .Notification { notification } => .Some(Job.Post {
+            line: line.clone(),
+            method: notification.method.clone(),
+            id: .None,
+            summary: "sending ${quoted(notification.method)}",
+            version: negotiated,
+            name: .None,
+            ack: true,
+            cancels: cancelled_call(notification.method, notification.params),
+        }),
+        .Response { response } => .Some(Job.Post {
+            line: line.clone(),
+            method: "",
+            id: .None,
+            summary: "sending jsonrpc response #${looprail.agent.rpc.id_text(response.id)}",
+            version: negotiated,
+            name: .None,
+            ack: true,
+        }),
+    }
+}
+
+/// The id, as text, of the call a notifications/cancelled with params
+/// cancels, "" for another method or no id.
+priv fn cancelled_call(method: str, params: Option<str>) -> str {
+    if method != "notifications/cancelled" {
+        return ""
+    }
+    let .Some(raw) = params else { return "" }
+    let got = try std.json.Value.parse(raw)
+    let .Some(v) = got.ok() else { return "" }
+    let .Some(rid) = v.get_view("requestId") else { return "" }
+    match looprail.agent.rpc.id_of(rid.encode()) {
+        .Some(id) => looprail.agent.rpc.id_text(id),
+        .None => "",
+    }
+}
+
+/// Keeps line, a cancel of the call whose id is call, for that call's
+/// worker to send once its head is in, and says whether it waits so.
+priv fn hold_cancel(shared: std.sync.Mutex<Shared>, call: str, line: str) -> bool {
+    shared.with { mut s =>
+        let held = false
+        for i in 0..s.heads.len() {
+            if s.heads[i].0 == call {
+                s.heads[i].1 = line.clone()
+                held = true
+            }
+        }
+        held
+    }
+}
+
+/// Notes that the head of call is in, and gives the cancel that waited
+/// for it, or "".
+priv fn head_in(shared: std.sync.Mutex<Shared>, call: jsonrpc.Id) -> str {
+    let key = looprail.agent.rpc.id_text(call)
+    shared.with { mut s =>
+        let line = ""
+        let kept: Vec<(str, str)> = []
+        for h in s.heads {
+            if h.0 == key {
+                line = h.1.clone()
+            } else {
+                kept.push(h.clone())
+            }
+        }
+        s.heads = kept
+        line
+    }
+}
+
+/// Hands job to an idle worker, and waits for its answer's head when it
+/// asks. With none idle, a call fails at once and anything else is dropped.
+/// A cancel of a call whose head is not in yet waits for that call's
+/// worker, which sends it after the head.
+priv fn dispatch(shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, jobs: std.sync.Channel<Job>, acks: std.sync.Channel<bool>, move job: Job)
+    needs { std.os.Libc, std.sys.Process } {
+    let ack = false
+    let refused: Option<(jsonrpc.Id, str)> = .None
+    let call = ""
+    if job is Job.Post { line, id, summary, ack: wait, cancels, .. } {
+        if !cancels.is_empty() && hold_cancel(shared, cancels, line) {
+            return
+        }
+        ack = wait
+        if id is .Some(i) {
+            refused = .Some((i.clone(), "$summary: $REJECTED: more than $HTTP_MAX_REQUESTS requests open"))
+            call = looprail.agent.rpc.id_text(i)
+        }
+    }
+    if !take_worker(shared) {
+        if refused is .Some((id, why)) {
+            let _ = emit(out, looprail.agent.rpc.error_line(id, jsonrpc.RpcError.new(CODE_REJECTED, why)))
+        }
+        return
+    }
+    if !call.is_empty() {
+        shared.with { mut s => s.heads.push((call.clone(), "")) }
+    }
+    let sent = std.sync.Channel.send(jobs, move job)
+    if sent.is_ok() && ack {
+        let _ = (try std.sync.Channel.recv(acks)).is_ok()
+    }
+}
+
+/// Sends the DELETE that ends the session, as go-sdk's Close: unless no
+/// session began or the server lost it already.
+priv fn delete_session(opts: HttpOptions, shared: std.sync.Mutex<Shared>) needs { http.Client } {
+    let (sid, missing, version) = shared.with { s => (s.session_id.clone(), s.missing, s.version.clone()) }
+    if sid.is_empty() || missing {
+        return
+    }
+    let headers: Vec<(str, str)> = []
+    if !version.is_empty() {
+        headers.push((HEADER_PROTOCOL_VERSION, version))
+    }
+    headers.push((HEADER_SESSION_ID, sid))
+    let got = try open(http.Method.Delete, opts, headers, "", http.ClientTimeout { connect_ms: DELETE_TIMEOUT_MS, headers_ms: DELETE_TIMEOUT_MS, total_ms: DELETE_TIMEOUT_MS, idle_ms: DELETE_TIMEOUT_MS })
+    // go-sdk's Close reports a failure, which no caller of looprail's reads.
+    match move got {
+        .Ok(r) => http.OpenedResponse.close_quiet(move r),
+        .Err(_) => (),
+    }
+}
+
+/// The timeouts of a request whose answer may stream for as long as the
+/// session lasts: go-sdk's client sets none, so only the connect is bound.
+priv fn streaming() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 0, idle_ms: 0 }
+}
+
+/// A request of method to opts.url with headers, then opts.headers in
+/// place of any of the same name, and body, "" for none. A header that
+/// pkg/http refuses, as one whose value holds a line break, fails it
+/// before it is sent, as Go's net/http fails it, naming the header and
+/// not its value.
+priv fn request(method: http.Method, opts: HttpOptions, headers: Vec<(str, str)>, body: str, timeout: http.ClientTimeout) -> http.ClientRequest fails { http.ClientError } {
+    let all = headers.clone()
+    for kv in opts.headers {
+        all.push(kv.clone())
+    }
+    let h = http.ClientHeaders.new()
+    for (k, v) in all {
+        let set = try h.set(k, v)
+        if set is .Err(err) {
+            fail http.ClientError.Request { method, url: opts.url.clone(), kind: http.RequestError.InvalidHeader { err } }
+        }
+    }
+    let req = http.ClientRequest.new(method, opts.url)
+    req.headers = h
+    req.timeout = timeout
+    req.max_response_bytes = MAX_JSON_ANSWER
+    if !body.is_empty() {
+        req.body = http.ClientBody.Bytes { data: std.bytes.of_str(body) }
+    }
+    req
+}
+
+/// Opens the request that request makes.
+priv fn open(method: http.Method, opts: HttpOptions, headers: Vec<(str, str)>, body: str, timeout: http.ClientTimeout) -> http.OpenedResponse needs { http.Client } fails { http.ClientError } {
+    http.Client.open(request(method, opts, headers, body, timeout)?)?
+}
+
+/// A worker: takes jobs until the pump closes the channel.
+priv fn work(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, jobs: std.sync.Channel<Job>, acks: std.sync.Channel<bool>)
+    needs { http.Client, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    loop {
+        let got = try std.sync.Channel.recv(jobs)
+        let .Ok(job) = move got else { return }
+        match move job {
+            Job.Post { line, method, id, summary, version, name, ack, .. } => {
+                post(opts, shared, out, acks, line, method, id, summary, version, name, ack)
+            },
+            Job.Listen => listen(opts, shared, out),
+        }
+        shared.with { mut s => s.idle += 1 }
+    }
+}
+
+/// Says the head of an answer the pump waits for is handled.
+priv fn acked(acks: std.sync.Channel<bool>, ack: bool) {
+    if ack {
+        let _ = std.sync.Channel.send(acks, true).is_ok()
+    }
+}
+
+/// What the status of an answer says, as go-sdk's checkResponse reads it.
+priv enum Verdict {
+    Ok,
+    /// The call fails with this error, and the session goes on.
+    Rejected { error: jsonrpc.RpcError },
+    /// The session ends with why.
+    Ended { why: str, missing: bool },
+}
+
+/// Whether status is one go-sdk calls transient, which fails the call and
+/// keeps the session.
+priv fn transient(status: u16) -> bool {
+    status == 500 || status == 502 || status == 503 || status == 504 || status == 429
+}
+
+/// The verdict on an answer of status to the request summary, whose body
+/// a refusal is read from. lenient is go-sdk's for server/discover and
+/// subscriptions/listen, whose failures fail the call alone. A 401 or 403
+/// is kept as the session's sign-in.
+priv fn verdict(shared: std.sync.Mutex<Shared>, status: u16, headers: http.ClientHeaders, mut body: http.BodyHandle, summary: str, lenient: bool) -> Verdict needs { http.Client } {
+    let reason = http.reason(status)
+    if status == 401 || status == 403 {
+        let sign_in = SignIn { status, www_authenticate: headers.get("WWW-Authenticate") ?? "" }
+        shared.with { mut s => s.sign_in = .Some(sign_in.clone()) }
+        return end_or_reject("$summary: $reason", lenient)
+    }
+    if transient(status) {
+        return .Rejected { error: jsonrpc.RpcError.new(CODE_REJECTED, "$REJECTED: $summary: $reason") }
+    }
+    if status < 200 || status > 299 {
+        let text = read_upto(mut body, MAX_ERROR_BODY)
+        if (looprail.agent.rpc.read_message(text)) is .Some(.Response { response }) {
+            if response.outcome is .Error { error } {
+                return .Rejected { error: jsonrpc.RpcError { code: error.code, message: "$summary: ${error.message}: $REJECTED: $reason", data: error.data.clone() } }
+            }
+        }
+        let sid = session_of(shared)
+        if status == 404 && !sid.is_empty() {
+            return .Ended { why: "$summary: failed to connect: session not found", missing: true }
+        }
+        return end_or_reject("$summary: $reason", lenient)
+    }
+    .Ok
+}
+
+/// why as the session's end, or with lenient as the call's alone.
+priv fn end_or_reject(why: str, lenient: bool) -> Verdict {
+    if lenient {
+        return .Rejected { error: jsonrpc.RpcError.new(CODE_REJECTED, "$why: $REJECTED") }
+    }
+    .Ended { why: why.clone(), missing: false }
+}
+
+/// Up to max bytes of body, as text, the rest left unread.
+priv fn read_upto(mut body: http.BodyHandle, max: u64) -> str needs { http.Client } {
+    let b = std.bytes.Bytes.new()
+    loop {
+        if b.len() >= max {
+            break
+        }
+        let got = try http.Client.read_body(mut body, std.num.min(READ_BYTES, max - b.len()))
+        match move got {
+            .Ok(c) => {
+                b.push_bytes(c.data.view_of())
+                if c.done {
+                    break
+                }
+            },
+            .Err(_) => break,
+        }
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// Whether sid may be a session id: at most MAX_SESSION_ID bytes, each
+/// visible ASCII, as the spec asks.
+priv fn session_id_ok(sid: str) -> bool {
+    if sid.len() > MAX_SESSION_ID {
+        return false
+    }
+    for i in 0..sid.len() {
+        let b = sid.byte(i)
+        if b < 0x21 || b > 0x7e {
+            return false
+        }
+    }
+    true
+}
+
+/// Keeps the session id an answer set, as go-sdk's Write: the first one
+/// stays, and another ends the session. It gives why it ended, or "".
+priv fn keep_session(shared: std.sync.Mutex<Shared>, headers: http.ClientHeaders, summary: str) -> str {
+    let .Some(sid) = headers.get(HEADER_SESSION_ID) else { return "" }
+    if sid.is_empty() {
+        return ""
+    }
+    if !session_id_ok(sid) {
+        return "$summary: the server's session ID is not one: more than $MAX_SESSION_ID bytes, or not visible ASCII"
+    }
+    shared.with { mut s =>
+        if s.session_id.is_empty() {
+            s.session_id = sid.clone()
+            ""
+        } else if s.session_id != sid {
+            "mismatching session IDs"
+        } else {
+            ""
+        }
+    }
+}
+
+/// The error a call gets from the link, sent back as its answer.
+priv fn reject(out: std.sync.Mutex<Out>, id: Option<jsonrpc.Id>, error: jsonrpc.RpcError) needs { std.os.Libc, std.sys.Process } {
+    if id is .Some(i) {
+        let _ = emit(out, looprail.agent.rpc.error_line(i, error))
+    }
+}
+
+/// POSTs one message and handles its answer, as go-sdk's Write, then
+/// handleJSON or handleSSE.
+priv fn post(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, acks: std.sync.Channel<bool>,
+    line: str, method: str, id: Option<jsonrpc.Id>, summary: str, version: str, name: Option<str>, ack: bool)
+    needs { http.Client, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let sid = session_of(shared)
+    let headers = post_headers(version, sid)
+    if !version.is_empty() && version >= VERSION_2026_07_28 && !method.is_empty() {
+        headers.push(("Mcp-Method", method.clone()))
+        if name is .Some(n) {
+            headers.push(("Mcp-Name", n.clone()))
+        }
+    }
+    let timeout = streaming()
+    if ack {
+        timeout.headers_ms = ACK_HEAD_MS
+    }
+    let got = try open(http.Method.Post, opts, headers, line, timeout)
+    let cancel = match id {
+        .Some(i) => head_in(shared, i),
+        .None => "",
+    }
+    let opened = match move got {
+        .Ok(r) => r,
+        .Err(e) => {
+            acked(acks, ack)
+            reject(out, id, jsonrpc.RpcError.new(CODE_REJECTED, "$summary: $REJECTED: ${e.describe()}"))
+            return
+        },
+    }
+    let (status, rh, body) = http.OpenedResponse.into_parts(move opened)
+    if !cancel.is_empty() {
+        post(opts, shared, out, acks, cancel, "notifications/cancelled", .None, "sending \"notifications/cancelled\"", version, .None, false)
+    }
+    let lenient = method == "server/discover" || method == "subscriptions/listen"
+    match verdict(shared, status, rh, mut body, summary, lenient) {
+        .Ok => (),
+        .Rejected { error } => {
+            http.Client.close_body_quiet(move body)
+            acked(acks, ack)
+            reject(out, id, error)
+            return
+        },
+        .Ended { why, missing } => {
+            http.Client.close_body_quiet(move body)
+            end_then_ack(out, shared, acks, ack, why, missing)
+            return
+        },
+    }
+    let bad = keep_session(shared, rh, summary)
+    if !bad.is_empty() {
+        http.Client.close_body_quiet(move body)
+        end_then_ack(out, shared, acks, ack, bad, false)
+        return
+    }
+    let .Some(call) = id else {
+        // go-sdk logs an answer other than 202 or 204 to a notification or
+        // a response, and goes on.
+        http.Client.close_body_quiet(move body)
+        acked(acks, ack)
+        return
+    }
+    let ct = rh.get("Content-Type") ?? ""
+    let base = media_type(ct)
+    if base == "application/json" {
+        acked(acks, ack)
+        json_answer(shared, out, mut body, summary)
+        http.Client.close_body_quiet(move body)
+        return
+    }
+    if base == "text/event-stream" {
+        acked(acks, ack)
+        stream(opts, shared, out, move body, summary, .Some(call.clone()))
+        return
+    }
+    http.Client.close_body_quiet(move body)
+    end_then_ack(out, shared, acks, ack, "$summary: unsupported content type ${quoted(base)}", false)
+}
+
+/// text with each line break a space: JSON holds none but between tokens,
+/// so it reads the same on one line.
+priv fn one_line(text: str) -> str {
+    if !text.contains("\n") && !text.contains("\r") {
+        return text.clone()
+    }
+    text.replace("\r", " ").replace("\n", " ")
+}
+
+/// Reads a JSON answer and hands its message to the link, as go-sdk's
+/// handleJSON: one it cannot read ends the session.
+priv fn json_answer(shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, mut body: http.BodyHandle, summary: str) needs { http.Client, std.os.Libc, std.sys.Process } {
+    let b = std.bytes.Bytes.new()
+    loop {
+        let got = try http.Client.read_body(mut body, READ_BYTES)
+        match move got {
+            .Ok(c) => {
+                if b.len() + c.data.len() > MAX_JSON_ANSWER {
+                    end_session(out, shared, "$summary: failed to read body: more than $MAX_JSON_ANSWER bytes", false)
+                    return
+                }
+                b.push_bytes(c.data.view_of())
+                if c.done {
+                    break
+                }
+            },
+            .Err(e) => {
+                end_session(out, shared, "$summary: failed to read body: ${e.describe()}", false)
+                return
+            },
+        }
+    }
+    let line = one_line(std.text.from_utf8_lossy(b.view_of()))
+    if looprail.agent.rpc.read_message(line).is_none() {
+        end_session(out, shared, "$summary: failed to decode response: ${looprail.agent.rpc.refusal(line)}", false)
+        return
+    }
+    let _ = emit(out, line)
+}
+
+/// A stream's clock: the system's, or one that steps at each read.
+@derive(Copy)
+priv struct StreamClock {
+    clock: LinkClock
+    at: u64 = 0
+}
+
+/// The time of a read just done.
+priv fn StreamClock.tick(mut c: StreamClock) -> u64 needs { std.sys.Clock } {
+    match c.clock {
+        .Real => std.sys.Clock.now(),
+        .Steps { step_ns } => {
+            c.at += step_ns
+            c.at
+        },
+    }
+}
+
+/// Waits ms before a resume, on clock: a stepped clock waits not at all.
+priv fn pause(clock: LinkClock, ms: u64) needs { std.sys.Clock } {
+    if clock is .Real && ms > 0 {
+        std.sys.Clock.sleep(wait_of(ms))
+    }
+}
+
+/// The wait of ms, at most MAX_BACKOFF_MS: a server's retry field may ask
+/// for any delay.
+priv fn wait_of(ms: u64) -> std.time.Duration {
+    std.time.millis(std.num.min(ms, MAX_BACKOFF_MS).to_i64())
+}
+
+/// How one pass over a stream ended.
+priv enum Pass {
+    /// The call's answer came, or the session or the link ended.
+    Done,
+    /// The stream ended or broke first: its last event id and the delay
+    /// its retry field asked for.
+    Broke { last_id: str, retry_ms: Option<u64> },
+}
+
+/// Whether a stream may go on after a read of bytes at now: run is when
+/// the bytes since the last line break began to come, which a read with a
+/// break ends and the first read of bytes without one starts. It may go on
+/// unless a line has dripped for more than stall_ns.
+priv fn drips_on(mut run: Option<u64>, bytes: [u8], now: u64, stall_ns: u64) -> bool {
+    if has_break(bytes) {
+        run = .None
+        return true
+    }
+    if run is .Some(began) {
+        return now - began <= stall_ns
+    }
+    if !bytes.is_empty() {
+        run = .Some(now)
+    }
+    true
+}
+
+/// Whether bytes hold a line break.
+priv fn has_break(bytes: [u8]) -> bool {
+    std.bytes.find_byte2(bytes, 0, bytes.len(), '\r', '\n') < bytes.len()
+}
+
+/// Reads one SSE body, as go-sdk's processStream: each message event is
+/// handed to the link, and a call's stream ends with its answer.
+priv fn one_pass(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, mut body: http.BodyHandle, summary: str, call: Option<jsonrpc.Id>)
+    -> Pass needs { http.Client, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let parser = http.SseParser.new()
+    let clock = StreamClock { clock: opts.clock }
+    // When the bytes read since the last line break began to come: a
+    // pause between lines, as a slow tool's, never counts, only a line
+    // that drips.
+    let run: Option<u64> = .None
+    let last_id = ""
+    let retry_ms: Option<u64> = .None
+    loop {
+        let got = try http.Client.read_body(mut body, READ_BYTES)
+        let chunk = match move got {
+            .Ok(c) => c,
+            .Err(_) => return .Broke { last_id, retry_ms },
+        }
+        let now = clock.tick()
+        if !drips_on(mut run, chunk.data.view_of(), now, opts.stall_ns) {
+            return .Broke { last_id, retry_ms }
+        }
+        let at: u64 = 0
+        loop {
+            let step = try parser.step(chunk.data.view_of(), mut at)
+            let ev = match move step {
+                .Ok(.Some(e)) => e,
+                .Ok(.None) => break,
+                .Err(_) => {
+                    end_session(out, shared, "$summary: malformed event: an SSE line past ${http.SSE_LINE_MAX} bytes, data past ${http.SSE_DATA_MAX}, or text that is not UTF-8", false)
+                    return .Done
+                },
+            }
+            if !ev.id.is_empty() {
+                last_id = ev.id.clone()
+            }
+            if ev.retry is .Some(ms) {
+                retry_ms = .Some(ms)
+            }
+            if ev.data.is_empty() || ev.event != "message" {
+                continue
+            }
+            let line = one_line(ev.data)
+            let .Some(msg) = looprail.agent.rpc.read_message(line) else {
+                end_session(out, shared, "$summary: failed to decode event: ${looprail.agent.rpc.refusal(line)}", false)
+                return .Done
+            }
+            if !emit(out, line) {
+                return .Done
+            }
+            if call is .Some(want) && msg is .Response { response } && response.id == want {
+                return .Done
+            }
+        }
+        if chunk.done {
+            return .Broke { last_id, retry_ms }
+        }
+    }
+}
+
+/// The longest delay before a resume: go-sdk's, 30 seconds.
+priv const MAX_BACKOFF_MS: u64 = 30_000
+
+/// go-sdk's delay before attempt of a resume: the first delay, half again
+/// at each attempt after, at most MAX_BACKOFF_MS.
+priv fn backoff_ms(first_ms: u64, attempt: u64) -> u64 {
+    if attempt == 0 {
+        return 0
+    }
+    let d = first_ms
+    for _i in 1..attempt {
+        d = d + d / 2
+        if d >= MAX_BACKOFF_MS {
+            return MAX_BACKOFF_MS
+        }
+    }
+    std.num.min(d, MAX_BACKOFF_MS)
+}
+
+/// What a GET of the stream gave: its answer, or why none came.
+priv enum Got {
+    Answer { status: u16, headers: http.ClientHeaders, body: http.BodyHandle },
+    Failed { why: str },
+}
+
+/// Opens the stream with a GET, as go-sdk's connectSSE: with last_id for a
+/// resume, after a delay unless initial, trying max_retries times.
+priv fn connect_sse(opts: HttpOptions, shared: std.sync.Mutex<Shared>, last_id: str, retry_ms: Option<u64>, initial: bool)
+    -> Got needs { http.Client, std.sys.Clock } {
+    let attempt: u64 = if initial { 0 } else { 1 }
+    let delay = backoff_ms(opts.reconnect_delay_ms, attempt)
+    if retry_ms is .Some(ms) && ms > 0 {
+        delay = ms
+    }
+    let last_err = ""
+    while attempt <= opts.max_retries {
+        pause(opts.clock, delay)
+        let (sid, version) = shared.with { s => (s.session_id.clone(), s.version.clone()) }
+        let headers: Vec<(str, str)> = []
+        if !version.is_empty() {
+            headers.push((HEADER_PROTOCOL_VERSION, version))
+        }
+        if !sid.is_empty() {
+            headers.push((HEADER_SESSION_ID, sid))
+        }
+        if !last_id.is_empty() {
+            headers.push((HEADER_LAST_EVENT_ID, last_id.clone()))
+        }
+        headers.push(("Accept", "text/event-stream"))
+        let got = try open(http.Method.Get, opts, headers, "", streaming())
+        match move got {
+            .Ok(r) => {
+                let (status, h, body) = http.OpenedResponse.into_parts(move r)
+                return .Answer { status, headers: h, body }
+            },
+            .Err(e) => {
+                last_err = e.describe()
+                delay = backoff_ms(opts.reconnect_delay_ms, attempt + 1)
+            },
+        }
+        attempt += 1
+    }
+    if !last_err.is_empty() {
+        return .Failed { why: "connection failed after ${opts.max_retries} attempts: $last_err" }
+    }
+    .Failed { why: "connection aborted after ${opts.max_retries} attempts" }
+}
+
+/// Reads an SSE body to its end and resumes it as go-sdk's handleSSE does:
+/// for a call, until its answer; a stream that breaks with an event id is
+/// resumed after it, max_retries times with no progress at most.
+priv fn stream(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>, move first: http.BodyHandle, summary: str, call: Option<jsonrpc.Id>)
+    needs { http.Client, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let body = move first
+    let prev = ""
+    let no_progress: u64 = 0
+    loop {
+        let pass = one_pass(opts, shared, out, mut body, summary, call)
+        http.Client.close_body_quiet(move body)
+        let (last_id, retry_ms) = match pass {
+            .Done => return,
+            .Broke { last_id, retry_ms } => (last_id.clone(), retry_ms),
+        }
+        if last_id.is_empty() && call.is_some() {
+            if call is .Some(want) {
+                let _ = emit(out, looprail.agent.rpc.error_line(want, jsonrpc.RpcError.internal_error("request terminated without response")))
+            }
+            return
+        }
+        if !last_id.is_empty() && last_id != prev {
+            no_progress = 0
+            prev = last_id.clone()
+        } else {
+            no_progress += 1
+            if no_progress > opts.max_retries {
+                end_session(out, shared, "$summary: exceeded ${opts.max_retries} retries without progress", false)
+                return
+            }
+        }
+        let got = connect_sse(opts, shared, last_id, retry_ms, false)
+        match move got {
+            .Failed { why } => {
+                end_session(out, shared, "$summary: failed to reconnect: $why", false)
+                return
+            },
+            .Answer { status, headers, body: next } => {
+                let again = move next
+                match verdict(shared, status, headers, mut again, summary, false) {
+                    .Ok => body = move again,
+                    .Rejected { error } => {
+                        http.Client.close_body_quiet(move again)
+                        end_session(out, shared, error.message, false)
+                        return
+                    },
+                    .Ended { why, missing } => {
+                        http.Client.close_body_quiet(move again)
+                        end_session(out, shared, why, missing)
+                        return
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// Opens and reads the standalone GET stream, as go-sdk's
+/// connectStandaloneSSE: a server that offers none answers 405, or
+/// another 4xx or type, and the session goes on without it.
+priv fn listen(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.sync.Mutex<Out>)
+    needs { http.Client, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let summary = "standalone SSE stream"
+    let got = connect_sse(opts, shared, "", .None, true)
+    match move got {
+        .Failed { why } => end_session(out, shared, "standalone SSE request failed: $why", false),
+        .Answer { status, headers, body } => {
+            let b = move body
+            let base = media_type(headers.get("Content-Type") ?? "")
+            if status == 405 || base != "text/event-stream" || (status >= 400 && status < 500) {
+                http.Client.close_body_quiet(move b)
+                return
+            }
+            match verdict(shared, status, headers, mut b, summary, false) {
+                .Ok => stream(opts, shared, out, move b, summary, .None),
+                .Rejected { error } => {
+                    http.Client.close_body_quiet(move b)
+                    end_session(out, shared, error.message, false)
+                },
+                .Ended { why, missing } => {
+                    http.Client.close_body_quiet(move b)
+                    end_session(out, shared, why, missing)
+                },
+            }
+        },
+    }
+}

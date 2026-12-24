@@ -1,0 +1,1165 @@
+namespace looprail.front.progress
+
+// The states of a step, an item or a frame. FAILED is only a failure that
+// asks a person what to do; a step that failed and asks nothing is SENT
+// when a gate's rejection sends the run back, and STOPPED otherwise.
+
+/// A step, an item or a frame that has not started.
+pub const PENDING: str = looprail.spec.PENDING
+/// One at work.
+pub const RUNNING: str = looprail.spec.RUNNING
+/// One a person is asked about.
+pub const ASKING: str = "asking"
+/// A failure that asks a person what to do.
+pub const FAILED: str = looprail.spec.FAILED
+/// A failure a gate's rejection sent the run back from.
+pub const SENT: str = "sent"
+/// A failure that asks nothing and sends nothing back.
+pub const STOPPED: str = "stopped"
+/// One that passed.
+pub const PASSED: str = looprail.spec.PASSED
+/// One that was skipped.
+pub const SKIPPED: str = looprail.spec.SKIPPED
+/// A step that passed in a round a gate sent back: it will run again.
+pub const AGAIN: str = "again"
+/// An item of a for_each step whose event has not come: no event says an
+/// item started, so it is not finished, not running.
+pub const OPEN: str = "open"
+/// A wait step, an item of one, or a frame whose running steps all wait so:
+/// running, but waiting on its condition rather than at work (LRP-0041).
+pub const WAITING: str = "waiting"
+
+/// Where a node's step is in the run: in its steps, or in its earlier ones,
+/// at an index. Go's Node holds a pointer to it.
+@derive(Copy, std.Eq)
+pub enum StepRef {
+    /// run.steps[i].
+    Steps { i: u64 },
+    /// run.earlier[i].
+    Earlier { i: u64 },
+}
+
+/// One run of a looprail file: the run itself, an item of a looprail step,
+/// or a looprail step that runs once. Its steps are the design's under key.
+pub struct Frame {
+    /// The design's name of the looprail step it runs, empty for the run
+    /// itself.
+    pub key: str
+    /// What its steps' event names start with, as outer[1]/inner[0].
+    pub prefix: str
+    /// The same with each looprail step's loop, as outer@1[1]/inner@2[0],
+    /// which names it.
+    pub r#loop: str
+    /// Its steps, as indices into the tree's nodes.
+    pub nodes: Vec<u64> = []
+    /// Says the frame is a looprail step's that has not run, drawn from the
+    /// design alone: its steps have no loop path of their own yet.
+    pub design: bool = false
+}
+
+/// One step of a frame.
+pub struct Node {
+    /// The step of the design.
+    pub d: looprail.protocol.events.DesignStep
+    /// The step's own name.
+    pub name: str
+    /// Its name in the events.
+    pub key: str
+    /// Its loop path, which names it.
+    pub r#loop: str
+    /// Where its step is in the run, None when no event named it.
+    pub s: Option<StepRef> = .None
+    /// Its state.
+    pub st: str = ""
+    /// The open question of the step, or of the first item of it that asks,
+    /// as an index into the run's requests.
+    pub q: Option<u64> = .None
+    /// The open wait of the step, or of the first item of it that waits on
+    /// its condition, as an index into the run's waits.
+    pub w: Option<u64> = .None
+    /// Counts the times the gate sent the run back, at least that many when
+    /// more.
+    pub rej: i64 = 0
+    /// Says rej is at least the count.
+    pub more: bool = false
+    /// The gate's max_loops when the caller knows it.
+    pub max: i64 = 0
+    /// A for_each step's items, once their list or an item's event is known,
+    /// as indices into the tree's items.
+    pub items: Vec<u64> = []
+    /// Says the list is not known yet, set by src.
+    pub hatch: bool = false
+    /// The step that sets the list.
+    pub src: str = ""
+    /// The run of a looprail step that runs once, or of the one item of a
+    /// for_each looprail step, which is drawn as a plain step.
+    pub frame: Option<u64> = .None
+}
+
+/// One item of a for_each step.
+pub struct Item {
+    /// The node of its for_each step.
+    pub node: u64
+    /// Its index, from 0.
+    pub index: i64
+    /// Its short label, or item i.
+    pub label: str = ""
+    /// Its whole name, as item 3 of 6 · eu-west/b.
+    pub name: str = ""
+    /// Its value as JSON, empty when not known yet or cut.
+    pub raw: str = ""
+    /// Says its event holds its value cut short and the list is not known.
+    pub cut: bool = false
+    /// Its state.
+    pub st: str = ""
+    /// Says its step holds an item of its index: item_of gives it.
+    pub it: bool = false
+    /// Its open question, as an index into the run's requests.
+    pub q: Option<u64> = .None
+    /// Its open wait, as an index into the run's waits.
+    pub w: Option<u64> = .None
+    /// The item's run, for a looprail step's item.
+    pub frame: Option<u64> = .None
+    /// Its loop path, which names it.
+    pub r#loop: str = ""
+}
+
+/// One step of the way from the run to a step: a looprail step, with the
+/// item it goes into when it runs per item.
+@derive(Copy, std.Eq)
+pub struct Link {
+    /// The node of the looprail step.
+    pub node: u64
+    /// The item it goes into, or None.
+    pub item: Option<u64> = .None
+}
+
+/// A step that runs no looprail, with the way to it.
+pub struct Leaf {
+    /// Its node.
+    pub node: u64
+    /// The way down to it.
+    pub chain: Vec<Link> = []
+}
+
+/// The frames of a run from its design and its model. new_tree builds the
+/// frame of the run itself and every frame under it, which root names, and
+/// fills leaves: the steps that run no looprail, each with its way down.
+/// Go's frames, nodes and items point at each other, and hold pointers into
+/// the run; here the tree holds each kind in a list and they name each other
+/// by index, and the run's steps, requests and waits by where they are in
+/// it. What reads the run takes it, which is the run the tree was built
+/// from: Go's Tree holds it.
+pub struct Tree {
+    /// Every frame.
+    pub frames: Vec<Frame> = []
+    /// Every step of every frame.
+    pub nodes: Vec<Node> = []
+    /// Every item of every for_each step.
+    pub items: Vec<Item> = []
+    /// The steps that run no looprail, each with its way down, in the order
+    /// Go's walk finds them.
+    pub leaves: Vec<Leaf> = []
+    /// The frame of the run itself.
+    pub root: u64 = 0
+    /// The design's steps under each looprail step's design name, empty for
+    /// the run itself, as indices into the design's steps.
+    kids: Lists = Lists {}
+    /// Where each step is, by its name in the events.
+    refs: Map<str, StepRef> = Map.new<str, StepRef>()
+    /// The open questions of each step, by its name, as indices into the
+    /// run's requests in their order.
+    questions: Lists = Lists {}
+    /// The open waits of each step, by its name, as indices into the run's
+    /// waits in their order.
+    waits: Lists = Lists {}
+}
+
+/// The tree of run, each gate with the max_loops its design step carries,
+/// its frames built, as Go's NewTree and Root build them. The index of each
+/// lookup it makes costs time linear in the run's steps, requests and waits.
+pub fn new_tree(run: looprail.front.model.Run) -> Tree {
+    let t = Tree {}
+    if run.design is .Some(d) {
+        if d.steps is .Some(steps) {
+            for i in 0..steps.len() {
+                let (parent, _) = split_last(steps[i].step)
+                t.kids.add(parent, i)
+            }
+        }
+    }
+    // As Run.step finds a step: by its name in steps, else in earlier.
+    for i in 0..run.earlier.len() {
+        t.refs.insert(run.earlier[i].name.clone(), .Earlier { i })
+    }
+    for i in 0..run.steps.len() {
+        t.refs.insert(run.steps[i].name.clone(), .Steps { i })
+    }
+    for i in 0..run.requests.len() {
+        if run.requests[i].kind == looprail.front.model.KIND_QUESTION {
+            t.questions.add(run.requests[i].step, i)
+        }
+    }
+    for i in 0..run.waits.len() {
+        t.waits.add(run.waits[i].step, i)
+    }
+    t.root = t.frame(run, "", "", "")
+    t.walk(t.root)
+    t
+}
+
+/// Lists of indices by a name, each added to in constant time.
+struct Lists {
+    /// Where each name's list is.
+    slots: Map<str, u64> = Map.new<str, u64>()
+    /// The lists, the first empty, for a name with none.
+    lists: Vec<Vec<u64>> = [[]]
+}
+
+/// Adds i to the list of key.
+fn Lists.add(mut l: Lists, key: str, i: u64) {
+    if l.slots.lookup(key) is .Some(at) {
+        l.lists[at].push(i)
+        return
+    }
+    l.slots.insert(key.clone(), l.lists.len())
+    l.lists.push([i])
+}
+
+/// The list of key, empty for none.
+fn Lists.of(l: Lists, key: str) -> [u64] from { l } {
+    if l.slots.lookup(key) is .Some(at) {
+        return l.lists[at].view_of()
+    }
+    l.lists[0].view_of()
+}
+
+/// The looprail step a design step's name is in, and its own name: what
+/// comes before its last /, "" for none, and what comes after.
+pub fn split_last(key: str) -> (str, str) {
+    let found = try key.rfind("/")
+    match found {
+        .Ok(i) => (key[..i].clone(), key[i + 1..].clone()),
+        .Err(_) => ("", key.clone()),
+    }
+}
+
+/// name under prefix, as prefix/name, or name alone for no prefix.
+fn join(prefix: str, name: str) -> str {
+    if prefix == "" {
+        return name.clone()
+    }
+    "$prefix/$name"
+}
+
+/// The step at r in run, None for none.
+fn step_at(run: looprail.front.model.Run, r: Option<StepRef>) -> Option<view looprail.front.model.Step> from { run } {
+    let .Some(at) = r else { return .None }
+    match at {
+        .Steps { i } => run.steps.get_view(i),
+        .Earlier { i } => run.earlier.get_view(i),
+    }
+}
+
+/// The step of n, None when no event named it.
+pub fn Tree.step(t: Tree, run: looprail.front.model.Run, n: Node) -> Option<view looprail.front.model.Step> from { run } {
+    step_at(run, n.s)
+}
+
+/// The step's own item of it, None when no event named it.
+pub fn Tree.item_of(t: Tree, run: looprail.front.model.Run, it: Item) -> Option<view looprail.front.model.Item> from { run } {
+    if !it.it {
+        return .None
+    }
+    let .Some(s) = step_at(run, t.nodes[it.node].s) else { return .None }
+    s.item(it.index)
+}
+
+/// The open question q names, as Node.q and Item.q hold it; None when run,
+/// changed since the tree was built from it, holds no request there.
+pub fn Tree.request(t: Tree, run: looprail.front.model.Run, q: u64) -> Option<view looprail.front.model.Request> from { run } {
+    run.requests.get_view(q)
+}
+
+/// The open wait w names, as Node.w and Item.w hold it; None when run,
+/// changed since the tree was built from it, holds no wait there.
+pub fn Tree.wait(t: Tree, run: looprail.front.model.Run, w: u64) -> Option<view looprail.front.model.Wait> from { run } {
+    run.waits.get_view(w)
+}
+
+/// The frame of the looprail step whose design name is key as it will run,
+/// under the event prefix prefix and the loop path r#loop, drawn from the
+/// design alone: it is for a looprail step that has not run. It is added to
+/// the tree, and its index returned.
+pub fn Tree.design_frame(mut t: Tree, run: looprail.front.model.Run, key: str, prefix: str, r#loop: str) -> u64 {
+    let f = t.frame(run, key, prefix, r#loop)
+    t.frames[f].design = true
+    f
+}
+
+/// Builds the frame key under prefix and r#loop, and every frame under it,
+/// and works out the state of each: Go's frame and fill recurse, which the
+/// design's depth would overflow, so this builds the frames from the top
+/// with a stack of its own, then settles them from the bottom, each frame
+/// after the frames under it, which come after it in the list.
+priv fn Tree.frame(mut t: Tree, run: looprail.front.model.Run, key: str, prefix: str, r#loop: str) -> u64 {
+    let first = t.frames.len()
+    t.frames.push(Frame { key: key.clone(), prefix: prefix.clone(), r#loop: r#loop.clone() })
+    let stack: Vec<u64> = [first]
+    while !stack.is_empty() {
+        let f = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        t.populate(run, f, mut stack)
+    }
+    let i = t.frames.len()
+    while i > first {
+        i -= 1
+        t.settle(run, i)
+    }
+    first
+}
+
+/// A new frame, with no steps yet, put on the stack to be populated.
+priv fn Tree.new_frame(mut t: Tree, key: str, prefix: str, r#loop: str, mut stack: Vec<u64>) -> u64 {
+    let f = t.frames.len()
+    t.frames.push(Frame { key: key.clone(), prefix: prefix.clone(), r#loop: r#loop.clone() })
+    stack.push(f)
+    f
+}
+
+/// Makes the steps of the frame f, and their items and frames.
+priv fn Tree.populate(mut t: Tree, run: looprail.front.model.Run, f: u64, mut stack: Vec<u64>) {
+    let kids = t.kids.of(t.frames[f].key).to_vec()
+    let ids: Vec<u64> = []
+    for di in kids {
+        let d = design_step(run, di)
+        let (_, name) = split_last(d.step)
+        let key = join(t.frames[f].prefix, name)
+        let s: Option<StepRef> = t.refs.lookup(key)
+        let r#loop = join(t.frames[f].r#loop, name)
+        if step_at(run, s) is .Some(st) {
+            if st.loop_path != "" {
+                r#loop = st.loop_path.clone()
+            }
+        }
+        let max = d.max_loops ?? 0
+        ids.push(t.nodes.len())
+        t.nodes.push(Node { d, name, key, r#loop, s, max })
+    }
+    t.frames[f].nodes = ids.clone()
+    for n in ids {
+        t.fill(run, f, n, mut stack)
+    }
+}
+
+/// The design's step at i.
+priv fn design_step(run: looprail.front.model.Run, i: u64) -> looprail.protocol.events.DesignStep {
+    if run.design is .Some(d) {
+        if d.steps is .Some(steps) {
+            if steps.get_view(i) is .Some(step) {
+                return step.to_owned()
+            }
+        }
+    }
+    looprail.protocol.events.DesignStep {}
+}
+
+/// Works out what the step n of the frame f holds: how often a gate sent
+/// the run back, its items and the frames under it. Their states wait for
+/// settle.
+priv fn Tree.fill(mut t: Tree, run: looprail.front.model.Run, f: u64, n: u64, mut stack: Vec<u64>) {
+    let s = t.nodes[n].s
+    let rail = t.nodes[n].d.kind == looprail.spec.KIND_LOOPRAIL
+    let loops: i64 = 1
+    let inner = ""
+    let backs: Option<(i64, bool)> = .None
+    if step_at(run, s) is .Some(st) {
+        if gate(t.nodes[n].d.kind, st) {
+            let (rej, more) = st.backs()
+            let one: i64 = if st.status == looprail.front.model.FAILED && sent_back(t.nodes[n].d, st.outcome) { 1 } else { 0 }
+            backs = .Some((rej + one, more))
+        }
+        if st.loops > 1 {
+            loops = st.loops
+        }
+        if st.loop_path != "" {
+            inner = "${st.loop_path}@$loops"
+        }
+    }
+    if backs is .Some(b) {
+        t.nodes[n].rej = b.0
+        t.nodes[n].more = b.1
+    }
+    if inner == "" {
+        inner = "${join(t.frames[f].r#loop, t.nodes[n].name)}@$loops"
+    }
+    if t.nodes[n].d.for_each == "" {
+        if rail && s.is_some() {
+            let step = t.nodes[n].d.step.clone()
+            let key = t.nodes[n].key.clone()
+            t.nodes[n].frame = .Some(t.new_frame(step, key, inner, mut stack))
+        }
+        return
+    }
+    let (list, known, src) = run.list(t.nodes[n].d, t.frames[f].prefix)
+    let count = list.len().to_i64()
+    if !known {
+        if step_at(run, s) is .Some(st) {
+            for it in st.items {
+                count = std.num.max(count, it.index + 1)
+            }
+        }
+    }
+    t.nodes[n].hatch = !known && count == 0
+    t.nodes[n].src = src
+    let of: i64 = if known { count } else { 0 }
+    let ids: Vec<u64> = []
+    for i in 0..std.num.max(count, 0) {
+        let it = Item { node: n, index: i, r#loop: "$inner[$i]" }
+        let title = ""
+        let mi: Option<looprail.front.model.Item> = .None
+        if step_at(run, s) is .Some(st) {
+            if st.item(i) is .Some(x) {
+                it.it = true
+                title = x.title.clone()
+                mi = .Some(x.to_owned())
+            }
+        }
+        let (raw, cut) = looprail.front.model.item_value(list, i, mi)
+        it.label = looprail.front.model.label(raw, i + 1)
+        it.name = looprail.front.model.name(raw, i + 1, of)
+        it.raw = raw
+        it.cut = cut
+        if title != "" {
+            it.label = title.clone()
+            it.name = "${looprail.front.model.name("", i + 1, of)} · $title"
+        }
+        if rail && s.is_some() {
+            let step = t.nodes[n].d.step.clone()
+            let prefix = "${t.nodes[n].key}[$i]"
+            it.frame = .Some(t.new_frame(step, prefix, it.r#loop, mut stack))
+        }
+        ids.push(t.items.len())
+        t.items.push(it)
+    }
+    if rail && ids.len() == 1 {
+        t.nodes[n].frame = t.items[ids[0]].frame
+    }
+    t.nodes[n].items = ids
+}
+
+/// Whether the failed run of the step of d, whose outcome is outcome, sent
+/// its run back: its gate rejected it, or its on_fail takes the failure, as
+/// looprail.spec.takes_on_fail says. An error of a script-gate asks a person
+/// instead, so it shows as stopped.
+priv fn sent_back(d: looprail.protocol.events.DesignStep, outcome: str) -> bool {
+    outcome == looprail.front.model.OUTCOME_REJECTED || d.on_fail != "" && looprail.spec.takes_on_fail(d.kind, outcome)
+}
+
+/// Works out the state of each step of the frame f and of its items, whose
+/// frames are settled, then marks the steps a send-back will run again.
+priv fn Tree.settle(mut t: Tree, run: looprail.front.model.Run, f: u64) {
+    let ids = t.frames[f].nodes.clone()
+    for n in ids {
+        if t.nodes[n].d.for_each == "" {
+            let under = t.nodes[n].frame
+            t.nodes[n].st = t.own(run, n, under)
+            continue
+        }
+        let items = t.nodes[n].items.clone()
+        for it in items {
+            t.items[it].st = t.item_state(run, n, it)
+        }
+        t.nodes[n].st = t.own(run, n, .None)
+    }
+    t.again(run, f)
+}
+
+/// The open question of the step named key, or of its item when item is not
+/// None.
+priv fn Tree.question(t: Tree, run: looprail.front.model.Run, key: str, item: Option<i64>) -> Option<u64> {
+    let qs = t.questions.of(key)
+    for i in 0..qs.len() {
+        let q = qs[i]
+        let .Some(r) = run.requests.get_view(q) else { continue }
+        if item.is_none() || r.item.is_some() && r.item == item {
+            return .Some(q)
+        }
+    }
+    .None
+}
+
+/// The open wait of the step named key, or of its item when item is not
+/// None, as Run.wait_of finds it.
+priv fn Tree.wait_of(t: Tree, run: looprail.front.model.Run, key: str, item: Option<i64>) -> Option<u64> {
+    let ws = t.waits.of(key)
+    for i in 0..ws.len() {
+        let w = ws[i]
+        let .Some(wt) = run.waits.get_view(w) else { continue }
+        if wt.item == item {
+            return .Some(w)
+        }
+    }
+    .None
+}
+
+/// Whether the question q is about a failure.
+priv fn Tree.fails(t: Tree, run: looprail.front.model.Run, q: u64) -> bool {
+    if run.requests.get_view(q) is .Some(r) { r.failure.is_some() } else { false }
+}
+
+/// The status of the step at s, "" when none is.
+priv fn Tree.status_of(t: Tree, run: looprail.front.model.Run, s: Option<StepRef>) -> str {
+    if step_at(run, s) is .Some(st) {
+        return st.status.clone()
+    }
+    ""
+}
+
+/// The state of the step n from its own event, the question that names it
+/// and, for a looprail step, the frame under it, under.
+priv fn Tree.own(mut t: Tree, run: looprail.front.model.Run, n: u64, under: Option<u64>) -> str {
+    let key = t.nodes[n].key.clone()
+    if t.question(run, key, .None) is .Some(q) {
+        t.nodes[n].q = .Some(q)
+        return if t.fails(run, q) { FAILED } else { ASKING }
+    }
+    let status = t.status_of(run, t.nodes[n].s)
+    if t.wait_of(run, key, .None) is .Some(w) {
+        if status == looprail.front.model.RUNNING {
+            t.nodes[n].w = .Some(w)
+            return WAITING
+        }
+    }
+    let inner = ""
+    if under is .Some(u) {
+        inner = t.frame_state(u)
+    } else if !t.nodes[n].items.is_empty() {
+        inner = t.items_state(n)
+    }
+    let items = t.nodes[n].items.clone()
+    for it in items {
+        if t.items[it].q.is_some() && t.nodes[n].q.is_none() {
+            t.nodes[n].q = t.items[it].q
+        }
+        if t.items[it].w.is_some() && t.nodes[n].w.is_none() {
+            t.nodes[n].w = t.items[it].w
+        }
+    }
+    let has = t.nodes[n].s.is_some()
+    if inner == ASKING || inner == FAILED || inner == WAITING && (!has || status == looprail.front.model.RUNNING) {
+        return inner
+    }
+    if !has {
+        return PENDING
+    }
+    if status == looprail.front.model.RUNNING {
+        return RUNNING
+    }
+    if status == looprail.front.model.PASSED {
+        return PASSED
+    }
+    if status == looprail.front.model.SKIPPED {
+        return SKIPPED
+    }
+    if status == looprail.front.model.FAILED {
+        let outcome = if step_at(run, t.nodes[n].s) is .Some(st) { st.outcome.clone() } else { "" }
+        if sent_back(t.nodes[n].d, outcome) {
+            return SENT
+        }
+        return STOPPED
+    }
+    if inner == RUNNING {
+        return RUNNING
+    }
+    PENDING
+}
+
+/// The status of the step's own item it, "" when it has none.
+priv fn Tree.item_status(t: Tree, run: looprail.front.model.Run, it: u64) -> str {
+    if t.item_of(run, t.items[it]) is .Some(x) {
+        return x.status.clone()
+    }
+    ""
+}
+
+/// The state of the item it of the step n.
+priv fn Tree.item_state(mut t: Tree, run: looprail.front.model.Run, n: u64, it: u64) -> str {
+    let has = t.items[it].it
+    let status = t.item_status(run, it)
+    if t.items[it].frame is .Some(fr) {
+        let inner = t.frame_state(fr)
+        if t.frame_question(fr) is .Some(q) {
+            t.items[it].q = .Some(q)
+        }
+        if t.frame_wait(fr) is .Some(w) {
+            t.items[it].w = .Some(w)
+        }
+        if inner == ASKING || inner == FAILED {
+            return inner
+        }
+        if has && status == looprail.front.model.PASSED {
+            return PASSED
+        }
+        if has && status == looprail.front.model.FAILED {
+            return STOPPED
+        }
+        if has && status == looprail.front.model.SKIPPED {
+            return SKIPPED
+        }
+        let own = t.status_of(run, t.nodes[n].s)
+        if t.nodes[n].s.is_none() || own == looprail.front.model.PENDING {
+            return PENDING
+        }
+        return inner
+    }
+    let key = t.nodes[n].key.clone()
+    let idx = t.items[it].index
+    if t.question(run, key, .Some(idx)) is .Some(q) {
+        t.items[it].q = .Some(q)
+        return if t.fails(run, q) { FAILED } else { ASKING }
+    }
+    if t.wait_of(run, key, .Some(idx)) is .Some(w) {
+        if has && status == looprail.front.model.RUNNING {
+            t.items[it].w = .Some(w)
+            return WAITING
+        }
+    }
+    let own = t.status_of(run, t.nodes[n].s)
+    if !has && t.nodes[n].s.is_some() && own == looprail.front.model.RUNNING {
+        return OPEN
+    }
+    if !has {
+        return PENDING
+    }
+    if status == looprail.front.model.FAILED {
+        return STOPPED
+    }
+    if status == looprail.front.model.RUNNING {
+        return OPEN
+    }
+    status
+}
+
+/// Marks the steps of the frame f a gate's send-back will run again: those
+/// after the step it sent the run back to that settled before that step
+/// last started.
+priv fn Tree.again(mut t: Tree, run: looprail.front.model.Run, f: u64) {
+    let ids = t.frames[f].nodes.clone()
+    let first: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..ids.len() {
+        let step = t.nodes[ids[i]].d.step.clone()
+        if !first.contains(step) {
+            first.insert(step, i)
+        }
+    }
+    for gi in 0..ids.len() {
+        let on_fail = t.nodes[ids[gi]].d.on_fail.clone()
+        if on_fail == "" {
+            continue
+        }
+        let .Some(ti) = first.lookup(on_fail) else { continue }
+        if ti >= gi {
+            continue
+        }
+        let from = if step_at(run, t.nodes[ids[ti]].s) is .Some(st) { instant_of(st.started) } else { ZERO }
+        if from == ZERO {
+            continue
+        }
+        for k in ti + 1..gi + 1 {
+            let n = ids[k]
+            let fin = if step_at(run, t.nodes[n].s) is .Some(st) { instant_of(st.finished) } else { ZERO }
+            if fin != ZERO && fin < from && settled_state(t.nodes[n].st) {
+                t.nodes[n].st = AGAIN
+            }
+        }
+    }
+}
+
+/// Whether a state is one a step settles in.
+fn settled_state(st: str) -> bool {
+    st == PASSED || st == SKIPPED || failed_state(st)
+}
+
+/// Whether a state is a failure that asks nothing.
+priv fn failed_state(st: str) -> bool {
+    st == SENT || st == STOPPED
+}
+
+/// The state of the frame f from its steps: asking or failed when one asks,
+/// running once one started, waiting while those that run all wait, passed
+/// once all settled.
+pub fn Tree.frame_state(t: Tree, f: u64) -> str {
+    let asking = false
+    let failed = false
+    let started = false
+    let open = false
+    let running = false
+    let waiting = false
+    for n in t.frames[f].nodes {
+        let st = t.nodes[n].st
+        if st == ASKING {
+            asking = true
+        } else if st == FAILED {
+            failed = true
+        } else if st == PENDING || st == AGAIN {
+            open = true
+        } else if st == RUNNING || st == OPEN {
+            open = true
+            started = true
+            running = true
+        } else if st == WAITING {
+            open = true
+            started = true
+            waiting = true
+        } else {
+            started = true
+        }
+    }
+    if failed { return FAILED }
+    if asking { return ASKING }
+    if waiting && !running { return WAITING }
+    if started && open { return RUNNING }
+    if started { return PASSED }
+    PENDING
+}
+
+/// The first open wait in the frame f, at any depth.
+priv fn Tree.frame_wait(t: Tree, f: u64) -> Option<u64> {
+    for n in t.frames[f].nodes {
+        if t.nodes[n].w.is_some() {
+            return t.nodes[n].w
+        }
+    }
+    .None
+}
+
+/// The first open question in the frame f, at any depth.
+priv fn Tree.frame_question(t: Tree, f: u64) -> Option<u64> {
+    for n in t.frames[f].nodes {
+        if t.nodes[n].q.is_some() {
+            return t.nodes[n].q
+        }
+    }
+    .None
+}
+
+/// The state the items of the step n give it, "" when they give none.
+priv fn Tree.items_state(t: Tree, n: u64) -> str {
+    let asking = false
+    let running = false
+    let waiting = false
+    for it in t.nodes[n].items {
+        let st = t.items[it].st
+        if st == FAILED {
+            return FAILED
+        }
+        if st == ASKING {
+            asking = true
+        } else if st == RUNNING || st == OPEN {
+            running = true
+        } else if st == WAITING {
+            waiting = true
+        }
+    }
+    if asking { return ASKING }
+    if running { return RUNNING }
+    if waiting { return WAITING }
+    ""
+}
+
+/// A frame to walk, from its step at pos, with the way down to it.
+priv struct Visit {
+    frame: u64
+    pos: u64
+    chain: Vec<Link>
+}
+
+/// chain with k after it.
+priv fn with_link(chain: Vec<Link>, k: Link) -> Vec<Link> {
+    let out = chain.clone()
+    out.push(k)
+    out
+}
+
+/// Collects the steps under the frame f that run no looprail, each with its
+/// way down, in the order Go's walk finds them, with a stack of its own.
+priv fn Tree.walk(mut t: Tree, f: u64) {
+    let stack: Vec<Visit> = [Visit { frame: f, pos: 0, chain: [] }]
+    while !stack.is_empty() {
+        let v = stack.pop() ?? Visit { frame: 0, pos: 0, chain: [] }
+        let i = v.pos
+        while i < t.frames[v.frame].nodes.len() {
+            let n = t.frames[v.frame].nodes[i]
+            let rail = t.nodes[n].d.kind == looprail.spec.KIND_LOOPRAIL
+            if rail && t.nodes[n].items.len() > 1 {
+                stack.push(Visit { frame: v.frame, pos: i + 1, chain: v.chain.clone() })
+                let items = t.nodes[n].items.clone()
+                let j = items.len()
+                while j > 0 {
+                    j -= 1
+                    if t.items[items[j]].frame is .Some(fr) {
+                        stack.push(Visit { frame: fr, pos: 0, chain: with_link(v.chain, Link { node: n, item: .Some(items[j]) }) })
+                    }
+                }
+                break
+            }
+            if t.nodes[n].frame is .Some(fr) {
+                let it: Option<u64> = if t.nodes[n].items.len() == 1 { .Some(t.nodes[n].items[0]) } else { .None }
+                stack.push(Visit { frame: v.frame, pos: i + 1, chain: v.chain.clone() })
+                stack.push(Visit { frame: fr, pos: 0, chain: with_link(v.chain, Link { node: n, item: it }) })
+                break
+            }
+            t.leaves.push(Leaf { node: n, chain: v.chain.clone() })
+            i += 1
+        }
+    }
+}
+
+/// Whether the step s, of kind, is a gate: its kind ends in gate, or its
+/// step says whether it accepted. Go's takes a nil step, which neither of
+/// its callers passes.
+pub fn gate(kind: str, s: looprail.front.model.Step) -> bool {
+    kind.ends_with("gate") || s.accepted.is_some()
+}
+
+/// Whether a state is one the focus follows.
+pub fn live(st: str) -> bool {
+    st == RUNNING || st == WAITING || asks(st)
+}
+
+/// Whether a state asks a person.
+priv fn asks(st: str) -> bool {
+    st == ASKING || st == FAILED
+}
+
+/// The place that runs now: the step a person is asked about, else one that
+/// failed and asks, else the one running longest, else the wait step
+/// waiting longest, and the way down to it. A pinned stop narrows it to the
+/// steps in that stop, or, when none of them is live, to the stop itself,
+/// with no leaf.
+pub struct Focus {
+    /// The step, None when the focus has none.
+    pub leaf: Option<u64> = .None
+    /// The way down to it.
+    pub chain: Vec<Link> = []
+    /// The frame the focus is in: the leaf's, or a pinned item's with
+    /// nothing live in it.
+    pub frame: Option<u64> = .None
+    /// The outermost for_each looprail step on the way with two items or
+    /// more, and the item the way goes into; None when the leaf itself runs
+    /// per item.
+    pub tiles: Option<Link> = .None
+    /// Counts the other steps live now.
+    pub others: i64 = 0
+    /// Says a stop is pinned.
+    pub pinned: bool = false
+    /// The stop a person pinned, None when none is.
+    pub at: Option<Spot> = .None
+}
+
+/// A stop a person can press: a step, or an item of a for_each step when
+/// item is not None, with the looprail steps above it.
+pub struct Spot {
+    /// The step's node.
+    pub node: u64
+    /// The item, or None.
+    pub item: Option<u64> = .None
+    /// The way down to it.
+    pub chain: Vec<Link> = []
+}
+
+/// The spot's state.
+pub fn Tree.spot_state(t: Tree, s: Spot) -> str {
+    if s.item is .Some(it) {
+        return t.items[it].st.clone()
+    }
+    t.nodes[s.node].st.clone()
+}
+
+/// The frame the spot runs, None when it runs none or runs one per item.
+pub fn Tree.own_frame(t: Tree, s: Spot) -> Option<u64> {
+    if s.item is .Some(it) {
+        return t.items[it].frame
+    }
+    if t.nodes[s.node].items.len() <= 1 {
+        return t.nodes[s.node].frame
+    }
+    .None
+}
+
+/// The step of the way down into the spot's own frame.
+pub fn Tree.spot_link(t: Tree, s: Spot) -> Link {
+    let it = s.item
+    if it.is_none() && t.nodes[s.node].items.len() == 1 {
+        it = .Some(t.nodes[s.node].items[0])
+    }
+    Link { node: s.node, item: it }
+}
+
+/// Whether the leaf l is the spot s or runs inside it.
+priv fn holds(s: Spot, l: Leaf) -> bool {
+    if s.item.is_some() {
+        for k in l.chain {
+            if k.item == s.item {
+                return true
+            }
+        }
+        return false
+    }
+    if l.node == s.node {
+        return true
+    }
+    for k in l.chain {
+        if k.node == s.node {
+            return true
+        }
+    }
+    false
+}
+
+/// The step or item under the frame root whose loop path is pin, at any
+/// depth; None when none is, or pin is empty. It looks as Go's Locate does,
+/// with a stack of its own.
+pub fn Tree.locate(t: Tree, root: u64, pin: str) -> Option<Spot> {
+    if pin == "" {
+        return .None
+    }
+    let stack: Vec<Visit> = [Visit { frame: root, pos: 0, chain: [] }]
+    while !stack.is_empty() {
+        let v = stack.pop() ?? Visit { frame: 0, pos: 0, chain: [] }
+        let i = v.pos
+        while i < t.frames[v.frame].nodes.len() {
+            let n = t.frames[v.frame].nodes[i]
+            if t.nodes[n].r#loop == pin {
+                return .Some(Spot { node: n, chain: v.chain.clone() })
+            }
+            for it in t.nodes[n].items {
+                if t.items[it].r#loop == pin {
+                    return .Some(Spot { node: n, item: .Some(it), chain: v.chain.clone() })
+                }
+            }
+            if t.nodes[n].items.len() > 1 {
+                stack.push(Visit { frame: v.frame, pos: i + 1, chain: v.chain.clone() })
+                let items = t.nodes[n].items.clone()
+                let j = items.len()
+                while j > 0 {
+                    j -= 1
+                    if t.items[items[j]].frame is .Some(fr) {
+                        stack.push(Visit { frame: fr, pos: 0, chain: with_link(v.chain, Link { node: n, item: .Some(items[j]) }) })
+                    }
+                }
+                break
+            }
+            if t.nodes[n].frame is .Some(fr) {
+                let link = t.spot_link(Spot { node: n })
+                stack.push(Visit { frame: v.frame, pos: i + 1, chain: v.chain.clone() })
+                stack.push(Visit { frame: fr, pos: 0, chain: with_link(v.chain, link) })
+                break
+            }
+            i += 1
+        }
+    }
+    .None
+}
+
+/// The order the focus takes states in: asking, failed, running, waiting.
+priv fn rank(st: str) -> i64 {
+    if st == ASKING { return 0 }
+    if st == FAILED { return 1 }
+    if st == WAITING { return 3 }
+    2
+}
+
+/// When the step of n last started, None when it did not.
+pub fn Tree.started(t: Tree, run: looprail.front.model.Run, n: u64) -> Option<std.time.Timestamp> {
+    stamp(t.started_ns(run, n))
+}
+
+priv fn Tree.started_ns(t: Tree, run: looprail.front.model.Run, n: u64) -> i64 {
+    if step_at(run, t.nodes[n].s) is .Some(st) {
+        return instant_of(st.started)
+    }
+    ZERO
+}
+
+/// The focus of the tree under the frame root, with the step or item whose
+/// loop path is pin pinned. A pin that names no stop pins nothing.
+pub fn Tree.focus_of(t: Tree, run: looprail.front.model.Run, root: u64, pin: str) -> Option<Focus> {
+    let cands: Vec<u64> = []
+    for i in 0..t.leaves.len() {
+        if live(t.nodes[t.leaves[i].node].st) {
+            cands.push(i)
+        }
+    }
+    let at = t.locate(root, pin)
+    if at is .Some(spot) {
+        let narrowed: Vec<u64> = []
+        for i in cands {
+            if holds(spot, t.leaves[i]) {
+                narrowed.push(i)
+            }
+        }
+        if narrowed.is_empty() {
+            return .Some(t.pinned_at(root, spot))
+        }
+        cands = narrowed
+    }
+    let keys: Vec<(i64, i64, u64)> = []
+    for i in cands {
+        let n = t.leaves[i].node
+        keys.push((rank(t.nodes[n].st), t.started_ns(run, n), i))
+    }
+    keys.sort_by { (a: (i64, i64, u64), b: (i64, i64, u64)) -> std.Ordering =>
+        if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) }
+    }
+    if keys.is_empty() {
+        return t.between(run, root)
+    }
+    let l = keys[0].2
+    let chain = t.leaves[l].chain.clone()
+    .Some(Focus {
+        leaf: .Some(t.leaves[l].node),
+        frame: t.chain_frame(root, chain),
+        tiles: t.tiles_of(chain),
+        chain,
+        others: (keys.len() - 1).to_i64(),
+        pinned: at.is_some(),
+        at,
+    })
+}
+
+/// The focus of a run between steps: no step runs, asks or failed. It
+/// keeps the frame of the step that started last, so the stack stays where
+/// the run was, but has no leaf: that step is not the current one, as it
+/// passed or stopped. It is None when no step started or the run is done.
+priv fn Tree.between(t: Tree, run: looprail.front.model.Run, root: u64) -> Option<Focus> {
+    let last: Option<u64> = .None
+    let last_at = ZERO
+    for i in 0..t.leaves.len() {
+        let n = t.leaves[i].node
+        let at = t.started_ns(run, n)
+        if at != ZERO && t.nodes[n].st != AGAIN && (last.is_none() || at > last_at) {
+            last = .Some(i)
+            last_at = at
+        }
+    }
+    let .Some(l) = last else { return .None }
+    if run.state == looprail.protocol.events.RUN_DONE {
+        return .None
+    }
+    let chain = t.leaves[l].chain.clone()
+    .Some(Focus { frame: t.chain_frame(root, chain), tiles: t.tiles_of(chain), chain })
+}
+
+/// The frame at the end of chain: root when it is empty.
+pub fn Tree.chain_frame(t: Tree, root: u64, chain: Vec<Link>) -> Option<u64> {
+    if chain.is_empty() {
+        return .Some(root)
+    }
+    let last = chain[chain.len() - 1]
+    if last.item is .Some(it) {
+        return t.items[it].frame
+    }
+    t.nodes[last.node].frame
+}
+
+/// The outermost for_each looprail step on chain with two items or more,
+/// and the item chain goes into.
+pub fn Tree.tiles_of(t: Tree, chain: Vec<Link>) -> Option<Link> {
+    for k in chain {
+        if t.nodes[k.node].items.len() > 1 {
+            return .Some(k)
+        }
+    }
+    .None
+}
+
+/// The focus on the pinned stop at when no step is live in it, with no
+/// leaf: the frame it runs, when it runs one, else the frame it is a step
+/// of.
+priv fn Tree.pinned_at(t: Tree, root: u64, at: Spot) -> Focus {
+    let chain = at.chain.clone()
+    let f = t.own_frame(at)
+    if f.is_some() {
+        chain.push(t.spot_link(at))
+    } else {
+        f = t.chain_frame(root, chain)
+    }
+    Focus { tiles: t.tiles_of(chain), chain, frame: f, pinned: true, at: .Some(at.clone()) }
+}
+
+/// Counts the steps of nodes that passed or were skipped.
+pub fn Tree.passed_count(t: Tree, nodes: Vec<u64>) -> i64 {
+    let n: i64 = 0
+    for x in nodes {
+        if t.nodes[x].st == PASSED || t.nodes[x].st == SKIPPED {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Counts the items that passed.
+pub fn Tree.items_passed(t: Tree, items: Vec<u64>) -> i64 {
+    let n: i64 = 0
+    for it in items {
+        if t.items[it].st == PASSED {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Counts the times the gates of nodes sent the run back, and says whether
+/// one counts at least that many.
+@overflow(wrap)
+pub fn Tree.sent_back(t: Tree, nodes: Vec<u64>) -> (i64, bool) {
+    let n: i64 = 0
+    let more = false
+    for x in nodes {
+        n += t.nodes[x].rej
+        more = more || t.nodes[x].more
+    }
+    (n, more)
+}
+
+/// The steps under the frame f, and under every frame under it, in the
+/// order Go's Each calls its function on them, with a stack of its own.
+pub fn Tree.each(t: Tree, f: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let stack: Vec<(u64, u64)> = [(f, 0)]
+    while !stack.is_empty() {
+        let (fr, pos) = stack.pop() ?? (0, 0)
+        if pos >= t.frames[fr].nodes.len() {
+            continue
+        }
+        let n = t.frames[fr].nodes[pos]
+        out.push(n)
+        stack.push((fr, pos + 1))
+        let under = t.frames_under(n)
+        let j = under.len()
+        while j > 0 {
+            j -= 1
+            stack.push((under[j], 0))
+        }
+    }
+    out
+}
+
+/// The frames under the step n: its own, then each of its items' that is
+/// not its own.
+pub fn Tree.frames_under(t: Tree, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if t.nodes[n].frame is .Some(fr) {
+        out.push(fr)
+    }
+    for it in t.nodes[n].items {
+        if t.items[it].frame is .Some(fr) {
+            if t.nodes[n].frame != .Some(fr) {
+                out.push(fr)
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,218 @@
+namespace looprail.spec
+
+// Go's keywalk.go, keyPlaces from since.go and fieldUses from deprecated.go:
+// the fields a key of the file passes through. Go's keyPlaces reads the tags
+// of the format's structs by reflection on every call, so keywalk.go keeps
+// its answers in a package-level memo. Blood has no package variable, and
+// the walk reads the field table of fields.blood, indexed once for a file in
+// a FieldIndex, so it keeps none.
+
+/// The field table of fields.blood, indexed by table name and key, so a
+/// walk of a file's keys finds each field at once, and place_tables, so it
+/// finds the table under each place at once.
+pub struct FieldIndex {
+    /// Each field of the table, in the order field_tables gives them.
+    defs: Vec<FieldDef> = []
+    /// What a walk of keys reads of each field of defs, worked out once.
+    facts: Vec<FieldFacts> = []
+    /// The index in defs of each field, by its table's name, then its key.
+    slots: Map<str, Map<str, u64>> = Map.new()
+    /// The table under each place of place_tables, the first entry of each.
+    subs: Map<str, str> = Map.new()
+}
+
+/// What a walk of a key reads of a field, beside its table: whether it is
+/// removed, whether it decodes itself, Go's toml.Unmarshaler, whether its
+/// shape is a whole number or a map, how many maps its shape passes through,
+/// past its lists, and whether the shape under them is a table.
+@derive(Copy)
+pub struct FieldFacts {
+    pub removed: bool
+    pub unmarshaler: bool
+    pub whole: bool
+    pub map: bool
+    pub maps: u64
+    pub table: bool
+}
+
+/// The facts of fd, from its shape.
+priv fn facts_of(fd: FieldDef) -> FieldFacts {
+    let maps: u64 = 0
+    let shape = fd.shape.clone()
+    loop {
+        if shape is .List(of) {
+            let next = of.get().clone()
+            shape = next
+            continue
+        }
+        if shape is .Map(of) {
+            maps += 1
+            let next = of.get().clone()
+            shape = next
+            continue
+        }
+        break
+    }
+    FieldFacts {
+        removed: fd.removed,
+        unmarshaler: fd.unmarshaler,
+        whole: fd.shape is .Whole,
+        map: fd.shape is .Map(_),
+        maps,
+        table: shape is .Table,
+    }
+}
+
+/// The index of field_tables() and place_tables().
+pub fn FieldIndex.new() -> FieldIndex {
+    let tables = field_tables()
+    let total: u64 = 0
+    for t in tables {
+        total += t.fields.len()
+    }
+    let x = FieldIndex { defs: Vec.with_capacity<FieldDef>(total), facts: Vec.with_capacity<FieldFacts>(total), slots: Map.with_capacity<str, Map<str, u64>>(tables.len()) }
+    for t in move tables {
+        let keys: Map<str, u64> = Map.with_capacity<str, u64>(t.fields.len())
+        for fd in move t.fields {
+            if !keys.contains(fd.key) {
+                keys.insert(fd.key.clone(), x.defs.len())
+            }
+            x.facts.push(facts_of(fd))
+            x.defs.push(fd)
+        }
+        if !x.slots.contains(t.name) {
+            x.slots.insert(t.name.clone(), keys)
+        }
+    }
+    for entry in place_tables() {
+        if !x.subs.contains(entry.0) {
+            x.subs.insert(entry.0.clone(), entry.1.clone())
+        }
+    }
+    x
+}
+
+/// The index of the field of the table whose TOML key is key, removed ones
+/// too, or .None, as field_def finds it. The top level is the table file.
+pub fn FieldIndex.find(x: FieldIndex, table: str, key: str) -> Option<u64> {
+    let .Some(keys) = x.slots.get_view(table) else { return .None }
+    keys.lookup(key)
+}
+
+/// The field of the table whose TOML key is key, removed ones too, or .None,
+/// as field_def finds it. The top level is the table file.
+pub fn FieldIndex.field(x: FieldIndex, table: str, key: str) -> Option<FieldDef> {
+    let .Some(i) = x.find(table, key) else { return .None }
+    .Some(x.defs[i].clone())
+}
+
+/// The shape of the field at index i of find, in place.
+pub fn FieldIndex.shape_at(x: FieldIndex, i: u64) -> view Shape from { x } {
+    x.defs[i].shape
+}
+
+/// The table of the field at index i of find, in place, as table_at gives
+/// it.
+pub fn FieldIndex.table_view(x: FieldIndex, i: u64) -> view str from { x } {
+    x.defs[i].table
+}
+
+/// The facts of the field at index i of find.
+pub fn FieldIndex.facts_at(x: FieldIndex, i: u64) -> FieldFacts {
+    x.facts[i]
+}
+
+/// The table of the field at index i of find: the table the fields of its
+/// value are keyed under, or "".
+pub fn FieldIndex.table_at(x: FieldIndex, i: u64) -> str {
+    x.defs[i].table.clone()
+}
+
+/// sub_table, from the index of place_tables.
+pub fn FieldIndex.sub_table(x: FieldIndex, table: str, place: str) -> str {
+    if x.subs.get_view(place) is .Some(t) {
+        return t.to_owned()
+    }
+    if table == "" {
+        return place.clone()
+    }
+    ""
+}
+
+/// A key's path as errors and fields name it, Go's fieldName: each part as
+/// a reference writes it, joined with dots.
+pub fn field_name(k: [str]) -> str {
+    let parts: Vec<str> = []
+    for p in k {
+        parts.push(looprail.spec.tmpl.quote_name(p))
+    }
+    std.text.join(parts, ".")
+}
+
+/// The fields a key of the file passes through, from the top level down,
+/// Go's keyPlaces. It stops at a key that is no field, such as a variable of
+/// env, or a field the format does not have, which unknown-field reports, or
+/// a removed one, which is no place.
+fn key_places(k: [str]) -> Vec<PlaceUse> {
+    key_places_in(FieldIndex.new(), k)
+}
+
+/// key_places with the field table index already built. The field of each
+/// place is the path so far, built a part at a time.
+pub fn key_places_in(index: FieldIndex, k: [str]) -> Vec<PlaceUse> {
+    let out: Vec<PlaceUse> = []
+    let seen: Set<str> = Set.new()
+    walk_places(index, k, mut out, mut seen, false)
+    out
+}
+
+/// Pushes onto out each place the key k passes through, as key_places_in
+/// finds them; with dedupe, only those whose field seen does not hold yet,
+/// which it then holds, so a place is built only once it is new.
+priv fn walk_places(index: FieldIndex, k: [str], mut out: Vec<PlaceUse>, mut seen: Set<str>, dedupe: bool) {
+    let table = ""
+    let name = ""
+    let named: u64 = 0
+    let i: u64 = 0
+    while i < k.len() {
+        let lookup = if table == "" { "file" } else { table.clone() }
+        let .Some(at) = index.find(lookup, k[i]) else { break }
+        let facts = index.facts_at(at)
+        if facts.removed {
+            break
+        }
+        let place = place_in(table, k[i])
+        while named <= i {
+            let part = looprail.spec.tmpl.quote_name(k[named])
+            name = if named == 0 { part } else { "$name.$part" }
+            named += 1
+        }
+        if !dedupe || !seen.contains(name) {
+            if dedupe {
+                let _ = seen.insert(name.clone())
+            }
+            out.push(PlaceUse { field: name.clone(), place: place.clone() })
+        }
+        if facts.map {
+            i += 1
+        }
+        table = index.sub_table(table, place)
+        if table == "" {
+            break
+        }
+        i += 1
+    }
+}
+
+/// Each field the keys of a file pass through, once, in the order the keys
+/// reach them, Go's fieldUses. Each key is the parts of its path.
+fn field_uses(index: FieldIndex, keys: [looprail.spec.tomldoc.Key]) -> Vec<PlaceUse> {
+    // A key reaches at most one field the keys before it have not, but for
+    // the parts of its path, so the keys' count is the most likely size.
+    let out: Vec<PlaceUse> = Vec.with_capacity<PlaceUse>(keys.len())
+    let seen: Set<str> = Set.new()
+    for k in keys {
+        walk_places(index, k.path, mut out, mut seen, true)
+    }
+    out
+}

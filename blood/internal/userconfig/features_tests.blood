@@ -1,0 +1,205 @@
+namespace looprail.userconfig
+
+/// A live flag, x, and a retired one, old, as Go's testFlags.
+fn test_flags() -> Vec<looprail.feature.Flag> {
+    [
+        looprail.feature.Flag { name: "x", doc: "Turns x on.", stage: looprail.feature.PREVIEW },
+        looprail.feature.Flag { name: "old", doc: "Turned old on.", stage: looprail.feature.RETIRED, why: "old is always on" },
+    ]
+}
+
+/// The schema with the test flags.
+fn test_schema() -> Schema {
+    (try register_flags(test_flags())).ok() ?? schema()
+}
+
+test "a flag is a key of the features table" {
+    let s = test_schema()
+    let k = s.lookup("features.x") ?? plain_key("", .String, "", "")
+    assert k.type == Type.Bool && k.default == "false" && k.env == "LOOPRAIL_FEATURE_X" && k.doc == "Turns x on."
+    assert s.lookup("features.old").is_none()
+    let secs = s.sections()
+    assert secs[secs.len() - 1] == FEATURES_SECTION
+    assert s.names().contains("features.x") && !s.names().contains("features.old")
+    assert k.order() == "env LOOPRAIL_FEATURE_X > file > default"
+}
+
+test "only retired flags keep the table" {
+    let flags: Vec<looprail.feature.Flag> = [test_flags()[1].clone()]
+    let s = register_flags(flags)?
+    assert s.sections().contains(FEATURES_SECTION)
+}
+
+test "every flag is off by default" {
+    let s = test_schema()
+    for k in s.keys {
+        if k.section() == FEATURES_SECTION {
+            assert k.default == "false" && k.type == Type.Bool
+        }
+    }
+    assert (try s.feature(.None, Environment {}, "x")) is .Ok(false)
+}
+
+test "a flag from the file" {
+    let s = test_schema()
+    provide { std.sys.Host, std.os.Libc } {
+        let cases: Vec<(str, bool)> = [("[features]\nx = true\n", true), ("[features]\nx = false\n", false), ("", false), ("[features]\n", false)]
+        for c in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, c.0, 0o600)
+            let f = load_with(home, s)?
+            assert (try s.feature(.Some(f.clone()), Environment {}, "x")).ok() == .Some(c.1)
+        }
+    }
+}
+
+test "a flag the file gets wrong" {
+    let s = test_schema()
+    provide { std.sys.Host, std.os.Libc } {
+        let cases: Vec<(str, str)> = [
+            ("[features]\nx = \"yes\"\n", "config.toml:2:1: features.x takes true or false, not a string"),
+            ("[features]\nnope = true\n", "config.toml:2:1: features.nope is not a setting; looprail config list shows them all"),
+            ("[features]\n  xy = true\n", "config.toml:2:3: features.xy is not a setting; did you mean features.x?"),
+            ("[featres]\nx = true\n", "config.toml:1:1: [featres] is not a table of the config file; did you mean [features]?"),
+            ("features = true\n", "features is a table, [features], not a boolean"),
+            ("[features]\nold = \"no\"\n", ""),
+            ("[features]\nold = true\n", ""),
+            ("[features]\nx = true\nY=1\n", "config.toml:3:1: features.Y is not a setting; did you mean features.x?"),
+        ]
+        for c in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, c.0, 0o600)
+            let loaded = try load_with(home, s)
+            match loaded {
+                .Ok(_) => assert c.1.is_empty(),
+                .Err(e) => assert !c.1.is_empty() && e.text().contains(c.1),
+            }
+        }
+    }
+}
+
+test "the variable outranks the file" {
+    let s = test_schema()
+    provide { std.sys.Host, std.os.Libc } {
+        let cases: Vec<(str, str, bool)> = [
+            ("", "on", true),
+            ("[features]\nx = false\n", "on", true),
+            ("[features]\nx = false\n", "YES", true),
+            ("[features]\nx = true\n", "off", false),
+            ("[features]\nx = true\n", "0", false),
+            ("[features]\nx = true\n", "", true),
+            ("[features]\nx = true\n", "  ", true),
+        ]
+        for c in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let home = tmp.path()
+            let _ = write_config(home, c.0, 0o600)
+            let f = load_with(home, s)?
+            let e = env_of([("LOOPRAIL_FEATURE_X", c.1.clone())])
+            assert (try s.check_environment(e)).is_ok()
+            assert (try s.feature(.Some(f.clone()), e, "x")).ok() == .Some(c.2)
+            let k = s.lookup("features.x") ?? plain_key("", .String, "", "")
+            let got = f.setting(k, e)
+            if !looprail.gostd.trim_space(c.1).is_empty() {
+                assert got.value == .Some(Value.Bool(c.2)) && got.source.text() == "env LOOPRAIL_FEATURE_X"
+            }
+        }
+    }
+    let bad = try s.check_environment(env_of([("LOOPRAIL_FEATURE_X", "maybe")]))
+    assert bad is .Err(e) && e.text().contains("LOOPRAIL_FEATURE_X=maybe: features.x takes on, off, true, false, 1, 0, yes or no")
+}
+
+test "a retired flag loads with a warning" {
+    let s = test_schema()
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let _ = write_config(home, "[features]\nold = true\nx = true\n", 0o600)
+        let f = load_with(home, s)?
+        let line = "features.old is no longer a flag (old is always on); remove it with: looprail config unset features.old"
+        let want: Vec<str> = [line.clone()]
+        assert f.warnings == want && !f.has_key("features.old")
+        assert (try s.feature(.Some(f.clone()), Environment {}, "x")) is .Ok(true)
+        let set = try update_with(home, s, [Change.Set("features.old", Value.Bool(false))])
+        assert set is .Err(e) && e.text() == line
+        let g = update_with(home, s, [Change.Unset("features.old")])?
+        assert g.warnings.is_empty()
+        assert read_text(path_of(home)) == "[features]\nx = true\n"
+        assert s.unknown_key("features.old").text() == line
+    }
+}
+
+test "feature fails on a flag that is not there" {
+    let s = test_schema()
+    for name in ["nope", "old"] {
+        let got = try s.feature(.None, Environment {}, name)
+        assert got is .Err(e) && e.text() == "userconfig.Feature(${quote(name)}): there is no such flag in feature.Flags"
+        // Outside a test, as Go's in a binary, such a flag is off.
+        assert !feature(.None, Environment {}, name)
+    }
+}
+
+/// The flags the Configuration page lists in its Feature flags section.
+fn page_flags() -> Vec<str> needs { std.sys.Fs } {
+    let path = if std.sys.Fs.exists("../site/mds/configuration.md") ?? false { "../site/mds/configuration.md" } else { "../../../site/mds/configuration.md" }
+    let text = read_text(path)
+    let out: Vec<str> = []
+    let found = try text.find("\n## Feature flags\n")
+    let .Ok(at) = found else { return out }
+    let section: str = text[at + 18..].clone()
+    if (try section.find("\n## ")) is .Ok(end) {
+        section = section[..end].clone()
+    }
+    let prefix = "| `features."
+    for line in section.lines() {
+        if !line.starts_with(prefix) {
+            continue
+        }
+        let rest: str = line[prefix.len()..].clone()
+        let n: u64 = 0
+        while n < rest.len() && ((rest.byte(n) >= 97 && rest.byte(n) <= 122) || (n > 0 && ((rest.byte(n) >= 48 && rest.byte(n) <= 57) || rest.byte(n) == 95))) {
+            n += 1
+        }
+        if n > 0 && rest[n..].starts_with("` |") {
+            out.push(rest[..n].clone())
+        }
+    }
+    out
+}
+
+/// Which flags the page and the registry disagree on, one line each.
+fn check_page(listed: [str], flags: [looprail.feature.Flag]) -> str {
+    let names: Vec<str> = []
+    for f in flags {
+        names.push(f.name.clone())
+    }
+    let errs: Vec<str> = []
+    for n in names {
+        if !listed.to_vec().contains(n) {
+            errs.push("features.$n is not in the Feature flags list of site/mds/configuration.md")
+        }
+    }
+    for n in listed {
+        if !names.contains(n) {
+            errs.push("site/mds/configuration.md lists features.$n, which is no flag of feature.Flags")
+        }
+    }
+    std.text.join(errs, "\n")
+}
+
+test "the configuration page lists every flag" {
+    provide { std.sys.Host } {
+        let listed = page_flags()
+        assert !listed.is_empty()
+        assert check_page(listed, looprail.feature.flags()) == ""
+        let more = looprail.feature.flags()
+        more.push(test_flags()[0].clone())
+        assert check_page(listed, more) != ""
+    }
+}

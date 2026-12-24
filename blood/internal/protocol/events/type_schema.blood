@@ -1,0 +1,212 @@
+namespace looprail.protocol.events
+
+// The JSON Schema of a line's type, derived at compile time from its
+// std.meta.Schema, where Go reflects it at run time with jsonschema-go's
+// ForType. The deriver reads each field's std.Json attributes, so a field's
+// JSON name and whether it is left out when empty are the ones its JSON
+// uses. It writes what ForType, openProperties and omitNull together give
+// Go's type, and schema.blood adds the descriptions:
+//
+// - str is a string, bool a boolean, an integer an integer and a float a
+//   number. A std.json.Value, Go's any, is the empty schema.
+// - A struct is an object with a property per field, every field its JSON
+//   does not leave out when empty required, and additional properties left
+//   open.
+// - A Vec is Go's slice, null or an array. A Map is Go's map, an object
+//   whose additional properties are its values' schema.
+// - An Option is Go's pointer: its value's schema or null. An Option of a
+//   Map is the map Go always writes, which jsonschema-go never makes null.
+// - A field std.Json leaves out when empty is never null.
+//
+// Blood keeps no time type: the fields Go holds as a time.Time are the ones
+// time_fields names, each a string of format date-time, as Go's typeSchemas
+// says. A raw field, Go's json.RawMessage, is an object.
+
+/// The JSON Schema of Self as JSON text: what Go's jsonschema-go reflects
+/// from the Go type, with open additional properties and null taken out of
+/// each field Go leaves out when empty. The probe is never read: call it as
+/// `TypeSchema.type_schema(Option<Step>.None)`.
+@deriver(looprail.protocol.events.derive_type_schema, attr_owner: std.Json)
+pub trait TypeSchema {
+    /// The schema of Self.
+    fn type_schema(probe: Option<Self>) -> str
+}
+
+/// The fields Go holds as a time.Time, each as its struct's name and the
+/// field's, such as Step.started_at: each is a string of format date-time,
+/// as Go's typeSchemas writes a time. "a time field is a date-time" fails
+/// when the list drifts from the fields.
+priv fn time_fields() -> Vec<str> {
+    [
+        "Checkpoint.saved", "ETA.from", "ETA.to",
+        "Turn.queued", "Turn.started", "Turn.ended",
+        "Question.since", "Question.timeout_at", "Question.retry_at",
+        "WaitAPI.next_at", "StateChange.at",
+        "Step.started_at", "Step.finished_at",
+    ]
+}
+
+/// Whether the field of the struct named owner is one of time_fields.
+priv fn is_time(owner: str, field: str) -> bool {
+    time_fields().contains("$owner.$field")
+}
+
+/// How deep a type may nest before the deriver refuses it: a line's types
+/// nest a few levels, and a type that holds itself never ends.
+priv const MAX_TYPE_DEPTH: u64 = 32
+
+/// A schema being built: its types, as JSON Schema names them, with none
+/// for any value, and its other members as JSON text.
+priv struct Shape {
+    types: Vec<str>
+    members: Vec<str>
+    /// Whether it is a Map's, which no Option makes null.
+    map: bool = false
+}
+
+/// The shape as JSON text: its type, one name or a list, then its members.
+priv fn shape_text(sh: Shape) -> str {
+    let parts: Vec<str> = []
+    if sh.types.len() == 1 {
+        parts.push("\"type\":\"${sh.types[0]}\"")
+    } else if sh.types.len() > 1 {
+        let names: Vec<str> = []
+        for t in sh.types { names.push("\"$t\"") }
+        parts.push("\"type\":[${std.text.join(names, ",")}]")
+    }
+    for m in sh.members { parts.push(m.clone()) }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// The shape a Go pointer to it has: null among its types, as
+/// jsonschema-go adds it to a schema of one type. A map's, and any value's,
+/// are left as they are.
+priv fn nullable(move sh: Shape) -> Shape {
+    if sh.map || sh.types.len() != 1 { return sh }
+    let types: Vec<str> = ["null"]
+    types.push(sh.types[0].clone())
+    Shape { types, members: sh.members, map: false }
+}
+
+/// The shape with null taken out of its types, as Go's notNull does.
+priv fn not_null(move sh: Shape) -> Shape {
+    let types: Vec<str> = []
+    for t in sh.types {
+        if t != "null" { types.push(t.clone()) }
+    }
+    Shape { types, members: sh.members, map: sh.map }
+}
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+/// A shape of one type and no other member.
+priv fn plain(name: str) -> Shape {
+    Shape { types: [name.clone()], members: [] }
+}
+
+/// The shape of the type t.
+priv fn shape_of(s: std.meta.Schema, t: std.meta.Ty, depth: u64) -> Shape fails { std.meta.Refused } {
+    if depth > MAX_TYPE_DEPTH { fail refuse("", "a type nests deeper than $MAX_TYPE_DEPTH levels, or holds itself") }
+    match std.meta.ty_node(s, t) {
+        std.meta.TyNode.Str => plain("string"),
+        std.meta.TyNode.Bool => plain("boolean"),
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.F32 | std.meta.Scalar.F64 | std.meta.Scalar.F16 => plain("number"),
+            std.meta.Scalar.Bool => plain("boolean"),
+            _ => plain("integer"),
+        },
+        std.meta.TyNode.Named { def, args } => named_shape(s, def, args, depth)?,
+        _ => fail refuse("", "a type std.Json writes that the schema has no rule for"),
+    }
+}
+
+/// The shape of the named type def with its type arguments.
+priv fn named_shape(s: std.meta.Schema, def: std.meta.Def, args: Vec<std.meta.Ty>, depth: u64) -> Shape fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, def)
+    if info.path == "std.Option" && args.len() == 1 {
+        return nullable(shape_of(s, args[0], depth + 1)?)
+    }
+    if info.path == "std.Vec" && args.len() == 1 {
+        let items = shape_text(shape_of(s, args[0], depth + 1)?)
+        return Shape { types: ["null", "array"], members: ["\"items\":$items"] }
+    }
+    if info.path == "std.Map" && args.len() == 2 {
+        if !(std.meta.ty_node(s, args[0]) is std.meta.TyNode.Str) {
+            fail refuse("", "a map whose keys are no strings")
+        }
+        let values = shape_text(shape_of(s, args[1], depth + 1)?)
+        return Shape { types: ["object"], members: ["\"additionalProperties\":$values"], map: true }
+    }
+    if info.path == "std.json.Value" {
+        return Shape { types: [], members: [] }
+    }
+    let std.meta.DefShape.Struct { fields, .. } = info.shape else {
+        fail refuse("", "`${info.path}` is no struct, and the schema has no rule for it")
+    }
+    struct_shape(s, info.name, fields, depth)?
+}
+
+/// The shape of a struct named owner with its fields.
+priv fn struct_shape(s: std.meta.Schema, owner: str, fields: Vec<std.meta.Field>, depth: u64) -> Shape fails { std.meta.Refused } {
+    let props: Vec<str> = []
+    let required: Vec<str> = []
+    for f in fields {
+        let rename = std.meta.attr_str(f.attrs, "rename", "")?
+        let name = if rename == "" { f.name.clone() } else { rename }
+        let sh = field_shape(s, owner, f, depth)?
+        if std.meta.attr_bool(f.attrs, "omit_empty")? {
+            sh = not_null(sh)
+        } else {
+            required.push("\"$name\"")
+        }
+        props.push("\"$name\":${shape_text(sh)}")
+    }
+    let members: Vec<str> = []
+    if props.len() > 0 { members.push("\"properties\":{${std.text.join(props, ",")}}") }
+    if required.len() > 0 { members.push("\"required\":[${std.text.join(required, ",")}]") }
+    Shape { types: ["object"], members }
+}
+
+/// The shape of the field f of the struct named owner: a raw one is an
+/// object and a time a string of format date-time, a pointer to either
+/// null too, as Go's typeSchemas makes a json.RawMessage and a time.Time.
+priv fn field_shape(s: std.meta.Schema, owner: str, f: std.meta.Field, depth: u64) -> Shape fails { std.meta.Refused } {
+    let raw = std.meta.attr_bool(f.attrs, "raw")?
+    let time = is_time(owner, f.name)
+    if !raw && !time { return shape_of(s, f.ty, depth + 1)? }
+    let optional = false
+    let inner = f.ty
+    if std.meta.ty_node(s, f.ty) is std.meta.TyNode.Named { def, args } {
+        if std.meta.def_info(s, def).path == "std.Option" && args.len() == 1 {
+            optional = true
+            inner = args[0]
+        }
+    }
+    if !(std.meta.ty_node(s, inner) is std.meta.TyNode.Str) {
+        fail refuse(f.name, "a raw or time field that is no str")
+    }
+    let sh = if raw { plain("object") } else { Shape { types: ["string"], members: ["\"format\":\"date-time\""] } }
+    if optional { nullable(sh) } else { sh }
+}
+
+/// The schema of the deriving type, as JSON text.
+priv fn target_schema(s: std.meta.Schema) -> str fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Struct { fields, .. } = info.shape else {
+        fail refuse("", "`${info.name}` is no struct: TypeSchema derives a struct's schema")
+    }
+    shape_text(struct_shape(s, info.name, fields, 0)?)
+}
+
+/// Derives TypeSchema: type_schema returns the schema the deriver wrote.
+@budget(max_steps: 40000000)
+pub fn derive_type_schema(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let text = target_schema(s)?
+        let b = std.meta.builder(s)
+        let body = quote { $text }
+        std.meta.emit_one(b, "type_schema", std.meta.OverflowMode.Default, body)
+    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

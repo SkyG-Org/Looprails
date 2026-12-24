@@ -1,0 +1,652 @@
+/// Runs a command in a pseudo-terminal, as a harness's terminal sign-in
+/// needs: it keeps the last lines the command printed, stripped of terminal
+/// escapes, writes one line to it at a time, and reports its exit.
+///
+/// The command leads a session and a process group of its own, whose
+/// terminal is the pseudo-terminal: kill ends the whole group, and when
+/// looprail dies the terminal hangs up, which ends it too.
+///
+/// It imports nothing of looprail's.
+///
+/// Blood has no task that outlives the call that starts it, so a Proc reads
+/// the terminal when its caller asks, with read, where Go's reads in
+/// goroutines of its own: read waits for what the command prints, and says
+/// what Go's Changed channel says. The terminal comes from the vendored pty
+/// package, and start finds the program in looprail's PATH as Go's os/exec
+/// does, and keeps argv[0] as it is given.
+namespace looprail.procpty
+
+/// The width of the terminal: wide, so a link the command prints is not
+/// wrapped.
+pub const COLS: u16 = 400
+
+/// The height of the terminal.
+pub const ROWS: u16 = 60
+
+/// How many lines a Proc keeps.
+priv const KEEP: u64 = 200
+
+/// How many characters a typed line has at least for tail to hide it inside
+/// other text too: a shorter one, such as the 1 of a menu, is hidden only
+/// where it stands as a word of its own.
+priv const WORD: u64 = 4
+
+/// How long the terminal is read to its end once the command exited: a
+/// child left holding it is not waited for long.
+priv const DRAIN_NS: u64 = 1_000_000_000
+
+/// How long kill waits for the command to end once it is killed.
+priv const KILL_WAIT_NS: u64 = 5_000_000_000
+
+/// U+FFFD, which Go's utf8 package answers for a byte that is no character,
+/// and for the side of a text that has none.
+priv const RUNE_ERROR: u32 = 0xFFFD
+
+/// What start and write_line fail with, and how err says the command
+/// exited: Go's error, as its text.
+pub struct Failed {
+    priv message: str
+}
+
+/// The text of the failure, as Go's error says it.
+pub fn Failed.text(e: Failed) -> str {
+    e.message.clone()
+}
+
+/// A line write_line typed, and the number of the line of output it was
+/// typed on, counted from the command's first.
+priv struct Typed {
+    text: str
+    from: u64
+}
+
+/// A command running in a pseudo-terminal. kill consumes it.
+pub struct Proc {
+    priv tty: pty.Pty
+    priv pid: i32
+    priv lines: Vec<Vec<u8>>
+    priv gone: u64
+    priv partial: Vec<u8>
+    priv cr: bool
+    priv links: Vec<str>
+    priv hide: Vec<Typed>
+    priv strip: Stripper
+    /// The command printed or exited since read last said so.
+    priv changed: bool
+    /// The terminal read to its end.
+    priv eof: bool
+    priv exit: Option<pty.ExitStatus>
+    /// The command was killed by a signal and dumped core.
+    priv dumped: bool
+    /// When read saw the command exit, on std.sys.Clock.
+    priv exited_at: u64
+    priv done: bool
+}
+
+/// Runs argv in dir with env, or looprail's own environment for .None, its
+/// stdin, stdout and stderr the terminal.
+pub fn start(argv: [str], env: Option<Vec<str>>, dir: str) -> Proc needs { pty.PtySys, std.sys.ProcSys, std.sys.Fs, std.sys.Env } fails { Failed } {
+    if argv.len() == 0 {
+        fail Failed { message: "no command to run" }
+    }
+    let name = argv[0]
+    if name.is_empty() {
+        fail Failed { message: "exec: no command" }
+    }
+    let path = if name.contains("/") { name.clone() } else { try { looprail.gostd.look_path(name)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text } } }
+    let vars = try { looprail.gostd.environ(env, dir)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text }, looprail.gostd.GetwdError { op, kind } => fail Failed { message: "$op: ${reason_of(kind)}" } }
+    let pairs: Vec<(str, str)> = []
+    for kv in vars {
+        // pty takes a key and its value: an entry with no key, which Go
+        // passes on as it is, is left out.
+        if (try kv.find("=")) is .Ok(i) && i > 0 {
+            pairs.push((kv[..i].clone(), kv[i + 1..].clone()))
+        }
+    }
+    let args: Vec<str> = []
+    for i in 1..argv.len() {
+        args.push(argv[i].clone())
+    }
+    let opts = pty.SpawnOptions { cwd: dir.clone(), env: .Clear(pairs), size: pty.WinSize.new(ROWS, COLS), argv0: .Some(name.clone()) }
+    let spawned = try pty.Pty.spawn(path, args, opts)
+    match move spawned {
+        .Ok(tty) => {
+            let pid = tty.process_id().raw().to_i32()
+            Proc {
+                tty,
+                pid,
+                lines: [],
+                gone: 0,
+                partial: [],
+                cr: false,
+                links: [],
+                hide: [],
+                strip: Stripper { pending: [] },
+                changed: false,
+                eof: false,
+                exit: .None,
+                dumped: false,
+                exited_at: 0,
+                done: false,
+            }
+        },
+        .Err(e) => fail Failed { message: "fork/exec $path: ${reason_of(e.kind)}" },
+    }
+}
+
+/// Reads what the command printed, waiting at most timeout for it, and says
+/// whether the command printed since read last said so, or exited: Go's
+/// Changed has a value then.
+pub fn Proc.read(mut p: Proc, timeout: std.time.Duration) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys } {
+    if !p.eof {
+        let buf = std.bytes.Bytes.new()
+        let got = try p.tty.read_within(mut buf, timeout)
+        match got {
+            .Ok(n) => {
+                if n > 0 {
+                    let (text, links) = p.strip.write(buf.view_of())
+                    p.add(text, links)
+                } else {
+                    p.eof = true
+                }
+            },
+            .Err(e) => {
+                if !(e.kind is .TimedOut) {
+                    p.eof = true
+                }
+            },
+        }
+    } else if !p.done {
+        // The terminal is read to its end: wait for the command's exit,
+        // a little at a time.
+        let ms = std.num.min(timeout.ns / 1_000_000, 10)
+        std.sys.Clock.sleep(std.time.millis(std.num.max(ms, 1)))
+    }
+    if p.exit.is_none() && p.exited() {
+        if p.tty.try_wait() is .Some(status) {
+            p.exit = .Some(status)
+            p.exited_at = std.sys.Clock.now()
+        }
+    }
+    if !p.done && p.exit.is_some() && (p.eof || std.sys.Clock.now() - p.exited_at >= DRAIN_NS) {
+        p.done = true
+        p.changed = true
+    }
+    let changed = p.changed
+    p.changed = false
+    changed
+}
+
+/// Says p's command has exited, leaving it unreaped, and notes whether it
+/// dumped core, which pty's ExitStatus does not say and Go's error does. A
+/// wait that fails, as for a command reaped already, lets pty's try_wait
+/// find out.
+priv fn Proc.exited(mut p: Proc) -> bool needs { std.sys.ProcSys } {
+    if p.pid <= 0 {
+        return true
+    }
+    let info = std.sys.WaitSigInfo.zero()
+    let flags = std.sys.WEXITED | std.sys.WNOHANG | std.sys.WNOWAIT
+    let waited = try std.sys.ProcSys.waitid(std.sys.P_PID, p.pid.to_u32(), mut info, flags)
+    if waited.is_err() {
+        return true
+    }
+    let pid = if std.os.linux() { info.word4 } else { info.word3 }
+    if pid <= 0 {
+        return false
+    }
+    p.dumped = info.code == std.sys.CLD_DUMPED
+    true
+}
+
+/// Adds what the command printed, stripped, to p's lines.
+priv fn Proc.add(mut p: Proc, text: Vec<u8>, links: Vec<str>) {
+    let at: u64 = 0
+    while at < text.len() {
+        let (r, width) = decode(text, at)
+        at += width
+        if r == 10 {
+            let line = std.mem.replace(mut p.partial, [])
+            p.lines.push(line)
+            p.cr = false
+        } else if r == 13 {
+            // A carriage return the command does not follow with a line
+            // feed redraws the line: what comes next replaces it.
+            p.cr = true
+        } else if r == 8 {
+            if p.partial.len() > 0 {
+                p.partial.truncate(p.partial.len() - 1)
+            }
+        } else {
+            if p.cr {
+                p.partial.clear()
+                p.cr = false
+            }
+            encode(mut p.partial, r)
+        }
+    }
+    if p.lines.len() > KEEP {
+        let drop = p.lines.len() - KEEP
+        p.gone += drop
+        p.lines = p.lines.slice(drop, p.lines.len())
+    }
+    for l in links {
+        p.links.push(l.clone())
+    }
+    p.changed = true
+}
+
+/// The last n lines the command printed, the line it is printing last, each
+/// with what write_line typed replaced by *** from the line it was typed on:
+/// lines printed before it, such as the prompt's link, stay whole.
+pub fn Proc.tail(p: Proc, n: u64) -> Vec<str> {
+    let all: Vec<str> = []
+    for l in p.lines {
+        all.push(text_of(l))
+    }
+    let partial = text_of(p.partial)
+    if !is_blank(partial) {
+        all.push(partial)
+    }
+    let start: u64 = 0
+    while start < all.len() && is_blank(all[start]) {
+        start += 1
+    }
+    let first = p.gone + start
+    if all.len() - start > n {
+        let over = all.len() - start - n
+        first += over
+        start += over
+    }
+    let out: Vec<str> = []
+    for i in start..all.len() {
+        out.push(p.hidden(all[i], first + i - start))
+    }
+    out
+}
+
+/// The links the command printed as terminal hyperlinks, which tail leaves
+/// out.
+pub fn Proc.links(p: Proc) -> Vec<str> {
+    p.links.clone()
+}
+
+/// Line number at of the output, with each line typed on it or before it
+/// replaced by ***.
+priv fn Proc.hidden(p: Proc, l: str, at: u64) -> str {
+    let out = l.clone()
+    for h in p.hide {
+        if at >= h.from {
+            out = hide(out, h.text)
+        }
+    }
+    out
+}
+
+/// l with each h in it replaced by ***: everywhere for an h of at least WORD
+/// characters, and only where it stands as a word of its own for a shorter
+/// one.
+priv fn hide(l: str, h: str) -> str {
+    if h.is_empty() {
+        return l.clone()
+    }
+    if std.text.char_count(h) >= WORD {
+        return l.replace(h, "***")
+    }
+    let out: str = ""
+    let rest: str = l.clone()
+    loop {
+        let found = try rest.find(h)
+        let i = match found {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let before = last_char(rest[..i].clone())
+        let after = first_char(rest[i + h.len()..].clone())
+        out.push(rest[..i])
+        if apart(before) && apart(after) {
+            out.push("***")
+        } else {
+            out.push(h)
+        }
+        rest = rest[i + h.len()..].clone()
+    }
+    out.push(rest)
+    out
+}
+
+/// Says r, the character next to a typed line, or RUNE_ERROR at the line's
+/// end, does not run on into it as a letter or a digit would.
+priv fn apart(r: u32) -> bool {
+    r == RUNE_ERROR || !is_word(r)
+}
+
+/// Whether Go's unicode.IsLetter or unicode.IsDigit takes c.
+priv fn is_word(c: u32) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = LETTER_OR_DIGIT.len() / 2
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if LETTER_OR_DIGIT[2 * mid + 1] < c {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    lo < LETTER_OR_DIGIT.len() / 2 && LETTER_OR_DIGIT[2 * lo] <= c
+}
+
+/// Types line, and Enter, into the terminal. The terminal may echo it, and
+/// the command print it again: tail shows it as *** on the line it was typed
+/// on and every line after.
+pub fn Proc.write_line(mut p: Proc, line: str) needs { pty.PtySys, std.os.Libc } fails { Failed } {
+    let end = line.len()
+    while end > 0 && (line.byte(end - 1) == '\r' || line.byte(end - 1) == '\n') {
+        end -= 1
+    }
+    let typed: str = line[..end].clone()
+    if !is_blank(typed) {
+        p.hide.push(Typed { text: typed.clone(), from: p.gone + p.lines.len() })
+    }
+    let wrote = try p.tty.write_all(std.bytes.of_str("$typed\r"))
+    if wrote is .Err(e) {
+        fail Failed { message: "write /dev/ptmx: ${reason_of(e.kind)}" }
+    }
+}
+
+/// Says the command exited, and the terminal was read to its end or a
+/// second has passed since.
+pub fn Proc.done(p: Proc) -> bool {
+    p.done
+}
+
+/// How the command exited, reading until it is done: .None for 0.
+pub fn Proc.err(mut p: Proc) -> Option<Failed> needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys } {
+    while !p.done {
+        let _ = p.read(std.time.millis(100))
+    }
+    match p.exit {
+        .Some(status) => exited(status, p.dumped),
+        .None => .None,
+    }
+}
+
+/// Ends the command's process group, and lets the terminal go.
+pub fn Proc.kill(move p: Proc) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys } {
+    if p.pid > 0 {
+        let _ = signalled(0 - p.pid, std.sys.SIGKILL)
+    }
+    let deadline = std.sys.Clock.now() + KILL_WAIT_NS
+    while !p.done && std.sys.Clock.now() < deadline {
+        let _ = p.read(std.time.millis(100))
+    }
+    let reaped = p.exit.is_some()
+    let Proc { tty, .. } = move p
+    // A command read already reaped closes with no signal; one that is not
+    // is killed with the rest of its session.
+    let _ = if reaped { tty.close() } else { tty.kill_and_close() }
+}
+
+/// Sends sig to pid, a group for a negative one, and says whether it did.
+priv fn signalled(pid: i32, sig: i32) -> bool needs { std.sys.ProcSys } {
+    try {
+        let _ = std.sys.ProcSys.send_signal(pid, sig)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
+
+/// How a command that exited with status did, as Go's exec.ExitError says
+/// it: .None for 0. dumped says a signal that killed it dumped core.
+priv fn exited(status: pty.ExitStatus, dumped: bool) -> Option<Failed> {
+    match status {
+        .Exited(code) => if code == 0 { .None } else { .Some(Failed { message: "exit status $code" }) },
+        .Signaled(sig) => {
+            let core = if dumped { " (core dumped)" } else { "" }
+            .Some(Failed { message: "signal: ${looprail.gostd.signal_name(sig.to_u64())}$core" })
+        },
+        .Unknown => .Some(Failed { message: "wait: no child processes" }),
+    }
+}
+
+
+/// Whether s is all white space, as Go's strings.TrimSpace leaves it empty.
+priv fn is_blank(s: str) -> bool {
+    for c in s.chars() {
+        if !std.text.is_whitespace(c) {
+            return false
+        }
+    }
+    true
+}
+
+/// The first character of s, or RUNE_ERROR for an empty s, as Go's
+/// utf8.DecodeRuneInString gives it.
+priv fn first_char(s: str) -> u32 {
+    if s.is_empty() {
+        return RUNE_ERROR
+    }
+    let (r, _) = decode(s, 0)
+    r
+}
+
+/// The last character of s, or RUNE_ERROR for an empty s, as Go's
+/// utf8.DecodeLastRuneInString gives it.
+priv fn last_char(s: str) -> u32 {
+    if s.is_empty() {
+        return RUNE_ERROR
+    }
+    let at = s.len() - 1
+    while at > 0 && !s.is_char_boundary(at) {
+        at -= 1
+    }
+    let (r, _) = decode(s, at)
+    r
+}
+
+/// b as text, each byte that is no character U+FFFD, as Go's range over a
+/// string reads it.
+priv fn text_of(b: [u8]) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < b.len() {
+        let (r, width) = decode(b, at)
+        std.text.push_scalar(mut out, r)
+        at += width
+    }
+    out
+}
+
+/// The character at b[at..] and its width in bytes, as Go's utf8.DecodeRune
+/// gives it: RUNE_ERROR and 1 for a byte that starts no whole character.
+priv fn decode(b: [u8], at: u64) -> (u32, u64) {
+    let b0 = b[at]
+    if b0 < 0x80 {
+        return (b0.to_u32(), 1)
+    }
+    // The length the first byte says, and the range the second byte must
+    // be in, which rules out overlong forms, surrogates and what is past
+    // U+10FFFF.
+    let (n, lo, hi): (u64, u8, u8) = if b0 >= 0xC2 && b0 <= 0xDF {
+        (2, 0x80, 0xBF)
+    } else if b0 == 0xE0 {
+        (3, 0xA0, 0xBF)
+    } else if b0 == 0xED {
+        (3, 0x80, 0x9F)
+    } else if b0 >= 0xE1 && b0 <= 0xEF {
+        (3, 0x80, 0xBF)
+    } else if b0 == 0xF0 {
+        (4, 0x90, 0xBF)
+    } else if b0 >= 0xF1 && b0 <= 0xF3 {
+        (4, 0x80, 0xBF)
+    } else if b0 == 0xF4 {
+        (4, 0x80, 0x8F)
+    } else {
+        (0, 0, 0)
+    }
+    if n == 0 || at + n > b.len() {
+        return (RUNE_ERROR, 1)
+    }
+    let b1 = b[at + 1]
+    if b1 < lo || b1 > hi {
+        return (RUNE_ERROR, 1)
+    }
+    for k in 2..n {
+        let c = b[at + k]
+        if c < 0x80 || c > 0xBF {
+            return (RUNE_ERROR, 1)
+        }
+    }
+    let mask: u8 = if n == 2 { 0x1F } else if n == 3 { 0x0F } else { 0x07 }
+    let r: u32 = (b0 & mask).to_u32()
+    for k in 1..n {
+        r = (r << 6) | (b[at + k] & 0x3F).to_u32()
+    }
+    (r, n)
+}
+
+/// Appends the UTF-8 encoding of r, a character, to out.
+priv fn encode(mut out: Vec<u8>, r: u32) {
+    if r < 0x80 {
+        out.push(r.to_u8())
+    } else if r < 0x800 {
+        out.push((0xC0 | (r >> 6)).to_u8())
+        out.push((0x80 | (r & 0x3F)).to_u8())
+    } else if r < 0x10000 {
+        out.push((0xE0 | (r >> 12)).to_u8())
+        out.push((0x80 | ((r >> 6) & 0x3F)).to_u8())
+        out.push((0x80 | (r & 0x3F)).to_u8())
+    } else {
+        out.push((0xF0 | (r >> 18)).to_u8())
+        out.push((0x80 | ((r >> 12) & 0x3F)).to_u8())
+        out.push((0x80 | ((r >> 6) & 0x3F)).to_u8())
+        out.push((0x80 | (r & 0x3F)).to_u8())
+    }
+}
+
+/// Drops the terminal escapes of a stream, which may split one across
+/// writes, and keeps the targets of its hyperlinks.
+priv struct Stripper {
+    pending: Vec<u8>
+}
+
+/// b with its escapes dropped, and the targets of the hyperlinks it holds.
+/// An escape b may end in the middle of waits for the next write.
+priv fn Stripper.write(mut s: Stripper, b: [u8]) -> (Vec<u8>, Vec<str>) {
+    let input = std.mem.replace(mut s.pending, [])
+    for x in b {
+        input.push(x)
+    }
+    let out: Vec<u8> = []
+    let links: Vec<str> = []
+    let i: u64 = 0
+    while i < input.len() {
+        let c = input[i]
+        if c != 0x1B {
+            if c >= 0x20 || c == '\n' || c == '\r' || c == 8 || c == '\t' {
+                out.push(c)
+            }
+            i += 1
+            continue
+        }
+        let (end, body) = osc(input, i)
+        if end > 0 {
+            if body > i + 3 && input[i + 2] == '8' && input[i + 3] == ';' {
+                // 8;params;url: the url follows the first ; after the 8;.
+                let at = i + 4
+                while at < body && input[at] != ';' {
+                    at += 1
+                }
+                if at < body && at + 1 < body {
+                    links.push(text_of(input[at + 1..body]))
+                }
+            }
+            i = end
+            continue
+        }
+        let n = csi(input, i)
+        if n > 0 {
+            i += n
+            continue
+        }
+        let m = other(input, i)
+        if m > 0 {
+            i += m
+            continue
+        }
+        if input.len() - i < 4096 && incomplete(input, i) {
+            s.pending = input.slice(i, input.len())
+            break
+        }
+        i += 1
+    }
+    (out, links)
+}
+
+/// The length of the escape `\x1b[[0-?]*[ -/]*[@-~]` at b[i..], or 0.
+priv fn csi(b: [u8], i: u64) -> u64 {
+    if i + 1 >= b.len() || b[i] != 0x1B || b[i + 1] != '[' {
+        return 0
+    }
+    let j = i + 2
+    while j < b.len() && b[j] >= 0x30 && b[j] <= 0x3F {
+        j += 1
+    }
+    while j < b.len() && b[j] >= 0x20 && b[j] <= 0x2F {
+        j += 1
+    }
+    if j < b.len() && b[j] >= 0x40 && b[j] <= 0x7E { j + 1 - i } else { 0 }
+}
+
+/// The end of the escape `\x1b\]([^\x07\x1b]*)(\x07|\x1b\\)` at b[i..] and
+/// the end of its body, which starts at i + 2, or 0 and 0.
+priv fn osc(b: [u8], i: u64) -> (u64, u64) {
+    if i + 1 >= b.len() || b[i] != 0x1B || b[i + 1] != ']' {
+        return (0, 0)
+    }
+    let j = i + 2
+    while j < b.len() && b[j] != 0x07 && b[j] != 0x1B {
+        j += 1
+    }
+    if j < b.len() && b[j] == 0x07 {
+        return (j + 1, j)
+    }
+    if j + 1 < b.len() && b[j] == 0x1B && b[j + 1] == '\\' {
+        return (j + 2, j)
+    }
+    (0, 0)
+}
+
+/// The length of the escape `\x1b[ -/]*[0-~]` at b[i..], or 0.
+priv fn other(b: [u8], i: u64) -> u64 {
+    if b[i] != 0x1B {
+        return 0
+    }
+    let j = i + 1
+    while j < b.len() && b[j] >= 0x20 && b[j] <= 0x2F {
+        j += 1
+    }
+    if j < b.len() && b[j] >= 0x30 && b[j] <= 0x7E { j + 1 - i } else { 0 }
+}
+
+/// Says b[i..], which starts with an escape, may be one cut short.
+priv fn incomplete(b: [u8], i: u64) -> bool {
+    if b.len() - i < 2 {
+        return true
+    }
+    if b[i + 1] == '[' {
+        return csi(b, i) == 0
+    }
+    if b[i + 1] == ']' {
+        return osc(b, i).0 == 0
+    }
+    false
+}
+
+/// text with its terminal escapes dropped.
+pub fn strip(text: str) -> str {
+    let s = Stripper { pending: [] }
+    let (out, _) = s.write(text)
+    text_of(out)
+}

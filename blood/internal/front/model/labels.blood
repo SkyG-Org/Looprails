@@ -1,0 +1,568 @@
+namespace looprail.front.model
+
+/// The most characters an item's short label holds; a longer one is cut
+/// and ends in an ellipsis.
+pub const LABEL_MAX: u64 = 24
+
+/// How deep Go's JSON decoder reads.
+priv const JSON_DEPTH: u64 = 10_000
+
+/// One value of an item's object or list, as Go's decoder gives it: a
+/// string, a number as Go's fmt.Sprint writes its float64, or another kind.
+priv enum Word {
+    Str { s: str },
+    Num { s: str },
+    Other,
+}
+
+/// The text a Word stands for, "" for another kind.
+priv fn Word.text(w: Word) -> str {
+    match w {
+        .Str { s } => s.clone(),
+        .Num { s } => s.clone(),
+        .Other => "",
+    }
+}
+
+/// Whether raw holds a number past the range of a float64, which Go's
+/// json.Unmarshal into any refuses, outside its strings. raw is valid JSON.
+priv fn has_huge_number(raw: str) -> bool {
+    let i: u64 = 0
+    let n = raw.len()
+    while i < n {
+        let b = raw.byte(i)
+        if b == '"' {
+            i += 1
+            while i < n && raw.byte(i) != '"' {
+                if raw.byte(i) == '\\' {
+                    i += 1
+                }
+                i += 1
+            }
+            i += 1
+            continue
+        }
+        if b == '-' || std.text.is_ascii_digit(b) {
+            let j = i
+            while j < n && (std.text.is_ascii_digit(raw.byte(j)) || raw.byte(j) == '-' || raw.byte(j) == '+' || raw.byte(j) == '.' || raw.byte(j) == 'e' || raw.byte(j) == 'E') {
+                j += 1
+            }
+            let f = std.num.parse_f64(raw[i..j]) ?? 0.0
+            if std.f64.is_infinite(f) {
+                return true
+            }
+            i = j
+            continue
+        }
+        i += 1
+    }
+    false
+}
+
+/// The word of a member or element n.
+priv fn word_of(n: std.json.DocNode) -> Word {
+    if n.as_str() is .Some(s) {
+        return .Str { s }
+    }
+    if n.is_number() {
+        let text = std.text.from_utf8_lossy(n.raw_bytes())
+        let f = std.num.parse_f64(text) ?? 0.0
+        return .Num { s: looprail.gostd.format_g(f) }
+    }
+    .Other
+}
+
+/// An item's short label, from its value as JSON, as the Expert page's
+/// loopback.named gives it: a string is itself, a number or a boolean its
+/// JSON. An object with a short id (id, number, issue or ticket) is named
+/// by it, as 412, else one with a title (title, name, summary, merge_main or
+/// the first line of task) by it, shortened as short_title does; any other
+/// object, and a list, by its short words, as eu-west/b. Each is cut to
+/// LABEL_MAX. It is empty for an item with no value, a value with no words,
+/// and text that is not JSON, such as a value the run cut short.
+pub fn short(raw: str) -> str {
+    let label = looprail.text.one_line(short_words(raw))
+    let cut = looprail.text.clip_hard(label, LABEL_MAX)
+    if cut == label {
+        return label
+    }
+    let head = trim_suffix(cut, looprail.text.ELLIPSIS)
+    let end = head.len()
+    while end > 0 && head.byte(end - 1) == ' ' {
+        end -= 1
+    }
+    "${head[0..end]}${looprail.text.ELLIPSIS}"
+}
+
+/// The words short names an item by, not yet cut.
+priv fn short_words(raw: str) -> str {
+    if raw == "" {
+        return ""
+    }
+    let parsed = try std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: JSON_DEPTH })
+    let .Ok(doc) = parsed else { return "" }
+    if has_huge_number(raw) {
+        return ""
+    }
+    let root = doc.root()
+    if root.as_str() is .Some(s) {
+        return s
+    }
+    if root.is_number() || root.is_bool() {
+        return raw.clone()
+    }
+    if root.is_array() {
+        let vals: Vec<Word> = []
+        let it = root.elems()
+        while it.next(root) is .Some(e) {
+            vals.push(word_of(e))
+        }
+        return words(vals)
+    }
+    if !root.is_object() {
+        return ""
+    }
+    // Go's map keeps the last of a repeated member.
+    let keys: Vec<str> = []
+    let vals: Vec<Word> = []
+    let at = Map.new<str, u64>()
+    let fields = root.fields()
+    while fields.next(root) is .Some(f) {
+        let k = f.key_str()
+        let w = word_of(f.value)
+        if at.lookup(k) is .Some(i) {
+            vals[i] = w
+        } else {
+            at.insert(k.clone(), keys.len())
+            keys.push(k)
+            vals.push(w)
+        }
+    }
+    let id = item_id(keys, vals)
+    if id != "" {
+        return id
+    }
+    let t = item_title_of(keys, vals)
+    if t != "" {
+        return short_title(t)
+    }
+    let sorted = keys.clone()
+    sorted.sort()
+    let ordered: Vec<Word> = []
+    for k in sorted {
+        let i = at.lookup(k) ?? 0
+        ordered.push(vals[i].clone())
+    }
+    words(ordered)
+}
+
+/// The value of the member k, Other when there is none.
+priv fn member(keys: Vec<str>, vals: Vec<Word>, k: str) -> Word {
+    for i in 0..keys.len() {
+        if keys[i] == k {
+            return vals[i].clone()
+        }
+    }
+    .Other
+}
+
+/// An item's short id: its first of id, number, issue and ticket that is a
+/// string or a number of 20 characters or fewer.
+priv fn item_id(keys: Vec<str>, vals: Vec<Word>) -> str {
+    for k in ["id", "number", "issue", "ticket"] {
+        let w = member(keys, vals, k).text()
+        if w != "" && std.text.char_count(w) <= 20 {
+            return w
+        }
+    }
+    ""
+}
+
+/// An item's title: the first line, with no heading marks and no ellipsis
+/// at its end, of its first of title, name, summary, merge_main and task
+/// that has one.
+priv fn item_title_of(keys: Vec<str>, vals: Vec<Word>) -> str {
+    for k in ["title", "name", "summary", "merge_main", "task"] {
+        let w = member(keys, vals, k)
+        let t = if w is .Str { s } { first_of(s) } else { "" }
+        t = looprail.gostd.trim_space(trim_title_end(trim_head_marks(t)))
+        if t != "" {
+            return t
+        }
+    }
+    ""
+}
+
+/// t less the heading marks at its start, what Go's `^\s*#+\s*` matches.
+priv fn trim_head_marks(t: str) -> str {
+    let i: u64 = 0
+    while i < t.len() && std.text.is_ascii_space(t.byte(i)) {
+        i += 1
+    }
+    let j = i
+    while j < t.len() && t.byte(j) == '#' {
+        j += 1
+    }
+    if j == i {
+        return t.clone()
+    }
+    while j < t.len() && std.text.is_ascii_space(t.byte(j)) {
+        j += 1
+    }
+    t[j..].clone()
+}
+
+/// t less the white space, ellipses and dots at its end, what Go's
+/// `(?:\s|…|\.\.\.)+$` matches: the leftmost start from which the rest is
+/// all of them.
+priv fn trim_title_end(t: str) -> str {
+    let n = t.len()
+    // ok[i] says t[i..] is all white space, … and ...
+    let ok: Vec<bool> = []
+    for _i in 0..n + 1 {
+        ok.push(false)
+    }
+    ok[n] = true
+    let i = n
+    while i > 0 {
+        i -= 1
+        let b = t.byte(i)
+        let good = std.text.is_ascii_space(b) && ok[i + 1]
+        if !good && i + 3 <= n {
+            let three = t.byte(i) == 0xE2 && t.byte(i + 1) == 0x80 && t.byte(i + 2) == 0xA6
+            let dots = t.byte(i) == '.' && t.byte(i + 1) == '.' && t.byte(i + 2) == '.'
+            good = (three || dots) && ok[i + 3]
+        }
+        ok[i] = good
+    }
+    for k in 0..n {
+        if ok[k] {
+            return t[0..k].clone()
+        }
+    }
+    t.clone()
+}
+
+/// Whether c is a word character, as RE2's \b reads them.
+priv fn is_word(c: u8) -> bool {
+    std.text.is_ascii_digit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+}
+
+/// Where a match of Go's `(?i)\s*(?:\b(?:for|of|on|in)\s+)?#\d+\s*` that
+/// starts at i ends, None for none.
+priv fn issue_word_end(s: str, i: u64) -> Option<u64> {
+    let n = s.len()
+    let j = i
+    while j < n && std.text.is_ascii_space(s.byte(j)) {
+        j += 1
+    }
+    let before = j > 0 && is_word(s.byte(j - 1))
+    let after = j < n && is_word(s.byte(j))
+    if before != after {
+        for w in ["for", "of", "on", "in"] {
+            if fold_at(s, j, w) {
+                let k = j + w.len()
+                let m = k
+                while m < n && std.text.is_ascii_space(s.byte(m)) {
+                    m += 1
+                }
+                if m > k {
+                    if issue_end(s, m) is .Some(e) {
+                        return .Some(e)
+                    }
+                }
+            }
+        }
+    }
+    issue_end(s, j)
+}
+
+/// Whether s holds w at j, ASCII letters in either case.
+priv fn fold_at(s: str, j: u64, w: str) -> bool {
+    if j + w.len() > s.len() {
+        return false
+    }
+    for k in 0..w.len() {
+        if std.text.ascii_lower(s.byte(j + k)) != w.byte(k) {
+            return false
+        }
+    }
+    true
+}
+
+/// Where #\d+\s* at i ends, None when none starts there.
+priv fn issue_end(s: str, i: u64) -> Option<u64> {
+    if i >= s.len() || s.byte(i) != '#' {
+        return .None
+    }
+    let d = digits_end(s, i + 1)
+    if d == i + 1 {
+        return .None
+    }
+    let e = d
+    while e < s.len() && std.text.is_ascii_space(s.byte(e)) {
+        e += 1
+    }
+    .Some(e)
+}
+
+/// A title shortened, as the Expert page's loopback.short does: its issue
+/// and the words before it, as #863 follow-ups, else the title.
+priv fn short_title(t: str) -> str {
+    let ref = ""
+    for i in 0..t.len() {
+        if ref == "" && t.byte(i) == '#' {
+            let d = digits_end(t, i + 1)
+            if d > i + 1 {
+                ref = t[i..d].clone()
+            }
+        }
+    }
+    if ref == "" {
+        return t.clone()
+    }
+    let colon = try t.find(":")
+    let head = match colon {
+        .Ok(at) => t[0..at].clone(),
+        .Err(_) => t.clone(),
+    }
+    // Each issue, and the word before it, becomes a space.
+    let spaced = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < head.len() {
+        let b = head.byte(i)
+        if b < 128 {
+            if issue_word_end(head, i) is .Some(e) {
+                spaced.push(head[start..i])
+                spaced.push(" ")
+                i = e
+                start = e
+                continue
+            }
+        }
+        i += 1
+    }
+    spaced.push(head[start..])
+    let words = std.text.join(looprail.gostd.fields(spaced), " ")
+    if words != "" {
+        ref.push(" ")
+        ref.push(std.text.lower(words))
+    }
+    ref
+}
+
+/// A value named by its short words, the first three of 20 characters or
+/// fewer joined by /, else by its first word.
+priv fn words(vals: Vec<Word>) -> str {
+    let all: Vec<str> = []
+    let few: Vec<str> = []
+    for x in vals {
+        if x is .Other {
+            continue
+        }
+        let w = looprail.text.one_line(x.text())
+        if w == "" {
+            continue
+        }
+        if std.text.char_count(w) <= 20 {
+            few.push(w.clone())
+        }
+        all.push(w)
+    }
+    if !few.is_empty() {
+        return std.text.join(few.slice(0, std.num.min(3, few.len())), "/")
+    }
+    if !all.is_empty() {
+        return all[0].clone()
+    }
+    ""
+}
+
+/// The label a front end shows for the item i, counted from 1: its short
+/// label, or item i when it has none.
+pub fn label(raw: str, i: i64) -> str {
+    cmp_str(short(raw), "item $i")
+}
+
+/// The whole name of the item i of of, counted from 1, as item 3 of 6 ·
+/// eu-west/b: item i of of, or item i when of is not known, then its short
+/// label when it has one.
+pub fn name(raw: str, i: i64, of: i64) -> str {
+    let out = "item $i"
+    if of > 0 {
+        out.push(" of $of")
+    }
+    let s = short(raw)
+    if s != "" {
+        out.push(" · $s")
+    }
+    out
+}
+
+/// The input an inputs.<name> reference in for_each names, what Go's
+/// `inputs\.([A-Za-z0-9_-]+)` finds first.
+priv fn input_ref(for_each: str) -> Option<str> {
+    let at: u64 = 0
+    while (try for_each.find_from("inputs.", at)) is .Ok(found) {
+        let start = found + 7
+        let end = start
+        while end < for_each.len() {
+            let b = for_each.byte(end)
+            if !(is_word(b) || b == '-') {
+                break
+            }
+            end += 1
+        }
+        if end > start {
+            return .Some(for_each[start..end].clone())
+        }
+        at = found + 1
+    }
+    .None
+}
+
+/// The list v holds, None when it holds no list.
+priv fn list_of(v: Option<std.json.Value>) -> Option<Vec<std.json.Value>> {
+    let .Some(value) = v else { return .None }
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                out.push(items[i].clone())
+            }
+            .Some(out)
+        },
+        _ => .None,
+    }
+}
+
+/// The list the for_each step d of the design runs over in the run of the
+/// looprail step at prefix, empty for the run itself, whether it is known
+/// yet, and the step that sets it: an earlier step's output, once that step
+/// passed, or an input of the run.
+pub fn Run.list(m: Run, d: looprail.protocol.events.DesignStep, prefix: str) -> (Vec<std.json.Value>, bool, str) {
+    for tk in d.takes {
+        let slash = try tk.step.rfind("/")
+        let from = match slash {
+            .Ok(i) => tk.step[i + 1..].clone(),
+            .Err(_) => tk.step.clone(),
+        }
+        if !d.for_each.contains("steps.$from.outputs.${tk.output}") {
+            continue
+        }
+        let key = if prefix != "" { "$prefix/$from" } else { from.clone() }
+        let .Some(s) = m.step(key) else { return ([], false, from) }
+        if s.status != PASSED {
+            return ([], false, from)
+        }
+        let found = list_of(s.outputs.lookup(tk.output))
+        return match found {
+            .Some(list) => (list, true, from),
+            .None => ([], false, from),
+        }
+    }
+    if input_ref(d.for_each) is .Some(r) {
+        let p = if prefix != "" { "$prefix/" } else { "" }
+        let values = m.inputs.lookup(p) ?? .None
+        let v: Option<std.json.Value> = if values is .Some(vs) { vs.lookup(r) } else { .None }
+        return match list_of(v) {
+            .Some(list) => (list, true, "the inputs"),
+            .None => ([], false, "the inputs"),
+        }
+    }
+    ([], false, "an earlier step")
+}
+
+/// The value of the item i, counted from 0, as JSON: the list's when it is
+/// known, written by std.json, else the one its event holds, which is cut
+/// to 300 characters, kept only when it is whole. It is empty when not
+/// known, and cut says the event's was cut short.
+pub fn item_value(list: Vec<std.json.Value>, i: i64, it: Option<Item>) -> (str, bool) {
+    if i >= 0 && i.to_u64() < list.len() {
+        return (std.json.encode(list[i.to_u64()]), false)
+    }
+    let .Some(item) = it else { return ("", false) }
+    if item.label == "" {
+        return ("", false)
+    }
+    let parsed = try std.json.Doc.parse_with(item.label, std.json.ParseOptions { max_depth: JSON_DEPTH })
+    if parsed.is_ok() {
+        return (item.label.clone(), false)
+    }
+    ("", true)
+}
+
+/// The whole name of the item i, counted from 0, of the for_each step s,
+/// as name gives it, from its list when it is known, or with the title of
+/// its run in place of its value.
+pub fn Run.item_name(m: Run, s: Step, i: i64) -> str {
+    let (raw, of) = m.item_value_of(s, i)
+    let t = s.item_title(.Some(i))
+    if t != "" {
+        return "${name("", i + 1, of)} · $t"
+    }
+    name(raw, i + 1, of)
+}
+
+/// The label of the item i, counted from 0, of the for_each step s, as
+/// label gives it, from its list when it is known, or the title of its
+/// run: what a row of the item shows, as the Expert page's does from
+/// item_labels and its title.
+pub fn Run.item_label(m: Run, s: Step, i: i64) -> str {
+    let t = s.item_title(.Some(i))
+    if t != "" {
+        return t
+    }
+    let (raw, _) = m.item_value_of(s, i)
+    label(raw, i + 1)
+}
+
+/// labels, the labels of the items of the for_each step s by their index,
+/// as their events hold them, with each its value from the list, whole and
+/// written by std.json, when the list is known: what the Expert page names
+/// them by, as a row of the terminal UI does.
+pub fn Run.item_labels(m: Run, s: Step, labels: Vec<str>) -> Vec<str> {
+    let (list, known) = m.item_list(s)
+    if !known {
+        return labels.clone()
+    }
+    let out = labels.clone()
+    for i in 0..out.len() {
+        if out[i] == "" || i >= list.len() {
+            continue
+        }
+        out[i] = std.json.encode(list[i])
+    }
+    out
+}
+
+/// The list the for_each step s runs over, and whether it is known yet.
+priv fn Run.item_list(m: Run, s: Step) -> (Vec<std.json.Value>, bool) {
+    let .Some(design) = m.design else { return ([], false) }
+    let .Some(steps) = design.steps else { return ([], false) }
+    for d in steps {
+        if d.step == s.path {
+            let slash = try s.name.rfind("/")
+            let prefix = match slash {
+                .Ok(j) => s.name[0..j].clone(),
+                .Err(_) => "",
+            }
+            let (list, known, _) = m.list(d, prefix)
+            return (list, known)
+        }
+    }
+    ([], false)
+}
+
+/// The value of the item i of s as item_value gives it, and how many items
+/// its list holds, 0 while it is not known.
+priv fn Run.item_value_of(m: Run, s: Step, i: i64) -> (str, i64) {
+    let (list, known) = m.item_list(s)
+    let it: Option<Item> = if s.item(i) is .Some(x) { .Some(x.to_owned()) } else { .None }
+    let (raw, _) = item_value(list, i, it)
+    if !known {
+        return (raw, 0)
+    }
+    (raw, list.len().to_i64())
+}

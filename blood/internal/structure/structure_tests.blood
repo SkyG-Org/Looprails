@@ -1,0 +1,115 @@
+namespace looprail.structure
+
+/// Whether problems is empty, printing each problem to the standard error
+/// when it is not, as Go's gate gives each with t.Error.
+priv fn clean(problems: Vec<str>) -> bool needs { std.sys.Stdio } {
+    for p in problems {
+        std.sys.Stdio.eprintln(p)
+    }
+    problems.is_empty()
+}
+
+/// The problems a gate finds in the workspace, or the one failure that
+/// stopped it.
+priv fn caught(found: Result<Vec<str>, GateError>) -> Vec<str> {
+    match found {
+        .Ok(problems) => problems.clone(),
+        .Err(e) => [e.message.clone()],
+    }
+}
+
+test "an entry has exactly one of debt and keep" {
+    let cases: Vec<(str, str, Vec<str>, str)> = [
+        ("#1561", "", [], ""),
+        ("", "a reason", [], ""),
+        ("ST-01", "", ["ST-01"], ""),
+        ("ST-01", "", [], r##"has debt = "ST-01", which names no issue as #<number>"##),
+        ("1561", "", [], r##"has debt = "1561", which names no issue as #<number>"##),
+        ("#1561", "a reason", [], "has both debt and keep; give it one of them"),
+        ("", "", [], r##"has neither debt nor keep; give it debt = "#<issue>", the open issue whose fix removes it, or keep = "<reason>""##),
+    ]
+    for c in cases {
+        std.test.assert_eq("debt ${c.0}, keep ${c.1}", entry_problem(c.0, c.1, c.2), c.3)
+    }
+}
+
+test "a key no gate reads fails" {
+    let t = toml_table("[[function]]\nplaces = []\nkep = \"typo\"\n\n[[other]]\nx = 1\n", "function", ["places", "debt", "keep"])?
+    assert t.unknown == ["function.kep"]
+    std.test.assert_eq("failure", unknown_keys("/x/b.toml", t.unknown), "b.toml has keys no gate reads: function.kep")
+    let r = toml_table("[[rule]]\nname = \"r\"\nexempt = [{ from = \"a\", to = \"b\", kep = \"typo\" }]\n", "rule", ["name", "exempt", "exempt.from", "exempt.to", "exempt.keep"])?
+    assert r.unknown == ["rule.exempt.kep"]
+    let j = dbg(r.json)
+    assert !j.is_empty()
+}
+
+/// A workspace of the members given, with the files given, each by its
+/// path from the workspace's folder, and blood's store beside it. Member m
+/// is the package fx.m. It is written once under the cache, in a folder
+/// named by its members and files, so the tests that read one fixture share
+/// it and blood's answers about it, which it keeps.
+priv fn fixture(members: Vec<str>, files: Vec<(str, str)>) -> Workspace needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let quoted: Vec<str> = []
+    for m in members {
+        quoted.push(quote(m))
+    }
+    let manifest = "Workspace {\n    members: [${std.text.join(quoted, ", ")}]\n    toolchain: \"0.0.20\"\n}\n"
+    let spelt = manifest.clone()
+    for f in files {
+        spelt.push("\n${f.0}\n${f.1.len()}\n${f.1}")
+    }
+    let base = cache_base()
+    let dir = std.path.join(std.path.join(base, "fixtures"), digest(spelt)[0..16].clone())
+    let root = std.path.join(dir, "ws")
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.with_lock(std.path.join(dir, "lock"), .Exclusive) {
+        // workspace.blood goes last, so a fixture that has it is whole.
+        if !std.sys.Fs.exists(std.path.join(root, "workspace.blood"))? {
+            for m in members {
+                std.sys.Fs.make_dir_all(std.path.join(root, m))?
+                std.sys.write_text(std.path.join(root, "$m/package.blood"), "Package {\n    name: \"fx.$m\"\n}\n")?
+            }
+            for f in files {
+                std.sys.write_text(std.path.join(root, f.0), f.1)?
+            }
+            std.sys.write_text(std.path.join(root, "workspace.blood"), manifest)?
+        }
+    }?
+    keeping_answers(Workspace { root, dirs: members.clone(), db: std.path.join(dir, "db") }, base)
+}
+
+/// The names blood's outline of ws gives.
+priv fn outline_names(ws: Workspace) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let out: Vec<str> = []
+    for d in outline(ws)? {
+        out.push(d.name.clone())
+    }
+    out
+}
+
+/// A kept answer is given again only for the same sources and the same
+/// command: a change to a source asks blood again, and drops the answers
+/// the old sources had.
+@timeout(secs: 900)
+test "a kept answer is for its sources and its command" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("structure-kept")?
+        defer tmp.close()?
+        let root = std.path.join(tmp.path(), "ws")
+        std.sys.Fs.make_dir_all(std.path.join(root, "a"))?
+        std.sys.write_text(std.path.join(root, "workspace.blood"), "Workspace {\n    members: [\"a\"]\n    toolchain: \"0.0.20\"\n}\n")?
+        std.sys.write_text(std.path.join(root, "a/package.blood"), "Package {\n    name: \"fx.a\"\n}\n")?
+        std.sys.write_text(std.path.join(root, "a/a.blood"), "namespace fx.a\n\npub fn one() -> i64 { 1 }\n")?
+        let base = std.path.join(tmp.path(), "cache")
+        let first = keeping_answers(Workspace { root: root.clone(), dirs: ["a"], db: std.path.join(tmp.path(), "db") }, base)
+        assert !first.answers.is_empty() && !first.sources.is_empty()
+        std.test.assert_eq("first", outline_names(first)?, ["fx.a.one"])
+        std.test.assert_eq("kept", outline_names(first)?, ["fx.a.one"])
+        std.test.assert_eq("kept files", std.sys.Fs.list(first.answers)?.len(), 2)
+        std.sys.write_text(std.path.join(root, "a/a.blood"), "namespace fx.a\n\npub fn one() -> i64 { 1 }\n\npub fn two() -> i64 { 2 }\n")?
+        let second = keeping_answers(Workspace { root: root.clone(), dirs: ["a"], db: std.path.join(tmp.path(), "db") }, base)
+        assert second.answers == first.answers && second.sources != first.sources
+        std.test.assert_eq("old answers dropped", std.sys.Fs.list(second.answers)?.len(), 0)
+        std.test.assert_eq("asked again", outline_names(second)?, ["fx.a.one", "fx.a.two"])
+    }
+}

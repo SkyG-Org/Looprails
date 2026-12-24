@@ -1,0 +1,206 @@
+namespace looprail.askhuman
+
+// The std.Json codec of the records, for a record inside another. It reads
+// as decode_request and the others of gojson.blood do, with Blood's
+// std.json.Bad for Go's error, and writes as Go's json.Marshal does, with
+// null where Marshal fails, which encode_request and the others report.
+
+/// Reads one record at bytes[at], nested in depth containers, with walk,
+/// and moves at past it.
+fn read_at(bytes: [u8], mut at: u64, depth: u64, expected: str) -> u64 fails { std.json.Bad } {
+    let start = std.json.skip_ws(bytes, at)
+    let checked = try value_end(bytes, at, depth)
+    match move checked {
+        .Ok(end) => {
+            at = end
+            start
+        }
+        .Err(e) => {
+            let found: std.json.Token = if e.at >= bytes.len() { .End } else { .Other }
+            fail std.json.Bad { at: e.at, expected: expected.clone(), found }
+        }
+    }
+}
+
+fn bad_field(bytes: [u8], m: Mistyped) -> std.json.Bad {
+    std.json.Bad { at: m.at, field: .Some(m.path.clone()), expected: m.r#type.clone(), found: token_of(bytes[m.at]) }
+}
+
+// An object in struct field order. The caller writes raw data only after
+// validating it or encoding a typed value.
+struct Record { out: str = "{" }
+
+fn Record.add(mut rec: Record, key: str, raw: str) {
+    if rec.out.len() > 1 { rec.out.push(",") }
+    rec.out.push("\"$key\":")
+    rec.out.push(raw)
+}
+
+fn Record.string(mut rec: Record, key: str, value: str) {
+    if value != "" { rec.add(key, json_text(.Str(value.clone()))) }
+}
+
+fn Record.answer(mut rec: Record, key: str, v: looprail.spec.schema.Value) {
+    if v is .Null { return }
+    let text = ""
+    if write_tree(mut text, v, Style.Json) { rec.add(key, text) }
+    else { rec.add(key, "null") }
+}
+
+fn Record.finish(mut rec: Record, mut out: [u8], mut at: u64) {
+    rec.out.push("}")
+    std.json.put(mut out, mut at, rec.out)
+}
+
+// Go compacts a RawMessage without changing key order or number spelling.
+fn compact_schema(raw: str) -> str {
+    if bad_schema(raw).is_some() { return "null" }
+    let out = ""
+    let quoted = false
+    let escaped = false
+    for c in raw.chars() {
+        if !quoted && c < 128 && std.json.is_ws(c.to_u8()) { continue }
+        if !escaped && c == '"' { quoted = !quoted }
+        escaped = !escaped && c == '\\'
+        if c == '<' || c == '>' || c == '&' || c == 0x2028 || c == 0x2029 {
+            out.push("\\u")
+            std.text.push_hex_u64(mut out, c.to_u64(), 4)
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+impl std.Json for Request {
+    fn to_json(x: Request, mut out: [u8], mut at: u64) {
+        let rec = Record {}
+        rec.add("prompt", json_text(.Str(x.prompt.clone())))
+        rec.string("kind", x.kind)
+        if !x.options.is_empty() { rec.add("options", std.json.encode(x.options)) }
+        if x.schema != "" { rec.add("schema", compact_schema(x.schema)) }
+        rec.answer("default", x.default)
+        if !x.attachments.is_empty() { rec.add("attachments", std.json.encode(x.attachments)) }
+        rec.finish(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Request fails { std.json.Bad } {
+        Request.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Request fails { std.json.Bad } {
+        let start = read_at(bytes, mut at, depth, "Request")?
+        let r = Request {}
+        if (try walk_request(mut r, bytes, start)) is .Err(m) { fail bad_field(bytes, m) }
+        r
+    }
+    // Go leaves a field it does not find as its zero value.
+    fn absent() -> Request fails { std.json.Bad } {
+        Request {}
+    }
+}
+
+impl std.Json for Answer {
+    fn to_json(x: Answer, mut out: [u8], mut at: u64) {
+        let rec = Record {}
+        rec.string("action", x.action)
+        rec.string("text", x.text)
+        rec.answer("values", x.values)
+        rec.finish(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Answer fails { std.json.Bad } {
+        Answer.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Answer fails { std.json.Bad } {
+        let start = read_at(bytes, mut at, depth, "Answer")?
+        let a = Answer {}
+        if (try walk_answer(mut a, bytes, start)) is .Err(m) { fail bad_field(bytes, m) }
+        a
+    }
+    // Go leaves a field it does not find as its zero value.
+    fn absent() -> Answer fails { std.json.Bad } {
+        Answer {}
+    }
+}
+
+impl std.Json for ToolResult {
+    fn to_json(x: ToolResult, mut out: [u8], mut at: u64) {
+        let rec = Record {}
+        rec.add("status", json_text(.Str(x.status.clone())))
+        rec.answer("value", x.value)
+        rec.string("text", x.text)
+        if !x.files.is_empty() {
+            let paths: Vec<looprail.spec.schema.Value> = []
+            for path in x.files { paths.push(.Str(path.clone())) }
+            rec.add("files", json_text(.List(paths)))
+        }
+        rec.string("guidance", x.guidance)
+        rec.finish(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> ToolResult fails { std.json.Bad } {
+        ToolResult.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ToolResult fails { std.json.Bad } {
+        let start = read_at(bytes, mut at, depth, "ToolResult")?
+        let res = ToolResult { status: "" }
+        if (try walk_result(mut res, bytes, start)) is .Err(m) { fail bad_field(bytes, m) }
+        res
+    }
+    // Go leaves a field it does not find as its zero value.
+    fn absent() -> ToolResult fails { std.json.Bad } {
+        ToolResult { status: "" }
+    }
+}
+
+impl std.Json for ChoiceOption {
+    fn to_json(x: ChoiceOption, mut out: [u8], mut at: u64) {
+        let rec = Record {}
+        rec.add("id", json_text(.Str(x.id.clone())))
+        rec.string("label", x.label)
+        rec.string("description", x.description)
+        rec.string("group", x.group)
+        if x.selected { rec.add("selected", "true") }
+        rec.finish(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> ChoiceOption fails { std.json.Bad } {
+        ChoiceOption.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ChoiceOption fails { std.json.Bad } {
+        let start = read_at(bytes, mut at, depth, "ChoiceOption")?
+        let o = ChoiceOption {}
+        if bytes[start] != '{' && bytes[start] != 'n' { fail bad_field(bytes, mistyped(bytes, start, "", false, "askhuman.Option")) }
+        if bytes[start] == '{' {
+            if (try walk_option(mut o, bytes, start, "")) is .Err(m) { fail bad_field(bytes, m) }
+        }
+        o
+    }
+    // Go leaves a field it does not find as its zero value.
+    fn absent() -> ChoiceOption fails { std.json.Bad } {
+        ChoiceOption {}
+    }
+}
+
+impl std.Json for Attachment {
+    fn to_json(x: Attachment, mut out: [u8], mut at: u64) {
+        let rec = Record {}
+        rec.add("path", json_text(.Str(x.path.clone())))
+        rec.string("label", x.label)
+        if x.size != 0 { rec.add("size", "${x.size}") }
+        rec.string("type", x.r#type)
+        rec.finish(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Attachment fails { std.json.Bad } {
+        Attachment.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Attachment fails { std.json.Bad } {
+        let start = read_at(bytes, mut at, depth, "Attachment")?
+        let a = Attachment {}
+        if bytes[start] != '{' && bytes[start] != 'n' { fail bad_field(bytes, mistyped(bytes, start, "", false, "askhuman.Attachment")) }
+        if bytes[start] == '{' {
+            if (try walk_attachment(mut a, bytes, start, "")) is .Err(m) { fail bad_field(bytes, m) }
+        }
+        a
+    }
+    // Go leaves a field it does not find as its zero value.
+    fn absent() -> Attachment fails { std.json.Bad } {
+        Attachment {}
+    }
+}

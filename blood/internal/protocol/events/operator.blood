@@ -1,0 +1,122 @@
+namespace looprail.protocol.events
+
+/// The operator event: one thing the run's operator did. A status event
+/// also carries the update's parts: its headline, detail, worries, estimate
+/// and confidence; a report event the progress report the operator wrote,
+/// as report.post validated it.
+@derive(std.Json, TypeSchema, std.Eq)
+pub struct Operator {
+    /// Always operator.
+    pub event: str = ""
+    /// What the operator did.
+    pub kind: str = ""
+    /// The step it is about.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The for_each item it is about.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// A line on what it did.
+    @std.Json(omit_empty) pub text: str = ""
+    /// What the operator's turn spent.
+    @std.Json(omit_empty) pub tokens: Option<Tokens> = .None
+    /// How long the turn took; None for an event that is not a turn's, as
+    /// Go omits 0.
+    @std.Json(omit_empty) pub seconds: Option<f64> = .None
+    /// How an investigation ended.
+    @std.Json(omit_empty) pub verdict: str = ""
+    /// Some(true) on a fix a person edited.
+    @std.Json(omit_empty) pub edited: Option<bool> = .None
+    /// Some(true) on a note written by rule, with no turn.
+    @std.Json(omit_empty) pub plain: Option<bool> = .None
+    /// For status: the update in one line.
+    @std.Json(omit_empty) pub headline: str = ""
+    /// For status: a paragraph on where the run stands.
+    @std.Json(omit_empty) pub detail: str = ""
+    /// For status: what worries the operator.
+    @std.Json(omit_empty) pub worries: Vec<str> = []
+    /// For status: when the work ends.
+    @std.Json(omit_empty) pub eta: Option<ETA> = .None
+    /// For status: how sure the operator is.
+    @std.Json(omit_empty) pub confidence: str = ""
+    /// A report event's report, as JSON, as front/gen's Report holds it.
+    @std.Json(raw, omit_empty) pub report: str = ""
+}
+
+/// When a status update says the work ends: no earlier than from and no
+/// later than to, what that rests on, and who made the range. Source is
+/// ETA_OPERATOR for the operator's own range, and ETA_COMPUTED, or empty in
+/// an older update, for looprail's. Check, on the operator's own range, is
+/// a sentence that gives looprail's range when the two differ by more than
+/// about 3 times.
+@derive(std.Json, std.Eq)
+pub struct ETA {
+    /// The earliest the work ends, RFC 3339.
+    pub from: str = ZERO_TIME
+    /// The latest the work ends, RFC 3339.
+    pub to: str = ZERO_TIME
+    /// What the estimate rests on.
+    @std.Json(omit_empty) pub basis: str = ""
+    /// Who made the range.
+    @std.Json(omit_empty) pub source: str = ""
+    /// The sentence that gives looprail's range.
+    @std.Json(omit_empty) pub check: str = ""
+}
+
+/// Says e is the operator's own range, not looprail's.
+pub fn eta_own(e: Option<ETA>) -> bool {
+    if e is .Some(x) { return x.source == ETA_OPERATOR }
+    false
+}
+
+/// The source of the operator's own estimate.
+pub const ETA_OPERATOR: str = "operator"
+/// The source of looprail's estimate.
+pub const ETA_COMPUTED: str = "computed"
+
+/// A status event's detail is cut to DETAIL_MAX characters plus an
+/// ellipsis.
+pub const DETAIL_MAX: i64 = 1000
+/// A status event keeps its first WORRIES_MAX worries.
+pub const WORRIES_MAX: i64 = 5
+
+fn register_operator(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 60, name: "operator", direction: DIR_EVENT,
+        summary: "The run's operator did something, as kind says, or a person ran the fix step it proposed.",
+        details: [
+            "Only a run with an operator sends it, and the run never waits for it. When the operator failed, its failure question stands and is answered as before.",
+            "A note is on a step or the run, the whole note in operator/notes.md. A title is the run's title the operator set, or with step and item that for_each item's run's title.",
+            "replaced is for a session it closed and starts anew, with why in text: its turn count, its context size or an error.",
+            "proposal is for a fix step or for an answer to a step agent's question, fix for a fix step a person ran, and command for a command it asked a person to run and then for what came of it.",
+            "queued asks, once the run ended with turns queued, whether to finish them; queue_answer is finish or close: a person answered, no answer in <wait>, no front end can ask, the run was killed.",
+            "status is an unprompted update, with headline, detail, worries, eta and confidence, in operator/status.jsonl; report is the Gen view's progress report, in report, in operator/reports.jsonl.",
+        ],
+        example: .Operator(Operator { event: "operator", kind: "investigation", step: "test", text: "The fixture testdata/login.json was never copied to .tmp/.", tokens: .Some(Tokens { r#in: 18200, out: 900 }), seconds: .Some(41.5), verdict: "answer" }),
+        fields: docs_of([
+            ("event", "string", "Always operator."),
+            ("kind", "string", "What the operator did: started, replaced, note, title, investigation once one ended, script it ran, proposal, gave_up, reflect, failed, fix, queued, queue_answer, command, status or report."),
+            ("step", "string", "The step it is about, named as in step events. Absent when it is about the run itself."),
+            ("item", "integer", "The for_each item it is about: on a title, the item whose looprail run it titles. Absent for any other step."),
+            ("text", "string", "The note for note, the title for title, why for failed, the question for queued, for queue_answer the choice and who made it, else a line on what it did; at most 300 characters. Absent when none."),
+            ("tokens", "object", "What the operator's turn spent. Absent for an event that is not a turn's."),
+            ("tokens.in", "integer", "Input tokens of the turn, cached tokens included."),
+            ("tokens.out", "integer", "Output tokens of the turn."),
+            ("tokens.context", "integer", "The context size of the turn."),
+            ("tokens.unknown", "boolean", "Present and true when the turn was cut off, by its time limit, its token budget or a stop, and its harness did not report what it spent: in and out then leave it out."),
+            ("seconds", "number", "How long the turn took. Absent for an event that is not a turn's."),
+            ("verdict", "string", "How an investigation ended: answer when the operator responded with its sections, give_up when it found no answer, stopped when a person stopped it from the web page."),
+            ("edited", "boolean", "Set on a fix event when a person replaced the proposed command or brief with an answer's text."),
+            ("plain", "boolean", "Set on a note the operator wrote by rule, with no turn: a step that passed on its first loop with no retry and no error, or one its when skipped."),
+            ("headline", "string", "For status: the update in one line, at most 300 characters. Absent for any other kind."),
+            ("detail", "string", "For status: a paragraph on where the run stands, at most 1000 characters. Absent when none."),
+            ("worries", "array", "For status: what worries the operator, at most 5 lines of at most 300 characters each. Absent when nothing does."),
+            ("eta", "object", "For status: when the operator estimates the work ends. Absent when that is unknown."),
+            ("eta.from", "string", "The earliest the work ends, RFC 3339."),
+            ("eta.to", "string", "The latest the work ends, RFC 3339."),
+            ("eta.basis", "string", "What the estimate rests on, at most 300 characters. Absent when none."),
+            ("eta.source", "string", "Who made the range: operator for the operator's own estimate, computed for the one looprail computes from the run's timings, which an update falls back on when the operator gives none."),
+            ("eta.check", "string", "For the operator's own estimate: a sentence with looprail's range, when the two ranges' middles are over 3 times apart, at most 300 characters. Absent when they are not, or looprail has none."),
+            ("confidence", "string", "For status: how sure the operator is of the update: high, medium or low."),
+            ("report", "object", "For report: the report report.post kept, v 3: now, matters, because, focus, agent, attention, more, posted, notes, drawn, said, earlier, shelf; v 2: title, why, scene, marks. Absent otherwise."),
+        ]),
+    })?
+}

@@ -1,0 +1,606 @@
+namespace looprail.run.engine
+
+// The tests of pool.go: Go's six that test the pool alone, and the pool's
+// side of those Go tests that run a looprail through run.go, which the next
+// batch ports whole: here each drives the leases, the sessions and the
+// close the run does with fake kinds and a fake graph.
+
+test "last limited row is kept per looprail" {
+    let x = Exhaustion.new()
+    let row = looprail.spec.LLM { provider: "claude", model: "opus" }
+    let child = agent_scope("coder", [Place { step: "child", item: .Some(1) }])
+    x.exhaust(child, 0, row)
+    assert x.has(row)
+    assert x.last(child) == .Some(0)
+    for scope in [agent_scope("coder", []), agent_scope("coder", [Place { step: "child", item: .Some(2) }]), agent_scope("coder", [Place { step: "other" }])] {
+        assert x.last(scope).is_none()
+    }
+    let other = looprail.spec.LLM { provider: "claude", model: "opus", command: .Some(["x"]) }
+    assert !x.has(other)
+}
+
+test "session keys take no loop or retry" {
+    let under: Vec<Place> = [Place { step: "run", item: .Some(0) }]
+    let under1: Vec<Place> = [Place { step: "run", item: .Some(1) }]
+    let outer: Vec<Place> = [Place { step: "outer" }]
+    let both: Vec<Place> = [Place { step: "outer" }, Place { step: "run", item: .Some(0) }]
+    let cases: Vec<(str, str, str, bool)> = [
+        ("a step key names a looprail step with no items", session_key("step", "coder", outer, "code", .None), session_key("step", "coder", [], "code", .None), false),
+        ("an item key ignores a looprail step with no items", session_key("item", "coder", outer, "code", .None), session_key("item", "coder", [], "code", .None), true),
+        ("sibling items of a step differ", session_key("step", "coder", [], "code", .Some(0)), session_key("step", "coder", [], "code", .Some(1)), false),
+        ("two steps differ", session_key("step", "coder", [], "code", .None), session_key("step", "coder", [], "docs", .None), false),
+        ("other agents differ", session_key("step", "coder", [], "code", .None), session_key("step", "fixer", [], "code", .None), false),
+        ("a step under nested items differs per item", session_key("step", "coder", under, "code", .None), session_key("step", "coder", under1, "code", .None), false),
+        ("steps of one item share", session_key("item", "coder", under, "code", .None), session_key("item", "coder", under, "docs", .None), true),
+        ("sibling items differ", session_key("item", "coder", under, "code", .None), session_key("item", "coder", under1, "code", .None), false),
+        ("an item ignores a looprail step with no items", session_key("item", "coder", both, "code", .None), session_key("item", "coder", under, "docs", .None), true),
+        ("a nested for_each item is its own", session_key("item", "coder", under, "code", .Some(2)), session_key("item", "coder", under, "code", .Some(3)), false),
+        ("item agents differ by name", session_key("item", "coder", under, "code", .None), session_key("item", "fixer", under, "code", .None), false),
+        ("a run agent is one session everywhere", session_key("run", "coder", under, "code", .Some(1)), session_key("run", "coder", [], "docs", .None), true),
+        ("run agents differ by name", session_key("run", "coder", [], "code", .None), session_key("run", "fixer", [], "code", .None), false),
+        ("lifetimes differ", session_key("run", "coder", [], "code", .None), session_key("item", "coder", [], "code", .None), false),
+    ]
+    for (name, a, b, same) in cases {
+        if (a == b) != same { let _ = dbg(name.clone()) }
+        assert (a == b) == same
+    }
+    assert session_key("step", "a b", [Place { step: "w/x", item: .Some(2) }], "c%d", .Some(0)) == "step/a%20b/w%2Fx[2]/c%25d[0]"
+}
+
+/// An agent of lifetime whose one row runs model, as Go's agentOf.
+fn agent_of(lifetime: str, model: str) -> looprail.spec.NamedAgent {
+    looprail.spec.NamedAgent { lifetime: lifetime.clone(), llm: [looprail.spec.LLM { provider: "claude", model: model.clone() }] }
+}
+
+/// A map of agents by name.
+fn agents(entries: Vec<(str, looprail.spec.NamedAgent)>) -> Map<str, looprail.spec.NamedAgent> {
+    let m = Map.new<str, looprail.spec.NamedAgent>()
+    for (k, a) in entries { m.insert(k.clone(), a.clone()) }
+    m
+}
+
+/// Whether define refuses the agents.
+fn refuses(p: std.sync.Mutex<Pool>, a: Map<str, looprail.spec.NamedAgent>) -> bool {
+    (try define(p, a)).is_err()
+}
+
+test "pool refuses a child that redefines an agent" {
+    let p = new_pool()
+    defer free_pool(move p)
+    assert !refuses(p, agents([("coder", agent_of("item", "opus"))]))
+    assert !refuses(p, agents([("coder", agent_of("item", "opus")), ("helper", agent_of("run", ""))]))
+    let got = try define(p, agents([("coder", agent_of("run", "opus"))]))
+    assert got.err() == .Some(Error { text: "agent \"coder\" has a different llm or lifetime than the looprail that runs this one" })
+    assert refuses(p, agents([("coder", agent_of("item", "sonnet"))]))
+    for _i in 0..5u64 {
+        assert refuses(p, agents([("coder", agent_of("run", "opus")), ("a", agent_of("run", "")), ("b", agent_of("step", "")), ("c", agent_of("item", ""))]))
+    }
+    for name in ["a", "b", "c"] { assert !defines(p, name) }
+    assert !refuses(p, agents([("a", agent_of("step", ""))])) && defines(p, "a")
+}
+
+test "item paths" {
+    let within: Vec<Place> = [Place { step: "w", item: .Some(2) }, Place { step: "loop" }]
+    let cases: Vec<(Vec<Place>, str, Option<i64>, str)> = [
+        ([], "code", .None, ""),
+        ([], "each", .Some(1), "each[1]"),
+        (within.clone(), "code", .None, "w[2]"),
+        (within.clone(), "x", .None, "w[2]"),
+        (within.clone(), "x", .Some(0), "w[2]/x[0]"),
+    ]
+    for (places, step, item, want) in cases {
+        assert item_path(places, step, item) == want
+    }
+}
+
+/// Leases step s of f under within, keeps a new session for it, and gives
+/// the lease back: the key keeps the session. It answers the session's id.
+fn keep_new(f: looprail.spec.File, s: looprail.spec.Step, within: [Place], item: Option<i64>, owner: u64, log: std.sync.Mutex<looprail.run.logs.Log>,
+    inbox: std.sync.Mutex<Inbox>, slots: std.sync.Mutex<Slots>, signals: std.sync.Mutex<Signals>, pool: std.sync.Mutex<Pool>, spec: SessionSpec) -> u64
+    needs { Desk, Sessions, SessionStore, Output, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    let ul = lease_unit(pool, slots, .None, f, s, within, item, owner)?
+    let u = Unit { file: f, step: s, log, inbox, slots, signals, pool }
+    let id = Desk.open_session(true, .Some(SessionRecord { agent: "coder", id: "acp-${Desk.opened() + 1}", cwd: spec.cwd.clone() }))
+    if ul.lease() is .Some(l) { l.keep(u, spec, id) }
+    release_unit_lease(pool, slots, move ul)
+    id
+}
+
+test "pool closes the sessions of an item" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, Discard, FakeSessions, FakeStore, FakeScripts } {
+        let f = load_engine_file("${named_coder("item")}${coder_step("code", "")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let scopes: Vec<(Vec<Place>, str)> = [
+            ([Place { step: "w", item: .Some(0) }], "w[0]"),
+            ([Place { step: "w", item: .Some(0) }, Place { step: "x", item: .Some(1) }], "w[0]/x[1]"),
+            ([Place { step: "w", item: .Some(1) }], "w[1]"),
+            ([Place { step: "w", item: .Some(10) }], "w[10]"),
+        ]
+        let ids: Vec<(u64, str)> = []
+        for (within, scope) in scopes {
+            let id = keep_new(f, f.steps[0], within, .None, 1, log, inbox, slots, signals, pool, SessionSpec {})?
+            assert has_entry(pool, "item/coder/$scope")
+            ids.push((id, scope.clone()))
+        }
+        assert close_item(pool, "w[0]").is_none()
+        for (id, scope) in ids {
+            assert Desk.session_closed(id) == scope.starts_with("w[0]")
+        }
+        assert close_pool(pool).is_none()
+        for (id, _) in ids { assert Desk.session_closed(id) }
+        assert pool_live(pool) == 0
+    }
+}
+
+test "a session serves a step that keeps every tmpdir path" {
+    let dirs = Map.new<str, str>()
+    dirs.insert("TMPDIR", "/l/0")
+    dirs.insert("GOCACHE", "/l/1")
+    let live = SessionSpec { tmpdirs: dirs }
+    let cases: Vec<(str, Vec<(str, str)>, str, Vec<str>)> = [
+        ("the same folders", [("TMPDIR", "/l/0"), ("GOCACHE", "/l/1")], "", []),
+        ("an extra folder", [("TMPDIR", "/l/0"), ("GOCACHE", "/l/1"), ("EXTRA", "/c/0")], "", ["EXTRA"]),
+        ("a folder moved", [("TMPDIR", "/c/0"), ("GOCACHE", "/l/1")], "tmpdirs", []),
+        ("a folder missing", [("TMPDIR", "/l/0"), ("EXTRA", "/c/0")], "tmpdirs", ["EXTRA"]),
+        ("no folders", [], "tmpdirs", []),
+    ]
+    for (name, given, differs, unseen) in cases {
+        let m = Map.new<str, str>()
+        for (k, v) in given { m.insert(k.clone(), v.clone()) }
+        let step = SessionSpec { tmpdirs: m }
+        if live.differs(step) != differs || live.unseen(step) != unseen { let _ = dbg(name.clone()) }
+        assert live.differs(step) == differs && live.unseen(step) == unseen
+    }
+    let one = Map.new<str, str>()
+    one.insert("TMPDIR", "/c/0")
+    assert SessionSpec {}.differs(SessionSpec { tmpdirs: one }) == ""
+    let env = Map.new<str, str>()
+    env.insert("MODE", "a")
+    assert SessionSpec { cwd: "a", env, mcp: ["github"] }.differs(SessionSpec { cwd: "b", mcp: ["linear"] }) == "cwd, env, MCP servers"
+    assert SessionSpec { mcp: ["b", "a"] }.differs(SessionSpec { mcp: ["a", "b"] }) == ""
+}
+
+/// Holds key in a fork, in turn: it records who once it has the key, and
+/// gives it back, or records -who when its wait was cancelled.
+fn key_in_turn(p: std.sync.Mutex<Pool>, key: str, who: i64) needs { Stage, std.tasks.Tasks } {
+    let got = try lock_key(p, key)
+    match move got {
+        .Ok(l) => {
+            Stage.record("$who")
+            unlock_key(p, move l)
+        },
+        .Err(_) => Stage.record("-$who"),
+    }
+}
+
+test "one unit at a time takes a key, in the order they came" {
+    provide { std.tasks.PoolTasks, FakeStage } {
+        let p = new_pool()
+        defer free_pool(move p)
+        let first = lock_key(p, "run/coder")?
+        assert key_held(p, "run/coder") && pool_waiting(p, "run/coder") == 0
+        scope {
+            let two = fork { key_in_turn(p, "run/coder", 2) }
+            assert wait_key_waiting(p, "run/coder", 1)
+            let three = fork { key_in_turn(p, "run/coder", 3) }
+            assert wait_key_waiting(p, "run/coder", 2)
+            // A wait cancelled gives up its turn and holds nothing.
+            scope {
+                let four = fork { key_in_turn(p, "run/coder", 4) }
+                assert wait_key_waiting(p, "run/coder", 3)
+                four.cancel()
+            }
+            assert pool_waiting(p, "run/coder") == 2
+            // Another key does not wait for this one.
+            assert takes_key(p, "run/fixer")
+            unlock_key(p, move first)
+            two.join_ok()
+            three.join_ok()
+        }
+        let want: Vec<str> = ["-4", "2", "3"]
+        assert Stage.records() == want
+        assert !key_held(p, "run/coder") && pool_waiting(p, "run/coder") == 0
+    }
+}
+
+/// Takes key and gives it back, and says whether it took it.
+fn takes_key(p: std.sync.Mutex<Pool>, key: str) -> bool needs { std.tasks.Tasks } {
+    let got = try lock_key(p, key)
+    match move got {
+        .Ok(l) => {
+            unlock_key(p, move l)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+/// Leases step s of f in a fork, waiting for its slot, and records
+/// whether its wait was cancelled.
+fn lease_in_fork(f: looprail.spec.File, s: looprail.spec.Step, pool: std.sync.Mutex<Pool>, slots: std.sync.Mutex<Slots>) needs { Stage, Output, std.os.Libc, std.tasks.Tasks } {
+    let got = lease_or_none(pool, slots, f, s)
+    match move got {
+        .Some(ul) => {
+            Stage.record("leased")
+            release_unit_lease(pool, slots, move ul)
+        },
+        .None => Stage.record("cancelled"),
+    }
+}
+
+test "a cancelled slot wait gives back the session key" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeStage, Discard, FakeScripts } {
+        let f = load_engine_file("\n[agents.coder]\nlifetime = \"run\"\n\n[[agents.coder.llm]]\ncommand = [\"x\"]\n${coder_step("code", "")}")?
+        let limits = Map.new<str, i64>()
+        limits.insert("agent.x", 1)
+        let slots = new_slots(limits)
+        defer close_slots(move slots)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let key = session_key("run", "coder", [], "", .None)
+        // Another step of the same harness holds the one slot.
+        let busy = acquire_slot(slots, "agent.x")?
+        scope {
+            let code = fork { lease_in_fork(f, f.steps[0], pool, slots) }
+            assert wait_agent_waiting(slots, "agent.x", 1)
+            // It waits for the slot while it holds its key.
+            assert key_held(pool, key) && pool_waiting(pool, key) == 0
+            code.cancel()
+        }
+        release_slot(slots, move busy)
+        let want: Vec<str> = ["cancelled"]
+        assert Stage.records() == want
+        assert !has_entry(pool, key) && !key_held(pool, key) && pool_waiting(pool, key) == 0 && pool_live(pool) == 0
+        let left = slots_usage(slots).lookup("agent.x") ?? looprail.protocol.events.Limit {}
+        assert left.in_use == 0 && (left.waiting ?? 0) == 0
+    }
+}
+
+/// Waits until n units wait for a slot of key.
+fn wait_agent_waiting(s: std.sync.Mutex<Slots>, key: str, n: i64) -> bool needs { std.tasks.Tasks } {
+    loop {
+        let seen = slots_generation(s)
+        let u = slots_usage(s).lookup(key) ?? looprail.protocol.events.Limit {}
+        if (u.waiting ?? 0) == n { return true }
+        if (try wait_slots_change(s, seen)).is_err() { return false }
+    }
+}
+
+test "an idle live session holds no agent slot, and serves the agent's next step" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, Discard, FakeSessions, FakeStore, FakeScripts } {
+        let f = load_engine_file("${named_coder("run")}${coder_step("code", "")}${shell_step("idle", "needs = [\"code\"]")}${coder_step("again", "needs = [\"idle\"]")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let limits = Map.new<str, i64>()
+        limits.insert("agent.claude-agent-acp", 1)
+        let slots = new_slots(limits)
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let code = f.steps[step_at(f, "code")]
+        let id = keep_new(f, code, [], .None, 1, log, inbox, slots, signals, pool, SessionSpec { cwd: "/w" })?
+        // Between the coder's steps its session is live and holds no slot.
+        let idle = slots_usage(slots).lookup("agent.claude-agent-acp") ?? looprail.protocol.events.Limit {}
+        assert idle.in_use == 0 && pool_live(pool) == 1
+        let again = f.steps[step_at(f, "again")]
+        let ul = lease_unit(pool, slots, .None, f, again, [], .None, 1)?
+        let busy = slots_usage(slots).lookup("agent.claude-agent-acp") ?? looprail.protocol.events.Limit {}
+        let u = Unit { file: f, step: again, log, inbox, slots, signals, pool }
+        let .Some(l) = ul.lease() else { release_unit_lease(pool, slots, move ul); assert false; return }
+        let t = Task { node: 2, r#loop: 1, cwd: "/w", session: .Some(l.clone()) }
+        let found = l.session(u, t, SessionSpec { cwd: "/w" })
+        release_unit_lease(pool, slots, move ul)
+        assert busy.in_use == 1 && found == .Some(id) && Desk.opened() == 1
+        let after = slots_usage(slots).lookup("agent.claude-agent-acp") ?? looprail.protocol.events.Limit {}
+        assert after.in_use == 0 && !Desk.session_closed(id)
+    }
+}
+
+/// Leases step s, asks for its session with spec, and gives the lease
+/// back: it answers the session found, and the notes the run took.
+fn session_for(f: looprail.spec.File, s: looprail.spec.Step, log: std.sync.Mutex<looprail.run.logs.Log>, inbox: std.sync.Mutex<Inbox>, slots: std.sync.Mutex<Slots>,
+    signals: std.sync.Mutex<Signals>, pool: std.sync.Mutex<Pool>, spec: SessionSpec) -> Option<u64>
+    needs { Sessions, Output, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    let ul = lease_unit(pool, slots, .None, f, s, [], .None, 1)?
+    let u = Unit { file: f, step: s, log, inbox, slots, signals, pool }
+    let found = if ul.lease() is .Some(l) { l.session(u, Task { node: 1, r#loop: 1, session: .Some(l.clone()) }, spec) } else { .None }
+    release_unit_lease(pool, slots, move ul)
+    found
+}
+
+/// Why the notes say the session was replaced, "" for none.
+fn renewed_why(inbox: std.sync.Mutex<Inbox>) -> str {
+    let why = ""
+    for p in take_notes(inbox) {
+        if p.note is .Session(w) { why = w.clone() }
+    }
+    why
+}
+
+test "a step that cannot use the live session gets a new one, and says why" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+        let f = load_engine_file("${named_coder("item")}${coder_step("code", "")}${coder_step("docs", "needs = [\"code\"]")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let code = f.steps[0]
+        let docs = f.steps[1]
+        let env = Map.new<str, str>()
+        env.insert("MODE", "a")
+        let first = SessionSpec { cwd: "/a", env: env.clone(), mcp: ["github"] }
+        let env_b = Map.new<str, str>()
+        env_b.insert("MODE", "b")
+        let cases: Vec<(SessionSpec, str)> = [
+            (SessionSpec { cwd: "/b", env: env.clone(), mcp: ["github"] }, "a new coder session: the step's cwd differs from the live session's"),
+            (SessionSpec { cwd: "/a", env: env_b, mcp: ["github"] }, "a new coder session: the step's env differs from the live session's"),
+            (SessionSpec { cwd: "/a", env: env.clone(), mcp: ["github", "linear"] }, "a new coder session: the step's MCP servers differ from the live session's"),
+            (SessionSpec { cwd: "/b", env: Map.new(), mcp: ["github"] }, "a new coder session: the step's cwd, env differ from the live session's"),
+        ]
+        for (spec, why) in cases {
+            let id = keep_new(f, code, [], .None, 1, log, inbox, slots, signals, pool, first)?
+            let _ = take_notes(inbox)
+            // The same spec keeps the session.
+            assert session_for(f, docs, log, inbox, slots, signals, pool, first)? == .Some(id)
+            assert session_for(f, docs, log, inbox, slots, signals, pool, spec)?.is_none()
+            assert Desk.session_closed(id) && renewed_why(inbox) == why
+            assert written_text().ends_with("looprail: step docs: $why\n")
+        }
+        let id = keep_new(f, code, [], .None, 1, log, inbox, slots, signals, pool, first)?
+        Desk.exit_session(id)
+        assert session_for(f, docs, log, inbox, slots, signals, pool, first)?.is_none()
+        assert renewed_why(inbox) == "a new coder session: its harness exited"
+        assert pool_live(pool) == 0
+    }
+}
+
+test "the run folder keeps the run and item sessions, in the order they change" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+        let f = load_engine_file("${named_coder("run")}${coder_step("code", "")}\n[agents.fixer]\nlifetime = \"step\"\n\n[[agents.fixer.llm]]\nprovider = \"claude\"\n\n[[step.fix]]\nkind = \"agent\"\ndescription = \"Runs it.\"\nagent = { name = \"fixer\" }\nbrief = \"b.md\"\n")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let earlier = Map.new<str, SessionRecord>()
+        earlier.insert("run/coder", SessionRecord { agent: "coder", id: "acp-0", cwd: "/w" })
+        persist(pool, earlier, true)
+        let code = f.steps[step_at(f, "code")]
+        let ul = lease_unit(pool, slots, .None, f, code, [], .None, 1)?
+        let u = Unit { file: f, step: code, log, inbox, slots, signals, pool }
+        let .Some(l) = ul.lease() else { release_unit_lease(pool, slots, move ul); assert false; return }
+        // The record of the run continued is taken once.
+        let before = l.earlier(u)
+        let twice = l.earlier(u)
+        let continued = l.continued(u)
+        let id = Desk.open_session(true, .Some(SessionRecord { agent: "coder", id: "acp-1", row: 1, provider: "codex", cwd: "/w" }))
+        l.keep(u, SessionSpec { cwd: "/w" }, id)
+        release_unit_lease(pool, slots, move ul)
+        assert before == .Some(SessionRecord { agent: "coder", id: "acp-0", cwd: "/w" }) && twice.is_none() && continued
+        // A "step" session is not kept.
+        let _ = keep_new(f, f.steps[step_at(f, "fix")], [], .None, 1, log, inbox, slots, signals, pool, SessionSpec {})?
+        let saves = Desk.saves()
+        assert saves.len() == 1
+        let kept = saves[0].lookup("run/coder") ?? SessionRecord {}
+        assert kept.id == "acp-1" && kept.row == 1 && saves[0].len() == 1
+        assert std.json.encode(kept) == r#"{"agent":"coder","id":"acp-1","row":1,"provider":"codex","cwd":"/w"}"#
+    }
+}
+
+/// A run's steps as the pool reads them: each node's status, whether a
+/// unit of it is out, its items' statuses and its loops.
+struct FakeGraph {
+    statuses: Vec<str> = []
+    running: Vec<bool> = []
+    items: Vec<Vec<str>> = []
+}
+
+impl Graph for FakeGraph {
+    fn status(g: Self, i: u64) -> str { g.statuses[i].clone() }
+    fn running(g: Self, i: u64) -> bool { g.running[i] }
+    fn items(g: Self, i: u64) -> Vec<str> { g.items[i].clone() }
+    fn loops(g: Self, i: u64) -> i64 {
+        let _ = i
+        let _ = g.statuses.len()
+        1
+    }
+    fn each(g: Self, i: u64) -> Vec<looprail.spec.schema.Value> {
+        let out: Vec<looprail.spec.schema.Value> = []
+        for j in 0..g.items[i].len() { out.push(.Str("item $j")) }
+        out
+    }
+    fn last_dir(g: Self, i: u64) -> str {
+        let _ = g.statuses.len()
+        "/runs/steps/$i/1"
+    }
+}
+
+/// A graph of steps, all of them settled, none running, with no items.
+fn graph_of(statuses: Vec<str>) -> FakeGraph {
+    let running: Vec<bool> = []
+    let items: Vec<Vec<str>> = []
+    for _s in statuses {
+        running.push(false)
+        items.push([])
+    }
+    FakeGraph { statuses: statuses.clone(), running, items }
+}
+
+test "a step session lives while its step may run again, and closes once it cannot" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+        let gate = "\n[[step.ci]]\nkind = \"shell-gate\"\ndescription = \"Runs it.\"\nrun = [\"true\"]\naccept_exit = [0]\nneeds = [\"code\"]\non_fail = \"code\"\nmax_loops = 1\n"
+        let f = load_engine_file("${named_coder("step")}${coder_step("code", "")}$gate${shell_step("after", "needs = [\"ci\"]")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let owner = new_owner(pool)
+        let id = keep_new(f, f.steps[0], [], .None, owner, log, inbox, slots, signals, pool, SessionSpec {})?
+        // Go's TestAStepSessionLivesThroughTheGateQuestion: the gate failed
+        // and asks a person, so code may run again.
+        let asking = graph_of([PASSED, FAILED, PENDING])
+        asking.running[1] = true
+        close_ended(pool, asking, f, owner, false)
+        assert !Desk.session_closed(id) && pool_live(pool) == 1
+        // A session another run owns is not this run's to close.
+        close_ended(pool, graph_of([PASSED, PASSED, PASSED]), f, owner + 1, false)
+        assert !Desk.session_closed(id)
+        // TestAStepSessionClosesOnceItsStepSettles: once the gate settled.
+        close_ended(pool, graph_of([PASSED, PASSED, PENDING]), f, owner, false)
+        assert Desk.session_closed(id) && pool_live(pool) == 0
+    }
+}
+
+test "an item session lives until the item's last step" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+        let f = load_engine_file("${named_coder("item")}${coder_step("code", "")}${shell_step("idle", "needs = [\"code\"]")}${coder_step("docs", "needs = [\"idle\"]")}${shell_step("after", "needs = [\"docs\"]")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        persist(pool, Map.new(), false)
+        let id = keep_new(f, f.steps[0], [], .None, 1, log, inbox, slots, signals, pool, SessionSpec {})?
+        close_ended(pool, graph_of([PASSED, PASSED, PENDING, PENDING]), f, 1, false)
+        assert !Desk.session_closed(id)
+        // A run that stops keeps the record, for the run that continues it.
+        close_ended(pool, graph_of([PASSED, PASSED, PASSED, PENDING]), f, 1, true)
+        assert Desk.session_closed(id) && session_records(pool).contains("item/coder")
+        let id2 = keep_new(f, f.steps[0], [], .None, 1, log, inbox, slots, signals, pool, SessionSpec {})?
+        close_ended(pool, graph_of([PASSED, PASSED, PASSED, PENDING]), f, 1, false)
+        assert Desk.session_closed(id2) && !session_records(pool).contains("item/coder")
+    }
+}
+
+test "finished items close their sessions while the step runs on" {
+    for lifetime in ["step", "item"] {
+        provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+            let src = shell_step("src", "[step.src.outputs]\nl = { description = \"The list.\", schema = { type = \"array\" } }")
+            let f = load_engine_file("${named_coder(lifetime)}$src${coder_step("code", "needs = [\"src\"]\nfor_each = \"{{ steps.src.outputs.l }}\"")}${shell_step("after", "needs = [\"code\"]")}")?
+            let log = looprail.run.logs.none()
+            defer looprail.run.logs.release(move log)
+            let inbox = new_inbox()
+            defer close_inbox(move inbox)
+            let slots = new_slots(Map.new())
+            defer close_slots(move slots)
+            let signals = none_signals()
+            defer close_signals(move signals)
+            let pool = new_pool()
+            defer free_pool(move pool)
+            let ids: Vec<u64> = []
+            for i in 0..3i64 { ids.push(keep_new(f, f.steps[1], [], .Some(i), 1, log, inbox, slots, signals, pool, SessionSpec {})?) }
+            assert pool_live(pool) == 3
+            // Item 0 passed and item 2 was skipped while item 1 still runs.
+            let g = graph_of([PASSED, RUNNING, PENDING])
+            g.running[1] = true
+            g.items[1] = [PASSED, RUNNING, SKIPPED]
+            close_ended(pool, g, f, 1, false)
+            assert Desk.session_closed(ids[0]) && !Desk.session_closed(ids[1]) && Desk.session_closed(ids[2])
+            close_ended(pool, graph_of([PASSED, PASSED, PENDING]), f, 1, false)
+            for id in ids { assert Desk.session_closed(id) }
+            assert pool_live(pool) == 0
+        }
+    }
+}
+
+test "a run closes the sessions it owns as it ends, and kills them once killed" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+        let f = load_engine_file("${named_coder("item")}${coder_step("a", "")}\n[agents.fixer]\nlifetime = \"run\"\n\n[[agents.fixer.llm]]\nprovider = \"codex\"\n\n[[step.b]]\nkind = \"agent\"\ndescription = \"Runs it.\"\nagent = { name = \"fixer\" }\nbrief = \"b.md\"\n")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let owner = new_owner(pool)
+        let a = keep_new(f, f.steps[0], [], .None, owner, log, inbox, slots, signals, pool, SessionSpec {})?
+        let b = keep_new(f, f.steps[1], [], .None, owner, log, inbox, slots, signals, pool, SessionSpec {})?
+        // A shared pool keeps the run session, which no run owns.
+        end_sessions(pool, owner, RunEnd { own_pool: false })
+        assert Desk.session_closed(a) && !Desk.session_closed(b) && pool_live(pool) == 1
+        // TestTheRunClosesEveryPooledSession: a run's own pool ends them all,
+        // and a run a person killed kills them.
+        let c = keep_new(f, f.steps[0], [], .None, owner, log, inbox, slots, signals, pool, SessionSpec {})?
+        end_sessions(pool, owner, RunEnd { own_pool: true, killed: true })
+        assert Desk.session_killed(b) && Desk.session_killed(c) && !Desk.session_closed(b) && pool_live(pool) == 0
+    }
+}
+
+/// Why a talk to key failed, "" when it did not.
+fn talk_error(u: Unit, key: str) -> str needs { Sessions, std.os.Libc, std.tasks.Tasks, Output } {
+    try {
+        let _ = talk(u, Task {}, key, .None, "", "why?")?
+        ""
+    } catch {
+        Error { text } => text,
+        std.tasks.Cancelled { .. } => "cancelled",
+    }
+}
+
+test "a person talks to the live session of a failed gate's agent" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Captured, FakeSessions, FakeStore, FakeScripts } {
+        let gate = "\n[[step.ci]]\nkind = \"shell-gate\"\ndescription = \"Runs it.\"\nrun = [\"true\"]\naccept_exit = [0]\nneeds = [\"code\"]\non_fail = \"code\"\n"
+        let f = load_engine_file("${named_coder("step")}${coder_step("code", "cwd = \"sub\"")}$gate")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let g = graph_of([PASSED, FAILED])
+        let keys = talk_keys(g, f, [], 1, Scope {})
+        assert keys.len() == 1 && keys[0].key == "step/coder/code" && keys[0].node == 0 && keys[0].cwd == "sub" && keys[0].dir == "/runs/steps/0/1"
+        assert talk_keys(g, f, [], 0, Scope {}).is_empty()
+        assert live_key(pool, keys).is_none()
+        let u = Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+        assert talk_error(u, "step/coder/code") == NO_SESSION
+        let id = keep_new(f, f.steps[0], [], .None, 1, log, inbox, slots, signals, pool, SessionSpec {})?
+        assert live_key(pool, keys) is .Some(k) && k.key == "step/coder/code"
+        assert talk(u, Task {}, "step/coder/code", .None, "", "why?")? == " reply 1 \n"
+        let heard: Vec<str> = ["why?"]
+        assert Desk.heard(id) == heard && !key_held(pool, "step/coder/code")
+    }
+}

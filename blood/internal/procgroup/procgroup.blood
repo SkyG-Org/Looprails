@@ -1,0 +1,590 @@
+/// Runs a step's processes, each shell command, MCP server and harness, in a
+/// process group that dies with looprail, also when looprail is killed with
+/// SIGKILL. The guard's kill reaches the process group only, so a descendant
+/// that leaves the group with setsid or setpgid, such as a tool that
+/// daemonizes, is not killed.
+///
+/// std.sys.spawn_io can give a child a group of its own but cannot put it in
+/// one that exists, so join starts the command itself, through posix_spawn,
+/// where Go's Join sets the command up for its own Start. join runs it as Go's
+/// exec.Cmd does: it looks the program up in looprail's PATH, adds PWD for a
+/// command that inherits the environment and sets a folder, and fails with
+/// Go's texts.
+///
+/// A group is the std.sync.Mutex<Group> that new makes and the other
+/// functions take, as Blood refuses to share a struct that holds a lock.
+/// close frees it, which Go's garbage collector does. It uses no other package
+/// of looprail but its own C binding, looprail.procgroup.libc, which only its
+/// tests call.
+namespace looprail.procgroup
+
+/// The group's guard. A line on its stdin says looprail is done with the
+/// group, and the guard exits. The end of its stdin with no line says
+/// looprail died, since only looprail holds the pipe's write end, and the
+/// guard kills its whole group, itself included. It ignores SIGTERM, so term
+/// reaches only the group's other processes, and writes a line on its stdout
+/// once it does, so new returns only after a term can no longer kill it.
+priv const GUARD_SCRIPT: str = "trap '' TERM; echo; exec >/dev/null; read -r line || kill -9 0"
+
+priv const SIGTERM: i32 = 15
+
+/// The mode join creates a Stream.File with, as std does.
+priv const FILE_MODE: u32 = 420
+
+/// What new, join, kill, term and the wait of a Member fail with: the error
+/// Go's procgroup and os/exec give, as its text.
+pub struct Failed {
+    priv message: str
+}
+
+/// The text of the failure, as Go's error says it.
+pub fn Failed.text(e: Failed) -> str {
+    e.message.clone()
+}
+
+/// A process group whose leader is a guard, a sh process that waits on a
+/// pipe from looprail. The guard is not in looprail's own group, so a kill of
+/// that group leaves it to kill this one.
+///
+/// The guard stays unreaped until release, so the group's id is not given to
+/// another process while kill may still signal it.
+@derive(Copy)
+pub struct Group {
+    priv guard: i32
+    /// The write end of the guard's stdin, or -1 once it is closed.
+    priv w: i32
+    priv released: bool
+}
+
+/// A process join started in a group: its pid, this end of each of its
+/// streams that is a pipe, and how it exited once a wait saw it. wait
+/// consumes it, closing the ends that were not taken.
+pub linear struct Member {
+    priv pid: i32
+    priv stdin: i32
+    priv stdout: i32
+    priv stderr: i32
+    priv exit: Option<std.sys.Exit>
+}
+
+/// Starts a group's guard, and returns once the guard ignores SIGTERM.
+pub fn new() -> std.sync.Mutex<Group> needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env } fails { Failed } {
+    let input = pipe()?
+    let ready = try { pipe()? } catch {
+        Failed { message } => {
+            close_raw(input.read)
+            close_raw(input.write)
+            fail Failed { message }
+        },
+    }
+    let started: Result<i32, str> = try {
+        let program = shell()
+        let path = if program.contains("/") { program.clone() } else { try { looprail.gostd.look_path(program)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text } } }
+        let env = try { looprail.gostd.environ(.None, "/")? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text }, looprail.gostd.GetwdError { op, kind } => fail Failed { message: "$op: ${reason_of(kind)}" } }
+        let wires: Vec<Wire> = [.Dup { from: input.read }, .Dup { from: ready.write }, .Null]
+        .Ok(spawn(path, [program, "-c", GUARD_SCRIPT], env, wires, "/", 0)?)
+    } catch {
+        Failed { message } => .Err(message),
+    }
+    close_raw(input.read)
+    close_raw(ready.write)
+    let guard = match started {
+        .Ok(pid) => pid,
+        .Err(message) => {
+            close_raw(ready.read)
+            close_raw(input.write)
+            fail Failed { message: "starting the guard of a process group: $message" }
+        },
+    }
+    // The guard writes its line once its trap is set. Until then a SIGTERM
+    // to the group would kill it, and leave the group with no guard.
+    let why = read_one(ready.read)
+    close_raw(ready.read)
+    if !why.is_empty() {
+        close_raw(input.write)
+        let _ = signal(guard, std.sys.SIGKILL)
+        let _ = reap(guard)
+        fail Failed { message: "waiting for the guard of a process group: $why" }
+    }
+    std.sync.Mutex.new(Group { guard, w: input.write, released: false })
+}
+
+/// Starts cmd in the group, with its stdin as stdin says and its stdout and
+/// stderr as cmd's streams say: Capture is a pipe whose end the Member
+/// holds, as Go's StdoutPipe is. It honours cmd's folder and environment,
+/// and leaves its timeout to the caller.
+pub fn join(g: std.sync.Mutex<Group>, cmd: std.sys.Command, stdin: std.sys.StdinMode) -> Member needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env } fails { Failed } {
+    let pgid = id(g)
+    if cmd.program.is_empty() {
+        fail Failed { message: "exec: no command" }
+    }
+    let path = if cmd.program.contains("/") { cmd.program.clone() } else { try { looprail.gostd.look_path(cmd.program)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text } } }
+    if cmd.stdout is .MergeStdout {
+        fail Failed { message: "exec: Stdout cannot be MergeStdout" }
+    }
+    // The ends this process keeps, and those the child gets, which close
+    // once it started.
+    let keep: Vec<i32> = [-1, -1, -1]
+    let lend: Vec<i32> = []
+    let wires: Vec<Wire> = []
+    let opened: Result<(), str> = try {
+        wires.push(stdin_wire(stdin, mut keep, mut lend)?)
+        wires.push(stream_wire(cmd.stdout, 1, mut keep, mut lend)?)
+        wires.push(stream_wire(cmd.stderr, 2, mut keep, mut lend)?)
+        .Ok(())
+    } catch {
+        Failed { message } => .Err(message),
+    }
+    if opened is .Err(message) {
+        close_all(lend)
+        close_all(keep)
+        fail Failed { message }
+    }
+    let started: Result<i32, str> = try {
+        let env = try { looprail.gostd.environ(cmd.env, cmd.cwd)? } catch { looprail.gostd.ExecError { text } => fail Failed { message: text }, looprail.gostd.GetwdError { op, kind } => fail Failed { message: "$op: ${reason_of(kind)}" } }
+        let argv: Vec<str> = [cmd.program.clone()]
+        for a in cmd.args {
+            argv.push(a.clone())
+        }
+        .Ok(spawn(path, argv, env, wires, cmd.cwd, pgid)?)
+    } catch {
+        Failed { message } => .Err(message),
+    }
+    close_all(lend)
+    match started {
+        .Ok(pid) => Member { pid, stdin: keep[0], stdout: keep[1], stderr: keep[2], exit: .None },
+        .Err(message) => {
+            close_all(keep)
+            fail Failed { message }
+        },
+    }
+}
+
+/// The group's process group id.
+pub fn id(g: std.sync.Mutex<Group>) -> i32 {
+    g.with { s => s.guard }
+}
+
+/// Sends SIGKILL to every process of the group, the guard included. It does
+/// nothing once the group is released.
+pub fn kill(g: std.sync.Mutex<Group>) needs { std.sys.ProcSys } fails { Failed } {
+    send(g, std.sys.SIGKILL)?
+}
+
+/// Sends SIGTERM to every process of the group but the guard, which ignores
+/// it. It does nothing once the group is released.
+pub fn term(g: std.sync.Mutex<Group>) needs { std.sys.ProcSys } fails { Failed } {
+    send(g, SIGTERM)?
+}
+
+/// Lets the guard exit and reaps it, and leaves the group's other processes
+/// be. Call it once looprail is done with the group.
+pub fn release(g: std.sync.Mutex<Group>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process } {
+    let (guard, w): (i32, i32) = g.with { mut s =>
+        if s.released {
+            (-1i32, -1i32)
+        } else {
+            s.released = true
+            let w = s.w
+            s.w = -1
+            (s.guard, w)
+        }
+    }
+    if guard < 0 {
+        return
+    }
+    if w >= 0 {
+        // A guard that is gone has closed the pipe: the line is lost, as
+        // Go's write fails, and must not end looprail with SIGPIPE.
+        let quiet = try std.sys.ignore_sigpipe_scoped()
+        let _ = wrote(w, std.bytes.of_str("\n"))
+        match move quiet {
+            .Ok(q) => q.restore(),
+            .Err(_) => (),
+        }
+        close_raw(w)
+    }
+    let _ = reap(guard)
+}
+
+/// Releases g if it is not yet, and frees it.
+pub fn close(move g: std.sync.Mutex<Group>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process } {
+    release(g)
+    let _ = std.sync.Mutex.into_inner(move g)
+}
+
+/// Sends sig to the group, unless it is released.
+priv fn send(g: std.sync.Mutex<Group>, sig: i32) needs { std.sys.ProcSys } fails { Failed } {
+    let code = g.with { s => if s.released { 0 } else { signal(0 - s.guard, sig) } }
+    if code != 0 {
+        fail Failed { message: reason(code) }
+    }
+}
+
+/// The pid of m.
+pub fn Member.pid(m: Member) -> i32 {
+    m.pid
+}
+
+/// This end of m's stdin pipe, which the caller then owns, once: .None for
+/// a stdin that is no pipe, or the second time.
+pub fn Member.take_stdin(mut m: Member) -> Option<std.os.Fd> {
+    let raw = m.stdin
+    m.stdin = -1
+    if raw < 0 { .None } else { .Some(std.os.from_raw(raw)) }
+}
+
+/// This end of m's stdout pipe, as take_stdin.
+pub fn Member.take_stdout(mut m: Member) -> Option<std.os.Fd> {
+    let raw = m.stdout
+    m.stdout = -1
+    if raw < 0 { .None } else { .Some(std.os.from_raw(raw)) }
+}
+
+/// This end of m's stderr pipe, as take_stdin.
+pub fn Member.take_stderr(mut m: Member) -> Option<std.os.Fd> {
+    let raw = m.stderr
+    m.stderr = -1
+    if raw < 0 { .None } else { .Some(std.os.from_raw(raw)) }
+}
+
+/// How m exited, if it has, without waiting: it reaps m once it exited.
+pub fn Member.try_wait(mut m: Member) -> Option<std.sys.Exit> needs { std.sys.ProcSys } fails { Failed } {
+    if m.exit is .Some(e) {
+        return .Some(e)
+    }
+    let status = std.sys.SpawnStatus { value: 0 }
+    loop {
+        let got = try std.sys.ProcSys.wait(m.pid, mut status, std.sys.WNOHANG)
+        match got {
+            .Ok(n) => {
+                if n == 0 {
+                    return .None
+                }
+                let e = std.sys.wait_exit(status.value)
+                m.exit = .Some(e)
+                return .Some(e)
+            },
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    fail Failed { message: "wait: ${reason(e.code)}" }
+                }
+            },
+        }
+    }
+}
+
+/// Closes the ends of m's pipes the caller did not take and waits for m to
+/// exit, reaping it.
+pub fn Member.wait(move m: Member) -> std.sys.Exit needs { std.sys.ProcSys, std.os.Libc } fails { Failed } {
+    let Member { pid, stdin, stdout, stderr, exit } = move m
+    close_raw(stdin)
+    close_raw(stdout)
+    close_raw(stderr)
+    if exit is .Some(e) {
+        return e
+    }
+    match reap(pid) {
+        .Ok(e) => e,
+        .Err(code) => fail Failed { message: "wait: ${reason(code)}" },
+    }
+}
+
+/// Waits for the child pid and reaps it, or answers the errno.
+priv fn reap(pid: i32) -> Result<std.sys.Exit, i32> needs { std.sys.ProcSys } {
+    let status = std.sys.SpawnStatus { value: 0 }
+    loop {
+        let got = try std.sys.ProcSys.wait(pid, mut status, 0)
+        match got {
+            .Ok(_) => return .Ok(std.sys.wait_exit(status.value)),
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    return .Err(e.code)
+                }
+            },
+        }
+    }
+}
+
+/// Writes b to raw, and says whether it did.
+priv fn wrote(raw: i32, b: [u8]) -> bool needs { std.os.Libc } {
+    try {
+        std.os.write_raw_all(raw, b)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
+
+/// Sends sig to pid, a group for a negative one: 0, or the errno.
+priv fn signal(pid: i32, sig: i32) -> i32 needs { std.sys.ProcSys } {
+    let sent = try std.sys.ProcSys.send_signal(pid, sig)
+    if sent is .Err(e) { e.code } else { 0 }
+}
+
+/// Why code failed, as Go's syscall.Errno says it: the C library's text, in
+/// lower case at its start.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
+priv fn reason(code: i32) -> str {
+    let text = std.os.Errno { code }.message()
+    if text.is_empty() {
+        return text
+    }
+    let first = text.byte(0)
+    if first < 'A' || first > 'Z' {
+        return text
+    }
+    let out: str = ""
+    let lower = first + 32
+    if lower < 128 {
+        std.text.push_byte(mut out, lower)
+    }
+    out.push(text[1..])
+    out
+}
+
+/// Both ends of a new pipe, each close-on-exec, so no other child holds one.
+priv fn pipe() -> std.sys.PipePair needs { std.sys.ProcSys, std.os.Libc } fails { Failed } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    if std.os.linux() {
+        let made = try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)
+        if made is .Err(e) {
+            fail Failed { message: "pipe2: ${reason(e.code)}" }
+        }
+        return pair
+    }
+    // With no pipe2, std's spawn lock keeps a child from starting before
+    // both ends are marked.
+    let held = std.sys.WatchedSpawn.hold()
+    let made = try std.sys.ProcSys.pipe(mut pair)
+    let code = if made is .Err(e) {
+        e.code
+    } else {
+        let a = try std.os.Libc.fcntl(pair.read, std.os.F_SETFD, std.os.FD_CLOEXEC)
+        let b = try std.os.Libc.fcntl(pair.write, std.os.F_SETFD, std.os.FD_CLOEXEC)
+        if a is .Err(e) { e.code } else if b is .Err(e) { e.code } else { 0 }
+    }
+    std.sys.WatchedSpawn.release(move held)
+    if code != 0 {
+        close_raw(pair.read)
+        close_raw(pair.write)
+        fail Failed { message: "pipe: ${reason(code)}" }
+    }
+    pair
+}
+
+/// Reads one byte from raw: "" once it did, else why not, as Go's Read says
+/// it.
+priv fn read_one(raw: i32) -> str needs { std.os.Libc } {
+    let buf: Vec<u8> = [0]
+    loop {
+        let got = try std.os.Libc.read(raw, mut buf.items.slice_mut(0, 1))
+        match got {
+            .Ok(n) => return if n > 0 { "" } else { "EOF" },
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    return "read |0: ${reason(e.code)}"
+                }
+            },
+        }
+    }
+}
+
+/// Closes the descriptor raw, unless it is -1.
+priv fn close_raw(raw: i32) needs { std.os.Libc } {
+    if raw >= 0 {
+        std.os.close_quiet(std.os.from_raw(raw))
+    }
+}
+
+priv fn close_all(raws: Vec<i32>) needs { std.os.Libc } {
+    for r in raws {
+        close_raw(r)
+    }
+}
+
+/// Where one of a child's three first descriptors comes from: left as this
+/// process has it, a descriptor of this process, or the null device.
+@derive(Copy)
+priv enum Wire {
+    Inherit,
+    Dup { from: i32 },
+    Null,
+    /// stderr as the child's stdout, as 2>&1.
+    Stdout,
+}
+
+/// The wire of a child's stdin, opening its pipe.
+priv fn stdin_wire(mode: std.sys.StdinMode, mut keep: Vec<i32>, mut lend: Vec<i32>) -> Wire needs { std.sys.ProcSys, std.os.Libc } fails { Failed } {
+    match mode {
+        .Inherit => .Inherit,
+        .Null => .Null,
+        .Pipe => {
+            let p = pipe()?
+            keep[0] = p.write
+            lend.push(p.read)
+            .Dup { from: p.read }
+        },
+    }
+}
+
+/// The wire of a child's stdout, fd 1, or stderr, fd 2, opening its pipe or
+/// file.
+priv fn stream_wire(s: std.sys.Stream, fd: u64, mut keep: Vec<i32>, mut lend: Vec<i32>) -> Wire needs { std.sys.ProcSys, std.os.Libc } fails { Failed } {
+    match s {
+        .Inherit => .Inherit,
+        .Null => .Null,
+        .MergeStdout => .Stdout,
+        .Capture => {
+            let p = pipe()?
+            keep[fd] = p.read
+            lend.push(p.write)
+            .Dup { from: p.write }
+        },
+        .File { path, append } => {
+            let how = if append { std.os.O_APPEND } else { std.os.O_TRUNC }
+            let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_CLOEXEC | how
+            let opened = try std.os.Libc.open(path, flags, FILE_MODE)
+            match opened {
+                .Ok(raw) => {
+                    lend.push(raw)
+                    .Dup { from: raw }
+                },
+                .Err(e) => fail Failed { message: "open $path: ${reason(e.code)}" },
+            }
+        },
+    }
+}
+
+/// Starts path with argv and env in dir, its descriptors 0, 1 and 2 as wires
+/// say, in the process group pgroup, or a new one of its own for 0, and
+/// answers its pid. As Go's exec does, the child gets SIGPIPE back to its
+/// default, and none of the signals std's watchers hold back blocked.
+priv fn spawn(path: str, argv: Vec<str>, env: Vec<str>, wires: Vec<Wire>, dir: str, pgroup: i32) -> i32 needs { std.sys.ProcSys } fails { Failed } {
+    if path.contains("\x00") || dir.contains("\x00") {
+        fail Failed { message: "fork/exec $path: ${reason(std.os.EINVAL)}" }
+    }
+    for a in argv {
+        if a.contains("\x00") {
+            fail Failed { message: "fork/exec $path: ${reason(std.os.EINVAL)}" }
+        }
+    }
+    let actions = std.sys.SpawnActions { words: [0; 12] }
+    if std.sys.ProcSys.actions_init(mut actions) != 0 {
+        fail Failed { message: "fork/exec $path: ${reason(std.os.ENOMEM)}" }
+    }
+    let rc = wire_actions(mut actions, wires, dir)
+    let code = if rc != 0 { rc } else { spawn_with(path, argv, env, actions, pgroup) }
+    let _ = std.sys.ProcSys.actions_destroy(mut actions)
+    if code < 0 {
+        fail Failed { message: "fork/exec $path: ${reason(0 - code)}" }
+    }
+    code
+}
+
+/// Adds the wires and the folder to actions: 0, or the errno.
+priv fn wire_actions(mut actions: std.sys.SpawnActions, wires: Vec<Wire>, dir: str) -> i32 needs { std.sys.ProcSys } {
+    for i in 0..3 {
+        let fd = i.to_i32()
+        let rc = match wires[i] {
+            .Inherit => 0,
+            .Dup { from } => std.sys.ProcSys.actions_dup(mut actions, from, fd),
+            .Null => {
+                let flags = if fd == 0 { std.os.O_RDONLY } else { std.os.O_WRONLY }
+                std.sys.ProcSys.actions_open(mut actions, fd, "/dev/null", flags, 0u16)
+            },
+            .Stdout => std.sys.ProcSys.actions_dup(mut actions, 1, fd),
+        }
+        if rc != 0 {
+            return rc
+        }
+    }
+    if !dir.is_empty() {
+        let set = try std.sys.ProcSys.actions_dir(mut actions, dir)
+        if set is .Err(e) {
+            return e.code
+        }
+    }
+    0
+}
+
+/// The signals a child starts with at their default, as a child of Go's
+/// starts: Go's runtime catches every signal at start, and exec gives a
+/// caught one its default, but for SIGHUP and SIGINT when looprail was
+/// started ignoring them, the job control signals SIGCONT, SIGTSTP, SIGTTIN
+/// and SIGTTOU, which it catches only when asked, and SIGKILL, SIGSTOP and
+/// the C library's 32 and 33, which nothing catches. So a signal looprail
+/// inherited as ignored, as SIGTERM, is not ignored by its commands.
+priv const GO_RESETS: u64 = 0xFFFF_FFFE_7FC1_FEFC
+
+/// posix_spawn of path with actions into pgroup: the pid, or the errno
+/// negated.
+priv fn spawn_with(path: str, argv: Vec<str>, env: Vec<str>, actions: std.sys.SpawnActions, pgroup: i32) -> i32 needs { std.sys.ProcSys } {
+    let held = std.sys.WatchedSpawn.hold()
+    let attrs = std.sys.SpawnAttrs { words: [0; 48] }
+    let init = std.sys.ProcSys.attrs_init(mut attrs)
+    if init != 0 {
+        std.sys.WatchedSpawn.release(move held)
+        return 0 - init
+    }
+    let flags = std.sys.SPAWN_SETPGROUP | std.sys.SPAWN_SETSIGDEF | (if held.unblock != 0 { std.sys.SPAWN_SETSIGMASK } else { 0i16 })
+    let defaults = std.sys.SigSet { words: [0; 16] }
+    defaults.words[0] = held.sigdef | GO_RESETS
+    let rc = std.sys.ProcSys.attrs_flags(mut attrs, flags)
+    if rc == 0 {
+        rc = std.sys.ProcSys.attrs_pgroup(mut attrs, pgroup)
+    }
+    if rc == 0 {
+        rc = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut defaults)
+    }
+    if rc == 0 && held.unblock != 0 {
+        let none = std.sys.SigSet { words: [0; 16] }
+        let mask = std.sys.SigSet { words: [0; 16] }
+        let _ = std.sys.ProcSys.sigmask(std.sys.SIG_BLOCK, mut none, mut mask)
+        mask.words[0] = mask.words[0] & (~held.unblock)
+        rc = std.sys.ProcSys.attrs_sigmask(mut attrs, mut mask)
+    }
+    let pid = std.sys.SpawnPid { value: 0 }
+    if rc == 0 {
+        // posix_spawn answers its errno, which the binding fails with only
+        // when it is negative.
+        let started = try std.sys.ProcSys.spawn_attrs(mut pid, path, .Some(actions), .Some(attrs), argv, env)
+        rc = match started {
+            .Ok(code) => code,
+            .Err(e) => e.code,
+        }
+    }
+    let _ = std.sys.ProcSys.attrs_destroy(mut attrs)
+    std.sys.WatchedSpawn.release(move held)
+    if rc != 0 { 0 - rc } else { pid.value }
+}
+
+/// The guard's sh: /bin/sh, so a PATH that holds no sh, as a step or a test
+/// may set, still starts it, and sh from PATH where there is none.
+priv fn shell() -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/bin/sh"))) is .Ok(_) { "/bin/sh" } else { "sh" }
+}
+
+/// Why kind failed, as Go's error for its errno says it. std fails with an
+/// IoKind, which names a few errnos by a kind of their own: each goes back
+/// to its errno, so its text is the C library's for it, as Go's is. Denied
+/// stands for EPERM and EACCES both, and reads as EACCES, the one an exec
+/// fails with.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
+priv fn reason_of(kind: std.sys.IoKind) -> str {
+    let code = match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .Invalid => std.os.EINVAL,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .WouldBlock => std.os.EAGAIN,
+        .UnexpectedEof => std.os.EIO,
+        .Other { code } => code,
+    }
+    reason(code)
+}

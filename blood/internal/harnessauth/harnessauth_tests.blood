@@ -1,0 +1,437 @@
+namespace looprail.harnessauth
+
+// Tests Go's harnessauth has none of: what its functions give, the record
+// file as Go keeps it, the intake's checks, and the package's imports. Each
+// expectation is what Go's package gives, from the differential of
+// docs/contributing/blood-harnessauth.md.
+
+/// A record as Go's Store.Save writes it.
+const GO_RECORD: str = r#"{
+  "command": [
+    "claude-agent-acp",
+    "--x"
+  ],
+  "agent": "claude",
+  "version": "1.0",
+  "method": "claude-login",
+  "state": "signed-in",
+  "signed_in": "2026-12-24T10:11:12.123456789Z",
+  "checked": "2026-12-24T10:11:12.5Z",
+  "refuses_session": true
+}
+"#
+
+test "a record reads and keeps as Go keeps it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let store = store_in(tmp.path())
+        assert store.dir == looprail.gostd.join(tmp.path(), "harnesses")
+        let argv = ["claude-agent-acp", "--x"]
+        std.sys.Fs.make_dir_all(store.dir)?
+        std.sys.write_text(store.file(key(argv)), GO_RECORD)?
+        let got = store.load(key(argv))?
+        let .Some(r) = got else { assert false; return }
+        assert r.argv() == argv && r.agent == "claude" && r.version == "1.0" && r.method == "claude-login" && r.state == STATE_SIGNED_IN
+        assert r.refuses_session == .Some(true) && r.proves()
+        let checked = r.checked_at() ?? 0
+        assert r.signed_in_at() == .Some(checked - 376543211)
+        assert r.fresh(checked + FRESH_FOR - 1) && !r.fresh(checked + FRESH_FOR)
+        store.save(r)?
+        let stat = std.sys.Fs.stat(store.file(key(argv)))?
+        assert stat.mode & 0o777 == 0o600
+        let dir_stat = std.sys.Fs.stat(store.dir)?
+        assert dir_stat.mode & 0o777 == 0o700
+        assert store.load(key(argv))? == .Some(r.clone())
+        // A record of no RFC 3339 time, or no JSON, is refused naming its file.
+        std.sys.write_text(store.file("bad"), "{\"state\":\"needed\",\"checked\":\"yesterday\"}")?
+        let bad = try store.load("bad")
+        let named = match bad {
+            .Err(e) => e.text,
+            .Ok(_) => "",
+        }
+        assert named.starts_with("the record in ${store.file("bad")}:")
+        std.sys.write_text(store.file("junk"), "not json")?
+        std.sys.write_text(looprail.gostd.join(store.dir, "x.lock"), "")?
+        let other = ["aaa"]
+        store.note(other, STATE_NEEDED, "a", "1")?
+        let all = store.all()?
+        assert all.len() == 2 && all[0].argv() == other && all[1].argv() == argv
+        store.remove(key(argv))?
+        store.remove(key(argv))?
+        assert store.load(key(argv))?.is_none()
+        assert (store_in(looprail.gostd.join(tmp.path(), "none"))).all()?.is_empty()
+    }
+}
+
+// A record checked before 1678 puts now past the reach of an i64 of
+// nanoseconds. Go's time.Since saturates there, so the check is stale.
+test "a record checked before 1678 is not fresh, not a crash" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let store = store_in(tmp.path())
+        std.sys.Fs.make_dir_all(store.dir)?
+        std.sys.write_text(store.file("old"), "{\"state\":\"signed-in\",\"checked\":\"1680-01-01T00:00:00Z\"}")?
+        let .Some(r) = store.load("old")? else { assert false; return }
+        assert r.checked_at().is_some() && !r.fresh(std.time.wall_ns())
+    }
+}
+
+test "note, refused and opened keep what each check found" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let store = Store { dir: tmp.path() }
+        let argv = ["fake", "-x"]
+        store.note(argv, STATE_SIGNED_IN, "fake", "2")?
+        let r1 = (store.load(key(argv))? ?? Record {})
+        assert r1.state == STATE_SIGNED_IN && !r1.signed_in.is_empty() && r1.agent == "fake" && r1.version == "2"
+        store.note(argv, STATE_SIGNED_IN, "", "")?
+        let r2 = (store.load(key(argv))? ?? Record {})
+        assert r2.signed_in == r1.signed_in && r2.agent == "fake"
+        store.refused(argv, "", "")?
+        let r3 = (store.load(key(argv))? ?? Record {})
+        assert r3.state == STATE_NEEDED && r3.signed_in.is_empty() && r3.refuses_session == .Some(true)
+        // A session it takes after it refused one proves it signed in.
+        let (st, failed) = store.opened(argv, "fake", "3", false)
+        assert st == STATE_SIGNED_IN && failed.is_none()
+        let r4 = (store.load(key(argv))? ?? Record {})
+        assert r4.signed_in == r4.checked && r4.version == "3"
+        // One that never refused, and that looprail did not sign in, proves
+        // nothing; one with no way to sign in proves itself.
+        let other = ["prompt"]
+        let (st2, _) = store.opened(other, "", "", false)
+        assert st2 == STATE_UNCONFIRMED && (store.load(key(other))? ?? Record {}).signed_in.is_empty()
+        let (st3, _) = store.opened(other, "", "", true)
+        assert st3 == STATE_SIGNED_IN
+        // A store it cannot write still says the state that proves.
+        std.sys.write_text(looprail.gostd.join(tmp.path(), "file"), "")?
+        let (st4, failed4) = (Store { dir: looprail.gostd.join(looprail.gostd.join(tmp.path(), "file"), "x") }).opened(argv, "", "", true)
+        assert st4 == STATE_SIGNED_IN && failed4.is_some()
+    }
+}
+
+test "keys, hints, names and the methods looprail can run" {
+    // Go's Key, for one word and for words with a NUL between them.
+    assert key(["claude-agent-acp"]) == "fdb4b34aa7425362199b27c02f57a8a1"
+    assert key(["/usr/bin/codex-acp", "--x"]) == "97a2f45ce79074e9b2225d189ab950ec"
+    assert key(["grok"]) == "add92b9cde2bdbf3daaf65a0db79e9b1"
+    assert key(["a", "b"]) != key(["a b"]) && key(["a", ""]) != key(["a"])
+    let hints: Vec<(Vec<str>, str)> = [
+        (["claude-agent-acp"], "claude auth login"), (["/usr/bin/codex-acp", "--x"], "codex login"), (["grok"], "grok login"),
+        (["goose", "acp"], "goose configure"), (["pi-acp"], "run pi, then /login"), (["mine"], "sign in to mine"),
+        (["/opt/bin/Thing"], "sign in to Thing"), (["tool/"], "sign in to tool"),
+    ]
+    for (argv, want) in hints {
+        let named = if hint(argv) == want { "" } else { "${std.text.join(argv, " ")}: ${hint(argv)}" }
+        assert named == ""
+    }
+    assert hint([]) == ""
+    assert known_hint("/x/claude-agent-acp") == "claude auth login" && known_hint("mine") == ""
+    assert (Harness { name: "claude-agent-acp", agents: ["coder", "review"] }).label() == "claude-agent-acp (agent coder, review)"
+    assert (Harness { name: "grok" }).label() == "grok"
+    assert name_of(looprail.spec.LLM { provider: "claude" }, ["claude-agent-acp"]) == "claude"
+    assert name_of(looprail.spec.LLM { provider: "claude", command: .Some(["/bin/my-acp"]) }, ["/bin/my-acp"]) == "my-acp"
+    assert name_of(looprail.spec.LLM { command: .Some(["/bin/my-acp"]) }, ["/bin/my-acp", "-v"]) == "my-acp"
+    let methods = [
+        looprail.agent.harness.AuthMethod { id: "a", r#type: looprail.agent.harness.AUTH_AGENT },
+        looprail.agent.harness.AuthMethod { id: "k", r#type: "env_var" },
+        looprail.agent.harness.AuthMethod { id: "t", r#type: looprail.agent.harness.AUTH_TERMINAL },
+    ]
+    let ids: Vec<str> = []
+    for m in usable(methods) { ids.push(m.id.clone()) }
+    assert ids == ["a", "t"]
+}
+
+test "the links a harness opens, and where they come back to" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("see https://x.test/p. and (https://y.test/q)", ["https://x.test/p", "https://y.test/q"]),
+        ("<https://angle.test/> 'https://quote.test/' `https://tick.test/`", ["https://angle.test/", "https://quote.test/", "https://tick.test/"]),
+        ("https://z.test/a,b;c: ftp://no.test/ HTTPS://upper.test/ http:// https://", ["https://z.test/a,b;c"]),
+        ("\u{e9}https://uni.test/\u{e9}", ["https://uni.test/\u{e9}"]),
+        ("https://nbsp.test/\u{a0}https://two.test/", ["https://nbsp.test/\u{a0}https://two.test/"]),
+        ("https://tab.test/\tx\nhttps://nl.test/", ["https://tab.test/", "https://nl.test/"]),
+    ]
+    for (text, want) in cases {
+        let named = if find_links(text) == want { "" } else { text.clone() }
+        assert named == ""
+    }
+    let base = "https://auth.example.test/authorize?client_id=c&redirect_uri="
+    for (q, want) in [
+        ("http%3A%2F%2F127.0.0.1%3A9%2Fcb&state=s", "http://127.0.0.1:9/cb"), ("http%3A%2F%2Flocalhost%3A9%2Fcb", "http://localhost:9/cb"),
+        ("http%3A%2F%2FLOCALHOST%3A9%2Fcb", ""), ("https%3A%2F%2F127.0.0.1%3A9%2Fcb", ""), ("http%3A%2F%2F%5B%3A%3A1%5D%3A9%2Fcb", "http://[::1]:9/cb"),
+        ("http%3A%2F%2Fevil.test%2Fcb", ""), ("HTTP%3A%2F%2F127.0.0.1%2Fcb", "HTTP://127.0.0.1/cb"), ("http%3A%2F%2F10.0.0.1%2Fcb", ""),
+        ("http%3A%2F%2F%3A%3Affff%3A127.0.0.1%2Fcb", ""), ("http%3A%2F%2F127.1.2.3%2Fcb&redirect_uri=http%3A%2F%2Fevil%2F", "http://127.1.2.3/cb"),
+    ] {
+        let got = loopback_redirect("$base$q")
+        let named = if got == want { "" } else { "$q: $got" }
+        assert named == ""
+    }
+    assert loopback_redirect("https://auth.example.test/authorize") == "" && loopback_redirect("not a url") == ""
+}
+
+test "of names each harness the file's agents run on once" {
+    let agents: Map<str, looprail.spec.NamedAgent> = Map.new()
+    agents.insert("coder", looprail.spec.NamedAgent { name: "coder", llm: [looprail.spec.LLM { provider: "claude" }, looprail.spec.LLM { provider: "codex" }] })
+    agents.insert("review", looprail.spec.NamedAgent { name: "review", llm: [looprail.spec.LLM { provider: "claude" }] })
+    agents.insert("ops", looprail.spec.NamedAgent { name: "ops", llm: [looprail.spec.LLM { provider: "mine" }, looprail.spec.LLM { provider: "nobody" }] })
+    agents.insert("watch", looprail.spec.NamedAgent { name: "watch", llm: [looprail.spec.LLM { command: .Some(["/bin/watch-acp", "-v"]) }] })
+    agents.insert("unused", looprail.spec.NamedAgent { name: "unused", llm: [looprail.spec.LLM { provider: "grok" }] })
+    let harnesses: Map<str, looprail.spec.Harness> = Map.new()
+    harnesses.insert("mine", looprail.spec.Harness { command: .Some(["mine-acp", "--fast"]) })
+    let f = looprail.spec.File {
+        steps: [
+            looprail.spec.Step { agent: .Some(looprail.spec.Agent { name: "review" }) },
+            looprail.spec.Step { agent: .Some(looprail.spec.Agent { name: "coder" }), override: .Some([looprail.spec.Override { agent: .Some(looprail.spec.Agent { name: "ops" }) }]) },
+            looprail.spec.Step { agent: .Some(looprail.spec.Agent { name: "missing" }) },
+            looprail.spec.Step {},
+        ],
+        named_agents: agents, harnesses,
+        operator: .Some(looprail.spec.Operator { agent: .Some(looprail.spec.Agent { name: "watch" }) }),
+    }
+    let hs = of(f)
+    let got: Vec<str> = []
+    for h in hs { got.push("${h.name}=${std.text.join(h.command, " ")}:${std.text.join(h.agents, ",")}:${h.skippable}") }
+    assert got == ["claude=claude-agent-acp:review,coder:false", "codex=codex-acp:coder:true", "mine=mine-acp --fast:ops:false", "watch-acp=/bin/watch-acp -v:watch:false"]
+    let off = f.clone()
+    off.operator = .Some(looprail.spec.Operator { enabled: .Some(false), agent: .Some(looprail.spec.Agent { name: "watch" }) })
+    assert of(off).len() == 3
+    let commands = commands_of(f)
+    assert commands.lookup("mine") == .Some(["mine-acp", "--fast"])
+    let coder = f.named_agent("coder") ?? looprail.spec.NamedAgent {}
+    assert elsewhere(coder, ["claude-agent-acp"], commands) && !elsewhere(f.named_agent("review") ?? coder, ["claude-agent-acp"], commands)
+}
+
+/// The harness's side of a paste in the test: it answers its path with
+/// 200, /moved with a redirect to a port nothing listens on, and any other
+/// with 404.
+priv layer Redirect: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/cb", 1u32)?
+        b.add(http.Method.Get, "/moved", 2u32)?
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.route_id() == 1u32 { return http.Outcome.Reply(http.Response.text(200u16, "ok")) }
+        if req.route_id() == 2u32 { return http.Outcome.Reply(http.Response.text(302u16, "").with_header("Location", "http://127.0.0.1:1/x")) }
+        http.Outcome.Reply(http.unmatched_response(req) ?? http.Response.status(404u16))
+    }
+}
+
+/// What to_redirect says of each paste to a redirect at base, "" when all
+/// are as Go's are.
+fn pastes(base: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let f = ""
+    let cb = "$base/cb"
+    let cases: Vec<(str, str, str)> = [
+        (cb.clone(), "  $cb?code=c&state=s  ", ""),
+        (cb.clone(), "$cb", "the address holds no answer of the sign-in: copy the whole address, with what follows ?"),
+        (cb.clone(), "$base/other?code=c", "the address is not the one the browser ended on: it starts with $cb"),
+        (cb.clone(), "http://elsewhere/?code=c", "the address is not the one the browser ended on: it starts with $cb"),
+        ("$base/gone", "$base/gone?code=c", "the harness did not take the address: 404 Not Found"),
+        ("http://127.0.0.1:1/cb", "http://127.0.0.1:1/cb?code=c", "the harness no longer waits at http://127.0.0.1:1/cb"),
+        // A redirect is not followed, whatever it points to.
+        ("$base/moved", "$base/moved?code=c", ""),
+    ]
+    for (redirect, pasted, want) in cases {
+        let got = to_redirect(redirect, pasted) ?? ""
+        expect(mut f, got == want, "$pasted: $got")
+    }
+    f
+}
+
+test "a paste goes to the redirect address alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, Redirect, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        let ok = looprail.httpd.with_server(http.ServerConfig {}, { base, _stop => pastes(base).is_empty() })?
+        assert ok
+    }
+}
+
+test "deliver hands an answer to an intake on this machine alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+        let c = looprail.protocol.events.AuthorizeChoice { form: "x", action: looprail.protocol.events.AUTHORIZE_INPUT, text: "t" }
+        for (intake, want) in [
+            ("https://127.0.0.1:1/abc", NOT_HERE), ("http://evil.test/abc", NOT_HERE), ("not a url", NOT_HERE),
+            ("http://127.0.0.1:1/abc", "no looprail sign-in waits at http://127.0.0.1:1/abc"),
+            ("http://[::1]:1/x", "no looprail sign-in waits at http://[::1]:1/x"),
+        ] {
+            let sent = try deliver(intake, c)
+            let got = match sent {
+                .Ok(_) => "",
+                .Err(e) => e.text,
+            }
+            let named = if got == want { "" } else { "$intake: $got" }
+            assert named == ""
+        }
+    }
+}
+
+/// What deliver says of an intake, "" when it was taken.
+fn delivered(intake: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let c = looprail.protocol.events.AuthorizeChoice { form: "x", action: looprail.protocol.events.AUTHORIZE_INPUT, text: "t" }
+    let sent = try deliver(intake, c)
+    match sent {
+        .Ok(_) => "",
+        .Err(e) => e.text,
+    }
+}
+
+/// Neither deliver nor a paste sends to an address off this machine, or
+/// to a port or path the harness's link did not name, however the address
+/// is written. Each refusal comes before a byte is sent: the loopback ones
+/// go to a port nothing listens on, and say so.
+test "an intake or a paste reaches nothing off this machine" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+        let long = "http://127.0.0.1:1/"
+        for _ in 0..1_048_576 { long.push("a") }
+        let refused: Vec<str> = [
+            "http://localhost.evil.example:1/x", "http://evil.test/x", "http://127.0.0.1@evil.test:1/x", "http://evil.test@127.0.0.1:1/x",
+            "http://:@127.0.0.1:1/x", "http://127.1:1/x", "http://0x7f.0.0.1:1/x", "http://0x7f000001:1/x", "http://2130706433:1/x",
+            "http://017700000001:1/x", "http://0177.0.0.1:1/x", "http://0.0.0.0:1/x", "http://[::]:1/x", "http://[::127.0.0.1]:1/x",
+            "http://10.0.0.1:1/x", "http://192.168.0.1:1/x", "http://169.254.169.254/x", "http://[fe80::1%25lo]:1/x",
+            "file:///etc/passwd", "gopher://127.0.0.1:1/x", "ftp://127.0.0.1:1/x", "https://127.0.0.1:1/x", "HTTPS://evil.test/x",
+            "http://127.0.0.1:1/x\r\nHost: evil.test", "http://127.0.0.1:1/x\nX: y", "http://127.0.0.1:1/x y", "http://127.0.0.1:1\r\n/x",
+            "http://%31%32%37.0.0.1:1/x", "http://127.0.0.1%2f@evil.test/x", "http://127.0.0.1\\@evil.test/x", "http://127.0.0.1:0/x",
+            "http://127.0.0.1:99999/x", "//127.0.0.1:1/x", "http:/127.0.0.1:1/x", "", "http://", "http://127.0.0.1:1/\u{0}",
+            // Go keeps the case of a host and takes only localhost so.
+            "http://LOCALHOST:1/x", "http://Localhost:1/x",
+        ]
+        for intake in refused {
+            let got = delivered(intake)
+            let named = if got == NOT_HERE { "" } else { "${intake.len()} ${intake}: $got" }
+            assert named == ""
+        }
+        for intake in ["http://127.0.0.1:1/x", "http://127.9.9.9:1/x", "http://localhost:1/x", "http://[::1]:1/x", "http://[::ffff:127.0.0.1]:1/x", "http://127.0.0.1:1/x#f", long.clone(),
+            "HTTP://localhost:1/x", "http://[::FFFF:127.0.0.1]:1/x"] {
+            let got = delivered(intake)
+            let named = if got == "no looprail sign-in waits at $intake" { "" } else { "${intake.len()}: $got" }
+            assert named == ""
+        }
+        // A paste goes only to the scheme, host, port and path of the
+        // redirect, which must itself be on this machine.
+        let cb = "http://127.0.0.1:1/cb"
+        let not_it = "the address is not the one the browser ended on: it starts with $cb"
+        let pastes: Vec<str> = [
+            "http://127.0.0.1:2/cb?code=c", "http://127.0.0.1:1/cb/x?code=c", "http://127.0.0.1:1/c?code=c", "http://127.0.0.2:1/cb?code=c",
+            "http://localhost:1/cb?code=c", "https://127.0.0.1:1/cb?code=c", "http://evil.test@127.0.0.1:1/cb?code=c", "http://evil.test/cb?code=c",
+            "http://127.0.0.1:1/cb?code=c\r\nHost: evil", "http://127.0.0.1:1/cb?code=c d", "file:///cb?code=c", "http://127.1:1/cb?code=c",
+            "http://0x7f.0.0.1:1/cb?code=c", "http://[::ffff:127.0.0.1]:1/cb?code=c", "http://127.0.0.1:1/%63b?code=c", "garbage", "",
+            "http://127.0.0.1:01/cb?code=c",
+        ]
+        for pasted in pastes {
+            let got = to_redirect(cb, pasted) ?? ""
+            let named = if got == not_it { "" } else { "$pasted: $got" }
+            assert named == ""
+        }
+        // Go compares the host of a paste with the redirect's as written.
+        for (redirect, pasted) in [("http://localhost:1/cb", "http://LOCALHOST:1/cb?code=c"), ("http://[::ffff:127.0.0.1]:1/cb", "http://[::FFFF:127.0.0.1]:1/cb?code=c")] {
+            let got = to_redirect(redirect, pasted) ?? ""
+            let named = if got == "the address is not the one the browser ended on: it starts with $redirect" { "" } else { "$pasted: $got" }
+            assert named == ""
+        }
+        for redirect in ["http://evil.test/cb", "https://127.0.0.1:1/cb", "http://10.0.0.1:1/cb", "http://127.1:1/cb"] {
+            let got = to_redirect(redirect, "$redirect?code=c") ?? ""
+            let named = if got == "the harness's redirect $redirect is no address on this machine" { "" } else { "$redirect: $got" }
+            assert named == ""
+        }
+    }
+}
+
+/// The shim's folder and files are the owner's alone, its scripts write
+/// any address a harness passes as it is, whatever the folder is called,
+/// trim keeps its files to their first MiB, and close removes them.
+test "the browser shim keeps what a harness opens, and no more" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let base = looprail.gostd.join(tmp.path(), "it's $$HOME `id` \"q\" é")
+        std.sys.Fs.make_dir_all(base)?
+        let sh = new_shim_in(base)?
+        assert sh.dir.starts_with(looprail.gostd.join(base, "looprail-browser-"))
+        assert (std.sys.Fs.stat(sh.dir)?).mode & 0o777 == 0o700
+        for name in SHIM_NAMES {
+            assert (std.sys.Fs.stat(looprail.gostd.join(sh.dir, name))?).mode & 0o777 == 0o700
+        }
+        for path in [sh.links_file(), sh.stderr_file()] {
+            assert (std.sys.Fs.stat(path)?).mode & 0o777 == 0o600
+        }
+        let other = new_shim_in(base)?
+        assert other.dir != sh.dir
+        other.close()
+        let link = "https://x.test/a?b='c'&d=\"e\"&f=$$HOME&g=`id`&h=$$(id)&i=\\n"
+        let cmd = std.sys.command(looprail.gostd.join(sh.dir, "xdg-open"))
+        std.sys.arg(mut cmd, link)
+        let ran = std.sys.Process.run(cmd)?
+        let _ = ran
+        let cmd2 = std.sys.command(looprail.gostd.join(sh.dir, "open"))
+        std.sys.arg(mut cmd2, "https://two.test/")
+        std.sys.arg(mut cmd2, "more")
+        let _ = std.sys.Process.run(cmd2)?
+        assert std.sys.Fs.read_text(sh.links_file())? == "$link\nhttps://two.test/ more\n"
+        assert sh.links() == ["https://x.test/a?b=", "https://two.test/"]
+        // A flood of stderr is cut back to its first MiB, which is all a
+        // sign-in reads.
+        let mib = ""
+        for _ in 0..(READ_MAX / 16) { mib.push("https://e.test/ ") }
+        std.sys.write_text(sh.stderr_file(), "$mib$mib$mib")?
+        sh.trim()
+        assert (std.sys.Fs.stat(sh.stderr_file())?).len == READ_MAX
+        assert read_head(sh.stderr_file()).len() == READ_MAX
+        // A link the harness put in place of a file is neither read nor
+        // trimmed through, and close removes the link, not what it names.
+        let outside = looprail.gostd.join(tmp.path(), "outside")
+        std.sys.Fs.make_dir_all(outside)?
+        let kept = looprail.gostd.join(outside, "kept")
+        std.sys.write_text(kept, "$mib$mib")?
+        std.sys.Fs.remove(sh.links_file())?
+        std.sys.Fs.symlink(kept, sh.links_file())?
+        std.sys.Fs.symlink(outside, looprail.gostd.join(sh.dir, "dir"))?
+        assert sh.links().is_empty()
+        sh.trim()
+        assert (std.sys.Fs.stat(kept)?).len == 2 * READ_MAX
+        sh.close()
+        assert !(std.sys.Fs.exists(sh.dir)?)
+        assert (std.sys.Fs.stat(kept)?).len == 2 * READ_MAX
+    }
+}
+
+/// The first name line uses of a looprail package outside allowed, or "".
+fn outside(line: str, allowed: [str]) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        let ok = rest.starts_with("looprail.gostd.")
+        for p in allowed {
+            if rest.starts_with("$p.") { ok = true }
+        }
+        if !ok { return rest.to_owned() }
+        at = found + 1
+    }
+    ""
+}
+
+// Go's harnessauth imports agent/harness, fsx, httpx, mcpauth, procpty,
+// protocol/events and spec; httpclient stands for net/http. Its test
+// imports acptest; the Blood tests use mcpauthtest's Desk, and httpd and
+// httpclient for net/http.
+test "it uses only the looprail packages Go's harnessauth imports" {
+    provide { std.sys.Host } {
+        let dir = if std.sys.Fs.exists("internal/harnessauth/session.blood") ?? false { "internal/harnessauth" } else { "." }
+        let allowed = ["looprail.harnessauth", "looprail.agent.harness", "looprail.fsx", "looprail.httpx", "looprail.httpclient", "looprail.mcpauth",
+            "looprail.procpty", "looprail.protocol.events", "looprail.spec"]
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") || entry.name == "package.blood" { continue }
+            seen += 1
+            for line in std.sys.Fs.read_text(std.path.join(dir, entry.name))?.lines() {
+                let t = line.trim()
+                if t.starts_with("//") || t.starts_with("namespace ") { continue }
+                let o = outside(line, allowed)
+                let named = if o.is_empty() { "" } else { "${entry.name}: $o" }
+                assert named == ""
+            }
+        }
+        assert seen >= 6
+    }
+}

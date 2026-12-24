@@ -1,0 +1,567 @@
+namespace looprail.protocol.events
+
+// Package events holds the --std protocol's lines: one type per event
+// looprail writes and per reply it reads, the table the Stdio protocol
+// section of the site's /guide/ page is built from, and a decoder of one
+// line. The writer (front/std) and every reader use it, so they speak one
+// format. It uses nothing under run/: it owns the nested types too.
+//
+// Each event and each reply is one file, named after it, that holds its
+// type, its fields' descriptions, its example, and a summary and details of
+// when it is sent, and adds itself to the table from that file's
+// `register_<name>` function, which `table` calls. Blood has no package
+// variable and no init, so `table` builds the table on each call.
+//
+// The JSON is Blood's own: each type derives `std.Json`, and `encode` and
+// `decode` call `std.json`. The types keep Go's member names, nesting, value
+// kinds and presence rules, as Go 1.27's encoding/json writes them:
+//
+// - A Go `omitempty` string or list is an `omit_empty` field: empty is left
+//   out. An `omitempty` integer, boolean or pointer is an `Option` with
+//   `omit_empty`: a producer writes `.None` for Go's zero, which is left out.
+// - A slice or map Go always writes is an `Option`: `.None` is Go's nil and
+//   writes `null`, `.Some([])` writes `[]`. A Go pointer always written,
+//   such as a reply's own key, is an `Option` too.
+// - A Go `any` is a `std.json.Value`, which keeps each number as written; a
+//   `json.RawMessage` a `raw` string; a `time.Time` its RFC 3339 text, Go's
+//   zero time `ZERO_TIME`.
+// - A reply's `ReplyMeta` fields, `id` and `from`, are fields of each reply,
+//   where Go embeds the struct: Blood's `flatten` takes no field default.
+//
+// - Each line's type derives TypeSchema too, the JSON Schema of the type,
+//   which Go reflects at run time: type_schema.blood derives it, protocol.blood
+//   walks it for the protocol's listing and schema.blood describes it for the
+//   protocol's JSON Schema.
+//
+// What differs in the bytes is listed under "Where Blood differs from Go" in
+// docs/contributing/blood-porting.md.
+
+/// The direction of a line looprail writes.
+pub const DIR_EVENT: str = "event"
+/// The direction of a line looprail reads.
+pub const DIR_REPLY: str = "reply"
+
+/// Go's zero time.Time as encoding/json writes it, the value of a time
+/// field Go always writes when nothing set it.
+pub const ZERO_TIME: str = "0001-01-01T00:00:00Z"
+
+/// The time the examples show as when something was saved or queued.
+pub const EXAMPLE_SAVED: str = "2026-11-09T10:00:00Z"
+/// One second after EXAMPLE_SAVED.
+pub const EXAMPLE_STARTED: str = "2026-11-09T10:00:01Z"
+/// Three minutes and seven seconds after EXAMPLE_SAVED.
+pub const EXAMPLE_LATER: str = "2026-11-09T10:03:07Z"
+
+/// One line of the --std protocol, an event looprail writes or a reply it
+/// reads, as its card in the Stdio protocol section of the site's /guide/
+/// page shows it.
+@derive(std.Json, std.Eq)
+pub struct Message {
+    /// The line's name.
+    pub name: str
+    /// "event" or "reply".
+    pub direction: str
+    /// One sentence on when the line is sent, or what it does.
+    pub summary: str
+    /// The facts that follow the summary.
+    @std.Json(omit_empty) pub details: Vec<str> = []
+    /// The example, as indented JSON.
+    pub example: str
+    /// The line's fields, by path.
+    pub fields: Option<Vec<MessageField>> = .None
+}
+
+/// One field of a line, as the protocol's tables document it.
+@derive(std.Json, std.Eq)
+pub struct MessageField {
+    /// Its path, such as fields.name.
+    pub name: str
+    /// Its JSON type, such as string or array of string.
+    pub r#type: str
+    /// What it holds.
+    @std.Json(omit_empty) pub description: str = ""
+}
+
+/// One static input as the inputs event shows it: what a form needs to ask
+/// for it. An input with no default is required.
+@derive(std.Json, std.Eq)
+pub struct Field {
+    /// The input's name.
+    pub name: str = ""
+    /// What the input is for.
+    @std.Json(omit_empty) pub description: str = ""
+    /// The value an empty answer takes; None when the input is required.
+    @std.Json(omit_empty) pub default: Option<std.json.Value> = .None
+    /// The input's JSON Schema: its type and bounds.
+    @std.Json(omit_empty) pub schema: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+}
+
+/// Describes one JSON field of a line: its type and what it holds.
+@derive(std.Eq)
+pub struct Doc {
+    /// The field's JSON type.
+    pub r#type: str
+    /// What it holds.
+    pub what: str
+}
+
+/// A Doc of type ty and description what.
+pub fn doc(ty: str, what: str) -> Doc {
+    Doc { r#type: ty.clone(), what: what.clone() }
+}
+
+/// What agents spent. In and Out count the turns that ended, In with every
+/// input token, cached ones included; Context is the size of a turn still
+/// running. Unknown is set when a turn was cut off, by a time limit, a token
+/// budget or a stop, and its harness did not report what it spent: In and
+/// Out then leave that turn out.
+@derive(std.Json, std.Eq, Copy)
+pub struct Tokens {
+    /// Input tokens of the turns that ended.
+    pub r#in: i64 = 0
+    /// Output tokens of the turns that ended.
+    pub out: i64 = 0
+    /// The context size of a turn still running; None for none.
+    @std.Json(omit_empty) pub context: Option<i64> = .None
+    /// Some(true) when a turn was cut off; None otherwise.
+    @std.Json(omit_empty) pub unknown: Option<bool> = .None
+}
+
+/// The value of an omitted integer, 0 for None.
+fn count(n: Option<i64>) -> i64 {
+    n ?? 0
+}
+
+/// None for 0, as an omitted integer is written.
+fn some_count(n: i64) -> Option<i64> {
+    if n == 0 { .None } else { .Some(n) }
+}
+
+/// None for false, as an omitted boolean is written.
+fn some_flag(b: bool) -> Option<bool> {
+    if b { .Some(true) } else { .None }
+}
+
+/// The sum of t and o, each count at most the largest i64.
+pub fn Tokens.add(t: Tokens, o: Tokens) -> Tokens {
+    let unknown = (t.unknown ?? false) || (o.unknown ?? false)
+    Tokens { r#in: t.r#in.saturating_add(o.r#in), out: t.out.saturating_add(o.out), context: some_count(count(t.context).saturating_add(count(o.context))), unknown: some_flag(unknown) }
+}
+
+/// The tokens as a table shows them: "120.4k in / 6.1k out", with
+/// ", 45.2k context" while a turn runs, or "-" for none or None. A cut-off
+/// turn's unknown spend reads "unknown (cut off)" alone, or " + unknown"
+/// after the figures.
+pub fn tokens_text(tokens: Option<Tokens>) -> str {
+    let .Some(t) = tokens else { return "-" }
+    let parts: Vec<str> = []
+    let unknown = t.unknown ?? false
+    if t.r#in > 0 || t.out > 0 {
+        let spent = "${count_tokens(t.r#in)} in / ${count_tokens(t.out)} out"
+        if unknown { spent.push(" + unknown") }
+        parts.push(spent)
+    } else if unknown {
+        parts.push("unknown (cut off)")
+    }
+    if count(t.context) > 0 { parts.push("${count_tokens(count(t.context))} context") }
+    if parts.is_empty() { return "-" }
+    std.text.join(parts, ", ")
+}
+
+/// A token count written short: 850, 12.3k, 1.24M.
+pub fn count_tokens(n: i64) -> str {
+    let out = ""
+    if n < 1000 {
+        std.text.push_i64(mut out, n)
+        return out
+    }
+    if n < 1_000_000 {
+        std.text.push_f64_ties_even(mut out, n.to_f64() / 1000.0, 1)
+        out.push("k")
+        return out
+    }
+    std.text.push_f64_ties_even(mut out, n.to_f64() / 1_000_000.0, 2)
+    out.push("M")
+    out
+}
+
+/// What agents changed and read, counted from their tool calls: the lines
+/// their edits added and removed, and how many distinct files they edited
+/// and read.
+@derive(std.Json, std.Eq, Copy)
+pub struct Changes {
+    /// Lines the edits added.
+    pub added: i64 = 0
+    /// Lines the edits removed.
+    pub removed: i64 = 0
+    /// Distinct files edited; None for none.
+    @std.Json(omit_empty) pub files_edited: Option<i64> = .None
+    /// Distinct files read.
+    pub files_read: i64 = 0
+}
+
+/// The changes as a table shows them: "+12 -3, 4 files read", or "-" for
+/// none or None.
+pub fn changes_text(changes: Option<Changes>) -> str {
+    let .Some(c) = changes else { return "-" }
+    let edited_n = count(c.files_edited)
+    if c.added == 0 && c.removed == 0 && edited_n == 0 && c.files_read == 0 { return "-" }
+    let edited = if edited_n > 0 { "${files_edited(edited_n)}, " } else { "" }
+    "+${c.added} -${c.removed}, $edited${files_read(c.files_read)}"
+}
+
+/// A count of files edited: "1 file edited", "4 files edited".
+pub fn files_edited(n: i64) -> str {
+    if n == 1 { "1 file edited" } else { "$n files edited" }
+}
+
+/// A count of files read: "1 file read", "4 files read".
+pub fn files_read(n: i64) -> str {
+    if n == 1 { "1 file read" } else { "$n files read" }
+}
+
+/// What any reply may carry beside its own key. Every reply's type holds
+/// its fields, id and from, and the protocol documents them on every reply.
+@derive(std.Json, std.Eq)
+pub struct ReplyMeta {
+    /// The reply's name: the run repeats it on the error event the reply
+    /// causes, and on the outcome that names the reply.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Added by the writer of replies.jsonl, and ignored by the run.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+}
+
+/// Who appended a reply to replies.jsonl: the process and the mode it runs
+/// in.
+@derive(std.Json, std.Eq)
+pub struct From {
+    /// The process's pid.
+    pub pid: i64 = 0
+    /// The mode it runs in, such as web or tui.
+    pub mode: str = ""
+}
+
+/// The fields of ReplyMeta, documented on every reply.
+pub fn reply_docs() -> Map<str, Doc> {
+    let m = Map.new<str, Doc>()
+    m.insert("id", doc("string", "Optional, on any reply: the sender's name for it, such as r1. The run repeats it as reply on the error event the reply causes and on the outcome that names it, so its writer knows its own."))
+    m.insert("from", doc("object", "Who appended the reply to the run folder's replies.jsonl. The writer of replies.jsonl adds it, a sender never sets it, and the run ignores it."))
+    m.insert("from.pid", doc("integer", "The pid of the process that appended the reply."))
+    m.insert("from.mode", doc("string", "The mode that process runs in, such as web or tui."))
+    m
+}
+
+/// The value of one line: a variant per event and per reply, each holding
+/// the line's type.
+@derive(std.Eq)
+pub enum LineValue {
+    Design { value: Design },
+    Run { value: Run },
+    Migrate { value: Migrate },
+    Migrated { value: Migrated },
+    Confirm { value: Confirm },
+    Inputs { value: Inputs },
+    Error { value: Error },
+    Checkpoint { value: Checkpoint },
+    Proceed { value: Proceed },
+    Authorize { value: Authorize },
+    Step { value: Step },
+    State { value: State },
+    Question { value: Question },
+    Closed { value: Closed },
+    Signal { value: Signal },
+    Operator { value: Operator },
+    OperatorWork { value: OperatorWork },
+    OperatorTurn { value: OperatorTurn },
+    Limits { value: Limits },
+    Done { value: Done },
+    MigrateReply { value: MigrateReply },
+    ConfirmReply { value: ConfirmReply },
+    InputsReply { value: InputsReply },
+    ContinueReply { value: ContinueReply },
+    AuthorizeReply { value: AuthorizeReply },
+    AnswerReply { value: AnswerReply },
+    ControlReply { value: ControlReply },
+    OperatorReply { value: OperatorReply },
+    TitleReply { value: TitleReply },
+    SignalReply { value: SignalReply },
+}
+
+/// The line v as one line of JSON, as the --std front end writes it.
+pub fn encode(v: LineValue) -> str {
+    match v {
+        .Design(x) => std.json.encode(x),
+        .Run(x) => std.json.encode(x),
+        .Migrate(x) => std.json.encode(x),
+        .Migrated(x) => std.json.encode(x),
+        .Confirm(x) => std.json.encode(x),
+        .Inputs(x) => std.json.encode(x),
+        .Error(x) => std.json.encode(x),
+        .Checkpoint(x) => std.json.encode(x),
+        .Proceed(x) => std.json.encode(x),
+        .Authorize(x) => std.json.encode(x),
+        .Step(x) => std.json.encode(x),
+        .State(x) => std.json.encode(x),
+        .Question(x) => std.json.encode(x),
+        .Closed(x) => std.json.encode(x),
+        .Signal(x) => std.json.encode(x),
+        .Operator(x) => std.json.encode(x),
+        .OperatorWork(x) => std.json.encode(x),
+        .OperatorTurn(x) => std.json.encode(x),
+        .Limits(x) => std.json.encode(x),
+        .Done(x) => std.json.encode(x),
+        .MigrateReply(x) => std.json.encode(x),
+        .ConfirmReply(x) => std.json.encode(x),
+        .InputsReply(x) => std.json.encode(x),
+        .ContinueReply(x) => std.json.encode(x),
+        .AuthorizeReply(x) => std.json.encode(x),
+        .AnswerReply(x) => std.json.encode(x),
+        .ControlReply(x) => std.json.encode(x),
+        .OperatorReply(x) => std.json.encode(x),
+        .TitleReply(x) => std.json.encode(x),
+        .SignalReply(x) => std.json.encode(x),
+    }
+}
+
+/// Reads text as a line of the type example holds, as Go decodes into a
+/// new value of the type of an entry's example, failing with std.json's
+/// error.
+fn decode_like(example: LineValue, text: str) -> LineValue fails { std.json.Bad } {
+    match example {
+        .Design(_) => .Design(std.json.decode<Design>(text)?),
+        .Run(_) => .Run(std.json.decode<Run>(text)?),
+        .Migrate(_) => .Migrate(std.json.decode<Migrate>(text)?),
+        .Migrated(_) => .Migrated(std.json.decode<Migrated>(text)?),
+        .Confirm(_) => .Confirm(std.json.decode<Confirm>(text)?),
+        .Inputs(_) => .Inputs(std.json.decode<Inputs>(text)?),
+        .Error(_) => .Error(std.json.decode<Error>(text)?),
+        .Checkpoint(_) => .Checkpoint(std.json.decode<Checkpoint>(text)?),
+        .Proceed(_) => .Proceed(std.json.decode<Proceed>(text)?),
+        .Authorize(_) => .Authorize(std.json.decode<Authorize>(text)?),
+        .Step(_) => .Step(std.json.decode<Step>(text)?),
+        .State(_) => .State(std.json.decode<State>(text)?),
+        .Question(_) => .Question(std.json.decode<Question>(text)?),
+        .Closed(_) => .Closed(std.json.decode<Closed>(text)?),
+        .Signal(_) => .Signal(std.json.decode<Signal>(text)?),
+        .Operator(_) => .Operator(std.json.decode<Operator>(text)?),
+        .OperatorWork(_) => .OperatorWork(std.json.decode<OperatorWork>(text)?),
+        .OperatorTurn(_) => .OperatorTurn(std.json.decode<OperatorTurn>(text)?),
+        .Limits(_) => .Limits(std.json.decode<Limits>(text)?),
+        .Done(_) => .Done(std.json.decode<Done>(text)?),
+        .MigrateReply(_) => .MigrateReply(std.json.decode<MigrateReply>(text)?),
+        .ConfirmReply(_) => .ConfirmReply(std.json.decode<ConfirmReply>(text)?),
+        .InputsReply(_) => .InputsReply(std.json.decode<InputsReply>(text)?),
+        .ContinueReply(_) => .ContinueReply(std.json.decode<ContinueReply>(text)?),
+        .AuthorizeReply(_) => .AuthorizeReply(std.json.decode<AuthorizeReply>(text)?),
+        .AnswerReply(_) => .AnswerReply(std.json.decode<AnswerReply>(text)?),
+        .ControlReply(_) => .ControlReply(std.json.decode<ControlReply>(text)?),
+        .OperatorReply(_) => .OperatorReply(std.json.decode<OperatorReply>(text)?),
+        .TitleReply(_) => .TitleReply(std.json.decode<TitleReply>(text)?),
+        .SignalReply(_) => .SignalReply(std.json.decode<SignalReply>(text)?),
+    }
+}
+
+/// One line in the protocol's table.
+pub struct Entry {
+    /// The line's place among those of its direction.
+    pub order: i64
+    /// The line's name.
+    pub name: str
+    /// DIR_EVENT or DIR_REPLY.
+    pub direction: str
+    /// One sentence on when the line is sent, or what it does.
+    pub summary: str
+    /// The facts that follow the summary.
+    pub details: Vec<str> = []
+    /// A value of the line's type, shown as its example.
+    pub example: LineValue
+    /// The docs of the line's JSON fields, by path, such as fields.name.
+    pub fields: Map<str, Doc>
+    /// When set, a value of the line's type with every field it sends set,
+    /// whose JSON keys are the line's fields in place of every field of the
+    /// type. The step event uses it, so a field its JSON leaves out when
+    /// zero is not listed.
+    pub full: Option<LineValue> = .None
+    /// Names a reply: the one key whose presence makes a line this reply.
+    /// Events are named by their event field.
+    pub key: str = ""
+}
+
+/// The docs of the line's fields by path: its fields, and on a reply also
+/// reply_docs, the fields of ReplyMeta.
+pub fn Entry.docs(e: Entry) -> Map<str, Doc> {
+    let out = e.fields.clone()
+    if e.direction != DIR_REPLY { return out }
+    reply_docs().for_each(|k, d| out.insert(k.clone(), d.clone()))
+    out
+}
+
+/// The example as indented JSON, each object's members sorted by name, as
+/// the protocol's card shows it and Go's pretty writes it.
+pub fn Entry.example_json(e: Entry) -> str {
+    pretty(encode(e.example))
+}
+
+/// What register says of a line registered twice.
+pub struct Twice {
+    /// Go's panic text.
+    pub message: str
+}
+
+/// Adds e to table, failing as Go panics when its direction and name are
+/// registered already.
+pub fn register(mut table: Vec<Entry>, move e: Entry) fails { Twice } {
+    for o in table {
+        if o.direction == e.direction && o.name == e.name {
+            fail Twice { message: "events: ${e.direction} ${e.name} is registered twice" }
+        }
+    }
+    table.push(e)
+}
+
+/// The protocol's table as each line's file registers it.
+pub fn table() -> Vec<Entry> {
+    let t: Vec<Entry> = []
+    let _ = (try {
+        register_answer(mut t)?
+        register_authorize(mut t)?
+        register_checkpoint(mut t)?
+        register_closed(mut t)?
+        register_confirm(mut t)?
+        register_continue(mut t)?
+        register_design(mut t)?
+        register_done(mut t)?
+        register_error(mut t)?
+        register_inputs(mut t)?
+        register_inputs_reply(mut t)?
+        register_limits(mut t)?
+        register_migrate(mut t)?
+        register_migrated(mut t)?
+        register_operator(mut t)?
+        register_operator_turn(mut t)?
+        register_operator_work(mut t)?
+        register_proceed(mut t)?
+        register_question(mut t)?
+        register_reply_control(mut t)?
+        register_reply_operator(mut t)?
+        register_reply_signal(mut t)?
+        register_reply_title(mut t)?
+        register_run(mut t)?
+        register_signal(mut t)?
+        register_state(mut t)?
+        register_step(mut t)?
+    }).is_ok()
+    t
+}
+
+/// The table t, the events and then the replies, each in their order,
+/// sorted stably as Go's sort.SliceStable sorts it.
+pub fn sorted_of(t: Vec<Entry>) -> Vec<Entry> {
+    let out = t.clone()
+    out.sort_by(|a, b| if side(a) != side(b) { side(a).cmp(side(b)) } else { a.order.cmp(b.order) })
+    out
+}
+
+/// 0 for an event, which sorts first, and 1 for a reply.
+priv fn side(e: Entry) -> i64 {
+    if e.direction == DIR_EVENT { 0 } else { 1 }
+}
+
+/// The protocol's table, the events and then the replies, each in their
+/// order.
+pub fn sorted() -> Vec<Entry> {
+    sorted_of(table())
+}
+
+/// One decoded line: its direction, its name, and its value.
+@derive(std.Eq)
+pub struct Line {
+    /// DIR_EVENT or DIR_REPLY.
+    pub direction: str
+    /// The line's name.
+    pub name: str
+    /// The line's value, of the line's type.
+    pub value: LineValue
+}
+
+/// Why decode refuses a line.
+@derive(std.Eq)
+pub enum DecodeError {
+    /// The line is no event or reply of the table.
+    Unknown,
+    /// The line is not one JSON object, or its event is not a string, or it
+    /// does not fit its type, with why.
+    Bad { message: str },
+}
+
+/// The text Go's ErrUnknown reads.
+pub const ERR_UNKNOWN: str = "not an event or reply of the --std protocol"
+
+/// The error's text, as Go's error reads, but for the JSON decoder's part,
+/// which is std.json's.
+pub fn DecodeError.text(e: DecodeError) -> str {
+    match e {
+        .Unknown => ERR_UNKNOWN,
+        .Bad(m) => m.clone(),
+    }
+}
+
+/// Reads one line of the protocol: an event, named by its event field, or a
+/// reply, named by the first key of the table's replies it holds.
+pub fn decode(line: str) -> Line fails { DecodeError } {
+    decode_with(sorted(), line)?
+}
+
+/// decode with the sorted table entries.
+pub fn decode_with(entries: Vec<Entry>, line: str) -> Line fails { DecodeError } {
+    let keys = try std.json.decode<Map<str, std.json.Value>>(line)
+    let .Ok(keys) = keys else { fail .Bad("not a JSON object") }
+    let name = ""
+    if keys.get_view("event") is .Some(raw) {
+        if raw is .Str(s) {
+            name = s.clone()
+        } else if !(raw is .Null) {
+            fail .Bad("event is not a string: ${std.json.encode(raw.to_owned())}")
+        }
+    }
+    for e in entries {
+        if (e.direction == DIR_EVENT && e.name == name) || (e.direction == DIR_REPLY && name == "" && keys.contains(e.key)) {
+            let decoded = try decode_like(e.example, line)
+            match decoded {
+                .Ok(v) => return Line { direction: e.direction.clone(), name: e.name.clone(), value: v },
+                .Err(bad) => fail .Bad("${e.direction} ${e.name}: ${bad.format()}"),
+            }
+        }
+    }
+    fail .Unknown
+}
+
+/// The keys that name a reply, in the table's order.
+pub fn reply_keys() -> Vec<str> {
+    let out: Vec<str> = []
+    for e in sorted() {
+        if e.direction == DIR_REPLY { out.push(e.key.clone()) }
+    }
+    out
+}
+
+/// The JSON value text holds, for the examples: Null when it is none.
+fn json(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? .Null
+}
+
+/// The JSON object text holds as a map, for the examples: empty when it is
+/// none.
+fn object(text: str) -> Map<str, std.json.Value> {
+    std.json.decode<Map<str, std.json.Value>>(text) ?? Map.new<str, std.json.Value>()
+}
+
+/// The docs pairs holds, as a map by path.
+fn docs_of(pairs: Vec<(str, str, str)>) -> Map<str, Doc> {
+    let m = Map.new<str, Doc>()
+    for p in pairs {
+        let (k, t, w) = p
+        m.insert(k.clone(), doc(t, w))
+    }
+    m
+}

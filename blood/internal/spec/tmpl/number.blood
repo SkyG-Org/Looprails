@@ -1,0 +1,357 @@
+namespace looprail.spec.tmpl
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// Whether the bytes of s from at match word, ignoring the case of ASCII
+/// letters, and how many of them do, as Go's commonPrefixLenIgnoreCase.
+priv fn prefix_len_fold(s: str, at: u64, word: str) -> u64 {
+    let n: u64 = 0
+    while n < word.len() && at + n < s.len() {
+        let c = s.byte(at + n)
+        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if lower != word.byte(n) {
+            break
+        }
+        n += 1
+    }
+    n
+}
+
+/// text as Go's strconv.ParseFloat(text, 64) reads it, or .None where it
+/// fails: a range error too.
+priv fn parse_float(text: str) -> Option<f64> {
+    if text.is_empty() {
+        return .None
+    }
+    // Go's special: an infinity with an optional sign, or NaN with none.
+    let b0 = text.byte(0)
+    let sign_len: u64 = if b0 == '+' || b0 == '-' { 1 } else { 0 }
+    if sign_len < text.len() {
+        let c = text.byte(sign_len)
+        if c == 'i' || c == 'I' {
+            let n = prefix_len_fold(text, sign_len, "infinity")
+            let n = if n > 3 && n < 8 { 3 } else { n }
+            if (n == 3 || n == 8) && sign_len + n == text.len() {
+                return .Some(if b0 == '-' { -1.0 / 0.0 } else { 1.0 / 0.0 })
+            }
+            return .None
+        }
+        if sign_len == 0 && (c == 'n' || c == 'N') {
+            if prefix_len_fold(text, 0, "nan") == 3 && text.len() == 3 {
+                return .Some(0.0 / 0.0)
+            }
+            return .None
+        }
+    }
+    if !underscores_ok(text) {
+        return .None
+    }
+    let i = sign_len
+    if i + 2 < text.len() && text.byte(i) == '0' && (text.byte(i + 1) == 'x' || text.byte(i + 1) == 'X') {
+        return parse_hex(text, i + 2, b0 == '-')
+    }
+    // The digits of the mantissa, with the point taken out, and how many
+    // came after it.
+    let digits = ""
+    let after: i64 = 0
+    let dot = false
+    let any = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '_' {
+            i += 1
+            continue
+        }
+        if c == '.' {
+            if dot {
+                break
+            }
+            dot = true
+        } else if is_digit(c) {
+            any = true
+            if digits.len() > 0 || c != '0' {
+                digits.push(text[i..i + 1])
+                if dot {
+                    after += 1
+                }
+            } else if dot {
+                after += 1
+            }
+        } else {
+            break
+        }
+        i += 1
+    }
+    if !any {
+        return .None
+    }
+    let exp: i64 = 0
+    if i < text.len() && (text.byte(i) == 'e' || text.byte(i) == 'E') {
+        i += 1
+        if i >= text.len() {
+            return .None
+        }
+        let neg = false
+        if text.byte(i) == '+' || text.byte(i) == '-' {
+            neg = text.byte(i) == '-'
+            i += 1
+        }
+        if i >= text.len() || !is_digit(text.byte(i)) {
+            return .None
+        }
+        while i < text.len() && (is_digit(text.byte(i)) || text.byte(i) == '_') {
+            let c = text.byte(i)
+            if c != '_' && exp < 10000 {
+                exp = exp * 10 + (c - '0').to_i64()
+            }
+            i += 1
+        }
+        if neg {
+            exp = 0 - exp
+        }
+    }
+    if i != text.len() {
+        return .None
+    }
+    let neg = b0 == '-'
+    if digits.is_empty() {
+        return .Some(if neg { -0.0 } else { 0.0 })
+    }
+    let e = exp - after
+    // Far past the range either way, as Go caps the exponent too.
+    if e + digits.len().to_i64() > 400 {
+        return .None
+    }
+    if e + digits.len().to_i64() < -400 {
+        return .Some(if neg { -0.0 } else { 0.0 })
+    }
+    let canon = if neg { "-" } else { "" }
+    canon.push(digits)
+    canon.push("e")
+    std.text.push_i64(mut canon, e)
+    let parsed = try std.num.parse_f64(canon)
+    let .Ok(f) = parsed else { return .None }
+    if std.f64.is_infinite(f) {
+        return .None
+    }
+    .Some(f)
+}
+
+/// The value of a hexadecimal digit, or 16 for a byte that is none.
+priv fn hex_digit(c: u8) -> u64 {
+    if is_digit(c) {
+        return (c - '0').to_u64()
+    }
+    let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if lower >= 'a' && lower <= 'f' { (lower - 'a').to_u64() + 10 } else { 16 }
+}
+
+/// The hexadecimal float of text after its 0x at i, as Go's readFloat and
+/// atofHex read it, rounded to even: a p exponent is needed.
+priv fn parse_hex(text: str, at: u64, neg: bool) -> Option<f64> {
+    let i = at
+    let mantissa: u64 = 0
+    let trunc = false
+    let dot = false
+    let any = false
+    let nd: i64 = 0
+    let nd_mant: i64 = 0
+    let dp: i64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '_' {
+            i += 1
+            continue
+        }
+        if c == '.' {
+            if dot {
+                break
+            }
+            dot = true
+            dp = nd
+            i += 1
+            continue
+        }
+        let d = hex_digit(c)
+        if d == 16 {
+            break
+        }
+        any = true
+        if c == '0' && nd == 0 {
+            dp -= 1
+            i += 1
+            continue
+        }
+        nd += 1
+        if nd_mant < 16 {
+            mantissa = mantissa * 16 + d
+            nd_mant += 1
+        } else if c != '0' {
+            trunc = true
+        }
+        i += 1
+    }
+    if !any {
+        return .None
+    }
+    if !dot {
+        dp = nd
+    }
+    dp *= 4
+    nd_mant *= 4
+    if i >= text.len() || (text.byte(i) != 'p' && text.byte(i) != 'P') {
+        return .None
+    }
+    i += 1
+    if i >= text.len() {
+        return .None
+    }
+    let esign: i64 = 1
+    if text.byte(i) == '+' {
+        i += 1
+    } else if text.byte(i) == '-' {
+        i += 1
+        esign = -1
+    }
+    if i >= text.len() || !is_digit(text.byte(i)) {
+        return .None
+    }
+    let e: i64 = 0
+    while i < text.len() && (is_digit(text.byte(i)) || text.byte(i) == '_') {
+        let c = text.byte(i)
+        if c != '_' && e < 10000 {
+            e = e * 10 + (c - '0').to_i64()
+        }
+        i += 1
+    }
+    if i != text.len() {
+        return .None
+    }
+    dp += e * esign
+    let exp: i64 = if mantissa != 0 { dp - nd_mant } else { 0 }
+    // Go's atofHex for a float64: 52 bits of mantissa, a bias of -1023.
+    let max_exp: i64 = 1023
+    let min_exp: i64 = -1022
+    exp += 52
+    while mantissa != 0 && mantissa >> 54 == 0 {
+        mantissa = mantissa << 1
+        exp -= 1
+    }
+    if trunc {
+        mantissa = mantissa | 1
+    }
+    while mantissa >> 55 != 0 {
+        mantissa = mantissa >> 1 | mantissa & 1
+        exp += 1
+    }
+    while mantissa > 1 && exp < min_exp - 2 {
+        mantissa = mantissa >> 1 | mantissa & 1
+        exp += 1
+    }
+    let round = mantissa & 3
+    mantissa = mantissa >> 2
+    round = round | mantissa & 1
+    exp += 2
+    if round == 3 {
+        mantissa += 1
+        if mantissa == 1u64 << 53 {
+            mantissa = mantissa >> 1
+            exp += 1
+        }
+    }
+    if mantissa >> 52 == 0 {
+        exp = -1023
+    }
+    if exp > max_exp {
+        return .None
+    }
+    let bits = mantissa & ((1u64 << 52) - 1)
+    bits = bits | ((exp + 1023).to_u64() & 0x7FF) << 52
+    if neg {
+        bits = bits | 1u64 << 63
+    }
+    .Some(std.f64.from_bits(bits))
+}
+
+/// Whether the underscores of s sit only between digits, or after a base
+/// prefix, as Go's strconv.underscoreOK has them.
+priv fn underscores_ok(s: str) -> bool {
+    let saw: u8 = '^'
+    let i: u64 = 0
+    if s.len() >= 1 && (s.byte(0) == '-' || s.byte(0) == '+') {
+        i = 1
+    }
+    let hex = false
+    if s.len() >= i + 2 && s.byte(i) == '0' {
+        let p = s.byte(i + 1)
+        if p == 'b' || p == 'B' || p == 'o' || p == 'O' || p == 'x' || p == 'X' {
+            hex = p == 'x' || p == 'X'
+            i += 2
+            saw = '0'
+        }
+    }
+    while i < s.len() {
+        let c = s.byte(i)
+        if is_digit(c) || hex && hex_digit(c) < 16 {
+            saw = '0'
+        } else if c == '_' {
+            if saw != '0' {
+                return false
+            }
+            saw = '_'
+        } else {
+            if saw == '_' {
+                return false
+            }
+            saw = '!'
+        }
+        i += 1
+    }
+    saw != '_'
+}
+
+/// Whether s is a JSON number, as Go's encoding/json isValidNumber has it.
+priv fn is_json_number(s: str) -> bool {
+    let i: u64 = 0
+    let n = s.len()
+    if n == 0 {
+        return false
+    }
+    if s.byte(0) == '-' {
+        i = 1
+        if i == n {
+            return false
+        }
+    }
+    if s.byte(i) == '0' {
+        i += 1
+    } else if s.byte(i) >= '1' && s.byte(i) <= '9' {
+        i += 1
+        while i < n && is_digit(s.byte(i)) {
+            i += 1
+        }
+    } else {
+        return false
+    }
+    if i + 2 <= n && s.byte(i) == '.' && is_digit(s.byte(i + 1)) {
+        i += 2
+        while i < n && is_digit(s.byte(i)) {
+            i += 1
+        }
+    }
+    if i + 2 <= n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        i += 1
+        if s.byte(i) == '+' || s.byte(i) == '-' {
+            i += 1
+            if i == n {
+                return false
+            }
+        }
+        while i < n && is_digit(s.byte(i)) {
+            i += 1
+        }
+    }
+    i == n
+}

@@ -1,0 +1,114 @@
+namespace looprail.front.attach
+
+/// The signal reply id names, sending a signal to target, a release or with
+/// failure a failure, with message, as std.json writes the protocol's
+/// SignalReply: false and "" are left out, as Go's json.Marshal leaves them.
+/// Go's also escapes <, > and & in strings, which reads the same.
+priv fn signal_reply(id: str, target: str, failure: bool, message: str) -> str {
+    let fail: Option<bool> = if failure { .Some(true) } else { .None }
+    std.json.encode(looprail.protocol.events.SignalReply { id: id.clone(), signal: target.clone(), fail, message: message.clone() })
+}
+
+/// Sends a signal (LRP-0044) to the run in dir, naming mode, Go's Signal: to
+/// target, a step's name or <step>[<index>], a release or, with failure, a
+/// failure, with message, one line or none. A live run takes it as the
+/// signal reply, and signal waits for the event that answers it. A run no
+/// process runs keeps it in its folder for a step that was waiting when the
+/// run stopped. The answer says what became of it; the error is only for a
+/// run signal could not reach, or that did not answer before the deadline,
+/// a time of std.sys.Clock.now, 0 for none.
+pub fn signal(dir: str, mode: str, target: str, failure: bool, message: str, deadline: u64) -> looprail.run.engine.SignalAnswer
+    needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, http.Client }
+    fails { Error, std.tasks.Cancelled } {
+    let parsed = try looprail.run.engine.parse_signal(target, failure, message)
+    if parsed is .Err(e) { return looprail.run.engine.refuse_signal(e.text) }
+    if !looprail.run.rundir.running(dir) {
+        return looprail.run.rundir.signal_stopped_run(dir, target, failure, message)
+    }
+    if !looprail.run.rundir.runner_runs(dir) {
+        fail rundir_error(looprail.run.rundir.started_here(dir, "signalled"))
+    }
+    let id = new_id()
+    let line = signal_reply(id, target, failure, message)
+    let answer = try {
+        await_reply(dir, mode, line, deadline) { l => signal_answered(l, id) }?
+    } catch {
+        Error { text, kind } => {
+            if kind == .Gone && !looprail.run.rundir.running(dir) {
+                // The process ended before it read the signal: the run, now
+                // stopped or ended, answers from its folder.
+                return looprail.run.rundir.signal_stopped_run(dir, target, failure, message)
+            }
+            if kind == .Gone { fail other("the run in $dir did not answer the signal") }
+            if kind == .Deadline { fail other("the run in $dir has not answered the signal; it may still take it") }
+            fail Error { text, kind }
+        },
+        _ => ?,
+    }
+    answer
+}
+
+/// What became of the signal reply id, when the event l answers it, Go's
+/// SignalAnswered: the signal event of a signal the run took or kept, or
+/// the error event of one it refused. None when l answers no such reply.
+pub fn signal_answered(l: looprail.protocol.events.Line, id: str) -> Option<looprail.run.engine.SignalAnswer> {
+    match l.value {
+        .Signal(e) => {
+            if e.reply == id { return .Some(looprail.run.engine.SignalAnswer { outcome: e.outcome.clone() }) }
+        },
+        .Error(e) => {
+            if e.reply == id {
+                let a = looprail.run.engine.refuse_signal(e.message)
+                if e.error == looprail.protocol.events.NOT_WAITING { a.early = .Some(true) }
+                return .Some(a)
+            }
+        },
+        _ => {},
+    }
+    .None
+}
+
+/// Whether the signal a answers changed nothing, Go's Refused.
+pub fn refused(a: looprail.run.engine.SignalAnswer) -> bool { a.outcome == looprail.run.engine.SIGNAL_REFUSED }
+
+/// Names a step, or its item, as a signal names it, for a front end that
+/// offers to send one, Go's SignalPlace.
+pub fn signal_place(step: str, item: Option<i64>) -> str { looprail.run.engine.signal_place(step, item) }
+
+/// Says what became of a signal, a release or with failure a failure, to
+/// place, the step it names, as the command line and the MCP tool both say
+/// it, Go's SignalText.
+pub fn signal_text(place: str, failure: bool, a: looprail.run.engine.SignalAnswer) -> str {
+    let sort = if failure { "failure" } else { "release" }
+    let but = if a.reason.is_empty() { "" } else { "; but ${a.reason}" }
+    if a.outcome == looprail.run.engine.SIGNAL_TAKEN { return "step $place took the $sort" }
+    if a.outcome == looprail.run.engine.SIGNAL_KEPT {
+        return "the run is stopped: step $place keeps the $sort, not yet applied; it applies it when the run resumes$but"
+    }
+    if a.outcome == looprail.run.engine.SIGNAL_REPLACED {
+        return "the run is stopped: step $place keeps the $sort in place of the signal it kept before, not yet applied; it applies it when the run resumes$but"
+    }
+    if a.outcome == looprail.run.engine.SIGNAL_REFUSED {
+        if a.is_early() {
+            return "the run refused the $sort to step $place, which does not wait for it yet: ${a.reason}"
+        }
+        return "the run refused the $sort to step $place: ${a.reason}"
+    }
+    "the run answered the $sort to step $place with ${looprail.gostd.quote(a.outcome)}"
+}
+
+/// The step target names, as a signal names it, or target as it came, its
+/// space trimmed, when it names none, Go's SignalName.
+pub fn signal_name(target: str) -> str {
+    let parsed = try looprail.run.engine.parse_signal(target, false, "")
+    match parsed {
+        .Ok(sig) => sig.place(),
+        .Err(_) => looprail.gostd.trim_space(target),
+    }
+}
+
+/// ks, the steps that keep a signal sent to a stopped run, as the run event
+/// carries them, Go's SignalKeepers. Blood's run/rundir already gives them
+/// as the protocol's SignalKeeper, which Go's converts its own to, so this
+/// copies them.
+pub fn signal_keepers(ks: Vec<looprail.protocol.events.SignalKeeper>) -> Vec<looprail.protocol.events.SignalKeeper> { ks.clone() }

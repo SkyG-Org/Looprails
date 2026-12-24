@@ -1,0 +1,45 @@
+namespace looprail.run.kinds
+
+/// looprail's environment as a shell step of the run in the run folder
+/// run_dir gets it, with no file of a step's own, Go's RunEnv: no
+/// STATE_UPDATES_ENV, not even one looprail inherited, and
+/// CURRENT_RUN_DIR_ENV.
+pub fn run_env(o: Options, run_dir: str) -> Vec<str> needs { std.sys.ProcSys } {
+    let env: Vec<str> = []
+    for kv in o.environ() {
+        if !kv.starts_with("$STATE_UPDATES_ENV=") { env.push(kv.clone()) }
+    }
+    env.push("$CURRENT_RUN_DIR_ENV=$run_dir")
+    env
+}
+
+/// What run_line gives: the exit code, -1 when the command did not exit by
+/// itself, and the error that kept it from running or ended it, "" for
+/// none.
+pub struct LineRan {
+    pub code: i64 = 0
+    pub err: str = ""
+}
+
+/// Runs line as a shell step runs a command, in dir with env, its output
+/// handed to out a piece at a time, Go's RunLine. It runs in a process
+/// group, which dies with looprail and is killed once the calling scope is
+/// cancelled.
+pub fn run_line(line: str, dir: str, env: Vec<str>, out: ([u8]) -> ()) -> LineRan
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, std.sys.Process, std.sys.Env } {
+    let made = try looprail.procgroup.new()
+    let g = match move made {
+        .Ok(g) => g,
+        .Err(e) => return LineRan { code: -1, err: e.text() },
+    }
+    let c = Command { program: "sh", args: ["-c", line.clone()], cwd: dir.clone(), env: env.clone(), wait_ns: KILL_WAIT_NS }
+    let a = Attempt {}
+    let ended = run_in_group(g, c, mut a) { data => out(data) }
+    looprail.procgroup.close(move g)
+    if ended.cancelled { return LineRan { code: -1, err: CONTEXT_CANCELED } }
+    let code = ended.code()
+    if code >= 0 && ended.err.is_empty() { return LineRan { code } }
+    if code > 0 { return LineRan { code } }
+    if ended.exit.is_some() && code < 0 { return LineRan { code: -1, err: ended.exit_text() } }
+    LineRan { code: -1, err: ended.err.clone() }
+}

@@ -1,0 +1,260 @@
+namespace looprail.notify
+
+// The desktop sink. Go's talks to the freedesktop notification server over
+// the session bus with godbus/dbus. Blood 0.0.20 has no D-Bus client, so
+// connect is a stand-in that fails after the checks Go makes before it
+// connects: the notifier then logs one line and sends to the notify command
+// alone, as Go's does when the bus does not answer. The rest of Go's sink is
+// here, for the client that replaces the stand-in: the address of the bus,
+// each Notify call, its icons and its clicks.
+
+/// The bus name of the notification server.
+pub const BUS_NAME: str = "org.freedesktop.Notifications"
+/// Its object path.
+pub const BUS_PATH: str = "/org/freedesktop/Notifications"
+/// Its interface.
+pub const BUS_IFACE: str = "org.freedesktop.Notifications"
+/// The action a click invokes.
+pub const ACTION_OPEN: str = "default"
+
+/// The text of the stand-in's failure to connect.
+pub const ERR_NO_CLIENT: str = "looprail's Blood build has no D-Bus client yet"
+
+/// Whether this platform has a desktop notifier: Linux, as Go's.
+pub fn supported() -> bool {
+    std.os.linux()
+}
+
+/// Why this machine has no session bus, or None.
+pub fn bus_available() -> Option<Failed> needs { std.sys.Fs, std.sys.Env } {
+    if !supported() {
+        return .Some(.Unsupported)
+    }
+    match bus_address(.None) {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+}
+
+/// The session bus's address: DBUS_SESSION_BUS_ADDRESS, else the socket in
+/// $XDG_RUNTIME_DIR. It never starts a bus. disabled: and a sandbox, whose
+/// portal is not used, count as none. env is as lookup_in takes it.
+fn bus_address(env: Option<Vec<str>>) -> Result<str, Failed> needs { std.sys.Fs, std.sys.Env } {
+    if (lookup_in(env, "FLATPAK_ID") ?? "") != "" || (lookup_in(env, "SNAP") ?? "") != "" {
+        return .Err(.NoBus { message: "$ERR_NO_BUS (in a sandbox)" })
+    }
+    let v = looprail.text.trim_space(lookup_in(env, "DBUS_SESSION_BUS_ADDRESS") ?? "")
+    if v != "" {
+        if v.starts_with("disabled:") {
+            return .Err(.NoBus { message: ERR_NO_BUS })
+        }
+        return .Ok(v)
+    }
+    let dir = lookup_in(env, "XDG_RUNTIME_DIR") ?? ""
+    if dir != "" {
+        let path = std.path.join(dir, "bus")
+        let stat = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+        if stat is .Ok(st) {
+            if (st.mode.to_u32() & 0o170000) == 0o140000 {
+                return .Ok("unix:path=$path")
+            }
+        }
+    }
+    .Err(.NoBus { message: ERR_NO_BUS })
+}
+
+/// The desktop's sink: on Linux the notification server on the session
+/// bus, which the stand-in cannot reach; elsewhere one that shows nothing,
+/// as Go's.
+fn system_sink(env: Option<Vec<str>>) -> Result<Opened, Failed> needs { std.sys.Fs, std.sys.Env } {
+    if !supported() {
+        return .Ok(Opened { kind: .Noop })
+    }
+    let addr = bus_address(env)
+    match addr {
+        .Ok(a) => .Err(connect(a)),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// The stand-in for Go's connect: it fails as a bus that does not answer.
+priv fn connect(addr: str) -> Failed {
+    let _ = addr
+    .Other { message: "connecting to the session bus: $ERR_NO_CLIENT" }
+}
+
+/// Go's probe: the server's name, vendor and version, or why there is
+/// none.
+fn dbus_probe() -> Server needs { std.sys.Fs, std.sys.Env } fails { Failed } {
+    if !supported() {
+        fail .Unsupported
+    }
+    let addr = bus_address(.None)
+    match addr {
+        .Ok(a) => fail connect(a),
+        .Err(e) => fail e,
+    }
+}
+
+/// Go's sendTest: the sample notification, shown by the server.
+fn dbus_send_test() -> Server needs { std.sys.Fs, std.sys.Env } fails { Failed } {
+    dbus_probe()?
+}
+
+/// One Notify call of the freedesktop notification spec: its arguments in
+/// order, with the hints as the one category Go's sink sends, or none.
+@derive(std.Eq)
+pub struct NotifyCall {
+    /// app_name.
+    pub app: str
+    /// replaces_id.
+    pub replaces: u32
+    /// app_icon: a file of the run icons, or a theme's icon.
+    pub icon: str
+    /// summary.
+    pub summary: str
+    /// body, escaped for a server that reads markup.
+    pub body: str
+    /// actions, as pairs of the action's key and its label.
+    pub actions: Vec<str>
+    /// hints["category"], or "" for no hints.
+    pub category: str
+    /// expire_timeout: -1, the server's own.
+    pub timeout: i32
+}
+
+/// The Notify call of n for a server with the capabilities caps, and the
+/// icon files icons, by name, that icon_files wrote.
+pub fn notify_call(n: Notification, caps: Vec<str>, icons: Map<str, str>) -> NotifyCall {
+    let body = n.body()
+    if caps.contains("body-markup") {
+        body = escape_markup(body)
+    }
+    let actions: Vec<str> = []
+    if n.web_url != "" && caps.contains("actions") {
+        actions = [ACTION_OPEN, "Open the run's page"]
+    }
+    NotifyCall { app: APP_NAME, replaces: n.replaces, icon: icon(n, icons), summary: n.summary(), body, actions, category: category(n), timeout: 0 - 1 }
+}
+
+/// What a sink on a server with the capabilities caps can do.
+pub fn dbus_caps(caps: Vec<str>) -> Caps {
+    Caps { replace: true, close: true, actions: caps.contains("actions") }
+}
+
+/// The pages a click opens, by the server's id of their notification.
+pub struct Links {
+    priv links: Map<u32, str> = Map.new<u32, str>()
+}
+
+/// Notes the notification id the server showed in place of replaces,
+/// whose page a click opens when the call had actions.
+pub fn Links.sent(mut l: Links, call: NotifyCall, id: u32, url: str) {
+    let _ = l.links.remove(call.replaces)
+    if !call.actions.is_empty() {
+        l.links.insert(id, url.clone())
+    }
+}
+
+/// Forgets the notification id, which the sink closed.
+pub fn Links.closed(mut l: Links, id: u32) {
+    let _ = l.links.remove(id)
+}
+
+/// The page to open for one signal of the server, named name, about the
+/// notification id, with the action of an ActionInvoked, or None.
+pub fn Links.signal(mut l: Links, name: str, id: u32, action: str) -> Option<str> {
+    if name == "$BUS_IFACE.ActionInvoked" {
+        let url = l.links.lookup(id) ?? ""
+        if action == ACTION_OPEN && url != "" {
+            return .Some(url)
+        }
+    } else if name == "$BUS_IFACE.NotificationClosed" {
+        let _ = l.links.remove(id)
+    }
+    .None
+}
+
+/// The notification's one hint.
+fn category(n: Notification) -> str {
+    if n.group == GROUP_NEEDS_INPUT { return "im.received" }
+    if n.key == "done.passed" { return "transfer.complete" }
+    if n.key.starts_with("done.") && n.key != "done.invalid" { return "transfer.error" }
+    ""
+}
+
+/// The run icon a notification shows.
+fn icon_of(n: Notification) -> str {
+    if n.group == GROUP_NEEDS_INPUT { return looprail.front.icons.WAITING }
+    if n.key == "done.passed" || n.key == KEY_TEST { return looprail.front.icons.PASSED }
+    if n.group == GROUP_ERROR || n.key.starts_with("done.") || (n.group == GROUP_DONE && n.count > 0) { return looprail.front.icons.FAILED }
+    ""
+}
+
+/// The theme's icon in place of a run icon not on disk.
+fn themed(name: str) -> str {
+    if name == looprail.front.icons.WAITING { return "dialog-question" }
+    if name == looprail.front.icons.FAILED { return "dialog-error" }
+    if name == looprail.front.icons.PASSED { return "emblem-ok" }
+    ""
+}
+
+/// The icon of n: its file when icon_files wrote it, else the theme's.
+priv fn icon(n: Notification, icons: Map<str, str>) -> str {
+    let name = icon_of(n)
+    let path = icons.lookup(name) ?? ""
+    if path != "" { path } else { themed(name) }
+}
+
+/// The user's cache folder, as Go's os.UserCacheDir has it on Linux:
+/// $XDG_CACHE_HOME, else $HOME/.cache.
+fn user_cache_dir(env: Option<Vec<str>>) -> Option<str> needs { std.sys.Env } {
+    let dir = lookup_in(env, "XDG_CACHE_HOME") ?? ""
+    if dir != "" {
+        return if dir.starts_with("/") { .Some(dir) } else { .None }
+    }
+    let home = lookup_in(env, "HOME") ?? ""
+    if home == "" { .None } else { .Some("$home/.cache") }
+}
+
+/// Writes the run icons to cache/looprail/icons, for a server that shows
+/// an image from a path, and answers their paths by name. An icon that
+/// cannot be written is left out.
+pub fn icon_files(cache: str) -> Map<str, str> needs { std.sys.Fs, std.os.Libc } {
+    let out = Map.new<str, str>()
+    let dir = std.path.join(std.path.join(cache, "looprail"), "icons")
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() {
+        return out
+    }
+    for name in [looprail.front.icons.WAITING, looprail.front.icons.FAILED, looprail.front.icons.PASSED] {
+        let path = std.path.join(dir, "$name.svg")
+        let svg = looprail.front.icons.svg(name) ?? ""
+        let have: Option<str> = try std.sys.Fs.read_text(path)
+        let same = if have is .Some(text) { text == svg } else { false }
+        if !same && !write_file(path, svg) {
+            continue
+        }
+        out.insert(name.clone(), path)
+    }
+    out
+}
+
+/// Writes text to the file at path, made with mode 0644, as Go's
+/// os.WriteFile, and says whether it could.
+priv fn write_file(path: str, text: str) -> bool needs { std.os.Libc } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC
+    let opened = try std.os.Libc.open(path, flags, 420u32)
+    match opened {
+        .Ok(raw) => {
+            let wrote = try std.os.write_raw_all(raw, std.bytes.of_str(text).view_of())
+            std.os.close_quiet(std.os.from_raw(raw))
+            wrote.is_ok()
+        },
+        .Err(_) => false,
+    }
+}
+
+/// s escaped for a server that reads the body as markup.
+fn escape_markup(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}

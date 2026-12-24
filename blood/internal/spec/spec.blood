@@ -1,0 +1,247 @@
+/// Package spec decodes and validates a looprail file. TOML and JSON
+/// decode into the same schema, and the whole file is checked before any step
+/// runs.
+///
+/// The files follow Go's: spec.blood holds the kinds and the other
+/// constants, model.blood the types of Go's file.go, decode.blood the rest of
+/// file.go, which reads a file through spec/tomldoc, a thin layer over the
+/// vendored toml, and validate.blood the pipeline, which calls the checks of
+/// each area's file in Go's fixed order. docs/contributing/blood-spec.md maps
+/// each file to Go's.
+///
+/// The model differs from Go's where Blood has no equivalent:
+///
+/// - Go's File is a graph of pointers. Blood's owns its parts: a step's
+///   looprail is an owned child File, and what Go points at by name (a step's
+///   MCP server, its external runtime, the decision model of a step and its
+///   custom provider, a named agent) is found by name through the File. The
+///   names a parent passes to the looprails it runs are copies.
+/// - The validator holds no File. Each hook takes the File as a mut parameter,
+///   and a step by its index.
+/// - A decoded list, table or optional value is an Option where Go tells nil
+///   from empty, as setFields and the empty-list rules do.
+/// - Go decodes through reflection over struct tags. fields.blood holds the
+///   same table, written out, and a test holds it equal to Go's.
+/// - A value the file writes is Blood's toml.Value, as the vendored toml
+///   parser gives it, and a value a run hands in or out is spec/schema's
+///   Value. Go's any tells a list of tables from a list, and a JSON number
+///   from an integer; these do not.
+/// - Package variables are functions, and the tables a test of Go swaps out,
+///   SinceTable, the version this looprail reads and DeprecatedTable, are
+///   fields of Options, which the loader takes.
+/// - A rule is a RuleDef constant, and register adds them all to the registry
+///   the loaders and the spec share, as spec/tmpl's are.
+/// - Fields keep Go's names in snake case, but for Override.match, which is
+///   r#match, and Output.Ref, which is reference. Go's Int is an i64.
+/// - The texts of the rules are Go's, byte for byte, but a value in a message
+///   is written by Blood's own writers: the vendored toml's JSON writer and
+///   spec/schema's, where Go writes json.Marshal's text.
+namespace looprail.spec
+
+/// The kinds of a step.
+pub const KIND_AGENT: str = "agent"
+pub const KIND_SHELL: str = "shell"
+pub const KIND_AGENT_GATE: str = "agent-gate"
+pub const KIND_SHELL_GATE: str = "shell-gate"
+pub const KIND_DECISION_MODEL: str = "decision-model"
+pub const KIND_HUMAN: str = "human"
+pub const KIND_API: str = "api"
+pub const KIND_MCP: str = "mcp"
+pub const KIND_LOOPRAIL: str = "looprail"
+pub const KIND_WAIT: str = "wait"
+pub const KIND_SCRIPT: str = "script"
+pub const KIND_SCRIPT_GATE: str = "script-gate"
+
+/// Every kind, in Go's order.
+pub fn kinds() -> Vec<str> {
+    [
+        KIND_AGENT, KIND_SHELL, KIND_AGENT_GATE, KIND_SHELL_GATE, KIND_DECISION_MODEL, KIND_HUMAN,
+        KIND_API, KIND_MCP, KIND_LOOPRAIL, KIND_WAIT, KIND_SCRIPT, KIND_SCRIPT_GATE,
+    ]
+}
+
+/// The fields each kind needs, Go's KindFields, in Go's order of kinds. A step
+/// may set no other kind's fields, and outputs only when has_outputs holds for
+/// its kind.
+pub fn kind_fields_table() -> Vec<(str, Vec<str>)> {
+    [
+        (KIND_SHELL, ["run"]),
+        (KIND_SHELL_GATE, ["run", "accept_exit"]),
+        (KIND_AGENT, ["agent", "brief"]),
+        (KIND_AGENT_GATE, ["agent", "brief", "accept"]),
+        (KIND_DECISION_MODEL, ["decision-model", "state", "questions"]),
+        (KIND_HUMAN, ["ask"]),
+        (KIND_API, ["url"]),
+        (KIND_MCP, ["tool"]),
+        (KIND_LOOPRAIL, ["looprail"]),
+        (KIND_WAIT, ["until"]),
+        (KIND_SCRIPT, ["runtime"]),
+        (KIND_SCRIPT_GATE, ["runtime"]),
+    ]
+}
+
+/// The fields kind needs, or .None for a name that is no kind, as Go's
+/// KindFields[kind] with its ok.
+pub fn kind_fields(kind: str) -> Option<Vec<str>> {
+    // A match, where a scan would build kind_fields_table for each step.
+    match kind {
+        "shell" => .Some(["run"]),
+        "shell-gate" => .Some(["run", "accept_exit"]),
+        "agent" => .Some(["agent", "brief"]),
+        "agent-gate" => .Some(["agent", "brief", "accept"]),
+        "decision-model" => .Some(["decision-model", "state", "questions"]),
+        "human" => .Some(["ask"]),
+        "api" => .Some(["url"]),
+        "mcp" => .Some(["tool"]),
+        "looprail" => .Some(["looprail"]),
+        "wait" => .Some(["until"]),
+        "script" => .Some(["runtime"]),
+        "script-gate" => .Some(["runtime"]),
+        _ => .None,
+    }
+}
+
+/// Whether kind is a kind of step, as kind_fields knows it.
+pub fn is_kind(kind: str) -> bool {
+    // A match, where kind_fields would build the fields of the kind.
+    match kind {
+        "shell" | "shell-gate" | "agent" | "agent-gate" | "decision-model" | "human" => true,
+        "api" | "mcp" | "looprail" | "wait" | "script" | "script-gate" => true,
+        _ => false,
+    }
+}
+
+/// Tells whether a step of kind passes or rejects, and so has accepted: a
+/// shell-gate, an agent-gate or a script-gate.
+pub fn is_gate(kind: str) -> bool {
+    kind == KIND_SHELL_GATE || kind == KIND_AGENT_GATE || kind == KIND_SCRIPT_GATE
+}
+
+/// Tells whether a failure of a step of kind, with outcome, takes the step's
+/// on_fail by its kind. A script-gate's takes it only on a rejection: an error
+/// of one asks a person (LRP-0048). Any other step's takes it on any failure
+/// (LRP-0026). The engine sends a run back by this rule and the front ends
+/// count send-backs by it, so the two agree. A failure that hit a limit never
+/// sends the run back; the engine checks that apart.
+pub fn takes_on_fail(kind: str, outcome: str) -> bool {
+    kind != KIND_SCRIPT_GATE || outcome == OUTCOME_REJECTED
+}
+
+/// Tells whether a step of kind runs a script through a runtime: a script or
+/// a script-gate step.
+pub fn is_script(kind: str) -> bool {
+    kind == KIND_SCRIPT || kind == KIND_SCRIPT_GATE
+}
+
+/// Tells whether the step runs a script through a runtime: is_script of its
+/// kind. A kind that runs a script is added to is_script alone.
+pub fn Step.runs_script(s: Step) -> bool {
+    is_script(s.kind)
+}
+
+/// The HTTP methods an api step may use.
+pub fn methods() -> Vec<str> {
+    ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+}
+
+/// The decision-model provider presets an llm row of a decision model may
+/// name, besides a [decision-providers.<name>] of the file.
+pub fn providers() -> Vec<str> {
+    looprail.systemone.providers()
+}
+
+/// The wire formats a [decision-providers.<name>] may speak.
+pub fn decision_formats() -> Vec<str> {
+    looprail.systemone.formats()
+}
+
+/// The statuses of a step, which its status variable holds.
+pub const PENDING: str = "pending"
+pub const RUNNING: str = "running"
+pub const PASSED: str = "passed"
+pub const FAILED: str = "failed"
+pub const SKIPPED: str = "skipped"
+
+/// Every status, in Go's order.
+pub fn statuses() -> Vec<str> {
+    [PENDING, RUNNING, PASSED, FAILED, SKIPPED]
+}
+
+/// The outcomes of a failed step: it hit a usage or rate limit, its gate
+/// rejected it, or a wait step's last attempt failed as its timeout ran out
+/// (LRP-0041).
+pub const OUTCOME_LIMITED: str = "limited"
+pub const OUTCOME_REJECTED: str = "rejected"
+pub const OUTCOME_TIMED_OUT: str = "timed_out"
+
+/// Who a failed step fails over to.
+pub const FAILOVER_HUMAN: str = "human"
+pub const FAILOVER_AGENT: str = "agent"
+
+/// Every failover, in Go's order.
+pub fn failovers() -> Vec<str> {
+    [FAILOVER_HUMAN, FAILOVER_AGENT]
+}
+
+/// The types of a decision-model step's question.
+pub const QUESTION_CHOICE: str = "choice"
+pub const QUESTION_YES_NO: str = "yes-no"
+pub const QUESTION_SCORE: str = "score"
+
+/// Every question type, in Go's order.
+pub fn question_types() -> Vec<str> {
+    [QUESTION_CHOICE, QUESTION_YES_NO, QUESTION_SCORE]
+}
+
+/// MIN_LEVELS and MAX_LEVELS bound how many levels a score has.
+pub const MIN_LEVELS: i64 = 2
+pub const MAX_LEVELS: i64 = 10
+
+/// CONFIDENCE_SUFFIX and PROBABILITIES_SUFFIX end the names of the outputs a
+/// question sets besides the one named after it.
+pub const CONFIDENCE_SUFFIX: str = "_confidence"
+pub const PROBABILITIES_SUFFIX: str = "_probabilities"
+
+/// The lifetimes of a named agent's session.
+pub const LIFETIME_STEP: str = "step"
+pub const LIFETIME_ITEM: str = "item"
+pub const LIFETIME_RUN: str = "run"
+
+/// Every lifetime, in Go's order.
+pub fn lifetimes() -> Vec<str> {
+    [LIFETIME_STEP, LIFETIME_ITEM, LIFETIME_RUN]
+}
+
+/// The providers that run through an ACP harness, which is every provider an
+/// llm row may name, besides a harness of the file.
+pub fn acp_providers() -> Vec<str> {
+    looprail.agent.harness.providers()
+}
+
+/// The acp_providers the docs and the load errors name. pi still loads, but
+/// they no longer offer it.
+pub fn offered_providers() -> Vec<str> {
+    let out: Vec<str> = []
+    for p in acp_providers() {
+        if p != "pi" {
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// The backends looprail used to call itself, which spec 1.0.0 no longer
+/// runs: a row that names one fails unless the file has a harness of that
+/// name or the row sets command.
+pub fn removed_providers() -> Vec<str> {
+    ["ollama", "openai", "openrouter", "openai-compatible", "commandcode", "goinfer"]
+}
+
+/// names as "a, b or c".
+pub fn join_or(names: [str]) -> str {
+    if names.len() < 2 {
+        return std.text.join(names.to_vec(), "")
+    }
+    let head = names.to_vec().slice(0, names.len() - 1)
+    "${std.text.join(head, ", ")} or ${names[names.len() - 1]}"
+}

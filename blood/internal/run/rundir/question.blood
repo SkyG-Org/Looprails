@@ -1,0 +1,218 @@
+namespace looprail.run.rundir
+
+/// What a typed question shows besides its ask: the kind of answer it
+/// wants, its options or its form's schema, its default, the files it shows
+/// and the answer the run's operator proposes. agent marks a step's agent's
+/// question, which a person may decline; a human step's with input takes no
+/// decline.
+@derive(std.Eq)
+pub struct AgentQuestion {
+    /// Whether a step's agent asks it.
+    pub agent: bool = false
+    /// The kind of answer it wants.
+    pub kind: str = ""
+    /// A choice's options.
+    pub options: Vec<looprail.protocol.events.QuestionOption> = []
+    /// A form's JSON Schema, as JSON text.
+    pub schema: str = ""
+    /// The answer an empty reply takes.
+    pub default: Option<std.json.Value> = .None
+    /// The files it shows.
+    pub attachments: Vec<looprail.protocol.events.Attachment> = []
+    /// The answer the run's operator proposes.
+    pub proposal: Option<looprail.protocol.events.Proposal> = .None
+}
+
+/// What q shows besides its ask, None when q is not typed: typed is a step's
+/// agent's question, or a human step's with input.
+pub fn Question.typed(q: Question) -> Option<AgentQuestion> {
+    let agent = q.source == looprail.protocol.events.SOURCE_AGENT
+    if !agent && q.kind.is_empty() { return .None }
+    .Some(AgentQuestion {
+        agent, kind: kind_of(q.kind), options: q.options.clone(), schema: q.schema.clone(), default: q.default.clone(),
+        attachments: q.attachments.clone(), proposal: q.proposal.clone(),
+    })
+}
+
+/// q's agent question, None unless a step's agent asks q.
+pub fn Question.agent_question(q: Question) -> Option<AgentQuestion> {
+    let .Some(aq) = q.typed() else { return .None }
+    if aq.agent { .Some(aq) } else { .None }
+}
+
+/// The kind of a typed question, text when it names none.
+pub fn kind_of(kind: str) -> str {
+    if kind.is_empty() { looprail.run.engine.QUESTION_TEXT } else { kind.clone() }
+}
+
+/// How each kind of typed question is answered, "" for a kind of no known
+/// way.
+fn kind_how(kind: str) -> str {
+    match kind {
+        "text" => "answer with text",
+        "confirm" => "answer yes or no",
+        "choice" => "answer with one option's id",
+        "multi_choice" => "answer with a JSON list of option ids",
+        "form" => "answer with a JSON object of its fields",
+        _ => "",
+    }
+}
+
+/// The question's kind and how it is answered, its options or its form's
+/// fields, its default, its attachments by path, size and type, and the
+/// operator's proposal, one per line, with what belongs to a line indented
+/// two spaces under it.
+pub fn AgentQuestion.lines(q: AgentQuestion) -> Vec<str> {
+    let kind = kind_of(q.kind)
+    let head = "kind: $kind"
+    let how = kind_how(kind)
+    if !how.is_empty() && q.agent {
+        head.push(" ($how, or decline)")
+    } else if !how.is_empty() {
+        head.push(" ($how, or stop to end the run)")
+    }
+    let out: Vec<str> = [head]
+    if !q.options.is_empty() {
+        out.push("options:")
+        for o in q.options {
+            let line = "  - ${o.id}"
+            if !o.label.is_empty() { line.push(": ${looprail.text.one_line(o.label)}") }
+            if !o.description.is_empty() { line.push(" (${looprail.text.one_line(o.description)})") }
+            if !o.group.is_empty() { line.push(" [${looprail.text.one_line(o.group)}]") }
+            if o.selected ?? false { line.push(" (selected)") }
+            out.push(line)
+        }
+    }
+    if kind == looprail.run.engine.QUESTION_FORM {
+        for l in form_lines(q.schema) {
+            out.push(l.clone())
+        }
+    }
+    if q.default is .Some(d) {
+        out.push("default: ${json_text(d)}")
+    }
+    if !q.attachments.is_empty() {
+        out.push("attachments:")
+        for a in q.attachments {
+            let line = "  - ${a.path} (${a.size ?? 0} bytes"
+            if !a.r#type.is_empty() { line.push(", ${a.r#type}") }
+            line.push(")")
+            if !a.label.is_empty() { line.push(": ${looprail.text.one_line(a.label)}") }
+            out.push(line)
+        }
+    }
+    if q.proposal is .Some(p) {
+        let line = "the operator proposes"
+        if p.value is .Some(v) { line.push(": ${json_text(v)}") }
+        out.push("$line (it proposes; a person decides)")
+        if !p.text.is_empty() { out.push("  with text: ${looprail.text.one_line(p.text)}") }
+        if !p.evidence.is_empty() { out.push("  evidence: ${looprail.text.one_line(p.evidence)}") }
+    }
+    out
+}
+
+/// The fields of a form's schema, or the schema as it is when it does not
+/// parse.
+fn form_lines(schema: str) -> Vec<str> {
+    let parsed = try looprail.askhuman.parse_form(schema)
+    let .Ok(form) = parsed else { return ["schema: $schema"] }
+    let out: Vec<str> = ["fields:"]
+    for f in form.fields {
+        let words = f.r#type.clone()
+        if !f.r#enum.is_empty() { words.push(", one of ${std.text.join(f.r#enum, ", ")}") }
+        if f.required { words.push(", required") }
+        let line = "  - ${f.name} ($words)"
+        let title = looprail.text.trim_space("${f.title} ${f.description}")
+        if !title.is_empty() { line.push(": ${looprail.text.one_line(title)}") }
+        out.push(line)
+    }
+    out
+}
+
+/// The command that starts each looprail runs answer of run.
+fn answer_head(run: str, id: str) -> str {
+    "looprail runs answer ${shell_word(run)} --id $id"
+}
+
+/// The looprail runs answer command that answers the question id of the
+/// run named run, which offers choices. kind is the kind of a typed
+/// question, an agent's or a human step's, and "" for any other question.
+pub fn answer_command(run: str, id: str, kind: str, choices: Vec<str>) -> str {
+    let cmd = answer_head(run, id)
+    if kind == looprail.run.engine.QUESTION_MULTI_CHOICE { return "$cmd --value '[\"<option id>\", ...]'" }
+    if kind == looprail.run.engine.QUESTION_FORM { return "$cmd --value '{\"<field>\": <value>, ...}'" }
+    if choices.is_empty() { return "$cmd --text <answer>" }
+    "$cmd <${std.text.join(choices, " | ")}> [text]"
+}
+
+/// answer_command for a human step's typed question of kind, which takes
+/// its value with no text beside it.
+pub fn step_answer_command(run: str, id: str, kind: str, choices: Vec<str>) -> str {
+    let cmd = answer_command(run, id, kind, choices)
+    if cmd.ends_with(" [text]") { cmd[0..cmd.len() - 7].clone() } else { cmd }
+}
+
+/// The looprail runs answer commands that answer the operator_command
+/// question id of the run named run.
+pub struct CommandAnswers {
+    /// Runs the command as written.
+    pub asked: str
+    /// Runs the text in its place, which it needs.
+    pub edited: str
+    /// Runs nothing.
+    pub decline: str
+}
+
+/// The commands that answer the operator_command question id of the run
+/// named run: run, run_edited with the command to run in its place as its
+/// text, and decline.
+pub fn command_answers(run: str, id: str) -> CommandAnswers {
+    let cmd = answer_head(run, id)
+    CommandAnswers {
+        asked: "$cmd ${looprail.protocol.events.COMMAND_RUN}",
+        edited: "$cmd ${looprail.protocol.events.COMMAND_RUN_EDITED} --text '<your command>'",
+        decline: "$cmd ${looprail.protocol.events.COMMAND_DECLINE}",
+    }
+}
+
+/// The looprail runs answer command that declines the agent's question id,
+/// which leaves the answer to the agent.
+pub fn decline_command(run: str, id: str) -> str {
+    "${answer_head(run, id)} decline"
+}
+
+/// The looprail runs answer command that gives the agent's question id, of
+/// kind kind, the answer the operator proposes, "" when the proposal holds
+/// no answer of the kind.
+pub fn proposal_command(run: str, id: str, kind: str, p: Option<looprail.protocol.events.Proposal>) -> str {
+    let .Some(prop) = p else { return "" }
+    if prop.value.is_none() && (prop.text.is_empty() || kind_of(kind) != looprail.run.engine.QUESTION_TEXT) { return "" }
+    let cmd = answer_head(run, id)
+    if prop.value is .Some(v) { cmd.push(" --value ${shell_word(json_text(v))}") }
+    if !prop.text.is_empty() { cmd.push(" --text ${shell_word(prop.text)}") }
+    cmd
+}
+
+/// v as compact JSON, as std.json writes it.
+pub fn json_text(v: std.json.Value) -> str {
+    std.json.encode(v)
+}
+
+/// s quoted for a POSIX shell when it needs it.
+fn shell_word(s: str) -> str {
+    if !s.is_empty() && plain_word(s) { return s.clone() }
+    let escaped = s.replace("'", "'\\''")
+    "'$escaped'"
+}
+
+/// Whether s holds only letters, digits and -_./:@%+=, which a shell reads
+/// as they are.
+fn plain_word(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+            || b == '/' || b == ':' || b == '@' || b == '%' || b == '+' || b == '=' || b == ','
+        if !ok { return false }
+    }
+    true
+}

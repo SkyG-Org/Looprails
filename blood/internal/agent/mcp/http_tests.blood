@@ -1,0 +1,16 @@
+namespace looprail.agent.mcp
+
+test "a POST carries the headers of the go-sdk streamable client" {
+    assert post_headers("", "") == [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")]
+    let h = post_headers("2025-11-25", "s-1")
+    assert h.len() == 4
+    assert h[2] == (HEADER_PROTOCOL_VERSION, "2025-11-25")
+    assert h[3] == (HEADER_SESSION_ID, "s-1")
+}
+
+test "an answer's type is read without its parameters, as go-sdk's baseMediaType" {
+    assert media_type("application/json") == "application/json"
+    assert media_type("Application/JSON; charset=utf-8") == "application/json"
+    assert media_type(" text/event-stream ;q=1") == "text/event-stream"
+    assert media_type("") == ""
+}

@@ -1,0 +1,168 @@
+namespace looprail.front.content
+
+/// How many bytes a follow of an output.log reads at a time.
+const FOLLOW_CHUNK: u64 = 65_536
+
+/// The whole output.log of a shell step, as a step event's output_log names
+/// it.
+pub fn Reader.output(r: Reader, rel: str) -> Vec<u8> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    r.file(rel)?
+}
+
+/// Appends to into up to n bytes of fd, the file p, from the offset from,
+/// fewer only at the file's end, reading FOLLOW_CHUNK bytes at most at a
+/// time.
+priv fn read_range(fd: std.os.Fd, p: str, from: u64, n: u64, mut into: std.bytes.Bytes) needs { std.sys.Fs } fails { Error } {
+    let at = from
+    let left = n
+    while left > 0 {
+        let got = try std.sys.Fs.read_at(fd, at, std.num.min(left, FOLLOW_CHUNK), mut into)
+        let k = match got {
+            .Ok(k) => k,
+            .Err(e) => fail path_error(p, e),
+        }
+        if k == 0 {
+            return
+        }
+        at += k
+        left -= k
+    }
+}
+
+/// The size of fd, the file p.
+priv fn size_of(fd: std.os.Fd, p: str) -> u64 needs { std.sys.Fs } fails { Error } {
+    let got = try std.sys.Fs.size(fd)
+    match got {
+        .Ok(s) => s,
+        .Err(e) => fail path_error(p, e),
+    }
+}
+
+/// The error e of a read of fd, said of the file p it is, as Go's says it.
+priv fn path_error(p: str, e: std.sys.IoError) -> Error {
+    io_error(std.sys.IoError { kind: e.kind, path: p.clone() })
+}
+
+/// The file rel names in the run folder, for the errors of its reads.
+priv fn Reader.file_path(r: Reader, rel: str) -> str {
+    join(r.dir, std.path.normalize(rel))
+}
+
+/// What the output.log rel names holds past the byte offset from.
+pub fn Reader.output_from(r: Reader, rel: str, from: u64) -> Vec<u8> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let fd = r.open_file(rel)?
+    let out = std.bytes.Bytes.new()
+    let read = try read_range(fd, r.file_path(rel), from, std.u64.MAX, mut out)
+    std.sys.Fs.close_quiet(move fd)
+    if read is .Err(e) {
+        fail e
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// n bytes at most of the output.log rel names, from the byte offset from,
+/// and the size of the whole log. It reads only those bytes, however long
+/// the log is.
+pub fn Reader.output_range(r: Reader, rel: str, from: u64, n: u64) -> (Vec<u8>, u64) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let fd = r.open_file(rel)?
+    let out = std.bytes.Bytes.new()
+    let read = try ranged(fd, r.file_path(rel), from, n, mut out)
+    std.sys.Fs.close_quiet(move fd)
+    match read {
+        .Ok(size) => (std.bytes.Bytes.into_vec(move out), size),
+        .Err(e) => fail e,
+    }
+}
+
+/// Reads n bytes at most of fd from the offset from into out, and gives
+/// the file's size.
+priv fn ranged(fd: std.os.Fd, p: str, from: u64, n: u64, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { Error } {
+    let size = size_of(fd, p)?
+    if from >= size {
+        return size
+    }
+    read_range(fd, p, from, std.num.min(n, size - from), mut out)?
+    size
+}
+
+/// The last n bytes at most of the output.log rel names, and the size of
+/// the whole log. It reads only those bytes, however long the log is.
+pub fn Reader.output_tail(r: Reader, rel: str, n: u64) -> (Vec<u8>, u64) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let fd = r.open_file(rel)?
+    let out = std.bytes.Bytes.new()
+    let read = try tailed(fd, r.file_path(rel), n, mut out)
+    std.sys.Fs.close_quiet(move fd)
+    match read {
+        .Ok(size) => (std.bytes.Bytes.into_vec(move out), size),
+        .Err(e) => fail e,
+    }
+}
+
+/// Reads the last n bytes at most of fd into out, and gives the file's
+/// size.
+priv fn tailed(fd: std.os.Fd, p: str, n: u64, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { Error } {
+    let size = size_of(fd, p)?
+    let from = if n >= size { 0 } else { size - n }
+    read_range(fd, p, from, size - from, mut out)?
+    size
+}
+
+/// The follow of an output.log: the file, open, and the offset read to.
+/// close closes it, and run does when it ends.
+pub linear struct OutputFollow {
+    priv fd: std.os.Fd
+    priv path: str
+    priv from: u64
+}
+
+/// Follows what is appended to the output.log rel names past the byte
+/// offset from. A follow from 0 carries the whole file. The file stays open,
+/// so the follow reads it on after it is renamed or removed.
+pub fn Reader.follow_output(r: Reader, rel: str, from: u64) -> OutputFollow needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    OutputFollow { fd: r.open_file(rel)?, path: r.file_path(rel), from }
+}
+
+/// The next piece of what is appended past the offset read to, at most
+/// 64 KiB, and none when nothing is.
+pub fn OutputFollow.read(mut f: OutputFollow) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let out = std.bytes.Bytes.new()
+    let got = try std.sys.Fs.read_at(f.fd, f.from, FOLLOW_CHUNK, mut out)
+    match got {
+        .Ok(k) => f.from += k,
+        .Err(e) => fail path_error(f.path, e),
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Closes the file.
+pub fn OutputFollow.close(move f: OutputFollow) needs { std.sys.Fs } {
+    let OutputFollow { fd, path: _, from: _ } = move f
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// Sends into out what is appended to the output.log, a piece at a time
+/// as it is written, until stop is cancelled or a read fails, then closes
+/// out and the file. It looks again a quarter of a second after it found
+/// nothing. Go's FollowOutput does this in a goroutine of its own; here it
+/// runs on the task that made the OutputFollow, while another task reads
+/// out.
+pub fn OutputFollow.run(move f: OutputFollow, out: std.sync.Channel<Vec<u8>>, stop: std.tasks.CancelToken) needs { std.sys.Fs, std.tasks.Tasks } {
+    loop {
+        if stop.is_cancelled() {
+            break
+        }
+        let got = try f.read()
+        let .Ok(piece) = move got else { break }
+        if !piece.is_empty() {
+            if !send(out, move piece, stop) {
+                break
+            }
+            continue
+        }
+        if stop.wait_timeout(FOLLOW_POLL_NS) {
+            break
+        }
+    }
+    std.sync.Channel.close(out)
+    f.close()
+}

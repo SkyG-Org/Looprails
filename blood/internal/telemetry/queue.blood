@@ -1,0 +1,392 @@
+namespace looprail.telemetry
+
+// The queue on disk, in ~/.looprail/telemetry, which either build drains:
+//
+//   queue.jsonl: one event a line, each a JSON object of the event's
+//   members and the envelope's, as Go's json.Marshal of a map writes it,
+//   its keys sorted. At most 2000 lines and 256 KiB: a line that would
+//   pass either cap drops the oldest.
+//
+//   queue.<pid>.sending: the lines a sender of that process claimed and is
+//   sending, in the same form. A claim older than five minutes, or one of
+//   the process's own pid, goes back to the queue.
+//
+//   lock: an empty file every writer holds an exclusive flock of while it
+//   adds to, rewrites or claims the queue, and never across a send.
+
+/// The flock operations, as Linux and Darwin number them.
+const LOCK_EX: i32 = 2
+const LOCK_NB: i32 = 4
+
+/// The most of a queue file a reader takes. Go caps the queue it writes at
+/// 256 KiB; a larger file, or one that is no regular file, cannot be read,
+/// and the next claim replaces it.
+const QUEUE_READ_LIMIT: u64 = 16_777_216
+
+/// queue.jsonl in dir.
+fn queue_path(dir: str) -> str { looprail.gostd.join(dir, "queue.jsonl") }
+
+/// The claim of the process pid in dir.
+fn claim_path(dir: str, pid: i64) -> str { looprail.gostd.join(dir, "queue.$pid.sending") }
+
+/// Whether name is a claim.
+fn is_claim(name: str) -> bool { name.starts_with("queue.") && name.ends_with(".sending") }
+
+/// The queue's lock file. Its name keeps remove_old off it, so no process
+/// deletes a lock another holds.
+fn lock_path(dir: str) -> str { looprail.gostd.join(dir, "lock") }
+
+/// Takes the queue's lock, which every process holds while it adds to,
+/// rewrites or claims the queue, and never across a send. Without it a
+/// record that opened the queue just before a sender claimed it writes into
+/// the claim after the sender read it, and the event is lost. It waits at
+/// most LOCK_WAIT_NS, and gives the descriptor that holds the lock, or none
+/// when it could not take it. A flock is held by an open file, so two
+/// writers of one process exclude each other as two processes do.
+fn lock_queue(dir: str) -> Option<i32> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if (try looprail.fsx.mkdir_all(dir, 0o700)).is_err() { return .None }
+    let opened = try std.os.Libc.open(lock_path(dir), std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC, 0o600u32)
+    let .Ok(fd) = opened else { return .None }
+    let waited = std.time.Timer.start()
+    loop {
+        let took = try std.os.Libc.flock(fd, LOCK_EX | LOCK_NB)
+        match took {
+            .Ok(_) => return .Some(fd),
+            .Err(e) => {
+                if e.code != std.os.EAGAIN || waited.elapsed_ns() > LOCK_WAIT_NS {
+                    std.os.close_quiet(std.os.from_raw(fd))
+                    return .None
+                }
+            },
+        }
+        std.time.sleep(std.time.millis(1))
+    }
+}
+
+/// Lets the queue's lock go.
+fn unlock_queue(fd: i32) needs { std.os.Libc } { std.os.close_quiet(std.os.from_raw(fd)) }
+
+/// What reading a queue file gave: its bytes, none for a missing file, or
+/// a failure.
+enum Raw {
+    Missing,
+    Bytes(std.bytes.Bytes),
+    Unreadable,
+}
+
+/// Reads the regular file path, at most QUEUE_READ_LIMIT of it, never
+/// through a link: a queue or claim that is a link cannot be read, so no
+/// line of the file it names is ever sent or copied into the queue.
+fn read_raw(path: str) -> Raw needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded_nofollow(path, QUEUE_READ_LIMIT)
+    match move read {
+        .Ok(b) => .Bytes(b),
+        .Err(e) => if e.kind is .NotFound { .Missing } else { .Unreadable },
+    }
+}
+
+/// The lines of data that are not empty, each without the line ends it
+/// ends in. A byte that is no UTF-8 reads as U+FFFD.
+fn lines_of(data: [u8]) -> Vec<str> {
+    let text = std.text.from_utf8_lossy(data)
+    let out: Vec<str> = []
+    for piece in text.split("\n") {
+        let end = piece.len()
+        while end > 0 && piece.byte(end - 1) == '\r' { end -= 1 }
+        if end > 0 { out.push(piece[..end].clone()) }
+    }
+    out
+}
+
+/// Reads a queue file. A missing file is an empty queue; one that cannot be
+/// read is none.
+fn read_lines(path: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    match read_raw(path) {
+        .Missing => .Some([]),
+        .Unreadable => .None,
+        .Bytes(b) => .Some(lines_of(b.view_of())),
+    }
+}
+
+/// Adds one line, and rewrites the queue only when the line would take it
+/// past its cap. It appends only to a regular file, never through a link.
+fn append_queue(dir: str, line: str) -> bool needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    if (try looprail.fsx.mkdir_all(dir, 0o700)).is_err() { return false }
+    let path = queue_path(dir)
+    let size: u64 = 0
+    let unended = false
+    let queued: u64 = 0
+    match read_raw(path) {
+        .Missing => (),
+        .Unreadable => return false,
+        .Bytes(b) => {
+            let data = b.view_of()
+            size = data.len()
+            unended = size > 0 && data[size - 1] != '\n'
+            for x in data {
+                if x == '\n' { queued += 1 }
+            }
+            if unended { queued += 1 }
+        },
+    }
+    if size + line.len() + 2 <= MAX_QUEUE_BYTES && queued + 1 <= MAX_QUEUE_LINES {
+        let add = if unended { "\n" } else { "" }
+        add.push(line)
+        add.push("\n")
+        let opened = try std.os.Libc.open(path, std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o600u32)
+        let .Ok(raw) = opened else { return false }
+        let fd = std.os.from_raw(raw)
+        let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(add).view_of())
+        std.os.close_quiet(move fd)
+        return wrote.is_ok()
+    }
+    let .Some(lines) = read_lines(path) else { return false }
+    lines.push(line.clone())
+    write_lines(path, lines)
+}
+
+/// Puts lines back at the head of the queue, as the oldest. Its caller
+/// holds the queue's lock, so no record lands between the read and the
+/// rename.
+fn requeue(dir: str, lines: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if lines.is_empty() { return true }
+    let path = queue_path(dir)
+    let .Some(queued) = read_lines(path) else { return false }
+    let all = lines.clone()
+    for l in queued { all.push(l.clone()) }
+    write_lines(path, all)
+}
+
+/// Replaces the queue file path with lines, capped.
+fn write_lines(path: str, lines: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let kept = cap_lines(lines)
+    let out = std.bytes.Bytes.new()
+    for l in kept {
+        out.push_str(l)
+        out.push_str("\n")
+    }
+    (try looprail.fsx.replace(path, out.view_of(), looprail.fsx.Options { dir_mode: 0o700 })).is_ok()
+}
+
+/// Drops the oldest lines until the queue fits its cap.
+fn cap_lines(lines: Vec<str>) -> Vec<str> {
+    let size: u64 = 0
+    for l in lines { size += l.len() + 1 }
+    let from: u64 = 0
+    while from < lines.len() && (lines.len() - from > MAX_QUEUE_LINES || size > MAX_QUEUE_BYTES) {
+        size -= lines[from].len() + 1
+        from += 1
+    }
+    lines.slice(from, lines.len())
+}
+
+/// One batch: its body, the lines in it, and the lines left over.
+struct Built {
+    body: str = "[]"
+    sent: Vec<str> = []
+    rest: Vec<str> = []
+}
+
+/// Turns queued lines into one batch, oldest first, while it stays under
+/// limit bytes, or with no limit. Malformed or too old lines are in neither
+/// sent nor rest, and a line that alone passes the limit is dropped.
+fn build_body(lines: Vec<str>, now_ns: i64, limit: Option<u64>) -> Built {
+    let out = Built {}
+    let buf = "["
+    for i in 0..lines.len() {
+        let .Some(item) = to_item(lines[i], now_ns) else { continue }
+        let data = std.json.Value.encode(item)
+        if limit is .Some(max) {
+            if buf.len() + data.len() + 2 > max {
+                if out.sent.is_empty() { continue }
+                out.rest = lines.slice(i, lines.len())
+                break
+            }
+        }
+        if !out.sent.is_empty() { buf.push(",") }
+        buf.push(data)
+        out.sent.push(lines[i].clone())
+    }
+    buf.push("]")
+    out.body = buf
+    out
+}
+
+/// The members of a JSON object, the last of each name kept in its place,
+/// as Go's map[string]any holds them.
+struct GoMap {
+    names: Vec<str> = []
+    values: Vec<std.json.Value> = []
+}
+
+/// Sets name to v, in place of an earlier one.
+fn GoMap.set(mut m: GoMap, name: str, v: std.json.Value) {
+    for i in 0..m.names.len() {
+        if m.names[i] == name {
+            m.values[i] = v.clone()
+            return
+        }
+    }
+    m.names.push(name.clone())
+    m.values.push(v.clone())
+}
+
+/// The value of name, when there is one.
+fn GoMap.get(m: GoMap, name: str) -> Option<std.json.Value> {
+    for i in 0..m.names.len() {
+        if m.names[i] == name { return .Some(m.values[i].clone()) }
+    }
+    .None
+}
+
+/// The members of an object value, as a Go map holds them; none for a
+/// value that is no object.
+fn members_from(v: std.json.Value) -> Option<GoMap> {
+    let .Object { keys, values } = v else { return .None }
+    let m = GoMap {}
+    for i in 0..keys.len() { m.set(keys.get(i), values.get(i)) }
+    .Some(m)
+}
+
+/// The Umami item one queued line sends, or none for a line that is no
+/// JSON object, names no event the binary records, or was recorded at no
+/// time Go reads or over 30 days ago. A line holding more than its one
+/// object, which Go's decoder reads the first of, is none.
+fn to_item(line: str, now_ns: i64) -> Option<std.json.Value> {
+    let parsed = try std.json.Value.parse(line)
+    let .Ok(v) = parsed else { return .None }
+    let .Some(ev) = members_from(v) else { return .None }
+    let name = if ev.get("event") is .Some(.Str { value }) { value.clone() } else { "" }
+    if !known_event(name) { return .None }
+    let at = if ev.get("at") is .Some(.Str { value }) { value.clone() } else { "" }
+    let .Some(t) = parse_at(at) else { return .None }
+    if t < now_ns - MAX_AGE_NS { return .None }
+    let payload = std.json.object()
+    payload.push("website", std.json.Value.Str(WEBSITE))
+    payload.push("hostname", std.json.Value.Str(HOSTNAME))
+    payload.push("url", std.json.Value.Str("/$name"))
+    payload.push("name", std.json.Value.Str(name.clone()))
+    payload.push("data", flatten(ev))
+    let item = std.json.object()
+    item.push("type", std.json.Value.Str("event"))
+    item.push("payload", std.json.ObjectBuilder.finish(move payload))
+    .Some(std.json.ObjectBuilder.finish(move item))
+}
+
+/// Whether v is a value an event's data may hold: a number, a boolean or a
+/// string that is not empty.
+fn scalar(v: std.json.Value) -> bool {
+    match v {
+        .Number { .. } | .Bool { .. } => true,
+        .Str { value } => !value.is_empty(),
+        _ => false,
+    }
+}
+
+/// An event's members as flat strings, numbers and booleans, sorted by
+/// name: a map becomes one key per entry, and a list its sorted strings
+/// joined by commas. Go walks its map in no order, so where two members
+/// flatten to one name either may win; this takes the members in the order
+/// of their names, and a map's entries in the order written, the later
+/// winning. A name an object repeats holds its last value, as in Go.
+fn flatten(ev: GoMap) -> std.json.Value {
+    let data = GoMap {}
+    for i in sorted_order(ev.names) {
+        let k = ev.names[i].clone()
+        if k == "event" { continue }
+        let v = ev.values[i].clone()
+        match v {
+            .Object { .. } => {
+                // A name the map repeats holds its last value, as in Go's map.
+                if members_from(v) is .Some(m) {
+                    for j in 0..m.names.len() {
+                        if scalar(m.values[j]) { data.set("${k}_${flat_key(m.names[j])}", m.values[j]) }
+                    }
+                }
+            },
+            .List { items } => {
+                let strs: Vec<str> = []
+                for j in 0..items.len() {
+                    if items.get(j) is .Str { value } {
+                        if !value.is_empty() { strs.push(value.clone()) }
+                    }
+                }
+                if !strs.is_empty() {
+                    strs.sort()
+                    data.set(k, std.json.Value.Str(std.text.join(strs, ",")))
+                }
+            },
+            .Str { value } => if !value.is_empty() { data.set(k, v) },
+            _ => if scalar(v) { data.set(k, v) },
+        }
+    }
+    let out = std.json.object()
+    for i in sorted_order(data.names) { out.push(data.names[i], data.values[i].clone()) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// k with each character but a to z, 0 to 9 and _ made _.
+fn flat_key(k: str) -> str {
+    let out = ""
+    for c in k.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+            std.text.push_char(mut out, std.text.Char(c))
+        } else {
+            out.push("_")
+        }
+    }
+    out
+}
+
+/// The digits of s from i, n of them, as a number, or none.
+fn digits(s: str, i: u64, n: u64) -> Option<u64> {
+    if i + n > s.len() { return .None }
+    let v: u64 = 0
+    for j in i..i + n {
+        let b = s.byte(j)
+        if b < '0' || b > '9' { return .None }
+        v = v * 10 + (b - '0').to_u64()
+    }
+    .Some(v)
+}
+
+/// The time an event's at names, in nanoseconds since 1970, or none. It
+/// reads the form Go's time.Parse with time.RFC3339 reads that every
+/// writer of the queue writes, 2026-01-02T15:04:05Z, with a fraction of a
+/// second and an offset of +hh:mm or -hh:mm: a subset of what Go reads, so
+/// a line it reads, Go reads to the same time.
+fn parse_at(s: str) -> Option<i64> {
+    if s.len() < 20 { return .None }
+    let .Some(year) = digits(s, 0, 4) else { return .None }
+    let .Some(month) = digits(s, 5, 2) else { return .None }
+    let .Some(day) = digits(s, 8, 2) else { return .None }
+    let .Some(hour) = digits(s, 11, 2) else { return .None }
+    let .Some(minute) = digits(s, 14, 2) else { return .None }
+    let .Some(second) = digits(s, 17, 2) else { return .None }
+    if s.byte(4) != '-' || s.byte(7) != '-' || s.byte(10) != 'T' || s.byte(13) != ':' || s.byte(16) != ':' { return .None }
+    if month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59 { return .None }
+    if day > std.time.days_in_month(year.to_i32(), std.time.Month(month.to_u8())).to_u64() { return .None }
+    let at: u64 = 19
+    if s.byte(at) == '.' {
+        at += 1
+        let from = at
+        while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+        if at == from { return .None }
+    }
+    if at == s.len() - 1 {
+        if s.byte(at) != 'Z' { return .None }
+    } else if at + 6 == s.len() {
+        let sign = s.byte(at)
+        if sign != '+' && sign != '-' { return .None }
+        let .Some(oh) = digits(s, at + 1, 2) else { return .None }
+        let .Some(om) = digits(s, at + 4, 2) else { return .None }
+        if s.byte(at + 3) != ':' || oh > 23 || om > 59 { return .None }
+    } else {
+        return .None
+    }
+    let parsed = try std.time.parse_rfc3339(s)
+    match parsed {
+        .Ok(t) => .Some(t.ns),
+        .Err(_) => .None,
+    }
+}

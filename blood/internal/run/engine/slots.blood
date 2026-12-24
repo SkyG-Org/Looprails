@@ -1,0 +1,263 @@
+namespace looprail.run.engine
+
+/// One limit key's slots, Go's Usage: the --std protocol's Limit, whose
+/// JSON is Go's, which a run's record keeps under limits. A count Go's
+/// omitempty leaves out at zero is .None then: usage_of makes one so.
+pub fn usage_of(max: i64, in_use: i64, waiting: i64) -> looprail.protocol.events.Limit {
+    looprail.protocol.events.Limit { max: count_of_n(max), in_use, waiting: count_of_n(waiting) }
+}
+
+/// .None for zero.
+priv fn count_of_n(n: i64) -> Option<i64> {
+    if n == 0 { .None } else { .Some(n) }
+}
+
+/// One key's semaphore: its cap, 0 for none, how many slots are taken,
+/// those handed to a waiter that has not woken yet among them, the waiters
+/// in the order they came, and those handed a slot.
+priv struct SlotKey {
+    cap: i64
+    held: i64
+    queue: Vec<u64>
+    granted: Set<u64>
+}
+
+/// The slots a run and every looprail it runs share, behind the lock
+/// new_slots returns, Go's Slots: they cap how many units run at once per
+/// limit key, and count the units that hold a slot and those waiting for
+/// one, so a key counts across the whole run.
+///
+/// Go's buffered channel hands a freed slot to the waiter that has waited
+/// longest, before a newcomer can take it. Here a waiter takes a ticket,
+/// and a release hands its slot to the first ticket of the key, which takes
+/// it once it wakes. Go's observe func is a mailbox of one: with observe
+/// on, each change leaves a copy of every key's usage in it, in place of
+/// the copy before, which observed_slots takes. Go's two observers, the run
+/// record and --std's limits event, keep only the latest usage, so nothing
+/// they need is lost, and the mailbox never grows however slow its reader.
+pub linear struct Slots {
+    priv keys: Map<str, SlotKey>
+    priv usage: Map<str, looprail.protocol.events.Limit>
+    priv leases: Set<u64>
+    priv next: u64
+    priv observing: bool
+    priv seen: Option<Map<str, looprail.protocol.events.Limit>>
+    priv generation: u64
+    priv change: Bell
+}
+
+/// A slot a unit holds, which release_slot gives back, Go's release func. A
+/// unit with no key holds a lease that counts nothing. A lease is linear, as
+/// a KindLease is: the compiler refuses a path that drops one, and it is
+/// given back once, where Go's sync.Once makes a second call do nothing.
+pub linear struct SlotLease {
+    priv id: u64
+    priv key: str
+}
+
+/// A lease that holds no slot, as a unit with no key gets.
+pub fn SlotLease.none() -> SlotLease { SlotLease { id: 0, key: "" } }
+
+/// The slots for limits, a limit key to its max_parallel, Go's NewSlots. A
+/// key that is not there has no cap. close_slots releases them.
+pub fn new_slots(limits: Map<str, i64>) -> std.sync.Mutex<Slots> {
+    let keys = Map.new<str, SlotKey>()
+    let usage = Map.new<str, looprail.protocol.events.Limit>()
+    limits.for_each { key, n =>
+        keys.insert(key.clone(), SlotKey { cap: n, held: 0, queue: [], granted: Set.new() })
+        usage.insert(key.clone(), usage_of(n, 0, 0))
+    }
+    std.sync.Mutex.new(Slots {
+        keys, usage, leases: Set.new(), next: 0, observing: false, seen: .None, generation: 0,
+        change: Bell.new(),
+    })
+}
+
+/// Releases slots that nothing waits on any more.
+pub fn close_slots(move s: std.sync.Mutex<Slots>) {
+    let Slots { change, .. } = std.sync.Mutex.into_inner(move s)
+    change.close()
+}
+
+/// Leaves a copy of every key's usage for observed_slots after each change,
+/// and one now, Go's Observe.
+pub fn observe_slots(s: std.sync.Mutex<Slots>) {
+    s.with { mut st => observe_locked(mut st) }
+}
+
+/// observe_slots with the lock held.
+priv fn observe_locked(mut st: Slots) {
+    st.observing = true
+    st.seen = .Some(st.usage.clone())
+}
+
+/// Every key's usage after the latest change since the last call, .None
+/// when there was none. An observer reads slots_generation, takes this,
+/// tells its observers, and waits with wait_slots_change for the next
+/// change, so a change after the take ends the wait at once. Once the run
+/// ends, it takes this once more, so it misses no last change.
+pub fn observed_slots(s: std.sync.Mutex<Slots>) -> Option<Map<str, looprail.protocol.events.Limit>> {
+    s.with { mut st => std.mem.replace(mut st.seen, .None) }
+}
+
+/// A copy of every key's usage, Go's Usage.
+pub fn slots_usage(s: std.sync.Mutex<Slots>) -> Map<str, looprail.protocol.events.Limit> {
+    s.with { st => st.usage.clone() }
+}
+
+/// How many changes the slots have had, for wait_slots_change.
+pub fn slots_generation(s: std.sync.Mutex<Slots>) -> u64 {
+    s.with { st => st.generation }
+}
+
+/// Waits until the slots have had a change after generation seen, or the
+/// calling scope is cancelled, which it fails Cancelled. A test waits on it
+/// where Go's polls the usage.
+pub fn wait_slots_change(s: std.sync.Mutex<Slots>, seen: u64) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    loop {
+        let parked = s.with { st => park_after(st, seen) }
+        let .Some(flag) = parked else { return }
+        if !park(move flag) { std.tasks.sleep(std.time.nanos(0))? }
+    }
+}
+
+/// The change flag to park on while the generation is still seen.
+priv fn park_after(st: Slots, seen: u64) -> Option<std.sync.Shared<std.sync.WaitFlag>> {
+    if st.generation != seen { return .None }
+    .Some(st.change.share())
+}
+
+/// Adds to key's counts, queues the usage for an observer, and wakes every
+/// waiter.
+priv fn add(mut st: Slots, key: str, in_use: i64, waiting: i64) {
+    let u = st.usage.lookup(key) ?? looprail.protocol.events.Limit {}
+    st.usage.insert(key.clone(), usage_of(u.max ?? 0, u.in_use + in_use, (u.waiting ?? 0) + waiting))
+    if st.observing { st.seen = .Some(st.usage.clone()) }
+    st.generation += 1
+    st.change.ring()
+}
+
+/// What a waiter finds with the lock held.
+priv enum Turn {
+    Took { lease: SlotLease },
+    Wait { ticket: u64, change: std.sync.Shared<std.sync.WaitFlag> },
+}
+
+/// Waits for a slot of key and returns the lease that gives it back, Go's
+/// Acquire. A unit with no key, such as a human step's, is not counted. It
+/// fails Cancelled once the calling scope is cancelled, Go's context's end,
+/// and a cancelled wait takes no slot: one handed a slot as its scope was
+/// cancelled hands it on, as Go's does when both were ready.
+pub fn acquire_slot(s: std.sync.Mutex<Slots>, key: str) -> SlotLease needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    if key.is_empty() { return SlotLease.none() }
+    let turn = s.with { mut st => enter(mut st, key) }
+    match move turn {
+        .Took(lease) => return lease,
+        .Wait { ticket, change } => {
+            let flag = change
+            loop {
+                let _ = park(move flag)
+                // A ring and a cancel can both have come: the cancel wins,
+                // as Go checks its context after it took the slot.
+                let cancelled = (try std.tasks.sleep(std.time.nanos(0))).is_err()
+                let next = s.with { mut st => wake(mut st, key, ticket, cancelled) }
+                match move next {
+                    .Took(lease) => return lease,
+                    .Wait { change, .. } => {
+                        if cancelled {
+                            let_go(move change)
+                            fail std.tasks.Cancelled {}
+                        }
+                        flag = change
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// The first try for a slot of key: a key with no cap, or a free slot with
+/// nobody waiting before it, takes one; else the unit queues.
+priv fn enter(mut st: Slots, key: str) -> Turn {
+    let .Some(k) = st.keys.lookup(key) else {
+        add(mut st, key, 1, 0)
+        return .Took(new_lease(mut st, key))
+    }
+    if k.held < k.cap {
+        k.held += 1
+        st.keys.insert(key.clone(), k)
+        add(mut st, key, 1, 0)
+        return .Took(new_lease(mut st, key))
+    }
+    st.next += 1
+    let ticket = st.next
+    k.queue.push(ticket)
+    st.keys.insert(key.clone(), k)
+    add(mut st, key, 0, 1)
+    .Wait { ticket, change: st.change.share() }
+}
+
+/// A waiter woken: it takes the slot a release handed it, or gives up a
+/// cancelled wait, handing on a slot it was handed, or waits again.
+priv fn wake(mut st: Slots, key: str, ticket: u64, cancelled: bool) -> Turn {
+    let k = st.keys.lookup(key) ?? SlotKey { cap: 0, held: 0, queue: [], granted: Set.new() }
+    if k.granted.remove(ticket) {
+        if cancelled {
+            // Both were ready: a cancelled wait takes no slot.
+            k.held -= 1
+            hand_on(mut k)
+            st.keys.insert(key.clone(), k)
+            add(mut st, key, 0, -1)
+            return .Wait { ticket, change: st.change.share() }
+        }
+        st.keys.insert(key.clone(), k)
+        add(mut st, key, 1, -1)
+        return .Took(new_lease(mut st, key))
+    }
+    if cancelled {
+        let left: Vec<u64> = []
+        for t in k.queue {
+            if t != ticket { left.push(t) }
+        }
+        k.queue = left
+        st.keys.insert(key.clone(), k)
+        add(mut st, key, 0, -1)
+    }
+    .Wait { ticket, change: st.change.share() }
+}
+
+/// Hands a free slot of k to the waiter that came first, if any.
+priv fn hand_on(mut k: SlotKey) {
+    if k.held >= k.cap || k.queue.is_empty() { return }
+    let first = k.queue[0]
+    k.queue = k.queue.slice(1, k.queue.len())
+    let _ = k.granted.insert(first)
+    k.held += 1
+}
+
+/// A new lease of key, which the slots know until it is released.
+priv fn new_lease(mut st: Slots, key: str) -> SlotLease {
+    st.next += 1
+    let id = st.next
+    let _ = st.leases.insert(id)
+    SlotLease { id, key: key.clone() }
+}
+
+/// Gives back the slot that lease holds, Go's release func. A lease of
+/// other slots changes nothing.
+pub fn release_slot(s: std.sync.Mutex<Slots>, move lease: SlotLease) {
+    let SlotLease { id, key } = move lease
+    if id == 0 { return }
+    s.with { mut st => release_locked(mut st, id, key) }
+}
+
+/// release_slot with the lock held.
+priv fn release_locked(mut st: Slots, id: u64, key: str) {
+    if !st.leases.remove(id) { return }
+    if st.keys.lookup(key) is .Some(k) {
+        k.held -= 1
+        hand_on(mut k)
+        st.keys.insert(key.clone(), k)
+    }
+    add(mut st, key, -1, 0)
+}

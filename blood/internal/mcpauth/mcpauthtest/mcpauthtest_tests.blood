@@ -1,0 +1,45 @@
+namespace looprail.mcpauth.mcpauthtest
+
+// Go's mcpauthtest has no test of its own; this one holds the fake to
+// what the sign-in tests of looprail.mcpauth read of it.
+
+/// The status, Location and body a GET of url answers.
+fn get(url: str) -> (u16, str, str) needs { http.Client } {
+    let opened = try http.Client.open(http.ClientRequest.get(url))
+    match move opened {
+        .Ok(o) => {
+            let (status, headers, body) = o.into_parts()
+            let chunk = try http.Client.read_body(mut body, 65536)
+            http.Client.close_body_quiet(move body)
+            let text = match move chunk {
+                .Ok(c) => std.text.from_utf8_lossy(c.data.view_of()),
+                .Err(_) => "",
+            }
+            (status, headers.get("Location") ?? "", text)
+        },
+        .Err(e) => (0u16, "", e.describe()),
+    }
+}
+
+fn fake_answers(s: std.sync.Mutex<Fake>) -> str needs { http.Client } {
+    let f = ""
+    let base = issuer(s)
+    let (status, _, meta) = get("$base/.well-known/oauth-authorization-server")
+    if status != 200 || !meta.contains("\"issuer\":\"$base\"") || !meta.contains("S256") { f.push("metadata $status $meta; ") }
+    let (status2, _, prm) = get("$base/.well-known/oauth-protected-resource/mcp")
+    if status2 != 200 || !prm.contains("\"resource\":\"$base/mcp\"") { f.push("resource $status2 $prm; ") }
+    let (status3, _, refused) = get("$base/authorize?client_id=nobody&redirect_uri=http://127.0.0.1:1/cb&code_challenge_method=S256")
+    if status3 != 400 || !refused.contains("unknown client") { f.push("an unknown client $status3; ") }
+    let (status4, location, _) = get("$base/authorize?client_id=pre&redirect_uri=http://127.0.0.1:1/cb&code_challenge_method=S256&state=st")
+    if status4 != 302 || !location.starts_with("http://127.0.0.1:1/cb?code=code-") || !location.ends_with("&state=st") { f.push("the client registered ahead $status4 $location; ") }
+    if sign_ins(s) != 1 { f.push("${sign_ins(s)} sign-ins; ") }
+    let (status5, _, _) = get("$base/authorize?client_id=pre&redirect_uri=http://127.0.0.1:1/cb&code_challenge_method=plain")
+    if status5 != 400 { f.push("a plain challenge $status5; ") }
+    f
+}
+
+test "the fake serves its metadata and signs in only a client it knows" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        assert with_server(Options { client_id: "pre", client_secret: "s" }, { s => fake_answers(s) })? == ""
+    }
+}

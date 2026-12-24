@@ -1,0 +1,349 @@
+namespace looprail.agent.harness
+
+/// What a call is refused, and what a turn or a start fails with: Go's
+/// errors, which wrap one another, as one enum. text is Go's Error(), and
+/// the finders say what Go's errors.As and errors.Is would find.
+pub enum Error {
+    /// An error with this text and nothing to find in it.
+    Text { text: str },
+    /// prefix, ": " and inner's text, as Go's fmt.Errorf("prefix: %w").
+    Wrap { prefix: str, inner: Error },
+    /// An error the harness answered a request with.
+    Rpc { error: looprail.agent.acp.RpcError },
+    /// Why Start failed.
+    Start { error: StartError },
+    /// A refusal for want of a sign-in.
+    AuthRequired { inner: Error },
+    /// A usage or rate limit refusal, or a 4xx or 5xx API error.
+    Limited { msg: str },
+    /// A permission the session asked for past what a turn lets it.
+    Permission { error: PermissionError },
+    /// The same failing call made RepeatLimit times in a row.
+    Repeat { error: RepeatError },
+    /// A wait for background tasks that went its limit with no update.
+    Idle { error: looprail.bgtask.IdleError },
+    /// A model the harness does not offer.
+    ModelNotOffered { error: ModelNotOfferedError },
+    /// A config option, or a value of one, the session does not offer.
+    ConfigNotOffered { error: ConfigNotOfferedError },
+    /// The caller cancelled, as Go's context.Canceled.
+    Canceled,
+    /// The caller's deadline passed, as Go's context.DeadlineExceeded.
+    DeadlineExceeded,
+}
+
+/// The error's text, as Go's Error() writes it.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Text { text } => text.clone(),
+        .Wrap { prefix, inner } => "$prefix: ${inner.text()}",
+        .Rpc { error } => error.text(),
+        .Start { error } => error.inner.text(),
+        .AuthRequired { inner } => inner.text(),
+        .Limited { msg } => "the harness hit a usage limit or an API error: $msg",
+        .Permission { error } => error.error(),
+        .Repeat { error } => error.error(),
+        .Idle { error } => error.error(),
+        .ModelNotOffered { error } => error.error(),
+        .ConfigNotOffered { error } => error.error(),
+        .Canceled => "context canceled",
+        .DeadlineExceeded => "context deadline exceeded",
+    }
+}
+
+/// The error the chain wraps, if any.
+priv fn Error.unwrap(e: Error) -> Option<Error> {
+    match e {
+        .Wrap { inner, .. } => .Some(inner.clone()),
+        .Start { error } => .Some(error.inner.clone()),
+        .AuthRequired { inner } => .Some(inner.clone()),
+        _ => .None,
+    }
+}
+
+/// The request error the chain holds, as errors.As finds *acp.RequestError.
+pub fn Error.rpc(e: Error) -> Option<looprail.agent.acp.RpcError> {
+    let cur = e.clone()
+    loop {
+        if cur is .Rpc { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// The StartError the chain holds.
+pub fn Error.start(e: Error) -> Option<StartError> {
+    let cur = e.clone()
+    loop {
+        if cur is .Start { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// Whether the chain holds a refusal for want of a sign-in, as Go's
+/// IsAuthRequired says.
+pub fn Error.is_auth_required(e: Error) -> bool {
+    let cur = e.clone()
+    loop {
+        if cur is .AuthRequired { .. } {
+            return true
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return false,
+        }
+        cur = next
+    }
+}
+
+/// The message of the LimitedError the chain holds.
+pub fn Error.limited(e: Error) -> Option<str> {
+    let cur = e.clone()
+    loop {
+        if cur is .Limited { msg } {
+            return .Some(msg.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// The PermissionError the chain holds.
+pub fn Error.permission(e: Error) -> Option<PermissionError> {
+    let cur = e.clone()
+    loop {
+        if cur is .Permission { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// The RepeatError the chain holds.
+pub fn Error.repeat(e: Error) -> Option<RepeatError> {
+    let cur = e.clone()
+    loop {
+        if cur is .Repeat { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// The IdleError the chain holds.
+pub fn Error.idle(e: Error) -> Option<looprail.bgtask.IdleError> {
+    let cur = e.clone()
+    loop {
+        if cur is .Idle { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// The ModelNotOfferedError the chain holds.
+pub fn Error.model_not_offered(e: Error) -> Option<ModelNotOfferedError> {
+    let cur = e.clone()
+    loop {
+        if cur is .ModelNotOffered { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// The ConfigNotOfferedError the chain holds.
+pub fn Error.config_not_offered(e: Error) -> Option<ConfigNotOfferedError> {
+    let cur = e.clone()
+    loop {
+        if cur is .ConfigNotOffered { error } {
+            return .Some(error.clone())
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return .None,
+        }
+        cur = next
+    }
+}
+
+/// Whether the chain is the caller's cancel, as errors.Is(err,
+/// context.Canceled).
+pub fn Error.is_canceled(e: Error) -> bool {
+    let cur = e.clone()
+    loop {
+        if cur is .Canceled {
+            return true
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return false,
+        }
+        cur = next
+    }
+}
+
+/// Whether the chain is the caller's deadline, as errors.Is(err,
+/// context.DeadlineExceeded).
+pub fn Error.is_deadline(e: Error) -> bool {
+    let cur = e.clone()
+    loop {
+        if cur is .DeadlineExceeded {
+            return true
+        }
+        let next = match cur.unwrap() {
+            .Some(n) => n,
+            .None => return false,
+        }
+        cur = next
+    }
+}
+
+/// Why Start failed: the stage that failed, "initialize", "session/new",
+/// "model" or "config", and what initialize had agreed by then, which is
+/// empty when initialize failed.
+pub struct StartError {
+    pub stage: str
+    pub agent: str
+    pub version: str
+    pub protocol: i64
+    pub inner: Error
+}
+
+/// A permission the session asked for and did not get, once it asked for
+/// more calls it may not make than a turn lets it go on after. calls holds
+/// every call it was refused until then.
+pub struct PermissionError {
+    pub tool: str
+    pub why: str
+    pub calls: Vec<Refusal> = []
+}
+
+/// The error's text, as Go's PermissionError.Error writes it.
+pub fn PermissionError.error(e: PermissionError) -> str {
+    "permission refused for ${e.tool}: ${e.why}"
+}
+
+/// The error of a model the harness does not offer.
+pub struct ModelNotOfferedError {
+    pub model: str
+    pub offered: Vec<str>
+}
+
+/// The error's text, as Go's ModelNotOfferedError.Error writes it.
+pub fn ModelNotOfferedError.error(e: ModelNotOfferedError) -> str {
+    "model ${e.model} is not offered; the harness offers ${std.text.join(e.offered, ", ")}"
+}
+
+/// The error of a config option, or a value of one, the session does not
+/// offer.
+pub struct ConfigNotOfferedError {
+    pub option: str
+    pub value: str
+    pub offered: Vec<str>
+}
+
+/// The error's text, as Go's ConfigNotOfferedError.Error writes it.
+pub fn ConfigNotOfferedError.error(e: ConfigNotOfferedError) -> str {
+    if e.value.is_empty() {
+        return "config option ${e.option} is not offered; the session offers ${or_none(e.offered)}"
+    }
+    "config ${e.option}=${e.value} is not offered; the option takes ${or_none(e.offered)}"
+}
+
+priv fn or_none(values: Vec<str>) -> str {
+    if values.is_empty() { "none" } else { std.text.join(values, ", ") }
+}
+
+/// A refusal for want of a sign-in wraps err: ACP's auth_required that is
+/// no limit, or an error whose text says authentication is required. Any
+/// other error is as it is.
+pub fn auth_required(move err: Error) -> Error {
+    if err.is_auth_required() {
+        return err
+    }
+    if err.rpc() is .Some(re) && re.code == looprail.agent.acp.AUTH_REQUIRED && !is_limit_error(err) {
+        return .AuthRequired { inner: err }
+    }
+    if std.text.lower(err.text()).contains("authentication required") {
+        return .AuthRequired { inner: err }
+    }
+    err
+}
+
+/// The limit kinds claude-agent-acp puts in an error's errorKind.
+priv const LIMIT_KINDS: [str; 4] = ["rate_limit", "overloaded", "billing_error", "account_on_hold"]
+
+/// The provider's HTTP status a harness error carries: the status in its
+/// data, as cmd acp sends it, or else the one at the start of its message,
+/// as Claude Code writes it. 0 when there is none.
+pub fn api_status(re: looprail.agent.acp.RpcError) -> i64 {
+    if re.data is .Some(d) && d.is_object() {
+        if d.get_view("status") is .Some(s) && s.is_number() {
+            if s.as_f64() is .Some(f) {
+                let n = f.to_i64()
+                if n.to_f64() == f {
+                    return n
+                }
+            }
+        }
+    }
+    api_status_text(re.message)
+}
+
+/// Whether a prompt's error means the row's provider refused it: a 4xx or
+/// 5xx API status, whatever the message says, or a usage limit refusal.
+/// Only an error the harness sent counts. With no status, its errorKind
+/// decides when it has one, and otherwise its message.
+pub fn is_limit_error(err: Error) -> bool {
+    let re = match err.rpc() {
+        .Some(r) => r,
+        .None => return false,
+    }
+    let s = api_status(re)
+    if s >= 400 && s <= 599 {
+        return true
+    }
+    if re.data is .Some(d) && d.is_object() {
+        if d.get_view("errorKind") is .Some(k) && k.is_str() {
+            let kind = k.as_str() ?? ""
+            for l in LIMIT_KINDS {
+                if l == kind {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+    is_limit_text(re.message)
+}

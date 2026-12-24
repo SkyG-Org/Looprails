@@ -1,0 +1,26 @@
+namespace looprail.front.gen
+
+// Times. Go's package holds a time.Time, whose zero value stands for none,
+// and a time.Duration. This one holds a std.time.Timestamp, an Option of
+// one where Go's may be zero, and a duration as an i64 of nanoseconds. The
+// model keeps an event's time as its RFC 3339 text: stamp_of reads it, and
+// a text std cannot read counts as no time.
+
+/// The instant of an event's optional time text, None for none and for a
+/// text std cannot read.
+pub fn stamp_of(t: Option<str>) -> Option<std.time.Timestamp> {
+    let .Some(text) = t else { return .None }
+    looprail.front.model.time_of(text)
+}
+
+/// now less t, as Go's now.Sub(t), which saturates.
+fn since_ns(now: std.time.Timestamp, t: std.time.Timestamp) -> i64 {
+    now.ns.saturating_sub(t.ns)
+}
+
+/// Whether a is before b, Go's zero time, None, before every other.
+fn before(a: Option<std.time.Timestamp>, b: Option<std.time.Timestamp>) -> bool {
+    let .Some(y) = b else { return false }
+    let .Some(x) = a else { return true }
+    x.ns < y.ns
+}

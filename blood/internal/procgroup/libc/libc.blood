@@ -1,0 +1,12 @@
+/// Binds the C library calls the process-group layer needs and Blood's std
+/// does not bind: std.sys.ProcSys spawns, waits and signals, and this holds
+/// the rest. It is the one package of looprail that declares C symbols of
+/// its own, so a new call goes here. It uses no other package of looprail.
+namespace looprail.procgroup.libc
+
+/// The C calls, which a root or a test provides.
+pub shareable extern service Libc {
+    /// The process group id of the process pid, as Go's syscall.Getpgid
+    /// gives it, failing with the errno.
+    fn getpgid(pid: i32) -> i32 fails { std.os.Errno } = "getpgid"
+}

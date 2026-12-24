@@ -1,0 +1,453 @@
+namespace looprail.spec.migrate
+
+// The values a Doc reads and writes, and how each is written: Go's any,
+// Table and KV, tomlValue, marshalJSON and jsonLayout.
+
+/// One key of a table and its value.
+pub struct KV {
+    pub key: str
+    pub value: Value
+}
+
+/// A value of the file, as Go's decoding gives it in an any, or as a fix
+/// writes it. Map is a decoded table, which Go holds in a map, so it is
+/// written with its keys sorted; Table is Go's Table, an inline table or
+/// JSON object whose keys keep their order. A List's tables says it is a
+/// TOML array of tables, Go's []map[string]any, which no TOML value is
+/// written from. Null is JSON's null, Go's nil, and NilList a nil []any,
+/// which TOML writes as [] and JSON as null.
+pub enum Value {
+    Null,
+    NilList,
+    Str { value: str },
+    Int { value: i64 },
+    Float { value: f64 },
+    Bool { value: bool },
+    Date { raw: str, kind: toml.DateKind },
+    List { items: Vec<Value>, tables: bool },
+    Map { entries: Vec<KV> },
+    Table { entries: Vec<KV> },
+}
+
+/// The string s.
+pub fn text(s: str) -> Value {
+    .Str(s.clone())
+}
+
+/// A list of the strings, as Go's []string.
+pub fn strings(names: [str]) -> Value {
+    let items: Vec<Value> = []
+    for n in names {
+        items.push(.Str(n.clone()))
+    }
+    .List { items, tables: false }
+}
+
+/// A list of the values, as Go's []any.
+pub fn list(move items: Vec<Value>) -> Value {
+    .List { items, tables: false }
+}
+
+/// The value toml's tree holds, below the node n of the scan, which says
+/// whether an array is an array of tables. The tree nests at most as deep as
+/// toml reads, 64 levels, so this recursion is bounded.
+fn toml_value_of(v: toml.Value, t: Tree, n: i64) -> Value {
+    match v {
+        .Str(s) => .Str(s.clone()),
+        .Int(i) => .Int(i),
+        .Float(f) => .Float(f),
+        .Bool(b) => .Bool(b),
+        .DateTime { raw, kind } => .Date { raw: raw.clone(), kind },
+        .Array(items) => {
+            let out: Vec<Value> = []
+            for i in 0..items.len() {
+                let c = if n >= 0 { t.elem(n.to_u64(), i) } else { -1 }
+                out.push(toml_value_of(items[i], t, c))
+            }
+            let tables = n >= 0 && t.nodes[n.to_u64()].aot
+            .List { items: out, tables }
+        },
+        .Table(entries) => {
+            let out: Vec<KV> = []
+            for e in entries {
+                let c = if n >= 0 { t.child(n.to_u64(), e.key) } else { -1 }
+                out.push(KV { key: e.key.clone(), value: toml_value_of(e.value, t, c) })
+            }
+            .Map(out)
+        },
+    }
+}
+
+/// Reads a JSON file, as Go's decode does with UseNumber: a number is an
+/// int64 when it is one, else a float64, and an object keeps the last value
+/// of a key it writes twice. std.json reads at most 128 levels.
+fn decode_json(src: str) -> Value fails { Failed } {
+    if src.starts_with("\u{FEFF}") {
+        fail failed("the file starts with a byte order mark: save it as UTF-8 with no byte order mark")
+    }
+    let parsed = try std.json.Value.parse(src)
+    let v = match parsed {
+        .Ok(v) => v,
+        .Err(e) => fail failed(e.format_in(std.bytes.of_str(src))),
+    }
+    if !(v is .Object { .. }) {
+        fail failed("a JSON looprail file is an object")
+    }
+    json_value_of(v)
+}
+
+/// The value std.json's tree holds, at most 128 levels deep.
+fn json_value_of(v: std.json.Value) -> Value {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .Str(s) => .Str(s.clone()),
+        .Number(num) => {
+            let whole: Option<i64> = try std.num.parse_i64(num.text)
+            if whole is .Some(i) {
+                return .Int(i)
+            }
+            .Float(std.num.parse_f64(num.text) ?? 0.0)
+        },
+        .List(items) => {
+            let out: Vec<Value> = []
+            for i in 0..items.len() {
+                out.push(json_value_of(items.get(i)))
+            }
+            .List { items: out, tables: false }
+        },
+        .Object { keys, values } => {
+            let out: Vec<KV> = []
+            let at: Map<str, u64> = Map.new()
+            for i in 0..keys.len() {
+                let k = keys.get(i)
+                let e = json_value_of(values.get(i))
+                if at.get_cloned(k) is .Some(j) {
+                    out[j].value = e
+                } else {
+                    at.insert(k.clone(), out.len())
+                    out.push(KV { key: k.clone(), value: e })
+                }
+            }
+            .Map(out)
+        },
+    }
+}
+
+/// The entries of a Map in Go's order of a map's keys, sorted by bytes.
+fn sorted(entries: [KV]) -> Vec<KV> {
+    let out = entries.to_vec()
+    out.sort_by(|a, b| a.key.cmp(b.key))
+    out
+}
+
+/// A key as TOML writes it, by the vendored toml: bare when it can be,
+/// else a basic string.
+fn toml_key(s: str) -> str {
+    if toml.is_valid_bare_key(s) { s.clone() } else { toml_string(s) }
+}
+
+/// s as a TOML basic string, as the vendored toml writes one.
+fn toml_string(s: str) -> str {
+    toml.format_toml_string(s)
+}
+
+/// The Go type a TOML value cannot be written from, as %T names it.
+fn go_type(v: Value) -> str {
+    match v {
+        .Null => "<nil>",
+        .Date { .. } => "time.Time",
+        _ => "[]map[string]interface {}",
+    }
+}
+
+/// v as a TOML value on one line, Go's tomlValue: a table inline, its keys
+/// sorted when it is a decoded one. A value nests at most as deep as the
+/// file it came from, so this recursion is bounded.
+fn toml_text(v: Value) -> str fails { Failed } {
+    match v {
+        .Str(s) => toml_string(s),
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(i) => "$i",
+        .Float(f) => {
+            let s = looprail.gostd.format_g(f)
+            let plain = for i in 0..s.len() {
+                let c = s.byte(i)
+                if c == '.' || c == 'e' || c == 'I' || c == 'N' {
+                    break false
+                }
+            } else {
+                true
+            }
+            if plain {
+                s.push(".0")
+            }
+            s.replace("+Inf", "inf").replace("-Inf", "-inf").replace("NaN", "nan")
+        },
+        .Table(entries) => toml_table(entries)?,
+        .Map(entries) => toml_table(sorted(entries))?,
+        .NilList => "[]",
+        .List { items, tables } => {
+            if tables {
+                fail failed("cannot write ${go_type(v)} as a TOML value")
+            }
+            let parts: Vec<str> = []
+            for e in items {
+                parts.push(toml_text(e)?)
+            }
+            "[${std.text.join(parts, ", ")}]"
+        },
+        .Null | .Date { .. } => fail failed("cannot write ${go_type(v)} as a TOML value"),
+    }
+}
+
+fn toml_table(entries: [KV]) -> str fails { Failed } {
+    if entries.is_empty() {
+        return "{}"
+    }
+    let parts: Vec<str> = []
+    for kv in entries {
+        parts.push("${toml_key(kv.key)} = ${toml_text(kv.value)?}")
+    }
+    "{ ${std.text.join(parts, ", ")} }"
+}
+
+/// s as a JSON string, as std.json writes it.
+fn json_string(s: str) -> str {
+    std.json.encode(s)
+}
+
+/// v as compact JSON, with std.json's strings and numbers: a decoded
+/// table's keys sorted, a Table's in order. A float JSON cannot write
+/// fails, as Go's encoder does.
+fn json_text(v: Value) -> str fails { Failed } {
+    let out = ""
+    write_json(mut out, v)?
+    out
+}
+
+fn write_json(mut out: str, v: Value) fails { Failed } {
+    match v {
+        .Null | .NilList => out.push("null"),
+        .Str(s) => out.push(json_string(s)),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(i) => std.text.push_i64(mut out, i),
+        .Float(f) => {
+            if std.f64.is_nan(f) || std.f64.is_infinite(f) {
+                fail failed("json: unsupported value: ${looprail.gostd.format_g(f)}")
+            }
+            // Unlike looprail.gostd.format_json_float, std.json writes 100 as 100.0 and 1e20 as 1e+20.
+            out.push(std.json.encode(f))
+        },
+        .Date { raw, .. } => out.push(json_string(raw)),
+        .List { items, .. } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 {
+                    out.push(",")
+                }
+                write_json(mut out, items[i])?
+            }
+            out.push("]")
+        },
+        .Map(entries) => write_json_object(mut out, sorted(entries))?,
+        .Table(entries) => write_json_object(mut out, entries)?,
+    }
+}
+
+fn write_json_object(mut out: str, entries: [KV]) fails { Failed } {
+    out.push("{")
+    for i in 0..entries.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(json_string(entries[i].key))
+        out.push(":")
+        write_json(mut out, entries[i].value)?
+    }
+    out.push("}")
+}
+
+/// Lays out the compact JSON that json_text writes, Go's jsonLayout.
+struct Layout {
+    src: str
+    i: u64
+    unit: str
+    out: str
+}
+
+fn Layout.value(mut f: Layout, indent: str, multi: bool) {
+    let c = f.src.byte(f.i)
+    if c == '{' || c == '[' {
+        f.list(indent, multi)
+    } else if c == '"' {
+        let start = f.i
+        f.i = f.string_end(f.i) + 1
+        f.out.push(f.src[start..f.i])
+    } else {
+        let start = f.i
+        while f.i < f.src.len() && f.src.byte(f.i) != ',' && f.src.byte(f.i) != ']' && f.src.byte(f.i) != '}' {
+            f.i += 1
+        }
+        f.out.push(f.src[start..f.i])
+    }
+}
+
+fn Layout.list(mut f: Layout, indent: str, multi: bool) {
+    let table = f.src.byte(f.i) == '{'
+    let open = if table { "{" } else { "[" }
+    let end: u8 = if table { '}' } else { ']' }
+    let close = if table { "}" } else { "]" }
+    f.i += 1
+    f.out.push(open)
+    if f.src.byte(f.i) == end {
+        f.i += 1
+        f.out.push(close)
+        return
+    }
+    let lines = multi
+    if !table && !f.nested() {
+        lines = false
+    }
+    let inner = "$indent${f.unit}"
+    let first = true
+    loop {
+        if lines && first {
+            f.out.push("\n$inner")
+        } else if lines {
+            f.out.push(",\n$inner")
+        } else if !first {
+            f.out.push(", ")
+        }
+        first = false
+        if table {
+            f.value(inner, lines)
+            f.i += 1
+            f.out.push(": ")
+        }
+        f.value(inner, lines)
+        if f.src.byte(f.i) == end {
+            break
+        }
+        f.i += 1
+    }
+    f.i += 1
+    if lines {
+        f.out.push("\n$indent")
+    }
+    f.out.push(close)
+}
+
+/// Whether the array at f.i holds an object or an array, which lays it out
+/// over lines.
+fn Layout.nested(f: Layout) -> bool {
+    let i = f.i
+    while i < f.src.len() {
+        let c = f.src.byte(i)
+        if c == '"' {
+            i = f.string_end(i)
+        } else if c == '{' || c == '[' {
+            return true
+        } else if c == ']' {
+            return false
+        }
+        i += 1
+    }
+    false
+}
+
+/// The index of the quote that closes the string opened at i, past each
+/// escaped character.
+fn Layout.string_end(f: Layout, at: u64) -> u64 {
+    let i = at + 1
+    while f.src.byte(i) != '"' {
+        if f.src.byte(i) == '\\' {
+            i += 1
+        }
+        i += 1
+    }
+    i
+}
+
+/// Whether a and b are equal as Go's reflect.DeepEqual finds two decoded
+/// values: a table's keys in any order, a whole number never a float, and
+/// a NaN equal to nothing.
+fn deep_equal(a: Value, b: Value) -> bool {
+    match a {
+        .Null => b is .Null,
+        .NilList => b is .NilList,
+        .Str(x) => if b is .Str(y) { x == y } else { false },
+        .Int(x) => if b is .Int(y) { x == y } else { false },
+        .Float(x) => if b is .Float(y) { x == y } else { false },
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Date { raw, kind } => if b is .Date { raw: r2, kind: k2 } { raw == r2 && kind == k2 } else { false },
+        .List { items, .. } => {
+            let .List { items: other, .. } = b else { return false }
+            if items.len() != other.len() {
+                return false
+            }
+            for i in 0..items.len() {
+                if !deep_equal(items[i], other[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        .Map(entries) | .Table(entries) => {
+            let other = table_entries(b)
+            let .Some(o) = other else { return false }
+            if entries.len() != o.len() {
+                return false
+            }
+            for e in entries {
+                let found = for x in o {
+                    if x.key == e.key {
+                        break deep_equal(e.value, x.value)
+                    }
+                } else {
+                    false
+                }
+                if !found {
+                    return false
+                }
+            }
+            true
+        },
+    }
+}
+
+/// The entries of a table value, or None.
+fn table_entries(v: Value) -> Option<Vec<KV>> {
+    match v {
+        .Map(entries) | .Table(entries) => .Some(entries.clone()),
+        _ => .None,
+    }
+}
+
+/// v as spec/schema reads a value Go hands it in an any: a date as its
+/// text, as the spec gives it.
+fn schema_value(v: Value) -> looprail.spec.schema.Value {
+    match v {
+        .Null => .Null,
+        .NilList => .List([]),
+        .Str(s) => .Str(s.clone()),
+        .Int(i) => .Int(i),
+        .Float(f) => .Float(f),
+        .Bool(b) => .Bool(b),
+        .Date { raw, .. } => .Str(raw.clone()),
+        .List { items, .. } => {
+            let out: Vec<looprail.spec.schema.Value> = []
+            for e in items {
+                out.push(schema_value(e))
+            }
+            .List(out)
+        },
+        .Map(entries) | .Table(entries) => {
+            let fields: Map<str, looprail.spec.schema.Value> = Map.new()
+            for e in entries {
+                fields.insert(e.key.clone(), schema_value(e.value))
+            }
+            .Object(fields)
+        },
+    }
+}

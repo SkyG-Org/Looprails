@@ -1,0 +1,158 @@
+namespace looprail.mcpauth
+
+/// The OAuth handler of the calls a step makes to one server of a
+/// session, which the step names on a form. Its token is the grant's,
+/// renewed and kept as it expires, and a grant the server stops taking, or
+/// that cannot be renewed, is renewed, or signed in to again where a
+/// person can be asked. Go hands go-sdk's streamable transport an
+/// OAuthHandler; Blood's has none yet, so a step asks Session.token before
+/// each request and calls Session.refused when the server answers 401 or
+/// 403.
+@derive(std.Eq)
+pub struct Handler {
+    /// The server's name in the file.
+    pub name: str
+    /// The step that calls it.
+    pub step: str
+}
+
+/// The handler of the calls step makes to the server name, None when no
+/// server of the session has that name.
+pub fn Session.handler(s: Session, name: str, step: str) -> Option<Handler> {
+    if !s.by_name.contains(name) { return .None }
+    .Some(Handler { name: name.clone(), step: step.clone() })
+}
+
+/// The secrets of the server name, each to the label that hides it from
+/// what a step writes: its client's secret, and the tokens and the
+/// registered client's secret of every grant it held in this session, so
+/// one renewed or signed in to again mid-step is hidden too. They only
+/// grow, so a count that has not changed says none is new.
+pub fn Session.secrets(s: Session, name: str) -> Map<str, str> {
+    let .Some(i) = s.by_name.lookup(name) else { return Map.new() }
+    s.labelled(i, name)
+}
+
+/// The secrets of entry i, labelled as its first server's.
+fn Session.secrets_of(s: Session, i: u64) -> Map<str, str> {
+    s.labelled(i, s.entries[i].names[0])
+}
+
+fn Session.labelled(s: Session, i: u64, name: str) -> Map<str, str> {
+    let e = s.entries[i]
+    let out: Map<str, str> = Map.new()
+    e.held.for_each { v, what => out.insert(v.clone(), "oauth.$name.$what") }
+    if e.server.client is .Some(c) {
+        if !c.secret.is_empty() { out.insert(c.secret.clone(), "oauth.$name.client_secret") }
+    }
+    out
+}
+
+/// The access token of h's server, renewed when it expired. One that
+/// cannot be renewed is no token: the step sends the call with none, and
+/// the server's refusal has refused ask for the sign-in again. A renewal
+/// it waits for, while another process holds the grant, ends with the
+/// Context, failing Stopped.
+pub fn Session.token(mut s: Session, h: Handler) -> Option<Token>
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, Context } fails { Error } {
+    let .Some(i) = s.by_name.lookup(h.name) else { return .None }
+    if s.entries[i].grant is .Some(g) {
+        if g.token.valid(now()) { return .Some(g.token.clone()) }
+    }
+    let renewed = try s.renew(i, "")
+    if Context.done() is .Some(why) { fail Error.Stopped { cause: why } }
+    match move renewed {
+        .Ok(t) => .Some(t),
+        .Err(_) => .None,
+    }
+}
+
+/// What a step calls when the server refused the token its request sent,
+/// in the Authorization header sent: it renews the grant, or has a person
+/// sign in again.
+pub fn Session.refused(mut s: Session, h: Handler, sent: str)
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, Asker, Context } fails { Error } {
+    let .Some(i) = s.by_name.lookup(h.name) else { fail Error.Failed { text: "no server ${h.name} in the session" } }
+    let token = if sent.starts_with("Bearer ") { sent[7..].clone() } else { sent.clone() }
+    if (try s.renew(i, token)).is_ok() { return }
+    if !Asker.can_ask() {
+        fail Error.Failed { text: "the grant of ${s.entries[i].label()} stopped working and cannot be renewed, and nobody can be asked to sign in again" }
+    }
+    s.entries[i].grant = .None
+    s.entries[i].refused = token
+    let signed = try s.sign_in([i], h.step)
+    if signed is .Err(f) { fail f.error() }
+}
+
+/// Renews entry i's grant under its lock, and keeps the new token. A
+/// grant another process renewed meanwhile, or whose token is not
+/// refused, the one sent, is taken as it is.
+fn Session.renew(mut s: Session, i: u64, refused: str) -> Token
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, Context } fails { Fault } {
+    let lock = s.wait_lock(i)?
+    defer std.sys.close_quiet(move lock)
+    let loaded = try s.opts.store.load(s.entries[i].key)
+    let kept = match move loaded {
+        .Ok(g) => g,
+        .Err(e) => fail Fault.Other { text: e.text },
+    }
+    let .Some(g) = kept else { fail stale() }
+    if g.token.valid(now()) && g.token.access != refused {
+        s.entries[i].hold(g)
+        return g.token
+    }
+    if g.token.refresh.is_empty() { fail stale() }
+    let id = ""
+    let secret = ""
+    if g.registered is .Some(r) {
+        id = r.client_id.clone()
+        secret = r.client_secret.clone()
+    }
+    if s.entries[i].server.client is .Some(c) {
+        id = c.id.clone()
+        secret = c.secret.clone()
+    }
+    let values: Vec<(str, str)> = [("grant_type", "refresh_token"), ("refresh_token", g.token.refresh.clone())]
+    let got = try retrieve_token(g.token_url, id, secret, values, g.auth_style ?? AUTH_STYLE_AUTO, now().ns)
+    let tok = match move got {
+        .Ok(t) => t,
+        .Err(f) => {
+            let said = s.say(i, f.wrap("renewing the grant of ${s.entries[i].label()}"))
+            fail Fault.Other { text: said }
+        },
+    }
+    let renewed = g.clone()
+    renewed.token = Token {
+        access: tok.access.clone(), refresh: if tok.refresh.is_empty() { g.token.refresh.clone() } else { tok.refresh.clone() },
+        r#type: tok.r#type.clone(), expiry: if tok.expiry_ns == 0 { "" } else { expiry_text(tok.expiry_ns) },
+    }
+    if (try s.opts.store.save(s.entries[i].key, renewed)) is .Err(e) {
+        fail Fault.Other { text: "keeping the renewed grant: ${e.text}" }
+    }
+    s.entries[i].hold(renewed)
+    renewed.token
+}
+
+/// Takes the lock of entry i's grant, waiting while another process holds
+/// it, until the Context ends, as Go's Store.Lock with no busy callback.
+fn Session.wait_lock(s: Session, i: u64) -> std.os.Fd needs { std.sys.Fs, std.sys.Clock, Context } fails { Fault } {
+    loop {
+        let tried = try s.opts.store.try_lock(s.entries[i].key)
+        let got = match move tried {
+            .Ok(got) => got,
+            .Err(e) => fail Fault.Other { text: e.text },
+        }
+        match move got {
+            .Some(fd) => return fd,
+            .None => (),
+        }
+        if Context.done() is .Some(why) { fail Fault.Stopped { cause: why.clone() } }
+        std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
+    }
+}
+
+/// A grant whose token is the one the server refused, with no way to
+/// renew it: Go's errStale.
+fn stale() -> Fault {
+    Fault.Other { text: "the grant cannot be renewed" }
+}

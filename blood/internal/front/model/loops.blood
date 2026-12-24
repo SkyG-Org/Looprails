@@ -1,0 +1,379 @@
+namespace looprail.front.model
+
+// The loops of a looprail step. The steps of its run in its latest loop
+// are the run's steps, under their names, as w[0]/ci. When the looprail
+// step runs again, the steps of its loop before move to earlier, each
+// named by its loop path, as w@1[0]/ci, so the new loop's steps start
+// afresh and no step of one loop shows another's state. A step moves once:
+// its loop path never changes.
+
+/// One loop of a looprail step, as its own events and those of its run's
+/// steps tell it.
+pub struct Round {
+    /// The loop, as loops counts them, from 1.
+    pub n: i64
+    /// Its status.
+    pub status: str = PENDING
+    /// When it started.
+    pub started: Option<str> = .None
+    /// When it finished.
+    pub finished: Option<str> = .None
+    /// How many for_each items the loop ran.
+    pub items: i64 = 0
+    /// The looprail step's own events set the round, rather than its run's
+    /// steps.
+    own: bool = false
+}
+
+/// What a front end calls loop n of a looprail step that ran more than
+/// once. The page gets it with each round of a looprail step.
+pub fn loop_name(n: i64) -> str {
+    "loop $n"
+}
+
+/// digits as Go's strconv.Atoi reads them, at most the largest i64, as
+/// Atoi saturates.
+fn atoi(digits: str) -> i64 {
+    let n: Option<i64> = try std.num.parse_i64(digits)
+    n ?? 9_223_372_036_854_775_807
+}
+
+/// One looprail step's place in a loop path, as w@3[0]: its name, its loop
+/// and its item. It is what Go's `^(.*)@(\d+)(\[(\d+)\])?$` matches.
+struct Seg {
+    name: str
+    r#loop: i64
+    item: Option<i64> = .None
+}
+
+/// The segment seg of a loop path, None when it is no looprail step's.
+fn loop_seg(seg: str) -> Option<Seg> {
+    let n = seg.len()
+    let end = n
+    let item: Option<i64> = .None
+    if n > 0 && seg.byte(n - 1) == ']' {
+        let i = n - 1
+        while i > 0 && std.text.is_ascii_digit(seg.byte(i - 1)) {
+            i -= 1
+        }
+        if i == n - 1 || i == 0 || seg.byte(i - 1) != '[' {
+            return .None
+        }
+        item = .Some(atoi(seg[i..n - 1]))
+        end = i - 1
+    }
+    let d = end
+    while d > 0 && std.text.is_ascii_digit(seg.byte(d - 1)) {
+        d -= 1
+    }
+    if d == end || d == 0 || seg.byte(d - 1) != '@' {
+        return .None
+    }
+    let name: view str = seg[0..d - 1]
+    // Go's . takes no new line.
+    if name.contains("\n") {
+        return .None
+    }
+    .Some(Seg { name: name.to_owned(), r#loop: atoi(seg[d..end]), item })
+}
+
+/// One looprail step an event's step runs under: its name in steps, as
+/// wave[0]/w, and the loop it runs the step in.
+struct Enclosing {
+    name: str
+    r#loop: i64
+    item: Option<i64> = .None
+}
+
+/// The looprail steps above step, from the top run down, with their loops
+/// as its loop path has them, or None for no loop path.
+fn within(step: str, loop_path: str) -> Option<Vec<Enclosing>> {
+    if loop_path == "" {
+        return .None
+    }
+    let steps = step.split("/")
+    let loops = loop_path.split("/")
+    if steps.len() != loops.len() {
+        return .None
+    }
+    let out: Vec<Enclosing> = []
+    let at = ""
+    for k in 0..steps.len() - 1 {
+        let .Some(seg) = loop_seg(loops[k]) else { return .None }
+        out.push(Enclosing { name: "$at${seg.name}", r#loop: seg.r#loop, item: seg.item })
+        at.push(steps[k])
+        at.push("/")
+    }
+    .Some(out)
+}
+
+/// Whether name is a step of the run of the looprail step at, or of one of
+/// its items.
+fn under(name: str, at: str) -> bool {
+    name.starts_with("$at/") || name.starts_with("$at[")
+}
+
+/// The loop the steps under the looprail step name are of, 0 when none is
+/// known.
+fn Run.loop_of(m: Run, name: str) -> i64 {
+    m.loops.lookup(name) ?? 0
+}
+
+/// The loops of the looprail steps whose runs' steps steps holds, by name,
+/// for behind.
+pub fn Run.loops(m: Run) -> Map<str, i64> {
+    m.loops.clone()
+}
+
+/// Whether the step, whose loop path loop_path is, as a log record names
+/// them, ran in an earlier loop of a looprail step above it than loops, as
+/// Run.loops gives them, holds: its steps are in earlier. A record of a
+/// looprail step's own run, as w[0] at w@1[0], is behind once that looprail
+/// step went on to a later loop.
+pub fn behind(loops: Map<str, i64>, step: str, loop_path: str) -> bool {
+    let .Some(path) = within(step, loop_path) else { return false }
+    if own(step, loop_path) is .Some(e) {
+        path.push(e)
+    }
+    for e in path {
+        let cur = loops.lookup(e.name) ?? 0
+        if e.r#loop != cur {
+            return e.r#loop < cur
+        }
+    }
+    false
+}
+
+/// The looprail step a step whose loop path ends in a loop, as w[0] at
+/// w@1[0], is itself or an item of: its name in steps, as w, and the loop.
+fn own(step: str, loop_path: str) -> Option<Enclosing> {
+    let steps = step.split("/")
+    let loops = loop_path.split("/")
+    if steps.len() != loops.len() {
+        return .None
+    }
+    let .Some(seg) = loop_seg(loops[loops.len() - 1]) else { return .None }
+    let at = std.text.join(steps.slice(0, steps.len() - 1), "/")
+    if at != "" {
+        at.push("/")
+    }
+    .Some(Enclosing { name: "$at${seg.name}", r#loop: seg.r#loop })
+}
+
+/// Whether ev is about an earlier loop than the one steps holds; it moves
+/// to earlier the steps of each looprail step whose loop ev shows to have
+/// passed.
+fn Run.routed(mut m: Run, ev: looprail.protocol.events.Step, mut c: Change) -> bool {
+    let .Some(path) = within(ev.step, ev.loop_path) else { return false }
+    for e in path {
+        let cur = m.loop_of(e.name)
+        if e.r#loop < cur {
+            return true
+        }
+        if e.r#loop > cur {
+            m.next_loop(e.name, e.r#loop, mut c)
+        }
+    }
+    false
+}
+
+/// Moves the steps under the looprail step name to earlier, as its loop
+/// goes on to r#loop.
+fn Run.next_loop(mut m: Run, name: str, r#loop: i64, mut c: Change) {
+    if m.loop_of(name) == 0 {
+        m.loops.insert(name.clone(), r#loop)
+        return
+    }
+    let kept: Vec<Step> = []
+    let moving: Vec<Step> = []
+    for s in move std.mem.take(mut m.steps) {
+        if under(s.name, name) { moving.push(s) } else { kept.push(s) }
+    }
+    m.steps = kept
+    for s in move moving {
+        let from = s.name.clone()
+        s.loop_path = m.loop_path_of(s)
+        s.name = s.loop_path.clone()
+        s.earlier = true
+        let to = s.name.clone()
+        c.moved.push(Move { from, to: to.clone() })
+        m.keep_earlier(s)
+        c.earlier_step(to)
+    }
+    let gone: Vec<str> = []
+    for k in m.loops.keys() {
+        if under(k, name) {
+            gone.push(k.clone())
+        }
+    }
+    for k in gone {
+        let _ = m.loops.remove(k)
+    }
+    m.loops.insert(name.clone(), r#loop)
+    m.reindex()
+}
+
+/// The loop path of the step s of steps: the one its events gave, or one
+/// made from the loops of the looprail steps above it.
+fn Run.loop_path_of(m: Run, s: Step) -> str {
+    if s.loop_path != "" {
+        return s.loop_path.clone()
+    }
+    let parts = s.name.split("/")
+    if parts.len() == 1 {
+        return s.name.clone()
+    }
+    let out: Vec<str> = []
+    let at = ""
+    for k in 0..parts.len() - 1 {
+        let p = parts[k]
+        let base = p.clone()
+        let item = ""
+        let open = try p.rfind("[")
+        if open is .Ok(i) {
+            if i > 0 && p.ends_with("]") {
+                base = p[0..i].clone()
+                item = p[i..].clone()
+            }
+        }
+        let l = std.num.max(m.loop_of("$at$base"), 1)
+        out.push("$base@$l$item")
+        at.push(p)
+        at.push("/")
+    }
+    out.push(parts[parts.len() - 1].clone())
+    std.text.join(out, "/")
+}
+
+/// Keeps s in earlier, in place of one of its name.
+fn Run.keep_earlier(mut m: Run, move s: Step) {
+    if m.earlier_index.lookup(s.name) is .Some(i) {
+        m.earlier[i] = s
+        return
+    }
+    m.earlier_index.insert(s.name.clone(), m.earlier.len())
+    m.earlier.push(s)
+}
+
+/// Where the step of an earlier loop at the loop path of ev is in earlier,
+/// made on first use.
+fn Run.earlier_step(mut m: Run, ev: looprail.protocol.events.Step) -> u64 {
+    if m.earlier_index.lookup(ev.loop_path) is .Some(i) {
+        return i
+    }
+    let path = path_of(ev.step)
+    let kind = m.kind(path)
+    m.keep_earlier(Step {
+        name: ev.loop_path.clone(), path, kind, status: PENDING, session: m.session,
+        loop_path: ev.loop_path.clone(), earlier: true,
+    })
+    m.earlier_index.lookup(ev.loop_path) ?? 0
+}
+
+/// Notes the loop a looprail step's own event shows it running, and moves
+/// its earlier loop's steps away once it runs again.
+fn Run.own_loop(mut m: Run, r: Ref, ev: looprail.protocol.events.Step, mut c: Change) {
+    if ev.item.is_some() || ev.started_at.is_none() || ev.loops < 1 || !m.looprail(m.at(r)) {
+        return
+    }
+    let name = m.at(r).name.clone()
+    if ev.loops > m.loop_of(name) {
+        m.next_loop(name, ev.loops, mut c)
+    }
+}
+
+/// Whether s is a looprail step, by its kind or the design's.
+fn Run.looprail(m: Run, s: Step) -> bool {
+    s.kind == looprail.spec.KIND_LOOPRAIL || m.kind(s.path) == looprail.spec.KIND_LOOPRAIL
+}
+
+/// Keeps the loop the looprail step s is on, as its own event ev tells it.
+/// An event with no start, as when a gate sends the run back to before the
+/// step, leaves the loop as it ended.
+fn Step.round(mut s: Step, ev: looprail.protocol.events.Step) {
+    if ev.item.is_some() || s.loops < 1 || ev.started_at.is_none() {
+        return
+    }
+    let i = s.round_of(s.loops)
+    s.rounds[i].own = true
+    s.rounds[i].status = s.status.clone()
+    s.rounds[i].started = s.started.clone()
+    s.rounds[i].finished = s.finished.clone()
+    s.rounds[i].items = std.num.max(s.rounds[i].items, s.items.len().to_i64())
+}
+
+/// Where the round n is in rounds, made on first use, in order.
+fn Step.round_of(mut s: Step, n: i64) -> u64 {
+    let at: u64 = 0
+    while at < s.rounds.len() && s.rounds[at].n < n {
+        at += 1
+    }
+    if at < s.rounds.len() && s.rounds[at].n == n {
+        return at
+    }
+    if at == s.rounds.len() {
+        s.rounds.push(Round { n, status: PENDING })
+    } else {
+        let _ = (try s.rounds.insert(at, Round { n, status: PENDING })).is_ok()
+    }
+    at
+}
+
+/// Fills in, from the event ev of a step of its run, the rounds of each
+/// looprail step above it that its own events have not told, as when a
+/// replayed record holds each loop's runs but the looprail step's latest
+/// state only.
+fn Run.heard(mut m: Run, ev: looprail.protocol.events.Step) {
+    let .Some(path) = within(ev.step, ev.loop_path) else { return }
+    let loops = ev.loop_path.split("/")
+    let current = true
+    for k in 0..path.len() {
+        let e = path[k]
+        let name = e.name.clone()
+        if !current {
+            let seg = loop_seg(loops[k]) ?? Seg { name: "", r#loop: 0 }
+            name = "${std.text.join(loops.slice(0, k), "/")}/${seg.name}"
+        }
+        current = current && e.r#loop == m.loop_of(e.name)
+        let .Some(r) = m.find(name) else { return }
+        match r {
+            .Steps { i } => m.steps[i].hear(e, ev),
+            .Earlier { i } => m.earlier[i].hear(e, ev),
+        }
+    }
+}
+
+/// Fills in the round of the looprail step p that e names from ev, unless
+/// its own events told it.
+priv fn Step.hear(mut p: Step, e: Enclosing, ev: looprail.protocol.events.Step) {
+    let i = p.round_of(e.r#loop)
+    if p.rounds[i].own {
+        return
+    }
+    if e.item is .Some(item) {
+        // Go's item + 1 wraps at the largest int, which max then drops.
+        if item < 9_223_372_036_854_775_807 {
+            p.rounds[i].items = std.num.max(p.rounds[i].items, item + 1)
+        }
+    }
+    if ev.started_at is .Some(t) {
+        let earlier = if p.rounds[i].started is .Some(old) { cmp_time(t, old) is .Less } else { true }
+        if earlier {
+            p.rounds[i].started = .Some(t.clone())
+        }
+    }
+    if ev.finished_at is .Some(t) {
+        let later = if p.rounds[i].finished is .Some(old) { cmp_time(t, old) is .Greater } else { true }
+        if later {
+            p.rounds[i].finished = .Some(t.clone())
+        }
+    }
+    let status = p.rounds[i].status.clone()
+    if status == FAILED || ev.status == FAILED {
+        p.rounds[i].status = FAILED
+    } else if ev.status == RUNNING {
+        p.rounds[i].status = RUNNING
+    } else if settled(ev.status) && status != RUNNING {
+        p.rounds[i].status = PASSED
+    }
+}

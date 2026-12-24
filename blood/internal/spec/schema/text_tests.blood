@@ -1,0 +1,103 @@
+namespace looprail.spec.schema
+
+/// A case of from_text: the value it gives, as JSON text, or the text of its
+/// failure.
+priv struct TextCase {
+    name: str
+    schema: str
+    text: str
+    want: str = ""
+    err: str = ""
+}
+
+priv const STR: str = r#"{"type": "string"}"#
+
+// The text rule of LRP-0031's "Text", pinned for each kind of value and for a
+// type that is one type, a list holding string, and left out.
+test "from text" {
+    let cases: Vec<TextCase> = [
+        // type = "string": the text is the value.
+        TextCase { name: "string keeps JSON-looking text", schema: STR, text: "123", want: r#""123""# },
+        TextCase { name: "string keeps quotes", schema: STR, text: r#""a""#, want: r#""\"a\"""# },
+        TextCase { name: "string empty", schema: STR, text: "", want: r#""""# },
+        TextCase { name: "string is checked", schema: r#"{"type": "string", "minLength": 2}"#, text: "a", err: r#""a" is 1 characters, below minLength 2"# },
+        TextCase { name: "string enum", schema: r#"{"type": "string", "enum": ["fast", "full"]}"#, text: "slow", err: r#""slow" is not one of "fast", "full""# },
+
+        // A type with no string: the text is JSON.
+        TextCase { name: "integer", schema: r#"{"type": "integer"}"#, text: "42", want: "42" },
+        TextCase { name: "integer written as a float", schema: r#"{"type": "integer"}"#, text: "2.0", want: "2" },
+        TextCase { name: "integer with an exponent", schema: r#"{"type": "integer"}"#, text: "2e0", want: "2" },
+        TextCase { name: "integer given a fraction", schema: r#"{"type": "integer"}"#, text: "2.5", err: "2.5 is not a whole number" },
+        TextCase { name: "integer given text", schema: r#"{"type": "integer"}"#, text: "abc", err: r#""abc" is not a whole number"# },
+        TextCase { name: "integer given nothing", schema: r#"{"type": "integer"}"#, text: "", err: r#""" is not a whole number"# },
+        TextCase { name: "integer given trailing text", schema: r#"{"type": "integer"}"#, text: "1 2", err: r#""1 2" is not a whole number"# },
+        TextCase { name: "integer bound", schema: r#"{"type": "integer", "minimum": 1}"#, text: "0", err: "0 is below minimum 1" },
+        TextCase { name: "number", schema: r#"{"type": "number"}"#, text: "2.5", want: "2.5" },
+        TextCase { name: "number given text", schema: r#"{"type": "number"}"#, text: "x", err: r#""x" is not a number"# },
+        TextCase { name: "boolean true", schema: r#"{"type": "boolean"}"#, text: "true", want: "true" },
+        TextCase { name: "boolean false", schema: r#"{"type": "boolean"}"#, text: "false", want: "false" },
+        TextCase { name: "boolean 1", schema: r#"{"type": "boolean"}"#, text: "1", err: "1 is not true or false" },
+        TextCase { name: "boolean t", schema: r#"{"type": "boolean"}"#, text: "t", err: r#""t" is not true or false"# },
+        TextCase { name: "boolean TRUE", schema: r#"{"type": "boolean"}"#, text: "TRUE", err: r#""TRUE" is not true or false"# },
+        TextCase { name: "array", schema: r#"{"type": "array", "items": {"type": "integer"}}"#, text: "[1, 2.0]", want: "[1, 2]" },
+        TextCase { name: "array of the wrong items", schema: r#"{"type": "array", "items": {"type": "integer"}}"#, text: r#"["a"]"#, err: r#"[0]: "a" is not a whole number"# },
+        TextCase { name: "array given text", schema: r#"{"type": "array"}"#, text: "a,b", err: r#""a,b" is not an array"# },
+        TextCase { name: "object", schema: r#"{"type": "object"}"#, text: r#"{"a": 1.0}"#, want: r#"{"a": 1}"# },
+        TextCase { name: "object given an array", schema: r#"{"type": "object"}"#, text: "[]", err: "[] is not an object" },
+        TextCase { name: "null is no value", schema: r#"{"type": "object"}"#, text: "null", err: r#""null" is not an object"# },
+        TextCase { name: "two types, no string", schema: r#"{"type": ["integer", "boolean"]}"#, text: "true", want: "true" },
+        TextCase { name: "two types, no string, text", schema: r#"{"type": ["integer", "boolean"]}"#, text: "yes", err: r#""yes" is not a whole number or true or false"# },
+
+        // A list of types holding string: JSON when it is JSON and passes.
+        TextCase { name: "string or integer, an integer", schema: r#"{"type": ["string", "integer"]}"#, text: "42", want: "42" },
+        TextCase { name: "string or integer, text", schema: r#"{"type": ["string", "integer"]}"#, text: "abc", want: r#""abc""# },
+        TextCase { name: "string or integer, a fraction", schema: r#"{"type": ["string", "integer"]}"#, text: "2.5", want: r#""2.5""# },
+        TextCase { name: "string or integer, quoted", schema: r#"{"type": ["string", "integer"]}"#, text: r#""abc""#, want: r#""abc""# },
+        TextCase { name: "string or boolean, true", schema: r#"{"type": ["string", "boolean"]}"#, text: "true", want: "true" },
+        TextCase { name: "string or boolean, TRUE", schema: r#"{"type": ["string", "boolean"]}"#, text: "TRUE", want: r#""TRUE""# },
+        TextCase { name: "string or boolean, 1", schema: r#"{"type": ["string", "boolean"]}"#, text: "1", want: r#""1""# },
+        TextCase { name: "string or array", schema: r#"{"type": ["string", "array"]}"#, text: r#"["a"]"#, want: r#"["a"]"# },
+        TextCase { name: "string or array, not JSON", schema: r#"{"type": ["string", "array"]}"#, text: "[a", want: r#""[a""# },
+        TextCase { name: "string or object", schema: r#"{"type": ["string", "object"]}"#, text: r#"{"a":1}"#, want: r#"{"a": 1}"# },
+        TextCase { name: "string or integer, bound fails as JSON", schema: r#"{"type": ["string", "integer"], "minimum": 10}"#, text: "5", want: r#""5""# },
+        TextCase { name: "string or integer, text fails too", schema: r#"{"type": ["string", "integer"], "minLength": 3}"#, text: "ab", err: r#""ab" is 2 characters, below minLength 3"# },
+
+        // No type: JSON when it is JSON and passes.
+        TextCase { name: "no type, an integer", schema: "{}", text: "42", want: "42" },
+        TextCase { name: "no type, a float", schema: "{}", text: "2.5", want: "2.5" },
+        TextCase { name: "no type, a whole float", schema: "{}", text: "2.0", want: "2" },
+        TextCase { name: "no type, a boolean", schema: "{}", text: "true", want: "true" },
+        TextCase { name: "no type, TRUE", schema: "{}", text: "TRUE", want: r#""TRUE""# },
+        TextCase { name: "no type, t", schema: "{}", text: "t", want: r#""t""# },
+        TextCase { name: "no type, an array", schema: "{}", text: "[1, 2]", want: "[1, 2]" },
+        TextCase { name: "no type, an object", schema: "{}", text: r#"{"a": [true]}"#, want: r#"{"a": [true]}"# },
+        TextCase { name: "no type, plain text", schema: "{}", text: "hello world", want: r#""hello world""# },
+        TextCase { name: "no type, quoted text", schema: "{}", text: r#""hi""#, want: r#""hi""# },
+        TextCase { name: "no type, null", schema: "{}", text: "null", want: r#""null""# },
+        TextCase { name: "no type, empty", schema: "{}", text: "", want: r#""""# },
+        TextCase { name: "no type, an enum of strings", schema: r#"{"enum": ["fast", "full"]}"#, text: "fast", want: r#""fast""# },
+        TextCase { name: "no type, an enum of numbers", schema: r#"{"enum": [1, 2]}"#, text: "2", want: "2" },
+        TextCase { name: "no type, an enum that fails", schema: r#"{"enum": [1, 2]}"#, text: "3", err: r#""3" is not one of 1, 2"# },
+        TextCase { name: "no type, a bound the JSON fails", schema: r#"{"minimum": 10}"#, text: "5", want: r#""5""# },
+    ]
+    for c in cases {
+        let r = try parsed(c.schema).from_text(c.text)
+        if c.err != "" {
+            let got = match r {
+                .Ok(g) => "the value ${shown(g)}",
+                .Err(e) => e.text(),
+            }
+            assert same(c.name, got, c.err)
+            continue
+        }
+        let want = v(c.want)
+        let got = match r {
+            .Ok(g) => shown(g),
+            .Err(e) => "the error ${e.text()}",
+        }
+        assert same(c.name, got, shown(want))
+        if r is .Ok(g) {
+            assert deep_equal(g, want)
+        }
+    }
+}

@@ -1,0 +1,348 @@
+namespace looprail.run.operator
+
+/// An entry of a note the operator wrote.
+pub const ENTRY_NOTE: str = "note"
+/// An entry of the title the operator set.
+pub const ENTRY_TITLE: str = "title"
+/// An entry of a script the operator saved.
+pub const ENTRY_SCRIPT_WRITTEN: str = "script_written"
+/// An entry of a run of a script.
+pub const ENTRY_SCRIPT_RUN: str = "script_run"
+/// An entry of the answer the operator recommends.
+pub const ENTRY_ANSWER: str = "answer"
+/// An entry of a fix the operator proposed.
+pub const ENTRY_FIX_PROPOSAL: str = "fix_proposal"
+/// An entry of access the operator did not have.
+pub const ENTRY_ACCESS_REQUEST: str = "access_request"
+/// An entry that ends an investigation with no answer.
+pub const ENTRY_GIVE_UP: str = "give_up"
+/// An entry of an edit to the file or its briefs a reflection proposes.
+pub const ENTRY_LOOP_CHANGE: str = "loop_change"
+/// An entry of the fixed sections that end an investigation or an answer.
+pub const ENTRY_RESPONSE: str = "response"
+/// Ends a proposal turn with the answer it proposes.
+pub const ENTRY_PROPOSED_ANSWER: str = "proposed_answer"
+/// Asks a person to run the command the tool call wrote to
+/// commands/<n>.json.
+pub const ENTRY_COMMAND_REQUEST: str = "command_request"
+/// Posts a status update on the run, which status.jsonl also holds.
+pub const ENTRY_STATUS: str = "status"
+/// Posts a progress report on the run, which reports.jsonl also holds.
+pub const ENTRY_REPORT: str = "report"
+/// Records a report.post try that saved nothing, a refusal or a report that
+/// failed its check, with what was wrong, so the turn counts its tries from
+/// its journal.
+pub const ENTRY_REPORT_REFUSED: str = "report_refused"
+
+/// The run's title the operator set, as title.txt holds it. run names the
+/// for_each item's run of a looprail step it titles instead, as
+/// run-waves[0]/single-ticket[2], whose own operator/title.txt holds it.
+@derive(std.Json, std.Eq)
+pub struct Title {
+    /// The title.
+    pub text: str = ""
+    /// The item's run it titles, empty for this run.
+    @std.Json(omit_empty) pub run: str = ""
+}
+
+/// Names a script written, or the run of one.
+@derive(std.Json, std.Eq)
+pub struct ScriptEffect {
+    /// The script's name.
+    pub name: str = ""
+    /// The run's number, None, Go's 0, for a script written.
+    @std.Json(omit_empty) pub run: Option<i64> = .None
+}
+
+/// Marks one of the open question's choices as the recommended answer.
+@derive(std.Json, std.Eq)
+pub struct Recommendation {
+    /// The choice.
+    pub choice: str = ""
+    /// The feedback to answer with.
+    @std.Json(omit_empty) pub feedback: str = ""
+    /// What it rests on.
+    @std.Json(omit_empty) pub evidence: str = ""
+}
+
+/// Points to the proposal a tool call wrote.
+@derive(Copy, std.Json, std.Eq)
+pub struct FixProposal {
+    /// The proposal's number.
+    pub n: i64 = 0
+}
+
+/// Points to the command a tool call asked a person to run.
+@derive(Copy, std.Json, std.Eq)
+pub struct CommandRequest {
+    /// The command's number.
+    pub n: i64 = 0
+}
+
+/// Ends an investigation with no answer. Each list is None, Go's nil, when
+/// unset, which JSON writes as null.
+@derive(std.Json, std.Eq)
+pub struct GiveUp {
+    /// What the operator looked at.
+    pub looked_at: Option<Vec<str>> = .None
+    /// What it ruled out.
+    pub ruled_out: Option<Vec<str>> = .None
+    /// What would help.
+    pub would_help: Option<Vec<str>> = .None
+}
+
+/// An edit to the file or its briefs a reflection proposes.
+@derive(std.Json, std.Eq)
+pub struct LoopChange {
+    /// The edit, as a diff.
+    pub diff: str = ""
+    /// Why.
+    pub reason: str = ""
+}
+
+/// The fixed sections that end an investigation or an answer.
+@derive(std.Json, std.Eq)
+pub struct Response {
+    /// What happened.
+    pub what_happened: str = ""
+    /// Its likely cause.
+    pub likely_cause: str = ""
+    /// How sure the operator is.
+    pub how_sure: str = ""
+    /// The answer to the open question.
+    @std.Json(omit_empty) pub answer: str = ""
+    /// The feedback to answer with.
+    @std.Json(omit_empty) pub feedback: str = ""
+    /// The number of the fix proposed, None, Go's 0, for none.
+    @std.Json(omit_empty) pub fix: Option<i64> = .None
+    /// What would help.
+    @std.Json(omit_empty) pub would_help: str = ""
+}
+
+/// The answer a proposal turn proposes to an agent's question: a value in
+/// the question's kind, a note to answer with, and what it rests on.
+@derive(std.Json, std.Eq)
+pub struct ProposedAnswer {
+    /// The value, Go's any.
+    pub value: std.json.Value = .Null
+    /// The note to answer with.
+    @std.Json(omit_empty) pub text: str = ""
+    /// What it rests on.
+    @std.Json(omit_empty) pub evidence: str = ""
+}
+
+/// One effect of a tool call: kind says which, one of the ENTRY_ constants,
+/// and the field of that kind holds it. time is when, RFC 3339. report is
+/// the report as JSON.
+@derive(std.Json, std.Eq)
+pub struct Entry {
+    /// What the entry records.
+    pub kind: str = ""
+    /// When, RFC 3339.
+    pub time: str = looprail.protocol.events.ZERO_TIME
+    /// A note entry's note.
+    @std.Json(omit_empty) pub note: Option<Note> = .None
+    /// A title entry's title.
+    @std.Json(omit_empty) pub title: Option<Title> = .None
+    /// A script entry's script.
+    @std.Json(omit_empty) pub script: Option<ScriptEffect> = .None
+    /// An answer entry's recommendation.
+    @std.Json(omit_empty) pub answer: Option<Recommendation> = .None
+    /// A fix proposal entry's proposal.
+    @std.Json(omit_empty) pub proposal: Option<FixProposal> = .None
+    /// An access request entry's request.
+    @std.Json(omit_empty) pub access: Option<looprail.protocol.events.AccessRequest> = .None
+    /// A give up entry's sections.
+    @std.Json(omit_empty) pub give_up: Option<GiveUp> = .None
+    /// A loop change entry's change.
+    @std.Json(omit_empty) pub loop_change: Option<LoopChange> = .None
+    /// A response entry's sections.
+    @std.Json(omit_empty) pub response: Option<Response> = .None
+    /// A proposed answer entry's answer.
+    @std.Json(omit_empty) pub proposed: Option<ProposedAnswer> = .None
+    /// A command request entry's command.
+    @std.Json(omit_empty) pub command: Option<CommandRequest> = .None
+    /// A status entry's update.
+    @std.Json(omit_empty) pub status: Option<Status> = .None
+    /// A report entry's report, JSON.
+    @std.Json(raw, omit_empty) pub report: str = ""
+    /// A refused report's problems.
+    @std.Json(omit_empty) pub refused: Vec<str> = []
+}
+
+/// Whether e holds the field its kind needs, or None when the kind is none
+/// of the ENTRY_ constants.
+priv fn Entry.has_its_field(e: Entry) -> Option<bool> {
+    let k = e.kind.clone()
+    if k == ENTRY_NOTE { return .Some(e.note.is_some()) }
+    if k == ENTRY_TITLE { return .Some(e.title.is_some()) }
+    if k == ENTRY_SCRIPT_WRITTEN || k == ENTRY_SCRIPT_RUN { return .Some(e.script.is_some()) }
+    if k == ENTRY_ANSWER { return .Some(e.answer.is_some()) }
+    if k == ENTRY_FIX_PROPOSAL { return .Some(e.proposal.is_some()) }
+    if k == ENTRY_ACCESS_REQUEST { return .Some(e.access.is_some()) }
+    if k == ENTRY_GIVE_UP { return .Some(e.give_up.is_some()) }
+    if k == ENTRY_LOOP_CHANGE { return .Some(e.loop_change.is_some()) }
+    if k == ENTRY_RESPONSE { return .Some(e.response.is_some()) }
+    if k == ENTRY_PROPOSED_ANSWER { return .Some(e.proposed.is_some()) }
+    if k == ENTRY_COMMAND_REQUEST { return .Some(e.command.is_some()) }
+    if k == ENTRY_STATUS { return .Some(e.status.is_some()) }
+    if k == ENTRY_REPORT { return .Some(!e.report.is_empty()) }
+    if k == ENTRY_REPORT_REFUSED { return .Some(!e.refused.is_empty()) }
+    .None
+}
+
+/// Checks e as Go's Entry.check does: a kind it knows, the field of that
+/// kind set, and a status entry's update a good one.
+fn Entry.check(e: Entry) fails { Error } {
+    let .Some(has) = e.has_its_field() else { fail plain("${quote(e.kind)} is no kind of journal entry") }
+    if !has {
+        fail plain("a ${e.kind} entry is missing its ${e.kind}")
+    }
+    if e.kind == ENTRY_STATUS {
+        if e.status is .Some(s) {
+            s.check()?
+        }
+    }
+}
+
+/// e with hide applied to its text.
+pub fn Entry.hidden(e: Entry, hide: Hide) -> Entry {
+    let out = e.clone()
+    if e.note is .Some(n) {
+        out.note = .Some(n.hidden(hide))
+    }
+    if e.status is .Some(s) {
+        out.status = .Some(s.hidden(hide))
+    }
+    if !e.report.is_empty() {
+        let hidden = try hide_report(hide, e.report)
+        if hidden is .Ok(r) {
+            out.report = r.clone()
+        }
+    }
+    out.refused = hide_all(hide, e.refused)
+    if e.title is .Some(t) {
+        out.title = .Some(Title { text: hide.apply(t.text), run: t.run.clone() })
+    }
+    if e.answer is .Some(a) {
+        out.answer = .Some(Recommendation { choice: a.choice.clone(), feedback: hide.apply(a.feedback), evidence: hide.apply(a.evidence) })
+    }
+    if e.access is .Some(a) {
+        out.access = .Some(looprail.protocol.events.AccessRequest { what: hide.apply(a.what), why: hide.apply(a.why) })
+    }
+    if e.give_up is .Some(g) {
+        out.give_up = .Some(GiveUp { looked_at: hide_all_opt(hide, g.looked_at), ruled_out: hide_all_opt(hide, g.ruled_out), would_help: hide_all_opt(hide, g.would_help) })
+    }
+    if e.loop_change is .Some(c) {
+        out.loop_change = .Some(LoopChange { diff: hide.apply(c.diff), reason: hide.apply(c.reason) })
+    }
+    if e.proposed is .Some(p) {
+        out.proposed = .Some(ProposedAnswer { value: hide_value(hide, p.value), text: hide.apply(p.text), evidence: hide.apply(p.evidence) })
+    }
+    if e.response is .Some(r) {
+        let x = r.clone()
+        x.what_happened = hide.apply(r.what_happened)
+        x.likely_cause = hide.apply(r.likely_cause)
+        x.how_sure = hide.apply(r.how_sure)
+        x.feedback = hide.apply(r.feedback)
+        x.would_help = hide.apply(r.would_help)
+        out.response = .Some(x)
+    }
+    out
+}
+
+/// The name of a turn's journal.
+const JOURNAL_FILE: str = "journal.jsonl"
+
+/// The append-only record of a turn's tool calls, in its turn's folder: the
+/// tool server appends to it, and the run's process reads what is new when
+/// a tool call ends.
+pub struct Journal {
+    priv path: str
+    priv hide: Hide = Hide {}
+}
+
+/// Opens the journal of turn n, which must have been made.
+pub fn Folder.journal(f: Folder, n: i64) -> Journal needs { std.sys.Fs } fails { Error } {
+    let dir = f.turn_dir(n)
+    if !is_dir(dir) {
+        fail plain("turn $n was never made")
+    }
+    Journal { path: looprail.gostd.join(dir, JOURNAL_FILE), hide: f.hide.clone() }
+}
+
+/// The journal's file.
+pub fn Journal.path(j: Journal) -> str {
+    j.path.clone()
+}
+
+/// Adds e, its secrets hidden, as one line, stamping its time when it has
+/// none.
+pub fn Journal.append(j: Journal, e: Entry) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    e.check()?
+    // Go's encoder refuses a report that is no JSON, where std.json would
+    // write null in its place.
+    if !e.report.is_empty() {
+        let _checked = hide_report(j.hide, e.report)?
+    }
+    let h = e.hidden(j.hide)
+    if is_zero_time(h.time) {
+        h.time = now_text()
+    }
+    // One write per entry, so a reader sees a whole line or none of it.
+    append_file(j.path, std.bytes.of_str("${std.json.encode(h)}\n"))?
+}
+
+/// What a read of a journal gave: the entries it read, the byte offset to
+/// read from next time, and the error that stopped it, if one did. Go's
+/// Since gives all three, the entries read before an error too.
+pub struct Read {
+    /// The entries read.
+    pub entries: Vec<Entry> = []
+    /// The offset to read from next.
+    pub next: i64 = 0
+    /// What stopped the read.
+    pub error: Option<Error> = .None
+}
+
+/// Reads the entries after the byte offset from, with the offset to read
+/// from next time. A line still being written is left for the next read.
+/// With no journal yet there is nothing new.
+pub fn Journal.since(j: Journal, from: i64) -> Read needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read(j.path)
+    let all = match move read {
+        .Ok(b) => b,
+        .Err(e) => {
+            if e.kind is .NotFound {
+                return Read { next: from }
+            }
+            return Read { next: from, error: .Some(io_failed("open", j.path, e)) }
+        }
+    }
+    if from < 0 {
+        return Read { next: from, error: .Some(plain("seek ${j.path}: invalid argument")) }
+    }
+    let out = Read { next: from }
+    let at = from.to_u64()
+    while at < all.len() {
+        let end = at
+        while end < all.len() && all[end] != '\n' {
+            end += 1
+        }
+        if end >= all.len() {
+            break
+        }
+        let line = std.text.from_utf8_lossy(all[at..end])
+        let decoded: Result<Entry, std.json.Bad> = try std.json.decode<Entry>(line)
+        match move decoded {
+            .Ok(e) => out.entries.push(e),
+            .Err(e) => {
+                out.error = .Some(plain("$JOURNAL_FILE at byte ${out.next}: ${e.format()}"))
+                return out
+            }
+        }
+        out.next += (end - at + 1).to_i64()
+        at = end + 1
+    }
+    out
+}

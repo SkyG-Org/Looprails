@@ -1,0 +1,96 @@
+# Each Go package of looprail/, then the packages of the module its non-test
+# files import. looprail-dev test blood internal/structure fails when this is
+# not what `go list -e -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}' ./...`
+# gives in looprail/ on linux: write that answer here, as the test says.
+bgtask internal/text
+cmd/looprail internal/cli
+cmd/looprail-gen internal/cli internal/docgen/python internal/docgen/specdoc internal/protocol/events
+cmd/looprail-scriptworker internal/jq internal/scripting
+internal/agent/acptest bgtask
+internal/agent/harness bgtask internal/procgroup
+internal/anchor
+internal/askhuman internal/spec/schema
+internal/browser
+internal/cli internal/agent/harness internal/askhuman internal/browser internal/docgen/specdoc internal/feature internal/front/attach internal/front/confirm internal/front/content internal/front/follow internal/front/live internal/front/mcpserver internal/front/model internal/front/render internal/front/term internal/front/tui internal/front/ui internal/front/web internal/harnessauth internal/install internal/mcpauth internal/nixshell internal/notify internal/protocol/events internal/run/engine internal/run/flow internal/run/kinds internal/run/operator internal/run/operator/oprun internal/run/operator/optools internal/run/rundir internal/run/supervisor internal/runner internal/spec internal/spec/catalog internal/spec/migrate internal/spec/schema internal/spec/tmpl internal/systemone internal/telemetry internal/text internal/update internal/userconfig lrinfo
+internal/docgen/python internal/cli
+internal/docgen/specdoc internal/agent/harness internal/anchor internal/install internal/run/kinds internal/spec internal/spec/rules internal/spec/schema lrp
+internal/feature
+internal/front/attach internal/front/content internal/front/model internal/protocol/events internal/run/engine internal/run/rundir
+internal/front/confirm internal/protocol/events internal/spec/schema
+internal/front/content internal/protocol/events internal/run/logs internal/run/operator internal/run/rundir
+internal/front/design internal/protocol/events internal/spec
+internal/front/follow internal/front/attach
+internal/front/gen internal/front/model internal/front/progress internal/protocol/events internal/spec
+internal/front/icons internal/protocol/events
+internal/front/live internal/run/logs
+internal/front/mcpserver internal/askhuman internal/front/attach internal/front/content internal/front/follow internal/front/model internal/front/render internal/front/web/simple internal/protocol/events internal/spec internal/spec/catalog internal/spec/migrate internal/telemetry internal/text lrinfo lrp
+internal/front/model internal/protocol/events internal/spec internal/text
+internal/front/parity
+internal/front/progress internal/front/model internal/protocol/events internal/spec
+internal/front/render internal/agent/harness internal/front/design internal/front/icons internal/front/ts/tsbuild internal/packfs internal/protocol/events internal/spec internal/spec/schema internal/spec/tmpl internal/text
+internal/front/render/browsertest
+internal/front/std internal/front/attach internal/front/design internal/harnessauth internal/mcpauth internal/protocol/events internal/run/engine internal/run/flow internal/run/operator internal/run/rundir internal/spec internal/text
+internal/front/term internal/front/live internal/front/model internal/front/ui internal/protocol/events internal/run/logs internal/text
+internal/front/termquery
+internal/front/ts/stamp internal/front/ts/tsbuild internal/fsx internal/packfs
+internal/front/ts/tsbuild internal/packfs
+internal/front/tui internal/askhuman internal/browser internal/feature internal/front/attach internal/front/confirm internal/front/content internal/front/live internal/front/model internal/front/term internal/front/termquery internal/front/ui internal/harnessauth internal/mcpauth internal/memo internal/protocol/events internal/run/logs internal/spec internal/spec/schema internal/text
+internal/front/ui internal/feature
+internal/front/web internal/askhuman internal/front/attach internal/front/confirm internal/front/content internal/front/gen internal/front/live internal/front/model internal/front/render internal/front/web/simple internal/httpx internal/protocol/events internal/run/logs internal/spec internal/spec/schema internal/userconfig
+internal/front/web/simple internal/front/attach internal/front/gen internal/front/icons internal/front/model internal/front/progress internal/front/render internal/front/ts/tsbuild internal/packfs internal/protocol/events internal/spec internal/text lrinfo
+internal/fsx
+internal/gittest
+internal/harnessauth internal/agent/harness internal/fsx internal/httpx internal/mcpauth internal/procpty internal/protocol/events internal/spec
+internal/httpx
+internal/install internal/fsx internal/install/pi internal/spec
+internal/install/pi
+internal/jq internal/memo
+internal/mcpauth internal/fsx internal/httpx internal/protocol/events internal/redact internal/spec internal/spec/tmpl
+internal/mcpauth/mcpauthtest internal/mcpauth internal/protocol/events
+internal/memo
+internal/nixshell internal/spec/tmpl
+internal/notify internal/browser internal/feature internal/front/icons internal/procgroup internal/protocol/events internal/text
+internal/packfs
+internal/packfs/pack internal/fsx internal/packfs
+internal/procgroup
+internal/procpty
+internal/protocol/events internal/spec
+internal/ptytest
+internal/redact
+internal/redact/redacttest
+internal/run/engine internal/protocol/events internal/run/logs internal/run/tmpdirs internal/spec internal/spec/tmpl internal/text
+internal/run/flow internal/harnessauth internal/mcpauth internal/protocol/events internal/run/engine internal/run/kinds internal/run/logs internal/run/operator internal/run/operator/oprun internal/run/rundir internal/run/tmpdirs internal/spec internal/spec/tmpl internal/userconfig
+internal/run/kinds bgtask internal/agent/harness internal/askhuman internal/fsx internal/harnessauth internal/httpx internal/jq internal/procgroup internal/redact internal/run/engine internal/run/logs internal/run/rundir internal/scripting internal/spec internal/spec/tmpl internal/systemone internal/text
+internal/run/logs bgtask internal/protocol/events
+internal/run/operator internal/agent/harness internal/askhuman internal/fsx internal/protocol/events internal/text
+internal/run/operator/oprun internal/agent/harness internal/askhuman internal/front/attach internal/front/progress internal/protocol/events internal/redact internal/run/engine internal/run/kinds internal/run/logs internal/run/operator internal/run/operator/optools internal/run/rundir internal/spec internal/text internal/userconfig
+internal/run/operator/optools internal/askhuman internal/front/gen internal/front/model internal/front/progress internal/protocol/events internal/redact internal/run/engine internal/run/kinds internal/run/logs internal/run/operator internal/run/rundir internal/scripting internal/spec internal/text
+internal/run/rundir internal/askhuman internal/fsx internal/harnessauth internal/mcpauth internal/protocol/events internal/run/engine internal/run/logs internal/spec internal/text internal/userconfig
+internal/run/supervisor internal/feature internal/front/attach internal/front/mcpserver internal/nixshell internal/notify internal/protocol/events internal/run/engine internal/run/flow internal/run/rundir internal/runner internal/spec internal/telemetry internal/text internal/userconfig
+internal/run/tmpdirs internal/spec
+internal/runner internal/agent/harness internal/front/std internal/notify internal/protocol/events internal/run/engine internal/run/flow internal/run/logs internal/run/rundir internal/spec internal/spec/migrate internal/spec/rules internal/telemetry internal/userconfig lrp
+internal/scripting internal/scripting/internal/convert
+internal/scripting/internal/convert
+internal/spec bgtask internal/agent/harness internal/askhuman internal/jq internal/memo internal/scripting internal/spec/rules internal/spec/schema internal/spec/tmpl internal/systemone lrp
+internal/spec/catalog internal/harnessauth internal/mcpauth internal/protocol/events internal/spec
+internal/spec/migrate internal/fsx internal/spec internal/spec/schema lrp
+internal/spec/rules
+internal/spec/schema
+internal/spec/tmpl internal/spec/rules
+internal/structure
+internal/systemone internal/httpx
+internal/systemone/systemonetest internal/systemone
+internal/telemetry internal/feature internal/fsx internal/userconfig
+internal/telemetry/telemetrytest internal/telemetry
+internal/text
+internal/update internal/feature internal/fsx internal/userconfig
+internal/userconfig internal/feature internal/fsx internal/notify internal/spec internal/spec/migrate
+internal/waitfor
+lrinfo internal/anchor internal/docgen/specdoc internal/run/kinds internal/spec lrp
+lrp internal/packfs
+sitegen internal/spec sitegen/build sitegen/guide
+sitegen/build lrinfo sitegen/highlight sitegen/linkcheck
+sitegen/guide internal/anchor internal/cli internal/docgen/specdoc internal/front/mcpserver internal/protocol/events internal/spec internal/telemetry lrinfo
+sitegen/highlight
+sitegen/linkcheck
+sitegen/sitetest sitegen/build sitegen/guide

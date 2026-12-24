@@ -1,0 +1,33 @@
+namespace looprail.docgen.specdoc
+
+// The page types pages.blood, links.blood and proposals.blood build on. Go
+// declares them in pages.go and cell in markdown.go.
+
+/// One page of the spec. name is what `looprail spec <name>` and the MCP
+/// tool's page take, and path where it is written, relative to
+/// DIR_FROM_ROOT.
+pub struct Page {
+    pub name: str = ""
+    pub path: str = ""
+    pub title: str = ""
+    pub summary: str = ""
+    pub text: str = ""
+}
+
+/// The name of the index, which `looprail spec` prints with no page.
+pub const INDEX_NAME: str = "index"
+
+/// A page of a kind or a rule group is generated from it, and a page of
+/// the proposals has its body written from them; any other page has a
+/// template of its own.
+pub struct PageDef {
+    pub page: Page
+    pub kind: str = ""
+    pub group: Option<looprail.spec.rules.Group> = .None
+    pub body: str = ""
+}
+
+/// The text as one cell of a Markdown table: each | escaped.
+fn cell(s: str) -> str {
+    s.replace("|", "\\|")
+}

@@ -1,0 +1,354 @@
+namespace looprail.front.term
+
+/// The time of the RFC 3339 text t.
+fn time(t: str) -> std.time.Timestamp {
+    looprail.front.model.time_of(t) ?? std.time.Timestamp { ns: 0 }
+}
+
+/// t plus d nanoseconds as RFC 3339.
+fn plus(t: std.time.Timestamp, d: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: t.ns + d })
+}
+
+/// s without the SGR sequences and the hyperlinks in it, as Go's
+/// stripCodes removes what `\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\` matches.
+fn strip_codes(s: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 0x1b && i + 1 < s.len() && s.byte(i + 1) == '[' {
+            let j = i + 2
+            while j < s.len() && (std.text.is_ascii_digit(s.byte(j)) || s.byte(j) == ';') {
+                j += 1
+            }
+            if j < s.len() && s.byte(j) == 'm' {
+                out.push(s[start..i])
+                i = j + 1
+                start = i
+                continue
+            }
+        }
+        if s.byte(i) == 0x1b && s[i..].starts_with("\u{1b}]8;;") {
+            let j = i + 5
+            while j < s.len() && s.byte(j) != 0x1b {
+                j += 1
+            }
+            if j + 1 < s.len() && s.byte(j + 1) == '\\' {
+                out.push(s[start..i])
+                i = j + 2
+                start = i
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(s[start..])
+    out
+}
+
+/// Whether the descriptors of a new pipe are no terminal, closing them.
+fn pipe_is_no_terminal() -> bool needs { std.sys.Stdio, std.sys.ProcSys, std.os.Libc } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    if (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_err() {
+        return false
+    }
+    let none = !is_terminal(pair.read) && !is_terminal(pair.write)
+    std.os.close_quiet(std.os.from_raw(pair.read))
+    std.os.close_quiet(std.os.from_raw(pair.write))
+    none
+}
+
+/// is_terminal on /dev/null, both ends of a pipe and a pseudo-terminal.
+test "is_terminal tells a terminal" {
+    provide { std.sys.Host, std.os.Libc } {
+        let null = std.sys.Fs.open("/dev/null", std.sys.OpenHow.WriteOnly)?
+        defer std.sys.Fs.close_quiet(move null)
+        assert !is_terminal(null.borrow().raw_fd())
+        provide { std.sys.ProcSys } {
+            assert pipe_is_no_terminal()
+        }
+        let opened = try looprail.ptytest.open()
+        match move opened {
+            .Err(e) => assert looprail.ptytest.skipped(e),
+            .Ok(t) => {
+                defer looprail.ptytest.close(move t)
+                assert is_terminal(t.master.borrow().raw_fd())
+                assert is_terminal(t.tty.borrow().raw_fd())
+            },
+        }
+    }
+}
+
+test "step labels" {
+    let cases: Vec<(looprail.front.model.Step, str)> = [
+        (looprail.front.model.Step { name: "code", status: looprail.front.model.PASSED }, "code"),
+        (looprail.front.model.Step { name: "review", status: looprail.front.model.PASSED, loops: 2, accepted: .Some(true) }, "review  loop 2  accepted"),
+        (looprail.front.model.Step { name: "fix", status: looprail.front.model.FAILED, outcome: looprail.front.model.OUTCOME_LIMITED, error: "usage limit" }, "fix  limited"),
+        (looprail.front.model.Step { name: "file", status: looprail.front.model.RUNNING, items: [
+            looprail.front.model.Item { index: 0, status: looprail.front.model.PASSED },
+            looprail.front.model.Item { index: 1, status: looprail.front.model.RUNNING },
+        ] }, "file  1/2 items"),
+    ]
+    for c in cases {
+        assert step_label(c.0) == c.1
+    }
+}
+
+test "the table shows elapsed, model, brief, input and output" {
+    let start = time("2026-11-09T10:00:00Z")
+    let steps: Vec<looprail.front.model.Step> = [
+        looprail.front.model.Step { name: "code", status: looprail.front.model.PASSED, started: .Some(plus(start, 0)),
+            finished: .Some(plus(start, 3 * looprail.front.model.MINUTE + 7 * looprail.front.model.SECOND)), model: "claude-agent-acp opus",
+            brief: "/w/briefs/code.md", input: "brief code.md", output: "branch=x",
+            tokens: .Some(looprail.protocol.events.Tokens { r#in: 120400, out: 6100 }) },
+        looprail.front.model.Step { name: "build", status: looprail.front.model.RUNNING, started: .Some(plus(start, 0)), input: "make",
+            tokens: .Some(looprail.protocol.events.Tokens { context: .Some(38200) }) },
+        looprail.front.model.Step { name: "ship", status: looprail.front.model.PENDING },
+    ]
+    let got = table(shown(steps), std.time.Timestamp { ns: start.ns + 12 * looprail.front.model.SECOND })
+    for want in ["ELAPSED", "TOKENS", "120.4k in / 6.1k out", "38.2k context", "3m07s", "claude-agent-acp opus", "file:///w/briefs/code.md", "brief code.md", "branch=x", "12s"] {
+        assert got.contains(want)
+    }
+}
+
+/// The table paints in the output package's codes only when it colours, and
+/// each code of term is the one the output package draws with.
+test "the table paints only when it colours" {
+    let now = time("2026-11-09T10:00:00Z")
+    let steps: Vec<looprail.front.model.Step> = [
+        looprail.front.model.Step { name: "code", status: looprail.front.model.PASSED, model: "opus" },
+        looprail.front.model.Step { name: "lint", status: looprail.front.model.FAILED },
+    ]
+    let plain = table_with(shown(steps), now, TableOpts {})
+    assert !plain.contains("\u{1b}")
+    let on = looprail.front.ui.Out { color: true }
+    let p = painter(on)
+    let k = inks_of(on)
+    let pairs: Vec<(str, str)> = [
+        (k.bold.clone(), on.bold("x")), (k.dim.clone(), on.faint("x")), (k.bad.clone(), on.paint(.Failure, "x")), (k.good.clone(), on.paint(.Success, "x")),
+        (k.warn.clone(), on.paint(.Attention, "x")), (k.active.clone(), on.paint(.Active, "x")), (k.operator.clone(), on.paint(.Operator, "x")),
+    ]
+    // Each is the output package's code less the reset the vendored
+    // encoder opens it with, so that codes join.
+    for c in pairs {
+        assert c.0.starts_with("\u{1b}[")
+        assert "\u{1b}[0;${c.0["\u{1b}[".len()..].clone()}x${reset()}" == c.1
+    }
+    // The codes term cuts out of the output package's drawing on sixteen
+    // colours, pinned: a change to how ui draws, which the comparison above
+    // follows, fails here instead of breaking the table's colour unseen.
+    let pinned: Vec<(str, str)> = [
+        (k.bold.clone(), "\u{1b}[1m"), (k.dim.clone(), "\u{1b}[2m"), (k.bad.clone(), "\u{1b}[31m"), (k.good.clone(), "\u{1b}[32m"), (k.warn.clone(), "\u{1b}[33m"),
+        (k.active.clone(), "\u{1b}[36m"), (k.operator.clone(), "\u{1b}[35m"), (reset(), "\u{1b}[0m"),
+    ]
+    for c in pinned {
+        assert c.0 == c.1
+    }
+    assert p.paint("${k.warn}${k.bold}", "x") == "\u{1b}[33m\u{1b}[1mx\u{1b}[0m"
+    let painted = table_with(shown(steps), now, TableOpts { out: on.clone() })
+    for want in [p.paint(k.good, "ok passed"), p.paint("${k.bad}${k.bold}", "!! failed"), p.paint(k.operator, "opus"), p.paint(k.dim, "-")] {
+        assert painted.contains(want)
+    }
+}
+
+/// In the palette the table holds no ANSI-16 colour and no faint text, and
+/// running is the active colour; with emoji each status is its emoji and
+/// each step its kind's, and the columns stay aligned by the cells a
+/// terminal gives them.
+test "the table draws in the palette with emoji" {
+    let now = time("2026-11-09T10:00:00Z")
+    let steps: Vec<looprail.front.model.Step> = [
+        looprail.front.model.Step { name: "code", kind: "agent", status: looprail.front.model.PASSED, model: "opus" },
+        looprail.front.model.Step { name: "lint", kind: "shell", status: looprail.front.model.FAILED },
+        looprail.front.model.Step { name: "review", kind: "agent-gate", status: looprail.front.model.RUNNING, started: .Some(plus(now, 0 - looprail.front.model.MINUTE)) },
+        looprail.front.model.Step { name: "later", kind: "mystery", status: looprail.front.model.PENDING },
+    ]
+    for light in [false, true] {
+        let on = looprail.front.ui.Out { color: true, emoji: true, profile: .TrueColor, light }
+        let painted = table_with(shown(steps), now, TableOpts { out: on.clone(), width: 100 })
+        assert looprail.front.ui.sixteen_colours(painted) == ""
+        let k = inks_of(on)
+        assert painted.contains(painter(on).paint("${k.active}${k.bold}", "⏳ running"))
+        let lines = std.text.join(std.text.trim_end(strip_codes(painted)).split("\n"), "\n")
+        for want in ["✅ passed   🤖 code", "❌ failed   🐚 lint", "⏳ running  🚦 review", "⚪ pending     later"] {
+            assert lines.contains(want)
+        }
+    }
+    let on = looprail.front.ui.Out { color: true, emoji: true, profile: .TrueColor }
+    let rows: Vec<Vec<Cell>> = [
+        [Cell { text: "STATUS" }, Cell { text: "STEP" }, Cell { text: "X" }],
+        [Cell { text: "✅ passed" }, Cell { text: "🤖 code" }, Cell { text: "X" }],
+        [Cell { text: "ok passed" }, Cell { text: "code" }, Cell { text: "X" }],
+    ]
+    let (g, _) = grid(rows, on)
+    let head = looprail.front.ui.width(g[0][..(g[0].find("X") ?? 0)])
+    for l in g {
+        assert looprail.front.ui.width(l[..(l.find("X") ?? 0)]) == head
+    }
+}
+
+test "cut drops tabs and control characters" {
+    assert cut("ok  \texample/x\t(cached)\r") == "ok   example/x (cached)"
+}
+
+/// Text an agent wrote, an operator's headline or detail, draws no control
+/// character and no escape: on one line in the status line, and keeping its
+/// lines in clean_lines.
+test "operator text draws no escape" {
+    let now = time("2026-12-06T10:00:00Z")
+    let s = looprail.protocol.events.Operator { kind: "status", headline: "Review\u{1b}[2K\ris\u{7} next.\u{1b}]0;owned\u{7}" }
+    assert status_line(s, false, now, 0, painter(looprail.front.ui.Out {}), "") == "operator: Review[2Kis next.]0;owned · unknown"
+    let on = looprail.front.ui.Out { color: true }
+    let ink = inks_of(on).operator
+    assert status_line(s, false, now, 0, painter(on), ink) == "${ink}operator: Review[2Kis next.]0;owned · unknown${reset()}"
+    assert clean_lines("one\u{1b}[31m\ttwo\nthree\u{9b}2J\r") == "one[31m two\nthree2J"
+}
+
+test "a response that found no answer says what it looked at" {
+    let lines = response_lines(.Some(looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_GIVE_UP, what_happened: "exit 1",
+        looked_at: ["the log", "the brief"], ruled_out: ["the network"], would_help: ["the CI logs"] }))
+    let want: Vec<str> = ["The operator found no answer.", "  What happened: exit 1", "  What it looked at: the log; the brief",
+        "  What it ruled out: the network", "  What would help: the CI logs"]
+    assert lines == want
+    assert response_lines(.None).is_empty()
+    let stopped = response_lines(.Some(looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_STOPPED,
+        what_happened: "A person stopped the operator before it answered." }))
+    let one: Vec<str> = ["The operator was stopped before it answered."]
+    assert stopped == one
+}
+
+/// A fix step shows whole: its script as one, the verify commands it runs
+/// after it, how to revert it and what the operator checked.
+test "a fix step shows its script, verify, revert and checks" {
+    let lines = response_lines(.Some(looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_ANSWER, what_happened: "The cache is stale.",
+        fix: .Some(looprail.protocol.events.FixProposal { number: 2, kind: "shell", description: "Clear the cache.", commands: ["set -e\nrm -rf .cache"], script: .Some(true),
+            verify: ["test -d .cache"], reverts: "Nothing: it is rebuilt.", checked: [".cache is untracked", "no step reads it"] }) }))
+    let got = std.text.join(lines, "\n")
+    let want = "  Fix step fix-2 (shell): Clear the cache.\n    one script, run as one command:\n    set -e\n    rm -rf .cache\n    then verifies, in the same step:\n    $$ test -d .cache\n  To revert it: Nothing: it is rebuilt.\n  What it checked: .cache is untracked; no step reads it"
+    assert got.contains(want)
+}
+
+test "a status line is the operator's cut to the width" {
+    let now = time("2026-12-06T10:00:00Z")
+    let m = looprail.front.model.MINUTE
+    let s = looprail.protocol.events.Operator { kind: "status", headline: "Review is next.", confidence: "high",
+        eta: .Some(looprail.protocol.events.ETA { from: plus(now, 12 * m), to: plus(now, 20 * m) }) }
+    let plain = painter(looprail.front.ui.Out {})
+    assert status_line(s, false, now, 0, plain, "") == "operator: Review is next. · about 12 to 20 min more (high confidence)"
+    assert status_line(s, false, now, 30, plain, "") == "operator: Review is next. ·..."
+    let sources: Vec<(str, str)> = [(looprail.protocol.events.ETA_OPERATOR, "operator's own"), (looprail.protocol.events.ETA_COMPUTED, "computed")]
+    for c in sources {
+        let t = s.clone()
+        t.eta = .Some(looprail.protocol.events.ETA { from: plus(now, 12 * m), to: plus(now, 20 * m), source: c.0.clone() })
+        assert estimate(t, false, now) == "about 12 to 20 min more (high confidence, ${c.1})"
+    }
+    let passed = s.clone()
+    passed.eta = .Some(looprail.protocol.events.ETA { from: plus(now, 0 - 20 * m), to: plus(now, 0), source: looprail.protocol.events.ETA_OPERATOR })
+    // With an estimate whose latest end passed the line is unknown.
+    assert status_line(passed, false, now, 0, plain, "") == "operator: Review is next. · unknown"
+    let none = s.clone()
+    none.eta = .None
+    assert status_line(none, false, now, 0, plain, "") == "operator: Review is next. · unknown"
+    let empty: Vec<looprail.front.model.Step> = []
+    let lines = render_table(shown(empty), now, TableOpts { status: .Some(none.clone()) })
+    assert lines[lines.len() - 1] == "  operator: Review is next. · unknown"
+    // With no update the table shows none.
+    assert !std.text.join(render_table(shown(empty), now, TableOpts {}), "\n").contains("operator:")
+}
+
+/// cut counts characters, so a long line of multi-byte ones ends in one
+/// whole character and one ellipsis.
+test "cut cuts characters with one ellipsis" {
+    let long = ""
+    let want = ""
+    for i in 0..2 * LINE_WIDTH {
+        long.push("é")
+        if i < LINE_WIDTH {
+            want.push("é")
+        }
+    }
+    want.push("…")
+    assert cut(long) == want
+}
+
+/// wrap breaks at spaces, and cuts a word longer than the width, as Go's
+/// Wrap does; a width of 0 or a short text is one line.
+test "wrap breaks text at spaces" {
+    let a: Vec<str> = ["a b"]
+    assert wrap("a b", 0) == a
+    assert wrap("a b", 3) == a
+    let b: Vec<str> = ["one", "two", "three"]
+    assert wrap("one two three", 5) == b
+    let c: Vec<str> = ["abcd", "efgh", "ij k"]
+    assert wrap("abcdefghij k", 4) == c
+}
+
+/// Go passes these fields to the terminal raw, and so does Blood, byte for
+/// byte, until an issue changes both: a step's name, model, input, output,
+/// waiting text, brief, failover and status, a wait's description, a fix
+/// step's kind, commands, script, brief and verify commands, a response's
+/// confidence, an output's name and
+/// whole value, the first line of what happened, the recommended choice, a
+/// status's confidence and a log record's step, source, kind and text. This
+/// test records that, so that a fix is deliberate.
+test "text a run wrote reaches the terminal raw where Go's does" {
+    let e = "\u{1b}]0;owned\u{7}\u{1b}[2J"
+    let start = time("2026-11-09T10:00:00Z")
+    let steps: Vec<looprail.front.model.Step> = [
+        looprail.front.model.Step { name: "n$e", status: looprail.front.model.RUNNING, started: .Some(plus(start, 0)), model: "m$e",
+            brief: "/w/b$e.md", input: "i$e", waiting: "w$e", failover: "f$e" },
+        looprail.front.model.Step { name: "o", status: looprail.front.model.PASSED, output: "o$e" },
+        looprail.front.model.Step { name: "s", status: "s$e" },
+        looprail.front.model.Step { name: "wait", status: looprail.front.model.RUNNING, started: .Some(plus(start, 0)) },
+    ]
+    let now = std.time.Timestamp { ns: start.ns + looprail.front.model.SECOND }
+    let waits = Map.new<str, looprail.front.model.Wait>()
+    waits.insert("wait", looprail.front.model.Wait { id: "w1", step: "wait", description: "d$e" })
+    for width in [0i64, 400] {
+        let got = table_with(shown(steps), now, TableOpts { width, waits: waits.clone() })
+        for want in ["n$e  failover f$e", "m$e", "i$e", "waiting for w$e", "o$e", "s$e", "waiting for: d$e"] {
+            assert got.contains(want)
+        }
+        assert got.contains(if width == 0 { "file:///w/b$e.md" } else { "b$e.md" })
+    }
+    let linked = table_with(shown(steps), now, TableOpts { width: 400, out: looprail.front.ui.Out { color: true } })
+    assert linked.contains("\u{1b}]8;;file:///w/b$e.md\u{1b}\\")
+    let short = compact(shown(steps), now)
+    for want in ["n$e  failover f$e", "m$e", "waiting for w$e", "s$e"] {
+        assert short.contains(want)
+    }
+    let r = looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_ANSWER, what_happened: "h$e\nmore",
+        confidence: "c$e", likely_cause: "l$e",
+        recommended: .Some(looprail.protocol.events.Recommendation { choice: "r$e" }),
+        fix: .Some(looprail.protocol.events.FixProposal { number: 1, kind: "shell", description: "x", commands: ["c$e"], verify: ["v$e"], brief: "b$e" }) }
+    let lines = std.text.join(response_lines(.Some(r.clone())), "\n")
+    for want in ["    $$ c$e", "    b$e", "    $$ v$e"] {
+        assert lines.contains(want)
+    }
+    // A section's text is cleaned, the escape and the bell gone, but its
+    // label is not: the confidence and the fix's kind in it are raw.
+    assert lines.contains("  Likely cause (c$e confidence): l]0;owned[2J")
+    let kind = response_lines(.Some(looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_ANSWER,
+        fix: .Some(looprail.protocol.events.FixProposal { number: 3, kind: "k$e", description: "d$e" }) }))
+    assert std.text.join(kind, "\n").contains("  Fix step fix-3 (k$e): d]0;owned[2J")
+    assert response_line(r) == "h$e; it recommends r$e"
+    let script = response_lines(.Some(looprail.protocol.events.OperatorResponse { verdict: looprail.protocol.events.VERDICT_ANSWER,
+        fix: .Some(looprail.protocol.events.FixProposal { number: 1, kind: "shell", commands: ["one$e", "two"], script: .Some(true) }) }))
+    assert std.text.join(script, "\n").contains("    one$e\n    two")
+    let values = Map.new<str, std.json.Value>()
+    let long = ""
+    for _i in 0..200 {
+        long.push("y")
+    }
+    values.insert("k$e", std.json.Value.Str { value: "$long$e" })
+    let out = std.text.join(outputs(values, looprail.front.ui.Out {}), "\n")
+    assert out.contains("  k$e, whole:\n    $long$e")
+    let status = looprail.protocol.events.Operator { kind: "status", confidence: "c$e",
+        eta: .Some(looprail.protocol.events.ETA { from: plus(start, 60 * looprail.front.model.MINUTE), to: plus(start, 90 * looprail.front.model.MINUTE) }) }
+    assert estimate(status, false, now).contains("(c$e confidence")
+    provide { std.sys.Host } {
+        let rec = looprail.run.logs.Record { at: "2026-11-09T10:00:00Z", step: "st$e", source: "so$e", kind: "k$e", text: "t$e\nnext" }
+        assert record_line(rec).ends_with("  st$e  so$e k$e  t$e")
+    }
+}

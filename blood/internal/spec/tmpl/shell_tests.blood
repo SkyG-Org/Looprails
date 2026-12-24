@@ -1,0 +1,182 @@
+namespace looprail.spec.tmpl
+
+/// Prints each argument the shell passes on its own line, so a test sees how
+/// the command parsed.
+priv const PRINT_ARGS: str = r#"printf '<%s>\n'"#
+
+/// What sh prints for the command cmd renders to, or "<failed>".
+priv fn shell_args(cmd: str, r: MapResolver) -> str needs { std.sys.Process, std.test.Asserts } {
+    let parsed = try parse(cmd)
+    let .Ok(t) = parsed else {
+        std.test.fail_msg("$cmd: does not parse")
+        return "<failed>"
+    }
+    let rendered = try t.shell(r)
+    let .Ok(line) = rendered else {
+        std.test.fail_msg("$cmd: ${err_text(rendered)}")
+        return "<failed>"
+    }
+    let .Some(out) = run_sh("sh", line, "") else {
+        std.test.fail_msg("$cmd ran as $line and failed")
+        return "<failed>"
+    }
+    out
+}
+
+test "values never move the flag" {
+    provide { std.sys.Host } {
+        let m = Map.new<str, Value>()
+        m.insert("inputs.a", s("x -y"))
+        m.insert("inputs.q", s(r#"it's "quoted" -- --z"#))
+        m.insert("inputs.dash", s("--label"))
+        m.insert("each.list", strs(["a", "b c", "-d", "it's"]))
+        let r = MapResolver { values: m }
+        let tests: Vec<(str, str)> = [
+            ("$PRINT_ARGS {{ inputs.a }} {{ each.list }}", "<x -y>\n<a>\n<b c>\n<-d>\n<it's>\n"),
+            ("$PRINT_ARGS {{ inputs.q }} {{ each.list }}", "<it's \"quoted\" -- --z>\n<a>\n<b c>\n<-d>\n<it's>\n"),
+            ("$PRINT_ARGS {{ inputs.dash }} {{ each.list }}", "<--label>\n<a>\n<b c>\n<-d>\n<it's>\n"),
+            ("$PRINT_ARGS {{ inputs.a }} -l {{ each.list }}", "<x -y>\n<-l>\n<a>\n<-l>\n<b c>\n<-l>\n<-d>\n<-l>\n<it's>\n"),
+            ("$PRINT_ARGS 'x -y' {{ each.list }}", "<x -y>\n<a>\n<b c>\n<-d>\n<it's>\n"),
+            ("$PRINT_ARGS \"-q -r\" {{ each.list }}", "<-q -r>\n<a>\n<b c>\n<-d>\n<it's>\n"),
+            ("$PRINT_ARGS x\\ -y {{ each.list }}", "<x -y>\n<a>\n<b c>\n<-d>\n<it's>\n"),
+            ("$PRINT_ARGS --x={{ inputs.q }} {{ inputs.a }}", "<--x=it's \"quoted\" -- --z>\n<x -y>\n"),
+            ("$PRINT_ARGS {{ inputs.a }}/sub", "<x -y/sub>\n"),
+        ]
+        for tt in tests {
+            let got = shell_args(tt.0, r)
+            std.test.assert_msg(got == tt.1, "${tt.0} printed\n$got\nwant\n${tt.1}")
+        }
+    }
+}
+
+/// The places check_shell lets a reference sit.
+priv fn accepted_forms() -> Vec<str> {
+    [
+        "echo {{ inputs.x }}",
+        "echo --title={{ inputs.x }} {{ inputs.x }}/a pre-{{ inputs.x }}",
+        "echo 'a' {{ inputs.x }} \"b\"",
+        "echo {{ inputs.x }}; echo {{ inputs.x }}|cat",
+        "cat <<< {{ inputs.x }}",
+        r#"echo \\{{ inputs.x }}"#,
+        "echo \"$$HOME\" {{ inputs.x }} $$HOME",
+        "X={{ inputs.x }}; echo \"$$X\"",
+        "(echo {{ inputs.x }})",
+        "{ echo {{ inputs.x }}; }",
+        "[ {{ inputs.x }} = a ] || echo {{ inputs.x }}",
+        "echo $$(true) \"$$(true)\"",
+        "$PRINT_ARGS -l {{ inputs.x }}",
+        "sh -c 'echo \"$$(true)\"' {{ inputs.x }}",
+        "echo a#b {{ inputs.x }} a#'b'",
+        "echo '#' \"#\" \\# {{ inputs.x }}",
+        "echo {{ inputs.x }}#a",
+        "echo {{ inputs.x }} # it's",
+    ]
+}
+
+test "check shell refuses a reference the shell would read otherwise" {
+    let tests: Vec<(str, str)> = [
+        ("echo '{{ inputs.x }}'", "inside quotes"),
+        (r#"echo "{{ inputs.x }}""#, "inside quotes"),
+        (r#"echo "a {{ inputs.x }} b""#, "inside quotes"),
+        (r#"echo 'it''s {{ inputs.x }}'"#, "inside quotes"),
+        ("echo x'{{ inputs.x }}'", "inside quotes"),
+        ("cat <<EOF\n{{ inputs.x }}\nEOF", "here-document"),
+        (r#"echo \{{ inputs.x }}"#, "backslash"),
+        (r#"echo ${{ inputs.x }}"#, "follows a $$"),
+        (r#"echo "$(echo "{{ inputs.x }}")""#, "quotes afresh"),
+        (r#"echo "$(echo {{ inputs.x }})""#, "quotes afresh"),
+        (r#"echo $(echo {{ inputs.x }})"#, "quotes afresh"),
+        (r#"echo "$(echo "$(echo "{{ inputs.x }}")")""#, "quotes afresh"),
+        (r#"echo "$(echo "a") {{ inputs.x }}""#, "quotes afresh"),
+        (r#"echo "$(true)" {{ inputs.x }}"#, "quotes afresh"),
+        ("echo `{{ inputs.x }}`", "quotes afresh"),
+        ("echo \"`echo \"{{ inputs.x }}\"`\"", "quotes afresh"),
+        ("echo \"`echo \\`echo {{ inputs.x }}\\``\"", "quotes afresh"),
+        ("echo `true` {{ inputs.x }}", "quotes afresh"),
+        ("echo $$(( {{ inputs.x }} ))", "quotes afresh"),
+        (r#"echo "$(( {{ inputs.x }} ))""#, "quotes afresh"),
+        ("(( {{ inputs.x }} ))", "quotes afresh"),
+        ("(({{ inputs.x }}))", "quotes afresh"),
+        ("echo $$[ {{ inputs.x }} ]", "quotes afresh"),
+        ("echo $${X:-{{ inputs.x }}}", "quotes afresh"),
+        (r#"echo "${X:-{{ inputs.x }}}""#, "quotes afresh"),
+        (r#"echo "${X:-"{{ inputs.x }}"}""#, "quotes afresh"),
+        (r#"echo ${X} {{ inputs.x }}"#, "quotes afresh"),
+        (r#"echo $'\'' {{ inputs.x }}"#, "quotes afresh"),
+        (r#"echo $"a" {{ inputs.x }}"#, "quotes afresh"),
+        ("# don't\necho '{{ inputs.x }}'", "# comment"),
+        ("# don't\necho {{ inputs.x }}", "# comment"),
+        ("# say \"hi\necho \"{{ inputs.x }}\"", "# comment"),
+        ("true # it's\necho '{{ inputs.x }}'", "# comment"),
+        ("true;# it's\necho {{ inputs.x }}", "# comment"),
+        ("echo # {{ inputs.x }}", "# comment"),
+        ("echo a \\\n#x'\necho '\n{{ inputs.x }}\necho '", "backslash-newline"),
+        ("echo $$\\\n(echo {{ inputs.x }})", "backslash-newline"),
+        ("echo \"a \\\n\" {{ inputs.x }}", "backslash-newline"),
+        ("echo a \\\n {{ inputs.x }}", "backslash-newline"),
+    ]
+    for form in accepted_forms() {
+        tests.push((form.clone(), ""))
+    }
+    for tt in tests {
+        let t = parse(tt.0)?
+        let checked = try t.check_shell()
+        let text = match checked {
+            .Ok(_) => "",
+            .Err(e) => e.text(),
+        }
+        if tt.1.is_empty() {
+            std.test.assert_msg(text == "", "${tt.0}: $text")
+        } else {
+            std.test.assert_msg(!text.is_empty() && text.contains(tt.1), "${tt.0}: error $text, want ${tt.1}")
+        }
+    }
+}
+
+/// Whether a program of the name is in a folder of PATH, as Go's
+/// exec.LookPath finds one.
+priv fn on_path(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = std.sys.Env.var("PATH") else { return false }
+    for dir in path.split(":") {
+        let d = if dir.is_empty() { "." } else { dir.clone() }
+        if std.sys.Fs.exists(std.path.join(d, name)) ?? false {
+            return true
+        }
+    }
+    false
+}
+
+test "accepted forms never run a value" {
+    provide { std.sys.Host } {
+        let shells: Vec<str> = ["sh"]
+        if on_path("bash") {
+            shells.push("bash")
+        }
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let evil = "$$(touch $dir/pwn)'\"; touch $dir/pwn2"
+        let vs: Vec<Value> = [s(evil), strs([evil.clone(), "-l", evil.clone()])]
+        for form in accepted_forms() {
+            let t = parse(form)?
+            for v in vs {
+                let rendered = try t.shell(one("inputs.x", v.clone()))
+                let .Ok(line) = rendered else {
+                    std.test.assert_msg(v is .List(_), "$form: ${err_text(rendered)}")
+                    continue
+                }
+                for sh in shells {
+                    let _ = run_sh(sh, line, dir)
+                    let files: Vec<str> = ["pwn", "pwn2"]
+                    for f in files {
+                        let path = std.path.join(dir, f)
+                        if std.sys.Fs.exists(path) ?? false {
+                            std.test.fail_msg("$sh ran $form as $line and it created $f")
+                            let _ = try std.sys.Fs.remove(path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

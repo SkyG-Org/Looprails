@@ -1,0 +1,299 @@
+namespace looprail.run.logs
+
+/// The most matches search counts.
+pub const COUNT_CAP: i64 = 10_000
+
+/// The start of the error search fails with when a query names a cursor that
+/// is no record's ID, or more than one cursor: Go's ErrCursor.
+pub const ERR_CURSOR: str = "logs: bad cursor"
+
+/// Picks the values in values, or with not every value but those. No values
+/// picks every value.
+pub struct OneOf {
+    /// The values picked, or left out with not.
+    pub values: Vec<str> = []
+    /// Whether values are the ones left out.
+    pub not: bool = false
+}
+
+/// The values one of picks.
+pub fn one_of(values: Vec<str>) -> OneOf {
+    OneOf { values: values.clone() }
+}
+
+/// Whether o picks v.
+fn OneOf.has(o: OneOf, v: str) -> bool {
+    o.values.is_empty() || o.values.contains(v) != o.not
+}
+
+/// Picks records. An empty field matches every record.
+pub struct Filter {
+    /// Found in the record's text, whatever its case.
+    pub text: str = ""
+    /// The record's step, or a step it lies within, as checks within
+    /// checks[1]/probe. A step with its loops, as checks@2[1]/probe, picks
+    /// by the record's loop_path, so only that loop's records.
+    pub step: str = ""
+    /// The record's item.
+    pub item: Option<i64> = .None
+    /// The record's loop.
+    pub r#loop: Option<i64> = .None
+    /// The record's source.
+    pub source: OneOf = OneOf {}
+    /// The record's kind.
+    pub kind: OneOf = OneOf {}
+}
+
+/// Whether the step name lies within step, or is it.
+priv fn within(name: str, step: str) -> bool {
+    name != "" && (name == step || name.starts_with("$step/") || name.starts_with("$step["))
+}
+
+/// Whether the filter picks r.
+pub fn Filter.matches(f: Filter, r: Record) -> bool {
+    if !f.source.has(r.source) || !f.kind.has(r.kind) {
+        return false
+    }
+    if f.r#loop is .Some(l) {
+        if r.r#loop != l {
+            return false
+        }
+    }
+    if f.item is .Some(i) {
+        if r.item != .Some(i) {
+            return false
+        }
+    }
+    if f.step != "" && !within(r.step, f.step) && !within(r.loop_path, f.step) {
+        return false
+    }
+    f.text == "" || std.text.lower(r.text).contains(std.text.lower(f.text))
+}
+
+/// What search reads.
+pub struct Query {
+    /// The records it picks.
+    pub filter: Filter = Filter {}
+    /// At most one of before, after and around is the ID of a record: the
+    /// page is the matches older than it, the matches just newer than it, or
+    /// the matches around it, the record among them when it matches. With
+    /// none the page is the newest matches.
+    pub before: str = ""
+    /// The ID the page is just newer than.
+    pub after: str = ""
+    /// The ID the page is around.
+    pub around: str = ""
+    /// The most records a page holds, every match for 0.
+    pub limit: i64 = 0
+    /// Asks for the count of every match in the run folder.
+    pub count: bool = false
+}
+
+/// One page of search. Its records are newest first. before is the ID of
+/// its oldest record when a match is older, and after the ID of its newest
+/// when a match is newer, "" otherwise. With Query.count, count is how many
+/// records match in the run folder, at most the cap, and capped says more
+/// do.
+pub struct Page {
+    /// The records, newest first.
+    pub records: Vec<Record> = []
+    /// The ID of the oldest record when a match is older.
+    pub before: str = ""
+    /// The ID of the newest record when a match is newer.
+    pub after: str = ""
+    /// How many records match.
+    pub count: i64 = 0
+    /// Whether more match than the cap.
+    pub capped: bool = false
+}
+
+/// Where a page lies.
+@derive(Copy, std.Eq)
+priv enum Seek {
+    Newest,
+    Before,
+    After,
+    Around,
+}
+
+/// Fails with the error search would give for q's cursors.
+pub fn Query.check(q: Query) fails { Error } {
+    let _ = q.seek()?
+}
+
+/// Where q's page lies and the key of its cursor, or the cursor's error.
+priv fn Query.seek(q: Query) -> (Seek, Key) fails { Error } {
+    let mode: Seek = .Newest
+    let name = ""
+    let id = ""
+    let given: u64 = 0
+    if q.before != "" {
+        mode = .Before
+        name = "before"
+        id = q.before.clone()
+        given += 1
+    }
+    if q.after != "" {
+        if given == 0 {
+            mode = .After
+            name = "after"
+            id = q.after.clone()
+        }
+        given += 1
+    }
+    if q.around != "" {
+        if given == 0 {
+            mode = .Around
+            name = "around"
+            id = q.around.clone()
+        }
+        given += 1
+    }
+    if given > 1 {
+        fail .Cursor { text: "$ERR_CURSOR: give only one of before, after and around" }
+    }
+    if id == "" {
+        return (.Newest, Key { at: 0, seq: 0, step: "" })
+    }
+    let .Some(k) = decode_id(id) else { fail .Cursor { text: "$ERR_CURSOR: $name is not a record id" } }
+    (mode, k)
+}
+
+/// Whether the page is full with older records in it.
+priv fn full(mode: Seek, older: i64, limit: i64) -> bool {
+    if mode == .After { older > 0 } else { older > limit }
+}
+
+/// A page of the records of the run folder dir that q's filter matches, as
+/// q asks for. Every way of asking reads the records in one order, so pages
+/// from before and after walk the matches with no gap and no repeat. It
+/// reads as tail does.
+pub fn search(dir: str, q: Query, o: ReadOptions) -> Page needs { std.sys.Fs } fails { Error } {
+    let (mode, from) = q.seek()?
+    let m = newest(dir, o)?
+    let limit = if q.limit <= 0 { std.i64.MAX - 1 } else { q.limit }
+    let page = Page {}
+    let newer: Vec<Record> = []
+    let older: Vec<Record> = []
+    let newer_seen: i64 = 0
+    let counting = q.count
+    loop {
+        let .Some(e) = m.next()? else { break }
+        if !q.filter.matches(e.rec) {
+            continue
+        }
+        if counting && page.count == o.count_cap {
+            page.capped = true
+            counting = false
+        } else if counting {
+            page.count += 1
+        }
+        if is_newer(mode, e.key(), from) {
+            newer_seen += 1
+            if mode == .After || mode == .Around {
+                newer.push(e.rec.clone())
+                if newer.len().to_i64() > limit + 1 {
+                    newer = newer.slice(1, newer.len())
+                }
+            }
+        } else if !full(mode, older.len().to_i64(), limit) {
+            older.push(e.rec.clone())
+        }
+        if full(mode, older.len().to_i64(), limit) && !counting {
+            break
+        }
+    }
+    let n_newer = newer.len().to_i64()
+    let n_older = older.len().to_i64()
+    let (n_new, n_old): (i64, i64) = match mode {
+        .Newest | .Before => (0, std.num.min(n_older, limit)),
+        .After => (std.num.min(n_newer, limit), 0),
+        .Around => {
+            let nn = std.num.min(n_newer, std.num.max(limit / 2, limit - n_older))
+            (nn, std.num.min(n_older, limit - nn))
+        },
+    }
+    let records = newer.slice((n_newer - n_new).to_u64(), newer.len())
+    for r in move older.slice(0, n_old.to_u64()) {
+        records.push(r)
+    }
+    if records.len() > 0 {
+        if newer_seen > n_new {
+            page.after = id(records[0])
+        }
+        if n_older > n_old {
+            page.before = id(records[records.len() - 1])
+        }
+    }
+    page.records = records
+    page
+}
+
+/// Whether k lies on the newer side of the cursor from. Before leaves its
+/// record on the newer side, after and around on the older.
+priv fn is_newer(mode: Seek, k: Key, from: Key) -> bool {
+    match mode {
+        .Before => k.compare(from) != .Less,
+        .After | .Around => k.compare(from) == .Greater,
+        .Newest => false,
+    }
+}
+
+/// What orders the records of a run and what an ID holds: the time, the seq
+/// and the step, prefixed. A run folder's records rise in it, as its time
+/// never falls and its seq rises.
+struct Key {
+    at: i64
+    seq: u64
+    step: str
+}
+
+/// How k compares with o: by time, then seq, then step.
+fn Key.compare(k: Key, o: Key) -> std.Ordering {
+    if k.at != o.at {
+        return k.at.cmp(o.at)
+    }
+    if k.seq != o.seq {
+        return k.seq.cmp(o.seq)
+    }
+    k.step.cmp(o.step)
+}
+
+/// The JSON an ID holds: Go's key, its time as RFC3339Nano in UTC. A time
+/// missing or null is Go's zero time, as Go's decoder leaves it; "" is no
+/// time, which Go's refuses.
+@derive(std.Json)
+priv struct KeyJson {
+    at: Option<str> = .None
+    seq: u64 = 0
+    step: str = ""
+}
+
+/// The text of an instant as Go's RFC3339Nano writes it in UTC.
+priv fn at_text(ns: i64) -> str {
+    if ns == std.i64.MIN { ZERO_TIME } else { std.time.format_rfc3339(std.time.Timestamp { ns }) }
+}
+
+/// Names r, a record as a reader gives it, with its step prefixed. A record
+/// has the same ID whichever reader or observer hands it over, and no two
+/// records of a run share one: the loops of a looprail step each have their
+/// own run folder, whose seq starts again, but at a later time.
+pub fn id(r: Record) -> str {
+    let at = at_ns(r.at) ?? std.i64.MIN
+    let text = std.json.encode(KeyJson { at: .Some(at_text(at)), seq: r.seq, step: r.step.clone() })
+    std.enc.base64_str(std.bytes.of_str(text).view_of(), .UrlNoPad)
+}
+
+/// The key an ID holds, or None for text that is no ID.
+priv fn decode_id(s: str) -> Option<Key> {
+    let got = try std.enc.base64_decode_vec(std.bytes.of_str(s).view_of(), .UrlNoPad)
+    let .Ok(raw) = got else { return .None }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    let parsed: Result<KeyJson, std.json.Bad> = try std.json.decode<KeyJson>(text)
+    let .Ok(k) = parsed else { return .None }
+    let at = match k.at {
+        .Some(t) => at_ns(t)?,
+        .None => std.i64.MIN,
+    }
+    .Some(Key { at, seq: k.seq, step: k.step })
+}

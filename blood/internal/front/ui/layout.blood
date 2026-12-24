@@ -1,0 +1,307 @@
+namespace looprail.front.ui
+
+/// The narrowest column text wraps beside a label in. Narrower, the text
+/// goes on the lines under the label.
+priv const MIN_COLUMN: i64 = 20
+
+/// How many columns a terminal gives s, without its escape sequences, as
+/// std.text.str_width counts them: two for a wide character, such as a CJK
+/// one or an emoji, and none for a combining mark.
+pub fn width(s: str) -> i64 {
+    std.text.str_width(strip(s)).to_i64()
+}
+
+/// The end of the escape or control sequence at the byte i of s, as the
+/// vendored ansi package scans it, or i when none starts there.
+priv fn escape_end(s: str, i: u64) -> u64 {
+    let b: [u8] = s
+    ansi.sequence_end(b, i)
+}
+
+/// s without its escape and control sequences, as ansi.strip_into strips
+/// them.
+fn strip(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.new()
+    let pending: ansi.Pending = .None
+    ansi.strip_into(b, mut pending, .All, mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// s shortened to cols columns, counted as width counts them, ending it
+/// with an ellipsis. It never splits a grapheme cluster, and closes the
+/// escape sequences it keeps with a reset. It is ours: ui.tokens.fit cuts
+/// text with no escapes in it, and always with "…".
+pub fn Out.cut(o: Out, s: str, cols: i64) -> str {
+    if width(s) <= cols {
+        return s.clone()
+    }
+    let ellipsis = if o.color { "…" } else { "..." }
+    let keep = std.num.max(cols - width(ellipsis), 0)
+    let out: str = ""
+    let styled = false
+    let at: u64 = 0
+    let n: i64 = 0
+    while at < s.len() {
+        let end = escape_end(s, at)
+        if end > at {
+            out.push(s[at..end])
+            styled = true
+            at = end
+            continue
+        }
+        let c = std.text.cluster_at(s, at)
+        let cw = c.width.to_i64()
+        if n + cw > keep {
+            break
+        }
+        out.push(s[at..c.end])
+        n += cw
+        at = c.end
+    }
+    if styled {
+        out.push(reset())
+    }
+    if cols < width(ellipsis) {
+        return out
+    }
+    out.push(ellipsis)
+    out
+}
+
+/// text broken into lines of at most cols columns, only at spaces, so no
+/// word is split. A word wider than cols gets a line of its own. A newline
+/// in text starts a new line.
+pub fn wrap(text: str, cols: i64) -> Vec<str> {
+    let lines: Vec<str> = []
+    for para in std.text.split(text, "\n") {
+        if width(para) <= cols {
+            lines.push(para.clone())
+            continue
+        }
+        let ws: Vec<Word> = []
+        for f in looprail.gostd.fields(para) {
+            let w = width(f)
+            ws.push(Word { segs: [Seg { text: f.clone(), cmd: false }], width: w })
+        }
+        for l in fill(ws, cols) {
+            lines.push(render_plain(l))
+        }
+    }
+    lines
+}
+
+/// A piece of a word, a command or not.
+priv struct Seg {
+    text: str
+    cmd: bool
+}
+
+/// A word: its pieces and the columns they take.
+priv struct Word {
+    segs: Vec<Seg>
+    width: i64
+}
+
+/// How a run of a line's pieces is drawn.
+@derive(Copy, std.Eq)
+enum Draw {
+    Plain,
+    Faint,
+    Command,
+    Bold,
+}
+
+/// s drawn as d says.
+fn Out.draw(o: Out, d: Draw, s: str) -> str {
+    match d {
+        .Plain => s.clone(),
+        .Faint => o.faint(s),
+        .Command => o.command(s),
+        .Bold => o.bold(s),
+    }
+}
+
+/// How hang breaks a text into lines of a width.
+@derive(Copy, std.Eq)
+enum Lay {
+    /// As wrap breaks it.
+    Wrap,
+    /// One line, drawn as a command, never broken.
+    Whole,
+    /// As prose breaks it, its plain words as they are.
+    PlainProse,
+    /// As prose breaks it, its plain words faint.
+    FaintProse,
+}
+
+/// text broken into lines of cols columns as lay says.
+priv fn Out.lay(o: Out, lay: Lay, text: str, cols: i64) -> Vec<str> {
+    match lay {
+        .Wrap => wrap(text, cols),
+        .Whole => [o.command(text)],
+        .PlainProse => o.prose(text, cols, .Plain),
+        .FaintProse => o.prose(text, cols, .Faint),
+    }
+}
+
+/// The words broken into lines of at most cols columns.
+priv fn fill(move ws: Vec<Word>, cols: i64) -> Vec<Vec<Word>> {
+    let lines: Vec<Vec<Word>> = []
+    let line: Vec<Word> = []
+    let n: i64 = 0
+    for w in move ws {
+        if n > 0 && n + 1 + w.width > cols {
+            lines.push(std.mem.take(mut line))
+            n = 0
+        }
+        if n > 0 {
+            n += 1
+        }
+        n += w.width
+        line.push(w)
+    }
+    lines.push(line)
+    lines
+}
+
+/// A line's words joined with spaces, as they are.
+priv fn render_plain(line: Vec<Word>) -> str {
+    let o = Out {}
+    o.render(line, .Plain, .Plain)
+}
+
+/// A line's words joined with spaces, each run of plain pieces drawn with
+/// base and each run of commands with cmd.
+priv fn Out.render(o: Out, line: Vec<Word>, base: Draw, cmd: Draw) -> str {
+    let out: str = ""
+    let run: str = ""
+    let in_cmd = false
+    let i: u64 = 0
+    for w in line {
+        let j: u64 = 0
+        for s in w.segs {
+            if i > 0 && j == 0 {
+                if run != "" && s.cmd == in_cmd {
+                    run.push(" ")
+                } else {
+                    out.push(o.draw(if in_cmd { cmd } else { base }, run))
+                    run = ""
+                    out.push(" ")
+                }
+            }
+            if s.cmd != in_cmd {
+                out.push(o.draw(if in_cmd { cmd } else { base }, run))
+                run = ""
+                in_cmd = s.cmd
+            }
+            run.push(s.text)
+            j += 1
+        }
+        i += 1
+    }
+    out.push(o.draw(if in_cmd { cmd } else { base }, run))
+    out
+}
+
+/// text broken into lines of at most cols columns, its plain words drawn
+/// with base and each span in backticks as one command word.
+fn Out.prose(o: Out, text: str, cols: i64, base: Draw) -> Vec<str> {
+    let lines: Vec<str> = []
+    for para in std.text.split(text, "\n") {
+        for l in fill(words(para), cols) {
+            lines.push(o.render(l, base, .Command))
+        }
+    }
+    lines
+}
+
+/// text split at spaces, each span in backticks kept whole as a command. An
+/// unmatched backtick is text.
+priv fn words(text: str) -> Vec<Word> {
+    let parts = std.text.split(text, "`")
+    if parts.len() % 2 == 0 {
+        let last = parts.len() - 1
+        let joined = parts[last - 1].clone()
+        joined.push("`")
+        joined.push(parts[last])
+        parts.truncate(last - 1)
+        parts.push(joined)
+    }
+    let ws: Vec<Word> = []
+    let open = false
+    let i: u64 = 0
+    for p in parts {
+        if i % 2 == 1 {
+            add(mut ws, mut open, p, true)
+        } else {
+            let j: u64 = 0
+            for f in std.text.split(p, " ") {
+                if j > 0 {
+                    open = false
+                }
+                add(mut ws, mut open, f, false)
+                j += 1
+            }
+        }
+        i += 1
+    }
+    ws
+}
+
+/// Adds s to the open word of ws, or to a new one when none is open.
+priv fn add(mut ws: Vec<Word>, mut open: bool, s: str, cmd: bool) {
+    if s == "" {
+        return
+    }
+    if !open {
+        ws.push(Word { segs: [], width: 0 })
+        open = true
+    }
+    let last = ws.len() - 1
+    ws[last].segs.push(Seg { text: s.clone(), cmd })
+    ws[last].width += width(s)
+}
+
+/// label, col columns wide, and the lines lay breaks text into beside it,
+/// those after the first indented to col. Beside a column narrower than
+/// MIN_COLUMN, they go under the label, indented four spaces past indent,
+/// as they do when a word is too wide to go beside it.
+fn Out.hang(o: Out, label: str, col: i64, indent: i64, text: str, lay: Lay) -> Vec<str> {
+    if text == "" {
+        return [trim_right_spaces(label)]
+    }
+    let lines = o.lay(lay, text, o.width - col)
+    if o.width - col < MIN_COLUMN || widest(lines) > o.width - col {
+        let under: Vec<str> = [trim_right_spaces(label)]
+        let pad = pad(indent + 4)
+        for l in o.lay(lay, text, o.width - indent - 4) {
+            under.push("$pad$l")
+        }
+        return under
+    }
+    let out: Vec<str> = []
+    let pad = pad(col)
+    let first = true
+    for l in lines {
+        out.push(if first { "$label$l" } else { "$pad$l" })
+        first = false
+    }
+    out
+}
+
+/// The columns the widest of lines takes.
+priv fn widest(lines: [str]) -> i64 {
+    let n: i64 = 0
+    for l in lines {
+        n = std.num.max(n, width(l))
+    }
+    n
+}
+
+/// s padded with spaces to cols columns.
+fn pad_to(s: str, cols: i64) -> str {
+    let out = s.clone()
+    out.push(pad(cols - width(s)))
+    out
+}

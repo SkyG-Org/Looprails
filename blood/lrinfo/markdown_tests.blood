@@ -1,0 +1,405 @@
+namespace looprail.lrinfo
+
+// Go's markdown_test.go, through md(), which is looprail.mdx's renderer.
+
+/// One input and what it renders.
+priv struct Case {
+    input: str
+    want: str
+}
+
+priv fn case(input: str, want: str) -> Case {
+    Case { input: input.clone(), want: want.clone() }
+}
+
+/// How many times needle is in s.
+fn count_in(s: str, needle: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while (try s.find_from(needle, at)) is .Ok(found) {
+        n += 1
+        at = found + 1
+    }
+    n
+}
+
+test "an SVG image is drawn in the page" {
+    let o = md()
+    o.pictures.insert("flow.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")
+    let figure = "<figure class=\"diagram\"><svg aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg><figcaption>A &amp; B</figcaption></figure>"
+    let got = o.html("Before.\n\n<img src=\"../assets/diagrams/flow.svg\" alt=\"A &amp; B\">\n\nAfter.").html
+    std.test.assert_eq("picture", got, "<p>Before.</p>\n${figure}\n<p>After.</p>\n")
+    std.test.assert_eq("an unknown picture", o.html("<img src=\"other.svg\" alt=\"x\">").html, "")
+    std.test.assert_eq("a picture that is not SVG", o.html("<img src=\"logo.jpg\" alt=\"x\">").html, "")
+}
+
+test "a code block names its language" {
+    let got = md().html("```toml\na = \"<b>\"\n```\n\n```\nplain\n```\n\n    indented").html
+    for want in [
+        "<figure class=\"code\" aria-label=\"TOML code\"><pre><code class=\"language-toml\">a = &#34;&lt;b&gt;&#34;</code></pre></figure>",
+        "<pre><code>plain</code></pre>",
+        "<pre><code>indented</code></pre>",
+    ] {
+        std.test.assert_msg(got.contains(want), "no ${looprail.gostd.quote(want)} in ${looprail.gostd.quote(got)}")
+    }
+}
+
+test "code_close ends what code_open starts" {
+    for lang in ["", "toml", "json", "rust"] {
+        let block = "${code_open(lang)}x${code_close(lang)}"
+        for tag in ["figure", "pre", "code"] {
+            std.test.assert_msg(count_in(block, "<${tag}") == count_in(block, "</${tag}>"), "${lang} opens and closes <${tag}> unevenly: ${block}")
+        }
+        if !lang.is_empty() {
+            assert count_in(block, "<figure") == 1
+        }
+        assert !block.contains("role=")
+    }
+}
+
+test "a link may hold code" {
+    let o = md()
+    o.files.insert("glossary.md", looprail.mdx.File { home: "glossary", prefix: "glossary-" })
+    let got = o.inline("see [`needs` and more](glossary.md#needs), `[a](b)` and [plain](#x)")
+    std.test.assert_eq("inline", got, r##"see <a href="#glossary-needs"><code>needs</code> and more</a>, <code>[a](b)</code> and <a href="#x">plain</a>"##)
+    std.test.assert_eq("a dead link with code", o.inline("[`tidy`](examples/tidy.toml)"), "<code>tidy</code>")
+}
+
+test "only links the page can follow are kept" {
+    let o = md()
+    o.prefix = "p-"
+    o.files.insert("README.md", looprail.mdx.File { home: "summary", prefix: "" })
+    o.files.insert("LRPS/README.md", looprail.mdx.File { home: "format", prefix: "format-" })
+    let cases = [
+        case("[a](#here)", r##"<a href="#p-here">a</a>"##),
+        case("[a](../README.md)", r##"<a href="#summary">a</a>"##),
+        case("[a](docs/LRPS/README.md#steps)", r##"<a href="#format-steps">a</a>"##),
+        case("[a](https://example.com/x)", r#"<a href="https://example.com/x">a</a>"#),
+        case("[a](mailto:x@example.com)", r#"<a href="mailto:x@example.com">a</a>"#),
+        case("[a](other.md)", "a"),
+        case("[a](javascript:alert(1))", "a"),
+        case("see https://example.com/y here", r#"see <a href="https://example.com/y">https://example.com/y</a> here"#),
+        case("<ftp://example.com/z>", "ftp://example.com/z"),
+        case("![a picture](../assets/logo.jpg)", "a picture"),
+    ]
+    for c in cases {
+        std.test.assert_eq(c.input, o.inline(c.input), c.want)
+    }
+}
+
+test "relative keeps a path but no other scheme" {
+    let o = md()
+    o.relative = true
+    let cases = [
+        case("[a](../guide/#steps)", r##"<a href="../guide/#steps">a</a>"##),
+        case("[a](install.sh)", r#"<a href="install.sh">a</a>"#),
+        case("[a](#here)", r##"<a href="#here">a</a>"##),
+        case("[a](https://example.com/x)", r#"<a href="https://example.com/x">a</a>"#),
+        case("[a](javascript:alert(1))", "a"),
+        case("[a](//example.com/x)", "a"),
+        case("[a](data:text/html,x)", "a"),
+    ]
+    for c in cases {
+        std.test.assert_eq(c.input, o.inline(c.input), c.want)
+    }
+}
+
+test "headings have slug ids and demote" {
+    let o = md()
+    o.prefix = "g-"
+    o.demote = 1
+    let p = o.html("## The `run` command\n\ntext\n\n#### Deep\n\n##### Deeper\n\n### Fourth")
+    for want in [
+        r#"<h3 id="g-the-run-command">The <code>run</code> command</h3>"#,
+        r#"<h5 id="g-deep">Deep</h5>"#,
+        r#"<h6 id="g-deeper">Deeper</h6>"#,
+        r#"<h4 id="g-fourth">Fourth</h4>"#,
+    ] {
+        std.test.assert_msg(p.html.contains(want), "no ${looprail.gostd.quote(want)} in ${looprail.gostd.quote(p.html)}")
+    }
+    assert p.nav == [looprail.mdx.Nav { id: "g-the-run-command", label: "The run command" }]
+}
+
+test "sections split at top headings outside code" {
+    let o = md()
+    o.prefix = "x-"
+    let s = o.sections("Intro.\n\n## One **bold**\n\n```\n## not a heading\n```\n\n- ## nor this\n\n## Two\n\n### Sub\n")
+    std.test.assert_eq("intro", s.intro, "<p>Intro.</p>\n")
+    assert s.blocks.len() == 2
+    assert s.blocks[0].id == "x-one-bold" && s.blocks[0].title == "One bold" && s.blocks[1].id == "x-two"
+    std.test.assert_msg(s.blocks[0].html.contains("<pre><code>## not a heading</code></pre>") && s.blocks[0].html.contains("<li>"), "first block ${looprail.gostd.quote(s.blocks[0].html)}")
+    assert s.blocks[1].sub.len() == 1 && s.blocks[1].sub[0].id == "x-sub"
+}
+
+test "raw HTML is drawn only where the page knows it" {
+    let o = md()
+    o.prefix = "p-"
+    o.slots.insert("tools", "<div class=\"tools\"></div>")
+    let got = o.html("<!-- a comment\nover lines -->\n\n<a id=\"example-one\"></a>**One.** Run `x` <file> <b>bold</b><!-- inline -->\n\n${slot("tools")}\n\n<script>alert(1)</script>\n\n<details><summary>x</summary></details>\n").html
+    for want in [
+        r#"<p><a id="p-example-one"></a><strong>One.</strong> Run <code>x</code> &lt;file&gt; &lt;b&gt;bold&lt;/b&gt;</p>"#,
+        r#"<div class="tools"></div>"#,
+    ] {
+        std.test.assert_msg(got.contains(want), "no ${looprail.gostd.quote(want)} in ${looprail.gostd.quote(got)}")
+    }
+    for unwanted in ["comment", "inline", "<script", "alert", "<details", "<summary"] {
+        std.test.assert_msg(!got.contains(unwanted), "${unwanted} is in ${looprail.gostd.quote(got)}")
+    }
+}
+
+/// Sets the switch named name of o to on: breaks, new_tab or show_html, as
+/// Go's table sets a field through a func.
+priv fn set_switch(mut o: looprail.mdx.Options, name: str, on: bool) {
+    if name == "breaks" {
+        o.breaks = on
+    } else if name == "new_tab" {
+        o.new_tab = on
+    } else {
+        o.show_html = on
+    }
+}
+
+/// One switch of Go's table: what in draws with only it on, and with every
+/// switch on but it.
+priv struct Switch {
+    name: str
+    input: str
+    on: str
+    off: str
+}
+
+// breaks, new_tab and show_html each change what is drawn on their own: on,
+// the page draws what the switch says; off, it draws what it would without
+// it, whatever the others are.
+test "each switch works on its own" {
+    let cases = [
+        Switch { name: "breaks", input: "one\ntwo", on: "<p>one<br>\ntwo</p>\n", off: "<p>one\ntwo</p>\n" },
+        Switch {
+            name: "new_tab",
+            input: "[x](https://example.com)",
+            on: "<p><a href=\"https://example.com\" rel=\"noopener noreferrer\" target=\"_blank\">x</a></p>\n",
+            off: "<p><a href=\"https://example.com\">x</a></p>\n",
+        },
+        Switch {
+            name: "show_html",
+            input: "<div onclick=\"x()\">\n<script>alert(1)</script>\n</div>",
+            on: "<p>&lt;div onclick=&#34;x()&#34;&gt;<br>\n&lt;script&gt;alert(1)&lt;/script&gt;<br>\n&lt;/div&gt;</p>\n",
+            off: "",
+        },
+    ]
+    for c in cases {
+        let on = md()
+        set_switch(mut on, c.name, true)
+        std.test.assert_eq("${c.name} on", on.html(c.input).html, c.on)
+        let off = md()
+        off.breaks = true
+        off.new_tab = true
+        off.show_html = true
+        set_switch(mut off, c.name, false)
+        std.test.assert_eq("${c.name} off", off.html(c.input).html, c.off)
+    }
+}
+
+test "a table is wrapped" {
+    let got = md().html("| A | B |\n| --- | --- |\n| `x` | a \\| b |\n").html
+    std.test.assert_eq("table", got, "<div class=\"tablewrap\"><table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>x</code></td>\n<td>a | b</td>\n</tr>\n</tbody>\n</table></div>\n")
+}
+
+test "CommonMark and GFM syntax" {
+    let got = md().html("Some *italic*, _also_, **bold** and ~~gone~~ text, a snake_case_name and 2 * 3.\n\n> A quote\n> over two lines.\n\n---\n\n- outer\n  - inner\n  - inner two\n- outer two\n\n1. first\n2. second\n\n- [ ] to do\n- [x] done\n").html
+    for want in [
+        "<em>italic</em>", "<em>also</em>", "<strong>bold</strong>", "<del>gone</del>",
+        "a snake_case_name and 2 * 3.",
+        "<blockquote>\n<p>A quote\nover two lines.</p>\n</blockquote>",
+        "<hr>",
+        "<ul>\n<li>outer\n<ul>\n<li>inner</li>\n<li>inner two</li>\n</ul>\n</li>\n<li>outer two</li>\n</ul>",
+        "<ol>\n<li>first</li>\n<li>second</li>\n</ol>",
+        r#"<li><input disabled="" type="checkbox"> to do</li>"#,
+        r#"<li><input checked="" disabled="" type="checkbox"> done</li>"#,
+    ] {
+        std.test.assert_msg(got.contains(want), "no ${looprail.gostd.quote(want)} in ${looprail.gostd.quote(got)}")
+    }
+}
+
+test "inline has no blocks" {
+    let cases = [
+        case("Starts a **run**.", "Starts a <strong>run</strong>."),
+        case("# not a heading", "# not a heading"),
+        case("- not a list", "- not a list"),
+        case("one\n\ntwo", "one\ntwo"),
+        case("`a` *b* ~~c~~ <x>", "<code>a</code> <em>b</em> <del>c</del> &lt;x&gt;"),
+        case("| not | a | table |\n|-", "| not | a | table |\n|-"),
+    ]
+    for c in cases {
+        std.test.assert_eq(c.input, md().inline(c.input), c.want)
+    }
+}
+
+/// Each value of attr="…" in html, in order, as Go's regexp
+/// ` attr="([^"]+)"` finds it with space for the blank before it when
+/// blank is set.
+fn attr_values(html: str, attr: str, blank: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let pat = "${attr}=\""
+    let at: u64 = 0
+    while (try html.find_from(pat, at)) is .Ok(found) {
+        at = found + 1
+        if blank && (found == 0 || !is_blank(html.byte(found - 1))) {
+            continue
+        }
+        let from = found + pat.len()
+        let end = (try html.find_from("\"", from)).ok() ?? html.len()
+        if end == html.len() || end == from {
+            continue
+        }
+        out.push(html[from..end].clone())
+    }
+    out
+}
+
+/// Whether b is one of the five ASCII blanks Go's \s reads.
+priv fn is_blank(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0C
+}
+
+/// The ids of html, as Go's idsOf reads them.
+fn ids_of(html: str) -> Set<str> {
+    let ids: Set<str> = Set.new()
+    for id in attr_values(html, "id", true) {
+        let _ = ids.insert(id.clone())
+    }
+    ids
+}
+
+/// The text of each heading of text outside a code fence, as written, as
+/// Go's headingsOf reads it: `^#{1,6} +(.+?)[ \t]*$`.
+fn headings_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let fence = ""
+    for line in text.split("\n") {
+        let k: u64 = 0
+        while k < line.len() && line.byte(k) == ' ' { k += 1 }
+        let trimmed: view str = line[k..]
+        if !fence.is_empty() {
+            if trimmed.starts_with(fence) { fence = "" }
+            continue
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = line[k..k + 3].clone()
+            continue
+        }
+        let hashes: u64 = 0
+        while hashes < line.len() && line.byte(hashes) == '#' { hashes += 1 }
+        if hashes < 1 || hashes > 6 || hashes >= line.len() || line.byte(hashes) != ' ' { continue }
+        let from = hashes
+        while from < line.len() && line.byte(from) == ' ' { from += 1 }
+        let to = line.len()
+        while to > from && (line.byte(to - 1) == ' ' || line.byte(to - 1) == '\t') { to -= 1 }
+        if to > from {
+            out.push(line[from..to].clone())
+        }
+    }
+    out
+}
+
+/// What is wrong with name's headings: each whose slug is no id of have,
+/// so a link written with the slug reaches every heading.
+fn heading_ids(name: str, text: str, have: Set<str>, mut wrong: Vec<str>) {
+    let headings = headings_of(text)
+    if headings.is_empty() {
+        wrong.push("$name has no heading")
+    }
+    for h in headings {
+        let id = slug(h)
+        if !have.contains(id) {
+            wrong.push("$name has the heading ${looprail.gostd.quote(h)}, and no id ${looprail.gostd.quote(id)}")
+        }
+    }
+}
+
+/// Whether a page keeps a link to href with no rule of its own: Go's
+/// safeHref, an in-page anchor or an absolute web or mail link.
+fn safe_href(href: str) -> bool {
+    let h = std.text.lower(href)
+    h.starts_with("http://") || h.starts_with("https://") || h.starts_with("mailto:") || h.starts_with("#")
+}
+
+/// Go's path.Join(path.Dir(from), file), for the clean paths the spec's
+/// pages link with, or from itself for no file.
+fn joined(from: str, file: str) -> str {
+    if file.is_empty() {
+        return from.clone()
+    }
+    let dir = looprail.gostd.dir_of(from)
+    std.path.normalize(if dir == "." { file.clone() } else { "$dir/$file" })
+}
+
+// The spec writes its links with the slug MD names each heading with, so
+// every heading of every page, LRP and migration guide, and of the document
+// of them all, has the id slug makes of it as written, and every link goes
+// to an id the rendered page has, whatever its heading holds. The pages are
+// built once, in a Spec.
+@timeout(secs: 900)
+test "every spec link goes to an id the rendered page has" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let w = looprail.scriptworker.new(worker_options(worker_binary()?))
+        defer looprail.scriptworker.close(move w)
+        provide { looprail.scriptworker.ViaWorker(w) } {
+            let held = load_spec()?
+            let wrong: Vec<str> = []
+            let rel = md()
+            rel.relative = true
+            let html: Map<str, str> = Map.new()
+            let ids: Map<str, Set<str>> = Map.new()
+            let paths: Vec<str> = []
+            for p in spec_pages() {
+                let text = held.page_text(p.name)?
+                let body = rel.html(text).html
+                let have = ids_of(body)
+                heading_ids(p.path, text, have, mut wrong)
+                ids.insert(p.path.clone(), have)
+                html.insert(p.path.clone(), body)
+                paths.push(p.path.clone())
+            }
+            for from in paths {
+                let body = html.get_cloned(from) ?? ""
+                for href in attr_values(body, "href", false) {
+                    let hash = (try href.find("#")).ok() ?? href.len()
+                    let file: str = href[0..hash].clone()
+                    let frag: str = if hash < href.len() { href[hash + 1..].clone() } else { "" }
+                    if safe_href(href) && !file.is_empty() || frag.is_empty() {
+                        continue
+                    }
+                    let to = joined(from, file)
+                    let found = ids.get_view(to) is .Some(have) && have.contains(frag)
+                    if !found {
+                        wrong.push("$from links $href, and $to has no id ${looprail.gostd.quote(frag)}")
+                    }
+                }
+            }
+            let all = held.all()
+            let body = md().html(all).html
+            let have = ids_of(body)
+            heading_ids("the whole spec", all, have, mut wrong)
+            for href in attr_values(body, "href", false) {
+                let frag: str = if href.starts_with("#") { href[1..].clone() } else { "" }
+                if href.starts_with("#") && !have.contains(frag) {
+                    wrong.push("the whole spec links $href, and has no id ${looprail.gostd.quote(frag)}")
+                }
+            }
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}
+
+// The link closure decides each link once, and sees the src of an <img> no
+// picture draws.
+test "the link closure decides where a link goes" {
+    let seen: Vec<str> = []
+    let got = md().html_with("[a](here.md) and [b](gone.md).\n\n<img src=\"pic.png\" alt=\"x\">\n", { href =>
+        seen.push(href.clone())
+        looprail.mdx.Href { dest: "#to-${href}", ok: href != "gone.md" }
+    }, { s => s.clone() })
+    std.test.assert_eq("html", got.html, "<p><a href=\"#to-here.md\">a</a> and b.</p>\n")
+    std.test.assert_eq("seen", seen, ["here.md", "gone.md", "pic.png"])
+}

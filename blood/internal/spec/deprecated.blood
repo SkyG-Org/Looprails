@@ -1,0 +1,136 @@
+namespace looprail.spec
+
+// Go's deprecated.go less DeprecatedTable and fieldUses, which since.blood
+// and decode.blood hold: the deprecated fields and kinds a file sets, and
+// their warnings. Go reads the package variable DeprecatedTable, which a
+// test swaps; deprecations_in takes the table, and deprecations reads
+// deprecated_table(). Go's Deprecated.Row is a function, and Blood's a
+// RowTest, which names the rows in data.
+
+/// One deprecated field or kind a file sets: field is where, as step.x.foo,
+/// and place its key in the table of Deprecated.
+@derive(Eq)
+pub struct Deprecation {
+    pub field: str
+    pub place: str
+    pub deprecated: Deprecated
+}
+
+/// The warning, as Go's String writes it: the field, the version and LRP
+/// that deprecated it, and what to use instead.
+pub fn Deprecation.text(d: Deprecation) -> str {
+    let s = "${d.field} is deprecated since ${d.deprecated.version} (${looprail.lrp.id(d.deprecated.lrp)})"
+    if d.deprecated.use != "" {
+        s.push("; use ${d.deprecated.use}")
+    }
+    s
+}
+
+/// The deprecated fields and kinds the file sets, by this looprail's table,
+/// Go's Deprecations.
+pub fn File.deprecations(f: File) -> Vec<Deprecation> {
+    f.deprecations_in(deprecated_table())
+}
+
+/// The deprecated fields and kinds the file sets, by table: in the order it
+/// sets them, then each step's kind, then those of its named agents' llm
+/// rows.
+pub fn File.deprecations_in(f: File, table: Map<str, Deprecated>) -> Vec<Deprecation> {
+    let out: Vec<Deprecation> = []
+    for u in f.fields {
+        deprecation_of(mut out, table, u.field, u.place)
+    }
+    for s in f.steps {
+        deprecation_of(mut out, table, "${s.field}.kind", kind_place(s.kind))
+    }
+    out.append_move(f.row_deprecations(table))
+    out
+}
+
+/// Adds the deprecation of place at field, when table deprecates it
+/// wherever it is set.
+priv fn deprecation_of(mut out: Vec<Deprecation>, table: Map<str, Deprecated>, field: str, place: str) {
+    let .Some(d) = table.get_cloned(place) else { return }
+    if d.row.is_none() {
+        out.push(Deprecation { field: field.clone(), place: place.clone(), deprecated: d })
+    }
+}
+
+/// The deprecated fields of the llm rows of the file's named agents, as
+/// agents.<name>.llm[<i>].<key>, each row on its own, Go's rowDeprecations.
+priv fn File.row_deprecations(f: File, table: Map<str, Deprecated>) -> Vec<Deprecation> {
+    let places: Vec<str> = []
+    for p in row_places() {
+        if table.get_view(p) is .Some(d) && d.to_owned().row.is_some() {
+            places.push(p.clone())
+        }
+    }
+    let out: Vec<Deprecation> = []
+    for name in sorted_keys(f.named_agents) {
+        let .Some(a) = f.named_agents.get_cloned(name) else { continue }
+        for i in 0..a.llm.len() {
+            for place in places {
+                let .Some(d) = table.get_cloned(place) else { continue }
+                let .Some(rt) = d.row.clone() else { continue }
+                let (hit, detail) = row_hit(rt, a.llm[i])
+                if hit {
+                    let key = place_key(place)
+                    let field = "agents.${looprail.spec.tmpl.quote_name(name)}.llm[$i].$key$detail"
+                    out.push(Deprecation { field, place: place.clone(), deprecated: d })
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the row test holds for the llm row, and the detail it shows
+/// after the field.
+priv fn row_hit(rt: RowTest, l: LLM) -> (bool, str) {
+    match rt {
+        .ModelSuffix { suffix, detail } => (l.model.ends_with(suffix), detail.clone()),
+        .ProviderIn { names, detail } => (names.contains(l.provider), detail.clone()),
+    }
+}
+
+/// The last key of a place, after its last dot.
+priv fn place_key(place: str) -> str {
+    let i = place.len()
+    while i > 0 && place.byte(i - 1) != '.' {
+        i -= 1
+    }
+    let tail: view str = place[i..]
+    tail.to_owned()
+}
+
+/// The warning of each deprecated field the file sets, by this looprail's
+/// table, and of each looprail it runs, those naming that looprail's file,
+/// Go's DeprecationLines.
+pub fn File.deprecation_lines(f: File) -> Vec<str> {
+    f.deprecation_lines_in(deprecated_table())
+}
+
+/// deprecation_lines by table. A looprail several steps run is warned of
+/// once, by its path.
+pub fn File.deprecation_lines_in(f: File, table: Map<str, Deprecated>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    f.deprecation_walk(table, "", mut out, mut seen)
+    out
+}
+
+/// Adds the warnings of f, each after prefix, then those of each looprail
+/// it runs that seen does not hold yet.
+priv fn File.deprecation_walk(f: File, table: Map<str, Deprecated>, prefix: str, mut out: Vec<str>, mut seen: Set<str>) {
+    for d in f.deprecations_in(table) {
+        out.push("$prefix${d.text()}")
+    }
+    for s in f.steps {
+        if s.child is .Some(c) {
+            let path = c.view().path.clone()
+            if seen.insert(path.clone()) {
+                c.view().deprecation_walk(table, "$path: ", mut out, mut seen)
+            }
+        }
+    }
+}

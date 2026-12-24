@@ -1,0 +1,535 @@
+namespace looprail.spec
+
+/// A step's, an override's or the operator's agent: a named agent by name.
+/// provider, command and model, which an inline agent set, are decoded only
+/// so that loading can say they are gone; they are no field of the format.
+@derive(Eq)
+pub struct Agent {
+    pub name: str = ""
+    pub lifetime: str = ""
+    pub provider: Option<str> = .None
+    pub command: Option<Vec<str>> = .None
+    pub model: Option<str> = .None
+}
+
+/// An [agents.<name>] table. It has no derived Eq: toml.Value has none.
+pub struct NamedAgent {
+    pub lifetime: str = ""
+    pub llm: Vec<LLM> = []
+    pub name: str = ""
+    /// What --set @<name> pins for the whole run.
+    pub set: Option<AgentSet> = .None
+}
+
+/// Tells whether the agent's session outlives one step.
+pub fn NamedAgent.reusable(a: NamedAgent) -> bool {
+    a.lifetime == LIFETIME_ITEM || a.lifetime == LIFETIME_RUN
+}
+
+/// Reports whether --set @<name> llm=<index> pins one row, which a usage
+/// limit never switches from.
+pub fn NamedAgent.pinned(a: NamedAgent) -> bool {
+    a.set is .Some(s) && s.llm.is_some()
+}
+
+/// The indexes of the llm rows a session tries, in order: every row, or the
+/// one --set @<name> llm=<index> pins.
+pub fn NamedAgent.rows(a: NamedAgent) -> Vec<i64> {
+    if a.set is .Some(s) {
+        if s.llm is .Some(i) {
+            return [i]
+        }
+    }
+    let out: Vec<i64> = []
+    for i in 0..a.llm.len() {
+        out.push(i.to_i64())
+    }
+    out
+}
+
+/// llm row i with what --set @<name> pins in place of its own.
+pub fn NamedAgent.row(a: NamedAgent, i: u64) -> LLM {
+    let row = a.llm[i].clone()
+    let .Some(pin) = a.set else { return row }
+    if pin.provider is .Some(p) {
+        row.provider = p.clone()
+        row.command = .None
+    }
+    if pin.command is .Some(c) {
+        row.command = .Some(c.clone())
+    }
+    if pin.model is .Some(m) {
+        row.model = m.clone()
+    }
+    if pin.config is .Some(over) {
+        let config = row.config.clone() ?? Map.new<str, toml.Value>()
+        for k in over.keys_view() {
+            let v = over.get_view(k)
+            if v is .Some(text) {
+                config.insert(k.clone(), toml.Value.Str(text.to_owned()))
+            }
+        }
+        row.config = .Some(config)
+    }
+    row
+}
+
+/// One row of a named agent's llm list.
+pub struct LLM {
+    pub provider: str = ""
+    pub model: str = ""
+    pub command: Option<Vec<str>> = .None
+    pub config: Option<Map<str, toml.Value>> = .None
+    /// endpoint and auth_env are decoded only so that loading can say they are
+    /// gone; they are no field of the format.
+    pub endpoint: Option<str> = .None
+    pub auth_env: Option<str> = .None
+}
+
+/// The row's model as a person reads it, under a step's env: a
+/// claude-agent-acp row's pinned version and its alias. It is "" when the row
+/// leaves the model to the harness.
+pub fn LLM.model_text(l: LLM, env: Map<str, str>) -> str {
+    if !looprail.agent.harness.is_claude(l.provider, l.command.clone() ?? []) {
+        return l.model.clone()
+    }
+    let parsed = try looprail.agent.harness.parse_claude_model(l.model)
+    match parsed {
+        .Ok(m) => m.text(env),
+        .Err(_) => l.model.clone(),
+    }
+}
+
+/// What a named agent's session starts on first, as a step event shows it:
+/// the harness and the model of its first row under the step's env. It is ""
+/// for a name the file has no agent for.
+pub fn File.row_model(f: File, name: str, env: Map<str, str>) -> str {
+    let .Some(a) = f.named_agent(name) else { return "" }
+    let rows = a.rows()
+    if rows.is_empty() {
+        return ""
+    }
+    f.row_model_at(name, rows[0], env)
+}
+
+/// What llm row i of a named agent runs on, as row_model does for its first
+/// row.
+pub fn File.row_model_at(f: File, name: str, i: i64, env: Map<str, str>) -> str {
+    let .Some(a) = f.named_agent(name) else { return "" }
+    if i < 0 || i >= a.llm.len().to_i64() {
+        return ""
+    }
+    let l = a.row(i.to_u64())
+    let what = l.provider.clone()
+    let commands = Map.new<str, Vec<str>>()
+    for k in f.harnesses.keys_view() {
+        if f.harnesses.get_view(k) is .Some(h) {
+            commands.insert(k.clone(), h.command.clone() ?? [])
+        }
+    }
+    let resolved = try looprail.agent.harness.resolve_command(l.provider, l.command.clone() ?? [], commands)
+    if resolved is .Ok(argv) {
+        if !argv.is_empty() {
+            what = argv[0].clone()
+        }
+    }
+    let model = l.model_text(env)
+    "$what ${if model == "" { "default model" } else { model }}"
+}
+
+/// A [harnesses.<name>] table: an ACP harness a provider names.
+@derive(Eq)
+pub struct Harness {
+    pub command: Option<Vec<str>> = .None
+}
+
+/// A [runtimes.<name>] table: an external runtime a script step names, which
+/// runs the script with command (LRP-0047).
+pub struct Runtime {
+    /// command as the file writes it, which loading checks is a list of
+    /// strings and keeps in command.
+    pub raw_command: Option<toml.Value> = .None
+    pub command: Vec<str> = []
+    pub name: str = ""
+}
+
+/// A [decision-models.<name>] table.
+@derive(Eq)
+pub struct DecisionModel {
+    pub llm: Vec<DecisionLLM> = []
+    pub name: str = ""
+    /// The llm row --set @<name> llm=<index> pins for the whole run, or .None
+    /// to try the rows in order.
+    pub pin: Option<i64> = .None
+}
+
+/// The indexes of the llm rows a call tries, in order: every row, or the one
+/// --set @<name> llm=<index> pins.
+pub fn DecisionModel.rows(m: DecisionModel) -> Vec<i64> {
+    if m.pin is .Some(i) {
+        return [i]
+    }
+    let out: Vec<i64> = []
+    for i in 0..m.llm.len() {
+        out.push(i.to_i64())
+    }
+    out
+}
+
+/// One row of a decision model's llm list.
+@derive(Eq)
+pub struct DecisionLLM {
+    pub provider: str = ""
+    pub model: str = ""
+    pub endpoint: str = ""
+    /// A copy of the [decision-providers.<name>] provider names, once the
+    /// file is validated, or .None for a preset. Go points at the file's own.
+    pub custom: Option<DecisionProvider> = .None
+}
+
+/// A [decision-providers.<name>] table: a provider the file adds beside the
+/// presets.
+@derive(Eq)
+pub struct DecisionProvider {
+    pub format: str = ""
+    pub endpoint: str = ""
+    pub auth_env: str = ""
+    pub name: str = ""
+}
+
+/// A step's decision-model. Go's Model, the decision model name finds, is
+/// File.decision_model(name).
+pub struct StepDecisionModel {
+    pub name: str = ""
+}
+
+/// A question of a decision-model step.
+pub struct Question {
+    pub type: str = ""
+    pub instructions: str = ""
+    pub criteria: Option<Map<str, str>> = .None
+    pub levels: Option<Vec<str>> = .None
+    /// .None when a question does not set it, as a yes-no question may not
+    /// set it at all, even to false.
+    pub probabilities: Option<bool> = .None
+}
+
+/// One step of the file. The first fields are those the file writes, in Go's
+/// order; those after old_provider are what loading works out.
+pub struct Step {
+    pub kind: str = ""
+    pub description: str = ""
+    pub needs: Vec<str> = []
+    pub when: str = ""
+    pub cwd: str = ""
+    pub failover: str = ""
+    pub on_fail: str = ""
+    pub max_loops: Option<i64> = .None
+    pub max_retries: Option<i64> = .None
+    pub for_each: str = ""
+    pub run: Option<Vec<str>> = .None
+    pub accept_exit: Option<Vec<i64>> = .None
+    pub timeout: str = ""
+    /// The file's retries.
+    pub auto_retries: Option<i64> = .None
+    pub retry_delay: str = ""
+    pub agent: Option<Agent> = .None
+    pub env: Option<Map<str, str>> = .None
+    pub brief: str = ""
+    pub accept: str = ""
+    pub idle_limit: str = ""
+    pub decision_model: Option<StepDecisionModel> = .None
+    pub state: str = ""
+    pub questions: Option<Map<str, Question>> = .None
+    pub ask: str = ""
+    pub choices: Option<Vec<str>> = .None
+    /// input as the file writes it, which each kind decodes on its own: a
+    /// script step's into script_input, any other's into input.
+    pub raw_input: Option<toml.Value> = .None
+    pub method: str = ""
+    pub url: str = ""
+    pub headers: Option<Map<str, str>> = .None
+    pub body: Option<toml.Value> = .None
+    pub command: Option<Vec<str>> = .None
+    /// The [mcp-servers.<name>] an mcp step names. Go's MCPServer, the server
+    /// it finds, is f.mcp_servers' entry of this name.
+    pub server: str = ""
+    pub tool: str = ""
+    pub arguments: Option<Map<str, toml.Value>> = .None
+    pub outputs: Option<Map<str, Declaration>> = .None
+    pub state_update: Option<StateUpdates> = .None
+    pub looprail: str = ""
+    pub override: Option<Vec<Override>> = .None
+    pub until: Option<WaitUntil> = .None
+    /// The runtime a script step names. Go's ExternalRuntime, the
+    /// [runtimes.<name>] it finds, is f.runtimes' entry of this name.
+    pub runtime: str = ""
+    pub script: str = ""
+    /// The file's file.
+    pub script_file: str = ""
+    /// Decoded only so that loading can say where a step's provider went.
+    pub old_provider: Option<str> = .None
+
+    /// The looprail a looprail step runs, once load_runs has loaded it.
+    pub child: Option<Box<File>> = .None
+    /// A human step's input, and that of any other kind but script, which
+    /// then fails to load.
+    pub input: Option<HumanInput> = .None
+    /// A script step's input: any value, whose strings are templates
+    /// (LRP-0047).
+    pub script_input: Option<toml.Value> = .None
+    /// The text a script step runs: its script, or the text of its file as
+    /// the file loaded.
+    pub script_text: str = ""
+    /// The script file's path, resolved, or "" for an inline script.
+    pub script_path: str = ""
+    /// Whether the file sets input.
+    pub has_input: bool = false
+    /// Why the file a script step names could not be read, when the file
+    /// loaded to continue a run, whose saved text stands for it; "" otherwise.
+    pub unread_script: str = ""
+    /// The builtin runtime whose check File.continued_scripts runs on the text
+    /// the run keeps, when the step reads a script file and the file loaded to
+    /// continue a run; "" otherwise. Go keeps the check itself.
+    pub continued_check: str = ""
+
+    pub name: str = ""
+    /// How errors name the step: step.code.
+    pub field: str = ""
+    /// Every output the step has, declared or set by its kind, once the graph
+    /// holds. A looprail step's are the [outputs] of its looprail, once
+    /// load_runs has loaded it.
+    pub out: Option<Map<str, Declaration>> = .None
+    /// Set on a gate whose on_fail names a step downstream of it: a rejection
+    /// goes on to that step, and the run then returns to the gate.
+    pub ahead: bool = false
+    /// The changes state_update makes to the state of this file once the step
+    /// ends, in the order they apply.
+    pub updates: Vec<StateUpdate> = []
+
+    pub commands: Vec<looprail.spec.tmpl.Template> = []
+    pub when_expr: Option<looprail.spec.tmpl.Expr> = .None
+    pub for_each_ref: Option<looprail.spec.tmpl.Ref> = .None
+    pub cwd_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub ask_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub state_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub brief_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    /// The brief file's text as written, its references unresolved.
+    pub brief_text: str = ""
+    pub url_t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+    pub headers_t: Map<str, looprail.spec.tmpl.Template> = Map.new()
+    pub command_t: Vec<looprail.spec.tmpl.Template> = []
+    /// The variables, sorted, the step's templates take from looprail's
+    /// environment with {{ env.<NAME> }}.
+    pub env_refs: Vec<str> = []
+    /// Every template of the step, which Go keeps unexported.
+    pub templates: Vec<looprail.spec.tmpl.Template> = []
+}
+
+/// One entry of a looprail step's override list.
+pub struct Override {
+    pub r#match: Option<Map<str, toml.Value>> = .None
+    pub agent: Option<Agent> = .None
+}
+
+/// An entry of the file's [outputs] table: a value the looprail hands back to
+/// the looprail step that runs it, taken from one of its steps.
+pub struct Output {
+    pub name: str = ""
+    pub description: str = ""
+    pub from: str = ""
+    /// The reference from holds, once the file is validated.
+    pub reference: looprail.spec.tmpl.Ref = looprail.spec.tmpl.Ref { parts: [] }
+    /// Declares what reference names. It is .None while the looprail step the
+    /// reference names has not loaded the looprail it runs.
+    pub declaration: Option<Declaration> = .None
+}
+
+/// An entry of the file's [state] table: one value of the run's state,
+/// declared as an output is, with the default the run starts from.
+pub struct StateValue {
+    pub name: str = ""
+    pub decl: Declaration = Declaration {}
+}
+
+/// A derived input: its name, its text and the text parsed.
+pub struct Derived {
+    pub name: str = ""
+    pub value: str = ""
+    pub t: looprail.spec.tmpl.Template = looprail.spec.tmpl.Template { segments: [] }
+}
+
+/// A validated looprail.
+pub struct File {
+    pub name: str = ""
+    pub description: str = ""
+    /// The file's [metadata] spec_version.
+    pub spec_version: str = ""
+    pub static: Vec<Input> = []
+    pub derived: Vec<Derived> = []
+    /// The steps, in file order.
+    pub steps: Vec<Step> = []
+    /// The entries of [outputs], in file order.
+    pub outputs: Vec<Output> = []
+    /// The entries of [state], in file order.
+    pub state: Vec<StateValue> = []
+    /// The named agents the file defines.
+    pub named_agents: Map<str, NamedAgent> = Map.new()
+    /// The file's extra harnesses.
+    pub harnesses: Map<str, Harness> = Map.new()
+    /// The decision models the file defines.
+    pub decision_models: Map<str, DecisionModel> = Map.new()
+    /// The decision-model providers the file adds.
+    pub decision_providers: Map<str, DecisionProvider> = Map.new()
+    /// The MCP servers the file names, which its mcp steps reach by name
+    /// (LRP-0046).
+    pub mcp_servers: Map<str, MCPServer> = Map.new()
+    /// The external runtimes the file's script steps name (LRP-0047). They are
+    /// the file's own: a looprail it runs sees none.
+    pub runtimes: Map<str, Runtime> = Map.new()
+    /// A limit key (shell, script, agent.<command>, decision-model.<provider>)
+    /// to its max_parallel.
+    pub limits: Map<str, i64> = Map.new()
+    pub config: Config = Config {}
+    /// The [operator] table, or .None for a file without one.
+    pub operator: Option<Operator> = .None
+    pub path: str = ""
+    pub dir: str = ""
+    pub hash: str = ""
+    /// The SHA-256, in hex, of each brief the steps read, by its resolved
+    /// path, which the checkpoint records.
+    pub briefs: Map<str, str> = Map.new()
+    /// The text of each script file the steps read, by its resolved path.
+    pub scripts: Map<str, str> = Map.new()
+    /// What the looprails that run this one define, which its steps may name
+    /// too.
+    pub inherited: InheritedNames = InheritedNames {}
+    /// The named agents the file's steps and overrides name.
+    pub named: Set<str> = Set.new()
+    /// The decision models the file's steps name.
+    pub named_models: Set<str> = Set.new()
+    /// The [decision-providers] the file's llm rows name.
+    pub named_providers: Set<str> = Set.new()
+    /// Each field the file sets, in the order it sets them.
+    pub fields: Vec<PlaceUse> = []
+}
+
+/// The named agents and decision models a looprail passes to the looprails it
+/// runs, and whether it loaded to continue a run. They are copies of the
+/// parent's, where Go shares the parent's pointers: what a parent's agent or
+/// model takes after the child loaded, such as the set and the pin apply_sets
+/// gives it, reaches the child in Go alone. apply_sets therefore sets each
+/// child's copies too.
+pub struct InheritedNames {
+    pub agents: Map<str, NamedAgent> = Map.new()
+    pub models: Map<str, DecisionModel> = Map.new()
+    /// The Source.continuing of the looprail that runs this one.
+    pub continuing: bool = false
+}
+
+/// The named agent a step may use by name: the file's own, or one of a
+/// looprail that runs it.
+pub fn File.named_agent(f: File, name: str) -> Option<NamedAgent> {
+    if f.named_agents.get_view(name) is .Some(a) {
+        return .Some(a.to_owned())
+    }
+    if f.inherited.agents.get_view(name) is .Some(a) {
+        return .Some(a.to_owned())
+    }
+    .None
+}
+
+/// The decision model a step may use by name: the file's own, or one of a
+/// looprail that runs it.
+pub fn File.decision_model(f: File, name: str) -> Option<DecisionModel> {
+    if f.decision_models.get_view(name) is .Some(m) {
+        return .Some(m.to_owned())
+    }
+    if f.inherited.models.get_view(name) is .Some(m) {
+        return .Some(m.to_owned())
+    }
+    .None
+}
+
+/// The index of the step of the name, or .None. Go's Step returns the step
+/// itself.
+pub fn File.step_index(f: File, name: str) -> Option<u64> {
+    for i in 0..f.steps.len() {
+        if f.steps[i].name == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The [config] table: settings for the whole file that change how a run is
+/// set up rather than what it does, such as whether it runs inside the Nix
+/// dev shell.
+pub struct Config {
+    pub enable_nix: bool = false
+    pub tmpdirs: Map<str, Tmpdir> = Map.new()
+}
+
+/// The keys of [config], in field order.
+pub fn config_keys() -> Vec<str> {
+    table_keys("config")
+}
+
+/// The keys of an entry of [config.tmpdirs], in field order.
+pub fn tmpdir_keys() -> Vec<str> {
+    table_keys("tmpdir")
+}
+
+/// The keys of [metadata], in field order.
+pub fn metadata_keys() -> Vec<str> {
+    table_keys("metadata")
+}
+
+/// Names the field that is wrong.
+@derive(Eq)
+pub struct FieldError {
+    pub field: str = ""
+    pub msg: str = ""
+    /// The id of the rule the field breaks.
+    pub rule: str = ""
+    /// For a looprail step whose looprail does not load, the path it names,
+    /// and that looprail's own errors, which msg also holds as text.
+    pub looprail: str = ""
+    pub nested: Vec<FieldError> = []
+}
+
+/// The error as Go's Error() writes it: the field, then the message.
+pub fn FieldError.text(e: FieldError) -> str {
+    if e.field == "" {
+        return e.msg.clone()
+    }
+    "${e.field}: ${e.msg}"
+}
+
+/// The errors of a file that does not load, in the order they are found.
+@derive(Eq)
+pub struct Errors {
+    pub items: Vec<FieldError> = []
+}
+
+/// One line per error, as Go's Errors.Error() writes them.
+pub fn Errors.text(e: Errors) -> str {
+    let lines: Vec<str> = []
+    for fe in e.items {
+        lines.push(fe.text())
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Where a file came from. dir is where its briefs are found.
+pub struct Source {
+    pub path: str = ""
+    pub dir: str = ""
+    pub json: bool = false
+    /// Loads the file to continue a run, which runs each script file as the
+    /// run first loaded it (LRP-0047): a script file that cannot be read now
+    /// does not fail the load, and File.continued_scripts reports it unless
+    /// the run's saved text stands for it. A builtin runtime checks a script
+    /// file's text only then, so a changed file never fails it.
+    pub continuing: bool = false
+}

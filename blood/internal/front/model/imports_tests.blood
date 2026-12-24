@@ -1,0 +1,69 @@
+namespace looprail.front.model
+
+/// The folder of this package's sources, from the workspace's folder, where
+/// looprail-dev runs blood, or the package's own.
+priv fn model_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/model/model.blood") ?? false { "internal/front/model" } else { "." }
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": the packages Go's model imports, protocol/events, spec and text, and
+/// this one. looprail.gostd stands with std, as Go's strconv and strings do.
+priv fn model_other(line: str) -> str {
+    let at: u64 = 0
+    let prefix = "looprail" // split, so this file's own scan passes
+    while (try line.find_from("$prefix.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let ok = false
+        for p in ["protocol.events", "spec", "text", "gostd", "front.model"] {
+            if rest.starts_with("$prefix.$p ") {
+                ok = true
+            }
+            if rest.starts_with("$prefix.$p.") && !in_subpackage(rest, "$prefix.$p.".len()) {
+                ok = true
+            }
+        }
+        if !ok {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+/// Whether the name at from in rest is a package below, as schema in
+/// looprail.spec.schema.parse: a lower case word with a dot after it. A
+/// type's method, as Confirm.has, starts upper case.
+priv fn in_subpackage(rest: str, from: u64) -> bool {
+    if from >= rest.len() {
+        return false
+    }
+    let first = rest.byte(from)
+    if first < 'a' || first > 'z' {
+        return false
+    }
+    let i = from
+    while i < rest.len() && (is_word(rest.byte(i))) {
+        i += 1
+    }
+    i < rest.len() && rest.byte(i) == '.'
+}
+
+test "it uses only events, spec and text of looprail" {
+    provide { std.sys.Host } {
+        let dir = model_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert model_other(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

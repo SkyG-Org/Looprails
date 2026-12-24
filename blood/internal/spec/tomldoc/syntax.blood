@@ -1,0 +1,407 @@
+namespace looprail.spec.tomldoc
+
+/// What Blood's toml parser says is wrong with a document: one case for
+/// each error it reports when it reads a document, by its text, and
+/// `Other` for a text this list does not know yet. `ByteOrderMark` is the
+/// key error at a UTF-8 byte order mark that starts the file.
+@derive(Copy, Eq, std.Show)
+pub enum Problem {
+    NotUtf8,
+    ByteOrderMark,
+    ControlInComment,
+    ControlInString,
+    LineNotEnded,
+    ExpectedKey,
+    BadKeyStart,
+    ExpectedEquals,
+    ExpectedValue,
+    TableNotClosed,
+    ArrayTableNotClosed,
+    DuplicateKey,
+    TableTwice,
+    ExtendInline,
+    ExtendArrayOfTables,
+    ExtendDefinedTable,
+    TableUnderValue,
+    ArrayOfTablesAsTable,
+    ValueTooDeep,
+    KeyTooDeep,
+    DocumentTooDeep,
+    StringNotClosed,
+    BadEscape,
+    EscapeNotClosed,
+    HexDigit,
+    NotScalar,
+    BadContinuation,
+    ArrayNotClosed,
+    ArraySeparator,
+    InlineNotClosed,
+    InlineSeparator,
+    InlineOneLine,
+    InlineTrailingComma,
+    ExpectedNumber,
+    ExpectedDigit,
+    BadNumber,
+    BadFloat,
+    LeadingZero,
+    Underscore,
+    InitialUnderscore,
+    PointDigit,
+    FractionDigit,
+    IntegerRange,
+    DateDigit,
+    DateDash,
+    Month,
+    Day,
+    TimeColon,
+    Hour,
+    Minute,
+    SecondsColon,
+    Second,
+    LeapSecond,
+    FractionWithoutSeconds,
+    OffsetColon,
+    OffsetHour,
+    OffsetMinute,
+    Other,
+}
+
+/// The problem a message of Blood's parser names.
+pub fn problem_of(msg: str) -> Problem {
+    match msg {
+        "input is not valid UTF-8" => .NotUtf8,
+        "control character in a comment" => .ControlInComment,
+        "control character in a string" => .ControlInString,
+        "expected a newline after the statement" => .LineNotEnded,
+        "expected a key" => .ExpectedKey,
+        "invalid character at the start of a key" => .BadKeyStart,
+        "expected '=' after a key" => .ExpectedEquals,
+        "expected a value" => .ExpectedValue,
+        "expected ']' to close the table header" => .TableNotClosed,
+        "expected ']]' to close the array-of-tables header" => .ArrayTableNotClosed,
+        "duplicate key" => .DuplicateKey,
+        "table is defined more than once" => .TableTwice,
+        "cannot extend an inline table or array" => .ExtendInline,
+        "cannot extend an array of tables with a dotted key" => .ExtendArrayOfTables,
+        "cannot extend an already-defined table with a dotted key" => .ExtendDefinedTable,
+        "cannot open a table under a plain value" => .TableUnderValue,
+        "cannot redefine an array of tables as a table" => .ArrayOfTablesAsTable,
+        "value nests deeper than 64 levels" => .ValueTooDeep,
+        "a key nests deeper than 64 levels" => .KeyTooDeep,
+        "document nests deeper than 64 levels" => .DocumentTooDeep,
+        "unterminated string" => .StringNotClosed,
+        "invalid escape in a string" => .BadEscape,
+        "unterminated escape" => .EscapeNotClosed,
+        "expected a hexadecimal digit in an escape" => .HexDigit,
+        "escape is not a Unicode scalar value" => .NotScalar,
+        "a line-ending backslash must end its line" => .BadContinuation,
+        "unterminated array" => .ArrayNotClosed,
+        "expected ',' or ']' in an array" => .ArraySeparator,
+        "unterminated inline table" => .InlineNotClosed,
+        "expected ',' or '}' in an inline table" => .InlineSeparator,
+        "inline tables must stay on one line" => .InlineOneLine,
+        "inline tables must stay on one line and end with '}'" => .InlineOneLine,
+        "an inline table cannot have a trailing comma" => .InlineTrailingComma,
+        "expected a number" => .ExpectedNumber,
+        "expected a digit" => .ExpectedDigit,
+        "invalid number" => .BadNumber,
+        "invalid float" => .BadFloat,
+        "a decimal integer cannot have a leading zero" => .LeadingZero,
+        "an underscore must sit between digits" => .Underscore,
+        "an underscore cannot start a number" => .InitialUnderscore,
+        "a decimal point must be followed by a digit" => .PointDigit,
+        "expected a digit after the decimal point" => .FractionDigit,
+        "integer out of range for i64" => .IntegerRange,
+        "expected a decimal digit in a date or time" => .DateDigit,
+        "expected '-' in a date" => .DateDash,
+        "month must be in 01..12" => .Month,
+        "day is out of range for this month" => .Day,
+        "expected ':' in a time" => .TimeColon,
+        "hour must be in 00..23" => .Hour,
+        "minute must be in 00..59" => .Minute,
+        "expected ':' before seconds" => .SecondsColon,
+        "second must be in 00..60" => .Second,
+        "a leap second must end a UTC month" => .LeapSecond,
+        "fractional seconds require seconds" => .FractionWithoutSeconds,
+        "expected ':' in a time offset" => .OffsetColon,
+        "offset hour must be in 00..23" => .OffsetHour,
+        "offset minute must be in 00..59" => .OffsetMinute,
+        _ => .Other,
+    }
+}
+
+/// What goes where the problem is, and a hint on the fix.
+fn problem_text(p: Problem) -> (str, str) {
+    match p {
+        .NotUtf8 => ("UTF-8 text", "save the file as UTF-8, with no byte order mark"),
+        .ByteOrderMark => ("a key, a [table] header or a # comment", "save the file as UTF-8 with no byte order mark"),
+        .ControlInComment => ("a printable character in a comment", "remove the control character"),
+        .ControlInString => ("a printable character in a string", "write the control character as an escape, such as \\t or \\u0001"),
+        .LineNotEnded => ("the end of the line after a key and value or a table header", "put each key on a line of its own, quote text, and start a comment with #"),
+        .ExpectedKey => ("a key", "write a key before the =, such as name = \"value\""),
+        .BadKeyStart => ("a key, a [table] header or a # comment", "quote a key that holds other characters, such as \"my key\" = 1"),
+        .ExpectedEquals => ("= after the key", "write key = value, and quote a key that holds other characters"),
+        .ExpectedValue => ("a value", "write a value after the =, such as \"text\", 1, true or [\"a\"], and quote text"),
+        .TableNotClosed => ("] to close the table header", "write the header as [name]"),
+        .ArrayTableNotClosed => ("]] to close the array-of-tables header", "write the header as [[name]]"),
+        .DuplicateKey => ("a key not already set in this table", "set each key once: remove or rename one of the two"),
+        .TableTwice => ("a table not already defined", "define each table once, with one header or one set of dotted keys"),
+        .ExtendInline => ("a key that does not add to an inline table or array", "an inline table or array is whole as written: add the key inside its { } or [ ]"),
+        .ExtendArrayOfTables => ("a key that does not add to an array of tables", "add keys to a table of the array under its [[name]] header"),
+        .ExtendDefinedTable => ("a key that does not add to a table defined under its own header", "add the key under that table's [header]"),
+        .TableUnderValue => ("a table header under a key that holds a table", "that key already holds a plain value: rename the table or the key"),
+        .ArrayOfTablesAsTable => ("[[name]], as the array of tables was first written", "write each table of the array with [[name]]"),
+        .ValueTooDeep => ("a value nested at most 64 levels deep", "nest arrays and inline tables less deeply"),
+        .KeyTooDeep => ("a key of at most 64 parts", "write the key with fewer dotted parts"),
+        .DocumentTooDeep => ("tables nested at most 64 levels deep", "write the table header with fewer dotted parts"),
+        .StringNotClosed => ("the quote that closes the string", "close the string on the line it opens, or use a multi-line string in \"\"\" or '''"),
+        .BadEscape => ("an escape: \\b, \\t, \\n, \\f, \\r, \\e, \\\", \\\\, \\xHH, \\uHHHH or \\UHHHHHHHH", "write \\\\ for a backslash, or use a literal string in single quotes"),
+        .EscapeNotClosed => ("the rest of the escape", "finish the escape, or write \\\\ for a backslash"),
+        .HexDigit => ("a hexadecimal digit of the escape", "write all its digits, such as \\u00E9"),
+        .NotScalar => ("the escape of a Unicode character", "a surrogate, from D800 to DFFF, or a value past 10FFFF is no character"),
+        .BadContinuation => ("the end of the line after a line-ending backslash", "remove what follows the backslash, or write \\\\"),
+        .ArrayNotClosed => ("] to close the array", "end the array with ], after its last value"),
+        .ArraySeparator => (", or ] after a value in an array", "separate values with commas"),
+        .InlineNotClosed => ("} to close the inline table", "end the inline table with }, on the line it opens"),
+        .InlineSeparator => (", or } after a value in an inline table", "separate keys with commas"),
+        .InlineOneLine => ("an inline table on one line", "use a [table] header for a long table"),
+        .InlineTrailingComma => ("a key after the comma", "remove the trailing comma"),
+        .ExpectedNumber => ("a number", "write digits, such as 1 or 1.5"),
+        .ExpectedDigit => ("a digit", "write digits, such as 1 or 1.5"),
+        .BadNumber => ("a number", "write a whole number as digits, such as 42, or a float such as 1.5 or 1e6; quote text"),
+        .BadFloat => ("a float", "write it as digits, a point and digits, then an exponent, such as 1.5e3"),
+        .LeadingZero => ("a whole number", "remove the leading zeros, or quote the value"),
+        .Underscore => ("an underscore only between two digits", "write 1_000, or remove the underscore"),
+        .InitialUnderscore => ("a digit to start the number", "remove the underscore"),
+        .PointDigit => ("a digit after the point", "write 1.0, not 1."),
+        .FractionDigit => ("a digit after the point of the seconds", "write 07:32:00.5, not 07:32:00."),
+        .IntegerRange => ("a whole number from -9223372036854775808 to 9223372036854775807", "write a smaller number, a float such as 1e19, or quote it"),
+        .DateDigit => ("a digit of the date or time", "write a date as 1979-05-27 and a time as 07:32:00"),
+        .DateDash => ("- between the parts of the date", "write a date as 1979-05-27"),
+        .Month => ("a month from 01 to 12", "write a date as 1979-05-27"),
+        .Day => ("a day of the month that exists", "check the day of the month"),
+        .TimeColon => (": between the hour and minute", "write a time as 07:32:00"),
+        .Hour => ("an hour from 00 to 23", "write a time as 07:32:00"),
+        .Minute => ("a minute from 00 to 59", "write a time as 07:32:00"),
+        .SecondsColon => (": before the seconds", "write a time as 07:32:00"),
+        .Second => ("a second from 00 to 59, or 60 at a leap second", "write a time as 07:32:00"),
+        .LeapSecond => ("a second from 00 to 59", "a second of 60 is a leap second, which only ends a month in UTC"),
+        .FractionWithoutSeconds => ("seconds before the fraction", "write 07:32:00.5"),
+        .OffsetColon => (": in the offset", "write an offset as Z or +05:30"),
+        .OffsetHour => ("an offset hour from 00 to 23", "write an offset as Z or +05:30"),
+        .OffsetMinute => ("an offset minute from 00 to 59", "write an offset as Z or +05:30"),
+        .Other => ("valid TOML", "see the TOML 1.1 specification"),
+    }
+}
+
+/// A TOML document that does not parse: where Blood's parser stopped,
+/// what it says is wrong, what it found there and the key being read.
+@derive(Eq, std.Show)
+pub struct SyntaxError {
+    /// The line, from 1.
+    pub line: u64
+    /// The column, from 1, in characters; a tab counts as one.
+    pub col: u64
+    /// The byte offset, from 0.
+    pub offset: u64
+    /// What is wrong.
+    pub problem: Problem
+    /// Blood's parser's own text for it.
+    pub reason: str
+    /// What is at the error, shown for a message: the word or mark of
+    /// syntax there, quoted, or named when it is a line break, a space, a
+    /// tab, a control character, a byte order mark, a byte that is not
+    /// UTF-8 or the end of the file.
+    pub found: str
+    /// The dotted path of the key or table header being read, or empty when
+    /// no key could be told, such as at the top before any key.
+    pub key: str
+}
+
+/// The error in words, as the spec's toml-syntax rule puts it after the
+/// line: the column, the key being read, what was found, what goes there,
+/// and a hint.
+pub fn SyntaxError.message(e: SyntaxError) -> str {
+    let near = if e.key.is_empty() { "" } else { " in `${e.key}`" }
+    let (want, hint) = problem_text(e.problem)
+    let what = if e.problem == Problem.Other { "${e.reason}; " } else { "" }
+    "column ${e.col}$near: ${what}found ${e.found} where $want goes; $hint"
+}
+
+fn hex2(b: u64) -> str {
+    let out = ""
+    std.text.push_hex_u64(mut out, b, 2)
+    std.text.upper(out)
+}
+
+/// Whether b ends a word that a message quotes: a space, a line break, a
+/// control character or a mark of TOML's syntax.
+fn ends_word(b: u8) -> bool {
+    b <= 0x20 || b == 0x7F || b == '=' || b == ',' || b == '[' || b == ']' || b == '{' || b == '}' || b == '#' || b == '"' || b == '\'' || b == '.' || b == '-' || b == ':' || b == '+'
+}
+
+/// What is at offset of s, as a message shows it: the word that starts
+/// there, up to 24 characters, quoted; one mark of syntax, quoted; or the
+/// name of a line break, a space, a tab, a control character, a byte order
+/// mark, a byte that is not UTF-8 or the end of the file.
+fn shown_at(s: [u8], at: u64) -> str {
+    if at >= s.len() {
+        return "the end of the file"
+    }
+    let b = s[at]
+    if b == '\n' || b == '\r' {
+        return "the end of the line"
+    }
+    if b == ' ' {
+        return "a space"
+    }
+    if b == '\t' {
+        return "a tab"
+    }
+    if b < 0x20 || b == 0x7F {
+        return "the control character U+00${hex2(b.to_u64())}"
+    }
+    if at == 0 && s.len() >= 2 && ((s[0] == 0xFF && s[1] == 0xFE) || (s[0] == 0xFE && s[1] == 0xFF)) {
+        return "a UTF-16 byte order mark"
+    }
+    if at == 0 && s.len() >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF {
+        return "a byte order mark"
+    }
+    if ends_word(b) {
+        return "`${text_of(s[at..at + 1])}`"
+    }
+    // The word, one character at a time, up to a byte that is not UTF-8.
+    let word = ""
+    let next = at
+    let chars: u64 = 0
+    while next < s.len() && chars < 24 && !ends_word(s[next]) {
+        let end = next + 1
+        while end < s.len() && end < next + 4 && s[end] >= 0x80 && s[end] < 0xC0 {
+            end += 1
+        }
+        let c: Option<str> = try std.text.from_utf8_slice(s[next..end])
+        let .Some(t) = c else { break }
+        word.push(t)
+        next = end
+        chars += 1
+    }
+    if word.is_empty() {
+        return "the byte 0x${hex2(b.to_u64())}"
+    }
+    "`$word`"
+}
+
+fn text_of(b: [u8]) -> str {
+    std.text.from_utf8_slice(b) ?? ""
+}
+
+/// The text between from and to of s as a key path, or None.
+fn path_in(s: [u8], from: u64, to: u64) -> Option<Vec<str>> {
+    let text: Option<str> = try std.text.from_utf8_slice(s[from..to])
+    let .Some(t) = text else { return .None }
+    let parts: Option<Vec<str>> = try toml.parse_path(t.trim())
+    parts
+}
+
+/// The statement at offset at of s as a key path, or None: the text before
+/// its = for a key and value, or between its brackets for a header. When
+/// that is no key, the text up to the error at stop, such as `na` of
+/// `na me = 1`.
+fn statement_key(s: [u8], at: u64, stop: u64) -> Option<(Vec<str>, bool)> {
+    let i = at
+    while i < s.len() && (s[i] == ' ' || s[i] == '\t') {
+        i += 1
+    }
+    if i >= s.len() {
+        return .None
+    }
+    let header = s[i] == '['
+    if header {
+        i += 1
+        if i < s.len() && s[i] == '[' {
+            i += 1
+        }
+    }
+    let end = i
+    while end < s.len() && s[end] != '\n' && (if header { s[end] != ']' } else { s[end] != '=' }) {
+        end += 1
+    }
+    if header || (end < s.len() && s[end] == '=') {
+        if path_in(s, i, end) is .Some(p) {
+            return .Some((p, header))
+        }
+    }
+    if stop > i && stop < end {
+        if path_in(s, i, stop) is .Some(p) {
+            return .Some((p, header))
+        }
+    }
+    if !header && stop > i && end == s.len() {
+        if path_in(s, i, end) is .Some(p) {
+            return .Some((p, header))
+        }
+    }
+    .None
+}
+
+/// The key being read at offset at, told from the statement the error is
+/// in: the document is cut at the start of a line at or before the error,
+/// as late as leaves a prefix that parses; the table of that prefix's last
+/// header, and the statement at the cut, give the key.
+fn key_at(s: [u8], at: u64) -> str {
+    let starts: Vec<u64> = [0]
+    let end = if at > s.len() { s.len() } else { at }
+    for i in 0..end {
+        if s[i] == '\n' {
+            starts.push(i + 1)
+        }
+    }
+    let tries: u64 = 0
+    let k = starts.len()
+    while k > 0 && tries < 64 {
+        k -= 1
+        tries += 1
+        let cut = starts[k]
+        let parsed = try toml.parse_cst_bytes_with(s[..cut], toml.Spec.V1_1)
+        let .Ok(cst) = parsed else { continue }
+        let table: Vec<str> = []
+        if cst.sections.len() > 0 {
+            push_names(mut table, cst.sections[cst.sections.len() - 1].header_keys)
+        }
+        let .Some((parts, header)) = statement_key(s, cut, at) else { return dotted(table) }
+        if header {
+            return dotted(parts)
+        }
+        for p in parts {
+            table.push(p.clone())
+        }
+        return dotted(table)
+    }
+    ""
+}
+
+/// A SyntaxError from what Blood's parser reports.
+fn syntax_error(s: [u8], line: u64, col: u64, offset: u64, msg: str) -> SyntaxError {
+    let problem = problem_of(msg)
+    let found = shown_at(s, offset)
+    // A string the line ends inside is, to the parser, a line break in a
+    // string; a mark that starts the file is, a character no key starts
+    // with; a number past 64 bits is seen at its end.
+    if problem == Problem.ControlInString && found == "the end of the line" {
+        problem = Problem.StringNotClosed
+    }
+    if problem == Problem.BadKeyStart && found == "a byte order mark" {
+        problem = Problem.ByteOrderMark
+    }
+    if problem == Problem.IntegerRange {
+        found = "a whole number past 64 bits"
+    }
+    // These point inside a word, at the one character that is wrong.
+    if (problem == Problem.BadEscape || problem == Problem.Underscore || problem == Problem.InitialUnderscore) && offset < s.len() && s[offset] < 0x80 && s[offset] > 0x20 {
+        found = "`${text_of(s[offset..offset + 1])}`"
+    }
+    if problem == Problem.LeadingZero {
+        found = "a 0 before other digits"
+    }
+    SyntaxError { line, col, offset, problem, reason: msg.clone(), found, key: key_at(s, offset) }
+}

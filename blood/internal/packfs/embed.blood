@@ -1,0 +1,34 @@
+namespace looprail.packfs
+
+/// What a person runs when a package's generated Blood file holds older
+/// files than its Go package's folder: Blood embeds no file, so
+/// looprail-dev gen writes them into it as constants.
+pub const NOT_EMBEDDED: str = "the embedded files are not generated: run looprail-dev gen"
+
+/// Says why held, the text a package carries of each file of names in
+/// place of Go's go:embed, differs from that file now in pkg, the Go
+/// package's folder from the root of the module. Blood has no go:embed, so
+/// looprail-dev gen writes the files into the package as constants, and
+/// only tests call this, as they call fresh for a pack. Outside a checkout
+/// it checks nothing.
+pub fn fresh_files(pkg: str, names: [str], held: str -> str) needs { std.sys.Fs, std.sys.FsSys } fails { Failed } {
+    let .Some(root) = checkout() else { return }
+    for name in names {
+        let now = try std.sys.Fs.read(std.path.join(std.path.join(root, pkg), name))
+        let .Ok(data) = now else { fail Failed { text: "$NOT_EMBEDDED: $pkg/$name is gone" } }
+        if data != std.bytes.of_str(held(name)) {
+            fail Failed { text: "$NOT_EMBEDDED: $pkg/$name changed since the last generation" }
+        }
+    }
+}
+
+/// Whether go:embed of a folder takes the file at name, a path under it:
+/// it leaves out every file and folder whose name starts with . or _. It
+/// checks the folder go:embed names too, which Go takes when named outright:
+/// no folder of looprail.packfs.pack's table starts with either.
+pub fn go_embeds(name: str) -> bool {
+    for part in name.split("/") {
+        if part.starts_with(".") || part.starts_with("_") { return false }
+    }
+    true
+}

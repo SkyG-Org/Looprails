@@ -1,0 +1,336 @@
+namespace looprail.spec
+
+/// The shape of the value a field holds, as Go's struct type gives it: a
+/// string, a boolean, an int, a whole number (Go's Int, which takes a float
+/// with no fraction too), a float, any value, a table, a list or a map of
+/// table names to a shape.
+@derive(Eq)
+pub enum Shape {
+    Str,
+    Bool,
+    Int,
+    Whole,
+    Float,
+    Any,
+    Table,
+    List { of: Box<Shape> },
+    Map { of: Box<Shape> },
+}
+
+/// The shape as the dump of Go's field table names it: string, bool, int,
+/// whole-number, float, any, table, list<...> or map<...>.
+pub fn Shape.text(s: Shape) -> str {
+    match s {
+        .Str => "string",
+        .Bool => "bool",
+        .Int => "int",
+        .Whole => "whole-number",
+        .Float => "float",
+        .Any => "any",
+        .Table => "table",
+        .List(of) => "list<${of.get().text()}>",
+        .Map(of) => "map<${of.get().text()}>",
+    }
+}
+
+/// One TOML key of a table of the format, as Go's struct field and its tags
+/// give it.
+@derive(Eq)
+pub struct FieldDef {
+    pub key: str
+    pub shape: Shape
+    /// Set on a field spec 1.0.0 removed, which loading decodes only to say it
+    /// is gone. It is no place of the format.
+    pub removed: bool = false
+    /// Set on a field whose value decodes itself, Go's toml.Unmarshaler: the
+    /// decoder hands it the value as written, and no key under it is unknown
+    /// to the decoder. On a map it is the map's own flag, which Go's dump
+    /// reads: the values of mcp-servers decode themselves, Go's
+    /// MCPServer.UnmarshalTOML, though the flag is not set on it.
+    pub unmarshaler: bool = false
+    /// The table the fields of the value are keyed under, when they are
+    /// fields of the format, else "".
+    pub table: str = ""
+}
+
+/// A table of the format: its name, as place_tables keys it, file for the
+/// top level, and its keys in Go's field order.
+@derive(Eq)
+pub struct TableDef {
+    pub name: str
+    pub fields: Vec<FieldDef>
+}
+
+/// Every table of the format, in the order Go's walk of the raw file's types
+/// reaches them. It replaces Go's reflection over struct tags, and a test
+/// holds it equal to the table Go derives.
+pub fn field_tables() -> Vec<TableDef> {
+    [
+        TableDef { name: "file", fields: [
+            FieldDef { key: "metadata", shape: .Table, table: "metadata" },
+            FieldDef { key: "inputs", shape: .Table, table: "inputs" },
+            FieldDef { key: "agents", shape: .Map(Box.new(.Table)), table: "named-agent" },
+            FieldDef { key: "harnesses", shape: .Map(Box.new(.Table)), table: "harness" },
+            FieldDef { key: "decision-models", shape: .Map(Box.new(.Table)), table: "decision-model" },
+            FieldDef { key: "decision-providers", shape: .Map(Box.new(.Table)), table: "decision-provider" },
+            FieldDef { key: "mcp-servers", shape: .Map(Box.new(.Table)), table: "mcp-server" },
+            FieldDef { key: "runtimes", shape: .Map(Box.new(.Table)), table: "runtime" },
+            FieldDef { key: "step", shape: .Map(Box.new(.List(Box.new(.Table)))), table: "step" },
+            FieldDef { key: "outputs", shape: .Map(Box.new(.Table)), table: "looprail-output" },
+            FieldDef { key: "state", shape: .Map(Box.new(.Table)), table: "state-value" },
+            FieldDef { key: "limits", shape: .Table, table: "limits" },
+            FieldDef { key: "config", shape: .Table, table: "config" },
+            FieldDef { key: "operator", shape: .Table, table: "operator" },
+        ] },
+        TableDef { name: "metadata", fields: [
+            FieldDef { key: "spec_version", shape: .Str },
+            FieldDef { key: "name", shape: .Str },
+            FieldDef { key: "description", shape: .Str },
+        ] },
+        TableDef { name: "inputs", fields: [
+            FieldDef { key: "static", shape: .Map(Box.new(.Table)), table: "input" },
+            FieldDef { key: "derived", shape: .Map(Box.new(.Str)) },
+        ] },
+        TableDef { name: "input", fields: [
+            FieldDef { key: "description", shape: .Str },
+            FieldDef { key: "default", shape: .Any },
+            FieldDef { key: "schema", shape: .Any },
+        ] },
+        TableDef { name: "named-agent", fields: [
+            FieldDef { key: "lifetime", shape: .Str },
+            FieldDef { key: "llm", shape: .List(Box.new(.Table)), table: "llm" },
+        ] },
+        TableDef { name: "llm", fields: [
+            FieldDef { key: "provider", shape: .Str },
+            FieldDef { key: "model", shape: .Str },
+            FieldDef { key: "command", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "config", shape: .Map(Box.new(.Any)) },
+            FieldDef { key: "endpoint", shape: .Str, removed: true },
+            FieldDef { key: "auth_env", shape: .Str, removed: true },
+        ] },
+        TableDef { name: "harness", fields: [
+            FieldDef { key: "command", shape: .List(Box.new(.Str)) },
+        ] },
+        TableDef { name: "decision-model", fields: [
+            FieldDef { key: "llm", shape: .List(Box.new(.Table)), table: "decision-llm" },
+        ] },
+        TableDef { name: "decision-llm", fields: [
+            FieldDef { key: "provider", shape: .Str },
+            FieldDef { key: "model", shape: .Str },
+            FieldDef { key: "endpoint", shape: .Str },
+        ] },
+        TableDef { name: "decision-provider", fields: [
+            FieldDef { key: "format", shape: .Str },
+            FieldDef { key: "endpoint", shape: .Str },
+            FieldDef { key: "auth_env", shape: .Str },
+        ] },
+        TableDef { name: "mcp-server", fields: [
+            FieldDef { key: "url", shape: .Str },
+            FieldDef { key: "headers", shape: .Map(Box.new(.Str)) },
+            FieldDef { key: "auth", shape: .Table, table: "mcp-auth" },
+        ] },
+        TableDef { name: "mcp-auth", fields: [
+            FieldDef { key: "type", shape: .Str },
+            FieldDef { key: "scopes", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "client", shape: .Table, table: "mcp-client" },
+        ] },
+        TableDef { name: "mcp-client", fields: [
+            FieldDef { key: "id", shape: .Str },
+            FieldDef { key: "secret", shape: .Str },
+            FieldDef { key: "issuer", shape: .Str },
+        ] },
+        TableDef { name: "runtime", fields: [
+            FieldDef { key: "command", shape: .Any },
+        ] },
+        TableDef { name: "step", fields: [
+            FieldDef { key: "kind", shape: .Str },
+            FieldDef { key: "description", shape: .Str },
+            FieldDef { key: "needs", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "when", shape: .Str },
+            FieldDef { key: "cwd", shape: .Str },
+            FieldDef { key: "failover", shape: .Str },
+            FieldDef { key: "on_fail", shape: .Str },
+            FieldDef { key: "max_loops", shape: .Whole, unmarshaler: true },
+            FieldDef { key: "max_retries", shape: .Whole, unmarshaler: true },
+            FieldDef { key: "for_each", shape: .Str },
+            FieldDef { key: "run", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "accept_exit", shape: .List(Box.new(.Whole)) },
+            FieldDef { key: "timeout", shape: .Str },
+            FieldDef { key: "retries", shape: .Whole, unmarshaler: true },
+            FieldDef { key: "retry_delay", shape: .Str },
+            FieldDef { key: "agent", shape: .Table, table: "agent" },
+            FieldDef { key: "env", shape: .Map(Box.new(.Str)) },
+            FieldDef { key: "brief", shape: .Str },
+            FieldDef { key: "accept", shape: .Str },
+            FieldDef { key: "idle_limit", shape: .Str },
+            FieldDef { key: "decision-model", shape: .Table, table: "step-decision-model" },
+            FieldDef { key: "state", shape: .Str },
+            FieldDef { key: "questions", shape: .Map(Box.new(.Table)), table: "question" },
+            FieldDef { key: "ask", shape: .Str },
+            FieldDef { key: "choices", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "input", shape: .Table, table: "human-input" },
+            FieldDef { key: "method", shape: .Str },
+            FieldDef { key: "url", shape: .Str },
+            FieldDef { key: "headers", shape: .Map(Box.new(.Str)) },
+            FieldDef { key: "body", shape: .Any },
+            FieldDef { key: "command", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "server", shape: .Str },
+            FieldDef { key: "tool", shape: .Str },
+            FieldDef { key: "arguments", shape: .Map(Box.new(.Any)) },
+            FieldDef { key: "outputs", shape: .Map(Box.new(.Table)), table: "output" },
+            FieldDef { key: "state_update", shape: .Table, table: "state-update" },
+            FieldDef { key: "looprail", shape: .Str },
+            FieldDef { key: "override", shape: .List(Box.new(.Table)), table: "override" },
+            FieldDef { key: "until", shape: .Table, unmarshaler: true, table: "wait-until" },
+            FieldDef { key: "runtime", shape: .Str },
+            FieldDef { key: "script", shape: .Str },
+            FieldDef { key: "file", shape: .Str },
+            FieldDef { key: "provider", shape: .Str },
+        ] },
+        TableDef { name: "agent", fields: [
+            FieldDef { key: "name", shape: .Str },
+            FieldDef { key: "lifetime", shape: .Str },
+            FieldDef { key: "provider", shape: .Str, removed: true },
+            FieldDef { key: "command", shape: .List(Box.new(.Str)), removed: true },
+            FieldDef { key: "model", shape: .Str, removed: true },
+        ] },
+        TableDef { name: "step-decision-model", fields: [
+            FieldDef { key: "name", shape: .Str },
+        ] },
+        TableDef { name: "question", fields: [
+            FieldDef { key: "type", shape: .Str },
+            FieldDef { key: "instructions", shape: .Str },
+            FieldDef { key: "criteria", shape: .Map(Box.new(.Str)) },
+            FieldDef { key: "levels", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "probabilities", shape: .Bool },
+        ] },
+        TableDef { name: "human-input", fields: [
+            FieldDef { key: "kind", shape: .Str },
+            FieldDef { key: "options", shape: .Any },
+            FieldDef { key: "schema", shape: .Map(Box.new(.Any)) },
+            FieldDef { key: "default", shape: .Any },
+            FieldDef { key: "attachments", shape: .List(Box.new(.Table)), table: "human-attachment" },
+        ] },
+        TableDef { name: "human-attachment", fields: [
+            FieldDef { key: "path", shape: .Str },
+            FieldDef { key: "label", shape: .Str },
+        ] },
+        TableDef { name: "output", fields: [
+            FieldDef { key: "description", shape: .Str },
+            FieldDef { key: "default", shape: .Any },
+            FieldDef { key: "schema", shape: .Any },
+        ] },
+        TableDef { name: "state-update", fields: [
+            FieldDef { key: "set", shape: .Map(Box.new(.Str)) },
+            FieldDef { key: "append", shape: .List(Box.new(.Map(Box.new(.Str)))) },
+        ] },
+        TableDef { name: "override", fields: [
+            FieldDef { key: "match", shape: .Map(Box.new(.Any)) },
+            FieldDef { key: "agent", shape: .Table, table: "agent" },
+        ] },
+        TableDef { name: "wait-until", fields: [
+            FieldDef { key: "file", shape: .Table, table: "wait-file" },
+            FieldDef { key: "command", shape: .List(Box.new(.Str)) },
+            FieldDef { key: "signal", shape: .Bool },
+            FieldDef { key: "api", shape: .Table, table: "wait-api" },
+        ] },
+        TableDef { name: "wait-file", fields: [
+            FieldDef { key: "path", shape: .Str },
+            FieldDef { key: "delete_file", shape: .List(Box.new(.Str)) },
+        ] },
+        TableDef { name: "wait-api", fields: [
+            FieldDef { key: "url", shape: .Str },
+            FieldDef { key: "method", shape: .Str },
+            FieldDef { key: "headers", shape: .Map(Box.new(.Str)) },
+            FieldDef { key: "body", shape: .Any },
+            FieldDef { key: "poll", shape: .Str },
+            FieldDef { key: "wait_status", shape: .List(Box.new(.Int)) },
+            FieldDef { key: "fail_status", shape: .List(Box.new(.Int)) },
+            FieldDef { key: "max_unanswered", shape: .Int },
+            FieldDef { key: "done", shape: .Table, table: "wait-api-test" },
+            FieldDef { key: "fail", shape: .Table, table: "wait-api-test" },
+        ] },
+        TableDef { name: "wait-api-test", fields: [
+            FieldDef { key: "status", shape: .List(Box.new(.Int)) },
+            FieldDef { key: "json", shape: .Str },
+            FieldDef { key: "in", shape: .List(Box.new(.Any)) },
+        ] },
+        TableDef { name: "looprail-output", fields: [
+            FieldDef { key: "description", shape: .Str },
+            FieldDef { key: "from", shape: .Str },
+        ] },
+        TableDef { name: "state-value", fields: [
+            FieldDef { key: "description", shape: .Str },
+            FieldDef { key: "default", shape: .Any },
+            FieldDef { key: "schema", shape: .Any },
+        ] },
+        TableDef { name: "limits", fields: [
+            FieldDef { key: "agent", shape: .Map(Box.new(.Table)), table: "limit" },
+            FieldDef { key: "shell", shape: .Table, table: "limit" },
+            FieldDef { key: "script", shape: .Table, table: "limit" },
+            FieldDef { key: "decision-model", shape: .Map(Box.new(.Table)), table: "limit" },
+        ] },
+        TableDef { name: "limit", fields: [
+            FieldDef { key: "max_parallel", shape: .Whole, unmarshaler: true },
+        ] },
+        TableDef { name: "config", fields: [
+            FieldDef { key: "enable_nix", shape: .Bool },
+            FieldDef { key: "tmpdirs", shape: .Map(Box.new(.Table)), table: "tmpdir" },
+        ] },
+        TableDef { name: "tmpdir", fields: [
+            FieldDef { key: "max_size", shape: .Str },
+            FieldDef { key: "on_full", shape: .Str },
+            FieldDef { key: "share", shape: .Bool },
+        ] },
+        TableDef { name: "operator", fields: [
+            FieldDef { key: "enabled", shape: .Bool },
+            FieldDef { key: "agent", shape: .Table, table: "agent" },
+            FieldDef { key: "brief", shape: .Str },
+            FieldDef { key: "stuck_after", shape: .Str },
+            FieldDef { key: "status_every", shape: .Str },
+            FieldDef { key: "budget", shape: .Table, table: "operator-budget" },
+        ] },
+        TableDef { name: "operator-budget", fields: [
+            FieldDef { key: "max_turn_seconds", shape: .Whole, unmarshaler: true },
+            FieldDef { key: "max_tokens_per_investigation", shape: .Whole, unmarshaler: true },
+        ] },
+    ]
+}
+
+/// The table of the name, or .None. It builds the whole table: a walk that
+/// looks up many fields uses a FieldIndex, which builds it once.
+pub fn field_table(name: str) -> Option<TableDef> {
+    for t in move field_tables() {
+        if t.name == name {
+            return .Some(t)
+        }
+    }
+    .None
+}
+
+/// The field of table whose TOML key is key, removed ones too, or .None, as
+/// Go's fieldOf finds a struct field by its tag. Keys match exactly, case
+/// and all.
+pub fn field_def(table: str, key: str) -> Option<FieldDef> {
+    let .Some(t) = field_table(table) else { return .None }
+    for fd in t.fields {
+        if fd.key == key {
+            return .Some(fd.clone())
+        }
+    }
+    .None
+}
+
+/// The keys of the table that are fields of the format, in field order:
+/// Go's tomlKeys, which leaves out a removed field.
+pub fn table_keys(table: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if field_table(table) is .Some(t) {
+        for fd in t.fields {
+            if !fd.removed {
+                out.push(fd.key.clone())
+            }
+        }
+    }
+    out
+}

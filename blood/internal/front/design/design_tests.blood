@@ -1,0 +1,481 @@
+namespace looprail.front.design
+
+/// The coder agent both files of design_file define, of the lifetime.
+fn coder(lifetime: str) -> looprail.spec.NamedAgent {
+    looprail.spec.NamedAgent { lifetime: lifetime.clone(), llm: [looprail.spec.LLM { provider: "claude-agent-acp", model: "opus" }] }
+}
+
+/// A map of one name to a named agent.
+fn agents_map(a: looprail.spec.NamedAgent) -> Map<str, looprail.spec.NamedAgent> {
+    let m = Map.new<str, looprail.spec.NamedAgent>()
+    m.insert("coder", a.clone())
+    m
+}
+
+/// A map of one limit key to its max_parallel.
+fn limit(key: str, n: i64) -> Map<str, i64> {
+    let m = Map.new<str, i64>()
+    m.insert(key.clone(), n)
+    m
+}
+
+/// Go's designFile, the review it runs defining coder with child_lifetime,
+/// where Go's test changes the lifetime after building the file.
+fn design_file(child_lifetime: str) -> looprail.spec.File {
+    let child = looprail.spec.File {
+        name: "review", description: "Reviews one part.", path: "/w/review.toml", dir: "/w",
+        named_agents: agents_map(coder(child_lifetime)), limits: limit("shell", 3),
+        steps: [
+            looprail.spec.Step {
+                name: "check", kind: looprail.spec.KIND_AGENT_GATE, description: "Checks it.", on_fail: "fix", brief: "briefs/check.md",
+                agent: .Some(looprail.spec.Agent { name: "coder" }), brief_text: "Check {{ inputs.part }}.",
+            },
+            looprail.spec.Step { name: "fix", kind: looprail.spec.KIND_AGENT, description: "Fixes it.", needs: ["check"], brief: "/b/fix.md" },
+        ],
+    }
+    looprail.spec.File {
+        name: "change", description: "Changes it.", path: "/w/change.toml", dir: "/w",
+        named_agents: agents_map(coder("run")), limits: limit("agent.claude-agent-acp", 2),
+        steps: [
+            looprail.spec.Step { name: "code", kind: looprail.spec.KIND_SHELL, description: "Writes it." },
+            looprail.spec.Step {
+                name: "review", kind: looprail.spec.KIND_LOOPRAIL, description: "Reviews it.", needs: ["code"],
+                for_each: "{{ steps.code.outputs.parts }}", child: .Some(Box.new(child)),
+            },
+        ],
+    }
+}
+
+/// The JSON object text holds, as a design's schema holds it.
+fn object(text: str) -> Map<str, std.json.Value> {
+    std.json.decode<Map<str, std.json.Value>>(text) ?? Map.new<str, std.json.Value>()
+}
+
+/// The steps of a design, by name.
+fn by_step(d: looprail.protocol.events.Design) -> Map<str, looprail.protocol.events.DesignStep> {
+    let out = Map.new<str, looprail.protocol.events.DesignStep>()
+    for s in d.steps.clone() ?? [] {
+        out.insert(s.step.clone(), s.clone())
+    }
+    out
+}
+
+/// The step of the name, or an empty one.
+fn step_of(steps: Map<str, looprail.protocol.events.DesignStep>, name: str) -> looprail.protocol.events.DesignStep {
+    steps.lookup(name) ?? looprail.protocol.events.DesignStep {}
+}
+
+test "the design lists the steps of the looprails it runs" {
+    provide { std.sys.Host } {
+        let got = of(design_file("run"), ".")
+        let limits = limit("shell", 3)
+        limits.insert("agent.claude-agent-acp", 2)
+        let want = looprail.protocol.events.Design {
+            event: "design", looprail: "change", description: "Changes it.", path: "/w/change.toml",
+            steps: .Some([
+                looprail.protocol.events.DesignStep { step: "code", kind: looprail.spec.KIND_SHELL, description: "Writes it." },
+                looprail.protocol.events.DesignStep {
+                    step: "review", kind: looprail.spec.KIND_LOOPRAIL, description: "Reviews it.", needs: ["code"], for_each: "{{ steps.code.outputs.parts }}",
+                    runs: .Some(looprail.protocol.events.DesignRuns { looprail: "review", description: "Reviews one part.", path: "/w/review.toml" }),
+                },
+                looprail.protocol.events.DesignStep {
+                    step: "review/check", kind: looprail.spec.KIND_AGENT_GATE, description: "Checks it.", on_fail: "review/fix",
+                    brief: "/w/briefs/check.md", agents: ["coder"],
+                },
+                looprail.protocol.events.DesignStep { step: "review/fix", kind: looprail.spec.KIND_AGENT, description: "Fixes it.", needs: ["review/check"], brief: "/b/fix.md" },
+            ]),
+            agents: [looprail.protocol.events.DesignAgent {
+                name: "coder", lifetime: "run", llm: .Some([looprail.protocol.events.DesignLLM { provider: "claude-agent-acp", model: "opus" }]),
+                files: .Some(["/w/change.toml", "/w/review.toml"]),
+            }],
+            limits,
+        }
+        assert got == want
+        // Go's encoder sorts a map's keys: the child's shell comes second.
+        assert std.json.encode(got.limits) == "{\"agent.claude-agent-acp\":2,\"shell\":3}"
+    }
+}
+
+test "an agent defined differently is listed twice" {
+    provide { std.sys.Host } {
+        let got = of(design_file("step"), ".").agents
+        assert got.len() == 2
+        assert got[0].lifetime == "run" && got[1].lifetime == "step"
+        assert (got[1].files.clone() ?? []) == ["/w/review.toml"]
+    }
+}
+
+test "a design with nothing optional leaves it out" {
+    provide { std.sys.Host } {
+        let got = std.json.encode(of(looprail.spec.File { name: "bare", path: "/w/bare.toml" }, "."))
+        assert got == "{\"event\":\"design\",\"looprail\":\"bare\",\"path\":\"/w/bare.toml\",\"steps\":[]}"
+    }
+}
+
+/// looprail.scriptworker.Check for these tests, whose files hold no
+/// script of a builtin runtime: it refuses every text, so one that did would
+/// fail its load.
+priv layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["these tests check no $runtime script: $name"]
+    }
+}
+
+/// Writes each file, a name and its text, to dir and loads the first, and
+/// the looprails it runs, from dir, as Go's loadFiles does.
+fn load_files(dir: str, files: Vec<(str, str)>) -> looprail.spec.File needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors, std.sys.IoError } {
+    for file in files {
+        let (name, text) = file
+        std.sys.write_text(std.path.join(dir, name), text)?
+    }
+    let (first, _) = files[0]
+    let f = looprail.spec.load(std.path.join(dir, first))?
+    f.load_runs(dir)?
+    f
+}
+
+const STATE_MAIN: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "main"
+
+[state.passes]
+description = "How many passes ran."
+schema = { type = "integer" }
+
+[state.mode]
+description = "How hard to look."
+schema = { type = "string", enum = ["quick", "deep"] }
+default = "quick"
+
+[[step.go]]
+kind = "shell"
+description = "Goes."
+when = "{{ state.mode == 'deep' }}"
+run = ["sh x.sh {{ state.passes }} {{ state.passes }}"]
+
+[[step.clean]]
+kind = "shell-gate"
+description = "Passes once nothing is left."
+needs = ["go"]
+run = ["test \"$(jq '.errors | length' $LOOPRAIL_STATE)\" = 0"]
+accept_exit = [0]
+on_fail = "go"
+max_loops = 2
+
+[[step.child]]
+kind = "looprail"
+description = "Runs the child."
+looprail = "child.toml"
+needs = ["clean"]
+"#
+
+const STATE_CHILD: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "child"
+
+[state.errors]
+description = "The errors not yet fixed."
+schema = {
+  type = "array",
+  items = {
+    type = "object",
+    required = ["file", "message"],
+    properties = { message = { type = "string", description = "What is wrong." }, file = { type = "string" } }
+  }
+}
+
+[[step.checks]]
+kind = "shell"
+description = "Checks."
+run = ["echo 'errors=[]' >> $LOOPRAIL_STATE_UPDATES"]
+
+[step.checks.outputs]
+failures = { description = "The failures.", schema = { type = "array" } }
+
+[[step.fix]]
+kind = "shell"
+description = "Fixes one."
+needs = ["checks"]
+for_each = "{{ steps.checks.outputs.failures }}"
+run = ["fix {{ steps.checks.outputs.failures }}"]
+
+[[step.grand]]
+kind = "looprail"
+description = "Runs the grandchild."
+looprail = "grand.toml"
+needs = ["fix"]
+
+[outputs.open]
+description = "The errors still open."
+from = "{{ state.errors }}"
+
+[outputs.failures]
+description = "The failures."
+from = "{{ steps.checks.outputs.failures }}"
+"#
+
+const STATE_GRAND: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "grand"
+
+[state.count]
+description = "How many."
+schema = { type = "integer" }
+default = 3
+
+[[step.tally]]
+kind = "shell"
+description = "Counts."
+run = ["echo {{ state.count }}"]
+
+[outputs.count]
+description = "The count."
+from = "{{ state.count }}"
+"#
+
+test "the design carries the state and what steps take of it" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("design-state")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = load_files(tmp.path(), [("main.toml", STATE_MAIN), ("child.toml", STATE_CHILD), ("grand.toml", STATE_GRAND)])?
+        let d = of(f, f.dir)
+        let want: Vec<looprail.protocol.events.DesignState> = [
+            looprail.protocol.events.DesignState { name: "passes", description: "How many passes ran.", schema: object("{\"type\":\"integer\"}") },
+            looprail.protocol.events.DesignState {
+                name: "mode", description: "How hard to look.", default: .Some(std.json.Value.parse("\"quick\"")?),
+                schema: object("{\"enum\":[\"quick\",\"deep\"],\"type\":\"string\"}"),
+            },
+        ]
+        assert d.state == want
+        let steps = by_step(d)
+        assert step_of(steps, "go").state == ["passes", "mode"]
+        assert step_of(steps, "go").state_file.is_none() && step_of(steps, "clean").state_file == .Some(true) && step_of(steps, "child/checks").state_file.is_none()
+        assert step_of(steps, "child/fix").takes == [looprail.protocol.events.DesignTake { step: "child/checks", output: "failures" }]
+        assert step_of(steps, "go").takes.is_empty() && step_of(steps, "child/checks").state.is_empty()
+        let runs = step_of(steps, "child").runs ?? looprail.protocol.events.DesignRuns {}
+        let want_child: Vec<looprail.protocol.events.DesignState> = [looprail.protocol.events.DesignState {
+            name: "errors", description: "The errors not yet fixed.",
+            schema: object(r#"{"items":{"properties":{"file":{"type":"string"},"message":{"description":"What is wrong.","type":"string"}},"required":["file","message"],"type":"object"},"type":"array"}"#),
+        }]
+        let open = Map.new<str, str>()
+        open.insert("open", "errors")
+        assert runs.state == want_child && runs.state_outputs == open
+        let grand = step_of(steps, "child/grand").runs ?? looprail.protocol.events.DesignRuns {}
+        let count = Map.new<str, str>()
+        count.insert("count", "count")
+        let want_grand: Vec<looprail.protocol.events.DesignState> = [looprail.protocol.events.DesignState {
+            name: "count", description: "How many.", default: .Some(std.json.Value.parse("3")?), schema: object("{\"type\":\"integer\"}"),
+        }]
+        assert grand.state == want_grand && grand.state_outputs == count
+        assert step_of(steps, "child/grand/tally").state == ["count"]
+    }
+}
+
+test "only the state file itself sets state_file" {
+    let cases: Vec<(str, bool)> = [
+        ("jq . $$LOOPRAIL_STATE", true),
+        ("jq . $${LOOPRAIL_STATE}", true),
+        ("cat $$LOOPRAIL_STATE", true),
+        ("jq . \"$$LOOPRAIL_STATE\"", true),
+        ("echo a=1 >> $$LOOPRAIL_STATE_UPDATES", false),
+        ("echo a=1 >> $${LOOPRAIL_STATE_UPDATES}", false),
+        ("echo $$LOOPRAIL_STATEFUL", false),
+    ]
+    let .Some(m) = state_file_matcher() else {
+        assert false
+        return
+    }
+    for c in cases {
+        let (run, want) = c
+        assert reads_state_file(looprail.spec.Step { kind: looprail.spec.KIND_SHELL, run: .Some(["true", run.clone()]) }, m) == want
+    }
+    assert !reads_state_file(looprail.spec.Step { kind: looprail.spec.KIND_AGENT, run: .Some(["cat $$LOOPRAIL_STATE"]) }, m)
+}
+
+const NO_STATE_MAIN: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "main"
+
+[inputs.static]
+part = { description = "The part.", schema = { type = "string" } }
+
+[[step.plan]]
+kind = "shell"
+description = "Plans."
+run = ["plan {{ inputs.part }}"]
+
+[[step.each]]
+kind = "looprail"
+description = "Runs the child."
+looprail = "child.toml"
+needs = ["plan"]
+"#
+
+const NO_STATE_CHILD: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "child"
+
+[[step.check]]
+kind = "shell-gate"
+description = "Checks."
+run = ["check"]
+accept_exit = [0]
+"#
+
+// A file with no [state], running a looprail with none, has the design it
+// had before the design carried the state.
+test "a design with no state is as before" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("design-plain")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = load_files(tmp.path(), [("main.toml", NO_STATE_MAIN), ("child.toml", NO_STATE_CHILD)])?
+        let got = std.json.encode(of(f, f.dir))
+        let child = std.path.join(f.dir, "child.toml")
+        let want = std.text.join([
+            "{\"event\":\"design\",\"looprail\":\"main\",\"path\":\"${f.path}\",\"steps\":[",
+            "{\"step\":\"plan\",\"kind\":\"shell\",\"description\":\"Plans.\"},",
+            "{\"step\":\"each\",\"kind\":\"looprail\",\"description\":\"Runs the child.\",\"needs\":[\"plan\"],",
+            "\"runs\":{\"looprail\":\"child\",\"path\":\"$child\"}},",
+            "{\"step\":\"each/check\",\"kind\":\"shell-gate\",\"description\":\"Checks.\"}]}",
+        ], "")
+        assert got == want
+    }
+}
+
+const WAIT_MAIN: str = r#"[metadata]
+spec_version = "1.2.5"
+name = "main"
+
+[[step.ci]]
+kind = "wait"
+description = "The CI build"
+timeout = "90m"
+retries = 2
+retry_delay = "5m"
+until = { api = { url = "https://ci.example/{{ env.CI_TOKEN }}", headers = { Authorization = "Bearer abc123" }, wait_status = [404], fail_status = [401] } }
+
+[[step.device]]
+kind = "wait"
+description = "The device test"
+until = { file = { path = "out/result.json", delete_file = ["on_success"] } }
+
+[[step.release]]
+kind = "wait"
+description = "The release window"
+until = { signal = true }
+"#
+
+// A wait step's design carries its condition and settings as the file
+// writes them: a reference to env shows as its text, and until.api's
+// headers, which may hold a secret written as is, are left out.
+test "a wait step carries its condition and settings" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("design-wait")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = load_files(tmp.path(), [("main.toml", WAIT_MAIN)])?
+        let got = std.json.encode(of(f, f.dir).steps)
+        let want = std.text.join([
+            "[{\"step\":\"ci\",\"kind\":\"wait\",\"description\":\"The CI build\",\"wait\":{\"until\":\"api\",\"timeout\":\"90m\",\"retries\":2,\"retry_delay\":\"5m\",",
+            "\"api\":{\"url\":\"https://ci.example/{{ env.CI_TOKEN }}\",\"method\":\"GET\",\"poll\":\"30s\",\"wait_status\":[404],\"fail_status\":[401],\"max_unanswered\":5}}},",
+            "{\"step\":\"device\",\"kind\":\"wait\",\"description\":\"The device test\",\"wait\":{\"until\":\"file\",\"path\":\"out/result.json\",\"delete_file\":[\"on_success\"]}},",
+            "{\"step\":\"release\",\"kind\":\"wait\",\"description\":\"The release window\",\"wait\":{\"until\":\"signal\"}}]",
+        ], "")
+        assert got == want
+    }
+}
+
+// The design names a script-gate's runtime, as a script step's.
+test "the design names a script-gate's runtime" {
+    provide { std.sys.Host } {
+        let f = looprail.spec.File { name: "gate", path: "/w/gate.toml", dir: "/w", steps: [
+            looprail.spec.Step { name: "budget", kind: looprail.spec.KIND_SCRIPT_GATE, description: "Checks the budget.", runtime: "jq" },
+        ] }
+        let got = of(f, ".").steps.clone() ?? []
+        assert got.len() == 1 && got[0].runtime == "jq"
+    }
+}
+
+/// A looprail that runs a looprail, depth times over, down to one shell
+/// step, every file defining coder the same and setting a limit.
+fn chain(depth: u64) -> looprail.spec.File {
+    let f = looprail.spec.File {
+        name: "leaf", path: "/w/leaf.toml", dir: "/w", named_agents: agents_map(coder("run")), limits: limit("shell", 1),
+        steps: [looprail.spec.Step { name: "s", kind: looprail.spec.KIND_SHELL, description: "Leaf." }],
+    }
+    for i in 0..depth {
+        let inner = std.mem.replace(mut f, looprail.spec.File {})
+        f = looprail.spec.File {
+            name: "n$i", path: "/w/n$i.toml", dir: "/w", named_agents: agents_map(coder("run")), limits: limit("agent.x", i.to_i64()),
+            steps: [looprail.spec.Step { name: "s", kind: looprail.spec.KIND_LOOPRAIL, description: "Runs.", child: .Some(Box.new(move inner)) }],
+        }
+    }
+    f
+}
+
+// The walks keep stacks of their own: a chain of looprails as deep as spec
+// loads, 1,000, lists every step under its prefix and each file once.
+test "a deep tree of looprails is listed whole" {
+    provide { std.sys.Host } {
+        let d = of(chain(1000), ".")
+        let steps = d.steps.clone() ?? []
+        assert steps.len() == 1001
+        let name = "s"
+        for _i in 0..1000 {
+            name = "s/$name"
+        }
+        assert steps[1000].step == name && steps[1000].kind == looprail.spec.KIND_SHELL
+        assert d.agents.len() == 1 && (d.agents[0].files.clone() ?? []).len() == 1001
+        assert d.limits.lookup("shell") == .Some(1) && d.limits.lookup("agent.x") == .Some(999)
+    }
+}
+
+// A looprail that runs 10,000 looprails, as many as spec loads, lists each
+// once, in step order.
+test "a wide tree of looprails is listed whole" {
+    provide { std.sys.Host } {
+        let f = looprail.spec.File { name: "root", path: "/w/root.toml", dir: "/w", named_agents: agents_map(coder("run")) }
+        for i in 0..10_000 {
+            let child = chain(0)
+            child.path = "/w/c$i.toml"
+            f.steps.push(looprail.spec.Step { name: "c$i", kind: looprail.spec.KIND_LOOPRAIL, description: "Runs.", child: .Some(Box.new(move child)) })
+        }
+        let d = of(f, ".")
+        let steps = d.steps.clone() ?? []
+        assert steps.len() == 20_000
+        assert steps[19_998].step == "c9999" && steps[19_999].step == "c9999/s"
+        let files = d.agents[0].files.clone() ?? []
+        assert d.agents.len() == 1 && files.len() == 10_001 && files[10_000] == "/w/c9999.toml"
+    }
+}
+
+const NAN_MAIN: str = r#"[metadata]
+spec_version = "1.2.8"
+name = "main"
+
+[state.ratio]
+description = "A ratio."
+schema = { type = "number" }
+default = nan
+
+[state.limit]
+description = "A limit."
+schema = { type = "number", enum = [1.0, inf] }
+default = 1.0
+
+[[step.go]]
+kind = "shell"
+description = "Goes."
+run = ["true"]
+"#
+
+// A default or a schema JSON cannot hold, which Go's encoder fails the
+// whole event on, is left out, and the rest of the event is sent.
+test "a value JSON cannot hold is left out of the event" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("design-nan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = load_files(tmp.path(), [("main.toml", NAN_MAIN)])?
+        let got = std.json.encode(of(f, f.dir).state)
+        assert got == "[{\"name\":\"ratio\",\"description\":\"A ratio.\",\"schema\":{\"type\":\"number\"}},{\"name\":\"limit\",\"description\":\"A limit.\",\"default\":1}]"
+    }
+}

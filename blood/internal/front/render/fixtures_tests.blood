@@ -1,0 +1,154 @@
+namespace looprail.front.render
+
+// What the tests share: the Go package's folder, where its testdata and
+// assets lie, and the pages Go's tests draw from the fixtures.
+
+/// The Go package's folder, from blood/.
+const GO_RENDER: str = "../looprail/internal/front/render"
+
+/// The folder of looprails the render tests draw, from blood/: every step
+/// kind, a clean split, two on_fail edges and a looprail step.
+const FIXTURES: str = "../looprail/internal/front/render/testdata/looprails"
+
+/// The script check spec's loader needs. No fixture runs a script, so any
+/// check fails the load.
+priv layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["render's tests check no $runtime script: $name"]
+    }
+}
+
+/// The fixture name, loaded with the looprails it runs from FIXTURES, as
+/// Go's loadFixture loads it.
+fn load_fixture(name: str) -> looprail.spec.File needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let f = looprail.spec.load(std.path.join(FIXTURES, name))?
+    f.load_runs(FIXTURES)?
+    f
+}
+
+/// The fixtures Go's fixtureEntries draws as a folder.
+fn fixture_entries() -> Vec<Entry> needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let out: Vec<Entry> = []
+    for name in ["docs.toml", "fanout.toml", "ship.toml"] {
+        out.push(Entry { path: std.path.join(FIXTURES, name), file: .Some(load_fixture(name)?) })
+    }
+    out
+}
+
+/// The page of ship.toml, as Go's filePage draws it.
+fn file_page() -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    html(load_fixture("ship.toml")?, DEV_VERSION).into_str()
+}
+
+/// The page of a fixture.
+fn fixture_page(name: str) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    html(load_fixture(name)?, DEV_VERSION).into_str()
+}
+
+/// The page of the fixtures' folder, as Go's folderPage draws it.
+fn folder_page() -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    folder(FIXTURES, FIXTURES, fixture_entries()?, DEV_VERSION).into_str()
+}
+
+/// The live page, as Go's livePage draws it.
+fn live_page() -> str { live(DEV_VERSION, "").into_str() }
+
+/// The page after its styles and scripts.
+fn body(page: str) -> str {
+    let found = try page.find("<body")
+    match found {
+        .Ok(i) => page[i..].clone(),
+        .Err(_) => "",
+    }
+}
+
+/// The first of wants that text lacks, or "".
+fn lacking(text: str, wants: [str]) -> str {
+    for w in wants {
+        if !text.contains(w) {
+            return w.clone()
+        }
+    }
+    ""
+}
+
+/// The first of gone that text holds, or "".
+fn holding(text: str, gone: [str]) -> str {
+    for g in gone {
+        if text.contains(g) {
+            return g.clone()
+        }
+    }
+    ""
+}
+
+/// The values of each attribute name page holds after white space, in
+/// order, as Go's \s<name>="([^"]+)" finds them.
+fn attr_values(page: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let needle = "$name=\""
+    let at: u64 = 0
+    while (try page.find_from(needle, at)) is .Ok(i) {
+        at = i + 1
+        if i == 0 || !std.text.is_ascii_space(page.byte(i - 1)) {
+            continue
+        }
+        let start = i + needle.len()
+        let end = page.find_from("\"", start) ?? page.len()
+        out.push(page[start..end].clone())
+    }
+    out
+}
+
+/// The ids every link within page lands on, before any ~ mode, as Go's
+/// \shref="#([^"~]*)(~[^"]*)?" finds them.
+fn hash_links(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in attr_values(page, "href") {
+        if !v.starts_with("#") {
+            continue
+        }
+        let rest: view str = v[1..]
+        let cut = rest.find("~") ?? rest.len()
+        out.push(rest[..cut].clone())
+    }
+    out
+}
+
+/// What is wrong with the ids and the links of page: an id used twice, or
+/// a link that lands nowhere, or "".
+fn links_wrong(page: str) -> str {
+    let ids = Set.new<str>()
+    for id in attr_values(page, "id") {
+        if ids.contains(id) {
+            return "the id $id is used twice"
+        }
+        let _ = ids.insert(id.clone())
+    }
+    for l in hash_links(page) {
+        if !ids.contains(l) {
+            return "the link #$l lands nowhere"
+        }
+    }
+    ""
+}
+
+/// The text of the Go package's file at name.
+fn go_file(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(GO_RENDER, name))?
+}
+
+/// The file at name of the page's assets, as the pack holds it.
+fn asset(name: str) -> str {
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    asset_text(fs, name)
+}
+
+/// The compiled script of the base name, as the pages carry it, or "".
+fn built_script(name: str) -> str {
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    let paths = script_paths(fs)
+    asset_text(fs, paths.lookup(name) ?? "")
+}

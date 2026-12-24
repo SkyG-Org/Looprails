@@ -1,0 +1,91 @@
+namespace looprail.front.attach
+
+/// A fresh id for a reply, Go's NewID: no reply of another process, or of
+/// an earlier one, carries it, so an event that names it is this reply's.
+/// It is "r-" and 26 letters of base32, as Go's crypto/rand.Text gives,
+/// from 128 bits of the system's secure source, where Go's draws 130. When
+/// that source fails, the slice traps, as Go's crypto/rand crashes: an id
+/// of no random bits would be every such process's id.
+pub fn new_id() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(16) ?? []
+    "r-${std.enc.base32_str(bytes[0..16], .StandardNoPad)}"
+}
+
+/// Appends reply, which carries an id, to the replies of the run a runner
+/// runs in dir, naming mode, and hands outcome each event of the run, from
+/// the first, until outcome gives what one is the reply's outcome, Go's
+/// Await. It then gives that, and fails Gone when the runner went first, as
+/// Go's ErrGone. A deadline, as attach_until's, fails with Deadline once
+/// it passes; 0 is none.
+pub fn await_reply<T>(dir: str, mode: str, reply: str, deadline: u64, outcome: (looprail.protocol.events.Line) -> Option<T>) -> T
+    needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client }
+    fails { Error, std.tasks.Cancelled } {
+    let f = attach_until(dir, mode, deadline)?
+    defer f.close()
+    f.reply(reply)?
+    loop {
+        let step = f.wait_next()?
+        match move step {
+            .Event { decoded, .. } => {
+                if decoded is .Ok(line) {
+                    if outcome(line) is .Some(v) { return v }
+                }
+            },
+            .End => fail Error { text: GONE, kind: .Gone },
+            _ => {},
+        }
+    }
+    fail Error { text: GONE, kind: .Gone }
+}
+
+/// Removes the questions of id from waiting.
+priv fn drop_question(mut waiting: Vec<looprail.protocol.events.Question>, id: str) {
+    let kept: Vec<looprail.protocol.events.Question> = []
+    for q in waiting {
+        if q.id != id { kept.push(q.clone()) }
+    }
+    waiting = kept
+}
+
+/// The questions of the runner's latest session of the run in dir that
+/// still wait, in the order their events last came, as the events written
+/// so far show them, Go's Waiting. A session that died may leave a question
+/// of its own behind, which a later session's ids, counted again from q1,
+/// may repeat: the later question comes after it. A wait step waiting on
+/// its condition takes no answer, so it is none of them.
+pub fn waiting(dir: str) -> Vec<looprail.protocol.events.Question> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let s = stream_of(dir, false)
+    defer s.close()
+    let out: Vec<looprail.protocol.events.Question> = []
+    let state = ""
+    loop {
+        let look = s.look()?
+        let raw = match move look {
+            .Line { raw } => raw,
+            .End => break,
+            _ => continue,
+        }
+        let decoded = try looprail.protocol.events.decode(raw)
+        let .Ok(line) = decoded else { continue }
+        match line.value {
+            .Run(v) => {
+                // A session starts at starting, and may say so more than
+                // once before it runs.
+                if v.state == looprail.protocol.events.RUN_STARTING && state != looprail.protocol.events.RUN_STARTING {
+                    out.clear()
+                }
+                state = v.state.clone()
+            },
+            .Done(_) => out.clear(),
+            .Question(v) => {
+                if v.waiting_on != looprail.protocol.events.WAITING_ON_WAIT {
+                    drop_question(mut out, v.id)
+                    out.push(v.clone())
+                }
+            },
+            .Closed(v) => drop_question(mut out, v.id),
+            _ => {},
+        }
+    }
+    out
+}

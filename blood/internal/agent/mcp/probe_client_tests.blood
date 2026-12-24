@@ -1,0 +1,255 @@
+namespace looprail.agent.mcp
+
+/// Notes the failed call what as the Go probe prints it.
+fn show_error(mut out: Vec<str>, what: str, e: McpError) {
+    out.push("$what: error: ${e.text}")
+    if e.wire is .Some(w) {
+        let data = w.data ?? "null"
+        out.push("$what: wire: code=${w.code} message=${quoted(w.message)} data=$data")
+    }
+}
+
+/// An hour after now on the client's clock: no call waits for it, as each
+/// answer comes.
+fn later(c: Client) -> u64 needs { std.sys.Clock } {
+    c.now() + 3_600_000_000_000
+}
+
+/// Notes an event that came, in the probe's words.
+fn hear(mut heard: Vec<str>, e: ClientEvent) {
+    match e {
+        .Progress { params } => heard.push("progress ${std.json.encode(params)}"),
+        .Log { params } => heard.push("log ${std.json.encode(params)}"),
+        .Updated { params } => heard.push("updated ${params.uri}"),
+        .ListChanged { list } => if list == "tools/list" { heard.push("tools changed") },
+        _ => (),
+    }
+}
+
+/// What the Go probe's client script prints, run on c, a client not yet
+/// connected: its calls of every method, each answer, and what it heard.
+fn probe_client(mut c: Client) -> Vec<str> needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let out: Vec<str> = []
+    let heard: Vec<str> = []
+    let ok = try c.connect(later(c))
+    if ok is .Err(e) {
+        out.push("connect: error: ${e.text}")
+        return out
+    }
+    out.push("initialize: ${std.json.encode(c.initialized() ?? InitializeResult {})}")
+    let p = try c.ping(later(c))
+    match move p {
+        .Ok(_) => out.push("ping: null"),
+        .Err(e) => show_error(mut out, "ping", e),
+    }
+    let all = try c.all_tools(later(c))
+    match move all {
+        .Ok(tools) => out.push("tools: ${std.text.join([t.name.clone() for t in tools], ",")}"),
+        .Err(e) => show_error(mut out, "tools", e),
+    }
+    let page = try c.list_tools("", later(c))
+    match move page {
+        .Ok(r) => out.push("tools/list page: ${std.json.encode(r)}"),
+        .Err(e) => show_error(mut out, "tools/list page", e),
+    }
+    let calls: Vec<(str, Option<std.json.Value>)> = [
+        ("echo", .Some(val("{\"x\":1}"))), ("echo", .None), ("fail", .None), ("boom", .None), ("boom", .Some(val("{\"plain\":true}"))),
+        ("add", .Some(val("{\"a\":2,\"b\":3}"))), ("add", .Some(val("{\"a\":\"x\"}"))), ("kinds", .None), ("nope", .None),
+    ]
+    for call in calls {
+        let got = try c.call_tool(CallToolParams { name: call.0.clone(), arguments: call.1.clone() }, later(c))
+        match move got {
+            .Ok(r) => out.push("call ${call.0}: ${std.json.encode(r)}"),
+            .Err(e) => show_error(mut out, "call ${call.0}", e),
+        }
+    }
+    let uris: Vec<str> = []
+    let listed = try c.all_resources(later(c))
+    match move listed {
+        .Ok(rs) => {
+            for x in rs {
+                uris.push(x.uri.clone())
+            }
+        },
+        .Err(e) => show_error(mut out, "resources", e),
+    }
+    out.push("resources: ${std.text.join(uris, ",")}")
+    let tl = try c.list_resource_templates("", later(c))
+    match move tl {
+        .Ok(r) => out.push("templates: ${std.json.encode(r)}"),
+        .Err(e) => show_error(mut out, "templates", e),
+    }
+    for u in ["probe://a", "probe://b", "probe://c", "probe://item/7", "probe://deep/x/y", "probe://zzz"] {
+        let got = try c.read_resource(u, later(c))
+        match move got {
+            .Ok(r) => out.push("read $u: ${std.json.encode(r)}"),
+            .Err(e) => show_error(mut out, "read $u", e),
+        }
+    }
+    for (label, u) in [("subscribe", "probe://a"), ("subscribe deny", "probe://deny")] {
+        let got = try c.subscribe(u, later(c))
+        match move got {
+            .Ok(_) => out.push("$label: null"),
+            .Err(e) => show_error(mut out, label, e),
+        }
+    }
+    let lv = try c.set_logging_level("info", later(c))
+    match move lv {
+        .Ok(_) => out.push("setLevel: null"),
+        .Err(e) => show_error(mut out, "setLevel", e),
+    }
+    let nt = try c.call_tool(CallToolParams { name: "notify", meta: .Some(val("{\"progressToken\":\"tok-1\"}")) }, later(c))
+    match move nt {
+        .Ok(r) => out.push("call notify: ${std.json.encode(r)}"),
+        .Err(e) => show_error(mut out, "call notify", e),
+    }
+    let gr = try c.call_tool(CallToolParams { name: "grow" }, later(c))
+    match move gr {
+        .Ok(r) => out.push("call grow: ${std.json.encode(r)}"),
+        .Err(e) => show_error(mut out, "call grow", e),
+    }
+    let un = try c.unsubscribe("probe://a", later(c))
+    match move un {
+        .Ok(_) => out.push("unsubscribe: null"),
+        .Err(e) => show_error(mut out, "unsubscribe", e),
+    }
+    // The events that came so far, before the slow call.
+    loop {
+        let e = c.next(0)
+        if e is .Timeout || e is .Closed { .. } {
+            break
+        }
+        hear(mut heard, e)
+    }
+    let id = c.start("tools/call", .Some("{\"_meta\":{\"progressToken\":7},\"name\":\"slow\",\"arguments\":{}}"))
+    loop {
+        let e = c.next(later(c))
+        if e is .Progress { params } && params.message == "half" {
+            hear(mut heard, e)
+            break
+        }
+        if e is .Timeout || e is .Closed { .. } {
+            break
+        }
+        hear(mut heard, e)
+    }
+    c.cancel(id, "context canceled")
+    out.push("call slow: error: context canceled")
+    let pa = try c.ping(later(c))
+    match move pa {
+        .Ok(_) => out.push("ping after cancel: null"),
+        .Err(e) => show_error(mut out, "ping after cancel", e),
+    }
+    loop {
+        let e = c.next(0)
+        if e is .Timeout || e is .Closed { .. } {
+            break
+        }
+        hear(mut heard, e)
+    }
+    for h in heard {
+        out.push("heard: $h")
+    }
+    out
+}
+
+/// The folder of the recorded client sessions.
+fn client_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/agent/mcp/testdata/client") ?? false { "internal/agent/mcp/testdata/client" } else { "testdata/client" }
+}
+
+/// A line the probe prints, its JSON part canonical, so two compare as
+/// values.
+fn probe_line(line: str) -> str {
+    let at = try line.find(": ")
+    match at {
+        .Ok(i) => {
+            let rest: view str = line[i + 2..]
+            let start = rest.find_from("{", 0) ?? rest.len()
+            if start < rest.len() && (start == 0 || rest[..start].ends_with(" ")) {
+                "${line[..i + 2]}${rest[..start]}${canon(rest[start..].clone())}"
+            } else {
+                line.clone()
+            }
+        },
+        .Err(_) => line.clone(),
+    }
+}
+
+/// What differs between the probe's lines got and want: the heard lines
+/// compare as a set, as each side's handlers hear in their own order, and a
+/// tools list_changed is heard or not as the server's timer fired.
+fn probe_diff(got: Vec<str>, want: Vec<str>) -> Vec<str> {
+    let g = [probe_line(l) for l in got if !l.starts_with("heard: ")]
+    let w = [probe_line(l) for l in want if !l.starts_with("heard: ")]
+    let bad: Vec<str> = []
+    let n = std.num.max(g.len(), w.len())
+    for i in 0..n {
+        let a = g.get_cloned(i) ?? "(none)"
+        let b = w.get_cloned(i) ?? "(none)"
+        if a != b {
+            bad.push("got $a, want $b")
+        }
+    }
+    let gh = [probe_line(l) for l in got if l.starts_with("heard: ") && l != "heard: tools changed"]
+    let wh = [probe_line(l) for l in want if l.starts_with("heard: ") && l != "heard: tools changed"]
+    gh.sort()
+    wh.sort()
+    if gh != wh {
+        bad.push("heard ${std.text.join(gh, "; ")}, want ${std.text.join(wh, "; ")}")
+    }
+    bad
+}
+
+/// What differs between the lines the client sent and go-sdk's client
+/// sent: requests in order, notifications as a set, as go-sdk sends a
+/// cancel from a goroutine of its own.
+fn sent_diff(got: Vec<str>, want: Vec<str>) -> Vec<str> {
+    let gr = [canon(l) for l in got if !l.contains("\"method\":\"notifications/")]
+    let wr = [canon(l) for l in want if !l.contains("\"method\":\"notifications/")]
+    let gn = [canon(l) for l in got if l.contains("\"method\":\"notifications/")]
+    let wn = [canon(l) for l in want if l.contains("\"method\":\"notifications/")]
+    gn.sort()
+    wn.sort()
+    let bad: Vec<str> = []
+    let n = std.num.max(gr.len(), wr.len())
+    for i in 0..n {
+        let a = gr.get_cloned(i) ?? "(none)"
+        let b = wr.get_cloned(i) ?? "(none)"
+        if a != b {
+            bad.push("sent $a, want $b")
+        }
+    }
+    if gn != wn {
+        bad.push("notified ${std.text.join(gn, " ")}, want ${std.text.join(wn, " ")}")
+    }
+    bad
+}
+
+@timeout(secs: 120)
+test "the client calls every method of a recorded go-sdk server as the go-sdk client did" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = client_dir()
+        let bad: Vec<str> = []
+        for (name, version) in [("legacy", VERSION_2025_11_25), ("new", VERSION_2026_07_28)] {
+            let server = file_lines(std.path.join(dir, "$name.server.jsonl"))
+            let t = looprail.agent.rpc.Transport.sim()
+            for i in 0..server.len() {
+                t.at(i + 1, .Line { line: server[i].clone() })
+            }
+            let c = Client.new(Link.stdio(move t), ClientOptions { info: Implementation { name: "looprail", version: "1" }, version: version.clone(), tools_changed: true })
+            let printed = probe_client(mut c)
+            c.end_listens()
+            let sent = c.sent()
+            c.close()
+            for d in probe_diff(printed, file_lines(std.path.join(dir, "$name.want.txt"))) {
+                bad.push("$name: $d")
+            }
+            for d in sent_diff(sent, file_lines(std.path.join(dir, "$name.client.jsonl"))) {
+                bad.push("$name: $d")
+            }
+        }
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty()
+    }
+}

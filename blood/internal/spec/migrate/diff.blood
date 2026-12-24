@@ -1,0 +1,182 @@
+namespace looprail.spec.migrate
+
+// Go's diff.go: the unified diff a plan shows of each file it rewrites.
+
+/// The lines of context around each change.
+const CONTEXT_LINES: u64 = 3
+
+/// The most cells the table common_lengths builds; past it, a diff takes
+/// out the changed middle whole and puts the new one in.
+const MAX_CELLS: u64 = 4_194_304
+
+/// One line of an edit script: kept, ' ', taken out, '-', or put in, '+',
+/// with its line in a and in b, from 1.
+struct LineOp {
+    kind: u8
+    text: str
+    a_line: u64
+    b_line: u64
+}
+
+/// The unified diff from a to b, with three lines of context, each file
+/// named name.
+fn unified_diff(name: str, a: str, b: str) -> str {
+    if a == b {
+        return ""
+    }
+    let ops = line_ops(split_lines(a), split_lines(b))
+    let out = "--- $name\n+++ $name\n"
+    let i: u64 = 0
+    while i < ops.len() {
+        if ops[i].kind == ' ' {
+            i += 1
+            continue
+        }
+        let start = if i > CONTEXT_LINES { i - CONTEXT_LINES } else { 0 }
+        let end = i
+        while end < ops.len() {
+            if ops[end].kind != ' ' {
+                end += 1
+                continue
+            }
+            let run = end
+            while run < ops.len() && ops[run].kind == ' ' {
+                run += 1
+            }
+            if run == ops.len() || run - end > 2 * CONTEXT_LINES {
+                end = std.num.min(ops.len(), end + CONTEXT_LINES)
+                break
+            }
+            end = run
+        }
+        write_hunk(mut out, ops, start, end)
+        i = end
+    }
+    out
+}
+
+/// For each i and j, the length of the longest common subsequence of a[i..]
+/// and b[j..], as a table of rows of b.len() + 1, or empty when it would be
+/// too big.
+fn common_lengths(a: [str], b: [str]) -> Vec<u32> {
+    let w = b.len() + 1
+    if a.len() * b.len() > MAX_CELLS {
+        return []
+    }
+    let lcs: Vec<u32> = []
+    for _ in 0..(a.len() + 1) * w {
+        lcs.push(0)
+    }
+    let i = a.len()
+    while i > 0 {
+        i -= 1
+        let j = b.len()
+        while j > 0 {
+            j -= 1
+            if a[i] == b[j] {
+                lcs[i * w + j] = lcs[(i + 1) * w + j + 1] + 1
+            } else {
+                lcs[i * w + j] = std.num.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1])
+            }
+        }
+    }
+    lcs
+}
+
+fn write_hunk(mut out: str, ops: [LineOp], from: u64, to: u64) {
+    let a_len: u64 = 0
+    let b_len: u64 = 0
+    for k in from..to {
+        if ops[k].kind != '+' {
+            a_len += 1
+        }
+        if ops[k].kind != '-' {
+            b_len += 1
+        }
+    }
+    out.push("@@ -${hunk_range(ops[from].a_line, a_len)} +${hunk_range(ops[from].b_line, b_len)} @@\n")
+    for k in from..to {
+        out.push(if ops[k].kind == '+' { "+" } else if ops[k].kind == '-' { "-" } else { " " })
+        out.push(ops[k].text)
+        if !ops[k].text.ends_with("\n") {
+            out.push("\n\\ No newline at end of file\n")
+        }
+    }
+}
+
+fn hunk_range(start: u64, n: u64) -> str {
+    let at = if n == 0 { start - 1 } else { start }
+    if n == 1 {
+        return "$at"
+    }
+    "$at,$n"
+}
+
+/// The lines of s, each with its newline, the last without when s does not
+/// end in one.
+fn split_lines(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == '\n' {
+            out.push(s[start..i + 1].clone())
+            start = i + 1
+        }
+    }
+    if start < s.len() {
+        out.push(s[start..].clone())
+    }
+    out
+}
+
+/// The edit script from a to b, by the longest common subsequence of their
+/// lines once the lines they start and end with alike are set aside.
+fn line_ops(a: Vec<str>, b: Vec<str>) -> Vec<LineOp> {
+    let pre: u64 = 0
+    while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
+        pre += 1
+    }
+    let suf: u64 = 0
+    while suf < a.len() - pre && suf < b.len() - pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf] {
+        suf += 1
+    }
+    let ma = a.slice(pre, a.len() - suf)
+    let mb = b.slice(pre, b.len() - suf)
+    let lcs = common_lengths(ma, mb)
+    let w = mb.len() + 1
+    let ops: Vec<LineOp> = []
+    let ai: u64 = 1
+    let bi: u64 = 1
+    for k in 0..pre {
+        add_op(mut ops, mut ai, mut bi, ' ', a[k])
+    }
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < ma.len() || j < mb.len() {
+        if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
+            add_op(mut ops, mut ai, mut bi, ' ', ma[i])
+            i += 1
+            j += 1
+        } else if i < ma.len() && (j == mb.len() || lcs.is_empty() || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+            add_op(mut ops, mut ai, mut bi, '-', ma[i])
+            i += 1
+        } else {
+            add_op(mut ops, mut ai, mut bi, '+', mb[j])
+            j += 1
+        }
+    }
+    for k in a.len() - suf..a.len() {
+        add_op(mut ops, mut ai, mut bi, ' ', a[k])
+    }
+    ops
+}
+
+fn add_op(mut ops: Vec<LineOp>, mut ai: u64, mut bi: u64, kind: u8, text: str) {
+    ops.push(LineOp { kind, text: text.clone(), a_line: ai, b_line: bi })
+    if kind != '+' {
+        ai += 1
+    }
+    if kind != '-' {
+        bi += 1
+    }
+}

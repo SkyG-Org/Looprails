@@ -1,0 +1,62 @@
+namespace looprail.run.rundir
+
+/// Writes the record of a question about step, with id, as Go's
+/// Record.Question writes one, which the next batch ports.
+priv fn write_question(r: Record, id: str, step: str, ask: str) needs { std.sys.Fs, std.sys.Clock } {
+    r.run_writer().write(r.log(), looprail.run.logs.Entry {
+        source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_QUESTION, step: step.clone(), text: ask.clone(),
+        data: std.json.encode(looprail.run.logs.QuestionData { id: id.clone() }),
+    })
+}
+
+/// The run's activity, or none when it cannot be read.
+fn activity_or_empty(dir: str) -> Activity needs { std.sys.Fs } {
+    let got = try read_activity(dir)
+    match move got {
+        .Ok(a) => a,
+        .Err(_) => Activity { last: "unread" },
+    }
+}
+
+// A wait step's wait is open, apart from the questions, until it ended: it
+// waits on its condition, with its description and when it began, and the
+// status lists it under Waiting for, with no answer command.
+test "a wait is open until it ends" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("w", now_text()), false)?
+        let since = "2026-12-09T10:00:00Z"
+        let w = looprail.run.engine.Wait { step: "devqueue", description: "Waiting for the device test", until: "file", since: since.clone() }
+        let id = rec.wait(w)
+        // The question takes the next id of the count waits take theirs from.
+        let qid = "1-2"
+        write_question(rec, qid, "approve", "Go on?")
+        let act = activity_or_empty(dir)
+        let out = waiting("r1", act.open)
+        w.attempt = 2
+        w.attempts = 3
+        w.api = .Some(looprail.protocol.events.WaitAPI { requests: 7, status: .Some(503), unanswered: 3, max_unanswered: 5 })
+        let recorded = rec.wait_updated(id, w)
+        let updated = activity_or_empty(dir)
+        rec.wait_ended(id, w, 90_000_000_000)
+        let st = read_or_empty(dir)
+        let ended = activity_or_empty(dir)
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert finished && id == "1-1" && act.open.len() == 2
+        let got = act.open[0].clone()
+        assert got.id == id && got.step == "devqueue" && got.waits() && got.description == w.description && got.until == "file"
+        assert got.since == .Some(since) && got.ask == ""
+        assert act.open[1].id == qid && !act.open[1].waits()
+        let waiting_at = out.find("Waiting for:") ?? out.len()
+        let on_you = out.find("Waiting on you:") ?? 0
+        assert waiting_at < on_you
+        let head = out[0..on_you].clone()
+        assert head.contains("step devqueue, waiting for: Waiting for the device test") && !head.contains("answer")
+        assert recorded && updated.open.len() == 2 && updated.open[0].attempt == .Some(2) && updated.open[0].attempts == .Some(3)
+        assert updated.open[0].api == w.api
+        assert st.wait_ms == 90000
+        assert ended.open.len() == 1 && ended.open[0].id == qid
+    }
+}

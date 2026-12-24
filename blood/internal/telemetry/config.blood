@@ -1,0 +1,329 @@
+namespace looprail.telemetry
+
+// The switches, telemetry's state file config.json and the install's id.
+//
+// The files telemetry keeps in ~/.looprail/telemetry, which either build
+// reads back:
+//
+//   config.json: Go's json.MarshalIndent of its config struct with two
+//   spaces and a newline, each member only when set: off, migrated,
+//   disabled_version, notice_shown. A missing file is the default, and a
+//   malformed one keeps telemetry off.
+//
+//   id: the install's random version 4 UUID, in lower case, and a newline.
+
+/// What decided whether telemetry is on.
+@derive(Copy, std.Eq)
+pub enum Switch {
+    /// No switch turned it off.
+    Default,
+    /// The build is no release, or a release of a -dirty tree.
+    Version,
+    /// LOOPRAIL_TELEMETRY is off, 0 or false.
+    Env,
+    /// DO_NOT_TRACK is 1 or true.
+    DoNotTrack,
+    /// The config file turns it off, or cannot be used.
+    Config,
+    /// The collector asked this version to stop.
+    DisabledVersion,
+    /// There is no home folder to keep its files in.
+    NoHome,
+    /// No address to send to: Go's test binary.
+    TestBinary,
+}
+
+/// The switch's name, as Go's Switch has it.
+pub fn Switch.name(s: Switch) -> str {
+    match s {
+        .Default => "default",
+        .Version => "version",
+        .Env => ENV_TELEMETRY,
+        .DoNotTrack => ENV_DO_NOT_TRACK,
+        .Config => "config",
+        .DisabledVersion => "disabled_version",
+        .NoHome => "home",
+        .TestBinary => "test_binary",
+    }
+}
+
+/// What status reports.
+pub struct State {
+    /// Whether telemetry is on.
+    pub on: bool = false
+    /// Which switch decided that.
+    pub switch: Switch = .Default
+    /// The install's ID, "" when there is none.
+    pub id: str = ""
+}
+
+/// The state as Go's json.Marshal of State writes it: on, switch, and id
+/// when there is one.
+pub fn State.json(s: State) -> str {
+    let out = std.json.object()
+    out.push("on", std.json.Value.Bool(s.on))
+    out.push("switch", std.json.Value.Str(s.switch.name()))
+    if !s.id.is_empty() { out.push("id", std.json.Value.Str(s.id.clone())) }
+    std.json.Value.encode(std.json.ObjectBuilder.finish(move out))
+}
+
+/// What state() decided, and where an on telemetry keeps its files and
+/// sends them.
+struct Settings {
+    state: State = State {}
+    dir: str = ""
+    version: str = ""
+    endpoint: str = ""
+}
+
+/// The settings with telemetry off by sw.
+fn Settings.off(move s: Settings, sw: Switch) -> Settings {
+    s.state.switch = sw
+    s
+}
+
+/// config.json as telemetry reads it. off is a copy of telemetry.enabled in
+/// the config file, kept for an older looprail, and migrated says the config
+/// file holds it.
+struct Config {
+    off: bool = false
+    migrated: bool = false
+    disabled_version: str = ""
+    notice_shown: bool = false
+}
+
+/// Whether version may send telemetry: a release, or a release built from a
+/// -dirty tree. The full version, -dirty included, is still what the
+/// User-Agent and the events report.
+fn eligible(version: str) -> bool {
+    let v = looprail.gostd.trim_space(version)
+    let core: str = if v.ends_with("-dirty") { v[..v.len() - "-dirty".len()].clone() } else { v }
+    looprail.feature.release(core)
+}
+
+/// The folder that holds telemetry's files, ~/.looprail/telemetry, or none
+/// when the home is unset or no folder, as Go's Dir fails.
+fn dir_of_home(home: str) -> Option<str> needs { std.os.Libc } {
+    if home.is_empty() { return .None }
+    let .Ok(st) = try std.os.stat_bytes(std.bytes.of_str(home)) else { return .None }
+    if std.sys.stat_mode(st) & 0o170000 != 0o040000 { return .None }
+    .Some(looprail.gostd.join(looprail.gostd.join(home, ".looprail"), "telemetry"))
+}
+
+/// The home of telemetry's folder, ~/.looprail/telemetry.
+fn home_of(dir: str) -> str { looprail.gostd.dir_of(looprail.gostd.dir_of(dir)) }
+
+/// config.json in dir.
+fn config_path(dir: str) -> str { looprail.gostd.join(dir, "config.json") }
+
+/// id in dir.
+fn id_path(dir: str) -> str { looprail.gostd.join(dir, "id") }
+
+/// The most of id telemetry reads. It is a line; a larger file is one
+/// that cannot be read, so there is no ID.
+const SMALL_FILE: u64 = 1_048_576
+
+/// The most of config.json telemetry reads: looprail.userconfig's bound on
+/// the same file, which it reads as the older telemetry file. So whenever
+/// userconfig reads the file and telemetry is on, telemetry reads it too,
+/// and update_config keeps its off and migrated, as Go's does.
+const CONFIG_JSON_LIMIT: u64 = 67_108_864
+
+/// What reading a small file gave: its text, none for a missing file, or a
+/// failure for one that cannot be read, a FIFO or one larger than its
+/// bound included. A byte that is no UTF-8 reads as U+FFFD.
+enum Small {
+    Missing,
+    Text(str),
+    Unreadable,
+}
+
+/// Reads the regular file path, at most limit bytes of it.
+fn read_small(path: str, limit: u64) -> Small needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded(path, limit)
+    match move read {
+        .Ok(b) => .Text(std.bytes.Bytes.into_str_lossy(move b)),
+        .Err(e) => if e.kind is .NotFound { .Missing } else { .Unreadable },
+    }
+}
+
+/// The members of a JSON object Go's json.Unmarshal fills a struct from,
+/// read as it reads them: names matches each member's name ignoring ASCII
+/// case, the last member of a name wins, a null leaves the field as it was,
+/// and a value of another kind than the field's is an error. bools says
+/// which of names are boolean fields; the rest are strings. A text that is
+/// no JSON, or whose value is no object or null, is an error. The answer
+/// holds each field's value, none where no member set it.
+fn go_fields(text: str, names: [str], bools: [bool]) -> Option<Vec<Option<std.json.Value>>> {
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(v) = parsed else { return .None }
+    let out: Vec<Option<std.json.Value>> = []
+    for _n in names { out.push(.None) }
+    match v {
+        .Null => return .Some(out),
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let key = keys.get(i)
+                for f in 0..names.len() {
+                    if !looprail.gostd.equal_fold_ascii(key, names[f]) { continue }
+                    let value = values.get(i)
+                    match value {
+                        .Null => (),
+                        .Bool { .. } => {
+                            if !bools[f] { return .None }
+                            out[f] = .Some(value.clone())
+                        },
+                        .Str { .. } => {
+                            if bools[f] { return .None }
+                            out[f] = .Some(value.clone())
+                        },
+                        _ => return .None,
+                    }
+                }
+            }
+        },
+        _ => return .None,
+    }
+    .Some(out)
+}
+
+/// A boolean field go_fields read, false when no member set it.
+fn bool_field(v: Option<std.json.Value>) -> bool {
+    if v is .Some(.Bool { value }) { value } else { false }
+}
+
+/// A string field go_fields read, "" when no member set it.
+fn str_field(v: Option<std.json.Value>) -> str {
+    if v is .Some(.Str { value }) { value.clone() } else { "" }
+}
+
+/// Reads config.json. A missing file is the default; a malformed or
+/// unreadable one is none, which keeps telemetry off rather than guess.
+fn read_config(dir: str) -> Option<Config> needs { std.sys.Fs } {
+    match read_small(config_path(dir), CONFIG_JSON_LIMIT) {
+        .Missing => .Some(Config {}),
+        .Unreadable => .None,
+        .Text(text) => {
+            let .Some(f) = go_fields(text, ["off", "migrated", "disabled_version", "notice_shown"], [true, true, false, true]) else { return .None }
+            .Some(Config { off: bool_field(f[0]), migrated: bool_field(f[1]), disabled_version: str_field(f[2]), notice_shown: bool_field(f[3]) })
+        },
+    }
+}
+
+/// config.json's text, as Go's json.MarshalIndent with two spaces and a
+/// newline writes it.
+fn config_text(cfg: Config) -> str {
+    let out = std.json.object()
+    if cfg.off { out.push("off", std.json.Value.Bool(true)) }
+    if cfg.migrated { out.push("migrated", std.json.Value.Bool(true)) }
+    if !cfg.disabled_version.is_empty() { out.push("disabled_version", std.json.Value.Str(cfg.disabled_version.clone())) }
+    if cfg.notice_shown { out.push("notice_shown", std.json.Value.Bool(true)) }
+    pretty(std.json.ObjectBuilder.finish(move out))
+}
+
+/// v as Go's json.MarshalIndent with two spaces writes it, and a newline.
+fn pretty(v: std.json.Value) -> str {
+    let compact = std.json.Value.encode(v)
+    let formatted = try std.json.format_pretty_with(compact, std.json.PrettyOptions { indent: 2 })
+    let text = match formatted {
+        .Ok(t) => t,
+        .Err(_) => compact,
+    }
+    "$text\n"
+}
+
+/// Which change update_config makes.
+enum Change {
+    /// The collector asked version to stop.
+    Disable(str),
+    /// The notice was shown.
+    NoticeShown,
+}
+
+/// Changes config.json under the config file's lock, which the move into
+/// the config file and its setter hold when they rewrite it, so neither
+/// loses the other's change. A config.json that cannot be read is written
+/// anew. It says whether it wrote.
+fn update_config(dir: str, change: Change) -> bool needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let taken = try looprail.userconfig.lock(home_of(dir))
+    let .Ok(lock) = taken else { return false }
+    let cfg = read_config(dir) ?? Config {}
+    match change {
+        .Disable(v) => cfg.disabled_version = v.clone(),
+        .NoticeShown => cfg.notice_shown = true,
+    }
+    let text = config_text(cfg)
+    let ok = (try looprail.fsx.replace(config_path(dir), std.bytes.of_str(text), looprail.fsx.Options { dir_mode: 0o700 })).is_ok()
+    looprail.userconfig.Lock.unlock(move lock)
+    ok
+}
+
+/// Whether s is a version 4 UUID in lower case, as Go's pattern
+/// ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ says.
+fn is_uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36u64 {
+        let b = s.byte(i)
+        let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if i == 14 {
+            if b != '4' { return false }
+        } else if i == 19 {
+            if !(b == '8' || b == '9' || b == 'a' || b == 'b') { return false }
+        } else if !hex {
+            return false
+        }
+    }
+    true
+}
+
+/// The install's ID, "" when the id file is missing or holds no UUID.
+fn read_id(dir: str) -> str needs { std.sys.Fs } {
+    let .Text(text) = read_small(id_path(dir), SMALL_FILE) else { return "" }
+    let id = looprail.gostd.trim_space(text)
+    if is_uuid(id) { id } else { "" }
+}
+
+/// Returns the install's ID, making it on first use. A link, not a rename,
+/// publishes a new one, so two processes making it at once agree. Where the
+/// link cannot be made for another reason than an id already there, the
+/// rename puts the new one in place.
+fn ensure_id(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Random, std.sys.FsSys } {
+    let existing = read_id(dir)
+    if !existing.is_empty() { return .Some(existing) }
+    let .Some(id) = new_uuid() else { return .None }
+    if (try looprail.fsx.mkdir_all(dir, 0o700)).is_err() { return .None }
+    let made = try looprail.fsx.create_temp_in(dir, "id", std.bytes.of_str("$id\n"), 0)
+    let .Ok(tmp) = made else { return .None }
+    let linked = try std.sys.FsSys.link(tmp, id_path(dir))
+    let answer: Option<str> = match linked {
+        .Ok(_) => .Some(id.clone()),
+        .Err(e) => {
+            let again = if e.code == std.os.EEXIST { read_id(dir) } else { "" }
+            if !again.is_empty() {
+                .Some(again)
+            } else if (try std.sys.Fs.rename(tmp, id_path(dir))).is_ok() {
+                .Some(id.clone())
+            } else {
+                .None
+            }
+        },
+    }
+    let _ = (try std.sys.Fs.remove(tmp)).is_ok()
+    answer
+}
+
+/// A random version 4 UUID in lower case.
+fn new_uuid() -> Option<str> needs { std.sys.Random } {
+    let drawn = try std.sys.Random.bytes(16)
+    let .Ok(b) = drawn else { return .None }
+    b[6] = (b[6] & 0x0f) | 0x40
+    b[8] = (b[8] & 0x3f) | 0x80
+    let out = ""
+    for i in 0..16u64 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        std.text.push_hex_u64(mut out, b[i].to_u64(), 2)
+    }
+    .Some(out)
+}

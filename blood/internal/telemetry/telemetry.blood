@@ -1,0 +1,316 @@
+/// Package telemetry records anonymous usage events and sends them. Nothing
+/// in it can change how a command behaves: it never writes to stdout,
+/// gives the first-run notice only as a text for its caller to write, and
+/// drops every failure. It holds the switches, the events, the queue and the
+/// sender. docs/contributing/blood-telemetry.md lists every rule that keeps
+/// it off, with the line of Go's it ports.
+///
+/// Go keeps one client in a package variable and sends in a goroutine that
+/// outlives Start. Blood has neither a package variable nor a task that
+/// outlives the function that starts it, so the design is simpler. The
+/// caller holds a Client, an options struct whose fields stand for Go's
+/// SetVersion, os.Getpid, os.Getenv and the test hooks, and a
+/// std.sync.Mutex<Sends>, which stands for the client's own mutex: it says
+/// whether start ran and whether a send runs, so a process runs at most one
+/// send at a time, and a flush that comes while one runs makes it send once
+/// more, as Go's kick does. start and flush send before they return, so the
+/// caller runs them in a fork of its own and cancels that task when the
+/// process exits, as a process that exits drops Go's goroutine: cancelling
+/// the task that waits on the collector ends the request. Each send is
+/// bounded by Client.timeout_ms, Go's two seconds.
+///
+/// Blood cannot tell a test binary from looprail. Go's endpoint is used
+/// only when LOOPRAIL_TELEMETRY_URL is empty and the binary is no test; here
+/// it is Client.builtin, which is "" unless the process's client comes from
+/// for_process, so a Client a test builds has no address but the one its
+/// vars name, and telemetry stays off with Switch.TestBinary as in a Go
+/// test. Notice returns the text to write rather than taking a writer, and
+/// the caller says whether its stream is a terminal, as
+/// looprail.feature.terminal tells.
+///
+/// The request goes through the http.Client the root provides:
+/// looprail.httpclient's Guard over http.Client.Reactor, which verifies TLS
+/// and sends plain HTTP only to this machine. The root must not provide
+/// http.Client.Redirects: a redirect is an answer that is no 2xx, as Go's
+/// http.ErrUseLastResponse makes it.
+namespace looprail.telemetry
+
+/// The variable whose off, 0 or false turns telemetry off.
+pub const ENV_TELEMETRY: str = "LOOPRAIL_TELEMETRY"
+/// The variable that names the collector in place of the built-in one.
+pub const ENV_URL: str = "LOOPRAIL_TELEMETRY_URL"
+/// The variable whose 1 or true turns telemetry off.
+pub const ENV_DO_NOT_TRACK: str = "DO_NOT_TRACK"
+/// The variable the supervisor sets on the run it starts, so the run
+/// reports how it was driven.
+pub const ENV_VIA: str = "LOOPRAIL_VIA"
+
+/// The collector. The key and the website ID are public by design: they
+/// ship in every binary and only keep scanners off the endpoint.
+pub const ENDPOINT: str = "https://looprails.io/t/v1"
+/// The header the key goes in.
+pub const KEY_HEADER: str = "X-Looprail-Telemetry"
+/// The collector's public key.
+pub const KEY: str = "70c685d238cc9ec7229e557a8de7b0d25527b1a402805251"
+/// The website the binary's events count under.
+pub const WEBSITE: str = "2029b811-1b84-40f0-8bb9-dd904f2407a9"
+/// The host name the binary's events give.
+pub const HOSTNAME: str = "looprail"
+/// The guide's page on telemetry.
+pub const DOCS_URL: str = "https://looprails.io/guide/#telemetry"
+
+/// The website the pages of the site report under: site/static/site.js
+/// posts each of site_events to SITE_PATH on SITE_HOSTNAME, its own origin,
+/// in the form of Umami's /api/send.
+pub const SITE_WEBSITE: str = "6cb1f330-444e-4f23-94b2-16c7d89f1990"
+/// The site's own host.
+pub const SITE_HOSTNAME: str = "looprails.io"
+/// The path the pages post to.
+pub const SITE_PATH: str = "/t/site"
+
+/// The version of a build that is no release.
+const DEV_VERSION: str = "dev"
+/// The queue's caps, in bytes and lines.
+const MAX_QUEUE_BYTES: u64 = 262_144
+const MAX_QUEUE_LINES: u64 = 2000
+/// The most bytes one batch's body holds.
+const MAX_BODY_BYTES: u64 = 262_144
+/// How long one send may take, as Go's http.Client.Timeout.
+pub const SEND_TIMEOUT_MS: u64 = 2000
+/// How old another process's claim is before a sender takes it back.
+const STALE_CLAIM_NS: i64 = 300_000_000_000
+/// How long a writer waits for another's queue lock.
+const LOCK_WAIT_NS: u64 = 250_000_000
+/// How old a queued event or a queue file is before it is dropped.
+const MAX_AGE_NS: i64 = 2_592_000_000_000_000
+
+/// The variables telemetry reads, read once: Blood cannot change its own
+/// environment, so reading them at each call, as Go does, reads the same.
+pub struct Vars {
+    /// LOOPRAIL_TELEMETRY.
+    pub telemetry: str = ""
+    /// LOOPRAIL_TELEMETRY_URL.
+    pub url: str = ""
+    /// DO_NOT_TRACK.
+    pub do_not_track: str = ""
+    /// HOME, where Go's os.UserHomeDir finds the home folder.
+    pub home: str = ""
+}
+
+/// The variable name, "" when it is not set.
+fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// The variables telemetry reads, from the environment.
+pub fn vars() -> Vars needs { std.sys.Env } {
+    Vars { telemetry: env(ENV_TELEMETRY), url: env(ENV_URL), do_not_track: env(ENV_DO_NOT_TRACK), home: env("HOME") }
+}
+
+/// One process's telemetry: Go's client and its package variable, as
+/// options.
+pub struct Client {
+    /// The binary's version, as Go's SetVersion sets it. Telemetry stays off
+    /// for dev, empty and -dev versions; a release built from a -dirty tree
+    /// sends, and reports its full -dirty version.
+    pub version: str = DEV_VERSION
+    /// The variables telemetry reads, as vars() gives them.
+    pub vars: Vars = Vars {}
+    /// The process's ID, which names its claim on the queue, as Go's
+    /// os.Getpid.
+    pub pid: i64 = 0
+    /// How long one send may take, as Go's http.Client.Timeout.
+    pub timeout_ms: u64 = SEND_TIMEOUT_MS
+    /// The time, in nanoseconds since 1970, or none for the clock's.
+    pub now_ns: Option<i64> = .None
+    /// The collector to send to when LOOPRAIL_TELEMETRY_URL is empty. It is
+    /// "" unless for_process made the client: telemetry is then off with
+    /// Switch.TestBinary, as in Go's test binary.
+    pub builtin: str = ""
+}
+
+/// The process's client: the binary's version, the environment, the
+/// process's ID, and the built-in collector. Only a root calls it; a test
+/// builds its Client, which has no built-in collector.
+pub fn for_process(version: str) -> Client needs { std.sys.Env, std.sys.FsSys } {
+    Client { version: version.clone(), vars: vars(), pid: std.sys.FsSys.getpid().to_i64(), builtin: ENDPOINT }
+}
+
+/// What Go's client guards with its mutex: whether start ran, whether a
+/// send runs, and whether one more was asked for while it ran. The caller
+/// holds one in a std.sync.Mutex for the whole process.
+@derive(Copy)
+pub struct Sends {
+    /// Whether start ran.
+    pub started: bool = false
+    /// Whether a send runs.
+    pub sending: bool = false
+    /// Whether a flush came while it ran.
+    pub again: bool = false
+}
+
+/// Why the switch could not be written.
+pub struct Error {
+    /// The error's text.
+    pub text: str
+}
+
+/// The error's text.
+pub fn Error.text(e: Error) -> str { e.text.clone() }
+
+/// The time the client reads.
+fn Client.now(c: Client) -> i64 needs { std.sys.Clock } { c.now_ns ?? std.time.wall_ns() }
+
+/// The folder that holds telemetry's files, or why there is none, in Go's
+/// words.
+fn Client.dir(c: Client) -> Result<str, str> needs { std.os.Libc } {
+    let home = c.vars.home.clone()
+    if home.is_empty() { return .Err("$$HOME is not defined") }
+    match dir_of_home(home) {
+        .Some(d) => .Ok(d),
+        .None => .Err("home $home is not a folder"),
+    }
+}
+
+/// The folder that holds telemetry's files: ~/.looprail/telemetry.
+pub fn Client.folder(c: Client) -> Option<str> needs { std.os.Libc } {
+    c.dir().ok()
+}
+
+/// Whether telemetry is on, which switch decided that, and where it keeps
+/// its files and sends them. The switches are checked in Go's order, and
+/// the first that holds turns telemetry off.
+fn Client.settings(c: Client) -> Settings needs { std.sys.Fs, std.os.Libc } {
+    let s = Settings { version: c.version.clone() }
+    if !eligible(c.version) { return s.off(.Version) }
+    if looprail.feature.env_off(c.vars.telemetry) { return s.off(.Env) }
+    if looprail.feature.do_not_track(c.vars.do_not_track) { return s.off(.DoNotTrack) }
+    let .Ok(dir) = c.dir() else { return s.off(.NoHome) }
+    s.dir = dir.clone()
+    // The config file, or an older telemetry file not yet moved into it,
+    // turns telemetry off; one that cannot be used keeps it off.
+    let loaded = try looprail.userconfig.load(home_of(dir))
+    let .Ok(f) = loaded else { return s.off(.Config) }
+    if f.bool("telemetry.enabled") is .Some(false) { return s.off(.Config) }
+    if read_config(dir) is .Some(cfg) {
+        if cfg.disabled_version == s.version { return s.off(.DisabledVersion) }
+    }
+    s.endpoint = c.vars.url.clone()
+    if s.endpoint.is_empty() {
+        if c.builtin.is_empty() { return s.off(.TestBinary) }
+        s.endpoint = c.builtin.clone()
+    }
+    s.state.on = true
+    s.state.switch = .Default
+    s
+}
+
+/// Queues one event. It never touches the network, waits at most 250 ms
+/// for another's queue lock, and does nothing when telemetry is off.
+pub fn Client.record(c: Client, e: Event) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.FsSys, std.os.Libc, std.os.UnameSys } {
+    let s = c.settings()
+    if !s.state.on { return }
+    let .Some(id) = ensure_id(s.dir) else { return }
+    let line = encode_event(e, id, s.version, c.now(), os_name(), arch_name())
+    let .Some(lock) = lock_queue(s.dir) else { return }
+    let _ = append_queue(s.dir, line)
+    unlock_queue(lock)
+}
+
+/// The process's one start: sends what is queued, unless telemetry is off
+/// or start already ran. It returns when the send ends, so the caller runs
+/// it in a fork.
+pub fn Client.start(c: Client, gate: std.sync.Mutex<Sends>)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    if !c.settings().state.on { return }
+    let first = gate.with { mut s =>
+        if s.started {
+            false
+        } else {
+            s.started = true
+            true
+        }
+    }
+    if first { c.kick(gate) }
+}
+
+/// Asks for one more send, when telemetry is on. While another runs it
+/// returns at once, and that one sends again before it ends.
+pub fn Client.flush(c: Client, gate: std.sync.Mutex<Sends>)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    if c.settings().state.on { c.kick(gate) }
+}
+
+/// Runs at most one sender in the process: a request while one runs makes
+/// it send once more before it ends.
+fn Client.kick(c: Client, gate: std.sync.Mutex<Sends>)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let run = gate.with { mut s =>
+        if s.sending {
+            s.again = true
+            false
+        } else {
+            s.sending = true
+            true
+        }
+    }
+    if !run { return }
+    loop {
+        c.send_once()
+        let more = gate.with { mut s =>
+            if s.again {
+                s.again = false
+                true
+            } else {
+                s.sending = false
+                false
+            }
+        }
+        if !more { break }
+    }
+}
+
+/// Whether telemetry is on, which switch decided that, and the install's
+/// ID when there is one.
+pub fn Client.status(c: Client) -> State needs { std.sys.Fs, std.os.Libc } {
+    let st = c.settings().state
+    if c.dir() is .Ok(dir) { st.id = read_id(dir) }
+    st
+}
+
+/// Writes the switch `looprail telemetry on|off` sets: telemetry.enabled
+/// in the config file, which keeps the copy in the state file for an older
+/// looprail.
+pub fn Client.set_enabled(c: Client, on: bool) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    let dir = match c.dir() {
+        .Ok(d) => d,
+        .Err(why) => fail Error { text: "find telemetry's folder: $why" },
+    }
+    let changes: Vec<looprail.userconfig.Change> = [looprail.userconfig.Change.Set("telemetry.enabled", looprail.userconfig.Value.Bool(on))]
+    let set = try looprail.userconfig.update(home_of(dir), changes)
+    if set is .Err(e) { fail Error { text: e.text() } }
+}
+
+/// The queued events exactly as they would be sent, "[]" when there are
+/// none or the queue cannot be read.
+pub fn Client.batch(c: Client) -> str needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let .Ok(dir) = c.dir() else { return "[]" }
+    let .Some(lines) = read_lines(queue_path(dir)) else { return "[]" }
+    build_body(lines, c.now(), .None).body
+}
+
+/// The first-run notice. install prints it every time.
+pub fn notice_text() -> str {
+    "looprail collects anonymous usage data: which commands and features run, never your files, prompts or output.\nTurn it off with `looprail telemetry off`, or LOOPRAIL_TELEMETRY=off.\nWhat is sent: $DOCS_URL\n"
+}
+
+/// The first-run notice to write, once per install, when telemetry is on
+/// and the stream it goes to is a terminal; "" otherwise. It marks the
+/// notice as shown before it returns it, so a home it cannot write to never
+/// shows it on every run.
+pub fn Client.notice(c: Client, terminal: bool) -> str needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let s = c.settings()
+    if !s.state.on || !terminal { return "" }
+    let .Some(cfg) = read_config(s.dir) else { return "" }
+    if cfg.notice_shown { return "" }
+    if !update_config(s.dir, .NoticeShown) { return "" }
+    notice_text()
+}

@@ -84,7 +84,9 @@ export const manifest_file = "nix/dev/generated-files.toml"
 # The files looprail-dev gen writes, each with the source to name in its
 # place, from the manifest of the checkout at TOP. It is read every time,
 # never from beside these sources, which in the store date from when the
-# shell was built. A folder ends in /, and counts as every file in it.
+# shell was built. A folder ends in /, and counts as every file in it. The
+# [[blood]] entries, the Blood files that stand in for each go:embed, count
+# too, after the [[generated]] ones.
 export def generated-files [top: path] {
   let file = $top | path join $manifest_file
   if not ($file | path exists) {
@@ -97,7 +99,11 @@ export def generated-files [top: path] {
   if not (is-list $entries) or ($entries | is-empty) or ($entries | any {|g| ($g | describe) !~ '^record' or (text-of ($g | get --optional path) | is-empty) or (text-of ($g | get --optional source) | is-empty) }) {
     error make --unspanned { msg: $"($manifest_file) must list its generated files as [[generated]] entries, each with a path and a source." }
   }
-  $entries | select path source
+  let blood = $data | get --optional blood | default []
+  if not (is-list $blood) or ($blood | any {|g| ($g | describe) !~ '^record' or (text-of ($g | get --optional path) | is-empty) or (text-of ($g | get --optional source) | is-empty) }) {
+    error make --unspanned { msg: $"($manifest_file) must list its Blood files as [[blood]] entries, each with a path and a source." }
+  }
+  $entries | append $blood | select path source
 }
 
 # The entry of GENERATED, what generated-files gives, that PATH names, or

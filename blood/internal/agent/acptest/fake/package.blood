@@ -1,0 +1,5 @@
+Package {
+    name: "looprail.agent.acptest.fake"
+    entry: "looprail.agent.acptest.fake.main"
+    ffi: Ffi {}
+}

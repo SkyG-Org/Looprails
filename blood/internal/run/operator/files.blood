@@ -1,0 +1,593 @@
+namespace looprail.run.operator
+
+/// Writes the answer to a person's question to the next answers/<n>.md, and
+/// returns n and the file's path.
+pub fn Folder.write_answer(f: Folder, text: str) -> (i64, str) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let dir = f.mkdir(ANSWERS_DIR)?
+    let made = try create_numbered(dir, Numbered { suffix: ".md" }, std.bytes.of_str(with_newline(f.hidden(text))))
+    match move made {
+        .Ok(n) => (n, f.answer_path(n)),
+        .Err(e) => fail wrapped("answer", e),
+    }
+}
+
+/// Reads answers/<n>.md.
+pub fn Folder.read_answer(f: Folder, n: i64) -> str needs { std.sys.Fs } fails { Error } {
+    read_text(f.answer_path(n))?
+}
+
+/// Writes reflection.md, replacing an earlier one, and returns its path.
+pub fn Folder.write_reflection(f: Folder, text: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    mkdir_all(f.root)?
+    let wrote = try replace(f.reflection_path(), std.bytes.of_str(with_newline(f.hidden(text))))
+    if wrote is .Err(e) {
+        fail wrapped("reflection", e)
+    }
+    f.reflection_path()
+}
+
+/// Reads reflection.md.
+pub fn Folder.read_reflection(f: Folder) -> str needs { std.sys.Fs } fails { Error } {
+    read_text(f.reflection_path())?
+}
+
+/// The kind of a fix proposal that adds a shell step.
+pub const PROPOSAL_SHELL: str = "shell"
+/// The kind of a fix proposal that adds an agent step.
+pub const PROPOSAL_AGENT: str = "agent"
+
+/// A fix step the operator proposes: a shell step with its commands, one per
+/// line, or with one multi-line script, or an agent step with its brief. A
+/// shell step's verify commands run after them, in the same step. reverts
+/// says how to undo it and checked what the operator checked before
+/// proposing it, both only shown to a person.
+@derive(std.Json, std.Eq)
+pub struct Proposal {
+    /// PROPOSAL_SHELL or PROPOSAL_AGENT.
+    pub kind: str = ""
+    /// What the fix does.
+    pub description: str = ""
+    /// A shell step's commands.
+    @std.Json(omit_empty) pub commands: Vec<str> = []
+    /// A shell step's one script.
+    @std.Json(omit_empty) pub script: str = ""
+    /// The commands that check a shell step.
+    @std.Json(omit_empty) pub verify: Vec<str> = []
+    /// An agent step's brief.
+    @std.Json(omit_empty) pub brief: str = ""
+    /// How to undo it.
+    @std.Json(omit_empty) pub reverts: str = ""
+    /// What the operator checked before proposing it.
+    @std.Json(omit_empty) pub checked: Vec<str> = []
+}
+
+/// Checks p as Go's Proposal.check does.
+fn Proposal.check(p: Proposal) fails { Error } {
+    if looprail.text.trim_space(p.description).is_empty() {
+        fail plain("a proposal needs a description")
+    }
+    if p.kind == PROPOSAL_SHELL {
+        if p.commands.is_empty() && looprail.text.trim_space(p.script).is_empty() {
+            fail plain("a shell proposal needs commands or a script")
+        }
+        if !p.commands.is_empty() && !p.script.is_empty() {
+            fail plain("a shell proposal has commands or a script, not both")
+        }
+        if !p.brief.is_empty() {
+            fail plain("a shell proposal has no brief")
+        }
+    } else if p.kind == PROPOSAL_AGENT {
+        if looprail.text.trim_space(p.brief).is_empty() {
+            fail plain("an agent proposal needs a brief")
+        }
+        if !p.commands.is_empty() || !p.script.is_empty() || !p.verify.is_empty() {
+            fail plain("an agent proposal has no commands, script or verify")
+        }
+    } else {
+        fail plain("a proposal's kind is ${quote(PROPOSAL_SHELL)} or ${quote(PROPOSAL_AGENT)}, not ${quote(p.kind)}")
+    }
+}
+
+/// p with hide applied to its text.
+pub fn Proposal.hidden(p: Proposal, hide: Hide) -> Proposal {
+    Proposal {
+        kind: p.kind.clone(),
+        description: hide.apply(p.description),
+        commands: hide_all(hide, p.commands),
+        script: hide.apply(p.script),
+        verify: hide_all(hide, p.verify),
+        brief: hide.apply(p.brief),
+        reverts: hide.apply(p.reverts),
+        checked: hide_all(hide, p.checked),
+    }
+}
+
+/// The placeholder a hidden secret leaves, [env.<NAME>].
+const HIDDEN_SECRET: str = r#"\[env\.([A-Za-z_][A-Za-z0-9_]*)\]"#
+
+/// A reference to an environment variable, $<NAME> or ${<NAME>…}, the form a
+/// saved fix step reads a secret in.
+const VARIABLE: str = r#"\$\{?([A-Za-z_][A-Za-z0-9_]*)"#
+
+/// One match of a pattern with a group: its span, and the group's text.
+struct Ref {
+    from: u64
+    to: u64
+    name: str
+}
+
+/// The matches of pattern in s, in order, each with its first group.
+fn refs(pattern: str, s: str) -> Vec<Ref> {
+    let out: Vec<Ref> = []
+    let .Some(m) = matcher(pattern) else { return out }
+    for c in m.captures_all(s) {
+        let .Some((from, to)) = c.group(0) else { continue }
+        let .Some((a, b)) = c.group(1) else { continue }
+        out.push(Ref { from, to, name: s[a..b].clone() })
+    }
+    out
+}
+
+/// Each [env.<NAME>] in s, in order.
+fn secret_refs(s: str) -> Vec<Ref> {
+    refs(HIDDEN_SECRET, s)
+}
+
+/// The text that reads the variable name from the environment, ${<NAME>}.
+priv fn variable_of(name: str) -> str {
+    let out: str = "$$"
+    out.push("{")
+    out.push(name)
+    out.push("}")
+    out
+}
+
+/// p with each [env.<NAME>] in what it runs, its commands, script, verify
+/// and brief, replaced by ${<NAME>}, so a fix step that quoted a secret
+/// reads it from the environment it runs in, as it would have used the
+/// value. A fix step's text is taken as written, with no {{ }} references.
+fn Proposal.referenced(p: Proposal) -> Proposal {
+    let out = p.clone()
+    out.brief = plain_referenced(p.brief)
+    out.script = shell_referenced(p.script)
+    out.commands = []
+    for c in p.commands {
+        out.commands.push(shell_referenced(c))
+    }
+    out.verify = []
+    for v in p.verify {
+        out.verify.push(shell_referenced(v))
+    }
+    out
+}
+
+/// s with each [env.<NAME>] replaced by ${<NAME>}.
+fn plain_referenced(s: str) -> str {
+    let out: str = ""
+    let copied: u64 = 0
+    for m in secret_refs(s) {
+        out.push(s[copied..m.from])
+        out.push(variable_of(m.name))
+        copied = m.to
+    }
+    out.push(s[copied..])
+    out
+}
+
+/// Names, once each and in the order they first appear, the secrets p
+/// reads, in what it runs or its brief, whose value is empty or unset, so
+/// that unless they are set before it runs, it runs without them. p is a
+/// saved proposal, which reads a secret as ${<NAME>}.
+pub fn Proposal.empty_secrets(p: Proposal, secrets: Vec<str>, value: str -> str) -> Vec<str> {
+    let empty: Vec<str> = []
+    let texts: Vec<str> = []
+    for c in p.commands {
+        texts.push(c.clone())
+    }
+    texts.push(p.script.clone())
+    for v in p.verify {
+        texts.push(v.clone())
+    }
+    texts.push(p.brief.clone())
+    for text in texts {
+        for m in refs(VARIABLE, text) {
+            if secrets.contains(m.name) && !empty.contains(m.name) && value(m.name).is_empty() {
+                empty.push(m.name.clone())
+            }
+        }
+    }
+    empty
+}
+
+/// A byte of sh text outside single quotes, if maybe in double quotes.
+const OUTSIDE: u8 = 0
+/// A byte inside '…', which the next ' closes.
+const SINGLE_QUOTE: u8 = 1
+/// A byte inside $'…', where \ escapes the byte after it, so \' is a quote
+/// that does not close it.
+const DOLLAR_QUOTE: u8 = 2
+
+/// plain_referenced for sh text, except that an [env.<NAME>] inside single
+/// quotes becomes '"${<NAME>}"', which closes the quote, expands the
+/// variable in double quotes and reopens it, and one inside a $'…' string
+/// becomes '"${<NAME>}"$', which reopens a $'…' string, so the shell expands
+/// it there too. A comment and a heredoc's body get the plain rewrite: an
+/// unquoted heredoc expands it, a quoted one (<<'EOF') keeps the text
+/// ${<NAME>}, which a shell that reads the body, as sh <<'EOF', expands.
+/// Text whose quotes do not balance gets the plain rewrite.
+fn shell_referenced(s: str) -> str {
+    let ms = secret_refs(s)
+    if ms.is_empty() {
+        return s.clone()
+    }
+    let (quoted, ok) = single_quoted(s)
+    if !ok {
+        return plain_referenced(s)
+    }
+    let b: str = ""
+    let last: u64 = 0
+    for m in ms {
+        b.push(s[last..m.from])
+        let r = variable_of(m.name)
+        if quoted[m.from] == SINGLE_QUOTE {
+            b.push("'\"")
+            b.push(r)
+            b.push("\"'")
+        } else if quoted[m.from] == DOLLAR_QUOTE {
+            b.push("'\"")
+            b.push(r)
+            b.push("\"$$'")
+        } else {
+            b.push(r)
+        }
+        last = m.to
+    }
+    b.push(s[last..])
+    b
+}
+
+/// The bytes that end an unquoted sh word.
+const WORD_ENDS: str = " \t\n;&|()<>"
+
+/// Whether c ends an unquoted sh word.
+priv fn is_word_end(c: u8) -> bool {
+    for i in 0..WORD_ENDS.len() {
+        if WORD_ENDS.byte(i) == c {
+            return true
+        }
+    }
+    false
+}
+
+/// A heredoc's delimiter, and whether its operator was <<-, which strips
+/// the tabs that start each line of its body.
+struct Heredoc {
+    delim: Vec<u8> = []
+    tabs: bool = false
+}
+
+/// Not in quotes.
+const BARE: u8 = 0
+/// In '…'.
+const IN_SINGLE: u8 = 1
+/// In $'…'.
+const IN_DOLLAR: u8 = 2
+/// In "…".
+const IN_DOUBLE: u8 = 3
+
+/// Says, for each byte of the sh text s, which single quotes it is inside,
+/// and whether s closes every quote it opens. Outside quotes, a # that
+/// starts a word starts a comment to the end of its line, and a heredoc's
+/// body runs from the line after its << to its delimiter line, or to the end
+/// of s: a quote in either is text and opens nothing. Inside arithmetic,
+/// $(( … )) or (( … )), << is a shift and # no comment.
+fn single_quoted(s: str) -> (Vec<u8>, bool) {
+    let n = s.len()
+    let quoted: Vec<u8> = []
+    std.Vec.resize_u8(mut quoted, n, OUTSIDE)
+    let state: u8 = BARE
+    let in_word = false
+    // How many parentheses are open in the arithmetic at i, its opening ((
+    // counting two, and 0 outside arithmetic.
+    let arith: i64 = 0
+    let heredocs: Vec<Heredoc> = []
+    let i: u64 = 0
+    while i < n {
+        let c = s.byte(i)
+        if state == IN_SINGLE {
+            if c == '\'' {
+                state = BARE
+            } else {
+                quoted[i] = SINGLE_QUOTE
+            }
+        } else if state == IN_DOLLAR {
+            if c == '\'' {
+                state = BARE
+            } else if c == '\\' && i + 1 < n {
+                quoted[i] = DOLLAR_QUOTE
+                quoted[i + 1] = DOLLAR_QUOTE
+                i += 1
+            } else {
+                quoted[i] = DOLLAR_QUOTE
+            }
+        } else if state == IN_DOUBLE {
+            if c == '\\' && i + 1 < n && (s.byte(i + 1) == '"' || s.byte(i + 1) == '\\' || s.byte(i + 1) == '$' || s.byte(i + 1) == '`') {
+                i += 1
+            } else if c == '"' {
+                state = BARE
+            }
+        } else if arith > 0 && (c == '(' || c == ')') {
+            if c == '(' {
+                arith += 1
+            } else {
+                arith -= 1
+            }
+            in_word = false
+        } else if std.text.matches_at(s, i, "((") && (!in_word || s.byte(i - 1) == '$') {
+            i += 1
+            arith = 2
+            in_word = false
+        } else if c == '#' && !in_word && arith == 0 {
+            while i + 1 < n && s.byte(i + 1) != '\n' {
+                i += 1
+            }
+        } else if c == '\n' && !heredocs.is_empty() {
+            i = heredoc_bodies(s, i + 1, heredocs) - 1
+            heredocs = []
+            in_word = false
+        } else if arith > 0 && std.text.matches_at(s, i, "<<") {
+            i += 1
+            in_word = false
+        } else if std.text.matches_at(s, i, "<<<") {
+            i += 2
+            in_word = false
+        } else if std.text.matches_at(s, i, "<<") {
+            let (h, end, ok) = heredoc_operator(s, i + 2)
+            if !ok {
+                return (quoted, false)
+            }
+            heredocs.push(h)
+            i = end - 1
+            in_word = false
+        } else if c == '\\' || std.text.matches_at(s, i, "$$$$") {
+            i += 1
+            in_word = true
+        } else if std.text.matches_at(s, i, "$$'") {
+            i += 1
+            state = IN_DOLLAR
+            in_word = true
+        } else if c == '\'' {
+            state = IN_SINGLE
+            in_word = true
+        } else if c == '"' {
+            state = IN_DOUBLE
+            in_word = true
+        } else {
+            in_word = !is_word_end(c)
+        }
+        i += 1
+    }
+    (quoted, state == BARE)
+}
+
+/// Reads the word that follows a << at s[at..], its quotes removed, and
+/// returns the heredoc and the index after the word. It is not ok when there
+/// is no word or a quote in it does not close.
+fn heredoc_operator(s: str, at: u64) -> (Heredoc, u64, bool) {
+    let n = s.len()
+    let h = Heredoc {}
+    let i = at
+    if i < n && s.byte(i) == '-' {
+        h.tabs = true
+        i += 1
+    }
+    while i < n && (s.byte(i) == ' ' || s.byte(i) == '\t') {
+        i += 1
+    }
+    let start = i
+    while i < n && !is_word_end(s.byte(i)) {
+        let c = s.byte(i)
+        if c == '\\' {
+            if i + 1 < n {
+                i += 1
+                h.delim.push(s.byte(i))
+            }
+        } else if c == '\'' || c == '"' {
+            let close = i + 1
+            while close < n && s.byte(close) != c {
+                close += 1
+            }
+            if close >= n {
+                return (h, 0, false)
+            }
+            for k in i + 1..close {
+                h.delim.push(s.byte(k))
+            }
+            i = close
+        } else {
+            h.delim.push(c)
+        }
+        i += 1
+    }
+    (h, i, i > start)
+}
+
+/// Skips the bodies of heredocs, in order, from s[at..], the line after
+/// their operators, and returns the index after the last one's delimiter
+/// line, or the length of s when it has none.
+fn heredoc_bodies(s: str, at: u64, heredocs: Vec<Heredoc>) -> u64 {
+    let n = s.len()
+    let i = at
+    for h in heredocs {
+        while i < n {
+            let line_end = i
+            while line_end < n && s.byte(line_end) != '\n' {
+                line_end += 1
+            }
+            let next = if line_end < n { line_end + 1 } else { n }
+            let from = i
+            i = next
+            if h.tabs {
+                while from < line_end && s.byte(from) == '\t' {
+                    from += 1
+                }
+            }
+            let same = line_end - from == h.delim.len()
+            if same {
+                for k in 0..h.delim.len() {
+                    if s.byte(from + k) != h.delim[k] {
+                        same = false
+                        break
+                    }
+                }
+            }
+            if same {
+                break
+            }
+        }
+    }
+    i
+}
+
+/// Writes p, its secrets hidden, to the next proposals/<n>.toml, numbered
+/// from 1, and returns n. In its commands and brief a hidden secret, and a
+/// placeholder for one, become ${<NAME>}, so the fix step reads the secret
+/// from its environment and runs as saved.
+pub fn Folder.write_proposal(f: Folder, p: Proposal) -> i64 needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    p.check()?
+    let saved = p.hidden(f.hide).referenced()
+    let text = proposal_toml(saved)
+    let dir = f.mkdir(PROPOSALS_DIR)?
+    let made = try create_numbered(dir, Numbered { suffix: ".toml" }, std.bytes.of_str(text))
+    match move made {
+        .Ok(n) => n,
+        .Err(e) => fail wrapped("proposal", e),
+    }
+}
+
+/// s as a TOML basic string, as the vendored toml writes one.
+fn toml_string(s: str) -> str {
+    toml.format_toml_string(s)
+}
+
+/// items as a TOML array of strings, as Go's BurntSushi/toml lays it out.
+priv fn toml_strings(items: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for s in items {
+        parts.push(toml_string(s))
+    }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+/// p as proposals/<n>.toml holds it, as Go's toml.NewEncoder writes a
+/// Proposal: one key a line in the struct's order, each empty optional key
+/// left out.
+fn proposal_toml(p: Proposal) -> str {
+    let out: str = ""
+    out.push("kind = ${toml_string(p.kind)}\n")
+    out.push("description = ${toml_string(p.description)}\n")
+    if !p.commands.is_empty() {
+        out.push("commands = ${toml_strings(p.commands)}\n")
+    }
+    if !p.script.is_empty() {
+        out.push("script = ${toml_string(p.script)}\n")
+    }
+    if !p.verify.is_empty() {
+        out.push("verify = ${toml_strings(p.verify)}\n")
+    }
+    if !p.brief.is_empty() {
+        out.push("brief = ${toml_string(p.brief)}\n")
+    }
+    if !p.reverts.is_empty() {
+        out.push("reverts = ${toml_string(p.reverts)}\n")
+    }
+    if !p.checked.is_empty() {
+        out.push("checked = ${toml_strings(p.checked)}\n")
+    }
+    out
+}
+
+/// Whether key is one of a Proposal's TOML keys.
+priv fn is_proposal_key(key: str) -> bool {
+    key == "kind" || key == "description" || key == "commands" || key == "script" || key == "verify" || key == "brief" || key == "reverts" || key == "checked"
+}
+
+/// The string v holds, or the error that says key holds none.
+priv fn toml_text(key: str, v: toml.Value) -> str fails { Error } {
+    match v {
+        .Str(s) => s.clone(),
+        _ => fail plain("$key is not a string"),
+    }
+}
+
+/// The strings the array v holds, or the error that says key holds none.
+priv fn toml_texts(key: str, v: toml.Value) -> Vec<str> fails { Error } {
+    let .Array(items) = v else { fail plain("$key is not an array of strings") }
+    let out: Vec<str> = []
+    for item in items {
+        let .Str(s) = item else { fail plain("$key is not an array of strings") }
+        out.push(s.clone())
+    }
+    out
+}
+
+/// The proposal the TOML text holds, as Go's toml.Decode reads it into a
+/// Proposal: each key of its own matched exactly, then the first other key,
+/// in the order written, refused.
+fn parse_proposal(text: str) -> Proposal fails { Error } {
+    let parsed = try toml.parse(text)
+    let doc = match move parsed {
+        .Ok(v) => v,
+        .Err(e) => fail plain("toml: line ${e.line}: ${e.msg}"),
+    }
+    let .Table(entries) = doc else { fail plain("toml: not a table") }
+    let p = Proposal {}
+    for e in entries {
+        if e.key == "kind" {
+            p.kind = toml_text(e.key, e.value)?
+        } else if e.key == "description" {
+            p.description = toml_text(e.key, e.value)?
+        } else if e.key == "commands" {
+            p.commands = toml_texts(e.key, e.value)?
+        } else if e.key == "script" {
+            p.script = toml_text(e.key, e.value)?
+        } else if e.key == "verify" {
+            p.verify = toml_texts(e.key, e.value)?
+        } else if e.key == "brief" {
+            p.brief = toml_text(e.key, e.value)?
+        } else if e.key == "reverts" {
+            p.reverts = toml_text(e.key, e.value)?
+        } else if e.key == "checked" {
+            p.checked = toml_texts(e.key, e.value)?
+        }
+    }
+    for e in entries {
+        if !is_proposal_key(e.key) {
+            fail plain("unknown field ${e.key}")
+        }
+    }
+    p
+}
+
+/// Reads proposals/<n>.toml.
+pub fn Folder.read_proposal(f: Folder, n: i64) -> Proposal needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(f.proposal_path(n))
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => fail wrapped("proposal $n", e),
+    }
+    let parsed = try parse_proposal(text)
+    let p = match move parsed {
+        .Ok(p) => p,
+        .Err(e) => fail wrapped("proposal $n", e),
+    }
+    if (try p.check()) is .Err(e) {
+        fail wrapped("proposal $n", e)
+    }
+    p
+}
+
+/// Lists the numbers of the proposals written so far, in order.
+pub fn Folder.proposals(f: Folder) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
+    numbers(looprail.gostd.join(f.root, PROPOSALS_DIR), Numbered { suffix: ".toml" })?
+}

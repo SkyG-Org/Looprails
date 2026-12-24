@@ -1,0 +1,608 @@
+{"in":"%","ok":false,"out":""}
+{"in":"%2","ok":false,"out":""}
+{"in":"%2F","ok":true,"out":"/"}
+{"in":"%2f","ok":true,"out":"/"}
+{"in":"%25","ok":true,"out":"%"}
+{"in":"%20","ok":true,"out":" "}
+{"in":"%zz","ok":false,"out":""}
+{"in":"%g0","ok":false,"out":""}
+{"in":"%C3%A9","ok":true,"out":"é"}
+{"in":"%c3%a9","ok":true,"out":"é"}
+{"in":"%C3","ok":false,"out":""}
+{"in":"%A9","ok":false,"out":""}
+{"in":"%E2%82%AC","ok":true,"out":"€"}
+{"in":"%E2%82","ok":false,"out":""}
+{"in":"%ff","ok":false,"out":""}
+{"in":"%FE","ok":false,"out":""}
+{"in":"%00","ok":true,"out":"\u0000"}
+{"in":"%7F","ok":true,"out":""}
+{"in":"a","ok":true,"out":"a"}
+{"in":"Z","ok":true,"out":"Z"}
+{"in":"0","ok":true,"out":"0"}
+{"in":"+","ok":true,"out":"+"}
+{"in":"/","ok":true,"out":"/"}
+{"in":" ","ok":true,"out":" "}
+{"in":"é","ok":true,"out":"é"}
+{"in":"~","ok":true,"out":"~"}
+{"in":"","ok":true,"out":""}
+{"in":"%09%0A%0B%0C%0D%20","ok":true,"out":"\t\n\u000b\f\r "}
+{"in":"%20a%20","ok":true,"out":" a "}
+{"in":"%C2%A0a%C2%A0","ok":true,"out":" a "}
+{"in":"%C2%85","ok":true,"out":""}
+{"in":"a%E3%80%80b","ok":true,"out":"a　b"}
+{"in":"%E2%80%A8%20a%20b%09%E3%80%80","ok":true,"out":"\u2028 a b\t　"}
+{"in":"%20%C2%85%20","ok":true,"out":"  "}
+{"in":"%E2%80%83a%C2%85b%C3%A9%20%20c%0A","ok":true,"out":" abé  c\n"}
+{"in":"%20%09%20","ok":true,"out":" \t "}
+{"in":"%E2%80%8Ba%E2%80%8B","ok":true,"out":"​a​"}
+{"in":"%EF%BB%BFa","ok":true,"out":"﻿a"}
+{"in":"%22%5C%27","ok":true,"out":"\"\\'"}
+{"in":"%00%07%7F","ok":true,"out":"\u0000\u0007"}
+{"in":"%C2%AD%CD%B8","ok":true,"out":"­͸"}
+{"in":"%F0%9F%98%80","ok":true,"out":"😀"}
+{"in":"%F4%8F%BF%BF","ok":true,"out":"􏿿"}
+{"in":"a%20b","ok":true,"out":"a b"}
+{"in":"a%20%20b","ok":true,"out":"a  b"}
+{"in":"%20a%20b%20","ok":true,"out":" a b "}
+{"in":"line%0Aline","ok":true,"out":"line\nline"}
+{"in":"%20%20a","ok":true,"out":"  a"}
+{"in":"+%E2%80%A8%00%F0%92%85%98%0C%7F%E1%9A%80","ok":true,"out":"+\u2028\u0000𒅘\f "}
+{"in":"%E2%80%8A%22%09","ok":true,"out":" \"\t"}
+{"in":"%E2%80%A9%F2%87%AC%8F%7B%23@%F4%8F%BF%BF0","ok":true,"out":"\u2029򇬏{#@􏿿0"}
+{"in":"%7C%5E","ok":true,"out":"|^"}
+{"in":"%CD%B8%C2%9B","ok":true,"out":"͸"}
+{"in":"%09","ok":true,"out":"\t"}
+{"in":"%3E%60%7B","ok":true,"out":"\u003e`{"}
+{"in":"%CD%B8%3B%E2%81%A0","ok":true,"out":"͸;⁠"}
+{"in":"%C2%80","ok":true,"out":""}
+{"in":"%E2%A8%87%E2%80%A8%5D%C2%85\u00260Z%2F","ok":true,"out":"⨇\u2028]\u00260Z/"}
+{"in":"%E2%80%A8%5B%EF%BF%BD","ok":true,"out":"\u2028[�"}
+{"in":"%23%7D%0B%E6%97%A5%E6%9C%AC%E2%86%8A%00%E3%80%80","ok":true,"out":"#}\u000b日本↊\u0000　"}
+{"in":"%25_","ok":true,"out":"%_"}
+{"in":"%2C@%F3%85%AB%8E%E2%80%A95%22%09","ok":true,"out":",@󅫎\u20295\"\t"}
+{"in":"X%0D%E2%80%80","ok":true,"out":"X\r "}
+{"in":"%E1%A0%8E%7B%23%EE%80%80%3B%0B%E2%80%8A%00","ok":true,"out":"᠎{#;\u000b \u0000"}
+{"in":"%C3%87%C3%BF%EF%BF%BF","ok":true,"out":"Çÿ￿"}
+{"in":"%C2%AD%D8%9C%E1%9A%80%5E%5D%5E%3B","ok":true,"out":"­؜ ^]^;"}
+{"in":"%E0%A5%9AZ%E2%92%AF%F1%85%AB%80~%25","ok":true,"out":"ग़Z⒯񅫀~%"}
+{"in":"%C2%9B%E1%BD%94%F0%9F%87%A6%F0%9D%85%B3%7B%F0%9F%98%80%0D","ok":true,"out":"ὔ🇦𝅳{😀\r"}
+{"in":"%C2%85%E2%80%85%29%E1%A0%8E","ok":true,"out":" )᠎"}
+{"in":"%E2%80%A8","ok":true,"out":"\u2028"}
+{"in":"%2C%E2%80%A8%3C","ok":true,"out":",\u2028\u003c"}
+{"in":"%C2%BD","ok":true,"out":"½"}
+{"in":"%F0%B7%B4%8F%C2%85%C3%A9%28%C2%9B","ok":true,"out":"𷴏é("}
+{"in":"-%E2%81%A0%29%28%E2%80%80%01","ok":true,"out":"-⁠)( \u0001"}
+{"in":"%C2%A0","ok":true,"out":" "}
+{"in":"\u0026%5B:%7F%3F%C2%9B","ok":true,"out":"\u0026[:?"}
+{"in":"%23","ok":true,"out":"#"}
+{"in":"%00%C2%85","ok":true,"out":"\u0000"}
+{"in":"%22%F0%9D%85%B3-%EE%80%80%08%25%21","ok":true,"out":"\"𝅳-\b%!"}
+{"in":"z%C3%A9%25","ok":true,"out":"zé%"}
+{"in":"%F0%9F%87%A6%E2%81%9F%7B%7F%C2%A3Z$","ok":true,"out":"🇦 {£Z$"}
+{"in":"%E1%A4%A8%2C$%00E%28o","ok":true,"out":"ᤨ,$\u0000E(o"}
+{"in":"%7D%C2%80%07%F0%9D%85%B3%EF%BB%BF","ok":true,"out":"}\u0007𝅳﻿"}
+{"in":"%D8%9C%D8%9C%0D%C2%80%E2%80%80%5D%C2%A0","ok":true,"out":"؜؜\r ] "}
+{"in":"%F3%BA%9B%8C%D8%9C%E2%81%A0","ok":true,"out":"󺛌؜⁠"}
+{"in":"%22%EE%80%80%07","ok":true,"out":"\"\u0007"}
+{"in":"%EF%BF%BD%C3%8E%18%E2%88%8F%C3%A9-%3E","ok":true,"out":"�Î\u0018∏é-\u003e"}
+{"in":"_%E2%80%8B%0C%EF%BB%BF%E2%81%A0","ok":true,"out":"_​\f﻿⁠"}
+{"in":"~%25%F1%86%8E%89%F0%9F%98%80%EF%BF%BD%C2%A8%C2%A0%F0%A8%BF%B6","ok":true,"out":"~%񆎉😀�¨ 𨿶"}
+{"in":"%1B%E2%81%A0%27","ok":true,"out":"\u001b⁠'"}
+{"in":"%00%C2%80%D9%BA%21%0B%21","ok":true,"out":"\u0000ٺ!\u000b!"}
+{"in":"%F0%9D%85%B3_+%7B%3E%5B","ok":true,"out":"𝅳_+{\u003e["}
+{"in":"%C2%9B%20","ok":true,"out":" "}
+{"in":"%E2%81%9F%20%20","ok":true,"out":"   "}
+{"in":"%E6%97%A5%E6%9C%AC","ok":true,"out":"日本"}
+{"in":"%0B%E2%80%A8","ok":true,"out":"\u000b\u2028"}
+{"in":"\u0026%07%2C%5E","ok":true,"out":"\u0026\u0007,^"}
+{"in":"%C2%A0%29%09%F0%BC%A8%9E%F0%9A%AD%94%2C","ok":true,"out":" )\t𼨞𚭔,"}
+{"in":"%E2%81%A0%C2%80\u0026-","ok":true,"out":"⁠\u0026-"}
+{"in":"_%09%20%20%5B%28","ok":true,"out":"_\t  [("}
+{"in":"%28%D8%9C\u0026%F2%95%8F%81%C2%A0","ok":true,"out":"(؜\u0026򕏁 "}
+{"in":"-%F0%9D%85%B3","ok":true,"out":"-𝅳"}
+{"in":"%E2%A1%AB%29%E2%80%A8%E2%80%AF$%22","ok":true,"out":"⡫)\u2028 $\""}
+{"in":"%1F","ok":true,"out":"\u001f"}
+{"in":"%3E%E2%80%A8%F1%8D%8B%96%D8%9C%F4%8F%BF%BF","ok":true,"out":"\u003e\u2028񍋖؜􏿿"}
+{"in":"%7B%1F%090%CD%B8%27%29","ok":true,"out":"{\u001f\t0͸')"}
+{"in":"a%7C","ok":true,"out":"a|"}
+{"in":"%E2%80%8A%01","ok":true,"out":" \u0001"}
+{"in":"a%1F%08%C2%85%CD%B8~_%C2%97","ok":true,"out":"a\u001f\b͸~_"}
+{"in":"%60%C2%88%29@","ok":true,"out":"`)@"}
+{"in":"%E2%80%A8%C2%85","ok":true,"out":"\u2028"}
+{"in":"%25%C2%AD$","ok":true,"out":"%­$"}
+{"in":"%F1%90%80%93Z","ok":true,"out":"񐀓Z"}
+{"in":"%EE%80%80%22","ok":true,"out":"\""}
+{"in":"%1B%E1%A9%88%01%08%C2%85-%1B","ok":true,"out":"\u001bᩈ\u0001\b-\u001b"}
+{"in":"%22$.","ok":true,"out":"\"$."}
+{"in":"+%E2%80%8B%23%E2%80%8A@.%23%3C","ok":true,"out":"+​# @.#\u003c"}
+{"in":"%F2%AB%9A%90@%F0%9D%85%B3~%E2%81%A0%22","ok":true,"out":"򫚐@𝅳~⁠\""}
+{"in":"%E2%81%A0%29a%20%20%F0%9F%98%80","ok":true,"out":"⁠)a  😀"}
+{"in":"%2F%C3%A9%7F%5B","ok":true,"out":"/é["}
+{"in":"%7D%C2%80%F0%9F%98%80","ok":true,"out":"}😀"}
+{"in":"%5Ba%5B%E2%80%A8%23%3C%1F%F1%AA%A5%B4","ok":true,"out":"[a[\u2028#\u003c\u001f񪥴"}
+{"in":"%E2%81%A0%3E%E2%81%9F%2A.=","ok":true,"out":"⁠\u003e *.="}
+{"in":"%1B","ok":true,"out":"\u001b"}
+{"in":"%E2%81%9F%C2%B4","ok":true,"out":" ´"}
+{"in":"%E1%9A%80%7C%EF%BF%BD%F0%9F%87%A6%E2%97%9A$%7C%2A","ok":true,"out":" |�🇦◚$|*"}
+{"in":"%7B~","ok":true,"out":"{~"}
+{"in":"%5D","ok":true,"out":"]"}
+{"in":"%CD%B8%E3%80%80%C2%AD","ok":true,"out":"͸　­"}
+{"in":"%3B%C3%A9%F0%AC%8E%86%2F%3B.%C2%9B","ok":true,"out":";é𬎆/;."}
+{"in":"%CD%B8%2F%2F%E2%A3%98_0%2C","ok":true,"out":"͸//⣘_0,"}
+{"in":"%27","ok":true,"out":"'"}
+{"in":"=%F2%84%BF%9F%60%E3%80%80%25%2C%E0%A5%88%E2%BB%B7","ok":true,"out":"=򄿟`　%,ै⻷"}
+{"in":"%3F%2C%C3%A9%21%7B0","ok":true,"out":"?,é!{0"}
+{"in":"%21%22%EF%BB%BF","ok":true,"out":"!\"﻿"}
+{"in":"%D9%85_","ok":true,"out":"م_"}
+{"in":"2%E2%8A%AA","ok":true,"out":"2⊪"}
+{"in":"%C2%85%E1%9A%80","ok":true,"out":" "}
+{"in":"%0C%F3%A0%80%81%22%F2%89%91%BE%E2%80%8A%20%08","ok":true,"out":"\f󠀁\"򉑾  \b"}
+{"in":"%09%EE%80%80","ok":true,"out":"\t"}
+{"in":"%C2%AD%E2%80%8B%25","ok":true,"out":"­​%"}
+{"in":"%C2%9B%E2%81%9F%F1%B8%B7%B9Z%23%5C%E6%97%A5%E6%9C%AC%F0%A6%BE%81","ok":true,"out":" 񸷹Z#\\日本𦾁"}
+{"in":"%E2%80%80.%F1%A7%B7%86%27%F1%AB%AF%A2","ok":true,"out":" .񧷆'񫯢"}
+{"in":"%E2%80%A9%F1%A8%A6%AD%F0%9F%87%A6%D8%9C%E2%80%8A%29:","ok":true,"out":"\u2029񨦭🇦؜ ):"}
+{"in":"0%00","ok":true,"out":"0\u0000"}
+{"in":"%F3%99%A3%9C-","ok":true,"out":"󙣜-"}
+{"in":"%3Fo%E2%80%80%0D%F4%8F%BF%BF-%EF%BB%BF:","ok":true,"out":"?o \r􏿿-﻿:"}
+{"in":"_%21%3E0%F4%8F%BF%BF%3B","ok":true,"out":"_!\u003e0􏿿;"}
+{"in":"%C3%A9+%7F%14","ok":true,"out":"é+\u0014"}
+{"in":"%20%01%D8%9C%E2%B1%AF","ok":true,"out":" \u0001؜Ɐ"}
+{"in":"%F0%9F%98%80%C3%A9_%EF%BF%BD@","ok":true,"out":"😀é_�@"}
+{"in":"%F0%9F%98%80%F0%9F%87%A6%20","ok":true,"out":"😀🇦 "}
+{"in":".%5D%F1%85%87%8B%1F$%F0%9D%85%B3:%0B","ok":true,"out":".]񅇋\u001f$𝅳:\u000b"}
+{"in":"%E3%80%80%5E","ok":true,"out":"　^"}
+{"in":"%3E%C2%850%27%EF%BF%BDZ","ok":true,"out":"\u003e0'�Z"}
+{"in":"%F1%AF%BB%BC%20%20%C2%AD%3F=%F4%8F%BF%BF","ok":true,"out":"񯻼  ­?=􏿿"}
+{"in":"%E2%80%80\u0026~","ok":true,"out":" \u0026~"}
+{"in":"%D8%9C.%0C:","ok":true,"out":"؜.\f:"}
+{"in":"%07%E5%A7%A8%D8%9C","ok":true,"out":"\u0007姨؜"}
+{"in":"%7B%5E%F1%A0%8C%91%E2%8E%84~","ok":true,"out":"{^񠌑⎄~"}
+{"in":"%EE%80%80%CD%B8%EF%BF%BF%EF%BF%BF","ok":true,"out":"͸￿￿"}
+{"in":"%20%5Ea_%29%5C%C2%80","ok":true,"out":" ^a_)\\"}
+{"in":"~%5B%2C%60","ok":true,"out":"~[,`"}
+{"in":"%E2%80%85%F2%85%A7%98%E1%A0%8E%7C%F4%85%9A%98%07","ok":true,"out":" 򅧘᠎|􅚘\u0007"}
+{"in":"%3C%C3%A9%F2%8D%B5%99%E1%9A%80_%7B%1F","ok":true,"out":"\u003cé򍵙 _{\u001f"}
+{"in":"%F0%A1%B2%B4%5D%3E","ok":true,"out":"𡲴]\u003e"}
+{"in":"%2C%F1%B4%97%A5%08%D8%9C%5B%C2%A0","ok":true,"out":",񴗥\b؜[ "}
+{"in":"%23%E9%8B%8D%7D%E2%80%8B%E3%80%80_","ok":true,"out":"#鋍}​　_"}
+{"in":"%3F%E1%8E%BF","ok":true,"out":"?Ꮏ"}
+{"in":"%5B%7D=Z%C2%AD%7B","ok":true,"out":"[}=Z­{"}
+{"in":"%28%5E%2F%5B%2F","ok":true,"out":"(^/[/"}
+{"in":"%27%DC%AF%25%F0%9F%98%80%09%E2%81%A0","ok":true,"out":"'ܯ%😀\t⁠"}
+{"in":"%25%E1%9A%80","ok":true,"out":"% "}
+{"in":"%29%E2%80%A8","ok":true,"out":")\u2028"}
+{"in":"%20%20","ok":true,"out":"  "}
+{"in":"%5C%E2%80%AF%2A","ok":true,"out":"\\ *"}
+{"in":"%04$_","ok":true,"out":"\u0004$_"}
+{"in":"%23%0C%22","ok":true,"out":"#\f\""}
+{"in":"~Z%5B%08","ok":true,"out":"~Z[\b"}
+{"in":"%F0%98%8B%A0@%08%28%E1%A0%8E%E2%95%85%29%E1%A0%8E","ok":true,"out":"𘋠@\b(᠎╅)᠎"}
+{"in":"%E1%9A%80%0B%EF%BF%BD%F3%A0%80%81+%27%1F%0A","ok":true,"out":" \u000b�󠀁+'\u001f\n"}
+{"in":"%7D%3C%28","ok":true,"out":"}\u003c("}
+{"in":"%D8%9C%00%0B","ok":true,"out":"؜\u0000\u000b"}
+{"in":"%CD%B8%09%EF%BF%BF%29%2A%08%E3%80%80","ok":true,"out":"͸\t￿)*\b　"}
+{"in":"%F4%8F%BF%BF%25%3C.","ok":true,"out":"􏿿%\u003c."}
+{"in":"%5D%F3%98%B7%9D%2A=%C2%9B%E2%80%8A","ok":true,"out":"]󘷝*= "}
+{"in":"%0D%F0%99%AD%85%C3%A9+%E1%B4%8F","ok":true,"out":"\r𙭅é+ᴏ"}
+{"in":"%F2%94%A4%92%09%F4%8F%BF%BF%0A%2A%7C","ok":true,"out":"򔤒\t􏿿\n*|"}
+{"in":"%E2%80%A8V%EF%BF%BD%25%7C%F3%BD%BB%BA~%F1%AE%8F%BB","ok":true,"out":"\u2028V�%|󽻺~񮏻"}
+{"in":"%2F%0B%F3%AD%8D%A1%7C%C2%80%3F%F3%A0%80%81","ok":true,"out":"/\u000b󭍡|?󠀁"}
+{"in":"%1B%F3%8A%83%8D%20%E1%82%9D%F3%B2%B5%AD","ok":true,"out":"\u001b󊃍 ႝ󲵭"}
+{"in":"%7C%C2%85","ok":true,"out":"|"}
+{"in":"%E2%80%A9%E2%80%85%5B%23","ok":true,"out":"\u2029 [#"}
+{"in":"%E2%81%9F%5B@%28%07%EF%BF%BD%E2%80%85%E6%97%A5%E6%9C%AC","ok":true,"out":" [@(\u0007� 日本"}
+{"in":"%E1%9A%80%00%E1%92%A2%2F","ok":true,"out":" \u0000ᒢ/"}
+{"in":"%C2%9B%E2%80%80%22%E2%80%A8","ok":true,"out":" \"\u2028"}
+{"in":"%F1%9D%9E%8C%08%CC%BC%23","ok":true,"out":"񝞌\b̼#"}
+{"in":"%F0%93%94%BA%C2%AD%25%EF%BF%BF%F0%B1%A5%A9%22K","ok":true,"out":"𓔺­%￿𱥩\"K"}
+{"in":"%0C%60%EF%BF%BD+~%EE%80%80%5D","ok":true,"out":"\f`�+~]"}
+{"in":"%C3%A9%C3%A9%F3%8C%85%9B","ok":true,"out":"éé󌅛"}
+{"in":"%00%C2%AD%25%E2%AE%99%0C%25%27%E2%80%AF","ok":true,"out":"\u0000­%⮙\f%' "}
+{"in":":","ok":true,"out":":"}
+{"in":"%C2%A0%7D%E1%9A%80%2F%F0%9F%98%80","ok":true,"out":" } /😀"}
+{"in":"%C2%A2%CD%B8%E1%A0%8E%7D%E1%A0%8E","ok":true,"out":"¢͸᠎}᠎"}
+{"in":"%7B%E2%80%85","ok":true,"out":"{ "}
+{"in":"%D8%9C%EF%BB%BF%7D%20%F1%96%B4%AE%E1%AD%A4%0D%E1%A0%8E","ok":true,"out":"؜﻿} 񖴮᭤\r᠎"}
+{"in":"0%F4%8F%BF%BF%7F%E6%97%A5%E6%9C%AC%E1%B0%88%00","ok":true,"out":"0􏿿日本ᰈ\u0000"}
+{"in":"%C3%80","ok":true,"out":"À"}
+{"in":"%EF%BF%BF%D8%9C%3F","ok":true,"out":"￿؜?"}
+{"in":"%E1%97%B2","ok":true,"out":"ᗲ"}
+{"in":"%07%22%7B%23%EF%BF%BD","ok":true,"out":"\u0007\"{#�"}
+{"in":"%09%5D%60%0D-","ok":true,"out":"\t]`\r-"}
+{"in":"%7F%2C_%3B","ok":true,"out":",_;"}
+{"in":"%E2%80%85%29%E1%A0%9E","ok":true,"out":" )᠞"}
+{"in":"%D8%9C%C2%9B%22%F0%9F%98%80%1F%3C2","ok":true,"out":"؜\"😀\u001f\u003c2"}
+{"in":"%07%E2%80%80%0B%D0%B5%7C","ok":true,"out":"\u0007 \u000bе|"}
+{"in":"%C2%A0l+%E2%80%80W%7B%29%D9%BA","ok":true,"out":" l+ W{)ٺ"}
+{"in":"%E1%9A%80%C2%AD%E2%80%A9%F0%A4%90%BD%27%F0%9D%85%B3%F1%BF%B4%A8","ok":true,"out":" ­\u2029𤐽'𝅳񿴨"}
+{"in":"%E2%80%8A%E1%A0%8EaZ%E2%A1%8F","ok":true,"out":" ᠎aZ⡏"}
+{"in":"%E2%80%AF%EF%BF%BD7","ok":true,"out":" �7"}
+{"in":"%01%F3%88%AA%B6%C3%89%E1%9A%80%20%2A","ok":true,"out":"\u0001󈪶É  *"}
+{"in":"%08%07%08%7B%E2%81%A0:%3B","ok":true,"out":"\b\u0007\b{⁠:;"}
+{"in":"%0C%1F%DE%8C%27%C3%A9%C3%A9","ok":true,"out":"\f\u001fތ'éé"}
+{"in":"%22%7C%C3%99~%C2%A0","ok":true,"out":"\"|Ù~ "}
+{"in":"-%CB%AD","ok":true,"out":"-˭"}
+{"in":"%1B%C3%88%E2%80%80","ok":true,"out":"\u001bÈ "}
+{"in":"%E2%80%AF%F0%9F%98%80%C3%BE%F2%8B%98%95%F0%9F%87%A6%E2%81%A0","ok":true,"out":" 😀þ򋘕🇦⁠"}
+{"in":"%20%20%EF%BF%BD","ok":true,"out":"  �"}
+{"in":"%F1%90%83%87%C2%80%080","ok":true,"out":"񐃇\b0"}
+{"in":"%F1%9E%81%B4%C2%AD%F2%BE%92%80%10","ok":true,"out":"񞁴­򾒀\u0010"}
+{"in":"%5C%E2%80%85%20%20%C2%9B%5D","ok":true,"out":"\\   ]"}
+{"in":"%7D~%E3%80%80%E2%80%8A%F0%95%A9%A1%27%F1%84%BA%BB%7C","ok":true,"out":"}~　 𕩡'񄺻|"}
+{"in":"%29%C2%80%E2%81%A0a%09","ok":true,"out":")⁠a\t"}
+{"in":"%E3%80%80","ok":true,"out":"　"}
+{"in":"%E2%81%9F$%C2%AD%3B%E2%80%AF%D1%88","ok":true,"out":" $­; ш"}
+{"in":"%28$t%E6%97%A5%E6%9C%AC+%28","ok":true,"out":"($t日本+("}
+{"in":"%D8%9C%F0%9D%85%B3%3C%2F%F0%9D%85%B3%E1%9E%94","ok":true,"out":"؜𝅳\u003c/𝅳ប"}
+{"in":"Ma","ok":true,"out":"Ma"}
+{"in":"\u0026%1B%E2%80%85~%E2%81%A0%3C%E6%97%A5%E6%9C%AC","ok":true,"out":"\u0026\u001b ~⁠\u003c日本"}
+{"in":"%3E%CD%B8%E2%80%8B%E2%81%9F%1B","ok":true,"out":"\u003e͸​ \u001b"}
+{"in":"%01%E1%A0%8E%E1%A0%8E%F0%93%BF%B1","ok":true,"out":"\u0001᠎᠎𓿱"}
+{"in":"%23%E2%80%A8%3E","ok":true,"out":"#\u2028\u003e"}
+{"in":"%7F%F3%AE%A9%B6%0AZ%C2%9B%E2%81%A0%0B%0B","ok":true,"out":"󮩶\nZ⁠\u000b\u000b"}
+{"in":"%80","ok":false,"out":""}
+{"in":"%BF","ok":false,"out":""}
+{"in":"%C0%80","ok":false,"out":""}
+{"in":"%ED%A0%80","ok":false,"out":""}
+{"in":"%F4%90%80%80","ok":false,"out":""}
+{"in":"%F0%9F%98","ok":false,"out":""}
+{"in":"%FF","ok":false,"out":""}
+{"in":"%7F%C2%A0%08%0B%0B","ok":true,"out":" \b\u000b\u000b"}
+{"in":"%E2%82%ED%A0%80%F0%9F%98%EF%BF%BF%2F","ok":false,"out":""}
+{"in":"%CD%B8@","ok":true,"out":"͸@"}
+{"in":"%E2%80%A8%0A\u0026%5D%C2%AD%7F%07%60","ok":true,"out":"\u2028\n\u0026]­\u0007`"}
+{"in":"%7D\u0026%2F%E2%80%AF%FE%07%20%1F","ok":false,"out":""}
+{"in":"%2A%7F%5D%29%EE%80%80%80+%2A","ok":false,"out":""}
+{"in":".%E6%97%A5%E6%9C%AC@","ok":true,"out":".日本@"}
+{"in":"%80%E2%80%8B%E2%80%80%20%20","ok":false,"out":""}
+{"in":"%80%20$","ok":false,"out":""}
+{"in":"%0D%00%E1%A0%8E%E2%80%85%09%09\u0026","ok":true,"out":"\r\u0000᠎ \t\t\u0026"}
+{"in":"-%09%3F%C3%A9%E2%80%AF","ok":true,"out":"-\t?é "}
+{"in":"0%1F%E2%82%00%20%20%0D%27%0D","ok":false,"out":""}
+{"in":"%E2%80%80%C2%85","ok":true,"out":" "}
+{"in":"%E2%80%AF%E2%80%80%C2%9B\u0026%23~%FE+","ok":false,"out":""}
+{"in":"%0A%0A","ok":true,"out":"\n\n"}
+{"in":"%3C%F0%9F%98%80%23%80%20%20%2A%C2%85%09","ok":false,"out":""}
+{"in":"%FF%E2%80%A9%E2%80%85%EF%BF%BF%E3%80%80","ok":false,"out":""}
+{"in":"=%08:%E1%A0%8E%C3%A9%E1%A0%8E%27","ok":true,"out":"=\b:᠎é᠎'"}
+{"in":"%0B%C3+%EF%BF%BF%1F","ok":false,"out":""}
+{"in":"%C2%9B%20%20","ok":true,"out":"  "}
+{"in":"%C3%F0%9D%85%B3%7F%5E","ok":false,"out":""}
+{"in":"%C2%9B%C0%80%EF%BF%BF%E2%80%A8%2Aa","ok":false,"out":""}
+{"in":"%1F%F0%9D%85%B3~%2C","ok":true,"out":"\u001f𝅳~,"}
+{"in":"%F4%90%80%80%1B","ok":false,"out":""}
+{"in":"%F0%9F%98%E2%80%AFZ%E2%80%A9","ok":false,"out":""}
+{"in":"%2F%5D%0A%C2%85%F0%9D%85%B3","ok":true,"out":"/]\n𝅳"}
+{"in":"%C2%AD%E2%80%A8%7B","ok":true,"out":"­\u2028{"}
+{"in":"%09%0C:%3F","ok":true,"out":"\t\f:?"}
+{"in":"%F4%8F%BF%BF%07","ok":true,"out":"􏿿\u0007"}
+{"in":"~\u0026%EF%BF%BD","ok":true,"out":"~\u0026�"}
+{"in":"\u0026%3B%ED%A0%80%29%7B","ok":false,"out":""}
+{"in":"%7D%25%ED%A0%80","ok":false,"out":""}
+{"in":"%01%E1%9A%80%0B%E2%80%AF%5C%E2%81%9F","ok":true,"out":"\u0001 \u000b \\ "}
+{"in":"%09$%09:%E6%97%A5%E6%9C%AC%D8%9C%F0%9F%98%80","ok":true,"out":"\t$\t:日本؜😀"}
+{"in":"%E1%9A%80%C2%80%F0%9D%85%B3%22%00%27%0A%ED%A0%80","ok":false,"out":""}
+{"in":"%F0%9F%87%A6%2C%0D%C2%AD","ok":true,"out":"🇦,\r­"}
+{"in":"%ED%A0%80-%E2%80%85%08","ok":false,"out":""}
+{"in":"0%F0%9F%87%A6%F4%90%80%80%07%07%0D","ok":false,"out":""}
+{"in":"a%22%0D%3F%60%7B%23","ok":true,"out":"a\"\r?`{#"}
+{"in":"%5D%5B","ok":true,"out":"]["}
+{"in":"%E2%80%A9%FE%08","ok":false,"out":""}
+{"in":"~%7B%CD%B8%E6%97%A5%E6%9C%AC","ok":true,"out":"~{͸日本"}
+{"in":"%E1%9A%80","ok":true,"out":" "}
+{"in":"%01%F3%A0%80%81%FE%C2%85%E2%80%80%22%22","ok":false,"out":""}
+{"in":"%25Z%20%ED%A0%80=%29","ok":false,"out":""}
+{"in":"%29%5C%09%C2%AD%E2%80%AF%00%1F_","ok":true,"out":")\\\t­ \u0000\u001f_"}
+{"in":".%23%D8%9C%CD%B8","ok":true,"out":".#؜͸"}
+{"in":"%C2%A0%C3%A9%2C","ok":true,"out":" é,"}
+{"in":"~%FE=@@%C3~","ok":false,"out":""}
+{"in":":%EF%BB%BF","ok":true,"out":":﻿"}
+{"in":"%D8%9C%5E%C0%80%C3%A9","ok":false,"out":""}
+{"in":"%C3%A9%80","ok":false,"out":""}
+{"in":"@%22%3F%3E%F0%9F%98%00%F0%9D%85%B3%5E","ok":false,"out":""}
+{"in":"%E2%80%85%3B%00%E3%80%80%E1%A0%8E%25%7B","ok":true,"out":" ;\u0000　᠎%{"}
+{"in":"%E2%80%8B%F0%9D%85%B3%E2%82","ok":false,"out":""}
+{"in":"%28~%E2%80%80%C0%80%ED%A0%80%E2%81%A0","ok":false,"out":""}
+{"in":"%E2%80%A9%C2%9B$%E1%9A%80","ok":true,"out":"\u2029$ "}
+{"in":"%5E\u0026%08~%25%E6%97%A5%E6%9C%AC%25%BF","ok":false,"out":""}
+{"in":"%3E","ok":true,"out":"\u003e"}
+{"in":"%E1%A0%8E%7C%0D%0A","ok":true,"out":"᠎|\r\n"}
+{"in":"%F0%9D%85%B3","ok":true,"out":"𝅳"}
+{"in":"%0C%21=%20@%E2%81%A0","ok":true,"out":"\f!= @⁠"}
+{"in":"%E2%80%AF","ok":true,"out":" "}
+{"in":"%5D%F3%A0%80%81%F0%9F%98%FF0%F4%8F%BF%BF%D8%9C","ok":false,"out":""}
+{"in":"%FE%EF%BF%BD%CD%B80%3F\u0026","ok":false,"out":""}
+{"in":"%09%E2%82%2C","ok":false,"out":""}
+{"in":"%C2%85%E2%80%A8%07%01%20%20%01%F4%8F%BF%BF%2F","ok":true,"out":"\u2028\u0007\u0001  \u0001􏿿/"}
+{"in":"%29%5B~%E2%81%9F","ok":true,"out":")[~ "}
+{"in":"%EF%BF%BD%0C%FE%3F%C2%80%20%20%D8%9C","ok":false,"out":""}
+{"in":"%C2%A0.%2A","ok":true,"out":" .*"}
+{"in":":-a%C2%80%5B%C2%9B%09","ok":true,"out":":-a[\t"}
+{"in":"%EF%BF%BF%F0%9F%87%A6%01","ok":true,"out":"￿🇦\u0001"}
+{"in":"%E2%80%A8%270","ok":true,"out":"\u2028'0"}
+{"in":"%E2%81%A0%08%2C","ok":true,"out":"⁠\b,"}
+{"in":"@%F3%A0%80%81%C2%AD","ok":true,"out":"@󠀁­"}
+{"in":"%0C%E2%80%8A%F0%9F%98%09%E2%81%9F","ok":false,"out":""}
+{"in":"%3F%20%1F_%5D%F4%90%80%80%5E%C3","ok":false,"out":""}
+{"in":"%E2%81%A0%F4%90%80%80%E2%80%85%BF%ED%A0%80~%21%E2%80%A8","ok":false,"out":""}
+{"in":"%3C%F0%9F%98%09%21Z%3F","ok":false,"out":""}
+{"in":"%EF%BF%BF","ok":true,"out":"￿"}
+{"in":"%5D%EF%BB%BF","ok":true,"out":"]﻿"}
+{"in":"%F4%8F%BF%BF@%C3%A9%0C~","ok":true,"out":"􏿿@é\f~"}
+{"in":"%1F.%23%C2%9B%EF%BF%BD%E1%A0%8E","ok":true,"out":"\u001f.#�᠎"}
+{"in":"%C2%85%0A%80%0A%23%20%09","ok":false,"out":""}
+{"in":"+%BF%E2%80%A8\u0026","ok":false,"out":""}
+{"in":"%7C0","ok":true,"out":"|0"}
+{"in":"%5B%60:%CD%B8","ok":true,"out":"[`:͸"}
+{"in":"%F4%90%80%80%7D%1B%E2%80%8A%D8%9C%28","ok":false,"out":""}
+{"in":"%E2%80%85%5E%C0%80%27","ok":false,"out":""}
+{"in":"%E2%81%A0%C2%80:","ok":true,"out":"⁠:"}
+{"in":"%28%09","ok":true,"out":"(\t"}
+{"in":"%E2%80%8B%7C%CD%B8%C3%A9=%E2%80%A8","ok":true,"out":"​|͸é=\u2028"}
+{"in":"%E2%80%8B","ok":true,"out":"​"}
+{"in":"%C3%A9%21%1F%23$Z_","ok":true,"out":"é!\u001f#$Z_"}
+{"in":"%C3%A90%80%C3%20%F0%9D%85%B3%C3%28","ok":false,"out":""}
+{"in":"%5E%28%C2%A0a%21%1F%CD%B8","ok":true,"out":"^( a!\u001f͸"}
+{"in":"%28","ok":true,"out":"("}
+{"in":"%E2%80%A8%0A","ok":true,"out":"\u2028\n"}
+{"in":"%5B%2F%3C%F4%90%80%80","ok":false,"out":""}
+{"in":"%E2%80%8B%60","ok":true,"out":"​`"}
+{"in":"%F0%9F%98%E1%9A%80%E1%9A%80%E2%80%A9%BF%EF%BF%BF","ok":false,"out":""}
+{"in":"%EE%80%80%C2%9B%E6%97%A5%E6%9C%AC%C3%BF%E1%9A%80","ok":true,"out":"日本ÿ "}
+{"in":"%E2%81%A0%E2%80%A8","ok":true,"out":"⁠\u2028"}
+{"in":"%F4%8F%BF%BF%28%E2%80%A9%25","ok":true,"out":"􏿿(\u2029%"}
+{"in":"%F0%9F%98%80%0A","ok":true,"out":"😀\n"}
+{"in":"%D8%9C%F0%9F%98%20%20%28~%E1%A0%8E","ok":false,"out":""}
+{"in":"%29%EE%80%80%EF%BF%BF%C2%A0","ok":true,"out":")￿ "}
+{"in":"%E2%80%80%C2%80%E2%80%8A%5C%EF%BB%BF.","ok":true,"out":"  \\﻿."}
+{"in":"%E2%82%E2%80%8A=%01%E2%80%80%0C%0C","ok":false,"out":""}
+{"in":"0%E1%9A%80%3F%E2%80%85%EE%80%80%EF%BB%BF%28%2F","ok":true,"out":"0 ? ﻿(/"}
+{"in":"%3B%07%F4%8F%BF%BF%E1%A0%8E","ok":true,"out":";\u0007􏿿᠎"}
+{"in":"%E2%81%A0%1B%0D%08%D8%9C","ok":true,"out":"⁠\u001b\r\b؜"}
+{"in":"%C3%7F%C2%80%F0%9F%87%A6%FE","ok":false,"out":""}
+{"in":"%80%F3%A0%80%81%3C@","ok":false,"out":""}
+{"in":"%21%28:$","ok":true,"out":"!(:$"}
+{"in":"%E2%81%9F","ok":true,"out":" "}
+{"in":"%F0%9F%98%80%27%3F%09Z%D8%9C%C0%80%F0%9F%98","ok":false,"out":""}
+{"in":"%C2%85%F4%8F%BF%BF%2C","ok":true,"out":"􏿿,"}
+{"in":"%1F%C3%C2%A0%21%F0%9F%87%A6-%C2%80","ok":false,"out":""}
+{"in":"%EF%BB%BF-Z%80","ok":false,"out":""}
+{"in":"%80%EF%BB%BF%1B%E2%81%9F%E2%80%8B%F0%9D%85%B3%3E%EE%80%80","ok":false,"out":""}
+{"in":"%EF%BF%BF%1B%80_","ok":false,"out":""}
+{"in":"~%5D%C2%9B%20","ok":true,"out":"~] "}
+{"in":"%5C%3C%00%7D%80","ok":false,"out":""}
+{"in":"$%E2%80%80%FF%21%5D=%22%7F","ok":false,"out":""}
+{"in":"%0A%3F%20%20%F0%9F%87%A6%EE%80%80%C2%80a","ok":true,"out":"\n?  🇦a"}
+{"in":"%C2%9B%E2%80%85%C2%85%F4%90%80%80%5C%BF%EF%BF%BD_","ok":false,"out":""}
+{"in":"%C2%9B%CD%B8\u0026@%0A\u0026%F0%9F%87%A6%2A","ok":true,"out":"͸\u0026@\n\u0026🇦*"}
+{"in":"%E2%81%A0%0B%C2%AD%F4%90%80%80%22%F0%9F%98%80%EF%BF%BD%BF","ok":false,"out":""}
+{"in":"%25%00:%0C%7Da","ok":true,"out":"%\u0000:\f}a"}
+{"in":"%7C%F0%9F%87%A6%00%01%E2%80%85%07","ok":true,"out":"|🇦\u0000\u0001 \u0007"}
+{"in":"%EE%80%80","ok":true,"out":""}
+{"in":"%F3%A0%80%81%07%E6%97%A5%E6%9C%ACZ%C0%80%E2%80%8B%E2%80%A9~","ok":false,"out":""}
+{"in":"%1F:%E2%82%3C+%C2%9B%F0%9F%98%80","ok":false,"out":""}
+{"in":"%E3%80%80%E1%9A%80%21%C2%AD%5C","ok":true,"out":"　 !­\\"}
+{"in":"%C0%80%EF%BF%BF%EF%BF%BF%C2%85%E2%80%AF","ok":false,"out":""}
+{"in":"%EF%BF%BF%27%C2%85","ok":true,"out":"￿'"}
+{"in":"%20%20%EF%BF%BF@+-%E1%A0%8E+","ok":true,"out":"  ￿@+-᠎+"}
+{"in":"%2A%7F%EF%BF%BF%7B%C0%80","ok":false,"out":""}
+{"in":"%5D-%7F=%F0%9F%98%80%C2%A0","ok":true,"out":"]-=😀 "}
+{"in":"%C2%80%00%23","ok":true,"out":"\u0000#"}
+{"in":"%F0%9D%85%B3$%E2%81%A0%C0%80%E2%80%8A","ok":false,"out":""}
+{"in":"%E2%80%85%E2%82%22","ok":false,"out":""}
+{"in":".a%80","ok":false,"out":""}
+{"in":"%25%5D","ok":true,"out":"%]"}
+{"in":"$%C2%AD:.%29:","ok":true,"out":"$­:.):"}
+{"in":"%C3%A9%80%0B%E2%81%9F%C3%09%E2%81%A0","ok":false,"out":""}
+{"in":"%E2%80%8A%09%7B%29%C3=%BF","ok":false,"out":""}
+{"in":"%07%CD%B8","ok":true,"out":"\u0007͸"}
+{"in":"%25%3C%F0%9D%85%B3%C2%A0%5C%25%C2%AD%F0%9D%85%B3","ok":true,"out":"%\u003c𝅳 \\%­𝅳"}
+{"in":"%5E%FE%C3%F0%9F%98%C2%9B%07","ok":false,"out":""}
+{"in":"%C3%A9%C3%A9%3C%E1%9A%80","ok":true,"out":"éé\u003c "}
+{"in":"%F4%90%80%80%E2%80%A8%C2%80%5D","ok":false,"out":""}
+{"in":"%01%EF%BF%BD%C3%2C","ok":false,"out":""}
+{"in":"%00%BF","ok":false,"out":""}
+{"in":"%F0%9D%85%B3%07%E1%9A%80%C2%80%3F","ok":true,"out":"𝅳\u0007 ?"}
+{"in":"%C2%85%E2%82%2F%7D","ok":false,"out":""}
+{"in":"%23%C2%AD%1F%E2%80%80-%80%00\u0026","ok":false,"out":""}
+{"in":"%2A","ok":true,"out":"*"}
+{"in":"~%EF%BB%BF%C2%AD_%2A","ok":true,"out":"~﻿­_*"}
+{"in":"%2F%0D.%ED%A0%80","ok":false,"out":""}
+{"in":"%F4%8F%BF%BF%0A%E2%82","ok":false,"out":""}
+{"in":"%07%7C%C2%9B.%0D","ok":true,"out":"\u0007|.\r"}
+{"in":"%5C%2C%E2%80%8A%C2%AD","ok":true,"out":"\\, ­"}
+{"in":"%F0%9D%85%B3%2C\u0026%28%09%5D%0A%2F","ok":true,"out":"𝅳,\u0026(\t]\n/"}
+{"in":"+%5E%0A%C3%A9","ok":true,"out":"+^\né"}
+{"in":"%F0%9D%85%B3%2C%F0%9F%98%80%C2%A0%3E","ok":true,"out":"𝅳,😀 \u003e"}
+{"in":"%0B~%3B%F4%8F%BF%BF~%E2%81%9F","ok":true,"out":"\u000b~;􏿿~ "}
+{"in":"%80%C2%9B$+%23","ok":false,"out":""}
+{"in":"%E2%82_%E1%9A%80%3B%EE%80%80@%C2%9B%ED%A0%80","ok":false,"out":""}
+{"in":"%D8%9C%22~$%EF%BF%BF","ok":true,"out":"؜\"~$￿"}
+{"in":"%E2%80%85%E1%9A%80%C2%9B%E2%81%9F%2C%3E@","ok":true,"out":"   ,\u003e@"}
+{"in":"%C2%85%0C%7F%E1%A0%8Ea","ok":true,"out":"\f᠎a"}
+{"in":"%2F%C2%AD%E2%80%8B%F4%8F%BF%BF%E2%81%A0%E2%80%80","ok":true,"out":"/­​􏿿⁠ "}
+{"in":"%F0%9F%98+%80","ok":false,"out":""}
+{"in":"0$%0B%C2%9B%E2%80%85%80%0A%3F","ok":false,"out":""}
+{"in":"%F0%9D%85%B3%01%27%E2%82%F4%90%80%80%07","ok":false,"out":""}
+{"in":"%1B%E2%82%EF%BB%BF%E3%80%80%C3%A9%5B","ok":false,"out":""}
+{"in":"%20%D8%9Ca","ok":true,"out":" ؜a"}
+{"in":"%E6%97%A5%E6%9C%AC%2F%3E+%22%23%01","ok":true,"out":"日本/\u003e+\"#\u0001"}
+{"in":"%F4%8F%BF%BFZ","ok":true,"out":"􏿿Z"}
+{"in":"%BF%C2%85%08%E3%80%80","ok":false,"out":""}
+{"in":"%21%E2%80%80%D8%9C%E1%A0%8E%1B%E1%9A%80","ok":true,"out":"! ؜᠎\u001b "}
+{"in":"%EF%BF%BF%80%EE%80%80-%C2%AD%20%EF%BF%BD%C2%80","ok":false,"out":""}
+{"in":"%28%BF%3F%C3%A9%F0%9F%98%FE%EF%BF%BD%60","ok":false,"out":""}
+{"in":"%21%F4%90%80%80%3F%1F","ok":false,"out":""}
+{"in":"@%07%EF%BB%BF@\u0026%23%E2%80%8B%C2%A0","ok":true,"out":"@\u0007﻿@\u0026#​ "}
+{"in":"%5C%7D%C0%80%EF%BF%BF:%80","ok":false,"out":""}
+{"in":"%0D%01","ok":true,"out":"\r\u0001"}
+{"in":"%7B%00~%5E$","ok":true,"out":"{\u0000~^$"}
+{"in":"%F0%9F%87%A6%E2%80%A9%C3%A9%0D-","ok":true,"out":"🇦\u2029é\r-"}
+{"in":"%7F%25","ok":true,"out":"%"}
+{"in":"%zz~%E2%82%AC%C3%g0~","ok":false,"out":""}
+{"in":"+%C3%A9%ff%é%7F%2f","ok":false,"out":""}
+{"in":"%E2%82%AC ","ok":true,"out":"€ "}
+{"in":"%20%a/%%g0","ok":false,"out":""}
+{"in":"aé/%2%g0%00%FE","ok":false,"out":""}
+{"in":"%C3%A9%E2%820%A9%E2%82%ACa","ok":false,"out":""}
+{"in":"%7F%zzé%2f","ok":false,"out":""}
+{"in":"a%g0","ok":false,"out":""}
+{"in":"%2F%ff","ok":false,"out":""}
+{"in":"%00%2F%E2%82","ok":false,"out":""}
+{"in":"%E2%82%AC%C3%A9%E2%82%20%A9+","ok":false,"out":""}
+{"in":"%E2%82%2f%C3/","ok":false,"out":""}
+{"in":"%C3%FE%C3%ff%25%E2%82%AC%2%C3","ok":false,"out":""}
+{"in":"é%E2%82%AC%ffé%000%g0","ok":false,"out":""}
+{"in":"é%20%E2%82a%2f~","ok":false,"out":""}
+{"in":"%20~%ffa","ok":false,"out":""}
+{"in":"%2fa","ok":true,"out":"/a"}
+{"in":"%000%zz","ok":false,"out":""}
+{"in":"%E2%82%2%E2%82 %2F%A9%20","ok":false,"out":""}
+{"in":"%7FZ","ok":true,"out":"Z"}
+{"in":"%25%E2%82%AC~%A9é/","ok":false,"out":""}
+{"in":"%200Z%25","ok":true,"out":" 0Z%"}
+{"in":"%2f%c3%a9","ok":true,"out":"/é"}
+{"in":"%%zz~Z/é%E2%82%AC%E2%82","ok":false,"out":""}
+{"in":"%E2%82%E2%82%AC+~","ok":false,"out":""}
+{"in":"%ff%25%g0%g0%00","ok":false,"out":""}
+{"in":"%2f %E2%82%00","ok":false,"out":""}
+{"in":"%FE%ff/%g0é+/~","ok":false,"out":""}
+{"in":"%FE%c3%a9+","ok":false,"out":""}
+{"in":"%C3%FE%00%C3%20~","ok":false,"out":""}
+{"in":"%2f~%7F%2F","ok":true,"out":"/~/"}
+{"in":"%C3Z%C3%A9%c3%a9%C3%A9","ok":false,"out":""}
+{"in":"%zz%ff%20%7F+","ok":false,"out":""}
+{"in":"%2F0Z%FE%ff%20%2f","ok":false,"out":""}
+{"in":"%zzZ%/é","ok":false,"out":""}
+{"in":"%A9%E2%82%ACa%C3%A9a%C3é ","ok":false,"out":""}
+{"in":"%c3%a9%2f%2%2f%7F%20","ok":false,"out":""}
+{"in":"%250%C3+%2F%C3%c3%a9","ok":false,"out":""}
+{"in":"%E2%82%ff%2f%zz~%2%A9%2","ok":false,"out":""}
+{"in":"%E2%82%AC%C3%2F","ok":false,"out":""}
+{"in":"%7F%A9a","ok":false,"out":""}
+{"in":"0%25~%20+%E2%82%25%E2%82","ok":false,"out":""}
+{"in":"Z%2fa%2","ok":false,"out":""}
+{"in":"%A9 Z%A9%ff%g0%25","ok":false,"out":""}
+{"in":"%E2%82%20é%E2%82%2F%2FZ","ok":false,"out":""}
+{"in":"%A9%20Z%ff/%g0%2","ok":false,"out":""}
+{"in":"%00a","ok":true,"out":"\u0000a"}
+{"in":"0%A9%20a%g0%25","ok":false,"out":""}
+{"in":"%C3%A9%25%%C30%2F%2","ok":false,"out":""}
+{"in":"%2F%E2%82~%20%25","ok":false,"out":""}
+{"in":"%7F%zz%A9%zz%FE","ok":false,"out":""}
+{"in":"%~%g0%7F%20%FE/%g0","ok":false,"out":""}
+{"in":"~ %20%2fé%C3%A9","ok":true,"out":"~  /éé"}
+{"in":"%c3%a9a%25%ff0","ok":false,"out":""}
+{"in":"%g0%2%c3%a9%zza%2f","ok":false,"out":""}
+{"in":"%FE/%00%FE","ok":false,"out":""}
+{"in":"%2%2%00","ok":false,"out":""}
+{"in":"a %E2%82%AC+%zz%2f","ok":false,"out":""}
+{"in":"+%A9%A9%g0%2fZ%2fa","ok":false,"out":""}
+{"in":"%00%FE%C3%C3%A9%2","ok":false,"out":""}
+{"in":"0%00%00%E2%82","ok":false,"out":""}
+{"in":"%2%E2%82%AC%Z~ %E2%82","ok":false,"out":""}
+{"in":"%00+a%g0+%00/ ","ok":false,"out":""}
+{"in":"+~%%g0%00%00%c3%a9","ok":false,"out":""}
+{"in":"%%2fé%%7F","ok":false,"out":""}
+{"in":"%C3%A9%ffé 0","ok":false,"out":""}
+{"in":"%ff%g0~%2F%%2F%2","ok":false,"out":""}
+{"in":"/%E2%82%AC0%c3%a90","ok":true,"out":"/€0é0"}
+{"in":"%g0Z+~%c3%a9%7F","ok":false,"out":""}
+{"in":"%c3%a9%7F%2f%25~","ok":true,"out":"é/%~"}
+{"in":"Z%00","ok":true,"out":"Z\u0000"}
+{"in":"%2%g0%2Za%E2%82%AC","ok":false,"out":""}
+{"in":"%C3%A9é%2Fa0%%25%25","ok":false,"out":""}
+{"in":"%ff%2f%A9%C3%A9%C3%A900%2F","ok":false,"out":""}
+{"in":"é%~","ok":false,"out":""}
+{"in":"%25%A9%2%C3","ok":false,"out":""}
+{"in":"%C3%A9%FE%7F","ok":false,"out":""}
+{"in":"éa%c3%a9%2F/%c3%a9%E2%82%FE","ok":false,"out":""}
+{"in":"a Z%zzé%2F","ok":false,"out":""}
+{"in":"+Za%2f%C3é","ok":false,"out":""}
+{"in":"%c3%a9%zz%c3%a9%c3%a9%FEa%zz","ok":false,"out":""}
+{"in":"%A9%2%c3%a9","ok":false,"out":""}
+{"in":"%7F%2F%E2%82%AC%00%2f+%C3%A9%C3%A9","ok":true,"out":"/€\u0000/+éé"}
+{"in":"~%zz","ok":false,"out":""}
+{"in":"%zz%c3%a9%2f%E2%82%AC %ff%g0","ok":false,"out":""}
+{"in":"%E2%82Z ~é","ok":false,"out":""}
+{"in":"%~a%zz%g0%ff","ok":false,"out":""}
+{"in":"/%7F%00","ok":true,"out":"/\u0000"}
+{"in":"%2%g0Z%FE%zz ","ok":false,"out":""}
+{"in":"%E2%82% é%ff%E2%820%C3","ok":false,"out":""}
+{"in":"%C3Z%A9%%A9Z%g0","ok":false,"out":""}
+{"in":"%A9%00%20/%7F","ok":false,"out":""}
+{"in":"Z%g0%2+%7F","ok":false,"out":""}
+{"in":"%C3%E2%82%00 %2fa","ok":false,"out":""}
+{"in":"%%c3%a9Z%00~","ok":false,"out":""}
+{"in":"%ff/%2","ok":false,"out":""}
+{"in":"%25é","ok":true,"out":"%é"}
+{"in":"%000%zzé%25Z ","ok":false,"out":""}
+{"in":"%2f+%2f","ok":true,"out":"/+/"}
+{"in":"~%20%A9%FE%FE%E2%82%AC+%25","ok":false,"out":""}
+{"in":"%2%20%20","ok":false,"out":""}
+{"in":"%7F%2a%C3%2f%C3","ok":false,"out":""}
+{"in":"Zé","ok":true,"out":"Zé"}
+{"in":"%2F%25%g0/","ok":false,"out":""}
+{"in":"%2%g0%2%zz%E2%82","ok":false,"out":""}
+{"in":"Z%C3%C3é%E2%82%AC","ok":false,"out":""}
+{"in":"%E2%82%ACZ%2F","ok":true,"out":"€Z/"}
+{"in":"a/%A9 %FE ","ok":false,"out":""}
+{"in":"%7F%E2%82%AC%C3%A9%g00%E2%82%00","ok":false,"out":""}
+{"in":"%2%c3%a9a %7F%FE%2f","ok":false,"out":""}
+{"in":"%E2%82a","ok":false,"out":""}
+{"in":"+Z %2%A9%c3%a9%C3%A9","ok":false,"out":""}
+{"in":"%7Faé%C3 %A9","ok":false,"out":""}
+{"in":"%7Fa%C3%A9","ok":true,"out":"aé"}
+{"in":"éZ%g0","ok":false,"out":""}
+{"in":"%zz%g0%A9+%7F%25a","ok":false,"out":""}
+{"in":"é%2%C3%2F%g0","ok":false,"out":""}
+{"in":"%E2%82%AC%C3%A9%2~","ok":false,"out":""}
+{"in":"%25%A9~%c3%a9","ok":false,"out":""}
+{"in":"%2F%c3%a9%g0Za","ok":false,"out":""}
+{"in":"Z%2%7F","ok":false,"out":""}
+{"in":"%c3%a9~%c3%a9%0","ok":false,"out":""}
+{"in":"~%25 ","ok":true,"out":"~% "}
+{"in":"%E2%82é","ok":false,"out":""}
+{"in":"%%g0%zz","ok":false,"out":""}
+{"in":"%FE%20~ %g0%C3%A9%g0%E2%82","ok":false,"out":""}
+{"in":"%c3%a9%C3%c3%a9%2%C3","ok":false,"out":""}
+{"in":"%25%c3%a9a%20a%20","ok":true,"out":"%éa a "}
+{"in":"a%ff%20%2f","ok":false,"out":""}
+{"in":"0%g0a%FE","ok":false,"out":""}
+{"in":"%A9%2fZ%00%%E2%82%AC","ok":false,"out":""}
+{"in":"%%%2f%2%c3%a9+%2 ","ok":false,"out":""}
+{"in":"%A9%C3%7F%ff%E2%82%FE%FE","ok":false,"out":""}
+{"in":"%ff%2Fa%ff%zz%2F/%zz","ok":false,"out":""}
+{"in":"%2F ","ok":true,"out":"/ "}
+{"in":"Z+%20","ok":true,"out":"Z+ "}
+{"in":"%C3+","ok":false,"out":""}
+{"in":"0%C3","ok":false,"out":""}
+{"in":"%2F%2%E2%82%AC%E2%82~%A9%c3%a9","ok":false,"out":""}
+{"in":"+ %2%E2%82%AC%E2%82%AC%A9","ok":false,"out":""}
+{"in":"+a","ok":true,"out":"+a"}
+{"in":"%2f%2F%20%25~%E2%82%2f%2F","ok":false,"out":""}
+{"in":"%25%7F%E2%82%AC é%g0%","ok":false,"out":""}
+{"in":"%2f%E2%82%AC%25%00%00","ok":true,"out":"/€%\u0000\u0000"}
+{"in":"%ff%00%~%A9%zz%7F","ok":false,"out":""}
+{"in":"+%7F0%E2%82aa%C3","ok":false,"out":""}
+{"in":"%A9 %E2%82","ok":false,"out":""}
+{"in":"%Z%2F%00%FE%25%C3","ok":false,"out":""}
+{"in":"%c3%a9~/0%7F","ok":true,"out":"é~/0"}
+{"in":"%7F%E2%82é%2F~%20%2F%C3%A9","ok":false,"out":""}
+{"in":"Z%c3%a9~%00%C3%E2%82%AC%g0%g0","ok":false,"out":""}
+{"in":"%FE%C30%C3%7F","ok":false,"out":""}
+{"in":"%25 ","ok":true,"out":"% "}
+{"in":"/Z%C3%A9%zz%25","ok":false,"out":""}
+{"in":"%00é%A9","ok":false,"out":""}
+{"in":"0~%FE%","ok":false,"out":""}
+{"in":"a%25%g0 0Z%c3%a9é","ok":false,"out":""}
+{"in":"%E2%82%AC%E2%82%AC ","ok":true,"out":"€€ "}
+{"in":"%20%C3%A9%7F%2F+","ok":true,"out":" é/+"}
+{"in":"%FE%A9%C3%2f%2f","ok":false,"out":""}
+{"in":"~Z%zzé%25","ok":false,"out":""}
+{"in":"%c3%a9%2f~%C3%c3%a9%2f","ok":false,"out":""}
+{"in":"Z/%20","ok":true,"out":"Z/ "}
+{"in":"%c3%a9aa/é+","ok":true,"out":"éaa/é+"}
+{"in":"%2%2f%250/","ok":false,"out":""}
+{"in":"Z~%g0+%E2%82%zz","ok":false,"out":""}

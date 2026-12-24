@@ -1,0 +1,388 @@
+namespace looprail.spec
+
+// Go's agents.go: the named agents, their llm rows, the extra harnesses and
+// the sessions steps share. The helpers on File after sessions are those
+// load_runs, of runs.blood, checks the looprails a file runs with.
+
+/// Tells whether a name of a table of the file cannot be one: it is empty, or
+/// holds a quote or a brace, Go's badName. limits.blood and script.blood read
+/// it.
+pub fn bad_name(name: str) -> bool {
+    name == "" || name.contains("\"") || name.contains("{") || name.contains("}")
+}
+
+/// The texts as the arguments of a rule's format.
+priv fn agent_texts(items: Vec<str>) -> Vec<looprail.spec.rules.Arg> {
+    let out: Vec<looprail.spec.rules.Arg> = []
+    for s in items {
+        out.push(.Text(s.clone()))
+    }
+    out
+}
+
+/// Checks [harnesses] and [agents], each table by its name, sorted.
+fn Validator.named_agents(mut v: Validator, mut f: File) {
+    for name in sorted_keys(f.harnesses) {
+        let field = "harnesses.${looprail.spec.tmpl.quote_name(name)}"
+        if bad_name(name) {
+            v.add0(field, RULE_HARNESSES_NAME)
+        }
+        let .Some(h) = f.harnesses.get_view(name) else { continue }
+        let command = h.command.clone() ?? []
+        if command.is_empty() {
+            v.add("$field.command", RULE_HARNESSES_COMMAND, agent_texts(["is required; name the harness and its arguments"]))
+        }
+        for i in 0..command.len() {
+            if command[i] == "" {
+                v.add("$field.command[$i]", RULE_HARNESSES_COMMAND, agent_texts(["is empty"]))
+            }
+        }
+    }
+    for name in sorted_keys(f.named_agents) {
+        let .Some(view_a) = f.named_agents.get_view(name) else { continue }
+        let a = view_a.to_owned()
+        let field = "agents.${looprail.spec.tmpl.quote_name(name)}"
+        if bad_name(name) {
+            v.add0(field, RULE_AGENTS_NAME)
+        }
+        if a.lifetime == "" {
+            v.add("$field.lifetime", RULE_AGENTS_LIFETIME, agent_texts(["is required; use step, item or run"]))
+        } else if !lifetimes().contains(a.lifetime) {
+            v.add("$field.lifetime", RULE_AGENTS_LIFETIME, agent_texts(["${looprail.gostd.quote(a.lifetime)} is not a lifetime; use step, item or run"]))
+        }
+        if a.llm.is_empty() {
+            v.add0("$field.llm", RULE_AGENTS_LLM_EMPTY)
+        }
+        for i in 0..a.llm.len() {
+            v.llm(f, "$field.llm[$i]", a.llm[i])
+        }
+    }
+}
+
+/// Checks one llm row of a named agent at field.
+priv fn Validator.llm(mut v: Validator, f: File, field: str, l: LLM) {
+    if l.provider == "" && l.command.is_none() {
+        v.add0(field, RULE_LLM_HARNESS)
+    }
+    let command = l.command.clone() ?? []
+    if l.command.is_some() && command.is_empty() {
+        v.add0("$field.command", RULE_COMMAND_NONE)
+    }
+    for i in 0..command.len() {
+        if command[i] == "" {
+            v.add0("$field.command[$i]", RULE_COMMAND_EMPTY)
+        }
+    }
+    let extra = f.harnesses.contains(l.provider)
+    if l.provider != "" && l.command.is_none() && !extra && !acp_providers().contains(l.provider) {
+        if removed_providers().contains(l.provider) {
+            v.add("$field.provider", RULE_LLM_PROVIDER_REMOVED, agent_texts([l.provider.clone()]))
+        } else {
+            v.add("$field.provider", RULE_LLM_PROVIDER, agent_texts([l.provider.clone(), std.text.join(offered_providers(), ", ")]))
+        }
+    }
+    if l.endpoint.is_some() {
+        v.add("$field.endpoint", RULE_LLM_FIELD_REMOVED, agent_texts(["endpoint"]))
+    }
+    if l.auth_env.is_some() {
+        v.add("$field.auth_env", RULE_LLM_FIELD_REMOVED, agent_texts(["auth_env"]))
+    }
+    if looprail.agent.harness.is_claude(l.provider, command) {
+        let parsed = try looprail.agent.harness.parse_claude_model(l.model)
+        if parsed is .Err(unknown) {
+            let families = std.text.join(looprail.agent.harness.claude_families(), ", ")
+            v.add("$field.model", RULE_LLM_CLAUDE_FAMILY, agent_texts([l.model.clone(), unknown.family.clone(), families]))
+        }
+    }
+    let config = l.config.clone() ?? Map.new<str, toml.Value>()
+    for k in sorted_keys(config) {
+        let .Some(x) = config.get_view(k) else { continue }
+        let plain = match x.to_owned() {
+            .Str(_) => true,
+            .Int(_) => true,
+            .Float(_) => true,
+            .Bool(_) => true,
+            _ => false,
+        }
+        if !plain {
+            v.add0("$field.config.${looprail.spec.tmpl.quote_name(k)}", RULE_LLM_CONFIG)
+        }
+    }
+}
+
+/// Checks a step's, an override's or the operator's agent at field, and adds
+/// the name it gives to f.named. An agent is a name and nothing else: the
+/// fields of an inline agent are gone.
+fn Validator.agent(mut v: Validator, mut f: File, field: str, a: Agent) {
+    if a.lifetime != "" {
+        v.add0("$field.lifetime", RULE_AGENT_LIFETIME)
+    }
+    let removed = false
+    let set: Vec<(str, bool)> = [("provider", a.provider.is_some()), ("command", a.command.is_some()), ("model", a.model.is_some())]
+    for x in set {
+        if x.1 {
+            removed = true
+            v.add("$field.${x.0}", RULE_AGENT_FIELD_REMOVED, agent_texts([x.0.clone()]))
+        }
+    }
+    if a.name != "" {
+        let _ = f.named.insert(a.name.clone())
+        if f.named_agent(a.name).is_none() {
+            v.add("$field.name", RULE_AGENT_NAME_MISSING, agent_texts([a.name.clone()]))
+        }
+    } else if !removed {
+        v.add0("$field.name", RULE_AGENT_NAME_REQUIRED)
+    }
+}
+
+/// Adds agents-unused for each named agent no step names, and
+/// decision-models-unused for each decision model, once the checks of the
+/// steps, overrides and operator have recorded in f.named and f.named_models
+/// the names they reach. A file that runs other looprails leaves this to
+/// load_runs, since their steps may name them.
+fn Validator.unused(mut v: Validator, mut f: File) {
+    if f.runs_looprails() {
+        return
+    }
+    for name in sorted_keys(f.named_agents) {
+        if !f.named.contains(name) {
+            v.add("agents.${looprail.spec.tmpl.quote_name(name)}", RULE_AGENTS_UNUSED, agent_texts([name.clone()]))
+        }
+    }
+    let used = f.named_models.clone()
+    v.errs.append_move(f.unused_decision_models(used))
+}
+
+/// Tells whether two maps of a step's env hold the same variables, as Go's
+/// maps.Equal, which takes a missing map for an empty one.
+priv fn session_env_equal(a: Option<Map<str, str>>, b: Option<Map<str, str>>) -> bool {
+    let x = a.clone() ?? Map.new<str, str>()
+    let y = b.clone() ?? Map.new<str, str>()
+    if x.len() != y.len() {
+        return false
+    }
+    for k in x.keys_view() {
+        let .Some(xv) = x.get_view(k) else { return false }
+        let .Some(yv) = y.get_view(k) else { return false }
+        if xv.to_owned() != yv.to_owned() {
+            return false
+        }
+    }
+    true
+}
+
+/// Tells whether step a needs step b, directly or through others.
+priv fn Validator.agent_needs(v: Validator, a: str, b: str) -> bool {
+    v.needs_step(a, b)
+}
+
+/// Adds lifetime-cwd-env for two steps that share the session of an item or
+/// run agent, may run apart, and want a different cwd or env.
+fn Validator.sessions(mut v: Validator, mut f: File) {
+    let shared: Vec<u64> = []
+    for i in 0..f.steps.len() {
+        // Guarded before the step is copied, as most steps run no agent.
+        if !is_agent(f.steps[i]) {
+            continue
+        }
+        let s = f.steps[i].clone()
+        let .Some(agent) = s.agent else { continue }
+        if agent.name == "" {
+            continue
+        }
+        if f.named_agent(agent.name) is .Some(a) {
+            if a.reusable() {
+                shared.push(i)
+            }
+        }
+    }
+    for x in 0..shared.len() {
+        for y in (x + 1)..shared.len() {
+            let a = f.steps[shared[x]].clone()
+            let b = f.steps[shared[y]].clone()
+            let an = a.agent.clone() ?? Agent {}
+            let bn = b.agent.clone() ?? Agent {}
+            if an.name != bn.name || v.agent_needs(a.name, b.name) || v.agent_needs(b.name, a.name) {
+                continue
+            }
+            let literal = !a.cwd.contains("{{") && !b.cwd.contains("{{")
+            if literal && a.cwd != b.cwd {
+                v.add("${b.field}.cwd", RULE_LIFETIME_CWD_ENV, agent_texts([a.name.clone(), b.name.clone(), an.name.clone(), "cwd"]))
+            }
+            if !session_env_equal(a.env, b.env) {
+                v.add("${b.field}.env", RULE_LIFETIME_CWD_ENV, agent_texts([a.name.clone(), b.name.clone(), an.name.clone(), "env"]))
+            }
+        }
+    }
+}
+
+/// The value of the entry of entries under key, or .None.
+priv fn agent_entry_value(entries: [toml.Entry], key: str) -> Option<toml.Value> {
+    for e in entries {
+        if e.key == key {
+            return .Some(e.value.clone())
+        }
+    }
+    .None
+}
+
+/// Tells whether two values a file writes are the same, as Go's
+/// reflect.DeepEqual holds the values they decode to: of the same type, a
+/// table with the same keys and values, a list item for item. It walks with
+/// a stack of its own, so a value of any depth fits.
+priv fn agent_value_equal(a: toml.Value, b: toml.Value) -> bool {
+    let stack: Vec<(toml.Value, toml.Value)> = [(a.clone(), b.clone())]
+    while !stack.is_empty() {
+        let (x, y) = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        match x {
+            .Table(xs) => {
+                let .Table(ys) = y else { return false }
+                if xs.len() != ys.len() {
+                    return false
+                }
+                for e in xs {
+                    let .Some(other) = agent_entry_value(ys, e.key) else { return false }
+                    stack.push((e.value.clone(), other))
+                }
+            }
+            .Array(xs) => {
+                let .Array(ys) = y else { return false }
+                if xs.len() != ys.len() {
+                    return false
+                }
+                for i in 0..xs.len() {
+                    stack.push((xs[i].clone(), ys[i].clone()))
+                }
+            }
+            .Str(s) => {
+                if !(y is .Str(t) && s == t) {
+                    return false
+                }
+            }
+            .Int(n) => {
+                if !(y is .Int(m) && n == m) {
+                    return false
+                }
+            }
+            .Float(n) => {
+                if !(y is .Float(m) && n == m) {
+                    return false
+                }
+            }
+            .Bool(n) => {
+                if !(y is .Bool(m) && n == m) {
+                    return false
+                }
+            }
+            .DateTime { .. } => {
+                if show(x) != show(y) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Tells whether two llm rows are the same, as Go's reflect.DeepEqual holds
+/// them: a missing list or table differs from an empty one.
+priv fn agent_llm_equal(a: LLM, b: LLM) -> bool {
+    if a.provider != b.provider || a.model != b.model || a.command != b.command || a.endpoint != b.endpoint || a.auth_env != b.auth_env {
+        return false
+    }
+    let .Some(x) = a.config else { return b.config.is_none() }
+    let .Some(y) = b.config else { return false }
+    if x.len() != y.len() {
+        return false
+    }
+    for k in x.keys_view() {
+        let .Some(xv) = x.get_view(k) else { return false }
+        let .Some(yv) = y.get_view(k) else { return false }
+        if !agent_value_equal(xv.to_owned(), yv.to_owned()) {
+            return false
+        }
+    }
+    true
+}
+
+/// Tells whether two named agents run the same, Go's sameAgent: the same
+/// lifetime and llm rows.
+pub fn same_agent(a: NamedAgent, b: NamedAgent) -> bool {
+    if a.lifetime != b.lifetime || a.llm.len() != b.llm.len() {
+        return false
+    }
+    for i in 0..a.llm.len() {
+        if !agent_llm_equal(a.llm[i], b.llm[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// The named agents a looprail this one runs may name: those it inherited,
+/// and its own in their place. load_runs passes them on.
+pub fn File.passed_agents(f: File) -> Map<str, NamedAgent> {
+    let out = f.inherited.agents.clone()
+    for k in f.named_agents.keys_view() {
+        if f.named_agents.get_view(k) is .Some(a) {
+            out.insert(k.clone(), a.to_owned())
+        }
+    }
+    out
+}
+
+/// Checks the named agents of child, the looprail step s runs, against this
+/// file's: each it defines otherwise breaks agents-redefine.
+pub fn File.child_agents(f: File, s: Step, child: File) -> Vec<FieldError> {
+    let errs: Vec<FieldError> = []
+    for name in sorted_keys(child.named_agents) {
+        let .Some(theirs) = child.named_agents.get_view(name) else { continue }
+        if f.named_agent(name) is .Some(a) {
+            if !same_agent(a, theirs.to_owned()) {
+                errs.push(at("${s.field}.looprail", RULE_AGENTS_REDEFINE, agent_texts(["${s.looprail}", name.clone()])))
+            }
+        }
+    }
+    errs
+}
+
+/// Every named agent the steps of the file, and of the looprails it runs,
+/// name, Go's names. It walks the looprails with a stack of its own.
+pub fn File.names(f: File) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let stack: Vec<File> = [f.clone()]
+    while !stack.is_empty() {
+        let g = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        for name in g.named.items_view() {
+            let _ = out.insert(name.clone())
+        }
+        for s in g.steps {
+            if s.child is .Some(c) {
+                stack.push(c.get().clone())
+            }
+        }
+    }
+    out
+}
+
+/// Reports that a step of the file, or of a looprail it runs, names the
+/// agent.
+pub fn File.names_agent(f: File, name: str) -> bool {
+    f.names().contains(name)
+}
+
+/// The agents-unused errors of a file that runs other looprails, once
+/// load_runs has loaded them: each named agent no step of the file or of
+/// those looprails names.
+pub fn File.unused_agents(f: File) -> Vec<FieldError> {
+    let errs: Vec<FieldError> = []
+    let used = f.names()
+    for name in sorted_keys(f.named_agents) {
+        if !used.contains(name) {
+            errs.push(at("agents.${looprail.spec.tmpl.quote_name(name)}", RULE_AGENTS_UNUSED, agent_texts([name.clone()])))
+        }
+    }
+    errs
+}

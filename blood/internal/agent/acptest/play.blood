@@ -1,0 +1,208 @@
+namespace looprail.agent.acptest
+
+/// What -play reads: what the fake does with each prompt. turn_file, when
+/// set, is a JSON file whose number n fills {turn} in the paths a call
+/// appends to, read at each call. Each {mcp:NAME} in turn_file is the value
+/// session/new gave the variable NAME in the environment of a stdio MCP
+/// server, so each session reads a file of its own.
+@derive(std.Json)
+pub struct Plays {
+    @std.Json(omit_empty) pub turn_file: str = ""
+    pub plays: Vec<Play> = []
+}
+
+/// What the fake does with a prompt that holds when, the first that
+/// matches: with wait, it waits for that file to exist; with fail, it fails
+/// with an error, as a harness does, every time; with fail_once, a prompt
+/// that does not find that file makes it and fails so; then its tool calls,
+/// then the message say, then the context size it reports, with the window
+/// size window, twice context by default, then its reply, or with hang a
+/// wait to be cancelled. hang, or cancelled alone, ends the turn with the
+/// stop reason cancelled, and with no usage, or usage all 0 when cancelled
+/// is "zero", as a harness answers session/cancel. A prompt no play matches
+/// gets an empty reply.
+@derive(std.Json)
+pub struct Play {
+    pub when: str = ""
+    @std.Json(omit_empty) pub wait: str = ""
+    pub fail: bool = false
+    @std.Json(omit_empty) pub fail_once: str = ""
+    @std.Json(omit_empty) pub calls: Vec<PlayCall> = []
+    @std.Json(omit_empty) pub say: str = ""
+    pub context: i64 = 0
+    pub window: i64 = 0
+    pub hang: bool = false
+    @std.Json(omit_empty) pub cancelled: str = ""
+    @std.Json(omit_empty) pub reply: str = ""
+}
+
+/// One tool call, announced and asked for as Claude Code does, with tool as
+/// its title and its tool name and input, a JSON object, as its raw input.
+/// Allowed, it appends line and a newline to append, when set, and
+/// completes, or fails with fail as its text when fail is set; refused, it
+/// fails. kind is the call's ACP kind, other when empty.
+@derive(std.Json)
+pub struct PlayCall {
+    pub tool: str = ""
+    @std.Json(omit_empty) pub kind: str = ""
+    @std.Json(raw, omit_empty) pub input: str = ""
+    @std.Json(omit_empty) pub append: str = ""
+    @std.Json(omit_empty) pub line: str = ""
+    @std.Json(omit_empty) pub fail: str = ""
+}
+
+/// Writes p to path for -play.
+pub fn write_plays(path: str, p: Plays) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, std.json.encode(p))?
+}
+
+priv fn play_prompt(mut a: Agent, sid: str, text: str) -> Answer needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let raw: Option<str> = try std.sys.Fs.read_text(a.opt.play)
+    let body = match move raw {
+        .Some(b) => b,
+        .None => return .Err { error: looprail.agent.acp.handler_error("open ${a.opt.play}: no such file or directory") },
+    }
+    let decoded = try std.json.decode<Plays>(body)
+    let plays = match move decoded {
+        .Ok(p) => p,
+        .Err(_) => return .Err { error: looprail.agent.acp.handler_error("-play: the file is not a Plays") },
+    }
+    let play = Play {}
+    for p in plays.plays {
+        if text.contains(p.when) {
+            play = p.clone()
+            break
+        }
+    }
+    if !play.wait.is_empty() {
+        while !(std.sys.Fs.exists(play.wait) ?? false) {
+            if nap(mut a, 10_000_000) {
+                return .Err { error: looprail.agent.acp.cancelled_error() }
+            }
+        }
+    }
+    if play.fail {
+        return .Err { error: looprail.agent.acp.RpcError { code: -32603, message: "Internal error: the play fails" } }
+    }
+    if !play.fail_once.is_empty() && !(std.sys.Fs.exists(play.fail_once) ?? false) {
+        let _ = (try std.sys.write_text(play.fail_once, "")).is_ok()
+        return .Err { error: looprail.agent.acp.RpcError { code: -32603, message: "Internal error: the play fails once" } }
+    }
+    let turn_file = mcp_expand(a, plays.turn_file)
+    for i in 0..play.calls.len() {
+        if play_call(mut a, sid, "play-$i", play.calls[i], turn_file) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if !play.say.is_empty() {
+        if say(mut a, sid, play.say) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if play.context > 0 {
+        let window = if play.window != 0 { play.window } else { 2 * play.context }
+        if session_update(mut a, sid, "{\"sessionUpdate\":\"usage_update\",\"size\":$window,\"used\":${play.context}}") is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    if play.hang {
+        wait_cancel(mut a)
+    }
+    if play.hang || !play.cancelled.is_empty() {
+        let usage = if play.cancelled == "zero" { "{\"cachedReadTokens\":0,\"inputTokens\":0,\"outputTokens\":0,\"totalTokens\":0}" } else { "" }
+        return .Ok { result: prompt_result("cancelled", usage) }
+    }
+    if !play.reply.is_empty() {
+        if say(mut a, sid, play.reply) is .Some(e) {
+            return .Err { error: e }
+        }
+    }
+    .Ok { result: prompt_result("end_turn", "{\"inputTokens\":10,\"outputTokens\":5,\"totalTokens\":15}") }
+}
+
+priv fn play_call(mut a: Agent, sid: str, id: str, c: PlayCall, turn_file: str) -> Option<looprail.agent.acp.RpcError> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let kind = if c.kind.is_empty() { "other" } else { c.kind.clone() }
+    let meta = "{\"claudeCode\":{\"toolName\":${q(c.tool)}}}"
+    let input = if c.input.is_empty() || c.input == "null" { "" } else { "\"rawInput\":${c.input}," }
+    let start = "{\"_meta\":$meta,\"kind\":${q(kind)},$input\"sessionUpdate\":\"tool_call\",\"status\":\"pending\",\"title\":${q(c.tool)},\"toolCallId\":${q(id)}}"
+    if session_update(mut a, sid, start) is .Some(e) {
+        return .Some(e)
+    }
+    let params = "{\"options\":[{\"kind\":\"allow_once\",\"name\":\"Allow\",\"optionId\":\"allow\"},{\"kind\":\"reject_once\",\"name\":\"Reject\",\"optionId\":\"reject\"}],\"sessionId\":${q(sid)},\"toolCall\":{\"_meta\":$meta,\"kind\":${q(kind)},\"title\":${q(c.tool)},\"toolCallId\":${q(id)}}}"
+    let answer = call_client(mut a, "session/request_permission", params)
+    let selected = match answer {
+        .Ok { result } => selected_option(result),
+        .Err { error } => return .Some(error),
+    }
+    let status = "failed"
+    let content = ""
+    if selected == .Some("allow") {
+        status = "completed"
+        if !c.append.is_empty() {
+            if append_line(a, c.append, c.line, turn_file) is .Some(e) {
+                return .Some(looprail.agent.acp.handler_error(e))
+            }
+        }
+        if !c.fail.is_empty() {
+            status = "failed"
+            content = "\"content\":[{\"content\":{\"text\":${q(c.fail)},\"type\":\"text\"},\"type\":\"content\"}],"
+        }
+    }
+    session_update(mut a, sid, "{$content\"sessionUpdate\":\"tool_call_update\",\"status\":${q(status)},\"toolCallId\":${q(id)}}")
+}
+
+priv fn append_line(a: Agent, path: str, line: str, turn_file: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let target = path.clone()
+    if target.contains("{turn}") {
+        let raw: Option<str> = try std.sys.Fs.read_text(turn_file)
+        let body = match move raw {
+            .Some(b) => b,
+            .None => return .Some("-play turn file: open $turn_file: no such file or directory"),
+        }
+        let parsed = try std.json.Value.parse(body)
+        let n = match move parsed {
+            .Ok(v) => match v.get_view("n") {
+                .Some(x) => x.as_i64() ?? 0,
+                .None => 0,
+            },
+            .Err(_) => return .Some("-play turn file: invalid JSON"),
+        }
+        target = target.replace("{turn}", "$n")
+    }
+    let dir = std.path.parent(target) ?? "."
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() {
+        return .Some("mkdir $dir: cannot make it")
+    }
+    if !append_text(target, "$line\n") {
+        return .Some("open $target: cannot append")
+    }
+    let _ = a
+    .None
+}
+
+/// s with each {mcp:NAME} filled from the MCP servers' environment.
+priv fn mcp_expand(a: Agent, s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let found = try s.find_from("{mcp:", at)
+        let start = match found {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let end = start + 5
+        while end < s.len() && (std.text.is_ascii_alnum(s.byte(end)) || s.byte(end) == '_') {
+            end += 1
+        }
+        if end > start + 5 && end < s.len() && s.byte(end) == '}' {
+            out.push(s[at..start])
+            out.push(a.mcp_env.lookup(s[start + 5..end].clone()) ?? "")
+            at = end + 1
+        } else {
+            out.push(s[at..start + 1])
+            at = start + 1
+        }
+    }
+    out.push(s[at..])
+    out
+}

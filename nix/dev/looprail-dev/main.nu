@@ -20,6 +20,8 @@ use release.nu *
 use fixmain.nu *
 use scratch.nu *
 use decide.nu *
+use blood.nu *
+use bench.nu *
 use shared.nu [use-scratch-dir]
 use cli.nu [looprail-dev-help looprail-dev-completions no-command]
 

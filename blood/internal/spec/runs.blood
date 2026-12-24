@@ -1,0 +1,483 @@
+namespace looprail.spec
+
+// Go's runs.go: the looprails a file's looprail steps run, loaded and
+// checked, and what a file and the looprails it runs read.
+//
+// Where Blood differs from Go:
+//
+// - Go's loadRuns recurses once per looprail in a chain of looprails that
+//   run each other. load_runs walks the chain with a stack of its own, and
+//   gives the errors Go gives, in Go's order.
+// - Go bounds the looprails a file runs by nothing but the files. A step
+//   that runs a looprail gets a File of its own, so a few files that each run
+//   the next from two steps make Go load 2^n looprails. load_runs loads at
+//   most MAX_RUNS looprails in all, and none deeper than MAX_RUN_DEPTH below
+//   the file: the looprail step that would pass either breaks
+//   looprail-invalid, saying which bound it passes. Within the bounds, a
+//   looprail whose parent passes it no named agent and no decision model is
+//   parsed once, and each step that runs it gets a copy.
+// - A looprail is read only when it is a regular file of at most
+//   MAX_RUN_BYTES, as Files.read_file reads every looprail, the file loaded
+//   too, so a FIFO or a folder breaks file-read at once, where Go's
+//   os.ReadFile waits on a FIFO for a writer and reads any size.
+// - Go's names and decisionModelNames walk the looprails a file runs again
+//   for each file of the chain. load_runs gathers them once, as each
+//   looprail finishes loading.
+// - briefs_read, files_read and child_limits recurse once per looprail in
+//   the chain, as Go's Briefs, Files and ChildLimits do. load_runs bounds
+//   the chain, so they stay within Blood's fixed stack.
+// - A path is made absolute against std.sys.Fs.resolve("."), the real path
+//   of the working folder, where Go's filepath.Abs starts from Getwd. Every
+//   path of the chain is made absolute against the same folder, so the
+//   looprails a chain names twice are the ones Go finds.
+
+/// The most looprails load_runs loads for one file, through every looprail
+/// step of the file and of the looprails it runs, each run of a looprail
+/// counted on its own.
+pub const MAX_RUNS: u64 = 10_000
+
+/// How deep load_runs loads a chain of looprails that run each other: a
+/// looprail at most MAX_RUN_DEPTH looprails below the file.
+pub const MAX_RUN_DEPTH: u64 = 1_000
+
+/// The most bytes a looprail file may hold, 64 MiB: the file Files loads,
+/// and each looprail a looprail step runs.
+pub const MAX_RUN_BYTES: u64 = 67_108_864
+
+/// Tells whether a step is an agent or agent-gate step, Go's isAgent.
+/// steps.blood and agents.blood read it.
+pub fn is_agent(s: Step) -> bool {
+    s.kind == KIND_AGENT || s.kind == KIND_AGENT_GATE
+}
+
+/// Tells whether the file has a looprail step, Go's runsLooprails.
+/// agents.blood reads it.
+pub fn File.runs_looprails(f: File) -> bool {
+    for s in f.steps {
+        if s.kind == KIND_LOOPRAIL {
+            return true
+        }
+    }
+    false
+}
+
+/// Loads and validates the looprail every looprail step names, and the ones
+/// those name in turn, Go's LoadRuns. A path is relative to base, the folder
+/// looprail was started in. Each looprail loads with this looprail's own
+/// tables.
+pub fn File.load_runs(mut f: File, base: str) needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    let files = Files.new()
+    f.load_runs_in(mut files, base)?
+}
+
+/// File.load_runs, reading the looprails f runs through fs, so a file that
+/// several looprails run is read once, Go's Files.LoadRuns. They load with
+/// the tables fs holds.
+pub fn Files.load_runs(mut fs: Files, mut f: File, base: str) needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    f.load_runs_in(mut fs, base)?
+}
+
+/// Go's loadRunsIn: the chain starts at the file's own path, made absolute,
+/// or at none when the file has no path.
+fn File.load_runs_in(mut f: File, mut files: Files, base: str) needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
+    let root = if f.path == "" { "" } else {
+        let made: Option<str> = try go_abs(f.path)
+        made ?? ""
+    }
+    let errs = run_chain(mut f, mut files, base, root)
+    if !errs.is_empty() {
+        fail Errors { items: errs }
+    }
+}
+
+/// One looprail of the chain load_runs walks: the file, the next of its
+/// steps to load, the errors so far, and the named agents and decision
+/// models the steps of the looprails it has loaded name.
+priv struct RunFrame {
+    f: File = File {}
+    next: u64 = 0
+    errs: Vec<FieldError> = []
+    agents: Set<str> = Set.new()
+    models: Set<str> = Set.new()
+}
+
+/// What is parsed of each looprail no parent passes a named agent or a
+/// decision model, by its path and whether it continues a run, so a
+/// looprail several steps run is parsed once.
+priv struct RunMemo {
+    parsed: Map<str, Result<File, Errors>> = Map.new()
+}
+
+/// The key of a looprail at path in RunMemo, or "" when the names its
+/// parent passes it make it a load of its own.
+priv fn run_memo_key(path: str, inherited: InheritedNames) -> str {
+    if !inherited.agents.is_empty() || !inherited.models.is_empty() {
+        return ""
+    }
+    "${inherited.continuing}\n$path"
+}
+
+/// Go's loadRuns, over the whole chain with a stack of frames: it loads the
+/// looprail of each looprail step of a frame's file, checks it as a frame of
+/// its own, and then checks what the file takes from it. root is the file's
+/// own path, made absolute, the first of the chain.
+priv fn run_chain(mut f: File, mut files: Files, base: str, root: str) -> Vec<FieldError> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let frames: Vec<RunFrame> = [RunFrame { f: std.mem.replace(mut f, File {}) }]
+    let chain: Vec<str> = [root.clone()]
+    let memo = RunMemo {}
+    let loads: u64 = 0
+    while !frames.is_empty() {
+        let top = frames.len() - 1
+        let i = frames[top].next
+        if i >= frames[top].f.steps.len() {
+            let done = frames.pop() ?? RunFrame {}
+            chain.truncate(chain.len() - 1)
+            let file = done.f
+            let errs = done.errs
+            let agents = done.agents
+            let models = done.models
+            for name in file.named.items_view() {
+                let _ = agents.insert(name.clone())
+            }
+            for name in file.named_models.items_view() {
+                let _ = models.insert(name.clone())
+            }
+            if errs.is_empty() && file.runs_looprails() {
+                errs = child_refs(mut file, files.options)
+                errs.append_move(unused_run_agents(file, agents))
+                errs.append_move(file.unused_decision_models(models))
+            }
+            if frames.is_empty() {
+                f = file
+                return errs
+            }
+            let up = frames.len() - 1
+            let k = frames[up].next
+            frames[up].next = k + 1
+            let s = frames[up].f.steps[k].clone()
+            if !errs.is_empty() {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text("${s.looprail}"), .Error(Errors { items: errs.clone() }.text())]
+                let fe = at("${s.field}.looprail", RULE_RUN_NESTED, args)
+                fe.looprail = "${s.looprail}"
+                fe.nested = errs
+                frames[up].errs.push(fe)
+                continue
+            }
+            if (s.override ?? []).len() > 0 && !has_agent_step(file) {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text("${s.looprail}")]
+                frames[up].errs.push(at("${s.field}.override", RULE_RUN_NO_AGENTS, args))
+            }
+            let theirs = frames[up].f.child_agents(s, file)
+            frames[up].errs.append_move(theirs)
+            let their_models = frames[up].f.child_decision_models(s, file)
+            frames[up].errs.append_move(their_models)
+            for name in agents.items_view() {
+                let _ = frames[up].agents.insert(name.clone())
+            }
+            for name in models.items_view() {
+                let _ = frames[up].models.insert(name.clone())
+            }
+            frames[up].f.steps[k].child = .Some(std.Box.new(move file))
+            continue
+        }
+        if frames[top].f.steps[i].kind != KIND_LOOPRAIL {
+            frames[top].next = i + 1
+            continue
+        }
+        let field = "${frames[top].f.steps[i].field}.looprail"
+        let named = "${frames[top].f.steps[i].looprail}"
+        let path = if std.path.is_abs(named) { named.clone() } else { looprail.gostd.join(base, named) }
+        let made = try go_abs(path)
+        let abs = match made {
+            .Ok(a) => a,
+            .Err(e) => {
+                let args: Vec<looprail.spec.rules.Arg> = [.Error(io_text("getwd", ".", e))]
+                frames[top].errs.push(at(field, RULE_RUN_PATH, args))
+                frames[top].next = i + 1
+                continue
+            }
+        }
+        if chain.contains(abs) {
+            let through = if chain.len() > 1 { ", through ${std.text.join(chain.slice(1, chain.len()), " -> ")}" } else { "" }
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(named.clone()), .Text(through)]
+            frames[top].errs.push(at(field, RULE_RUN_SELF, args))
+            frames[top].next = i + 1
+            continue
+        }
+        let bound = if chain.len() > MAX_RUN_DEPTH {
+            "it is more than $MAX_RUN_DEPTH looprails below the file loaded, through looprails that run each other"
+        } else if loads >= MAX_RUNS {
+            "the file loaded and the looprails it runs run more than $MAX_RUNS looprails in all"
+        } else { "" }
+        if bound != "" {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(named.clone()), .Error(bound)]
+            let fe = at(field, RULE_RUN_INVALID, args)
+            fe.looprail = named.clone()
+            frames[top].errs.push(fe)
+            frames[top].next = i + 1
+            continue
+        }
+        loads += 1
+        let inherited = InheritedNames {
+            agents: frames[top].f.passed_agents(),
+            models: frames[top].f.passed_decision_models(),
+            continuing: frames[top].f.inherited.continuing,
+        }
+        let loaded = load_run(mut files, mut memo, path, inherited)
+        match loaded {
+            .Ok(child) => {
+                child.path = named.clone()
+                frames.push(RunFrame { f: child })
+                chain.push(abs)
+            }
+            .Err(e) => {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text(named.clone()), .Error(e.text())]
+                let fe = at(field, RULE_RUN_INVALID, args)
+                fe.looprail = named.clone()
+                fe.nested = e.items.clone()
+                frames[top].errs.push(fe)
+                frames[top].next = i + 1
+            }
+        }
+    }
+    []
+}
+
+/// Loads the looprail at path for a looprail that passes it inherited, as
+/// Files.load_with does, from memo when it was parsed with no names passed.
+priv fn load_run(mut files: Files, mut memo: RunMemo, path: str, inherited: InheritedNames) -> Result<File, Errors> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let key = run_memo_key(path, inherited)
+    if key != "" {
+        if memo.parsed.get_cloned(key) is .Some(kept) {
+            return kept
+        }
+    }
+    let got: Result<File, Errors> = try files.load_with(path, inherited)
+    if key != "" {
+        memo.parsed.insert(key, got.clone())
+    }
+    got
+}
+
+/// p made absolute and cleaned, Go's filepath.Abs, against the real path of
+/// the working folder.
+priv fn go_abs(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Not looprail.gostd.abs, whose Getwd reads $PWD: that needs std.sys.Env of every load's caller.
+    looprail.gostd.abs_in(std.sys.Fs.resolve(".")?, p)
+}
+
+/// Whether the file has an agent or agent-gate step.
+priv fn has_agent_step(f: File) -> bool {
+    for s in f.steps {
+        if is_agent(s) {
+            return true
+        }
+    }
+    false
+}
+
+/// The agents-unused errors of a file that runs other looprails, Go's
+/// unusedAgents: each named agent of the file that used, the names its steps
+/// and those of the looprails it runs name, does not hold.
+priv fn unused_run_agents(f: File, used: Set<str>) -> Vec<FieldError> {
+    let errs: Vec<FieldError> = []
+    for name in sorted_keys(f.named_agents) {
+        if !used.contains(name) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(name.clone())]
+            errs.push(at("agents.${looprail.spec.tmpl.quote_name(name)}", RULE_AGENTS_UNUSED, args))
+        }
+    }
+    errs
+}
+
+/// Checks again, now that the looprails the file runs have loaded, what
+/// refers to their outputs, Go's childRefs: the references of the steps that
+/// name a looprail step, or a human step whose answer comes from one, the
+/// state_update of each looprail step, and the entries of [outputs]. While
+/// it checks, each looprail step holds an empty File in place of its
+/// looprail, whose outputs it has taken, so no check copies the looprails.
+priv fn child_refs(mut f: File, options: Options) -> Vec<FieldError> needs { std.sys.Fs } {
+    let v = Validator { options: options.clone() }
+    let kept: Vec<Option<Box<File>>> = []
+    for i in 0..f.steps.len() {
+        v.by_name.insert(f.steps[i].name.clone(), i)
+        let taken = std.mem.take(mut f.steps[i].child)
+        if taken is .Some(c) {
+            f.steps[i].out = .Some(c.view().output_decls())
+            f.steps[i].child = .Some(std.Box.new(File {}))
+        }
+        kept.push(taken)
+    }
+    let _ = v.graph(mut f)
+    v.option_outputs(mut f)
+    let from_child = v.from_child(f)
+    for i in 0..f.steps.len() {
+        let names = false
+        for r in f.steps[i].refs() {
+            if r.parts.len() >= 2 && r.parts[0] == "steps" && from_child.contains(r.parts[1]) {
+                names = true
+            }
+        }
+        if names {
+            v.refs(mut f, i)
+        }
+        if f.steps[i].child.is_some() {
+            v.state_update(mut f, i)
+        }
+    }
+    v.file_outputs(mut f)
+    let i: u64 = 0
+    for c in move kept {
+        if c.is_some() {
+            f.steps[i].child = c
+        }
+        i += 1
+    }
+    std.mem.take(mut v.errs)
+}
+
+/// The names of the steps whose outputs the looprails the file runs decide,
+/// Go's fromChild: each looprail step, and each human step whose options
+/// reference the outputs of one of these, directly or through another human
+/// step.
+fn Validator.from_child(v: Validator, f: File) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for s in f.steps {
+        if s.kind == KIND_LOOPRAIL {
+            let _ = out.insert(s.name.clone())
+        }
+    }
+    for i in v.upstream_first(f) {
+        let s = f.steps[i]
+        if s.kind != KIND_HUMAN {
+            continue
+        }
+        let .Some(input) = s.input else { continue }
+        let .Some(r) = input.options_ref else { continue }
+        if r.parts.len() >= 2 && r.parts[0] == "steps" && out.contains(r.parts[1]) {
+            let _ = out.insert(s.name.clone())
+        }
+    }
+    out
+}
+
+/// The names of the inputs of the looprail the looprail step s runs that it
+/// takes from parent's own inputs, static or derived, of the same names, Go's
+/// PassedInputs. A step with for_each takes them from each item instead, and
+/// passes none, nor does a step whose looprail has not loaded.
+pub fn Step.passed_inputs(s: Step, parent: File) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.for_each != "" {
+        return out
+    }
+    let .Some(c) = s.child else { return out }
+    for input in c.view().static {
+        if parent.has_input(input.name) {
+            out.push(input.name.clone())
+        }
+    }
+    out
+}
+
+/// Tells whether the file has an input, static or derived, of the name.
+pub fn File.has_input(f: File, name: str) -> bool {
+    for input in f.static {
+        if input.name == name {
+            return true
+        }
+    }
+    for d in f.derived {
+        if d.name == name {
+            return true
+        }
+    }
+    false
+}
+
+/// The SHA-256 of every brief the file and the looprails it runs read, by
+/// its resolved path, Go's Briefs: neither how the looprail path was typed
+/// nor a symbolic link on the way to it matters.
+pub fn File.briefs_read(f: File) -> Map<str, str> {
+    let out = f.briefs.clone()
+    for s in f.steps {
+        if s.child is .Some(c) {
+            let inner = c.view().briefs_read()
+            for k in inner.keys_view() {
+                if inner.get_view(k) is .Some(h) {
+                    out.insert(k.clone(), h.to_owned())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The hash of every looprail the file runs, directly or through others, by
+/// the path the looprail step names it with, Go's Files.
+pub fn File.files_read(f: File) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for s in f.steps {
+        if s.child is .Some(c) {
+            out.insert("${s.looprail}", c.view().hash.clone())
+            let inner = c.view().files_read()
+            for k in inner.keys_view() {
+                if inner.get_view(k) is .Some(h) {
+                    out.insert(k.clone(), h.to_owned())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The limits of each looprail the file runs, each already resolved against
+/// the looprails it runs in turn, Go's ChildLimits.
+pub fn File.child_limits(f: File) -> Vec<Map<str, i64>> {
+    let out: Vec<Map<str, i64>> = []
+    for s in f.steps {
+        if s.child is .Some(c) {
+            let inner = c.view().child_limits()
+            out.push(resolve_limits(c.view().limits, inner, Map.new<str, i64>()))
+        }
+    }
+    out
+}
+
+/// The looprail the looprail step s runs for one item, Go's WithOverrides:
+/// every override whose match holds for the item replaces the agent of each
+/// agent and agent-gate step, a later override winning. The step's own
+/// looprail is not changed. It is .None while the looprail has not loaded.
+pub fn Step.with_overrides(s: Step, item: looprail.spec.tmpl.Value) -> Option<File> {
+    let .Some(c) = s.child else { return .None }
+    let child = c.view().to_owned()
+    let agent: Option<Agent> = .None
+    for o in s.override ?? [] {
+        if override_matches(o.r#match ?? Map.new<str, toml.Value>(), item) {
+            agent = o.agent.clone()
+        }
+    }
+    let .Some(a) = agent else { return .Some(child) }
+    for i in 0..child.steps.len() {
+        if is_agent(child.steps[i]) {
+            child.steps[i].agent = .Some(a.clone())
+        }
+    }
+    .Some(child)
+}
+
+/// Whether every key of an override's match is a field of item of an equal
+/// value, Go's matches. An item that is no object holds none.
+priv fn override_matches(want: Map<str, toml.Value>, item: looprail.spec.tmpl.Value) -> bool {
+    let fields = match item {
+        .Object(m) => m.clone(),
+        _ => Map.new<str, looprail.spec.tmpl.Value>(),
+    }
+    for k in want.keys_view() {
+        let .Some(got) = fields.get_view(k) else { return false }
+        let .Some(w) = want.get_view(k) else { return false }
+        if !looprail.spec.tmpl.equal(got.to_owned(), to_tmpl(to_schema(w.to_owned()))) {
+            return false
+        }
+    }
+    true
+}

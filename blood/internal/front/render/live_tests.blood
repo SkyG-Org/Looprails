@@ -1,0 +1,384 @@
+namespace looprail.front.render
+
+// Go's live_test.go and the other live_*_test.go files. A Go test that
+// drives the page in headless Chromium, through browsertest, is held here
+// to what it needs no browser for: the page it opens is drawn, with the
+// fixture's design, the briefs it names, the selector of the views the
+// Simple page's changes draw, the prelude that fakes the server and each
+// of its scripts in the head, as Go's livePageFile writes it. What the
+// scripts then check in the browser is listed in
+// docs/contributing/blood-render.md, for the decision on browser tests.
+
+/// The script of testdata at name, or "".
+fn test_script(name: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(std.path.join(GO_RENDER, "testdata/$name")) ?? ""
+}
+
+/// What is wrong with page holding scripts in its head, as a browser test
+/// writes it, or "": the page has one head, each script is in testdata and
+/// closes no script element of its own, and the page then holds each.
+fn browser_page(page: str, scripts: [str]) -> str needs { std.sys.Fs } {
+    if std.text.count(page, "<head>") != 1 {
+        return "the page has no one <head> to put the test's scripts in"
+    }
+    let head = ""
+    for name in scripts {
+        let s = test_script(name)
+        if s == "" {
+            return "testdata/$name is not there"
+        }
+        if std.text.lower(s).contains("</script") {
+            return "testdata/$name would close the script element it is put in"
+        }
+        head.push("<script>$s</script>")
+    }
+    let written = page.replace("<head>", "<head>$head")
+    for name in scripts {
+        if !written.contains(test_script(name)) {
+            return "the page does not hold testdata/$name"
+        }
+    }
+    ""
+}
+
+/// What is wrong with the live page a live scenario of Go's opens for
+/// fixture with scripts, the Expert page run --web serves when served, or
+/// "": the fixture loads with the looprails it runs, each brief its design
+/// names reads, the selector of the views of a run that keeps state shows
+/// its count of changes, and the page holds the design, the briefs, the
+/// views, the prelude and each script in its head.
+fn live_scenario(fixture: str, scripts: [str], served: bool) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let f = load_fixture(fixture)?
+    let d = looprail.front.design.of(f, FIXTURES)
+    let briefs = Map.new<str, str>()
+    for s in d.steps ?? [] {
+        if s.brief == "" {
+            continue
+        }
+        let read: Option<str> = try std.sys.Fs.read_text(s.brief)
+        let .Some(text) = read else { return "the brief ${s.brief} of ${s.step} does not read" }
+        briefs.insert(s.brief.clone(), text)
+    }
+    let views = view_selector(Selector { simple: "simple", expert: "expert", view: OVERVIEW_ID, label: RUN_VIEWS, state: true, changes: 987654, here: "simple" }).into_str()
+    if !views.contains(">987654</span>") {
+        return "the views part has no count of changes"
+    }
+    let page = if served { live_served(DEV_VERSION, "").into_str() } else { live_page() }
+    let all: Vec<str> = ["live-prelude.js"]
+    for s in scripts {
+        all.push(s.clone())
+    }
+    let wrong = browser_page(page, all)
+    if wrong != "" {
+        return wrong
+    }
+    let design = script_json(std.json.encode(d))
+    let head = "<script>window.testDesign = $design; window.testBriefs = ${script_json(std.json.encode(briefs))}; window.testViews = ${script_json(json_quote(views))};</script>"
+    if std.text.lower(head).contains("</script>window") || !head.contains("\"looprail\":${json_quote(f.name)}") {
+        return "the design of $fixture does not go in the page as JSON"
+    }
+    ""
+}
+
+/// What is wrong with the page of a live scenario of Go's, its load's
+/// failure too, or "".
+fn scenario_wrong(fixture: str, scripts: [str], served: bool) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } {
+    let got = try live_scenario(fixture, scripts, served)
+    match got {
+        .Ok(wrong) => wrong,
+        .Err(e) => e.text(),
+    }
+}
+
+// The live page is drawn with no looprail: it carries the run bar, the
+// requests, both live assets and the elements its scripts draw the
+// looprail around, and draws no view of its own.
+test "the live page" {
+    let page = live_page()
+    let a = page_assets()
+    let missing = lacking(page, [
+        r#"<div id="runbar" class="runbar" data-el="run-bar" role="status" aria-live="polite">"#,
+        r#"<section id="requests" class="requests" data-el="requests" aria-label="What the run asks" hidden></section>"#,
+        r#"<header class="top blend c-slots c-inputs c-now" data-el="header">"#, r#"<section class="railhost" data-el="line""#, r#"<div class="build-version" data-el="version">"#,
+        "Served by looprail run --web", a.live_css, a.live_js,
+    ])
+    std.test.assert_msg(missing == "", "the live page has no ${missing.len()} bytes it should")
+    let found = holding(body(page), [r#"class="view""#, r#"class="stepdata""#, r#"<article class="card"#, r#"class="setup""#, r#"class="title vtitle""#])
+    std.test.assert_msg(found == "", "the live page draws a looprail: $found")
+}
+
+// The live page run --web serves beside the Simple page draws the selector
+// of the views, Simple, Expert and Setup, once, before the Theme button, as
+// the views part, right after the run's Ask Operator control, and draws
+// both, its inputs and its status bar from the Simple page's changes, at
+// view. The live page served by no server draws the selector without
+// Simple, with addresses of its own views, and none of the parts.
+test "the live page served switches to the Simple page" {
+    let page = body(live_page())
+    let found = holding(page, [r#"data-to="simple""#, r#"data-view="view""#, "data-part=", r#"data-el="status-bar""#, r#"data-to="state""#])
+    std.test.assert_msg(found == "", "the live page served by no server has $found")
+    assert page.contains(r##"<a href="#overview~line" data-to="expert""##) && page.contains(r##"<a href="#overview~setup" data-to="setup""##)
+    let served = live_served(DEV_VERSION, "").into_str()
+    let sw = std.text.join([
+        r#"<div class="viewswrap" data-part="views"><nav class="pageswitch" data-el="view-selector" aria-label="Views of the run" data-view="overview">"#,
+        r#"<a href="simple" data-to="simple" title="The Simple page of this run">Simple</a>"#,
+        r#"<a href="expert#overview~line" data-to="expert" title="The Expert page of this run, at the Line of its steps">Expert</a>"#,
+        r#"<a href="expert#overview~setup" data-to="setup" title="The agents, decision models and limits the looprail runs with">Setup</a></nav></div>"#,
+    ], "")
+    assert std.text.count(served, r#"data-el="view-selector""#) == 1 && served.contains(sw)
+    assert (served.find(sw) ?? 0) < (served.find(r#"id="theme-open""#) ?? 0)
+    let missing = lacking(served, [r#" data-view="view">"#, "<div class=\"opwrap\" data-part=\"op\"></div>\n$sw", r#"<span data-part="inputs"></span>"#, r#"<div data-part="now"></div>"#, r#"data-el="status-bar""#])
+    std.test.assert_msg(missing == "", "the served Expert page has no $missing")
+    assert !served.contains(r#"class="modes"#) && !served.contains(">Line<")
+}
+
+test "the static page is not live" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let a = page_assets()
+            for p in [("file", file_page()?), ("folder", folder_page()?)] {
+                let found = holding(p.1, [a.live_js.clone(), a.live_css.clone(), r#"id="runbar""#, r#"id="requests""#, "runchips", "runtitle", "EventSource", "--web", r#"data-to="simple""#, "data-part="])
+                std.test.assert_msg(found.is_empty(), "the static ${p.0} page has something of the live page's")
+            }
+        }
+    }
+}
+
+// The live page carries live-detail.js and live-detail.css, and the static
+// pages do not.
+test "the live detail assets" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = live_page()
+            let static_page = file_page()?
+            for want in [built_script("live-detail.js"), "What each step does in the run, from live-detail.js"] {
+                assert want != "" && page.contains(want) && !static_page.contains(want)
+            }
+        }
+    }
+}
+
+// The live page carries the script and the styles that answer the run,
+// and the shell of its modals, and the static page carries none of them.
+test "the live requests assets" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = live_page()
+            let static_page = file_page()?
+            for want in [built_script("live-requests.js"), ".lrq-sheet {", built_script("live-modal.js"), ".lm-ov {"] {
+                assert want != "" && page.contains(want) && !static_page.contains(want)
+            }
+        }
+    }
+}
+
+// The page carries the State view's script and styles, and its selector
+// has no State entry before the run's design says the run keeps state.
+test "the live page carries the state view" {
+    let a = page_assets()
+    let assets = "${a.live_js}${a.live_css}"
+    for want in [built_script("live-state-view.js"), ".stview", "data-to=\"state\""] {
+        assert want != "" && assets.contains(want)
+    }
+    assert !body(live_page()).contains(r#"data-to="state""#)
+}
+
+/// The places in src where a timer has a literal delay, as Go's
+/// setTimeout\([^,]+,\s*[0-9]+\s*\) finds them: their lines.
+fn fixed_sleeps(src: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while (try src.find_from("setTimeout(", at)) is .Ok(i) {
+        at = i + 1
+        let j = i + 11
+        let start = j
+        while j < src.len() && src.byte(j) != ',' {
+            j += 1
+        }
+        if j == start || j >= src.len() {
+            continue
+        }
+        j += 1
+        while j < src.len() && std.text.is_ascii_space(src.byte(j)) {
+            j += 1
+        }
+        let digits = j
+        while j < src.len() && std.text.is_ascii_digit(src.byte(j)) {
+            j += 1
+        }
+        if j == digits {
+            continue
+        }
+        while j < src.len() && std.text.is_ascii_space(src.byte(j)) {
+            j += 1
+        }
+        if j < src.len() && src.byte(j) == ')' {
+            out.push(1 + std.text.count(src[..i], "\n"))
+        }
+    }
+    out
+}
+
+// The live page's scenarios wait on what a step causes, with until, never
+// with a fixed sleep, which fails on a loaded machine and hides a wait that
+// waits for nothing. Only testdata/live-prelude.js holds timers with a
+// literal delay: until's poll and the requestAnimationFrame stub.
+test "live scenarios use no fixed sleep" {
+    provide { std.sys.Host } {
+        let dir = std.path.join(GO_RENDER, "testdata")
+        let seen: u64 = 0
+        for e in std.sys.Fs.list(dir)? {
+            if !e.name.starts_with("live-") || !e.name.ends_with(".js") {
+                continue
+            }
+            seen += 1
+            if e.name == "live-prelude.js" {
+                continue
+            }
+            let lines = fixed_sleeps(std.sys.Fs.read_text(std.path.join(dir, e.name))?)
+            std.test.assert_msg(lines.is_empty(), "testdata/${e.name} has a fixed sleep; wait with until on what the step causes")
+        }
+        assert seen >= 2
+        assert fixed_sleeps("a();\nsetTimeout(r, 40);\nsetTimeout(r, n);") == [2]
+    }
+}
+
+/// The selectors of css's rules, its comments left out, as Go's
+/// ([^{}]+)\{[^{}]*\} finds them, each split at its commas and trimmed.
+fn css_selectors(css: str) -> Vec<str> {
+    let text = ""
+    let at: u64 = 0
+    while (try css.find_from("/*", at)) is .Ok(i) {
+        text.push(css[at..i])
+        let end = css.find_from("*/", i + 2) ?? css.len()
+        at = if end + 2 > css.len() { css.len() } else { end + 2 }
+    }
+    text.push(css[at..])
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '{' {
+            let close = text.find_from("}", i) ?? text.len()
+            let inner: view str = text[i + 1..close]
+            if !inner.contains("{") && i > start {
+                let head = text[start..i].clone()
+                for sel in head.split(",") {
+                    out.push(looprail.gostd.trim_space(sel))
+                }
+            }
+            i = close + 1
+            start = i
+            continue
+        }
+        if b == '}' {
+            start = i + 1
+        }
+        i += 1
+    }
+    out
+}
+
+/// The first selector of the style sheet at name that is none of its
+/// pieces, by the mark each piece's class holds, or "".
+fn foreign_selector(name: str, mark: str, prefix: bool) -> str {
+    let css = asset("assets/css/$name")
+    let sels = css_selectors(css)
+    if sels.is_empty() {
+        return "$name holds no rule"
+    }
+    for s in sels {
+        let ok = if prefix { s.starts_with(mark) } else { s.contains(mark) }
+        if !ok {
+            return s.clone()
+        }
+    }
+    ""
+}
+
+// Every rule of live-state.css names one of the pieces live-state.js
+// draws, so a page whose run keeps no state shows none of its styles.
+test "live state styles only its pieces" {
+    let s = foreign_selector("live-state.css", ".lst-", true)
+    std.test.assert_msg(s == "", "live-state.css styles $s, which is none of its pieces")
+}
+
+// Every rule of live-state-line.css names one of the pieces
+// live-state-line.js draws.
+test "live state line styles only its pieces" {
+    let s = foreign_selector("live-state-line.css", ".lsl-", false)
+    std.test.assert_msg(s == "", "live-state-line.css styles $s, which is none of its pieces")
+}
+
+// Every rule of live-state-io.css names one of the pieces live-state-io.js
+// draws.
+test "live state io styles only its pieces" {
+    let s = foreign_selector("live-state-io.css", ".lio-st-", true)
+    std.test.assert_msg(s == "", "live-state-io.css styles $s, which is none of its pieces")
+}
+
+// The browser tests of the live page, each with the page it opens: see the
+// comment at the top of this file.
+
+test "live core" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-core.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live header" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-header.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live end" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-end.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live control" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-control.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live served status bar holds the controls" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-served.js"], true); std.test.assert_msg(w == "", w) } } }
+test "live served ask operator is the simple page's control" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-opctl.js"], true); std.test.assert_msg(w == "", w) } } }
+test "live served inputs chip opens every input" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-inputs.js"], true); std.test.assert_msg(w == "", w) } } }
+test "live elements are found by their name" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-elements.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live outputs" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-outputs.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live detail" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-detail.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live detail items" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("fanout.toml", ["live-detail.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live flat" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-flat.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live io" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-io.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live keys" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-keys.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live line" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-line.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live line splits" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("forks.toml", ["live-splits.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live line lanes" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("atlas.toml", ["live-lanes.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live link" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-link.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live modal" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-run.js", "live-modal.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live nodes" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-nodes.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live opens the node of its address" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-node-param.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live notes" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-notes.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live operator" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-operator.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live gone" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-gone.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live title" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-title.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live operator work" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-opwork.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live operator update" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-opupdate.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live outline" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-outline.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live panel" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-panel.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live records" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-records.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live requests" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-requests.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live confirm" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-confirm.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live migrate" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-migrate.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live migrate end" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-migrate-end.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live migrate reload" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-migrate-reload.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live ask" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-ask.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live ask human" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-ask-human.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live rows" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-rows.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live loops" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let w = scenario_wrong("rows.toml", ["live-loops.js"], false)
+            std.test.assert_msg(w == "", w)
+            let w2 = scenario_wrong("ship.toml", ["live-loops-line.js"], false)
+            std.test.assert_msg(w2 == "", w2)
+        }
+    }
+}
+test "live state io" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-run.js", "live-state-io.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state io of an agent step" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-run.js", "live-state-io.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state io of a looprail with none" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-state-io.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state on the line" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-run.js", "live-state-line.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state on the line of a looprail with none" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-state-line.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-run.js", "live-state.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state of a looprail with none" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-state.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state view" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-run.js", "live-state-view.js"], true); std.test.assert_msg(w == "", w) } } }
+test "live state view truncated history" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("state.toml", ["live-state-history.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live state view of a looprail with none" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-state-view.js"], true); std.test.assert_msg(w == "", w) } } }
+test "live trail" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("rows.toml", ["live-trail.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live waits" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("waits.toml", ["live-wait.js"], false); std.test.assert_msg(w == "", w) } } }
+test "live favicon follows the run" { provide { std.sys.Host } { provide { NoScripts } { let w = scenario_wrong("ship.toml", ["live-favicon.js"], false); std.test.assert_msg(w == "", w) } } }

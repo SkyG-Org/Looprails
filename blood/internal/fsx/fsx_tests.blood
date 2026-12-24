@@ -1,0 +1,275 @@
+namespace looprail.fsx
+
+/// The names of the entries of dir.
+priv fn names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        out.push(e.name.clone())
+    }
+    out
+}
+
+/// Whether dir holds name and nothing else.
+priv fn holds_only(dir: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let got = names(dir)?
+    got.len() == 1 && got[0] == name
+}
+
+/// The mode of path, its file type bits with its permissions.
+priv fn mode_of(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat(path)?.mode.to_u32()
+}
+
+const S_IFREG: u32 = 0o100000
+const S_IFDIR: u32 = 0o040000
+
+/// n bytes of b.
+priv fn repeat(b: u8, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    std.Vec.resize_u8(mut out, n, b)
+    out
+}
+
+test "two replaces of one path both succeed and leave one whole file" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("state.json")?
+        let a = repeat('a', 1 << 20)
+        let b = repeat('b', 1 << 20)
+        let (ra, rb) = scope {
+            let ta = fork { try replace(path, a, Options { sync: true }) }
+            let tb = fork { try replace(path, b, Options { sync: true }) }
+            (std.tasks.Task.join_ok(move ta), std.tasks.Task.join_ok(move tb))
+        }
+        assert ra.is_ok()
+        assert rb.is_ok()
+        let got = std.sys.Fs.read(path)?
+        assert std.bytes.eq(got, a) || std.bytes.eq(got, b)
+        assert holds_only(tmp.path(), "state.json")?
+    }
+}
+
+test "before saying no keeps the old file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("f")?
+        std.sys.write_text(path, "old")?
+        let changed = try {
+            replace_if(path, std.bytes.of_str("new"), Options {}) { => false }?
+            false
+        } catch {
+            Changed { .. } => true,
+            Failed { .. } => false,
+        }
+        assert changed
+        assert std.sys.Fs.read_text(path)? == "old"
+        assert holds_only(tmp.path(), "f")?
+    }
+}
+
+@derive(Copy)
+priv struct Mode {
+    mode: u32
+    want: u32
+}
+
+test "modes: 0 means 0600, else the given mode" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cases = [Mode { mode: 0, want: 0o600 }, Mode { mode: 0o644, want: 0o644 }]
+        for c in cases {
+            let path = tmp.join("f-${c.mode}")?
+            replace(path, std.bytes.of_str("x"), Options { mode: c.mode })?
+            assert mode_of(path)? == S_IFREG | c.want
+        }
+    }
+}
+
+test "dir_mode makes the folder" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.path.join(tmp.join("a")?, "b")
+        let path = std.path.join(dir, "f")
+        let missing = try {
+            replace(path, std.bytes.of_str("x"), Options {})?
+            false
+        } catch {
+            Failed { kind, .. } => kind is .NotFound,
+        }
+        assert missing
+        replace(path, std.bytes.of_str("x"), Options { dir_mode: 0o700 })?
+        assert mode_of(dir)? == S_IFDIR | 0o700
+    }
+}
+
+test "temp names end in tmp" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let seen: str = ""
+        replace_if(std.path.join(dir, "f.json"), std.bytes.of_str("x"), Options {}) { =>
+            for name in names(dir) ?? [] {
+                seen = name.clone()
+            }
+            true
+        }?
+        let temp = create_temp(dir, "id", std.bytes.of_str("x"), 0)?
+        for name in [seen, base_of(temp)] {
+            assert name.starts_with(".") && name.ends_with(".tmp")
+        }
+        assert mode_of(temp)? == S_IFREG | 0o600
+    }
+}
+
+test "create_temp_in writes aside in its folder at 0600" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let temp = create_temp_in(tmp.path(), "write", std.bytes.of_str("x"), 0)?
+        assert dir_of(temp) == std.path.normalize(tmp.path())
+        assert base_of(temp).starts_with(".write.") && temp.ends_with(".tmp")
+        assert mode_of(temp)? == S_IFREG | 0o600
+    }
+}
+
+test "mkdir_all follows a link to a folder, and refuses a file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let real = tmp.join("real")?
+        std.sys.Fs.make_dir_all(real)?
+        let link = tmp.join("link")?
+        std.sys.Fs.symlink(real, link)?
+        // 300 folders deep, made with no recursion.
+        let deep = link.clone()
+        for _i in 0..300 {
+            deep = std.path.join(deep, "d")
+        }
+        mkdir_all("$deep/", 0o755)?
+        assert mode_of(deep)? == S_IFDIR | 0o755
+        mkdir_all(link, 0o755)?
+        let file = tmp.join("file")?
+        std.sys.write_text(file, "")?
+        let refused = try {
+            mkdir_all(std.path.join(file, "x"), 0o755)?
+            ""
+        } catch {
+            Failed { op, path, reason, .. } => "$op $path: $reason",
+        }
+        assert refused == "mkdir $file: not a directory"
+    }
+}
+
+/// 2026-01-02 00:00:00 UTC, a time in the past to set as a file's time.
+const OLD_NS: i64 = 1_767_312_000_000_000_000
+
+/// replace_changed leaves a file that holds the bytes already as it is, and
+/// replaces one that does not.
+test "replace_changed writes only new bytes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("gen.go")?
+        replace_changed(path, std.bytes.of_str("a"), 0o644)?
+        let old = std.os.Timespec { sec: OLD_NS / 1_000_000_000, nsec: 0 }
+        std.os.utimens(path, std.os.FileTimes { access: old, modified: old }, 0)?
+        replace_changed(path, std.bytes.of_str("a"), 0o644)?
+        assert std.sys.Fs.stat(path)?.modified.ns == OLD_NS
+        replace_changed(path, std.bytes.of_str("b"), 0o644)?
+        assert std.sys.Fs.read_text(path)? == "b"
+        assert mode_of(path)? & 0o777 == 0o644
+    }
+}
+
+priv struct Split {
+    path: str
+    dir: str
+    base: str
+}
+
+priv fn split(path: str, dir: str, base: str) -> Split {
+    Split { path: path.clone(), dir: dir.clone(), base: base.clone() }
+}
+
+test "dir_of and base_of split a path as Go's filepath does" {
+    let cases = [
+        split("a/b", "a", "b"),
+        split("/f", "/", "f"),
+        split("f", ".", "f"),
+        split("a//b", "a", "b"),
+        split("./x", ".", "x"),
+        split("a/../b", ".", "b"),
+        split("", ".", "."),
+        split("/", "/", "/"),
+        split("a/b/", "a/b", "b"),
+        split("//a", "/", "a"),
+        split("a/./b/c", "a/b", "c"),
+    ]
+    for c in cases {
+        assert dir_of(c.path) == c.dir
+        assert base_of(c.path) == c.base
+    }
+}
+
+test "a failure says what Go's error says" {
+    let f = Failed { op: "open", path: "/x/.f.1.tmp", kind: .NotFound, reason: reason_of(.NotFound) }
+    assert f.text() == "open /x/.f.1.tmp: no such file or directory"
+    assert f.not_exist()
+    let r = Failed { op: "rename", path: "/x/.f.1.tmp", to: "/x/f", kind: .IsDir, reason: reason_of(.IsDir) }
+    assert r.text() == "rename /x/.f.1.tmp /x/f: is a directory"
+    assert reason_of(.NotDir) == "not a directory"
+    assert reason_of(.Exists) == "file exists"
+    assert reason_of(.Denied) == "permission denied"
+    assert Changed {}.text() == "it changed while looprail was writing it"
+}
+
+/// The folder of this package's sources: blood/internal/fsx from the workspace's
+/// folder, where looprail-dev runs blood, or the package's own. A test runs
+/// in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/fsx/fsx.blood") ?? false { "internal/fsx" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.fsx.") && !rest.starts_with("looprail.fsx ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

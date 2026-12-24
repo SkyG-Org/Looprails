@@ -1,0 +1,283 @@
+namespace looprail.notify
+
+/// The events a command appended to path, one JSON object a line, or []
+/// when there is no file. A line that does not decode is an event whose
+/// event is "undecoded".
+priv fn hook_events(path: str) -> Vec<HookEvent> needs { std.sys.Fs } {
+    let out: Vec<HookEvent> = []
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(t) = text else { return out }
+    for line in t.split("\n") {
+        if line == "" {
+            continue
+        }
+        let e = try std.json.decode<HookEvent>(line)
+        match e {
+            .Ok(ev) => out.push(ev),
+            .Err(_) => out.push(HookEvent { event: "undecoded" }),
+        }
+    }
+    out
+}
+
+/// A notify command that appends each event to path, on a line of its own.
+priv fn append_command(path: str) -> str {
+    "{ cat; echo; } >> ${looprail.gostd.quote(path)}"
+}
+
+/// Runs the notify command sink of command: its task runs the command for
+/// each of notes, which the sink's task sends as the dispatcher does, then
+/// it shuts down.
+priv fn with_command(command: str, timeout_ns: i64, notes: Vec<Notification>, h: Hub) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    let sinks = new_sinks([.Command])
+    let _ = std.tasks.run_workers(2) { i =>
+        if i == 0 {
+            command_loop(sinks[0], command, timeout_ns, h)
+        } else {
+            for n in notes {
+                command_send(sinks[0], n, h)
+            }
+            command_shutdown(sinks[0], timeout_ns)
+        }
+    }
+    free_sinks(move sinks)
+}
+
+test "the command reads the event as written" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = std.path.join(dir.path(), "events.jsonl")
+        let pwned = std.path.join(dir.path(), "pwned")
+        let hostile = "-rf \"quoted\" '$$(touch $pwned)' `touch $pwned`\nsecond line; touch $pwned"
+        let h = Hub.new()
+        with_command(append_command(out), 60_000 * MS, [Notification {
+            key: "question.human", group: GROUP_NEEDS_INPUT, title: hostile.clone(), step: hostile.clone(), detail: hostile.clone(),
+            looprail: "x.toml", run_id: "r1", run_dir: "/runs/r1", started: STARTED_DETACHED, item: .Some(2), web_url: "http://127.0.0.1:1/token/",
+        }], h)
+        let logged: Vec<str> = []
+        h.take_log(mut logged)
+        h.close()
+        let got = hook_events(out)
+        if got.len() != 1 {
+            dbg(std.text.show(logged))
+        }
+        assert got.len() == 1
+        let e = got[0]
+        assert e.version == HOOK_VERSION && e.event == "question.human" && e.group == GROUP_NEEDS_INPUT && e.run_id == "r1"
+        assert e.run_dir == "/runs/r1" && e.started == STARTED_DETACHED && e.item == .Some(2)
+        assert e.title == hostile && e.step == hostile && e.detail == hostile
+        assert (try std.time.parse_rfc3339(e.time)).is_ok()
+        assert e.summary != "" && e.body.contains("run r1")
+        let raw = std.sys.Fs.read_text(out)?
+        assert !raw.contains("token")
+        assert !(std.sys.Fs.exists(pwned) ?? true)
+    }
+}
+
+test "a command that fails first is not switched off" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let count = looprail.gostd.quote(std.path.join(dir.path(), "count"))
+        // The first run fails, and each later one works.
+        let command = "cat >/dev/null; n=$$(cat $count 2>/dev/null || echo 0); echo $$((n+1)) > $count; [ \"$$n\" -gt 0 ] || { echo boom >&2; exit 3; }"
+        let h = Hub.new()
+        let done = Notification { key: "done.failed", group: GROUP_DONE }
+        with_command(command, 60_000 * MS, [done.clone(), done.clone(), done.clone()], h)
+        let logged: Vec<str> = []
+        h.take_log(mut logged)
+        h.close()
+        let ran = std.sys.Fs.read_text(std.path.join(dir.path(), "count"))?
+        assert looprail.text.trim_space(ran) == "3"
+        if logged.len() != 1 { dbg(std.text.show(logged)) }
+        assert logged.len() == 1 && logged[0].contains("exit status 3: boom")
+    }
+}
+
+test "a command that hangs is killed with its children" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let pids = std.path.join(dir.path(), "pids")
+        let command = "sleep 60 & echo $$! >> ${looprail.gostd.quote(pids)}; wait"
+        let h = Hub.new()
+        // Go's test waits for both children to start, and bounds the sends
+        // by a time. On a loaded machine a shell can take longer to start
+        // than the timeout, so this reads the children that did start: a
+        // command killed before its child started leaves none. That a send
+        // only queues, "a full command queue" shows.
+        with_command(command, 200 * MS, [Notification { key: "question.human", group: GROUP_NEEDS_INPUT }, Notification { key: "done.passed", group: GROUP_DONE }], h)
+        let logged: Vec<str> = []
+        h.take_log(mut logged)
+        h.close()
+        let started: Option<str> = try std.sys.Fs.read_text(pids)
+        for word in looprail.text.fields(started ?? "") {
+            let pid = std.num.parse_u64(word)?
+            assert looprail.waitfor.until { => looprail.waitfor.exited(pid.to_u32()) }
+        }
+        if logged.len() != 1 { dbg(std.text.show(logged)) }
+        assert logged.len() == 1 && logged[0].contains("killed")
+    }
+}
+
+// Go copies stdin in a goroutine beside its timer. An event longer than a
+// pipe holds, to a command that never reads it, must not hold the run up
+// past the timeout, nor past the run's end.
+test "a command that never reads a long event is still killed" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let long = ""
+        for _ in 0..20_000 {
+            long.push("$(touch x)`")
+        }
+        let payload = hook_payload(Notification { key: "done.passed", group: GROUP_DONE, title: long })
+        assert payload.len() > 400_000
+        let stop = std.sync.Atomic.new(false)
+        let started = std.sys.Clock.now()
+        let timed_out = run_command("sleep 60", payload, 200 * MS, stop)
+        stop.store(true, std.sync.Ordering.Release)
+        let stopped = run_command("sleep 60", payload, 60_000 * MS, stop)
+        let took = std.sys.Clock.now() - started
+        assert timed_out == .Some("no exit in 200ms, killed")
+        assert stopped == .Some(ERR_STOPPED)
+        assert took < 50_000 * MS.to_u64()
+        // A command that reads it gets all of it.
+        let go_on = std.sync.Atomic.new(false)
+        let read = run_command("[ \"$$(wc -c)\" -eq ${payload.len()} ] || exit 1; exit 7", payload, 60_000 * MS, go_on)
+        assert read == .Some("exit status 7")
+    }
+}
+
+test "shutdown waits for the queue, then kills" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = std.path.join(dir.path(), "events.jsonl")
+        let h = Hub.new()
+        let done = Notification { key: "done.passed", group: GROUP_DONE }
+        with_command("sleep 0.2; ${append_command(out)}", 60_000 * MS, [done.clone()], h)
+        let got = hook_events(out)
+        assert got.len() == 1 && got[0].event == "done.passed"
+
+        let started = std.sys.Clock.now()
+        with_command("sleep 60", 100 * MS, [done.clone(), done.clone(), done.clone()], h)
+        let took = std.sys.Clock.now() - started
+        h.close()
+        // Less than one of the sleeps: the command was killed, not waited
+        // for. Go's 5 seconds is a deadline a loaded machine can miss.
+        assert took < 50_000 * MS.to_u64()
+    }
+}
+
+/// One case of the desktop beside the command.
+priv struct Alone {
+    name: str
+    /// The desktop's sink; None is a Memory sink that works.
+    desktop: Option<SinkSpec>
+    /// The command; "" appends each event to the case's file.
+    command: str
+    /// Short only where the command hangs or fails. A command that must run
+    /// for both notifications gets the real timeout, within which the queue
+    /// drains on close.
+    cmd_timeout: i64
+}
+
+test "the desktop and the command get every notification alone" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let events = lines([RUNNING, r#"{"event":"question","id":"q1","step":"a","ask":"?"}"#, r#"{"event":"done","exit":0,"end":"passed"}"#])
+        let cases = [
+            Alone { name: "no session bus", desktop: .Some(.Unavailable { message: ERR_NO_BUS }), command: "", cmd_timeout: 0 },
+            Alone { name: "a desktop that hangs", desktop: .Some(blocking_sink(Caps {})), command: "", cmd_timeout: 0 },
+            Alone { name: "a command that hangs", desktop: .None, command: "sleep 60", cmd_timeout: 300 * MS },
+            Alone { name: "a command that fails", desktop: .None, command: "exit 1", cmd_timeout: 300 * MS },
+        ]
+        for c in cases {
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let out = std.path.join(dir.path(), "events.jsonl")
+            let command = if c.command == "" { append_command(out) } else { c.command.clone() }
+            let desktop = c.desktop.clone() ?? memory_sink(Caps {})
+            let n = start(Config { settings: Settings { events: default_events(), command }, new_sink: desktop, timeout: 50 * MS, cmd_timeout: c.cmd_timeout })
+            scope {
+                let t = fork { n.run() }
+                let _ = n.write(events)
+                n.close()
+                n.release()
+                std.tasks.Task.join_ok(move t)
+            }
+            let logged: Vec<str> = []
+            n.take_log(mut logged)
+            let memory: Vec<Memory> = []
+            n.take_memory(mut memory)
+            free(move n)
+            if c.desktop.is_none() {
+                assert memory.len() == 1 && memory[0].keys() == ["question.human", "done.passed"]
+            } else {
+                let keys: Vec<str> = []
+                for e in hook_events(out) {
+                    keys.push(e.event.clone())
+                }
+                if keys != ["question.human", "done.passed"] {
+                    dbg("${c.name}: the command got ${std.text.show(keys)}; log ${std.text.show(logged)}")
+                }
+                assert keys == ["question.human", "done.passed"]
+            }
+        }
+    }
+}
+
+test "close waits for the command only when there is one" {
+    let none = Config { settings: Settings { events: default_events() } }.defaults()
+    assert none.wait == CLOSE_WAIT_NS
+    let one = Config { settings: Settings { events: default_events(), command: "true" } }.defaults()
+    assert one.wait == CLOSE_WAIT_NS + COMMAND_TIMEOUT_NS
+}
+
+// Go's TestTheJSONAlwaysHoldsSixFields pins the fields
+// site/mds/notifications.md says are always there, as an empty
+// notification has them.
+test "the JSON always holds six fields" {
+    let raw = std.json.encode(hook_event(Notification {}, std.time.Timestamp { ns: 0 }))
+    let value = std.json.Value.parse(raw)?
+    let names: Vec<str> = []
+    if value is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            names.push(keys[i].clone())
+        }
+    }
+    names.sort()
+    assert names == ["body", "event", "group", "summary", "time", "version"]
+    assert rfc3339_utc(std.time.Timestamp { ns: 0 }) == "1970-01-01T00:00:00Z"
+    assert rfc3339_utc(std.time.Timestamp { ns: 1766570400123456789 }) == "2025-12-24T10:00:00Z"
+}
+
+test "a full command queue keeps room for the run's end" {
+    provide { std.sys.Host } {
+        let h = Hub.new()
+        // No task reads the queue, as with a command that is behind.
+        let sinks = new_sinks([.Command])
+        for i in 0..COMMAND_QUEUE + 3 {
+            command_send(sinks[0], Notification { key: "step.failed", group: GROUP_ERROR, step: "$i" }, h)
+        }
+        command_send(sinks[0], Notification { key: "done.passed", group: GROUP_DONE }, h)
+        command_send(sinks[0], Notification { key: "step.failed", group: GROUP_ERROR, step: "after" }, h)
+        sinks[0].cmd.close()
+        let got: Vec<str> = []
+        loop {
+            match sinks[0].cmd.try_recv() {
+                .Ok(payload) => {
+                    let e: Option<HookEvent> = try std.json.decode<HookEvent>(std.text.from_utf8(payload) ?? "")
+                    let ev = e ?? HookEvent { event: "undecoded" }
+                    got.push("${ev.event}:${ev.step}")
+                },
+                .Err(_) => break,
+            }
+        }
+        free_sinks(move sinks)
+        let logged: Vec<str> = []
+        h.take_log(mut logged)
+        h.close()
+        assert got.len() == COMMAND_QUEUE + 1 && got[COMMAND_QUEUE - 1] == "step.failed:${COMMAND_QUEUE - 1}" && got[COMMAND_QUEUE] == "done.passed:"
+        assert logged.len() == 1 && logged[0].contains("dropped")
+    }
+}

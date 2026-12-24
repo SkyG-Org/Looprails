@@ -1,0 +1,35 @@
+/// The parts of streamable HTTP that need no socket: the headers a POST
+/// carries, and an answer's media type. httplink.blood holds the link that
+/// sends them.
+namespace looprail.agent.mcp
+
+/// The header of the session a server set.
+pub const HEADER_SESSION_ID: str = "Mcp-Session-Id"
+/// The header of the protocol version the session agreed.
+pub const HEADER_PROTOCOL_VERSION: str = "Mcp-Protocol-Version"
+/// The header of the id of the last event a client read from a stream.
+pub const HEADER_LAST_EVENT_ID: str = "Last-Event-ID"
+
+/// The headers of a POST of one message, as go-sdk's streamable client
+/// sends them: version and session_id are left out while empty.
+pub fn post_headers(version: str, session_id: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")]
+    if !version.is_empty() {
+        out.push((HEADER_PROTOCOL_VERSION, version.clone()))
+    }
+    if !session_id.is_empty() {
+        out.push((HEADER_SESSION_ID, session_id.clone()))
+    }
+    out
+}
+
+/// content_type without its parameters, in lower case, as go-sdk's
+/// baseMediaType reads it.
+pub fn media_type(content_type: str) -> str {
+    let semi = try content_type.find(";")
+    let base = match semi {
+        .Ok(at) => content_type[..at].clone(),
+        .Err(_) => content_type.clone(),
+    }
+    std.text.lower(base.trim())
+}

@@ -1,0 +1,91 @@
+/// Package browser opens a page in the person's browser: $BROWSER, or the
+/// desktop's opener when it is unset, for render, run --web and the
+/// notifier's click.
+namespace looprail.browser
+
+/// Why a page did not open, as Go's error says it.
+pub struct Failed { pub text: str }
+
+/// Why kind failed, as Go's error for its errno says it: the C library's
+/// text, in lower case at its start.
+// Not looprail.gostd's: it says std's IoKind texts, so TimedOut reads "operation timed out" and UnexpectedEof "unexpected end of file", not Go's errno texts.
+priv fn reason(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }
+    let out: str = ""
+    std.text.push_scalar(mut out, text.byte(0).to_u32() + 32)
+    out.push(text[1..])
+    out
+}
+
+/// The command that opens a page, without the page: $BROWSER split as
+/// strings.Fields splits it, or the desktop's opener.
+priv fn argv() -> Vec<str> needs { std.sys.Env } fails { Failed } {
+    let args = looprail.gostd.fields(std.sys.Env.var("BROWSER") ?? "")
+    if !args.is_empty() { return args }
+    if std.os.target() is .MacOs { return ["open"] }
+    if std.os.target() is .Windows {
+        fail Failed { text: "no opener on this system; set $$BROWSER" }
+    }
+    if (std.sys.Env.var("DISPLAY") ?? "") == "" && (std.sys.Env.var("WAYLAND_DISPLAY") ?? "") == "" {
+        fail Failed { text: "no display: DISPLAY and WAYLAND_DISPLAY are unset" }
+    }
+    ["xdg-open"]
+}
+
+/// Waits for a detached child on a thread of its own, so it leaves no zombie.
+pub extern service Reaper {
+    fn reap(pid: u32) = "looprail_reap"
+}
+
+/// Open path and wait for the opener to return.
+pub fn open(path: str) needs { std.sys.Env, std.sys.Process, Reaper } fails { Failed } {
+    launch(path, true)?
+}
+
+/// Open path without waiting. Reap the opener when it exits.
+pub fn start(path: str) needs { std.sys.Env, std.sys.Process, Reaper } fails { Failed } {
+    launch(path, false)?
+}
+
+/// Runs the opener on path, with no input or output, and waits for it when
+/// wait says so.
+priv fn launch(path: str, wait: bool) needs { std.sys.Env, std.sys.Process, Reaper } fails { Failed } {
+    let args = argv()?
+    let program = args[0].clone()
+    args.push(path.clone())
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true
+    }
+    let child = try {
+        std.sys.spawn_io(std.sys.argv_command(args), opts)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !program.contains("/") && (kind is .NotFound || kind is .Denied) {
+                fail Failed { text: "$program: exec: \"$program\": executable file not found in $$PATH" }
+            }
+            fail Failed { text: "$program: fork/exec $program: ${reason(kind)}" }
+        },
+    }
+    if !wait {
+        let detached = child.detach()
+        match move detached {
+            .Ok(pid) => Reaper.reap(pid),
+            .Err(e) => {
+                let std.sys.IoDetachError { child: live, error } = move e
+                live.abort()
+                fail Failed { text: "$program: ${reason(error.kind)}" }
+            },
+        }
+        return
+    }
+    let status = try { child.wait()? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { text: "$program: wait: ${reason(kind)}" },
+    }
+    match status {
+        .Code { code } => if code != 0 { fail Failed { text: "$program: exit status $code" } },
+        .Signal { number } => fail Failed { text: "$program: signal: ${looprail.gostd.signal_name(number.to_u64())}" },
+        .Unknown => fail Failed { text: "$program: exit status -1" },
+    }
+}
+

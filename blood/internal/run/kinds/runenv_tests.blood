@@ -1,0 +1,46 @@
+namespace looprail.run.kinds
+
+// The environment a run reads, test for test with Go's runenv_test.go.
+
+/// Options whose environment is env alone.
+fn only_env(env: Vec<str>) -> Options {
+    Options { env: .Some(env.clone()) }
+}
+
+test "allowed model" {
+    provide { std.sys.ProcSys } {
+        assert allowed_model(only_env([]), "any")? == "any"
+        let o = only_env(["$MODELS_ENV=opus, sonnet"])
+        // Each case: the step's model, what it runs on, and the error.
+        let cases: Vec<(str, str, str)> = [
+            ("", "opus", ""),
+            ("sonnet", "sonnet", ""),
+            ("gpt", "", "may not use the model \"gpt\", only opus, sonnet"),
+        ]
+        for (model, want, err) in cases {
+            let got = try allowed_model(o, model)
+            match got {
+                .Ok(m) => assert err.is_empty() && m == want,
+                .Err(e) => assert !err.is_empty() && e.text.contains(err),
+            }
+        }
+        let empty = try allowed_model(only_env(["$MODELS_ENV= , "]), "")
+        assert empty is .Err(e) && e.text == "$MODELS_ENV is set but empty, so this run may use no model"
+    }
+}
+
+test "MCP servers from env" {
+    provide { std.sys.ProcSys } {
+        assert mcp_servers_from_env(only_env(["$MCP_SERVERS_ENV="]))?.is_empty()
+        let o = only_env(["WF_TEST_TOKEN=secret", "$MCP_SERVERS_ENV=[{\"name\":\"tools\",\"command\":\"/bin/mcp-tools\",\"args\":[\"tools\"],\"env\":[\"WF_TEST_TOKEN\",\"WF_TEST_MISSING\"]}]"])
+        let got = mcp_servers_from_env(o)?
+        assert got.len() == 1 && got[0].name == "tools" && got[0].command == "/bin/mcp-tools" && got[0].env.len() == 1
+        assert got[0].env.lookup("WF_TEST_TOKEN") == .Some("secret")
+        let args: Vec<str> = ["tools"]
+        assert got[0].args == args
+        let no_command = try mcp_servers_from_env(only_env(["$MCP_SERVERS_ENV=[{\"name\":\"tools\"}]"]))
+        assert no_command is .Err(e) && e.text == "$MCP_SERVERS_ENV: every server needs a name and a command"
+        let bad = try mcp_servers_from_env(only_env(["$MCP_SERVERS_ENV={"]))
+        assert bad is .Err(e) && e.text == "$MCP_SERVERS_ENV: $UNEXPECTED_END"
+    }
+}

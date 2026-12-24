@@ -1,0 +1,200 @@
+namespace looprail.spec.rules
+
+/// The folder of this package's sources: blood/internal/spec/rules from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/rules/rules.blood") ?? false { "internal/spec/rules" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        if !rest.starts_with("looprail.spec.rules.") && !rest.starts_with("looprail.spec.rules ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+@derive(std.Json)
+priv struct Node {
+    kind: str
+    text: str
+    line: u64
+    children: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct Decl {
+    file: str
+    name: str
+    nodes: Vec<Node>
+}
+
+/// Follow identifiers and selector calls, skipping selector fields and
+/// bare literal keys. Methods of the same name all remain reachable.
+priv fn names(nodes: [Node], i: u64, mut queue: Vec<str>) {
+    let n = nodes[i]
+    if n.kind == "*ast.Ident" { queue.push(n.text.clone()) }
+    if n.kind == "*ast.CallExpr" {
+        let callee = nodes[n.children[0]]
+        if callee.kind == "*ast.SelectorExpr" {
+            queue.push(nodes[callee.children[1]].text.clone())
+        }
+    }
+    for j in 0..n.children.len() {
+        let child = n.children[j]
+        if n.kind == "*ast.SelectorExpr" && j == 1 { continue }
+        if n.kind == "*ast.KeyValueExpr" && j == 0 && nodes[child].kind == "*ast.Ident" { continue }
+        names(nodes, child, mut queue)
+    }
+}
+
+priv fn bypass(n: Node, nodes: [Node], constructor: bool) -> str {
+    if n.kind == "*ast.CallExpr" {
+        let f = nodes[n.children[0]]
+        if f.kind != "*ast.SelectorExpr" { return "" }
+        let pkg = nodes[f.children[0]]
+        if pkg.kind != "*ast.Ident" { return "" }
+        let callee = "${pkg.text}.${nodes[f.children[1]].text}"
+        if callee == "errors.New" { return callee }
+        if callee == "fmt.Errorf" {
+            if n.children.len() > 1 {
+                let arg = nodes[n.children[1]]
+                if arg.kind == "*ast.BasicLit" && arg.text.contains("%w") { return "" }
+            }
+            return "fmt.Errorf without %w"
+        }
+    }
+    if constructor || n.kind != "*ast.CompositeLit" || n.text != "typed" || n.children.len() < 2 { return "" }
+    let t = nodes[n.children[0]]
+    let name = if t.kind == "*ast.SelectorExpr" { nodes[t.children[1]].text.clone() } else if t.kind == "*ast.Ident" { t.text.clone() } else { "" }
+    if name == "FieldError" || name == "Error" { return "a $name literal" }
+    if name == "Errors" {
+        for i in 1..n.children.len() {
+            if nodes[n.children[i]].kind == "*ast.CompositeLit" { return "an Errors literal" }
+        }
+    }
+    ""
+}
+
+priv fn check_loader(dir: str, roots: Vec<str>, detail: Vec<str>, build: Vec<str>)
+    needs { std.sys.Process, std.sys.Fs, std.test.Asserts }
+    fails { std.sys.IoError, std.json.Bad } {
+    let cmd = std.sys.command("go")
+    std.sys.arg(mut cmd, "run")
+    std.sys.arg(mut cmd, std.path.join(source_dir(), "testdata/ast.go"))
+    std.sys.arg(mut cmd, "--")
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.ends_with(".go") && !entry.name.ends_with("_test.go") {
+            std.sys.arg(mut cmd, std.path.join(dir, entry.name))
+        }
+    }
+    let output = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return },
+        _ => ?,
+    }
+    let funcs: Map<str, Vec<Decl>> = Map.new()
+    for line in output.stdout.lines() {
+        if line.is_empty() { continue }
+        let decl = std.json.decode<Decl>(line)?
+        let name = decl.name.clone()
+        let group = funcs.remove(name) ?? []
+        group.push(decl)
+        funcs.insert(name, group)
+    }
+    std.test.assert_msg(funcs.len() != 0, "$dir has no functions; fix dir in loaders")
+    for root in roots {
+        std.test.assert_msg(funcs.contains(root), "$dir has no function $root; fix roots in loaders")
+    }
+    let queue = roots.clone()
+    let seen: Set<str> = Set.new()
+    let i: u64 = 0
+    while i < queue.len() {
+        let name = queue[i].clone()
+        i += 1
+        if detail.contains(name) || !seen.insert(name.clone()) { continue }
+        let .Some(group) = funcs.get_view(name) else { continue }
+        for decl in group.view_of() {
+            names(decl.nodes, 0, mut queue)
+            for node in decl.nodes {
+                let bad = bypass(node, decl.nodes, build.contains(name))
+                if bad != "" {
+                    std.test.fail_msg("${decl.file}:${node.line}: $name builds a load error without a rule: $bad; add a rule in rules.go and build the error with it")
+                }
+            }
+        }
+    }
+}
+
+test "load errors go through rules" {
+    provide { std.sys.Host } {
+        let dir = std.path.normalize(std.path.join(source_dir(), "../../../../looprail/internal/spec"))
+        check_loader(dir, ["Load", "Parse", "LoadRuns"], ["Check"], ["at", "atErr"])?
+        check_loader(std.path.join(dir, "tmpl"), ["Parse", "ParseWhen", "ParseExpr", "CheckShell"], [], [])?
+    }
+}
+
+test "rules keep their group, sort by id and survive wrapping" {
+    let registry = Registry.new()
+    let r = new(mut registry, TEMPLATES, "unexpected", "A bad character.", "unexpected %q at position %d")?
+    let first = new(mut registry, FILE, "file", "A file error.", "%v")?
+    assert all(registry) == [first.clone(), r.clone()]
+    let args: Vec<Arg> = [.Text("a\nb"), .Int(7)]
+    let err = Error.Wrapped { context: "load", cause: Box.new(r.err(args)) }
+    assert err.text() == "load: unexpected \"a\\nb\" at position 7"
+    assert of(err) == .Some(r.clone())
+    assert of(Error.Other("no rule")).is_none()
+    let .Err(e) = try new(mut registry, FILE, "file", "Duplicate.", "%s") else { assert false; return }
+    assert e.text == "rules: two rules have the id file"
+    let .Err(e) = try new(mut registry, FILE, "", "No id.", "%s") else { assert false; return }
+    assert e.text == "rules: a rule needs an id, a description and a format"
+    let .Err(e) = try new(mut registry, Group { id: "x", title: "x" }, "x", "Lost.", "%s") else { assert false; return }
+    assert e.text == "rules: the rule x is in a group that is not in Groups"
+}
+
+/// Each text is what Go's fmt.Sprintf gives the same format and arguments.
+test "a rule fills its format as fmt.Sprintf does" {
+    let registry = Registry.new()
+    let r = new(mut registry, FILE, "all", "Every verb.", "%s|%d|%q|%v|%%|%q|%s|%d|%")?
+    let args: Vec<Arg> = [.Text("a"), .Int(-3), .Error("e\tf"), .Error("bad"), .Int(0x41), .Int(5), .Text("t")]
+    assert r.msg(args) == "a|-3|\"e\\tf\"|bad|%|'A'|%!s(int=5)|%!d(string=t)|%!(NOVERB)"
+    let few = new(mut registry, FILE, "few", "Too few.", "%s and %d")?
+    let one: Vec<Arg> = [.Text("x")]
+    assert few.msg(one) == "x and %!d(MISSING)"
+    let many: Vec<Arg> = [.Text("x"), .Int(1), .Text("y"), .Int(2)]
+    assert few.msg(many) == "x and 1%!(EXTRA string=y, int=2)"
+    let runes = new(mut registry, FILE, "runes", "Runes.", "%q %q %q %q")?
+    let odd: Vec<Arg> = [.Int(0x27), .Int(10), .Int(-1), .Int(0xD800)]
+    assert runes.msg(odd) == "'\\'' '\\n' '\u{fffd}' '\u{fffd}'"
+}

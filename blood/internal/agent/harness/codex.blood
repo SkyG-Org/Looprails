@@ -1,0 +1,171 @@
+namespace looprail.agent.harness
+
+/// The argv[0] of the Codex harness.
+pub const CODEX_COMMAND: str = "codex-acp"
+
+/// The variable codex-acp reads a JSON object from and merges into each
+/// session's Codex config.
+pub const CODEX_CONFIG: str = "CODEX_CONFIG"
+
+/// The tool_timeout_sec looprail gives each MCP server of a codex-acp
+/// session, in nanoseconds: a week. Codex fails a tool call after 300
+/// seconds by default, and a tool that waits for a person blocks for hours.
+pub const CODEX_TOOL_TIMEOUT: i64 = 604800000000000
+
+/// An MCP server a session starts: its name, and the command, arguments
+/// and environment that start it.
+pub struct McpServer {
+    pub name: str
+    pub command: str
+    pub args: Vec<str> = []
+    pub env: Map<str, str> = Map.new()
+}
+
+/// CODEX_CONFIG holds JSON that is not an object Go's json.Unmarshal reads
+/// into a map. message is Go's error.
+pub struct CodexConfigError {
+    pub message: str
+}
+
+/// The error's text, as Go's fmt.Errorf("%s is not a JSON object: %w")
+/// writes it.
+pub fn CodexConfigError.error(e: CodexConfigError) -> str {
+    "$CODEX_CONFIG is not a JSON object: ${e.message}"
+}
+
+/// Whether command starts codex-acp.
+pub fn is_codex(command: Vec<str>) -> bool {
+    !command.is_empty() && looprail.gostd.base_of(command[0]) == CODEX_COMMAND
+}
+
+/// The name of the KEY=value entry kv: the text before its first =, or kv
+/// whole when it has none.
+priv fn env_name(kv: str) -> str {
+    if (try kv.find("=")) is .Ok(i) {
+        return kv[0..i].clone()
+    }
+    kv.clone()
+}
+
+/// The tree of a CODEX_CONFIG value, or Go's error for it as json.Unmarshal
+/// into a map[string]any gives it. A value of null reads as an empty object,
+/// where Go's codexEnv panics on writing to the nil map it gives.
+priv fn read_config(value: str) -> Tree fails { CodexConfigError } {
+    if syntax_error(value) is .Some(message) {
+        fail CodexConfigError { message }
+    }
+    let t = parse_tree(value)
+    let kind = t.nodes[0].kind
+    if kind == NULL {
+        return parse_tree("{}")
+    }
+    if kind != OBJECT {
+        fail CodexConfigError { message: "json: cannot unmarshal ${node_kind_name(kind)} into Go value of type map[string]interface {}" }
+    }
+    if first_overflow(t, 0) is .Some(j) {
+        fail CodexConfigError { message: overflow_error(t, j, "") }
+    }
+    t
+}
+
+/// A member Go writes: its name and its JSON.
+priv struct Member {
+    key: str
+    json: str
+}
+
+/// members written as Go writes a map: sorted by name.
+priv fn write_members(members: Vec<Member>) -> str {
+    let order: Vec<u64> = []
+    for i in 0..members.len() {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => members[a].key.cmp(members[b].key) }
+    let out = "{"
+    for j in 0..order.len() {
+        if j > 0 {
+            out.push(",")
+        }
+        out.push(looprail.agent.acp.go_quote(members[order[j]].key))
+        out.push(":")
+        out.push(members[order[j]].json)
+    }
+    out.push("}")
+    out
+}
+
+/// Sets the member key of members to json, in place of one of its name.
+priv fn set_member(mut members: Vec<Member>, key: str, json: str) {
+    for m in mut members {
+        if m.key == key {
+            m.json = json.clone()
+            return
+        }
+    }
+    members.push(Member { key: key.clone(), json: json.clone() })
+}
+
+/// The members of the object at i of t, one per name, the last.
+priv fn tree_members(t: Tree, i: u64) -> Vec<Member> {
+    let out: Vec<Member> = []
+    for j in written_children(t, i) {
+        out.push(Member { key: t.nodes[j].key.clone(), json: go_text(t, j) })
+    }
+    out
+}
+
+/// The table CODEX_CONFIG gives the server s: its command, arguments,
+/// environment when it has one and tool_timeout_sec.
+priv fn server_table(s: McpServer) -> str {
+    let members: Vec<Member> = []
+    members.push(Member { key: "command", json: looprail.agent.acp.go_quote(s.command) })
+    members.push(Member { key: "args", json: looprail.agent.acp.go_json_strings(s.args) })
+    members.push(Member { key: "tool_timeout_sec", json: looprail.agent.acp.go_float(CODEX_TOOL_TIMEOUT.to_f64() / 1e9) })
+    if s.env.len() > 0 {
+        let env: Vec<Member> = []
+        s.env.for_each { k, v => env.push(Member { key: k.clone(), json: looprail.agent.acp.go_quote(v) }) }
+        members.push(Member { key: "env", json: write_members(env) })
+    }
+    write_members(members)
+}
+
+/// env with servers added to CODEX_CONFIG's mcp_servers, each with
+/// tool_timeout_sec set to CODEX_TOOL_TIMEOUT. codex-acp 2.8.0 gives Codex a
+/// server from session/new with only its command, arguments and environment,
+/// and a server of the same name in CODEX_CONFIG gives way to it, so a
+/// codex-acp session gets its servers here instead, and none in session/new.
+/// A server here replaces one of its name that CODEX_CONFIG already holds.
+/// CODEX_CONFIG is written as Go's json.Marshal writes a map[string]any, the
+/// last entry of env after the others.
+pub fn codex_env(env: Vec<str>, servers: Vec<McpServer>) -> Vec<str> fails { CodexConfigError } {
+    if servers.is_empty() {
+        return env.clone()
+    }
+    let config = parse_tree("{}")
+    let out: Vec<str> = []
+    let prefix = "$CODEX_CONFIG="
+    for kv in env {
+        if env_name(kv) != CODEX_CONFIG {
+            out.push(kv.clone())
+            continue
+        }
+        let value: str = if kv.len() > prefix.len() { kv[prefix.len()..].clone() } else { "" }
+        if value.is_empty() {
+            continue
+        }
+        config = read_config(value)?
+    }
+    let members = tree_members(config, 0)
+    let tables: Vec<Member> = []
+    for j in written_children(config, 0) {
+        if config.nodes[j].key == "mcp_servers" && config.nodes[j].kind == OBJECT {
+            tables = tree_members(config, j)
+        }
+    }
+    for s in servers {
+        set_member(mut tables, s.name, server_table(s))
+    }
+    set_member(mut members, "mcp_servers", write_members(tables))
+    out.push("$prefix${write_members(members)}")
+    out
+}

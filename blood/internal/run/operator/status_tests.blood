@@ -1,0 +1,71 @@
+namespace looprail.run.operator
+
+/// The time the status tests post at, and the times after it they name.
+priv const STATUS_AT: str = "2026-12-06T10:00:00Z"
+
+// An update appended to the folder reads back the same, oldest first, with a
+// secret in its text hidden and its lines folded.
+test "statuses round trip" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(Hide.replacing("s3cret", "[env.TOKEN]"))
+        assert f.statuses()?.is_empty()
+        let eta = looprail.protocol.events.ETA { from: "2026-12-06T10:12:00Z", to: "2026-12-06T10:20:00Z", basis: "two review rounds" }
+        let first = Status { time: STATUS_AT, headline: "Tests\npass; the review is next.", detail: " The coder fixed the lint. ",
+            worries: ["The token s3cret\nshows in a log.", " "], eta: .Some(eta.clone()), confidence: CONFIDENCE_MEDIUM }
+        let second = Status { time: "2026-12-06T11:00:00Z", headline: "Waiting for a person.", confidence: CONFIDENCE_LOW }
+        f.append_status(first)?
+        f.append_status(second)?
+        let want: Vec<Status> = [
+            Status { time: STATUS_AT, headline: "Tests pass; the review is next.", detail: "The coder fixed the lint.",
+                worries: ["The token [env.TOKEN] shows in a log."], eta: .Some(eta), confidence: CONFIDENCE_MEDIUM },
+            second,
+        ]
+        assert f.statuses()? == want
+    }
+}
+
+test "a status is checked" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, Status)> = [
+            ("no headline", Status { headline: " \n", confidence: CONFIDENCE_HIGH }),
+            ("unknown confidence", Status { headline: "h", confidence: "certain" }),
+            ("half an estimate", Status { headline: "h", confidence: CONFIDENCE_HIGH, eta: .Some(looprail.protocol.events.ETA { from: STATUS_AT }) }),
+            ("estimate backwards", Status { headline: "h", confidence: CONFIDENCE_HIGH, eta: .Some(looprail.protocol.events.ETA { from: STATUS_AT, to: "2026-12-06T09:59:00Z" }) }),
+        ]
+        for (_name, s) in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let f = open(tmp.path())?
+            assert (try f.append_status(s)).is_err()
+        }
+    }
+}
+
+// An entry of kind status round-trips through the journal, its secret
+// hidden, and one with no update, or a bad one, is refused.
+test "a status entry round trips" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = open(tmp.path())?
+        f.hide_with(Hide.replacing("s3cret", "[env.TOKEN]"))
+        let turn = f.new_turn(TURN_STATUS)?
+        let j = f.journal(turn.n)?
+        let s = Status { time: STATUS_AT, headline: "Review is next.", worries: ["s3cret"], confidence: CONFIDENCE_HIGH,
+            eta: .Some(looprail.protocol.events.ETA { from: STATUS_AT, to: "2026-12-06T11:00:00Z", basis: "past runs" }) }
+        j.append(Entry { kind: ENTRY_STATUS, time: STATUS_AT, status: .Some(s.clone()) })?
+        let bad: Vec<Entry> = [Entry { kind: ENTRY_STATUS }, Entry { kind: ENTRY_STATUS, status: .Some(Status { headline: "h" }) }]
+        for e in bad {
+            assert (try j.append(e)).is_err()
+        }
+        let read = j.since(0)
+        let hidden = s.clone()
+        hidden.worries = ["[env.TOKEN]"]
+        assert read.error.is_none()
+        assert read.entries.len() == 1
+        assert read.entries[0].status == .Some(hidden)
+    }
+}

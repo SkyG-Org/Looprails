@@ -1,0 +1,155 @@
+namespace looprail.systemone
+
+/// A single JSON POST. The transport must return redirects unmodified and
+/// read at most limit bytes of the body.
+pub struct Post {
+    /// Destination URL.
+    pub endpoint: str
+    /// Request headers, with lower case names.
+    pub headers: Map<str, str>
+    /// Encoded request.
+    pub body: str
+    /// Includes one extra byte for detecting oversized responses.
+    pub limit: u64
+    /// The redirect policy, even for a client that normally follows redirects.
+    pub redirect: Option<looprail.httpx.Redirect> = .None
+}
+
+/// HTTP response before interpreting its status or decoding its body.
+pub struct HttpResponse {
+    /// Numeric HTTP status.
+    pub status: i64
+    /// Response body, at most the request's limit, as bytes that need not
+    /// be UTF-8.
+    pub body: Vec<u8>
+}
+
+/// Supplies HTTP to the client. Production HTTPS belongs behind this service.
+pub shareable service Transport {
+    /// Performs one request, observing cancellation and the supplied limits.
+    fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network }
+}
+
+fn build_post(c: Client, body: str) -> Post fails { Failure } {
+    for b in std.bytes.of_str(c.endpoint) {
+        if b < 32 || b == 127 {
+            fail Failure.Other("building the request: ${hide(c, "parse ${looprail.gostd.quote(c.endpoint)}: net/url: invalid control character in URL")}")
+        }
+    }
+    let headers = Map.new<str, str>()
+    if !c.key.is_empty() {
+        if c.auth_header.is_empty() {
+            headers.insert("authorization", "Bearer ${c.key}")
+        } else {
+            headers.insert(std.text.ascii_lower_str(c.auth_header), c.key.clone())
+        }
+    }
+    headers.insert("accept", "application/json")
+    headers.insert("content-type", "application/json")
+    let via: Vec<str> = []
+    Post { endpoint: c.endpoint.clone(), headers, limit: MAX_RESPONSE + 1, body: body.clone(), redirect: .Some(looprail.httpx.no_redirects(c.endpoint, via)) }
+}
+
+/// The HTTP exchange of the real client and of the tests: one POST through
+/// the http.Client the root provides, looprail.httpclient's Guard over
+/// http.Client.Reactor, which speaks HTTPS to a provider and plain HTTP to
+/// this machine alone. It follows no redirect, reads at most the request's
+/// limit of the body and stops when ctx is cancelled. The root must provide
+/// no http.Client.Redirects under it: that layer keeps a key in a header
+/// such as x-goog-api-key on a hop to another host, and Go's client follows
+/// no redirect at all.
+pub layer HttpClient: Transport needs { http.Client, std.tasks.Tasks } {
+    fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network } {
+        if (try std.url.parse(request.endpoint)).is_err() {
+            fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: invalid URL" }
+        }
+        let req = http.ClientRequest.post(request.endpoint)
+        for key in request.headers.keys_view() {
+            let value = request.headers.lookup(key) ?? ""
+            if !header_valid(key, true) {
+                fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: net/http: invalid header field name ${looprail.gostd.quote(key)}" }
+            }
+            if !header_valid(value, false) {
+                let label = if key == "authorization" { "Authorization" } else { key.clone() }
+                fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: net/http: invalid header field value for ${looprail.gostd.quote(label)}" }
+            }
+            let added = try req.headers.set(key, value)
+            if added.is_err() {
+                fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: net/http: invalid header field value for ${looprail.gostd.quote(key)}" }
+            }
+        }
+        req.body = http.ClientBody.Text { data: request.body.clone() }
+        req.timeout = http.ClientTimeout { connect_ms: 0, headers_ms: 0, total_ms: 0, idle_ms: 0 }
+        req.max_response_bytes = request.limit
+        // The exchange runs beside a watch of ctx, and the first to end
+        // cancels the other, so a cancelled call stops even while it waits.
+        let result = race { exchange(req, request.limit), watch(ctx) }
+        match move result {
+            .Ok(r) => r,
+            .Err(message) => fail Network { message: if message.is_empty() { "context canceled" } else { "Post ${looprail.gostd.quote(request.endpoint)}: $message" } },
+        }
+    }
+}
+
+/// The status and at most limit bytes of the body of req, or the cause of
+/// its failure without the method and URL that pkg/http puts first.
+fn exchange(req: http.ClientRequest, limit: u64) -> Result<HttpResponse, str> needs { http.Client } {
+    let opened = try http.Client.open(req)
+    let (status, _headers, body) = match move opened {
+        .Ok(r) => r.into_parts(),
+        .Err(e) => return .Err(cause(e)),
+    }
+    let bytes: Vec<u8> = []
+    loop {
+        if bytes.len() >= limit { break }
+        let chunk = try http.Client.read_body(mut body, limit - bytes.len())
+        match move chunk {
+            .Ok(c) => {
+                for b in c.data { bytes.push(b) }
+                if c.done { break }
+            },
+            .Err(e) => {
+                http.Client.close_body_quiet(move body)
+                return .Err("reading the response: ${cause(e)}")
+            },
+        }
+    }
+    http.Client.close_body_quiet(move body)
+    .Ok(HttpResponse { status: status.to_i64(), body: bytes })
+}
+
+/// Waits until ctx is cancelled, which fails the race with an empty cause,
+/// or until the race cancels this task.
+fn watch(ctx: std.tasks.CancelToken) -> Result<HttpResponse, str> needs { std.tasks.Tasks } {
+    scope {
+        let own = std.tasks.scope_token()
+        loop {
+            if ctx.is_cancelled() || own.is_cancelled() { break .Err("") }
+            let _ = ctx.wait_timeout(10_000_000)
+        }
+    }
+}
+
+/// What pkg/http says of a failure, after the method and URL it names.
+fn cause(e: http.ClientError) -> str {
+    let text = e.describe()
+    match e {
+        .Request { method, url, .. } | .Response { method, url, .. } => {
+            let prefix = "${http.method_name(method)} $url: "
+            if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text }
+        },
+    }
+}
+
+fn header_valid(s: str, name: bool) -> bool {
+    for b in std.bytes.of_str(s) {
+        if b == 127 || (b < 32 && b != '\t') { return false }
+        if name && !std.text.is_ascii_alnum(b) {
+            match b {
+                '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~' => (),
+                _ => return false,
+            }
+        }
+    }
+    !name || !s.is_empty()
+}

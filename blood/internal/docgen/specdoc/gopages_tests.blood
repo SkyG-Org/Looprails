@@ -1,0 +1,232 @@
+namespace looprail.docgen.specdoc
+
+// Every page is Go's, byte for byte: the pages are published on the site,
+// served by looprail spec and over MCP, and no copy is checked in, as Go
+// generates them when it serves them. This runs Go's generator through a
+// test that go test -overlay adds to Go's package from a scratch folder, so
+// nothing is written into the checkout, and holds each page, the whole
+// document and the pages with a deprecated table to Go's.
+//
+// Where a page shows the error of an example, it shows the Blood loader's,
+// which differs from Go's for the loader's three recorded differences:
+// loader_differences lists each line that differs, and nothing else may.
+
+/// The Go test the overlay adds: it writes Pages(), All() and the pages with
+/// deprecated_go()'s table under $LOOPRAIL_SD4_DUMP.
+const PAGES_DUMP_GO: str = r#"package specdoc
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
+)
+
+func TestBloodPagesDump(t *testing.T) {
+	dir := os.Getenv("LOOPRAIL_SD4_DUMP")
+	write := func(name string, pages []Page) {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		enc := json.NewEncoder(f)
+		for _, p := range pages {
+			if err := enc.Encode(map[string]string{"name": p.Name, "path": p.Path, "title": p.Title, "summary": p.Summary, "text": string(p.Text)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pages, err := Pages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("pages.jsonl", pages)
+	all, err := All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "all.md"), all, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	table := spec.DeprecatedTable
+	defer func() { spec.DeprecatedTable = table }()
+	spec.DeprecatedTable = map[string]spec.Deprecated{
+		"step.when":    {Version: "0.1.0", LRP: 1, Use: "`needs`"},
+		"step.timeout": {Version: "0.1.0", LRP: 1, Use: "an ACP harness, which takes no endpoint, or a [harnesses.<name>] table"},
+		"llm.model":    {Version: "0.1.0", LRP: 9999, Only: "a `<x>` row of <y>", Use: "`a<b|c` or <c> | d"},
+	}
+	m, err := newModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := m.pages(templates, examples, embeddedLRPs(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("deprecated.jsonl", dep)
+}
+"#
+
+/// The deprecated table PAGES_DUMP_GO sets: two fields of steps, and one
+/// of an llm row by an LRP that does not exist, with angles and pipes
+/// inside and outside code, which a table cell escapes.
+fn deprecated_go() -> Map<str, looprail.spec.Deprecated> {
+    let table = Map.new<str, looprail.spec.Deprecated>()
+    table.insert("step.when", looprail.spec.Deprecated { version: "0.1.0", lrp: 1, use: "`needs`" })
+    table.insert("step.timeout", looprail.spec.Deprecated { version: "0.1.0", lrp: 1, use: "an ACP harness, which takes no endpoint, or a [harnesses.<name>] table" })
+    table.insert("llm.model", looprail.spec.Deprecated { version: "0.1.0", lrp: 9999, only: "a `<x>` row of <y>", use: "`a<b|c` or <c> | d" })
+    table
+}
+
+/// One page as PAGES_DUMP_GO writes it.
+@derive(std.Json)
+struct GoPage {
+    name: str
+    path: str
+    title: str
+    summary: str
+    text: str
+}
+
+/// Each line of a page that differs from Go's by a recorded difference of
+/// the loader, docs/contributing/blood-spec-differences.md's: the page, the
+/// text of Go's lines and the text of Blood's. Each text occurs once on its
+/// page, and once in the whole document.
+fn loader_differences() -> Vec<(str, str, str)> {
+    [
+        // toml-syntax: Blood's TOML reader names the end of the file, on
+        // the line after, in words that hold code, so the error leaves the
+        // sentence for a block of its own.
+        ("rules/file", "This file fails with `line 9: expected a comma (',') or array terminator (']'), but got end of file`:", "This file:"),
+        ("rules/file", "run = [\"true\"\n```\n", "run = [\"true\"\n```\n\nIt fails with:\n\n```\nline 10: column 1 in `step.a.run`: found the end of the file where ] to close the array goes; end the array with ], after its last value\n```\n"),
+        // whole-number-range: the vendored toml's JSON writer writes 1e300.
+        ("rules/file", "`step.a.max_loops: line 11: 1e+300 is not a whole number`", "`step.a.max_loops: line 11: 1e300 is not a whole number`"),
+        // schema-pattern: the vendored regex refuses a lookbehind in its
+        // own words.
+        ("rules/types", "is not a regular expression looprail reads: invalid named capture: `(?<=a)b`", "is not a regular expression looprail reads: lookbehind is refused: `(?<=`"),
+    ]
+}
+
+/// How many times part occurs in text, none overlapping.
+fn occurrences(text: str, part: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while (try text.find_from(part, at)) is .Ok(i) {
+        n += 1
+        at = i + part.len()
+    }
+    n
+}
+
+/// Go's text of the page name, or of the whole document when name is "",
+/// with each text of loader_differences on it put as Blood writes it, or
+/// why a text is not there once.
+fn with_loader_lines(name: str, text: str, mut wrong: Vec<str>) -> str {
+    let out = text.clone()
+    for d in loader_differences() {
+        if name != "" && d.0 != name {
+            continue
+        }
+        let n = occurrences(out, d.1)
+        if n != 1 {
+            wrong.push("Go's ${if name == "" { "whole document" } else { name }} holds the loader's difference ${looprail.gostd.quote(d.1)} $n times, not once")
+        }
+        out = out.replace(d.1, d.2)
+    }
+    out
+}
+
+/// Runs PAGES_DUMP_GO in Go's package, with its files in dir.
+fn dump_go_pages(dir: str) needs { std.sys.Process, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    let test_file = std.path.join(dir, "zz_blood_pages_test.go")
+    std.sys.write_text(test_file, PAGES_DUMP_GO)?
+    let overlay = std.path.join(dir, "overlay.json")
+    std.sys.write_text(overlay, "{\"Replace\": {\"internal/docgen/specdoc/zz_blood_pages_test.go\": ${looprail.gostd.quote(test_file)}}}")?
+    let cmd = std.sys.command("env")
+    for a in ["LOOPRAIL_SD4_DUMP=$dir", "go", "-C", "../looprail", "test", "-count=1", "-overlay", overlay, "-run", "^TestBloodPagesDump$$", "./internal/docgen/specdoc/"] {
+        std.sys.arg(mut cmd, a)
+    }
+    let ran = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => { std.test.fail_msg("${output.stdout}${output.stderr}"); return },
+        _ => ?,
+    }
+    let _ = ran
+}
+
+/// The pages of a file PAGES_DUMP_GO wrote.
+fn read_go_pages(path: str) -> Vec<GoPage> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let out: Vec<GoPage> = []
+    for line in std.sys.Fs.read_text(path)?.lines() {
+        if line != "" {
+            out.push(std.json.decode<GoPage>(line)?)
+        }
+    }
+    out
+}
+
+/// Where ours differs from Go's text, by its first line that differs, or
+/// "".
+fn first_difference(what: str, ours: str, theirs: str) -> str {
+    if ours == theirs {
+        return ""
+    }
+    let a = ours.split("\n")
+    let b = theirs.split("\n")
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] {
+            return "$what, line ${i + 1}:\n  ours: ${looprail.gostd.quote(a[i])}\n  Go's: ${looprail.gostd.quote(b[i])}"
+        }
+    }
+    "$what: ours has ${a.len()} lines, Go's ${b.len()}"
+}
+
+/// Why ours are not Go's pages, page by page.
+fn pages_wrong(what: str, ours: Vec<Page>, theirs: Vec<GoPage>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    if ours.len() != theirs.len() {
+        wrong.push("$what: ${ours.len()} pages, Go has ${theirs.len()}")
+    }
+    let n = if ours.len() < theirs.len() { ours.len() } else { theirs.len() }
+    for i in 0..n {
+        let a = ours[i].clone()
+        let b = theirs[i].clone()
+        if a.name != b.name || a.path != b.path || a.title != b.title || a.summary != b.summary {
+            wrong.push("$what: page $i is ${a.name} ${a.path} ${looprail.gostd.quote(a.title)} ${looprail.gostd.quote(a.summary)}, Go's ${b.name} ${b.path} ${looprail.gostd.quote(b.title)} ${looprail.gostd.quote(b.summary)}")
+        }
+        let d = first_difference("$what ${b.name}", a.text, with_loader_lines(b.name, b.text, mut wrong))
+        if d != "" {
+            wrong.push(d)
+        }
+    }
+    wrong
+}
+
+@timeout(secs: 900)
+test "every page is the one Go writes" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            let tmp = std.r#test.TempDir.with_prefix("specdoc-pages")?
+            defer tmp.close()?
+            dump_go_pages(tmp.path())?
+            let served = pages()?
+            let wrong = pages_wrong("served", served, read_go_pages(std.path.join(tmp.path(), "pages.jsonl"))?)
+            let whole = with_loader_lines("", std.sys.Fs.read_text(std.path.join(tmp.path(), "all.md"))?, mut wrong)
+            let d = first_difference("all", combine(served), whole)
+            if d != "" {
+                wrong.push(d)
+            }
+            let tables = spec_tables()
+            tables.deprecated = deprecated_go()
+            let dep = new_model()?.pages(embedded_templates()?, examples(), looprail.lrp.embedded()?, tables)?
+            for w in pages_wrong("deprecated", dep, read_go_pages(std.path.join(tmp.path(), "deprecated.jsonl"))?) {
+                wrong.push(w.clone())
+            }
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+            assert served.len() > 100
+        }
+    }
+}

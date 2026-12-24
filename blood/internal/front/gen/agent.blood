@@ -1,0 +1,633 @@
+namespace looprail.front.gen
+
+/// What a report says of one live agent step, which the page's agent card
+/// shows: which step (ref), a name for it (as), what it is doing and what
+/// comes next in the operator's words, one line of its log the operator
+/// picks out (pin), how long it may stay quiet before the page asks a
+/// person to look (quiet_ok, as 5m), and the parts of its work, when the
+/// agent named them itself, with the one it is on (at, from 0).
+@derive(std.Eq)
+pub struct Agent {
+    /// The agent step.
+    pub ref: str = ""
+    /// A name for it.
+    pub r#as: str = ""
+    /// What it is doing.
+    pub doing: str = ""
+    /// What comes next.
+    pub next: str = ""
+    /// One line of its log.
+    pub pin: Option<Pin> = .None
+    /// How long it may stay quiet, as Go's time.ParseDuration reads it.
+    pub quiet_ok: str = ""
+    /// The parts of its work, which a report writes as plan.
+    pub parts: Vec<str> = []
+    /// The part it is on, from 0.
+    pub at: i64 = 0
+}
+
+/// The key of Agent.parts in a report: the parts an agent named of its own
+/// work.
+const PLAN_KEY: str = "plan"
+
+/// One thought or message of an agent step's log the operator picks out:
+/// the step, the seq of one of its records, and why.
+@derive(std.Eq)
+pub struct Pin {
+    /// The step.
+    pub ref: str = ""
+    /// The seq of one of its records.
+    pub seq: u64 = 0
+    /// Why this line is the news.
+    pub because: str = ""
+}
+
+/// How long the step may stay quiet, 0 when the report does not say.
+pub fn Agent.quiet_for(a: Agent) -> i64 {
+    if a.quiet_ok == "" {
+        return 0
+    }
+    looprail.gostd.parse_duration(a.quiet_ok) ?? 0
+}
+
+/// How long the step of the agent a may stay quiet, 0 when there is none
+/// or it does not say: Go's QuietFor of a nil *Agent.
+fn quiet_for_of(a: Option<Agent>) -> i64 {
+    if a is .Some(x) { x.quiet_for() } else { 0 }
+}
+
+/// Checks what the report says of a live agent step.
+fn Checker.agent(mut c: Checker, raw: Option<str>, last: Option<Report>) -> Option<Agent> {
+    if raw.is_none() || raw == .Some("null") {
+        return .None
+    }
+    let .Some(m) = members(raw) else {
+        c.wrong("agent: an object with ref, as, doing, next, pin, quiet_ok, ${looprail.gostd.quote(PLAN_KEY)} and at")
+        return .None
+    }
+    let a = Agent { ref: c.ref(member(m, "ref"), "agent.ref") }
+    if a.ref != "" && !c.agent_step(a.ref) {
+        c.wrong("agent.ref: ${a.ref} is no agent step of this run; copy a ref from run.outline")
+        a.ref = ""
+    }
+    a.r#as = c.say(member(m, "as"), "agent.as", MAX_AS)
+    a.doing = c.say(member(m, "doing"), "agent.doing", MAX_DOING)
+    a.next = c.say(member(m, "next"), "agent.next", MAX_NEXT)
+    let q = c.ref(member(m, "quiet_ok"), "agent.quiet_ok")
+    if q != "" {
+        let d = looprail.gostd.parse_duration(q)
+        if d.is_none() || (d ?? 0) < MIN_QUIET_OK || (d ?? 0) > MAX_QUIET_OK {
+            c.wrong("agent.quiet_ok: ${looprail.gostd.quote(q)} is no time from 1m to 15m, as 5m")
+        } else {
+            a.quiet_ok = q
+        }
+    }
+    let has_parts = false
+    if member(m, PLAN_KEY) is .Some(praw) {
+        let (got, ok) = strs_of(.Some(praw))
+        let parts = got ?? []
+        if !ok || parts.len() < 2 || parts.len() > MAX_PARTS {
+            c.wrong("agent.$PLAN_KEY: a list of 2 to $MAX_PARTS of the agent's own names for the parts of its work")
+        } else {
+            let fine = for i in 0..parts.len() {
+                let p = std.text.join(looprail.gostd.fields(parts[i]), " ")
+                if p == "" || std.text.char_count(p) > MAX_PART_NAME {
+                    c.wrong("agent.$PLAN_KEY[$i]: a part's name, at most $MAX_PART_NAME characters")
+                    break false
+                }
+                parts[i] = p
+            } else {
+                true
+            }
+            if fine {
+                a.parts = parts
+                has_parts = true
+            }
+        }
+    }
+    if member(m, "at") is .Some(araw) {
+        let (at, ok) = int_of(.Some(araw))
+        let most = std.num.max(a.parts.len(), 1).to_i64()
+        if !ok || at < 0 || at >= most {
+            c.wrong("agent.at: the part the agent is on, of the parts it named, from 0")
+            a.at = 0
+        } else {
+            a.at = at
+        }
+    }
+    if member(m, "pin") is .Some(praw) {
+        if praw != "null" {
+            let to = if a.ref != "" { a.ref.clone() } else { last_ref(last) }
+            a.pin = c.pin(praw, to)
+        }
+    }
+    if a.ref == "" && a.r#as == "" && a.doing == "" && a.next == "" && a.quiet_ok == "" && !has_parts && a.pin.is_none() {
+        return .None
+    }
+    .Some(a)
+}
+
+/// The agent step the last report names, "" for none.
+fn last_ref(last: Option<Report>) -> str {
+    if last is .Some(l) { l.agent_ref() } else { "" }
+}
+
+/// Whether ref names an agent step, or an agent gate, of the run.
+fn Checker.agent_step(c: Checker, ref: str) -> bool {
+    let .Some(d) = c.shape.design(ref) else { return false }
+    d.kind == looprail.spec.KIND_AGENT || d.kind == looprail.spec.KIND_AGENT_GATE
+}
+
+/// Checks the line of a log the operator picks out: a thought or a message
+/// of the step.
+fn Checker.pin(mut c: Checker, raw: str, ref: str) -> Option<Pin> {
+    let fields = struct_fields(.Some(raw.clone()), ["ref", "seq=u64", "because"])
+    let m = fields ?? Map.new<str, str>()
+    let (seq, ok) = u64_of_or_absent(member(m, "seq"))
+    if fields.is_none() || !ok {
+        c.wrong("agent.pin: {\"ref\": \"<step>\", \"seq\": <a line's seq, as log.read gives it>, \"because\": \"...\"}")
+        return .None
+    }
+    let own = c.ref(member(m, "ref"), "agent.pin.ref")
+    let p = Pin { ref: if own != "" { own } else { ref.clone() }, seq }
+    p.because = c.say(member(m, "because"), "agent.pin.because", MAX_PIN_BECAUSE)
+    if p.because == "" {
+        c.wrong("agent.pin.because: say why this line is the news")
+        return .None
+    }
+    if !c.quote_of(p) {
+        let whose = if p.ref != "" { p.ref.clone() } else { "the agent step" }
+        c.wrong("agent.pin.seq: ${p.seq} is no thought or message of $whose: copy the seq of one of its lines from log.read")
+        return .None
+    }
+    .Some(p)
+}
+
+/// Whether the log of the pin's step holds a thought or a message with its
+/// record: Go's quoteOf is not nil.
+fn Checker.quote_of(mut c: Checker, p: Pin) -> bool {
+    if c.opts.logs.is_none() || p.ref == "" {
+        return false
+    }
+    let (ts, _) = c.find.find(c.snap, p.ref)
+    let keys: Vec<str> = []
+    let tree = c.find.tree(c.snap)
+    for l in tree.leaves {
+        for t in ts {
+            if t.round == 0 && t.holds(l) {
+                keys.push(tree.nodes[l.node].key.clone())
+                break
+            }
+        }
+    }
+    let .Some(logs) = c.opts.logs else { return false }
+    for k in keys {
+        if logs.get_view(k) is .Some(a) {
+            if a.find(p.seq).is_some() {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Whether the step named key in the events, as outer[1]/inner, is the
+/// step ref names or runs inside it: ref names its steps by name, and an
+/// item only where it gives one.
+pub fn within(key: str, ref: str) -> bool {
+    let .Some(k) = parse_step(key) else { return false }
+    let .Some(r) = parse_step(ref) else { return false }
+    if r.segs.len() > k.segs.len() {
+        return false
+    }
+    for i in 0..r.segs.len() {
+        if k.segs[i].name != r.segs[i].name || r.segs[i].item >= 0 && k.segs[i].item != r.segs[i].item {
+            return false
+        }
+    }
+    true
+}
+
+/// A thought of an agent step.
+pub const SIGN_THOUGHT: str = "thought"
+/// A message of an agent step.
+pub const SIGN_MESSAGE: str = "message"
+/// A tool call.
+pub const SIGN_CALL: str = "call"
+/// A tool call's result.
+pub const SIGN_RESULT: str = "result"
+/// A file it edited or read.
+pub const SIGN_FILE: str = "file"
+
+/// One record of an agent step's log as the view reads it: its seq, time,
+/// kind and block, its text, and for a call the tool's name and for a file
+/// its path, edited or read.
+@derive(std.Eq)
+pub struct Sign {
+    /// Its seq.
+    pub seq: u64 = 0
+    /// When it was written, None for Go's zero time.
+    pub at: Option<std.time.Timestamp> = .None
+    /// One of the kinds above.
+    pub kind: str = ""
+    /// Its block.
+    pub block: str = ""
+    /// Its text.
+    pub text: str = ""
+    /// A call's tool.
+    pub tool: str = ""
+    /// A file's path.
+    pub path: str = ""
+    /// Says a file was edited.
+    pub edited: bool = false
+}
+
+/// One thought or message of an agent step, whole: its records' seqs, the
+/// first of which names it, when it began, and its text as the agent wrote
+/// it.
+@derive(std.Eq)
+pub struct Quote {
+    /// Its records' seqs.
+    pub seqs: Vec<u64> = []
+    /// When it began.
+    pub at: Option<std.time.Timestamp> = .None
+    /// thought or message.
+    pub kind: str = ""
+    /// Its text.
+    pub text: str = ""
+    /// The block of its records.
+    block: str = ""
+}
+
+/// The seq of the quote's first record.
+pub fn Quote.seq(q: Quote) -> u64 {
+    q.seqs[0]
+}
+
+/// One tool call of an agent step: its block, tool and start.
+@derive(std.Eq)
+pub struct Call {
+    /// Its block.
+    pub block: str = ""
+    /// Its tool.
+    pub tool: str = ""
+    /// When it started.
+    pub at: Option<std.time.Timestamp> = .None
+}
+
+/// How many quotes an Activity keeps.
+const MOST_QUOTES: u64 = 80
+/// How many records' times it keeps.
+const MOST_SIGNS: u64 = 400
+/// How many files it keeps.
+const MOST_FILES: u64 = 40
+/// The least silence that turns the pulse amber.
+pub const MIN_QUIET: i64 = 90 * looprail.front.model.SECOND
+/// How many times the step's typical gap between records turns it amber.
+const QUIET_TIMES: i64 = 8
+
+/// What the log of one run of an agent step says, as the agent card and the
+/// stall row read it: its thoughts and messages, its tool calls, how many
+/// and which are open, the files it edited and when it last wrote a
+/// record. loop is the loop of the step it is of: a record of a later loop
+/// starts it again, and before is how long the loop before it ran, 0 for
+/// none. An empty Activity {} stands for Go's nil *Activity: each method
+/// gives the same.
+@derive(std.Eq)
+pub struct Activity {
+    /// The loop of the step.
+    pub r#loop: i64 = 0
+    /// The newest thoughts and messages.
+    pub quotes: Vec<Quote> = []
+    /// How many tool calls it made.
+    pub calls: i64 = 0
+    /// The calls with no result yet.
+    pub open: Vec<Call> = []
+    /// The files it edited, the newest last.
+    pub files: Vec<str> = []
+    /// When it edited them.
+    pub edits: Vec<Option<std.time.Timestamp>> = []
+    /// When it wrote its newest records.
+    pub signs: Vec<Option<std.time.Timestamp>> = []
+    /// When it wrote its newest record, None for none.
+    pub last: Option<std.time.Timestamp> = .None
+    /// How long the loop before it ran.
+    pub before: i64 = 0
+    /// How many thoughts and messages it wrote; quotes keeps the newest.
+    pub notes: i64 = 0
+    /// When it wrote its first record.
+    first: Option<std.time.Timestamp> = .None
+}
+
+/// Takes one record of loop of the step.
+pub fn Activity.add(mut a: Activity, r#loop: i64, s: Sign) {
+    if r#loop > a.r#loop && (a.r#loop > 0 || a.signs.len() > 0) {
+        let took: i64 = 0
+        if a.first is .Some(f) {
+            took = stamp_ns(a.last).saturating_sub(f.ns)
+        }
+        a = Activity { before: took }
+    }
+    a.r#loop = std.num.max(a.r#loop, r#loop)
+    if a.first.is_none() || before(s.at, a.first) {
+        a.first = s.at
+    }
+    if !before(s.at, a.last) {
+        a.last = s.at
+    }
+    a.signs.push(s.at)
+    if a.signs.len() > MOST_SIGNS {
+        a.signs = a.signs.slice(a.signs.len() - MOST_SIGNS, a.signs.len())
+    }
+    if s.kind == SIGN_THOUGHT || s.kind == SIGN_MESSAGE {
+        let n = a.quotes.len()
+        if n > 0 && s.block != "" && a.quotes[n - 1].kind == s.kind && a.quotes[n - 1].block == s.block {
+            a.quotes[n - 1].seqs.push(s.seq)
+            a.quotes[n - 1].text.push(s.text)
+            return
+        }
+        a.notes += 1
+        a.quotes.push(Quote { seqs: [s.seq], at: s.at, kind: s.kind.clone(), text: s.text.clone(), block: s.block.clone() })
+        if a.quotes.len() > MOST_QUOTES {
+            a.quotes = a.quotes.slice(a.quotes.len() - MOST_QUOTES, a.quotes.len())
+        }
+        return
+    }
+    if s.kind == SIGN_CALL {
+        a.calls += 1
+        a.open.push(Call { block: s.block.clone(), tool: s.tool.clone(), at: s.at })
+        return
+    }
+    if s.kind == SIGN_RESULT {
+        // A result ends the call of its block, or the oldest open call when
+        // none has it, so a call is never left open by a block it lost.
+        for i in 0..a.open.len() {
+            if a.open[i].block == s.block {
+                let _ = (try a.open.remove(i)).is_ok()
+                return
+            }
+        }
+        if a.open.len() > 0 {
+            a.open = a.open.slice(1, a.open.len())
+        }
+        return
+    }
+    if s.kind == SIGN_FILE {
+        if s.edited && s.path != "" {
+            let kept: Vec<str> = []
+            for p in a.files {
+                if p != s.path {
+                    kept.push(p.clone())
+                }
+            }
+            kept.push(s.path.clone())
+            if kept.len() > MOST_FILES {
+                kept = kept.slice(kept.len() - MOST_FILES, kept.len())
+            }
+            a.files = kept
+            a.edits.push(s.at)
+        }
+    }
+}
+
+/// The nanoseconds of an optional time, the shortest for Go's zero.
+fn stamp_ns(t: Option<std.time.Timestamp>) -> i64 {
+    if t is .Some(x) { x.ns } else { std.i64.MIN }
+}
+
+/// The thought or message that holds the record seq, None for none.
+pub fn Activity.find(a: Activity, seq: u64) -> Option<view Quote> from { a } {
+    for i in 0..a.quotes.len() {
+        if a.quotes[i].seqs.contains(seq) {
+            return a.quotes.get_view(i)
+        }
+    }
+    .None
+}
+
+/// How long the step wrote no record by now, from started when it wrote
+/// none.
+pub fn Activity.quiet(a: Activity, now: std.time.Timestamp, started: Option<std.time.Timestamp>) -> i64 {
+    let last = started
+    if before(last, a.last) {
+        last = a.last
+    }
+    let .Some(t) = last else { return 0 }
+    std.num.max(since_ns(now, t), 0)
+}
+
+/// How long the step is quiet by now, as the stall row, the amber pulse and
+/// the stall:<step> note read it: since its newest record while a call of
+/// it has no result, or from started while it wrote no record. It is 0
+/// otherwise, since an agent that thinks between its calls is not stuck.
+pub fn Activity.silent(a: Activity, now: std.time.Timestamp, started: Option<std.time.Timestamp>) -> i64 {
+    if a.last.is_some() && a.open.is_empty() {
+        return 0
+    }
+    a.quiet(now, started)
+}
+
+/// The newest call with no result yet, None for none.
+pub fn Activity.open_call(a: Activity) -> Option<view Call> from { a } {
+    if a.open.is_empty() {
+        return .None
+    }
+    a.open.get_view(a.open.len() - 1)
+}
+
+/// The silence past which the pulse turns amber: MIN_QUIET, or QUIET_TIMES
+/// the step's median gap between records, whichever is longer.
+pub fn Activity.amber(a: Activity, started: Option<std.time.Timestamp>) -> i64 {
+    if a.signs.is_empty() {
+        return MIN_QUIET
+    }
+    let ts: Vec<i64> = []
+    for s in a.signs {
+        ts.push(stamp_ns(s))
+    }
+    if started is .Some(st) {
+        ts.push(st.ns)
+    }
+    ts.sort()
+    let gaps: Vec<i64> = []
+    for i in 1..ts.len() {
+        gaps.push(ts[i].saturating_sub(ts[i - 1]))
+    }
+    if gaps.is_empty() {
+        return MIN_QUIET
+    }
+    gaps.sort()
+    std.num.max(MIN_QUIET, times_saturated(QUIET_TIMES, gaps[gaps.len() / 2]))
+}
+
+/// k times d, wrapping as Go's int64 multiplication does.
+@overflow(wrap)
+fn times_saturated(k: i64, d: i64) -> i64 {
+    k * d
+}
+
+/// The newest quotable thought or message, None for none.
+pub fn Activity.newest(a: Activity) -> Option<view Quote> from { a } {
+    let i = a.quotes.len()
+    while i > 0 {
+        i -= 1
+        if quotable(a.quotes[i].text) {
+            return a.quotes.get_view(i)
+        }
+    }
+    .None
+}
+
+/// Counts the thoughts and messages that began after t.
+pub fn Activity.since(a: Activity, t: Option<std.time.Timestamp>) -> i64 {
+    let n: i64 = 0
+    for q in a.quotes {
+        if before(t, q.at) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Whether a line of an agent's may stand as a quote: it starts a sentence
+/// and is not a JSON blob. A capital is Go's unicode.IsUpper, the
+/// category Lu, which the vendored regex's Unicode tables give.
+pub fn quotable(text: str) -> bool {
+    let s = looprail.gostd.trim_space(text)
+    if s == "" || s.starts_with("{\"") || s.starts_with("[") {
+        return false
+    }
+    let r = std.text.decode_char(s, 0).c
+    is_upper(r) || r == '`' || r == '*' || r == '"' || r == '\'' || r == 0x201C
+}
+
+/// Whether c is an upper case letter, Go's unicode.IsUpper: of the general
+/// category Lu, as the vendored regex's tables of Unicode 16.0.0 hold it.
+fn is_upper(c: u32) -> bool {
+    if c < 128 {
+        return c >= 'A' && c <= 'Z'
+    }
+    let ranges = regex.ucd.general_ranges("Lu")
+    let lo: u64 = 0
+    let hi = ranges.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        // Each range is half open: lo to hi, hi left out.
+        let r = ranges.get(mid)
+        if c.to_u64() < r.lo {
+            hi = mid
+        } else if c.to_u64() >= r.hi {
+            lo = mid + 1
+        } else {
+            return true
+        }
+    }
+    false
+}
+
+/// The live agent steps of the run, the longest running first.
+pub fn live_agents(snap: looprail.front.progress.Snapshot) -> Vec<looprail.front.progress.Leaf> {
+    let found: Vec<(i64, u64)> = []
+    for i in 0..snap.tree.leaves.len() {
+        let n = snap.tree.leaves[i].node
+        let k = snap.tree.nodes[n].d.kind
+        let st = snap.tree.nodes[n].st
+        if (k == looprail.spec.KIND_AGENT || k == looprail.spec.KIND_AGENT_GATE) && (st == looprail.front.progress.RUNNING || st == looprail.front.progress.ASKING) {
+            found.push((stamp_ns(snap.tree.started(snap.run, n)), i))
+        }
+    }
+    stable_by_first(mut found)
+    let out: Vec<looprail.front.progress.Leaf> = []
+    for (_, i) in found {
+        out.push(snap.tree.leaves[i].clone())
+    }
+    out
+}
+
+/// Sorts pairs by their first, keeping the order of equal ones: Go's
+/// slices.SortStableFunc.
+fn stable_by_first(mut v: Vec<(i64, u64)>) {
+    v.sort_by { (a: (i64, u64), b: (i64, u64)) -> std.Ordering =>
+        if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) }
+    }
+}
+
+/// The live agent step the page's agent card shows: the one the report
+/// names, else the longest running; None when none is live.
+pub fn agent_of(snap: looprail.front.progress.Snapshot, ref: str) -> Option<looprail.front.progress.Leaf> {
+    let live = live_agents(snap)
+    if live.is_empty() {
+        return .None
+    }
+    if ref != "" {
+        for l in live {
+            if within(snap.tree.nodes[l.node].key, ref) {
+                return .Some(l.clone())
+            }
+        }
+    }
+    .Some(live[0].clone())
+}
+
+/// One record of a run's log, by the fields the agent card reads: its seq,
+/// time, source, kind, block and text, and its raw JSON data, None for
+/// none. The kinds and the data are those of run/logs, which this package
+/// does not use. Go's SignOf takes each as a parameter.
+pub struct LogRecord {
+    /// Its seq.
+    pub seq: u64 = 0
+    /// When it was written, None for Go's zero time.
+    pub at: Option<std.time.Timestamp> = .None
+    /// Who wrote it: agent for the agent.
+    pub source: str = ""
+    /// Its kind.
+    pub kind: str = ""
+    /// Its block.
+    pub block: str = ""
+    /// Its text.
+    pub text: str = ""
+    /// Its data as JSON, None for none.
+    pub data: Option<str> = .None
+}
+
+/// The record r of a run's log as the agent card reads it, None for one it
+/// does not read: an agent's thought, message, tool call and its result,
+/// and a file it edited or read. A call's data names its tool, and a
+/// file's says whether it was edited.
+pub fn sign_of(r: LogRecord) -> Option<Sign> {
+    let source = r.source
+    let kind = r.kind
+    let text = r.text
+    let data = r.data
+    let seq = r.seq
+    let at = r.at
+    let block = r.block
+    if source != "agent" {
+        return .None
+    }
+    let s = Sign { seq, at, kind: kind.clone(), block: block.clone(), text: text.clone() }
+    if kind == SIGN_THOUGHT || kind == SIGN_MESSAGE || kind == SIGN_RESULT {
+        return .Some(s)
+    }
+    if kind == SIGN_CALL {
+        let m = struct_fields(data, ["name~str"]) ?? Map.new<str, str>()
+        let (name, _) = str_of_or_absent(member(m, "name"))
+        s.tool = name
+        if s.tool == "" {
+            let found = try text.find(" ")
+            s.tool = match found {
+                .Ok(i) => text[..i].clone(),
+                .Err(_) => text.clone(),
+            }
+        }
+        return .Some(s)
+    }
+    if kind == SIGN_FILE {
+        let m = struct_fields(data, ["edited~bool"]) ?? Map.new<str, str>()
+        let (edited, _) = bool_of_or_absent(member(m, "edited"))
+        s.edited = edited
+        s.path = looprail.gostd.trim_space(text)
+        return .Some(s)
+    }
+    .None
+}

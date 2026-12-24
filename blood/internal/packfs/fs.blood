@@ -1,0 +1,190 @@
+namespace looprail.packfs
+
+/// A file or a folder of an FS, as its entry in a folder and its stat.
+@derive(Eq)
+pub struct Info {
+    pub name: str
+    pub size: u64
+    pub dir: bool
+}
+
+pub fn Info.mode(i: Info) -> u32 {
+    if i.dir { 0x80000000 | 0o555 } else { 0o444 }
+}
+
+pub fn Info.file_type(i: Info) -> u32 {
+    i.mode() & 0x80000000
+}
+
+pub fn Info.mod_time(i: Info) -> std.time.Timestamp {
+    std.time.Timestamp { ns: 0 }
+}
+
+pub fn Info.sys(i: Info) -> Option<()> { .None }
+pub fn Info.info(i: Info) -> Info { i.clone() }
+pub fn Info.is_dir(i: Info) -> bool { i.dir }
+
+/// Files by path, and the entries of each folder that holds them.
+priv struct Tree {
+    files: Map<str, Vec<u8>>
+    dirs: Map<str, Vec<Info>>
+}
+
+/// The files of a base and of a pack together. A path both hold is the
+/// base's, and a folder lists what each holds in it. Every read holds the
+/// mutex that over returns, where Go's reads share a sync.OnceValues: Blood has
+/// no Once. The first read that needs the pack decodes it, and keeps its
+/// failure for every read after. A file the base holds never decodes it.
+pub struct FS {
+    priv base: Tree
+    priv tree: Tree
+    priv packed: Option<Vec<u8>>
+    priv error: str
+}
+
+/// Serves the files of base and of the pack data, which pack wrote. A pack
+/// that does not decode fails every read of a path the base does not hold.
+pub fn over(move base: Map<str, Vec<u8>>, move data: Vec<u8>) -> std.sync.Mutex<FS> {
+    let plain = index(move base)
+    if !plain.dirs.contains(".") { plain.dirs.insert(".", []) }
+    std.sync.Mutex.new(FS { base: plain, tree: index(Map.new()), packed: .Some(move data), error: "" })
+}
+
+/// Serves the files of the pack data alone.
+pub fn open(move data: Vec<u8>) -> std.sync.Mutex<FS> {
+    over(Map.new(), move data)
+}
+
+/// Lets the FS go.
+pub fn close(move fs: std.sync.Mutex<FS>) {
+    let _ = std.sync.Mutex.into_inner(move fs)
+}
+
+priv fn base_name(name: str) -> str { std.path.file_name(name) ?? "." }
+
+priv fn index(move files: Map<str, Vec<u8>>) -> Tree {
+    let fs = Tree { files: move files, dirs: Map.new() }
+    let names = fs.files.keys()
+    names.sort()
+    let seen: Set<str> = Set.new()
+    for name in names {
+        let child = name.clone()
+        let size = if fs.files.get_view(name) is .Some(data) { data.len() } else { 0u64 }
+        while child != "." && seen.insert(child.clone()) {
+            let p = std.path.parent(child) ?? ""
+            let parent = if p == "" { "." } else { p.clone() }
+            let entries = fs.dirs.remove(parent) ?? []
+            entries.push(Info { name: base_name(child), size, dir: child != name })
+            fs.dirs.insert(parent.clone(), entries)
+            child = parent
+            size = 0
+        }
+    }
+    fs
+}
+
+/// Decodes the pack, once.
+priv fn decode(mut fs: FS) {
+    let .Some(data) = std.mem.take(mut fs.packed) else { return }
+    let result = try unpack(data)
+    match result {
+        .Err(e) => fs.error = e.text,
+        .Ok(files) => fs.tree = index(move files),
+    }
+}
+
+/// The entries of the folder name in the base and in the pack, by name.
+priv fn entries(fs: FS, name: str) -> Vec<Info> {
+    let list = fs.base.dirs.lookup(name) ?? []
+    if fs.tree.dirs.get_view(name) is .Some(packed) {
+        for entry in packed.view_of() {
+            let found = for old in list {
+                if old.name == entry.name { break true }
+            } else { false }
+            if !found { list.push(entry.clone()) }
+        }
+    }
+    list.sort_by { a, b => a.name.cmp(b.name) }
+    list
+}
+
+/// What op of name fails with when neither holds it.
+priv fn missing(fs: FS, op: str, name: str) -> Failed {
+    let why = if fs.error == "" { "file does not exist" } else { fs.error.clone() }
+    Failed { text: "$op $name: $why" }
+}
+
+/// The bytes of name, as open_file finds it.
+pub fn read_file(fs: std.sync.Mutex<FS>, name: str) -> Vec<u8> fails { Failed } {
+    fs.with { mut f =>
+        if f.base.files.lookup(name) is .Some(b) { return b }
+        if f.base.dirs.contains(name) { fail Failed { text: "read $name: is a directory" } }
+        decode(mut f)
+        let .Some(b) = f.tree.files.lookup(name) else { fail missing(f, "read", name) }
+        b
+    }
+}
+
+/// Lists the folder name of the base and of the pack, by name.
+pub fn read_dir(fs: std.sync.Mutex<FS>, name: str) -> Vec<Info> fails { Failed } {
+    fs.with { mut f =>
+        decode(mut f)
+        if f.error != "" { fail missing(f, "readdir", name) }
+        if f.tree.dirs.contains(name) || f.base.dirs.contains(name) { return entries(f, name) }
+        if f.base.files.contains(name) { fail Failed { text: "read $name: not a directory" } }
+        fail missing(f, "open", name)
+    }
+}
+
+/// A file or a folder open_file opened, read from its start.
+pub struct File {
+    priv path: str
+    priv data: Vec<u8>
+    priv entries: Option<Vec<Info>>
+    priv at: u64
+}
+
+/// Opens name in the base, or else in the pack. A folder of both lists the
+/// entries of both.
+pub fn open_file(fs: std.sync.Mutex<FS>, name: str) -> File fails { Failed } {
+    if !valid(name) { fail Failed { text: "open $name: invalid argument" } }
+    fs.with { mut f =>
+        if f.base.files.lookup(name) is .Some(data) {
+            return File { path: name.clone(), data, entries: .None, at: 0 }
+        }
+        decode(mut f)
+        if !f.base.dirs.contains(name) {
+            if f.tree.files.lookup(name) is .Some(data) {
+                return File { path: name.clone(), data, entries: .None, at: 0 }
+            }
+            if !f.tree.dirs.contains(name) { fail missing(f, "open", name) }
+        }
+        File { path: name.clone(), data: [], entries: .Some(entries(f, name)), at: 0 }
+    }
+}
+
+pub fn File.stat(f: File) -> Info {
+    Info { name: base_name(f.path), dir: f.entries.is_some(), size: f.data.len() }
+}
+
+/// Reads into buf, and fails with "EOF" at the end.
+pub fn File.read(mut f: File, mut buf: [u8]) -> u64 fails { Failed } {
+    if f.entries.is_some() { fail Failed { text: "read ${f.path}: is a directory" } }
+    if f.at == f.data.len() { fail Failed { text: "EOF" } }
+    let n = std.num.min(buf.len(), f.data.len() - f.at)
+    for i in 0..n { buf[i] = f.data[f.at + i] }
+    f.at += n
+    n
+}
+
+/// The next n entries of a folder, or all that are left when n is not
+/// positive, as fs.ReadDirFile has it.
+pub fn File.read_dir(mut f: File, n: i64) -> Vec<Info> fails { Failed } {
+    let .Some(entries) = f.entries else { fail Failed { text: "readdir ${f.path}: not a directory" } }
+    let at = f.at
+    if n > 0 && at == entries.len() { fail Failed { text: "EOF" } }
+    f.at = if n <= 0 { entries.len() } else { std.num.min(entries.len(), at + n.to_u64()) }
+    entries.slice(at, f.at)
+}
+
+pub fn File.close(f: File) {}

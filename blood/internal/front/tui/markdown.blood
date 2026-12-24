@@ -1,0 +1,966 @@
+namespace looprail.front.tui
+
+// The terminal's Markdown, gap 4 of docs/contributing/blood-tui.md: Go's
+// markdown.go, which walks goldmark's tree, as a walk of looprail.mdx's
+// flat events. The detail pane draws a brief with it, the operator pane an
+// answer and a transcript, the dock a question and the failure box its
+// summary and reply.
+//
+// A pane keeps its lines in an `MdKept`, which calls `markdown(text,
+// width, md_marks(v))` only when the text, the width or the look changes,
+// and declares each line with `md_line_view`. The lines are wrapped to
+// width where `tui` wraps text, so a pane can count them, scroll them in a
+// `VList` and indent them, as Go's panes do with the string Go returns.
+//
+// - The walk keeps its containers on a stack of its own, never recursing,
+//   since a document can nest a quote or a list as deep as its length.
+// - Text from a run is untrusted. The source is cleaned of escape and
+//   control sequences before `md` reads it, and each piece of text again
+//   after, since a reference such as `&#27;` decodes to a control byte.
+// - Quotes and list items nested deeper than MAX_NEST, or so deep that
+//   less than MIN_COLS would be left to their text, open no container: a
+//   quote draws no bar, and an item no indent, its mark going before its
+//   text as a task's box does. So no input makes the lines grow with the
+//   square of its depth, or pushes its text past the pane. Go indents each
+//   level, at no limit.
+
+/// The quotes and list items nested inside one another that draw their
+/// bars and indents. Deeper ones draw their blocks flat.
+pub const MAX_NEST: u64 = 16
+
+/// The fewest cells a quote or a list item leaves to its text: one that
+/// would leave fewer draws its blocks flat.
+pub const MIN_COLS: i64 = 10
+
+/// What each line of drawn Markdown starts with, as Go's markdownMargin.
+priv const MARGIN: str = "  "
+
+/// How a piece of drawn Markdown is inked: by the part of the text it
+/// draws, which `md_style` turns into the theme's colours.
+@derive(Copy, std.Eq, std.Show)
+pub enum MdInk {
+    /// No ink of its own: the space between words, a table's column
+    /// separator, an indent, a list's mark, raw HTML.
+    Plain
+    /// Running text, in the theme's text ink.
+    Text
+    /// A heading, bold in the accent ink.
+    Heading
+    /// Emphasis, in italics.
+    Emph
+    /// Strong emphasis, in bold.
+    Strong
+    /// Struck-through text.
+    Strike
+    /// A code span, in the warning ink.
+    Code
+    /// A line of a code block, faint.
+    Block
+    /// The text of a link, bold in the accent ink.
+    LinkText
+    /// A link's address, faint and underlined.
+    Link
+    /// A thematic break, a table's header rule and a quote's bar, in the
+    /// border's colour.
+    Rule
+}
+
+/// One piece of a line of drawn Markdown: its text and its ink. The text
+/// holds no control character and no escape.
+@derive(Eq, Show)
+pub struct MdSpan {
+    /// The text, cleaned.
+    pub text: str
+    /// How it is inked.
+    pub ink: MdInk
+}
+
+/// One line of drawn Markdown, its spans in order. A line with no span is
+/// a blank line.
+@derive(Eq, Show)
+pub struct MdLine {
+    /// The pieces of the line, left to right.
+    pub spans: Vec<MdSpan>
+}
+
+/// The text of the line, as a screen with no colour shows it.
+pub fn MdLine.text(l: MdLine) -> str {
+    let out: str = ""
+    for s in l.spans { out.push(s.text) }
+    out
+}
+
+/// The lines as text, joined by line feeds, as Go's Markdown returns them
+/// with their escapes stripped.
+pub fn md_text(lines: [MdLine]) -> str {
+    let out: str = ""
+    let first = true
+    for l in lines {
+        if !first { out.push("\n") }
+        out.push(l.text())
+        first = false
+    }
+    out
+}
+
+/// Whether the frame draws Markdown with its marks: on a terminal with no
+/// colour, as Go draws it in its plain look under NO_COLOR, emphasis keeps
+/// its `*`, a heading its `#` and code its backticks.
+pub fn md_marks<Msg>(v: tui.View<Msg>) -> bool {
+    v.color_depth() == terminal.ColorDepth.Mono
+}
+
+/// The style of an ink under the theme the frame draws in, as Go's lookOf
+/// colours each part.
+pub fn md_style(th: tui.Theme, ink: MdInk) -> tui.Style {
+    match ink {
+        .Plain => tui.Style {},
+        .Text => tui.Style { foreground: th.text.foreground, attributes: th.text.attributes },
+        .Heading => tui.Style { foreground: th.accent.foreground, attributes: th.accent.attributes, bold: true },
+        .Emph => tui.Style { foreground: th.text.foreground, attributes: th.text.attributes, italic: true },
+        .Strong => tui.Style { foreground: th.text.foreground, attributes: th.text.attributes, bold: true },
+        .Strike => tui.Style { foreground: th.text.foreground, attributes: th.text.attributes, strike: true },
+        .Code => tui.Style { foreground: th.warn.foreground, attributes: th.warn.attributes },
+        .Block => tui.Style { foreground: th.faint.foreground, attributes: th.faint.attributes },
+        .LinkText => tui.Style { foreground: th.accent.foreground, attributes: th.accent.attributes, bold: true },
+        .Link => tui.Style { foreground: th.faint.foreground, attributes: th.faint.attributes, underline: true },
+        .Rule => tui.Style { foreground: th.border },
+    }
+}
+
+/// Declares one line of drawn Markdown into v, as one rich text leaf of its
+/// spans. A blank line takes its row.
+pub fn md_line_view<Msg>(mut v: tui.View<Msg>, line: MdLine) {
+    if line.spans.is_empty() {
+        v.text(" ")
+        return
+    }
+    let th = v.theme()
+    v.rich() { mut v =>
+        for s in line.spans { v.span(s.text, md_style(th, s.ink)) }
+    }
+}
+
+/// The lines a pane keeps of its Markdown, drawn again only when the
+/// text, the width or the look changes. Go keeps 128 drawings for the whole
+/// process; Blood keeps no mutable global, so each pane keeps its own.
+/// Drawing 200 KB takes some 50 ms, which no pane should spend each frame.
+pub struct MdKept {
+    /// The text drawn.
+    pub text: str
+    /// The width it was drawn for.
+    pub width: u64
+    /// Whether it was drawn with its marks.
+    pub marks: bool
+    /// Whether anything was drawn yet.
+    pub drawn: bool
+    /// The lines drawn.
+    pub lines: Vec<MdLine>
+}
+
+/// Nothing kept yet.
+pub fn md_kept() -> MdKept {
+    MdKept { text: "", width: 0, marks: false, drawn: false, lines: [] }
+}
+
+/// Draws the text into k unless k holds it drawn so already, and says
+/// whether it drew, so a pane knows when to measure its lines again.
+pub fn MdKept.keep(mut k: MdKept, text: str, width: u64, marks: bool) -> bool {
+    if k.drawn && k.width == width && k.marks == marks && k.text == text { return false }
+    k.lines = markdown(text, width, marks)
+    k.text = text.clone()
+    k.width = width
+    k.marks = marks
+    k.drawn = true
+    true
+}
+
+/// Declares the Markdown text into v, drawn width wide in the look the
+/// frame's colours call for: one row for each line. It draws the text
+/// anew each time: a pane that redraws often keeps an `MdKept`.
+pub fn markdown_view<Msg>(mut v: tui.View<Msg>, text: str, width: u64) {
+    let lines = markdown(text, width, md_marks(v))
+    for l in lines { md_line_view(mut v, l) }
+}
+
+/// How the walk draws each part, as Go's markdownLook: with the marks of
+/// emphasis for a screen with no colour, or without.
+priv struct Look {
+    marks: bool
+    quote: str
+    bullet: str
+    ticked: str
+    unticked: str
+    line: str
+    sep: str
+    sep_len: i64
+}
+
+priv fn look_of(marks: bool) -> Look {
+    if marks {
+        return Look { marks, quote: "| ", bullet: "• ", ticked: "[x] ", unticked: "[ ] ", line: "-", sep: " | ", sep_len: 3 }
+    }
+    // Go counts its separator's bytes, five, where it draws three cells,
+    // so its tables fall back to rows a little early: kept, as the screen
+    // shows it.
+    Look { marks, quote: "│ ", bullet: "• ", ticked: "[✓] ", unticked: "[ ] ", line: "─", sep: " │ ", sep_len: 5 }
+}
+
+/// What a unit of text is: a lone space, which a line drops at its end, a
+/// line end, which no line draws, or text.
+@derive(Copy, std.Eq)
+priv enum Class { Text, Space, Newline }
+
+/// One grapheme cluster of text to wrap: where it is in the text of its
+/// `Units`, the cells it takes, its ink and its class.
+@derive(Copy)
+priv struct Unit {
+    at: u64
+    end: u64
+    width: i64
+    ink: MdInk
+    class: Class
+}
+
+/// Text cut into the units that wrap it.
+priv struct Units {
+    text: str
+    list: Vec<Unit>
+}
+
+priv fn units() -> Units {
+    Units { text: "", list: [] }
+}
+
+/// Appends s, its grapheme clusters each a unit in ink. It never cuts a
+/// cluster, so no slice falls inside a character.
+priv fn Units.push_clusters(mut u: Units, s: str, ink: MdInk) {
+    let at: u64 = 0
+    while at < s.len() {
+        let c = std.text.cluster_at(s, at)
+        let end = if c.end > at { c.end } else { s.floor_char_boundary(at + 1) }
+        let class: Class = if s.byte(at) == ' ' && end == at + 1 { .Space } else { .Text }
+        let base = u.text.len()
+        u.text.push(s[at..end])
+        u.list.push(Unit { at: base, end: base + end - at, width: c.width.to_i64(), ink, class })
+        at = end
+    }
+}
+
+/// Appends one space, a unit of its own.
+priv fn Units.push_space(mut u: Units) {
+    let base = u.text.len()
+    u.text.push(" ")
+    u.list.push(Unit { at: base, end: base + 1, width: 1, ink: .Plain, class: .Space })
+}
+
+/// Appends a line end, a line feed in the text that no line draws.
+priv fn Units.push_newline(mut u: Units) {
+    let base = u.text.len()
+    u.text.push("\n")
+    u.list.push(Unit { at: base, end: base + 1, width: 0, ink: .Plain, class: .Newline })
+}
+
+/// Appends the units of b.
+priv fn Units.append(mut u: Units, b: Units) {
+    let base = u.text.len()
+    u.text.push(b.text)
+    for x in b.list {
+        u.list.push(Unit { at: x.at + base, end: x.end + base, width: x.width, ink: x.ink, class: x.class })
+    }
+}
+
+/// The cells the units take.
+priv fn Units.width(u: Units) -> i64 {
+    let n: i64 = 0
+    for x in u.list { n += x.width }
+    n
+}
+
+/// The line of the units, its neighbouring units of one ink merged into
+/// one span, with trailing spaces dropped when trim says so.
+priv fn line_of(u: Units, line: [Unit], trim: bool) -> MdLine {
+    let n = line.len()
+    if trim {
+        while n > 0 && line[n - 1].class == Class.Space { n -= 1 }
+    }
+    let spans: Vec<MdSpan> = []
+    for i in 0..n {
+        let x = line[i]
+        if x.class == Class.Newline { continue }
+        let last = spans.len()
+        if last > 0 && spans[last - 1].ink == x.ink {
+            spans[last - 1].text.push(u.text[x.at..x.end])
+        } else {
+            spans.push(MdSpan { text: u.text[x.at..x.end].clone(), ink: x.ink })
+        }
+    }
+    MdLine { spans }
+}
+
+/// The units broken into lines of at most limit cells, and at each line
+/// end, where `ui.tokens.next_wrapped_line` breaks their text: at spaces,
+/// which it drops, and inside a word wider than the line after the last
+/// cluster that fits. A unit goes to the line its first byte is on, so a
+/// unit is never parted, and a cluster wider than the line takes one alone.
+priv fn wrap_units(u: Units, limit: i64) -> Vec<Vec<Unit>> {
+    let lines: Vec<Vec<Unit>> = []
+    let cols = std.num.max(limit, 1i64).to_u64()
+    let n = u.list.len()
+    let k: u64 = 0
+    let at: u64 = 0
+    while at <= u.text.len() {
+        let l = ui.tokens.next_wrapped_line(u.text, cols, mut at)
+        while k < n && u.list[k].at < l.start { k += 1 }
+        let line: Vec<Unit> = []
+        while k < n && u.list[k].at < l.end {
+            line.push(u.list[k])
+            k += 1
+        }
+        lines.push(line)
+    }
+    lines
+}
+
+/// The units broken into lines of at most limit cells at any cluster, as
+/// Go's x/ansi Hardwrap breaks a line of code, its spaces kept. It is ours:
+/// `ui.tokens` breaks only at spaces, which would part a line of code
+/// where it does not end.
+priv fn hardwrap_units(u: Units, limit: i64) -> Vec<Vec<Unit>> {
+    let lines: Vec<Vec<Unit>> = []
+    let buf: Vec<Unit> = []
+    let cur: i64 = 0
+    for x in u.list {
+        if limit >= 1 && cur + x.width > limit {
+            lines.push(std.mem.take(mut buf))
+            cur = 0
+        }
+        buf.push(x)
+        cur += x.width
+    }
+    lines.push(buf)
+    lines
+}
+
+/// A piece of a block's inline text and its ink; a break ends a line.
+priv struct Span {
+    text: str
+    ink: MdInk
+    brk: bool
+}
+
+/// The spans drawn as one line of units: each word in its ink and one plain
+/// space between words, so wrapping never carries an ink into the margin.
+/// A run of spaces is one space, and none starts or ends a line.
+priv fn join(spans: [Span]) -> Units {
+    let u = units()
+    let space = false
+    let line_start = true
+    for s in spans {
+        if s.brk {
+            u.push_newline()
+            space = false
+            line_start = true
+            continue
+        }
+        let t = s.text
+        let at: u64 = 0
+        while at < t.len() {
+            let d = std.text.decode_char(t, at)
+            if std.text.is_whitespace(d.c) {
+                space = true
+                at += d.len
+                continue
+            }
+            let end = at + d.len
+            while end < t.len() {
+                let e = std.text.decode_char(t, end)
+                if std.text.is_whitespace(e.c) { break }
+                end += e.len
+            }
+            if space && !line_start { u.push_space() }
+            u.push_clusters(t[at..end], s.ink)
+            space = false
+            line_start = false
+            at = end
+        }
+    }
+    u
+}
+
+/// Whether the spans from start, joined as `join` joins them, read dest.
+/// It stops once the text outgrows dest, so a deep nest of links costs no
+/// more than its length.
+priv fn joined_is(spans: [Span], start: u64, dest: str) -> bool {
+    let out: str = ""
+    let space = false
+    let line_start = true
+    for i in start..spans.len() {
+        let s = spans[i]
+        if s.brk {
+            out.push("\n")
+            space = false
+            line_start = true
+            continue
+        }
+        let t = s.text
+        let at: u64 = 0
+        while at < t.len() {
+            let d = std.text.decode_char(t, at)
+            if std.text.is_whitespace(d.c) {
+                space = true
+            } else {
+                if space && !line_start { out.push(" ") }
+                out.push(t[at..at + d.len])
+                space = false
+                line_start = false
+                if out.len() > dest.len() { return false }
+            }
+            at += d.len
+        }
+    }
+    out == dest
+}
+
+/// The lines of the spans wrapped width wide, trailing spaces dropped.
+priv fn wrapped(spans: [Span], width: i64) -> Vec<MdLine> {
+    let u = join(spans)
+    let out: Vec<MdLine> = []
+    for l in wrap_units(u, width) { out.push(line_of(u, l, true)) }
+    out
+}
+
+/// A link or an image open in the inline text: where its spans start and
+/// where it leads.
+priv struct LinkOpen {
+    start: u64
+    dest: str
+}
+
+/// The inline text of the block being drawn: its spans, the inks of the
+/// emphasis and links open, innermost last, and the links open.
+priv struct Inline {
+    spans: Vec<Span>
+    inks: Vec<MdInk>
+    links: Vec<LinkOpen>
+}
+
+priv fn inline_new() -> Inline {
+    Inline { spans: [], inks: [MdInk.Text], links: [] }
+}
+
+priv fn Inline.ink(i: Inline) -> MdInk {
+    let n = i.inks.len()
+    if n == 0 { MdInk.Text } else { i.inks[n - 1] }
+}
+
+priv fn Inline.push(mut i: Inline, text: str, ink: MdInk) {
+    i.spans.push(Span { text: clean(text), ink, brk: false })
+}
+
+/// The kind of a container the walk has open.
+@derive(Copy, std.Eq)
+priv enum Kind { Doc, Quote, List, Item, Table }
+
+/// A container the walk has open: the width its blocks draw in and the
+/// lines they drew. A list counts its items, an item holds its mark, and a
+/// table its rows of cells.
+priv struct Frame {
+    kind: Kind
+    width: i64
+    lines: Vec<MdLine>
+    tight: bool
+    ordered: bool
+    number: u64
+    mark: str
+    rows: Vec<Vec<Units>>
+}
+
+priv fn frame(kind: Kind, width: i64) -> Frame {
+    Frame { kind, width, lines: [], tight: false, ordered: false, number: 0, mark: "", rows: [] }
+}
+
+/// The lines with first before the first and rest before the others, each
+/// a span of ink; a blank line keeps no trailing space.
+priv fn prefixed(move lines: Vec<MdLine>, first: str, rest: str, ink: MdInk) -> Vec<MdLine> {
+    let out: Vec<MdLine> = []
+    let i: u64 = 0
+    for l in move lines {
+        let p = if i == 0 { first } else { rest }
+        i += 1
+        if l.spans.is_empty() {
+            let t = looprail.gostd.trim_right(p, " ")
+            if t.is_empty() { out.push(l) } else { out.push(MdLine { spans: [MdSpan { text: t, ink }] }) }
+            continue
+        }
+        if p.is_empty() {
+            out.push(l)
+            continue
+        }
+        out.push(prepend(move l, p, ink))
+    }
+    out
+}
+
+/// The line with p, in ink, before it.
+priv fn prepend(move l: MdLine, p: str, ink: MdInk) -> MdLine {
+    let spans: Vec<MdSpan> = []
+    if l.spans[0].ink == ink {
+        let t = p.clone()
+        t.push(l.spans[0].text)
+        spans.push(MdSpan { text: t, ink })
+        for i in 1..l.spans.len() { spans.push(l.spans[i].clone()) }
+    } else {
+        spans.push(MdSpan { text: p.clone(), ink })
+        for s in move l.spans { spans.push(s) }
+    }
+    MdLine { spans }
+}
+
+/// The quote's prefix: a bar in the border's colour and a plain space. A
+/// whole prefix is one span, so the levels of a nest merge.
+priv fn quote_lines(move lines: Vec<MdLine>, look: Look) -> Vec<MdLine> {
+    if look.marks { return prefixed(move lines, look.quote, look.quote, .Plain) }
+    // The bar is the border's colour; the space after it shows none.
+    prefixed(move lines, look.quote, look.quote, .Rule)
+}
+
+/// The lines of a code block, each cut to width less the margin and drawn
+/// faint after it, tabs as four spaces.
+priv fn code_lines(text: str, width: i64) -> Vec<MdLine> {
+    let out: Vec<MdLine> = []
+    let parts = text.split("\n")
+    let n = parts.len()
+    // The text ends each line with a line feed, so the last part is empty.
+    if n > 0 && parts[n - 1].is_empty() { n -= 1 }
+    for k in 0..n {
+        let l = clean(looprail.gostd.trim_right(parts[k], "\r\n").replace("\t", "    "))
+        let u = units()
+        u.push_clusters(l, .Block)
+        for part in hardwrap_units(u, width - MARGIN.len().to_i64()) {
+            let line = line_of(u, part, false)
+            out.push(prepend_or_margin(move line))
+        }
+    }
+    out
+}
+
+/// The line after the margin, or the margin alone when it is blank.
+priv fn prepend_or_margin(move l: MdLine) -> MdLine {
+    if l.spans.is_empty() { return MdLine { spans: [MdSpan { text: MARGIN, ink: .Plain }] } }
+    prepend(move l, MARGIN, .Plain)
+}
+
+/// The lines of a block of raw HTML, as they are written, with no ink and
+/// tabs as four spaces, each cut to width at any cluster as a code line is.
+/// Go draws each line whole, so the pane hid the end of a long one.
+priv fn raw_lines(text: str, width: i64) -> Vec<MdLine> {
+    let out: Vec<MdLine> = []
+    let parts = text.split("\n")
+    let n = parts.len()
+    if n > 0 && parts[n - 1].is_empty() { n -= 1 }
+    for k in 0..n {
+        let l = clean(looprail.gostd.trim_right(parts[k], "\r\n").replace("\t", "    "))
+        let u = units()
+        u.push_clusters(l, .Plain)
+        for part in hardwrap_units(u, width) { out.push(line_of(u, part, false)) }
+    }
+    out
+}
+
+/// The text n times over, none for n of 0 or less.
+priv fn repeat(s: str, n: i64) -> str {
+    std.text.repeat(s, std.num.max(n, 0i64).to_u64())
+}
+
+/// A table's cells in columns when they fit width, its header ruled, else
+/// each row as its cells wrapped to width.
+priv fn table_lines(rows: Vec<Vec<Units>>, width: i64, look: Look) -> Vec<MdLine> {
+    let widths: Vec<i64> = []
+    for cells in rows {
+        for i in 0..cells.len() {
+            if i == widths.len() { widths.push(0) }
+            widths[i] = std.num.max(widths[i], cells[i].width())
+        }
+    }
+    let total = look.sep_len * std.num.max(widths.len().to_i64() - 1, 0i64)
+    for w in widths { total += w }
+    let sep = units()
+    sep.push_space()
+    sep.push_clusters(look.sep.trim(), .Plain)
+    sep.push_space()
+    let out: Vec<MdLine> = []
+    let r: u64 = 0
+    for cells in rows {
+        let row = units()
+        for i in 0..cells.len() {
+            if i > 0 { row.append(sep) }
+            row.append(cells[i])
+            if total <= width {
+                for _ in 0..(widths[i] - cells[i].width()) { row.push_space() }
+            }
+        }
+        if total > width {
+            for l in wrap_units(row, width) { out.push(line_of(row, l, false)) }
+        } else {
+            out.push(line_of(row, row.list, true))
+            if r == 0 { out.push(MdLine { spans: [MdSpan { text: repeat(look.line, total), ink: .Rule }] }) }
+        }
+        r += 1
+    }
+    out
+}
+
+/// Appends a block's lines to the container f: after a blank line, but in
+/// a tight list's item, whose blocks follow one another. A list takes
+/// blocks only from its items drawn flat.
+priv fn emit(mut f: Frame, move block: Vec<MdLine>) {
+    if f.kind == Kind.Item && f.tight {
+        for l in move block { f.lines.push(l) }
+        return
+    }
+    if block.is_empty() { return }
+    if !f.lines.is_empty() { f.lines.push(MdLine { spans: [] }) }
+    for l in move block { f.lines.push(l) }
+}
+
+/// The source with the escape and control sequences of a terminal taken
+/// out whole, its line ends and tabs kept for `md` to read. A carriage
+/// return ends a line, as CommonMark reads it, so no line runs into the
+/// next where `push_sanitized` would drop it.
+priv fn clean_source(s: str) -> str {
+    if !terminal.has_term_hazard(s) { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let first = true
+    for part in s.replace("\r\n", "\n").replace("\r", "\n").split("\t") {
+        if !first { out.push_byte('\t') }
+        first = false
+        terminal.push_sanitized(mut out, part, true)
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// A quote, a list or a list item the walk draws flat, with no container
+/// of its own: a list holds whether it is ordered and its next number, and
+/// a list and its items whether they are tight.
+@derive(Copy)
+priv struct Flat {
+    kind: Kind
+    ordered: bool
+    number: u64
+    tight: bool
+}
+
+/// The containers open, the innermost last, the inline text of the block
+/// being drawn, the quotes, lists and items open flat inside the innermost
+/// container, innermost last, and the marks of flat items whose text has
+/// not started.
+priv struct Walk {
+    stack: Vec<Frame>
+    inl: Inline
+    heading: u64
+    task: md.TaskState
+    nest: u64
+    look: Look
+    flats: Vec<Flat>
+    marks: str
+}
+
+/// The width the next block of the innermost container draws in.
+priv fn Walk.width(w: Walk) -> i64 {
+    std.num.max(w.stack[w.stack.len() - 1].width, 1i64)
+}
+
+/// Appends a block's lines to the innermost container, with no blank line
+/// before them in a tight list drawn flat.
+priv fn Walk.emit(mut w: Walk, move block: Vec<MdLine>) {
+    let top = w.stack.len() - 1
+    let n = w.flats.len()
+    if n > 0 && w.flats[n - 1].tight {
+        for l in move block { w.stack[top].lines.push(l) }
+        return
+    }
+    emit(mut w.stack[top], move block)
+}
+
+/// Closes the innermost container and draws it into the one around it.
+priv fn Walk.close(mut w: Walk) {
+    if w.stack.len() < 2 { return }
+    let f = w.stack.pop() ?? frame(.Doc, 1)
+    match f.kind {
+        .Quote => {
+            if w.nest > 0 { w.nest -= 1 }
+            w.emit(quote_lines(std.mem.take(mut f.lines), w.look))
+        },
+        .List => w.emit(std.mem.take(mut f.lines)),
+        .Item => {
+            if w.nest > 0 { w.nest -= 1 }
+            let body = std.mem.take(mut f.lines)
+            if body.is_empty() { body.push(MdLine { spans: [] }) }
+            let pad = repeat(" ", looprail.front.ui.width(f.mark))
+            let lines = prefixed(move body, f.mark, pad, .Plain)
+            let top = w.stack.len() - 1
+            if w.stack[top].kind == Kind.List {
+                if !w.stack[top].tight && !w.stack[top].lines.is_empty() { w.stack[top].lines.push(MdLine { spans: [] }) }
+                for l in move lines { w.stack[top].lines.push(l) }
+            } else {
+                w.emit(lines)
+            }
+        },
+        .Table => {
+            let width = std.num.max(f.width, 1i64)
+            w.emit(table_lines(std.mem.take(mut f.rows), width, w.look))
+        },
+        .Doc => w.emit(std.mem.take(mut f.lines)),
+    }
+}
+
+/// Whether a quote or a list item opening now, indent cells deep, draws
+/// flat: inside a flat one, past MAX_NEST, or with less than MIN_COLS left.
+priv fn Walk.goes_flat(w: Walk, indent: i64) -> bool {
+    !w.flats.is_empty() || w.nest >= MAX_NEST || w.width() - indent < MIN_COLS
+}
+
+/// Opens a quote or a list item as a container, indent cells narrower.
+priv fn Walk.open_nested(mut w: Walk, move f: Frame, indent: i64) {
+    f.width = f.width - indent
+    w.nest += 1
+    w.stack.push(f)
+}
+
+/// Closes a quote, a list or an item: the flat one open, else the
+/// innermost container. A flat item whose mark no text took draws it alone.
+priv fn Walk.close_nested(mut w: Walk) {
+    if w.flats.is_empty() {
+        w.close()
+        return
+    }
+    let f = w.flats.pop() ?? Flat { kind: .Doc, ordered: false, number: 0, tight: false }
+    if f.kind == Kind.Item { w.flush_marks() }
+}
+
+/// Draws the marks of flat items no text took as a line of their own, as
+/// before a block that is not text.
+priv fn Walk.flush_marks(mut w: Walk) {
+    if w.marks.is_empty() { return }
+    let t = looprail.gostd.trim_right(w.marks, " ")
+    w.marks = ""
+    w.emit([MdLine { spans: [MdSpan { text: t, ink: .Plain }] }])
+}
+
+/// Starts the inline text of a block, the task box first when the block is
+/// the first of a task's item.
+priv fn Walk.start_inline(mut w: Walk, heading: u64) {
+    w.inl = inline_new()
+    w.heading = heading
+    if !w.marks.is_empty() {
+        w.inl.spans.push(Span { text: std.mem.take(mut w.marks), ink: .Plain, brk: false })
+    }
+    match w.task {
+        .Checked => w.inl.push(w.look.ticked, .Text),
+        .Unchecked => w.inl.push(w.look.unticked, .Text),
+        .None => (),
+    }
+    w.task = .None
+}
+
+/// Opens emphasis, strong emphasis or strikethrough, with its mark when
+/// the look keeps marks.
+priv fn Walk.open_tag(mut w: Walk, tag: md.Tag) {
+    let (mark, ink) = tag_look(tag)
+    if w.look.marks { w.inl.push(mark, ink) }
+    w.inl.inks.push(ink)
+}
+
+priv fn Walk.close_tag(mut w: Walk, tag: md.Tag) {
+    let (mark, ink) = tag_look(tag)
+    let _ = w.inl.inks.pop() ?? MdInk.Text
+    if w.look.marks { w.inl.push(mark, ink) }
+}
+
+/// The mark and ink of an inline tag.
+priv fn tag_look(tag: md.Tag) -> (str, MdInk) {
+    match tag {
+        .Em => ("*", MdInk.Emph),
+        .Strong => ("**", MdInk.Strong),
+        .Del => ("~~", MdInk.Strike),
+    }
+}
+
+/// Closes a link or an image: its address after its text, faint, unless
+/// it has none or the text reads the same.
+priv fn Walk.close_link(mut w: Walk) {
+    let _ = w.inl.inks.pop() ?? MdInk.Text
+    let open = w.inl.links.pop() ?? LinkOpen { start: w.inl.spans.len(), dest: "" }
+    if open.dest.is_empty() { return }
+    // Go compares its text drawn with escapes, which in colour never reads
+    // an address: only the plain look leaves a repeated address out.
+    if w.look.marks && joined_is(w.inl.spans, open.start, open.dest) { return }
+    w.inl.spans.push(Span { text: " ", ink: .Plain, brk: false })
+    w.inl.push(open.dest, .Link)
+}
+
+/// Ends the inline text of a paragraph or a heading and draws it.
+priv fn Walk.end_block(mut w: Walk) {
+    let width = w.width()
+    if w.heading > 0 {
+        let spans: Vec<Span> = []
+        if w.look.marks { spans.push(Span { text: "${repeat("#", w.heading.to_i64())} ", ink: .Heading, brk: false }) }
+        for s in w.inl.spans { spans.push(Span { text: s.text.clone(), ink: .Heading, brk: s.brk }) }
+        w.emit(wrapped(spans, width))
+    } else {
+        w.emit(wrapped(w.inl.spans, width))
+    }
+    w.inl = inline_new()
+    w.heading = 0
+}
+
+/// One event of the document.
+priv fn Walk.event(mut w: Walk, e: looprail.mdx.Ev) {
+    match e {
+        .Quote => {
+            w.task = .None
+            let indent = looprail.front.ui.width(w.look.quote)
+            if w.goes_flat(indent) {
+                w.flats.push(Flat { kind: .Quote, ordered: false, number: 0, tight: false })
+            } else {
+                w.open_nested(frame(.Quote, w.width()), indent)
+            }
+        },
+        .EndQuote => w.close_nested(),
+        .List { ordered, start, tight } => {
+            w.task = .None
+            if !w.flats.is_empty() {
+                w.flats.push(Flat { kind: .List, ordered, number: start, tight })
+            } else {
+                let f = frame(.List, w.width())
+                f.ordered = ordered
+                f.number = start
+                f.tight = tight
+                w.stack.push(f)
+            }
+        },
+        .EndList => w.close_nested(),
+        .Item { task, .. } => {
+            let mark = w.look.bullet.clone()
+            let n = w.flats.len()
+            let tight = false
+            if n > 0 {
+                tight = w.flats[n - 1].tight
+                if w.flats[n - 1].ordered {
+                    mark = "${w.flats[n - 1].number}. "
+                    w.flats[n - 1].number += 1
+                }
+            } else {
+                let top = w.stack.len() - 1
+                tight = w.stack[top].tight
+                if w.stack[top].ordered {
+                    mark = "${w.stack[top].number}. "
+                    w.stack[top].number += 1
+                }
+            }
+            let indent = looprail.front.ui.width(mark)
+            if w.goes_flat(indent) {
+                w.flats.push(Flat { kind: .Item, ordered: false, number: 0, tight })
+                w.marks.push(mark)
+            } else {
+                let f = frame(.Item, w.width())
+                f.tight = tight
+                f.mark = mark
+                w.open_nested(f, indent)
+            }
+            w.task = task
+        },
+        .EndItem => w.close_nested(),
+        .Heading { level, .. } => w.start_inline(level),
+        .EndHeading => w.end_block(),
+        .Para { .. } => w.start_inline(0),
+        .EndPara => w.end_block(),
+        .Rule => {
+            w.task = .None
+            w.flush_marks()
+            let n = std.num.min(w.width(), 8i64)
+            w.emit([MdLine { spans: [MdSpan { text: repeat(w.look.line, n), ink: .Rule }] }])
+        },
+        .Code { text, .. } => {
+            w.task = .None
+            w.flush_marks()
+            w.emit(code_lines(text, w.width()))
+        },
+        .HtmlBlock { text } => {
+            w.task = .None
+            w.flush_marks()
+            w.emit(raw_lines(text, w.width()))
+        },
+        .Table => {
+            w.task = .None
+            w.flush_marks()
+            w.stack.push(frame(.Table, w.width()))
+        },
+        .EndTable => w.close(),
+        .Row { .. } => {
+            let top = w.stack.len() - 1
+            w.stack[top].rows.push([])
+        },
+        .EndRow => (),
+        .Cell { .. } => w.start_inline(0),
+        .EndCell => {
+            let cell = join(w.inl.spans)
+            w.inl = inline_new()
+            let top = w.stack.len() - 1
+            let r = w.stack[top].rows.len()
+            if r > 0 { w.stack[top].rows[r - 1].push(cell) }
+        },
+        .Text { text } => w.inl.push(text, w.inl.ink()),
+        .CodeSpan { text } => {
+            if w.look.marks { w.inl.push("`", .Code) }
+            w.inl.push(text, .Code)
+            if w.look.marks { w.inl.push("`", .Code) }
+        },
+        .RawHtml { text } => w.inl.push(text, w.inl.ink()),
+        .Autolink { kind, text } => {
+            let shown = if kind is .Www { "http://$text" } else { text.clone() }
+            w.inl.push(shown, .Link)
+        },
+        .Open { tag } => w.open_tag(tag),
+        .Close { tag } => w.close_tag(tag),
+        .Link { dest, .. } => {
+            w.inl.links.push(LinkOpen { start: w.inl.spans.len(), dest: dest.clone() })
+            w.inl.inks.push(.LinkText)
+        },
+        .EndLink => w.close_link(),
+        .Image { dest, .. } => {
+            let ink = w.inl.ink()
+            w.inl.links.push(LinkOpen { start: w.inl.spans.len(), dest: dest.clone() })
+            w.inl.push("Image: ", ink)
+            w.inl.inks.push(ink)
+        },
+        .EndImage => w.close_link(),
+        .Break { hard } => {
+            if hard {
+                w.inl.spans.push(Span { text: "", ink: .Plain, brk: true })
+            } else {
+                w.inl.spans.push(Span { text: " ", ink: .Plain, brk: false })
+            }
+        },
+    }
+}
+
+/// The Markdown text, as a brief or an operator's answer holds it, drawn
+/// for a pane width cells wide, at least 20, as Go's Markdown draws it:
+/// its paragraphs wrapped, its emphasis, headings, lists, quotes and tables
+/// drawn, and its code blocks as they are, each line but a blank one after
+/// a margin of two spaces. With marks, emphasis keeps its marks, for a
+/// screen with no colour.
+pub fn markdown(text: str, width: u64, marks: bool) -> Vec<MdLine> {
+    let w = std.num.max(width.to_i64(), 20i64)
+    let walk = Walk { stack: [frame(.Doc, w - MARGIN.len().to_i64())], inl: inline_new(), heading: 0, task: .None, nest: 0, look: look_of(marks), flats: [], marks: "" }
+    for e in looprail.mdx.events(clean_source(text)) { walk.event(e) }
+    while walk.stack.len() > 1 { walk.close() }
+    let lines = std.mem.take(mut walk.stack[0].lines)
+    let out: Vec<MdLine> = []
+    for l in move lines {
+        if l.spans.is_empty() { out.push(l) } else { out.push(prepend(move l, MARGIN, .Plain)) }
+    }
+    out
+}

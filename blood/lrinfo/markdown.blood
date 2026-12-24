@@ -1,0 +1,52 @@
+namespace looprail.lrinfo
+
+// Go's markdown.go renders with goldmark through renderers of its own. Blood
+// has one Markdown layer, looprail.mdx over the vendored md, which renders
+// the way Go's MD does, so this file names it: the owner's rule is to take
+// Blood's own libraries and keep no second renderer. Go's Nav, Block and File
+// are looprail.mdx.Nav, Block and File, and Go's two results of HTML and
+// Sections are mdx.Page and mdx.Sections.
+
+/// MD with no option set, Go's MD{}: CommonMark and the GitHub tables,
+/// strikethrough, task lists and bare links. Headings get the ids slug
+/// makes, links are kept only when they work on a shared page, and the raw
+/// HTML the guides use (anchors, slots and SVG pictures) is drawn. Any other
+/// raw HTML is dropped, or shown as text when it sits inside a line.
+///
+/// Set its fields as Go's: prefix, demote, files, slots, pictures, breaks,
+/// new_tab, show_html and relative. html, sections and inline render; Go's
+/// Rewrite and Link are the closures of html_with, sections_with and
+/// inline_with. A link is drawn only to a web or mail link, a fragment, or a
+/// path that names no host in a browser, whatever a link closure returns.
+pub fn md() -> looprail.mdx.Options {
+    looprail.mdx.Options.new()
+}
+
+/// s escaped for HTML text or an attribute value, as Go's
+/// html.EscapeString escapes it.
+pub fn esc(s: str) -> str {
+    looprail.mdx.esc(s)
+}
+
+/// Starts a code block in lang, "" for plain text. A block in a language
+/// sits in a figure named for it, so a screen reader says what the block
+/// holds. code_close(lang) ends what code_open(lang) starts.
+pub fn code_open(lang: str) -> str {
+    looprail.mdx.code_open(lang)
+}
+
+/// Ends the code block code_open(lang) starts.
+pub fn code_close(lang: str) -> str {
+    looprail.mdx.code_close(lang)
+}
+
+/// The line MD's html replaces with the slot named name.
+pub fn slot(name: str) -> str {
+    looprail.mdx.slot(name)
+}
+
+/// The anchor id of a heading. There is one slug, in looprail.anchor, which
+/// the spec generator writes its links with too.
+pub fn slug(s: str) -> str {
+    looprail.anchor.slug(s)
+}

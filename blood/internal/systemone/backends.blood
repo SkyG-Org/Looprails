@@ -1,0 +1,49 @@
+namespace looprail.systemone
+
+/// The System One wire format, also used when no format is given.
+pub const FORMAT_SYSTEM_ONE: str = "system-one"
+/// The OpenAI Decisions wire format.
+pub const FORMAT_OPEN_AI: str = "openai-decisions"
+/// The Gemini Decisions wire format.
+pub const FORMAT_GEMINI: str = "gemini-decisions"
+
+/// The formats in preset order.
+pub fn formats() -> Vec<str> {
+    [FORMAT_SYSTEM_ONE, FORMAT_OPEN_AI, FORMAT_GEMINI]
+}
+
+/// A provider preset. An empty header selects bearer authentication and
+/// a zero limit means the provider states no cap.
+@derive(Eq)
+pub struct Backend {
+    /// Where to post decisions.
+    pub endpoint: str
+    /// Environment variable holding the key.
+    pub auth_env: str
+    /// Header carrying the unmodified key.
+    pub auth_header: str = ""
+    /// Provider's wire format.
+    pub format: str = FORMAT_SYSTEM_ONE
+    /// Maximum questions in a request.
+    pub max_questions: u64 = 0
+    /// Maximum choices in a question.
+    pub max_choices: u64 = 0
+}
+
+/// Names of the presets.
+pub fn providers() -> Vec<str> {
+    ["typesafe", "commandcode", "opencode", "openrouter", "openai", "google"]
+}
+
+/// Finds a provider by its exact name.
+pub fn lookup(provider: str) -> Option<Backend> {
+    match provider {
+        "typesafe" => .Some(Backend { endpoint: "https://api.typesafe.ai/v1/systemone", auth_env: "TYPESAFE_API_KEY", max_choices: MAX_CHOICES }),
+        "commandcode" => .Some(Backend { endpoint: "https://api.commandcode.ai/provider/v1/systemone", auth_env: "COMMAND_CODE_API_KEY", max_questions: 100 }),
+        "opencode" => .Some(Backend { endpoint: "https://opencode.ai/inference/systemone/v1/systemone", auth_env: "OPENCODE_API_KEY" }),
+        "openrouter" => .Some(Backend { endpoint: "https://openrouter.ai/api/v1/systemone", auth_env: "OPENROUTER_API_KEY" }),
+        "openai" => .Some(Backend { endpoint: "https://api.openai.com/v1/decisions", auth_env: "OPENAI_API_KEY", format: FORMAT_OPEN_AI, max_questions: 400 }),
+        "google" => .Some(Backend { endpoint: "https://generativelanguage.googleapis.com/v1beta/decisions", auth_env: "GEMINI_API_KEY", auth_header: "x-goog-api-key", format: FORMAT_GEMINI }),
+        _ => .None,
+    }
+}

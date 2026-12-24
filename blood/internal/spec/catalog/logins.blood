@@ -1,0 +1,218 @@
+namespace looprail.spec.catalog
+
+// Go's logins.go: where the logins of a listed looprail stand. Go's
+// Harnesses and ServerLogins walk the looprails a file runs by recursion;
+// these walk them with a stack of their own, in the same order: the file's
+// own first, then each looprail step's looprail in step order, depth first.
+// Go's Checked is a time.Time; checked is the RFC 3339 text the record
+// keeps, written as it is.
+
+/// The login of a looprail or server a run needs (LRP-0046).
+pub const LOGIN_NEEDED: str = "needed"
+/// The login of a looprail or server a run may need, as when the server's
+/// address comes from the inputs.
+pub const LOGIN_MAY_NEED: str = "may-need"
+/// The login of a looprail or server whose grants are kept, or of a
+/// harness whose record says it is signed in.
+pub const LOGIN_SIGNED_IN: str = "signed-in"
+/// The login of a harness with no record that says needed or signed-in.
+pub const LOGIN_UNKNOWN: str = "unknown"
+
+/// An agent harness the agents of a looprail run on, or those of a
+/// looprail it runs, and its login as the record of its last check says.
+/// Listing never starts a harness.
+@derive(std.Json, std.Eq)
+pub struct HarnessLogin {
+    /// The harness as a person knows it.
+    pub name: str = ""
+    /// The command that starts it.
+    pub command: Vec<str> = []
+    /// The named agents that run on it.
+    @std.Json(omit_empty) pub agents: Vec<str> = []
+    /// The looprail step whose looprail first names the harness, as
+    /// checks/lint, empty for the looprail's own.
+    @std.Json(omit_empty) pub step: str = ""
+    /// LOGIN_NEEDED, LOGIN_SIGNED_IN or LOGIN_UNKNOWN.
+    pub login: str = ""
+    /// When a check last found where the harness stands, as RFC 3339 text,
+    /// "" for never.
+    @std.Json(omit_empty) pub checked: str = ""
+}
+
+/// A harness of a looprail, or of one it runs under step.
+@derive(std.Eq)
+pub struct FileHarness {
+    /// The harness.
+    pub harness: looprail.harnessauth.Harness = looprail.harnessauth.Harness {}
+    /// The looprail step it is under, as checks/lint, "" for the file's own.
+    pub step: str = ""
+}
+
+/// One looprail of a file's tree, and the looprail step it is under.
+priv struct Node {
+    file: looprail.spec.File
+    step: str
+}
+
+/// f and the looprails its looprail steps run, in turn, each once per step
+/// that runs it: f first, then each step's looprail and those it runs,
+/// depth first in step order.
+priv fn tree(f: looprail.spec.File) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let todo: Vec<Node> = [Node { file: f.clone(), step: "" }]
+    while !todo.is_empty() {
+        let n = todo.pop() ?? Node { file: looprail.spec.File {}, step: "" }
+        let kids: Vec<Node> = []
+        for s in mut n.file.steps {
+            if s.kind != looprail.spec.KIND_LOOPRAIL {
+                continue
+            }
+            let child = std.mem.replace(mut s.child, .None)
+            let .Some(c) = child else { continue }
+            let under = if n.step == "" { s.name.clone() } else { "${n.step}/${s.name}" }
+            kids.push(Node { file: c.view().to_owned(), step: under })
+        }
+        while !kids.is_empty() {
+            todo.push(kids.pop() ?? Node { file: looprail.spec.File {}, step: "" })
+        }
+        out.push(n)
+    }
+    out
+}
+
+/// The distinct harnesses the agents of f and of the looprails its
+/// looprail steps run use, each once: one two files share keeps the step of
+/// the first, gathers the agents of both, and is skippable only when it is
+/// in each.
+pub fn harnesses(f: looprail.spec.File) -> Vec<FileHarness> {
+    let out: Vec<FileHarness> = []
+    for n in tree(f) {
+        for h in looprail.harnessauth.of(n.file) {
+            let .Some(i) = harness_index(out, h.key()) else {
+                out.push(FileHarness { harness: h.clone(), step: n.step.clone() })
+                continue
+            }
+            for a in h.agents {
+                if !out[i].harness.agents.contains(a) {
+                    out[i].harness.agents.push(a.clone())
+                }
+            }
+            out[i].harness.skippable = out[i].harness.skippable && h.skippable
+        }
+    }
+    out
+}
+
+/// The index of the harness of hs whose record is key.
+priv fn harness_index(hs: [FileHarness], key: str) -> Option<u64> {
+    for i in 0..hs.len() {
+        if hs[i].harness.key() == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The harnesses of f, as harnesses lists them, each with the login its
+/// record in records says.
+pub fn harness_logins(f: looprail.spec.File, records: looprail.harnessauth.Store) -> Vec<HarnessLogin> needs { std.sys.Fs } {
+    let out: Vec<HarnessLogin> = []
+    for h in harnesses(f) {
+        let l = HarnessLogin { name: h.harness.name.clone(), command: h.harness.command.clone(), agents: h.harness.agents.clone(), step: h.step.clone(), login: LOGIN_UNKNOWN }
+        let loaded = try records.load(h.harness.key())
+        if loaded is .Ok(found) {
+            if found is .Some(rec) {
+                l.checked = rec.checked.clone()
+                if rec.state == looprail.harnessauth.STATE_NEEDED {
+                    l.login = LOGIN_NEEDED
+                } else if rec.state == looprail.harnessauth.STATE_SIGNED_IN {
+                    l.login = LOGIN_SIGNED_IN
+                }
+            }
+        }
+        out.push(l)
+    }
+    out
+}
+
+/// A server with auth a looprail's steps name, or those of a looprail it
+/// runs, and its login.
+@derive(std.Json, std.Eq)
+pub struct ServerLogin {
+    /// The server's name.
+    pub name: str = ""
+    /// The server's address, empty when it comes from the inputs.
+    @std.Json(omit_empty) pub url: str = ""
+    /// The looprail step whose looprail names the server, as checks/lint,
+    /// empty for the looprail's own.
+    @std.Json(omit_empty) pub step: str = ""
+    /// LOGIN_NEEDED, LOGIN_MAY_NEED or LOGIN_SIGNED_IN.
+    pub login: str = ""
+}
+
+/// Sets the login of each looprail of the listing that loads and names a
+/// server with auth, and of each such server, from the grants kept in
+/// store and the variables env holds; and the login of each harness its
+/// agents run on, from the records kept in records.
+pub fn Listing.logins(mut res: Listing, store: looprail.mcpauth.Store, records: looprail.harnessauth.Store, env: str -> Option<str>) needs { std.sys.Fs, std.sys.Clock } {
+    for l in mut res.looprails {
+        let .Some(f) = l.loaded else { continue }
+        l.servers = server_logins(f, store, env)
+        l.harnesses = harness_logins(f, records)
+        l.login = login(l.servers, l.harnesses)
+    }
+}
+
+/// The login of a looprail: needed when a server or a harness is, else
+/// may-need when a server may be, else signed-in when it has a server;
+/// empty with none. A harness whose record says nothing of a needed login
+/// leaves the login to the servers.
+pub fn login(servers: [ServerLogin], harnesses: [HarnessLogin]) -> str {
+    for h in harnesses {
+        if h.login == LOGIN_NEEDED {
+            return LOGIN_NEEDED
+        }
+    }
+    let out = ""
+    for s in servers {
+        if s.login == LOGIN_NEEDED {
+            return LOGIN_NEEDED
+        }
+        if s.login == LOGIN_MAY_NEED || out == "" {
+            out = s.login.clone()
+        }
+    }
+    out
+}
+
+/// The servers with auth f's steps name, and those of the looprails its
+/// looprail steps run, each with its login.
+pub fn server_logins(f: looprail.spec.File, store: looprail.mcpauth.Store, env: str -> Option<str>) -> Vec<ServerLogin> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<ServerLogin> = []
+    for n in tree(f) {
+        for s in n.file.auth_servers() {
+            out.push(server_login(s, n.step, store, env))
+        }
+    }
+    out
+}
+
+/// The login of s: signed-in once a grant is kept for an address and a
+/// client it has, else needed when they need no input, else may-need. One
+/// whose address or client comes from the inputs always may need one: each
+/// address has a grant of its own, and which one a run takes only its
+/// inputs say. One that takes a variable that is not set may need a login.
+priv fn server_login(s: looprail.spec.MCPServer, step: str, store: looprail.mcpauth.Store, env: str -> Option<str>) -> ServerLogin needs { std.sys.Fs, std.sys.Clock } {
+    let l = ServerLogin { name: s.name.clone(), step: step.clone(), login: LOGIN_MAY_NEED }
+    if looprail.mcpauth.is_static(s) {
+        let resolved = try looprail.mcpauth.resolve_server(s, Map.new(), env)
+        if resolved is .Ok(srv) {
+            l.url = srv.url.clone()
+            l.login = LOGIN_NEEDED
+        }
+    }
+    if looprail.mcpauth.kept(store, s, env) {
+        l.login = LOGIN_SIGNED_IN
+    }
+    l
+}

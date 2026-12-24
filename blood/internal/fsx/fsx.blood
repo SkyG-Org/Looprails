@@ -1,0 +1,278 @@
+/// Replaces a file whole, so a reader sees the old file or the new one, never
+/// part of it. Each write goes through a temp file of its own beside the
+/// target, named .<base>.*.tmp, so two writers to one path never share one.
+/// replace's Options set the file's mode, make its folder and fsync it, and
+/// replace_if runs a last check before the rename. Every writer that replaces
+/// a file goes through replace. mkdir_all and create_temp_in are Go's
+/// os.MkdirAll and fsx.CreateTemp in a named folder, for other packages to
+/// share, and dir_of and base_of keep the names of looprail.gostd's
+/// filepath.Dir and Base. It uses no other package of looprail.
+namespace looprail.fsx
+
+/// What replace_if fails with when its check says no.
+@derive(Copy)
+pub struct Changed {}
+
+/// The text of Changed.
+pub const CHANGED: str = "it changed while looprail was writing it"
+
+/// The text of the failure, as Go's ErrChanged has it.
+pub fn Changed.text(e: Changed) -> str {
+    CHANGED
+}
+
+/// A file operation that failed, as Go's *fs.PathError and *os.LinkError
+/// say it: the operation, its path, for a rename the new path too, and why.
+pub struct Failed {
+    pub op: str
+    pub path: str
+    /// The new path of a rename, or "".
+    pub to: str = ""
+    pub kind: std.sys.IoKind
+    /// Why, as Go's error for the errno says it.
+    pub reason: str
+}
+
+/// The text of the failure, as Go's error says it, such as "open
+/// /x/.f.12.tmp: no such file or directory".
+pub fn Failed.text(e: Failed) -> str {
+    if e.to.is_empty() { "${e.op} ${e.path}: ${e.reason}" } else { "${e.op} ${e.path} ${e.to}: ${e.reason}" }
+}
+
+/// Whether the failure says a file or folder does not exist, as Go's
+/// errors.Is(err, fs.ErrNotExist) does.
+pub fn Failed.not_exist(e: Failed) -> bool {
+    e.kind is .NotFound
+}
+
+/// Why kind failed, as Go's error for its errno says it: the C library's
+/// text, in lower case at its start.
+priv fn reason_of(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) {
+        return text
+    }
+    let out: str = ""
+    let first = text.byte(0)
+    if first >= 'A' && first <= 'Z' {
+        std.text.push_byte(mut out, first + 32)
+    }
+    out.push(text[1..])
+    out
+}
+
+/// The failure of op on path with e.
+priv fn failed(op: str, path: str, e: std.sys.IoError) -> Failed {
+    Failed { op: op.clone(), path: path.clone(), kind: e.kind, reason: reason_of(e.kind) }
+}
+
+/// How replace writes.
+@derive(Copy)
+pub struct Options {
+    /// The new file's mode; 0 means 0600.
+    pub mode: u32 = 0
+    /// When not 0, makes the file's folder with this mode first.
+    pub dir_mode: u32 = 0
+    /// Flushes the file to disk before the rename.
+    pub sync: bool = false
+}
+
+/// The folder of path, as Go's filepath.Dir has it: "." for a bare name, "/"
+/// for the root. It is looprail.gostd's, kept here by name.
+pub fn dir_of(path: str) -> str { looprail.gostd.dir_of(path) }
+
+/// The last element of path, as Go's filepath.Base has it: "." for "", "/"
+/// for a path of slashes alone. It is looprail.gostd's, kept here by name.
+pub fn base_of(path: str) -> str { looprail.gostd.base_of(path) }
+
+/// Writes data to path through a temp file beside it and a rename. On any
+/// failure it leaves no temp file.
+pub fn replace(path: str, data: [u8], opts: Options) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let tmp = prepare(path, data, opts)?
+    rename(tmp, path)?
+}
+
+/// replace, with before run just before the rename. When before says no,
+/// replace_if removes the temp file and fails with Changed.
+pub fn replace_if(path: str, data: [u8], opts: Options, before: () -> bool) needs { std.sys.Fs, std.sys.Random } fails { Failed, Changed } {
+    let tmp = prepare(path, data, opts)?
+    if !before() {
+        let _ = remove_temp(tmp)
+        fail Changed {}
+    }
+    rename(tmp, path)?
+}
+
+/// Makes path's folder when opts says to, and writes data to a temp file
+/// beside path, whose path it gives.
+priv fn prepare(path: str, data: [u8], opts: Options) -> str needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let dir = dir_of(path)
+    if opts.dir_mode != 0 {
+        mkdir_all(dir, opts.dir_mode)?
+    }
+    write(dir, base_of(path), data, opts.mode, opts.sync)?
+}
+
+/// Removes the temp file path, and says whether it could. A caller drops
+/// the answer, as Go's replace drops os.Remove's error: the failure that led
+/// to the removal is the one to report.
+priv fn remove_temp(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Renames tmp to path, and removes tmp when it cannot.
+priv fn rename(tmp: str, path: str) needs { std.sys.Fs } fails { Failed } {
+    if (try std.sys.Fs.rename(tmp, path)) is .Err(e) {
+        let _ = remove_temp(tmp)
+        fail Failed { op: "rename", path: tmp.clone(), to: path.clone(), kind: e.kind, reason: reason_of(e.kind) }
+    }
+}
+
+/// replace, at mode, unless path holds data already: a generator's output a
+/// build reads keeps its time when it is the same.
+pub fn replace_changed(path: str, data: [u8], mode: u32) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    if (try std.sys.Fs.read(path)) is .Ok(old) {
+        if std.bytes.eq(old, data) {
+            return
+        }
+    }
+    replace(path, data, Options { mode })?
+}
+
+/// Writes data to a new temp file in dir named .<base>.*.tmp, at mode (0
+/// means 0600), and gives its path, for a caller that links it into place
+/// rather than renaming it. A failed write leaves no file. A dir of "" is the
+/// temp folder, $TMPDIR or /tmp.
+pub fn create_temp(dir: str, base: str, data: [u8], mode: u32) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { Failed } {
+    let tmp_dir = if dir.is_empty() { std.sys.Env.var("TMPDIR") ?? "" } else { dir.clone() }
+    if tmp_dir.is_empty() {
+        tmp_dir = "/tmp"
+    }
+    write(tmp_dir, base, data, mode, false)?
+}
+
+/// create_temp in dir, which is not "": it needs no std.sys.Env, which a
+/// fork cannot reach, so a writer in a fork writes aside through it.
+pub fn create_temp_in(dir: str, base: str, data: [u8], mode: u32) -> str needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    write(dir, base, data, mode, false)?
+}
+
+/// How many names a temp file tries before it gives up, as Go's
+/// os.CreateTemp does.
+const TEMP_TRIES: u64 = 10000
+
+/// dir and name joined as Go's os.CreateTemp joins them.
+priv fn join_path(dir: str, name: str) -> str {
+    if !dir.is_empty() && dir.byte(dir.len() - 1) == '/' { "$dir$name" } else { "$dir/$name" }
+}
+
+/// A random number for a temp file's name, as Go's os.CreateTemp picks one.
+priv fn random_u32() -> u64 needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(4) ?? []
+    let n: u64 = 0
+    for b in bytes {
+        n = n * 256 + b.to_u64()
+    }
+    n
+}
+
+/// Opens a new temp file in dir named .<base>.<random>.tmp, created at 0600
+/// so no one else can open it, and gives it with its path.
+priv fn open_temp(dir: str, base: str) -> (std.os.Fd, str) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let pattern = ".$base.*.tmp"
+    if pattern.contains("/") {
+        fail Failed { op: "createtemp", path: pattern, kind: .Invalid, reason: "pattern contains path separator" }
+    }
+    for _ in 0..TEMP_TRIES {
+        let n = random_u32()
+        let name = join_path(dir, ".$base.$n.tmp")
+        let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(name), std.sys.OpenHow.ReadWriteCreateNew, 0o600)
+        match opened {
+            .Ok(fd) => {
+                return (fd, name)
+            }
+            .Err(e) => {
+                if !(e.kind is .Exists) {
+                    fail failed("open", name, e)
+                }
+            }
+        }
+    }
+    fail Failed { op: "createtemp", path: join_path(dir, pattern), kind: .Exists, reason: "file already exists" }
+}
+
+/// Writes data to a new temp file in dir, at mode, and syncs it when sync
+/// says to: the temp file's path, or, having removed it, why not.
+priv fn write(dir: str, base: str, data: [u8], mode: u32, sync: bool) -> str needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let (fd, name) = open_temp(dir, base)?
+    let problem: Option<Failed> = .None
+    if (try std.sys.set_file_mode(fd, if mode == 0 { 0o600 } else { mode })) is .Err(e) {
+        problem = .Some(failed("chmod", name, e))
+    }
+    if problem.is_none() {
+        if (try std.sys.Fs.write_all(fd, data)) is .Err(e) {
+            problem = .Some(failed("write", name, e))
+        }
+    }
+    if problem.is_none() && sync {
+        if (try std.sys.Fs.sync(fd, std.os.SyncMode.Stable)) is .Err(e) {
+            problem = .Some(failed("sync", name, e))
+        }
+    }
+    if (try std.sys.Fs.close(move fd)) is .Err(e) {
+        if problem.is_none() {
+            problem = .Some(failed("close", name, e))
+        }
+    }
+    let .Some(p) = move problem else { return name }
+    let _ = remove_temp(name)
+    fail p
+}
+
+/// Makes path and every folder above it that is missing, each with mode, as
+/// Go's os.MkdirAll does: a path that is a folder already, or a link to one,
+/// is no failure, and one a writer beside it makes first is none either. It
+/// walks up, then makes the folders down, with no recursion.
+pub fn mkdir_all(path: str, mode: u32) needs { std.sys.Fs } fails { Failed } {
+    // The folders to make, the deepest first.
+    let missing: Vec<str> = []
+    let at = path.clone()
+    loop {
+        let stat = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))
+        if stat is .Ok(st) {
+            if st.kind is .Dir {
+                break
+            }
+            fail Failed { op: "mkdir", path: at.clone(), kind: .NotDir, reason: reason_of(.NotDir) }
+        }
+        missing.push(at.clone())
+        let end = at.len()
+        while end > 0 && at.byte(end - 1) == '/' {
+            end -= 1
+        }
+        let start = end
+        while start > 0 && at.byte(start - 1) != '/' {
+            start -= 1
+        }
+        if start <= 1 {
+            break
+        }
+        at = at[..start - 1].clone()
+    }
+    while !missing.is_empty() {
+        let next = missing[missing.len() - 1].clone()
+        missing.truncate(missing.len() - 1)
+        if (try std.sys.Fs.create_dir_mode(next, mode)) is .Err(e) {
+            let made = try std.sys.Fs.stat(next)
+            let is_dir = if made is .Ok(st) { st.kind is .Dir } else { false }
+            if !is_dir {
+                fail failed("mkdir", next, e)
+            }
+        }
+    }
+}

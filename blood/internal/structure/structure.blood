@@ -1,0 +1,350 @@
+/// Checks the structure of the workspace's own code, as Go's
+/// internal/structure checks the Go module's. Each gate is a test file, with
+/// the table it reads: the census of copies and its baseline.toml, the layer
+/// map and the vocabulary owners, which read Go's layers.toml and
+/// vocabulary.toml in place while Go is in the tree, and the import table,
+/// which holds every package to the looprail packages its Go package
+/// imports. docs/contributing/blood-structure-gates.md says what each gate fails
+/// on and how to answer a failure.
+///
+/// The gates read the workspace through blood itself, never by parsing
+/// Blood: `blood --json map --deps` gives each folder's references to
+/// another, `blood --json map --outline` every definition outside the test
+/// files, with its expression count, and `blood --json show` each one's
+/// source and a hash of its body that ignores its name, its locals'
+/// names, comments and spacing. A gate needs blood on the PATH, as the dev
+/// shell puts it. Go's gates read Go's syntax and types instead, and the
+/// differences are in that page. It uses no other package of looprail but
+/// looprail.gostd.
+namespace looprail.structure
+
+/// A command the gates ran failed, or a table they read is not well formed.
+pub struct GateError {
+    /// What failed, with what the command said.
+    pub message: str
+}
+
+/// A reference from the sources of one folder of the workspace to another,
+/// as `blood --json map --deps` gives it, each from the workspace's folder.
+@derive(std.Json)
+pub struct Dep {
+    /// The folder that uses another.
+    pub from: str
+    /// The folder it uses.
+    pub to: str
+    /// How many references there are.
+    pub count: u64 = 0
+}
+
+/// The answer of `blood --json map --deps`.
+@derive(std.Json)
+priv struct DepsAnswer {
+    deps: Vec<Dep> = []
+}
+
+/// A definition outside the test files, as `blood --json map --outline`
+/// gives it: its full name, its file and folder from the workspace's
+/// folder, its kind, such as fn, struct or const, and how many expressions
+/// it holds.
+@derive(std.Json)
+pub struct Def {
+    /// The full name, such as looprail.text.clip or looprail.bgtask.Task.label.
+    pub name: str
+    /// The file, from the workspace's folder.
+    pub file: str
+    /// The folder of the file.
+    pub module: str
+    /// fn, struct, const, enum, impl and the like.
+    pub kind: str
+    /// How many expressions it holds.
+    pub exprs: u64 = 0
+}
+
+/// The answer of `blood --json map --outline`.
+@derive(std.Json)
+priv struct OutlineAnswer {
+    outline: Vec<Def> = []
+}
+
+/// A definition as `blood --json show` gives it: its full name, the hash
+/// of its body, its file and its source, which starts with its namespace's
+/// line.
+@derive(std.Json)
+pub struct Shown {
+    /// The full name.
+    pub name: str
+    /// The hash of the body, which ignores the name, the names of the
+    /// parameters and locals, comments and spacing.
+    pub hash: str = ""
+    /// The file, from the workspace's folder.
+    pub file: str = ""
+    /// The source, after a line `namespace <ns>;`.
+    pub text: str = ""
+}
+
+/// The answer of `blood --json show`.
+@derive(std.Json)
+priv struct ShowAnswer {
+    items: Vec<Shown> = []
+}
+
+/// The folder of the workspace, where looprail-dev runs blood, seen from
+/// the folder a test runs in: blood/, or this package's own.
+pub fn workspace() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/structure/structure.blood") ?? false { "." } else { "../.." }
+}
+
+/// The folders the gates read: every member of the workspace but those
+/// under vendor/, which are Blood's own packages.
+pub fn roots() -> Vec<str> {
+    ["bgtask", "cmd", "internal", "lrp", "sitegen"]
+}
+
+/// A workspace the gates read: its folder, the folders under it they
+/// read, and the store blood keeps its state in, or "" for the one its
+/// environment names.
+pub struct Workspace {
+    /// The workspace's folder.
+    pub root: str
+    /// The folders the gates read, from root.
+    pub dirs: Vec<str>
+    /// The store blood uses, or "".
+    pub db: str = ""
+    /// The folder blood's answers about it are kept in, or "" to keep none.
+    pub answers: str = ""
+    /// The fingerprint of its sources and of blood, which a kept answer
+    /// must have been given for.
+    pub sources: str = ""
+}
+
+/// The workspace looprail-dev runs blood in, with the folders of looprail's
+/// own packages, keeping blood's answers about it, so the gates' tests ask
+/// blood each command once while its sources stay as they are.
+pub fn this_workspace() -> Workspace needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    keeping_answers(Workspace { root: workspace(), dirs: roots() }, cache_base())
+}
+
+/// What blood prints on its standard output for args, run in the
+/// workspace, or the answer kept for them.
+pub fn blood_out(ws: Workspace, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    kept_blood_out(ws, args)?
+}
+
+/// What blood prints on its standard output for args, run in the
+/// workspace now.
+pub fn run_blood(ws: Workspace, args: Vec<str>) -> str needs { std.sys.Process } fails { GateError } {
+    let cmd = std.sys.command("blood")
+    if !ws.db.is_empty() {
+        std.sys.arg(mut cmd, "--db")
+        std.sys.arg(mut cmd, ws.db)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.cwd = ws.root.clone()
+    let ran = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => fail GateError { message: "blood ${std.text.join(args, " ")} failed: ${output.stderr}" },
+        std.sys.IoError { kind, path } => fail GateError { message: "blood: $path: ${kind.message()}" },
+    }
+    ran.stdout.clone()
+}
+
+/// The references between the folders of the workspace at root, but those
+/// of a folder under vendor/.
+pub fn deps(ws: Workspace) -> Vec<Dep> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let text = blood_out(ws, ["--json", "map", "--deps", "--limit", "100000000"])?
+    let answer = try { std.json.decode<DepsAnswer>(text)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "blood map --deps did not answer JSON" },
+    }
+    let out: Vec<Dep> = []
+    for d in answer.deps {
+        if !d.from.starts_with("vendor/") {
+            out.push(d.clone())
+        }
+    }
+    out
+}
+
+/// Every definition of the non-test files under the folders the gates
+/// read of the workspace.
+pub fn outline(ws: Workspace) -> Vec<Def> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let args: Vec<str> = ["--json", "map", "--outline", "--limit", "100000000"]
+    for d in ws.dirs {
+        args.push(d.clone())
+    }
+    let text = blood_out(ws, args)?
+    let answer = try { std.json.decode<OutlineAnswer>(text)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "blood map --outline did not answer JSON" },
+    }
+    answer.outline
+}
+
+/// The definitions named names, as blood show gives them, in its order.
+pub fn show(ws: Workspace, names: Vec<str>) -> Vec<Shown> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    if names.is_empty() {
+        return []
+    }
+    let args: Vec<str> = ["--json", "show"]
+    for n in names {
+        args.push(n.clone())
+    }
+    let text = blood_out(ws, args)?
+    let answer = try { std.json.decode<ShowAnswer>(text)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "blood show did not answer JSON" },
+    }
+    answer.items
+}
+
+/// The namespace a source of blood show starts with, from its first line,
+/// `namespace <ns>;`.
+pub fn namespace_of(text: str) -> str {
+    let first = if (try text.find("\n")) is .Ok(i) { text[0..i].clone() } else { text.clone() }
+    let word = "namespace "
+    if !first.starts_with(word) {
+        return ""
+    }
+    let rest = first[word.len()..].clone()
+    if rest.ends_with(";") { rest[0..rest.len() - 1].clone() } else { rest }
+}
+
+/// The name of a definition within its namespace: looprail.bgtask.Task.label
+/// in looprail.bgtask is Task.label.
+pub fn local_name(full: str, ns: str) -> str {
+    if !ns.is_empty() && full.starts_with("$ns.") { full[ns.len() + 1..].clone() } else { full.clone() }
+}
+
+/// The line, from 1, of the first line of the file at path that holds
+/// what, or 0 when none does or the file cannot be read.
+pub fn line_of(path: str, what: str) -> u64 needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(t) = text else { return 0 }
+    let n: u64 = 0
+    for line in t.lines() {
+        n += 1
+        if line.contains(what) {
+            return n
+        }
+    }
+    0
+}
+
+/// Whether debt names an issue, as #1561.
+pub fn is_issue(debt: str) -> bool {
+    if debt.len() < 2 || debt.byte(0) != 35 || debt.byte(1) == 48 {
+        return false
+    }
+    for i in 1..debt.len() {
+        let b = debt.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+    }
+    true
+}
+
+/// What is wrong with the debt and keep of an entry of a gate's table, or
+/// "" when nothing is: it has exactly one of them, keep a reason and debt
+/// an issue as #<number>, or one of ids.
+pub fn entry_problem(debt: str, keep: str, ids: Vec<str>) -> str {
+    if !debt.is_empty() && !keep.is_empty() {
+        return "has both debt and keep; give it one of them"
+    }
+    if debt.is_empty() && keep.is_empty() {
+        return r##"has neither debt nor keep; give it debt = "#<issue>", the open issue whose fix removes it, or keep = "<reason>""##
+    }
+    if !debt.is_empty() && !is_issue(debt) && !ids.contains(debt) {
+        return "has debt = ${quote(debt)}, which names no issue as #<number>"
+    }
+    ""
+}
+
+/// s in double quotes, as TOML writes a basic string.
+pub fn quote(s: str) -> str {
+    let q = "\""
+    "$q${s.replace(q, "\\$q")}$q"
+}
+
+/// A TOML file as JSON text, with each path under its gate's table that
+/// no gate reads.
+pub struct TomlTable {
+    /// The whole file as JSON.
+    pub json: str
+    /// The paths under the table that no gate reads, such as function.kep.
+    pub unknown: Vec<str>
+}
+
+/// The TOML text data as JSON, and each path under the table key that
+/// known does not list: the keys from the table down, joined by dots,
+/// without the index of a list, such as rule.exempt.kep. A file with no
+/// such table has none.
+pub fn toml_table(data: str, key: str, known: Vec<str>) -> TomlTable fails { GateError } {
+    let out = std.bytes.Bytes.new()
+    try { toml.json_into(std.bytes.of_str(data), mut out)? } catch {
+        toml.Error { line, msg, .. } => fail GateError { message: "line $line: $msg" },
+    }
+    let json = try { out.to_str()? } catch {
+        std.Malformed { .. } => fail GateError { message: "the TOML is not UTF-8" },
+    }
+    let root = try { std.json.decode<std.json.Value>(json)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "the TOML gave no JSON" },
+    }
+    let unknown: Vec<str> = []
+    if root is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == key {
+                walk_keys(values[i], key, known, mut unknown)
+            }
+        }
+    }
+    TomlTable { json, unknown }
+}
+
+/// Adds to unknown each path under v, the value of the table key, that
+/// known does not list, in the order written. It walks with a stack of its
+/// own.
+priv fn walk_keys(v: std.json.Value, key: str, known: Vec<str>, mut unknown: Vec<str>) {
+    let stack: Vec<(str, std.json.Value)> = [("", v.clone())]
+    while !stack.is_empty() {
+        let (path, value) = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        match value {
+            .List { items } => {
+                let j = items.len()
+                while j > 0 {
+                    j -= 1
+                    stack.push((path.clone(), items[j].clone()))
+                }
+            },
+            .Object { keys, values } => {
+                let later: Vec<(str, std.json.Value)> = []
+                for i in 0..keys.len() {
+                    let p = if path.is_empty() { keys[i].clone() } else { "$path.${keys[i]}" }
+                    if known.contains(p) {
+                        later.push((p, values[i].clone()))
+                    } else {
+                        unknown.push("$key.$p")
+                    }
+                }
+                let j = later.len()
+                while j > 0 {
+                    j -= 1
+                    stack.push(later[j].clone())
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The failure for the table at path whose keys unknown no gate reads.
+pub fn unknown_keys(path: str, unknown: Vec<str>) -> str {
+    "${looprail.gostd.base_of(path)} has keys no gate reads: ${std.text.join(unknown, ", ")}"
+}
+
+/// The text of the file at path, or a GateError that names it.
+pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { GateError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail GateError { message: "$path: ${kind.message()}" },
+        std.Malformed { .. } => fail GateError { message: "$path is not UTF-8" },
+    }
+}

@@ -1,0 +1,221 @@
+namespace looprail.harnessauth
+
+/// The most of a body the intake reads, as Go's LimitReader takes it.
+const INTAKE_MAX: u64 = 65536
+
+/// How often, in milliseconds, the intake looks whether the sign-in ended.
+const INTAKE_TICK_MS: u64 = 5
+
+/// How long, in milliseconds, deliver and to_redirect wait for an answer,
+/// as Go's 30-second contexts.
+const REQUEST_MS: u64 = 30_000
+
+/// The intake: it takes the pastes and inputs of a sign-in's form at an
+/// address on this machine, so they reach the sign-in and never a run's
+/// replies. Its path is a random word, which only the form names.
+priv layer Intake(live: std.sync.Mutex<Live>, path: str): http.Exchange needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Post, path, 1u32)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.route_id() != 1u32 { return http.Outcome.Reply(http.unmatched_response(req) ?? http.Response.status(404u16)) }
+        let text = std.text.from_utf8_lossy(req.body_bytes())
+        let decoded = try std.json.decode<looprail.protocol.events.AuthorizeChoice>(text)
+        let c = match move decoded {
+            .Ok(c) => c,
+            .Err(_) => return refuse("the body is one authorize answer"),
+        }
+        if take(live, c, true) is .Some(why) { return refuse(why) }
+        http.Outcome.Reply(http.Response.text(200u16, ""))
+    }
+}
+
+/// A 400 with why, as Go's http.Error writes it.
+fn refuse(why: str) -> http.Outcome {
+    http.Outcome.Reply(http.Response.text(400u16, "$why\n").with_header("X-Content-Type-Options", "nosniff"))
+}
+
+/// Stops the intake once the sign-in ended.
+priv layer IntakeStop(live: std.sync.Mutex<Live>): http.Ticker {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        if (live.with { x => x.stop }) { http.TickAction.Stop } else { http.TickAction.Continue }
+    }
+}
+
+/// A random word of 16 bytes, in hex: "" when the random source gave
+/// fewer, so no caller falls back to a word anyone could guess.
+fn random_word() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(16) ?? []
+    if bytes.len() != 16 { return "" }
+    std.enc.hex_str(bytes.view_of())
+}
+
+/// Binds the intake on a free port of 127.0.0.1 at a random path, notes
+/// its address in live, and serves it until the sign-in ends. A failure to
+/// bind is noted instead.
+fn run_intake(live: std.sync.Mutex<Live>) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Clock } {
+    let word = random_word()
+    if word.is_empty() {
+        live.with { mut x => x.intake = .Some(.Err("the random source gave no word for the intake's path")) }
+        return
+    }
+    let path = "/$word"
+    let config = http.ServerConfig { addr: http.LOOPBACK, port: 0u16, tick_ms: .Some(INTAKE_TICK_MS), config: http.Config { max_body: INTAKE_MAX }, drain_ms: 100u64 }
+    let bound = try http.BoundServer.bind(config)
+    let server = match move bound {
+        .Ok((server, handle)) => {
+            let addr = match handle.addr() {
+                http.BoundAddr.Tcp { addr, port } => "http://${std.sys.Ipv4Addr.from_bits(addr).text()}:$port$path",
+                http.BoundAddr.Unix { .. } => "",
+            }
+            handle.release()
+            live.with { mut x => x.intake = .Some(.Ok(addr.clone())) }
+            server
+        },
+        .Err(e) => {
+            live.with { mut x => x.intake = .Some(.Err("listen tcp 127.0.0.1:0: ${looprail.agent.harness.io_reason(e.kind)}")) }
+            return
+        },
+    }
+    provide { Intake(live, path), IntakeStop(live), http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        let ran: Option<()> = try server.run()
+        let _ = ran
+    }
+}
+
+/// The authority of raw as written, between its // and its path, query or
+/// fragment. Go checks and compares a host with its case kept, where
+/// pkg/http writes it in lower case, so LOCALHOST passes neither.
+fn authority(raw: str) -> str {
+    let i = raw.find("//") ?? raw.len()
+    if i == raw.len() { return "" }
+    let rest = raw[i + 2..].clone()
+    let end = rest.len()
+    for stop in ["/", "?", "#"] {
+        let j = rest.find(stop) ?? rest.len()
+        if j < end { end = j }
+    }
+    rest[0..end].clone()
+}
+
+/// The scheme, host, port, path and query of an http or https address, as
+/// pkg/http's parse_url reads it, the parser it dials by, so the place
+/// compared is the place reached: None when it is no such address.
+fn place(raw: str) -> Option<(str, str, u16, str, str)> {
+    let .Ok(u) = try http.parse_url(raw) else { return .None }
+    let scheme = if u.scheme is http.Scheme.Https { "https" } else { "http" }
+    let target = u.target.clone()
+    let qi = target.find("?") ?? target.len()
+    let query = if qi < target.len() { target[qi + 1..].clone() } else { "" }
+    .Some((scheme, hostname(u.host), u.port, target[0..qi].clone(), query))
+}
+
+/// The answer of a request: its status, and the first bytes of its body.
+struct Answer {
+    status: u16
+    body: str
+}
+
+/// What a request failed with: a failure to reach the address, as Go's
+/// dial error, or another.
+enum Sent {
+    Answered { a: Answer },
+    Unreached,
+    /// The client could not read the address.
+    BadAddress,
+    Failed { text: str },
+}
+
+/// Sends req through a reactor of its own under looprail.httpclient's
+/// Guard, and reads at most max bytes of the answer's body. No
+/// http.Client.Redirects is under it, so it follows no redirect, whatever
+/// client its caller provides. Each call has its own reactor, so the
+/// intake's task and the sign-in's, or a front end's, never send through
+/// one at once.
+fn send(req: http.ClientRequest, max: u64) -> Sent needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let r = req.clone()
+    r.timeout = http.ClientTimeout { connect_ms: REQUEST_MS, headers_ms: REQUEST_MS, total_ms: REQUEST_MS, idle_ms: REQUEST_MS }
+    provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let opened = try http.Client.open(r)
+        let (status, _headers, body) = match move opened {
+            .Ok(o) => o.into_parts(),
+            .Err(e) => {
+                if e is .Request { kind, .. } {
+                    if kind is .Connect { .. } | .Dns { .. } | .Timeout { phase: .Connect } { return .Unreached }
+                    if kind is .InvalidUrl { .. } { return .BadAddress }
+                }
+                return .Failed { text: e.describe() }
+            },
+        }
+        let bytes: Vec<u8> = []
+        loop {
+            if bytes.len() >= max { break }
+            let chunk = try http.Client.read_body(mut body, max - bytes.len())
+            match move chunk {
+                .Ok(c) => {
+                    for b in c.data { bytes.push(b) }
+                    if c.done { break }
+                },
+                .Err(_) => break,
+            }
+        }
+        http.Client.close_body_quiet(move body)
+        .Answered { a: Answer { status, body: std.text.from_utf8_lossy(bytes.view_of()) } }
+    }
+}
+
+/// The status as Go's Response.Status says it, such as 404 Not Found.
+fn status_text(code: u16) -> str {
+    "$code ${http.reason(code)}"
+}
+
+/// Hands c, a paste or an input of a form of harnesses, to the form's
+/// intake, where its sign-in takes it.
+pub fn deliver(intake: str, c: looprail.protocol.events.AuthorizeChoice) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, std.tasks.Tasks } fails { DeliverError } {
+    let .Some(p) = place(intake) else { fail DeliverError { text: NOT_HERE } }
+    if p.0 != "http" || !looprail.httpx.loopback(hostname(p.1)) { fail DeliverError { text: NOT_HERE } }
+    if p.1 == "localhost" && !authority(intake).starts_with("localhost") { fail DeliverError { text: NOT_HERE } }
+    let req = http.ClientRequest.post(intake)
+    let typed = try req.headers.set("Content-Type", "application/json")
+    if typed.is_err() { fail DeliverError { text: NOT_HERE } }
+    req.body = http.ClientBody.Json { data: std.json.encode(c) }
+    match send(req, 4096) {
+        .Answered { a } => if a.status != 200 { fail DeliverError { text: looprail.gostd.trim_space(a.body) } },
+        _ => fail DeliverError { text: "no looprail sign-in waits at $intake" },
+    }
+}
+
+/// Why deliver refuses an intake.
+const NOT_HERE: str = "the form's intake is no address on this machine"
+
+/// What a delivery failed with.
+@derive(std.Eq)
+pub struct DeliverError {
+    /// The text.
+    pub text: str
+}
+
+/// Hands pasted, the address the browser ended on, to redirect, where the
+/// harness waits for it, as the browser would have: why it was not taken,
+/// None when it was.
+fn to_redirect(redirect: str, pasted: str) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let .Some(want) = place(redirect) else { return .Some("parse ${looprail.gostd.quote(redirect)}: invalid URL") }
+    // loopback_redirect read the redirect with std.url, and this reads it
+    // with the parser the request dials by: a redirect that parser does
+    // not place on this machine is taken by none, where Go trusts it.
+    if want.0 != "http" || !looprail.httpx.loopback(want.1) { return .Some("the harness's redirect ${redirect} is no address on this machine") }
+    let text = looprail.gostd.trim_space(pasted)
+    let not_it: Option<str> = .Some("the address is not the one the browser ended on: it starts with $redirect")
+    let .Some(got) = place(text) else { return not_it }
+    if got.0 != want.0 || authority(text) != authority(redirect) || got.2 != want.2 || got.3 != want.3 { return not_it }
+    if got.4.is_empty() { return .Some("the address holds no answer of the sign-in: copy the whole address, with what follows ?") }
+    match send(http.ClientRequest.get(text), 0) {
+        .Unreached => .Some("the harness no longer waits at $redirect"),
+        .BadAddress => not_it,
+        // A harness may stop listening as soon as it took the address,
+        // before it answers; whether it signed in, the check after says.
+        .Failed { .. } => .None,
+        .Answered { a } => if a.status >= 400 { .Some("the harness did not take the address: ${status_text(a.status)}") } else { .None },
+    }
+}

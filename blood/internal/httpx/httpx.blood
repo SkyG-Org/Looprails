@@ -1,0 +1,27 @@
+/// Package httpx holds what looprail's HTTP clients share. It imports
+/// nothing of looprail.
+namespace looprail.httpx
+
+/// A redirect decision for the client. Return the response with its body
+/// still open, so neither headers nor body go to the redirected host.
+@derive(Copy, Eq)
+pub enum Redirect { UseLastResponse }
+
+pub fn no_redirects<T>(request: T, via: [T]) -> Redirect {
+    Redirect.UseLastResponse
+}
+
+/// Whether host names this machine, including IPv4 mapped into IPv6.
+pub fn loopback(host: str) -> bool {
+    if host == "localhost" { return true }
+    if (try std.sys.Ipv4Addr.parse(host)) is .Ok(ip) {
+        return ip.octets()[0] == 127
+    }
+    let .Ok(ip) = try std.sys.Ipv6Addr.parse(host) else { return false }
+    if ip == std.sys.Ipv6Addr.LOCALHOST { return true }
+    let b = ip.octets()
+    for i in 0..10 {
+        if b[i] != 0 { return false }
+    }
+    b[10] == 255 && b[11] == 255 && b[12] == 127
+}

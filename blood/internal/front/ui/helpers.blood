@@ -1,0 +1,295 @@
+namespace looprail.front.ui
+
+/// Writes "looprail <command> · context", cut to the width.
+pub fn Out.title(mut o: Out, command: str, context: str) needs { std.os.Libc } {
+    let line = o.bold(looprail.gostd.trim_space("looprail $command"))
+    if context != "" {
+        line.push(o.faint(" ${o.sym(DOT)} $context"))
+    }
+    let cut = o.cut(line, o.width)
+    o.line(cut)
+}
+
+/// Writes a section's heading.
+pub fn Out.heading(mut o: Out, title: str) needs { std.os.Libc } {
+    let line = o.bold(title)
+    o.line(line)
+}
+
+/// Writes text wrapped to the width, indented indent spaces. A span in
+/// backticks is a command, drawn as one and never broken.
+pub fn Out.text(mut o: Out, indent: i64, text: str) needs { std.os.Libc } {
+    let pad = pad(indent)
+    let lines: Vec<str> = []
+    for l in o.prose(text, o.width - indent, .Plain) {
+        lines.push(if l != "" { "$pad$l" } else { l.clone() })
+    }
+    o.write(lines)
+}
+
+/// A label and its value.
+pub struct KV {
+    /// The label.
+    pub key: str
+    /// The value, drawn as given.
+    pub value: str
+}
+
+/// A KV of key and value.
+pub fn kv(key: str, value: str) -> KV {
+    KV { key: key.clone(), value: value.clone() }
+}
+
+/// Writes the labels in one faint column, each value beside its label.
+pub fn Out.key_values(mut o: Out, kvs: [KV]) needs { std.os.Libc } {
+    let cols: i64 = 0
+    for kv in kvs {
+        cols = std.num.max(cols, width(kv.key))
+    }
+    let col = 2 + cols + 2
+    let lines: Vec<str> = []
+    for kv in kvs {
+        let label = "  ${pad_to(o.faint(kv.key), cols)}  "
+        for l in o.hang(label, col, 2, kv.value, .Wrap) {
+            lines.push(l.clone())
+        }
+    }
+    o.write(lines)
+}
+
+/// Writes "  term  text" for each KV, the terms drawn as given in one
+/// aligned column and each text wrapped beside its term, kept literal: a
+/// command's flags and their descriptions, or the commands of a group.
+pub fn Out.terms(mut o: Out, terms: [KV]) needs { std.os.Libc } {
+    let cols: i64 = 0
+    for t in terms {
+        cols = std.num.max(cols, width(t.key))
+    }
+    let col = 2 + cols + 2
+    let lines: Vec<str> = []
+    for t in terms {
+        for l in o.hang("  ${pad_to(t.key, cols)}  ", col, 2, t.value, .Wrap) {
+            lines.push(l.clone())
+        }
+    }
+    o.write(lines)
+}
+
+/// How a check ended.
+@derive(Copy, std.Eq, std.Show)
+pub enum State {
+    Ok,
+    Failed,
+    Skipped,
+    Outdated,
+}
+
+/// One line of a checklist: its state, what it checked, and a detail in the
+/// markup of text.
+pub struct Check {
+    /// How the check ended.
+    pub state: State
+    /// What it checked.
+    pub name: str
+    /// A detail, in the markup of text.
+    pub detail: str
+}
+
+/// A Check of state, name and detail.
+pub fn check(state: State, name: str, detail: str) -> Check {
+    Check { state, name: name.clone(), detail: detail.clone() }
+}
+
+/// Writes the checks with their names aligned.
+pub fn Out.checks(mut o: Out, checks: [Check]) needs { std.os.Libc } {
+    let cols: i64 = 0
+    for c in checks {
+        cols = std.num.max(cols, width(c.name))
+    }
+    let lines: Vec<str> = []
+    for c in checks {
+        for l in o.check_lines(c, cols) {
+            lines.push(l.clone())
+        }
+    }
+    o.write(lines)
+}
+
+/// c's lines, its name padded to name_width.
+pub fn Out.check_lines(o: Out, c: Check, name_width: i64) -> Vec<str> {
+    let label = "  ${o.marker(c.state)} ${pad_to(c.name, name_width)}  "
+    o.hang(label, width(label), 2, c.detail, .FaintProse)
+}
+
+priv fn Out.marker(o: Out, s: State) -> str {
+    let sym = match s {
+        .Ok => PASS,
+        .Failed => FAIL,
+        .Skipped => SKIP,
+        .Outdated => NEWER,
+    }
+    if o.emoji {
+        return sym.emoji.clone()
+    }
+    if !o.color {
+        let plain = match s {
+            .Ok => PASS.plain,
+            .Failed => FAIL.plain,
+            .Skipped => SKIP.plain,
+            .Outdated => "old",
+        }
+        return pad_to(plain, 4)
+    }
+    let role: Role = match s {
+        .Ok => .Success,
+        .Failed => .Failure,
+        .Skipped => .Secondary,
+        .Outdated => .Active,
+    }
+    o.mark(role, sym)
+}
+
+/// A command to run next and why, in the markup of text.
+pub struct Hint {
+    /// The command to run.
+    pub command: str
+    /// Why, in the markup of text.
+    pub reason: str
+}
+
+/// A Hint of command and reason.
+pub fn hint(command: str, reason: str) -> Hint {
+    Hint { command: command.clone(), reason: reason.clone() }
+}
+
+/// Writes "→ command  reason" for each hint, "💡 command  reason" with
+/// emoji, the commands aligned.
+pub fn Out.hints(mut o: Out, hints: [Hint]) needs { std.os.Libc } {
+    let cols: i64 = 0
+    for h in hints {
+        cols = std.num.max(cols, width(h.command))
+    }
+    let lines: Vec<str> = []
+    for h in hints {
+        let label = "${o.mark(.Secondary, IDEA)} ${pad_to(o.command(h.command), cols)}  "
+        for l in o.hang(label, width(label), 0, h.reason, .PlainProse) {
+            lines.push(l.clone())
+        }
+    }
+    o.write(lines)
+}
+
+/// A table's column. drop above 0 lets a narrow width hide it, the highest
+/// first.
+pub struct Column {
+    /// The header, drawn upper-case.
+    pub name: str
+    /// How soon a narrow width hides the column: the highest first, never at 0.
+    pub drop: i64 = 0
+    /// Aligns the cells to the right.
+    pub right: bool = false
+}
+
+/// Columns and rows of cells, drawn as given.
+pub struct Table {
+    /// The columns, in order.
+    pub columns: Vec<Column>
+    /// The rows, each its cells in the columns' order, drawn as given.
+    pub rows: Vec<Vec<str>>
+}
+
+/// The columns the shown columns take, the gaps and indent included.
+priv fn total(shown: [u64], widths: [i64]) -> i64 {
+    let n: i64 = 2 + 2 * (shown.len().to_i64() - 1)
+    for i in shown {
+        n += widths[i]
+    }
+    n
+}
+
+/// Writes t with bold upper-case headers, indented two spaces.
+pub fn Out.table(mut o: Out, t: Table) needs { std.os.Libc } {
+    let widths: Vec<i64> = []
+    let headers: Vec<str> = []
+    let i: u64 = 0
+    for c in t.columns {
+        let header = std.text.upper(c.name)
+        let w = width(header)
+        for row in t.rows {
+            if i < row.len() {
+                w = std.num.max(w, width(row[i]))
+            }
+        }
+        widths.push(w)
+        headers.push(header)
+        i += 1
+    }
+    let shown: Vec<u64> = []
+    for k in 0..t.columns.len() {
+        shown.push(k)
+    }
+    let hidden: Vec<str> = []
+    while total(shown, widths) > o.width {
+        let drop: i64 = -1
+        let k: u64 = 0
+        for i in shown {
+            let d = t.columns[i].drop
+            if d > 0 && (drop < 0 || d >= t.columns[shown[drop.to_u64()]].drop) {
+                drop = k.to_i64()
+            }
+            k += 1
+        }
+        if drop < 0 {
+            break
+        }
+        let at = drop.to_u64()
+        hidden.push(headers[shown[at]].clone())
+        let rest: Vec<u64> = []
+        for k in 0..shown.len() {
+            if k != at {
+                rest.push(shown[k])
+            }
+        }
+        shown = rest
+    }
+    let over = total(shown, widths) - o.width
+    if over > 0 {
+        let widest = shown[0]
+        for i in shown {
+            if widths[i] > widths[widest] {
+                widest = i
+            }
+        }
+        widths[widest] = std.num.max(widths[widest] - over, 3)
+    }
+    let lines: Vec<str> = [o.row(t, shown, widths, headers, .Bold)]
+    for cells in t.rows {
+        lines.push(o.row(t, shown, widths, cells, .Plain))
+    }
+    if hidden.len() > 0 {
+        let note = "hidden at this width: ${std.text.join(hidden, ", ")}"
+        for l in wrap(note, o.width - 2) {
+            lines.push("  ${o.faint(l)}")
+        }
+    }
+    o.write(lines)
+}
+
+/// One line of a table: the shown cells, each cut to its column's width and
+/// drawn as d says.
+priv fn Out.row(o: Out, t: Table, shown: [u64], widths: [i64], cells: [str], d: Draw) -> str {
+    let line: str = ""
+    for i in shown {
+        let cell: str = if i < cells.len() { o.draw(d, o.cut(cells[i], widths[i])) } else { "" }
+        let gap = pad(widths[i] - width(cell))
+        line.push("  ")
+        if t.columns[i].right {
+            line.push(gap)
+            line.push(cell)
+        } else {
+            line.push(cell)
+            line.push(gap)
+        }
+    }
+    trim_right_spaces(line)
+}

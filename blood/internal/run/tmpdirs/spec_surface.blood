@@ -1,0 +1,73 @@
+namespace looprail.run.tmpdirs
+
+// SURFACE of looprail.spec. Go's spec.Tmpdir has three methods and spec
+// names the values of on_full, and blood/internal/spec/tmpdirs.blood holds
+// only the struct until spec's batch B3 ports the rest of Go's tmpdirs.go.
+// These are ports of Go's ParseSize, Bytes, Evicts and Shared, and of
+// OnFullFail. When B3 lands, swap each call for spec's own:
+// tmpdir_bytes(t) for t.bytes(), tmpdir_evicts(t) for t.evicts(),
+// tmpdir_shared(t) for t.shared(), ON_FULL_FAIL for
+// looprail.spec.ON_FULL_FAIL, then delete this file.
+
+/// The on_full that fails the step, as Go's spec.OnFullFail.
+pub const ON_FULL_FAIL: str = "fail"
+
+/// The bytes a unit of max_size stands for, or 0 for no unit.
+priv fn unit_bytes(unit: str) -> f64 {
+    match unit {
+        "B" => 1.0,
+        "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        "KiB" => 1024.0,
+        "MiB" => 1048576.0,
+        "GiB" => 1073741824.0,
+        "TiB" => 1099511627776.0,
+        _ => 0.0,
+    }
+}
+
+/// Whether b is an ASCII digit.
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// 2^63 as a float, the first value past Go's math.MaxInt64 as float64.
+priv const TWO_TO_63: f64 = 9223372036854775808.0
+
+/// Reads a max_size into bytes, as Go's spec.ParseSize: digits, an optional
+/// fraction, then a unit with no space. It fails on a missing or unknown
+/// unit, a space, and a size below one byte. Go matches the text with
+/// ^([0-9]+(?:\.[0-9]+)?)([A-Za-z]+)$, which this matches by hand.
+pub fn parse_size(s: str) -> Option<i64> {
+    let at: u64 = 0
+    while at < s.len() && digit(s.byte(at)) { at += 1 }
+    if at == 0 { return .None }
+    if at < s.len() && s.byte(at) == '.' {
+        let frac = at + 1
+        at = frac
+        while at < s.len() && digit(s.byte(at)) { at += 1 }
+        if at == frac { return .None }
+    }
+    let number_end = at
+    while at < s.len() && std.text.is_ascii_alpha(s.byte(at)) { at += 1 }
+    if at != s.len() || at == number_end { return .None }
+    let unit = unit_bytes(s[number_end..].clone())
+    if unit == 0.0 { return .None }
+    let .Ok(n) = try std.num.parse_f64(s[..number_end].clone()) else { return .None }
+    let bytes = n * unit
+    if bytes < 1.0 || bytes >= TWO_TO_63 { return .None }
+    .Some(std.f64.trunc(bytes).to_i64())
+}
+
+/// The entry's max_size in bytes, or 0 for no limit, as Go's Tmpdir.Bytes.
+pub fn tmpdir_bytes(t: looprail.spec.Tmpdir) -> i64 {
+    parse_size(t.max_size) ?? 0
+}
+
+/// Whether an entry over its limit evicts files, rather than failing the
+/// step, as Go's Tmpdir.Evicts.
+pub fn tmpdir_evicts(t: looprail.spec.Tmpdir) -> bool { t.on_full != ON_FULL_FAIL }
+
+/// Whether the steps of child looprails see the folder, as Go's
+/// Tmpdir.Shared.
+pub fn tmpdir_shared(t: looprail.spec.Tmpdir) -> bool { t.share ?? true }

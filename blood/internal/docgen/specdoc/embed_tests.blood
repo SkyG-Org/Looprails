@@ -1,0 +1,16 @@
+namespace looprail.docgen.specdoc
+
+// These tests hold embed_gen.blood, which looprail-dev gen writes, to the
+// files Go's go:embed takes from looprail/internal/docgen/specdoc: Blood 0.0.20
+// embeds no file. A port of the package keeps this file and adds its own
+// beside it, as docs/contributing/blood-embed.md says.
+
+test "the embedded pack holds the files as they are" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        assert packed_roots() == ["pages"]
+        looprail.packfs.fresh("internal/docgen/specdoc", packed(), packed_roots()) { n => packed_keeps(n) }?
+        let fs = looprail.packfs.open(packed())
+        defer looprail.packfs.close(move fs)
+        assert !looprail.packfs.read_dir(fs, "pages")?.is_empty()
+    }
+}

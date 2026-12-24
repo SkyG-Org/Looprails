@@ -1,0 +1,567 @@
+/// A person's own LoopRail settings, in one file, ~/.looprail/config.toml:
+/// its path, its schema, loading it with where each value came from, the
+/// check that only its owner can read and write it, the move of the older
+/// JSON files into it, and locked atomic writes. The features read their
+/// settings through it, and none keeps a file of its own. The guide's
+/// Configuration page, site/mds/configuration.md, says what a person sees.
+///
+/// Where Go keeps package variables and funcs, this one takes values:
+///
+/// - Go's Keys, built once from feature.Flags, is a Schema. schema() builds
+///   it from looprail.feature.flags(), and register_flags builds it with
+///   more flags, as Go's RegisterFlags does for a test. A File keeps the
+///   Schema it was loaded with, and each function that reads the keys has a
+///   form that takes one.
+/// - Go's Environment.Getenv is a map of the variables, and Go's
+///   testing.Testing() is Environment.test_binary, which a test sets.
+/// - Go's Update takes a func that edits; update takes the changes, a list
+///   of Change, which an Editor applies in order.
+/// - Go's Feature panics on a flag that is not there in a test binary;
+///   Schema.feature fails with NoSuchFlag, and feature reads it as off.
+/// - Go's Open writes to an io.Writer; open pushes the same lines to a str.
+/// - Go's Load gives the File with its error; load fails with the Error,
+///   which names the file as a person reads it.
+///
+/// It edits the file with the editor of looprail.spec.migrate, as Go's
+/// edits it with migrate.Doc.
+namespace looprail.userconfig
+
+/// The TOML type of a setting.
+@derive(Copy, Eq, std.Show)
+pub enum Type {
+    Bool,
+    String,
+    Int,
+}
+
+/// The type's name, as Go's Type says it: bool, string or int.
+pub fn Type.text(t: Type) -> str {
+    match t {
+        .Bool => "bool",
+        .String => "string",
+        .Int => "int",
+    }
+}
+
+/// A value of a setting, Go's any of a bool, a string or an int64.
+@derive(Eq, std.Show)
+pub enum Value {
+    Bool(bool),
+    Str(str),
+    Int(i64),
+}
+
+/// The environment variable of DO_NOT_TRACK.
+pub const ENV_DO_NOT_TRACK: str = "DO_NOT_TRACK"
+/// The environment variable that turns telemetry off.
+pub const ENV_TELEMETRY: str = "LOOPRAIL_TELEMETRY"
+/// The environment variable of update.check.
+pub const ENV_UPDATE: str = "LOOPRAIL_UPDATE_CHECK"
+/// The environment variable of run.dir.
+pub const ENV_RUN_DIR: str = "LOOPRAIL_RUN_DIR"
+/// The environment variable of web.first_page.
+pub const ENV_FIRST_PAGE: str = "LOOPRAIL_WEB_FIRST_PAGE"
+
+/// The page web.first_page names by default: the simple page, which run
+/// --web and runs status --web serve at the page's address, and open.
+pub const FIRST_PAGE_SIMPLE: str = "simple"
+/// The expert page web.first_page may name.
+pub const FIRST_PAGE_EXPERT: str = "expert"
+
+/// What refuses a value of the right type that a setting cannot take, Go's
+/// check func.
+@derive(Eq)
+enum Check {
+    None,
+    Events,
+    Dir,
+    FirstPage,
+    OneOf(Vec<str>),
+    Limit,
+    AtLeast(i64),
+    Between(i64, i64),
+}
+
+/// What refuses a value looprail config set will not write, though a file
+/// that holds it still loads, Go's setCheck func.
+@derive(Copy, Eq)
+enum SetCheck {
+    None,
+    Events,
+    Command,
+}
+
+/// One setting of the file.
+pub struct Key {
+    /// section.key, as the file and looprail config name it.
+    pub name: str
+    /// Its TOML type.
+    pub type: Type
+    /// The built-in value, as a person reads it.
+    pub default: str
+    /// What the setting does, in one line.
+    pub doc: str
+    /// The environment variable that outranks the file, if any.
+    pub env: str = ""
+    /// The flag that outranks the environment, if any.
+    pub flag: str = ""
+    check: Check = .None
+    set_check: SetCheck = .None
+}
+
+/// The text of name before its first dot, and after it.
+priv fn cut_dot(name: str) -> (str, str) {
+    let found = try name.find(".")
+    match found {
+        .Ok(i) => (name[..i].clone(), name[i + 1..].clone()),
+        .Err(_) => (name.clone(), ""),
+    }
+}
+
+/// The table of the file the key is in.
+pub fn Key.section(k: Key) -> str {
+    cut_dot(k.name).0
+}
+
+/// The key's name in its table.
+pub fn Key.field(k: Key) -> str {
+    cut_dot(k.name).1
+}
+
+/// Every setting of the file, in the order the file and looprail config
+/// list them, and the flags it was built from: Go's Keys and feature.Flags.
+pub struct Schema {
+    /// The keys, in order.
+    pub keys: Vec<Key>
+    /// The flags the features keys were built from, live and retired.
+    pub flags: Vec<looprail.feature.Flag>
+}
+
+/// The schema of feature.flags(), Go's Keys.
+pub fn schema() -> Schema {
+    build_schema(looprail.feature.flags())
+}
+
+/// The schema with flags added to feature.flags(), as Go's RegisterFlags
+/// rebuilds Keys for a test. It refuses a registry feature.check_flags
+/// refuses.
+pub fn register_flags(flags: [looprail.feature.Flag]) -> Schema fails { looprail.feature.BadFlags } {
+    let all = looprail.feature.flags()
+    for f in flags {
+        all.push(f.clone())
+    }
+    looprail.feature.check_flags(all)?
+    build_schema(all)
+}
+
+/// Every key of the default schema, Go's Keys.
+pub fn keys() -> Vec<Key> {
+    schema().keys
+}
+
+/// A key of name, type and default that Go's literal sets alone.
+priv fn plain_key(name: str, t: Type, default: str, doc: str) -> Key {
+    Key { name: name.clone(), type: t, default: default.clone(), doc: doc.clone() }
+}
+
+priv fn build_schema(flags: Vec<looprail.feature.Flag>) -> Schema {
+    let keys: Vec<Key> = []
+    let k = plain_key("telemetry.enabled", .Bool, "true", "Anonymous usage counts from release builds. LOOPRAIL_TELEMETRY=off or DO_NOT_TRACK=1 also turn it off; nothing turns it on over a false here.")
+    k.env = ENV_TELEMETRY
+    keys.push(k)
+    k = plain_key("notify.enabled", .Bool, "true", "Desktop notifications and the notify command, when a run needs you, fails or ends.")
+    k.env = looprail.notify.ENV_NOTIFY
+    k.flag = "--no-notify"
+    keys.push(k)
+    k = plain_key("notify.events", .String, "default", "The events that notify: keys and the groups needs-input, error and done, comma-separated, with default, all and -key.")
+    k.env = looprail.notify.ENV_NOTIFY
+    k.flag = "--notify"
+    k.check = .Events
+    k.set_check = .Events
+    keys.push(k)
+    keys.push(plain_key("notify.detail", .Bool, "false", "Add the first line of the question or the error to the notification."))
+    k = plain_key("notify.command", .String, "none", "A command run with sh -c for each notification, with the event as JSON on stdin.")
+    k.env = looprail.notify.ENV_NOTIFY_COMMAND
+    k.flag = "--notify-command"
+    k.set_check = .Command
+    keys.push(k)
+    k = plain_key("update.check", .Bool, "true", "Ask GitHub at most once a day whether a newer release is out. DO_NOT_TRACK=1 also turns it off.")
+    k.env = ENV_UPDATE
+    keys.push(k)
+    k = plain_key("run.dir", .String, "each project's own runs folder", "One runs folder for every project; ~ is your home.")
+    k.env = ENV_RUN_DIR
+    k.check = .Dir
+    keys.push(k)
+    k = plain_key("web.first_page", .String, FIRST_PAGE_SIMPLE, "The page run --web and runs status --web open first: simple or expert. Each page links to the other.")
+    k.env = ENV_FIRST_PAGE
+    k.check = .FirstPage
+    keys.push(k)
+    k = plain_key(KEY_EMOJI, .String, emoji_modes()[0], "Emoji for the state and kind of each step on the terminal: auto draws them on a coloured terminal under a UTF-8 locale, on draws them always on a terminal, off never. LOOPRAIL_EMOJI=1 or 0 outranks it.")
+    k.env = ENV_EMOJI
+    k.check = .OneOf(emoji_modes())
+    keys.push(k)
+    k = plain_key(KEY_THEME_MODE, .String, theme_modes()[0], "The mode of the run pages: auto follows the device, or light or dark. Their Theme dialog sets it.")
+    k.check = .OneOf(theme_modes())
+    keys.push(k)
+    k = plain_key(KEY_THEME_STYLE, .String, theme_styles()[0], "The style of the run pages, one of their eleven palettes: ${list(theme_styles())}. Their Theme dialog sets it.")
+    k.check = .OneOf(theme_styles())
+    keys.push(k)
+    k = plain_key(KEY_COLOR_VISION, .String, color_visions()[0], "The colour vision the run pages move the kind and state colours apart for: none, protanopia, deuteranopia or tritanopia. Their Theme dialog sets it.")
+    k.check = .OneOf(color_visions())
+    keys.push(k)
+    for g in gen_keys() {
+        keys.push(g.clone())
+    }
+    // The defaults of agent, mcp and api do not depend on the CPUs, and
+    // shell's and script's are said per CPU.
+    let defaults = looprail.spec.default_kind_limits(1)
+    for kind in looprail.spec.kind_limit_keys() {
+        let def = std.text.show(defaults.lookup(kind) ?? 0)
+        if kind == looprail.spec.KIND_LIMIT_SHELL {
+            def = "10 per CPU"
+        } else if kind == looprail.spec.KIND_LIMIT_SCRIPT {
+            def = "4 per CPU"
+        }
+        k = plain_key("global_limits.$kind", .Int, def, "How many $kind steps run at once, across every run in this home.")
+        k.flag = "--kind-limit $kind=N"
+        k.check = .Limit
+        keys.push(k)
+    }
+    for f in feature_keys(flags) {
+        keys.push(f.clone())
+    }
+    Schema { keys, flags: flags.clone() }
+}
+
+/// The settings only the environment sets, by the names a person may try
+/// in the file, in the order Go's map lists them in its source.
+priv fn env_only() -> Vec<(str, str)> {
+    [("models", "LOOPRAIL_MODELS"), ("mcp_servers", "LOOPRAIL_MCP_SERVERS"), ("telemetry.url", "LOOPRAIL_TELEMETRY_URL"), ("update.url", "LOOPRAIL_UPDATE_URL")]
+}
+
+/// The key name names.
+pub fn Schema.lookup(s: Schema, name: str) -> Option<Key> {
+    for k in s.keys {
+        if k.name == name {
+            return .Some(k.clone())
+        }
+    }
+    .None
+}
+
+/// The key name names in the default schema, Go's Lookup.
+pub fn lookup(name: str) -> Option<Key> {
+    schema().lookup(name)
+}
+
+/// The names of every key.
+pub fn Schema.names(s: Schema) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in s.keys {
+        out.push(k.name.clone())
+    }
+    out
+}
+
+/// The names of every key of the default schema, Go's Names.
+pub fn names() -> Vec<str> {
+    schema().names()
+}
+
+/// The tables of the file, in order.
+pub fn Schema.sections(s: Schema) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in s.keys {
+        let sec = k.section()
+        if !out.contains(sec) {
+            out.push(sec)
+        }
+    }
+    // A retired flag still loads, so the table stays while only retired
+    // ones are left.
+    if !s.flags.is_empty() && !out.contains(FEATURES_SECTION) {
+        out.push(FEATURES_SECTION.clone())
+    }
+    out
+}
+
+/// The tables of the default schema's file, Go's Sections.
+pub fn sections() -> Vec<str> {
+    schema().sections()
+}
+
+/// Says that name is no setting, and what to use instead: the environment
+/// variable of an env-only setting, how to remove a retired flag, or the
+/// nearest key.
+pub fn Schema.unknown_key(s: Schema, name: str) -> Error {
+    if s.retired(name) is .Some(line) {
+        return plain(line)
+    }
+    let lower = std.text.lower(name)
+    for pair in env_only() {
+        if lower == pair.0 || looprail.gostd.equal_fold_ascii(name, pair.1) {
+            return plain("$name is set only by the environment variable ${pair.1}, never in the file")
+        }
+    }
+    let near = s.nearest(name)
+    if !near.is_empty() {
+        return plain("$name is not a setting; did you mean $near?")
+    }
+    plain("$name is not a setting; looprail config list shows them all")
+}
+
+/// unknown_key of the default schema, Go's UnknownKey.
+pub fn unknown_key(name: str) -> Error {
+    schema().unknown_key(name)
+}
+
+/// The key closest to name, when one is close enough to be a slip.
+priv fn Schema.nearest(s: Schema, name: str) -> str {
+    let best = ""
+    let best_dist: u64 = 3
+    let lower = std.text.lower(name)
+    for k in s.keys {
+        for cand in [k.name.clone(), k.field()] {
+            let d = distance(lower, cand)
+            if d < best_dist {
+                best = k.name.clone()
+                best_dist = d
+            }
+        }
+    }
+    best
+}
+
+/// The edit distance of a and b, byte by byte as Go's distance.
+fn distance(a: str, b: str) -> u64 {
+    let prev: Vec<u64> = []
+    for j in 0..b.len() + 1 {
+        prev.push(j)
+    }
+    for i in 1..a.len() + 1 {
+        let cur: Vec<u64> = [i]
+        for j in 1..b.len() + 1 {
+            let cost: u64 = if a.byte(i - 1) == b.byte(j - 1) { 0 } else { 1 }
+            let best = prev[j] + 1
+            if cur[j - 1] + 1 < best {
+                best = cur[j - 1] + 1
+            }
+            if prev[j - 1] + cost < best {
+                best = prev[j - 1] + cost
+            }
+            cur.push(best)
+        }
+        prev = cur
+    }
+    prev[b.len()]
+}
+
+/// Reads text, as looprail config set gets it, as a value of k. It also
+/// refuses the values only a set refuses, which a file may still hold.
+pub fn Key.parse(k: Key, text: str) -> Value fails { Error } {
+    let v = match k.type {
+        .Bool => {
+            let .Some(b) = parse_bool(text) else {
+                fail plain("${k.name} takes true or false, not ${quote(text)}")
+            }
+            Value.Bool(b)
+        },
+        .Int => {
+            // std.num.parse_i64 reads a sign and decimal digits within an
+            // i64, as Go's strconv.ParseInt(text, 10, 64).
+            let .Some(n) = (try std.num.parse_i64(looprail.gostd.trim_space(text))).ok() else {
+                fail plain("${k.name} takes a whole number, not ${quote(text)}")
+            }
+            Value.Int(n)
+        },
+        .String => Value.Str(text.clone()),
+    }
+    k.check(v)?
+    if set_check_problem(k.set_check, v) is .Some(problem) {
+        fail plain("${k.name}: $problem")
+    }
+    v
+}
+
+/// Says why v is no value of k.
+pub fn Key.check(k: Key, v: Value) fails { Error } {
+    if !k.type_ok(v) {
+        fail plain("${k.name} takes ${article(k.type)}, not ${value_type(v)}")
+    }
+    if check_problem(k.check, v) is .Some(problem) {
+        fail plain("${k.name}: $problem")
+    }
+}
+
+/// Says why raw, a value of the file, is no value of k.
+fn Key.check_raw(k: Key, raw: toml.Value) -> Value fails { Error } {
+    let .Some(v) = value_of(raw) else {
+        fail plain("${k.name} takes ${article(k.type)}, not ${toml_type(raw)}")
+    }
+    k.check(v)?
+    v
+}
+
+/// raw as a Value, when it is a boolean, a string or an integer.
+fn value_of(raw: toml.Value) -> Option<Value> {
+    match raw {
+        .Bool { v } => .Some(Value.Bool(v)),
+        .Str { v } => .Some(Value.Str(v.clone())),
+        .Int { v } => .Some(Value.Int(v)),
+        _ => .None,
+    }
+}
+
+priv fn Key.type_ok(k: Key, v: Value) -> bool {
+    match v {
+        .Bool(_) => k.type == Type.Bool,
+        .Str(_) => k.type == Type.String,
+        .Int(_) => k.type == Type.Int,
+    }
+}
+
+priv fn article(t: Type) -> str {
+    match t {
+        .Bool => "true or false",
+        .Int => "a whole number",
+        .String => "a string",
+    }
+}
+
+priv fn value_type(v: Value) -> str {
+    match v {
+        .Bool(_) => "a boolean",
+        .Str(_) => "a string",
+        .Int(_) => "an integer",
+    }
+}
+
+/// What the file holds, as Go's tomlType names the type its decoder gives.
+fn toml_type(v: toml.Value) -> str {
+    match v {
+        .Bool { .. } => "a boolean",
+        .Str { .. } => "a string",
+        .Int { .. } => "an integer",
+        .Float { .. } => "a float",
+        .Table { .. } => "a table",
+        .Array { .. } => "an array",
+        // Go's decoder gives a time.Time for each of the four kinds.
+        .DateTime { .. } => "a time.Time",
+    }
+}
+
+/// The words a person writes for a boolean, as Go's ParseBool: true, on,
+/// yes or 1, and false, off, no or 0, in any case and with white space
+/// around it.
+pub fn parse_bool(text: str) -> Option<bool> {
+    match std.text.lower(looprail.gostd.trim_space(text)) {
+        "true" | "on" | "yes" | "1" => .Some(true),
+        "false" | "off" | "no" | "0" => .Some(false),
+        _ => .None,
+    }
+}
+
+/// s as Go's %q writes it.
+fn quote(s: str) -> str {
+    looprail.gostd.quote(s)
+}
+
+/// The text of v, a string's own.
+priv fn string_of(v: Value) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        _ => "",
+    }
+}
+
+priv fn int_of(v: Value) -> i64 {
+    match v {
+        .Int(n) => n,
+        _ => 0,
+    }
+}
+
+/// Whether c is a comma or white space, as checkEventsSet trims.
+priv fn blank_or_comma(s: str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if d.c != 44 && !std.text.is_whitespace(std.text.Char(d.c)) {
+            return false
+        }
+        at += d.len
+    }
+    true
+}
+
+/// Why check refuses v, or None.
+priv fn check_problem(check: Check, v: Value) -> Option<str> {
+    match check {
+        .None => .None,
+        .Events => {
+            let parsed = try looprail.notify.parse_list(string_of(v))
+            match parsed {
+                .Ok(_) => .None,
+                .Err(e) => .Some(e.text()),
+            }
+        },
+        .Dir => if looprail.gostd.trim_space(string_of(v)).is_empty() { .Some("the folder is empty; unset it for each project's own runs folder") } else { .None },
+        .FirstPage => {
+            let s = string_of(v)
+            if s == FIRST_PAGE_SIMPLE || s == FIRST_PAGE_EXPERT { .None } else { .Some("takes $FIRST_PAGE_SIMPLE or $FIRST_PAGE_EXPERT, not ${quote(s)}") }
+        },
+        .OneOf(values) => {
+            let s = string_of(v)
+            if values.contains(s) { .None } else { .Some("takes ${list(values)}, not ${quote(s)}") }
+        },
+        .Limit => {
+            let n = int_of(v)
+            if n < 1 { .Some("$n is not a whole number of at least 1") } else { .None }
+        },
+        .AtLeast(least) => {
+            let n = int_of(v)
+            if n < least { .Some("$n is not a whole number of at least $least") } else { .None }
+        },
+        .Between(least, most) => {
+            let n = int_of(v)
+            if n < least || n > most { .Some("$n is not a whole number from $least to $most") } else { .None }
+        },
+    }
+}
+
+/// Why a set refuses v, or None.
+priv fn set_check_problem(check: SetCheck, v: Value) -> Option<str> {
+    match check {
+        .None => .None,
+        // A list that names nothing would turn notifications off unseen.
+        .Events => if blank_or_comma(string_of(v)) { .Some("the list is empty; use looprail config unset notify.events for the default events, or looprail notify off") } else { .None },
+        .Command => if looprail.gostd.trim_space(string_of(v)).is_empty() { .Some("the command is empty; use looprail config unset notify.command to take it away") } else { .None },
+    }
+}
+
+/// values as a person reads them: a, b or c.
+fn list(values: [str]) -> str {
+    let n = values.len()
+    if n < 2 {
+        return std.text.join(values.to_vec(), "")
+    }
+    let head = values[..n - 1].to_vec()
+    "${std.text.join(head, ", ")} or ${values[n - 1]}"
+}
+
+/// v as looprail config prints it, Go's Format.
+pub fn format(v: Value) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        .Int(n) => std.text.show(n),
+        .Bool(b) => if b { "true" } else { "false" },
+    }
+}
+
+/// An optional v as Go's Format prints it: "" for none.
+pub fn format_option(v: Option<Value>) -> str {
+    match v {
+        .Some(x) => format(x),
+        .None => "",
+    }
+}

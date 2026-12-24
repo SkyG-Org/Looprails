@@ -1,0 +1,22 @@
+namespace looprail.docgen.specdoc
+
+// The examples are Go's sectionExamples in their order: their count, and
+// the names of the first and last, which a port of examples.go must keep.
+test "the section examples are Go's" {
+    let exs = section_examples()
+    assert exs.len() == 71
+    assert exs[0].name == "smallest"
+    assert exs[exs.len() - 1].name == "nested-agents"
+    let invalid: u64 = 0
+    let rejects: u64 = 0
+    for e in exs {
+        if !e.valid() {
+            invalid += 1
+        }
+        if e.schema_rejects {
+            rejects += 1
+        }
+    }
+    assert invalid == 39
+    assert rejects == 16
+}

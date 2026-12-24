@@ -1,0 +1,102 @@
+namespace looprail.structure
+
+/// The import table's entries.
+priv fn import_table() -> Vec<Allow> needs { std.sys.Fs } fails { GateError } {
+    allows(IMPORTS_FILE, read_file(std.path.join(workspace(), IMPORTS_FILE))?)?
+}
+
+/// The import gate's problems in the workspace.
+priv fn import_gate() -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { GateError } {
+    let t = trees()?
+    if t.go.len() < 50 {
+        fail GateError { message: "the table of Go's imports has ${t.go.len()} packages, too few" }
+    }
+    import_problems(t.blood, t.go, import_table()?)
+}
+
+/// Every Blood package uses only the looprail packages its Go package
+/// imports, looprail.gostd and what its [[allow]] lists, and every entry
+/// of the table is needed.
+@timeout(secs: 900)
+test "every package uses only what its Go package imports" {
+    provide { std.sys.Host } {
+        assert clean(caught(try import_gate()))
+    }
+}
+
+/// The failure when the table of Go's imports is not what go list gives,
+/// with what it gives.
+priv fn go_imports_gate(root: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { GateError } {
+    let want = go_imports_text(go_list(root)?)
+    if read_file(std.path.join(root, GO_IMPORTS))? == want {
+        return []
+    }
+    ["blood/$GO_IMPORTS is not what go list gives; write this:\n$want"]
+}
+
+/// The table of Go's imports is what go list gives while Go is in the
+/// tree. Write its answer when it is not, as the failure says.
+@timeout(secs: 900)
+test "the table of Go's imports is up to date" {
+    provide { std.sys.Host } {
+        let root = workspace()
+        if !(std.sys.Fs.exists(std.path.join(root, "../looprail/go.mod")) ?? false) {
+            // Go has left the tree: the table is all there is of it.
+            return
+        }
+        assert clean(caught(try go_imports_gate(root)))
+    }
+}
+
+/// A planted use fails, in a package Go has and in one it lacks, as do
+/// a package with neither a Go package nor an [[allow]] and each stale or
+/// wrong entry.
+@timeout(secs: 900)
+test "a use the Go package lacks is named" {
+    provide { std.sys.Host } {
+        let t = trees()?
+        let blood = with_use(with_use(t.blood, "internal/run/logs", "internal/procgroup"), "internal/httpd", "internal/spec")
+        std.test.assert_eq("problems", import_problems(blood, t.go, import_table()?), [
+            "internal/httpd uses internal/spec, which its [[allow]] does not list.\n  Drop the use, or add it to the uses of the package's [[allow]] in internal/structure/imports.toml, with why.",
+            "internal/run/logs uses internal/procgroup, which its Go package does not import.\n  Drop the use, or add it to the uses of the package's [[allow]] in internal/structure/imports.toml, with why.",
+        ])
+    }
+}
+
+test "an import entry that is wrong or stale is named" {
+    let go = [Pkg { path: "a", uses: ["b"] }, Pkg { path: "b" }]
+    let blood = [Pkg { path: "a", uses: ["b", "c", "internal/gostd"] }, Pkg { path: "c", uses: ["b"] }, Pkg { path: "d" }]
+    std.test.assert_eq("a table that fits", import_problems(blood, go, [Allow { path: "a", uses: ["c"], why: "w" }, Allow { path: "c", uses: ["b"], why: "w" }, Allow { path: "d", why: "w" }]), [])
+    std.test.assert_eq("problems", import_problems(blood, go, [
+        Allow { path: "a", uses: ["b", "c", "e"], why: "w" },
+        Allow { path: "a", uses: ["c"] },
+        Allow { path: "b", why: "w" },
+        Allow { path: "gone", uses: ["b"], why: "w" },
+    ]), [
+        "internal/structure/imports.toml: the [[allow]] of a lists b, which its Go package imports already. Delete it from uses.",
+        "internal/structure/imports.toml: the [[allow]] of a lists e, which it no longer uses. Delete it from uses, and the entry when none is left and it has a Go package.",
+        "internal/structure/imports.toml: two [[allow]] entries name a; merge them into one.",
+        "internal/structure/imports.toml: the [[allow]] of a has no why; say why it may use them.",
+        "internal/structure/imports.toml: the [[allow]] of b names a package the workspace does not have. Delete it.",
+        "internal/structure/imports.toml: the [[allow]] of gone names a package the workspace does not have. Delete it.",
+        "c has no Go package at its folder, so nothing says what it may use.\n  Add an [[allow]] with path = \"c\", uses = [\"b\"] and why to internal/structure/imports.toml.",
+        "d has no Go package at its folder, so nothing says what it may use.\n  Add an [[allow]] with path = \"d\", uses = [] and why to internal/structure/imports.toml.",
+    ])
+}
+
+test "the table of Go's imports keeps the module's packages" {
+    let out = "github.com/SkyG-Org/Looprail/looprail/bgtask context github.com/SkyG-Org/Looprail/looprail/internal/text regexp\ngithub.com/SkyG-Org/Looprail/looprail/internal/text strings\nexample.com/other github.com/SkyG-Org/Looprail/looprail/internal/text\n"
+    let text = go_imports_text(out)
+    std.test.assert_eq("table", text, "${GO_IMPORTS_HEAD}bgtask internal/text\ninternal/text\n")
+    let tree = go_tree(text)
+    std.test.assert_eq("packages", tree.len(), 2)
+    assert tree[0].path == "bgtask" && tree[0].uses == ["internal/text"]
+    assert tree[1].path == "internal/text" && tree[1].uses.is_empty()
+}
+
+test "an import key no gate reads fails" {
+    let got = try { allows("/x/imports.toml", "[[allow]]\npath = \"a\"\nuse = []\n")?; "" } catch {
+        GateError { message } => message,
+    }
+    std.test.assert_eq("error", got, "imports.toml has keys no gate reads: allow.use")
+}

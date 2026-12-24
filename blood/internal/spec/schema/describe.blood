@@ -1,0 +1,91 @@
+namespace looprail.spec.schema
+
+/// The type of the schema as a message names it: `a string`, `a whole
+/// number`, `a number`, `true or false`, `an array` or `an object`, several
+/// joined with `or`. A schema with no type is `a value`.
+pub fn Schema.type_name(s: Schema) -> str {
+    let types = s.types()
+    if types.is_empty() {
+        return "a value"
+    }
+    type_name_of(types)
+}
+
+/// The one line that says what to enter in a form or a list of inputs: the
+/// type and the bounds a person needs, such as `integer, minimum 1` or `one
+/// of fast, full`. What it cannot say is left to the schema's JSON.
+pub fn Schema.describe(s: Schema) -> str {
+    let t = s.table
+    if s.values() is .Some(values) {
+        let texts: Vec<str> = []
+        for v in values {
+            texts.push(plain(v))
+        }
+        let no_enum = if t.get_view("enum") is .Some(e) { e is .Null } else { true }
+        if t.contains("const") && no_enum {
+            return "exactly ${texts[0]}"
+        }
+        return "one of ${std.text.join(texts, ", ")}"
+    }
+    let parts: Vec<str> = [kind_words(s)]
+    if s.items() is .Some(items) {
+        if parts[0].contains("array") && items.types().len() > 0 {
+            parts[0] = "${parts[0]} of ${kind_words(items)}"
+        }
+    }
+    for i in 0..DESCRIBED_KEYS.len() {
+        let key = DESCRIBED_KEYS[i]
+        let label = DESCRIBED_LABELS[i]
+        let .Some(v) = t.get_view(key) else { continue }
+        if v is .Bool(flag) {
+            if flag {
+                parts.push(label.clone())
+            }
+            continue
+        }
+        parts.push("$label ${plain(v)}")
+    }
+    if t.get_view("required") is .Some(rv) {
+        if rv is .List(names) {
+            if names.len() > 0 {
+                let list: Vec<str> = []
+                for n in names {
+                    list.push(plain(n))
+                }
+                parts.push("required ${std.text.join(list, ", ")}")
+            }
+        }
+    }
+    std.text.join(parts, ", ")
+}
+
+// The keywords Describe names, in order, and the label of each.
+const DESCRIBED_KEYS: [str; 13] = [
+    "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "multipleOf",
+    "minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems",
+    "minProperties", "maxProperties",
+]
+
+const DESCRIBED_LABELS: [str; 13] = [
+    "minimum", "above", "maximum", "below", "multiple of",
+    "minLength", "maxLength", "pattern", "minItems", "maxItems", "unique items",
+    "minProperties", "maxProperties",
+]
+
+/// Names the types of a schema as a form does: integer, string, or several
+/// joined with `or`.
+fn kind_words(s: Schema) -> str {
+    let types = s.types()
+    if types.is_empty() {
+        return "any value"
+    }
+    std.text.join(types, " or ")
+}
+
+/// A value as a person types it: a string without quotes.
+fn plain(v: Value) -> str {
+    if v is .Str(s) {
+        return s.clone()
+    }
+    json_text(normalize(v))
+}

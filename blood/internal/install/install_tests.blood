@@ -1,0 +1,128 @@
+namespace looprail.install
+
+// The write path and the deletes, against what a person's home folder may
+// hold: links, files that are no regular file, a hand-edited manifest. Go's
+// tests have none of these. Each works in a temp folder of its own, with
+// the project and the home directory below it.
+
+/// Whether dir holds exactly the names in want.
+priv fn holds_only(dir: str, want: Vec<str>) -> bool needs { std.sys.Fs } {
+    let listed = try std.sys.Fs.list(dir)
+    let .Ok(entries) = listed else { return false }
+    if entries.len() != want.len() {
+        let _ = dbg(entries.len())
+        return false
+    }
+    for e in entries {
+        if !want.contains(e.name) {
+            let _ = dbg(e.name.clone())
+            return false
+        }
+    }
+    true
+}
+
+/// Whether the entry at path is a symbolic link.
+priv fn is_link(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.lstat(path)
+    if st is .Ok(s) { s.kind is .Symlink } else { false }
+}
+
+/// A merge that adds a line to the file, as a format does.
+priv fn add_line(old: [u8]) -> Result<Vec<u8>, str> {
+    let out = old.to_vec()
+    out.append_copy(std.bytes.of_str("added\n"))
+    .Ok(out)
+}
+
+test "write follows a link and keeps it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let real = tmp.join("dotfiles/claude.json")?
+        looprail.fsx.mkdir_all(looprail.fsx.dir_of(real), 0o755)?
+        looprail.fsx.replace(real, std.bytes.of_str("a\n"), looprail.fsx.Options { mode: 0o640 })?
+        let link = tmp.join("claude.json")?
+        std.sys.Fs.symlink(real, link)?
+        let (status, msg) = write(link) { old => add_line(old) }
+        assert status == UPDATED && msg == ""
+        assert is_link(link)
+        assert std.sys.Fs.read_text(real)? == "a\nadded\n"
+        assert (std.sys.Fs.stat(real)?.mode & 0o777u16) == 0o640u16
+        assert holds_only(tmp.path(), ["dotfiles", "claude.json"])
+        assert holds_only(looprail.fsx.dir_of(real), ["claude.json"])
+    }
+}
+
+// Go's os.ReadFile waits for a writer on a FIFO and reads /dev/zero without
+// end, and its rename would put the merge in a device's place. Blood
+// refuses each at once, and leaves it, and the link to it, as they were.
+test "write refuses what is no regular file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let fifo = std.sys.command("mkfifo")
+        std.sys.arg(mut fifo, tmp.join("pipe")?)
+        let _ = std.sys.Process.run(fifo)?
+        std.sys.Fs.make_dir_all(tmp.join("folder")?)?
+        let names: Vec<str> = ["pipe", "folder"]
+        for dev in ["/dev/zero", "/dev/null"] {
+            let link = tmp.join("to-${looprail.fsx.base_of(dev)}")?
+            std.sys.Fs.symlink(dev, link)?
+            names.push(looprail.fsx.base_of(link))
+        }
+        for name in names.clone() {
+            let path = tmp.join(name)?
+            let calls: u64 = 0
+            let (status, msg) = write(path) { old =>
+                calls += 1
+                add_line(old)
+            }
+            let want = if name == "folder" { "read $path: is a directory" } else { "it is not a regular file" }
+            if !msg.contains(want) {
+                let _ = dbg(msg.clone())
+            }
+            assert status == FAILED && msg.contains(want) && calls == 0
+            assert (try read_file(path, READ_LIMIT, false)).is_err()
+        }
+        assert is_link(tmp.join("to-zero")?) && is_link(tmp.join("to-null")?)
+        assert holds_only(tmp.path(), names)
+    }
+}
+
+test "read_file is bounded" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("big")?
+        let data: Vec<u8> = []
+        for i in 0..20000u64 {
+            data.push((i % 251).to_u8())
+        }
+        looprail.fsx.replace(path, data, looprail.fsx.Options { mode: 0o644 })?
+        assert std.bytes.eq(read_file(path, READ_LIMIT, false)?, data)
+        assert std.bytes.eq(read_file(path, 8192, true)?, data[0..8192])
+        assert (try read_file(path, 8192, false)).is_err()
+        let missing = try read_file(tmp.join("none")?, READ_LIMIT, false)
+        assert if missing is .Err(e) { e.not_found && e.text.starts_with("open ") } else { false }
+    }
+}
+
+
+// A notice dated before 1678 puts now past the reach of an i64 of
+// nanoseconds. Go's time.Sub saturates there, so the notice is due, and
+// marking another drops it.
+test "a notice shown before 1678 is due and dropped, not a crash" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.Fs.make_dir_all(state_dir(home))?
+        std.sys.write_text(notice_path(home), "{\"old\": \"1680-01-01T00:00:00Z\"}\n")?
+        let now = std.time.Timestamp { ns: 1796292000_000000000 }
+        assert notice_due(home, "old", now)
+        assert mark_notice(home, "new", now)
+        let kept = read_notices(home)
+        assert kept.len() == 1 && kept[0].0 == "new"
+    }
+}

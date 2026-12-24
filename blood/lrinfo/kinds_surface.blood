@@ -1,0 +1,14 @@
+namespace looprail.lrinfo
+
+// SURFACE: the two names Go's lrinfo.go reads from internal/run/kinds, which
+// has no Blood port yet. Swap each for looprail.run.kinds' own once that
+// package lands, as MODELS_ENV = looprail.run.kinds.MODELS_ENV, and delete
+// this file.
+
+/// The variable looprail reads to limit a run to the only models its agent
+/// steps may use: Go's kinds.ModelsEnv.
+pub const MODELS_ENV: str = "LOOPRAIL_MODELS"
+
+/// The variable looprail reads for the MCP servers every agent session of a
+/// run gets: Go's kinds.MCPServersEnv.
+pub const MCP_SERVERS_ENV: str = "LOOPRAIL_MCP_SERVERS"

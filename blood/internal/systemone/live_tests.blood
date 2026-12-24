@@ -1,0 +1,73 @@
+namespace looprail.systemone
+
+// Go's six live tests call each provider with the key its preset names,
+// skip when the key is unset or the provider unreachable, and fail instead
+// with LOOPRAIL_HARNESS_TESTS=1. Blood has no HTTPS transport, so these make
+// no live call: they ask the same questions of the fake on loopback, on the
+// preset's path and in its format, and check the same answers. They prove
+// nothing of a provider, its key or its HTTPS endpoint, so with
+// LOOPRAIL_HARNESS_TESTS=1, which asks for live calls, they fail.
+fn live_decide(provider: str, model: str, alpha: bool) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, Transport, std.sys.Env } fails { std.sys.IoError } {
+    if (std.os.env("LOOPRAIL_HARNESS_TESTS") ?? "") == "1" { return false }
+    let opts = preset_options(provider)
+    if alpha { opts.path = "/api/alpha/decisions" }
+    looprail.systemone.systemonetest.with_server(opts) { s, client =>
+        let req = Request { model: model.clone(), state: .Text("I was charged twice this month. Please refund the extra charge today.") }
+        req.questions.insert("urgent", Question { kind: TYPE_NOUL, instructions: "Is this message about billing?" })
+        let tone = Question { kind: TYPE_CHOICE, instructions: "What is the tone of this message?" }
+        tone.choices.insert("angry", "An upset message")
+        tone.choices.insert("calm", "A polite message")
+        req.questions.insert("tone", tone.clone())
+        let levels: Vec<str> = ["Can wait", "Needs attention this week", "Needs attention today"]
+        req.questions.insert("urgency", Question { kind: TYPE_SCORE, instructions: "How urgent is this message?", levels: levels.clone() })
+        let result: Result<Result<Response, Failure>, std.tasks.Timeout> = try {
+            with_timeout(std.time.seconds(120)) { try decide(client, std.tasks.scope_token(), req) }
+        }
+        let .Ok(.Ok(res)) = result else { return false }
+        let n = answer_at(res, "urgent").noul
+        let c = answer_at(res, "tone").choice
+        let score_value = answer_at(res, "urgency").score
+        !res.model.is_empty() && res.usage.input_tokens > 0 && n >= 0.0 && n <= 1.0 &&
+            (tone.choices.lookup(c) ?? "") != "" && score_value >= 0.0 && score_value <= (levels.len() - 1).to_f64() &&
+            looprail.systemone.systemonetest.calls(s)[0].path == opts.path
+    }?
+}
+
+test "live typesafe questions on loopback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        assert live_decide("typesafe", "jev-latest", false)?
+    }
+}
+
+test "live commandcode questions on loopback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        assert live_decide("commandcode", "typesafe/jev", false)?
+    }
+}
+
+test "live opencode questions on loopback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        assert live_decide("opencode", "jev-1.14", false)?
+    }
+}
+
+test "live openrouter questions on loopback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        assert live_decide("openrouter", "typesafe/jev-1.14", false)?
+        assert live_decide("openrouter", "typesafe/jev-1.14", true)?
+    }
+}
+
+test "live openai questions on loopback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        assert live_decide("openai", "gpt-6-luna", false)?
+    }
+}
+
+test "live google questions on loopback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        assert live_decide("google", "gemini-decision-1", false)?
+    }
+}
+

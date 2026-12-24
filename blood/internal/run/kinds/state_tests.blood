@@ -1,0 +1,192 @@
+namespace looprail.run.kinds
+
+// How a shell step reads and changes the run's state, test for test with
+// the shell tests of Go's state_test.go. The run's side, which applies each
+// change and a step's state_update, is the rig's loop, on the engine's
+// change_state and update. The state tools of an agent go with its batch.
+
+/// The [state] of the tests, Go's stateDecls.
+fn state_decls() -> str {
+    "\n[state.errors]\ndescription = \"The open errors.\"\nschema = {\n  type = \"array\",\n  items = {\n    type = \"object\",\n    required = [\"file\", \"message\"],\n    properties = { file = { type = \"string\" }, message = { type = \"string\" } }\n  }\n}\n\n[state.passes]\ndescription = \"How many times the check ran.\"\nschema = { type = \"integer\" }\n"
+}
+
+/// The declaration of a found output, Go's foundFiles.
+fn found_files() -> str {
+    "{ description = \"Files.\", schema = { type = \"array\", items = { type = \"object\", required = [\"file\", \"message\"], properties = { file = { type = \"string\" }, message = { type = \"string\" } } } } }"
+}
+
+// Go's TestEveryKindKeepsTheStateItStartedWith runs an agent step too,
+// whose state tools are the agent batch's. This holds the shell and the
+// shell-gate steps of it.
+test "every kind keeps the state it started with" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${state_decls()}\n[[step.check]]\nkind = \"shell\"\ndescription = \"Checks.\"\nrun = [\"echo passes=1 >> $$LOOPRAIL_STATE_UPDATES\", \"grep -q '\\\"passes\\\":1' $$LOOPRAIL_STATE\"]\n\n[[step.gate]]\nkind = \"shell-gate\"\ndescription = \"Gates.\"\nneeds = [\"check\"]\nrun = [\"true\"]\naccept_exit = [0]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            assert json_of(r.state.lookup("passes") ?? .Null) == "1"
+            let cases: Vec<(str, str)> = [("check", "0"), ("gate", "1")]
+            for (step, passes) in cases {
+                let start = read_file("${runs.path()}/steps/$step/1/${looprail.run.engine.START_STATE_FILE}")
+                std.r#test.assert_eq(step, start, "{\"errors\":[],\"passes\":$passes}\n")
+            }
+            assert read_file("${runs.path()}/steps/check/1/state.json").contains("\"passes\":1")
+        }
+    }
+}
+
+test "shell changes the state" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let tmp = std.r#test.TempDir.with_prefix("seen")?
+            defer std.r#test.TempDir.close(move tmp) ?? ()
+            let seen = std.path.join(tmp.path(), "seen.json")
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${state_decls()}\n[[step.check]]\nkind = \"shell\"\ndescription = \"Checks.\"\nrun = [\n  \"echo 'errors=[{\\\"file\\\": \\\"a.go\\\", \\\"message\\\": \\\"bad\\\"}]' >> $$LOOPRAIL_STATE_UPDATES\",\n  \"echo 'errors+={\\\"file\\\": \\\"b.go\\\", \\\"message\\\": \\\"worse\\\"}' >> $$LOOPRAIL_STATE_UPDATES; echo passes=1 >> $$LOOPRAIL_STATE_UPDATES\",\n  \"P={{ state.passes }}; test \\\"$$P\\\" = 1\",\n  \"grep -q '\\\"passes\\\":1' $$LOOPRAIL_STATE\",\n  \"test ! -s $$LOOPRAIL_STATE_UPDATES\",\n]\n\n[[step.show]]\nkind = \"shell\"\ndescription = \"Shows the state.\"\nneeds = [\"check\"]\nrun = [\"cp $$LOOPRAIL_STATE $seen\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            std.r#test.assert_eq("state", looprail.run.engine.state_json(r.state), "{\"errors\":[{\"file\":\"a.go\",\"message\":\"bad\"},{\"file\":\"b.go\",\"message\":\"worse\"}],\"passes\":1}")
+            std.r#test.assert_eq("the next step's state", read_file(seen), "{\"errors\":[{\"file\":\"a.go\",\"message\":\"bad\"},{\"file\":\"b.go\",\"message\":\"worse\"}],\"passes\":1}\n")
+        }
+    }
+}
+
+test "a bad state line fails the step at its command" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let cases: Vec<(str, str)> = [
+                ("errors=oops", "line 2: state errors: \"oops\" is not an array"),
+                ("errors+={\"file\": \"a.go\"}", "line 2: state errors is an array: [0]: has no message"),
+                ("passes=many", "line 2: state passes: \"many\" is not a whole number"),
+                ("passes+=1", "line 2: state passes is a whole number, and only a list takes append"),
+                ("nope=1", "line 2: state nope is not declared; the looprail declares errors, passes"),
+                ("no equals sign", "line 2: \"no equals sign\" is not KEY=value or KEY+=value"),
+            ]
+            for (line, want) in cases {
+                let tmp = std.r#test.TempDir.with_prefix("lines")?
+                defer std.r#test.TempDir.close(move tmp) ?? ()
+                let lines = std.path.join(tmp.path(), "lines")
+                std.sys.write_text(lines, "passes=2\n$line\npasses=3\n")?
+                let runs = std.r#test.TempDir.with_prefix("run")?
+                defer std.r#test.TempDir.close(move runs) ?? ()
+                let before = Desk.written().len()
+                let text = "${state_decls()}\n[[step.check]]\nkind = \"shell\"\ndescription = \"Checks.\"\nrun = [\"true\", \"cat $lines >> $$LOOPRAIL_STATE_UPDATES\", \"echo after\"]\n"
+                let r = run_file(runs.path(), text, Map.new())?
+                assert r.code != 0
+                let got = step_of(r, "check").error
+                assert got.starts_with("run[1] (cat ") && got.contains("$STATE_UPDATES_ENV: $want")
+                assert !Desk.written()[before..].contains("after")
+                std.r#test.assert_eq(line, json_of(r.state.lookup("passes") ?? .Null), "2")
+            }
+        }
+    }
+}
+
+test "shell-gate reads but cannot change the state" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options(["$STATE_UPDATES_ENV="])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${state_decls()}\n[[step.gate]]\nkind = \"shell-gate\"\ndescription = \"Gates.\"\nrun = [\"test -s \\\"$$LOOPRAIL_STATE\\\"\", \"test -z \\\"$$LOOPRAIL_STATE_UPDATES\\\"\"]\naccept_exit = [0]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+        }
+    }
+}
+
+test "a file with no state gets empty state files" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"test -f \\\"$$LOOPRAIL_STATE\\\" && test ! -s \\\"$$LOOPRAIL_STATE\\\" && test -f \\\"$$LOOPRAIL_STATE_UPDATES\\\" && test ! -s \\\"$$LOOPRAIL_STATE_UPDATES\\\"\"]\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            assert !(std.sys.Fs.exists("${runs.path()}/steps/a/1/${looprail.run.engine.START_STATE_FILE}") ?? true)
+        }
+    }
+}
+
+/// The record of command i that the change with it made, in records, and
+/// whether every change to passes came with the record of command 0 in one
+/// note, as Go's checkpoint saves both in one write.
+fn change_with_record(records: Vec<str>) -> bool {
+    let saw = false
+    for r in records {
+        if r.starts_with("state count ") {
+            if !r.contains("\"passes\":1") || !r.ends_with(" with done 0") { return false }
+            saw = true
+        }
+        if r.starts_with("done count 0") { return false }
+    }
+    saw
+}
+
+test "a continued shell step never runs a command again on the state it changed" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let tmp = std.r#test.TempDir.with_prefix("count")?
+            defer std.r#test.TempDir.close(move tmp) ?? ()
+            let ran = std.path.join(tmp.path(), "ran")
+            let pass = std.path.join(tmp.path(), "pass")
+            let text = "${state_decls()}\n[[step.count]]\nkind = \"shell\"\ndescription = \"Counts, then fails until it may pass.\"\nrun = [\"P={{ state.passes }}; echo passes=$$((P + 1)) >> $$LOOPRAIL_STATE_UPDATES; echo $$P >> $ran\", \"test -f $pass\"]\n"
+            let f = load_with(text, Map.new())?
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let first = run_plan(runs.path(), f, Map.new(), every_step(f), .None)?
+            assert first.code != 0
+            // The change and the record of run[0] came in one note.
+            assert change_with_record(first.records)
+            std.sys.write_text(pass, "")?
+            // The run continues from the checkpoint: run[0] passed, with the
+            // outputs file it left, on the state it changed.
+            let again: Vec<Planned> = [Planned { step: "count", done: [0], prefill: "" }]
+            let second = run_plan(runs.path(), f, Map.new(), again, .Some(first.state))?
+            assert second.code == 0
+            std.r#test.assert_eq("runs of run[0]", read_file(ran), "0\n")
+            assert json_of(second.state.lookup("passes") ?? .Null) == "1"
+            std.r#test.assert_eq("start state", read_file("${runs.path()}/steps/count/1/${looprail.run.engine.START_STATE_FILE}"), "{\"errors\":[],\"passes\":1}\n")
+        }
+    }
+}
+
+test "shell retries apply the update once for the last attempt" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let tmp = std.r#test.TempDir.with_prefix("tried")?
+            defer std.r#test.TempDir.close(move tmp) ?? ()
+            let marker = std.path.join(tmp.path(), "tried")
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${state_decls()}\n[[step.check]]\nkind = \"shell\"\ndescription = \"Finds an error, failing its first attempt.\"\nretries = 2\nrun = [\n  \"test -f $marker && F=b.go || F=a.go; echo '{\\\"found\\\": [{\\\"file\\\": \\\"'$$F'\\\", \\\"message\\\": \\\"bad\\\"}]}' > \\\"$$LOOPRAIL_OUTPUTS\\\"\",\n  \"test -f $marker || { touch $marker; exit 1; }\",\n]\nstate_update = { append = [{ errors = \"{{ outputs.found }}\" }] }\n\n[step.check.outputs]\nfound = ${found_files()}\n"
+            let r = run_file(runs.path(), text, Map.new())?
+            assert r.code == 0
+            std.r#test.assert_eq("errors", json_of(r.state.lookup("errors") ?? .Null), "[{\"file\":\"b.go\",\"message\":\"bad\"}]")
+        }
+    }
+}
+
+test "a rejected shell-gate keeps its outputs for its update" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, NoScripts, FakeDesk, Heard, Captured } {
+        provide { Registry(test_options([])) } {
+            let tmp = std.r#test.TempDir.with_prefix("rejected")?
+            defer std.r#test.TempDir.close(move tmp) ?? ()
+            let marker = std.path.join(tmp.path(), "rejected")
+            let runs = std.r#test.TempDir.with_prefix("run")?
+            defer std.r#test.TempDir.close(move runs) ?? ()
+            let text = "${state_decls()}\n[[step.code]]\nkind = \"shell\"\ndescription = \"Codes.\"\nrun = [\"true\"]\n\n[[step.review]]\nkind = \"shell-gate\"\ndescription = \"Rejects once, with a finding each time.\"\nneeds = [\"code\"]\nrun = [\n  \"test -f $marker && F=b.go || F=a.go; echo '{\\\"found\\\": [{\\\"file\\\": \\\"'$$F'\\\", \\\"message\\\": \\\"bad\\\"}]}' > \\\"$$LOOPRAIL_OUTPUTS\\\"\",\n  \"test -f $marker || { touch $marker; exit 1; }\",\n]\naccept_exit = [0]\non_fail = \"code\"\nmax_loops = 1\nstate_update = { append = [{ errors = \"{{ outputs.found }}\" }] }\n\n[step.review.outputs]\nfound = ${found_files()}\n"
+            let f = load_with(text, Map.new())?
+            // The gate rejects, on_fail sends the run back to code, and the
+            // gate passes in its second loop.
+            let plan: Vec<Planned> = [
+                Planned { step: "code" }, Planned { step: "review", go_on: true }, Planned { step: "code", r#loop: 2 }, Planned { step: "review", r#loop: 2 },
+            ]
+            let r = run_plan(runs.path(), f, Map.new(), plan, .None)?
+            assert step_of(r, "review").status == looprail.run.engine.PASSED
+            std.r#test.assert_eq("errors", json_of(r.state.lookup("errors") ?? .Null), "[{\"file\":\"a.go\",\"message\":\"bad\"},{\"file\":\"b.go\",\"message\":\"bad\"}]")
+        }
+    }
+}

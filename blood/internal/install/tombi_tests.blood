@@ -1,0 +1,49 @@
+namespace looprail.install
+
+// The tests of Go's tombi_test.go.
+
+// tombi_toml adds the entry and keeps every other key and comment; run on
+// its own output it changes nothing.
+test "tombi toml" {
+    let url = toml_string(schema_url())
+    let glob = toml_string(TOMBI_GLOB)
+    let old = schema_url().replace("/looprail-", "/looprail-9")
+    let cases: Vec<(str, str, str)> = [
+        ("none", "", tombi_new()),
+        ("no entry", "# mine\n[files]\nexclude = [\"x\"]  # keep\n", "# mine\n[files]\nexclude = [\"x\"]  # keep\n\n${tombi_entry()}"),
+        ("another schema", "[[schemas]]\npath = \"a.json\"\ninclude = [\"a/*.toml\"]", "[[schemas]]\npath = \"a.json\"\ninclude = [\"a/*.toml\"]\n\n${tombi_entry()}"),
+        ("no glob, multi-line", "[[schemas]]\n# about it\npath = $url\ninclude = [\n  \"a/*.toml\",  # mine\n]\n", "[[schemas]]\n# about it\npath = $url\ninclude = [\n  $glob,\n  \"a/*.toml\",  # mine\n]\n"),
+        ("no glob, one line", "[[schemas]]\npath = $url\ninclude = [\"a/*.toml\"]\n", "[[schemas]]\npath = $url\ninclude = [$glob, \"a/*.toml\"]\n"),
+        ("empty include", "[[schemas]]\npath = $url\ninclude = []\n", "[[schemas]]\npath = $url\ninclude = [$glob]\n"),
+        ("no include", "[[schemas]]\npath = $url\n", "[[schemas]]\npath = $url\ninclude = [\n  $glob,\n]\n"),
+        ("older major", "[[schemas]]\npath = \"a.json\"\n\n[[schemas]]\npath = \"$old\"  # ours\ninclude = [\n  $glob,\n]\n", "[[schemas]]\npath = \"a.json\"\n\n[[schemas]]\npath = $url  # ours\ninclude = [\n  $glob,\n]\n"),
+        ("old Pages address", "[[schemas]]\npath = \"https://skyg-org.github.io/LoopRail/looprail-1.schema.json\"\ninclude = [\n  $glob,\n]\n", "[[schemas]]\npath = $url\ninclude = [\n  $glob,\n]\n"),
+        ("renamed Pages address", "[[schemas]]\npath = \"https://skyg-org.github.io/Looprails/looprail-1.schema.json\"\ninclude = [\n  $glob,\n]\n", "[[schemas]]\npath = $url\ninclude = [\n  $glob,\n]\n"),
+        ("CRLF", "[files]\r\nexclude = []\r\n", "[files]\nexclude = []\n\n${tombi_entry()}".replace("\n", "\r\n")),
+    ]
+    for c in cases {
+        let got = try tombi_toml(c.1)
+        let ok = if got is .Ok(b) { std.bytes.eq(b, c.2) } else { false }
+        if !ok {
+            let _ = dbg(c.0.clone())
+        }
+        assert ok
+        let again = try tombi_toml(c.2)
+        assert if again is .Ok(b) { std.bytes.eq(b, c.2) } else { false }
+        let part = try tombi_part(c.2)
+        assert if part is .Ok(.Some(p)) { checksum_of(p) == checksum_of(tombi_want()) } else { false }
+    }
+}
+
+// A tombi.toml whose schemas tombi_toml cannot edit as text, or cannot
+// read, is an error that says what to add by hand.
+test "tombi toml refuses" {
+    let olds: Vec<str> = [
+        "schemas = [{ path = ${toml_string(schema_url())}, include = [] }]\n",
+        "schemas = [{ path = \"a.json\" }]\n",
+        "[[schemas]\n",
+    ]
+    for old in olds {
+        assert (try tombi_toml(old)).is_err()
+    }
+}

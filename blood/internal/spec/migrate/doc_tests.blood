@@ -1,0 +1,415 @@
+namespace looprail.spec.migrate
+
+// Go's doc_test.go, and the test that the package uses only the looprail
+// packages Go's imports.
+
+/// The looprail packages Go's migrate imports, and this package itself.
+/// looprail.scriptworker is named by the spec's loader, which needs its
+/// Check, and looprail.spec.tomldoc stands for BurntSushi/toml, which Go
+/// reads TOML with. looprail.gostd stands with std, as Go imports its
+/// standard library freely.
+priv fn allowed(rest: str) -> bool {
+    for p in [
+        "looprail.spec.migrate.", "looprail.spec.schema.", "looprail.spec.tomldoc.",
+        "looprail.lrp.", "looprail.fsx.", "looprail.scriptworker.", "looprail.gostd.",
+    ] {
+        if rest.starts_with(p) {
+            return true
+        }
+    }
+    let sub = rest.starts_with("looprail.spec.rules.") || rest.starts_with("looprail.spec.tmpl.") || rest.starts_with("looprail.spec.catalog.")
+    rest.starts_with("looprail.spec.") && !sub
+}
+
+/// The first name line uses of a looprail package Go's migrate does not
+/// import, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let tail = rest.to_owned()
+        if !allowed(tail) {
+            return tail
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only the looprail packages Go's migrate imports" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        let other = other_package(line)
+                        std.test.assert_msg(other == "", "${entry.name} uses $other")
+                    }
+                }
+            }
+        }
+        assert seen > 0
+        assert other_package("looprail.front.model.View") != ""
+        assert other_package("looprail.spec.rules.Error") != ""
+        assert other_package("looprail.spec.KIND_LOOPRAIL, looprail.lrp.Version, looprail.fsx.replace") == ""
+    }
+}
+
+/// The files under dir, depth first, by a stack of their own.
+priv fn files_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    let todo: Vec<str> = [dir.clone()]
+    while !todo.is_empty() {
+        let path = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        if std.sys.Fs.stat(path)?.kind != std.sys.FileKind.Dir {
+            out.push(path)
+            continue
+        }
+        for e in std.sys.Fs.list(path)? {
+            todo.push(std.path.join(path, e.name))
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The value the text of a value decodes to, as a file holding v = text.
+priv fn decode_value(t: str, json: bool) -> Option<Value> {
+    if json {
+        let read = try decode_json("{\"v\": $t}")
+        let .Ok(m) = read else { return .None }
+        return lookup(m, [.Name("v")], 0)
+    }
+    let read = try toml.parse_bytes(std.bytes.of_str("v = $t"))
+    let .Ok(m) = read else { return .None }
+    let .Some(v) = m.get("v") else { return .None }
+    .Some(toml_value_of(v, Tree.new(), -1))
+}
+
+/// What differs between the scan of d and the decoded value v at p: every
+/// key the decoder finds is a key of the scan, and the text the scan finds
+/// for each value decodes to that value. A value nests as deep as the file
+/// does, so this recursion is bounded.
+priv fn check_scan(d: Doc, p: Key, v: Value, mut errs: Vec<str>) {
+    let n = d.find(p)
+    if n < 0 {
+        errs.push("${p.text()}: the decoder has it, the scan does not")
+        return
+    }
+    match v {
+        .Map(entries) => {
+            for e in entries {
+                check_scan(d, p.add(e.key), e.value, mut errs)
+            }
+            return
+        },
+        .List { items, tables } => {
+            for i in 0..items.len() {
+                check_scan(d, p.at(i), items[i], mut errs)
+            }
+            if tables {
+                return
+            }
+        },
+        _ => {},
+    }
+    let e = d.tree.entry(n.to_u64())
+    if e < 0 {
+        errs.push("${p.text()}: no value in the scan")
+        return
+    }
+    let val = d.tree.defs[e.to_u64()].val
+    let t = d.src[val.start..val.end].clone()
+    let .Some(got) = decode_value(t, d.json) else {
+        errs.push("${p.text()}: the scan's text ${looprail.gostd.quote(t)} does not decode")
+        return
+    }
+    if !deep_equal(got, v) {
+        errs.push("${p.text()}: the scan's text ${looprail.gostd.quote(t)} is not the decoder's value")
+    }
+}
+
+test "every file of the corpus is written back as it was, and scanned whole" {
+    provide { std.sys.Host } {
+        let files: Vec<str> = []
+        for root in ["testdata/1.0.0/corpus", "testdata/json"] {
+            for f in files_under(std.path.join(go_dir(), root))? {
+                files.push(f.clone())
+            }
+        }
+        std.test.assert_msg(files.len() >= 40, "found ${files.len()} files; the corpus is missing")
+        let errs: Vec<str> = []
+        for path in files {
+            let src = std.sys.Fs.read(path)?
+            let parsed = try parse(path, src)
+            let .Ok(d) = parsed else {
+                errs.push("$path does not read")
+                continue
+            }
+            if d.text() != std.text.from_utf8_lossy(src) {
+                errs.push("$path: written back, it differs")
+            }
+            let found: Vec<str> = []
+            check_scan(d, Key {}, d.value, mut found)
+            for e in found {
+                errs.push("$path: $e")
+            }
+        }
+        std.test.assert_msg(errs.is_empty(), std.text.join(errs, "\n"))
+    }
+}
+
+priv const LAYOUT_TOML: str = r##"# Reviews a change.
+[metadata]
+spec_version = "0.10.0" # the old one
+name = "review"
+
+[agents.coder]
+lifetime = "step"
+llm = [
+  { command = ["cmd", "acp"], model = "z-ai/glm" },
+  {
+    provider = "claude", # the fallback
+    model = "sonnet",
+  },
+]
+
+[[step.review]]
+kind = "shell"
+description = "Reviews it."
+run = ["./review.sh"]
+
+[step.review.outputs]
+clean = { type = "bool", description = "Clean." }
+
+# Ships it.
+[[step.ship]]
+kind = "shell"
+description = "Ships it."
+run = ["./ship.sh"]
+"##
+
+/// A table of one key.
+priv fn one(k: str, v: str) -> Value {
+    .Table([KV { key: k.clone(), value: text(v) }])
+}
+
+test "each kind of edit changes only the edited lines" {
+    let d = parse("review.toml", std.bytes.of_str(LAYOUT_TOML))?
+    let ok: Vec<bool> = [
+        (try d.set(key(["metadata", "spec_version"]), text("1.0.0"))).is_ok(),
+        (try d.set(key(["metadata", "description"]), text("Reviews a change."))).is_ok(),
+        (try d.set(key(["agents", "coder", "llm"]).at(1).add("config"), one("effort", "low"))).is_ok(),
+        (try d.rename(key(["agents", "coder", "llm"]).at(0).add("model"), "default_model")).is_ok(),
+        (try d.remove(key(["step", "review"]).at(0).add("outputs").add("clean").add("type"))).is_ok(),
+        (try d.set(key(["step", "review"]).at(0).add("outputs").add("clean").add("schema"), one("type", "boolean"))).is_ok(),
+        (try d.set(key(["step", "ship"]).at(0).add("needs"), strings(["review"]))).is_ok(),
+        (try d.set(key(["agents", "coder", "llm"]).at(2), one("provider", "codex"))).is_ok(),
+        (try d.insert_table(key(["step", "ship"]).at(1))).is_ok(),
+        (try d.set(key(["step", "ship"]).at(1).add("kind"), text("human"))).is_ok(),
+        (try d.remove(key(["agents", "coder", "lifetime"]))).is_ok(),
+    ]
+    for i in 0..ok.len() {
+        std.test.assert_msg(ok[i], "edit $i failed")
+    }
+    let want = r##"# Reviews a change.
+[metadata]
+spec_version = "1.0.0" # the old one
+name = "review"
+description = "Reviews a change."
+
+[agents.coder]
+llm = [
+  { command = ["cmd", "acp"], default_model = "z-ai/glm" },
+  {
+    provider = "claude", # the fallback
+    model = "sonnet",
+    config = { effort = "low" },
+  },
+  { provider = "codex" },
+]
+
+[[step.review]]
+kind = "shell"
+description = "Reviews it."
+run = ["./review.sh"]
+
+[step.review.outputs]
+clean = { description = "Clean.", schema = { type = "boolean" } }
+
+# Ships it.
+[[step.ship]]
+kind = "shell"
+description = "Ships it."
+run = ["./ship.sh"]
+needs = ["review"]
+
+[[step.ship]]
+kind = "human"
+"##
+    std.test.assert_msg(d.text() == want, "got:\n${d.text()}\ndiff:\n${unified_diff("review.toml", want, d.text())}")
+    d.remove(key(["step", "review"]))?
+    std.test.assert_msg(!d.text().contains("review.sh") && !d.text().contains("outputs"), "removing step.review left its lines:\n${d.text()}")
+    std.test.assert_msg(d.text().contains("# Ships it.\n[[step.ship]]"), "removing step.review took the comment of step.ship:\n${d.text()}")
+}
+
+priv const LAYOUT_JSON: str = r##"{
+    "metadata": {
+        "spec_version": "0.10.0",
+        "name": "review"
+    },
+    "step": {
+        "review": [
+            {"kind": "shell", "run": ["./review.sh"]}
+        ]
+    }
+}
+"##
+
+test "an edit of JSON keeps its order and indent" {
+    let d = parse("review.json", std.bytes.of_str(LAYOUT_JSON))?
+    let ok: Vec<bool> = [
+        (try d.set(key(["metadata", "spec_version"]), text("1.0.0"))).is_ok(),
+        (try d.set(key(["metadata", "description"]), text("Reviews."))).is_ok(),
+        (try d.rename(key(["metadata", "name"]), "title")).is_ok(),
+        (try d.set(key(["step", "review"]).at(0).add("needs"), strings(["a"]))).is_ok(),
+        (try d.set(key(["state", "passes"]), one("description", "Passes."))).is_ok(),
+        (try d.remove(key(["step", "review"]).at(0).add("kind"))).is_ok(),
+    ]
+    for i in 0..ok.len() {
+        std.test.assert_msg(ok[i], "edit $i failed")
+    }
+    let want = r##"{
+    "metadata": {
+        "spec_version": "1.0.0",
+        "title": "review",
+        "description": "Reviews."
+    },
+    "step": {
+        "review": [
+            {"run": ["./review.sh"], "needs": ["a"]}
+        ]
+    },
+    "state": {
+        "passes": {
+            "description": "Passes."
+        }
+    }
+}
+"##
+    std.test.assert_msg(d.text() == want, "got:\n${d.text()}\ndiff:\n${unified_diff("review.json", want, d.text())}")
+    assert (try std.json.Value.parse(d.text())).is_ok()
+}
+
+test "the JSON layout writes over lines or on one" {
+    let src = r#"{"a":"q\"]},[{","b":[1,"x,]"],"c":[{"d":"\\"}],"e":{},"f":[]}"#
+    let cases: Vec<(str, bool, str)> = [
+        ("one line", false, r#"{"a": "q\"]},[{", "b": [1, "x,]"], "c": [{"d": "\\"}], "e": {}, "f": []}"#),
+        ("over lines", true, r#"{
+>  "a": "q\"]},[{",
+>  "b": [1, "x,]"],
+>  "c": [
+>    {
+>      "d": "\\"
+>    }
+>  ],
+>  "e": {},
+>  "f": []
+>}"#),
+    ]
+    for (name, multi, want) in cases {
+        let f = Layout { src: src.clone(), i: 0, unit: "  ", out: "" }
+        f.value(">", multi)
+        std.test.assert_msg(f.out == want, "$name: got:\n${f.out}")
+        std.test.assert_msg(f.i == src.len(), "$name: stopped at ${f.i} of ${src.len()}")
+    }
+}
+
+test "line and get" {
+    let d = parse("review.toml", std.bytes.of_str(LAYOUT_TOML))?
+    let cases: Vec<(Key, u64)> = [
+        (key(["metadata"]), 2),
+        (key(["metadata", "spec_version"]), 3),
+        (key(["agents", "coder", "llm"]).at(1).add("provider"), 11),
+        (key(["step", "review"]).at(0), 16),
+        (key(["step", "review"]).at(0).add("outputs").add("clean").add("type"), 22),
+        (key(["step", "ship"]).at(0).add("run"), 28),
+        (key(["step", "nothing"]), 0),
+    ]
+    for (k, line) in cases {
+        std.test.assert_msg(d.line(k) == line, "line(${k.text()}) = ${d.line(k)}, want $line")
+    }
+    assert (d.get_string(key(["agents", "coder", "llm"]).at(1).add("model")) ?? "") == "sonnet"
+    let want: Vec<str> = ["review", "ship"]
+    assert d.keys(key(["step"])) == want
+}
+
+/// One edit of a Doc, as looprail.userconfig makes them: set a key, remove
+/// one, or insert a table.
+priv enum ConfigEdit {
+    Set(Vec<str>, Value),
+    Remove(Vec<str>),
+    Table(Vec<str>),
+}
+
+/// The text of the config file src after edits, or the first error's text.
+priv fn config_edited(src: str, edits: Vec<ConfigEdit>) -> str {
+    let parsed = try parse("config.toml", std.bytes.of_str(src))
+    let .Ok(d) = parsed else { return "parse failed" }
+    for e in edits {
+        let done = match e {
+            .Set(p, v) => try d.set(key(p), v),
+            .Remove(p) => try d.remove(key(p)),
+            .Table(p) => try d.insert_table(key(p)),
+        }
+        if done is .Err(err) {
+            return "edit failed: ${err.text}"
+        }
+    }
+    d.text()
+}
+
+// The tests of looprail.userconfig's copy of this editor, which it drops
+// for this package's: each expected text is what Go's migrate.Doc wrote for
+// the same edits on 2026-12-24.
+test "the edits of a config file keep its comments and layout" {
+    let cases: Vec<(str, Vec<ConfigEdit>, str)> = [
+        (
+            "# top\n[telemetry] # t\n  enabled = true # e\n# between\n\n[notify]\nevents = \"all\"\n# end\n",
+            [ConfigEdit.Set(["telemetry", "enabled"], .Bool(false)), ConfigEdit.Set(["notify", "detail"], .Bool(true)), ConfigEdit.Remove(["notify", "events"]),
+                ConfigEdit.Table(["update"]), ConfigEdit.Set(["update", "check"], .Bool(false))],
+            "# top\n[telemetry] # t\n  enabled = false # e\n# between\n\n[notify]\ndetail = true\n# end\n\n[update]\ncheck = false\n",
+        ),
+        (
+            "[telemetry]\r\nenabled = true\r\n",
+            [ConfigEdit.Set(["telemetry", "enabled"], .Bool(false)), ConfigEdit.Table(["notify"]), ConfigEdit.Set(["notify", "command"], .Str("say \"hi\" \\ \u{e9}\t\n\u{1}"))],
+            "[telemetry]\r\nenabled = false\r\n\n[notify]\ncommand = \"say \\\"hi\\\" \\\\ \u{e9}\\t\\n\\u0001\"\n",
+        ),
+        (
+            "telemetry.enabled = true\nnotify = { events = \"all\", detail = true }\n",
+            [ConfigEdit.Set(["telemetry", "enabled"], .Bool(false)), ConfigEdit.Set(["notify", "command"], .Str("x")), ConfigEdit.Remove(["notify", "detail"]),
+                ConfigEdit.Set(["telemetry", "url"], .Str("u"))],
+            "telemetry.enabled = false\nnotify = { events = \"all\", command = \"x\" }\ntelemetry.url = \"u\"\n",
+        ),
+        (
+            "[\"notify\"]\n'command' = '''a\nb'''\n\"events\" = \"\"\"\nall\"\"\"\n[global_limits]\n\tagent = 3",
+            [ConfigEdit.Set(["notify", "command"], .Str("c")), ConfigEdit.Remove(["notify", "events"]), ConfigEdit.Set(["global_limits", "shell"], .Int(20)),
+                ConfigEdit.Remove(["global_limits", "agent"])],
+            "[\"notify\"]\n'command' = \"c\"\n[global_limits]\nshell = 20\n",
+        ),
+        (
+            "",
+            [ConfigEdit.Table(["telemetry"]), ConfigEdit.Set(["telemetry", "enabled"], .Bool(false)), ConfigEdit.Table(["notify"]), ConfigEdit.Set(["notify", "enabled"], .Bool(false))],
+            "[telemetry]\nenabled = false\n\n[notify]\nenabled = false\n",
+        ),
+    ]
+    for c in cases {
+        let got = config_edited(c.0, c.1)
+        std.test.assert_msg(got == c.2, "got ${looprail.gostd.quote(got)}, want ${looprail.gostd.quote(c.2)}")
+    }
+}

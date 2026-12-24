@@ -1,0 +1,33 @@
+namespace looprail.protocol.events
+
+/// The inputs reply: values for the inputs an inputs event asked for, or,
+/// with cancel, the end of the run before any step.
+@derive(std.Json, TypeSchema, std.Eq)
+pub struct InputsReply {
+    /// The sender's name for the reply, as ReplyMeta's id.
+    @std.Json(omit_empty) pub id: str = ""
+    /// Who appended the reply to replies.jsonl, as ReplyMeta's from.
+    @std.Json(omit_empty) pub from: Option<From> = .None
+    /// The values, by name; None is Go's nil, written null.
+    pub inputs: Option<Map<str, std.json.Value>> = .None
+    /// Some(true) declines the inputs event: the run ends before any step,
+    /// and inputs is ignored.
+    @std.Json(omit_empty) pub cancel: Option<bool> = .None
+}
+
+fn register_inputs_reply(mut t: Vec<Entry>) fails { Twice } {
+    register(mut t, Entry {
+        order: 10, name: "inputs", direction: DIR_REPLY, key: "inputs",
+        summary: "Answers an inputs event, merged over the inputs the command line gave.",
+        details: [
+            "Each input still wrong gets a bad input error, and the run waits again.",
+            "With cancel true it declines the inputs event instead: the run ends before any step, with exit 130, and the values are ignored.",
+            "A cancel other than true or false gets a bad input error with field cancel.",
+        ],
+        example: .InputsReply(InputsReply { inputs: .Some(object("{\"slug\":\"fix-login\"}")) }),
+        fields: docs_of([
+            ("inputs", "object", "Values for the inputs the inputs event asked for, by name."),
+            ("cancel", "boolean", "True ends the run before any step, instead of giving the inputs. Absent or false gives them."),
+        ]),
+    })?
+}

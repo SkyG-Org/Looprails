@@ -1,0 +1,132 @@
+namespace looprail.run.operator
+
+/// The tool of the tool server, by its served name, that does what the git
+/// subcommand sub reads, or "".
+priv fn git_instead(sub: str) -> str {
+    match sub {
+        "log" => "git_log",
+        "status" => "git_status",
+        "diff" => "git_diff",
+        "show" => "git_show",
+        "blame" => "git_blame",
+        "grep" => "git_grep",
+        "ls-files" => "git_ls_files",
+        "branch" => "git_branches",
+        "worktree" => "git_worktrees",
+        "rev-parse" | "stash" | "describe" => "git_state",
+        _ => "",
+    }
+}
+
+/// The tool that does what the command program reads, or "".
+priv fn command_instead(program: str) -> str {
+    match program {
+        "rg" | "grep" | "egrep" | "ag" | "ack" => "fs_grep",
+        "find" | "fd" => "fs_glob",
+        "ls" | "tree" => "fs_tree",
+        "cat" | "head" | "tail" | "sed" | "less" | "more" | "nl" | "bat" => "fs_read",
+        "stat" | "file" | "wc" | "du" => "fs_stat",
+        "ps" | "pgrep" | "top" => "os_processes",
+        "df" | "free" | "uptime" | "nproc" => "os_resources",
+        "which" | "command" | "type" | "whereis" => "os_which",
+        "env" | "printenv" => "os_env_names",
+        _ => "",
+    }
+}
+
+/// Names the tool families, for a command no table names.
+pub const GENERAL_INSTEAD: str = "it has no shell; use the tools of looprail-operator: fs_read, fs_grep, fs_glob, fs_tree and fs_stat for files, git_status, git_log, git_diff, git_show, git_blame, git_grep, git_ls_files, git_branches, git_worktrees and git_state for the repo, os_processes, os_resources, os_which and os_env_names for the machine, and operator_request_command to have a person run a command it must have run"
+
+/// Names the tools the operator writes with.
+pub const WRITE_INSTEAD: str = "it writes only through notes_write, notes_title, script_write, status_post and the propose tools of looprail-operator"
+
+/// What splits a command into its simple commands.
+const COMMAND_SPLIT: str = r#"&&|\|\||[;|\n]"#
+
+/// The parts of s between the matches of pattern, as Go's Regexp.Split(s,
+/// -1) gives them.
+priv fn split_by(pattern: str, s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(m) = matcher(pattern) else { return [s.clone()] }
+    let begin: u64 = 0
+    let end: u64 = 0
+    for c in m.captures_all(s) {
+        let .Some((from, to)) = c.group(0) else { continue }
+        end = from
+        if to != 0 {
+            out.push(s[begin..end].clone())
+        }
+        begin = to
+    }
+    if end != s.len() {
+        out.push(s[begin..].clone())
+    }
+    out
+}
+
+/// Says which tools of the operator's tool server do what a call its
+/// session is refused asked for, for the refusal its agent gets: for a
+/// command, the tool for each part of it a table names, or else every tool
+/// family; for a write, the tools it writes with.
+pub fn instead(c: looprail.agent.harness.RefusedCall) -> str {
+    if c.kind == "edit" || c.kind == "delete" || c.kind == "move" {
+        return WRITE_INSTEAD
+    }
+    if c.kind != "execute" {
+        return ""
+    }
+    let uses: Vec<str> = []
+    for part in split_by(COMMAND_SPLIT, c.command) {
+        let use_ = part_instead(looprail.text.fields(part))
+        if !use_.is_empty() && !uses.contains(use_) {
+            uses.push(use_)
+        }
+    }
+    if uses.is_empty() {
+        return GENERAL_INSTEAD
+    }
+    "it has no shell; use ${std.text.join(uses, ", ")} of $TOOLS_SERVER_NAME instead, and operator_request_command to have a person run a command it must have run"
+}
+
+/// "<tool> for <command>" for one simple command, or "" when no table names
+/// it.
+priv fn part_instead(words: Vec<str>) -> str {
+    let first: u64 = 0
+    while first < words.len() && (words[first].contains("=") || words[first] == "sudo" || words[first] == "time" || words[first] == "(") {
+        first += 1
+    }
+    if first >= words.len() {
+        return ""
+    }
+    let program = looprail.fsx.base_of(words[first])
+    if program == "git" {
+        let sub = git_subcommand(words.slice(first + 1, words.len()))
+        let tool = git_instead(sub)
+        if !tool.is_empty() {
+            return "$tool for git $sub"
+        }
+        return ""
+    }
+    let tool = command_instead(program)
+    if !tool.is_empty() {
+        return "$tool for $program"
+    }
+    ""
+}
+
+/// The first word after git's own options, such as -C dir.
+priv fn git_subcommand(words: Vec<str>) -> str {
+    let i: u64 = 0
+    while i < words.len() {
+        let w = words[i].clone()
+        if w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" {
+            i += 2
+            continue
+        }
+        if !w.starts_with("-") {
+            return w
+        }
+        i += 1
+    }
+    ""
+}

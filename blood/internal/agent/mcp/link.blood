@@ -1,0 +1,134 @@
+/// How a client reaches its server, which Client reads and writes through.
+namespace looprail.agent.mcp
+
+/// The way to a server: the pipes of a child the caller started, which
+/// go-sdk's CommandTransport reaches over stdio, the pipes of an HttpPump,
+/// go-sdk's StreamableClientTransport, or a simulated server for a test.
+/// Each way carries one message a line, so the client reads them all
+/// alike. On HTTP, negotiated tells the pump the version for each later
+/// request's Mcp-Protocol-Version, and the pump's last line says why the
+/// session ended and whether the server asks for a sign-in.
+pub linear struct Link {
+    priv t: looprail.agent.rpc.Transport
+    priv version: str = ""
+    /// Whether t reaches an HttpPump.
+    priv http: bool = false
+    /// The version the pump was told.
+    priv told: str = ""
+    /// Why the pump ended the session, "" until it says.
+    priv why: str = ""
+    priv sign_in: Option<SignIn> = .None
+}
+
+/// A link over stdio: t holds the pipes of the server's child, or a
+/// simulated server.
+pub fn Link.stdio(move t: looprail.agent.rpc.Transport) -> Link {
+    Link { t }
+}
+
+/// Sends one message, a line of JSON, and says whether it went out. On
+/// HTTP a version negotiated since the last goes to the pump first.
+pub fn Link.send(mut l: Link, line: str) -> bool needs { std.os.Libc, std.sys.Process } {
+    if l.http && l.told != l.version {
+        if !l.t.send("#version ${l.version}") {
+            return false
+        }
+        l.told = l.version.clone()
+    }
+    l.t.send(line)
+}
+
+/// The next message the server sent, by deadline on the link's clock. On
+/// HTTP the pump's own lines are read here and not handed on.
+pub fn Link.recv(mut l: Link, deadline: u64) -> looprail.agent.rpc.Recv needs { std.os.Libc, std.sys.Clock } {
+    loop {
+        let got = l.t.recv(deadline)
+        match move got {
+            .Line { line } => {
+                if l.http && line.starts_with("#") {
+                    l.pump_said(line)
+                    continue
+                }
+                return .Line { line }
+            },
+            other => return other,
+        }
+    }
+}
+
+/// Reads a line of the pump's own: why the session ended.
+priv fn Link.pump_said(mut l: Link, line: str) {
+    if !line.starts_with("#end ") {
+        return
+    }
+    let got = try std.json.decode<LinkEnd>(line[5..].clone())
+    if got is .Ok(end) {
+        l.why = end.why.clone()
+        l.sign_in = end.sign_in.clone()
+    }
+}
+
+/// Why the server is gone, as go-sdk's error words it: the pump's reason on
+/// HTTP, else the end of a line too long or of the stream.
+pub fn Link.closed_why(l: Link) -> str {
+    if !l.why.is_empty() {
+        return l.why.clone()
+    }
+    if l.t.too_long() {
+        return "a line longer than ${looprail.agent.rpc.MAX_LINE} bytes"
+    }
+    "EOF"
+}
+
+/// The sign-in the server asked for with a 401 or 403 that ended the
+/// session, .None when it asked for none.
+pub fn Link.sign_in(l: Link) -> Option<SignIn> {
+    l.sign_in.clone()
+}
+
+/// The link's clock, in nanoseconds from a fixed point.
+pub fn Link.now(l: Link) -> u64 needs { std.sys.Clock } {
+    l.t.now()
+}
+
+/// Notes the protocol version the session agreed, which streamable HTTP
+/// sends with each later request: the pump is told with the next send. A
+/// version with a byte that is not visible ASCII is no version, and is
+/// not kept, so it cannot split the line that tells the pump.
+pub fn Link.negotiated(mut l: Link, version: str) {
+    for i in 0..version.len() {
+        let b = version.byte(i)
+        if b < 0x21 || b > 0x7e {
+            return
+        }
+    }
+    l.version = version.clone()
+}
+
+/// Makes recv end with Cancelled once fd is readable, or never with -1.
+pub fn Link.set_cancel(mut l: Link, fd: i32) {
+    l.t.set_cancel(fd)
+}
+
+/// Whether the server sent a line longer than a link reads.
+pub fn Link.too_long(l: Link) -> bool {
+    l.t.too_long()
+}
+
+/// Has a simulated server do e at the virtual time at.
+pub fn Link.at(mut l: Link, at: u64, move e: looprail.agent.rpc.SimEvent) {
+    l.t.at(at, e)
+}
+
+/// The lines sent to a simulated server.
+pub fn Link.sent(l: Link) -> Vec<str> {
+    l.t.sent()
+}
+
+/// Closes the link: the end the client writes, which tells the server or
+/// the pump to end, then the end it reads.
+pub fn Link.close(move l: Link) needs { std.os.Libc } {
+    let Link { t, .. } = move l
+    t.close_write()
+    t.close()
+}

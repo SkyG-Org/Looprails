@@ -35,6 +35,61 @@ export def --env use-scratch-dir [] {
   $env.GOTMPDIR = $dir
 }
 
+# The Blood workspace of ROOT, the checkout or a staged export of it.
+export def blood-dir [root: path] { $root | path join blood }
+
+# Where blood keeps its state for the checkout at TOP: a folder of the
+# checkout's scratch folder, so neither $HOME nor the checkout gets any.
+export def blood-state [top: path] { scratch-dir $top | path join blood }
+
+# The environment looprail-dev runs blood in for ROOT, the checkout at TOP or
+# a staged export of it. blood writes ~/.cache/blood/toolchain and plan.key
+# under HOME whatever else is set, so HOME moves too; XDG_CACHE_HOME,
+# XDG_STATE_HOME, BLOOD_OBJ_CACHE and BLOOD_PKG_CACHE move the rest
+# (BLOOD_CACHE_DIR alone moves nothing). BLOOD_DB is ROOT's store, one per
+# folder, since a store holds the results of the files it last read, so the
+# workspace gets no .blood/ of its own. It never reaches the network, and
+# never fetches the toolchain a workspace pins.
+export def blood-env [top: path, root: path] {
+  let state = blood-state $top
+  {
+    HOME: ($state | path join home)
+    XDG_CACHE_HOME: ($state | path join cache)
+    XDG_STATE_HOME: ($state | path join state)
+    BLOOD_OBJ_CACHE: ($state | path join objects)
+    BLOOD_PKG_CACHE: ($state | path join packages)
+    BLOOD_DB: ($state | path join stores ($root | path expand | hash md5 | str substring 0..7))
+    BLOOD_OFFLINE: "1"
+    BLOOD_TOOLCHAIN_AUTO: "0"
+  }
+}
+
+# Fails, saying how to get it, when blood is not on the PATH.
+export def require-blood [] {
+  if (which blood | is-empty) {
+    error make --unspanned { msg: "blood is not on the PATH: run inside nix develop, entered again since nix/packages/blood.nix joined the shell (or direnv reload)." }
+  }
+}
+
+# The Blood packages of ROOT's workspace: each folder under blood/ that holds
+# a package.blood, relative to blood/ and sorted, as `blood test` takes them.
+export def blood-packages [root: path] {
+  let dir = blood-dir $root | path expand
+  glob ($dir | path join "**" "package.blood") --exclude ["**/.blood/**"]
+  | each {|f| $f | path dirname | path relative-to $dir }
+  | sort
+}
+
+# The entry of each Blood package of ROOT that builds a binary, as
+# {package, entry}: the `entry:` its package.blood names.
+export def blood-binaries [root: path] {
+  blood-packages $root | each {|p|
+    let manifest = open --raw (blood-dir $root | path join $p package.blood)
+    let entry = $manifest | parse --regex 'entry:\s*"(?<e>[^"]+)"' | get e.0?
+    if $entry != null { { package: $p, entry: $entry } }
+  } | compact
+}
+
 # The Nix files of the checkout at TOP, relative to it and sorted. Folders
 # inside the checkout that hold no source of its own are skipped; TOP's own
 # location never counts, so a worktree under .worktrees/ finds its files.

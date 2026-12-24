@@ -1,0 +1,289 @@
+namespace looprail.run.rundir
+
+// Go's tests run their own binary again to hold a record in a process of
+// its own. Blood 0.0.20 cannot tell a binary to, so these build the
+// holdrun binary of this package with blood build, under TMPDIR, once for
+// each state of the sources it is built from, as acptest builds its fake.
+
+/// The folder blood runs the tests in: blood/, where looprail-dev runs it.
+priv fn workspace() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/run/rundir/rundir.blood") ?? false { "." } else { "../../.." }
+}
+
+/// The folders whose sources holdrun may be built from: every package of
+/// looprail's, as it reaches many through rundir.
+priv const SOURCES: [str; 2] = ["internal", "vendor"]
+
+/// A hash of the sources holdrun is built from, in hex: the SHA-256 of
+/// every .blood file under SOURCES, by its path, walked with a stack of
+/// folders.
+priv fn sources_hash(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    let todo: Vec<str> = []
+    for dir in SOURCES { todo.push(dir.clone()) }
+    while !todo.is_empty() {
+        let dir = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        for e in std.sys.Fs.list(std.path.join(root, dir))? {
+            let rel = std.path.join(dir, e.name)
+            if e.kind is .Dir && e.name != ".blood" {
+                todo.push(rel)
+            } else if e.kind is .File && e.name.ends_with(".blood") {
+                files.push(rel)
+            }
+        }
+    }
+    files.sort()
+    let all = ""
+    for f in files {
+        let sum = std.crypto.sha256(std.sys.Fs.read(std.path.join(root, f))?.view_of())
+        all.push("$f ${std.enc.hex_32(sum)}\n")
+    }
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(all).view_of()))[0..16].clone()
+}
+
+/// The path of holdrun's binary, built unless a build of the same sources
+/// is there already. Tests that run at once take turns on a lock file with
+/// flock, which waits for the build before and goes with a process that
+/// dies, so no test sleeps or gives up at a deadline.
+fn holdrun() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    let root = workspace()
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let dir = std.path.join(tmp, "looprail-rundir-holdrun-${sources_hash(root)?}")
+    let bin = std.path.join(dir, "holdrun")
+    if std.sys.Fs.exists(bin)? { return bin }
+    std.sys.Fs.make_dir_all(dir)?
+    let lock = std.path.join(dir, "lock")
+    let opened = try std.os.Libc.open(lock, std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o644u32)
+    let .Ok(fd) = opened else { return bin }
+    let _ = (try std.os.Libc.flock(fd, std.os.LOCK_EX)).is_ok()
+    if !(std.sys.Fs.exists(bin) ?? false) {
+        let part = std.path.join(dir, "holdrun.part")
+        let cmd = std.sys.command("blood")
+        for a in ["build", "looprail.run.rundir.holdrun.main", "-o", part.clone()] {
+            std.sys.arg(mut cmd, a)
+        }
+        cmd.cwd = root.clone()
+        let built: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        if built.is_some() {
+            let _ = (try std.sys.Fs.rename(part, bin)).is_ok()
+        }
+    }
+    std.os.close_quiet(std.os.from_raw(fd))
+    bin
+}
+
+/// A holdrun that holds the record of dir, once it said it holds it.
+priv fn start_holder(dir: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    let cmd = std.sys.command(holdrun()?)
+    std.sys.arg(mut cmd, "hold")
+    std.sys.arg(mut cmd, dir)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let out = std.bytes.Bytes.new()
+    let ok = try {
+        while !std.text.from_utf8_lossy(out.view_of()).contains("held\n") {
+            if child.read_stdout_some(mut out)? == 0 { break }
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = ok
+    child
+}
+
+/// The text of path, "" when it cannot be read.
+priv fn text_of(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+test "interrupted needs a dead owner" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let rec = open(dir, state_at("wf", now_text()), false)?
+        let wrote = write_file(looprail.gostd.join(dir, CHECKPOINT_FILE), "{}")
+        let st = read_or_empty(dir)
+        let live_then = owned(dir) && !interrupted(dir, st)
+        let second = try open(dir, st, true)
+        let refused = match move second {
+            .Ok(r) => {
+                let _ = finish_ok(move r, 1, END_FAILED)
+                false
+            },
+            .Err(_) => true,
+        }
+        let finished = finish_ok(move rec, 1, END_FAILED)
+        assert wrote && live_then && refused && finished
+        let after = read(dir)?
+        assert !owned(dir) && !interrupted(dir, after)
+        after.finished = .None
+        after.exit = .None
+        assert interrupted(dir, after)
+        let f = hold(dir, SERVER_LOCK)?
+        let held_by_server = !interrupted(dir, after)
+        f.close()
+        assert held_by_server
+    }
+}
+
+// An id is one name of a folder in the runs folder, so an id a client
+// sends never names a folder outside it: Go's Find takes .. and a link
+// there too.
+test "find a run by its folder or id" {
+    provide { std.sys.Host, std.os.Libc } {
+        let project = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project)
+        let shared = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move shared)
+        let outside = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move outside)
+        provide { std.sys.Env.Test } {
+            let runs = looprail.gostd.join(shared.path(), "runs")
+            std.sys.Env.Test.set(RUN_DIR_ENV, runs)
+            let dir = looprail.gostd.join(runs_dir(project.path()), "wf-abc")
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(looprail.gostd.join(dir, STATE_FILE), "{}")?
+            for arg in ["wf-abc", dir.clone()] {
+                assert find(project.path(), arg)? == dir
+            }
+            assert (try find(project.path(), "wf-nope")).is_err()
+            std.sys.write_text(looprail.gostd.join(shared.path(), STATE_FILE), "{}")?
+            std.sys.write_text(looprail.gostd.join(outside.path(), STATE_FILE), "{}")?
+            std.sys.Fs.symlink(outside.path(), looprail.gostd.join(runs, "wf-link"))?
+            for arg in ["..", ".", "", "wf-link"] {
+                assert (try find(project.path(), arg)).is_err()
+            }
+        }
+    }
+}
+
+@timeout(secs: 900)
+test "stop interrupts the running process" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = looprail.gostd.join(tmp.path(), "run")
+        assert (try stop(dir)).is_err()
+        let child = start_holder(dir)?
+        let pid = child.pid()
+        let holds = owned(dir) && looprail.gostd.trim_space(text_of(looprail.gostd.join(dir, RUN_LOCK))) == "$pid"
+        let stopped = (try stop(dir)).is_ok()
+        let exit = child.close_exit()?
+        assert holds && stopped
+        assert exit == std.sys.Exit.Code { code: 0 }
+        let st = read(dir)?
+        assert st.exit == .Some(130) && !owned(dir)
+        assert text_of(looprail.gostd.join(dir, RUN_LOCK)) == ""
+    }
+}
+
+// A run whose process was killed with SIGKILL leaves its PID and an
+// unfinished record: the lock went with the process, so the run is dead
+// and nobody owns it, and owner names no PID.
+@timeout(secs: 900)
+test "a killed run is dead" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = looprail.gostd.join(tmp.path(), "run")
+        let child = start_holder(dir)?
+        let live_then = live(dir, .None) && !dead(dir, read_or_empty(dir))
+        let killed = (try kill_owner(dir)).is_ok()
+        let exit = child.close_exit()?
+        assert live_then && killed
+        assert exit == std.sys.Exit.Signal { number: 9 }
+        let st = read(dir)?
+        assert st.exit.is_none() && dead(dir, st) && !live(dir, st.exit) && !owned(dir)
+        assert text_of(looprail.gostd.join(dir, RUN_LOCK)) != ""
+        assert (try owner(dir)).is_err()
+    }
+}
+
+test "stop needs a recorded pid" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = hold(tmp.path(), RUN_LOCK)?
+        let got = try stop(tmp.path())
+        f.close()
+        assert got is .Err(e) && e.message.contains("no PID")
+    }
+}
+
+test "a claim holds the run past finish" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = looprail.gostd.join(tmp.path(), "run")
+        let c = claim_run(dir)?
+        let me = std.sys.FsSys.getpid().to_i64()
+        let owner_is_me = (owner(dir) ?? 0) == me
+        let opened = try open_claimed(c, state_at("wf", now_text()), false)
+        let finished = match move opened {
+            .Ok(r) => finish_ok(move r, 0, END_PASSED),
+            .Err(_) => false,
+        }
+        let still = running(dir)
+        c.release()
+        assert owner_is_me && finished && still
+        assert !running(dir)
+        assert text_of(looprail.gostd.join(dir, RUN_LOCK)) == ""
+        let again = claim_run(dir)?
+        again.release()
+    }
+}
+
+test "a claimed folder cannot be claimed twice" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let c = try claim_run(tmp.path())
+        let second = match move c {
+            .Ok(held) => {
+                let other = try claim_run(tmp.path())
+                let refused = match move other {
+                    .Ok(o) => {
+                        o.release()
+                        ""
+                    },
+                    .Err(e) => e.message,
+                }
+                held.release()
+                refused
+            },
+            .Err(e) => "the first claim failed: ${e.message}",
+        }
+        assert second.contains("another looprail process")
+    }
+}
+
+test "keep marks the folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert !kept(tmp.path())
+        keep(tmp.path())?
+        assert kept(tmp.path())
+    }
+}
+
+// A FIFO in place of run.lock or keep waits for nothing: the probe of the
+// lock opens it without waiting for a writer, where Go's open of it waits,
+// and keep refuses it at once.
+test "a fifo in place of a lock file waits for nothing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let cmd = std.sys.command("mkfifo")
+        std.sys.arg(mut cmd, looprail.gostd.join(dir, RUN_LOCK))
+        std.sys.arg(mut cmd, looprail.gostd.join(dir, KEEP_FILE))
+        let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        assert made.is_some()
+        assert !running(dir) && !owned(dir) && !live(dir, .None)
+        assert (try owner(dir)).is_err()
+        assert (try keep(dir)).is_err()
+    }
+}

@@ -1,0 +1,9 @@
+namespace looprail.front.model
+
+/// What the run's agents changed and read, as an event carries it, on one
+/// line, so every front says it the same way: "+12 -3, 2 files edited, 4
+/// files read", or "-" for nothing. It is looprail.protocol.events'
+/// changes_text, which says it so.
+pub fn changes_text(c: Option<looprail.protocol.events.Changes>) -> str {
+    looprail.protocol.events.changes_text(c)
+}

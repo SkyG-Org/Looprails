@@ -1,0 +1,396 @@
+namespace looprail.run.rundir
+
+/// The status a running wait step shows: it waits on its condition, and is
+/// not at work (LRP-0041).
+const WAITING: str = "waiting"
+
+/// The RFC 3339 text at in the local time zone, as Go's
+/// Local().Format(time.DateTime) writes it: 2006-01-02 15:04:05. Go's zero
+/// time is 0001-01-01 00:00:00, and a text that is no time stays as it is.
+fn local_text(at: str) -> str needs { std.sys.Clock } {
+    if at == looprail.protocol.events.ZERO_TIME { return "0001-01-01 00:00:00" }
+    let parsed = try std.time.parse_rfc3339(at)
+    let .Ok(t) = parsed else { return at.clone() }
+    let local = try std.time.local(t)
+    let dt = match local {
+        .Ok(d) => d,
+        .Err(_) => std.time.utc(t),
+    }
+    std.time.format_civil(dt, "%Y-%m-%d %H:%M:%S")
+}
+
+/// The step list looprail runs status prints of a record, under the run's
+/// title when a person or its operator set one.
+pub fn format(st: State) -> str needs { std.sys.Clock } {
+    let w = ""
+    let shown = st.shown_title()
+    if !shown.title.is_empty() { w.push("${shown.title}\n") }
+    if st.exit is .Some(x) {
+        w.push("${st.looprail}: finished, exit $x\n")
+    } else if st.pause == PAUSING {
+        w.push("${st.looprail}: pausing (a person paused it: the steps that run finish, and no new step starts)\n")
+    } else if st.pause == PAUSED {
+        w.push("${st.looprail}: paused (a person paused it: no step runs until they resume it)\n")
+    } else if only_waits(st.steps) {
+        w.push("${st.looprail}: not finished, waiting (each step that runs is a wait step waiting on its condition, or its process died)\n")
+    } else {
+        w.push("${st.looprail}: not finished (still running, or its process died)\n")
+    }
+    w.push("started ${local_text(st.started)}")
+    if st.finished is .Some(f) { w.push(", finished ${local_text(f)}") }
+    w.push("\n")
+    if st.operator is .Some(op) {
+        if op.state == OPERATOR_FAILED {
+            let why = if op.error.is_empty() { "it gave no reason" } else { op.error.clone() }
+            w.push("the operator failed: ${looprail.text.first_line(why)}\n")
+        }
+        if !op.note.is_empty() { indent(mut w, "operator's note: ", op.note) }
+    }
+    w.push("\n")
+    let name_w: u64 = 4
+    let kind_w: u64 = 4
+    let status_w: u64 = 6
+    for s in st.steps {
+        name_w = std.num.max(name_w, s.name.len())
+        kind_w = std.num.max(kind_w, s.kind.len())
+        status_w = std.num.max(status_w, step_status(s).len())
+    }
+    row(mut w, [name_w, kind_w, status_w], ["STEP", "KIND", "STATUS", "LOOPS", "ACCEPTED"])
+    for s in st.steps {
+        row(mut w, [name_w, kind_w, status_w], [s.name.clone(), s.kind.clone(), step_status(s), "${s.loops}", accepted(s)])
+        for note in notes(s) {
+            w.push("    $note\n")
+        }
+        if st.operator is .Some(op) && op.notes.get_view(s.name) is .Some(n) && !n.is_empty() {
+            indent(mut w, "    operator's note: ", n.to_owned())
+        }
+    }
+    w.push("\n${summary(st.steps)}\n")
+    needed_person(mut w, st.needs_person)
+    if st.outputs.len() > 0 {
+        w.push("\n")
+        w.push(format_outputs(st.outputs))
+    }
+    w
+}
+
+/// s padded with spaces after it to width, counted in characters as Go's
+/// %-*s pads.
+fn pad(s: str, width: u64) -> str {
+    let out = s.clone()
+    let n = std.text.char_count(s)
+    while n < width {
+        out.push(" ")
+        n += 1
+    }
+    out
+}
+
+/// Writes one row of the step list: the step, its kind and status padded
+/// to widths, the loops padded to five, and whether it accepted.
+fn row(mut w: str, widths: [u64; 3], cells: [str; 5]) {
+    w.push("${pad(cells[0], widths[0])}  ${pad(cells[1], widths[1])}  ${pad(cells[2], widths[2])}  ${pad(cells[3], 5)}  ${cells[4]}\n")
+}
+
+/// Whether a step runs, and each that runs but a looprail step is a wait
+/// step.
+fn only_waits(steps: Vec<looprail.run.engine.StepState>) -> bool {
+    let running = false
+    for s in steps {
+        if s.status != looprail.spec.RUNNING || s.kind == looprail.spec.KIND_LOOPRAIL { continue }
+        if s.kind != looprail.spec.KIND_WAIT { return false }
+        running = true
+    }
+    running
+}
+
+/// The status the step list shows of s.
+fn step_status(s: looprail.run.engine.StepState) -> str {
+    if s.status == looprail.spec.RUNNING && s.kind == looprail.spec.KIND_WAIT { return WAITING }
+    status_text(s.status)
+}
+
+/// A status as the step list writes it.
+fn status_text(status: str) -> str {
+    if status == looprail.spec.FAILED { return "FAILED" }
+    if status == looprail.spec.SKIPPED { return "skipped" }
+    status.clone()
+}
+
+/// Whether a gate accepted, as the step list writes it: - for a step that
+/// is no gate.
+fn accepted(s: looprail.run.engine.StepState) -> str {
+    if !looprail.spec.is_gate(s.kind) { return "-" }
+    if s.accepted { "yes" } else { "no" }
+}
+
+/// The lines the step list writes under a step.
+fn notes(s: looprail.run.engine.StepState) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.error.is_empty() { out.push("error: ${looprail.text.first_line(s.error)}") }
+    if s.outcome == looprail.spec.OUTCOME_LIMITED {
+        out.push("outcome: limited (the harness hit a usage limit or an API error; not a crash)")
+    }
+    if s.outcome == looprail.spec.OUTCOME_REJECTED && s.status == looprail.spec.PASSED {
+        out.push("outcome: rejected (its rejection went on to its on_fail step; the run returns to it while max_loops allows)")
+    } else if s.outcome == looprail.spec.OUTCOME_REJECTED {
+        out.push("outcome: rejected (its verdict or exit was not accepted; not a crash)")
+    }
+    if s.usage is .Some(u) { out.push("usage (a lower bound): ${looprail.spec.schema.json_text(u)}") }
+    if !s.failover.is_empty() { out.push("failover: ${s.failover}") }
+    if !s.session.is_empty() { out.push("session: ${s.session}") }
+    if !s.items.is_empty() {
+        let parts: Vec<str> = []
+        for status in looprail.spec.statuses() {
+            let n: u64 = 0
+            for it in s.items {
+                if it.status == status { n += 1 }
+            }
+            if n > 0 { parts.push("$n $status") }
+        }
+        out.push("items: ${std.text.join(parts, ", ")}")
+    }
+    let outputs = s.outputs.clone() ?? Map.new<str, looprail.spec.schema.Value>()
+    if s.kind == looprail.spec.KIND_HUMAN && outputs.get_cloned("answer") is .Some(answer) {
+        if answer is .Str(text) {
+            out.push("answer: ${looprail.gostd.quote(text)}")
+        } else {
+            out.push("answer: ${looprail.spec.schema.json_text(answer)}")
+        }
+    }
+    out
+}
+
+/// The line under the step list: how many steps passed, failed, were
+/// skipped, run, wait and did not run, with the names of all but those
+/// that passed.
+fn summary(steps: Vec<looprail.run.engine.StepState>) -> str {
+    let parts: Vec<str> = []
+    let order: Vec<str> = [looprail.spec.PASSED, looprail.spec.FAILED, looprail.spec.SKIPPED, looprail.spec.RUNNING, WAITING, looprail.spec.PENDING]
+    for status in order {
+        let names: Vec<str> = []
+        for s in steps {
+            let shown = if step_status(s) == WAITING { WAITING } else { s.status.clone() }
+            if shown == status { names.push(s.name.clone()) }
+        }
+        if names.is_empty() { continue }
+        let label = if status == looprail.spec.PENDING { "not run" } else { status.clone() }
+        let part = "${names.len()} $label"
+        if status != looprail.spec.PASSED { part.push(" (${std.text.join(names, ", ")})") }
+        parts.push(part)
+    }
+    std.text.join(parts, ", ")
+}
+
+/// Writes body after label, each further line of it lined up under the
+/// first.
+fn indent(mut w: str, label: str, body: str) {
+    let pad_text = ""
+    for _ in 0..label.len() { pad_text.push(" ") }
+    let end = body.len()
+    while end > 0 && body.byte(end - 1) == '\n' { end -= 1 }
+    let lines = body[0..end].clone().split("\n")
+    for i in 0..lines.len() {
+        if i == 0 { w.push("$label${lines[i]}\n") } else { w.push("$pad_text${lines[i]}\n") }
+    }
+}
+
+/// The sections looprail runs status prints after the steps: "Waiting
+/// for", each wait step waiting on its condition, which nobody answers, and
+/// "Waiting on you", each open question with its choices, the failure it
+/// asks about, the operator's response, and the looprail runs answer
+/// command that answers it for the run named run, its run folder. A step
+/// of a looprail step's item's run is named by the item's title, as
+/// run-waves[wave 3]/code. It is "" when neither is open.
+pub fn waiting(run: str, open: Vec<Question>) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let w = ""
+    let shown = shown_names(run)
+    waits(mut w, open, shown)
+    let any = false
+    for q in open {
+        if q.waits() { continue }
+        if !any {
+            w.push("\nWaiting on you:\n")
+            any = true
+        }
+        let step = shown.name(q.step)
+        if q.item is .Some(i) { step.push(" (item $i)") }
+        if q.step.is_empty() {
+            w.push("\n  question ${q.id}, from the run's operator\n")
+        } else {
+            w.push("\n  question ${q.id}, step $step\n")
+        }
+        question_body(mut w, q)
+        if q.about == looprail.protocol.events.ABOUT_OPERATOR_COMMAND {
+            let c = command_answers(run, q.id)
+            w.push("    run it as written: ${c.asked}\n")
+            w.push("    or run your own command in its place, given as the text: ${c.edited}\n")
+            w.push("    or run nothing: ${c.decline}\n")
+            continue
+        }
+        w.push("    answer: ${answer_for(run, q)}\n")
+        if q.agent_question() is .Some(agent) {
+            w.push("    or decline: ${decline_command(run, q.id)}\n")
+            let cmd = proposal_command(run, q.id, agent.kind, agent.proposal)
+            if !cmd.is_empty() { w.push("    the operator's proposal, only if you take it: $cmd\n") }
+        }
+    }
+    w
+}
+
+/// Writes q's ask, its kind and options or its choices, and the failure it
+/// asks about with the operator's response.
+fn question_body(mut w: str, q: Question) {
+    indent(mut w, "    ask: ", q.ask)
+    if q.typed() is .Some(typed) {
+        for line in typed.lines() {
+            w.push("    $line\n")
+        }
+    } else if !q.choices.is_empty() {
+        w.push("    choices: ${std.text.join(q.choices, ", ")}\n")
+    }
+    let .Some(f) = q.failure else { return }
+    if !f.error.is_empty() { indent(mut w, "    error: ", f.error) }
+    if !f.summary.is_empty() { indent(mut w, "    summary: ", f.summary) }
+    if !f.reply.is_empty() { indent(mut w, "    agent's reply: ", f.reply) }
+    if !f.session_error.is_empty() { indent(mut w, "    session error: ", f.session_error) }
+    if !f.log.is_empty() { w.push("    log: ${f.log}\n") }
+    operator_response(mut w, f.operator)
+}
+
+/// Writes the question an unattended run stopped at, and the command that
+/// continues it with a person to ask.
+fn needed_person(mut w: str, n: Option<NeedsPerson>) {
+    let .Some(np) = n else { return }
+    let q = np.question.clone()
+    let step = q.step.clone()
+    if q.item is .Some(i) { step.push(" (item $i)") }
+    w.push("\nStopped for a person: the run was unattended, and step $step asked\n")
+    question_body(mut w, q)
+    w.push("    continue it attended: ${np.resume}\n")
+}
+
+/// Writes body after label when it is not empty, as a section of the
+/// operator's response.
+fn section(mut w: str, label: str, body: str) {
+    if !body.is_empty() { indent(mut w, "      $label: ", body) }
+}
+
+/// Writes items under label when there are any, as a list of the operator's
+/// response.
+fn list(mut w: str, label: str, items: Vec<str>) {
+    if items.is_empty() { return }
+    w.push("      $label:\n")
+    for it in items {
+        indent(mut w, "        - ", it)
+    }
+}
+
+/// Writes the operator's sections of a failure question, the whole command
+/// or brief of a fix it proposes included, or only that it was stopped,
+/// for an investigation a person stopped.
+fn operator_response(mut w: str, response: Option<looprail.protocol.events.OperatorResponse>) {
+    let .Some(op) = response else { return }
+    if op.verdict == looprail.protocol.events.VERDICT_STOPPED {
+        w.push("    the operator was stopped before it answered: answer as with no operator\n")
+        return
+    }
+    let verdict = if op.verdict == looprail.protocol.events.VERDICT_GIVE_UP { "the operator gave up" } else { "the operator's response" }
+    w.push("    $verdict:\n")
+    section(mut w, "what happened", op.what_happened)
+    let cause = op.likely_cause.clone()
+    if !cause.is_empty() && !op.confidence.is_empty() { cause.push(" (confidence ${op.confidence})") }
+    section(mut w, "likely cause", cause)
+    if op.recommended is .Some(r) {
+        section(mut w, "recommended", r.choice)
+        section(mut w, "  with text", r.text)
+        section(mut w, "  evidence", r.evidence)
+    }
+    if op.fix is .Some(fix) {
+        w.push("      fix (step fix-${fix.number}, ${fix.kind}): ${fix.description}\n")
+        if fix.script ?? false {
+            w.push("        one script, run as one command:\n")
+            indent(mut w, "          ", std.text.join(fix.commands, "\n"))
+        } else {
+            for c in fix.commands {
+                indent(mut w, "        $$ ", c)
+            }
+        }
+        if !fix.brief.is_empty() { indent(mut w, "        brief: ", fix.brief) }
+        if !fix.verify.is_empty() {
+            w.push("        then verifies, in the same step:\n")
+            for c in fix.verify {
+                indent(mut w, "        $$ ", c)
+            }
+        }
+        if !fix.reverts.is_empty() { indent(mut w, "        to revert it: ", fix.reverts) }
+        if !fix.checked.is_empty() {
+            w.push("        what it checked:\n")
+            for c in fix.checked {
+                indent(mut w, "          - ", c)
+            }
+        }
+    }
+    list(mut w, "looked at", op.looked_at)
+    list(mut w, "ruled out", op.ruled_out)
+    list(mut w, "access I did not have", looprail.protocol.events.missing_access(.Some(op.clone())))
+    list(mut w, "what else would help", op.would_help)
+}
+
+/// The looprail runs answer command that answers q.
+fn answer_for(run: str, q: Question) -> str {
+    let .Some(typed) = q.typed() else { return answer_command(run, q.id, "", q.choices) }
+    if !typed.agent { return step_answer_command(run, q.id, typed.kind, q.choices) }
+    answer_command(run, q.id, typed.kind, q.choices)
+}
+
+/// A run's outputs, by name, as looprail runs status and the status of the
+/// MCP server print them: each value whole, a multi-line one lined up under
+/// its name. It is "" when there are none.
+pub fn format_outputs(outputs: Map<str, std.json.Value>) -> str {
+    let w = ""
+    if outputs.len() == 0 { return w }
+    w.push("Outputs:\n")
+    let names: Vec<str> = []
+    for k in outputs.keys_view() {
+        names.push(k.clone())
+    }
+    names.sort()
+    for name in names {
+        let shown = output_text(outputs.lookup(name) ?? .Null)
+        let end = shown.len()
+        while end > 0 && shown.byte(end - 1) == '\n' { end -= 1 }
+        if shown[0..end].contains("\n") {
+            w.push("  $name:\n")
+            indent(mut w, "    ", shown)
+            continue
+        }
+        w.push("  $name: $shown\n")
+    }
+    w
+}
+
+/// An output's value: a string as it is, anything else as JSON.
+fn output_text(v: std.json.Value) -> str {
+    if v is .Str(s) { return s.clone() }
+    json_text(v)
+}
+
+/// Writes the "Waiting for" section: each wait step of open waiting on its
+/// condition, with its description, the condition and when it began to
+/// wait. It writes nothing when none waits.
+fn waits(mut w: str, open: Vec<Question>, shown: ShownNames) needs { std.sys.Clock } {
+    let header = false
+    for q in open {
+        if !q.waits() { continue }
+        if !header {
+            w.push("\nWaiting for:\n")
+            header = true
+        }
+        let step = shown.name(q.step)
+        if q.item is .Some(i) { step.push(" (item $i)") }
+        w.push("\n  step $step, waiting for: ${q.description}\n")
+        w.push("    until: ${q.until}\n")
+        if q.since is .Some(s) { w.push("    since: ${local_text(s)}\n") }
+    }
+}

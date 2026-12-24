@@ -1,0 +1,1 @@
+connect: calling "initialize": sending "initialize": bad thing: rejected by transport: Bad Request

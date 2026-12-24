@@ -1,0 +1,113 @@
+/// Package httpd is looprail's HTTP server, which is Blood's own pkg/http,
+/// vendored under blood/vendor/http. A server binds with
+/// http.BoundServer.bind, on loopback by default and on port 0 for a free
+/// port, which ServerHandle.port reports, or with bind_unix on a Unix socket.
+/// An http.Exchange layer routes and answers, http.Config limits request
+/// bodies and sets the timeouts, Outcome.Pull streams a chunked body and
+/// Outcome.Sse a Server-Sent Events stream, whose http.SseConfig sets the
+/// heartbeat and drops a reader that falls behind. ServerHandle.shutdown,
+/// or a Ticker that returns TickAction.Stop, stops it gracefully.
+///
+/// This package adds only what pkg/http leaves to its caller: the base URL
+/// of a bound server, and with_server and with_unix_server, which stand in
+/// for Go's httptest.Server. Blood tasks cannot outlive their scope and the
+/// Exchange service cannot leave the task that provides it, so the server
+/// runs on the calling task and the test's client in a fork. The client
+/// stops the server through StopWhen, the Ticker of these servers, and
+/// never through ServerHandle.shutdown: that wakes the server's poller from
+/// the client's task, and ThreadSanitizer then reports the poller's close
+/// as a race, since it does not follow the fence std's waker frees behind.
+namespace looprail.httpd
+
+/// How often, in milliseconds, the servers of with_server look at their
+/// stop flag, let a pulled stream that waits look again and deliver what
+/// was published to an SseHub from another task.
+pub const TICK_MS: u64 = 5
+
+/// The base URL of a server bound on TCP, such as http://127.0.0.1:4242, or
+/// http://localhost for one on a Unix socket, which a client reaches
+/// through the socket's path.
+pub fn base_url(h: http.ServerHandle) -> str {
+    match h.addr() {
+        http.BoundAddr.Tcp { addr, port } => "http://${std.sys.Ipv4Addr.from_bits(addr).text()}:$port",
+        http.BoundAddr.Unix { .. } => "http://localhost",
+    }
+}
+
+/// The Ticker that stops a server gracefully once stop holds true.
+pub layer StopWhen(stop: std.sync.Atomic<bool>): http.Ticker {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        if stop.load(.Acquire) { http.TickAction.Stop } else { http.TickAction.Continue }
+    }
+}
+
+/// The settings with_server serves with: config, ticking every TICK_MS
+/// unless it ticks already.
+pub fn ticking(config: http.ServerConfig) -> http.ServerConfig {
+    let c = config.clone()
+    if c.tick_ms.is_none() { c.tick_ms = .Some(TICK_MS) }
+    c
+}
+
+/// Binds a server on TCP with config, by default on a free loopback port,
+/// and serves it on this task while use_server runs in a fork. use_server
+/// gets the server's base URL and a stop flag: storing true in it begins a
+/// graceful stop at the next tick, as ServerHandle.shutdown does. When
+/// use_server returns, the server stops gracefully, and with_server says
+/// whether use_server returned true. The routes and answers come from the
+/// http.Exchange the caller provides. use_server must not capture
+/// std.test.Asserts: return what the test asserts.
+pub fn with_server(config: http.ServerConfig, use_server: (str, std.sync.Atomic<bool>) -> bool) -> bool
+    needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let (bound, handle) = http.BoundServer.bind(ticking(config))?
+    let url = base_url(handle)
+    handle.release()
+    let stop = std.sync.Atomic.new(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    serve(stop, move bound, url, false, use_server)?
+}
+
+/// As with_server, on a Unix socket at path. The base URL use_server gets
+/// is http://localhost, which a client reaches through path.
+pub fn with_unix_server(path: str, config: http.ServerConfig, use_server: (str, std.sync.Atomic<bool>) -> bool) -> bool
+    needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let (bound, handle) = http.BoundServer.bind_unix(path, ticking(config))?
+    let url = base_url(handle)
+    handle.release()
+    let stop = std.sync.Atomic.new(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    serve(stop, move bound, url, true, use_server)?
+}
+
+/// Serves bound on this task until use_server, run in a fork, returns and
+/// the stop it then sets has drained the server.
+fn serve(stop: std.sync.Atomic<bool>, move bound: http.BoundServer, url: str, unix: bool,
+    use_server: (str, std.sync.Atomic<bool>) -> bool) -> bool
+    needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { StopWhen(stop) } {
+        scope {
+            let client = fork {
+                let ok = use_server(url, stop)
+                stop.store(true, .Release)
+                ok
+            }
+            // A server that fails still lets the client finish before the
+            // failure goes on.
+            let failure: Option<std.sys.IoError> = .None
+            let conflict: Option<http.RouteConflict> = .None
+            try {
+                if unix { bound.run_unix()? } else { bound.run()? }
+            } catch {
+                std.sys.IoError { kind, path } => failure = .Some(std.sys.io(kind, path)),
+                other => conflict = .Some(other),
+            }
+            let ok = std.tasks.Task.join_ok(move client)
+            if failure is .Some(e) { fail e }
+            if conflict is .Some(e) { fail e }
+            ok
+        }
+    }
+}

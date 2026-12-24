@@ -1,0 +1,63 @@
+namespace looprail.run.kinds
+
+/// Lists, comma separated, the only models agent steps may use. A step
+/// without a model gets the first. Unset allows every model.
+pub const MODELS_ENV: str = "LOOPRAIL_MODELS"
+
+/// A JSON array of stdio MCP servers every agent session gets: {"name",
+/// "command", "args", "env"}, where env names variables of looprail's
+/// environment the server is given.
+pub const MCP_SERVERS_ENV: str = "LOOPRAIL_MCP_SERVERS"
+
+/// The model an agent step runs on under MODELS_ENV, Go's AllowedModel: the
+/// step's own when the list has it, the list's first when the step names
+/// none, and an error otherwise.
+pub fn allowed_model(o: Options, model: str) -> str needs { std.sys.ProcSys } fails { Error } {
+    let .Some(list) = o.lookup(MODELS_ENV) else { return model.clone() }
+    let allowed: Vec<str> = []
+    for m in list.split(",") {
+        let name = looprail.gostd.trim_space(m)
+        if !name.is_empty() { allowed.push(name) }
+    }
+    if allowed.is_empty() {
+        fail Error { text: "$MODELS_ENV is set but empty, so this run may use no model" }
+    }
+    if model.is_empty() { return allowed[0].clone() }
+    if allowed.contains(model) { return model.clone() }
+    fail Error { text: "this run may not use the model ${looprail.gostd.quote(model)}, only ${std.text.join(allowed, ", ")}" }
+}
+
+/// One server of MCP_SERVERS_ENV as its JSON says it.
+@derive(std.Json)
+priv struct ServerJson {
+    @std.Json(default) name: str
+    @std.Json(default) command: str
+    @std.Json(default) args: Vec<str>
+    @std.Json(default) env: Vec<str>
+}
+
+/// Reads MCP_SERVERS_ENV, Go's MCPServersFromEnv: none when it is unset or
+/// white space.
+pub fn mcp_servers_from_env(o: Options) -> Vec<looprail.agent.harness.McpServer> needs { std.sys.ProcSys } fails { Error } {
+    let raw = o.getenv(MCP_SERVERS_ENV)
+    if looprail.gostd.trim_space(raw).is_empty() { return [] }
+    let checked = try check_unmarshal(raw)
+    if checked is .Err(e) { fail Error { text: "$MCP_SERVERS_ENV: ${e.text}" } }
+    let decoded = try std.json.decode<Vec<ServerJson>>(raw)
+    let list = match decoded {
+        .Ok(l) => l,
+        .Err(e) => fail Error { text: "$MCP_SERVERS_ENV: json: cannot unmarshal ${std.text.show(e)}" },
+    }
+    let out: Vec<looprail.agent.harness.McpServer> = []
+    for s in list {
+        if s.name.is_empty() || s.command.is_empty() {
+            fail Error { text: "$MCP_SERVERS_ENV: every server needs a name and a command" }
+        }
+        let env = Map.new<str, str>()
+        for k in s.env {
+            if o.lookup(k) is .Some(v) { env.insert(k.clone(), v) }
+        }
+        out.push(looprail.agent.harness.McpServer { name: s.name.clone(), command: s.command.clone(), args: s.args.clone(), env })
+    }
+    out
+}

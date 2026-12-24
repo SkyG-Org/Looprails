@@ -1,0 +1,138 @@
+namespace looprail.docgen.specdoc
+
+// EX_SERVER_TOP is a [metadata] of the spec that brought in
+// [mcp-servers.<name>] (LRP-0046), EX_SERVER_STEP an mcp step that names the
+// server tracker, and EX_SERVER that server.
+const EX_SERVER_TOP: str = "\n[metadata]\nspec_version = \"1.2.6\"\nname = \"x\"\n"
+const EX_SERVER_STEP: str = "\n[[step.find]]\nkind = \"mcp\"\ndescription = \"Finds the open issues.\"\nserver = \"tracker\"\ntool = \"search\"\n"
+const EX_SERVER: str = "\n[mcp-servers.tracker]\nurl = \"https://mcp.example.com/mcp\"\n"
+
+/// mcp_server_examples show [mcp-servers.<name>], and break its rules.
+fn mcp_server_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "mcp-servers-shared",
+        section: "mcp-servers",
+        title: "A server that lets clients register themselves, shared by two steps. A person signs in once, before `find` starts.",
+        toml: r#"
+[metadata]
+name = "Triage"
+description = "Finds the open issues and comments on the oldest."
+spec_version = "1.2.6"
+
+[mcp-servers.tracker]
+url = "https://mcp.example.com/mcp"
+auth = {
+  type = "oauth",
+  scopes = ["issues:read", "issues:write"],
+}
+
+[[step.find]]
+kind = "mcp"
+description = "Finds the open issues."
+server = "tracker"
+tool = "search"
+arguments = {
+  query = "is:open sort:created-asc"
+}
+outputs = {
+  oldest = {
+    description = "The id of the oldest open issue.",
+    schema = { type = "string" }
+  }
+}
+
+[[step.comment]]
+kind = "mcp"
+description = "Comments on the oldest issue."
+needs = ["find"]
+server = "tracker"
+tool = "add_comment"
+arguments = {
+  issue = "{{ steps.find.outputs.oldest }}",
+  body = "Still open: is this one planned?"
+}
+"#,
+    },
+    Example {
+        name: "mcp-servers-client",
+        section: "mcp-servers",
+        title: "A server that needs a client registered ahead of time, with its address and client from the environment.",
+        toml: r#"
+[metadata]
+name = "Notes"
+description = "Saves a note."
+spec_version = "1.2.6"
+
+[inputs.static]
+text = {
+  description = "The note to save.",
+  schema = { type = "string", minLength = 1 },
+}
+
+[mcp-servers.notes]
+url = "{{ env.NOTES_MCP_URL }}"
+auth = {
+  type = "oauth",
+  client = {
+    id = "{{ env.NOTES_CLIENT_ID }}",
+    secret = "{{ env.NOTES_CLIENT_SECRET }}",
+    issuer = "https://login.example.com",
+  },
+}
+
+[[step.save]]
+kind = "mcp"
+description = "Saves the note."
+server = "notes"
+tool = "create_note"
+arguments = {
+  text = "{{ inputs.text }}"
+}
+"#,
+    },
+    Example {
+        name: "mcp-servers-derived",
+        section: "mcp-servers",
+        title: "A server whose address differs by run, built from an input by a derived input. Each team's address is a server of its own, so each is signed in to once.",
+        toml: r#"
+[metadata]
+name = "Team Board"
+description = "Lists a team's open cards."
+spec_version = "1.2.6"
+
+[inputs.static]
+team = {
+  description = "The team whose board is read.",
+  schema = { type = "string", pattern = "^[a-z0-9-]+$" },
+}
+
+[inputs.derived]
+board_url = "https://{{ inputs.team }}.example.com/mcp"
+
+[mcp-servers.board]
+url = "{{ inputs.board_url }}"
+auth = {
+  type = "oauth",
+}
+
+[[step.cards]]
+kind = "mcp"
+description = "Lists the open cards."
+server = "board"
+tool = "list_cards"
+arguments = {
+  state = "open"
+}
+"#,
+    },
+    Example { name: "mcp-step-server", rule: "mcp-step-server", toml: "${EX_SERVER_TOP}${EX_SERVER_STEP}headers = {\n  X = \"y\"\n}\n${EX_SERVER}", err: "step.find.headers: headers go on the server the step names" },
+    Example { name: "mcp-servers-name", rule: "mcp-servers-name", toml: "${EX_SERVER_TOP}\n[[step.find]]\nkind = \"mcp\"\ndescription = \"Finds.\"\nserver = \"a{b\"\ntool = \"search\"\n\n[mcp-servers.\"a{b\"]\nurl = \"https://mcp.example.com/mcp\"\n", err: "must not be empty or hold", schema_rejects: true },
+    Example { name: "mcp-servers-table", rule: "mcp-servers-table", toml: "${EX_SERVER_TOP}${EX_SERVER_STEP}\n[mcp-servers.tracker]\nauth = {\n  type = \"oauth\"\n}\n", err: "mcp-servers.tracker.url: is required", schema_rejects: true },
+    Example { name: "mcp-servers-refs", rule: "mcp-servers-refs", toml: "${EX_SERVER_TOP}${EX_SERVER_STEP}\n[mcp-servers.tracker]\nurl = \"https://mcp.example.com/{{ state.path }}\"\n\n[state]\npath = {\n  description = \"The path.\",\n  schema = { type = \"string\" }\n}\n", err: "may only reference env and inputs" },
+    Example { name: "mcp-servers-unused", rule: "mcp-servers-unused", toml: "${EX_SERVER_TOP}\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n${EX_SERVER}", err: r#"no step names the server "tracker""# },
+    Example { name: "mcp-servers-auth", rule: "mcp-servers-auth", toml: "${EX_SERVER_TOP}${EX_SERVER_STEP}${EX_SERVER}auth = {\n  type = \"basic\"\n}\n", err: r#"mcp-servers.tracker.auth.type: is "basic"; the only type is "oauth""#, schema_rejects: true },
+    Example { name: "mcp-servers-auth-header", rule: "mcp-servers-auth-header", toml: "${EX_SERVER_TOP}${EX_SERVER_STEP}${EX_SERVER}headers = {\n  authorization = \"Bearer x\"\n}\nauth = {\n  type = \"oauth\"\n}\n", err: "the server sets auth, which sends its own Authorization header" },
+    ]
+}
+

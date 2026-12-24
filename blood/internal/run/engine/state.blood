@@ -1,0 +1,477 @@
+namespace looprail.run.engine
+
+/// The file in a unit's folder that holds the state as the unit saw it at
+/// its start, for a file that declares [state]. It is written before the
+/// unit starts, in each invocation that starts it.
+pub const START_STATE_FILE: str = "start-state.json"
+
+/// The error of a change by a step that only reads the state, such as a
+/// gate, Go's ErrStateReadOnly.
+pub const STATE_READ_ONLY: str = "this step reads the state and cannot change it; only agent and shell steps change it"
+
+/// One change to the run's state, Go's StateOp: the op, looprail.spec's
+/// STATE_SET or STATE_APPEND, the entry it changes, and the value set or the
+/// list of entries appended.
+pub struct StateOp {
+    /// set or append.
+    pub op: str = ""
+    /// The entry of [state].
+    pub name: str = ""
+    /// The value set, or the list of the entries appended.
+    pub value: looprail.spec.schema.Value = .Null
+}
+
+/// The op that replaces the value of the entry name, as Go's State.Set
+/// applies it.
+pub fn set_op(name: str, value: looprail.spec.schema.Value) -> StateOp {
+    StateOp { op: looprail.spec.STATE_SET, name: name.clone(), value: value.clone() }
+}
+
+/// The op that adds entries to the list name, as Go's State.Append applies
+/// it.
+pub fn append_op(name: str, entries: Vec<looprail.spec.schema.Value>) -> StateOp {
+    StateOp { op: looprail.spec.STATE_APPEND, name: name.clone(), value: .List(entries.clone()) }
+}
+
+/// A shell command of a unit that exited 0, Go's ranCommand: its index in
+/// the step's run, and the outputs file as it left it.
+@derive(Eq)
+pub struct RanCommand {
+    /// Its index in the step's run.
+    pub i: i64 = 0
+    /// The outputs file as it left it.
+    pub outputs: str = ""
+}
+
+/// How many of a change's ops the run applied, and why it stopped before
+/// the rest, .None when it did not, Go's stateApplied and the (int, error)
+/// State's methods return.
+@derive(Eq)
+pub struct Applied {
+    /// How many ops held.
+    pub n: u64 = 0
+    /// Why the rest did not, as the error reads.
+    pub err: Option<str> = .None
+}
+
+/// A unit's hold on the run's state, as LRP-0029 has it, Go's State. The
+/// unit reads the state as it was when it started, with its own changes on
+/// top: what another step changes meanwhile reaches the steps that start
+/// after. A unit of an agent or shell step may change it; any other reads
+/// it only. State.none() is a unit that has none, and reads an empty state.
+///
+/// Go keeps the file, the log writer and the run's side of a change, a
+/// closure, in the hold, and a lock, as the agent's tools reach it from
+/// goroutines of their own. Blood keeps none of them: each call that needs
+/// the file or the log takes it, and apply takes the run's side as a
+/// closure. A hold one task uses is a State, and one its unit shares
+/// between tasks the SharedState that share_state makes, whose
+/// shared_apply makes each change wait for the one before, as Go's lock
+/// does.
+pub struct State {
+    priv nil: bool = false
+    priv view: Map<str, looprail.spec.schema.Value> = Map.new()
+    priv writable: bool = false
+    /// Where the unit's state records go, Writer.none() for nowhere.
+    pub writer: looprail.run.logs.Writer = looprail.run.logs.Writer.none()
+}
+
+/// A unit's hold that reads the state view as it was when the unit started,
+/// and changes it when writable, its records going to writer: what Go's
+/// stateFor and hold make.
+pub fn State.of(view: Map<str, looprail.spec.schema.Value>, writable: bool, writer: looprail.run.logs.Writer) -> State {
+    State { nil: false, view: view.clone(), writable, writer: writer.clone() }
+}
+
+/// The hold of a unit that has none, Go's nil *State.
+pub fn State.none() -> State { State { nil: true } }
+
+/// Whether the hold is State.none(), Go's nil *State.
+pub fn State.is_none(s: State) -> bool { s.nil }
+
+/// The entries of the file's [state], in file order, none for
+/// State.none(), Go's Declared.
+pub fn State.declared(s: State, f: looprail.spec.File) -> Vec<looprail.spec.StateValue> {
+    if s.nil { return [] }
+    f.state.clone()
+}
+
+/// Whether the unit may change the state, Go's Writable.
+pub fn State.writable(s: State) -> bool { !s.nil && s.writable }
+
+/// The value of the entry name as the unit sees it, Go's Get.
+pub fn State.get(s: State, name: str) -> Option<looprail.spec.schema.Value> {
+    s.view.lookup(name)
+}
+
+/// The whole state as the unit sees it, Go's All.
+pub fn State.all(s: State) -> Map<str, looprail.spec.schema.Value> {
+    s.view.clone()
+}
+
+/// What State.plan found: the ops that hold against the declaration, the value
+/// each leaves, the command to record with them, and why the first op that
+/// did not hold failed. ask says whether the run must be asked to apply
+/// them.
+priv struct StatePlan {
+    /// The ops that hold, in order.
+    pub held: Vec<StateOp> = []
+    /// The value each held op leaves.
+    pub left: Vec<looprail.spec.schema.Value> = []
+    /// The command to record with them, .None when an op failed.
+    pub command: Option<RanCommand> = .None
+    /// Why an op did not hold.
+    pub failed: Option<str> = .None
+    /// Whether the run must apply anything.
+    pub ask: bool = false
+}
+
+/// The first half of Go's apply: it checks ops against the declaration in
+/// order, on the unit's view. An op that fails the check never reaches the
+/// run, nor do those after it, and the command is then not recorded.
+priv fn State.plan(s: State, f: looprail.spec.File, ops: Vec<StateOp>, command: Option<RanCommand>) -> StatePlan {
+    if !s.writable() { return StatePlan { failed: .Some(STATE_READ_ONLY) } }
+    let view = s.view.clone()
+    let p = StatePlan { command: command.clone() }
+    for op in ops {
+        let changed = try f.change_state(view.lookup(op.name) ?? .Null, op.op, op.name, op.value)
+        match changed {
+            .Ok(v) => {
+                view.insert(op.name.clone(), v.clone())
+                p.held.push(op.clone())
+                p.left.push(v)
+            },
+            .Err(e) => {
+                p.failed = .Some(e.text.clone())
+                p.command = .None
+                break
+            },
+        }
+    }
+    p.ask = !p.held.is_empty() || p.command.is_some()
+    p
+}
+
+/// The second half of Go's apply: the first applied.n ops of the plan,
+/// those the run applied, change the unit's view, and each goes into the
+/// unit's log. It answers how many applied, and the run's error, else why
+/// the plan stopped.
+priv fn State.settle(mut s: State, log: std.sync.Mutex<looprail.run.logs.Log>, p: StatePlan, applied: Applied) -> Applied needs { std.sys.Fs, std.sys.Clock } {
+    let n = std.num.min(applied.n, p.held.len())
+    for j in 0..n {
+        let op = p.held[j]
+        s.view.insert(op.name.clone(), p.left[j].clone())
+        s.writer.write(log, state_entry(op.op, op.name, op.value))
+    }
+    if applied.err.is_some() { return Applied { n, err: applied.err.clone() } }
+    Applied { n, err: p.failed.clone() }
+}
+
+/// Applies ops in order and records command with them when every one
+/// holds, Go's Set, Append, Change and CommandDone: Set is one set_op, Append
+/// one append_op, Change any ops and CommandDone any ops with the command
+/// that made them. run is the run's side, Go's State.change: it applies the
+/// ops that hold and the command, and answers how many it applied. An op
+/// that fails the check never reaches the run, nor do those after it. The
+/// checkpoint saves the changes and the command's record in one write, so a
+/// continued run has both or neither.
+pub fn State.apply(mut s: State, f: looprail.spec.File, log: std.sync.Mutex<looprail.run.logs.Log>, ops: Vec<StateOp>, command: Option<RanCommand>, run: (Vec<StateOp>, Option<RanCommand>) -> Applied) -> Applied needs { std.sys.Fs, std.sys.Clock } {
+    let p = s.plan(f, ops, command)
+    if !p.ask { return Applied { n: 0, err: p.failed.clone() } }
+    let applied = run(p.held, p.command)
+    s.settle(log, p, applied)
+}
+
+/// A unit's hold that its unit shares between tasks, as an agent's state
+/// tools and its live turns reach it, behind the lock share_state returns.
+/// Go holds its lock across the round trip to the run, so a change sees
+/// every change before it, and the run applies them in the order the hold
+/// does. A closure cannot be called inside a lock's block, so busy marks a
+/// change under way, and the next waits on change until it ends. waiting
+/// counts the changes that wait, and watch rings as one begins to, for a
+/// test that needs a change to wait before it goes on.
+pub linear struct SharedState {
+    priv hold: State
+    priv busy: bool
+    priv waiting: u64
+    priv change: Bell
+    priv watch: Bell
+}
+
+/// A hold to share between tasks. close_shared_state gives it back.
+pub fn share_state(s: State) -> std.sync.Mutex<SharedState> {
+    std.sync.Mutex.new(SharedState { hold: s.clone(), busy: false, waiting: 0, change: Bell.new(), watch: Bell.new() })
+}
+
+/// The hold, once nothing uses it any more.
+pub fn close_shared_state(move h: std.sync.Mutex<SharedState>) -> State {
+    let SharedState { hold, change, watch, .. } = std.sync.Mutex.into_inner(move h)
+    change.close()
+    watch.close()
+    hold
+}
+
+/// A copy of the hold as it is now, for its declared, writable, get and
+/// all. A change under way shows in it once the run has answered, all its
+/// applied ops at once, as Go's Get waits for it.
+pub fn shared_hold(h: std.sync.Mutex<SharedState>) -> State {
+    h.with { st => st.hold.clone() }
+}
+
+/// What shared_apply finds with the lock held: a plan to have the run
+/// apply, with the change marked under way, an answer that needs no run, or
+/// the flag to wait on while another change is under way.
+priv enum StateTurn {
+    Planned { p: StatePlan },
+    Answered { a: Applied },
+    Busy { change: std.sync.Shared<std.sync.WaitFlag> },
+}
+
+/// State.apply on a shared hold: it waits for any change under way, plans
+/// on the view that change left, has the run apply the plan, outside the
+/// lock, and settles the view before the next change plans. It fails
+/// Cancelled, having changed nothing, when the calling scope is cancelled
+/// while it waits for its turn, as Go's change fails with the context.
+pub fn shared_apply(h: std.sync.Mutex<SharedState>, f: looprail.spec.File, log: std.sync.Mutex<looprail.run.logs.Log>, ops: Vec<StateOp>, command: Option<RanCommand>, run: (Vec<StateOp>, Option<RanCommand>) -> Applied) -> Applied needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let waited = false
+    loop {
+        let turn = h.with { mut st => take_turn(mut st, f, ops, command, waited) }
+        match move turn {
+            .Planned(p) => {
+                let applied = run(p.held, p.command)
+                return h.with { mut st => end_turn(mut st, log, p, applied) }
+            },
+            .Answered(a) => return a,
+            .Busy(change) => {
+                waited = true
+                if !park(move change) && (try std.tasks.sleep(std.time.nanos(0))).is_err() {
+                    h.with { mut st => st.waiting -= 1 }
+                    fail std.tasks.Cancelled {}
+                }
+            },
+        }
+    }
+}
+
+/// shared_apply's turn with the lock held.
+priv fn take_turn(mut st: SharedState, f: looprail.spec.File, ops: Vec<StateOp>, command: Option<RanCommand>, waited: bool) -> StateTurn {
+    if st.busy {
+        if !waited {
+            st.waiting += 1
+            st.watch.ring()
+        }
+        return .Busy(st.change.share())
+    }
+    if waited { st.waiting -= 1 }
+    let p = st.hold.plan(f, ops, command)
+    if !p.ask { return .Answered(Applied { n: 0, err: p.failed.clone() }) }
+    st.busy = true
+    .Planned(p)
+}
+
+/// Waits until at least n changes wait for their turn on h, for a test.
+fn wait_shared_waiting(h: std.sync.Mutex<SharedState>, n: u64) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    loop {
+        let parked = h.with { st => watch_below(st, n) }
+        let .Some(flag) = parked else { return }
+        if !park(move flag) { std.tasks.sleep(std.time.nanos(0))? }
+    }
+}
+
+/// The flag to park on while fewer than n changes wait.
+priv fn watch_below(st: SharedState, n: u64) -> Option<std.sync.Shared<std.sync.WaitFlag>> {
+    if st.waiting >= n { return .None }
+    .Some(st.watch.share())
+}
+
+/// Settles the hold with the run's answer, and lets the next change plan.
+priv fn end_turn(mut st: SharedState, log: std.sync.Mutex<looprail.run.logs.Log>, p: StatePlan, applied: Applied) -> Applied needs { std.sys.Fs, std.sys.Clock } {
+    let a = st.hold.settle(log, p, applied)
+    st.busy = false
+    st.change.ring()
+    a
+}
+
+/// The log record of a change to the run's state, Go's stateEntry: the op,
+/// the entry and the value set or the entries appended, as text and data.
+pub fn state_entry(op: str, name: str, value: looprail.spec.schema.Value) -> looprail.run.logs.Entry {
+    let shown = looprail.spec.schema.json_text(value)
+    let data = "{\"op\":${looprail.spec.schema.json_text(.Str(op.clone()))},\"name\":${looprail.spec.schema.json_text(.Str(name.clone()))},\"value\":$shown}"
+    looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_STATE, text: "$op $name $shown", data }
+}
+
+/// Whether a unit of a step of kind may change the state: one of an agent
+/// or a shell step, Go's changes.
+pub fn changes_state(kind: str) -> bool {
+    kind == looprail.spec.KIND_AGENT || kind == looprail.spec.KIND_SHELL
+}
+
+/// What a unit asks the run to apply, Go's stateChange: the ops, the command
+/// to record with them, .None for none, and the loop, item and key of the
+/// unit that asks. Go's reply channel is the caller's to keep.
+pub struct StateChangeAsk {
+    /// The ops to apply.
+    pub ops: Vec<StateOp> = []
+    /// The command to record with them.
+    pub command: Option<RanCommand> = .None
+    /// The unit's loop.
+    pub r#loop: i64 = 0
+    /// The unit's item, .None for a step with no items.
+    pub item: Option<i64> = .None
+    /// The unit's key in the checkpoint.
+    pub key: str = ""
+}
+
+/// What the run did with a StateChangeAsk: how many ops it applied, the
+/// change each made, for the observer, and the command to keep with them in
+/// the checkpoint, .None when an op failed or there was none.
+pub struct RunChange {
+    /// How many ops it applied, and why it stopped.
+    pub applied: Applied = Applied {}
+    /// The change each op made, in order.
+    pub changes: Vec<looprail.protocol.events.StateChange> = []
+    /// The command the checkpoint keeps with the changes.
+    pub command: Option<RanCommand> = .None
+}
+
+/// The time now in UTC as Go's RFC3339Nano writes it.
+priv fn now_text() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns })
+}
+
+/// Applies the ops a unit of step asked for to the run's state, in order,
+/// Go's changeState: an op that fails stops there, and those before it are
+/// kept. The caller tells the observer of each change, and keeps the state
+/// in the checkpoint in one save with the command, which is recorded only
+/// when every op held.
+pub fn change_state(f: looprail.spec.File, mut state: Map<str, looprail.spec.schema.Value>, step: str, c: StateChangeAsk) -> RunChange needs { std.sys.Clock } {
+    let out = RunChange {}
+    for op in c.ops {
+        let changed = try f.change_state(state.lookup(op.name) ?? .Null, op.op, op.name, op.value)
+        match changed {
+            .Ok(v) => {
+                state.insert(op.name.clone(), v)
+                out.applied.n += 1
+                out.changes.push(looprail.protocol.events.StateChange {
+                    step: step.clone(), r#loop: c.r#loop, item: c.item, op: op.op.clone(), name: op.name.clone(), at: now_text(),
+                })
+            },
+            .Err(e) => {
+                out.applied.err = .Some(e.text.clone())
+                break
+            },
+        }
+    }
+    if out.applied.err.is_none() { out.command = c.command.clone() }
+    out
+}
+
+/// The outputs one unit of a step ended with, Go's unitOutputs: the step's
+/// own, item .None, or those of a for_each item.
+pub struct UnitOutputs {
+    /// The item, .None for the step's own.
+    pub item: Option<i64> = .None
+    /// The outputs.
+    pub outputs: Map<str, looprail.spec.schema.Value> = Map.new()
+}
+
+/// A change a step's state_update made, Go's updated: the update, the unit
+/// it came from, the value it gave the state and the value it added.
+pub struct Updated {
+    /// The update.
+    pub u: looprail.spec.StateUpdate = looprail.spec.StateUpdate {}
+    /// The unit's item, .None for the step's own.
+    pub item: Option<i64> = .None
+    /// The value it left in the state.
+    pub left: looprail.spec.schema.Value = .Null
+    /// The value it added, as the log shows it.
+    pub value: looprail.spec.schema.Value = .Null
+}
+
+/// Applies a step's state_update, updates, with the outputs its units ended
+/// with, unit by unit in item order, and each unit's updates in the order
+/// they apply, Go's update. An update whose output has no value in a unit is
+/// passed over. The updates hold all or none: one that fails the state's
+/// check changes nothing, and its error is the failure. The caller tells the
+/// observer, writes each to its unit's log with log_updated, and keeps the
+/// state in the next checkpoint when any applied.
+pub fn update(f: looprail.spec.File, mut state: Map<str, looprail.spec.schema.Value>, updates: Vec<looprail.spec.StateUpdate>, units: Vec<UnitOutputs>) -> Vec<Updated> fails { Error } {
+    if updates.is_empty() { return [] }
+    let next = state.clone()
+    let done: Vec<Updated> = []
+    for unit in units {
+        for u in updates {
+            let .Some(out) = unit.outputs.lookup(u.output) else { continue }
+            let applied = try f.apply_update(next.lookup(u.state) ?? .Null, u, out)
+            let v = match applied {
+                .Ok(v) => v,
+                .Err(e) => fail Error { text: item_err(unit.item, e.text) },
+            }
+            next.insert(u.state.clone(), v.clone())
+            done.push(Updated { u: u.clone(), item: unit.item, left: v, value: u.value(out) })
+        }
+    }
+    for d in done {
+        state.insert(d.u.state.clone(), d.left.clone())
+    }
+    done
+}
+
+/// The changes update made, for the observer, each stamped now, as Go's
+/// update tells them.
+pub fn updated_changes(step: str, r#loop: i64, done: Vec<Updated>) -> Vec<looprail.protocol.events.StateChange> needs { std.sys.Clock } {
+    let out: Vec<looprail.protocol.events.StateChange> = []
+    for d in done {
+        out.push(looprail.protocol.events.StateChange {
+            step: step.clone(), r#loop, item: d.item, op: d.u.op.clone(), name: d.u.state.clone(), at: now_text(),
+        })
+    }
+    out
+}
+
+/// Writes each change update made to the log of its unit, as Go's update
+/// does.
+pub fn log_updated(log: std.sync.Mutex<looprail.run.logs.Log>, step: str, r#loop: i64, done: Vec<Updated>) needs { std.sys.Fs, std.sys.Clock } {
+    for d in done {
+        let w = looprail.run.logs.step(log, step, r#loop, d.item, looprail.run.logs.Hide {})
+        w.write(log, state_entry(d.u.op, d.u.state, d.value))
+        w.close(log)
+    }
+}
+
+/// err, for an item, after "item <n>: ", Go's itemErr.
+pub fn item_err(item: Option<i64>, err: str) -> str {
+    if item is .Some(i) { "item $i: $err" } else { err.clone() }
+}
+
+/// The state a run starts from, Go's initialState: the defaults, with what
+/// the checkpoint it continues kept, resume, .None for a run that starts
+/// anew. A kept value that no longer fits its declaration starts from the
+/// default again.
+pub fn initial_state(f: looprail.spec.File, resume: Option<Map<str, looprail.spec.schema.Value>>) -> Map<str, looprail.spec.schema.Value> {
+    let st = f.initial_state()
+    let .Some(kept) = resume else { return st }
+    for sv in f.state {
+        let .Some(v) = kept.lookup(sv.name) else { continue }
+        let checked = try looprail.spec.decl_schema(sv.decl).check(v)
+        if checked is .Ok(ok) { st.insert(sv.name.clone(), ok) }
+    }
+    st
+}
+
+/// The state as start-state.json holds it: an object of the entries, their
+/// names sorted, as Go's json.Marshal of a map writes them, on one line.
+pub fn state_json(state: Map<str, looprail.spec.schema.Value>) -> str {
+    looprail.spec.schema.json_text(.Object(state.clone()))
+}
+
+/// Writes the state st sees into the START_STATE_FILE of the unit's folder
+/// dir, for a file that declares [state], Go's writeStartState. A unit an
+/// earlier invocation started, and this one continues, replaces the file it
+/// wrote: the unit starts again from the state as it is now.
+pub fn write_start_state(f: looprail.spec.File, dir: str, st: State) needs { std.sys.Fs } fails { Error } {
+    if f.state.is_empty() { return }
+    let path = looprail.gostd.join(dir, START_STATE_FILE)
+    let wrote = try std.sys.write_text(path, "${state_json(st.all())}\n")
+    if wrote is .Err(e) { fail Error { text: std.text.show(e) } }
+}

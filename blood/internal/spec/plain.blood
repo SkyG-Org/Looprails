@@ -1,0 +1,61 @@
+namespace looprail.spec
+
+// Go's plain.go: the messages of TOML and JSON type errors, which looprail
+// words itself. Go rewords the messages of BurntSushi's decoder and of
+// encoding/json, which name Go types. Blood's decoder is the spec's own, in
+// decode.blood, so this file holds the words it builds those messages from:
+// the value found and the value a field takes, in plain words.
+
+/// The value v holds, in plain words, as a toml-type message names it: Go's
+/// tomlKinds of the value the decoder found. An array of tables is a list,
+/// since toml.Value does not tell the two apart.
+pub fn found_words(v: toml.Value) -> str {
+    match v {
+        .Str(_) => "a string",
+        .Int(_) => "a whole number",
+        .Float(_) => "a number",
+        .Bool(_) => "true or false",
+        .Array(_) => "a list",
+        .Table(_) => "a table",
+        .DateTime { .. } => "a date or time",
+    }
+}
+
+/// The value a field of the shape takes, in plain words, as a toml-type
+/// message names it: Go's tomlKinds of the kind of field the decoder decodes
+/// into.
+pub fn want_words(shape: Shape) -> str {
+    match shape {
+        .Str => "a string",
+        .Bool => "true or false",
+        .Int | .Whole => "a whole number",
+        .Float => "a number",
+        .Any => "any value",
+        .Table | .Map(_) => "a table",
+        .List(_) => "a list",
+    }
+}
+
+/// The message of a value of the wrong type, after its line: what it is,
+/// then what the field takes, as Go's plainTOML words it.
+pub fn plain_toml(v: toml.Value, shape: Shape) -> str {
+    "is ${found_words(v)}, but must be ${want_words(shape)}"
+}
+
+/// The JSON value v stands for, with its article, as Go's encoding/json
+/// names it in a type error.
+pub fn json_words(v: toml.Value) -> str {
+    match v {
+        .Str(_) | .DateTime { .. } => "a string",
+        .Int(_) | .Float(_) => "a number",
+        .Bool(_) => "a bool",
+        .Array(_) => "an array",
+        .Table(_) => "an object",
+    }
+}
+
+/// The message of a JSON value found where an object goes, as Go's plainJSON
+/// words it.
+pub fn plain_json(v: toml.Value) -> str {
+    "is ${json_words(v)}, but must be an object"
+}

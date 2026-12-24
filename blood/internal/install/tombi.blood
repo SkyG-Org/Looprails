@@ -1,0 +1,371 @@
+namespace looprail.install
+
+/// The address of the file format's JSON Schema on https://looprails.io,
+/// which install writes into a project's tombi.toml. It is the schema's
+/// $id: the spec's major picks the file, as it picks the $id.
+pub fn schema_url() -> str {
+    "https://looprails.io/looprail-${looprail.spec.current().major}.schema.json"
+}
+
+/// Whether path is the schema's address for any major, or the same file on
+/// the site's GitHub Pages under the repo's old and new names, so install
+/// updates an entry an older build or a person wrote rather than adding a
+/// second: Go's ^https://(looprails\.io|skyg-org\.github\.io/LoopRail|
+/// skyg-org\.github\.io/Looprails)/looprail-[0-9]+\.schema\.json$, matched
+/// by hand.
+fn is_schema_url(path: str) -> bool {
+    let rest = ""
+    for host in ["https://looprails.io/", "https://skyg-org.github.io/LoopRail/", "https://skyg-org.github.io/Looprails/"] {
+        if path.starts_with(host) && rest.is_empty() {
+            rest = path[host.len()..].clone()
+        }
+    }
+    if !rest.starts_with("looprail-") || !rest.ends_with(".schema.json") {
+        return false
+    }
+    let digits: view str = rest[9..]
+    let n = digits.len()
+    if n <= 12 {
+        return false
+    }
+    for i in 0..n - 12 {
+        if !is_digit(digits.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+/// tombi's config, in the project folder.
+pub const TOMBI_FILE: str = "tombi.toml"
+/// The files the [[schemas]] entry gives the schema: the project's
+/// looprails.
+pub const TOMBI_GLOB: str = ".agents/looprails/**/*.toml"
+/// The [[schemas]] entry in tombi.toml.
+pub const KIND_TOMBI: str = "tombi"
+
+/// Whether a project install writes the [[schemas]] entry into tombi.toml.
+@derive(Copy, Eq)
+pub enum Tombi {
+    /// Keeps the entry up to date when the project opted in to it, and
+    /// writes nothing otherwise.
+    Keep,
+    /// Writes the entry, and opts the project in.
+    Yes,
+    /// Writes nothing, and opts the project out: the file is left as it
+    /// is, and the manifest forgets it.
+    No,
+}
+
+/// The tombi.toml install writes where there is none.
+fn tombi_new() -> str {
+    "toml-version = \"v1.1.0\"\n\n[format.rules]\nline-width = 80\n\n${tombi_entry()}"
+}
+
+/// The [[schemas]] entry install adds.
+fn tombi_entry() -> str {
+    "[[schemas]]\npath = ${toml_string(schema_url())}\ninclude = [\n  ${toml_string(TOMBI_GLOB)},\n]\n"
+}
+
+/// The project's tombi.toml.
+pub fn tombi_path(o: Options) -> str {
+    join(o.dir, TOMBI_FILE)
+}
+
+/// Whether the project opted in to the entry: the manifest lists its
+/// tombi.toml, which install wrote for the project.
+pub fn tombi_opted_in(o: Options) -> bool needs { std.sys.Fs } {
+    if o.global {
+        return false
+    }
+    let m = read_manifest(o.home)
+    let .Some(e) = m.files.lookup(tombi_path(o)) else { return false }
+    e.scope == o.dir && e.kind == KIND_TOMBI
+}
+
+/// The part of the entry install owns, as canonical JSON: its path, and the
+/// glob among its include. Every other glob and key is the user's.
+fn tombi_want() -> str {
+    map_text([("path", .Some(json_string(schema_url()))), ("include", .Some(json_strings([TOMBI_GLOB])))])
+}
+
+/// The entry in data as the part install owns, and none when data has no
+/// entry for the schema at any major.
+fn tombi_part(data: [u8]) -> Option<str> fails { Refused } {
+    let .Some((entry, _)) = tombi_find(crlf_to_lf(data))? else { return .None }
+    let include: Vec<str> = []
+    if entry.include.contains(TOMBI_GLOB) {
+        include.push(TOMBI_GLOB.clone())
+    }
+    .Some(map_text([("path", .Some(json_string(entry.path))), ("include", .Some(json_strings(include)))]))
+}
+
+/// A [[schemas]] entry, as much as install reads of it.
+struct TombiSchema {
+    path: str = ""
+    include: Vec<str> = []
+}
+
+/// The error of a tombi.toml whose schemas install cannot read.
+fn tombi_unread(why: str) -> Refused {
+    Refused { text: "it is not valid TOML, or its schemas are not as tombi reads them: $why" }
+}
+
+/// data's entry whose path is the schema's address, or else one for an
+/// older major or at an older address, with its index among the schemas,
+/// and none when there is none. Its keys are matched exactly, where Go's
+/// decoder ignores case.
+fn tombi_find(data: [u8]) -> Option<(TombiSchema, u64)> fails { Refused } {
+    let parsed = try toml.parse_bytes(data[bom_len(data)..])
+    let .Ok(doc) = parsed else {
+        let e = parsed.err() ?? toml.Error { line: 0, col: 0, offset: 0, msg: "" }
+        fail tombi_unread(toml_error(e))
+    }
+    let schemas: Vec<TombiSchema> = []
+    if doc.get("schemas") is .Some(v) {
+        let .Array { items } = v else { fail tombi_unread("schemas is not an array of tables") }
+        for item in items {
+            let .Table { entries } = item else { fail tombi_unread("an entry of schemas is not a table") }
+            let s = TombiSchema {}
+            for en in entries {
+                if en.key == "path" {
+                    let .Str { v } = en.value else { fail tombi_unread("schemas.path is not a string") }
+                    s.path = v.clone()
+                } else if en.key == "include" {
+                    let .Array { items: globs } = en.value else { fail tombi_unread("schemas.include is not an array of strings") }
+                    let out: Vec<str> = []
+                    for g in globs {
+                        let .Str { v } = g else { fail tombi_unread("schemas.include is not an array of strings") }
+                        out.push(v.clone())
+                    }
+                    s.include = out
+                }
+            }
+            schemas.push(s)
+        }
+    }
+    let url = schema_url()
+    for i in 0..schemas.len() {
+        if schemas[i].path == url {
+            return .Some((schemas[i].clone(), i))
+        }
+    }
+    for i in 0..schemas.len() {
+        if is_schema_url(schemas[i].path) {
+            return .Some((schemas[i].clone(), i))
+        }
+    }
+    .None
+}
+
+/// Adds the [[schemas]] entry for the looprail schema to a tombi.toml, or
+/// writes the file when there is none. The file is edited as text, so its
+/// other keys, comments and line ends stay: a missing entry is added at the
+/// end, an entry of an older major or at an older address gets this one's
+/// path, and an entry without the glob gets it first in its include.
+pub fn tombi_toml(old: [u8]) -> Vec<u8> fails { Refused } {
+    keep_line_ending(old, Entry { command: "" }, .Tombi)?
+}
+
+fn tombi_toml_lf(old: [u8]) -> Vec<u8> fails { Refused } {
+    if only_space(old) {
+        return std.bytes.of_str(tombi_new())
+    }
+    let url = schema_url()
+    let found = tombi_find(old)?
+    // tombi_find read old, so it is UTF-8.
+    let text = std.text.from_utf8_lossy(old)
+    let out = ""
+    match found {
+        .Some((entry, at)) => {
+            if entry.path == url && entry.include.contains(TOMBI_GLOB) {
+                return old.to_vec()
+            }
+            out = tombi_edit(text, at, entry)?
+        }
+        .None => {
+            out = text.clone()
+            if !out.ends_with("\n") {
+                out.push("\n")
+            }
+            out.push("\n${tombi_entry()}")
+        }
+    }
+    let again = try tombi_find(std.bytes.of_str(out))
+    let ok = if again is .Ok(.Some((entry, _))) { entry.path == url && entry.include.contains(TOMBI_GLOB) } else { false }
+    if !ok {
+        fail tombi_by_hand()
+    }
+    std.bytes.of_str(out)
+}
+
+/// Whether line opens a [[schemas]] table: Go's
+/// ^\s*\[\[\s*schemas\s*\]\]\s*(#.*)?$.
+fn tombi_schemas_header(line: [u8]) -> bool {
+    let i = skip_re_space(line, 0)
+    if !holds_at(line, i, "[[") {
+        return false
+    }
+    i = skip_re_space(line, i + 2)
+    if !holds_at(line, i, "schemas") {
+        return false
+    }
+    i = skip_re_space(line, i + 7)
+    if !holds_at(line, i, "]]") {
+        return false
+    }
+    ends_line(line, i + 2)
+}
+
+/// A path line's parts: Go's ^(\s*path\s*=\s*)("[^"]*"|'[^']*')(.*)$, as
+/// what comes before the value, the quoted value and what follows it.
+fn tombi_path_line(line: str) -> Option<(str, str, str)> {
+    let i = skip_re_space(line, 0)
+    if !holds_at(line, i, "path") {
+        return .None
+    }
+    i = skip_re_space(line, i + 4)
+    if !holds_at(line, i, "=") {
+        return .None
+    }
+    i = skip_re_space(line, i + 1)
+    if i >= line.len() {
+        return .None
+    }
+    let q = line.byte(i)
+    if q != '"' && q != '\'' {
+        return .None
+    }
+    let j = i + 1
+    while j < line.len() && line.byte(j) != q {
+        j += 1
+    }
+    if j >= line.len() {
+        return .None
+    }
+    .Some((line[..i].clone(), line[i..j + 1].clone(), line[j + 1..].clone()))
+}
+
+/// An include line's parts: Go's ^(\s*include\s*=\s*\[)(.*)$, as what comes
+/// up to its bracket and what follows it.
+fn tombi_include_line(line: str) -> Option<(str, str)> {
+    let i = skip_re_space(line, 0)
+    if !holds_at(line, i, "include") {
+        return .None
+    }
+    i = skip_re_space(line, i + 7)
+    if !holds_at(line, i, "=") {
+        return .None
+    }
+    i = skip_re_space(line, i + 1)
+    if !holds_at(line, i, "[") {
+        return .None
+    }
+    .Some((line[..i + 1].clone(), line[i + 1..].clone()))
+}
+
+/// s without the white space at either end, as Go's strings.TrimSpace,
+/// which trims what unicode.IsSpace finds.
+fn trim_space(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !std.text.is_whitespace(d.c) {
+            if start == s.len() {
+                start = at
+            }
+            end = at + d.len
+        }
+        at += d.len
+    }
+    if start == s.len() { "" } else { s[start..end].clone() }
+}
+
+/// s without the spaces and tabs at its start.
+fn trim_blank_left(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && is_blank(s.byte(i)) {
+        i += 1
+    }
+    s[i..].clone()
+}
+
+/// Rewrites, as text, the at'th [[schemas]] table of old so its path is the
+/// schema's address and its include holds the glob.
+fn tombi_edit(old: str, at: u64, entry: TombiSchema) -> str fails { Refused } {
+    let lines = split_lines(old)
+    let start = lines.len()
+    let n: u64 = 0
+    for i in 0..lines.len() {
+        if tombi_schemas_header(lines[i]) {
+            if n == at {
+                start = i
+                break
+            }
+            n += 1
+        }
+    }
+    if start == lines.len() {
+        // The schemas are written some other way, such as an inline array.
+        fail tombi_by_hand()
+    }
+    let end = start + 1
+    while end < lines.len() && !toml_header(lines[end]) {
+        end += 1
+    }
+    let path_at = lines.len()
+    let include_at = lines.len()
+    for i in start + 1..end {
+        if path_at == lines.len() && tombi_path_line(lines[i]).is_some() {
+            path_at = i
+        } else if include_at == lines.len() && tombi_include_line(lines[i]).is_some() {
+            include_at = i
+        }
+    }
+    if path_at == lines.len() {
+        fail tombi_by_hand()
+    }
+    let url = schema_url()
+    if entry.path != url {
+        if tombi_path_line(lines[path_at]) is .Some((before, _, after)) {
+            lines[path_at] = "$before${toml_string(url)}$after"
+        }
+    }
+    if !entry.include.contains(TOMBI_GLOB) {
+        let glob = toml_string(TOMBI_GLOB)
+        if include_at == lines.len() {
+            let out: Vec<str> = lines.slice(0, path_at + 1)
+            for l in ["include = [", "  $glob,", "]"] {
+                out.push(l.clone())
+            }
+            for i in path_at + 1..lines.len() {
+                out.push(lines[i].clone())
+            }
+            lines = out
+        } else if tombi_include_line(lines[include_at]) is .Some((opened, after)) {
+            let rest = trim_space(after)
+            if rest.is_empty() || rest.starts_with("#") {
+                // A multi-line array: the glob goes on a line of its own,
+                // with a comma, so whatever follows it stays valid.
+                let out: Vec<str> = lines.slice(0, include_at + 1)
+                out.push("  $glob,")
+                for i in include_at + 1..lines.len() {
+                    out.push(lines[i].clone())
+                }
+                lines = out
+            } else if rest.starts_with("]") {
+                lines[include_at] = "$opened$glob$after"
+            } else {
+                lines[include_at] = "$opened$glob, ${trim_blank_left(after)}"
+            }
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The error of a tombi.toml install cannot edit as text.
+fn tombi_by_hand() -> Refused {
+    Refused { text: "its [[schemas]] could not be updated as text: add a [[schemas]] table with path = ${toml_string(schema_url())} and ${toml_string(TOMBI_GLOB)} in its include by hand" }
+}

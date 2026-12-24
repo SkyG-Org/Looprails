@@ -1,0 +1,278 @@
+namespace looprail.userconfig
+
+/// A config file that cannot be used: a file other users could read or
+/// write, one that does not parse, or a value the schema refuses. Every
+/// command that loads settings stops on it with exit 2, and none falls back
+/// to the defaults. It also carries the other errors of this package, as
+/// plain text, which is_file tells apart, as Go's errors.As does.
+@derive(Eq, std.Show)
+pub struct Error {
+    /// The file, as a person reads it.
+    pub path: str = ""
+    /// Where in the file, from 1, or 0 when it is the file as a whole.
+    pub line: i64 = 0
+    /// The column, from 1, or 0 with the line.
+    pub col: i64 = 0
+    /// What is wrong, after the path and place.
+    pub problem: str = ""
+    /// What to do about it, empty when the problem says.
+    pub fix: str = ""
+    /// The whole text of an error that is no config file error, or "".
+    pub plain: str = ""
+    /// What a caller said before a config file error it wraps, or "".
+    pub wrap: str = ""
+}
+
+/// An error that is no config file error, of text.
+fn plain(text: str) -> Error {
+    Error { plain: text.clone() }
+}
+
+/// Whether the error is a config file error, as Go's errors.As finds an
+/// *Error.
+pub fn Error.is_file(e: Error) -> bool {
+    e.plain.is_empty()
+}
+
+/// The text of the error, as Go's Error says it.
+pub fn Error.text(e: Error) -> str {
+    let base = if !e.plain.is_empty() {
+        e.plain.clone()
+    } else if e.line > 0 {
+        "${e.path}:${e.line}:${e.col}: ${e.problem}"
+    } else {
+        "${e.path} ${e.problem}"
+    }
+    "${e.wrap}$base"
+}
+
+/// The error with its fix, as a command prints it, Go's Text.
+pub fn Error.with_fix(e: Error) -> str {
+    if e.fix.is_empty() {
+        return e.text()
+    }
+    "${e.text()}; fix it with: ${e.fix}"
+}
+
+/// perm as Go's %04o writes it.
+fn octal4(perm: u32) -> str {
+    let digits: Vec<str> = []
+    let n = perm
+    while n > 0 {
+        digits.push(std.text.show(n % 8))
+        n = n / 8
+    }
+    let out = ""
+    let i = digits.len()
+    while i < 4 {
+        out.push("0")
+        i += 1
+    }
+    let k = digits.len()
+    while k > 0 {
+        k -= 1
+        out.push(digits[k])
+    }
+    out
+}
+
+/// Says whether a file of owner and mode, read by the user me, may be
+/// used: one that is the user's alone, or one that is managed and
+/// read-only, owned by root and writable by nobody else, as a file in the
+/// nix store is. For root, its own file is managed when others can read it
+/// but not write it.
+fn check_file(shown: str, regular: bool, file_owner: i64, me: i64, mode: u32) -> bool fails { Error } {
+    let perm = mode & 0o777
+    let gone = "rm $shown, then looprail config set what it held"
+    if !regular {
+        fail Error { path: shown.clone(), problem: "is not a regular file", fix: gone }
+    }
+    if file_owner == me && perm & 0o077 == 0 {
+        return false
+    }
+    if file_owner == 0 && perm & 0o022 == 0 {
+        return true
+    }
+    if file_owner == me {
+        if perm & 0o022 != 0 {
+            fail Error { path: shown.clone(), problem: "has mode ${octal4(perm)}, so other users can write it", fix: "chmod 600 $shown" }
+        }
+        fail Error { path: shown.clone(), problem: "has mode ${octal4(perm)}, so other users can read it", fix: "chmod 600 $shown" }
+    }
+    if file_owner == 0 {
+        fail Error { path: shown.clone(), problem: "is owned by root and has mode ${octal4(perm)}, so other users can write it", fix: "change it where it is managed, so only root can write it" }
+    }
+    fail Error { path: shown.clone(), problem: "is owned by user id $file_owner, not by you ($me)", fix: gone }
+}
+
+/// Says whether the folder that holds the config file lets only its owner
+/// change what is in it, unless root owns it.
+fn check_folder(shown: str, dir_owner: i64, mode: u32) fails { Error } {
+    let perm = mode & 0o777
+    if perm & 0o022 == 0 || dir_owner == 0 {
+        return
+    }
+    fail Error { path: shown.clone(), problem: "is in a folder other users can write (mode ${octal4(perm)})", fix: "chmod go-w ${looprail.fsx.dir_of(shown)}" }
+}
+
+/// What a stat says of a file: its kind, owner and mode.
+@derive(Copy)
+struct Info {
+    mode: u32
+    owner: i64
+}
+
+fn Info.regular(i: Info) -> bool {
+    i.mode & 0o170000 == 0o100000
+}
+
+fn Info.symlink(i: Info) -> bool {
+    i.mode & 0o170000 == 0o120000
+}
+
+fn info_of(st: std.sys.CStat) -> Info {
+    Info { mode: std.sys.stat_mode(st).to_u32(), owner: std.sys.stat_uid(st).to_i64() }
+}
+
+/// The user id this process runs as: the effective one, which std binds,
+/// where Go's os.Getuid is the real one. They differ only in a set-uid
+/// program.
+fn my_uid() -> i64 {
+    (std.os.current_euid() ?? 0xFFFF_FFFFu32).to_u64().to_i64()
+}
+
+/// Why an errno failed, as Go's error says it: the C library's text, in
+/// lower case at its start.
+fn errno_reason(e: std.os.Errno) -> str {
+    lower_first(e.message())
+}
+
+/// Why kind failed, as Go's error for its errno says it.
+fn kind_reason(kind: std.sys.IoKind) -> str {
+    lower_first(kind.message())
+}
+
+priv fn lower_first(text: str) -> str {
+    if text.is_empty() {
+        return text.clone()
+    }
+    let first = text.byte(0)
+    if first < 65 || first > 90 {
+        return text.clone()
+    }
+    "${std.text.lower(text[..1].clone())}${text[1..]}"
+}
+
+/// stat of path, following links, as Go's os.Stat.
+fn stat_path(path: str) -> Info needs { std.os.Libc } fails { std.os.Errno } {
+    info_of(std.os.stat_bytes(std.bytes.of_str(path))?)
+}
+
+/// lstat of path, as Go's os.Lstat.
+fn lstat_path(path: str) -> Info needs { std.os.Libc } fails { std.os.Errno } {
+    info_of(std.os.lstat_bytes(std.bytes.of_str(path))?)
+}
+
+/// Where the config file is.
+struct Located {
+    /// ~/.looprail/config.toml under the home.
+    path: str
+    /// The file its links lead to, path itself when there are none.
+    resolved: str
+    exists: bool = false
+    managed: bool = false
+    /// resolved as a person reads it, with ~ for the home.
+    shown: str
+}
+
+/// Finds the file at path and checks its owner and mode, and its folder's.
+fn locate(home: str, path: str) -> Located needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let l = Located { path: path.clone(), resolved: path.clone(), shown: tilde(home, path) }
+    // Go's filepath.EvalSymlinks fails with ENOENT on a missing file;
+    // Blood's resolve may answer a path that is not there, so a resolved
+    // path that lstat cannot find is missing too.
+    let resolved = try std.sys.Fs.resolve(path)
+    let missing = false
+    match resolved {
+        .Err(e) => {
+            if !(e.kind is .NotFound) {
+                fail Error { path: l.shown.clone(), problem: "cannot be read: lstat $path: ${kind_reason(e.kind)}" }
+            }
+            missing = true
+        },
+        .Ok(r) => {
+            let there = try lstat_path(r)
+            if there is .Err(e) {
+                if e.code != std.os.ENOENT {
+                    fail Error { path: l.shown.clone(), problem: "cannot be read: lstat $r: ${errno_reason(e)}" }
+                }
+                missing = true
+            } else {
+                l.resolved = r.clone()
+                l.shown = tilde(home, r)
+                l.exists = true
+            }
+        },
+    }
+    if missing {
+        let link = try lstat_path(path)
+        if link is .Ok(info) {
+            if info.symlink() {
+                let target = (try std.sys.Fs.read_link(path)).ok() ?? ""
+                fail Error { path: l.shown.clone(), problem: "is a symbolic link to $target, which does not exist", fix: "rm ${l.shown}, or make the file it points to" }
+            }
+        }
+        // With no file there is nothing to load; a write checks the folder
+        // it would make the file in, with check_new.
+        return l
+    }
+    let st = try stat_path(l.resolved)
+    match st {
+        .Ok(info) => l.check(info)?,
+        .Err(e) => fail Error { path: l.shown.clone(), problem: "cannot be read: stat ${l.resolved}: ${errno_reason(e)}" },
+    }
+    l
+}
+
+/// Checks info, the file as it was opened or found.
+fn Located.check(mut l: Located, info: Info) needs { std.os.Libc } fails { Error } {
+    l.managed = check_file(l.shown, info.regular(), info.owner, my_uid(), info.mode)?
+    check_dir(l.resolved, l.shown)?
+}
+
+/// Checks the folder a write would make f in, when f is not there yet, so a
+/// file is never made where others could swap it.
+fn check_new(f: File) needs { std.os.Libc } fails { Error } {
+    if f.exists {
+        return
+    }
+    check_dir(f.resolved, f.shown)?
+}
+
+/// Checks the folder that holds the resolved file.
+fn check_dir(resolved: str, shown: str) needs { std.os.Libc } fails { Error } {
+    let dir = looprail.fsx.dir_of(resolved)
+    let st = try stat_path(dir)
+    match st {
+        .Ok(info) => check_folder(shown, info.owner, info.mode)?,
+        .Err(e) => fail Error { path: shown.clone(), problem: "cannot be read: stat $dir: ${errno_reason(e)}" },
+    }
+}
+
+/// path with the home written as ~.
+fn tilde(home: str, path: str) -> str needs { std.sys.Fs } {
+    if home.is_empty() {
+        return path.clone()
+    }
+    let homes: Vec<str> = [std.path.normalize(home)]
+    if (try std.sys.Fs.resolve(home)) is .Ok(real) {
+        homes.push(real)
+    }
+    for h in homes {
+        let prefix = "$h/"
+        if path.starts_with(prefix) {
+            return "~/${path[prefix.len()..]}"
+        }
+    }
+    path.clone()
+}

@@ -1,0 +1,205 @@
+# What the structure gates let pass in the Blood tree. Each entry has
+# exactly one of debt, the open issue whose fix removes it, or keep, the
+# reason it is right by design. BS-01 and BS-02 are the copies and the
+# constants the port had made when the gates came to Blood, which no issue
+# owns yet. docs/contributing/blood-structure-gates.md says what each gate
+# fails on.
+
+# Each group of function bodies in two or more packages, by its places.
+
+# Two fake servers' readers of a chunk size. Neither test helper may use
+# the other's package, and std reads no hex number.
+[[function]]
+places = [
+  "internal/agent/acptest/claude.blood parse_hex",
+  "internal/telemetry/telemetrytest/telemetrytest.blood parse_hex",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/agent/acptest/serve.blood append_text",
+  "internal/notify/dbus.blood write_file",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/agent/harness/auth.blood io_reason",
+  "internal/procgroup/procgroup.blood reason_of",
+  "internal/procpty/exec.blood reason_of",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/agent/harness/godecode.blood is_hex",
+  "internal/agent/mcp/uritemplate.blood hex_digit",
+  "internal/front/ts/tsbuild/json.blood is_hex",
+  "internal/mdx/html.blood is_hex",
+  "internal/systemone/json.blood is_hex",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/agent/harness/session.blood Canceller.new",
+  "internal/scriptworker/worker.blood Canceller.new",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/gojson.blood escape_prefix",
+  "internal/front/ts/tsbuild/json.blood escape_prefix",
+  "internal/systemone/json.blood escape_prefix",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/gojson.blood kind_of",
+  "internal/front/ts/tsbuild/json.blood kind_of",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/gojson.blood unquote",
+  "internal/front/ts/tsbuild/json.blood unquote",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/gojson.blood unquote_end",
+  "internal/front/ts/tsbuild/json.blood unquote_end",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/json.blood json_text",
+  "internal/spec/schema/json.blood json_text",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/json.blood open_write",
+  "internal/spec/schema/tree.blood open_write",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/json.blood read_scalar",
+  "internal/spec/schema/json.blood read_scalar",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/askhuman/json.blood write_tree",
+  "internal/spec/schema/tree.blood write_tree",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/browser/browser.blood reason",
+  "internal/front/ts/stamp/stamp.blood reason",
+  "internal/front/ts/tsbuild/tsbuild.blood reason",
+  "internal/packfs/packfs.blood reason",
+]
+debt = "BS-01"
+
+# The first line of a text. front/model may not use front/live, nor live
+# model, as their Go packages import neither, and std cuts no text at a byte.
+[[function]]
+places = [
+  "internal/front/live/live.blood first_of",
+  "internal/front/model/step.blood first_of",
+]
+debt = "BS-01"
+
+# Two scans of a byte class, digits in one and RE2's \s in the other: blood
+# show's hash leaves out the name of the predicate each calls.
+[[function]]
+places = [
+  "internal/front/model/step.blood digits_end",
+  "lrp/lrp.blood skip_re_space",
+]
+keep = "not a copy: the two skip different bytes, and only the name of the predicate tells them apart"
+
+[[function]]
+places = [
+  "internal/install/formats.blood toml_array",
+  "internal/run/operator/files.blood toml_strings",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/mcpauth/mcpauthtest/mcpauthtest.blood headers_of",
+  "internal/systemone/systemonetest/systemonetest.blood headers_of",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/procgroup/procgroup.blood reason",
+  "internal/procpty/exec.blood reason",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/mcpauth/oauth.blood cause",
+  "internal/systemone/transport.blood cause",
+  "internal/update/update.blood cause",
+]
+debt = "BS-01"
+
+# Each group of structs with the same fields in two or more packages.
+
+# harnessauth's record store is Go's own second store beside mcpauth's; each
+# has its own StoreError type, so the two helpers are written twice.
+[[function]]
+places = [
+  "internal/harnessauth/store.blood Store.mkdir",
+  "internal/mcpauth/store.blood Store.mkdir",
+]
+debt = "BS-01"
+
+[[function]]
+places = [
+  "internal/harnessauth/store.blood store_error",
+  "internal/mcpauth/store.blood store_error",
+]
+debt = "BS-01"
+
+[[struct]]
+places = [
+  "internal/front/content/operator.blood TurnLine",
+  "internal/run/operator/turns.blood TurnLine",
+]
+debt = "BS-01"
+
+# Each constant of a package a vocabulary holds that declares one of its
+# values again.
+
+[[struct]]
+places = [
+  "internal/agent/harness/changes.blood Change",
+  "internal/run/engine/changes.blood Change",
+]
+debt = "#1561"
+
+[[redeclared]]
+place = "internal/front/tui/state.blood PASSED"
+debt = "BS-02"
+
+[[redeclared]]
+place = "internal/front/tui/state.blood FAILED"
+debt = "BS-02"

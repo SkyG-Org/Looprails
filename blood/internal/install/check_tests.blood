@@ -1,0 +1,521 @@
+namespace looprail.install
+
+// The tests of Go's check_test.go. Each works in a temp folder of its own,
+// with the project, the home directory and PATH below it, as Go's do in
+// t.TempDir(): Options point install there, and nothing reads the real
+// home directory or its config files.
+
+/// HELD: goose's config.yaml is not ported yet, as goose_surface.blood
+/// says. While it is held, a global install reports that one file failed
+/// with GOOSE_NOT_PORTED and leaves it as it was, so these tests hold every
+/// other file to Go's assertions and goose's file to the seam's. Turn it off
+/// when the port lands, and they hold goose's file to Go's assertions too.
+const GOOSE_HELD: bool = true
+
+/// Whether path is goose's config, which the seam holds.
+priv fn goose_held(path: str) -> bool {
+    GOOSE_HELD && path.ends_with(".config/goose/config.yaml")
+}
+
+/// A project and a home with every harness found, pi and grok on its PATH,
+/// in folders below root.
+priv struct Fixture {
+    root: str
+    project: str
+    home: str
+    path: str
+}
+
+/// Makes a folder of mode 0755, with the folders above it.
+priv fn mkdir(path: str) needs { std.sys.Fs } fails { looprail.fsx.Failed } {
+    looprail.fsx.mkdir_all(path, 0o755)?
+}
+
+priv fn new_fixture(root: str) -> Fixture needs { std.sys.Fs, std.sys.Random } fails { looprail.fsx.Failed } {
+    let f = Fixture { root: root.clone(), project: join(root, "project"), home: join(root, "home"), path: join(root, "bin") }
+    for d in [f.project.clone(), f.home.clone(), f.path.clone()] {
+        mkdir(d)?
+    }
+    for name in ["grok", "pi"] {
+        looprail.fsx.replace(join(f.path, name), std.bytes.of_str("#!/bin/sh\n"), looprail.fsx.Options { mode: 0o755 })?
+    }
+    f
+}
+
+/// The options of a run in the fixture: the global scope or the project's,
+/// command or the default one.
+priv fn Fixture.options(f: Fixture, global: bool, command: Vec<str>) -> Options {
+    let cmd = command.clone()
+    if cmd.is_empty() {
+        cmd = if global { ["/opt/bin/looprail"] } else { ["looprail"] }
+    }
+    Options { dir: f.project.clone(), home: f.home.clone(), global, path: f.path.clone(), command: cmd }
+}
+
+/// Whether r failed only where the seam holds goose's file.
+priv fn failed_but_held(r: Report) -> bool {
+    for file in r.files {
+        if file.status == FAILED && !(goose_held(file.path) && file.error == GOOSE_NOT_PORTED) {
+            return true
+        }
+    }
+    false
+}
+
+/// Installs, and says whether every file but a held one was written.
+priv fn installed(o: Options) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let r = install(o)
+    if failed_but_held(r) {
+        let _ = dbg(r.text())
+        return false
+    }
+    true
+}
+
+/// The check's files by path, as "status reason", with its report.
+priv fn outdated(o: Options) -> (Map<str, str>, Report) needs { std.sys.Fs } {
+    let r = check(o)
+    let out: Map<str, str> = Map.new()
+    for f in r.files {
+        out.insert(f.path.clone(), trim_space("${f.status} ${f.reason}"))
+    }
+    (out, r)
+}
+
+/// The file's line in files, or "".
+priv fn line_of(files: Map<str, str>, path: str) -> str {
+    files.lookup(path) ?? ""
+}
+
+/// Whether the install o checks is installed, current and lists no file
+/// but goose's, which the seam holds.
+priv fn current(what: str, o: Options) -> bool needs { std.sys.Fs } {
+    let (files, r) = outdated(o)
+    let listed: u64 = 0
+    files.for_each { path, _line =>
+        if !goose_held(path) {
+            listed += 1
+        }
+    }
+    let goose_listed = files.len() > listed
+    let ok = (r.installed ?? false) && listed == 0 && ((r.outdated ?? true) == false || goose_listed)
+    if !ok {
+        let _ = dbg("$what: ${r.text()}")
+    }
+    ok
+}
+
+/// Writes content to path, making its folder first.
+priv fn put(path: str, content: str) needs { std.sys.Fs, std.sys.Random } fails { looprail.fsx.Failed } {
+    mkdir(looprail.fsx.dir_of(path))?
+    looprail.fsx.replace(path, std.bytes.of_str(content), looprail.fsx.Options { mode: 0o644 })?
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+}
+
+/// Whether path exists, as Go's os.Stat finds it.
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok()
+}
+
+test "check after install is current" {
+    provide { std.sys.Host } {
+        for global in [false, true] {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let f = new_fixture(tmp.path())?
+            let o = f.options(global, [])
+            let (_, before) = outdated(o)
+            assert !(before.installed ?? true) && !(before.outdated ?? true)
+            assert installed(o)
+            assert current("after install", o)
+            for it in new_plan(o).items {
+                if goose_held(it.file.path) {
+                    assert !exists(it.file.path)
+                    continue
+                }
+                let data = std.sys.Fs.read(it.file.path)?
+                if it.has_marker() {
+                    assert !read_marker(data).is_empty()
+                } else {
+                    assert read_manifest(f.home).files.lookup(it.file.path).is_some()
+                }
+            }
+        }
+    }
+}
+
+test "check skill keeps front matter first" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        assert installed(f.options(false, []))
+        let skill = read(join(f.project, ".claude/skills/looprail/SKILL.md"))?
+        assert skill.starts_with("---\nname: looprail\n") && skill.contains("\n---\n<!-- looprail-install: sha256:")
+        let codex = read(join(f.project, ".codex/config.toml"))?
+        assert codex.contains("[mcp_servers.looprail]\n# looprail-install: sha256:")
+        assert installed(f.options(true, []))
+        let yml = join(f.home, ".config/goose/config.yaml")
+        if GOOSE_HELD {
+            assert !exists(yml)
+        } else {
+            assert read(yml)?.contains("extensions:\n  # looprail-install: sha256:")
+        }
+    }
+}
+
+// An install an older build made, with no markers and no manifest: every
+// file counts as outdated, even one whose body is what this build writes.
+test "check legacy install" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        put(join(f.project, ".mcp.json"), r#"{"mcpServers": {"looprail": {"command": "looprail", "args": ["mcp"]}}}"#)?
+        put(join(f.project, ".claude/skills/looprail/SKILL.md"), SKILL)?
+        put(join(f.project, ".codex/config.toml"), "[mcp_servers.looprail]\ncommand = \"looprail\"\nargs = [\"mcp\"]\n")?
+        let (files, r) = outdated(f.options(false, []))
+        assert (r.installed ?? false) && (r.outdated ?? false) && r.update == "looprail install"
+        for rel in [".mcp.json", ".claude/skills/looprail/SKILL.md", ".codex/config.toml"] {
+            assert line_of(files, join(f.project, rel)) == "outdated $REASON_NO_MARKER"
+        }
+        assert line_of(files, join(f.project, ".pi/mcp.json")) == MISSING
+        assert installed(f.options(false, []))
+        assert current("after install", f.options(false, []))
+    }
+}
+
+// A Codex entry written as an inline table, which holds no marker: the
+// manifest holds its checksum, so install makes it current and keeps its
+// form.
+test "check codex inline entry" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        let codex = join(f.project, ".codex/config.toml")
+        let inline = "[mcp_servers]\nlooprail = { command = \"looprail\", args = [\"mcp\"] }\n"
+        put(codex, inline)?
+        let (files, _) = outdated(o)
+        assert line_of(files, codex) == "outdated $REASON_NO_MARKER"
+        assert installed(o)
+        assert current("after install", o)
+        assert read(codex)? == inline
+    }
+}
+
+test "check finds edits" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        assert installed(o)
+        let skill = join(f.project, ".claude/skills/looprail/SKILL.md")
+        let stamped_text = read(skill)?
+
+        put(skill, std.text.from_utf8_lossy(strip_marker(stamped_text)))?
+        let (removed, _) = outdated(o)
+        assert line_of(removed, skill) == "outdated $REASON_NO_MARKER"
+
+        put(skill, "${stamped_text}my own line\n")?
+        let (edited, _) = outdated(o)
+        assert line_of(edited, skill) == "outdated $REASON_EDITED"
+
+        put(skill, std.text.from_utf8_lossy(stamp(skill, "an older skill\n")))?
+        let (older, _) = outdated(o)
+        assert line_of(older, skill) == "outdated $REASON_OLDER"
+
+        let codex = join(f.project, ".codex/config.toml")
+        put(codex, read(codex)?.replace("command = \"looprail\"", "command = \"/mine/looprail\""))?
+        let (hand, _) = outdated(o)
+        assert line_of(hand, codex) == "outdated $REASON_EDITED"
+
+        assert installed(o)
+        assert current("after install", o)
+        assert read(skill)? == stamped_text
+    }
+}
+
+// Two binaries sharing a global install, and a dev build: each registers
+// its own path, so each finds the other's install outdated, by its content
+// alone.
+test "check command changes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let a = f.options(true, ["/a/looprail"])
+        let b = f.options(true, ["/b/looprail-dev"])
+        assert installed(a)
+        assert current("a", a)
+        let (files, r) = outdated(b)
+        assert r.outdated ?? false
+        for rel in [".claude.json", ".codex/config.toml", ".config/goose/config.yaml", ".claude/settings.json"] {
+            let path = join(f.home, rel)
+            if !goose_held(path) {
+                assert line_of(files, path) == "outdated $REASON_OLDER"
+            }
+        }
+        assert installed(b)
+        assert current("b", b)
+        let settings = read(join(f.home, ".claude/settings.json"))?
+        assert settings.split("hook post-tool-use").len() == 2
+    }
+}
+
+// A project installed on one machine and copied to another, whose manifest
+// does not list its JSON files.
+test "check project copied" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        assert installed(o)
+        std.sys.Fs.remove_tree(state_dir(f.home))?
+        let (files, r) = outdated(o)
+        assert (r.installed ?? false) && (r.outdated ?? false)
+        let wrong: u64 = 0
+        files.for_each { path, line =>
+            if ext_of(path) != ".json" || line != "outdated $REASON_NO_MARKER" {
+                wrong += 1
+            }
+        }
+        assert wrong == 0 && files.len() > 0
+        assert installed(o)
+        assert current("after install", o)
+    }
+}
+
+test "check and install remove only marked files" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        assert installed(o)
+        let dir = join(f.project, ".pi/extensions/looprail")
+        let old = join(dir, "old.ts")
+        put(old, std.text.from_utf8_lossy(stamp(old, "export {};\n")))?
+        let mine = join(dir, "mine.ts")
+        put(mine, "export {};\n")?
+        let (files, r) = outdated(o)
+        assert (r.outdated ?? false) && line_of(files, old) == TO_REMOVE && line_of(files, mine) == ""
+        let done = install(o)
+        let removed = false
+        for file in done.files {
+            if file.path == old && file.status == REMOVED {
+                removed = true
+            }
+        }
+        assert removed
+        assert !exists(old)
+        assert exists(mine)
+        assert current("after install", o)
+    }
+}
+
+// A file the manifest lists, in a folder this build no longer writes into,
+// is removed when it carries the marker, and a config this build no longer
+// writes is left with a note and forgotten.
+test "check and install remove retired paths" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        assert installed(o)
+        let skill = join(f.project, ".old/skills/looprail/SKILL.md")
+        put(skill, std.text.from_utf8_lossy(stamp(skill, "old skill\n")))?
+        let mine = join(f.project, ".old/skills/looprail/notes.md")
+        put(mine, "my notes\n")?
+        let config = join(f.project, ".old/mcp.json")
+        put(config, r#"{"mcpServers": {"looprail": {"command": "looprail", "args": ["mcp"]}}}"#)?
+        let project = f.project.clone()
+        save_manifest(f.home) { mut m =>
+            m.files.insert(skill.clone(), ManifestEntry { sum: "sha256:x", kind: KIND_SKILL, scope: project.clone(), harnesses: ["Old"] })
+            m.files.insert(mine.clone(), ManifestEntry { sum: "sha256:x", kind: KIND_SKILL, scope: project.clone(), harnesses: ["Old"] })
+            m.files.insert(config.clone(), ManifestEntry { sum: "sha256:x", kind: KIND_MCP, scope: project.clone(), harnesses: ["Old"] })
+        }?
+        let (files, r) = outdated(o)
+        assert (r.outdated ?? false) && line_of(files, skill) == TO_REMOVE && line_of(files, mine) == "" && line_of(files, config) == "" && files.len() == 1
+        let noted = false
+        for n in r.notes {
+            if n.starts_with("$config ") {
+                noted = true
+            }
+        }
+        assert noted
+        let done = install(o)
+        let said = false
+        for n in done.notes {
+            if n.starts_with("$config ") {
+                said = true
+            }
+        }
+        assert said
+        assert !exists(skill)
+        assert exists(mine) && exists(config)
+        let m = read_manifest(f.home)
+        assert m.files.lookup(skill).is_none() && m.files.lookup(config).is_none()
+        assert current("after install", o)
+    }
+}
+
+// A marked file left in a looprail folder, with no registration and no
+// manifest entry, does not make the scope installed.
+test "check stray marked file is not an install" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        let old = join(f.project, ".pi/extensions/looprail/old.ts")
+        put(old, std.text.from_utf8_lossy(stamp(old, "export {};\n")))?
+        let (files, r) = outdated(o)
+        assert !(r.installed ?? true) && !(r.outdated ?? true) && line_of(files, old) == TO_REMOVE
+    }
+}
+
+// Install reports the manifest failed, so an auto-update is not taken for
+// done.
+test "install fails when the manifest cannot be written" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        put(state_dir(f.home), "not a folder\n")?
+        let r = install(f.options(false, []))
+        let reported = false
+        for file in r.files {
+            if file.kind == KIND_MANIFEST && file.status == FAILED && file.path == manifest_path(f.home) {
+                reported = true
+            }
+        }
+        assert r.failed() && reported
+    }
+}
+
+// A harness install no longer finds keeps its files: its folder is not
+// checked.
+test "check keeps a harness not found" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        assert installed(f.options(false, []))
+        let o = f.options(false, [])
+        o.path = join(f.root, "empty-path")
+        mkdir(o.path)?
+        let (files, _) = outdated(o)
+        let pi_listed = false
+        files.for_each { path, _line =>
+            if path.contains(".pi") {
+                pi_listed = true
+            }
+        }
+        assert !pi_listed
+    }
+}
+
+test "check reads only" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let p = join(f.project, ".mcp.json")
+        put(p, r#"{"mcpServers": {"looprail": {"command": "/old", "args": ["mcp"]}}}"#)?
+        let _ = check(f.options(false, []))
+        let _ = check(f.options(true, []))
+        assert read(p)?.contains("/old")
+        assert std.sys.Fs.list(f.project)?.len() == 1 && std.sys.Fs.list(f.home)?.len() == 0
+    }
+}
+
+test "install twice changes nothing the second time" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        for global in [false, true] {
+            let o = f.options(global, [])
+            o.tombi = .Yes
+            let first = install(o)
+            let before: Vec<(str, Vec<u8>)> = []
+            for file in first.files {
+                if file.status != FAILED {
+                    before.push((file.path.clone(), std.sys.Fs.read(file.path)?))
+                }
+            }
+            let second = install(o)
+            for file in second.files {
+                assert file.status == UNCHANGED || (file.status == FAILED && goose_held(file.path))
+            }
+            for b in before {
+                assert std.bytes.eq(std.sys.Fs.read(b.0)?, b.1)
+            }
+        }
+    }
+}
+
+// Go deletes a skill or extension file at any path its manifest lists for
+// the scope. Blood deletes one only at a clean absolute path whose folder
+// is reached through no link, and never walks into a linked folder.
+test "a hand-edited manifest deletes nothing outside" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = new_fixture(tmp.path())?
+        let o = f.options(false, [])
+        assert installed(o)
+        let outside = join(f.root, "outside")
+        let victim = join(outside, "victim.json")
+        put(victim, "{}\n")?
+        let marked = join(outside, "marked.md")
+        put(marked, std.text.from_utf8_lossy(stamp(marked, "theirs\n")))?
+        let skills = join(f.project, ".claude/skills/looprail")
+        std.sys.Fs.symlink(outside, join(skills, "linked"))?
+        // The walk takes a link to a folder for no folder, as Go's does.
+        let linked_dir = false
+        for e in read_dir(skills) ?? [] {
+            if e.0 == "linked" {
+                linked_dir = e.1
+            }
+        }
+        assert !linked_dir
+        let via_link = join(f.project, "via")
+        std.sys.Fs.symlink(outside, via_link)?
+        let project = f.project.clone()
+        let listed: Vec<str> = [
+            "${skills}/../../../../outside/victim.json",
+            join(via_link, "victim.json"),
+            join(via_link, "marked.md"),
+            "outside/victim.json",
+            "$outside/./victim.json",
+            "$outside/vic\u{0}tim.json",
+        ]
+        save_manifest(f.home) { mut m =>
+            for path in listed {
+                m.files.insert(path.clone(), ManifestEntry { sum: "sha256:x", kind: KIND_SKILL, scope: project.clone(), harnesses: ["Old"] })
+            }
+            // A config is never deleted, wherever the manifest puts it.
+            m.files.insert("$outside/\u{0}", ManifestEntry { sum: "sha256:x", kind: KIND_MCP, scope: project.clone(), harnesses: ["Old"] })
+            m.files.insert(victim.clone(), ManifestEntry { sum: "sha256:x", kind: KIND_MCP, scope: project.clone(), harnesses: ["Old"] })
+        }?
+        let (files, _) = outdated(o)
+        files.for_each { path, line =>
+            if line == TO_REMOVE {
+                let _ = dbg(path.clone())
+            }
+            assert line != TO_REMOVE
+        }
+        let _ = install(o)
+        assert exists(victim) && exists(marked) && std.sys.Fs.lstat(join(skills, "linked"))?.kind is .Symlink && std.sys.Fs.lstat(via_link)?.kind is .Symlink
+        assert read(victim)? == "{}\n"
+    }
+}

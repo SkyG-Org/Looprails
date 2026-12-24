@@ -1,0 +1,247 @@
+namespace looprail.front.tui
+
+// The tests of Go's actions_test.go, on the loop's driver. Go feeds event
+// lines through front/model; until TU2 ports it, each test builds the
+// model those lines give as a ShellRun.
+
+/// Go's designed, controlled and approveAsk, with the dim box: approve's
+/// question waits, and a person answers it later.
+fn later() -> Driven {
+    let d = drive(80u16, asking())
+    d.after(SECOND)
+    d.press(["esc"])
+    d
+}
+
+test "the key sheet lists every key of the action table" {
+    let d = drive(120u16, designed())
+    d.press(["?"])
+    assert d.a.overlay == Overlay.Keys
+    let lines: Vec<str> = []
+    for l in d.a.sheet(100) { lines.push(l.text.clone()) }
+    let sheet = std.text.join(lines, "\n")
+    for act in d.a.actions() {
+        if act.keys.is_empty() { continue }
+        assert sheet.contains(act.name)
+        assert sheet.contains(key_text(act.keys[0]))
+    }
+    for k in box_keys() { assert sheet.contains(k.1) }
+    assert d.screen().contains("Every key")
+    d.press(["x"])
+    assert d.a.overlay == Overlay.None
+}
+
+test "the action list filters the actions that apply and enter does one" {
+    let d = drive(120u16, designed())
+    d.press(["ctrl+p"])
+    assert d.a.overlay == Overlay.Actions
+    let want: Vec<str> = []
+    for act in d.a.actions() {
+        if d.a.applies(act) && act.name != "List every action" { want.push(act.name.clone()) }
+    }
+    let got: Vec<str> = []
+    for act in d.a.matches() { got.push(act.name.clone()) }
+    assert got == want
+    assert got.contains("Show Trail")
+    assert !got.contains("Resume the run")
+    d.press(["t", "r", "a", "i", "l"])
+    let m = d.a.matches()
+    assert !m.is_empty()
+    assert m[0].name == "Show Trail"
+    let screen = d.screen()
+    assert screen.contains("> trail")
+    assert screen.contains("▸ Show Trail")
+    d.press(["enter"])
+    assert d.a.overlay == Overlay.None
+    assert d.a.view == "Trail"
+
+    let k = drive(120u16, designed())
+    k.press(["ctrl+p", "k", "i", "l", "l", "enter"])
+    let title = match k.a.dialog {
+        .Some(dl) => dl.title.clone(),
+        .None => "",
+    }
+    assert title == "Kill the run?"
+}
+
+test "ctrl+p from the box comes back to it" {
+    let d = drive(120u16, asking())
+    d.after(SECOND)
+    d.press(["ctrl+p"])
+    assert d.a.overlay == Overlay.Actions
+    assert !d.a.boxed
+    d.press(["esc"])
+    assert d.a.overlay == Overlay.None
+    assert d.a.boxed
+}
+
+/// Whether the one key two actions share is shared by them: Enter brings
+/// back the box while it waits dimmed, and opens what is selected
+/// otherwise.
+fn enter_twice(first: str, second: str) -> bool {
+    first == "Answer what the run asks" && second == "Open what is selected"
+}
+
+test "no key means two things among the actions that apply" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("steps", []), ("a step opened", ["enter"]), ("trail", ["tab"]), ("operator", ["tab", "tab"]),
+        ("setup", ["tab", "tab", "tab"]),
+    ]
+    for c in cases {
+        let d = drive(120u16, designed())
+        d.press(c.1)
+        let seen: Vec<(str, str)> = []
+        for act in d.a.actions() {
+            if !d.a.applies(act) { continue }
+            for k in act.keys {
+                for s in seen {
+                    if s.0 == k {
+                        let ok = k == "enter" && enter_twice(s.1, act.name)
+                        if !ok { dbg("${c.0}: $k does both ${s.1} and ${act.name}") }
+                        assert ok
+                    }
+                }
+                seen.push((k.clone(), act.name.clone()))
+            }
+        }
+        assert !seen.is_empty()
+    }
+}
+
+test "the footer fits eighty columns and ends with the keys" {
+    // Go's cases of a failure and of the inputs' button wait for the
+    // failure pane and the inputs form, TU6.
+    let two = asking()
+    two.steps.steps[1].status = FAILED
+    two.requests.push(Request { id: "q9", path: "ci", title: "Step ci asks", choices: ["retry", "skip", "stop"] })
+    let cases: Vec<(str, ShellRun, Vec<str>)> = [
+        ("the steps", designed(), []),
+        ("a step opened", designed(), ["enter"]),
+        ("the trail", designed(), ["tab"]),
+        ("the operator", designed(), ["tab", "tab"]),
+        ("a question", asking(), []),
+        ("a question later", asking(), ["esc"]),
+        ("two requests", two, []),
+        ("the kill confirm", designed(), ["K"]),
+    ]
+    for c in cases {
+        let d = drive(80u16, c.1.clone())
+        d.after(SECOND)
+        d.press(c.2)
+        let foot = d.footer()
+        let w = ui.tokens.str_width_with(foot, ui.tokens.WidthMethod.Unicode)
+        if w > 80 || foot.contains("…") || !foot.ends_with(SUFFIX) { dbg("${c.0}: $foot") }
+        assert w <= 80
+        assert !foot.contains("…")
+        assert foot.ends_with(SUFFIX)
+        for l in d.screen().lines() { assert ui.tokens.str_width_with(l, ui.tokens.WidthMethod.Unicode) <= 80 }
+    }
+}
+
+test "the footer keeps the view, pause, kill and leave keys at eighty columns" {
+    let all: Vec<str> = ["tab view", "p pause", "K kill", "q leave"]
+    let cases: Vec<(str, Vec<str>, Vec<str>)> = [
+        ("the steps", [], all.clone()),
+        ("a step opened", ["enter"], all.clone()),
+        ("the trail", ["tab"], all.clone()),
+        ("the operator", ["tab", "tab"], all.clone()),
+        ("paused", [], ["tab view", "p resume", "K kill", "q leave"]),
+        ("a question later", ["esc"], ["a answer", "tab view", "p pause", "K kill", "q leave"]),
+    ]
+    for c in cases {
+        let run = if c.0 == "a question later" { asking() } else { designed() }
+        let d = drive(80u16, move run)
+        d.after(SECOND)
+        d.press(c.1)
+        if c.0 == "paused" {
+            let paused = designed()
+            paused.pause = "paused"
+            d.feed(move paused)
+        }
+        let foot = d.footer()
+        for w in c.2 {
+            if !foot.contains(w) { dbg("${c.0}: the footer $foot has no $w") }
+            assert foot.contains(w)
+        }
+    }
+}
+
+test "leaving a run that goes on asks first" {
+    let d = drive(120u16, designed())
+    d.a.until_over = true
+    d.press(["q"])
+    let title = match d.a.dialog {
+        .Some(dl) => dl.title.clone(),
+        .None => "",
+    }
+    assert title == "Leave this screen?"
+    assert !d.a.left
+    let screen = d.screen()
+    assert screen.contains("▸ 1  Stay here")
+    assert screen.contains("2  Leave; the run keeps going in the background")
+    d.press(["esc"])
+    assert d.a.dialog.is_none()
+    assert !d.a.left
+    d.press(["ctrl+c", "2"])
+    assert d.a.left
+    assert d.a.keep
+    assert d.quit
+
+    let k = drive(120u16, designed())
+    k.a.until_over = true
+    k.press(["q", "3"])
+    assert k.a.left
+    assert !k.a.keep
+
+    let s = drive(120u16, designed())
+    s.press(["q"])
+    assert s.a.dialog.is_none()
+    assert s.a.left
+}
+
+// Only a wait on until.signal that takes a signal now offers Release and
+// Fail, each behind a confirm; no other wait has a way to end it.
+test "only a signal wait offers release and fail" {
+    for until in ["file", "command", "api", "signal"] {
+        let signal = until == "signal"
+        let run = ShellRun {
+            steps: StepsRun { steps: [RunStep { path: "window", kind: "wait", status: RUNNING, loops: 1 }] },
+            controls: true,
+            waits: [Wait { step: "window", description: "the window", until: until.clone(), takes_signal: signal }],
+        }
+        let d = drive(160u16, move run)
+        let offered = false
+        for act in d.a.actions() {
+            if (act.name == "Release the wait step" || act.name == "Fail the wait step") && d.a.applies(act) { offered = true }
+        }
+        assert offered == signal
+        assert d.footer().contains("R release") == signal
+        d.press(["R"])
+        if !signal {
+            assert d.a.dialog.is_none()
+            continue
+        }
+        let title = match d.a.dialog {
+            .Some(dl) => dl.title.clone(),
+            .None => "",
+        }
+        assert title == "Release step window?"
+        d.press(["esc", "F"])
+        let failing = match d.a.dialog {
+            .Some(dl) => dl.title.clone(),
+            .None => "",
+        }
+        assert failing == "Fail step window?"
+        assert d.screen().contains("3  Fail it with a message")
+    }
+}
+
+test "a later request's dim line says how to answer it" {
+    let d = later()
+    assert !d.a.boxed
+    let screen = d.screen()
+    assert screen.contains("Step approve asks  ·  answer later: a answers")
+    assert screen.contains("1 needs you")
+    d.press(["enter"])
+    assert d.a.boxed
+}

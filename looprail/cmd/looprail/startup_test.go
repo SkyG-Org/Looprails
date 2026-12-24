@@ -88,7 +88,8 @@ func looprailCommand(t testing.TB, args ...string) *exec.Cmd {
 // BenchmarkStartup times the commands that start most often or load most,
 // each a process of its own as a person or a harness runs it: validate and
 // render on a synthetic tree of looprails, which runs one shared looprail
-// from several, in the folder that holds it, and spec. Compare runs with benchstat.
+// from several, in the folder that holds it, and spec. looprail-dev bench
+// gates the same commands on instruction counts and peak RSS.
 func BenchmarkStartup(b *testing.B) {
 	dir := syntheticLooprails(b, 6)
 	for _, args := range [][]string{

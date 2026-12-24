@@ -1,0 +1,33 @@
+namespace looprail.agent.acp
+
+// What no line of a harness may do: crash looprail by its depth, or grow
+// its buffer without bound by its length.
+
+/// text repeated n times.
+fn repeated(text: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(text)
+    }
+    out
+}
+
+/// A session/update line whose tool call's raw input is k lists, one in
+/// the other: it nests 3 + k levels.
+fn deep_line(k: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"rawInput\":${repeated("[", k)}${repeated("]", k)}}}}"
+}
+
+@timeout(secs: 300)
+test "a deep line is refused without a crash" {
+    // jsonrpc reads up to std.json.MAX_DEPTH levels, and refuses a deeper
+    // line, however deep, as one that does not parse.
+    let ok = parse(deep_line(std.json.MAX_DEPTH - 3))
+    assert ok is .Some(.Notification { .. })
+    for k in [std.json.MAX_DEPTH, 10000u64, 200000u64] {
+        assert parse(deep_line(k)).is_none()
+        assert session_update("{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"rawInput\":${repeated("{\"a\":", k)}1${repeated("}", k)}}}").is_none()
+    }
+    let lists = "${repeated("[", 100)}${repeated("]", 100)}"
+    assert go_json(std.json.Value.parse(lists) ?? std.json.Value.Null) == lists
+}

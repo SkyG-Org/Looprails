@@ -1,0 +1,471 @@
+/// Package design builds the design event of a looprail file: its steps and
+/// those of the looprails its looprail steps run, its state, its named
+/// agents and its limits. The --std protocol sends it as a run starts, and
+/// the page looprail render writes draws the file's state from it.
+///
+/// Where Blood differs from Go:
+///
+/// - Go walks the looprails a file runs by recursion. Blood's stack does not
+///   grow, so of walks them once with a stack of its own, moving each
+///   looprail out of the copy of the file it walks, so a deep tree costs no
+///   more than a wide one.
+/// - Go lists each *File of the tree once, by pointer. Blood has no pointer
+///   to compare, so it lists every file of the tree in the same order. A file
+///   listed again adds nothing: its agents are the same and its path is
+///   listed already.
+/// - Go's reflect.DeepEqual tells whether two files define an agent the
+///   same. Blood's toml.Value has no equality, so same_llm compares the llm
+///   rows field by field and a config value by its kind and value. A config
+///   value that loads is a string, a number or a boolean.
+/// - A state entry's default and schema become std.json.Value through the
+///   JSON spec/schema writes, members sorted as Go's encoder sorts a map's
+///   keys. One that holds a float JSON cannot write, NaN or an infinity,
+///   leaves the default out, or the schema empty, where Go's encoder fails
+///   the whole event and the --std front end sends no design.
+/// - The limits and state_outputs are built with their keys sorted, so the
+///   event's bytes are Go's.
+/// - Go compiles the state file's pattern once, in a package variable. Blood
+///   has none, so of compiles it once per event.
+namespace looprail.front.design
+
+/// What a shell step's run names to read the file that holds the state:
+/// $LOOPRAIL_STATE or ${LOOPRAIL_STATE}, and not $LOOPRAIL_STATE_UPDATES.
+const STATE_FILE_VAR: str = r"\$\{LOOPRAIL_STATE\}|\$LOOPRAIL_STATE(?:[^A-Za-z0-9_]|$)"
+
+/// The design event of f: its steps and those of the looprails its looprail
+/// steps run, its state, its named agents and its limits. base is the folder
+/// f's looprail steps name their files from.
+pub fn of(f: looprail.spec.File, base: str) -> looprail.protocol.events.Design needs { std.sys.Fs, std.sys.Env } {
+    let d = looprail.protocol.events.Design {
+        event: "design",
+        looprail: f.name.clone(),
+        description: f.description.clone(),
+        path: abs_path(f.path, "."),
+        state: design_state(f),
+    }
+    let (steps, files) = design_steps(f, base)
+    d.steps = .Some(steps)
+    d.agents = design_agents(files)
+    let limits = looprail.spec.resolve_limits(f.limits, f.child_limits(), Map.new<str, i64>())
+    if limits.len() > 0 {
+        d.limits = sorted(move limits)
+    }
+    d
+}
+
+/// One looprail of the walk design_steps makes: the file, its looprails
+/// moved out of the steps already listed, the prefix of its steps' names,
+/// and the index of the next step to list.
+priv struct Frame {
+    file: looprail.spec.File
+    prefix: str
+    next: u64
+}
+
+/// A file of the tree, as design_agents reads it: its path, made absolute,
+/// and the named agents it defines.
+priv struct Defines {
+    path: str
+    agents: Map<str, looprail.spec.NamedAgent>
+}
+
+/// f's steps, each looprail step followed by the steps of the looprail it
+/// runs, every name and reference under the prefix of the looprail step;
+/// and the files of the tree, f first, each before the looprails its steps
+/// run, as Go's looprails lists them. It copies f once and moves each
+/// looprail out of that copy as it reaches it.
+priv fn design_steps(f: looprail.spec.File, base: str) -> (Vec<looprail.protocol.events.DesignStep>, Vec<Defines>) needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<looprail.protocol.events.DesignStep> = []
+    let files: Vec<Defines> = [Defines { path: abs_path(f.path, "."), agents: f.named_agents.clone() }]
+    let state_file = state_file_matcher()
+    let stack: Vec<Frame> = [Frame { file: f.clone(), prefix: "", next: 0 }]
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let i = stack[top].next
+        if i >= stack[top].file.steps.len() {
+            stack.truncate(top)
+            continue
+        }
+        stack[top].next = i + 1
+        out.push(design_step(stack[top].file, stack[top].file.steps[i], base, stack[top].prefix, state_file))
+        let taken = std.mem.replace(mut stack[top].file.steps[i].child, .None)
+        if taken is .Some(boxed) {
+            let child = boxed
+            let file = child.take()
+            files.push(Defines { path: abs_path(file.path, base), agents: file.named_agents.clone() })
+            let prefix = "${stack[top].prefix}${stack[top].file.steps[i].name}/"
+            stack.push(Frame { file: move file, prefix, next: 0 })
+        }
+    }
+    (out, files)
+}
+
+/// The design of st, a step of f, every name and reference under prefix.
+priv fn design_step(f: looprail.spec.File, st: looprail.spec.Step, base: str, prefix: str, state_file: Option<regex.Matcher>) -> looprail.protocol.events.DesignStep needs { std.sys.Fs, std.sys.Env } {
+    let ds = looprail.protocol.events.DesignStep {
+        step: "$prefix${st.name}",
+        kind: st.kind.clone(),
+        description: st.description.clone(),
+        for_each: st.for_each.clone(),
+        agents: step_agents(st),
+        state: step_state(f, st),
+        takes: step_takes(f, st, prefix),
+    }
+    if state_file is .Some(m) {
+        if reads_state_file(st, m) {
+            ds.state_file = .Some(true)
+        }
+    }
+    for n in st.needs {
+        ds.needs.push("$prefix$n")
+    }
+    if st.on_fail != "" {
+        ds.on_fail = "$prefix${st.on_fail}"
+    }
+    if st.brief != "" {
+        ds.brief = abs_path(st.brief, f.dir)
+    }
+    ds.wait = design_wait(st)
+    if st.runs_script() {
+        ds.runtime = st.runtime.clone()
+    }
+    if st.max_loops is .Some(n) {
+        // Go writes max_loops as an int it omits when it is 0.
+        if n != 0 {
+            ds.max_loops = .Some(n)
+        }
+    }
+    if st.child is .Some(c) {
+        let child = c.view()
+        ds.runs = .Some(looprail.protocol.events.DesignRuns {
+            looprail: child.name.clone(),
+            description: child.description.clone(),
+            path: abs_path(child.path, base),
+            state: design_state(child),
+            state_outputs: state_outputs(child),
+        })
+    }
+    ds
+}
+
+/// The entries of f's [state], in file order.
+priv fn design_state(f: looprail.spec.File) -> Vec<looprail.protocol.events.DesignState> {
+    let out: Vec<looprail.protocol.events.DesignState> = []
+    for s in f.state {
+        let entry = looprail.protocol.events.DesignState { name: s.name.clone(), description: s.decl.description.clone() }
+        if s.decl.default is .Some(v) {
+            if as_json(looprail.spec.to_schema(v)) is .Some(json) {
+                entry.default = .Some(json)
+            }
+        }
+        if s.decl.schema is .Some(schema) {
+            if as_json(.Object(schema.table().to_owned())) is .Some(.Object { keys, values }) {
+                for i in 0..keys.len() {
+                    entry.schema.insert(keys[i].clone(), values[i].clone())
+                }
+            }
+        }
+        out.push(entry)
+    }
+    out
+}
+
+/// v as std.json's value, through the JSON spec/schema writes, an object's
+/// members sorted as Go's encoder writes them. .None for a value that holds
+/// a float JSON cannot write, NaN or an infinity.
+priv fn as_json(v: looprail.spec.schema.Value) -> Option<std.json.Value> {
+    let parsed = try std.json.Value.parse(looprail.spec.schema.json_text(v))
+    parsed.ok()
+}
+
+/// Each of f's [outputs] taken from its state, to the entry it is taken
+/// from, by output name.
+priv fn state_outputs(f: looprail.spec.File) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for o in f.outputs {
+        let p = o.reference.parts
+        if p.len() == 2 && p[0] == looprail.spec.STATE_NAMESPACE {
+            out.insert(o.name.clone(), p[1].clone())
+        }
+    }
+    sorted(move out)
+}
+
+/// m with its keys in order, as Go's encoder writes a map.
+priv fn sorted<V>(move m: Map<str, V>) -> Map<str, V> {
+    let out = Map.new<str, V>()
+    for k in looprail.spec.sorted_keys(m) {
+        match m.remove(k) {
+            .Some(v) => out.insert(k.clone(), v),
+            .None => {},
+        }
+    }
+    out
+}
+
+/// The state entries st's text references, each once, in the order f's
+/// [state] declares them.
+priv fn step_state(f: looprail.spec.File, st: looprail.spec.Step) -> Vec<str> {
+    let refs = Set.new<str>()
+    for r in st.refs() {
+        if r.parts.len() >= 2 && r.parts[0] == looprail.spec.STATE_NAMESPACE {
+            let _ = refs.insert(r.parts[1].clone())
+        }
+    }
+    let out: Vec<str> = []
+    for s in f.state {
+        if refs.contains(s.name) {
+            out.push(s.name.clone())
+        }
+    }
+    out
+}
+
+/// STATE_FILE_VAR, compiled; .None if the regex refused it, which a test
+/// rules out.
+priv fn state_file_matcher() -> Option<regex.Matcher> {
+    let compiled = try regex.Matcher.compile(STATE_FILE_VAR, regex.CompileOptions {})
+    compiled.ok()
+}
+
+/// Says a shell or shell-gate step's run names the file that holds the
+/// state, m being STATE_FILE_VAR compiled.
+priv fn reads_state_file(st: looprail.spec.Step, m: regex.Matcher) -> bool {
+    if st.kind != looprail.spec.KIND_SHELL && st.kind != looprail.spec.KIND_SHELL_GATE {
+        return false
+    }
+    let .Some(run) = st.run else { return false }
+    for line in run {
+        if regex.is_match(m, line) {
+            return true
+        }
+    }
+    false
+}
+
+/// A step output a step's text references: the index in f's steps of the
+/// step it comes from, -1 for a step f does not have, the step and the
+/// output.
+priv struct Take {
+    at: i64
+    step: str
+    output: str
+}
+
+/// The step outputs st's text references, each once, in the order of f's
+/// steps and then by output name, every step under prefix.
+priv fn step_takes(f: looprail.spec.File, st: looprail.spec.Step, prefix: str) -> Vec<looprail.protocol.events.DesignTake> {
+    let takes: Vec<Take> = []
+    for r in st.refs() {
+        let p = r.parts
+        if p.len() < 4 || p[0] != "steps" || p[2] != "outputs" {
+            continue
+        }
+        let at: i64 = match f.step_index(p[1]) {
+            .Some(i) => i.to_i64(),
+            .None => -1,
+        }
+        let seen = false
+        for t in takes {
+            if t.at == at && t.step == p[1] && t.output == p[3] {
+                seen = true
+            }
+        }
+        if !seen {
+            takes.push(Take { at, step: p[1].clone(), output: p[3].clone() })
+        }
+    }
+    // Go sorts stably: the index in takes breaks a tie.
+    let order: Vec<u64> = []
+    for i in 0..takes.len() {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        if takes[a].at != takes[b].at {
+            takes[a].at.cmp(takes[b].at)
+        } else if takes[a].output != takes[b].output {
+            takes[a].output.cmp(takes[b].output)
+        } else {
+            a.cmp(b)
+        }
+    }
+    let out: Vec<looprail.protocol.events.DesignTake> = []
+    for i in order {
+        out.push(looprail.protocol.events.DesignTake { step: "$prefix${takes[i].step}", output: takes[i].output.clone() })
+    }
+    out
+}
+
+/// The named agents a step and its overrides name.
+priv fn step_agents(st: looprail.spec.Step) -> Vec<str> {
+    let out: Vec<str> = []
+    if st.agent is .Some(a) {
+        if a.name != "" {
+            out.push(a.name.clone())
+        }
+    }
+    if st.override is .Some(list) {
+        for o in list {
+            if o.agent is .Some(a) {
+                if a.name != "" && !out.contains(a.name) {
+                    out.push(a.name.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The named agents the files of a tree define, the first file being the
+/// one the event is of. An agent a looprail it runs defines again, the same,
+/// is listed once with both files. Go finds an agent listed already by
+/// looking through them all, and a file by looking through its files; here
+/// an index by name and a set of each agent's files find them, so a tree of
+/// many files stays linear.
+priv fn design_agents(files: Vec<Defines>) -> Vec<looprail.protocol.events.DesignAgent> {
+    let out: Vec<looprail.protocol.events.DesignAgent> = []
+    let defs: Vec<looprail.spec.NamedAgent> = []
+    let paths: Vec<Vec<str>> = []
+    let seen: Vec<Set<str>> = []
+    let by_name = Map.new<str, Vec<u64>>()
+    for file in files {
+        for name in looprail.spec.sorted_keys(file.agents) {
+            let .Some(a) = file.agents.get_view(name) else { continue }
+            let found: Option<u64> = .None
+            for j in by_name.lookup(name) ?? [] {
+                if found.is_none() && defs[j].lifetime == a.lifetime && same_llm(defs[j].llm, a.llm) {
+                    found = .Some(j)
+                }
+            }
+            if found is .Some(i) {
+                if seen[i].insert(file.path.clone()) {
+                    paths[i].push(file.path.clone())
+                }
+                continue
+            }
+            let llm: Vec<looprail.protocol.events.DesignLLM> = []
+            for l in a.llm {
+                llm.push(looprail.protocol.events.DesignLLM { provider: l.provider.clone(), model: l.model.clone(), command: l.command.clone() ?? [] })
+            }
+            let at = out.len()
+            let named = by_name.lookup(name) ?? []
+            named.push(at)
+            by_name.insert(name.clone(), named)
+            out.push(looprail.protocol.events.DesignAgent { name: name.clone(), lifetime: a.lifetime.clone(), llm: .Some(llm) })
+            defs.push(a.to_owned())
+            paths.push([file.path.clone()])
+            let one = Set.new<str>()
+            let _ = one.insert(file.path.clone())
+            seen.push(one)
+        }
+    }
+    for i in 0..out.len() {
+        out[i].files = .Some(std.mem.take(mut paths[i]))
+    }
+    out
+}
+
+/// Whether two named agents' llm rows are the same, field by field, as Go's
+/// reflect.DeepEqual compares them: an unset command or config differs from
+/// an empty one. The page's Setup view groups agents by it too.
+pub fn same_llm(a: Vec<looprail.spec.LLM>, b: Vec<looprail.spec.LLM>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        let x = a[i]
+        let y = b[i]
+        if x.provider != y.provider || x.model != y.model || x.command != y.command || x.endpoint != y.endpoint || x.auth_env != y.auth_env {
+            return false
+        }
+        if !same_config(x.config, y.config) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether two llm rows' configs hold the same keys with the same values,
+/// in any order.
+priv fn same_config(a: Option<Map<str, toml.Value>>, b: Option<Map<str, toml.Value>>) -> bool {
+    let .Some(p) = a else { return b.is_none() }
+    let .Some(q) = b else { return false }
+    if p.len() != q.len() {
+        return false
+    }
+    for k in p.keys_view() {
+        let .Some(x) = p.get_view(k) else { return false }
+        let .Some(y) = q.get_view(k) else { return false }
+        if !same_scalar(x.to_owned(), y.to_owned()) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether two config values are the same string, number or boolean, as
+/// Go's reflect.DeepEqual compares them: a whole number never equals a
+/// float, and NaN equals nothing. Loading refuses any other config value.
+priv fn same_scalar(a: toml.Value, b: toml.Value) -> bool {
+    match (a, b) {
+        (.Str(p), .Str(q)) => p == q,
+        (.Int(p), .Int(q)) => p == q,
+        (.Float(p), .Float(q)) => p == q,
+        (.Bool(p), .Bool(q)) => p == q,
+        _ => false,
+    }
+}
+
+/// path made absolute, a relative one taken from dir, as Go's filepath.Join
+/// and filepath.Abs make it, or joined alone when the working folder cannot
+/// be read; "" stays "".
+priv fn abs_path(path: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if path == "" {
+        return ""
+    }
+    let p = if std.path.is_abs(path) { path.clone() } else { looprail.gostd.join(dir, path) }
+    let made = try looprail.gostd.abs(p)
+    match made {
+        .Ok(a) => a,
+        .Err(_) => p,
+    }
+}
+
+/// A wait step's condition and settings, as st writes them, .None for a
+/// step of any other kind. until.api's headers and body are left out, as
+/// they may hold a secret written as is.
+priv fn design_wait(st: looprail.spec.Step) -> Option<looprail.protocol.events.DesignWait> {
+    if st.kind != looprail.spec.KIND_WAIT {
+        return .None
+    }
+    let .Some(u) = st.until else { return .None }
+    let w = looprail.protocol.events.DesignWait { until: u.condition(), timeout: st.timeout.clone(), retry_delay: st.retry_delay.clone() }
+    let retries = st.attempts() - 1
+    if retries != 0 {
+        w.retries = .Some(retries)
+    }
+    if u.file is .Some(file) {
+        w.path = file.path.clone()
+        w.delete_file = file.delete_file.clone() ?? []
+    } else if u.command is .Some(command) {
+        w.command = command.clone()
+    } else if u.api is .Some(api) {
+        let method = if api.method == "" { "GET" } else { api.method.clone() }
+        let poll = if api.poll == "" { default_poll() } else { api.poll.clone() }
+        w.api = .Some(looprail.protocol.events.DesignWaitAPI {
+            url: api.url.clone(),
+            method: std.text.upper(method),
+            poll,
+            wait_status: api.wait_status.clone() ?? [],
+            fail_status: api.fail_status.clone() ?? [],
+            max_unanswered: api.unanswered(),
+        })
+    }
+    .Some(w)
+}
+
+/// spec's DEFAULT_POLL as Go's Duration.String writes it. It is a whole
+/// number of seconds under a minute, which Go writes as that number and s.
+priv fn default_poll() -> str {
+    "${looprail.spec.DEFAULT_POLL / 1_000_000_000}s"
+}

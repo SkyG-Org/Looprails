@@ -1,0 +1,68 @@
+namespace looprail.protocol.events
+
+// check refuses an unknown action and a paste with no address, and keeps an
+// address only on a paste, so a cancel or retry that carries one stays a
+// cancel or retry (LRP-0046).
+test "authorize choice check" {
+    let cases: Vec<(AuthorizeChoice, str, str)> = [
+        (AuthorizeChoice { action: "open" }, "authorize.action", ""),
+        (AuthorizeChoice { action: AUTHORIZE_PASTE, url: "  " }, "authorize.url", ""),
+        (AuthorizeChoice { action: AUTHORIZE_PASTE, url: " http://127.0.0.1:1/callback?code=c " }, "", "http://127.0.0.1:1/callback?code=c"),
+        (AuthorizeChoice { action: AUTHORIZE_CANCEL, url: "http://127.0.0.1:1/callback?code=c" }, "", ""),
+        (AuthorizeChoice { action: AUTHORIZE_RETRY, url: "http://127.0.0.1:1/callback?code=c" }, "", ""),
+        (AuthorizeChoice { action: AUTHORIZE_METHOD_PICK, method: " " }, "authorize.method", ""),
+        (AuthorizeChoice { action: AUTHORIZE_METHOD_PICK, method: "chat-gpt" }, "", ""),
+        (AuthorizeChoice { action: AUTHORIZE_INPUT, text: "\n" }, "authorize.text", ""),
+        (AuthorizeChoice { action: AUTHORIZE_INPUT, text: "CODE-1\n" }, "", ""),
+        (AuthorizeChoice { action: AUTHORIZE_SKIP, text: "CODE-1", method: "m" }, "", ""),
+    ]
+    for c in cases {
+        let (choice, field, url) = c
+        let got = choice.clone()
+        let r = got.check()
+        let refused = if r is .Some(x) { x.field.clone() } else { "" }
+        assert refused == field
+        if r.is_none() { assert got.url == url }
+    }
+    let open_choice = AuthorizeChoice { action: "open" }
+    let r = open_choice.check() ?? AuthorizeRefusal { field: "", reason: "" }
+    assert r.text() == "authorize.action: action is retry, cancel, paste, method, input, skip"
+}
+
+// Only an input keeps its text, trimmed of its line end, only a method its
+// id, and only a paste or an input counts as a secret, so neither reaches
+// replies.jsonl.
+test "authorize choice keeps only its own field" {
+    let input = AuthorizeChoice { action: AUTHORIZE_INPUT, text: "CODE-1\r\n", method: "m", url: "u" }
+    assert input.check().is_none()
+    assert input.text == "CODE-1"
+    assert input.method == ""
+    assert input.url == ""
+    assert input.secret()
+    let skip = AuthorizeChoice { action: AUTHORIZE_SKIP, text: "CODE-1" }
+    assert skip.check().is_none()
+    assert !skip.secret()
+}
+
+// The acting harness is the one whose sign-in runs or waits on a person,
+// and the actions offered follow its state and methods.
+test "acting harness" {
+    let methods: Vec<AuthorizeMethod> = [AuthorizeMethod { id: "login", r#type: METHOD_TERMINAL }, AuthorizeMethod { id: "web", r#type: METHOD_AGENT }]
+    let a = Authorize { harnesses: [
+        AuthorizeHarness { name: "claude", state: AUTHORIZE_SIGNED_IN },
+        AuthorizeHarness { name: "codex", state: AUTHORIZE_PENDING },
+        AuthorizeHarness { name: "pi", state: AUTHORIZE_OPEN, methods: methods.clone(), method: "login", skippable: .Some(true) },
+    ] }
+    let .Some((h, i)) = a.acting_harness() else { assert false; return }
+    assert i == 2
+    assert h.name == "pi"
+    assert harness_actions(a.harnesses[2]) == [AUTHORIZE_INPUT, AUTHORIZE_SKIP, AUTHORIZE_RETRY, AUTHORIZE_CANCEL]
+    a.harnesses[2].state = AUTHORIZE_SIGNED_IN
+    let .Some((h2, i2)) = a.acting_harness() else { assert false; return }
+    assert i2 == 1
+    assert h2.name == "codex"
+    assert a.acting().is_none()
+    let open = AuthorizeHarness { state: AUTHORIZE_OPEN, methods: methods.clone(), method: "web", redirect: "http://127.0.0.1:1455/auth/callback" }
+    assert harness_actions(open) == [AUTHORIZE_PASTE, AUTHORIZE_RETRY, AUTHORIZE_CANCEL]
+    assert harness_actions(AuthorizeHarness { state: AUTHORIZE_CHOOSE, methods }) == [AUTHORIZE_METHOD_PICK, AUTHORIZE_RETRY, AUTHORIZE_CANCEL]
+}

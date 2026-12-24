@@ -1,0 +1,51 @@
+namespace looprail.procpty
+
+// The texts of the errnos a command fails with, as Go's os/exec, which
+// creack/pty starts it through, says them. looprail.gostd finds the program
+// and builds the environment; looprail.procgroup holds the same texts, for
+// this package imports nothing of looprail's.
+
+/// Why code failed, as Go's syscall.Errno says it: the C library's text, in
+/// lower case at its start.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
+priv fn reason(code: i32) -> str {
+    let text = std.os.Errno { code }.message()
+    if text.is_empty() {
+        return text
+    }
+    let first = text.byte(0)
+    if first < 'A' || first > 'Z' {
+        return text
+    }
+    let out: str = ""
+    let lower = first + 32
+    if lower < 128 {
+        std.text.push_byte(mut out, lower)
+    }
+    out.push(text[1..])
+    out
+}
+
+/// Why kind failed, as Go's error for its errno says it. std fails with an
+/// IoKind, which names a few errnos by a kind of their own: each goes back
+/// to its errno, so its text is the C library's for it, as Go's is. Denied
+/// stands for EPERM and EACCES both, and reads as EACCES, the one an exec
+/// fails with.
+// Not looprail.gostd's: std's errno texts lack many of Go's syscall.Errno, such as ENXIO's, which reads "unknown error 6" here.
+priv fn reason_of(kind: std.sys.IoKind) -> str {
+    let code = match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .Invalid => std.os.EINVAL,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .WouldBlock => std.os.EAGAIN,
+        .UnexpectedEof => std.os.EIO,
+        .Other { code } => code,
+    }
+    reason(code)
+}

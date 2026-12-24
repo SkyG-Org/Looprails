@@ -1,0 +1,321 @@
+namespace looprail.harnessauth
+
+/// The folder of the records, in the auth folder beside the grants.
+pub const DIR_NAME: str = "harnesses"
+
+/// The records folder of the auth folder auth, as mcpauth.dir names it.
+pub fn dir(auth: str) -> str {
+    looprail.gostd.join(auth, DIR_NAME)
+}
+
+/// A harness that took a session when it was checked.
+pub const STATE_SIGNED_IN: str = "signed-in"
+/// A harness that refused one for want of a sign-in.
+pub const STATE_NEEDED: str = "needed"
+/// A harness that took a session, though that proves no sign-in: it offers
+/// ways to sign in, was never seen to refuse a session, and looprail did
+/// not sign it in. Such a harness, as claude-agent-acp, tells only at a
+/// prompt whether it is signed in.
+pub const STATE_UNCONFIRMED: str = "unconfirmed"
+
+/// How long a check that found a harness signed in, or took a session it
+/// cannot confirm, counts, in nanoseconds: a run checks it again after
+/// that. Go's FreshFor, 12 hours.
+pub const FRESH_FOR: i64 = 43_200_000_000_000
+
+/// What looprail knows of a harness's sign-in: never a token, which stays
+/// in the harness's own store. The times are RFC 3339 text, "" for Go's
+/// zero time, which Go leaves out.
+@derive(std.Json, std.Eq)
+pub struct Record {
+    /// The command that starts the harness.
+    pub command: Option<Vec<str>> = .None
+    /// The name the harness gave in initialize.
+    @std.Json(omit_empty) pub agent: str = ""
+    /// The version the harness gave in initialize.
+    @std.Json(omit_empty) pub version: str = ""
+    /// The id of the method it was last signed in with through looprail.
+    @std.Json(omit_empty) pub method: str = ""
+    /// STATE_SIGNED_IN, STATE_NEEDED or STATE_UNCONFIRMED.
+    pub state: str = ""
+    /// When looprail found it signed in first since it was not.
+    @std.Json(omit_empty) pub signed_in: str = ""
+    /// When it was last checked.
+    @std.Json(omit_empty) pub checked: str = ""
+    /// Says the harness was once seen to refuse a session for want of a
+    /// sign-in: it tells at session/new, so a session it takes proves it
+    /// signed in. Some(true), or None, which Go's false leaves out.
+    @std.Json(omit_empty) pub refuses_session: Option<bool> = .None
+}
+
+/// The instant of an RFC 3339 text, in nanoseconds, None for "".
+fn instant(text: str) -> Option<i64> {
+    if text.is_empty() { return .None }
+    let .Ok(t) = try std.time.parse_rfc3339(text) else { return .None }
+    .Some(t.ns)
+}
+
+/// The RFC 3339 text of the instant ns, in UTC.
+fn time_text(ns: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns })
+}
+
+/// The command of r, [] for none.
+pub fn Record.argv(r: Record) -> Vec<str> {
+    r.command.clone() ?? []
+}
+
+/// When r found the harness signed in, in nanoseconds, None for never.
+pub fn Record.signed_in_at(r: Record) -> Option<i64> {
+    instant(r.signed_in)
+}
+
+/// When r was last checked, in nanoseconds, None for never.
+pub fn Record.checked_at(r: Record) -> Option<i64> {
+    instant(r.checked)
+}
+
+/// Says r found the harness signed in, or taking a session it cannot
+/// confirm, within FRESH_FOR of now_ns: a run need not start it to check.
+pub fn Record.fresh(r: Record, now_ns: i64) -> bool {
+    if r.state != STATE_SIGNED_IN && r.state != STATE_UNCONFIRMED { return false }
+    let .Some(at) = r.checked_at() else { return false }
+    now_ns.saturating_sub(at) < FRESH_FOR
+}
+
+/// fresh of an optional record: none is not fresh.
+fn fresh_of(r: Option<Record>, now_ns: i64) -> bool {
+    if r is .Some(x) { x.fresh(now_ns) } else { false }
+}
+
+/// Says a session the harness takes proves it signed in: it refused one
+/// before, or looprail signed it in and nothing refused it since.
+fn Record.proves(r: Record) -> bool {
+    (r.refuses_session ?? false) || (r.state == STATE_SIGNED_IN && !r.method.is_empty())
+}
+
+/// The record of the harness argv starts: one per command, the first 16
+/// bytes of the SHA-256 of its words joined by NUL, in hex.
+pub fn key(argv: [str]) -> str {
+    let joined = ""
+    for i in 0..argv.len() {
+        if i > 0 { std.text.push_byte(mut joined, 0u8) }
+        joined.push(argv[i])
+    }
+    let sum = std.crypto.sha256(std.bytes.of_str(joined).view_of())
+    std.enc.hex_str(sum[0..16])
+}
+
+/// What reading or keeping a record failed with, as Go's error says it.
+@derive(std.Eq)
+pub struct StoreError {
+    /// The text.
+    pub text: str
+}
+
+/// A failure of op on path, as Go's *PathError says it.
+fn store_error(op: str, path: str, e: std.sys.IoError) -> StoreError {
+    StoreError { text: "$op $path: ${looprail.agent.harness.io_reason(e.kind)}" }
+}
+
+/// The records folder: one file per harness, readable by the owner only.
+@derive(std.Eq)
+pub struct Store {
+    /// The folder.
+    pub dir: str = ""
+}
+
+/// The store of the auth folder auth.
+pub fn store_in(auth: str) -> Store {
+    Store { dir: dir(auth) }
+}
+
+/// The file of the record key, named as the grants' are.
+pub fn Store.file(s: Store, key: str) -> str {
+    (looprail.mcpauth.Store { dir: s.dir.clone() }).file(key)
+}
+
+/// Reads the record key, None when there is none.
+pub fn Store.load(s: Store, key: str) -> Option<Record> needs { std.sys.Fs } fails { StoreError } {
+    let path = s.file(key)
+    let read = try std.sys.Fs.read(path)
+    let bytes = match move read {
+        .Ok(b) => b,
+        .Err(e) => {
+            if e.kind is .NotFound { return .None }
+            fail store_error("open", path, e)
+        },
+    }
+    let .Ok(text) = try std.text.from_utf8(bytes) else {
+        fail StoreError { text: "the record in $path: invalid UTF-8" }
+    }
+    let decoded = try std.json.decode<Record>(text)
+    let r = match move decoded {
+        .Ok(r) => r,
+        .Err(e) => fail StoreError { text: "the record in $path: ${e.format()}" },
+    }
+    for (name, t) in [("signed_in", r.signed_in.clone()), ("checked", r.checked.clone())] {
+        if !t.is_empty() && instant(t).is_none() {
+            fail StoreError { text: "the record in $path: $name ${t} is no RFC 3339 time" }
+        }
+    }
+    .Some(r)
+}
+
+/// Makes the folder, readable by the owner only, and makes one that is
+/// there so.
+fn Store.mkdir(s: Store) needs { std.sys.Fs } fails { StoreError } {
+    if (try looprail.fsx.mkdir_all(s.dir, 0o700)) is .Err(e) {
+        fail StoreError { text: e.text() }
+    }
+    let opened = try std.sys.Fs.open(s.dir, std.sys.OpenHow.Read)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail store_error("chmod", s.dir, e),
+    }
+    let changed = try std.sys.set_file_mode(fd, 0o700)
+    std.sys.close_quiet(move fd)
+    if changed is .Err(e) { fail store_error("chmod", s.dir, e) }
+}
+
+/// Keeps r as the record of its command: a file of mode 0600, in a folder
+/// of mode 0700, replaced whole and flushed to disk, as Go keeps it.
+pub fn Store.save(s: Store, r: Record) needs { std.sys.Fs, std.sys.Random } fails { StoreError } {
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(r, std.json.PrettyOptions { indent: 2 }, mut out)
+    out.push_str("\n")
+    s.mkdir()?
+    let path = s.file(key(r.argv()))
+    if (try looprail.fsx.replace(path, out.view_of(), looprail.fsx.Options { mode: 0o600, sync: true })) is .Err(e) {
+        fail StoreError { text: e.text() }
+    }
+}
+
+/// What note does to a record besides its state, agent and version.
+@derive(Copy)
+enum Also {
+    Nothing,
+    /// Refused's: the harness refused a session.
+    Refused,
+    /// Opened's: the harness took a session, which proved says proves it
+    /// signed in.
+    Opened { proved: bool },
+}
+
+/// Keeps what a check found of the harness argv starts: state, and the
+/// agent and version it gave. A harness found signed in keeps when it was
+/// signed in, or takes now when it was not before.
+pub fn Store.note(s: Store, argv: [str], state: str, agent: str, version: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { StoreError } {
+    let _ = s.note_with(argv, state, agent, version, .Nothing)?
+}
+
+/// Notes that the harness argv starts refused a session for want of a
+/// sign-in, as session/new, so a session it takes later proves it signed
+/// in.
+pub fn Store.refused(s: Store, argv: [str], agent: str, version: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { StoreError } {
+    let _ = s.note_with(argv, STATE_NEEDED, agent, version, .Refused)?
+}
+
+/// Notes that the harness argv starts took a session, and gives the state
+/// that proves: signed in when proved says the session proves it, as for a
+/// harness that offers no way to sign in, or the record does, else
+/// unconfirmed. A failure to keep it gives the state too, as Go's does.
+pub fn Store.opened(s: Store, argv: [str], agent: str, version: str, proved: bool) -> (str, Option<StoreError>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let (state, failed) = s.note_state(argv, "", agent, version, .Opened { proved })
+    (state, failed)
+}
+
+/// note with also, giving the state the record ends with.
+fn Store.note_with(s: Store, argv: [str], state: str, agent: str, version: str, also: Also) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { StoreError } {
+    let (got, failed) = s.note_state(argv, state, agent, version, also)
+    if failed is .Some(e) { fail e.clone() }
+    got
+}
+
+/// note's work: the state the record ends with, and why it was not kept.
+fn Store.note_state(s: Store, argv: [str], state: str, agent: str, version: str, also: Also) -> (str, Option<StoreError>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let now = time_text(std.sys.Clock.wall().ns)
+    let loaded = try s.load(key(argv))
+    let r = match move loaded {
+        .Ok(got) => got ?? Record {},
+        .Err(_) => Record {},
+    }
+    r.command = .Some(argv.to_vec())
+    r.checked = now.clone()
+    if !state.is_empty() { r.state = state.clone() }
+    if !agent.is_empty() {
+        r.agent = agent.clone()
+        r.version = version.clone()
+    }
+    if state == STATE_SIGNED_IN && r.signed_in.is_empty() { r.signed_in = now.clone() }
+    let ended = match also {
+        .Nothing => r.state.clone(),
+        .Refused => {
+            r.refuses_session = .Some(true)
+            r.state.clone()
+        },
+        .Opened { proved } => {
+            let st = if proved || r.proves() { STATE_SIGNED_IN } else { STATE_UNCONFIRMED }
+            r.state = st.clone()
+            if st == STATE_SIGNED_IN && r.signed_in.is_empty() { r.signed_in = r.checked.clone() }
+            st.clone()
+        },
+    }
+    if r.state != STATE_SIGNED_IN { r.signed_in = "" }
+    let saved = try s.save(r)
+    match move saved {
+        .Ok(_) => (ended, .None),
+        .Err(e) => (ended, .Some(e)),
+    }
+}
+
+/// Forgets the record key.
+pub fn Store.remove(s: Store, key: str) needs { std.sys.Fs } fails { StoreError } {
+    let path = s.file(key)
+    let removed = try std.sys.Fs.remove(path)
+    if removed is .Err(e) {
+        if e.kind is .NotFound { return }
+        fail store_error("remove", path, e)
+    }
+}
+
+/// The records kept, sorted by command: a file that does not read as one
+/// is left out.
+pub fn Store.all(s: Store) -> Vec<Record> needs { std.sys.Fs } fails { StoreError } {
+    let listed = try std.sys.Fs.list(s.dir)
+    let entries = match move listed {
+        .Ok(l) => l,
+        .Err(e) => {
+            if e.kind is .NotFound { return [] }
+            fail store_error("open", s.dir, e)
+        },
+    }
+    let names: Vec<str> = []
+    for e in entries {
+        if e.name.ends_with(".json") { names.push(e.name.clone()) }
+    }
+    names.sort()
+    let out: Vec<(str, Record)> = []
+    for n in names {
+        let k = n[0..n.len() - 5].clone()
+        let .Ok(got) = try s.load(k) else { continue }
+        let .Some(r) = got else { continue }
+        out.push((std.text.join(r.argv(), " "), r))
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    let records: Vec<Record> = []
+    for (_, r) in out { records.push(r.clone()) }
+    records
+}
+
+/// Takes the lock of the harness key at once, so one sign-in to it runs at
+/// a time across looprail processes, as mcpauth's try_lock does for a
+/// grant: the open lock file, which closing lets go, or None while another
+/// process holds it.
+pub fn Store.try_lock(s: Store, key: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { StoreError } {
+    let tried = try (looprail.mcpauth.Store { dir: s.dir.clone() }).try_lock(key)
+    match move tried {
+        .Ok(got) => got,
+        .Err(e) => fail StoreError { text: e.text },
+    }
+}

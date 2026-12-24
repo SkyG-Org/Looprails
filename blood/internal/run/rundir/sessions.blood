@@ -1,0 +1,63 @@
+namespace looprail.run.rundir
+
+/// Holds the ACP sessions of the run's "run" and "item" agents, by session
+/// key, so that a run that continues can load them again.
+pub const SESSIONS_FILE: str = "sessions.json"
+
+/// The most bytes of a sessions.json read: a longer one fails to read.
+const SESSIONS_READ_CAP: u64 = 64 << 20
+
+/// Keeps a run's session records in its folder, Go's Sessions. SessionsIn
+/// makes it the engine's SessionStore.
+pub struct Sessions {
+    /// The run folder.
+    pub dir: str
+}
+
+/// Replaces the sessions.json of the run folder with recs, as indented JSON
+/// and a newline, their keys sorted, as Go's json.MarshalIndent writes a
+/// map, flushed to disk.
+pub fn Sessions.save(s: Sessions, recs: Map<str, looprail.run.engine.SessionRecord>) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let sorted = Map.new<str, looprail.run.engine.SessionRecord>()
+    for k in keys_of(recs) {
+        if recs.get_view(k) is .Some(r) { sorted.insert(k.clone(), r.to_owned()) }
+    }
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(sorted, std.json.PrettyOptions {}, mut out)
+    out.push_str("\n")
+    let bytes = std.bytes.Bytes.into_vec(move out)
+    let wrote = try looprail.fsx.replace(looprail.gostd.join(s.dir, SESSIONS_FILE), bytes.view_of(), looprail.fsx.Options { sync: true })
+    if wrote is .Err(e) { fail fsx_error(e) }
+}
+
+/// The SessionStore of the run folder dir, as Go's Sessions is one.
+pub layer SessionsIn(dir: str): looprail.run.engine.SessionStore needs { std.sys.Fs, std.sys.Random } {
+    fn save(records: Map<str, looprail.run.engine.SessionRecord>) fails { looprail.run.engine.Error } {
+        let saved = try Sessions { dir: dir.clone() }.save(records)
+        if saved is .Err(e) { fail looprail.run.engine.Error { text: e.message } }
+    }
+}
+
+/// The session records of the run folder dir, None when it holds no
+/// sessions.json or the file holds null, as Go's nil map.
+pub fn read_sessions(dir: str) -> Option<Map<str, looprail.run.engine.SessionRecord>> needs { std.sys.Fs } fails { Error } {
+    let path = looprail.gostd.join(dir, SESSIONS_FILE)
+    let got = try std.sys.Fs.read_regular_bounded_nofollow(path, SESSIONS_READ_CAP)
+    let bytes = match move got {
+        .Ok(b) => b,
+        .Err(e) => {
+            if e.kind is .NotFound { return .None }
+            fail io_error(e)
+        },
+    }
+    let as_text = try bytes.to_str()
+    let text = match move as_text {
+        .Ok(t) => t,
+        .Err(_) => fail err_of("$path: the sessions are not UTF-8"),
+    }
+    let decoded = try std.json.decode<Option<Map<str, looprail.run.engine.SessionRecord>>>(text)
+    match move decoded {
+        .Ok(m) => m,
+        .Err(e) => fail err_of(e.format()),
+    }
+}

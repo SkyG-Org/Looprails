@@ -1,0 +1,586 @@
+namespace looprail.spec
+
+// The tests of script and script-gate steps and [runtimes], ported from Go's
+// script_test.go and scriptgate_test.go.
+//
+// Validator.step calls Validator.script, and Validator.refs calls
+// Validator.script_refs.
+//
+// A builtin runtime's check is the service looprail.scriptworker.Check.
+// GoCheck answers it with what Go's checkStarlark and checkJQ give for the
+// texts these tests check, so the tests hold the spec's part: which text
+// and name it checks, and the errors it makes of each problem. The worker's
+// own tests hold its answers to Go's packages.
+
+/// Go's checkStarlark and checkJQ of each text these tests check, as a
+/// throwaway Go program printed them: the runtime, the name, the text and
+/// the problems.
+priv fn go_check_answers() -> Vec<(str, str, str, Vec<str>)> {
+    [
+        ("starlark", "script", "def main(input):\n    return {\"total\": len(input[\"issues\"])}\n", []),
+        ("starlark", "script", "def main(input)\n    return 1\n", ["line 2, column 1: got newline, want ':'"]),
+        ("starlark", "script", "def other(input):\n    return 1\n", ["script must define def main(input) at top level"]),
+        ("starlark", "script", "load(\"x.star\", \"y\")\ndef main(input):\n    return 1\n", ["line 1, column 1: load is not allowed: a script is one file"]),
+        ("starlark", "bad.star", "def main(input):\n    return (\n", ["line 3, column 1: got outdent, want primary expression"]),
+        ("starlark", "script", "def main(input):\n    return 1\n", []),
+        ("starlark", "count.star", "def main(input)\n", ["line 2, column 1: got newline, want ':'"]),
+        ("starlark", "count.star", "def main(input):\n    return 1\n", []),
+        ("starlark", "script", "def main(input)\n    return True\n", ["line 2, column 1: got newline, want ':'"]),
+        ("starlark", "script", "def other(input):\n    return True\n", ["script must define def main(input) at top level"]),
+        ("jq", "script", "{ total: (.issues | length) }", []),
+        ("jq", "script", ".issues[] | select(.state == \"open\" | .title", ["line 1, column 45: unexpected EOF"]),
+        ("jq", "bad.jq", ".a |\n  (\n", ["line 3, column 1: unexpected EOF"]),
+        ("jq", "script", "now", ["now/0 is refused: a filter is a function of its input alone"]),
+        ("jq", "script", ".", []),
+        ("jq", "script", ".sizes | all(. <= 1000)", []),
+        ("jq", "script", "true", []),
+        ("jq", "script", ".a |", ["line 1, column 5: unexpected EOF"]),
+    ]
+}
+
+/// Go's answer for the text, or one problem that says no answer is known,
+/// so a test that checks a text the table lacks fails.
+priv fn go_check(runtime: str, name: str, text: str) -> Vec<str> {
+    for a in go_check_answers() {
+        if a.0 == runtime && a.1 == name && a.2 == text {
+            return a.3.clone()
+        }
+    }
+    ["no Go answer for $runtime $name ${looprail.gostd.quote(text)}"]
+}
+
+/// looprail.scriptworker.Check, answered as Go's checks answer. Every test
+/// of the package that loads a file provides it, so a builtin script whose
+/// text the table lacks fails the load.
+priv layer GoCheck: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        go_check(runtime, name, text)
+    }
+}
+
+/// The file text loads to from source, as parse_in loads it, but for the
+/// File it keeps when validate fails: the errors of decoding, or else those
+/// of validate, or the file.
+priv fn script_load(text: str, source: Source) -> Result<File, Vec<FieldError>> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let options = Options.standard()
+    let data = std.bytes.of_str(text)
+    let decoded = try decode(data.view_of(), source.json, options)
+    let d = match decoded {
+        .Ok(d) => d,
+        .Err(e) => return .Err(e.items.clone()),
+    }
+    let f = File { path: source.path.clone(), dir: source.dir.clone(), inherited: InheritedNames { continuing: source.continuing } }
+    let (errs, ok) = f.read_metadata(d.metadata, d.doc.value, options)
+    if !ok {
+        return .Err(errs)
+    }
+    for e in move undecoded(d.unknown, d.scripts) {
+        errs.push(e)
+    }
+    f.build(d.doc.value, mut errs)
+    if !errs.is_empty() {
+        return .Err(errs)
+    }
+    errs = validate(mut f, options)
+    if errs.is_empty() { .Ok(f) } else { .Err(errs) }
+}
+
+/// script_load of text at x.toml in dir.
+priv fn script_errors_in(text: str, dir: str) -> Vec<FieldError> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    match script_load(text, Source { path: "x.toml", dir: dir.clone() }) {
+        .Ok(_) => [],
+        .Err(errs) => errs,
+    }
+}
+
+/// The file script_load gives for text in the folder ".", or a failed test.
+priv fn script_file(text: str) -> File needs { std.sys.Fs, looprail.scriptworker.Check, std.test.Asserts } {
+    match script_load(text, Source { path: "x.toml", dir: "." }) {
+        .Ok(f) => f,
+        .Err(errs) => {
+            std.test.fail_msg(Errors { items: errs }.text())
+            File {}
+        }
+    }
+}
+
+/// The errors parse gives for text in the folder ".", none when it loads.
+priv fn script_parse_errors(text: str) -> Vec<FieldError> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let r = try parse(std.bytes.of_str(text), Source { path: "x.toml", dir: "." })
+    match r {
+        .Ok(_) => [],
+        .Err(e) => e.items.clone(),
+    }
+}
+
+/// Whether errs holds an error of rule at field.
+priv fn script_has(errs: [FieldError], rule: str, field: str) -> bool {
+    for e in errs {
+        if e.rule == rule && e.field == field {
+            return true
+        }
+    }
+    false
+}
+
+/// Why errs is not one or more errors, each of rule at field and holding
+/// want, or "".
+priv fn script_only(name: str, errs: [FieldError], rule: str, field: str, want: str) -> str {
+    if errs.is_empty() {
+        return "$name: it loads, want it to fail $rule"
+    }
+    for e in errs {
+        if e.rule != rule || e.field != field || !e.text().contains(want) {
+            return "$name: error ${e.text()} (${e.rule}), want only $rule at $field holding ${looprail.gostd.quote(want)}"
+        }
+    }
+    ""
+}
+
+priv const SCRIPT_TOP: str = "[metadata]\nspec_version = \"1.2.7\"\nname = \"x\"\n"
+priv const SCRIPT_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"helper\"\n"
+priv const SCRIPT_HELPER: str = "\n[runtimes.helper]\ncommand = [\"python3\", \"-I\"]\n"
+
+/// A case of a table of load rules: its name, the text, the rule and its
+/// field.
+priv struct ScriptCase {
+    name: str
+    text: str
+    rule: str
+    field: str
+}
+
+/// Each load rule of LRP-0047 fails a file that breaks it, at its field.
+/// Validator.refs finds the references a script's input cannot
+/// resolve.
+test "each load rule of LRP-0047 fails a file that breaks it" {
+    provide { std.sys.Host, GoCheck } {
+        let shell_a = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n"
+        let cases: Vec<ScriptCase> = [
+            ScriptCase { name: "no source", text: "$SCRIPT_TOP$SCRIPT_STEP$SCRIPT_HELPER", rule: "script-source", field: "step.count" },
+            ScriptCase { name: "both sources", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\nfile = \"x.py\"\n$SCRIPT_HELPER", rule: "script-source", field: "step.count.file" },
+            ScriptCase { name: "blank script", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \" \\n \"\n$SCRIPT_HELPER", rule: "script-source", field: "step.count.script" },
+            ScriptCase { name: "unread file", text: "$SCRIPT_TOP${SCRIPT_STEP}file = \"scripts/missing\"\n$SCRIPT_HELPER", rule: "script-source", field: "step.count.file" },
+            ScriptCase { name: "no such runtime", text: "$SCRIPT_TOP\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"anything\"\nscript = \"x\"\n", rule: "script-runtime", field: "step.count.runtime" },
+            ScriptCase { name: "env in input", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = { a = [\"{{ env.TOKEN }}\"] }\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input.a[0]" },
+            ScriptCase { name: "unknown input", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = \"{{ inputs.nope }}\"\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input" },
+            ScriptCase { name: "unneeded step", text: "$SCRIPT_TOP$shell_a${SCRIPT_STEP}script = \"x\"\ninput = { s = \"{{ steps.a.status }}\" }\n$SCRIPT_HELPER", rule: "script-input", field: "step.count.input.s" },
+            ScriptCase { name: "runtime name", text: "$SCRIPT_TOP\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"a}\"\nscript = \"x\"\n\n[runtimes.\"a}\"]\ncommand = [\"x\"]\n", rule: "runtimes-name", field: "runtimes.\"a}\"" },
+            ScriptCase { name: "no command", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\n\n[runtimes.helper]\n", rule: "runtimes-table", field: "runtimes.helper.command" },
+            ScriptCase { name: "other key", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\n${SCRIPT_HELPER}cwd = \"/\"\n", rule: "runtimes-table", field: "runtimes.helper.cwd" },
+            ScriptCase { name: "command not strings", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\n\n[runtimes.helper]\ncommand = [\"python3\", 3]\n", rule: "runtimes-table", field: "runtimes.helper.command" },
+            ScriptCase { name: "blank command", text: "$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\n\n[runtimes.helper]\ncommand = [\"\"]\n", rule: "runtimes-table", field: "runtimes.helper.command" },
+            ScriptCase { name: "unused runtime", text: "$SCRIPT_TOP$shell_a$SCRIPT_HELPER", rule: "runtimes-unused", field: "runtimes.helper" },
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let why = script_only(c.name, script_errors_in(c.text, "."), c.rule, c.field, "")
+            if why != "" {
+                wrong.push(why)
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A script step's input holds any value, while a human step keeps the
+/// decoder's own errors and unknown keys for its input, and a shell step has
+/// no input.
+test "a script step's input decodes by its kind" {
+    provide { std.sys.Host, GoCheck } {
+        let state = "\n[state.n]\ndescription = \"N.\"\nschema = { type = \"integer\" }\n"
+        let errs = script_parse_errors("$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = [1, \"{{ state.n }}\", { a = true }]\n$SCRIPT_HELPER$state")
+        std.test.assert_msg(errs.is_empty(), Errors { items: errs }.text())
+        let f = script_file("$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = [1, \"{{ state.n }}\", { a = true }]\n$SCRIPT_HELPER$state")
+        let listed = if f.steps[0].script_input is .Some(.Array { items }) { items.len() == 3 } else { false }
+        std.test.assert_msg(listed, "input ${jvalue(f.steps[0].script_input)}, want the list as written")
+        let dated = script_parse_errors("$SCRIPT_TOP${SCRIPT_STEP}script = \"x\"\ninput = { d = 2026-01-02 }\n$SCRIPT_HELPER")
+        std.test.assert_msg(dated.is_empty(), "a date in input: ${Errors { items: dated }.text()}, want it to load")
+        let human = "$SCRIPT_TOP\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"?\"\n"
+        let unknown = Errors { items: script_parse_errors("${human}input = { kind = \"text\", nope = 1 }\n") }.text()
+        std.test.assert_msg(unknown.contains("step.h.input.nope: \"nope\" is not a field of input"), "got $unknown, want the unknown key of a human input")
+        let typed = Errors { items: script_parse_errors("${human}input = \"text\"\n") }.text()
+        std.test.assert_msg(typed.contains("step.h.input"), "got $typed, want a type error at a human step's input")
+        let shell = Errors { items: script_parse_errors("$SCRIPT_TOP\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\ninput = { kind = \"text\" }\n") }.text()
+        std.test.assert_msg(shell.contains("step.a.input: a shell step has no input"), "got $shell, want a shell step to have no input")
+    }
+}
+
+/// A file of spec 1.2.6 loads as before, and fails to load where it uses
+/// what LRP-0047 brings in, by the checks of spec_version.
+test "a script needs spec 1.2.7" {
+    provide { std.sys.Host, GoCheck } {
+        let old = SCRIPT_TOP.replace("1.2.7", "1.2.6")
+        let errs = script_parse_errors("$old\n[limits.shell]\nmax_parallel = 2\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n")
+        std.test.assert_msg(errs.is_empty(), "a 1.2.6 file: ${Errors { items: errs }.text()}")
+        let text = Errors { items: script_parse_errors("$old\n[limits.script]\nmax_parallel = 2\n${SCRIPT_STEP}script = \"x\"\n$SCRIPT_HELPER") }.text()
+        for field in ["step.count.kind", "step.count.runtime", "runtimes", "limits.script"] {
+            std.test.assert_msg(text.contains("$field: ") && text.contains("needs spec_version 1.2.7"), "got $text, want $field to need 1.2.7")
+        }
+    }
+}
+
+/// A script file is read at load, and a run that continues runs the text
+/// it saved, not the file as it is now.
+test "a script file's text is kept for a continued run" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-script")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all(std.path.join(dir, "scripts"))?
+        let path = std.path.join(dir, "scripts/x")
+        std.sys.write_text(path, "first")?
+        let text = "$SCRIPT_TOP${SCRIPT_STEP}file = \"scripts/x\"\n$SCRIPT_HELPER\n[limits.script]\nmax_parallel = 2\n"
+        let first = script_load(text, Source { path: "x.toml", dir: dir.clone() })
+        let .Ok(f) = first else {
+            std.test.fail_msg("the first load fails")
+            return
+        }
+        let saved = f.scripts_read()
+        let s = f.steps[0].clone()
+        assert s.script_text == "first"
+        assert saved.get_cloned(s.script_path) == .Some("first")
+        assert f.external_runtime(s).is_some() && s.starts_process()
+        std.test.assert_msg(f.limits.get_cloned("script") == .Some(2i64) && s.limit_key() == "script" && s.kind_limit() == KIND_LIMIT_SCRIPT, "limit key ${s.limit_key()}, kind limit ${s.kind_limit()}")
+        std.sys.write_text(path, "second")?
+        let second = script_load(text, Source { path: "x.toml", dir: dir.clone() })
+        let .Ok(again) = second else {
+            std.test.fail_msg("the second load fails")
+            return
+        }
+        std.test.assert_msg(again.steps[0].script_text == "second", "a new load reads ${again.steps[0].script_text}")
+        again.use_scripts(saved)
+        let kept = again.scripts_read().get_cloned(again.steps[0].script_path)
+        std.test.assert_msg(again.steps[0].script_text == "first" && kept == .Some("first"), "a continued run runs ${again.steps[0].script_text}, want the text it first loaded")
+    }
+}
+
+priv const STARLARK_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"starlark\"\n"
+
+/// A script step on the builtin runtime starlark loads with no table of the
+/// file, starts no process, and keeps to the script limits.
+test "a starlark script loads" {
+    provide { std.sys.Host, GoCheck } {
+        let f = script_file("$SCRIPT_TOP${STARLARK_STEP}script = '''\ndef main(input):\n    return {\"total\": len(input[\"issues\"])}\n'''\n")
+        let s = f.steps[0].clone()
+        assert builtin_runtime(RUNTIME_STARLARK) && f.external_runtime(s).is_none() && !s.starts_process()
+        std.test.assert_msg(s.limit_key() == "script" && s.kind_limit() == KIND_LIMIT_SCRIPT, "limit key ${s.limit_key()}, kind limit ${s.kind_limit()}")
+    }
+}
+
+/// The starlark runtime rejects at load a script with a syntax error, no
+/// main, or a load, with script-source at its script or file, naming the
+/// line and the column; a table cannot take its name.
+test "the starlark runtime's load rules" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-starlark")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(std.path.join(dir, "bad.star"), "def main(input):\n    return (\n")?
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("syntax", "${STARLARK_STEP}script = '''\ndef main(input)\n    return 1\n'''\n", "script-source", "step.count.script", "the starlark runtime rejects the script: line 2, column 1: got newline, want ':'"),
+            ("no main", "${STARLARK_STEP}script = \"def other(input):\\n    return 1\\n\"\n", "script-source", "step.count.script", "script must define def main(input)"),
+            ("load", "${STARLARK_STEP}script = '''\nload(\"x.star\", \"y\")\ndef main(input):\n    return 1\n'''\n", "script-source", "step.count.script", "line 1, column 1: load is not allowed"),
+            ("file", "${STARLARK_STEP}file = \"bad.star\"\n", "script-source", "step.count.file", "line 3, column 1: "),
+            ("table", "${STARLARK_STEP}script = \"def main(input):\\n    return 1\\n\"\n\n[runtimes.starlark]\ncommand = [\"python3\"]\n", "runtimes-name", "runtimes.starlark", "\"starlark\" is the name of a builtin runtime"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let why = script_only(c.0, script_errors_in("$SCRIPT_TOP${c.1}", dir), c.2, c.3, c.4)
+            if why != "" {
+                wrong.push(why)
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A file loaded to continue a run checks a starlark script file's text only
+/// once the run's saved text stands for it: a file changed since that no
+/// longer compiles never fails the load, and the text the run keeps is
+/// checked.
+test "a continued starlark file checks the saved text" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-continued")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(std.path.join(dir, "count.star"), "def main(input)\n")?
+        let text = "$SCRIPT_TOP${STARLARK_STEP}file = \"count.star\"\n"
+        let source = Source { path: "x.toml", dir: dir.clone(), continuing: true }
+        let first = script_load(text, source)
+        let .Ok(f) = first else {
+            std.test.fail_msg("continued load fails")
+            return
+        }
+        let saved: Map<str, str> = Map.new()
+        saved.insert(f.steps[0].script_path.clone(), "def main(input):\n    return 1\n")
+        f.use_scripts(saved)
+        let valid = try f.continued_scripts()
+        std.test.assert_msg(valid.is_ok(), "with valid saved text: ${if valid is .Err(e) { e.text() } else { "" }}")
+        let second = script_load(text, source)
+        let .Ok(g) = second else {
+            std.test.fail_msg("continued load fails")
+            return
+        }
+        g.use_scripts(Map.new<str, str>())
+        let invalid = try g.continued_scripts()
+        let ok = if invalid is .Err(e) { e.items.len() == 1 && e.items[0].rule == "script-source" && e.items[0].field == "step.count.file" } else { false }
+        std.test.assert_msg(ok, "with no saved text: got ${if invalid is .Err(e) { e.text() } else { "no error" }}, want script-source at step.count.file")
+    }
+}
+
+priv const JQ_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"jq\"\n"
+
+/// A script step on the builtin runtime jq loads with no table of the file;
+/// it rejects at load a filter with a syntax error, naming the line and the
+/// column, or one that calls a refused function, with script-source at its
+/// script or file; a table cannot take its name. It starts no process, under
+/// the script limit.
+test "the jq runtime's load rules" {
+    provide { std.sys.Host, GoCheck } {
+        let f = script_file("$SCRIPT_TOP${JQ_STEP}script = '{ total: (.issues | length) }'\n")
+        let s = f.steps[0].clone()
+        assert f.external_runtime(s).is_none() && !s.starts_process() && s.limit_key() == "script"
+        let tmp = std.r#test.TempDir.with_prefix("spec-jq")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.write_text(std.path.join(dir, "bad.jq"), ".a |\n  (\n")?
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("syntax", "${JQ_STEP}script = '.issues[] | select(.state == \"open\" | .title'\n", "script-source", "step.count.script", "the jq runtime rejects the script: line 1, column 45: unexpected EOF"),
+            ("file", "${JQ_STEP}file = \"bad.jq\"\n", "script-source", "step.count.file", "line 3, column 1: unexpected EOF"),
+            ("now", "${JQ_STEP}script = 'now'\n", "script-source", "step.count.script", "now/0 is refused"),
+            ("table", "${JQ_STEP}script = '.'\n\n[runtimes.jq]\ncommand = [\"jq\"]\n", "runtimes-name", "runtimes.jq", "\"jq\" is the name of a builtin runtime"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let why = script_only(c.0, script_errors_in("$SCRIPT_TOP${c.1}", dir), c.2, c.3, c.4)
+            if why != "" {
+                wrong.push(why)
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+priv const GATE_TOP: str = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n"
+
+/// trim, which measure needs, and measure, whose sizes LRP-0048's budget
+/// reads.
+priv const GATE_STEPS: str = r#"
+[[step.trim]]
+kind = "shell"
+description = "Trims."
+run = ["true"]
+
+[[step.measure]]
+kind = "shell"
+description = "Measures."
+needs = ["trim"]
+run = ["true"]
+
+[step.measure.outputs]
+sizes = { description = "The sizes.", schema = { type = "array", items = { type = "integer" } } }
+"#
+
+/// LRP-0048's example.
+priv const GATE_BUDGET: str = r#"
+[[step.budget]]
+kind = "script-gate"
+description = "Passes when no file is over budget."
+needs = ["measure"]
+runtime = "jq"
+input = { sizes = "{{ steps.measure.outputs.sizes }}" }
+script = '.sizes | all(. <= 1000)'
+on_fail = "trim"
+retries = 2
+"#
+
+priv const GATE_STEP: str = "\n[[step.g]]\nkind = \"script-gate\"\ndescription = \"Checks.\"\n"
+
+/// LRP-0048's budget loads on spec 1.2.8, a script-gate on jq; on 1.2.7 it
+/// fails naming the kind and 1.2.8, by the checks of spec_version.
+/// It keeps to the script limits and sends its rejection back to trim.
+test "a script-gate loads" {
+    provide { std.sys.Host, GoCheck } {
+        let f = script_file("$GATE_TOP$GATE_STEPS$GATE_BUDGET")
+        let s = f.steps[2].clone()
+        assert s.kind == KIND_SCRIPT_GATE && s.runs_script() && is_gate(s.kind) && !s.ahead
+        assert f.external_runtime(s).is_none()
+        std.test.assert_msg(s.kind_limit() == KIND_LIMIT_SCRIPT && s.limit_key() == "script" && !s.starts_process() && s.attempts() == 3, "kind limit ${s.kind_limit()}, limit key ${s.limit_key()}, starts a process ${s.starts_process()}, attempts ${s.attempts()}")
+        let table = if s.script_input is .Some(.Table { .. }) { true } else { false }
+        std.test.assert_msg(table && s.script_text == ".sizes | all(. <= 1000)", "input ${jvalue(s.script_input)}, text ${s.script_text}")
+        let text = Errors { items: script_parse_errors("${GATE_TOP.replace("1.2.8", "1.2.7")}$GATE_STEPS$GATE_BUDGET") }.text()
+        std.test.assert_msg(text.contains("step.budget.kind: ") && text.contains("needs spec_version 1.2.8"), "got $text, want step.budget.kind to need 1.2.8")
+    }
+}
+
+/// A script-gate on an external runtime starts a process, and its runtime
+/// counts as used.
+test "a script-gate uses its runtime" {
+    provide { std.sys.Host, GoCheck } {
+        let f = script_file("$GATE_TOP${GATE_STEP}runtime = \"helper\"\nscript = \"print('true')\"\n$SCRIPT_HELPER")
+        let r = f.external_runtime(f.steps[0])
+        let s = f.steps[0].clone()
+        let on_helper = if r is .Some(x) { x.name == "helper" && x.command == ["python3", "-I"] } else { false }
+        std.test.assert_msg(on_helper && s.starts_process() && s.kind_limit() == KIND_LIMIT_SCRIPT, "want the step on the helper runtime, starting a process")
+    }
+}
+
+/// Each load rule of LRP-0048 fails a script-gate that breaks it, at its
+/// field: the fields it does not have, those a script step needs, and the
+/// builtin runtimes' checks of its text.
+test "each load rule of LRP-0048 fails a script-gate that breaks it" {
+    provide { std.sys.Host, GoCheck } {
+        let jq = "${GATE_STEP}runtime = \"jq\"\nscript = \"true\"\n"
+        let state = "\n[state.n]\ndescription = \"N.\"\nschema = { type = \"integer\" }\n"
+        let cases: Vec<ScriptCase> = [
+            ScriptCase { name: "outputs", text: "$jq\n[step.g.outputs]\nn = { description = \"N.\", schema = { type = \"integer\" } }\n", rule: "kind-has-no", field: "step.g.outputs" },
+            ScriptCase { name: "state_update", text: "${jq}state_update = { set = { n = \"{{ outputs.n }}\" } }\n$state", rule: "kind-has-no", field: "step.g.state_update" },
+            ScriptCase { name: "accept_exit", text: "${jq}accept_exit = [0]\n", rule: "kind-has-no", field: "step.g.accept_exit" },
+            ScriptCase { name: "accept", text: "${jq}accept = \"ok\"\n", rule: "kind-has-no", field: "step.g.accept" },
+            ScriptCase { name: "agent", text: "${jq}agent = { name = \"coder\" }\n", rule: "kind-has-no", field: "step.g.agent" },
+            ScriptCase { name: "brief", text: "${jq}brief = \"b.md\"\n", rule: "kind-has-no", field: "step.g.brief" },
+            ScriptCase { name: "failover agent", text: "${jq}failover = \"agent\"\n", rule: "failover-agent", field: "step.g.failover" },
+            ScriptCase { name: "no runtime", text: "${GATE_STEP}script = \"true\"\n", rule: "kind-needs", field: "step.g.runtime" },
+            ScriptCase { name: "no source", text: "${GATE_STEP}runtime = \"jq\"\n", rule: "script-source", field: "step.g" },
+            ScriptCase { name: "both sources", text: "${jq}file = \"x.jq\"\n", rule: "script-source", field: "step.g.file" },
+            ScriptCase { name: "no such runtime", text: "${GATE_STEP}runtime = \"anything\"\nscript = \"x\"\n", rule: "script-runtime", field: "step.g.runtime" },
+            ScriptCase { name: "env in input", text: "${jq}input = { a = \"{{ env.TOKEN }}\" }\n", rule: "script-input", field: "step.g.input.a" },
+            ScriptCase { name: "starlark syntax", text: "${GATE_STEP}runtime = \"starlark\"\nscript = '''\ndef main(input)\n    return True\n'''\n", rule: "script-source", field: "step.g.script" },
+            ScriptCase { name: "starlark no main", text: "${GATE_STEP}runtime = \"starlark\"\nscript = \"def other(input):\\n    return True\\n\"\n", rule: "script-source", field: "step.g.script" },
+            ScriptCase { name: "jq syntax", text: "${GATE_STEP}runtime = \"jq\"\nscript = \".a |\"\n", rule: "script-source", field: "step.g.script" },
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let text = "$GATE_TOP${c.text}"
+            let errs = script_errors_in(text, ".")
+            if !script_has(errs, c.rule, c.field) {
+                wrong.push("${c.name}: got ${Errors { items: errs }.text()}, want ${c.rule} at ${c.field}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A script-gate without for_each may send its rejection ahead to a step
+/// downstream, with max_loops; one with for_each may not.
+test "a script-gate sends its rejection ahead" {
+    provide { std.sys.Host, GoCheck } {
+        let ahead = "\n[[step.after]]\nkind = \"shell\"\ndescription = \"Runs after the gate.\"\nneeds = [\"g\"]\nrun = [\"true\"]\n\n[[step.g]]\nkind = \"script-gate\"\ndescription = \"Checks.\"\nruntime = \"jq\"\nscript = \"true\"\non_fail = \"after\"\n"
+        let plan = "\n[[step.p]]\nkind = \"shell\"\ndescription = \"Plans.\"\nrun = [\"true\"]\n\n[step.p.outputs]\nitems = { description = \"Items.\", schema = { type = \"array\" } }\n"
+        let loaded = try parse(std.bytes.of_str("$GATE_TOP${ahead}max_loops = 2\n"), Source { path: "x.toml", dir: "." })
+        std.test.assert_msg(if loaded is .Ok(f) { f.steps[1].ahead } else { false }, "want the gate's rejection to go ahead")
+        let cases: Vec<(str, str, str, str)> = [
+            ("no max_loops", ahead.clone(), "ahead-max-loops", "step.g.max_loops"),
+            ("for_each", "${ahead}max_loops = 2\nneeds = [\"p\"]\nfor_each = \"{{ steps.p.outputs.items }}\"\n$plan", "on-fail-ahead", "step.g.on_fail"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let errs = script_parse_errors("$GATE_TOP${c.1}")
+            if errs.len() != 1 || errs[0].rule != c.2 || errs[0].field != c.3 {
+                wrong.push("${c.0}: got ${Errors { items: errs }.text()}, want only ${c.2} at ${c.3}")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A script-gate's on_fail takes only its rejection, while any other step's
+/// takes every failure. The engine refuses a limited one apart.
+test "only a script-gate's rejection takes its on_fail" {
+    let cases: Vec<(str, str, bool)> = [
+        (KIND_SCRIPT_GATE, OUTCOME_REJECTED, true),
+        (KIND_SCRIPT_GATE, "", false),
+        (KIND_SCRIPT_GATE, OUTCOME_TIMED_OUT, false),
+        (KIND_SCRIPT_GATE, OUTCOME_LIMITED, false),
+        (KIND_SHELL_GATE, OUTCOME_REJECTED, true),
+        (KIND_SHELL_GATE, "", true),
+        (KIND_SHELL_GATE, OUTCOME_TIMED_OUT, true),
+        (KIND_SHELL_GATE, OUTCOME_LIMITED, true),
+        (KIND_AGENT_GATE, "", true),
+        (KIND_AGENT_GATE, OUTCOME_LIMITED, true),
+    ]
+    let wrong: Vec<str> = []
+    for c in cases {
+        if takes_on_fail(c.0, c.1) != c.2 {
+            wrong.push("takes_on_fail(${c.0}, ${looprail.gostd.quote(c.1)}) is ${!c.2}, want ${c.2}")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+/// Runtime commands, runtime names and the unused runtimes are checked in
+/// the order of the runtimes' names, as Go's sortedKeys gives them, and a
+/// script's input in the order of its keys' names, each list in its order.
+test "the runtimes and a script's input are checked in Go's order" {
+    provide { std.sys.Host, GoCheck } {
+        let text = "$SCRIPT_TOP${JQ_STEP}script = '.'\ninput = { z = \"{{ env.A }}\", a = [\"{{ env.B }}\", { y = \"{{ env.C }}\", b = \"{{ env.D }}\" }] }\n\n[runtimes.zed]\ncommand = []\n\n[runtimes.alpha]\ncommand = \"x\"\n\n[runtimes.\"\"]\ncommand = [\" \"]\n"
+        let got: Vec<str> = []
+        for e in script_errors_in(text, ".") {
+            got.push("${e.rule} ${e.field}")
+        }
+        let want: Vec<str> = [
+            "runtimes-name runtimes.\"\"",
+            "runtimes-table runtimes.\"\".command",
+            "runtimes-table runtimes.alpha.command",
+            "runtimes-table runtimes.zed.command",
+            "runtimes-unused runtimes.\"\"",
+            "runtimes-unused runtimes.alpha",
+            "runtimes-unused runtimes.zed",
+            "script-input step.count.input.a[0]",
+            "script-input step.count.input.a[1].b",
+            "script-input step.count.input.a[1].y",
+            "script-input step.count.input.z",
+        ]
+        std.test.assert_msg(got == want, std.text.join(got, "\n"))
+    }
+}
+
+/// A script file that is no regular file, a folder or a FIFO, breaks
+/// script-source at once, where Go's os.ReadFile waits on a FIFO for a
+/// writer; a file loaded to continue a run keeps why for continued_scripts.
+test "a script file that is no regular file breaks script-source" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-script-file")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        std.sys.Fs.make_dir_all(std.path.join(dir, "folder"))?
+        let fifo = std.sys.command("mkfifo")
+        std.sys.arg(mut fifo, std.path.join(dir, "pipe"))
+        let _ = std.sys.Process.run(fifo)?
+        let wrong: Vec<str> = []
+        for file in ["folder", "pipe"] {
+            let text = "$SCRIPT_TOP${SCRIPT_STEP}file = \"$file\"\n$SCRIPT_HELPER"
+            let errs = script_errors_in(text, dir)
+            if errs.len() != 1 || errs[0].rule != "script-source" || errs[0].field != "step.count.file" || !errs[0].msg.contains(std.path.join(dir, file)) {
+                wrong.push("$file: ${Errors { items: errs }.text()}")
+            }
+            let continued = script_load(text, Source { path: "x.toml", dir: dir.clone(), continuing: true })
+            let unread = if continued is .Ok(f) { f.steps[0].unread_script.clone() } else { "" }
+            if !unread.contains(std.path.join(dir, file)) {
+                wrong.push("$file, continued: kept ${looprail.gostd.quote(unread)}, want why it was not read")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// A script's input nested deep or wide is walked with a stack of its own,
+/// each table's keys sorted once, so neither overflows the stack nor takes
+/// the square of its size.
+test "a deep or wide script input is walked in time in line with its size" {
+    let deep = toml.Value.Str { v: "{{ env.A }}" }
+    for _ in 0..50000 {
+        deep = toml.Value.Array { items: [move deep] }
+    }
+    let entries: Vec<toml.Entry> = []
+    for k in 0..50000 {
+        entries.push(toml.Entry { key: "k${50000 - k}", value: toml.Value.Str { v: "{{ env.B }}" } })
+    }
+    let f = File { steps: [Step { kind: KIND_SCRIPT, field: "step.s" }] }
+    let v = Validator { options: Options.standard() }
+    v.script_refs(mut f, Scope { step: 0 }, "step.s.input", deep)
+    v.script_refs(mut f, Scope { step: 0 }, "step.s.input", toml.Value.Table { entries })
+    assert v.errs.len() == 50001 && f.steps[0].templates.len() == 50001
+    assert v.errs[1].field == "step.s.input.k1" && v.errs[2].field == "step.s.input.k10" && v.errs[50000].field == "step.s.input.k9999"
+}

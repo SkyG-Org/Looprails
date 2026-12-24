@@ -1,0 +1,640 @@
+namespace looprail.update
+
+// The tests ask a fake GitHub served by pkg/http on loopback, through the
+// client a root provides: looprail.httpclient's Guard over
+// http.Client.Reactor. The fake serves on the test's task and the test's
+// client runs in a fork, as looprail.httpd's with_server does.
+
+priv const OLD_BUILD: str = "2026.12.2+e67c989"
+priv const LATEST_TAG: str = "https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3"
+/// 2026-12-03T10:00:00Z.
+priv const DEC_3_10AM: i64 = 1796292000_000000000
+
+/// What the fake answers.
+priv const REPLY_LATEST: u64 = 0
+priv const REPLY_NIGHTLY: u64 = 1
+priv const REPLY_OTHER_REPOSITORY: u64 = 2
+priv const REPLY_OTHER_TAG: u64 = 3
+priv const REPLY_NO_REDIRECT: u64 = 4
+priv const REPLY_SERVER_ERROR: u64 = 5
+
+/// The fake's state: what it answers, and the requests it has had.
+priv struct Fake {
+    reply: u64 = REPLY_LATEST
+    requests: u64 = 0
+    user_agents: Vec<str> = []
+}
+
+/// The values of every User-Agent line of the head of the request whose
+/// bytes are rx. pkg/http's client writes its own, blood, before the one
+/// its caller sets, and the server's Request.header gives the first.
+priv fn user_agents(rx: [u8]) -> Vec<str> {
+    let text = std.text.from_utf8_lossy(rx)
+    let end = try text.find("\r\n\r\n")
+    let head = match end {
+        .Ok(end) => text[..end].clone(),
+        .Err(_) => text.clone(),
+    }
+    let out: Vec<str> = []
+    for line in head.split("\r\n") {
+        if std.text.ascii_lower_str(line).starts_with("user-agent:") { out.push(line["user-agent:".len()..].trim()) }
+    }
+    out
+}
+
+/// The fake GitHub: every GET reaches handle, which counts it and answers
+/// as the state says.
+priv layer GitHub(s: std.sync.Mutex<Fake>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/", 0u32)?
+        b.add(http.Method.Get, "/*rest", 1u32)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let uas = user_agents(req.rx.view_of())
+        let reply = s.with { mut f =>
+            f.requests += 1
+            f.user_agents = uas.clone()
+            f.reply
+        }
+        http.Outcome.Reply(answer(reply))
+    }
+}
+
+/// A redirect to location.
+priv fn redirect_to(location: str) -> http.Response {
+    http.Response.empty(302u16).with_header("Location", location)
+}
+
+/// The fake's answer for reply.
+priv fn answer(reply: u64) -> http.Response {
+    match reply {
+        REPLY_NIGHTLY => redirect_to("https://github.com/SkyG-Org/LoopRail/releases/tag/nightly"),
+        REPLY_OTHER_REPOSITORY => redirect_to("https://github.com/Other/LoopRail/releases/tag/looprail-2026.12.3"),
+        REPLY_OTHER_TAG => redirect_to("https://github.com/SkyG-Org/LoopRail/releases/tag/v2027.1.1"),
+        REPLY_NO_REDIRECT => http.Response.text(200u16, "looprail-2027.1.1"),
+        REPLY_SERVER_ERROR => http.Response.empty(502u16),
+        _ => redirect_to(LATEST_TAG),
+    }
+}
+
+/// How many requests the fake has had.
+priv fn requests(s: std.sync.Mutex<Fake>) -> u64 { s.with { f => f.requests } }
+
+/// Sets what the fake answers.
+priv fn set_reply(s: std.sync.Mutex<Fake>, reply: u64) { s.with { mut f => f.reply = reply } }
+
+/// Serves the fake on loopback on this task while use runs in a fork with
+/// the fake's state and its base URL, then stops it. It returns what use
+/// returns: "" when every step held, else the first that did not.
+priv fn with_github(use: (std.sync.Mutex<Fake>, str) -> str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (bound, handle) = http.BoundServer.bind(looprail.httpd.ticking(http.ServerConfig {}))?
+    let url = looprail.httpd.base_url(handle)
+    handle.release()
+    let fake = std.sync.Mutex.new(Fake {})
+    defer { let _ = std.sync.Mutex.into_inner(move fake) }
+    let stop = std.sync.Atomic.new(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    serve(fake, stop, move bound, url, use)?
+}
+
+/// Serves bound with the fake on this task while use runs in a fork.
+priv fn serve(s: std.sync.Mutex<Fake>, stop: std.sync.Atomic<bool>, move bound: http.BoundServer, url: str,
+    use: (std.sync.Mutex<Fake>, str) -> str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { GitHub(s), http.SseHub.None, looprail.httpd.StopWhen(stop), http.WorkerLane.None, http.PipeLane.None } {
+        scope {
+            let task = fork {
+                let got = use(s, url)
+                stop.store(true, .Release)
+                got
+            }
+            let failure: Option<std.sys.IoError> = .None
+            try { bound.run()? } catch {
+                std.sys.IoError { kind, path } => failure = .Some(std.sys.io(kind, path)),
+                other => failure = .Some(std.sys.io(std.sys.IoKind.Invalid, "the fake's routes conflict: ${std.text.show(other)}")),
+            }
+            let got = std.tasks.Task.join_ok(move task)
+            if failure is .Some(e) { fail e }
+            got
+        }
+    }
+}
+
+/// A client of version whose home is home, asking url with no switch set
+/// outside the test, which waits long enough for a loaded machine, and has
+/// no default address, as Go's test binary has.
+priv fn test_client(home: str, version: str, url: str) -> Client {
+    Client { version: version.clone(), vars: Vars { url: url.clone() }, home: .Some(home.clone()), timeout_ms: 60_000, latest_url: "" }
+}
+
+/// The cache's folder under home.
+priv fn cache_dir(home: str) -> str { "$home/.looprail/update" }
+
+/// Runs a start and the request it hands back, as Go's start then wait.
+priv fn start_and_run(c: Client) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, http.Client } {
+    if c.start() is .Some(p) { c.run(p) }
+}
+
+/// Records what into f when ok fails and f holds nothing yet.
+priv fn expect(mut f: str, ok: bool, what: str) {
+    if !ok && f.is_empty() { f = what.clone() }
+}
+
+/// The number of times needle is in s.
+priv fn count(s: str, needle: str) -> u64 { s.split(needle).len() - 1 }
+
+test "dates compare as integers" {
+    let cases: Vec<(str, str, bool, bool)> = [
+        ("2026.9.30+abc", "2026.12.2", true, true),
+        ("2026.12.2+abc", "2026.12.3", true, true),
+        ("2025.12.31+abc", "2026.1.1", true, true),
+        ("2026.12.2+abc", "2026.12.2", false, true),
+        ("2026.12.3+abc", "2026.12.2", false, true),
+        ("2026.12.2", "2026.12.10", true, true),
+        ("dev", "2026.12.3", false, false),
+        ("2026.12.2-dev+abc", "2026.12.3", false, false),
+        ("2026.12.2+abc-dirty", "2026.12.3", false, false),
+        ("2026.12.2+abc", "", false, false),
+        ("2026.12.2+abc", "2026.13.1", false, false),
+    ]
+    for c in cases {
+        let s = status_of(c.0, c.1)
+        assert s.outdated == c.2
+        assert !s.latest.is_empty() == c.3
+    }
+}
+
+test "only a release of this repository counts" {
+    let cases: Vec<(str, str)> = [
+        (LATEST_TAG, "2026.12.3"),
+        ("https://github.com/skyg-org/looprail/releases/tag/looprail-2026.9.30", "2026.9.30"),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/v2026.12.3", ""),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12", ""),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-latest", ""),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/", ""),
+        ("https://github.com/Other/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("https://evil.example/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("http://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("https://github.com/SkyG-Org/LoopRail/releases", ""),
+        // A character across the scheme's end, which once trapped the
+        // check, and the hostile Locations Go refuses or takes.
+        ("httpsé://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("httpé", ""),
+        ("https://evil.example@github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", "2026.12.3"),
+        ("https://github.com@evil.example/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("https://github.com:443/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3", ""),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/../tag/looprail-2026.12.3", ""),
+        ("https://github.com/%53kyG-Org/LoopRail/releases/tag/looprail-2026.12.3", "2026.12.3"),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3%1b[31m", ""),
+        ("https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3\u{1b}", ""),
+    ]
+    for c in cases {
+        assert (latest_of(c.0) ?? "") == c.1
+    }
+}
+
+test "start caches and the notice shows once a day" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert with_github { gh, url =>
+            {
+                let c = test_client(home, OLD_BUILD, url)
+                c.now_ns = .Some(DEC_3_10AM)
+                let f = ""
+                expect(mut f, c.notice(true).is_empty(), "a notice before any check")
+                start_and_run(c)
+                expect(mut f, requests(gh) == 1, "one request")
+                let uas = gh.with { s => s.user_agents.clone() }
+                expect(mut f, uas.len() == 2 && uas[1] == USER_AGENT, "the User-Agent: ${std.text.join(uas, ", ")}")
+                let s = c.cached()
+                expect(mut f, s.outdated && s.latest == "2026.12.3" && s.url() == LATEST_TAG, "the cache")
+                let text = c.notice(true)
+                for want in [OLD_BUILD, "2026.12.3", LATEST_TAG, INSTALL_COMMAND, "or however you installed it"] {
+                    expect(mut f, text.contains(want), "the notice has $want")
+                }
+                expect(mut f, count(text, "\n") == 1, "the notice is one line")
+                expect(mut f, c.notice(true).is_empty(), "no notice within the day")
+                start_and_run(c)
+                expect(mut f, requests(gh) == 1, "no request within the day")
+                c.now_ns = .Some(DEC_3_10AM + 25 * HOUR_NS)
+                expect(mut f, !c.notice(true).is_empty(), "a notice a day later")
+                start_and_run(c)
+                expect(mut f, requests(gh) == 2, "a request a day later")
+                c.now_ns = .Some(DEC_3_10AM + 50 * HOUR_NS)
+                expect(mut f, c.notice(false).is_empty(), "no notice to no terminal")
+                expect(mut f, std.sys.Fs.exists(cache_path(cache_dir(home))) ?? false, "the cache file")
+                f
+            }
+        }? == ""
+    }
+}
+
+test "a current build shows nothing" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert with_github { _gh, url =>
+            {
+                let c = test_client(home, "2026.12.3+0000000", url)
+                start_and_run(c)
+                let notice = c.notice(true)
+                let s = c.cached()
+                if !s.outdated && s.latest == "2026.12.3" && notice.is_empty() && s.text().is_empty() { "" } else { "a notice for a current build" }
+            }
+        }? == ""
+    }
+}
+
+test "a failure keeps what was known for an hour" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert with_github { gh, url =>
+            {
+                let c = test_client(home, OLD_BUILD, url)
+                c.now_ns = .Some(DEC_3_10AM)
+                start_and_run(c)
+                set_reply(gh, REPLY_NIGHTLY)
+                c.now_ns = .Some(DEC_3_10AM + 25 * HOUR_NS)
+                start_and_run(c)
+                let f = ""
+                let e = read_cache(cache_dir(home))
+                expect(mut f, !e.ok && e.latest == "2026.12.3", "the cache after a failure")
+                c.now_ns = .Some(DEC_3_10AM + 25 * HOUR_NS + 30 * MINUTE_NS)
+                start_and_run(c)
+                expect(mut f, requests(gh) == 2, "no request again within the hour")
+                c.now_ns = .Some(DEC_3_10AM + 25 * HOUR_NS + 61 * MINUTE_NS)
+                start_and_run(c)
+                expect(mut f, requests(gh) == 3, "a request again after the hour")
+                f
+            }
+        }? == ""
+    }
+}
+
+test "a wrong answer gives no notice" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        assert with_github { gh, url =>
+            {
+                let f = ""
+                let cases: Vec<(u64, str)> = [(REPLY_OTHER_REPOSITORY, "other repository"), (REPLY_OTHER_TAG, "other tag"),
+                    (REPLY_NO_REDIRECT, "no redirect"), (REPLY_SERVER_ERROR, "server error")]
+                for case in cases {
+                    set_reply(gh, case.0)
+                    let home = "$root/${case.0}"
+                    let _ = (try std.sys.Fs.make_dir_all(home)).is_ok()
+                    let c = test_client(home, OLD_BUILD, url)
+                    start_and_run(c)
+                    let s = c.cached()
+                    expect(mut f, s.latest.is_empty() && c.notice(true).is_empty(), "${case.1}: a notice")
+                    let checked = try c.check()
+                    expect(mut f, checked.is_err(), "${case.1}: check found no error")
+                }
+                f
+            }
+        }? == ""
+    }
+}
+
+// Go's test times start and notice against a server that never answers.
+// Here start sends nothing at all, so the request it hands back goes to a
+// port that takes connections and never answers one: the test asserts
+// start recorded the check and the notice is empty before that request
+// runs, and that it then ends in a failure the cache keeps.
+test "a hanging server never blocks start" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        {
+            let c = test_client(home, OLD_BUILD, url)
+            c.timeout_ms = 200
+            let pending = c.start()
+            let asking = read_cache(cache_dir(home))
+            assert pending.is_some()
+            assert asking.asking
+            assert c.notice(true).is_empty()
+            if pending is .Some(p) { c.run(p) }
+            let e = read_cache(cache_dir(home))
+            // A timeout is cached as a failure.
+            assert !e.ok
+            assert !e.asking
+            assert e.checked.is_some()
+            let checked = try c.check()
+            assert checked.is_err()
+        }
+    }
+}
+
+// A quick command such as install can exit while its check still waits.
+// The runs within the next minute leave that check alone, and a run after
+// it asks again, so someone who only runs quick commands gets an answer.
+// The first run's request is never run here, as if its process had exited
+// before it was answered.
+test "a check cut short is asked again a minute later" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert with_github { gh, url =>
+            {
+                let f = ""
+                let first = test_client(home, OLD_BUILD, url)
+                first.now_ns = .Some(DEC_3_10AM)
+                let pending = first.start()
+                expect(mut f, pending.is_some(), "the first run starts a check")
+                let e = read_cache(cache_dir(home))
+                expect(mut f, e.asking && !e.ok && e.checked == .Some(DEC_3_10AM), "the check is recorded as asking")
+                let next = test_client(home, OLD_BUILD, url)
+                next.now_ns = .Some(DEC_3_10AM + 30 * 1_000_000_000)
+                start_and_run(next)
+                expect(mut f, requests(gh) == 0, "a run within the minute asked again")
+                next.now_ns = .Some(DEC_3_10AM + 2 * MINUTE_NS)
+                start_and_run(next)
+                expect(mut f, requests(gh) == 1, "a run after the minute did not ask again")
+                let after = read_cache(cache_dir(home))
+                expect(mut f, !after.asking && after.ok && after.latest == "2026.12.3", "the second check's answer is cached")
+                f
+            }
+        }? == ""
+    }
+}
+
+/// Writes text as home's config file with mode.
+priv fn write_user_config(home: str, text: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if (try std.sys.Fs.make_dir_all("$home/.looprail")).is_err() { return false }
+    let path = "$home/.looprail/config.toml"
+    if (try std.sys.write_text(path, text)).is_err() { return false }
+    let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)
+    let .Ok(raw) = opened else { return false }
+    let ok = (try std.os.fchmod(raw, mode)).is_ok()
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+test "each switch stops the request" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        assert with_github { gh, url =>
+            let f = ""
+            let names = ["dev", "-dev", "-dirty", "$ENV_CHECK=off", "$ENV_CHECK=0", "$ENV_CHECK=false", "DO_NOT_TRACK=1", "DO_NOT_TRACK=true",
+                "no home", "home is a file", "test binary", "config.toml check = false", "config.toml open to others",
+                "config.toml with a table this build cannot check", "config.toml with a key that is no setting", "DO_NOT_TRACK over $ENV_CHECK=on"]
+            let i: u64 = 0
+            for name in names {
+                let home = "$root/$i"
+                let _ = (try std.sys.Fs.make_dir_all(home)).is_ok()
+                let c = test_client(home, OLD_BUILD, url)
+                match i {
+                    0 => c.version = "dev",
+                    1 => c.version = "2026.12.2-dev+e67c989",
+                    2 => c.version = "2026.12.2+e67c989-dirty",
+                    3 => c.vars.check = "off",
+                    4 => c.vars.check = "0",
+                    5 => c.vars.check = "FALSE",
+                    6 => c.vars.do_not_track = "1",
+                    7 => c.vars.do_not_track = "true",
+                    8 => c.home = .Some(""),
+                    9 => {
+                        let file = "$home/file"
+                        let _ = (try std.sys.write_text(file, "")).is_ok()
+                        c.home = .Some(file)
+                    },
+                    10 => c.vars.url = "",
+                    11 => expect(mut f, write_user_config(home, "[update]\ncheck = false\n", 0o600), "$name: the config file"),
+                    12 => expect(mut f, write_user_config(home, "[update]\ncheck = true\n", 0o646), "$name: the config file"),
+                    // Go refuses a file it cannot wholly read, which keeps the
+                    // check off, and so does Blood.
+                    13 => expect(mut f, write_user_config(home, "[update]\ncheck = true\n[notfy]\nenabled = true\n", 0o600), "$name: the config file"),
+                    14 => expect(mut f, write_user_config(home, "[update]\ncheck = true\nurl = \"https://example.com\"\n", 0o600), "$name: the config file"),
+                    _ => {
+                        c.vars.check = "on"
+                        c.vars.do_not_track = "1"
+                    },
+                }
+                i += 1
+                start_and_run(c)
+                expect(mut f, c.cached().latest.is_empty(), "$name: the cache is read with the check off")
+            }
+            expect(mut f, requests(gh) == 0, "a request with a switch off")
+            f
+        }? == ""
+    }
+}
+
+test "the config file's update.check is read as Go's userconfig reads it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let cases: Vec<(str, Option<bool>, bool)> = [("", .None, true), ("# a comment\n[update]\n", .None, true),
+            ("[update]\ncheck = true\n", .Some(true), true), ("update.check = false\n", .Some(false), true),
+            ("[telemetry]\nenabled = true\n", .None, true),
+            ("[update]\ncheck = 1\n", .None, false), ("update = 1\n", .None, false), ("[notfy]\nenabled = true\n", .None, false),
+            ("[update]\ncheck = true\nchek = true\n", .None, false), ("[update\n", .None, false)]
+        for c in cases {
+            assert write_user_config(home, c.0, 0o600)
+            let loaded = try looprail.userconfig.load(home)
+            match loaded {
+                .Ok(f) => assert c.2 && f.bool("update.check") == c.1,
+                .Err(_) => assert !c.2,
+            }
+        }
+    }
+}
+
+test "the variable outranks the config file" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert write_user_config(home, "[update]\ncheck = false\n", 0o600)
+        assert with_github { gh, url =>
+            {
+                let c = test_client(home, OLD_BUILD, url)
+                c.vars.check = "on"
+                start_and_run(c)
+                if requests(gh) == 1 { "" } else { "${requests(gh)} requests, want 1" }
+            }
+        }? == ""
+    }
+}
+
+test "a corrupt cache is missing" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let dir = cache_dir(home)
+        std.sys.Fs.make_dir_all(dir)?
+        assert with_github { gh, url =>
+            {
+                let f = ""
+                let c = test_client(home, OLD_BUILD, url)
+                // A latest that would write an escape to the terminal, and a
+                // file too large to read, are missing too.
+                let huge = "{\"latest\": \"2026.12.3\", \"x\": \"${std.text.repeat("x", 2 * READ_LIMIT)}\"}"
+                for data in ["{", r#"{"checked":"2026-12-03T10:00:00Z","ok":true,"latest":"soon"}"#, "null",
+                    r#"{"checked":"2026-12-03T10:00:00Z","ok":true,"latest":"\u001b[31m2026.12.3"}"#, huge] {
+                    let _ = (try std.sys.write_text(cache_path(dir), data)).is_ok()
+                    expect(mut f, c.cached().latest.is_empty(), "a file of ${data.len()} bytes: a latest")
+                }
+                let _ = (try std.sys.write_text(cache_path(dir), "{")).is_ok()
+                start_and_run(c)
+                expect(mut f, requests(gh) == 1 && c.cached().outdated, "a corrupt cache was not asked again")
+                f
+            }
+        }? == ""
+    }
+}
+
+test "check ignores the switches and the cache" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let dir = cache_dir(home)
+        std.sys.Fs.make_dir_all(dir)?
+        assert write_cache(dir, CacheEntry { checked: .Some(std.time.wall_ns()), ok: true, latest: "2026.12.2" })
+        assert with_github { gh, url =>
+            {
+                let f = ""
+                let c = test_client(home, OLD_BUILD, url)
+                c.vars.check = "off"
+                c.vars.do_not_track = "1"
+                let checked = try c.check()
+                match checked {
+                    .Ok(s) => expect(mut f, s.outdated && s.latest == "2026.12.3", "the check's status"),
+                    .Err(e) => expect(mut f, false, "the check failed: ${e.text}"),
+                }
+                expect(mut f, requests(gh) == 1, "one request")
+                c.version = "dev"
+                let dev = try c.check()
+                match dev {
+                    .Ok(s) => expect(mut f, s.latest.is_empty(), "a dev build's latest"),
+                    .Err(e) => expect(mut f, false, "a dev build's check failed: ${e.text}"),
+                }
+                expect(mut f, requests(gh) == 1, "a dev build asked")
+                f
+            }
+        }? == ""
+    }
+}
+
+/// latest.json as Go 1.27's update package writes it, waiting and answered.
+priv const GO_ASKING: str = "{\n  \"checked\": \"2026-12-03T10:00:00.123456789Z\",\n  \"ok\": false,\n  \"asking\": true,\n  \"latest\": \"2026.12.3\"\n}\n"
+priv const GO_ANSWERED: str = "{\n  \"checked\": \"2026-12-03T10:00:00Z\",\n  \"ok\": true,\n  \"latest\": \"2026.12.3\"\n}\n"
+priv const GO_FAILED: str = "{\n  \"checked\": \"2026-12-03T10:00:00.5Z\",\n  \"ok\": false\n}\n"
+
+test "the cache files are Go's, byte for byte, both ways" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = cache_dir(tmp.path())
+        // Blood writes what Go writes.
+        assert write_cache(dir, CacheEntry { checked: .Some(DEC_3_10AM + 123456789), asking: true, latest: "2026.12.3" })
+        assert std.sys.Fs.read_text(cache_path(dir))? == GO_ASKING
+        assert write_cache(dir, CacheEntry { checked: .Some(DEC_3_10AM), ok: true, latest: "2026.12.3" })
+        assert std.sys.Fs.read_text(cache_path(dir))? == GO_ANSWERED
+        assert write_cache(dir, CacheEntry { checked: .Some(DEC_3_10AM + 500_000_000) })
+        assert std.sys.Fs.read_text(cache_path(dir))? == GO_FAILED
+        assert write_shown(dir, DEC_3_10AM + 999_999_999)
+        assert std.sys.Fs.read_text(shown_path(dir))? == "2026-12-03T10:00:00Z\n"
+        // Blood reads what Go writes.
+        std.sys.write_text(cache_path(dir), GO_ASKING)?
+        let e = read_cache(dir)
+        assert e.asking && !e.ok && e.latest == "2026.12.3" && e.checked == .Some(DEC_3_10AM + 123456789)
+        std.sys.write_text(cache_path(dir), GO_ANSWERED)?
+        let a = read_cache(dir)
+        assert !a.asking && a.ok && a.latest == "2026.12.3" && a.checked == .Some(DEC_3_10AM)
+        std.sys.write_text(shown_path(dir), "2026-12-03T11:00:00+01:00\n")?
+        assert read_shown(dir) == .Some(DEC_3_10AM)
+    }
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": feature, fsx and userconfig, as Go's update imports, and httpclient, the
+/// client the root provides, which stands in for Go's net/http.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
+        let ok = false
+        for p in ["looprail.update", "looprail.feature", "looprail.fsx", "looprail.userconfig", "looprail.httpclient"] {
+            if rest.starts_with("$p.") || rest.starts_with("$p ") || rest.starts_with("$p'") { ok = true }
+        }
+        if !ok { return rest.to_owned() }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only feature, fsx and userconfig of looprail" {
+    provide { std.sys.Host } {
+        let dir = if std.sys.Fs.exists("internal/update/update.blood") ?? false { "internal/update" } else { "." }
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+// A date before 1678 in a file of the home folder puts now past the reach
+// of an i64 of nanoseconds. Go's time.Sub saturates there, so the entry is
+// old.
+test "a cache entry checked before 1678 is old, not a crash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = cache_dir(tmp.path())
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(cache_path(dir), r#"{"checked":"1680-01-01T00:00:00Z","ok":true,"latest":"2026.12.3"}"#)?
+        let e = read_cache(dir)
+        assert e.checked.is_some() && !e.fresh(DEC_3_10AM)
+    }
+}
+
+// The same date in notice: Go's time.Sub saturates, so the notice is due.
+test "a notice shown before 1678 is due, not a crash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let dir = cache_dir(home)
+        assert write_cache(dir, CacheEntry { checked: .Some(DEC_3_10AM), ok: true, latest: "2026.12.3" })
+        std.sys.write_text(shown_path(dir), "1680-01-01T00:00:00Z\n")?
+        // notice reads only the cache: it asks no one.
+        let c = test_client(home, OLD_BUILD, "http://127.0.0.1:1/")
+        c.now_ns = .Some(DEC_3_10AM)
+        assert !c.notice(true).is_empty()
+    }
+}

@@ -1,0 +1,134 @@
+namespace looprail.agent.mcp
+
+/// Whether raw decodes as T and encodes back to the same JSON value.
+fn round_trips<T: std.Json>(raw: str) -> bool {
+    let got = try std.json.decode<T>(raw)
+    match move got {
+        .Ok(v) => canon(std.json.encode(v)) == canon(raw),
+        .Err(_) => false,
+    }
+}
+
+test "each message go-sdk wrote decodes and encodes to the same JSON" {
+    assert round_trips<InitializeResult>(r#"{"capabilities":{"logging":{},"resources":{"listChanged":true,"subscribe":true},"tools":{"listChanged":true}},"instructions":"probe instructions","protocolVersion":"2025-11-25","serverInfo":{"name":"probe","version":"1.0.0"}}"#)
+    assert round_trips<InitializeParams>(r#"{"clientInfo":{"name":"looprail","version":"1"},"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true}}}"#)
+    assert round_trips<DiscoverResult>(r#"{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","supportedVersions":["2026-07-28","2025-11-25"],"capabilities":{"logging":{}},"instructions":"probe instructions"}"#)
+    assert round_trips<ListToolsResult>(r#"{"ttlMs":0,"cacheScope":"public","nextCursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGZhaWwA","tools":[{"description":"echoes its arguments","inputSchema":{"type":"object"},"name":"echo"},{"annotations":{"idempotentHint":false,"readOnlyHint":true},"inputSchema":{"type":"object"},"name":"fail","title":"Fail"}]}"#)
+    assert round_trips<CallToolResult>(r#"{"_meta":{"k":"v"},"content":[{"type":"text","text":"t","annotations":{"audience":["user"],"priority":0.5}},{"type":"image","mimeType":"image/png","data":"cG5n"},{"type":"audio","mimeType":"audio/wav","data":"d2F2"},{"type":"resource_link","mimeType":"text/plain","uri":"probe://a","name":"a"},{"type":"resource","resource":{"uri":"probe://a","mimeType":"text/plain","text":"A"}},{"type":"resource","resource":{"uri":"probe://b","blob":"QkI="}}],"structuredContent":{"a":[true,null],"z":1}}"#)
+    assert round_trips<CallToolResult>(r#"{"content":[{"type":"text","text":"it failed"}],"isError":true}"#)
+    assert round_trips<ListResourcesResult>(r#"{"ttlMs":0,"cacheScope":"public","resources":[{"description":"resource c","mimeType":"text/plain","name":"res-c","uri":"probe://c"}]}"#)
+    assert round_trips<ListResourceTemplatesResult>(r#"{"ttlMs":0,"cacheScope":"public","resourceTemplates":[{"name":"deep","uriTemplate":"probe://deep/{+path}"},{"mimeType":"application/json","name":"item","uriTemplate":"probe://item/{id}"}]}"#)
+    assert round_trips<ReadResourceResult>(r#"{"ttlMs":0,"cacheScope":"public","contents":[{"uri":"probe://b","mimeType":"text/plain","blob":"AAEC"}]}"#)
+    assert round_trips<ProgressParams>(r#"{"progressToken":7,"message":"half","progress":0.5,"total":2}"#)
+    assert round_trips<ProgressParams>(r#"{"progressToken":"tok-1","progress":1}"#)
+    assert round_trips<LogParams>(r#"{"data":{"n":1},"level":"info","logger":"probe"}"#)
+    assert round_trips<CancelledParams>(r#"{"reason":"context canceled","requestId":27}"#)
+    assert round_trips<ListenAckParams>(r#"{"_meta":{"io.modelcontextprotocol/subscriptionId":13},"notifications":{"toolsListChanged":true,"resourcesListChanged":true,"resourceSubscriptions":["probe://a"]}}"#)
+    assert round_trips<UnsupportedVersionData>(r#"{"supported":["2026-07-28"],"requested":"2030-01-01"}"#)
+    assert round_trips<Task>(r#"{"taskId":"r-1","status":"working","createdAt":"2026-12-24T00:00:00Z","lastUpdatedAt":"2026-12-24T00:00:01Z","ttl":null,"pollInterval":2000,"_meta":{"looprail/state":"running"}}"#)
+}
+
+test "a message writes the members go-sdk always writes, and leaves out the empty ones" {
+    assert std.json.encode(CallToolResult {}) == r#"{"content":[]}"#
+    assert std.json.encode(Tool { name: "t", input_schema: empty_object(), annotations: .Some(ToolAnnotations {}) }) == r#"{"annotations":{"idempotentHint":false,"readOnlyHint":false},"inputSchema":{},"name":"t"}"#
+    assert std.json.encode(Content.text("")) == r#"{"type":"text","text":""}"#
+    assert std.json.encode(ListToolsResult {}) == r#"{"ttlMs":0,"cacheScope":"public","tools":[]}"#
+    assert std.json.encode(ProgressParams { token: .Str { value: "a" }, progress: 1.5 }) == r#"{"progressToken":"a","progress":1.5}"#
+    assert std.json.encode(MetaParams {}) == "{}"
+    assert std.json.encode(Implementation { name: "n", version: "1" }) == r#"{"name":"n","version":"1"}"#
+    assert CallToolResult.error("bad").failed()
+    assert !CallToolResult.texts(["a", "b"]).failed()
+    assert CallToolResult.texts(["a", "b"]).text_blocks() == ["a", "b"]
+}
+
+test "a log level ranks as go-sdk ranks it" {
+    assert level_rank("debug") == .Some(0)
+    assert level_rank("emergency") == .Some(7)
+    assert level_rank("loud").is_none()
+    assert supported_versions()[0] == VERSION_2026_07_28
+    assert supported_versions().len() == 5
+}
+
+test "a cursor is the gob of the page token of go-sdk" {
+    // The cursors go-sdk v1.8.0 wrote after the tools boom and kinds and the
+    // resource probe://b.
+    assert encode_cursor("boom") == "In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20A"
+    assert encode_cursor("kinds") == "In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAK_4ABBWtpbmRzAA=="
+    assert encode_cursor("probe://b") == "In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAO_4ABCXByb2JlOi8vYgA="
+    assert decode_cursor("In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20A") == .Some("boom")
+    let long = ""
+    for _ in 0..300 {
+        long.push("x")
+    }
+    assert decode_cursor(encode_cursor(long)) == .Some(long)
+    assert decode_cursor(encode_cursor("")) == .Some("")
+    assert decode_cursor(encode_cursor("é/ü")) == .Some("é/ü")
+    assert decode_cursor("bogus").is_none()
+    assert decode_cursor("").is_none()
+    assert decode_cursor("In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20").is_none()
+}
+
+test "a page holds the next items after its cursor and a cursor while more follow" {
+    let keys: Vec<str> = ["a", "b", "c", "d", "e"]
+    assert page_of(keys, "", 2) == .Some((0, 2, encode_cursor("b")))
+    assert page_of(keys, encode_cursor("b"), 2) == .Some((2, 4, encode_cursor("d")))
+    assert page_of(keys, encode_cursor("d"), 2) == .Some((4, 5, ""))
+    assert page_of(keys, encode_cursor("bb"), 2) == .Some((2, 4, encode_cursor("d")))
+    assert page_of(keys, encode_cursor("z"), 2) == .Some((5, 5, ""))
+    assert page_of(["a", "b"], "", 2) == .Some((0, 2, ""))
+    assert page_of(keys, "nope", 2).is_none()
+}
+
+test "a URI template matches as yosida95/uritemplate matches it" {
+    let item = parse_template("probe://item/{id}") ?? []
+    let deep = parse_template("probe://deep/{+path}") ?? []
+    let run = parse_template("looprail://run/{id}/steps/{+path}") ?? []
+    let cases: Vec<(Vec<UriPart>, str, bool)> = [
+        (item.clone(), "probe://item/7", true),
+        (item.clone(), "probe://item/", true),
+        (item.clone(), "probe://item/a/b", false),
+        (item.clone(), "probe://item/x,y", true),
+        (item.clone(), "probe://item/a%2Fb", true),
+        (item.clone(), "probe://item/a%2", false),
+        (item.clone(), "probe://item/%20x?y#z", false),
+        (item.clone(), "PROBE://item/7", false),
+        (item.clone(), "probe://item/é", false),
+        (deep.clone(), "probe://deep/x/y", true),
+        (deep.clone(), "probe://deep/", true),
+        (deep.clone(), "probe://deep/a?b#c[d]@e!$&'()*+,;=", true),
+        (deep.clone(), "probe://deep/é", false),
+        (run.clone(), "looprail://run/r-1/steps/w@1[0]/probe", true),
+        (run.clone(), "looprail://run/r/1/steps/x", false),
+    ]
+    let bad: Vec<str> = []
+    for c in cases {
+        if template_matches(c.0, c.1) != c.2 {
+            bad.push(c.1.clone())
+        }
+    }
+    let shown = dbg(std.text.join(bad, " "))
+    assert shown.is_empty()
+}
+
+@timeout(secs: 300)
+test "a long URI matches a template in time that grows with its length alone" {
+    // A client chooses the URI: one of a million characters against three
+    // expressions in a row must not take each place times each other.
+    let three = parse_template("a://{x}{+y}{z}") ?? []
+    let long = "a://"
+    for _ in 0u64..100000u64 {
+        long.push("%41b,c/d.e")
+    }
+    assert template_matches(three, long)
+    long.push(" ")
+    assert !template_matches(three, long)
+}
+
+test "a URI template with an expression go-sdk reads and looprail does not is refused" {
+    for t in ["a://{#x}", "a://{x,y}", "a://{x*}", "a://{", "a://}", "a://{}"] {
+        let got = try parse_template(t)
+        assert got.is_err()
+    }
+    let ok = try parse_template("a://b/{x}/{+y}")
+    assert ok.is_ok()
+}

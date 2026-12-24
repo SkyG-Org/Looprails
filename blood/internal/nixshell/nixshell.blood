@@ -1,0 +1,168 @@
+/// Package nixshell decides how to enter a directory's Nix dev shell. It runs
+/// nothing itself.
+///
+/// It uses no package of looprail but spec/tmpl, whose quote it uses. Go's
+/// three error types are the variants of Error. Go's lookPath function is a
+/// closure resolve takes, which answers the program's path or the text of
+/// the lookup's error.
+namespace looprail.nixshell
+
+/// Why resolve could not say how to enter the shell.
+pub enum Error {
+    /// The tool the directory's shell needs is not on PATH; cause is the
+    /// text of the lookup's error.
+    MissingNix { tool: str, cause: str },
+    /// The directory has neither shell file.
+    NoShellFile { dir: str },
+    /// The directory could not be checked for shell files; cause says why.
+    Inspect { dir: str, cause: str },
+}
+
+/// The text of the error, as Go's Error() gives it.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .MissingNix { .. } => "Missing Nix installation but enable_nix is on",
+        .NoShellFile { dir } => "enable_nix is on but $dir has neither a flake.nix nor a shell.nix",
+        .Inspect { dir, cause } => "enable_nix is on but $dir could not be checked for a Nix shell: $cause",
+    }
+}
+
+/// How to run a command inside the shell.
+pub struct Entry {
+    /// Set when the process already runs in a Nix shell, and then prefix is
+    /// empty.
+    pub inside: bool
+    /// The words that come before the command.
+    pub prefix: Vec<str>
+    /// Set when the prefix takes the command as one shell string.
+    priv one_word: bool
+}
+
+/// The argv that runs argv inside the shell.
+pub fn Entry.wrap(e: Entry, argv: [str]) -> Vec<str> {
+    let out = e.prefix.clone()
+    if !e.one_word {
+        for word in argv {
+            out.push(word.clone())
+        }
+        return out
+    }
+    let words: Vec<str> = []
+    for word in argv {
+        words.push(looprail.spec.tmpl.quote(word))
+    }
+    out.push(std.text.join(words, " "))
+    out
+}
+
+/// Works out how to enter the shell of dir, and only of dir: parent
+/// directories are not searched. env is in the form of Go's os.Environ, and
+/// look_path answers a program's path, or the text of its error, as Go's
+/// exec.LookPath does.
+pub fn resolve(dir: str, env: [str], look_path: str -> Result<str, str>) -> Entry needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    for pair in env {
+        if pair.starts_with("IN_NIX_SHELL=") {
+            return Entry { inside: true, prefix: [], one_word: false }
+        }
+    }
+    let abs = try { abs_path(dir)? } catch {
+        Failed { message } => fail Error.Inspect { dir: dir.clone(), cause: message.clone() },
+    }
+    if has_file(abs, "flake.nix")? {
+        if look_path("nix") is .Err(cause) {
+            fail Error.MissingNix { tool: "nix", cause: cause.clone() }
+        }
+        return Entry { inside: false, prefix: ["nix", "develop", abs.clone(), "-c"], one_word: false }
+    }
+    if has_file(abs, "shell.nix")? {
+        if look_path("nix-shell") is .Err(cause) {
+            fail Error.MissingNix { tool: "nix-shell", cause: cause.clone() }
+        }
+        return Entry { inside: false, prefix: ["nix-shell", looprail.gostd.join(abs, "shell.nix"), "--run"], one_word: true }
+    }
+    fail Error.NoShellFile { dir: abs }
+}
+
+/// Whether dir holds the file name, after links, as Go's os.Stat sees it. A
+/// name that does not exist is no file; any other failure is an error.
+priv fn has_file(dir: str, name: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let path = looprail.gostd.join(dir, name)
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    match st {
+        .Ok(info) => !(info.kind is .Dir),
+        .Err(e) => {
+            if e.kind is .NotFound {
+                return false
+            }
+            fail Error.Inspect { dir: dir.clone(), cause: "stat $path: ${reason_of(e.kind)}" }
+        }
+    }
+}
+
+/// A failure of Go's os.Getwd, with its text.
+priv struct Failed {
+    message: str
+}
+
+/// dir made absolute against looprail's folder, as Go's filepath.Abs does.
+// Not looprail.gostd.abs: it goes through this package's getwd, which differs from Go's.
+priv fn abs_path(dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
+    if dir.starts_with("/") {
+        return std.path.normalize(dir)
+    }
+    let cwd = getwd()?
+    std.path.normalize("$cwd/$dir")
+}
+
+/// looprail's folder, as Go's os.Getwd gives it: PWD when it is absolute
+/// and names the folder ".", after its links, which keeps the links it went
+/// through, or else the folder's real path. It fails with Go's texts, and
+/// as Go does when "." cannot be read, whatever PWD holds.
+// Not looprail.gostd.getwd: it stats "." first, where Go's os.Getwd does only when PWD is absolute.
+priv fn getwd() -> str needs { std.sys.Fs, std.sys.Env } fails { Failed } {
+    let here = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { message: "stat .: ${reason_of(kind)}" },
+    }
+    if std.sys.Env.var("PWD") is .Some(pwd) && pwd.starts_with("/") {
+        let there = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(pwd))
+        if there is .Ok(st) && st.file_id() is .Some(a) && here.file_id() is .Some(b) && a == b {
+            return pwd
+        }
+    }
+    try { std.sys.Fs.resolve(".")? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { message: "getwd: ${reason_of(kind)}" },
+    }
+}
+
+/// Why an IoError of the kind failed, as Go's syscall.Errno says it.
+priv fn reason_of(kind: std.sys.IoKind) -> str {
+    let code = match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .Invalid => std.os.EINVAL,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .WouldBlock => std.os.EAGAIN,
+        .UnexpectedEof => std.os.EIO,
+        .Other { code } => code,
+    }
+    let text = std.os.Errno { code }.message()
+    if text.is_empty() {
+        return text
+    }
+    let first = text.byte(0)
+    if first < 'A' || first > 'Z' {
+        return text
+    }
+    let out: str = ""
+    let lower = first + 32
+    if lower < 128 {
+        std.text.push_byte(mut out, lower)
+    }
+    out.push(text[1..])
+    out
+}

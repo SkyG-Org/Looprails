@@ -1,0 +1,55 @@
+namespace looprail.front.progress
+
+// Times. Go's package holds a time.Time, whose zero value stands for none.
+// Inside, this one holds nanoseconds since 1970 in an i64, ZERO standing for
+// Go's zero time, which comes before every time an event holds: Go's Sub
+// from it saturates, and so does std.i64.saturating_sub. Go's sums and
+// differences of durations wrap, as std.i64.wrapping_add and wrapping_sub
+// do, and looprail.gostd.duration_round is Go's Duration.Round. Its API
+// takes and gives a std.time.Timestamp, and an Option of one where Go's may
+// be zero.
+
+/// Go's zero time.Time: before every time an event holds.
+const ZERO: i64 = 0 - 9_223_372_036_854_775_807 - 1
+
+/// The largest duration, as Go's Sub saturates at it.
+const MAX: i64 = 9_223_372_036_854_775_807
+
+/// Nanoseconds in a second.
+const SECOND: i64 = looprail.front.model.SECOND
+
+/// Nanoseconds in a minute.
+const MINUTE: i64 = looprail.front.model.MINUTE
+
+/// The instant of an event's time text, in nanoseconds since 1970. A text
+/// std cannot read, outside the years 1678 to 2261, is placed by its year,
+/// as the model places it: just after ZERO before 1970, else at the end of
+/// time.
+fn instant(t: str) -> i64 {
+    if looprail.front.model.time_of(t) is .Some(ts) {
+        return ts.ns
+    }
+    let year: i64 = 0
+    for i in 0..4 {
+        if i >= t.len() || t.byte(i) < '0' || t.byte(i) > '9' {
+            return MAX
+        }
+        year = year * 10 + (t.byte(i) - '0').to_i64()
+    }
+    if year < 1970 { ZERO + 1 } else { MAX }
+}
+
+/// The instant of an optional time text, ZERO for none.
+fn instant_of(t: Option<str>) -> i64 {
+    if t is .Some(x) { instant(x) } else { ZERO }
+}
+
+/// The instant as the API gives it, None for ZERO.
+fn stamp(ns: i64) -> Option<std.time.Timestamp> {
+    if ns == ZERO { .None } else { .Some(std.time.Timestamp { ns }) }
+}
+
+/// The instant of an optional Timestamp, ZERO for none.
+fn ns_or_zero(t: Option<std.time.Timestamp>) -> i64 {
+    if t is .Some(x) { x.ns } else { ZERO }
+}

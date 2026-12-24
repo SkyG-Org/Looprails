@@ -1,0 +1,197 @@
+namespace looprail.structure
+
+/// The layer rules, Go's own table, read in place from the workspace's
+/// folder: one table holds both trees while Go is there.
+pub const LAYERS_FILE: str = "../looprail/internal/structure/layers.toml"
+
+/// The layer rules' table as a failure names it, from the repo's folder.
+pub const LAYERS_PATH: str = "looprail/internal/structure/layers.toml"
+
+/// The findings of the structure review that a layer exemption's debt may
+/// name in place of an issue, as Go's gate allows.
+pub fn layer_findings() -> Vec<str> {
+    ["ST-01"]
+}
+
+/// A package of a tree, by its folder from the tree's folder, and the
+/// packages of the same tree it uses, sorted.
+@derive(std.Json)
+pub struct Pkg {
+    /// The folder, such as internal/run/logs.
+    pub path: str
+    /// The folders of the packages it uses, sorted.
+    pub uses: Vec<str> = []
+}
+
+/// An edge a rule lets pass, from one package to another, and why.
+@derive(std.Json)
+pub struct LayerExempt {
+    /// The package that imports.
+    pub from: str = ""
+    /// The package it imports.
+    pub to: str = ""
+    /// The open issue, or the review finding, whose fix removes it.
+    pub debt: str = ""
+    /// Why it is right by design.
+    pub keep: str = ""
+}
+
+/// A [[rule]] of the layer table: the packages it holds, what they may not
+/// use, what is allowed inside that, why, and the edges it lets pass.
+@derive(std.Json)
+pub struct LayerRule {
+    /// The rule's name, which a failure gives.
+    pub name: str = ""
+    /// The patterns of the packages it holds.
+    pub from: Vec<str> = []
+    /// The patterns of what they may not use.
+    pub deny: Vec<str> = []
+    /// The patterns allowed inside deny.
+    pub allow: Vec<str> = []
+    /// Why it holds, which a failure gives.
+    pub why: str = ""
+    /// The edges it lets pass.
+    pub exempt: Vec<LayerExempt> = []
+}
+
+/// The layer table's file.
+@derive(std.Json)
+priv struct LayersFile {
+    rule: Vec<LayerRule> = []
+}
+
+/// The keys of a [[rule]] that the gate reads.
+pub fn layer_keys() -> Vec<str> {
+    ["name", "from", "deny", "allow", "why", "exempt", "exempt.from", "exempt.to", "exempt.debt", "exempt.keep"]
+}
+
+/// The rules of the layer table text data, read from path.
+pub fn layer_rules(path: str, data: str) -> Vec<LayerRule> fails { GateError } {
+    let t = toml_table(data, "rule", layer_keys())?
+    if !t.unknown.is_empty() {
+        fail GateError { message: unknown_keys(path, t.unknown) }
+    }
+    let file = try { std.json.decode<LayersFile>(t.json)? } catch {
+        std.json.Bad { .. } => fail GateError { message: "$path: a [[rule]] has a key of the wrong type" },
+    }
+    file.rule
+}
+
+/// Whether the pattern names pkg: a pattern ending in /... names that
+/// package and every package below it, by path segment, and any other
+/// names only itself.
+pub fn layer_matches(pattern: str, pkg: str) -> bool {
+    if pattern.ends_with("/...") {
+        let base = pattern[0..pattern.len() - 4].clone()
+        return pkg == base || pkg.starts_with("$base/")
+    }
+    pkg == pattern
+}
+
+/// Whether one of patterns names pkg.
+pub fn layer_any(patterns: Vec<str>, pkg: str) -> bool {
+    for p in patterns {
+        if layer_matches(p, pkg) {
+            return true
+        }
+    }
+    false
+}
+
+/// The packages pkg uses in tree, or none when tree lacks it.
+pub fn uses_of(tree: [Pkg], pkg: str) -> Vec<str> {
+    for p in tree {
+        if p.path == pkg {
+            return p.uses.clone()
+        }
+    }
+    []
+}
+
+/// The edge of an exemption, as a failure names it.
+priv fn edge_of(e: LayerExempt) -> str {
+    "${e.from} -> ${e.to}"
+}
+
+/// Each way the Blood packages break the rules: a rule with no why, an
+/// exemption without exactly one of debt and keep or whose debt names no
+/// issue, a use a rule denies that no exemption covers, and an exemption
+/// for an edge the rule does not deny or that neither tree has. go is Go's
+/// packages, whose edges an exemption may still be for while Go is in the
+/// tree: Go's own gate holds Go's packages to the rules.
+pub fn layer_problems(rules: [LayerRule], blood: [Pkg], go: [Pkg]) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rules {
+        if r.why.is_empty() {
+            out.push("$LAYERS_PATH: the rule ${r.name} has no why; say why it holds.")
+        }
+        for e in r.exempt {
+            let problem = entry_problem(e.debt, e.keep, layer_findings())
+            if !problem.is_empty() {
+                out.push("$LAYERS_PATH: the exemption ${edge_of(e)} of the rule ${r.name} $problem.")
+            }
+        }
+        for p in blood {
+            if !layer_any(r.from, p.path) {
+                continue
+            }
+            for imp in p.uses {
+                if !layer_any(r.deny, imp) || layer_any(r.allow, imp) || exempted(r.exempt, p.path, imp) {
+                    continue
+                }
+                out.push("${p.path} uses ${imp}, which the rule ${r.name} denies: ${r.why}.\n  Drop the use, or add { from = ${quote(p.path)}, to = ${quote(imp)}, keep = \"<reason>\" } to the rule's exempt in $LAYERS_PATH.")
+            }
+        }
+        for e in r.exempt {
+            let in_blood = uses_of(blood, e.from).contains(e.to)
+            let in_go = uses_of(go, e.from).contains(e.to)
+            if !in_blood && !in_go {
+                out.push("$LAYERS_PATH: the rule ${r.name} exempts ${edge_of(e)}, which neither tree has. Delete the exemption.")
+            } else if !layer_any(r.from, e.from) || !layer_any(r.deny, e.to) || layer_any(r.allow, e.to) {
+                out.push("$LAYERS_PATH: the rule ${r.name} exempts ${edge_of(e)}, which the rule does not deny. Delete the exemption.")
+            }
+        }
+    }
+    out
+}
+
+/// Whether one of exempt is the edge from pkg to imp.
+priv fn exempted(exempt: Vec<LayerExempt>, pkg: str, imp: str) -> bool {
+    for e in exempt {
+        if e.from == pkg && e.to == imp {
+            return true
+        }
+    }
+    false
+}
+
+/// The Blood packages of the workspace, each with the packages of the
+/// workspace it uses outside vendor/: every folder the gates read that
+/// holds a definition outside the test files or uses another, sorted.
+pub fn blood_tree(ws: Workspace) -> Vec<Pkg> needs { std.sys.Process, std.sys.Fs } fails { GateError } {
+    let paths: Vec<str> = []
+    for d in outline(ws)? {
+        if !paths.contains(d.module) {
+            paths.push(d.module.clone())
+        }
+    }
+    let found = deps(ws)?
+    for d in found {
+        if !paths.contains(d.from) {
+            paths.push(d.from.clone())
+        }
+    }
+    paths.sort()
+    let out: Vec<Pkg> = []
+    for p in paths {
+        let uses: Vec<str> = []
+        for d in found {
+            if d.from == p && d.to != p && !d.to.starts_with("vendor/") && !uses.contains(d.to) {
+                uses.push(d.to.clone())
+            }
+        }
+        uses.sort()
+        out.push(Pkg { path: p.clone(), uses })
+    }
+    out
+}

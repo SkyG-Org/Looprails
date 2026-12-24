@@ -1,0 +1,56 @@
+namespace looprail.docgen.specdoc
+
+// The records of the embedded LRPs are pages: the list of proposals, a
+// page per proposal and guide, and the changelog last, as Go's
+// TestProposalsArePages holds them before their links are resolved.
+test "the proposals are pages" {
+    let defs = embedded_records()
+    assert !defs.is_empty()
+    assert defs[0].page.name == PROPOSALS_NAME && defs[0].page.path == "proposals/README.md"
+    let last = defs[defs.len() - 1]
+    assert last.page.name == CHANGELOG_NAME && last.page.path == "CHANGELOG.md" && last.page.title == "Changelog"
+    let wants: Vec<(str, str)> = [
+        ("proposals", "| [LRP-0001](#lrp-0001-spec-versioning) |"),
+        ("proposals", "`proposals/0001` |"),
+        ("proposals/0001", "## Motivation (LRP-0001)"),
+        ("proposals/0001", "| LRP | 0001 |\n"),
+        ("proposals/0001", "| Source | `looprail/lrp/"),
+        ("changelog", "## Version 1.0.0"),
+    ]
+    for w in wants {
+        let found = false
+        for d in defs {
+            if d.page.name == w.0 {
+                found = true
+                std.test.assert_msg(d.body.contains(w.1), "the page ${w.0} does not hold ${looprail.gostd.quote(w.1)}:\n${d.body}")
+            }
+        }
+        std.test.assert_msg(found, "no page ${w.0}")
+    }
+    let one = defs[1]
+    assert one.page.name == "proposals/0000" && one.page.path == "proposals/0000.md"
+    assert one.page.title.starts_with("LRP-0000: ")
+    assert one.page.summary.starts_with("An ") || one.page.summary.starts_with("A ")
+    for d in defs {
+        if d.page.name.starts_with("migrations/") {
+            assert d.page.path == "${d.page.name}.md"
+            assert d.page.title == "Migrating to ${d.page.name["migrations/".len()..].clone()}"
+            assert d.body.contains("(to ${d.page.name["migrations/".len()..].clone()})")
+        }
+    }
+}
+
+// Each heading of a body outside its code takes the suffix, after any
+// blanks it ends with, as Go's suffixHeadings gives it; and the words
+// around a proposal read as Go's.
+test "headings take their suffix as Go's do" {
+    assert suffix_headings("# A  \n```\n# B\n```\n## C\t\n", "(X)") == "# A (X)\n```\n# B\n```\n## C (X)\n"
+    assert suffix_headings("no heading\n#nope\n", "(X)") == "no heading\n#nope\n"
+    assert an_or_a("accepted") == "An" && an_or_a("draft") == "A" && an_or_a("") == "A" && an_or_a("implemented") == "An"
+    assert migration_title("1.0.0") == "Migrating to 1.0.0"
+    assert migration_link("1.0.0") == "[Migrating to 1.0.0](#migrating-to-100)"
+    let none = Map.new<i64, looprail.lrp.Proposal>()
+    assert proposal_link(none, 7) == "LRP-0007"
+    assert proposal_links(none, [1, 12]) == "LRP-0001, LRP-0012"
+    assert cell("a|b") == "a\\|b"
+}

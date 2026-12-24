@@ -1,0 +1,200 @@
+namespace looprail.front.ui
+
+/// A mark in its three forms: the emoji drawn when the Out draws emoji, the
+/// glyph drawn in colour, and the ASCII it reads as when plain. A Symbol
+/// with no emoji draws its glyph, and one with no glyph its plain form.
+@derive(std.Eq, std.Show)
+pub struct Symbol {
+    /// The emoji, or "" for none.
+    pub emoji: str = ""
+    /// The glyph drawn in colour, or "" for none.
+    pub glyph: str = ""
+    /// The ASCII it reads as when plain.
+    pub plain: str = ""
+}
+
+// The symbols. Each emoji is one code point drawn as an emoji by default,
+// two columns wide, with no variation selector, joiner or skin tone.
+
+/// A check or a step that passed.
+pub const PASS: Symbol = Symbol { emoji: "✅", glyph: "✓", plain: "ok" }
+/// A check or a step that failed.
+pub const FAIL: Symbol = Symbol { emoji: "❌", glyph: "✗", plain: "FAIL" }
+/// A check or a step that was skipped.
+pub const SKIP: Symbol = Symbol { emoji: "⏩", glyph: "○", plain: "-" }
+/// Something newer.
+pub const NEWER: Symbol = Symbol { emoji: "🆙", glyph: "↑", plain: "new" }
+/// An arrow.
+pub const ARROW: Symbol = Symbol { emoji: "", glyph: "→", plain: "->" }
+/// A dot between parts of a line.
+pub const DOT: Symbol = Symbol { emoji: "", glyph: "·", plain: "-" }
+/// Marks a hint: a command to run next.
+pub const IDEA: Symbol = Symbol { emoji: "💡", glyph: "→", plain: "->" }
+/// Marks a warning.
+pub const NOTICE: Symbol = Symbol { emoji: "❗", glyph: "!", plain: "!" }
+/// A step or a run that goes, and the server being signed in to.
+pub const RUNNING: Symbol = Symbol { emoji: "⏳", glyph: "●", plain: ".." }
+/// What waits on a person: a step that asks, a request.
+pub const NEEDS: Symbol = Symbol { emoji: "🔔", glyph: "●", plain: "??" }
+/// A step that has not started, the next server of a sign-in.
+pub const NOT_STARTED: Symbol = Symbol { emoji: "⚪", glyph: "·", plain: "  " }
+/// A wait step that waits, a paused run, an unfinished run.
+pub const ON_HOLD: Symbol = Symbol { emoji: "💤", glyph: "", plain: "~~" }
+/// A run that starts.
+pub const STARTING: Symbol = Symbol { emoji: "🚀", glyph: "", plain: "" }
+/// The operator.
+pub const WATCHER: Symbol = Symbol { emoji: "🔭", glyph: "", plain: "" }
+/// A run that passed.
+pub const PARTY: Symbol = Symbol { emoji: "🎉", glyph: "", plain: "" }
+/// A sign-in.
+pub const KEY: Symbol = Symbol { emoji: "🔑", glyph: "", plain: "" }
+/// What cannot be undone.
+pub const STOP: Symbol = Symbol { emoji: "🛑", glyph: "", plain: "" }
+
+/// The emoji of a step of kind, by the kind the looprail file names, or ""
+/// for a kind it does not know.
+pub fn kind_emoji(kind: str) -> str {
+    match kind {
+        "agent" => "🤖",
+        "shell" => "🐚",
+        "agent-gate" | "shell-gate" | "script-gate" => "🚦",
+        "decision-model" => "🧠",
+        "human" => "👤",
+        "api" => "🌐",
+        "mcp" => "🔌",
+        "looprail" => "🔁",
+        "wait" => "⏰",
+        "script" => "📜",
+        _ => "",
+    }
+}
+
+/// Whether r is one of the emoji looprail draws, as a symbol or a step's
+/// kind.
+pub fn is_emoji(r: u32) -> bool {
+    let symbols = [PASS, FAIL, SKIP, NEWER, IDEA, NOTICE, RUNNING, NEEDS, NOT_STARTED, ON_HOLD, STARTING, WATCHER, PARTY, KEY, STOP]
+    for s in symbols {
+        if holds(s.emoji, r) {
+            return true
+        }
+    }
+    for kind in KINDS {
+        if holds(kind_emoji(kind), r) {
+            return true
+        }
+    }
+    false
+}
+
+/// The kinds of step kind_emoji knows.
+priv const KINDS: [str; 12] = ["agent", "shell", "agent-gate", "shell-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "script", "script-gate"]
+
+/// Whether s holds the scalar r.
+priv fn holds(s: str, r: u32) -> bool {
+    for c in s.chars() {
+        if c == r {
+            return true
+        }
+    }
+    false
+}
+
+/// s as the Out draws it: its emoji when the Out draws emoji, its glyph in
+/// colour, else its plain form.
+pub fn Out.sym(o: Out, s: Symbol) -> str {
+    s.pick(o.look())
+}
+
+/// s as the Out draws it, its glyph or plain form in r's colour: an emoji
+/// keeps its own colours.
+pub fn Out.mark(o: Out, r: Role, s: Symbol) -> str {
+    if o.emoji && s.emoji != "" {
+        return s.emoji.clone()
+    }
+    o.paint(r, o.sym(s))
+}
+
+/// s's emoji when d draws emoji, its glyph when d colours, else its plain
+/// form, each falling back to the next when s has none. Go's takes the two
+/// flags; Blood's takes the Decision that holds them.
+pub fn Symbol.pick(s: Symbol, d: Decision) -> str {
+    if d.emoji && s.emoji != "" {
+        return s.emoji.clone()
+    }
+    if (d.emoji || d.color) && s.glyph != "" {
+        return s.glyph.clone()
+    }
+    s.plain.clone()
+}
+
+/// s's emoji and a space when the Out draws emoji, else "": the emoji that
+/// goes before the word it never stands without.
+pub fn Out.emoji_of(o: Out, s: Symbol) -> str {
+    if !o.emoji || s.emoji == "" {
+        return ""
+    }
+    "${s.emoji} "
+}
+
+/// The emoji of a step of kind and a space when the Out draws emoji, three
+/// spaces for a kind with none, and "" without emoji.
+pub fn Out.kind(o: Out, kind: str) -> str {
+    kind_mark(kind, o.emoji)
+}
+
+/// The emoji of a step of kind and a space, the three cells a step's row
+/// gives it, when emoji is set: three spaces for a kind with none. Without
+/// emoji it is "".
+pub fn kind_mark(kind: str, emoji: bool) -> str {
+    if !emoji {
+        return ""
+    }
+    let e = kind_emoji(kind)
+    if e != "" {
+        return "$e "
+    }
+    "   "
+}
+
+/// Turns emoji on or off over tui.emoji: 1 or 0.
+pub const ENV_EMOJI: str = "LOOPRAIL_EMOJI"
+
+/// Whether to draw emoji on a writer, terminal or not and coloured or not,
+/// under env. Only a terminal gets emoji. LOOPRAIL_EMOJI, then tui.emoji's
+/// on or off, decide; auto draws them on a coloured terminal whose TERM is
+/// not dumb or linux, under a UTF-8 locale.
+priv fn emoji_for(terminal: bool, color: bool, env: Environ) -> bool {
+    if !terminal {
+        return false
+    }
+    let forced = std.text.lower(looprail.gostd.trim_space(env.get(ENV_EMOJI)))
+    if forced == "1" || forced == "on" || forced == "true" || forced == "yes" {
+        return true
+    }
+    if forced == "0" || forced == "off" || forced == "false" || forced == "no" {
+        return false
+    }
+    if env.emoji_setting == "on" {
+        return true
+    }
+    if env.emoji_setting == "off" {
+        return false
+    }
+    let term = env.get("TERM")
+    if term == "dumb" || term == "linux" {
+        return false
+    }
+    color && utf8_locale(env)
+}
+
+/// Whether the locale env describes is UTF-8, as the first of LC_ALL,
+/// LC_CTYPE and LANG that is set names it.
+priv fn utf8_locale(env: Environ) -> bool {
+    for k in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        let v = std.text.lower(env.get(k))
+        if v != "" {
+            return v.contains("utf-8") || v.contains("utf8")
+        }
+    }
+    false
+}

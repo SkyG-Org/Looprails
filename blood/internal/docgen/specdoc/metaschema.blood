@@ -1,0 +1,67 @@
+namespace looprail.docgen.specdoc
+
+/// The schema of a declaration: a table, never a boolean, that holds no
+/// description of its own, since the description stands beside it.
+fn schema_ref() -> looprail.spec.schema.Value {
+    kw_obj([
+        ("$$ref", kw_str("#/$$defs/schema")),
+        ("type", kw_str("object")),
+        ("properties", kw_obj([("description", kw_bool(false))])),
+    ])
+}
+
+/// $defs/schema, a restricted meta-schema of the keywords LRP-0031 lets a
+/// schema hold. It is recursive: a keyword that holds a schema refers to
+/// it. It leaves to the loader what a schema cannot say, such as a lower
+/// bound above an upper bound, a keyword that applies to another type than
+/// the schema's, and a pattern that is not RE2.
+fn schema_def() -> looprail.spec.schema.Value {
+    let types: Vec<str> = ["string", "integer", "number", "boolean", "array", "object"]
+    let reference = kw_obj([("$$ref", kw_str("#/$$defs/schema"))])
+    let whole = kw_obj([("type", kw_str("integer")), ("minimum", kw_int(0))])
+    let strs = kw_obj([("type", kw_str("array")), ("items", kw_obj([("type", kw_str("string"))]))])
+    let list = kw_obj([("type", kw_str("array")), ("items", reference.clone()), ("minItems", kw_int(1))])
+    let table = kw_obj([("type", kw_str("object")), ("additionalProperties", reference.clone())])
+    let props = kw_obj([
+        ("$$schema", kw_obj([("const", kw_str(looprail.spec.schema.DRAFT))])),
+        ("type", kw_obj([("anyOf", kw_list([
+            kw_obj([("enum", kw_strs(types))]),
+            kw_obj([("type", kw_str("array")), ("items", kw_obj([("enum", kw_strs(types))])), ("minItems", kw_int(1))]),
+        ]))])),
+        ("enum", kw_obj([("type", kw_str("array")), ("minItems", kw_int(1))])),
+        ("const", kw_bool(true)),
+        ("multipleOf", kw_obj([("type", kw_str("number"))])),
+        ("pattern", kw_obj([("type", kw_str("string"))])),
+        ("uniqueItems", kw_obj([("type", kw_str("boolean"))])),
+        ("required", strs.clone()),
+        ("dependentRequired", kw_obj([("type", kw_str("object")), ("additionalProperties", strs.clone())])),
+        ("$$comment", kw_obj([("type", kw_str("string"))])),
+        ("title", kw_obj([("type", kw_str("string"))])),
+        ("description", kw_obj([("type", kw_str("string"))])),
+        ("examples", kw_obj([("type", kw_str("array"))])),
+        ("deprecated", kw_obj([("type", kw_str("boolean"))])),
+        ("readOnly", kw_obj([("type", kw_str("boolean"))])),
+        ("writeOnly", kw_obj([("type", kw_str("boolean"))])),
+    ])
+    for k in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"] {
+        set_member(mut props, k, kw_obj([("type", kw_str("number"))]))
+    }
+    for k in ["minLength", "maxLength", "minItems", "maxItems", "minContains", "maxContains", "minProperties", "maxProperties"] {
+        set_member(mut props, k, whole)
+    }
+    for k in ["additionalProperties", "propertyNames", "items", "contains", "not", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties"] {
+        set_member(mut props, k, reference)
+    }
+    for k in ["prefixItems", "allOf", "anyOf", "oneOf"] {
+        set_member(mut props, k, list)
+    }
+    for k in ["properties", "patternProperties", "dependentSchemas"] {
+        set_member(mut props, k, table)
+    }
+    kw_obj([
+        ("description", kw_str("A JSON Schema, draft 2020-12, of the keywords a looprail schema may hold. A keyword that holds a schema holds one that follows these same rules, or `true` or `false`.")),
+        ("type", kw_strs(["object", "boolean"])),
+        ("properties", props),
+        ("additionalProperties", kw_bool(false)),
+    ])
+}

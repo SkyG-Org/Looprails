@@ -1,0 +1,221 @@
+namespace looprail.run.engine
+
+// A fake agent kind as demanding as run/kinds' agent: it leases its named
+// agent's session, streams live lines and output, spends, changes the state
+// and waits for the run's answer, asks a person and waits for the answer,
+// and takes a failed step over in a new session. The run's loop is a task
+// of its own, which takes the notes and answers each change.
+
+/// An Attention whose answer waits until the test lets it go, as a person
+/// takes their time, or until the asking unit is cancelled.
+layer Pending: Attention needs { Stage, std.tasks.Tasks } {
+    fn show(q: Question) -> str fails { AskError } {
+        let _ = Stage.begin("asked ${q.step}")
+        q.step.clone()
+    }
+    fn answer(id: str) -> Answer fails { AskError, std.tasks.Cancelled } {
+        Stage.wait_release("answer $id")?
+        Answer { action: "", text: "go on" }
+    }
+    fn refuse(_id: str, _bad: BadAnswer) {}
+    fn ended(id: str) { Stage.record("ended $id") }
+    fn show_wait(_e: WaitShow) {}
+}
+
+/// The agent kind: run and failover are the same turn, a failover in a new
+/// session.
+layer AgentKind: Kinds needs { Stage, Desk, Attention, Observer, Output, Sessions, SessionStore, std.tasks.Tasks } {
+    fn runs(kind: str) -> bool { kind == looprail.spec.KIND_AGENT }
+    fn fails_over(kind: str) -> bool { kind == looprail.spec.KIND_AGENT }
+    fn run(t: Task, u: Unit) -> StepResult { agent_turn(t, u, false) }
+    fn failover(t: Task, u: Unit, _failure: StepError) -> StepResult { agent_turn(t, u, true) }
+}
+
+/// The answer to q, .None when asking failed or the unit was cancelled.
+fn ask_agent(q: Question) -> Option<Answer> needs { Attention } {
+    try { .Some(ask(q) { _a => .None }?) } catch {
+        AskError.Nobody { .. } => .None,
+        AskError.Failed { .. } => .None,
+        std.tasks.Cancelled { .. } => .None,
+    }
+}
+
+/// One turn of the agent, as run/kinds' agent does it.
+fn agent_turn(t: Task, u: Unit, failover: bool) -> StepResult needs { Stage, Desk, Attention, Observer, Output, Sessions, SessionStore } {
+    let task = t.clone()
+    let .Some(l) = task.session else { return failed_with("no named agent") }
+    if failover { l.drop(u) }
+    let spec = SessionSpec { cwd: "/w" }
+    let id = l.session(u, task, spec) ?? Desk.open_session(true, .None)
+    l.keep(u, spec, id)
+    task.live_model(u, "fake opus")
+    task.thought(u, "thinking")
+    task.output(u, std.bytes.of_str("line one\nline t").view_of())
+    task.output(u, std.bytes.of_str("wo\n").view_of())
+    task.spent(u, Spend { context: 10 })
+    let ops: Vec<StateOp> = [set_op("seen", .Str(u.step.name.clone()))]
+    let applied = task.ask_state(u, ops, .None)
+    if applied.err is .Some(e) { return failed_with(e) }
+    task.waiting(u, "asking a person")
+    let q = Question { step: u.step.name.clone(), ask: "Go on?", source: SOURCE_AGENT }
+    let answered = ask_agent(q)
+    task.waiting(u, "")
+    let .Some(a) = answered else { return failed_with("context canceled") }
+    Stage.record("${u.step.name} said ${a.text} in session $id")
+    let outputs = Map.new<str, looprail.spec.schema.Value>()
+    outputs.insert("said", .Str(a.text.clone()))
+    StepResult { outputs: .Some(outputs) }
+}
+
+/// The run's loop: it takes each note, keeps its node and name, and
+/// answers each change to the state, until it took want notes or the inbox
+/// ended, when it takes once more.
+fn serve_notes(inbox: std.sync.Mutex<Inbox>, names: std.sync.Mutex<Vec<str>>, want: u64) needs { std.tasks.Tasks } {
+    loop {
+        let seen = inbox_generation(inbox)
+        let ended = inbox_ended(inbox)
+        for p in take_notes(inbox) {
+            let name = note_name(p.note)
+            names.with { mut v => v.push("${p.node} $name") }
+            if p.note is .State { id, .. } { answer_state(inbox, id, Applied { n: 1 }) }
+        }
+        let took = names.with { v => v.len() }
+        if ended || took >= want { return }
+        if (try wait_inbox(inbox, seen)).is_err() { return }
+    }
+}
+
+/// Takes step a over after its failure, in a lease of its own, as run.go's
+/// failover does, and answers what it ended with.
+fn take_a_over(f: looprail.spec.File, log: std.sync.Mutex<looprail.run.logs.Log>, inbox: std.sync.Mutex<Inbox>, slots: std.sync.Mutex<Slots>,
+    signals: std.sync.Mutex<Signals>, pool: std.sync.Mutex<Pool>) -> str needs { Kinds, Output, std.os.Libc, std.sys.Fs, std.tasks.Tasks } {
+    match move lease_or_none(pool, slots, f, f.steps[0]) {
+        .Some(ul) => {
+            let t = Task { node: 0, r#loop: 1, dir: "/runs/a/failover", session: ul.lease() }
+            let u = Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+            let res = fail_over(t, u, step_error("gave up"))
+            release_unit_lease(pool, slots, move ul)
+            outcome_line("a", res)
+        },
+        .None => "a: cancelled waiting",
+    }
+}
+
+/// The notes of node n, in the order the loop took them.
+fn notes_of(names: [str], n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in names {
+        if s.starts_with("$n ") { out.push(s[2..s.len()].clone()) }
+    }
+    out
+}
+
+/// The live lines of step, in order.
+fn lives_of(step: str) -> Vec<str> needs { Stage } {
+    let out: Vec<str> = []
+    for s in Stage.lives() {
+        if s.starts_with("$step ") { out.push(s.clone()) }
+    }
+    out
+}
+
+test "an agent kind leases, streams, changes the state, asks, is cancelled mid-wait and fails over" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Heard, Captured, FakeSessions, FakeStore, Pending, AgentKind, FakeScripts } {
+        let f = load_engine_file("${named_coder("step")}${coder_step("a", "")}${coder_step("b", "")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let names = std.sync.Mutex.new(Vec.new<str>())
+        let over = scope {
+            // Three turns of five notes each; the run's end would drop a note
+            // the loop has not taken.
+            let served = fork { serve_notes(inbox, names, 15) }
+            scope {
+                let a = fork { run_unit(f, 0, log, inbox, slots, signals, pool) }
+                assert await_started("asked a")
+                Stage.release("answer a")
+                a.join_ok()
+            }
+            // b is cancelled while it waits for its answer, in a scope of its
+            // own, as run.go gives each node a context.
+            scope {
+                let b = fork { run_unit(f, 1, log, inbox, slots, signals, pool) }
+                assert await_started("asked b")
+                b.cancel()
+            }
+            Stage.release("answer a")
+            let line = take_a_over(f, log, inbox, slots, signals, pool)
+            served.join_ok()
+            end_inbox(inbox)
+            line
+        }
+        assert over == "a: passed"
+        let want: Vec<str> = ["ended a", "a said go on in session 1", "a: passed", "ended b", "b: context canceled", "ended a", "a said go on in session 3"]
+        assert Stage.records() == want
+        // Each unit's notes reached the loop in the order it left them, the
+        // change to the state answered in between, b's waiting cleared as its
+        // cancel ended its question.
+        let all = std.sync.Mutex.into_inner(move names)
+        let turn: Vec<str> = ["model fake opus", "spent", "state", "waiting asking a person", "waiting "]
+        let twice: Vec<str> = []
+        for s in turn { twice.push(s.clone()) }
+        for s in turn { twice.push(s.clone()) }
+        assert notes_of(all, 0) == twice && notes_of(all, 1) == turn
+        let lives: Vec<str> = ["b false thought thinking", "b false log line one", "b false log line two"]
+        assert lives_of("b") == lives
+        // b's cancel gave its key back; a's failover ended its session and
+        // kept a new one, and b's stays for its key.
+        assert !key_held(pool, session_key("step", "coder", [], "a", .None)) && !key_held(pool, session_key("step", "coder", [], "b", .None))
+        assert Desk.opened() == 3 && Desk.session_closed(1) && !Desk.session_closed(2) && pool_live(pool) == 2
+        assert close_pool(pool).is_none()
+        assert Desk.session_closed(2) && Desk.session_closed(3) && pool_live(pool) == 0
+        assert written_text().contains("line one\nline two\n")
+    }
+}
+
+test "the end of the run answers a change the loop took and never answered" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let f = provide { FakeScripts } { fan_file()? }
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let out = std.sync.Mutex.new(Vec.new<Applied>())
+        scope {
+            let t = fork { ask_change(Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }, out) }
+            // The loop takes the change, then ends with it unanswered.
+            let took = take_state(inbox)
+            assert took.is_some()
+            end_inbox(inbox)
+            t.join_ok()
+            // A late answer keeps the end's.
+            if took is .Some(id) { answer_state(inbox, id, Applied { n: 1 }) }
+        }
+        let got = std.sync.Mutex.into_inner(move out)
+        assert got.len() == 1 && got[0].n == 0 && got[0].err == .Some("context canceled")
+    }
+}
+
+/// Waits for a change to the state and takes it unanswered: its id.
+fn take_state(inbox: std.sync.Mutex<Inbox>) -> Option<u64> needs { std.tasks.Tasks } {
+    loop {
+        let seen = inbox_generation(inbox)
+        for p in take_notes(inbox) {
+            if p.note is .State { id, .. } { return .Some(id) }
+        }
+        if (try wait_inbox(inbox, seen)).is_err() { return .None }
+    }
+}

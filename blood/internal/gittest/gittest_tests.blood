@@ -1,0 +1,198 @@
+namespace looprail.gittest
+
+// Go's gittest has no test of its own: its callers' tests rely on it. These
+// hold what they rely on, with git as they run it: a repository with
+// commits and branches, pushed to a remote, made under a hook's variables
+// that name another repository, which is left as it was.
+
+/// The flags Go's callers give every git they run: a user, no signing and
+/// no hooks.
+priv fn git_flags() -> Vec<str> {
+    ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+}
+
+/// What git said, its stdout trimmed when it passed, or why it failed.
+priv struct Said {
+    ok: bool,
+    out: str,
+}
+
+/// Runs git with args in dir, under env, isolated when isolate_it says so.
+priv fn git(dir: str, env: [str], isolate_it: bool, args: [str]) -> Said needs { std.sys.Host } {
+    let cmd = std.sys.command("git")
+    for f in git_flags() {
+        std.sys.arg(mut cmd, f)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(env.to_vec())
+    if isolate_it {
+        isolate(mut cmd)
+    }
+    let ran = try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        child.close_stdin()
+        child.close()?
+    } catch {
+        std.sys.IoError { kind, .. } => return Said { ok: false, out: "git ${std.text.join(args.to_vec(), " ")}: ${kind.message()}" },
+    }
+    let ok = ran.status is .Code { code: 0 }
+    let out = if ok { ran.stdout.trim() } else { "git ${std.text.join(args.to_vec(), " ")}: ${ran.stdout}${ran.stderr}" }
+    Said { ok, out }
+}
+
+test "isolated leaves out each variable through which git finds a repository" {
+    let env: Vec<str> = ["HOME=/h", "GIT_AUTHOR_NAME=a", "PATH=/bin"]
+    for name in locating() {
+        env.push("$name=/outer")
+    }
+    env.push("GIT_DIRX=kept")
+    env.push("git_dir=kept")
+    env.push("NOEQUALS")
+    env.push("GIT_DIR")
+    env.push("GIT_CONFIG_GLOBAL=/dev/null")
+    assert locating().len() == 13
+    assert isolated(env) == ["HOME=/h", "GIT_AUTHOR_NAME=a", "PATH=/bin", "GIT_DIRX=kept", "git_dir=kept", "NOEQUALS", "GIT_CONFIG_GLOBAL=/dev/null"]
+    assert isolated([]) == []
+    for name in locating() {
+        assert is_locating(name)
+    }
+    assert !is_locating("GIT_AUTHOR_NAME")
+    assert !is_locating("git_dir")
+}
+
+test "isolate filters a command's own environment, or this process's" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("git")
+        cmd.env = .Some(["A=1", "GIT_DIR=/outer", "GIT_INDEX_FILE=/outer/index", "B=2"])
+        isolate(mut cmd)
+        assert cmd.env == .Some(["A=1", "B=2"])
+        let inherit = std.sys.command("git")
+        isolate(mut inherit)
+        let mine = env()
+        assert inherit.env == .Some(mine.clone())
+        let all = std.sys.Env.vars()
+        let kept: u64 = 0
+        for (k, _v) in all {
+            if !is_locating(k) {
+                kept += 1
+            }
+        }
+        assert mine.len() == kept
+        for e in mine {
+            let name = e[..(e.find("=") ?? e.len())].clone()
+            assert !is_locating(name)
+        }
+    }
+}
+
+test "git isolated under a hook's variables builds its own repository with commits, branches and a remote" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let outer = std.path.join(root, "outer")
+        let inner = std.path.join(root, "inner")
+        let remote = std.path.join(root, "remote.git")
+        std.sys.Fs.make_dir_all(outer)?
+        std.sys.Fs.make_dir_all(inner)?
+        let clean = env()
+        // The outer repository, as the one a hook runs in.
+        assert git(outer, clean, false, ["init", "-q", "-b", "main"]).ok
+        std.sys.write_text(std.path.join(outer, "outer.txt"), "outer\n")?
+        assert git(outer, clean, false, ["add", "outer.txt"]).ok
+        assert git(outer, clean, false, ["commit", "-q", "-m", "outer"]).ok
+        let outer_git = std.path.join(outer, ".git")
+        let outer_index = std.sys.Fs.read(std.path.join(outer_git, "index"))?
+        let outer_head = git(outer, clean, false, ["rev-parse", "HEAD"]).out
+        let outer_refs = git(outer, clean, false, ["for-each-ref", "--format=%(refname)"]).out
+
+        // What a pre-commit hook exports.
+        let hook = clean.clone()
+        hook.push("GIT_DIR=$outer_git")
+        hook.push("GIT_INDEX_FILE=${std.path.join(outer_git, "index")}")
+        hook.push("GIT_WORK_TREE=$outer")
+        hook.push("GIT_OBJECT_DIRECTORY=${std.path.join(outer_git, "objects")}")
+        hook.push("GIT_PREFIX=sub/")
+        // Not isolated, git in the inner folder finds the outer repository.
+        let found = git(inner, hook, false, ["rev-parse", "--absolute-git-dir"])
+        assert found.ok
+        assert found.out == outer_git
+
+        assert git(inner, hook, true, ["init", "-q", "-b", "main"]).ok
+        assert git(inner, hook, true, ["config", "maintenance.auto", "false"]).ok
+        assert git(inner, hook, true, ["config", "gc.auto", "0"]).ok
+        std.sys.write_text(std.path.join(inner, "a.txt"), "one\n")?
+        assert git(inner, hook, true, ["add", "a.txt"]).ok
+        assert git(inner, hook, true, ["commit", "-q", "-m", "first"]).ok
+        assert git(inner, hook, true, ["checkout", "-q", "-b", "feature"]).ok
+        std.sys.write_text(std.path.join(inner, "a.txt"), "two\n")?
+        assert git(inner, hook, true, ["commit", "-q", "-a", "-m", "second"]).ok
+        assert git(root, hook, true, ["init", "-q", "--bare", "remote.git"]).ok
+        assert git(inner, hook, true, ["remote", "add", "origin", remote.clone()]).ok
+        assert git(inner, hook, true, ["push", "-q", "origin", "main", "feature"]).ok
+
+        let dir = git(inner, hook, true, ["rev-parse", "--absolute-git-dir"])
+        assert dir.ok
+        assert dir.out == std.path.join(inner, ".git")
+        assert git(inner, hook, true, ["rev-list", "--count", "main"]).out == "1"
+        assert git(inner, hook, true, ["rev-list", "--count", "feature"]).out == "2"
+        assert git(inner, hook, true, ["branch", "--show-current"]).out == "feature"
+        assert git(inner, hook, true, ["log", "--format=%s", "main..feature"]).out == "second"
+        let heads = git(remote, hook, true, ["for-each-ref", "--format=%(refname)"])
+        assert heads.ok
+        assert heads.out == "refs/heads/feature\nrefs/heads/main"
+        assert git(inner, hook, true, ["rev-parse", "feature"]).out == git(remote, hook, true, ["rev-parse", "feature"]).out
+        assert git(inner, hook, true, ["status", "--porcelain"]).out == ""
+
+        // The outer repository is as it was.
+        assert std.sys.Fs.read(std.path.join(outer_git, "index"))? == outer_index
+        assert git(outer, clean, false, ["rev-parse", "HEAD"]).out == outer_head
+        assert git(outer, clean, false, ["for-each-ref", "--format=%(refname)"]).out == outer_refs
+        assert git(outer, clean, false, ["status", "--porcelain"]).out == ""
+        assert !(std.sys.Fs.exists(std.path.join(outer, "a.txt")) ?? true)
+    }
+}
+
+/// The folder of this package's sources: blood/internal/gittest from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+/// A test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/gittest/gittest.blood") ?? false { "internal/gittest" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or
+/// "". A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.gittest.") && !rest.starts_with("looprail.gittest ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" && entry.name != ".blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

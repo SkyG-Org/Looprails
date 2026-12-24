@@ -1,0 +1,623 @@
+namespace looprail.systemone
+
+// What Go 1.27's json.Unmarshal does with the bytes it reads, with its error
+// texts. Go 1.27 builds encoding/json on encoding/json/v2. It checks the whole
+// text first, as its checkValid does, then fills the value, keeping the
+// first value of the wrong kind, in the order written, as its error. Each
+// byte that starts no character becomes U+FFFD in a string. Containers nest on
+// stacks of this package's own, since Go reads a value nested 10000 deep.
+
+/// A malformed request or answer before the client adds its context.
+pub struct Invalid {
+    /// The decoder's explanation.
+    pub message: str
+}
+
+/// Sorted keys, as Go writes a map into JSON.
+pub fn names<T>(m: Map<str, T>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for k in m.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    keys
+}
+
+/// Quotes a JSON string, including Go's HTML and line separator escapes.
+pub fn string_json(s: str) -> str {
+    std.json.encode(s).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}
+
+/// The last value of the struct field key, null too, as Go fills a pointer,
+/// an interface or a slice. Map keys are not struct fields.
+pub fn field(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
+    let found: Option<std.json.DocNode> = .None
+    if !n.is_object() { return found }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if looprail.gostd.equal_fold_ascii(f.key_str(), key) { found = .Some(f.value) }
+    }
+    found
+}
+
+/// The last value of the struct field key that is not null, as Go fills a
+/// string, a number or a struct: null leaves them as they were.
+pub fn set_field(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
+    let found: Option<std.json.DocNode> = .None
+    if !n.is_object() { return found }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if looprail.gostd.equal_fold_ascii(f.key_str(), key) && !f.value.is_null() { found = .Some(f.value) }
+    }
+    found
+}
+
+/// The string field key of a value Go has checked, empty when absent.
+pub fn text_field(n: std.json.DocNode, key: str) -> str {
+    if set_field(n, key) is .Some(v) { return v.as_str() ?? "" }
+    ""
+}
+
+/// The number field key of a checked value, None when absent or null, as
+/// Go fills a *float64.
+fn pointer_number(n: std.json.DocNode, key: str) -> Option<f64> {
+    if field(n, key) is .Some(v) { return v.as_f64() }
+    .None
+}
+
+/// The objects of the map field key since its last null, merged in order
+/// as Go fills a map: None when absent or null.
+fn merged_numbers(n: std.json.DocNode, key: str) -> Option<Map<str, f64>> {
+    let out: Option<Map<str, f64>> = .None
+    if !n.is_object() { return out }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), key) { continue }
+        let v = f.value
+        if v.is_null() {
+            out = .None
+            continue
+        }
+        let m = out ?? Map.new<str, f64>()
+        let members = v.fields()
+        while members.next(v) is .Some(g) { m.insert(g.key_str(), g.value.as_f64() ?? 0.0) }
+        out = .Some(m)
+    }
+    out
+}
+
+/// As merged_numbers for a map of any value, each kept as the JSON Go
+/// writes of what it decoded.
+fn merged_values(n: std.json.DocNode, key: str) -> Option<Map<str, str>> {
+    let out: Option<Map<str, str>> = .None
+    if !n.is_object() { return out }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), key) { continue }
+        let v = f.value
+        if v.is_null() {
+            out = .None
+            continue
+        }
+        let m = out ?? Map.new<str, str>()
+        let members = v.fields()
+        while members.next(v) is .Some(g) { m.insert(g.key_str(), canonical(g.value)) }
+        out = .Some(m)
+    }
+    out
+}
+
+/// As merged_numbers for a map of raw JSON, each value kept as its text.
+fn merged_raw(n: std.json.DocNode, key: str) -> Option<Map<str, str>> {
+    let out: Option<Map<str, str>> = .None
+    if !n.is_object() { return out }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if !looprail.gostd.equal_fold_ascii(f.key_str(), key) { continue }
+        let v = f.value
+        if v.is_null() {
+            out = .None
+            continue
+        }
+        let m = out ?? Map.new<str, str>()
+        let members = v.fields()
+        while members.next(v) is .Some(g) { m.insert(g.key_str(), std.text.from_utf8_lossy(g.value.raw_bytes())) }
+        out = .Some(m)
+    }
+    out
+}
+
+
+/// raw as Go reads it, once Go's syntax check passes: each byte that
+/// starts no character becomes U+FFFD.
+pub fn checked(raw: [u8]) -> str fails { Invalid } {
+    check_valid(raw)?
+    looprail.gostd.go_text(raw)
+}
+
+/// Reads JSON as Go does: its syntax errors and a nesting limit of 10000.
+/// Nothing recurses.
+pub fn document(text: str) -> std.json.Doc fails { Invalid } {
+    check_valid(std.bytes.of_str(text))?
+    try { std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: 10_000 })? } catch {
+        std.json.Bad { .. } => fail Invalid { message: END },
+    }
+}
+
+/// What Go's error says when the text ends inside a value.
+priv const END: str = "unexpected end of JSON input"
+
+/// How deep containers nest before Go's decoder refuses them.
+priv const MAX_DEPTH: u64 = 10000
+
+/// Go's error for the character at b[at], where it was not expected.
+priv fn bad_char(b: [u8], at: u64, where: str) -> Invalid {
+    Invalid { message: "invalid character ${looprail.gostd.quote_first_rune(b[at..])} $where" }
+}
+
+/// Go's error for the escape sequence what.
+priv fn bad_escape(what: [u8]) -> Invalid {
+    let escape = false
+    let at: u64 = 0
+    while at < what.len() {
+        let r = looprail.gostd.decode_rune(what, at)
+        if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { escape = true }
+        at += r.len
+    }
+    let shown = if escape { looprail.gostd.quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
+    Invalid { message: "invalid escape sequence $shown in string" }
+}
+
+priv fn is_hex(c: u8) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+/// Whether b could be the start of a \uXXXX escape cut short, as Go's
+/// hasEscapedUTF16Prefix has it for a first half.
+priv fn escape_prefix(b: [u8]) -> bool {
+    for i in 0..b.len() {
+        if i == 0 && b[i] != '\\' { return false }
+        if i == 1 && b[i] != 'u' { return false }
+        if i >= 2 && i < 6 && !is_hex(b[i]) { return false }
+    }
+    true
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The end of the string at b[at], a ", as Go's ConsumeString finds it
+/// with invalid UTF-8 allowed.
+priv fn string_end(b: [u8], at: u64) -> u64 fails { Invalid } {
+    let n = at + 1
+    loop {
+        while n < b.len() && b[n] < 128 && b[n] >= ' ' && b[n] != '\\' && b[n] != '"' { n += 1 }
+        if n >= b.len() { fail Invalid { message: END } }
+        let c = b[n]
+        if c == '"' { return n + 1 }
+        if c == '\\' {
+            if b.len() < n + 2 { fail Invalid { message: END } }
+            let e = b[n + 1]
+            if e == '/' || e == '"' || e == '\\' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
+                n += 2
+            } else if e == 'u' {
+                if b.len() < n + 6 {
+                    if escape_prefix(b[n..]) { fail Invalid { message: END } }
+                    fail bad_escape(b[n..])
+                }
+                for i in 2..6 {
+                    if !is_hex(b[n + i]) { fail bad_escape(b[n..n + 6]) }
+                }
+                n += 6
+            } else {
+                fail bad_escape(b[n..n + 2])
+            }
+        } else if c < ' ' {
+            fail bad_char(b, n, "in string")
+        } else {
+            // A character of UTF-8, or a byte that starts none, which is let be.
+            n += looprail.gostd.decode_rune(b, n).len
+        }
+    }
+}
+
+/// The end of the number at b[at], as Go's ConsumeNumber finds it.
+priv fn number_end(b: [u8], at: u64) -> u64 fails { Invalid } {
+    let n = at
+    if b[n] == '-' { n += 1 }
+    if n >= b.len() { fail Invalid { message: END } }
+    if b[n] == '0' {
+        n += 1
+    } else if b[n] >= '1' && b[n] <= '9' {
+        while n < b.len() && is_digit(b[n]) { n += 1 }
+    } else {
+        fail bad_char(b, n, "in numeric literal")
+    }
+    if n < b.len() && b[n] == '.' {
+        n += 1
+        if n >= b.len() { fail Invalid { message: END } }
+        if !is_digit(b[n]) { fail bad_char(b, n, "in numeric literal") }
+        while n < b.len() && is_digit(b[n]) { n += 1 }
+    }
+    if n < b.len() && (b[n] == 'e' || b[n] == 'E') {
+        n += 1
+        if n < b.len() && (b[n] == '-' || b[n] == '+') { n += 1 }
+        if n >= b.len() { fail Invalid { message: END } }
+        if !is_digit(b[n]) { fail bad_char(b, n, "in numeric literal") }
+        while n < b.len() && is_digit(b[n]) { n += 1 }
+    }
+    n
+}
+
+/// The end of the literal lit at b[at], as Go's ConsumeLiteral finds it.
+priv fn literal_end(b: [u8], at: u64, lit: str) -> u64 fails { Invalid } {
+    for i in 0..lit.len() {
+        if at + i >= b.len() { fail Invalid { message: END } }
+        if b[at + i] != lit.byte(i) {
+            let want = std.bytes.of_str(lit[i..i + 1])
+            fail bad_char(b, at + i, "in literal $lit (expecting ${looprail.gostd.quote_first_rune(want)})")
+        }
+    }
+    at + lit.len()
+}
+
+/// The end of the object name at b[at], with the white space and the colon
+/// after it, at the value that follows.
+priv fn name_end(b: [u8], at: u64) -> u64 fails { Invalid } {
+    if b[at] != '"' { fail bad_char(b, at, "looking for beginning of object key string") }
+    let n = std.json.skip_ws(b, string_end(b, at)?)
+    if n >= b.len() { fail Invalid { message: END } }
+    if b[n] != ':' { fail bad_char(b, n, "after object key") }
+    let v = std.json.skip_ws(b, n + 1)
+    if v >= b.len() { fail Invalid { message: END } }
+    v
+}
+
+/// Checks b is one JSON value with white space around it, as Go's
+/// checkValid does, and fails with Go's syntax error.
+priv fn check_valid(b: [u8]) fails { Invalid } {
+    // The open containers, each { or [.
+    let open: Vec<u8> = []
+    let at = std.json.skip_ws(b, 0)
+    if at >= b.len() { fail Invalid { message: END } }
+    let value = true
+    loop {
+        if value {
+            // A value starts at b[at], after its white space.
+            let c = b[at]
+            if c == '{' || c == '[' {
+                if open.len() + 1 > MAX_DEPTH { fail Invalid { message: "exceeded max depth" } }
+                open.push(c)
+                at = std.json.skip_ws(b, at + 1)
+                if at >= b.len() { fail Invalid { message: END } }
+                let close: u8 = if c == '{' { '}' } else { ']' }
+                if b[at] == close {
+                    open.truncate(open.len() - 1)
+                    at += 1
+                    value = false
+                } else if c == '{' {
+                    at = name_end(b, at)?
+                }
+            } else {
+                at = if c == 'n' {
+                    literal_end(b, at, "null")?
+                } else if c == 't' {
+                    literal_end(b, at, "true")?
+                } else if c == 'f' {
+                    literal_end(b, at, "false")?
+                } else if c == '"' {
+                    string_end(b, at)?
+                } else if c == '-' || is_digit(c) {
+                    number_end(b, at)?
+                } else {
+                    fail bad_char(b, at, "looking for beginning of value")
+                }
+                value = false
+            }
+        } else {
+            at = std.json.skip_ws(b, at)
+            if open.is_empty() {
+                if at < b.len() { fail bad_char(b, at, "after top-level value") }
+                return
+            }
+            if at >= b.len() { fail Invalid { message: END } }
+            let in_object = open[open.len() - 1] == '{'
+            let close: u8 = if in_object { '}' } else { ']' }
+            if b[at] == ',' {
+                at = std.json.skip_ws(b, at + 1)
+                if at >= b.len() { fail Invalid { message: END } }
+                if in_object { at = name_end(b, at)? }
+                value = true
+            } else if b[at] == close {
+                open.truncate(open.len() - 1)
+                at += 1
+            } else if in_object {
+                fail bad_char(b, at, "after object key:value pair")
+            } else {
+                fail bad_char(b, at, "after array element")
+            }
+        }
+    }
+}
+
+// Child views of DocNode cannot outlive a loop iteration. Index the
+// validated tokens instead. next skips a whole subtree in constant time.
+@derive(Copy)
+struct Token {
+    kind: std.json.Token
+    start: u64
+    end: u64
+    next: u64
+}
+
+fn index_json(bytes: [u8]) -> Vec<Token> {
+    let tokens: Vec<Token> = []
+    let open: Vec<u64> = []
+    let at: u64 = 0
+    while at < bytes.len {
+        let start = at
+        let kind = std.json.lex(bytes, mut at)
+        match kind {
+            .Comma | .Colon => continue,
+            .End | .Other => break,
+            .Close | .CloseList => {
+                let parent = open.pop() ?? break
+                tokens[parent].next = tokens.len()
+                tokens[parent].end = at
+                continue
+            }
+            .Open | .OpenList => open.push(tokens.len()),
+            _ => (),
+        }
+        tokens.push(Token { kind, start, end: at, next: tokens.len() + 1 })
+    }
+    tokens
+}
+
+/// The kinds of Go value a type check knows. A pointer checks as what it
+/// points to: they differ only in what null does.
+@derive(Copy, Eq)
+pub enum Shape { Str, F64, Int, Any, Raw, Map, Slice, Struct }
+
+/// One Go type of a decode: its shape, its name as reflect writes it, the
+/// type of a map's or slice's elements, and a struct's fields with theirs,
+/// each an index into the same table.
+pub struct GoType {
+    /// The kind of value it takes.
+    pub shape: Shape
+    /// Its name in Go's errors.
+    pub text: str
+    /// A map's or a slice's element type.
+    pub elem: u64 = 0
+    /// A struct's JSON names.
+    pub fields: Vec<str> = []
+    /// The type of each of those.
+    pub kinds: Vec<u64> = []
+}
+
+/// A value to check, as the token that starts it, its type and its path.
+struct Visit {
+    token: u64
+    kind: u64
+    path: str
+}
+
+/// How a JSON pointer writes an object name: ~ as ~0 and / as ~1.
+priv fn pointer_token(name: str) -> str { name.replace("~", "~0").replace("/", "~1") }
+
+/// Go's UnmarshalTypeError text, with v2's paths: no "Go struct field" when
+/// the last name of the path is all digits, likely an index.
+fn mistyped(value: str, root: str, at: Visit, ty: str) -> Invalid {
+    let path = at.path.clone()
+    if path == "" { return Invalid { message: "json: cannot unmarshal $value into Go value of type $ty" } }
+    let last: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '.' { last = i + 1 }
+    }
+    let digits = path.len() > last
+    for i in last..path.len() {
+        if !is_digit(path.byte(i)) { digits = false }
+    }
+    let into = if digits { "" } else { "Go struct field " }
+    Invalid { message: "json: cannot unmarshal $value into $into$root$path of type $ty" }
+}
+
+/// What Go's type error calls the JSON value of a token.
+priv fn kind_word(t: std.json.Token) -> str {
+    match t { .Str => "string", .True | .False => "bool", .OpenList => "array", .Open => "object", _ => "number" }
+}
+
+/// Whether the number lit fits a Go int: digits alone, in range.
+priv fn is_int(lit: str) -> bool {
+    for i in 0..lit.len() {
+        let b = lit.byte(i)
+        if !(is_digit(b) || (i == 0 && b == '-')) { return false }
+    }
+    let n: Option<i64> = try std.num.parse_i64(lit)
+    n.is_some()
+}
+
+/// Checks the text of a value Go's syntax check passed against types,
+/// whose first entry is its type, at path from the root, named root as a
+/// struct, and fails with the first value of the wrong kind in the order
+/// written.
+pub fn check_types(text: [u8], types: Vec<GoType>, root: str, path: str) fails { Invalid } {
+    let tokens = index_json(text)
+    if tokens.is_empty() { return }
+    let pending: Vec<Visit> = [Visit { token: 0, kind: 0, path: path.clone() }]
+    while (try pending.pop()) is .Ok(visit) {
+        let t = tokens[visit.token]
+        let ty = types[visit.kind]
+        if t.kind is .Null || ty.shape == Shape.Raw { continue }
+        let ok = match ty.shape {
+            .Str => t.kind is .Str,
+            .F64 => t.kind is .Number,
+            .Int => t.kind is .Number,
+            .Map => t.kind is .Open,
+            .Struct => t.kind is .Open,
+            .Slice => t.kind is .OpenList,
+            _ => true,
+        }
+        if !ok { fail mistyped(kind_word(t.kind), root, visit, ty.text) }
+        if t.kind is .Number {
+            let lit = std.text.from_utf8_lossy(text[t.start..t.end])
+            let float: Option<f64> = try std.json.decode_bytes<f64>(text[t.start..t.end])
+            if ty.shape == Shape.Int && !is_int(lit) { fail mistyped("number $lit", root, visit, ty.text) }
+            if ty.shape != Shape.Int && float.is_none() { fail mistyped("number $lit", root, visit, "float64") }
+            continue
+        }
+        // The children, last first, so that the first is checked first.
+        let kids: Vec<Visit> = []
+        if t.kind is .OpenList {
+            let elem = if ty.shape == Shape.Any { visit.kind } else { ty.elem }
+            let j = visit.token + 1
+            let i: u64 = 0
+            while j < t.next {
+                kids.push(Visit { token: j, kind: elem, path: "${visit.path}.$i" })
+                j = tokens[j].next
+                i += 1
+            }
+        } else if t.kind is .Open {
+            let j = visit.token + 1
+            while j + 1 < t.next {
+                let key = tokens[j]
+                let name: str = std.json.decode_bytes<str>(text[key.start..key.end]) ?? ""
+                let child = "${visit.path}.${pointer_token(name)}"
+                if ty.shape == Shape.Struct {
+                    for k in 0..ty.fields.len() {
+                        if looprail.gostd.equal_fold_ascii(name, ty.fields[k]) {
+                            kids.push(Visit { token: j + 1, kind: ty.kinds[k], path: child.clone() })
+                            break
+                        }
+                    }
+                } else {
+                    let elem = if ty.shape == Shape.Any { visit.kind } else { ty.elem }
+                    kids.push(Visit { token: j + 1, kind: elem, path: child })
+                }
+                j = tokens[j + 1].next
+            }
+        }
+        while (try kids.pop()) is .Ok(kid) { pending.push(kid) }
+    }
+}
+
+/// A type of no children.
+pub fn go_type(shape: Shape, text: str) -> GoType { GoType { shape, text: text.clone() } }
+
+/// A map or slice of the type at elem.
+pub fn go_list(shape: Shape, text: str, elem: u64) -> GoType { GoType { shape, text: text.clone(), elem } }
+
+/// A struct of the named fields with the types at kinds.
+pub fn go_struct(text: str, fields: [str], kinds: [u64]) -> GoType {
+    let t = GoType { shape: .Struct, text: text.clone() }
+    for f in fields { t.fields.push(f.clone()) }
+    for k in kinds { t.kinds.push(k) }
+    t
+}
+
+/// Parses text and checks it against types, as json.Unmarshal into the
+/// first, whose name, when it has one, is root.
+pub fn decode_checked(text: str, types: Vec<GoType>, root: str) -> std.json.Doc fails { Invalid } {
+    let doc = document(text)?
+    check_types(doc.root().raw_bytes(), types, root, "")?
+    doc
+}
+
+enum Write { Node { index: u64 }, Literal { text: str } }
+
+/// How render writes a value: as Go's json.Marshal writes what it decoded
+/// into an interface, the same with numbers as they are, as json.Number
+/// keeps them, as fmt.Sprint does, or as the client's detailText does.
+@derive(Copy, Eq)
+enum Style { Json, Number, Sprint, Detail }
+
+// Only Detail switches to another style. Sprint and Json walk every
+// descendant iteratively, even for validation locations containing objects.
+fn detail_object(v: std.json.DocNode) -> str {
+    if v.get("msg") is .Some(msg) && msg.as_str() is .Some(text) {
+        if v.get("loc") is .Some(loc) && loc.is_array() && loc.len() > 0 {
+            let parts: Vec<str> = []
+            let it = loc.elems()
+            while it.next(loc) is .Some(part) { parts.push(render(part, .Sprint)) }
+            return "${std.text.join(parts, ".")}: $text"
+        }
+        return text.clone()
+    }
+    if v.get("message") is .Some(msg) && msg.as_str() is .Some(text) && !text.is_empty() {
+        return text.clone()
+    }
+    render(v, .Json)
+}
+
+fn render(n: std.json.DocNode, style: Style) -> str {
+    let bytes = n.raw_bytes()
+    let tokens = index_json(bytes)
+    if tokens.is_empty() { return "" }
+    let pending: Vec<Write> = [.Node(0)]
+    let out = ""
+    while (try pending.pop()) is .Ok(item) {
+        let .Node(i) = item else {
+            if item is .Literal(text) { out.push(text) }
+            continue
+        }
+        let t = tokens[i]
+        let raw = bytes[t.start..t.end]
+        if t.kind is .OpenList {
+            if style != Style.Detail {
+                out.push("[")
+                pending.push(.Literal("]"))
+            }
+            let sep = match style { .Sprint => " ", .Detail => "; ", _ => "," }
+            let kids: Vec<u64> = []
+            let j = i + 1
+            while j < t.next {
+                kids.push(j)
+                j = tokens[j].next
+            }
+            while (try kids.pop()) is .Ok(kid) {
+                pending.push(.Node(kid))
+                if !kids.is_empty() { pending.push(.Literal(sep.clone())) }
+            }
+        } else if t.kind is .Open {
+            if style == Style.Detail {
+                if (try std.json.Doc.parse_bytes_with(raw, std.json.ParseOptions { max_depth: 10_000 })) is .Ok(doc) {
+                    out.push(detail_object(doc.root()))
+                }
+                continue
+            }
+            let sprint = style == Style.Sprint
+            out.push(if sprint { "map[" } else { "{" })
+            pending.push(.Literal(if sprint { "]" } else { "}" }))
+            let fields = Map.new<str, u64>()
+            let j = i + 1
+            while j + 1 < t.next {
+                let key = tokens[j]
+                fields.insert(std.json.decode_bytes<str>(bytes[key.start..key.end]) ?? "", j + 1)
+                j = tokens[j + 1].next
+            }
+            let keys = names(fields)
+            while (try keys.pop()) is .Ok(k) {
+                if fields.lookup(k) is .Some(kid) { pending.push(.Node(kid)) }
+                pending.push(.Literal(if sprint { "$k:" } else { "${string_json(k)}:" }))
+                if !keys.is_empty() { pending.push(.Literal(if sprint { " " } else { "," })) }
+            }
+        } else if t.kind is .Str {
+            let text: str = std.json.decode_bytes<str>(raw) ?? ""
+            out.push(if style == Style.Json || style == Style.Number { string_json(text) } else { text.clone() })
+        } else if t.kind is .Null {
+            out.push(match style { .Sprint => "<nil>", .Detail => "", _ => "null" })
+        } else if t.kind is .Number && style != Style.Number {
+            let f: f64 = std.json.decode_bytes<f64>(raw) ?? 0.0
+            out.push(if style == Style.Sprint { looprail.gostd.format_g(f) } else { looprail.gostd.format_json_float(f) })
+        } else {
+            out.push((std.text.from_utf8_slice(raw) ?? "").trim())
+        }
+    }
+    out
+}
+
+/// Compact JSON of a decoded interface value as Go's json.Marshal writes
+/// it: object keys sorted, the last of a repeated key, and numbers as
+/// float64s.
+pub fn canonical(n: std.json.DocNode) -> str { render(n, .Json) }
+
+/// As canonical with each number as it is written, as Go writes the
+/// json.Number of a decoder that uses numbers.
+pub fn canonical_numbers(n: std.json.DocNode) -> str { render(n, .Number) }

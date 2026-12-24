@@ -1,0 +1,150 @@
+namespace looprail.front.model
+
+/// The events of loop n of the looprail step review, which a gate sends the
+/// run back to, as the runner sends them: its one item's check runs over
+/// items items, then review passes and waits again.
+fn review_loop(n: i64, items: i64) -> Vec<str> {
+    let t = 10 * n
+    let out: Vec<str> = [
+        "{\"event\":\"step\",\"step\":\"review\",\"status\":\"running\",\"loops\":$n,\"started_at\":${at(t)}}",
+        "{\"event\":\"step\",\"step\":\"review[0]/check\",\"loop_path\":\"review@$n[0]/check\",\"status\":\"running\",\"loops\":1,\"started_at\":${at(t + 1)}}",
+    ]
+    for i in 0..items {
+        out.push("{\"event\":\"step\",\"step\":\"review[0]/check\",\"loop_path\":\"review@$n[0]/check\",\"item\":$i,\"status\":\"passed\",\"loops\":1}")
+    }
+    out.push("{\"event\":\"step\",\"step\":\"review[0]/check\",\"loop_path\":\"review@$n[0]/check\",\"status\":\"passed\",\"loops\":1,\"started_at\":${at(t + 1)},\"finished_at\":${at(t + 2)}}")
+    out.push("{\"event\":\"step\",\"step\":\"review\",\"status\":\"passed\",\"loops\":$n,\"started_at\":${at(t)},\"finished_at\":${at(t + 3)}}")
+    out.push("{\"event\":\"step\",\"step\":\"review\",\"status\":\"pending\",\"loops\":$n}")
+    out
+}
+
+/// The names of the steps.
+fn names(steps: Vec<Step>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in steps {
+        out.push(s.name.clone())
+    }
+    out
+}
+
+/// The rounds of s, as n:status, with :items when items says so.
+fn rounds_of(s: Step, items: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.rounds {
+        out.push(if items { "${r.n}:${r.status}:${r.items}" } else { "${r.n}:${r.status}" })
+    }
+    out
+}
+
+// A looprail step looped three times keeps its loops' steps apart: the
+// latest loop's under their names, each earlier one's under its loop path,
+// and a round per loop.
+test "a looprail step's loops keep their steps" {
+    let lines: Vec<str> = [design(), r#"{"event":"run","state":"running"}"#]
+    let counts: Vec<i64> = [3, 4, 2]
+    for n in 0..counts.len() {
+        lines.append_move(review_loop(n.to_i64() + 1, counts[n]))
+    }
+    let (m, _, ok) = replay(lines)
+    assert ok
+    assert names(m.executions("review/check")) == ["review[0]/check"]
+    assert names(m.earlier) == ["review@1[0]/check", "review@2[0]/check"]
+    let wants: Vec<u64> = [3, 4]
+    for i in 0..wants.len() {
+        let s = m.earlier[i]
+        assert s.earlier && s.path == "review/check" && s.kind == "agent-gate" && s.items.len() == wants[i] && s.status == PASSED
+    }
+    let s = step_of(m, "review[0]/check")
+    assert s.name != "" && s.items.len() == 2 && !s.again()
+    assert rounds_of(step_of(m, "review"), false) == ["1:passed", "2:passed", "3:passed"]
+}
+
+// Once a looprail step starts its next loop, its run's steps of the loop
+// before leave, so none shows that loop's state before it starts again.
+test "a new loop's steps wait until they start" {
+    let lines: Vec<str> = [design(), r#"{"event":"run","state":"running"}"#]
+    lines.append_move(review_loop(1, 1))
+    let first = lines.clone()
+    first.push("{\"event\":\"step\",\"step\":\"review\",\"status\":\"running\",\"loops\":2,\"started_at\":${at(20)}}")
+    let (m, c, ok) = replay(first)
+    assert ok && m.step("review[0]/check").is_none()
+    assert m.status("review/check") == ""
+    assert c.moved == [Move { from: "review[0]/check", to: "review@1[0]/check" }] && c.earlier.contains("review@1[0]/check")
+    let second = lines.clone()
+    second.push("{\"event\":\"step\",\"step\":\"review[0]/check\",\"loop_path\":\"review@2[0]/check\",\"status\":\"running\",\"loops\":1,\"started_at\":${at(21)}}")
+    let (m2, _, ok2) = replay(second)
+    let s = step_of(m2, "review[0]/check")
+    assert ok2 && s.name != "" && s.status == RUNNING && !s.again() && s.items.is_empty()
+}
+
+// A record replayed with each loop's runs, after the looprail step's own
+// latest state, puts the earlier loops' steps under their loop paths as
+// they come, and the rounds the looprail step's own events never told come
+// from them.
+test "a loop's steps replayed after the latest go to their loop" {
+    let lines: Vec<str> = [design(), r#"{"event":"run","state":"running"}"#,
+        "{\"event\":\"step\",\"step\":\"review\",\"status\":\"passed\",\"loops\":3,\"started_at\":${at(30)},\"finished_at\":${at(33)}}"]
+    let loops: Vec<i64> = [1, 2, 3]
+    for n in loops {
+        lines.push("{\"event\":\"step\",\"step\":\"review[0]/check\",\"loop_path\":\"review@$n[0]/check\",\"status\":\"passed\",\"loops\":1,\"started_at\":${at(10 * n + 1)},\"finished_at\":${at(10 * n + 2)}}")
+    }
+    let (m, _, ok) = replay(lines)
+    assert ok
+    assert names(m.earlier) == ["review@1[0]/check", "review@2[0]/check"]
+    assert step_of(m, "review[0]/check").loop_path == "review@3[0]/check"
+    assert rounds_of(step_of(m, "review"), true) == ["1:passed:1", "2:passed:1", "3:passed:0"]
+}
+
+// The events of an older runner carry no loop path: a looprail step's next
+// loop still moves the loop before's steps, under loop paths made from its
+// loops.
+test "a loop with no loop paths still moves" {
+    let (m, _, ok) = replay([design(), r#"{"event":"run","state":"running"}"#,
+        "{\"event\":\"step\",\"step\":\"review\",\"status\":\"running\",\"loops\":1,\"started_at\":${at(0)}}",
+        "{\"event\":\"step\",\"step\":\"review[0]/check\",\"status\":\"passed\",\"loops\":1,\"started_at\":${at(1)},\"finished_at\":${at(2)}}",
+        "{\"event\":\"step\",\"step\":\"review\",\"status\":\"running\",\"loops\":2,\"started_at\":${at(10)}}"])
+    assert ok && names(m.earlier) == ["review@1[0]/check"] && m.step("review[0]/check").is_none()
+}
+
+test "path_of leaves loops out" {
+    let cases: Vec<(str, str)> = [
+        ("review[0]/check", "review/check"), ("review@2[0]/check", "review/check"), ("wave@1[0]/w@3[0]/ci", "wave/w/ci"),
+        ("w@2/x", "w/x"), ("plain", "plain"),
+    ]
+    for (name, want) in cases {
+        assert path_of(name) == want
+    }
+}
+
+/// One case of behind.
+struct BehindCase {
+    step: str
+    loop_path: str
+    want: bool
+}
+
+// A record is behind when a looprail step above it, or the looprail step
+// whose own run it is of, has gone on to a later loop.
+test "a record is behind a later loop" {
+    let loops = Map.new<str, i64>()
+    loops.insert("wave", 1)
+    loops.insert("wave[0]/w", 3)
+    loops.insert("solo", 2)
+    let cases = [
+        BehindCase { step: "wave[0]/w[0]/ci", loop_path: "wave@1[0]/w@3[0]/ci", want: false },
+        BehindCase { step: "wave[0]/w[0]/ci", loop_path: "wave@1[0]/w@2[0]/ci", want: true },
+        BehindCase { step: "wave[0]/w[0]/ci", loop_path: "wave@1[0]/w@4[0]/ci", want: false },
+        BehindCase { step: "wave[0]/next", loop_path: "wave@1[0]/next", want: false },
+        BehindCase { step: "wave[0]", loop_path: "wave@1[0]", want: false },
+        BehindCase { step: "wave[0]/w[0]", loop_path: "wave@1[0]/w@2[0]", want: true },
+        BehindCase { step: "wave[0]/w[0]", loop_path: "wave@1[0]/w@3[0]", want: false },
+        BehindCase { step: "solo", loop_path: "solo@1", want: true },
+        BehindCase { step: "solo", loop_path: "solo@2", want: false },
+        BehindCase { step: "solo[1]", loop_path: "solo@1[1]", want: true },
+        BehindCase { step: "solo[1]", loop_path: "solo@2[1]", want: false },
+        BehindCase { step: "top", loop_path: "", want: false },
+    ]
+    for c in cases {
+        assert behind(loops, c.step, c.loop_path) == c.want
+    }
+}

@@ -1,0 +1,415 @@
+namespace looprail.run.engine
+
+// The fakes the engine's tests run units on: the spec's script check, a
+// desk that keeps what the fakes did, sessions, a session store, an
+// observer and an output that tell the desk, and the kinds of Go's fake
+// runners, each step's behaviour planned on the desk.
+
+/// The spec's check of a script step, which the files the tests load have
+/// none of.
+layer FakeScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        let _ = runtime
+        let _ = name
+        let _ = text
+        []
+    }
+}
+
+/// The file text loads from a folder of its own, which holds the brief
+/// b.md the agent steps name, or the errors it has.
+fn load_engine_file(text: str) -> looprail.spec.File needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { Error } {
+    let dir = try std.r#test.TempDir.with_prefix("engine")
+    let .Ok(d) = dir else { fail Error { text: "no temp folder" } }
+    defer std.r#test.TempDir.close(move d) ?? ()
+    let brief = d.join("b.md") ?? ""
+    let wrote = try std.sys.write_text(brief, "do it")
+    if wrote.is_err() { fail Error { text: "no brief" } }
+    let top = "[metadata]\nspec_version = \"${looprail.spec.VERSION}\"\nname = \"t\"\n"
+    let loaded = try looprail.spec.parse(std.bytes.of_str("$top$text"), looprail.spec.Source { dir: d.path() })
+    match loaded {
+        .Ok(f) => f,
+        .Err(e) => fail Error { text: e.text() },
+    }
+}
+
+/// A named agent coder of lifetime, as Go's named.
+fn named_coder(lifetime: str) -> str {
+    "\n[agents.coder]\nlifetime = \"$lifetime\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n"
+}
+
+/// An agent step of coder, as Go's coderStep.
+fn coder_step(name: str, body: str) -> str {
+    "\n[[step.$name]]\nkind = \"agent\"\ndescription = \"Runs it.\"\nagent = { name = \"coder\" }\nbrief = \"b.md\"\n$body\n"
+}
+
+/// A shell step, as Go's shell.
+fn shell_step(name: str, body: str) -> str {
+    "\n[[step.$name]]\nkind = \"shell\"\ndescription = \"Runs it.\"\nrun = [\"true\"]\n$body\n"
+}
+
+/// The index of the step name in f.
+fn step_at(f: looprail.spec.File, name: str) -> u64 {
+    for i in 0..f.steps.len() {
+        if f.steps[i].name == name { return i }
+    }
+    0
+}
+
+/// One fake session.
+struct FakeSession {
+    closed: bool = false
+    killed: bool = false
+    exited: bool = false
+    talks: bool = true
+    heard: Vec<str> = []
+    record: Option<SessionRecord> = .None
+}
+
+/// The sessions and saves of the fakes, which the desk keeps.
+struct DeskState {
+    sessions: Vec<FakeSession> = []
+    saves: Vec<Map<str, SessionRecord>> = []
+}
+
+/// The desk the fake sessions and store and the tests meet at: shareable,
+/// so a fake in a unit's task reaches it.
+shareable service Desk {
+    /// Opens a fake session, and answers its id.
+    fn open_session(talks: bool, record: Option<SessionRecord>) -> u64
+    /// How many sessions were opened.
+    fn opened() -> u64
+    /// Whether session id was closed, or killed.
+    fn session_closed(id: u64) -> bool
+    fn session_killed(id: u64) -> bool
+    /// The harness of session id exits.
+    fn exit_session(id: u64)
+    /// What Sessions asks of the fakes.
+    fn end_fake(id: u64, kill: bool)
+    fn fake_exited(id: u64) -> bool
+    fn fake_record(id: u64) -> Option<SessionRecord>
+    fn fake_talks(id: u64) -> bool
+    fn fake_talk(id: u64, text: str) -> str
+    /// What session id heard.
+    fn heard(id: u64) -> Vec<str>
+    /// Keeps a save of the store, and gives them all.
+    fn save(records: Map<str, SessionRecord>)
+    fn saves() -> Vec<Map<str, SessionRecord>>
+}
+
+/// The desk of a test.
+layer FakeDesk: Desk {
+    let st: std.sync.Mutex<DeskState> = std.sync.Mutex.new(DeskState {})
+    fn open_session(talks: bool, record: Option<SessionRecord>) -> u64 {
+        st.with { mut s =>
+            s.sessions.push(FakeSession { talks, record: record.clone() })
+            s.sessions.len()
+        }
+    }
+    fn opened() -> u64 { st.with { s => s.sessions.len() } }
+    fn session_closed(id: u64) -> bool { st.with { s => s.sessions[id - 1].closed } }
+    fn session_killed(id: u64) -> bool { st.with { s => s.sessions[id - 1].killed } }
+    fn exit_session(id: u64) { st.with { mut s => s.sessions[id - 1].exited = true } }
+    fn end_fake(id: u64, kill: bool) {
+        st.with { mut s => if kill { s.sessions[id - 1].killed = true } else { s.sessions[id - 1].closed = true } }
+    }
+    fn fake_exited(id: u64) -> bool { st.with { s => s.sessions[id - 1].exited } }
+    fn fake_record(id: u64) -> Option<SessionRecord> { st.with { s => s.sessions[id - 1].record.clone() } }
+    fn fake_talks(id: u64) -> bool { st.with { s => s.sessions[id - 1].talks } }
+    fn fake_talk(id: u64, text: str) -> str {
+        st.with { mut s =>
+            s.sessions[id - 1].heard.push(text.clone())
+            " reply ${s.sessions[id - 1].heard.len()} \n"
+        }
+    }
+    fn heard(id: u64) -> Vec<str> { st.with { s => s.sessions[id - 1].heard.clone() } }
+    fn save(records: Map<str, SessionRecord>) { st.with { mut s => s.saves.push(records.clone()) } }
+    fn saves() -> Vec<Map<str, SessionRecord>> { st.with { s => s.saves.clone() } }
+}
+
+/// What the fake kinds and the run did, which the stage keeps.
+linear struct StageState {
+    lives: Vec<str>
+    out_text: Vec<str>
+    records: Vec<str>
+    plans: Map<str, str>
+    calls: Map<str, i64>
+    started: Vec<str>
+    released: Map<str, i64>
+    ended: Vec<str>
+    busy: i64
+    most: i64
+    change: Bell
+}
+
+/// Frees the stage.
+fn close_stage(move m: std.sync.Mutex<StageState>) {
+    let StageState { change, .. } = std.sync.Mutex.into_inner(move m)
+    change.close()
+}
+
+/// The stage the fake kinds, the observer, the output and the tests meet
+/// at.
+shareable service Stage {
+    /// Keeps a live line, and gives them all.
+    fn note_live(line: str)
+    fn lives() -> Vec<str>
+    /// Keeps what the run wrote, and gives it.
+    fn note_out(text: str)
+    fn written() -> Vec<str>
+    /// Keeps what a unit ended with, as the run records it, and gives
+    /// them all, in order.
+    fn record(line: str)
+    fn records() -> Vec<str>
+    fn wait_records(n: u64) fails { std.tasks.Cancelled }
+    /// Plans what the fake kind does for step, and answers it.
+    fn plan(step: str, how: str)
+    fn how(step: str) -> Option<str>
+    /// A unit of step starts, and answers which call of it this is; it
+    /// finishes.
+    fn begin(step: str) -> i64
+    fn finish(step: str)
+    /// Whether a unit of step started, how many ran at once at most, and
+    /// the steps whose units ended, in order.
+    fn started(step: str) -> bool
+    fn most() -> i64
+    fn ended() -> Vec<str>
+    /// Lets one unit of step go, and has one wait for it.
+    fn release(step: str)
+    fn wait_release(step: str) fails { std.tasks.Cancelled }
+    /// Waits until a unit of step started, or until n units ended.
+    fn wait_started(step: str) fails { std.tasks.Cancelled }
+    fn wait_ended(n: u64) fails { std.tasks.Cancelled }
+}
+
+/// The stage of a test.
+layer FakeStage: Stage needs { std.tasks.Tasks } {
+    let st: std.sync.Mutex<StageState> = std.sync.Mutex.new(StageState {
+        lives: [], out_text: [], records: [], plans: Map.new(), calls: Map.new(), started: [], released: Map.new(),
+        ended: [], busy: 0, most: 0, change: Bell.new(),
+    })
+    defer close_stage(move st)
+    fn note_live(line: str) { st.with { mut s => s.lives.push(line.clone()) } }
+    fn lives() -> Vec<str> { st.with { s => s.lives.clone() } }
+    fn note_out(text: str) { st.with { mut s => s.out_text.push(text.clone()) } }
+    fn written() -> Vec<str> { st.with { s => s.out_text.clone() } }
+    fn record(line: str) {
+        st.with { mut s =>
+            s.records.push(line.clone())
+            s.change.ring()
+        }
+    }
+    fn records() -> Vec<str> { st.with { s => s.records.clone() } }
+    fn wait_records(n: u64) fails { std.tasks.Cancelled } {
+        loop {
+            let flag: Option<std.sync.Shared<std.sync.WaitFlag>> = st.with { s => if s.records.len() >= n { Option.None } else { Option.Some(s.change.share()) } }
+            let .Some(f) = flag else { return }
+            let _ = park(move f)
+            std.tasks.sleep(std.time.nanos(0))?
+        }
+    }
+    fn plan(step: str, how: str) { st.with { mut s => s.plans.insert(step.clone(), how.clone()) } }
+    fn how(step: str) -> Option<str> { st.with { s => s.plans.lookup(step) } }
+    fn begin(step: str) -> i64 {
+        st.with { mut s =>
+            let n = (s.calls.lookup(step) ?? 0) + 1
+            s.calls.insert(step.clone(), n)
+            s.started.push(step.clone())
+            s.busy += 1
+            if s.busy > s.most { s.most = s.busy }
+            s.change.ring()
+            n
+        }
+    }
+    fn finish(step: str) {
+        st.with { mut s =>
+            s.busy -= 1
+            s.ended.push(step.clone())
+            s.change.ring()
+        }
+    }
+    fn started(step: str) -> bool { st.with { s => s.started.contains(step) } }
+    fn most() -> i64 { st.with { s => s.most } }
+    fn ended() -> Vec<str> { st.with { s => s.ended.clone() } }
+    fn release(step: str) {
+        st.with { mut s =>
+            let n = s.released.lookup(step) ?? 0
+            s.released.insert(step.clone(), n + 1)
+            s.change.ring()
+        }
+    }
+    fn wait_release(step: str) fails { std.tasks.Cancelled } {
+        loop {
+            let flag = st.with { mut s => take_release(mut s, step) }
+            let .Some(f) = flag else { return }
+            let _ = park(move f)
+            std.tasks.sleep(std.time.nanos(0))?
+        }
+    }
+    fn wait_started(step: str) fails { std.tasks.Cancelled } {
+        loop {
+            let flag: Option<std.sync.Shared<std.sync.WaitFlag>> = st.with { s => if s.started.contains(step) { Option.None } else { Option.Some(s.change.share()) } }
+            let .Some(f) = flag else { return }
+            let _ = park(move f)
+            std.tasks.sleep(std.time.nanos(0))?
+        }
+    }
+    fn wait_ended(n: u64) fails { std.tasks.Cancelled } {
+        loop {
+            let flag: Option<std.sync.Shared<std.sync.WaitFlag>> = st.with { s => if s.ended.len() >= n { Option.None } else { Option.Some(s.change.share()) } }
+            let .Some(f) = flag else { return }
+            let _ = park(move f)
+            std.tasks.sleep(std.time.nanos(0))?
+        }
+    }
+}
+
+/// Waits until a unit of step started, and says whether it did.
+fn await_started(step: str) -> bool needs { Stage } {
+    (try Stage.wait_started(step)).is_ok()
+}
+
+/// Waits until n units ended, and says whether they did.
+fn await_ended(n: u64) -> bool needs { Stage } {
+    (try Stage.wait_ended(n)).is_ok()
+}
+
+/// Waits until n units recorded what they ended with.
+fn await_records(n: u64) -> bool needs { Stage } {
+    (try Stage.wait_records(n)).is_ok()
+}
+
+/// What the run wrote, whole.
+fn written_text() -> str needs { Stage } {
+    std.text.join(Stage.written(), "")
+}
+
+/// Takes a release of step, .None, or the flag to park on until the next
+/// change.
+fn take_release(mut s: StageState, step: str) -> Option<std.sync.Shared<std.sync.WaitFlag>> {
+    let n = s.released.lookup(step) ?? 0
+    if n > 0 {
+        s.released.insert(step.clone(), n - 1)
+        return .None
+    }
+    .Some(s.change.share())
+}
+
+/// The sessions of the fakes, kept at the desk.
+layer FakeSessions: Sessions needs { Desk } {
+    fn end(id: u64, kill: bool) fails { Error } { Desk.end_fake(id, kill) }
+    fn exited(id: u64) -> bool { Desk.fake_exited(id) }
+    fn record(id: u64) -> Option<SessionRecord> { Desk.fake_record(id) }
+    fn talks(id: u64) -> bool { Desk.fake_talks(id) }
+    fn talk(id: u64, t: Task, u: Unit, text: str) -> str fails { Error, std.tasks.Cancelled } {
+        let _ = t.r#loop
+        let _ = u.step.name
+        Desk.fake_talk(id, text)
+    }
+}
+
+/// A store that keeps each save at the desk.
+layer FakeStore: SessionStore needs { Desk } {
+    fn save(records: Map<str, SessionRecord>) fails { Error } { Desk.save(records) }
+}
+
+/// An observer that keeps each live line at the desk, as Go's liveHeard
+/// writes it: the step, whether it has an item, the kind and the text.
+layer Heard: Observer needs { Stage } {
+    fn changed(_ev: Event, _steps: Vec<StepState>) {}
+    fn hears_live() -> bool { true }
+    fn live(step: str, item: Option<i64>, kind: str, text: str) {
+        Stage.note_live("$step ${item.is_some()} $kind $text")
+    }
+}
+
+/// An output that keeps what the run writes at the desk.
+layer Captured: Output needs { Stage } {
+    fn write(data: [u8]) { Stage.note_out(std.text.from_utf8_lossy(data)) }
+}
+
+/// The kinds of Go's fakes: shell, shell-gate and agent steps run as the
+/// desk plans for their step, and an agent step can be taken over. A plan
+/// is pass, fail, command, hold (wait to be let go, or for the unit's
+/// cancel), never (wait for the unit's cancel alone), hooks (use every hook)
+/// or session (use the step's pooled session, as Go's sessionRunner).
+layer FakeKinds: Kinds needs { Stage, Desk, Observer, Output, Sessions, SessionStore, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+    fn runs(kind: str) -> bool {
+        kind == looprail.spec.KIND_SHELL || kind == looprail.spec.KIND_SHELL_GATE || kind == looprail.spec.KIND_AGENT
+    }
+    fn fails_over(kind: str) -> bool { kind == looprail.spec.KIND_AGENT }
+    fn run(t: Task, u: Unit) -> StepResult {
+        let name = u.step.name.clone()
+        let call = Stage.begin(name)
+        let how = Stage.how(name) ?? "pass"
+        let res = fake_unit(how, call, t, u)
+        Stage.finish(name)
+        res
+    }
+    fn failover(t: Task, u: Unit, failure: StepError) -> StepResult {
+        if Stage.how(u.step.name) == .Some("fill") { return fill_gocache(t) }
+        let outputs = Map.new<str, looprail.spec.schema.Value>()
+        outputs.insert("message", .Str("fixed after ${failure.text}"))
+        StepResult { outputs: .Some(outputs) }
+    }
+}
+
+/// What the fake kind does for a unit, as how plans it.
+fn fake_unit(how: str, call: i64, t: Task, u: Unit) -> StepResult needs { Stage, Desk, Observer, Output, Sessions, SessionStore, std.sys.Fs } {
+    let outputs = Map.new<str, looprail.spec.schema.Value>()
+    outputs.insert("call", .Int(call))
+    if how == "fail" { return failed_with("broken") }
+    if how == "command" {
+        return StepResult { err: .Some(CommandError { msg: "run[0] (sh ci.sh) exited 1", output: "FAIL TestLogin\nexit status 1\n" }.error()) }
+    }
+    if how == "timeout" {
+        return StepResult { err: .Some(step_error("the wait timed out")), timed_out: true }
+    }
+    if how == "session" || how == "session-hold" { use_session(t, u) }
+    if how == "hold" || how == "never" || how == "session-hold" {
+        let waited = try Stage.wait_release(if how == "never" { "nobody lets ${u.step.name} go" } else { u.step.name.clone() })
+        if waited.is_err() { return failed_with("context canceled") }
+    }
+    if how == "hooks" { use_hooks(t, u) }
+    if how == "fill" { return fill_gocache(t) }
+    StepResult { outputs: .Some(outputs) }
+}
+
+/// Fills the unit's GOCACHE folder past 1KB, as Go's fillingFailover.
+fn fill_gocache(t: Task) -> StepResult needs { std.sys.Fs } {
+    let dir = t.tmpdirs.env().lookup("GOCACHE") ?? ""
+    let big: str = ""
+    for _i in 0..2000u64 { big.push("x") }
+    let wrote = try std.sys.write_text(std.path.join(dir, "big"), big)
+    if wrote.is_err() { return failed_with("could not fill GOCACHE") }
+    let outputs = Map.new<str, looprail.spec.schema.Value>()
+    outputs.insert("message", .Str("fixed"))
+    StepResult { outputs: .Some(outputs) }
+}
+
+/// Uses every hook of the unit, in Go's TestLiveObserverHearsCommandsLogsAndThoughts order and more.
+fn use_hooks(t: Task, u: Unit) needs { Observer, Output } {
+    let task = t.clone()
+    task.command(u, "make")
+    task.output(u, std.bytes.of_str("comp").view_of())
+    task.output(u, std.bytes.of_str("iling\r\ndone\npart").view_of())
+    task.thought(u, "hm")
+    task.spent(u, Spend { context: 4000 })
+    task.changed(u, Change { read: ["/w/a.go"] })
+    task.waiting(u, "1 background task: sleep 60")
+    task.live_model(u, "claude-agent-acp opus")
+    task.command_done(u, 0, "{}")
+    task.commands_reset(u)
+    task.waiting(u, "")
+}
+
+/// Uses the step's pooled session, starting one when there is none, as
+/// Go's sessionRunner.
+fn use_session(t: Task, u: Unit) needs { Desk, Sessions, SessionStore, Output } {
+    let .Some(l) = t.session else { return }
+    let spec = SessionSpec { cwd: t.cwd.clone(), env: u.step.env.clone() ?? Map.new() }
+    if l.session(u, t, spec).is_none() {
+        let id = Desk.open_session(true, .Some(SessionRecord { agent: l.agent.clone(), id: "acp-${Desk.opened() + 1}", cwd: t.cwd.clone() }))
+        l.keep(u, spec, id)
+    }
+}

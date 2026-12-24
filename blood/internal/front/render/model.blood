@@ -1,0 +1,1168 @@
+namespace looprail.front.render
+
+// Go's model.go: what the page draws, built from the loaded looprail. Go
+// builds a graph of pointers, which its template walks; Blood keeps the
+// cards and the units of each looprail drawn in arenas of the Doc and
+// names them by index.
+
+/// The one file's overview. A folder's looprails are named by their files
+/// instead.
+pub const OVERVIEW_ID: str = "overview"
+
+/// A folder's list of looprails. The other ids are the page's own, which
+/// no looprail or step may take.
+pub const INDEX_ID: str = "index"
+
+/// The mode of the address that opens a view's Setup.
+pub const SETUP_MODE: str = "setup"
+/// The mode of the address that opens a view's State view.
+pub const STATE_MODE: str = "state"
+
+/// The kind of the node that holds a looprail's inputs, which is not a step.
+pub const INPUTS_KIND: str = "inputs"
+
+/// The symbol that marks a step that runs once per item.
+pub const FOR_EACH_ICON: str = "foreach"
+
+/// The live page's title until the run's design names its looprail.
+pub const LIVE_TITLE: str = "run"
+
+/// The sprite symbol of a step kind's icon, which the page draws beside the
+/// kind's name.
+pub fn icon_id(kind: str) -> str { "icon-$kind" }
+
+/// The page's own ids.
+fn page_ids() -> Vec<str> {
+    let ids: Vec<str> = [INDEX_ID, OVERVIEW_ID, "prev", "next", "counter", "picker", "arrow", "arrow-fail", "arrow-hot", icon_id(INPUTS_KIND), icon_id(FOR_EACH_ICON)]
+    for k in looprail.spec.kinds() {
+        ids.push(icon_id(k))
+    }
+    ids
+}
+
+/// The icon of a card or a pill of the class k-<kind>.
+fn icon_of_class(class: str) -> str {
+    let kind = if class.starts_with("k-") { class[2..].clone() } else { class.clone() }
+    icon_id(kind)
+}
+
+/// One file of a folder to render: the looprail, loaded with its looprail
+/// steps, or the errors that stopped it loading.
+pub struct Entry {
+    pub path: str = ""
+    pub file: Option<looprail.spec.File> = .None
+    pub errors: str = ""
+}
+
+/// What the page draws: its title, the folder or the views, and the
+/// arenas of the cards and units its views name.
+struct Doc {
+    version: str = ""
+    /// The newer release the live page links "update available" to.
+    update_url: str = ""
+    /// The Simple page the header's switch links to, when run --web serves
+    /// the live page beside it.
+    simple_url: str = ""
+    title: str = ""
+    folder: Option<FolderInfo> = .None
+    views: Vec<View> = []
+    /// Set on the page looprail run --web serves.
+    live: bool = false
+    /// Set when a view of a page looprail render wrote keeps state.
+    state: bool = false
+    cards: Vec<Card> = []
+    units: Vec<Unit> = []
+}
+
+/// The folder a page draws.
+struct FolderInfo {
+    path: str = ""
+    entries: Vec<FolderEntry> = []
+    loaded: u64 = 0
+}
+
+/// One file of a folder's page: its view, by index in the Doc's views, or
+/// the errors that stopped it loading.
+struct FolderEntry {
+    path: str = ""
+    view: Option<u64> = .None
+    errors: str = ""
+}
+
+/// One looprail the page draws.
+struct View {
+    id: str = ""
+    root: LooprailInfo = LooprailInfo {}
+    /// The unit of the looprail, whose flow and items the view draws.
+    unit: u64 = 0
+    kinds: Vec<KindCount> = []
+    total: u64 = 0
+    /// The cards in the order the outline lists them.
+    cards: Vec<u64> = []
+    first_id: str = ""
+    run_by: Vec<RunBy> = []
+    setup: SetupInfo = SetupInfo {}
+    /// The state part of the looprail's design event, None when neither it
+    /// nor a looprail it runs declares state.
+    state: Option<StateData> = .None
+}
+
+/// A looprail step of another view that runs this one.
+struct RunBy {
+    looprail: Link
+    block: Link
+}
+
+/// A looprail: its name, description and path, and its inputs, derived
+/// inputs and limits.
+struct LooprailInfo {
+    id: str = ""
+    name: str = ""
+    description: str = ""
+    path: str = ""
+    inputs: Vec<Input> = []
+    derived: Vec<Input> = []
+    limits: Vec<Pair> = []
+}
+
+/// An input of a looprail.
+struct Input {
+    /// Names the input on the whole page, as w1.tag, so a box can say which
+    /// inputs it reads.
+    key: str = ""
+    name: str = ""
+    /// The input's type in a line, and its default as value draws it:
+    /// markup.
+    type_html: str = ""
+    required: bool = false
+    description: str = ""
+    /// Says, for a looprail step's looprail, where the block takes the
+    /// input from.
+    source: str = ""
+    /// Links to the input it is taken from, when it is an input of the
+    /// looprail the block sits in.
+    source_id: str = ""
+}
+
+/// A name and a value.
+struct Pair {
+    name: str = ""
+    value: str = ""
+}
+
+/// How many steps of a kind a view has.
+struct KindCount {
+    kind: str = ""
+    class: str = ""
+    n: u64 = 0
+}
+
+/// An entry of the outline: a card, and the unit whose items a looprail
+/// step's looprail lists under it.
+@derive(Copy)
+struct Item {
+    card: u64 = 0
+    kids: Option<u64> = .None
+}
+
+/// A step's brief file and its text as written, its references shown, not
+/// resolved.
+struct Brief {
+    path: str = ""
+    text: str = ""
+}
+
+/// What a step reads: a reference, its type, what it says and the id it
+/// links to.
+struct Read {
+    reference: str = ""
+    type_html: str = ""
+    description: str = ""
+    id: str = ""
+}
+
+/// An output a step writes, and the steps that read it.
+struct Write {
+    name: str = ""
+    type_html: str = ""
+    description: str = ""
+    used_by: Vec<Link> = []
+}
+
+/// The looprail a looprail step runs.
+struct RunInfo {
+    looprail: LooprailInfo = LooprailInfo {}
+    first_id: str = ""
+    steps: u64 = 0
+    for_each: str = ""
+    /// The view of the looprail, when it is a file of the folder rendered.
+    view_id: str = ""
+}
+
+/// A step, or the inputs node, as the page draws it.
+struct Card {
+    id: str = ""
+    name: str = ""
+    kind: str = ""
+    class: str = ""
+    description: str = ""
+    crumbs: Vec<Link> = []
+    reads: Vec<Read> = []
+    env: Vec<str> = []
+    writes: Vec<Write> = []
+    flow: Vec<Row> = []
+    config: Vec<Row> = []
+    run: Option<RunInfo> = .None
+    /// What an inputs node shows: the inputs, derived inputs and limits of
+    /// its looprail.
+    params: Option<LooprailInfo> = .None
+    /// The expression a step runs once per item of, when it does.
+    for_each: str = ""
+    brief: Option<Brief> = .None
+    /// What the outline filter searches.
+    text: str = ""
+    /// The inputs the step reads, a derived one's static inputs and, in a
+    /// looprail step's looprail, the inputs of the looprails above that the
+    /// block passes on.
+    keys: Vec<str> = []
+    /// The step's name as the design event names it, as docs/stale, set
+    /// only in a view whose looprail keeps state.
+    state_path: str = ""
+    /// The file of the view's walk the step is in, and the step's index in
+    /// it; NO_FILE for the inputs node.
+    file: u64 = NO_FILE
+    step: u64 = 0
+    /// The step's path within the looprail shown, as docs/stale.
+    where_: str = ""
+}
+
+/// The file of a card that is no step.
+const NO_FILE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// The icon of card c.
+fn Card.icon(c: Card) -> str { icon_of_class(c.class) }
+
+/// A link to the card by the step's path within the looprail shown.
+fn Card.at(c: Card) -> Link { Link { id: c.id.clone(), name: c.where_.clone() } }
+
+/// A looprail drawn for one place it shows: its info, its flow, its
+/// outline, and its cards with those of the looprails it runs.
+struct Unit {
+    info: LooprailInfo = LooprailInfo {}
+    flow: Flow = Flow {}
+    items: Vec<Item> = []
+    cards: Vec<u64> = []
+}
+
+/// A file of a view's walk: the file without the looprails its steps run,
+/// the file that runs it, and the file of the walk each of its steps runs.
+struct FileNode {
+    file: looprail.spec.File
+    parent: u64
+    children: Vec<Option<u64>>
+}
+
+/// What builds the page's views: the ids it gave out, the views of the
+/// folder's files by absolute path, what a looprail step's path is relative
+/// to, the files of the view it builds, and the arenas the Doc keeps.
+struct Builder {
+    looprails: u64 = 0
+    ids: Set<str> = Set.new()
+    views: Map<str, str> = Map.new()
+    base: str = ""
+    files: Vec<FileNode> = []
+    cards: Vec<Card> = []
+    units: Vec<Unit> = []
+}
+
+fn new_builder(base: str) -> Builder {
+    let b = Builder { base: base.clone() }
+    for id in page_ids() {
+        let _ = b.ids.insert(id.clone())
+    }
+    b
+}
+
+/// The files of f's tree, each before the looprails its steps run, those of
+/// an earlier step first, as Go's builder walks them.
+fn flatten(f: looprail.spec.File) -> Vec<FileNode> {
+    let out: Vec<FileNode> = []
+    let stack: Vec<(looprail.spec.File, u64, u64)> = [(f.clone(), NO_FILE, 0)]
+    while (try stack.pop()) is .Ok(item) {
+        let (file, parent, slot) = item
+        let at = out.len()
+        let children: Vec<Option<u64>> = []
+        let kids: Vec<(looprail.spec.File, u64)> = []
+        for i in 0..file.steps.len() {
+            children.push(.None)
+            if file.steps[i].child is .Some(c) {
+                kids.push((c.get().clone(), i))
+            }
+        }
+        let bare = file.clone()
+        for st in mut bare.steps {
+            st.child = .None
+        }
+        out.push(FileNode { file: bare, parent, children })
+        if parent != NO_FILE {
+            out[parent].children[slot] = .Some(at)
+        }
+        let k = kids.len()
+        while k > 0 {
+            k -= 1
+            let (child, i) = kids[k]
+            stack.push((child.clone(), at, i))
+        }
+    }
+    out
+}
+
+/// The file of the walk that step si of file fi runs.
+fn Builder.child_of(b: Builder, fi: u64, si: u64) -> Option<u64> { b.files[fi].children[si] }
+
+/// The new id of base: base itself, or base-2, base-3 and so on, so that
+/// it is unique on the page. A step's base reads as its path, as
+/// step-code.review, so a link to it says which step it is and survives a
+/// new render.
+fn Builder.id(mut b: Builder, base: str) -> str {
+    let id = base.clone()
+    let n: u64 = 2
+    while b.ids.contains(id) {
+        id = "$base-"
+        std.text.push_u64(mut id, n)
+        n += 1
+    }
+    let _ = b.ids.insert(id.clone())
+    id
+}
+
+/// text with each character but - _ . and the ASCII letters and digits as
+/// _, or empty when it is "".
+pub fn slug(text: str, empty: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let ascii = c < 128
+        let keep = c == '-' || c == '_' || c == '.' || ascii && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')
+        if keep {
+            std.text.push_scalar(mut out, c)
+        } else {
+            out.push("_")
+        }
+    }
+    if out == "" { empty.clone() } else { out }
+}
+
+/// What the cards of one looprail read: its file, its info, its cards by
+/// step name, its static and derived inputs, and the id its reads of an
+/// input link to.
+struct Scope {
+    file: u64 = 0
+    info: LooprailInfo = LooprailInfo {}
+    cards: Map<str, u64> = Map.new()
+    static: Map<str, Input> = Map.new()
+    derived: Map<str, DerivedInput> = Map.new()
+    inputs_id: str = ""
+}
+
+/// A derived input, and the keys of it and of the static inputs it is
+/// made from.
+struct DerivedInput {
+    input: Input
+    keys: Vec<str>
+}
+
+fn new_scope(f: looprail.spec.File, fi: u64, id: str, crumbs: Vec<Link>) -> Scope {
+    let sc = Scope {
+        file: fi,
+        info: LooprailInfo { id: id.clone(), name: f.name.clone(), description: f.description.clone(), path: f.path.clone() },
+        inputs_id: crumbs[crumbs.len() - 1].id.clone(),
+    }
+    for input in f.static {
+        let i = Input {
+            key: "$id.${input.name}", name: input.name.clone(), type_html: type_of(input.decl),
+            required: input.decl.default.is_none(), description: input.decl.description.clone(),
+        }
+        sc.static.insert(input.name.clone(), i.clone())
+        sc.info.inputs.push(i)
+    }
+    for d in f.derived {
+        let i = Input {
+            key: "$id.${d.name}", name: d.name.clone(), type_html: "string, derived", source: d.value.clone(),
+            description: "Worked out from the static inputs before any step runs.",
+        }
+        let keys: Vec<str> = [i.key.clone()]
+        for r in d.t.refs() {
+            if r.parts.len() == 2 && r.parts[0] == "inputs" {
+                if sc.static.get_view(r.parts[1]) is .Some(s) {
+                    keys.push(s.key.clone())
+                }
+            }
+        }
+        sc.derived.insert(d.name.clone(), DerivedInput { input: i.clone(), keys })
+        sc.info.derived.push(i)
+    }
+    for k in looprail.spec.sorted_keys(f.limits) {
+        let v = ""
+        std.text.push_i64(mut v, f.limits.lookup(k) ?? 0)
+        sc.info.limits.push(Pair { name: k.clone(), value: v })
+    }
+    sc
+}
+
+/// The keys an input name of the scope stands for: a static input's own,
+/// or a derived one's.
+fn Scope.keys(sc: Scope, name: str) -> Vec<str> {
+    if sc.static.get_view(name) is .Some(i) {
+        return [i.key.clone()]
+    }
+    match sc.derived.get_view(name) {
+        .Some(d) => d.keys.clone(),
+        .None => [],
+    }
+}
+
+/// One looprail of the walk Builder.looprail makes, where Go recurses: its
+/// file, the prefix of its steps' ids and their path, its crumbs and scope,
+/// its cards by step, the units of the looprails its steps run, the next
+/// step to visit, its cards with those of the looprails it runs, and the
+/// step of its parent that runs it.
+struct Frame {
+    file: u64
+    prefix: str
+    path: str
+    crumbs: Vec<Link>
+    sc: Scope
+    cards: Vec<u64>
+    children: Vec<Option<u64>>
+    next: u64
+    all: Vec<u64>
+    slot: u64
+}
+
+/// Starts the walk of file fi: its scope and its cards, each with its id.
+fn Builder.enter(mut b: Builder, fi: u64, prefix: str, path: str, crumbs: Vec<Link>, slot: u64) -> Frame {
+    b.looprails += 1
+    let n = ""
+    std.text.push_u64(mut n, b.looprails)
+    let f = b.files[fi].file.clone()
+    let sc = new_scope(f, fi, "w$n", crumbs)
+    let cards: Vec<u64> = []
+    let children: Vec<Option<u64>> = []
+    for si in 0..f.steps.len() {
+        let s = f.steps[si]
+        let id = b.id("$prefix${slug(s.name, "_")}")
+        let card = Card {
+            id, name: s.name.clone(), kind: s.kind.clone(), class: "k-${s.kind}",
+            description: s.description.clone(), crumbs: crumbs.clone(), for_each: s.for_each.clone(),
+            file: fi, step: si, where_: "$path${s.name}",
+        }
+        if s.brief != "" {
+            let text = if looprail.gostd.trim_space(s.brief_text) == "" { "" } else { s.brief_text.clone() }
+            card.brief = .Some(Brief { path: s.brief.clone(), text })
+        }
+        let at = b.cards.len()
+        b.cards.push(card)
+        sc.cards.insert(s.name.clone(), at)
+        cards.push(at)
+        children.push(.None)
+    }
+    Frame { file: fi, prefix: prefix.clone(), path: path.clone(), crumbs: crumbs.clone(), sc, cards: cards.clone(), children, next: 0, all: cards, slot }
+}
+
+/// Builds the unit of file fi, and that of each looprail it runs, again for
+/// each step that runs it: a child's cards carry the ids, crumbs and inputs
+/// of the step that runs it, so no two of its drawings are the same, and
+/// none is shared. It walks with a stack where Go recurses.
+fn Builder.looprail(mut b: Builder, fi: u64, prefix: str, path: str, crumbs: Vec<Link>) -> u64 needs { std.sys.Fs, std.sys.Env } {
+    let stack: Vec<Frame> = [b.enter(fi, prefix, path, crumbs, 0)]
+    let done: u64 = 0
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let si = stack[top].next
+        let file = stack[top].file
+        if si < b.files[file].file.steps.len() {
+            stack[top].next = si + 1
+            if b.child_of(file, si) is .Some(child) {
+                let s = b.files[file].file.steps[si]
+                let crumbs_next = stack[top].crumbs.clone()
+                crumbs_next.push(Link { id: b.cards[stack[top].cards[si]].id.clone(), name: "${s.name} (${b.files[child].file.name})" })
+                let p = "${stack[top].prefix}${slug(s.name, "_")}."
+                let w = "${stack[top].path}${s.name}/"
+                let frame = b.enter(child, p, w, crumbs_next, si)
+                stack.push(frame)
+            }
+            continue
+        }
+        let frame = stack[top].clone()
+        stack.truncate(top)
+        let unit = b.finish(frame)
+        if top == 0 {
+            done = unit
+        } else {
+            let parent = top - 1
+            let slot = frame.slot
+            stack[parent].children[slot] = .Some(unit)
+            let run = b.run_block(stack[parent].file, slot, unit, stack[parent].sc)
+            b.cards[stack[parent].cards[slot]].run = .Some(run)
+            for c in b.units[unit].cards {
+                stack[parent].all.push(c)
+            }
+        }
+    }
+    done
+}
+
+/// Ends the walk of a looprail: wires its cards and draws its picture, and
+/// keeps its unit.
+fn Builder.finish(mut b: Builder, frame: Frame) -> u64 {
+    b.wire(frame.sc, frame.cards, frame.children)
+    let inputs = b.inputs_card(frame.sc, frame.crumbs, frame.prefix)
+    let (flow, items) = b.picture(frame.file, inputs, frame.cards, frame.children)
+    let at = b.units.len()
+    b.units.push(Unit { info: frame.sc.info.clone(), flow, items, cards: frame.all.clone() })
+    at
+}
+
+/// The step a card stands for.
+fn Builder.step_of(b: Builder, card: u64) -> looprail.spec.Step {
+    let c = b.cards[card]
+    b.files[c.file].file.steps[c.step].clone()
+}
+
+/// Fills in what each card reads and writes, and how it is joined to the
+/// other steps, once every card of the looprail and of the looprails it
+/// runs exists.
+fn Builder.wire(mut b: Builder, sc: Scope, cards: Vec<u64>, children: Vec<Option<u64>>) {
+    for c in cards {
+        b.writes(c)
+    }
+    for c in cards {
+        b.reads(sc, c)
+    }
+    for i in 0..cards.len() {
+        if children[i] is .Some(u) {
+            b.alias(sc, cards[i], u)
+        }
+    }
+    let f = b.files[sc.file].file
+    let then = reverse_needs(f.steps)
+    let ids = Map.new<str, str>()
+    for c in cards {
+        ids.insert(b.cards[c].name.clone(), b.cards[c].id.clone())
+    }
+    for c in cards {
+        let s = b.step_of(c)
+        b.cards[c].flow = flow_rows(s, then.lookup(s.name) ?? [], ids)
+        b.cards[c].config = config_rows(s)
+        b.cards[c].text = std.text.lower("${b.cards[c].name} ${b.cards[c].description}")
+    }
+}
+
+/// The card of the node that shows a looprail's inputs, or None when it
+/// takes none and has no derived inputs or limits.
+fn Builder.inputs_card(mut b: Builder, sc: Scope, crumbs: Vec<Link>, prefix: str) -> Option<u64> {
+    let info = sc.info
+    if info.inputs.len() + info.derived.len() + info.limits.len() == 0 {
+        return .None
+    }
+    let id = b.id("$prefix$INPUTS_KIND")
+    let at = b.cards.len()
+    b.cards.push(Card {
+        id, name: INPUTS_KIND, kind: INPUTS_KIND, class: "k-$INPUTS_KIND",
+        description: "What ${info.name} takes in.", crumbs: crumbs.clone(), params: .Some(info.clone()),
+        text: "inputs derived limits ${std.text.lower(info.name)}",
+    })
+    .Some(at)
+}
+
+/// The name of the inputs node among a looprail's steps, which no step can
+/// take.
+const INPUTS_NODE: str = "\u{0}inputs"
+
+/// The flow and the outline of file fi: the inputs node before the steps,
+/// as a step every step that needs nothing needs, so the inputs flow into
+/// the first steps.
+fn Builder.picture(b: Builder, fi: u64, inputs: Option<u64>, cards: Vec<u64>, children: Vec<Option<u64>>) -> (Flow, Vec<Item>) {
+    let f = b.files[fi].file
+    let steps: Vec<LineStep> = []
+    let nodes: Vec<GNode> = []
+    let owner: Vec<i64> = []
+    if inputs is .Some(c) {
+        steps.push(LineStep { name: INPUTS_NODE, needs: [], on_fail: "", max_loops: .None })
+        nodes.push(GNode { card: c })
+        owner.push(-1)
+    }
+    for i in 0..f.steps.len() {
+        let s = f.steps[i]
+        let needs: Vec<str> = if inputs.is_some() && s.needs.is_empty() { [INPUTS_NODE] } else { s.needs.clone() }
+        steps.push(LineStep { name: s.name.clone(), needs, on_fail: s.on_fail.clone(), max_loops: s.max_loops })
+        let child_name: Option<str> = match b.child_of(fi, i) {
+            .Some(c) => .Some(b.files[c].file.name.clone()),
+            .None => .None,
+        }
+        let n = GNode { card: cards[i], note: marks(s, child_name) }
+        if children[i] is .Some(u) {
+            n.flow = .Some(u)
+        }
+        nodes.push(n)
+        owner.push(i.to_i64())
+    }
+    layout(steps, mut nodes, b.cards)
+    let items: Vec<Item> = []
+    for n in in_order(nodes, b.cards) {
+        let it = Item { card: nodes[n].card }
+        let o = owner[n]
+        if o >= 0 {
+            if children[o.to_u64()] is .Some(u) {
+                it.kids = .Some(u)
+            }
+        }
+        items.push(it)
+    }
+    (Flow { nodes }, items)
+}
+
+/// What a box shows under its kind: the looprail a looprail step runs, and
+/// the fields that change when or how often the step runs.
+fn marks(s: looprail.spec.Step, child: Option<str>) -> str {
+    let out: Vec<str> = []
+    if child is .Some(name) {
+        out.push("runs $name")
+    }
+    if s.when != "" {
+        out.push("when")
+    }
+    if s.for_each != "" {
+        out.push("for_each")
+    }
+    if s.max_loops is .Some(n) {
+        let t = "max_loops "
+        std.text.push_i64(mut t, n)
+        out.push(t)
+    }
+    if s.failover != "" {
+        out.push("failover ${s.failover}")
+    }
+    std.text.join(out, ", ")
+}
+
+/// The looprail a looprail step, step si of file fi, runs, as the unit of
+/// it shows: its inputs, each with where the block takes it from.
+fn Builder.run_block(b: Builder, fi: u64, si: u64, unit: u64, parent: Scope) -> RunInfo needs { std.sys.Fs, std.sys.Env } {
+    let s = b.files[fi].file.steps[si]
+    let child = b.units[unit]
+    let passed: Vec<Input> = []
+    let names = b.passed_inputs(fi, si, fi)
+    for input in child.info.inputs {
+        let c = input.clone()
+        let (source, id) = passed_from(c, s, names, parent)
+        c.source = source
+        c.source_id = id
+        passed.push(c)
+    }
+    let r = RunInfo {
+        looprail: LooprailInfo { id: child.info.id.clone(), name: child.info.name.clone(), path: s.looprail.clone(), inputs: passed },
+        steps: child.items.len(), for_each: s.for_each.clone(),
+    }
+    if !child.items.is_empty() {
+        r.first_id = b.cards[child.items[0].card].id.clone()
+    }
+    let path = if s.looprail.starts_with("/") { s.looprail.clone() } else { looprail.gostd.join(b.base, s.looprail) }
+    let made = try looprail.gostd.abs(path)
+    if made is .Ok(a) {
+        r.view_id = b.views.lookup(a) ?? ""
+    }
+    r
+}
+
+/// The inputs step si of file fi passes on to its looprail from the inputs
+/// of file parent, as Go's Step.PassedInputs gives them. The walk's files
+/// hold no child, so the step takes its own back for the call.
+fn Builder.passed_inputs(b: Builder, fi: u64, si: u64, parent: u64) -> Vec<str> {
+    let .Some(c) = b.child_of(fi, si) else { return [] }
+    let s = b.files[fi].file.steps[si].clone()
+    s.child = .Some(Box.new(b.files[c].file.clone()))
+    s.passed_inputs(b.files[parent].file)
+}
+
+/// Where a looprail step takes one of its looprail's inputs, as the
+/// engine's childInputs does, and the id of the input it is taken from.
+fn passed_from(input: Input, s: looprail.spec.Step, passed: Vec<str>, parent: Scope) -> (str, str) {
+    if s.for_each != "" {
+        return (for_each_source(input), "")
+    }
+    if passed.contains(input.name) {
+        return ("the input ${input.name} of ${parent.info.name}", parent.inputs_id.clone())
+    }
+    if !input.required {
+        return ("Nothing passes it, so it takes its default.", "")
+    }
+    ("Nothing passes it, and it is required.", "")
+}
+
+fn for_each_source(input: Input) -> str {
+    if input.name == "item" {
+        let text = "An item that is not an object is passed as it is, and an object passes its field item."
+        if input.required {
+            return "$text An object without the field fails its run, because the input is required."
+        }
+        return "$text An object without the field leaves it at its default."
+    }
+    let text = "Taken from the field ${input.name} of each item that is an object holding it."
+    if input.required {
+        return "$text Any other item fails its run, because the input is required."
+    }
+    "$text Any other item leaves it at its default."
+}
+
+/// Marks the steps of a looprail step's looprail that read an input the
+/// block passes on as reading the parent's input too, and every static
+/// input a derived one is made from, so highlighting any of them finds the
+/// steps. A nested block has already done the same for the looprails below
+/// it.
+fn Builder.alias(mut b: Builder, sc: Scope, card: u64, unit: u64) {
+    let c = b.cards[card]
+    let child = b.units[unit]
+    for name in b.passed_inputs(c.file, c.step, sc.file) {
+        let from = "${child.info.id}.$name"
+        for k in child.cards {
+            if !b.cards[k].keys.contains(from) {
+                continue
+            }
+            for key in sc.keys(name) {
+                if !b.cards[k].keys.contains(key) {
+                    b.cards[k].keys.push(key.clone())
+                }
+            }
+            b.cards[k].keys.sort()
+        }
+    }
+}
+
+/// The steps that need each step, by the name of the step they need.
+fn reverse_needs(steps: Vec<looprail.spec.Step>) -> Map<str, Vec<str>> {
+    // A list per needed step by its index, so a step that many need costs
+    // each of them the same.
+    let at = Map.new<str, u64>()
+    let lists: Vec<Vec<str>> = []
+    for s in steps {
+        for up in s.needs {
+            let i = match at.lookup(up) {
+                .Some(i) => i,
+                .None => {
+                    at.insert(up.clone(), lists.len())
+                    lists.push([])
+                    lists.len() - 1
+                },
+            }
+            lists[i].push(s.name.clone())
+        }
+    }
+    let then = Map.new<str, Vec<str>>()
+    for k in at.keys_view() {
+        if at.lookup(k) is .Some(i) {
+            then.insert(k.clone(), std.mem.take(mut lists[i]))
+        }
+    }
+    then
+}
+
+/// Lists every output the card's step has, the ones its kind gives it
+/// included, since those are what another step may reference.
+fn Builder.writes(mut b: Builder, card: u64) {
+    let s = b.step_of(card)
+    let out = s.out ?? Map.new<str, looprail.spec.Declaration>()
+    for name in looprail.spec.sorted_keys(out) {
+        let d = out.lookup(name) ?? looprail.spec.Declaration {}
+        let desc = if d.description == "" { builtin_output(s, name) } else { d.description.clone() }
+        b.cards[card].writes.push(Write { name: name.clone(), type_html: type_of(d), description: desc })
+    }
+}
+
+/// What an output a step's kind gives it holds.
+fn builtin_output(s: looprail.spec.Step, name: str) -> str {
+    if s.kind == looprail.spec.KIND_API && name == "status_code" {
+        return "The HTTP status of the response."
+    }
+    if s.kind == looprail.spec.KIND_API && name == "body" {
+        return "The body of the response, as text."
+    }
+    if s.kind == looprail.spec.KIND_MCP && name == "text" {
+        return "The text content of the tool's result."
+    }
+    if s.kind == looprail.spec.KIND_HUMAN {
+        return human_output(s.input, name)
+    }
+    if s.kind == looprail.spec.KIND_AGENT_GATE && name == "verdict" {
+        return "What the gate decided."
+    }
+    let qs = s.questions ?? Map.new<str, looprail.spec.Question>()
+    if qs.get_view(name) is .Some(q) {
+        return q.instructions.clone()
+    }
+    if name.ends_with(looprail.spec.CONFIDENCE_SUFFIX) {
+        let q = name[..name.len() - looprail.spec.CONFIDENCE_SUFFIX.len()].clone()
+        if qs.contains(q) {
+            return "How sure the decision model is of $q, from 0 to 1."
+        }
+    }
+    if name.ends_with(looprail.spec.PROBABILITIES_SUFFIX) {
+        let q = name[..name.len() - looprail.spec.PROBABILITIES_SUFFIX.len()].clone()
+        if qs.contains(q) {
+            return "How likely the decision model finds each answer to $q."
+        }
+    }
+    ""
+}
+
+/// What the output name of a human step with input holds: answer, a value
+/// of the input's kind, and for a form one output per field besides, which
+/// says what the field's schema says.
+fn human_output(input: Option<looprail.spec.HumanInput>, name: str) -> str {
+    let kind = match input {
+        .Some(i) => i.kind.clone(),
+        .None => "",
+    }
+    if name == "answer" && kind == looprail.spec.INPUT_CONFIRM {
+        return "Whether the person answered yes."
+    }
+    if name == "answer" && kind == looprail.spec.INPUT_CHOICE {
+        return "The option the person picked, as its list gives it."
+    }
+    if name == "answer" && kind == looprail.spec.INPUT_MULTI_CHOICE {
+        return "The options the person picked, as their list gives them, in its order."
+    }
+    if name == "answer" && kind == looprail.spec.INPUT_FORM {
+        return "The form the person filled in, an object of its fields."
+    }
+    if name == "answer" {
+        return "What the person answered."
+    }
+    if kind != looprail.spec.INPUT_FORM {
+        return ""
+    }
+    let .Some(i) = input else { return "" }
+    let schema = i.schema ?? Map.new<str, toml.Value>()
+    if schema.get_view("properties") is .Some(props) {
+        if props.to_owned() is .Table(entries) {
+            for e in entries {
+                if e.key == name {
+                    if e.value is .Table(field) {
+                        for k in ["description", "title"] {
+                            for fe in field {
+                                if fe.key == k {
+                                    if fe.value is .Str(s) {
+                                        if s != "" {
+                                            return s.clone()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    "The form's field $name, as the person filled it in."
+}
+
+/// Records that card c reads write w of card from.
+fn Builder.used_by(mut b: Builder, from: u64, w: u64, c: u64) {
+    let l = Link { id: b.cards[c].id.clone(), name: b.cards[c].name.clone() }
+    if !b.cards[from].writes[w].used_by.contains(l) {
+        b.cards[from].writes[w].used_by.push(l)
+    }
+}
+
+/// The type the page shows for a declaration: its schema in a line, and its
+/// default, as value draws it, as markup.
+fn type_of(d: looprail.spec.Declaration) -> str {
+    let schema = d.schema ?? looprail.spec.empty_schema()
+    let line = escaped(schema.describe())
+    if d.default is .Some(v) {
+        line.push(", default ")
+        line.push(value(toml_tree(v), ValueOpts { label: "the default" }).into_str())
+    }
+    line
+}
+
+/// The line a schema table shows as, as markup.
+fn describe_table(table: looprail.spec.schema.Value) -> str {
+    let (s, _) = looprail.spec.schema.parse(table)
+    escaped((s ?? looprail.spec.empty_schema()).describe())
+}
+
+/// A schema of one keyword.
+fn schema_of(key: str, v: looprail.spec.schema.Value) -> looprail.spec.schema.Value {
+    let fields = Map.new<str, looprail.spec.schema.Value>()
+    fields.insert(key.clone(), v.clone())
+    .Object { fields }
+}
+
+/// The fields of a step a reference reads besides its outputs: its JSON
+/// Schema and what it says, or None.
+fn status_field(name: str) -> Option<(looprail.spec.schema.Value, str)> {
+    if name == "status" {
+        let values: Vec<looprail.spec.schema.Value> = [.Str { value: "passed" }, .Str { value: "failed" }, .Str { value: "skipped" }]
+        return .Some((schema_of("enum", .List { items: values }), "How the step ended: passed, failed or skipped."))
+    }
+    if name == "loops" {
+        return .Some((schema_of("type", .Str { value: "integer" }), "How many times an on_fail edge sent the run back to the step."))
+    }
+    if name == "accepted" {
+        return .Some((schema_of("type", .Str { value: "boolean" }), "Whether the gate accepted."))
+    }
+    .None
+}
+
+/// Works out what card c reads: a looprail step counts as reading the
+/// inputs it passes on, since its looprail's steps read them.
+fn Builder.reads(mut b: Builder, sc: Scope, card: u64) {
+    let c = b.cards[card]
+    let s = b.step_of(card)
+    let refs = s.refs()
+    for name in b.passed_inputs(c.file, c.step, sc.file) {
+        refs.push(looprail.spec.tmpl.Ref { parts: ["inputs", name.clone()] })
+    }
+    // Go sorts stably: the index breaks a tie.
+    let texts: Vec<str> = []
+    let order: Vec<u64> = []
+    for i in 0..refs.len() {
+        texts.push(refs[i].text())
+        order.push(i)
+    }
+    order.sort_by { (x: u64, y: u64) -> std.Ordering => if texts[x] != texts[y] { texts[x].cmp(texts[y]) } else { x.cmp(y) } }
+    let seen = Set.new<str>()
+    let keys = Set.new<str>()
+    for i in order {
+        let r = refs[i]
+        let text = texts[i]
+        if seen.contains(text) {
+            continue
+        }
+        let _ = seen.insert(text.clone())
+        if r.parts.is_empty() {
+            continue
+        }
+        if r.parts[0] == "inputs" {
+            b.input_read(sc, card, r, mut keys)
+        } else if r.parts[0] == "steps" {
+            b.step_read(sc, card, r)
+        }
+    }
+    b.cards[card].env = s.env_refs.clone()
+    let sorted: Vec<str> = []
+    for k in keys.items_view() {
+        sorted.push(k.clone())
+    }
+    sorted.sort()
+    b.cards[card].keys = sorted
+}
+
+fn Builder.input_read(mut b: Builder, sc: Scope, card: u64, r: looprail.spec.tmpl.Ref, mut keys: Set<str>) {
+    if r.parts.len() != 2 {
+        return
+    }
+    let name = r.parts[1]
+    if sc.static.get_view(name) is .Some(i) {
+        let _ = keys.insert(i.key.clone())
+        b.cards[card].reads.push(Read { reference: r.text(), type_html: i.type_html.clone(), description: i.description.clone(), id: sc.inputs_id.clone() })
+        return
+    }
+    if sc.derived.get_view(name) is .Some(d) {
+        for k in d.keys {
+            let _ = keys.insert(k.clone())
+        }
+        b.cards[card].reads.push(Read { reference: r.text(), type_html: d.input.type_html.clone(), description: "Worked out as ${d.input.source}.", id: sc.inputs_id.clone() })
+    }
+}
+
+fn Builder.step_read(mut b: Builder, sc: Scope, card: u64, r: looprail.spec.tmpl.Ref) {
+    let p = r.parts
+    if p.len() < 3 {
+        return
+    }
+    let .Some(from) = sc.cards.lookup(p[1]) else { return }
+    let rd = Read { reference: r.text(), id: b.cards[from].id.clone() }
+    if p[2] != "outputs" {
+        let .Some((table, what)) = status_field(p[2]) else { return }
+        rd.type_html = describe_table(table)
+        rd.description = what
+    } else if p.len() == 3 {
+        rd.type_html = describe_table(schema_of("type", .Str { value: "array" }))
+        rd.description = "What ${p[1]} produced for each of its items."
+        for w in 0..b.cards[from].writes.len() {
+            b.used_by(from, w, card)
+        }
+    } else {
+        let found: Option<u64> = .None
+        for w in 0..b.cards[from].writes.len() {
+            if found.is_none() && b.cards[from].writes[w].name == p[3] {
+                found = .Some(w)
+            }
+        }
+        let .Some(w) = found else { return }
+        rd.type_html = b.cards[from].writes[w].type_html.clone()
+        rd.description = b.cards[from].writes[w].description.clone()
+        b.used_by(from, w, card)
+    }
+    b.cards[card].reads.push(rd)
+}
+
+/// Draws f as the view id, its steps' ids starting with step_prefix, and
+/// st the state part of its design, None when it keeps none.
+fn Builder.view(mut b: Builder, f: looprail.spec.File, id: str, step_prefix: str, st: Option<StateData>) -> View needs { std.sys.Fs, std.sys.Env } {
+    b.files = flatten(f)
+    let unit = b.looprail(0, step_prefix, "", [Link { id: id.clone(), name: f.name.clone() }])
+    let v = View { id: id.clone(), root: b.units[unit].info.clone(), unit, state: st.clone() }
+    v.setup = b.setup_of(unit)
+    // The cards in outline order, each before the cards of the looprail it
+    // runs.
+    let stack: Vec<(u64, u64)> = [(unit, 0)]
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (u, i) = stack[top]
+        if i >= b.units[u].items.len() {
+            stack.truncate(top)
+            continue
+        }
+        stack[top] = (u, i + 1)
+        let it = b.units[u].items[i]
+        v.cards.push(it.card)
+        if it.kids is .Some(k) {
+            stack.push((k, 0))
+        }
+    }
+    if v.state.is_some() {
+        for c in v.cards {
+            if b.cards[c].kind != INPUTS_KIND {
+                b.cards[c].state_path = b.cards[c].where_.clone()
+            }
+        }
+    }
+    for c in v.cards {
+        let card = b.cards[c]
+        if card.kind == INPUTS_KIND {
+            continue
+        }
+        v.total += 1
+        let found: Option<u64> = .None
+        for k in 0..v.kinds.len() {
+            if found.is_none() && v.kinds[k].kind == card.kind {
+                found = .Some(k)
+            }
+        }
+        match found {
+            .Some(k) => { v.kinds[k].n += 1 },
+            .None => v.kinds.push(KindCount { kind: card.kind.clone(), class: card.class.clone(), n: 1 }),
+        }
+    }
+    for c in v.cards {
+        if b.cards[c].kind != INPUTS_KIND {
+            v.first_id = b.cards[c].id.clone()
+            break
+        }
+    }
+    v
+}
+
+/// A page of the title, its assets to come.
+fn page_doc(title: str, version: str) -> Doc {
+    Doc { title: title.clone(), version: version.clone() }
+}
+
+/// The page of f.
+fn new_doc(f: looprail.spec.File, version: str) -> Doc needs { std.sys.Fs, std.sys.Env } {
+    let b = new_builder(".")
+    let out = page_doc(f.name, version)
+    let st = state_of(f, b.base)
+    let v = b.view(f, OVERVIEW_ID, "step-", st)
+    out.views.push(v)
+    out.cards = std.mem.take(mut b.cards)
+    out.units = std.mem.take(mut b.units)
+    out
+}
+
+/// The live page, which draws no looprail.
+fn new_live_doc(version: str) -> Doc {
+    let out = page_doc(LIVE_TITLE, version)
+    out.live = true
+    out
+}
+
+/// The name of the file at path without its folder and its extension, as
+/// Go's strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)).
+fn file_stem(path: str) -> str {
+    let base = looprail.gostd.base_of(path)
+    let ext = looprail.gostd.ext(path)
+    if ext != "" && base.ends_with(ext) {
+        return base[..base.len() - ext.len()].clone()
+    }
+    base
+}
+
+/// The page of a folder at path, its entries' looprail steps' paths
+/// relative to base.
+fn new_folder_doc(path: str, base: str, entries: Vec<Entry>, version: str) -> Doc needs { std.sys.Fs, std.sys.Env } {
+    let b = new_builder(base)
+    let ids: Vec<str> = []
+    let states: Vec<Option<StateData>> = []
+    for e in entries {
+        let .Some(f) = e.file else {
+            ids.push("")
+            states.push(.None)
+            continue
+        }
+        let id = b.id(slug(file_stem(e.path), "looprail"))
+        // The address names a view's Setup as <view>~setup, and the State
+        // view of one that keeps state as <view>~state, which no step of it
+        // may take.
+        let _ = b.ids.insert("$id~$SETUP_MODE")
+        let st = state_of(f, base)
+        if st.is_some() {
+            let _ = b.ids.insert("$id~$STATE_MODE")
+        }
+        let made = try looprail.gostd.abs(e.path)
+        if made is .Ok(a) {
+            b.views.insert(a, id.clone())
+        }
+        ids.push(id)
+        states.push(st)
+    }
+    let d = page_doc(path, version)
+    let folder = FolderInfo { path: path.clone() }
+    for i in 0..entries.len() {
+        let e = entries[i]
+        let en = FolderEntry { path: e.path.clone(), errors: e.errors.clone() }
+        if e.file is .Some(f) {
+            let v = b.view(f, ids[i], "${ids[i]}~", states[i])
+            en.view = .Some(d.views.len())
+            d.views.push(v)
+            folder.loaded += 1
+        }
+        folder.entries.push(en)
+    }
+    for vi in 0..d.views.len() {
+        let items = b.units[d.views[vi].unit].items
+        for it in items {
+            let .Some(run) = b.cards[it.card].run else { continue }
+            let found: Option<u64> = .None
+            for wi in 0..d.views.len() {
+                if found.is_none() && run.view_id != "" && d.views[wi].id == run.view_id {
+                    found = .Some(wi)
+                }
+            }
+            let .Some(to) = found else { continue }
+            let by = RunBy {
+                looprail: Link { id: d.views[vi].id.clone(), name: d.views[vi].root.name.clone() },
+                block: Link { id: b.cards[it.card].id.clone(), name: b.cards[it.card].name.clone() },
+            }
+            d.views[to].run_by.push(by)
+        }
+    }
+    d.folder = .Some(folder)
+    d.cards = std.mem.take(mut b.cards)
+    d.units = std.mem.take(mut b.units)
+    d
+}

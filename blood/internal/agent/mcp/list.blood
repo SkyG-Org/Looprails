@@ -1,0 +1,183 @@
+/// The pages of the lists a server gives, and the cursors that name them.
+namespace looprail.agent.mcp
+
+/// The gob encoding of go-sdk's pageToken type, which each cursor starts
+/// with: a struct of one string field, LastUID.
+priv const CURSOR_TYPE: [u8; 37] = [0x22u8, 0x7f, 0x03, 0x01, 0x01, 0x09, 'p', 'a', 'g', 'e', 'T', 'o', 'k', 'e', 'n', 0x01, 0xff, 0x80, 0x00, 0x01, 0x01, 0x01, 0x07, 'L', 'a', 's', 't', 'U', 'I', 'D', 0x01, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+/// How many bytes of CURSOR_TYPE a cursor starts with.
+priv const CURSOR_TYPE_LEN: u64 = 35
+
+/// Appends n as gob writes an unsigned integer: one byte below 128, else
+/// the count of its bytes, negated, then the bytes, high first.
+priv fn push_gob_uint(mut out: Vec<u8>, n: u64) {
+    if n < 128 {
+        out.push(n.to_u8())
+        return
+    }
+    let bytes: Vec<u8> = []
+    let x = n
+    while x > 0 {
+        bytes.push((x % 256).to_u8())
+        x = x / 256
+    }
+    out.push((256 - bytes.len()).to_u8())
+    let i = bytes.len()
+    while i > 0 {
+        i -= 1
+        out.push(bytes[i])
+    }
+}
+
+/// The unsigned integer gob wrote at at in b, moving at past it.
+priv fn read_gob_uint(b: [u8], mut at: u64) -> Option<u64> {
+    if at >= b.len() {
+        return .None
+    }
+    let first = b[at]
+    at += 1
+    if first < 128 {
+        return .Some(first.to_u64())
+    }
+    let n = 256 - first.to_u64()
+    if n > 8 || at + n > b.len() {
+        return .None
+    }
+    let v: u64 = 0
+    for _ in 0..n {
+        v = v * 256 + b[at].to_u64()
+        at += 1
+    }
+    .Some(v)
+}
+
+/// The cursor of the page after the item last, as go-sdk's encodeCursor
+/// writes it: a gob of pageToken{LastUID: last}, in base64 with the URL
+/// alphabet.
+pub fn encode_cursor(last: str) -> str {
+    let msg: Vec<u8> = [0xffu8, 0x80]
+    if !last.is_empty() {
+        msg.push(0x01)
+        push_gob_uint(mut msg, last.len())
+        for i in 0..last.len() {
+            msg.push(last.byte(i))
+        }
+    }
+    msg.push(0x00)
+    let out: Vec<u8> = []
+    for i in 0..CURSOR_TYPE_LEN {
+        out.push(CURSOR_TYPE[i])
+    }
+    push_gob_uint(mut out, msg.len())
+    for b in msg {
+        out.push(b)
+    }
+    std.enc.base64_str(out.view_of(), .Url)
+}
+
+/// The item a cursor encode_cursor wrote names, or .None for any other
+/// text.
+pub fn decode_cursor(cursor: str) -> Option<str> {
+    let got = try std.enc.base64_decode_vec(std.bytes.of_str(cursor).view_of(), .Url)
+    let b = got.ok()?
+    if b.len() < CURSOR_TYPE_LEN {
+        return .None
+    }
+    for i in 0..CURSOR_TYPE_LEN {
+        if b[i] != CURSOR_TYPE[i] {
+            return .None
+        }
+    }
+    let at = CURSOR_TYPE_LEN
+    let n = read_gob_uint(b.view_of(), mut at)?
+    if at + n != b.len() || n < 3 || b[at] != 0xff || b[at + 1] != 0x80 {
+        return .None
+    }
+    at += 2
+    if b[at] == 0x00 {
+        return if at + 1 == b.len() { .Some("") } else { .None }
+    }
+    if b[at] != 0x01 {
+        return .None
+    }
+    at += 1
+    let len = read_gob_uint(b.view_of(), mut at)?
+    if at + len + 1 != b.len() || b[at + len] != 0x00 {
+        return .None
+    }
+    let text = try std.text.from_utf8_slice(b.view_of()[at..at + len])
+    text.ok()
+}
+
+/// The keys of a list, in the order it is listed: by key, as go-sdk's
+/// featureSet keeps them.
+priv fn list_keys(s: Server, method: str) -> Vec<str> {
+    if method == "tools/list" {
+        return [t.name.clone() for t in s.tools]
+    }
+    if method == "resources/list" {
+        return [r.uri.clone() for r in s.resources]
+    }
+    if method == "resources/templates/list" {
+        return [t.template.uri_template.clone() for t in s.templates]
+    }
+    []
+}
+
+/// The first index and the end of the page of the list keys after cursor,
+/// and its next cursor, "" for none, as go-sdk's paginateList cuts it; .None
+/// for a cursor it did not write.
+priv fn page_of(keys: Vec<str>, cursor: str, size: u64) -> Option<(u64, u64, str)> {
+    let from: u64 = 0
+    if !cursor.is_empty() {
+        let last = decode_cursor(cursor)?
+        while from < keys.len() && keys[from] <= last {
+            from += 1
+        }
+    }
+    let end = std.num.min(from + size, keys.len())
+    if keys.len() - from <= size {
+        return .Some((from, end, ""))
+    }
+    .Some((from, end, encode_cursor(keys[end - 1])))
+}
+
+/// The page of the list method after cursor, as its result's JSON, or
+/// .None for a cursor the server did not write.
+priv fn list_page(s: Server, method: str, cursor: str) -> Option<str> {
+    let keys = list_keys(s, method)
+    let (from, end, next) = page_of(keys, cursor, s.opts.page_size)?
+    if method == "tools/list" {
+        let page: Vec<Tool> = []
+        for i in from..end {
+            page.push(s.tools[i].clone())
+        }
+        return .Some(std.json.encode(ListToolsResult { next_cursor: next, tools: page }))
+    }
+    if method == "resources/list" {
+        let page: Vec<Resource> = []
+        for i in from..end {
+            page.push(s.resources[i].clone())
+        }
+        return .Some(std.json.encode(ListResourcesResult { next_cursor: next, resources: page }))
+    }
+    if method == "resources/templates/list" {
+        let page: Vec<ResourceTemplate> = []
+        for i in from..end {
+            page.push(s.templates[i].template.clone())
+        }
+        return .Some(std.json.encode(ListResourceTemplatesResult { next_cursor: next, resource_templates: page }))
+    }
+    .Some(std.json.encode(ListPromptsResult { next_cursor: next }))
+}
+
+/// prompts/list's result: looprail offers no prompt, so it is always empty.
+@derive(std.Json, std.Eq)
+pub struct ListPromptsResult {
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "ttlMs") pub ttl_ms: i64 = 0
+    @std.Json(rename: "cacheScope") pub cache_scope: str = "public"
+    @std.Json(rename: "nextCursor", omit_empty) pub next_cursor: str = ""
+    pub prompts: Vec<std.json.Value> = []
+}

@@ -1,0 +1,203 @@
+namespace looprail.agent.harness
+
+// These tests run a session over a simulated peer on a virtual clock, as
+// Go's run one in a synctest bubble, so when each wait ends is exact.
+
+const TURN_STARTED: str = r#"{"sessionUpdate":"async_task_spawned","asyncTaskId":"autonomous-turn-1","taskType":"turn"}"#
+const TURN_ENDED: str = r#"{"sessionUpdate":"async_task_state_update","asyncTaskId":"autonomous-turn-1","state":"completed"}"#
+/// An update of a turn that has ended, which leaves it so.
+const TURN_NOTE: str = r#"{"sessionUpdate":"async_task_progress","asyncTaskId":"autonomous-turn-1","description":"more"}"#
+const SECOND: u64 = 1_000_000_000
+
+/// The line of a session/update of the simulated session.
+fn note(update: str) -> looprail.agent.rpc.SimEvent {
+    .Line { line: "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":$update}}" }
+}
+
+fn spawned(id: str, kind: str, desc: str) -> looprail.bgtask.Update {
+    looprail.bgtask.Update { kind: looprail.bgtask.KIND_SPAWNED, id: id.clone(), r#type: kind.clone(), description: desc.clone() }
+}
+
+/// How many session/cancel notifications the session sent.
+fn cancels(s: Session) -> u64 {
+    let n: u64 = 0
+    for l in s.sent() {
+        if l.contains("\"method\":\"session/cancel\"") {
+            n += 1
+        }
+    }
+    n
+}
+
+/// settle decides whether a task reported late keeps the turn going. An
+/// update applied before the wait or during it, or a task live at the
+/// deadline though nothing woke the wait, keeps it; nothing by the deadline
+/// drops it, and an update after that is kept for the next look.
+test "settle keeps a task reported by the deadline" {
+    let failures: Vec<str> = []
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let grace = 10 * SECOND
+        let names = ["applied before the wait", "live before the wait", "applied during the wait", "live at the deadline with no signal", "nothing by the deadline", "cancelled"]
+        for name in names {
+            let s = sim_session(Spec { grace: grace.to_i64() }, looprail.agent.rpc.Transport.sim())
+            let h = Rec {}
+            if name == "applied before the wait" {
+                s.hear(mut h, TURN_STARTED)
+                s.hear(mut h, TURN_ENDED)
+            } else if name == "live before the wait" {
+                s.apply(spawned("b1", "", ""))
+            } else if name == "applied during the wait" {
+                s.at(grace / 2, note(TURN_STARTED))
+                s.at(grace / 2, note(TURN_ENDED))
+            } else if name == "cancelled" {
+                s.at(grace / 2, .Cancel)
+            }
+            let start = s.now()
+            let got = if name == "live at the deadline with no signal" {
+                // The task comes halfway with no update to wake the wait.
+                let first = s.settle(mut h, background(), start + grace / 2)
+                assert first is .Ok(false)
+                s.apply(spawned("b1", "", ""))
+                s.settle(mut h, background(), start + grace)
+            } else {
+                s.settle(mut h, background(), start + grace)
+            }
+            let took = s.now() - start
+            let (busy, want_took, err) = match got {
+                .Ok(b) => (b, true, false),
+                .Err(e) => (false, e.is_canceled(), true),
+            }
+            let _ = want_took
+            let wanted: (bool, bool, u64) = if name == "applied before the wait" || name == "live before the wait" {
+                (true, false, 0)
+            } else if name == "applied during the wait" {
+                (true, false, grace / 2)
+            } else if name == "live at the deadline with no signal" {
+                // Only a message changes a Blood session during a wait, and
+                // each wakes it: the task is applied between two looks,
+                // the first of which ends at its deadline with nothing.
+                (true, false, grace / 2)
+            } else if name == "nothing by the deadline" {
+                (false, false, grace)
+            } else {
+                (false, true, grace / 2)
+            }
+            if busy != wanted.0 || err != wanted.1 || took != wanted.2 {
+                failures.push("$name: busy $busy, err $err after $took; want ${wanted.0}, ${wanted.1} after ${wanted.2}")
+            }
+            if name == "cancelled" {
+                assert got is .Err(e) && e.is_canceled() && e.text() == "waiting for background tasks: context canceled"
+            }
+            if !busy && !err {
+                s.hear(mut h, TURN_STARTED)
+                assert s.client().applied
+                assert s.settle(mut h, background(), s.now() + grace) is .Ok(true)
+            }
+            s.close()
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+/// wait_tasks waits for a task yet to be reported until one grace after the
+/// prompt, or after something was last live, with no idle limit too: an
+/// update that leaves nothing live does not move that deadline.
+test "the wait for a late task ends at its deadline" {
+    let failures: Vec<str> = []
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let grace = 10 * SECOND
+        let cases: Vec<(str, Vec<str>, u64)> = [
+            ("updates that leave nothing live", [TURN_NOTE, TURN_NOTE, TURN_NOTE, TURN_NOTE, TURN_NOTE], grace),
+            // The task ends at 8s, its turn is awaited one grace, then a task
+            // to be reported one grace more.
+            ("a task live for a while", [r#"{"sessionUpdate":"async_task_spawned","asyncTaskId":"b1"}"#, r#"{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed"}"#], 8 * SECOND + 2 * grace),
+        ]
+        for c in cases {
+            let s = sim_session(Spec { grace: grace.to_i64() }, looprail.agent.rpc.Transport.sim())
+            let h = Rec { json_final: true }
+            s.apply(spawned("autonomous-turn-1", looprail.bgtask.TURN_TYPE, ""))
+            s.apply(looprail.bgtask.Update { kind: looprail.bgtask.KIND_STATE, id: "autonomous-turn-1", state: "completed" })
+            for i in 0..c.1.len() {
+                s.at((i + 1) * 4 * SECOND, note(c.1[i]))
+            }
+            let start = s.now()
+            let got = s.wait_tasks(mut h, background())
+            let took = s.now() - start
+            s.close()
+            if !(got is .Ok(.None)) || took != c.2 {
+                failures.push("${c.0}: took $took, want none after ${c.2}")
+            }
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+/// Abandoning N tasks the harness does not stop takes one STOP_WAIT, not N:
+/// the stops go out at once. The agent's own turn, not stopped, is
+/// cancelled with no wait left for the harness to report its end, and the
+/// log names each task in the order they started.
+test "abandon stops the tasks at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let log = dir.join("log")?
+        let s = sim_session(Spec { stderr: log.clone() }, looprail.agent.rpc.Transport.sim())
+        let h = Rec {}
+        for id in ["b1", "b2", "b3"] {
+            s.apply(spawned(id, "", "task $id"))
+        }
+        s.apply(spawned("autonomous-turn-1", looprail.bgtask.TURN_TYPE, ""))
+        let start = s.now()
+        s.abandon(mut h, background(), s.live())
+        let took = s.now() - start
+        let n = cancels(s)
+        let live = s.live()
+        s.close()
+        assert took == STOP_WAIT
+        assert n == 1
+        assert live.is_empty()
+        let lines: Vec<str> = []
+        for line in looprail.gostd.trim_space(std.sys.Fs.read_text(log)?).split("\n") {
+            let cut = try line.find(": could not stop it")
+            lines.push(match cut {
+                .Ok(i) => line[0..i].clone(),
+                .Err(_) => line.clone(),
+            })
+        }
+        assert lines == ["looprail: abandoned background task \"task b1\"", "looprail: abandoned background task \"task b2\"",
+            "looprail: abandoned background task \"task b3\"", "looprail: abandoned the agent's own turn: cancelled, though the harness did not report the turn ended"]
+    }
+}
+
+/// An autonomous turn the agent starts after abandon returned is stopped,
+/// and the next prompt opens only once that stop, its session/cancel
+/// included, is done. A stop that starts once a prompt is open sends no
+/// session/cancel, and nothing of either stop is left behind.
+test "the next prompt waits for the stop of a dropped turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let log = dir.join("log")?
+        let s = sim_session(Spec { stderr: log.clone() }, looprail.agent.rpc.Transport.sim())
+        let h = Rec {}
+        s.apply(spawned("b1", "", ""))
+        s.abandon(mut h, background(), s.live())
+        s.hear(mut h, TURN_STARTED)
+        let start = s.now()
+        s.prompt_started(mut h, background())
+        let took = s.now() - start
+        let n = cancels(s)
+        s.stop_dropped([looprail.bgtask.Task { id: "autonomous-turn-2", r#type: looprail.bgtask.TURN_TYPE }])
+        s.wait_dropped(mut h, background())
+        let n2 = cancels(s)
+        let left = s.stops_left()
+        s.close()
+        assert took == STOP_WAIT
+        assert n == 1
+        assert n2 == 1
+        assert left == 0
+        let text = std.sys.Fs.read_text(log)?
+        assert text.contains("looprail: abandoned an autonomous turn the agent started after its tasks were stopped: cancelled, though the harness did not report the turn ended\n")
+        assert text.contains("looprail: abandoned an autonomous turn the agent started after its tasks were stopped: could not stop it: ")
+    }
+}

@@ -1,0 +1,117 @@
+namespace looprail.run.operator
+
+/// What the operator wrote about a step: one short paragraph and the issues
+/// it saw. Step is empty for a note on the run as a whole.
+@derive(std.Json, std.Eq)
+pub struct Note {
+    /// The step the note is on, empty for the run.
+    @std.Json(omit_empty) pub step: str = ""
+    /// The paragraph.
+    pub text: str = ""
+    /// The issues it saw.
+    @std.Json(omit_empty) pub issues: Vec<str> = []
+}
+
+/// The heading of a note on the run.
+const RUN_HEADING: str = "run"
+/// What starts the heading of a note on a step.
+const STEP_HEADING: str = "step "
+/// The line before the issues.
+const ISSUES_LINE: str = "Issues seen:"
+/// The line of a note with no issues.
+const NO_ISSUES: str = "Issues seen: none."
+
+/// The note as notes.md holds it.
+fn Note.markdown(n: Note) -> str {
+    let b: str = ""
+    if n.step.is_empty() {
+        b.push("## $RUN_HEADING\n\n")
+    } else {
+        b.push("## $STEP_HEADING${looprail.text.one_line(n.step)}\n\n")
+    }
+    b.push("${looprail.text.one_line(n.text)}\n\n")
+    let issues: Vec<str> = []
+    for i in n.issues {
+        let line = looprail.text.one_line(i)
+        if !line.is_empty() {
+            issues.push(line)
+        }
+    }
+    if issues.is_empty() {
+        b.push("$NO_ISSUES\n\n")
+        return b
+    }
+    b.push("$ISSUES_LINE\n\n")
+    for i in issues {
+        b.push("- $i\n")
+    }
+    b.push("\n")
+    b
+}
+
+/// n with hide applied to its text.
+pub fn Note.hidden(n: Note, hide: Hide) -> Note {
+    Note { step: n.step.clone(), text: hide.apply(n.text), issues: hide_all(hide, n.issues) }
+}
+
+/// Adds a note, its secrets hidden, to the end of notes.md.
+pub fn Folder.append_note(f: Folder, n: Note) needs { std.sys.Fs } fails { Error } {
+    if looprail.text.one_line(n.text).is_empty() {
+        fail plain("a note needs text")
+    }
+    let h = n.hidden(f.hide)
+    mkdir_all(f.root)?
+    // One write, so two processes appending at once do not interleave.
+    append_file(f.notes_path(), std.bytes.of_str(h.markdown()))?
+}
+
+/// Reads every note in notes.md, oldest first. With no notes.md there are
+/// none.
+pub fn Folder.notes(f: Folder) -> Vec<Note> needs { std.sys.Fs } fails { Error } {
+    let read = try read_text(f.notes_path())
+    let text = match move read {
+        .Ok(t) => t,
+        .Err(e) => if e.kind is .NotExist { return [] } else { fail e },
+    }
+    parse_notes(text)?
+}
+
+/// The notes the text of notes.md holds.
+fn parse_notes(s: str) -> Vec<Note> fails { Error } {
+    let notes: Vec<Note> = []
+    let lines: Vec<str> = []
+    for l in s.split("\n") {
+        if !l.is_empty() {
+            lines.push(l.clone())
+        }
+    }
+    let i: u64 = 0
+    while i < lines.len() {
+        if !lines[i].starts_with("## ") || i + 2 >= lines.len() {
+            fail plain("notes.md: line ${quote(lines[i])} does not start a note")
+        }
+        let head: str = lines[i][3..].clone()
+        let n = Note {}
+        if head != RUN_HEADING {
+            if !head.starts_with(STEP_HEADING) {
+                fail plain("notes.md: heading ${quote(head)} names no step")
+            }
+            n.step = head[STEP_HEADING.len()..].clone()
+        }
+        n.text = lines[i + 1].clone()
+        i += 2
+        if lines[i] == NO_ISSUES {
+            i += 1
+        } else if lines[i] == ISSUES_LINE {
+            i += 1
+            while i < lines.len() && lines[i].starts_with("- ") {
+                n.issues.push(lines[i][2..].clone())
+                i += 1
+            }
+        } else {
+            fail plain("notes.md: note on ${quote(head)} has no issues line")
+        }
+        notes.push(n)
+    }
+    notes
+}

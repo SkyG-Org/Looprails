@@ -6,6 +6,10 @@
 # looprail-dev gen runs this package.
 generator = "./cmd/looprail-gen"
 
+# looprail-dev gen then builds this Blood entry, from blood/, and runs it with
+# LOOPRAIL_BLOOD_EMBED=1 to write the Blood files that stand in for go:embed.
+blood_embed = "looprail.packfs.pack.main"
+
 # looprail-dev gen site runs this package, which builds site/ into site/out/.
 site_generator = "./sitegen"
 
@@ -43,6 +47,15 @@ binary = "./cmd/looprail"
 
 # looprail-dev demo runs the dummy looprails in this folder.
 demo = "internal/cli/testdata/demo"
+
+# looprail-dev bench micro runs the micro-benchmarks of these packages, which
+# read nix/dev/bench/fixtures/.
+bench_micro = [
+  "./internal/spec",
+  "./internal/spec/tmpl",
+  "./internal/protocol/events",
+  "./internal/run/logs",
+]
 
 # looprail-dev check nix-build builds these flake packages when a change
 # reaches nix_build_sources: what the flake and their filesets read, relative
@@ -163,6 +176,12 @@ structure-vocabulary = [
 ]
 "looprail/internal/front/web/simple/testdata/" = [
   "looprail/internal/run/operator/optools"
+]
+"nix/dev/bench/fixtures/" = [
+  "looprail/internal/spec",
+  "looprail/internal/spec/tmpl",
+  "looprail/internal/protocol/events",
+  "looprail/internal/run/logs"
 ]
 "site/mds/agent-setup.md" = ["looprail/internal/cli"]
 "site/mds/nix-shell.md" = ["looprail/internal/cli"]

@@ -1,0 +1,203 @@
+namespace looprail.spec.tmpl
+
+/// Compares two values. Numbers compare by value, whatever their kind, and
+/// values of different kinds are not equal. Null, a list and an object equal
+/// nothing, themselves neither, as in Go.
+pub fn equal(a: Value, b: Value) -> bool {
+    if as_number(a) is .Some(fa) {
+        return as_number(b) is .Some(fb) && fa == fb
+    }
+    match a {
+        .Str(x) => b is .Str(y) && x == y,
+        .Bool(x) => b is .Bool(y) && x == y,
+        _ => false,
+    }
+}
+
+/// equal, where .None is a reference with no value, which equals only
+/// another.
+priv fn equal_got(a: Option<Value>, b: Option<Value>) -> bool {
+    match a {
+        .None => b.is_none(),
+        .Some(x) => b is .Some(y) && equal(x, y),
+    }
+}
+
+/// The value as a number, as Go's number reads an int64, a float64 or a
+/// json.Number.
+priv fn as_number(v: Value) -> Option<f64> {
+    match v {
+        .Int(n) => .Some(n.to_f64()),
+        .Float(f) => .Some(f),
+        .Number(text) => parse_float(text),
+        _ => .None,
+    }
+}
+
+/// Writes a scalar value as text.
+pub fn text(v: Value) -> str fails { looprail.spec.rules.Error } {
+    match v {
+        .Str(s) => s.clone(),
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(n) => "$n",
+        .Float(f) => looprail.gostd.format_f(f),
+        .Number(t) => t.clone(),
+        _ => fail looprail.spec.rules.Error.Other("a ${type_name(v)} is not a single value"),
+    }
+}
+
+/// The Go type of a value that is not a scalar, as %T names it.
+priv fn type_name(v: Value) -> str {
+    match v {
+        .List(_) => "[]interface {}",
+        .Object(_) => "map[string]interface {}",
+        .Null => "<nil>",
+        _ => "",
+    }
+}
+
+/// A value as Go's fmt %v writes it, .None as a reference with no value.
+priv fn describe(v: Option<Value>) -> str {
+    match v {
+        .None => "a reference with no value",
+        .Some(x) => {
+            let out = ""
+            let _ = write_value(mut out, x.clone(), Style.Sprint)
+            out
+        }
+    }
+}
+
+/// A value as Go's json.Marshal writes it, or its error.
+priv fn marshal(move v: Value) -> str fails { looprail.spec.rules.Error } {
+    let out = ""
+    let bad = write_value(mut out, move v, Style.Json)
+    if !bad.is_empty() {
+        fail looprail.spec.rules.Error.Other(bad)
+    }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum Style { Json, Sprint }
+
+/// A list or an object being written: the items left, last first.
+priv struct Frame {
+    items: Vec<Item>
+    object: bool
+    first: bool
+}
+
+priv struct Item {
+    key: str
+    value: Value
+}
+
+/// Writes v in the style, with stacks of its own so that any depth fits, and
+/// answers the text of the first error, or "".
+priv fn write_value(mut out: str, move root: Value, style: Style) -> str {
+    let stack: Vec<Frame> = []
+    let bad = put(mut out, mut stack, move root, style)
+    if !bad.is_empty() {
+        return bad
+    }
+    while stack.len() > 0 {
+        let n = stack.len() - 1
+        if stack[n].items.is_empty() {
+            let object = stack[n].object
+            let _ = stack.pop() ?? Frame { items: [], object: false, first: false }
+            out.push(if object && style == Style.Json { "}" } else { "]" })
+            continue
+        }
+        if !stack[n].first {
+            out.push(if style == Style.Json { "," } else { " " })
+        }
+        stack[n].first = false
+        let item = stack[n].items.pop() ?? Item { key: "", value: .Null }
+        if stack[n].object {
+            if style == Style.Json {
+                looprail.gostd.push_json_string(mut out, item.key)
+            } else {
+                out.push(item.key)
+            }
+            out.push(":")
+        }
+        let bad = put(mut out, mut stack, move item.value, style)
+        if !bad.is_empty() {
+            return bad
+        }
+    }
+    ""
+}
+
+/// Opens a list or an object onto the stack, or writes any other value.
+priv fn put(mut out: str, mut stack: Vec<Frame>, move v: Value, style: Style) -> str {
+    match move v {
+        .List(items) => {
+            out.push("[")
+            let todo: Vec<Item> = []
+            for item in move items {
+                todo.push(Item { key: "", value: item })
+            }
+            todo.reverse()
+            stack.push(Frame { items: todo, object: false, first: true })
+            ""
+        }
+        .Object(fields) => {
+            out.push(if style == Style.Json { "{" } else { "map[" })
+            let keys: Vec<str> = []
+            for k in fields.keys_view() {
+                keys.push(k.clone())
+            }
+            keys.sort()
+            keys.reverse()
+            let todo: Vec<Item> = []
+            for k in keys {
+                let value = fields.remove(k) ?? .Null
+                todo.push(Item { key: k.clone(), value })
+            }
+            stack.push(Frame { items: todo, object: true, first: true })
+            ""
+        }
+        other => leaf(mut out, other, style),
+    }
+}
+
+/// Writes a value that is no list and no object, and answers the text of
+/// json.Marshal's error for one JSON cannot write, or "".
+priv fn leaf(mut out: str, v: Value, style: Style) -> str {
+    match v {
+        .Null => out.push(if style == Style.Json { "null" } else { "<nil>" }),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(n) => std.text.push_i64(mut out, n),
+        .Float(f) => {
+            if style == Style.Sprint {
+                out.push(looprail.gostd.format_g(f))
+            } else if !std.f64.is_finite(f) {
+                return "json: unsupported value: ${looprail.gostd.format_g(f)}"
+            } else {
+                out.push(looprail.gostd.format_json_float(f))
+            }
+        }
+        .Number(t) => {
+            if style == Style.Sprint {
+                out.push(t)
+            } else if t.is_empty() {
+                out.push("0")
+            } else if !is_json_number(t) {
+                return "json: error calling MarshalJSONTo for type *json.Number: cannot parse ${looprail.gostd.quote(t)} as JSON number: invalid syntax"
+            } else {
+                out.push(t)
+            }
+        }
+        .Str(s) => {
+            if style == Style.Json {
+                looprail.gostd.push_json_string(mut out, s)
+            } else {
+                out.push(s)
+            }
+        }
+        _ => {}
+    }
+    ""
+}

@@ -1,0 +1,48 @@
+namespace looprail.agent.acptest
+
+test "a script joins its updates" {
+    assert script(["say:a", "turn:1"]) == "say:a || turn:1"
+}
+
+test "plays round trip through their file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let path = dir.join("play.json")?
+        write_plays(path, Plays { plays: [Play { when: "go", reply: "done", calls: [PlayCall { tool: "Read", input: r#"{"a":1}"# }] }] })?
+        let back = std.json.decode<Plays>(std.sys.Fs.read_text(path)?)?
+        assert back.plays.len() == 1
+        assert back.plays[0].calls[0].input == r#"{"a":1}"#
+        assert calls(dir.join("none")?)?.is_empty()
+    }
+}
+
+test "the fake answers initialize" {
+    provide { std.sys.Host } {
+        let argv = command(["-models", "a,b"])?
+        let cmd = std.sys.command(argv[0])
+        for i in 1..argv.len() {
+            std.sys.arg(mut cmd, argv[i])
+        }
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let text = try { initialize_line(mut child)? } catch {
+            std.sys.IoError { kind, .. } => "the fake did not answer: ${kind.message()}",
+        }
+        child.close_stdin()
+        let _ = child.close()?
+        assert text.contains("\"protocolVersion\":1")
+        assert text.contains("\"name\":\"fake\"")
+    }
+}
+
+/// The fake's answer to an initialize, its first line.
+priv fn initialize_line(mut child: std.sys.IoChild) -> str fails { std.sys.IoError } {
+    child.write_all(std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n"))?
+    let out = std.bytes.Bytes.new()
+    let tries: u64 = 0
+    while !std.text.from_utf8_lossy(out.view_of()).contains("\n") && tries < 100 {
+        let _ = child.read_stdout_within(mut out, 100_000_000)?
+        tries += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

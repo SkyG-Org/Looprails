@@ -1,0 +1,37 @@
+namespace looprail.protocol.events
+
+test "new scanner reads a long line" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let path = std.path.join(dir.path(), "lines")
+        let line = std.text.repeat("x", 1 << 20)
+        std.sys.write_text(path, "$line\nnext\n")?
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        let sc = new_scanner(fd, path)
+        defer sc.close_quiet()
+        assert sc.next_line()? == .Some(line)
+        assert sc.next_line()? == .Some("next")
+    }
+}
+
+test "new scanner stops over the cap" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let path = std.path.join(dir.path(), "lines")
+        std.sys.write_text(path, "${std.text.repeat("x", MAX_LINE_BYTES + 1)}\n")?
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        let sc = new_scanner(fd, path)
+        defer sc.close_quiet()
+        let too_long = try {
+            let _ = sc.next_line()?
+            false
+        } catch {
+            std.io.TooLong { .. } => true,
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false,
+        }
+        assert too_long
+    }
+}

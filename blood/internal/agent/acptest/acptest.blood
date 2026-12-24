@@ -1,0 +1,172 @@
+/// Package acptest is a fake ACP agent for tests. Go's runs the test binary
+/// itself again as the fake; Blood can tell no test binary apart, so the
+/// fake is a binary of its own, looprail.agent.acptest.fake.main, which
+/// calls serve. command builds it with blood build, once for each version
+/// of the sources it is built from, and gives the argument vector that
+/// starts it with flags such as -models, -reply or -limit. ACP test helpers
+/// go here.
+namespace looprail.agent.acptest
+
+/// The first argument of the fake, as Go's acptest marks a run of the test
+/// binary that serves it.
+pub const MARKER: str = "looprail-fake-agent"
+
+/// Ends each prompt the fake records.
+pub const PROMPT_SEPARATOR: str = "\n=====\n"
+
+/// Splits the replies of -replies.
+pub const REPLY_SEPARATOR: str = "\n-----\n"
+
+/// Splits the updates of -before and -after.
+pub const SCRIPT_SEPARATOR: str = " || "
+
+/// Joins updates for -before and -after. Each is one of:
+///
+///     say:<text>                  an agent_message_chunk
+///     spawn:<id>:<type>:<desc>    an async_task_spawned, with the tool call tc-<id>
+///     progress:<id>:<desc>        an async_task_progress
+///     state:<id>:<state>          an async_task_state_update, with the tool call tc-<id>
+///     turn:<id>                   an autonomous turn's async_task_spawned, its id autonomous-turn-<id>
+///     turn-end:<id>               that turn's async_task_state_update, completed
+///     compact:<shape>:<id>        a compaction call announced in_progress without asking:
+///                                 the shape claude, with the tool name compact, or codex,
+///                                 with none; both titled Compact conversation, kind think
+///     compacted:<id>:<status>:<json>  that call's tool_call_update with this status, and
+///                                 the JSON as its rawOutput when there is one
+///     usage:<used>:<size>         a usage_update with this context size and window
+///     raw:<json>                  any update object
+///     notify:<method>:<json>      a notification of any method, with the JSON as its params
+pub fn script(updates: Vec<str>) -> str {
+    std.text.join(updates, SCRIPT_SEPARATOR)
+}
+
+/// The folder blood runs the tests in: blood/ from the checkout's root,
+/// where looprail-dev runs it.
+priv fn workspace() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/agent/acptest/acptest.blood") ?? false { "." } else { "../../.." }
+}
+
+/// The folders whose sources the fake is built from.
+priv const SOURCES: [str; 5] = ["internal/agent/acptest", "internal/agent/acptest/fake", "internal/agent/acp", "bgtask", "vendor/jsonrpc"]
+
+/// Why command could not build the fake.
+pub struct BuildError {
+    pub message: str
+}
+
+/// FNV-1a of the bytes, on top of h.
+@overflow(wrap)
+priv fn fnv(h: u64, b: [u8]) -> u64 {
+    let out = h
+    for i in 0..b.len() {
+        out = (out ^ b[i].to_u64()) * 1099511628211u64
+    }
+    out
+}
+
+/// A hash of the sources the fake is built from, in hex.
+priv fn sources_hash(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h: u64 = 14695981039346656037u64
+    for dir in SOURCES {
+        let names: Vec<str> = []
+        for e in std.sys.Fs.list(std.path.join(root, dir))? {
+            if e.name.ends_with(".blood") {
+                names.push(e.name.clone())
+            }
+        }
+        names.sort()
+        for n in names {
+            h = fnv(h, std.bytes.of_str("$dir/$n"))
+            h = fnv(h, std.sys.Fs.read(std.path.join(std.path.join(root, dir), n))?.view_of())
+        }
+    }
+    let hex = "0123456789abcdef"
+    let out = ""
+    for i in 0..16 {
+        let nib = (h >> ((15 - i) * 4)) & 15u64
+        out.push(hex[nib..nib + 1])
+    }
+    out
+}
+
+/// Whether this process made the lock file at path, which no other had.
+priv fn take_lock(path: str) -> bool needs { std.sys.Fs } {
+    let made = try std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)
+    match move made {
+        .Ok(fd) => {
+            std.sys.Fs.close_quiet(move fd)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+/// The path of the fake's binary, which it builds with blood build unless
+/// a build of the same sources is there already, under TMPDIR.
+pub fn binary() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { BuildError } {
+    try {
+        let root = workspace()
+        let hash = sources_hash(root)?
+        let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let dir = std.path.join(tmp, "looprail-acptest-$hash")
+        let bin = std.path.join(dir, "fake")
+        if std.sys.Fs.exists(bin) ?? false {
+            return bin
+        }
+        std.sys.Fs.make_dir_all(dir)?
+        // One test builds the fake; the others, which may run at the same
+        // time, wait for it.
+        let lock = std.path.join(dir, "lock")
+        if !take_lock(lock) {
+            let waited: u64 = 0
+            while !(std.sys.Fs.exists(bin) ?? false) && (std.sys.Fs.exists(lock) ?? false) && waited < 6000 {
+                std.sys.Clock.sleep(std.time.millis(100))
+                waited += 1
+            }
+            if std.sys.Fs.exists(bin) ?? false {
+                return bin
+            }
+            fail BuildError { message: "another test's build of the fake did not finish" }
+        }
+        let part = std.path.join(dir, "fake.part")
+        let cmd = std.sys.command("blood")
+        std.sys.arg(mut cmd, "build")
+        std.sys.arg(mut cmd, "looprail.agent.acptest.fake.main")
+        std.sys.arg(mut cmd, "-o")
+        std.sys.arg(mut cmd, part)
+        cmd.cwd = root.clone()
+        let built: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        if built.is_none() {
+            let _ = (try std.sys.Fs.remove(lock)).is_ok()
+            fail BuildError { message: "blood build of the fake failed" }
+        }
+        std.sys.Fs.rename(part, bin)?
+        let _ = (try std.sys.Fs.remove(lock)).is_ok()
+        bin
+    } catch {
+        std.sys.IoError { kind, path } => fail BuildError { message: "building the fake: $path: ${kind.message()}" },
+        BuildError { message } => fail BuildError { message },
+    }
+}
+
+/// The argument vector that starts the fake, with flags such as -models,
+/// -reply or -limit.
+pub fn command(flags: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { BuildError } {
+    let out: Vec<str> = [binary()?, MARKER]
+    for f in flags {
+        out.push(f.clone())
+    }
+    out
+}
+
+/// The lines of a -log file: "session/new", "session/load <id>",
+/// "session/prompt", and "session/set_config_option <id>=<value>"; none
+/// when there is no file.
+pub fn calls(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !(std.sys.Fs.exists(path) ?? false) {
+        return []
+    }
+    let text = std.sys.Fs.read_text(path)?
+    let body = if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+    body.split("\n")
+}

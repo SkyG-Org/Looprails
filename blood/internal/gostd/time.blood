@@ -1,0 +1,210 @@
+namespace looprail.gostd
+
+// Go's time.Duration arithmetic and text, on an i64 of nanoseconds, and the
+// names syscall.Signal.String gives the signals on Linux, which Go's exec
+// errors read.
+
+/// d rounded to the nearest multiple of m, halfway away from zero, as Go's
+/// Duration.Round: d itself when m is 0 or less, and the largest or the
+/// smallest duration when the result would overflow.
+pub fn duration_round(d: i64, m: i64) -> i64 {
+    if m <= 0 {
+        return d
+    }
+    let r = d % m
+    if d < 0 {
+        let neg = 0 - r
+        if less_than_half(neg, m) {
+            return d + neg
+        }
+        if d >= std.i64.MIN + (m - neg) {
+            return d - (m - neg)
+        }
+        return std.i64.MIN
+    }
+    if less_than_half(r, m) {
+        return d - r
+    }
+    if d <= std.i64.MAX - (m - r) {
+        return d + (m - r)
+    }
+    std.i64.MAX
+}
+
+/// Whether x is less than half of y, as Go's lessThanHalf compares them as
+/// unsigned.
+@overflow(wrap)
+priv fn less_than_half(x: i64, y: i64) -> bool {
+    let ux = x.to_u64()
+    ux + ux < y.to_u64()
+}
+
+/// The duration s, as Go's time.ParseDuration reads it, None where Go's
+/// fails: a signed sequence of decimal numbers, each with an optional
+/// fraction and a unit, ns, us, µs, μs, ms, s, m or h, or 0 alone. std
+/// reads no duration of Go's form.
+pub fn parse_duration(text: str) -> Option<i64> {
+    let s = text.clone()
+    let neg = false
+    if s != "" && (s.byte(0) == '-' || s.byte(0) == '+') {
+        neg = s.byte(0) == '-'
+        s = s[1..].clone()
+    }
+    if s == "0" {
+        return .Some(0)
+    }
+    if s == "" {
+        return .None
+    }
+    let limit: u64 = 1u64 << 63
+    let d: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if !(c == '.' || std.text.is_ascii_digit(c)) {
+            return .None
+        }
+        let start = i
+        let v: u64 = 0
+        while i < s.len() && std.text.is_ascii_digit(s.byte(i)) {
+            if v > limit / 10 {
+                return .None
+            }
+            v = v * 10 + (s.byte(i) - '0').to_u64()
+            if v > limit {
+                return .None
+            }
+            i += 1
+        }
+        let pre = i != start
+        let f: u64 = 0
+        let scale: f64 = 1.0
+        let post = false
+        if i < s.len() && s.byte(i) == '.' {
+            i += 1
+            let fstart = i
+            let overflow = false
+            while i < s.len() && std.text.is_ascii_digit(s.byte(i)) {
+                if !overflow {
+                    if f > (limit - 1) / 10 {
+                        overflow = true
+                    } else {
+                        let y = f * 10 + (s.byte(i) - '0').to_u64()
+                        if y > limit {
+                            overflow = true
+                        } else {
+                            f = y
+                            scale = scale * 10.0
+                        }
+                    }
+                }
+                i += 1
+            }
+            post = i != fstart
+        }
+        if !pre && !post {
+            return .None
+        }
+        let ustart = i
+        while i < s.len() && !(s.byte(i) == '.' || std.text.is_ascii_digit(s.byte(i))) {
+            i += 1
+        }
+        if i == ustart {
+            return .None
+        }
+        let .Some(unit) = duration_unit(s[ustart..i].clone()) else { return .None }
+        if v > limit / unit {
+            return .None
+        }
+        v = v * unit
+        if f > 0 {
+            v = v + (f.to_f64() * (unit.to_f64() / scale)).to_u64()
+            if v > limit {
+                return .None
+            }
+        }
+        d = wrapping_add(d, v)
+        if d > limit {
+            return .None
+        }
+    }
+    if neg {
+        if d == limit {
+            return .Some(std.i64.MIN)
+        }
+        return .Some(0 - d.to_i64())
+    }
+    if d > limit - 1 {
+        return .None
+    }
+    .Some(d.to_i64())
+}
+
+/// The nanoseconds of a unit of Go's durations, None for none.
+priv fn duration_unit(u: str) -> Option<u64> {
+    match u {
+        "ns" => .Some(1),
+        "us" => .Some(1_000),
+        "µs" => .Some(1_000),
+        "μs" => .Some(1_000),
+        "ms" => .Some(1_000_000),
+        "s" => .Some(1_000_000_000),
+        "m" => .Some(60_000_000_000),
+        "h" => .Some(3_600_000_000_000),
+        _ => .None,
+    }
+}
+
+/// a plus b, wrapping as Go's uint64 does.
+@overflow(wrap)
+priv fn wrapping_add(a: u64, b: u64) -> u64 {
+    a + b
+}
+
+/// ns as Go's time.Duration.String writes it, such as 300ms, 1.5s, 2m0s
+/// and 1h2m3s.
+pub fn duration_text(ns: i64) -> str {
+    if ns == 0 { return "0s" }
+    let sign = if ns < 0 { "-" } else { "" }
+    // The size of ns, which for the least i64 its negation cannot hold.
+    let u: u64 = if ns < 0 { (0 - (ns + 1)).to_u64() + 1 } else { ns.to_u64() }
+    if u < 1_000 { return "$sign${u}ns" }
+    if u < 1_000_000 { return "$sign${decimal(u, 1_000)}µs" }
+    if u < 1_000_000_000 { return "$sign${decimal(u, 1_000_000)}ms" }
+    let hours = u / 3_600_000_000_000
+    let minutes = u / 60_000_000_000 % 60
+    let seconds = decimal(u % 60_000_000_000, 1_000_000_000)
+    if hours > 0 { return "$sign${hours}h${minutes}m${seconds}s" }
+    if minutes > 0 { return "$sign${minutes}m${seconds}s" }
+    "$sign${seconds}s"
+}
+
+/// n / unit with the digits of its fraction, its trailing zeros cut.
+priv fn decimal(n: u64, unit: u64) -> str {
+    let whole = n / unit
+    let rest = n % unit
+    if rest == 0 { return "$whole" }
+    let digits: str = ""
+    let place = unit / 10
+    while rest > 0 {
+        digits.push("${rest / place}")
+        rest = rest % place
+        place = place / 10
+    }
+    "$whole.$digits"
+}
+
+/// The name Go's syscall.Signal.String gives the signal n on Linux, such
+/// as killed, and signal 40 for one it has no name for.
+pub fn signal_name(n: u64) -> str {
+    let names: Vec<str> = [
+        "hangup", "interrupt", "quit", "illegal instruction", "trace/breakpoint trap", "aborted", "bus error",
+        "floating point exception", "killed", "user defined signal 1", "segmentation fault", "user defined signal 2",
+        "broken pipe", "alarm clock", "terminated", "stack fault", "child exited", "continued", "stopped (signal)",
+        "stopped", "stopped (tty input)", "stopped (tty output)", "urgent I/O condition", "CPU time limit exceeded",
+        "file size limit exceeded", "virtual timer expired", "profiling timer expired", "window changed",
+        "I/O possible", "power failure", "bad system call",
+    ]
+    if n >= 1 && n <= names.len() { return names[n - 1].clone() }
+    "signal $n"
+}

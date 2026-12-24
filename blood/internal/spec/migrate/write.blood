@@ -1,0 +1,133 @@
+namespace looprail.spec.migrate
+
+// Go's write.go: writing what a plan holds.
+
+/// How write runs. git_env is the environment git runs in, each entry
+/// KEY=VALUE, or None for this process's own: a test hands gittest's, as
+/// Go's test unsets git's locating variables in its process.
+pub struct WriteOptions {
+    pub git_env: Option<Vec<str>> = .None
+}
+
+/// Writes each file r rewrites, whole or not at all, and records in r what
+/// it did. A file git tracks is left to git to undo, and r says when it had
+/// uncommitted changes; any other file is first copied beside itself to
+/// <file>.<its version>.bak. It fails when a file could not be written, and
+/// that file is as it was. Each failure is a line of its own.
+pub fn write(mut r: Result) needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failed } {
+    write_with(mut r, WriteOptions {})?
+}
+
+/// write, running git as opts says.
+pub fn write_with(mut r: Result, opts: WriteOptions) needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failed } {
+    let errs: Vec<str> = []
+    for f in mut r.files {
+        if f.status != Status.Rewrite || f.after == f.before {
+            continue
+        }
+        let wrote = try write_file(mut f, opts)
+        if wrote is .Err(e) {
+            f.write_error = e.text.clone()
+            errs.push("${f.path}: ${e.text}")
+        }
+    }
+    if !errs.is_empty() {
+        fail failed(std.text.join(errs, "\n"))
+    }
+}
+
+fn write_file(mut f: File, opts: WriteOptions) needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failed } {
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f.path))
+    let info = match st {
+        .Ok(info) => info,
+        .Err(e) => fail failed(looprail.spec.io_text("stat", f.path, e)),
+    }
+    let mode = (info.mode & 0o777).to_u32()
+    let read = try read_file(f.path)
+    let data = match read {
+        .Ok(d) => d,
+        .Err(e) => fail failed(looprail.spec.io_text("open", f.path, e)),
+    }
+    if !std.bytes.eq(data, std.bytes.of_str(f.before)) {
+        fail failed("it changed since it was planned; plan it again")
+    }
+    let (tracked, uncommitted) = git_state_in(f.path, opts.git_env)
+    f.tracked = tracked
+    f.uncommitted = uncommitted
+    let backup = ""
+    if !f.tracked {
+        backup = backup_path(f.path, f.from)
+        let kept = try looprail.fsx.replace(backup, data, looprail.fsx.Options { mode })
+        if kept is .Err(e) {
+            fail failed("cannot keep a copy in $backup: ${e.text()}")
+        }
+    }
+    let wrote = try looprail.fsx.replace(f.path, std.bytes.of_str(f.after), looprail.fsx.Options { mode })
+    if wrote is .Err(e) {
+        if !backup.is_empty() {
+            let _ = (try std.sys.Fs.remove(backup)).is_ok()
+        }
+        fail failed(e.text())
+    }
+    f.written = true
+    f.backup = backup
+}
+
+/// The copy write keeps of a file git does not track, at path and of the
+/// spec version from: <path>.<from>.bak.
+pub fn backup_path(path: str, from: str) -> str {
+    "$path.$from.bak"
+}
+
+/// Says why the file at path cannot be replaced as write replaces it:
+/// opened for writing, and a temporary file made beside it. It changes
+/// nothing.
+pub fn writable(path: str) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let opened = try std.sys.Fs.open(path, std.sys.OpenHow.WriteOnly)
+    match opened {
+        .Ok(fd) => std.sys.Fs.close_quiet(move fd),
+        .Err(e) => fail failed(looprail.spec.io_text("open", path, e)),
+    }
+    let made = try looprail.fsx.create_temp_in(looprail.gostd.dir_of(path), looprail.gostd.base_of(path), [], 0)
+    match made {
+        .Ok(tmp) => {
+            let gone = try std.sys.Fs.remove(tmp)
+            if gone is .Err(e) {
+                fail failed(looprail.spec.io_text("remove", tmp, e))
+            }
+        },
+        .Err(e) => fail failed(e.text()),
+    }
+}
+
+/// Whether git tracks path, and whether it has changes not yet committed.
+/// Without git, or outside a repository, it tracks nothing.
+pub fn git_state(path: str) -> (bool, bool) needs { std.sys.Process } {
+    git_state_in(path, .None)
+}
+
+/// git_state, with git run in the environment env, or in this process's
+/// for None.
+pub fn git_state_in(path: str, env: Option<Vec<str>>) -> (bool, bool) needs { std.sys.Process } {
+    let dir = looprail.gostd.dir_of(path)
+    let base = looprail.gostd.base_of(path)
+    let listed = std.sys.command("git")
+    for a in ["-C", dir.clone(), "ls-files", "--error-unmatch", "--", base.clone()] {
+        std.sys.arg(mut listed, a)
+    }
+    listed.env = env.clone()
+    let ls: Option<std.sys.Output> = try std.sys.Process.run(listed)
+    if ls.is_none() {
+        return (false, false)
+    }
+    let status = std.sys.command("git")
+    for a in ["-C", dir.clone(), "status", "--porcelain", "--", base.clone()] {
+        std.sys.arg(mut status, a)
+    }
+    status.env = env.clone()
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(status)
+    match ran {
+        .Some(out) => (true, !looprail.gostd.trim_space(out.stdout).is_empty()),
+        .None => (true, false),
+    }
+}

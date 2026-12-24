@@ -1,0 +1,688 @@
+namespace looprail.front.model
+
+/// A step that has not started, as the step event has it.
+pub const PENDING: str = looprail.spec.PENDING
+/// A step at work.
+pub const RUNNING: str = looprail.spec.RUNNING
+/// A step that passed.
+pub const PASSED: str = looprail.spec.PASSED
+/// A step that failed.
+pub const FAILED: str = looprail.spec.FAILED
+/// A step that was skipped.
+pub const SKIPPED: str = looprail.spec.SKIPPED
+
+/// The outcome of a failed step that hit a usage limit.
+pub const OUTCOME_LIMITED: str = looprail.spec.OUTCOME_LIMITED
+/// The outcome of a gate that rejected its run.
+pub const OUTCOME_REJECTED: str = looprail.spec.OUTCOME_REJECTED
+/// The outcome of a wait step that timed out.
+pub const OUTCOME_TIMED_OUT: str = looprail.spec.OUTCOME_TIMED_OUT
+
+/// An attempt that failed before the step ran again.
+pub const KIND_RETRY: str = "retry"
+/// An attempt that passed, or was skipped, before a loop ran the step
+/// again.
+pub const KIND_ITERATION: str = "iteration"
+/// An attempt of an earlier session that never settled.
+pub const KIND_INTERRUPTED: str = "interrupted"
+
+/// One step, as its step events tell it: the run it is on, and the
+/// attempts it made before.
+pub struct Step {
+    /// The step's name in the events, as checks[1]/probe.
+    pub name: str
+    /// The step it is drawn as, as checks/probe.
+    pub path: str = ""
+    /// The design's kind.
+    pub kind: str = ""
+    /// name with the loop of each looprail step above it, as w@3[0]/probe,
+    /// as the step's events give it; empty for a step of the run itself.
+    pub loop_path: str = ""
+    /// The step ran in a loop of a looprail step above it that is no longer
+    /// the latest: it is in the run's earlier, named by its loop_path.
+    pub earlier: bool = false
+    /// The session of the run the step is on.
+    pub session: i64 = 0
+    /// Its status, as its latest event has it.
+    pub status: str = PENDING
+    /// Its runs so far, as the engine counts them.
+    pub loops: i64 = 0
+    /// Whether a gate accepted its run, None when it said neither.
+    pub accepted: Option<bool> = .None
+    /// Why it failed.
+    pub error: str = ""
+    /// How it failed, as OUTCOME_LIMITED.
+    pub outcome: str = ""
+    /// When its run started, as RFC 3339 text.
+    pub started: Option<str> = .None
+    /// When its run finished.
+    pub finished: Option<str> = .None
+    /// Its agent's model.
+    pub model: str = ""
+    /// Its agent's brief.
+    pub brief: str = ""
+    /// Its input.
+    pub input: str = ""
+    /// Its output.
+    pub output: str = ""
+    /// Its tokens.
+    pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// What its agents changed and read.
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// The last list of files an event carried.
+    pub files: Option<looprail.protocol.events.Files> = .None
+    /// What it waits on.
+    pub waiting: str = ""
+    /// The person's retry it is on.
+    pub retry: i64 = 0
+    /// What the person said with it.
+    pub feedback: str = ""
+    /// How a failure was handled when on_fail did not apply.
+    pub failover: str = ""
+    /// Why the step's agent got a new session.
+    pub session_why: str = ""
+    /// The step run's log folder, relative to the run folder.
+    pub log: str = ""
+    /// The step run's output.log.
+    pub output_log: str = ""
+    /// The step run's start-state.json.
+    pub start_state: str = ""
+    /// Its outputs.
+    pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// How many tool calls its agents started.
+    pub tools: i64 = 0
+    /// The operator's latest note on the step, cut.
+    pub note: str = ""
+    /// The note came once the step settled, after the run it is on now
+    /// started: it is that run's note.
+    pub note_after: bool = false
+    /// The operator wrote the note by rule, with no turn.
+    pub note_plain: bool = false
+    /// What the run last decided about the step's run: a gate's verdict, a
+    /// skip, a failure, a person's retry or a loop going round.
+    pub decision: str = ""
+    /// A for_each step's items of the run it is on, by index.
+    pub items: Vec<Item> = []
+    /// The runs the step made before, the first and the latest.
+    pub attempts: Vec<Attempt> = []
+    /// How many attempts are no longer kept.
+    pub dropped: i64 = 0
+    /// The runs, as loops counts them, that started and that a send-back
+    /// cut short, which no attempt keeps.
+    pub cut: Vec<i64> = []
+    /// A looprail step's loops, oldest first, the one it is on last.
+    pub rounds: Vec<Round> = []
+}
+
+/// One item of a for_each step.
+pub struct Item {
+    /// Its index, from 0.
+    pub index: i64
+    /// The item's value, as JSON.
+    pub label: str = ""
+    /// Its status.
+    pub status: str = PENDING
+    /// Why it failed.
+    pub error: str = ""
+    /// How it failed.
+    pub outcome: str = ""
+    /// When it started, as RFC 3339 text.
+    pub started: Option<str> = .None
+    /// When it finished.
+    pub finished: Option<str> = .None
+    /// Its agent's model.
+    pub model: str = ""
+    /// Its output.
+    pub output: str = ""
+    /// Its tokens.
+    pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// Its outputs.
+    pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// Its log folder.
+    pub log: str = ""
+    /// Its output.log.
+    pub output_log: str = ""
+    /// Its start-state.json.
+    pub start_state: str = ""
+    /// How many tool calls it started.
+    pub tools: i64 = 0
+    /// The title the operator gave the run of a looprail step's item, which
+    /// the fronts show in place of its index, "" until then.
+    pub title: str = ""
+    /// The item's tries before, the first and the latest.
+    pub attempts: Vec<Attempt> = []
+    /// How many tries are no longer kept.
+    pub dropped: i64 = 0
+}
+
+/// One run a step, or an item, made before the one it is on.
+pub struct Attempt {
+    /// KIND_RETRY, KIND_ITERATION or KIND_INTERRUPTED.
+    pub kind: str
+    /// The run of the step the attempt was, as loops counts them; an item's
+    /// attempts have none.
+    pub r#loop: i64 = 0
+    /// The session it ran in; an item's attempts have none.
+    pub session: i64 = 0
+    /// Which retry of a person's the attempt was.
+    pub retry: i64 = 0
+    /// What the person said.
+    pub feedback: str = ""
+    /// Its status.
+    pub status: str = ""
+    /// When it started.
+    pub started: Option<str> = .None
+    /// When it finished.
+    pub finished: Option<str> = .None
+    /// Its output.
+    pub output: str = ""
+    /// Why it failed.
+    pub error: str = ""
+    /// How it failed.
+    pub outcome: str = ""
+    /// Its outputs.
+    pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// What the run decided about it.
+    pub decision: str = ""
+    /// Its log folder.
+    pub log: str = ""
+    /// Its output.log.
+    pub output_log: str = ""
+    /// Its start-state.json.
+    pub start_state: str = ""
+    /// A for_each step's items in that run.
+    pub items: Vec<Item> = []
+}
+
+/// The end of the digits of s from at.
+fn digits_end(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) {
+        i += 1
+    }
+    i
+}
+
+/// The end of a bracketed index, as [12], at i, or 0 for none.
+priv fn index_end(s: str, i: u64) -> u64 {
+    if i >= s.len() || s.byte(i) != '[' {
+        return 0
+    }
+    let j = digits_end(s, i + 1)
+    if j > i + 1 && j < s.len() && s.byte(j) == ']' { j + 1 } else { 0 }
+}
+
+/// The step a name from the events is drawn as: a looprail step's item,
+/// as checks[1]/probe, is drawn once, as checks/probe, and so is each of
+/// its loops, as checks@2[1]/probe. It takes out what Go's
+/// `(@\d+)?\[\d+\]|@\d+/` matches, leftmost first, leaving the / of the
+/// second.
+pub fn path_of(name: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < name.len() {
+        let b = name.byte(i)
+        if b == '@' {
+            let j = digits_end(name, i + 1)
+            if j > i + 1 {
+                let k = index_end(name, j)
+                if k > 0 {
+                    out.push(name[start..i])
+                    i = k
+                    start = k
+                    continue
+                }
+                if j < name.len() && name.byte(j) == '/' {
+                    out.push(name[start..i])
+                    out.push("/")
+                    i = j + 1
+                    start = i
+                    continue
+                }
+            }
+        } else if b == '[' {
+            let k = index_end(name, i)
+            if k > 0 {
+                out.push(name[start..i])
+                i = k
+                start = k
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(name[start..])
+    out
+}
+
+/// Whether a status is passed, failed or skipped.
+pub fn settled(status: str) -> bool {
+    status == PASSED || status == FAILED || status == SKIPPED
+}
+
+/// The step name, made on first use.
+fn Run.named(mut m: Run, name: str) -> Ref {
+    if m.find(name) is .Some(r) {
+        return r
+    }
+    let path = path_of(name)
+    let kind = m.kind(path)
+    m.index.insert(name.clone(), m.steps.len())
+    m.steps.push(Step { name: name.clone(), path, kind, status: PENDING, session: m.session })
+    .Steps { i: m.steps.len() - 1 }
+}
+
+/// Takes a step event.
+fn Run.step_event(mut m: Run, ev: looprail.protocol.events.Step, mut c: Change) {
+    m.take_changes(ev.run_changes, mut c)
+    if m.routed(ev, mut c) {
+        let i = m.earlier_step(ev)
+        let name = m.earlier[i].name.clone()
+        c.earlier_step(name)
+        m.apply_to(.Earlier { i }, ev)
+        m.heard(ev)
+        return
+    }
+    let first = m.named(ev.step)
+    let name = m.at(first).name.clone()
+    c.step(name)
+    if ev.loop_path != "" {
+        match first {
+            .Steps { i } => m.steps[i].loop_path = ev.loop_path.clone(),
+            .Earlier { i } => m.earlier[i].loop_path = ev.loop_path.clone(),
+        }
+    }
+    m.own_loop(first, ev, mut c)
+    // A next loop moves other steps: find the step again.
+    let r = m.find(name) ?? first
+    let title = m.at(r).item_title(ev.item)
+    m.apply_to(r, ev)
+    if ev.item is .Some(item) {
+        if m.at(r).item_title(ev.item) != title {
+            m.retitled(name, item, mut c)
+        }
+    }
+    m.heard(ev)
+    m.settle_questions(ev, mut c)
+    m.settle_waits(ev, mut c)
+    m.close_asked(mut c)
+}
+
+/// Applies ev to the step at r.
+fn Run.apply_to(mut m: Run, r: Ref, ev: looprail.protocol.events.Step) {
+    let looprail = m.looprail(m.at(r))
+    let session = m.session
+    match r {
+        .Steps { i } => m.steps[i].take(ev, session, looprail),
+        .Earlier { i } => m.earlier[i].take(ev, session, looprail),
+    }
+}
+
+/// Takes ev, of the step or of one of its items, in session, keeping its
+/// round when it is a looprail step.
+fn Step.take(mut s: Step, ev: looprail.protocol.events.Step, session: i64, looprail: bool) {
+    if ev.item is .Some(_) {
+        s.apply_item(ev)
+    } else {
+        s.apply(ev, session)
+    }
+    if looprail {
+        s.round(ev)
+    }
+}
+
+/// Takes a step's own event, in session.
+fn Step.apply(mut s: Step, ev: looprail.protocol.events.Step, session: i64) {
+    let earlier = s.session < session
+    if !earlier && s.status == RUNNING && s.started.is_some() && ev.status == PENDING && ev.started_at.is_none() {
+        s.cut.push(s.loops)
+        // The cut run's items go with it: no attempt keeps them.
+        s.items = []
+    }
+    // A continued run sends once each step its checkpoint marks finished,
+    // settled and with no start: it is what the session before left.
+    let restored = earlier && ev.started_at.is_none() && settled(ev.status) && settled(s.status) && s.started.is_some()
+    let kind = attempt_kind(s.status, s.started, ev.started_at)
+    if kind == "" && earlier && s.started.is_some() && !restored && !same_time(s.started, ev.started_at) {
+        kind = KIND_INTERRUPTED
+    }
+    let ran = s.session
+    s.session = session
+    if restored {
+        s.status = ev.status.clone()
+        s.loops = ev.loops
+        s.accepted = ev.accepted
+        if !ev.outputs.is_empty() {
+            s.outputs = ev.outputs.clone()
+        }
+        s.failover = cmp_str(ev.failover, s.failover)
+        s.take_note(ev.note)
+        return
+    }
+    if kind != "" {
+        let a = Attempt {
+            kind, r#loop: s.loops, session: ran, retry: s.retry, feedback: s.feedback.clone(),
+            status: s.status.clone(), started: s.started.clone(), finished: s.finished.clone(), output: s.output.clone(),
+            error: s.error.clone(), outcome: s.outcome.clone(), outputs: std.mem.take(mut s.outputs),
+            decision: s.decision.clone(), log: s.log.clone(), output_log: s.output_log.clone(),
+            start_state: s.start_state.clone(), items: std.mem.take(mut s.items),
+        }
+        keep_attempt(mut s.attempts, mut s.dropped, a)
+        s.output = ""
+        s.input = ""
+        s.model = ""
+        s.decision = ""
+        s.log = ""
+        s.output_log = ""
+        s.start_state = ""
+        s.session_why = ""
+        s.tokens = .None
+    }
+    let was = s.status.clone()
+    let loops = s.loops
+    let retry = s.retry
+    if ev.status != was && !settled(ev.status) {
+        s.note_after = false
+    }
+    s.status = ev.status.clone()
+    s.loops = ev.loops
+    s.accepted = ev.accepted
+    s.error = ev.error.clone()
+    s.outcome = ev.outcome.clone()
+    s.retry = ev.retry ?? 0
+    s.feedback = ev.feedback.clone()
+    s.started = ev.started_at.clone()
+    s.finished = ev.finished_at.clone()
+    s.model = cmp_str(ev.model, s.model)
+    s.brief = cmp_str(ev.brief, s.brief)
+    s.input = cmp_str(ev.input, s.input)
+    s.output = cmp_str(ev.output, s.output)
+    s.session_why = cmp_str(ev.session, s.session_why)
+    s.log = cmp_str(ev.log, s.log)
+    s.output_log = cmp_str(ev.output_log, s.output_log)
+    s.start_state = cmp_str(ev.start_state, s.start_state)
+    s.failover = ev.failover.clone()
+    if ev.tokens.is_some() {
+        s.tokens = ev.tokens
+    }
+    if ev.changes.is_some() {
+        s.changes = ev.changes
+    }
+    if ev.files.is_some() {
+        s.files = ev.files.clone()
+    }
+    if !ev.outputs.is_empty() {
+        s.outputs = ev.outputs.clone()
+    }
+    s.waiting = ev.waiting.clone()
+    s.tools = std.num.max(s.tools, ev.tools ?? 0)
+    s.take_note(ev.note)
+    let d = decision(s, was, loops, retry)
+    if d != "" {
+        s.decision = d
+    }
+}
+
+/// Takes the event of one of the step's items.
+fn Step.apply_item(mut s: Step, ev: looprail.protocol.events.Step) {
+    let .Some(index) = ev.item else { return }
+    let at = s.item_at(index)
+    let it = s.items[at]
+    let kind = attempt_kind(it.status, it.started, ev.started_at)
+    if kind != "" {
+        let a = Attempt {
+            kind, status: it.status.clone(), started: it.started.clone(), finished: it.finished.clone(),
+            output: it.output.clone(), error: it.error.clone(), outcome: it.outcome.clone(), outputs: it.outputs.clone(),
+            log: it.log.clone(), output_log: it.output_log.clone(), start_state: it.start_state.clone(),
+        }
+        keep_attempt(mut s.items[at].attempts, mut s.items[at].dropped, a)
+        s.items[at].output = ""
+        s.items[at].outputs = Map.new<str, std.json.Value>()
+        s.items[at].log = ""
+        s.items[at].output_log = ""
+        s.items[at].start_state = ""
+        s.items[at].title = ""
+    }
+    s.items[at].take(ev)
+}
+
+/// Takes the item's own fields from ev.
+priv fn Item.take(mut it: Item, ev: looprail.protocol.events.Step) {
+    if ev.title != "" {
+        it.title = ev.title.clone()
+    }
+    it.status = ev.status.clone()
+    it.error = ev.error.clone()
+    it.outcome = ev.outcome.clone()
+    it.started = ev.started_at.clone()
+    it.finished = ev.finished_at.clone()
+    it.model = cmp_str(ev.model, it.model)
+    it.output = cmp_str(ev.output, it.output)
+    it.label = cmp_str(ev.label, it.label)
+    it.log = cmp_str(ev.log, it.log)
+    it.output_log = cmp_str(ev.output_log, it.output_log)
+    it.start_state = cmp_str(ev.start_state, it.start_state)
+    if ev.tokens.is_some() {
+        it.tokens = ev.tokens
+    }
+    if !ev.outputs.is_empty() {
+        it.outputs = ev.outputs.clone()
+    }
+    it.tools = std.num.max(it.tools, ev.tools ?? 0)
+}
+
+/// Where the step's item i is in items, or where it goes: items stay
+/// sorted by index, so a search finds it.
+fn Step.item_slot(s: Step, i: i64) -> (u64, bool) {
+    let lo: u64 = 0
+    let hi = s.items.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let at = s.items[mid].index
+        if at == i {
+            return (mid, true)
+        }
+        if at < i { lo = mid + 1 } else { hi = mid }
+    }
+    (lo, false)
+}
+
+/// The step's item i, None when no event named it.
+pub fn Step.item(s: Step, i: i64) -> Option<view Item> from { s } {
+    let (at, found) = s.item_slot(i)
+    if !found {
+        return .None
+    }
+    s.items.get_view(at)
+}
+
+/// Where the step's item i is, made on first use, in index order.
+fn Step.item_at(mut s: Step, i: i64) -> u64 {
+    let (at, found) = s.item_slot(i)
+    if found {
+        return at
+    }
+    if at == s.items.len() {
+        s.items.push(Item { index: i, status: PENDING })
+    } else {
+        let _ = (try s.items.insert(at, Item { index: i, status: PENDING })).is_ok()
+    }
+    at
+}
+
+/// Keeps a in attempts, the first and the latest.
+fn keep_attempt(mut attempts: Vec<Attempt>, mut dropped: i64, move a: Attempt) {
+    attempts.push(a)
+    if attempts.len() > KEPT_ATTEMPTS {
+        let _ = attempts.try_remove(1)
+        dropped += 1
+    }
+}
+
+/// Whether an event, starting at next, begins a new run after a settled
+/// one, in status since old: a retry after a failure, or a loop's next
+/// iteration after a pass. A running step sent back to pending, as a reset
+/// does, is cut short: no attempt keeps it, and its step's cut names its
+/// run.
+fn attempt_kind(status: str, old: Option<str>, next: Option<str>) -> str {
+    let .Some(o) = old else { return "" }
+    if next is .Some(n) {
+        if cmp_time(o, n) is .Equal {
+            return ""
+        }
+    }
+    if status == FAILED {
+        return KIND_RETRY
+    }
+    if status == PASSED || status == SKIPPED {
+        return KIND_ITERATION
+    }
+    ""
+}
+
+/// a, or b when a is empty.
+fn cmp_str(a: str, b: str) -> str {
+    if a != "" { a.clone() } else { b.clone() }
+}
+
+/// Whether the step is a gate: the design says so, or its events say
+/// whether it accepted.
+priv fn Step.gate(s: Step) -> bool {
+    s.kind.ends_with("gate") || s.accepted.is_some()
+}
+
+/// s cut at its first new line.
+fn first_of(s: str) -> str {
+    let at = try s.find("\n")
+    match at {
+        .Ok(i) => s[0..i].clone(),
+        .Err(_) => s.clone(),
+    }
+}
+
+/// s less the suffix, when it ends in it.
+fn trim_suffix(s: str, suffix: str) -> str {
+    if s.ends_with(suffix) { s[0..s.len() - suffix.len()].clone() } else { s.clone() }
+}
+
+/// What the run decided about s, which went from status was, after loops
+/// runs and retry retries, to where it is now, or "" when it decided
+/// nothing.
+fn decision(s: Step, was: str, loops: i64, retry: i64) -> str {
+    if s.retry > retry {
+        if s.feedback == "" {
+            return "retried by a person: retry ${s.retry}"
+        }
+        return "retried by a person: retry ${s.retry}, saying ${looprail.gostd.quote(s.feedback)}"
+    }
+    if s.loops > loops && loops > 0 && s.status == RUNNING {
+        return "runs again: run ${s.loops}"
+    }
+    if s.status == was {
+        return ""
+    }
+    if s.status == SKIPPED {
+        return trim_suffix("skipped: ${s.outcome}", ": ")
+    }
+    if s.status == FAILED {
+        return trim_suffix("failed: ${first_of(s.error)}", ": ")
+    }
+    if s.status == PASSED && s.gate() {
+        if s.accepted ?? false {
+            return "accepted"
+        }
+        return "rejected"
+    }
+    if s.status == PASSED && s.kind == looprail.spec.KIND_DECISION_MODEL && s.output != "" {
+        return "decided: ${s.output}"
+    }
+    ""
+}
+
+/// Whether the step ran before the run it is on: a run it keeps, one it no
+/// longer keeps, or one a send-back cut short.
+pub fn Step.again(s: Step) -> bool {
+    !s.attempts.is_empty() || s.dropped > 0 || !s.cut.is_empty()
+}
+
+/// One run of a step a front end can show.
+@derive(std.Eq)
+pub struct RunRef {
+    /// The run's index in the step's attempts, -1 for the run it is on.
+    pub attempt: i64
+    /// The run of the step, as loops counts them.
+    pub n: i64
+    /// The person's retry within it.
+    pub retry: i64
+    /// Its status.
+    pub status: str
+}
+
+/// The runs of the step a front end can show, oldest first, the one it is
+/// on last; none while it kept no attempt. A step sent back and not
+/// started again waits for its next run, which the engine counts once it
+/// starts it; a person's retry stays in its run.
+pub fn Step.runs(s: Step) -> Vec<RunRef> {
+    let out: Vec<RunRef> = []
+    if s.attempts.is_empty() {
+        return out
+    }
+    for i in 0..s.attempts.len() {
+        let a = s.attempts[i]
+        out.push(RunRef { attempt: i.to_i64(), n: a.r#loop, retry: a.retry, status: a.status.clone() })
+    }
+    let last = s.attempts[s.attempts.len() - 1]
+    let cur = RunRef { attempt: 0 - 1, n: s.loops, retry: s.retry, status: s.status.clone() }
+    if s.status == PENDING && s.started.is_none() && s.retry <= last.retry {
+        cur.n = wrap_add(s.loops, 1)
+        cur.retry = 0
+    }
+    out.push(cur)
+    out
+}
+
+/// a + b, wrapping as Go's int does.
+@overflow(wrap)
+fn wrap_add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+/// How many runs of a gate sent its run back, as sent_back gives them, and
+/// whether runs are no longer kept, so the count is at least that.
+pub fn Step.backs(s: Step) -> (i64, bool) {
+    (s.sent_back().len().to_i64(), s.dropped > 0)
+}
+
+/// The kept runs of a gate that sent its run back: each that was rejected,
+/// the gate's on_fail going back or ahead, or failed in a way its on_fail
+/// takes, as looprail.spec.takes_on_fail says, and was not followed by a
+/// person's retry. A script-gate's error asks a person, so it is not one.
+pub fn Step.sent_back(s: Step) -> Vec<Attempt> {
+    let out: Vec<Attempt> = []
+    for i in 0..s.attempts.len() {
+        let a = s.attempts[i]
+        let next = if i + 1 < s.attempts.len() { s.attempts[i + 1].retry } else { s.retry }
+        let back = a.outcome == OUTCOME_REJECTED || a.status == FAILED && looprail.spec.takes_on_fail(s.kind, a.outcome)
+        if back && next <= a.retry {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+/// Whether the item failed because the engine cancelled it when another
+/// item failed: it was stopped, not wrong.
+pub fn Item.stopped(it: Item) -> bool {
+    it.status == FAILED && it.error.contains("context canceled")
+}
+
+/// Takes the note a step event carries, when it has one: a note that
+/// differs from the one the step holds came with no operator event, so who
+/// wrote it is not known, and it counts as the operator's.
+fn Step.take_note(mut s: Step, note: str) {
+    if note != "" && note != s.note {
+        s.note = note.clone()
+        s.note_plain = false
+    }
+}

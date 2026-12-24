@@ -1,0 +1,441 @@
+namespace looprail.front.gen
+
+/// One part of the run a reference names, as the run stands: a step, an
+/// item of it when index is 0 or more, or a round of it when round is.
+/// item is None for an item not known yet. in is the frame the step is a
+/// step of, and chain the looprail steps above it. Each is an index into
+/// the tree of the Finder that found it.
+@derive(std.Eq)
+pub struct Target {
+    /// The step's node.
+    pub node: u64
+    /// The item's index into the tree's items, None for none or one not
+    /// known yet.
+    pub item: Option<u64> = .None
+    /// The item, from 0, or -1 for none.
+    pub index: i64 = -1
+    /// The round, from 1, or 0 for none.
+    pub round: i64 = 0
+    /// The frame the step is a step of.
+    pub r#in: u64 = 0
+    /// The looprail steps above it.
+    pub chain: Vec<looprail.front.progress.Link> = []
+}
+
+/// Resolves references against a run read at a time, the snapshot each of
+/// its methods takes, which is the same one each time: Go's holds it. It
+/// keeps a copy of the snapshot's tree that it grows with the frames of
+/// looprail steps that have not run, drawn from the design, once it needs
+/// one: Go's draws each again.
+pub struct Finder {
+    /// The snapshot's tree with the frames drawn from the design, None
+    /// while none is.
+    grown: Option<looprail.front.progress.Tree> = .None
+    /// Each frame drawn from the design, by its design key, prefix and loop
+    /// path.
+    drawn: Map<str, u64> = Map.new<str, u64>()
+}
+
+/// A Finder that resolves references against a snapshot.
+pub fn new_finder() -> Finder {
+    Finder {}
+}
+
+/// The tree the finder's targets name: the snapshot's, with the frames it
+/// drew.
+pub fn Finder.tree(f: Finder, snap: looprail.front.progress.Snapshot) -> view looprail.front.progress.Tree from { f, snap } {
+    if f.grown is .Some(t) {
+        return t
+    }
+    snap.tree
+}
+
+/// A frame to look in, with the looprail steps above it.
+struct At {
+    frame: u64
+    chain: Vec<looprail.front.progress.Link> = []
+}
+
+/// What ref names in the run now: a step of a looprail step that runs per
+/// item stands for that step in every item. It is false when the run has
+/// no such step, item or round; a step of a looprail step that has not run
+/// is found in its design.
+pub fn Finder.find(mut f: Finder, snap: looprail.front.progress.Snapshot, ref: str) -> (Vec<Target>, bool) {
+    let .Some(r) = parse_step(ref) else { return ([], false) }
+    let frames: Vec<At> = [At { frame: snap.root }]
+    let out: Vec<Target> = []
+    for i in 0..r.segs.len() {
+        let last = i == r.segs.len() - 1
+        let next: Vec<At> = []
+        for a in frames {
+            let .Some(n) = f.node_named(snap, a.frame, r.segs[i].name) else { continue }
+            if last {
+                let t = Target { node: n, index: r.segs[i].item, round: r.round, r#in: a.frame, chain: a.chain.clone() }
+                if r.segs[i].item >= 0 {
+                    let items = f.tree(snap).nodes[n].items.clone()
+                    if r.segs[i].item.to_u64() < items.len() {
+                        t.item = .Some(items[r.segs[i].item.to_u64()])
+                    } else if f.tree(snap).nodes[n].d.for_each == "" {
+                        continue
+                    }
+                }
+                out.push(t)
+                continue
+            }
+            for x in f.under(snap, n, r.segs[i].item, a.chain) {
+                next.push(x.clone())
+            }
+        }
+        frames = next
+    }
+    if out.is_empty() {
+        let known = shape_of(snap.run).design(ref).is_some()
+        return ([], known)
+    }
+    (out, true)
+}
+
+/// The node of the frame fr whose own name is name.
+fn Finder.node_named(f: Finder, snap: looprail.front.progress.Snapshot, fr: u64, name: str) -> Option<u64> {
+    let tree = f.tree(snap)
+    for n in tree.frames[fr].nodes {
+        if tree.nodes[n].name == name {
+            return .Some(n)
+        }
+    }
+    .None
+}
+
+/// The frames the node n runs: that of its item item, of each of its items
+/// with item -1, or its own; drawn from the design while it has not run.
+fn Finder.under(mut f: Finder, snap: looprail.front.progress.Snapshot, n: u64, item: i64, chain: Vec<looprail.front.progress.Link>) -> Vec<At> {
+    let node = f.tree(snap).nodes[n].clone()
+    if node.d.kind != looprail.spec.KIND_LOOPRAIL {
+        return []
+    }
+    if item >= 0 && item.to_u64() < node.items.len() {
+        let it = node.items[item.to_u64()]
+        if f.tree(snap).items[it].frame is .Some(fr) {
+            return [At { frame: fr, chain: linked(chain, n, .Some(it)) }]
+        }
+    }
+    if item < 0 && node.items.len() > 1 {
+        let out: Vec<At> = []
+        for it in node.items {
+            if f.tree(snap).items[it].frame is .Some(fr) {
+                out.push(At { frame: fr, chain: linked(chain, n, .Some(it)) })
+            }
+        }
+        return out
+    }
+    if item < 0 {
+        if node.frame is .Some(fr) {
+            let it: Option<u64> = if node.items.len() == 1 { .Some(node.items[0]) } else { .None }
+            return [At { frame: fr, chain: linked(chain, n, it) }]
+        }
+    }
+    let fr = f.design_frame(snap, node.d.step, node.key, "${node.r#loop}@1")
+    [At { frame: fr, chain: linked(chain, n, .None) }]
+}
+
+/// The frame of the looprail step of design key key as it will run under
+/// prefix and r#loop, drawn from the design once.
+fn Finder.design_frame(mut f: Finder, snap: looprail.front.progress.Snapshot, key: str, prefix: str, r#loop: str) -> u64 {
+    let id = "$key\u{0}$prefix\u{0}${r#loop}"
+    if f.drawn.lookup(id) is .Some(fr) {
+        return fr
+    }
+    let kept = std.mem.replace(mut f.grown, .None)
+    let grown = kept ?? snap.tree.clone()
+    let fr = grown.design_frame(snap.run, key, prefix, r#loop)
+    f.grown = .Some(grown)
+    f.drawn.insert(id, fr)
+    fr
+}
+
+/// chain with the looprail step n, and its item it, after it.
+fn linked(chain: Vec<looprail.front.progress.Link>, n: u64, it: Option<u64>) -> Vec<looprail.front.progress.Link> {
+    let out = chain.clone()
+    out.push(looprail.front.progress.Link { node: n, item: it })
+    out
+}
+
+/// The frame of of, as a steps component names it: the run's for "", else
+/// the run of a looprail step or of one item of it, with the looprail steps
+/// above it; None when of names none.
+pub fn Finder.frame(mut f: Finder, snap: looprail.front.progress.Snapshot, of: str) -> Option<(u64, Vec<looprail.front.progress.Link>)> {
+    if of == "" {
+        return .Some((snap.root, []))
+    }
+    let (ts, ok) = f.find(snap, of)
+    if !ok || ts.len() != 1 || ts[0].round > 0 {
+        return .None
+    }
+    let t = ts[0].clone()
+    if t.index < 0 && f.tree(snap).nodes[t.node].items.len() > 1 {
+        return .None
+    }
+    let under = f.under(snap, t.node, t.index, t.chain)
+    if under.len() != 1 {
+        return .None
+    }
+    .Some((under[0].frame, under[0].chain.clone()))
+}
+
+/// The target's state, as front/progress words it: a round before the one
+/// its step is on was sent back.
+pub fn Target.state(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> str {
+    let tree = f.tree(snap)
+    let node = tree.nodes[t.node]
+    if t.round > 0 {
+        let .Some(s) = tree.step(snap.run, node) else { return looprail.front.progress.PENDING }
+        let on = std.num.max(s.loops, s.rounds.len().to_i64())
+        if t.round > on {
+            return looprail.front.progress.PENDING
+        }
+        if t.round == on {
+            return node.st.clone()
+        }
+        if round_of(s, t.round) is .Some(r) {
+            if r.status == looprail.front.model.PASSED {
+                return looprail.front.progress.PASSED
+            }
+        }
+        return looprail.front.progress.SENT
+    }
+    if t.index >= 0 {
+        let .Some(it) = t.item else { return looprail.front.progress.PENDING }
+        return tree.items[it].st.clone()
+    }
+    node.st.clone()
+}
+
+/// The round n of the step s, None for none.
+fn round_of(s: looprail.front.model.Step, n: i64) -> Option<looprail.front.model.Round> {
+    for r in s.rounds {
+        if r.n == n {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}
+
+/// When the target started and ended, None while it did not; a round
+/// before the latest whose run no attempt keeps has neither.
+pub fn Target.span(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> (Option<std.time.Timestamp>, Option<std.time.Timestamp>) {
+    let tree = f.tree(snap)
+    let run = snap.run
+    let step = tree.step(run, tree.nodes[t.node])
+    if t.index >= 0 {
+        let .Some(it) = t.item else { return (.None, .None) }
+        let .Some(own) = tree.item_of(run, tree.items[it]) else { return (.None, .None) }
+        return (stamp_of(own.started), stamp_of(own.finished))
+    }
+    let .Some(s) = step else { return (.None, .None) }
+    if t.round > 0 {
+        if round_of(s, t.round) is .Some(r) {
+            return (stamp_of(r.started), stamp_of(r.finished))
+        }
+        if t.round == s.loops {
+            return (stamp_of(s.started), stamp_of(s.finished))
+        }
+        for a in s.attempts {
+            if a.r#loop == t.round {
+                return (stamp_of(a.started), stamp_of(a.finished))
+            }
+        }
+        return (.None, .None)
+    }
+    (stamp_of(s.started), stamp_of(s.finished))
+}
+
+/// How many of the parts the target holds finished, and how many it holds:
+/// the steps of the looprail it runs, or the items of a for_each step; 0 of
+/// 0 for a step that holds none.
+pub fn Target.count(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> (i64, i64) {
+    if t.round > 0 {
+        return (0, 0)
+    }
+    let tree = f.tree(snap)
+    if t.index >= 0 {
+        let .Some(it) = t.item else { return (0, 0) }
+        let .Some(fr) = tree.items[it].frame else { return (0, 0) }
+        let nodes = tree.frames[fr].nodes.clone()
+        return (tree.passed_count(nodes), nodes.len().to_i64())
+    }
+    let items = tree.nodes[t.node].items.clone()
+    if items.len() > 1 {
+        return (tree.items_passed(items), items.len().to_i64())
+    }
+    if tree.nodes[t.node].frame is .Some(fr) {
+        let nodes = tree.frames[fr].nodes.clone()
+        return (tree.passed_count(nodes), nodes.len().to_i64())
+    }
+    (0, 0)
+}
+
+/// The loop path that names the target, which the pages pin and open: an
+/// item's, else its step's.
+pub fn Target.loop_path(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> str {
+    let tree = f.tree(snap)
+    if t.index >= 0 {
+        if t.item is .Some(it) {
+            return tree.items[it].r#loop.clone()
+        }
+    }
+    tree.nodes[t.node].r#loop.clone()
+}
+
+/// The target's name in the events, as outer[1]/inner, with its item or
+/// round.
+pub fn Target.key(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> str {
+    let k = f.tree(snap).nodes[t.node].key.clone()
+    if t.index >= 0 {
+        k.push("[${t.index}]")
+    }
+    if t.round > 0 {
+        k.push("@${t.round}")
+    }
+    k
+}
+
+/// Whether the leaf l is the target or runs inside it.
+pub fn Target.holds(t: Target, l: looprail.front.progress.Leaf) -> bool {
+    if t.index >= 0 {
+        if t.item.is_none() {
+            return false
+        }
+        for k in l.chain {
+            if k.item == t.item {
+                return true
+            }
+        }
+        return false
+    }
+    if l.node == t.node {
+        return true
+    }
+    for k in l.chain {
+        if k.node == t.node {
+            return true
+        }
+    }
+    false
+}
+
+/// The step that runs, asks or failed under the targets now, the one the
+/// page's focus would pick: asking first, then failed, then the one running
+/// longest; None when none is. It is an index into the tree's leaves.
+pub fn Finder.live(f: Finder, snap: looprail.front.progress.Snapshot, ts: Vec<Target>) -> Option<u64> {
+    let tree = f.tree(snap)
+    let run = snap.run
+    let best: Option<u64> = .None
+    for i in 0..tree.leaves.len() {
+        let l = tree.leaves[i]
+        let st = tree.nodes[l.node].st
+        if !looprail.front.progress.live(st) {
+            continue
+        }
+        let held = for t in ts {
+            if t.round == 0 && t.holds(l) {
+                break true
+            }
+        } else {
+            false
+        }
+        if !held {
+            continue
+        }
+        let .Some(b) = best else {
+            best = .Some(i)
+            continue
+        }
+        let bst = tree.nodes[tree.leaves[b].node].st
+        let mine = live_rank(st)
+        let theirs = live_rank(bst)
+        if mine < theirs || mine == theirs && before(tree.started(run, l.node), tree.started(run, tree.leaves[b].node)) {
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// The order Finder.live takes states in.
+fn live_rank(st: str) -> i64 {
+    if st == looprail.front.progress.ASKING { return 0 }
+    if st == looprail.front.progress.FAILED { return 1 }
+    if st == looprail.front.progress.RUNNING { return 2 }
+    3
+}
+
+/// The joint state of targets some of which are done while the others have
+/// not started.
+pub const PARTLY: str = "partly"
+
+/// The state of several targets drawn as one: asking, failed, waiting,
+/// running, stopped or sent when one of them is, in that order, passed when
+/// each passed or was skipped, pending when none started, and PARTLY when
+/// some are done and the rest wait.
+pub fn joint(states: Vec<str>) -> str {
+    if states.is_empty() {
+        return looprail.front.progress.PENDING
+    }
+    let first: Vec<str> = [looprail.front.progress.ASKING, looprail.front.progress.FAILED, looprail.front.progress.WAITING, looprail.front.progress.RUNNING, looprail.front.progress.STOPPED, looprail.front.progress.SENT]
+    for st in first {
+        if states.contains(st) {
+            return st.clone()
+        }
+    }
+    let done: u64 = 0
+    for st in states {
+        if done_state(st) {
+            done += 1
+        }
+    }
+    if done == states.len() {
+        return looprail.front.progress.PASSED
+    }
+    if done == 0 {
+        return looprail.front.progress.PENDING
+    }
+    PARTLY
+}
+
+/// Whether a state is settled for good: passed or skipped.
+pub fn done_state(st: str) -> bool {
+    st == looprail.front.progress.PASSED || st == looprail.front.progress.SKIPPED
+}
+
+/// The steps of the target's frame that ran in its round: those whose step
+/// reached that loop, in the frame's order.
+pub fn Target.ran(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> Vec<u64> {
+    if t.round == 0 {
+        return []
+    }
+    let tree = f.tree(snap)
+    let out: Vec<u64> = []
+    for n in tree.frames[t.r#in].nodes {
+        if tree.step(snap.run, tree.nodes[n]) is .Some(s) {
+            if s.loops >= t.round {
+                out.push(n)
+            }
+        }
+    }
+    out
+}
+
+/// How many rounds the step of t ran so far.
+pub fn Target.rounds(t: Target, f: Finder, snap: looprail.front.progress.Snapshot) -> i64 {
+    let tree = f.tree(snap)
+    let .Some(s) = tree.step(snap.run, tree.nodes[t.node]) else { return 0 }
+    if s.loops == 0 && s.rounds.is_empty() {
+        return 0
+    }
+    std.num.max(s.loops, s.rounds.len().to_i64())
+}
+
+/// Whether the step of the node n can send the run back: it has an
+/// on_fail.
+pub fn sends_back(n: looprail.front.progress.Node) -> bool {
+    n.d.on_fail != "" && n.d.kind != looprail.spec.KIND_LOOPRAIL
+}

@@ -1,0 +1,57 @@
+namespace looprail.agent.harness
+
+/// The argv of an ACP harness looprail knows by its provider name.
+pub struct Recipe {
+    pub provider: str
+    pub command: Vec<str>
+}
+
+/// The built-in ACP harnesses, in a fixed order, a fresh copy each call.
+pub fn recipes() -> Vec<Recipe> {
+    [
+        Recipe { provider: "claude", command: ["claude-agent-acp"] },
+        Recipe { provider: "codex", command: ["codex-acp"] },
+        Recipe { provider: "grok", command: ["grok", "agent", "stdio"] },
+        Recipe { provider: "goose", command: ["goose", "acp"] },
+        Recipe { provider: "pi", command: ["pi-acp"] },
+    ]
+}
+
+/// A provider with no harness: no command, no extra harness of its name and
+/// no built-in recipe.
+pub struct NoHarnessError {
+    pub provider: str
+}
+
+/// The error's text, as Go's ResolveCommand gives it.
+pub fn NoHarnessError.error(e: NoHarnessError) -> str {
+    "provider ${looprail.gostd.quote(e.provider)} has no harness: use one of ${std.text.join(providers(), ", ")}, or add [harnesses.${e.provider}] with a command"
+}
+
+/// Works out the argv to start. An explicit command wins, then the extra
+/// harness of that name, then the built-in recipe.
+pub fn resolve_command(provider: str, command: Vec<str>, extra: Map<str, Vec<str>>) -> Vec<str> fails { NoHarnessError } {
+    if !command.is_empty() {
+        return command.clone()
+    }
+    if extra.lookup(provider) is .Some(cmd) {
+        if !cmd.is_empty() {
+            return cmd
+        }
+    }
+    for r in recipes() {
+        if r.provider == provider {
+            return r.command.clone()
+        }
+    }
+    fail NoHarnessError { provider: provider.clone() }
+}
+
+/// The provider names of the built-in recipes, in recipe order.
+pub fn providers() -> Vec<str> {
+    let names: Vec<str> = []
+    for r in recipes() {
+        names.push(r.provider.clone())
+    }
+    names
+}

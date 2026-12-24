@@ -1,0 +1,1810 @@
+[metadata]
+spec_version = "1.2.0"
+name = "big"
+description = "A large synthetic looprail."
+
+[inputs.static]
+items = {
+  description = "Items.",
+  schema = { type = "array" },
+  default = [1, 2, 3]
+}
+
+[[step.s0]]
+kind = "shell"
+description = "Step 0."
+run = ["echo {{ inputs.items }} > /dev/null"]
+
+[step.s0.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s1]]
+kind = "shell"
+description = "Step 1."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s0"]
+
+[step.s1.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s2]]
+kind = "shell"
+description = "Step 2."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s1"]
+
+[step.s2.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s3]]
+kind = "shell"
+description = "Step 3."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s2"]
+
+[step.s3.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s4]]
+kind = "shell"
+description = "Step 4."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s3"]
+
+[step.s4.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s5]]
+kind = "shell"
+description = "Step 5."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s4"]
+
+[step.s5.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s6]]
+kind = "shell"
+description = "Step 6."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s5"]
+
+[step.s6.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s7]]
+kind = "shell"
+description = "Step 7."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s6"]
+
+[step.s7.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s8]]
+kind = "shell"
+description = "Step 8."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s7"]
+
+[step.s8.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s9]]
+kind = "shell"
+description = "Step 9."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s8"]
+
+[step.s9.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s10]]
+kind = "shell"
+description = "Step 10."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s9"]
+
+[step.s10.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s11]]
+kind = "shell"
+description = "Step 11."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s10"]
+
+[step.s11.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s12]]
+kind = "shell"
+description = "Step 12."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s11"]
+
+[step.s12.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s13]]
+kind = "shell"
+description = "Step 13."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s12"]
+
+[step.s13.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s14]]
+kind = "shell"
+description = "Step 14."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s13"]
+
+[step.s14.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s15]]
+kind = "shell"
+description = "Step 15."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s14"]
+
+[step.s15.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s16]]
+kind = "shell"
+description = "Step 16."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s15"]
+
+[step.s16.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s17]]
+kind = "shell"
+description = "Step 17."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s16"]
+
+[step.s17.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s18]]
+kind = "shell"
+description = "Step 18."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s17"]
+
+[step.s18.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s19]]
+kind = "shell"
+description = "Step 19."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s18"]
+
+[step.s19.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s20]]
+kind = "shell"
+description = "Step 20."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s19"]
+
+[step.s20.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s21]]
+kind = "shell"
+description = "Step 21."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s20"]
+
+[step.s21.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s22]]
+kind = "shell"
+description = "Step 22."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s21"]
+
+[step.s22.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s23]]
+kind = "shell"
+description = "Step 23."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s22"]
+
+[step.s23.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s24]]
+kind = "shell"
+description = "Step 24."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s23"]
+
+[step.s24.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s25]]
+kind = "shell"
+description = "Step 25."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s24"]
+
+[step.s25.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s26]]
+kind = "shell"
+description = "Step 26."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s25"]
+
+[step.s26.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s27]]
+kind = "shell"
+description = "Step 27."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s26"]
+
+[step.s27.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s28]]
+kind = "shell"
+description = "Step 28."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s27"]
+
+[step.s28.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s29]]
+kind = "shell"
+description = "Step 29."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s28"]
+
+[step.s29.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s30]]
+kind = "shell"
+description = "Step 30."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s29"]
+
+[step.s30.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s31]]
+kind = "shell"
+description = "Step 31."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s30"]
+
+[step.s31.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s32]]
+kind = "shell"
+description = "Step 32."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s31"]
+
+[step.s32.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s33]]
+kind = "shell"
+description = "Step 33."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s32"]
+
+[step.s33.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s34]]
+kind = "shell"
+description = "Step 34."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s33"]
+
+[step.s34.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s35]]
+kind = "shell"
+description = "Step 35."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s34"]
+
+[step.s35.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s36]]
+kind = "shell"
+description = "Step 36."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s35"]
+
+[step.s36.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s37]]
+kind = "shell"
+description = "Step 37."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s36"]
+
+[step.s37.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s38]]
+kind = "shell"
+description = "Step 38."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s37"]
+
+[step.s38.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s39]]
+kind = "shell"
+description = "Step 39."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s38"]
+
+[step.s39.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s40]]
+kind = "shell"
+description = "Step 40."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s39"]
+
+[step.s40.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s41]]
+kind = "shell"
+description = "Step 41."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s40"]
+
+[step.s41.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s42]]
+kind = "shell"
+description = "Step 42."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s41"]
+
+[step.s42.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s43]]
+kind = "shell"
+description = "Step 43."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s42"]
+
+[step.s43.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s44]]
+kind = "shell"
+description = "Step 44."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s43"]
+
+[step.s44.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s45]]
+kind = "shell"
+description = "Step 45."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s44"]
+
+[step.s45.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s46]]
+kind = "shell"
+description = "Step 46."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s45"]
+
+[step.s46.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s47]]
+kind = "shell"
+description = "Step 47."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s46"]
+
+[step.s47.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s48]]
+kind = "shell"
+description = "Step 48."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s47"]
+
+[step.s48.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s49]]
+kind = "shell"
+description = "Step 49."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s48"]
+
+[step.s49.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s50]]
+kind = "shell"
+description = "Step 50."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s49"]
+
+[step.s50.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s51]]
+kind = "shell"
+description = "Step 51."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s50"]
+
+[step.s51.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s52]]
+kind = "shell"
+description = "Step 52."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s51"]
+
+[step.s52.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s53]]
+kind = "shell"
+description = "Step 53."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s52"]
+
+[step.s53.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s54]]
+kind = "shell"
+description = "Step 54."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s53"]
+
+[step.s54.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s55]]
+kind = "shell"
+description = "Step 55."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s54"]
+
+[step.s55.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s56]]
+kind = "shell"
+description = "Step 56."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s55"]
+
+[step.s56.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s57]]
+kind = "shell"
+description = "Step 57."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s56"]
+
+[step.s57.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s58]]
+kind = "shell"
+description = "Step 58."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s57"]
+
+[step.s58.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s59]]
+kind = "shell"
+description = "Step 59."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s58"]
+
+[step.s59.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s60]]
+kind = "shell"
+description = "Step 60."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s59"]
+
+[step.s60.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s61]]
+kind = "shell"
+description = "Step 61."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s60"]
+
+[step.s61.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s62]]
+kind = "shell"
+description = "Step 62."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s61"]
+
+[step.s62.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s63]]
+kind = "shell"
+description = "Step 63."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s62"]
+
+[step.s63.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s64]]
+kind = "shell"
+description = "Step 64."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s63"]
+
+[step.s64.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s65]]
+kind = "shell"
+description = "Step 65."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s64"]
+
+[step.s65.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s66]]
+kind = "shell"
+description = "Step 66."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s65"]
+
+[step.s66.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s67]]
+kind = "shell"
+description = "Step 67."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s66"]
+
+[step.s67.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s68]]
+kind = "shell"
+description = "Step 68."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s67"]
+
+[step.s68.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s69]]
+kind = "shell"
+description = "Step 69."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s68"]
+
+[step.s69.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s70]]
+kind = "shell"
+description = "Step 70."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s69"]
+
+[step.s70.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s71]]
+kind = "shell"
+description = "Step 71."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s70"]
+
+[step.s71.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s72]]
+kind = "shell"
+description = "Step 72."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s71"]
+
+[step.s72.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s73]]
+kind = "shell"
+description = "Step 73."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s72"]
+
+[step.s73.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s74]]
+kind = "shell"
+description = "Step 74."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s73"]
+
+[step.s74.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s75]]
+kind = "shell"
+description = "Step 75."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s74"]
+
+[step.s75.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s76]]
+kind = "shell"
+description = "Step 76."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s75"]
+
+[step.s76.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s77]]
+kind = "shell"
+description = "Step 77."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s76"]
+
+[step.s77.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s78]]
+kind = "shell"
+description = "Step 78."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s77"]
+
+[step.s78.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s79]]
+kind = "shell"
+description = "Step 79."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s78"]
+
+[step.s79.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s80]]
+kind = "shell"
+description = "Step 80."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s79"]
+
+[step.s80.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s81]]
+kind = "shell"
+description = "Step 81."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s80"]
+
+[step.s81.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s82]]
+kind = "shell"
+description = "Step 82."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s81"]
+
+[step.s82.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s83]]
+kind = "shell"
+description = "Step 83."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s82"]
+
+[step.s83.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s84]]
+kind = "shell"
+description = "Step 84."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s83"]
+
+[step.s84.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s85]]
+kind = "shell"
+description = "Step 85."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s84"]
+
+[step.s85.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s86]]
+kind = "shell"
+description = "Step 86."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s85"]
+
+[step.s86.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s87]]
+kind = "shell"
+description = "Step 87."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s86"]
+
+[step.s87.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s88]]
+kind = "shell"
+description = "Step 88."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s87"]
+
+[step.s88.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s89]]
+kind = "shell"
+description = "Step 89."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s88"]
+
+[step.s89.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s90]]
+kind = "shell"
+description = "Step 90."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s89"]
+
+[step.s90.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s91]]
+kind = "shell"
+description = "Step 91."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s90"]
+
+[step.s91.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s92]]
+kind = "shell"
+description = "Step 92."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s91"]
+
+[step.s92.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s93]]
+kind = "shell"
+description = "Step 93."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s92"]
+
+[step.s93.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s94]]
+kind = "shell"
+description = "Step 94."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s93"]
+
+[step.s94.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s95]]
+kind = "shell"
+description = "Step 95."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s94"]
+
+[step.s95.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s96]]
+kind = "shell"
+description = "Step 96."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s95"]
+
+[step.s96.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s97]]
+kind = "shell"
+description = "Step 97."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s96"]
+
+[step.s97.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s98]]
+kind = "shell"
+description = "Step 98."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s97"]
+
+[step.s98.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s99]]
+kind = "shell"
+description = "Step 99."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s98"]
+
+[step.s99.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s100]]
+kind = "shell"
+description = "Step 100."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s99"]
+
+[step.s100.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s101]]
+kind = "shell"
+description = "Step 101."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s100"]
+
+[step.s101.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s102]]
+kind = "shell"
+description = "Step 102."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s101"]
+
+[step.s102.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s103]]
+kind = "shell"
+description = "Step 103."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s102"]
+
+[step.s103.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s104]]
+kind = "shell"
+description = "Step 104."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s103"]
+
+[step.s104.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s105]]
+kind = "shell"
+description = "Step 105."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s104"]
+
+[step.s105.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s106]]
+kind = "shell"
+description = "Step 106."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s105"]
+
+[step.s106.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s107]]
+kind = "shell"
+description = "Step 107."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s106"]
+
+[step.s107.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s108]]
+kind = "shell"
+description = "Step 108."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s107"]
+
+[step.s108.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s109]]
+kind = "shell"
+description = "Step 109."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s108"]
+
+[step.s109.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s110]]
+kind = "shell"
+description = "Step 110."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s109"]
+
+[step.s110.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s111]]
+kind = "shell"
+description = "Step 111."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s110"]
+
+[step.s111.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s112]]
+kind = "shell"
+description = "Step 112."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s111"]
+
+[step.s112.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s113]]
+kind = "shell"
+description = "Step 113."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s112"]
+
+[step.s113.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s114]]
+kind = "shell"
+description = "Step 114."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s113"]
+
+[step.s114.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s115]]
+kind = "shell"
+description = "Step 115."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s114"]
+
+[step.s115.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s116]]
+kind = "shell"
+description = "Step 116."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s115"]
+
+[step.s116.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s117]]
+kind = "shell"
+description = "Step 117."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s116"]
+
+[step.s117.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s118]]
+kind = "shell"
+description = "Step 118."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s117"]
+
+[step.s118.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s119]]
+kind = "shell"
+description = "Step 119."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s118"]
+
+[step.s119.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s120]]
+kind = "shell"
+description = "Step 120."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s119"]
+
+[step.s120.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s121]]
+kind = "shell"
+description = "Step 121."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s120"]
+
+[step.s121.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s122]]
+kind = "shell"
+description = "Step 122."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s121"]
+
+[step.s122.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s123]]
+kind = "shell"
+description = "Step 123."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s122"]
+
+[step.s123.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s124]]
+kind = "shell"
+description = "Step 124."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s123"]
+
+[step.s124.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s125]]
+kind = "shell"
+description = "Step 125."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s124"]
+
+[step.s125.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s126]]
+kind = "shell"
+description = "Step 126."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s125"]
+
+[step.s126.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s127]]
+kind = "shell"
+description = "Step 127."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s126"]
+
+[step.s127.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s128]]
+kind = "shell"
+description = "Step 128."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s127"]
+
+[step.s128.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s129]]
+kind = "shell"
+description = "Step 129."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s128"]
+
+[step.s129.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s130]]
+kind = "shell"
+description = "Step 130."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s129"]
+
+[step.s130.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s131]]
+kind = "shell"
+description = "Step 131."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s130"]
+
+[step.s131.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s132]]
+kind = "shell"
+description = "Step 132."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s131"]
+
+[step.s132.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s133]]
+kind = "shell"
+description = "Step 133."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s132"]
+
+[step.s133.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s134]]
+kind = "shell"
+description = "Step 134."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s133"]
+
+[step.s134.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s135]]
+kind = "shell"
+description = "Step 135."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s134"]
+
+[step.s135.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s136]]
+kind = "shell"
+description = "Step 136."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s135"]
+
+[step.s136.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s137]]
+kind = "shell"
+description = "Step 137."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s136"]
+
+[step.s137.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s138]]
+kind = "shell"
+description = "Step 138."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s137"]
+
+[step.s138.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s139]]
+kind = "shell"
+description = "Step 139."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s138"]
+
+[step.s139.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s140]]
+kind = "shell"
+description = "Step 140."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s139"]
+
+[step.s140.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s141]]
+kind = "shell"
+description = "Step 141."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s140"]
+
+[step.s141.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s142]]
+kind = "shell"
+description = "Step 142."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s141"]
+
+[step.s142.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s143]]
+kind = "shell"
+description = "Step 143."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s142"]
+
+[step.s143.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s144]]
+kind = "shell"
+description = "Step 144."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s143"]
+
+[step.s144.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s145]]
+kind = "shell"
+description = "Step 145."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s144"]
+
+[step.s145.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s146]]
+kind = "shell"
+description = "Step 146."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s145"]
+
+[step.s146.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s147]]
+kind = "shell"
+description = "Step 147."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s146"]
+
+[step.s147.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s148]]
+kind = "shell"
+description = "Step 148."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s147"]
+
+[step.s148.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s149]]
+kind = "shell"
+description = "Step 149."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s148"]
+
+[step.s149.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s150]]
+kind = "shell"
+description = "Step 150."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s149"]
+
+[step.s150.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s151]]
+kind = "shell"
+description = "Step 151."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s150"]
+
+[step.s151.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s152]]
+kind = "shell"
+description = "Step 152."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s151"]
+
+[step.s152.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s153]]
+kind = "shell"
+description = "Step 153."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s152"]
+
+[step.s153.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s154]]
+kind = "shell"
+description = "Step 154."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s153"]
+
+[step.s154.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s155]]
+kind = "shell"
+description = "Step 155."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s154"]
+
+[step.s155.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s156]]
+kind = "shell"
+description = "Step 156."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s155"]
+
+[step.s156.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s157]]
+kind = "shell"
+description = "Step 157."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s156"]
+
+[step.s157.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s158]]
+kind = "shell"
+description = "Step 158."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s157"]
+
+[step.s158.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s159]]
+kind = "shell"
+description = "Step 159."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s158"]
+
+[step.s159.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s160]]
+kind = "shell"
+description = "Step 160."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s159"]
+
+[step.s160.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s161]]
+kind = "shell"
+description = "Step 161."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s160"]
+
+[step.s161.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s162]]
+kind = "shell"
+description = "Step 162."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s161"]
+
+[step.s162.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s163]]
+kind = "shell"
+description = "Step 163."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s162"]
+
+[step.s163.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s164]]
+kind = "shell"
+description = "Step 164."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s163"]
+
+[step.s164.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s165]]
+kind = "shell"
+description = "Step 165."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s164"]
+
+[step.s165.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s166]]
+kind = "shell"
+description = "Step 166."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s165"]
+
+[step.s166.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s167]]
+kind = "shell"
+description = "Step 167."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s166"]
+
+[step.s167.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s168]]
+kind = "shell"
+description = "Step 168."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s167"]
+
+[step.s168.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s169]]
+kind = "shell"
+description = "Step 169."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s168"]
+
+[step.s169.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s170]]
+kind = "shell"
+description = "Step 170."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s169"]
+
+[step.s170.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s171]]
+kind = "shell"
+description = "Step 171."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s170"]
+
+[step.s171.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s172]]
+kind = "shell"
+description = "Step 172."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s171"]
+
+[step.s172.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s173]]
+kind = "shell"
+description = "Step 173."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s172"]
+
+[step.s173.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s174]]
+kind = "shell"
+description = "Step 174."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s173"]
+
+[step.s174.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s175]]
+kind = "shell"
+description = "Step 175."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s174"]
+
+[step.s175.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s176]]
+kind = "shell"
+description = "Step 176."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s175"]
+
+[step.s176.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s177]]
+kind = "shell"
+description = "Step 177."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s176"]
+
+[step.s177.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s178]]
+kind = "shell"
+description = "Step 178."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s177"]
+
+[step.s178.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s179]]
+kind = "shell"
+description = "Step 179."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s178"]
+
+[step.s179.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s180]]
+kind = "shell"
+description = "Step 180."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s179"]
+
+[step.s180.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s181]]
+kind = "shell"
+description = "Step 181."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s180"]
+
+[step.s181.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s182]]
+kind = "shell"
+description = "Step 182."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s181"]
+
+[step.s182.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s183]]
+kind = "shell"
+description = "Step 183."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s182"]
+
+[step.s183.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s184]]
+kind = "shell"
+description = "Step 184."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s183"]
+
+[step.s184.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s185]]
+kind = "shell"
+description = "Step 185."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s184"]
+
+[step.s185.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s186]]
+kind = "shell"
+description = "Step 186."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s185"]
+
+[step.s186.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s187]]
+kind = "shell"
+description = "Step 187."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s186"]
+
+[step.s187.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s188]]
+kind = "shell"
+description = "Step 188."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s187"]
+
+[step.s188.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s189]]
+kind = "shell"
+description = "Step 189."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s188"]
+
+[step.s189.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s190]]
+kind = "shell"
+description = "Step 190."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s189"]
+
+[step.s190.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s191]]
+kind = "shell"
+description = "Step 191."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s190"]
+
+[step.s191.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s192]]
+kind = "shell"
+description = "Step 192."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s191"]
+
+[step.s192.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s193]]
+kind = "shell"
+description = "Step 193."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s192"]
+
+[step.s193.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s194]]
+kind = "shell"
+description = "Step 194."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s193"]
+
+[step.s194.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s195]]
+kind = "shell"
+description = "Step 195."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s194"]
+
+[step.s195.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s196]]
+kind = "shell"
+description = "Step 196."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s195"]
+
+[step.s196.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s197]]
+kind = "shell"
+description = "Step 197."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s196"]
+
+[step.s197.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s198]]
+kind = "shell"
+description = "Step 198."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s197"]
+
+[step.s198.outputs]
+v = { description = "A value.", schema = { type = "string" } }
+
+[[step.s199]]
+kind = "shell"
+description = "Step 199."
+run = ["echo {{ inputs.items }} > /dev/null"]
+needs = ["s198"]
+
+[step.s199.outputs]
+v = { description = "A value.", schema = { type = "string" } }

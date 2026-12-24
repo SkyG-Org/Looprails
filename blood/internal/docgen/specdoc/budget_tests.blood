@@ -1,0 +1,247 @@
+namespace looprail.docgen.specdoc
+
+// Go's budget_test.go. The limits every generated page keeps outside
+// fenced code, so a page reads in short pieces, and the lines of a whole
+// page, fenced code and all, so no page needs to be let past the docs
+// check. The rows of the index's table of pages are the one thing
+// MAX_LINES leaves out: it has a row per page, so it grows with every
+// proposal.
+
+/// Characters in one table cell.
+const MAX_CELL: u64 = 300
+/// Characters in one line that is not a table row.
+const MAX_LINE: u64 = 600
+/// Words in one sentence.
+const MAX_SENTENCE: u64 = 50
+/// Lines in one page.
+const MAX_LINES: u64 = 300
+
+@timeout(secs: 900)
+test "the pages keep the limits" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = GoAnswers } {
+            for p in pages()? {
+                let text = p.text.clone()
+                if p.name == INDEX_NAME {
+                    std.test.assert_msg(text.contains(PAGE_LIST_HEAD), "${p.path} (page ${p.name}): no table of pages, whose rows the length leaves out")
+                    text = without_page_rows(text)
+                }
+                let e = over_length(text)
+                std.test.assert_msg(e == "", "${p.path} (page ${p.name}): $e; split it, as a rule group is split in rules.Groups")
+                for e in over_limits(p.text) {
+                    std.test.fail_msg("${p.path}: $e")
+                }
+            }
+        }
+    }
+}
+
+/// s written n times.
+fn repeat(s: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(s)
+    }
+    out
+}
+
+test "the rows of the page table do not count" {
+    let body = repeat("a\n", MAX_LINES - 4)
+    let rows = repeat("| [P](#p) | `p` | `r/p` | A page. |\n", MAX_LINES)
+    let e = over_length(without_page_rows("$body$PAGE_LIST_HEAD$rows\nb\n"))
+    std.test.assert_msg(e == "", "a full page with a long table of pages: want no error, got ${looprail.gostd.quote(e)}")
+    std.test.assert_msg(over_length(without_page_rows("${body}a\na\na\n$PAGE_LIST_HEAD$rows")) != "", "a page too long without its rows: want an error")
+    let other = "| A | B |\n|---|---|\n${repeat("| a | b |\n", MAX_LINES)}"
+    std.test.assert_msg(without_page_rows(other) == other, "another table lost rows")
+}
+
+/// The page without the rows of its table of pages, the table page_list
+/// writes, which keeps its two lines of head.
+fn without_page_rows(text: str) -> str {
+    let .Ok(at) = try text.find(PAGE_LIST_HEAD) else { return text.clone() }
+    let i = at + PAGE_LIST_HEAD.len()
+    let end = i
+    while end < text.len() && text.byte(end) == 124 {
+        let .Ok(n) = try text.find_from("\n", end) else {
+            end = text.len()
+            break
+        }
+        end = n + 1
+    }
+    "${text[0..i].clone()}${text[end..].clone()}"
+}
+
+test "over length" {
+    let e = over_length(repeat("a\n", MAX_LINES))
+    std.test.assert_msg(e == "", "a page of $MAX_LINES lines: want no error, got ${looprail.gostd.quote(e)}")
+    std.test.assert_eq("a page of 301 lines", over_length(repeat("a\n", MAX_LINES + 1)), "301 lines, over 300")
+}
+
+/// How far a page runs past MAX_LINES, counting its lines as the docs check
+/// does, or "" when it does not.
+fn over_length(text: str) -> str {
+    let n = text.split("\n").len() - 1
+    if text != "" && !text.ends_with("\n") {
+        n += 1
+    }
+    if n <= MAX_LINES {
+        return ""
+    }
+    "$n lines, over $MAX_LINES"
+}
+
+test "over limits" {
+    let long = repeat("word ", 51)
+    let cases: Vec<(str, str, str)> = [
+        ("a long cell", "| a | ${repeat("x", 301)} |\n", "line 1: a table cell of 301 characters"),
+        ("a long line", "${repeat("ab. ", 151)}\n", "line 1: a line of 604 characters"),
+        ("a long sentence", "Short. ${long}end.\n", "line 1: a sentence of 52 words"),
+        ("a long sentence in a cell", "| a | $long |\n", "line 1: a sentence of 51 words"),
+        ("fenced code", "```\n${repeat("x", 700)}\n```\n", ""),
+    ]
+    for tt in cases {
+        let got = std.text.join(over_limits(tt.1), "; ")
+        std.test.assert_msg(!(tt.2 == "" && got != "" || !got.contains(tt.2)), "${tt.0}: want ${looprail.gostd.quote(tt.2)}, got ${looprail.gostd.quote(got)}")
+    }
+}
+
+/// The first 60 characters of s, as Go's %.60s.
+fn first_60(s: str) -> str {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && n < 60 {
+        i += 1
+        while i < s.len() && !s.is_char_boundary(i) {
+            i += 1
+        }
+        n += 1
+    }
+    s[0..i].clone()
+}
+
+/// The number of characters of s, as Go's len([]rune(s)).
+fn chars_of(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() {
+        n += 1
+    }
+    n
+}
+
+/// Names each line of a Markdown text that breaks a limit.
+fn over_limits(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let fence = ""
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        let trimmed = looprail.gostd.trim_space(line)
+        if fence != "" {
+            if trimmed.starts_with(fence) {
+                fence = ""
+            }
+            continue
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = trimmed[0..3].clone()
+            continue
+        }
+        let parts: Vec<str> = [line.clone()]
+        if trimmed.starts_with("|") {
+            parts = cells(trimmed)
+            for c in parts {
+                let n = chars_of(c)
+                if n > MAX_CELL {
+                    out.push("line ${i + 1}: a table cell of $n characters, over $MAX_CELL: ${first_60(c)}…")
+                }
+            }
+        } else {
+            let n = chars_of(line)
+            if n > MAX_LINE {
+                out.push("line ${i + 1}: a line of $n characters, over $MAX_LINE: ${first_60(trimmed)}…")
+            }
+        }
+        for part in parts {
+            for s in sentences(part) {
+                let n = words(s)
+                if n > MAX_SENTENCE {
+                    out.push("line ${i + 1}: a sentence of $n words, over $MAX_SENTENCE: ${first_60(s)}…")
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A table row split on the pipes that are not escaped and not in inline
+/// code.
+fn cells(row: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b = ""
+    let code = false
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < row.len() {
+        let c = row.byte(i)
+        if c == 92 && i + 1 < row.len() {
+            i += 2
+            continue
+        }
+        if c == 96 {
+            code = !code
+        } else if c == 124 && !code {
+            b.push(row[at..i].clone())
+            out.push(looprail.gostd.trim_space(b))
+            b = ""
+            at = i + 1
+        }
+        i += 1
+    }
+    b.push(row[at..].clone())
+    out.push(looprail.gostd.trim_space(b))
+    out
+}
+
+/// The words of a sentence: the pieces between spaces that hold a letter
+/// or a digit, so a list marker or a dash is no word. Go's \pL and \pN are
+/// read by the vendored regex, whose tables are Unicode 16.0.0's.
+fn words(s: str) -> u64 {
+    let compiled = try regex.Matcher.compile("[\\pL\\pN]", regex.CompileOptions {})
+    let .Ok(m) = compiled else { return 0 }
+    let n: u64 = 0
+    for f in looprail.gostd.fields(s) {
+        if !m.captures_all(f).is_empty() {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Whether b is one of Go's \s, the five ASCII blanks.
+fn is_go_space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 12 || b == 13
+}
+
+/// A piece of text split where a sentence ends: a full stop, a question
+/// mark or an exclamation mark before a space, as Go's [.!?]\s+ splits it.
+fn sentences(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if (c == 46 || c == 33 || c == 63) && i + 1 < s.len() && is_go_space(s.byte(i + 1)) {
+            out.push(s[at..i].clone())
+            let j = i + 1
+            while j < s.len() && is_go_space(s.byte(j)) {
+                j += 1
+            }
+            at = j
+            i = j
+            continue
+        }
+        i += 1
+    }
+    out.push(s[at..].clone())
+    out
+}
