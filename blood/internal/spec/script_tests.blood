@@ -3,8 +3,8 @@ namespace looprail.spec
 // The tests of script and script-gate steps and [runtimes], ported from Go's
 // script_test.go and scriptgate_test.go.
 //
-// Batch B3's Validator.step calls Validator.script, and B4's Validator.refs
-// calls Validator.script_refs.
+// Validator.step calls Validator.script, and Validator.refs calls
+// Validator.script_refs.
 //
 // A builtin runtime's check is the service looprail.scriptworker.Check.
 // GoCheck answers it with what Go's checkStarlark and checkJQ give for the
@@ -151,7 +151,7 @@ priv struct ScriptCase {
 }
 
 /// Each load rule of LRP-0047 fails a file that breaks it, at its field.
-/// Batch B4's Validator.refs finds the references a script's input cannot
+/// Validator.refs finds the references a script's input cannot
 /// resolve.
 test "each load rule of LRP-0047 fails a file that breaks it" {
     provide { std.sys.Host, GoCheck } {
@@ -207,7 +207,7 @@ test "a script step's input decodes by its kind" {
 }
 
 /// A file of spec 1.2.6 loads as before, and fails to load where it uses
-/// what LRP-0047 brings in, by batch B8's checks of spec_version.
+/// what LRP-0047 brings in, by the checks of spec_version.
 test "a script needs spec 1.2.7" {
     provide { std.sys.Host, GoCheck } {
         let old = SCRIPT_TOP.replace("1.2.7", "1.2.6")
@@ -398,7 +398,7 @@ retries = 2
 priv const GATE_STEP: str = "\n[[step.g]]\nkind = \"script-gate\"\ndescription = \"Checks.\"\n"
 
 /// LRP-0048's budget loads on spec 1.2.8, a script-gate on jq; on 1.2.7 it
-/// fails naming the kind and 1.2.8, by batch B8's checks of spec_version.
+/// fails naming the kind and 1.2.8, by the checks of spec_version.
 /// It keeps to the script limits and sends its rejection back to trim.
 test "a script-gate loads" {
     provide { std.sys.Host, GoCheck } {

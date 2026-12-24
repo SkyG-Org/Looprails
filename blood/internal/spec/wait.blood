@@ -1,7 +1,6 @@
 namespace looprail.spec
 
-// Go's wait.go, a wait step's until (LRP-0041 to LRP-0044), which batch B6
-// ports. until decodes itself, keeping what does not fit, so that what is
+// Go's wait.go, a wait step's until (LRP-0041 to LRP-0044). until decodes itself, keeping what does not fit, so that what is
 // wrong with it breaks the wait rules rather than the decoder's.
 
 /// The conditions a wait step's until may hold (LRP-0041). Each has an LRP of

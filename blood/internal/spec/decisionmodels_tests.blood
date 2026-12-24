@@ -1,7 +1,7 @@
 namespace looprail.spec
 
 // The tests of Go's decisionmodels_test.go. TestDecisionModelLookup's limit
-// keys are batch B3's.
+// keys are limits_tests.blood's.
 
 priv const DM_TOP: str = "[metadata]\nspec_version = \"1.1.0\"\nname = \"x\"\n"
 priv const DM_STEP: str = "\n[[step.d]]\nkind = \"decision-model\"\ndescription = \"Decides.\"\nstate = \"s\"\n"
@@ -229,7 +229,7 @@ test "question outputs" {
         let .Some(d) = f.step_index("d") else { std.test.fail_msg("no step d"); return }
         let questions = f.steps[d].questions.clone() ?? Map.new<str, Question>()
         // A decision-model step's outputs are its questions'. The step's
-        // out, which batch B3's step_outputs fills, holds them too.
+        // out, which step_outputs fills, holds them too.
         let out = Map.new<str, Declaration>()
         for name in sorted_keys(questions) {
             let .Some(q) = questions.get_view(name) else { continue }
@@ -268,7 +268,7 @@ test "question outputs" {
 
 /// The hooks of decisionmodels.blood that the check of each step calls:
 /// step_decision_model and question_caps give the rules of
-/// TestDecisionModelRules' cases 2 and 12, through B3's check of each step
+/// TestDecisionModelRules' cases 2 and 12, through the check of each step
 /// when the file fails to load, and on their own when it loads.
 test "a decision-model step names a decision model whose providers take its questions" {
     provide { std.sys.Host, GoCheck } {

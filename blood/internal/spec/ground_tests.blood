@@ -6,125 +6,27 @@ namespace looprail.spec
 // answer in the same form and compares the two, as "The spec's ground
 // truth" in docs/contributing/blood-porting.md says.
 //
-// The package is ported in batches, so the test leaves out what no batch has
-// ported yet, in lists each later batch shrinks, as "The differential test"
-// in docs/contributing/blood-spec.md says:
-//
-// - unported_rules: the rules of each batch not yet ported. A case whose Go
-//   errors, or Blood's, break one of them must give Go's errors of the other
-//   rules first, in Go's order, and is counted apart.
-// - unported_model: the parts of Go's model a later batch fills, as dotted
-//   paths, * standing for any key or index. Go's model is compared without
-//   them, and the Blood writer below must write none of them.
-// - compared_at_least: the fewest cases compared whole, by batch.
-//
-// A case that differs for a reason the owner's decisions give is listed in
+// Every case is compared whole: the same errors, in the same order, with
+// the same field, rule, looprail and nested errors, and the same message
+// unless library_rules holds its rule; or the same model. A case that
+// differs for a reason the owner's decisions give is listed in
 // expected_differences, with the reason. The test fails on any other
-// difference, and on a listed case that no longer differs.
-
-/// The rules no batch has ported yet, by the batch that ports them: a case
-/// whose Go errors, or Blood's, break any of them is compared on its other
-/// errors alone.
-/// A rule several batches raise is listed under each. Each entry is a line
-/// of its own, in its batch's block: a batch deletes its own lines as it
-/// ports their rules, and keeps its block's head and comment even when the
-/// block is empty, so that parallel batches never change neighbouring lines.
-priv fn unported_rules() -> Vec<(str, Vec<str>)> {
-    [
-        // B3, steps, the graph and [config].
-        ("B3", [
-        ]),
-        // B4, references and the state.
-        ("B4", [
-        ]),
-        // B5, agents, decision models and MCP servers.
-        ("B5", [
-        ]),
-        // B6, human and wait steps.
-        ("B6", [
-        ]),
-        // B7, scripts.
-        ("B7", [
-        ]),
-        // B8, runs and the API after loading.
-        ("B8", [
-        ]),
-    ]
-}
-
-/// The parts of Go's model a later batch fills, by the batch that fills
-/// them, as dotted paths in the dump's names, * for any key or index. The
-/// comparison leaves them out of Go's model, and file_json writes none of
-/// them. A batch deletes its own lines, one path each, as it writes them in
-/// file_json, and keeps its block, as in unported_rules. The comparison
-/// fails when file_json writes a part a path names, so a path cannot hide a
-/// part that is ported.
-priv fn unported_model() -> Vec<(str, Vec<str>)> {
-    [
-        // B3, steps, the graph and [config].
-        ("B3", [
-        ]),
-        // B4, references and the state.
-        ("B4", [
-        ]),
-        // B5, agents, decision models and MCP servers.
-        ("B5", [
-        ]),
-        // B6, human and wait steps.
-        ("B6", [
-        ]),
-        // B7, scripts.
-        ("B7", [
-        ]),
-        // B8, runs and the API after loading.
-        ("B8", [
-        ]),
-    ]
-}
-
-/// The fewest cases the comparison must compare, by the batch that set it
-/// when it landed: the test fails when it compares fewer than the greatest,
-/// so a batch that skips more than it should is seen. A batch sets its own
-/// line to the count it compares, and no other.
-priv fn compared_at_least() -> Vec<(str, u64)> {
-    [
-        // B2b, decoding.
-        ("B2b", 731),
-        // B3, steps, the graph and [config].
-        ("B3", 731),
-        // B4, references and the state.
-        ("B4", 731),
-        // B5, agents, decision models and MCP servers.
-        ("B5", 731),
-        // B6, human and wait steps.
-        ("B6", 731),
-        // B7, scripts.
-        ("B7", 731),
-        // B8, runs and the API after loading.
-        ("B8", 751),
-    ]
-}
+// difference, on a listed case that no longer differs, and on a dump of
+// fewer than CASES_AT_LEAST cases, which has lost a corpus.
 
 /// The fewest cases Go's dump holds. A dump with fewer has lost a corpus.
 priv const CASES_AT_LEAST: u64 = 751
 
 /// The cases that differ from Go for a reason the owner's decisions give,
-/// each with that reason, one line each. A batch adds its own lines at the
-/// end of its block.
+/// each with that reason, as "Where Blood differs from Go" in
+/// docs/contributing/blood-spec.md lists them.
 priv fn expected_differences() -> Vec<(str, str)> {
     [
-        // B2b, decoding.
-        ("specdoc/whole-number-range", "the value in the message is written by the vendored toml's JSON writer, 1e300, where Go's json.Marshal writes 1e+300, as blood-spec.md says"),
-        ("spec/probe/key-in-other-case.toml", "a key matches a field exactly, where Go's BurntSushi matches Kind to kind, as blood-toml.md says"),
-        ("spec/probe/key-twice-in-other-cases.toml", "a key matches a field exactly, where Go's BurntSushi matches Description to description, as blood-toml.md says"),
-        // B3, steps, the graph and [config].
-        // B4, references and the state.
-        ("specdoc/schema-pattern", "schema-pattern's message holds the vendored regex's reason, lookbehind is refused, where Go's regexp says invalid named capture, as blood-regex-errors.md says"),
-        ("spec/validation/a bad pattern", "schema-pattern's message holds the vendored regex's reason, a group needs ), where Go's regexp says missing closing ), as blood-regex-errors.md says"),
-        // B5, agents, decision models and MCP servers.
-        // B6, human and wait steps.
-        // B7, scripts.
-        // B8, runs and the API after loading.
+        ("specdoc/whole-number-range", "the value in the message is written by the vendored toml's JSON writer, 1e300, where Go's json.Marshal writes 1e+300"),
+        ("spec/probe/key-in-other-case.toml", "a key matches a field exactly, where Go's BurntSushi matches Kind to kind"),
+        ("spec/probe/key-twice-in-other-cases.toml", "a key matches a field exactly, where Go's BurntSushi matches Description to description"),
+        ("specdoc/schema-pattern", "schema-pattern's message holds the vendored regex's reason, lookbehind is refused, where Go's regexp says invalid named capture"),
+        ("spec/validation/a bad pattern", "schema-pattern's message holds the vendored regex's reason, a group needs ), where Go's regexp says missing closing )"),
     ]
 }
 
@@ -133,61 +35,6 @@ priv fn expected_differences() -> Vec<(str, str)> {
 /// rules whose text is ours" of docs/contributing/blood-spec.md.
 priv fn library_rules() -> Vec<str> {
     ["toml-syntax", "toml-type", "json-object", "json-shape", "json-encode", "file-read", "brief-read", "looprail-path"]
-}
-
-/// The rules only loading raises before validate, which batch B2b ports:
-/// a file that breaks one stops before validate in Go and in Blood alike.
-priv fn decode_rules() -> Vec<str> {
-    [
-        "file-read", "toml-syntax", "toml-type", "whole-number", "whole-number-range",
-        "json-object", "json-shape", "json-null", "json-number", "json-step", "json-step-entry",
-        "json-encode", "metadata-required", "spec-version-required", "spec-version-format",
-        "spec-major", "spec-too-new", "unknown-field", "decl-field-removed", "override-step",
-        "state-update-key", "decision-model-only-name", "metadata-unknown-key", "tmpdir-key",
-        "config-key", "step-twice",
-    ]
-}
-
-/// The rules B2b's check of unknown keys raises before validate and a later
-/// batch's checks in validate raise too: kept in a comparison once a rule of
-/// decode_rules shows the file stopped before validate.
-priv fn shared_decode_rules() -> Vec<str> {
-    ["human-attachments", "human-input", "runtimes-table"]
-}
-
-/// Whether an answer holds an error of one of rules.
-priv fn breaks_any(answer: std.json.Value, rules: Vec<str>) -> bool {
-    let .Some(errs) = answer.get_view("errors") else { return false }
-    for i in 0..errs.len() {
-        if errs.at_view(i) is .Some(e) {
-            if rules.contains(member_text(e, "rule")) {
-                return true
-            }
-        }
-    }
-    false
-}
-
-/// Every rule of unported_rules, once.
-priv fn unported_rule_set() -> Set<str> {
-    let out: Set<str> = Set.new()
-    for g in unported_rules() {
-        for r in g.1 {
-            let _ = out.insert(r.clone())
-        }
-    }
-    out
-}
-
-/// Every path of unported_model, split at its dots.
-priv fn unported_paths() -> Vec<Vec<str>> {
-    let out: Vec<Vec<str>> = []
-    for g in unported_model() {
-        for p in g.1 {
-            out.push(p.split("."))
-        }
-    }
-    out
 }
 
 /// What the dump writes in place of the case's folder and of the repo's
@@ -503,7 +350,7 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
             x.put("kind", js(m.of(h.kind)))
             x.put("options", jvalue(h.options))
             x.put("schema", jvalue_map(h.schema, m))
-            jinput_b6(h, m, mut x)
+            jinput_parts(h, m, mut x)
             x.done()
         }
         .None => "null",
@@ -595,7 +442,7 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.put("tool", js(m.of(s.tool)))
     o.put("url", js(m.of(s.url)))
     o.put("when", js(m.of(s.when)))
-    jstep_b4(s, m, mut o)
+    jstep_refs(s, m, mut o)
     o.put("until", juntil(s.until, m))
     let refs: Vec<str> = []
     for r in s.refs() {
@@ -610,10 +457,10 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.done()
 }
 
-/// What batch B6 fills in a human step's input: its written options, the
-/// list its options reference, its form's schema as JSON, the bytes Go's
+/// The parts of a human step's input the dump writes beyond its fields: its
+/// written options, the list its options reference, its form's schema as JSON, the bytes Go's
 /// json.RawMessage dumps, and its attachments' paths.
-priv fn jinput_b6(h: HumanInput, m: Marks, mut x: Obj) {
+priv fn jinput_parts(h: HumanInput, m: Marks, mut x: Obj) {
     x.put("options_ref", match h.options_ref {
         .Some(r) => js(m.of(r.text())),
         .None => "null",
@@ -667,7 +514,7 @@ priv fn jwait_test(t: Option<WaitTest>, m: Marks) -> str {
     o.done()
 }
 
-/// A wait step's until, which batch B6 fills.
+/// A wait step's until.
 priv fn juntil(u: Option<WaitUntil>, m: Marks) -> str {
     let .Some(x) = u else { return "null" }
     let o = Obj {}
@@ -732,9 +579,9 @@ priv fn jopt_runtime(r: Option<Runtime>, m: Marks) -> str {
     }
 }
 
-/// What batch B4 fills in a step: its references, its state updates and the
+/// The parts of a step that its references give: its references, its state updates and the
 /// templates of its prompt and its request.
-priv fn jstep_b4(s: Step, m: Marks, mut o: Obj) {
+priv fn jstep_refs(s: Step, m: Marks, mut o: Obj) {
     o.put("ask_t", jtemplate(s.ask_t, m))
     o.put("brief_t", jtemplate(s.brief_t, m))
     o.put("brief_text", js(m.of(s.brief_text)))
@@ -816,8 +663,8 @@ priv fn jexpr(e: looprail.spec.tmpl.Expr, m: Marks) -> str {
     done[e.root].clone()
 }
 
-/// What batch B4 fills in an entry of [outputs]: what it references.
-priv fn joutput_b4(out: Output, m: Marks, mut x: Obj) {
+/// What an entry of [outputs] references, and its declaration.
+priv fn joutput_refs(out: Output, m: Marks, mut x: Obj) {
     x.put("ref", js(m.of(out.reference.text())))
     x.put("declaration", match out.declaration {
         .Some(d) => jdecl(d, .None, true, m),
@@ -825,8 +672,7 @@ priv fn joutput_b4(out: Output, m: Marks, mut x: Obj) {
     })
 }
 
-/// The model of a loaded file, in the form and names of Go's dump, but for
-/// the parts unported_model lists.
+/// The model of a loaded file, in the form and names of Go's dump.
 priv fn file_json(f: File, m: Marks) -> str {
     let o = Obj {}
     let config = Obj {}
@@ -954,7 +800,7 @@ priv fn file_json(f: File, m: Marks) -> str {
         x.put("description", js(m.of(out.description)))
         x.put("from", js(m.of(out.from)))
         x.put("name", js(m.of(out.name)))
-        joutput_b4(out, m, mut x)
+        joutput_refs(out, m, mut x)
         outputs.push(x.done())
     }
     o.put("outputs", jlist(outputs))
@@ -1031,19 +877,19 @@ priv fn member_text(v: std.json.Value, key: str) -> str {
 /// Whether path matches one of the patterns, part for part, * matching any
 /// part. The looprail a step runs is a model of its own, so a path under
 /// steps.<i>.child is matched as the child's own path too.
-priv fn dropped(path: [str], patterns: [Vec<str>]) -> bool {
+priv fn path_matches(path: [str], patterns: [Vec<str>]) -> bool {
     let start: u64 = 0
     while path.len() > start + 3 && path[start] == "steps" && path[start + 2] == "child" {
         start += 3
-        if dropped_from(path[start..], patterns) {
+        if path_matches_at(path[start..], patterns) {
             return true
         }
     }
-    dropped_from(path, patterns)
+    path_matches_at(path, patterns)
 }
 
-/// dropped for the path as it is.
-priv fn dropped_from(path: [str], patterns: [Vec<str>]) -> bool {
+/// path_matches for the path as it is.
+priv fn path_matches_at(path: [str], patterns: [Vec<str>]) -> bool {
     for p in patterns {
         if p.len() != path.len() {
             continue
@@ -1073,11 +919,10 @@ priv fn find_key(keys: buf<str>, key: str) -> Option<u64> {
 }
 
 /// Where the JSON value ours first differs from Go's, with what differs, or
-/// "" when they are the same: objects member for member in any order, but
-/// for the members at a path patterns names, which ours must not have, lists item for item, and
-/// numbers by their value. JSON nests at most 128 deep, so the recursion is
-/// bounded.
-priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], patterns: [Vec<str>], unordered: [Vec<str>]) -> str {
+/// "" when they are the same: objects member for member in any order, lists
+/// item for item, but in any order at a path unordered names, and numbers by
+/// their value. JSON nests at most 128 deep, so the recursion is bounded.
+priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], unordered: [Vec<str>]) -> str {
     let at = std.text.join(path.to_vec(), ".")
     match go {
         .Object { keys, values } => {
@@ -1086,22 +931,14 @@ priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], patterns:
                 let k = keys.get(i)
                 let sub = path.to_vec()
                 sub.push(k.clone())
-                if dropped(sub, patterns) {
-                    continue
-                }
                 let .Some(j) = find_key(our_keys, k) else { return "$at: no member $k" }
-                let d = differs(values.get(i), our_values.get(j), sub, patterns, unordered)
+                let d = differs(values.get(i), our_values.get(j), sub, unordered)
                 if d != "" {
                     return d
                 }
             }
             for j in 0..our_keys.len() {
                 let k = our_keys.get(j)
-                let sub = path.to_vec()
-                sub.push(k.clone())
-                if dropped(sub, patterns) {
-                    return "$at: a member $k, which unported_model leaves out, is written: delete its path"
-                }
                 if find_key(keys, k).is_none() {
                     return "$at: a member $k Go has not"
                 }
@@ -1113,7 +950,7 @@ priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], patterns:
             if items.len() != our_items.len() {
                 return "$at: ${items.len()} items in Go, ${our_items.len()} here"
             }
-            if dropped(path, unordered) {
+            if path_matches(path, unordered) {
                 let a: Vec<str> = []
                 let b: Vec<str> = []
                 for i in 0..items.len() {
@@ -1132,7 +969,7 @@ priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], patterns:
             for i in 0..items.len() {
                 let sub = path.to_vec()
                 sub.push("$i")
-                let d = differs(items.get(i), our_items.get(i), sub, patterns, unordered)
+                let d = differs(items.get(i), our_items.get(i), sub, unordered)
                 if d != "" {
                     return d
                 }
@@ -1225,7 +1062,7 @@ priv fn first_line(s: str) -> str {
 
 /// Where Blood's answer differs from one Go answer, an object with errors or
 /// a model, or "".
-priv fn answer_differs(go: std.json.Value, ours: std.json.Value, patterns: [Vec<str>], unordered: [Vec<str>]) -> str {
+priv fn answer_differs(go: std.json.Value, ours: std.json.Value, unordered: [Vec<str>]) -> str {
     let ge = go.get_view("errors")
     let oe = ours.get_view("errors")
     if ge is .Some(g) {
@@ -1242,7 +1079,7 @@ priv fn answer_differs(go: std.json.Value, ours: std.json.Value, patterns: [Vec<
     if gm is .Some(g) {
         if om is .Some(o) {
             let empty: Vec<str> = []
-            return differs(g.to_owned(), o.to_owned(), empty, patterns, unordered)
+            return differs(g.to_owned(), o.to_owned(), empty, unordered)
         }
     }
     "no answer to compare"
@@ -1258,25 +1095,6 @@ priv fn rules_of(errs: std.json.Value, mut out: Vec<str>) {
             }
         }
     }
-}
-
-/// The errors of an answer whose rule is ported or one of keep, each as its
-/// rule, field and, for a rule whose text is looprail's own, its message, in
-/// order: none for a model.
-priv fn ported_errors(answer: std.json.Value, unported: Set<str>, keep: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = []
-    let .Some(errs) = answer.get_view("errors") else { return out }
-    let library = library_rules()
-    for i in 0..errs.len() {
-        let .Some(e) = errs.at_view(i) else { continue }
-        let rule = member_text(e, "rule")
-        if unported.contains(rule) && !keep.contains(rule) {
-            continue
-        }
-        let msg = if library.contains(rule) { "" } else { member_text(e, "msg") }
-        out.push("${rule} at ${js(member_text(e, "field"))} ${js(msg)}")
-    }
-    out
 }
 
 /// Loads one case as its input says and writes the answer in the form of
@@ -1412,29 +1230,16 @@ priv fn dump_check_answers(input: std.json.Value, dir: str, go: std.json.Value) 
 /// What comparing the cases of a dump found.
 priv struct Tally {
     seen: u64 = 0
-    /// The cases compared whole: Go's answer breaks no unported rule.
-    compared: u64 = 0
-    /// The cases whose Go errors break an unported rule, compared on their
-    /// errors of ported rules alone.
-    partial: u64 = 0
+    /// The cases whose answer in Go is one model, alike here.
     models: u64 = 0
     differed: Vec<str> = []
     unexpected: Vec<str> = []
 }
 
 /// Compares Blood's answer to each case of the dump in the folder out with
-/// Go's, writing the cases' files under root. A case whose Go errors, or
-/// Blood's, break an unported rule must give Go's errors of ported rules
-/// first, in Go's order, so Blood cannot load it while Go reports an error
-/// Blood raises.
-/// Blood may give more after them, as an unported check that fails in Go
-/// stops it before later checks: a stub of [limits] stops nothing before
-/// validate. When either side breaks a rule of decode_rules, which stops
-/// loading before validate, it must give exactly Go's errors of ported
-/// rules. Any other case must give the same answer.
+/// Go's, whole, writing the cases' files under root. A case Go answers in
+/// more than one way, as its variants list them, must give one of them.
 priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let unported = unported_rule_set()
-    let patterns = unported_paths()
     let expected = expected_differences()
     let t = Tally {}
     for line in std.sys.Fs.read_text(std.path.join(out, "cases.jsonl"))?.lines() {
@@ -1459,19 +1264,6 @@ priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { 
         } else {
             goes.push(c.clone())
         }
-        let rules: Vec<str> = []
-        for g in goes {
-            if g.get_view("errors") is .Some(errs) {
-                rules_of(errs.to_owned(), mut rules)
-            }
-        }
-        let gated = for r in rules {
-            if unported.contains(r) {
-                break true
-            }
-        } else {
-            false
-        }
         let text = answer(input.to_owned(), root, t.seen, goes[0])?
         t.seen += 1
         let read = try std.json.Value.parse(text)
@@ -1479,51 +1271,6 @@ priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { 
             t.unexpected.push("$id: Blood's answer is no JSON std.json reads")
             continue
         }
-        if !gated && ours.get_view("errors") is .Some(errs) {
-            // An unported rule Blood breaks, as a check that reads a stub
-            // breaks it, gates the case as one Go breaks does.
-            let mine: Vec<str> = []
-            rules_of(errs.to_owned(), mut mine)
-            gated = for r in mine {
-                if unported.contains(r) {
-                    break true
-                }
-            } else {
-                false
-            }
-        }
-        if gated {
-            t.partial += 1
-            let stages = decode_rules()
-            let none: Vec<str> = []
-            let why = ""
-            for g in goes {
-                // Either side stopped before validate, where only B2b's
-                // checks run, so both must give the same errors, those of
-                // decode_rules too.
-                let exact = breaks_any(g, stages) || breaks_any(ours, stages)
-                let keep = if exact { stages.clone() } else { none.clone() }
-                if exact {
-                    keep.append_move(shared_decode_rules())
-                }
-                let theirs = ported_errors(g, unported, keep)
-                let mine = ported_errors(ours, unported, keep)
-                let starts = theirs.len() <= mine.len() && mine.view_of()[0..theirs.len()].to_vec() == theirs
-                if (exact && theirs == mine) || (!exact && starts) {
-                    why = ""
-                    break
-                }
-                if why == "" {
-                    let how = if exact { "and" } else { "which do not start" }
-                    why = "the errors of ported rules are [${std.text.join(theirs, ", ")}] in Go, $how [${std.text.join(mine, ", ")}] here"
-                }
-            }
-            if why != "" {
-                t.unexpected.push("$id: $why")
-            }
-            continue
-        }
-        t.compared += 1
         // Go lists the fields of a JSON file in the order of the TOML
         // its fromJSON writes, keys sorted and plain values first, and
         // Blood in the order the file writes them, as blood-spec.md says.
@@ -1533,7 +1280,7 @@ priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { 
         }
         let why = ""
         for g in goes {
-            let d = answer_differs(g, ours, patterns, unordered)
+            let d = answer_differs(g, ours, unordered)
             if d == "" {
                 why = ""
                 break
@@ -1563,7 +1310,7 @@ priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { 
     }
     for e in expected {
         if !t.differed.contains(e.0) {
-            t.unexpected.push("${e.0} is listed in expected_differences, and was not compared whole")
+            t.unexpected.push("${e.0} is listed in expected_differences, and the dump has no such case")
         }
     }
     t
@@ -1576,11 +1323,8 @@ priv fn ground_looprail_dir() -> str needs { std.sys.Fs } {
 
 /// Every case of the ground truth loads as Go loads it: the same errors in
 /// the same order, each with the same rule and field and, for a rule whose
-/// text is looprail's own, the same message; or the same model. A case whose
-/// Go errors break a rule no batch has ported yet is held to its errors of
-/// ported rules alone, and the parts of the model a later batch fills are
-/// left out, as unported_rules and unported_model list them. The counts of
-/// cases are held to their floors, so no batch compares fewer unseen.
+/// text is looprail's own, the same message; or the same model. Only the
+/// cases of expected_differences differ, each for its reason.
 @timeout(secs: 900)
 test "every case of the ground truth loads as Go loads it" {
     provide { std.sys.Host } {
@@ -1599,11 +1343,9 @@ test "every case of the ground truth loads as Go loads it" {
         }
         let _ = ran
         let t = compare_dump(out, tmp.join("cases")?)?
-        let floor = compared_at_least().fold(0u64) { (n: u64, b: (str, u64)) -> u64 => if b.1 > n { b.1 } else { n } }
-        let _ = dbg("ground truth: ${t.seen} cases, ${t.compared} compared whole, ${t.models} models alike, ${t.partial} on their ported rules alone, ${t.differed.len()} differ, ${expected_differences().len()} of them as expected")
+        let _ = dbg("ground truth: ${t.seen} cases, all compared whole, ${t.models} models alike, ${t.differed.len()} differ, ${expected_differences().len()} of them as expected")
         let report = std.text.join(t.unexpected, "\n")
         std.test.assert_msg(report == "", report)
         std.test.assert_msg(t.seen >= CASES_AT_LEAST, "the dump holds ${t.seen} cases, fewer than ${CASES_AT_LEAST}")
-        std.test.assert_msg(t.compared >= floor, "${t.compared} cases are compared whole, fewer than the $floor of compared_at_least")
     }
 }

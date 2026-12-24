@@ -2,7 +2,7 @@ namespace looprail.spec
 
 // The tests of the checks of each step and of the graph, ported from Go's
 // TestEmptyListsJSON and TestAheadGateNeedsMaxLoops of looprail_test.go, and
-// the helpers the tests of batch B3 share: attempts_tests.blood,
+// the helpers the tests of the steps and [config] share: attempts_tests.blood,
 // tmpdirs_tests.blood, operator_tests.blood and limits_tests.blood.
 
 /// The briefs Go's writeDir writes beside a test's file, by path.

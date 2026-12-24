@@ -116,8 +116,8 @@ priv fn coder_file(row: str, extra: str) -> str {
 
 /// Go's TestAnLLMRowResolvesItsHarnessAndLimitKey: a named agent's limit key
 /// is that of the harness its first row resolves to, and its step takes no
-/// limit itself. That a harness's command may not be empty is batch B5's
-/// check.
+/// limit itself. That a harness's command may not be empty is a check of
+/// agents.blood, which agents_tests.blood holds.
 test "an llm row resolves its harness and limit key" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-llm-row")?

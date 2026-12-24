@@ -24,9 +24,16 @@ pub struct Validator {
     pub errs: Vec<FieldError> = []
     /// The index of each step by its name.
     pub by_name: Map<str, u64> = Map.new()
-    /// For each step, by name, every step it needs, directly or through
-    /// others.
-    pub upstream: Map<str, Set<str>> = Map.new()
+    /// The steps each step needs, by their indexes in f.steps, as graph
+    /// finds them.
+    pub needs_at: Vec<Vec<u64>> = []
+    /// When the walk of Validator.label enters each step, and when it
+    /// finishes it, every step after each step it needs. Both are empty
+    /// until the graph holds. Go keeps, for each step, the set of every step
+    /// upstream of it, which grows with the square of a chain of needs:
+    /// Validator.upstream_of asks the graph instead.
+    pub entered: Vec<u64> = []
+    pub finished: Vec<u64> = []
     /// What the items of a for_each list hold, by the text of the
     /// reference to a for_each step's outputs, as item_shape works it out
     /// once, so a chain of for_each steps is walked once.
@@ -46,7 +53,7 @@ pub fn Validator.add0(mut v: Validator, field: str, r: RuleDef) {
 /// Checks the whole file, in Go's fixed order, and fills in what the checks
 /// work out, such as each step's outputs. It returns every error, in the order
 /// found; a file whose graph does not hold stops after the graph. Each area's
-/// checks are hooks of its own file, which its batch fills. It reads the
+/// checks are in its own file. It reads the
 /// briefs and the script files the steps name.
 pub fn validate(mut f: File, options: Options) -> Vec<FieldError> needs { std.sys.Fs, looprail.scriptworker.Check } {
     let v = Validator { options: options.clone() }

@@ -262,6 +262,10 @@ priv fn Validator.unused_decision_providers(mut v: Validator, f: File) {
 /// row its decision model may fall over to. It reads the decision model the
 /// step names, as Validator.step_decision_model finds it.
 fn Validator.question_caps(mut v: Validator, mut f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].kind != KIND_DECISION_MODEL {
+        return
+    }
     let s = f.steps[i].clone()
     if s.kind != KIND_DECISION_MODEL {
         return
@@ -321,6 +325,10 @@ pub fn DecisionLLM.backend(l: DecisionLLM) -> Option<looprail.systemone.Backend>
 /// Finds the decision model step i names, and records that the step uses it.
 /// The step's model is File.decision_model of its name.
 fn Validator.step_decision_model(mut v: Validator, mut f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].kind != KIND_DECISION_MODEL {
+        return
+    }
     let s = f.steps[i].clone()
     if s.kind != KIND_DECISION_MODEL {
         return

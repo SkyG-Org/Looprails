@@ -45,6 +45,10 @@ pub fn env_ref(sc: Scope, p: [str]) -> Declaration fails { looprail.spec.rules.E
 /// Checks the request of step i: an api step's method, and how an mcp step
 /// reaches its server. steps.blood calls it.
 fn Validator.request(mut v: Validator, mut f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].method == "" && f.steps[i].kind != KIND_MCP {
+        return
+    }
     let s = f.steps[i].clone()
     if s.method != "" && !methods().contains(s.method) {
         let args: Vec<looprail.spec.rules.Arg> = [.Text(s.method.clone()), .Text(std.text.join(methods(), ", "))]

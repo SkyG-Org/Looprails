@@ -2,36 +2,12 @@
 /// decode into the same schema, and the whole file is checked before any step
 /// runs.
 ///
-/// The Blood port is written in batches, and each file belongs to one batch,
-/// which alone changes it. A later batch replaces its own stub files and never
-/// edits the model, the rules, the pipeline or package.blood:
-///
-/// - B1, the foundation: spec.blood (kinds and the other constants),
-///   model.blood (the types of Go's file.go to line 722), value.blood,
-///   version.blood, declaration.blood, rules.blood, since.blood (the tables of
-///   Go's since.go to line 175), fields.blood (the field table), validate.blood
-///   (the pipeline), testdata/rules.go and the tests foundation_tests.blood,
-///   since_tests.blood, version_tests.blood, rules_tests.blood and
-///   fields_tests.blood.
-/// - B2b, decoding: decode.blood (file.go from line 724), files.blood,
-///   keywalk.blood and plain.blood. B2a writes spec/tomldoc, a thin layer over
-///   the vendored toml, which decode.blood reads the file through.
-/// - B3, steps, the graph and [config]: steps.blood (validate.go, less the
-///   pipeline), env.blood, attempts.blood, tmpdirs.blood, operator.blood,
-///   limits.blood and kindlimits.blood.
-/// - B4, references and the state: refs.blood, request.blood and state.blood.
-/// - B5, agents, decision models and MCP servers: agents.blood,
-///   decisionmodels.blood and mcpservers.blood.
-/// - B6, human and wait steps: human.blood, wait.blood and waitapi.blood.
-/// - B7, scripts: script.blood.
-/// - B8, runs and the API after loading: runs.blood, sets.blood, pin.blood,
-///   fixstep.blood, deprecated.blood and sincecheck.blood (Go's
-///   validator.since).
-///
-/// Each stub holds its area's types and its hooks: a function per Go validator
-/// method, empty until its batch fills it. The pipeline in validate.blood calls
-/// the hooks in Go's fixed order. A hook's signature is a contract between
-/// batches: a batch that changes one updates every call.
+/// The files follow Go's: spec.blood holds the kinds and the other
+/// constants, model.blood the types of Go's file.go, decode.blood the rest of
+/// file.go, which reads a file through spec/tomldoc, a thin layer over the
+/// vendored toml, and validate.blood the pipeline, which calls the checks of
+/// each area's file in Go's fixed order. docs/contributing/blood-spec.md maps
+/// each file to Go's.
 ///
 /// The model differs from Go's where Blood has no equivalent:
 ///
@@ -107,12 +83,27 @@ pub fn kind_fields_table() -> Vec<(str, Vec<str>)> {
 /// The fields kind needs, or .None for a name that is no kind, as Go's
 /// KindFields[kind] with its ok.
 pub fn kind_fields(kind: str) -> Option<Vec<str>> {
-    for entry in kind_fields_table() {
-        if entry.0 == kind {
-            return .Some(entry.1.clone())
-        }
+    // A match, where a scan would build kind_fields_table for each step.
+    match kind {
+        "shell" => .Some(["run"]),
+        "shell-gate" => .Some(["run", "accept_exit"]),
+        "agent" => .Some(["agent", "brief"]),
+        "agent-gate" => .Some(["agent", "brief", "accept"]),
+        "decision-model" => .Some(["decision-model", "state", "questions"]),
+        "human" => .Some(["ask"]),
+        "api" => .Some(["url"]),
+        "mcp" => .Some(["tool"]),
+        "looprail" => .Some(["looprail"]),
+        "wait" => .Some(["until"]),
+        "script" => .Some(["runtime"]),
+        "script-gate" => .Some(["runtime"]),
+        _ => .None,
     }
-    .None
+}
+
+/// Whether kind is a kind of step, as kind_fields knows it.
+pub fn is_kind(kind: str) -> bool {
+    kind_fields(kind).is_some()
 }
 
 /// Tells whether a step of kind passes or rejects, and so has accepted: a

@@ -357,6 +357,10 @@ fn Validator.step(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs, loo
 
 /// Checks the questions of step i.
 fn Validator.questions(mut v: Validator, f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].questions.is_none() {
+        return
+    }
     let s = f.steps[i].clone()
     let .Some(qs) = s.questions else { return }
     if qs.is_empty() {
@@ -415,15 +419,19 @@ fn Validator.levels(mut v: Validator, field: str, q: Question) {
 /// Checks the output name step i declares, which ends up with its schema and
 /// no default.
 fn Validator.output(mut v: Validator, mut f: File, i: u64, name: str) {
-    let s = f.steps[i].clone()
-    let field = "${s.field}.outputs.${looprail.spec.tmpl.quote_name(name)}"
+    // The outputs are taken out before anything of the step is read, and
+    // the step is never copied whole, so each output costs its own size and
+    // not that of all the step's outputs.
     let taken = std.mem.replace(mut f.steps[i].outputs, .None)
     let .Some(outs) = taken else { return }
+    let field = "${f.steps[i].field}.outputs.${looprail.spec.tmpl.quote_name(name)}"
+    let kind = f.steps[i].kind.clone()
+    let owns = f.steps[i].owns_output(name)
     let d = outs.lookup(name) ?? Declaration {}
-    if s.kind == KIND_AGENT_GATE && name == "verdict" {
+    if kind == KIND_AGENT_GATE && name == "verdict" {
         v.add0(field, RULE_VERDICT)
-    } else if s.owns_output(name) {
-        v.add(field, RULE_KIND_OUTPUT, args2(name, article(s.kind)))
+    } else if owns {
+        v.add(field, RULE_KIND_OUTPUT, args2(name, article(kind)))
     } else {
         v.description(field, d.description)
     }
@@ -468,28 +476,20 @@ fn Validator.overrides(mut v: Validator, mut f: File, i: u64) {
     }
 }
 
-/// A step the walk of the graph is in: its index, the next of its needs to
-/// visit, and what it needs so far.
+/// A step the walk of the graph is in: its index and the next of its needs
+/// to visit.
+@derive(Copy)
 priv struct Visit {
     step: u64
     next: u64 = 0
-    up: Set<str> = Set.new()
 }
 
-/// Adds the need n of the visit, and all n needs, to what it needs.
-priv fn Validator.take_up(v: Validator, mut top: Visit, n: str) {
-    let _ = top.up.insert(n.clone())
-    if v.upstream.get_view(n) is .Some(up) {
-        for u in up.items_view() {
-            let _ = top.up.insert(u.clone())
-        }
-    }
-}
-
-/// Checks needs and works out upstream, Go's graph; false when the needs are
-/// too broken to check references, which stops the checks that need it. It
-/// walks each step's needs depth first, with a stack of its own, as Go's
-/// visit recurses.
+/// Checks needs and works out the order of the steps, Go's graph; false when
+/// the needs are too broken to check references, which stops the checks that
+/// need it. It walks each step's needs depth first, with a stack of its own,
+/// as Go's visit recurses, and keeps each step's needs by index and its place
+/// in the order the walk finishes the steps, which upstream_of reads. Go's
+/// graph keeps the whole set of steps upstream of each step instead.
 fn Validator.graph(mut v: Validator, mut f: File) -> bool {
     let ok = true
     for s in f.steps {
@@ -508,72 +508,189 @@ fn Validator.graph(mut v: Validator, mut f: File) -> bool {
             }
         }
     }
+    v.needs_at = []
+    v.entered = []
+    v.finished = []
     if !ok {
         return false
     }
-    v.upstream = Map.new()
-    // 1 while a step is being visited, 2 once it is done, by name.
-    let state: Map<str, u64> = Map.new()
-    for root in 0..f.steps.len() {
-        if (state.lookup(f.steps[root].name) ?? 0) == 2 {
+    let count = f.steps.len()
+    let needs_at: Vec<Vec<u64>> = Vec.with_capacity<Vec<u64>>(count)
+    for s in f.steps {
+        let at: Vec<u64> = Vec.with_capacity<u64>(s.needs.len())
+        for n in s.needs {
+            at.push(v.by_name.lookup(n) ?? 0)
+        }
+        needs_at.push(at)
+    }
+    // 1 while a step is being visited, 2 once it is done, by index. A name
+    // taken twice breaks step-twice before validate, so each name is one
+    // step.
+    let state: Vec<u8> = Vec.with_capacity<u8>(count)
+    for _ in 0..count {
+        state.push(0)
+    }
+    for root in 0..count {
+        if state[root] == 2 {
             continue
         }
-        state.insert(f.steps[root].name.clone(), 1)
+        state[root] = 1
         let stack: Vec<Visit> = [Visit { step: root }]
         while !stack.is_empty() {
             let top = stack.len() - 1
             let at = stack[top].step
             let next = stack[top].next
-            if next < f.steps[at].needs.len() {
-                let n = f.steps[at].needs[next].clone()
-                let child = v.by_name.lookup(n) ?? 0
-                let name = f.steps[child].name.clone()
-                let seen = state.lookup(name) ?? 0
+            if next < needs_at[at].len() {
+                let child = needs_at[at][next]
+                let seen = state[child]
                 if seen == 1 {
                     let path: Vec<str> = []
                     for frame in stack {
                         path.push(f.steps[frame.step].name.clone())
                     }
-                    path.push(name)
+                    path.push(f.steps[child].name.clone())
                     v.add("${f.steps[child].field}.needs", RULE_NEEDS_CYCLE, arg(std.text.join(path, " -> ")))
                     return false
                 }
-                if seen == 2 {
-                    v.take_up(mut stack[top], n)
-                    stack[top].next += 1
-                    continue
+                stack[top].next += 1
+                if seen == 0 {
+                    state[child] = 1
+                    stack.push(Visit { step: child })
                 }
-                state.insert(name, 1)
-                stack.push(Visit { step: child })
                 continue
             }
-            let done = std.mem.replace(mut stack[top].up, Set.new<str>())
-            v.upstream.insert(f.steps[at].name.clone(), done)
-            state.insert(f.steps[at].name.clone(), 2)
+            state[at] = 2
             stack.truncate(top)
-            if top > 0 {
-                let parent = top - 1
-                let n = f.steps[stack[parent].step].needs[stack[parent].next].clone()
-                v.take_up(mut stack[parent], n)
-                stack[parent].next += 1
-            }
         }
     }
+    v.needs_at = needs_at
+    v.label()
     true
 }
 
-/// Whether the step named a needs, directly or through others, the step
-/// named b, by upstream.
-priv fn Validator.needs_step(v: Validator, a: str, b: str) -> bool {
-    match v.upstream.get_view(a) {
-        .Some(up) => up.contains(b),
-        .None => false,
+/// Numbers the steps for upstream_of with a walk of the needs, depth first
+/// from the last step back to the first: when each is entered and when it is
+/// finished. The graph holds no cycle. Walking from the last step makes a
+/// chain of needs one tree, whose steps upstream_of answers at once.
+priv fn Validator.label(mut v: Validator) {
+    let count = v.needs_at.len()
+    let entered: Vec<u64> = Vec.with_capacity<u64>(count)
+    let finished: Vec<u64> = Vec.with_capacity<u64>(count)
+    for _ in 0..count {
+        entered.push(UNLABELLED)
+        finished.push(0)
     }
+    let clock: u64 = 0
+    let done: u64 = 0
+    for k in 0..count {
+        let root = count - 1 - k
+        if entered[root] != UNLABELLED {
+            continue
+        }
+        entered[root] = clock
+        clock += 1
+        let stack: Vec<Visit> = [Visit { step: root }]
+        while !stack.is_empty() {
+            let top = stack.len() - 1
+            let at = stack[top].step
+            let next = stack[top].next
+            if next < v.needs_at[at].len() {
+                let child = v.needs_at[at][next]
+                stack[top].next += 1
+                if entered[child] == UNLABELLED {
+                    entered[child] = clock
+                    clock += 1
+                    stack.push(Visit { step: child })
+                }
+                continue
+            }
+            finished[at] = done
+            done += 1
+            stack.truncate(top)
+        }
+    }
+    v.entered = entered
+    v.finished = finished
+}
+
+/// The mark of a step label has not entered yet.
+priv const UNLABELLED: u64 = 0xffff_ffff_ffff_ffff
+
+/// Whether step x is step y or one the walk of label entered below it, so
+/// that y needs x, directly or through others.
+priv fn Validator.below(v: Validator, x: u64, y: u64) -> bool {
+    v.entered[y] <= v.entered[x] && v.finished[x] <= v.finished[y]
+}
+
+/// Whether step a needs step b, directly or through others, both by their
+/// indexes: false until the graph holds, as Go's upstream is empty until
+/// then. A step label entered below a, or below a step a needs, is upstream
+/// of a. Label finishes each step after every step it needs, so a step it
+/// finished before b cannot need b, and the walk from a never enters one:
+/// it visits only steps upstream of a, and stops once one has b below it.
+fn Validator.upstream_of(v: Validator, a: u64, b: u64) -> bool {
+    if a >= v.finished.len() || b >= v.finished.len() || a == b {
+        return false
+    }
+    let floor = v.finished[b]
+    if floor >= v.finished[a] {
+        return false
+    }
+    if v.below(b, a) {
+        return true
+    }
+    let seen: Set<u64> = Set.new()
+    let stack: Vec<u64> = [a]
+    while !stack.is_empty() {
+        let at = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        for n in v.needs_at[at] {
+            if v.below(b, n) {
+                return true
+            }
+            if v.finished[n] > floor && seen.insert(n) {
+                stack.push(n)
+            }
+        }
+    }
+    false
+}
+
+/// How many steps step a needs, directly or through others, Go's
+/// len(upstream[a]): 0 until the graph holds.
+fn Validator.upstream_count(v: Validator, a: u64) -> u64 {
+    if a >= v.finished.len() {
+        return 0
+    }
+    let seen: Set<u64> = Set.new()
+    let stack: Vec<u64> = [a]
+    while !stack.is_empty() {
+        let at = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        for n in v.needs_at[at] {
+            if seen.insert(n) {
+                stack.push(n)
+            }
+        }
+    }
+    seen.len()
+}
+
+/// Whether the step named a needs, directly or through others, the step
+/// named b.
+fn Validator.needs_step(v: Validator, a: str, b: str) -> bool {
+    let .Some(i) = v.step_named(a) else { return false }
+    let .Some(j) = v.step_named(b) else { return false }
+    v.upstream_of(i, j)
 }
 
 /// Checks step i's on_fail, and sets ahead on a gate that sends its
 /// rejection ahead.
 fn Validator.on_fail(mut v: Validator, mut f: File, i: u64) {
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].on_fail == "" || f.steps[i].kind == KIND_LOOPRAIL {
+        return
+    }
     let s = f.steps[i].clone()
     if s.on_fail == "" || s.kind == KIND_LOOPRAIL {
         return
@@ -598,7 +715,7 @@ fn Validator.on_fail(mut v: Validator, mut f: File, i: u64) {
 /// Every output step i has, Go's outputs(s): the declared ones, plus what its
 /// kind sets.
 fn step_outputs(f: File, i: u64) -> Map<str, Declaration> {
-    let s = f.steps[i].clone()
+    let s = f.steps[i]
     let out = s.outputs.clone() ?? Map.new<str, Declaration>()
     if s.kind == KIND_HUMAN {
         let own = human_outputs(s, .None)

@@ -798,15 +798,58 @@ export def micro-results [text: string] {
   }
 }
 
+# The name a Blood benchmark function stands for: looprail.spec.bench_parse
+# is Go's BenchmarkParse of internal/spec, spec/Parse, as micro-results names
+# it.
+export def blood-micro-name [fn: string] {
+  let parts = $fn | str replace --regex '^looprail\.' '' | split row "."
+  let own = $parts | last | str replace --regex '^bench_' '' | split row "_" | each {|w| $w | str capitalize } | str join
+  $parts | drop 1 | append $own | str join "/"
+}
+
+# blood bench --json's report as results, as micro-results gives Go's: one
+# per benchmark function, impl blood, allocs/op and B/op the heap's per
+# iteration, ns/op the median.
+export def blood-micro-results [text: string] {
+  $text | from json | get benchmarks | each {|b|
+    {
+      bench: (blood-micro-name $b.name)
+      group: micro
+      impl: blood
+      bin: "blood bench"
+      status: measured
+      metrics: { allocs_op: ($b.stats.allocs_per_iter | math round | into int), bytes_op: ($b.stats.heap_bytes_per_iter | math round | into int), ns_op: ($b.stats.median_ns_per_iter | into float) }
+      extra: {}
+      runs: $b.stats.samples
+      error: ""
+    }
+  }
+}
+
+# Runs the bench_ functions of the Blood packages at the paths of the Go
+# micro-benchmarks' packages, those that have one, with `blood bench`.
+def blood-micro-run [top: path] {
+  require-blood
+  let pkgs = micro-packages $top | each {|p| $p | str replace --regex '^\./' '' } | where {|p|
+    glob ($top | path join blood $p "*.blood") | any {|f| (open --raw $f) =~ '(?m)^pub fn bench_' }
+  }
+  if ($pkgs | is-empty) { return [] }
+  let run = with-env (blood-env $top $top) { cd ($top | path join blood); ^blood bench -k bench_ --json ...$pkgs | complete }
+  if $run.exit_code != 0 { error make --unspanned { msg: $"blood bench: (tail-of ($run.stdout + $run.stderr))" } }
+  blood-micro-results ($run.stdout | lines | where {|l| $l starts-with '{"ok"' } | last)
+}
+
 # Runs the Go micro-benchmarks COUNT times, gates allocs/op and B/op against
-# the baseline and prints the report on stderr.
-export def micro-run [top: path, --count: int = 5, --bench: string = ".", --out: path] {
+# the baseline and prints the report on stderr. With BLOOD it runs the Blood
+# ports' bench_ functions too, as impl blood.
+export def micro-run [top: path, --count: int = 5, --bench: string = ".", --out: path, --blood] {
+  let blood_results = if $blood { blood-micro-run $top } else { [] }
   cd ($top | path join looprail)
   let gen = ^go generate ./... | complete
   if $gen.exit_code != 0 { error make --unspanned { msg: $"go generate: ($gen.stderr)" } }
   let run = ^go test -run '^$' -bench $bench -benchmem -count $count ...(micro-packages $top) | complete
   if $run.exit_code != 0 { error make --unspanned { msg: $"go test -bench: (tail-of ($run.stdout + $run.stderr))" } }
-  let results = micro-results $run.stdout
+  let results = (micro-results $run.stdout) ++ $blood_results
   let inputs = gate-inputs $top
   let own = $inputs.tolerances.micro_bench? | default {} | transpose name t | reduce --fold {} {|e, acc| $acc | insert $e.name { default: $e.t } }
   let tolerances = { default: ($inputs.tolerances.micro? | default {}), bench: $own, cross: {} }
@@ -909,14 +952,16 @@ export def "main bench list" [] {
 #
 # Runs go test -bench over the packages bench_micro names in
 # nix/dev/go-packages.toml, COUNT times, and gates the medians against
-# nix/dev/bench/baseline.json. ns/op is reported, never gated.
+# nix/dev/bench/baseline.json. ns/op is reported, never gated. With --blood
+# it runs blood bench over the Blood packages at the same paths too.
 export def "main bench micro" [
   --count: int = 5 # repetitions of each benchmark
   --bench: string = "." # the -bench pattern
   --out: path # write results.json and report.md into this folder
   --json # print the results and findings as JSON on stdout
+  --blood # run the Blood ports' bench_ functions too, as impl blood
 ] {
-  let run = micro-run (root) --count $count --bench $bench --out=$out
+  let run = micro-run (root) --count $count --bench $bench --out=$out --blood=$blood
   if $json { print ($run | reject lines | to json) }
   if ($run.findings | where level == fail | is-not-empty) { exit 1 }
 }
@@ -956,6 +1001,7 @@ export def --wrapped "main bench baseline" [
   --profile: string # the profile to write the machine metrics into; LOOPRAIL_BENCH_PROFILE by default
   --runs: int # measured runs of each benchmark, in place of its own
   --count: int = 5 # repetitions of each micro-benchmark
+  --blood # with micro, record the Blood ports' bench_ functions too
   ...args: string # benchmarks, groups or micro, and --bin <impl>=<path>
 ] {
   let top = root
@@ -990,7 +1036,7 @@ export def --wrapped "main bench baseline" [
     }
   }
   if $micro {
-    let run = micro-run $top --count $count
+    let run = micro-run $top --count $count --blood=$blood
     $baseline = (updated-baseline $baseline $run.results $run.machine micro)
   }
   $baseline | to json | $"($in)\n" | save --force $file

@@ -91,6 +91,12 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `std.tasks.scope_token()` is refused outside a `scope { … }`, and `with_timeout(d) { … }` fails `std.tasks.Timeout`, which only a `try { … } catch` takes.
 - `internal/spec/schema`'s `parse` overflows the stack on a schema nested about 1,400 levels deep, and `check` recurses over a schema too, where Go's walk any depth. A schema from TOML nests at most 64 levels, as the vendored `toml` caps a document.
 
+- A function that returns a fixed table builds the whole `Vec` on every call. Index it once in a struct, or `match` on the key, as `kind_fields` does.
+- `let s = f.steps[i].clone()` at the top of a check copies the whole step, its outputs too. A check that runs once per output then grows with their square: test the early return on `f.steps[i]` first.
+- `std.perf.heap_allocs()` counts the same on every run, natively and under `--tsan`. A test holds a check linear by its counts at two sizes, as `scale_tests.blood` in `internal/spec` does, where a time cannot be trusted.
+- `blood profile ENTRY --sample` needs `perf` on the PATH, which `nix shell nixpkgs#perf` gives. `--folded PATH` writes stacks to total by function, and `--alloc` names the line of each allocation.
+- A scratch copy of the workspace needs real copies of `looprail/`, `.agents/` and `docs/`, not links, or the ground test's repo cases resolve their paths out of the copy.
+
 ## Processes, signals and terminals
 
 - On POSIX, `std.sys.IoChild.detach()` leaves a zombie if the parent outlives the child. Reap it with `waitpid`, as `internal/browser` does.
@@ -188,7 +194,7 @@ Blood 0.0.20 embeds no file, as [Embedded files](blood-embed.md) says. `looprail
 
 ## The spec's ground truth
 
-`internal/spec` is ported in batches, and each batch is held to what Go gives for the same files, case by case. One command writes Go's answers into a folder outside the checkout, in about ten seconds:
+`internal/spec` is held to what Go gives for the same files, case by case, as [Blood's spec beside Go's](blood-spec.md#the-differential-test) says. One command writes Go's answers into a folder outside the checkout, in about ten seconds:
 
 ```sh
 cd looprail && go run ./internal/spec/testdata/specdump "$TMPDIR/specdump"
@@ -207,8 +213,11 @@ It runs `TestSpecDumpInputs` of `internal/docgen/specdoc`, then `TestSpecDump` o
 - An error has `field`, `rule`, `msg`, `looprail` and `nested`, in Go's order. A model is keyed by each exported field's name in snake case, its lists in Go's order, and an unset pointer is `null`.
 - `<case>` stands for the case's folder and `<repo>` for the repo's root. A system's error reads `<the system's error>`, and one of `encoding/json` reads `<the JSON decoder's error>`.
 - Each case is loaded 100 times, or `LOOPRAIL_SPEC_DUMP_TRIES` times. A case whose answers differ has `unstable`, a `cause` and its sorted `variants`, and is compared by membership. Every other line is the same on every run.
+- Fewer tries can miss an unstable case: two type errors in Go's map order looked stable at 20 tries and gave both answers at 100. Check a suspect case with 100 tries or more.
+- A generated corpus keeps out a form with no table `schema` and a for_each chain that loops back. Go's loader crashes on both, so `TestSpecDump` dies and writes no `cases.jsonl`.
+- A test in a scratch copy of the workspace, in package `looprail.spec`, can call the `priv` `compare_dump` of `ground_tests.blood` on another folder. 5,000 cases take about 30 seconds natively.
 
-A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdump <folder>` from `blood/`, with an absolute folder in its `TMPDIR`, as `internal/spec/rules` runs a Go helper, and reads the files. For each case its rules reach, it loads `input` as `load` says, writes its answer in the same form and compares the two. The tests of `tomldoc` read `toml.jsonl`, and hold each TOML text to Go's verdict and `md.Keys()`, and each JSON text to Go's reader's verdict; those of the field table read `fields.json`.
+The spec's differential test runs `go -C ../looprail run ./internal/spec/testdata/specdump <folder>` from `blood/`, with an absolute folder in its `TMPDIR`, as `internal/spec/rules` runs a Go helper, and reads the files. For each case, it loads `input` as `load` says, writes its answer in the same form and compares the two. The tests of `tomldoc` read `toml.jsonl`, and hold each TOML text to Go's verdict and `md.Keys()`, and each JSON text to Go's reader's verdict; those of the field table read `fields.json`.
 
 ## When the compiler misleads
 

@@ -1,6 +1,6 @@
 namespace looprail.spec
 
-// Go's waitapi.go, until.api (LRP-0045), which batch B6 ports: the request a
+// Go's waitapi.go, until.api (LRP-0045): the request a
 // wait step sends again and again, and the tests each answer is put to. It
 // decodes itself from until's table, keeping what is wrong for validation.
 

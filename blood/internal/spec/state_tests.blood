@@ -194,7 +194,7 @@ priv fn update_file() -> str {
 
 /// A value of the state as text, each kind named, an object's fields
 /// sorted, so two values compare as Go's reflect.DeepEqual compares them.
-fn b4_value_text(v: looprail.spec.schema.Value) -> str {
+fn value_text(v: looprail.spec.schema.Value) -> str {
     match v {
         .Null => "null",
         .Bool(b) => if b { "true" } else { "false" },
@@ -205,14 +205,14 @@ fn b4_value_text(v: looprail.spec.schema.Value) -> str {
         .List(items) => {
             let out: Vec<str> = []
             for x in items {
-                out.push(b4_value_text(x))
+                out.push(value_text(x))
             }
             "[${std.text.join(out, ", ")}]"
         }
         .Object(fields) => {
             let out: Vec<str> = []
             for k in looprail.spec.schema.sorted_keys(fields) {
-                out.push("$k: ${b4_value_text(fields.lookup(k) ?? .Null)}")
+                out.push("$k: ${value_text(fields.lookup(k) ?? .Null)}")
             }
             "{${std.text.join(out, ", ")}}"
         }
@@ -225,7 +225,7 @@ priv fn initial_text(f: File) -> str {
     let state = f.initial_state()
     let out: Vec<str> = []
     for k in state.keys_view() {
-        out.push("$k = ${b4_value_text(state.lookup(k) ?? .Null)}")
+        out.push("$k = ${value_text(state.lookup(k) ?? .Null)}")
     }
     std.text.join(out, "; ")
 }
@@ -243,9 +243,9 @@ priv fn finding(file: str, message: str) -> looprail.spec.schema.Value {
 /// may take a list from the state, its items with it.
 test "the state loads in file order and starts from its defaults" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(STATE_FILE, dir, false)?
         let names: Vec<str> = []
         for s in f.state {
@@ -269,12 +269,12 @@ test "the state loads in file order and starts from its defaults" {
 /// from TOML.
 test "the state loads from JSON" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(json_form(STATE_FILE)?, dir, true)?
         let state = f.initial_state()
-        std.test.assert_eq("seen", b4_value_text(state.lookup("seen") ?? .Null), "[{file: \"a.go\"}]")
+        std.test.assert_eq("seen", value_text(state.lookup("seen") ?? .Null), "[{file: \"a.go\"}]")
     }
 }
 
@@ -282,9 +282,9 @@ test "the state loads from JSON" {
 /// empty value of its type.
 test "an entry with no default starts empty" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(r#"[metadata]
 spec_version = "1.0.0"
 name = "zero"
@@ -309,9 +309,9 @@ run = ["true"]
 /// Go's TestStateRules: each rule of [state] and of a state reference.
 test "the rules of the state" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let top = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[inputs.static.n]\ndescription = \"N.\"\nschema = { type = \"integer\" }\n"
         let shell = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs.\"\nrun = [\"echo {{ inputs.n }}\"]\n"
         let agent_a = "\n[agents.a]\nlifetime = \"step\"\n\n[[agents.a.llm]]\nprovider = \"claude\"\n"
@@ -340,7 +340,7 @@ test "the rules of the state" {
         let wrong: Vec<str> = []
         for c in cases {
             let errs = errors_of(parse_at(c.1, dir, false))
-            if !b4_has(errs, c.2, c.3, c.4) {
+            if !error_holds(errs, c.2, c.3, c.4) {
                 wrong.push("${c.0}: errors\n${Errors { items: errs }.text()}\nwant ${c.2} (${c.3}): ${c.4}")
             }
         }
@@ -352,9 +352,9 @@ test "the rules of the state" {
 /// fields of its items.
 test "each over the state knows its items" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let text = Errors { items: errors_of(parse_at(STATE_FILE.replace("{{ each.file }}", "{{ each.line }}"), dir, false)) }.text()
         std.test.assert_msg(text.contains("the items have no field \"line\""), "err = $text, want each.line refused")
     }
@@ -364,9 +364,9 @@ test "each over the state knows its items" {
 /// entry's declaration.
 test "a change of the state is checked against its declaration" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(STATE_FILE, dir, false)?
         let one = finding("a.go", "bad")
         let only_file = Map.new<str, looprail.spec.schema.Value>()
@@ -390,8 +390,8 @@ test "a change of the state is checked against its declaration" {
             let got = try f.change_state(c.1, c.2, c.3, c.4)
             match got {
                 .Ok(v) => {
-                    std.test.assert_msg(c.6 == "", "${c.0}: got ${b4_value_text(v)}, want an error ${c.6}")
-                    std.test.assert_eq(c.0, b4_value_text(v), c.5)
+                    std.test.assert_msg(c.6 == "", "${c.0}: got ${value_text(v)}, want an error ${c.6}")
+                    std.test.assert_eq(c.0, value_text(v), c.5)
                 }
                 .Err(e) => std.test.assert_msg(c.6 != "" && e.text.contains(c.6), "${c.0}: err = ${e.text}, want ${c.6}"),
             }
@@ -404,14 +404,14 @@ test "a change of the state is checked against its declaration" {
 /// that the list keeps its one entry.
 test "an append leaves the list it was given" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(STATE_FILE, dir, false)?
         let cur: looprail.spec.schema.Value = .List([finding("a", "m")])
         let after = f.change_state(cur, STATE_APPEND, "errors", .List([finding("b", "m")]))?
-        std.test.assert_eq("before", b4_value_text(cur), "[{file: \"a\", message: \"m\"}]")
-        std.test.assert_eq("after", b4_value_text(after), "[{file: \"a\", message: \"m\"}, {file: \"b\", message: \"m\"}]")
+        std.test.assert_eq("before", value_text(cur), "[{file: \"a\", message: \"m\"}]")
+        std.test.assert_eq("after", value_text(after), "[{file: \"a\", message: \"m\"}, {file: \"b\", message: \"m\"}]")
     }
 }
 
@@ -420,7 +420,7 @@ test "an append leaves the list it was given" {
 /// items.
 test "a list from a looprail's state knows its items" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let child_text = STATE_FILE.replace("name = \"check-fix\"", "name = \"child\"")
         let parent_text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"parent\"\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n\n[[step.use]]\nkind = \"shell\"\ndescription = \"Uses it.\"\nneeds = [\"child\"]\nfor_each = \"{{ steps.child.outputs.errors }}\"\nrun = [\"echo {{ each.message }}\"]\n"
@@ -476,9 +476,9 @@ priv fn updates_differ(f: File) -> str {
 /// apply, and a state_update's reference is none of the step's.
 test "a state_update lists its changes in the order they apply" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(update_file(), dir, false)?
         let differ = updates_differ(f)
         std.test.assert_msg(differ == "", differ)
@@ -491,9 +491,9 @@ test "a state_update lists its changes in the order they apply" {
 /// TOML, and a key other than set and append breaks state-update-key.
 test "a state_update loads from JSON" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let json = json_form(update_file())?
         let from_toml = parse_at(update_file(), dir, false)?
         let from_json = parse_at(json, dir, true)?
@@ -504,7 +504,7 @@ test "a state_update loads from JSON" {
         let bad = json.replace("\"set\":{\"direction\"", "\"put\":{\"direction\"")
         assert bad != json
         let errs = errors_of(parse_at(bad, dir, true))
-        std.test.assert_msg(b4_has(errs, "step.ask.state_update.put", "state-update-key", ""), "JSON with put: ${Errors { items: errs }.text()}, want state-update-key")
+        std.test.assert_msg(error_holds(errs, "step.ask.state_update.put", "state-update-key", ""), "JSON with put: ${Errors { items: errs }.text()}, want state-update-key")
     }
 }
 
@@ -522,9 +522,9 @@ priv fn swapped(from: str, to: str) -> str {
 /// reference anywhere else.
 test "the rules of a state_update" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let ask_set = "state_update = { set = { direction = \"{{ outputs.answer }}\" } }"
         let cases: Vec<(str, str, str, str, str)> = [
             ("unknown key", swapped(ask_set, "state_update = { put = { direction = \"{{ outputs.answer }}\" } }"), "step.ask.state_update.put", "state-update-key", "\"put\" is not a state_update key; use set or append"),
@@ -559,7 +559,7 @@ test "the rules of a state_update" {
         let wrong: Vec<str> = []
         for c in cases {
             let errs = errors_of(parse_at(c.1, dir, false))
-            if !b4_has(errs, c.2, c.3, c.4) {
+            if !error_holds(errs, c.2, c.3, c.4) {
                 wrong.push("${c.0}: errors\n${Errors { items: errs }.text()}\nwant ${c.2} (${c.3}): ${c.4}")
             }
         }
@@ -571,9 +571,9 @@ test "the rules of a state_update" {
 /// the list's items.
 test "an append fits the items of the list" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let waves = "{ type = \"array\", items = { type = \"array\", items = { type = \"integer\" } } }"
         let modes = "{ type = \"array\", items = { type = \"string\", enum = [\"a\", \"b\"] } }"
         let whole = "{ type = \"array\", items = { type = \"integer\" } }"
@@ -598,7 +598,7 @@ test "an append fits the items of the list" {
                 }
                 continue
             }
-            if !b4_has(errs, "step.check.state_update.append[0].checked", c.3, "") || !all.contains(c.4) {
+            if !error_holds(errs, "step.check.state_update.append[0].checked", c.3, "") || !all.contains(c.4) {
                 wrong.push("${c.0}: $all, want ${c.3}: ${c.4}")
             }
         }
@@ -645,7 +645,7 @@ from = "{{ steps.check.outputs.count }}"
 /// are checked, as Go's childRefs checks them again.
 test "a looprail step's state_update takes its looprail's outputs" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let c = current()
         let head = "[metadata]\nspec_version = \"${c.major}.${c.minor}.${c.patch}\"\nname = \"parent\"\n\n[state.failures]\ndescription = \"The checks that failed.\"\nschema = {\n  type = \"array\",\n  items = { type = \"object\", required = [\"name\"], properties = { name = { type = \"string\" } } }\n}\n\n[state.count]\ndescription = \"How many failed.\"\nschema = { type = \"integer\" }\n\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs the checks.\"\nlooprail = \"child.toml\"\nstate_update = "
@@ -676,7 +676,7 @@ test "a looprail step's state_update takes its looprail's outputs" {
                 .Ok(_) => [],
                 .Err(e) => e.items.clone(),
             }
-            std.test.assert_msg(b4_has(errs, tc.2, tc.3, tc.4), "${tc.0}: errors\n${Errors { items: errs }.text()}\nwant ${tc.2} (${tc.3}): ${tc.4}")
+            std.test.assert_msg(error_holds(errs, tc.2, tc.3, tc.4), "${tc.0}: errors\n${Errors { items: errs }.text()}\nwant ${tc.2} (${tc.3}): ${tc.4}")
         }
     }
 }
@@ -685,9 +685,9 @@ test "a looprail step's state_update takes its looprail's outputs" {
 /// as its op says, and an error names the update.
 test "an update applies an output's value to the state" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(update_file(), dir, false)?
         let .Some(t) = f.step_index("tally") else { std.test.fail_msg("no step tally"); return }
         let .Some(a) = f.step_index("ask") else { std.test.fail_msg("no step ask"); return }
@@ -717,8 +717,8 @@ test "an update applies an output's value to the state" {
             let got = try f.apply_update(c.1, c.2, c.3)
             match got {
                 .Ok(v) => {
-                    std.test.assert_msg(c.5 == "", "${c.0}: got ${b4_value_text(v)}, want an error ${c.5}")
-                    std.test.assert_eq(c.0, b4_value_text(v), c.4)
+                    std.test.assert_msg(c.5 == "", "${c.0}: got ${value_text(v)}, want an error ${c.5}")
+                    std.test.assert_eq(c.0, value_text(v), c.4)
                 }
                 .Err(e) => std.test.assert_msg(c.5 != "" && e.text.contains(c.5), "${c.0}: err = ${e.text}, want ${c.5}"),
             }

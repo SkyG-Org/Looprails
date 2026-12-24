@@ -216,6 +216,10 @@ pub fn File.apply_update(f: File, cur: looprail.spec.schema.Value, u: StateUpdat
 /// looprail has not loaded are checked once it has.
 fn Validator.state_update(mut v: Validator, mut f: File, i: u64) {
     f.steps[i].updates = []
+    // Guarded before the step is copied, as most steps have none of it.
+    if f.steps[i].state_update.is_none() {
+        return
+    }
     let s = f.steps[i].clone()
     let .Some(u) = s.state_update else { return }
     let field = "${s.field}.state_update"

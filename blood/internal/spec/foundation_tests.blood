@@ -246,10 +246,10 @@ test "a named agent's rows take what --set pins" {
     assert !offered_providers().contains("pi") && acp_providers().contains("pi")
 }
 
-/// The helpers one batch writes for the others read as Go's do, as Go 1.27
+/// The helpers the files of the package share read as Go's do, as Go 1.27
 /// gave for the same values, run once by hand: env_name follows Go's
 /// regexp for ENV_NAME_PATTERN.
-test "the helpers batches share read as Go's" {
+test "the helpers the files share read as Go's" {
     let names: Vec<(str, bool)> = [
         ("", false), ("A", true), ("_", true), ("a1", true), ("1a", false), ("A_B", true), ("A-B", false),
         ("A\n", false), ("\nA", false), ("Ä", false), ("AÄ", false), ("A B", false), ("_9", true), ("9", false),

@@ -1,6 +1,6 @@
 namespace looprail.spec
 
-// Go's human.go, a human step's input (LRP-0040), which batch B6 ports: the
+// Go's human.go, a human step's input (LRP-0040): the
 // kind of answer it asks for, its options, its form and its default, and the
 // outputs each kind sets.
 
@@ -612,18 +612,22 @@ fn Validator.option_outputs(mut v: Validator, mut f: File) {
     }
 }
 
-/// The indexes of the steps, each after every step it needs: ordered by how
-/// many steps each needs, directly or through others, as Go's stable sort
-/// orders them.
+/// The indexes of the human steps whose options reference a list, each
+/// after every such step it needs: ordered by how many steps each needs,
+/// directly or through others, as Go's stable sort orders every step. Its
+/// two callers read these steps alone, and a stable sort keeps their order
+/// among themselves, so only theirs are counted: counting every step's would
+/// cost the square of a chain of needs.
 fn Validator.upstream_first(v: Validator, f: File) -> Vec<u64> {
-    let counts: Vec<u64> = []
-    for s in f.steps {
-        let n = if v.upstream.get_view(s.name) is .Some(up) { up.len() } else { 0 }
-        counts.push(n)
-    }
     let out: Vec<u64> = []
+    let counts: Vec<u64> = []
     for i in 0..f.steps.len() {
-        out.push(i)
+        let s = f.steps[i]
+        let picks = s.kind == KIND_HUMAN && s.input is .Some(h) && h.options_ref.is_some()
+        counts.push(if picks { v.upstream_count(i) } else { 0 })
+        if picks {
+            out.push(i)
+        }
     }
     // Steps of the same count keep their file order, as a stable sort keeps
     // them.

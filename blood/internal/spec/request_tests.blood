@@ -53,7 +53,7 @@ impl looprail.spec.tmpl.Resolver for RequestResolver {
 
 /// A rendered value as text, each kind named, an object's fields sorted, so
 /// two values compare as Go's reflect.DeepEqual compares them.
-fn b4_tmpl_text(v: looprail.spec.tmpl.Value) -> str {
+fn template_text(v: looprail.spec.tmpl.Value) -> str {
     match v {
         .Null => "null",
         .Bool(b) => if b { "true" } else { "false" },
@@ -64,7 +64,7 @@ fn b4_tmpl_text(v: looprail.spec.tmpl.Value) -> str {
         .List(items) => {
             let out: Vec<str> = []
             for x in items {
-                out.push(b4_tmpl_text(x))
+                out.push(template_text(x))
             }
             "[${std.text.join(out, ", ")}]"
         }
@@ -76,7 +76,7 @@ fn b4_tmpl_text(v: looprail.spec.tmpl.Value) -> str {
             keys.sort()
             let out: Vec<str> = []
             for k in keys {
-                out.push("$k: ${b4_tmpl_text(fields.lookup(k) ?? .Null)}")
+                out.push("$k: ${template_text(fields.lookup(k) ?? .Null)}")
             }
             "{${std.text.join(out, ", ")}}"
         }
@@ -101,9 +101,9 @@ priv fn post_arguments(f: File) -> toml.Value {
 /// the text output of its kind.
 test "a request records its env variables and renders its arguments" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let f = parse_at(REQUEST_TOML, dir, false)?
         let .Some(post) = f.step_index("post") else { std.test.fail_msg("no step post"); return }
         std.test.assert_eq("env refs", std.text.join(f.steps[post].env_refs, " "), "HOST KEY TOKEN")
@@ -114,7 +114,7 @@ test "a request records its env variables and renders its arguments" {
         values.insert("env.KEY", .Str("k"))
         let r = RequestResolver { values }
         let got = render_value(post_arguments(f), r)?
-        std.test.assert_eq("arguments", b4_tmpl_text(got), "{blocks: [{text: \"key k\"}], channel: \"C1\", ids: [\"a\", \"b\"], meta: {count: int 2, note: \"t\"}}")
+        std.test.assert_eq("arguments", template_text(got), "{blocks: [{text: \"key k\"}], channel: \"C1\", ids: [\"a\", \"b\"], meta: {count: int 2, note: \"t\"}}")
         let text: Option<Declaration> = match f.steps[post].out {
             .Some(out) => out.lookup("text"),
             .None => .None,
@@ -128,9 +128,9 @@ test "a request records its env variables and renders its arguments" {
 /// are checked, each at its own field.
 test "the references of a request's arguments are checked" {
     provide { std.sys.Host, GoCheck } {
-        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = b4_dir(tmp)?
+        let dir = briefs_dir(tmp)?
         let text = REQUEST_TOML.replace("channel = \"{{ inputs.channel }}\"", "channel = \"{{ inputs.nope }}\"").replace("count = 2", "count = \"{{ env.A.B }}\"")
         let all = errors_text(parse_at(text, dir, false))
         for want in [
@@ -161,6 +161,6 @@ test "a body names where its rendering fails" {
         std.test.assert_eq("text", render_text("a {{ inputs.a }}", r)?, "a A")
         let bad = try render_text("{{ inputs.a", r)
         assert bad.is_err()
-        std.test.assert_eq("scalar", b4_tmpl_text(render_value(.Int(3), r)?), "int 3")
+        std.test.assert_eq("scalar", template_text(render_value(.Int(3), r)?), "int 3")
     }
 }

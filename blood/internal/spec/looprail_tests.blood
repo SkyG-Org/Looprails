@@ -1,0 +1,472 @@
+namespace looprail.spec
+
+// The tests of whole looprails, ported from Go's looprail_test.go:
+// TestExamplesLoad, TestValidation, TestBaseLoads, TestChoiceThroughEach,
+// TestCheckInputs, TestListItems, TestEachFields and
+// TestAppendChecksTheListItLeaves. decode_tests.blood and steps_tests.blood
+// hold its other tests, and the files and helpers these share.
+
+/// batchTOML of Go's looprail_test.go, as it is written there.
+priv const BATCH_TOML: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "demo-batch"
+
+[limits.agent.claude-agent-acp]
+max_parallel = 3
+
+[limits.agent.codex-acp]
+max_parallel = 1
+
+[[step.intake]]
+kind = "agent"
+description = "Runs intake."
+agent = { name = "opus" }
+brief = "briefs/intake.md"
+failover = "human"
+
+[step.intake.outputs]
+groups = { description = "The groups.", schema = { type = "array" } }
+
+[[step.run]]
+kind = "looprail"
+description = "Runs run."
+looprail = "looprails/demo-change.toml"
+for_each = "{{ steps.intake.outputs.groups }}"
+needs = ["intake"]
+
+[[step.run.override]]
+match = { label = "needs-evidence" }
+agent = { name = "fast" }
+
+[[step.docs]]
+kind = "agent"
+description = "Runs docs."
+needs = ["run"]
+agent = { name = "sonnet" }
+brief = "briefs/docs.md"
+
+[agents.opus]
+lifetime = "step"
+
+[[agents.opus.llm]]
+provider = "claude"
+model = "claude-opus-5-5"
+
+[agents.sonnet]
+lifetime = "step"
+
+[[agents.sonnet.llm]]
+provider = "claude"
+model = "claude-sonnet-5-5"
+
+[agents.fast]
+lifetime = "step"
+
+[[agents.fast.llm]]
+provider = "codex"
+model = "gpt-5.5"
+"#
+
+/// agentA of Go's looprail_test.go: the named agent the cases of
+/// validation_cases use.
+priv const AGENT_A: str = "\n[agents.a]\nlifetime = \"step\"\n\n[[agents.a.llm]]\nprovider = \"claude\"\n"
+
+/// text with its first find replaced by put, Go's strings.Replace(text,
+/// find, put, 1).
+priv fn replace_once(text: str, find: str, put: str) -> str {
+    let found = try text.find(find)
+    let .Ok(at) = found else { return text.clone() }
+    let head: view str = text[..at]
+    let tail: view str = text[at + find.len()..]
+    "${head.to_owned()}$put${tail.to_owned()}"
+}
+
+/// The names of the steps of f, in file order, Go's names.
+priv fn step_names(f: File) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in f.steps {
+        out.push(s.name.clone())
+    }
+    out
+}
+
+/// The text of the schema table's keyword key, as spec/schema writes JSON,
+/// or "" when it has none.
+priv fn keyword_json(d: Option<Declaration>, key: str) -> str {
+    let .Some(decl) = d else { return "" }
+    let .Some(s) = decl.schema else { return "" }
+    match s.table().get_view(key) {
+        .Some(v) => looprail.spec.schema.json_text(v.to_owned()),
+        .None => "",
+    }
+}
+
+/// Go's TestExamplesLoad: changeTOML and batchTOML load, with their steps,
+/// static inputs and limits in file order, the schemas of their outputs and
+/// a looprail step's override.
+test "the examples load" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-examples")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(CHANGE_TOML, dir, false)?
+        assert step_names(f) == ["ticket", "worktree", "code", "commit", "checks", "review", "file", "backlog", "fix", "unresolved", "pr", "ci", "merge-approval", "merge", "cleanup"]
+        assert f.static.len() >= 3 && f.static[0].name == "issue" && f.static[1].name == "label" && f.static[2].name == "slug"
+        let limits = Map.new<str, i64>()
+        limits.insert("agent.claude-agent-acp", 1)
+        limits.insert("shell", 2)
+        limits.insert("decision-model.typesafe", 4)
+        assert f.limits == limits
+        let file = step_named(f, "file")
+        let disposition: Option<Declaration> = if file.out is .Some(out) { out.get_cloned("disposition") } else { .None }
+        std.test.assert_eq("disposition type", keyword_json(disposition, "type"), "\"string\"")
+        std.test.assert_eq("disposition enum", keyword_json(disposition, "enum"), "[\"backlog\",\"dismiss\",\"fix_now\"]")
+        let keys = if disposition is .Some(d) && d.schema is .Some(s) { looprail.spec.schema.sorted_keys(s.table().to_owned()) } else { [] }
+        assert keys == ["enum", "type"]
+        let code = step_named(f, "code")
+        let message: Option<Declaration> = if code.outputs is .Some(out) { out.get_cloned("message") } else { .None }
+        std.test.assert_eq("message maxLength", keyword_json(message, "maxLength"), "72")
+
+        let b = parse_at(BATCH_TOML, dir, false)?
+        assert step_names(b) == ["intake", "run", "docs"]
+        let r = step_named(b, "run")
+        assert r.kind == KIND_LOOPRAIL && r.looprail == "looprails/demo-change.toml"
+        let overrides = r.override ?? []
+        assert overrides.len() == 1 && overrides[0].agent is .Some(a) && a.name == "fast"
+    }
+}
+
+/// One case of Go's TestValidation: base with find replaced by put, once,
+/// and extra after it, which must fail with an error at field whose message
+/// holds msg.
+priv struct ValidationCase {
+    name: str
+    extra: str = ""
+    find: str = ""
+    put: str = ""
+    field: str
+    msg: str
+    /// What the message holds here where Go's text comes from the system:
+    /// brief-read says why as std.sys does, as blood-spec.md says.
+    ours: str = ""
+}
+
+/// The cases of Go's TestValidation, in its order: every rule, with a file
+/// that breaks it.
+priv fn validation_cases() -> Vec<ValidationCase> {
+    [
+        ValidationCase { name: "step without description", find: "description = \"Runs one.\"", put: "", field: "step.one.description", msg: "is required" },
+        ValidationCase { name: "blank step description", find: "description = \"Runs one.\"", put: "description = \" \"", field: "step.one.description", msg: "is required" },
+        ValidationCase { name: "input without description", find: "description = \"The n.\", ", put: "", field: "inputs.static.n.description", msg: "is required" },
+        ValidationCase { name: "output without description", find: "word = { description = \"The word.\", ", put: "word = { ", field: "step.one.outputs.word.description", msg: "is required" },
+        ValidationCase { name: "missing name", find: "name = \"t\"", put: "", field: "metadata.name", msg: "is required" },
+        ValidationCase { name: "field of another kind", extra: "\n[step.one.agent]\ncommand=[\"x\"]\n", field: "step.one.agent", msg: "a shell step has no agent" },
+        ValidationCase { name: "unknown field", find: "kind = \"shell\"", put: "kind = \"shell\"\nbogus = 1", field: "step.one.bogus", msg: "unknown field" },
+        ValidationCase { name: "bad kind", find: "kind = \"shell\"", put: "kind = \"shel\"", field: "step.one.kind", msg: "\"shel\" is not a kind" },
+        ValidationCase { name: "two steps share a name", extra: "[[step.one]]\nkind = \"shell\"\ndescription = \"Runs one.\"\nrun = [\"true\"]\n", field: "step.one", msg: "two steps share the name" },
+        ValidationCase { name: "static and derived share a name", find: "dir = \"d-", put: "n = \"d-", field: "inputs.derived.n", msg: "share the name" },
+        ValidationCase { name: "derived references derived", find: "dir = \"d-{{ inputs.n }}\"", put: "dir = \"x\"\ndir2 = \"{{ inputs.dir }}\"", field: "inputs.derived.dir2", msg: "may only reference a static input" },
+        ValidationCase { name: "derived references step", find: "dir = \"d-{{ inputs.n }}\"", put: "dir = \"{{ steps.one.status }}\"", field: "inputs.derived.dir", msg: "may only reference a static input" },
+        ValidationCase { name: "enum without values", find: "enum = [\"a\", \"b\"] }, default = \"a\"", put: "enum = [] }", field: "inputs.static.mode.schema.enum", msg: "an enum needs at least one value" },
+        ValidationCase { name: "values removed", find: "maximum = 9 } }", put: "maximum = 9 }, values = [\"1\"] }", field: "inputs.static.n.values", msg: "values is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says" },
+        ValidationCase { name: "maxLength on integer", find: "minimum = 1, maximum = 9", put: "maxLength = 3", field: "inputs.static.n.schema.maxLength", msg: "maxLength applies to a string, and this schema's type is integer" },
+        ValidationCase { name: "minimum on string", find: "word = { description = \"The word.\", schema = { type = \"string\"", put: "word = { description = \"The word.\", schema = { type = \"string\", minimum = 1", field: "step.one.outputs.word.schema.minimum", msg: "minimum applies to a number, and this schema's type is string" },
+        ValidationCase { name: "minimum exceeds maximum", find: "minimum = 1, maximum = 9", put: "minimum = 10, maximum = 9", field: "inputs.static.n.schema.minimum", msg: "minimum 10 exceeds maximum 9" },
+        ValidationCase { name: "minLength exceeds maxLength", find: "word = { description = \"The word.\", schema = { type = \"string\"", put: "word = { description = \"The word.\", schema = { type = \"string\", minLength = 5, maxLength = 2", field: "step.one.outputs.word.schema.minLength", msg: "minLength 5 exceeds maxLength 2" },
+        ValidationCase { name: "bad default", find: "default = \"a\"", put: "default = \"c\"", field: "inputs.static.mode.default", msg: "\"c\" is not one of \"a\", \"b\"" },
+        ValidationCase { name: "default out of bounds", find: "maximum = 9 } }", put: "maximum = 9 }, default = 10 }", field: "inputs.static.n.default", msg: "10 is above maximum 9" },
+        ValidationCase { name: "an old type name", find: "type = \"integer\", minimum", put: "type = \"int\", minimum", field: "inputs.static.n.schema.type", msg: "\"int\" is not a JSON Schema type; use integer" },
+        ValidationCase { name: "schema required", find: "schema = { type = \"integer\", minimum = 1, maximum = 9 }", put: "", field: "inputs.static.n.schema", msg: "is required; declare the value as a JSON Schema, such as schema = { type = \"string\" }" },
+        ValidationCase { name: "schema not a table", find: "schema = { type = \"integer\", minimum = 1, maximum = 9 }", put: "schema = \"integer\"", field: "inputs.static.n.schema", msg: "must be a table holding a JSON Schema" },
+        ValidationCase { name: "output schema required", find: "word = { description = \"The word.\", schema = { type = \"string\" } }", put: "word = { description = \"The word.\" }", field: "step.one.outputs.word.schema", msg: "is required; declare the value as a JSON Schema" },
+        ValidationCase { name: "a schema keyword with a bad value", find: "minimum = 1, maximum = 9", put: "minLength = -1", field: "inputs.static.n.schema.minLength", msg: "minLength must be a whole number of 0 or more" },
+        ValidationCase { name: "a misspelt keyword", find: "minimum = 1, maximum = 9", put: "minmum = 1", field: "inputs.static.n.schema.minmum", msg: "\"minmum\" is not a JSON Schema keyword" },
+        ValidationCase { name: "a banned keyword", find: "minimum = 1, maximum = 9", put: "\"$$ref\" = \"#/x\"", field: "inputs.static.n.schema.$$ref", msg: "\"$$ref\" is not allowed in a looprail schema" },
+        ValidationCase { name: "a bad pattern", find: "word = { description = \"The word.\", schema = { type = \"string\"", put: "word = { description = \"The word.\", schema = { type = \"string\", pattern = \"(\"", field: "step.one.outputs.word.schema.pattern", msg: "\"(\" is not a regular expression looprail reads" },
+        ValidationCase { name: "the old key type", find: "n = { description = \"The n.\", ", put: "n = { type = \"int\", description = \"The n.\", ", field: "inputs.static.n.type", msg: "type is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says" },
+        ValidationCase { name: "the old key min", find: "n = { description = \"The n.\", ", put: "n = { min = 1, description = \"The n.\", ", field: "inputs.static.n.min", msg: "min is no longer a field" },
+        ValidationCase { name: "the old key max", find: "n = { description = \"The n.\", ", put: "n = { max = 1, description = \"The n.\", ", field: "inputs.static.n.max", msg: "max is no longer a field" },
+        ValidationCase { name: "the old key min_length", find: "n = { description = \"The n.\", ", put: "n = { min_length = 1, description = \"The n.\", ", field: "inputs.static.n.min_length", msg: "min_length is no longer a field" },
+        ValidationCase { name: "the old key max_length", find: "n = { description = \"The n.\", ", put: "n = { max_length = 1, description = \"The n.\", ", field: "inputs.static.n.max_length", msg: "max_length is no longer a field" },
+        ValidationCase { name: "the old key items", find: "n = { description = \"The n.\", ", put: "n = { items = { x = { type = \"string\" } }, description = \"The n.\", ", field: "inputs.static.n.items", msg: "items is no longer a field" },
+        ValidationCase { name: "output default", find: "word = { description = \"The word.\", schema = { type = \"string\" } }", put: "word = { description = \"The word.\", schema = { type = \"string\" }, default = \"x\" }", field: "step.one.outputs.word.default", msg: "an output has no default" },
+        ValidationCase { name: "unresolved input", extra: step_text("two", "run = [\"echo {{ inputs.nope }}\"]", false), field: "step.two.run[0]", msg: "no input is named \"nope\"" },
+        ValidationCase { name: "unknown namespace", extra: step_text("two", "run = [\"echo {{ nope.x }}\"]", false), field: "step.two.run[0]", msg: "not a namespace" },
+        ValidationCase { name: "unknown step", extra: step_text("two", "run = [\"echo {{ steps.nope.status }}\"]", false), field: "step.two.run[0]", msg: "no step is named \"nope\"" },
+        ValidationCase { name: "unreachable step", extra: step_text("two", "run = [\"echo {{ steps.one.outputs.word }}\"]", false), field: "step.two.run[0]", msg: "not reachable through needs" },
+        ValidationCase { name: "unknown output", extra: step_text("two", "needs = [\"one\"]\nrun = [\"echo {{ steps.one.outputs.nope }}\"]", false), field: "step.two.run[0]", msg: "has no output \"nope\"" },
+        ValidationCase { name: "bad step field", extra: step_text("two", "needs = [\"one\"]\nrun = [\"echo {{ steps.one.nope }}\"]", false), field: "step.two.run[0]", msg: "not a step field" },
+        ValidationCase { name: "reference in single quotes", extra: step_text("two", "run = [\"true\", \"echo '{{ inputs.n }}'\"]", false), field: "step.two.run[1]", msg: "inside quotes" },
+        ValidationCase { name: "reference in double quotes", extra: step_text("two", "run = [\"echo \\\"n={{ inputs.n }}\\\"\"]", false), field: "step.two.run[0]", msg: "inside quotes" },
+        ValidationCase { name: "reference after a dollar", extra: step_text("two", "run = [\"echo $${{ inputs.n }}\"]", false), field: "step.two.run[0]", msg: "follows a $$" },
+        ValidationCase { name: "each without for_each", extra: step_text("two", "run = [\"echo {{ each.x }}\"]", false), field: "step.two.run[0]", msg: "each is only valid in a step with for_each" },
+        ValidationCase { name: "for_each not a list", extra: step_text("two", "needs = [\"one\"]\nfor_each = \"{{ steps.one.outputs.word }}\"\nrun = [\"true\"]", false), field: "step.two.for_each", msg: "is not an array" },
+        ValidationCase { name: "for_each not a reference", extra: step_text("two", "for_each = \"x {{ inputs.n }}\"\nrun = [\"true\"]", false), field: "step.two.for_each", msg: "must be one reference" },
+        ValidationCase { name: "for_each output path", extra: "${step_text("two", "needs = [\"one\"]\nfor_each = \"{{ steps.one.outputs.list }}\"\nrun = [\"true\"]", false)}${step_text("three", "needs = [\"two\"]\nrun = [\"echo {{ steps.two.outputs.x }}\"]", false)}", field: "step.three.run[0]", msg: "its outputs are a list of entries" },
+        ValidationCase { name: "choice compared with unknown value", extra: step_text("two", "needs = [\"pick\"]\nwhen = \"{{ steps.pick.outputs.q == 'maybe' }}\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "\"maybe\" is not one of the values of steps.pick.outputs.q (no, yes)" },
+        ValidationCase { name: "enum input compared with unknown value", extra: step_text("two", "when = \"{{ inputs.mode != 'c' }}\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "\"c\" is not one of the values of inputs.mode" },
+        ValidationCase { name: "status compared with unknown value", extra: step_text("two", "needs = [\"one\"]\nwhen = \"{{ steps.one.status == 'done' }}\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "\"done\" is not one of the values" },
+        ValidationCase { name: "when compares types", extra: step_text("two", "when = \"{{ inputs.n == 'x' }}\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "compares a number with a string" },
+        ValidationCase { name: "when not bool", extra: step_text("two", "when = \"{{ inputs.mode }}\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "is not a true or false expression" },
+        ValidationCase { name: "when operand not bool", extra: step_text("two", "when = \"{{ inputs.n && true }}\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "&& needs true or false, not a number" },
+        ValidationCase { name: "when without braces", extra: step_text("two", "when = \"true\"\nrun = [\"true\"]", false), field: "step.two.when", msg: "must be one {{ }}" },
+        ValidationCase { name: "on_fail unknown", extra: step_text("two", "needs = [\"one\"]\non_fail = \"nope\"\nrun = [\"true\"]", false), field: "step.two.on_fail", msg: "no step is named \"nope\"" },
+        ValidationCase { name: "on_fail not upstream", extra: step_text("two", "on_fail = \"one\"\nrun = [\"true\"]", false), field: "step.two.on_fail", msg: "neither upstream nor downstream" },
+        ValidationCase { name: "on_fail ahead from a shell step", extra: "${step_text("two", "needs = [\"one\"]\nrun = [\"true\"]", false)}${step_text("three", "needs = [\"two\"]\nrun = [\"true\"]", false)}", find: "run = [\"true\"]\n\n[step.one.outputs]", put: "run = [\"true\"]\non_fail = \"three\"\n\n[step.one.outputs]", field: "step.one.on_fail", msg: "only a gate without for_each" },
+        ValidationCase { name: "max_loops without on_fail", extra: step_text("two", "max_loops = 2\nrun = [\"true\"]", false), field: "step.two.max_loops", msg: "has no on_fail" },
+        ValidationCase { name: "max_loops below 1", extra: step_text("two", "needs = [\"one\"]\non_fail = \"one\"\nmax_loops = 0\nrun = [\"true\"]", false), field: "step.two.max_loops", msg: "0 is below 1" },
+        ValidationCase { name: "needs unknown", extra: step_text("two", "needs = [\"nope\"]\nrun = [\"true\"]", false), field: "step.two.needs[0]", msg: "no step is named \"nope\"" },
+        ValidationCase { name: "needs itself", extra: step_text("two", "needs = [\"two\"]\nrun = [\"true\"]", false), field: "step.two.needs[0]", msg: "cannot need itself" },
+        ValidationCase { name: "needs cycle", extra: "${step_text("two", "needs = [\"three\"]\nrun = [\"true\"]", false)}${step_text("three", "needs = [\"two\"]\nrun = [\"true\"]", false)}", field: "step.two.needs", msg: "cycle" },
+        ValidationCase { name: "shell without run", find: "run = [\"true\"]\n\n[step.one.outputs]", put: "\n[step.one.outputs]", field: "step.one.run", msg: "a shell step needs run" },
+        ValidationCase { name: "gate without accept_exit", extra: step_text("two", "kind = \"shell-gate\"\nrun = [\"true\"]", true), field: "step.two.accept_exit", msg: "needs accept_exit" },
+        ValidationCase { name: "shell with empty run", extra: step_text("two", "run = []", false), field: "step.two.run", msg: "is empty" },
+        ValidationCase { name: "gate with empty run", extra: step_text("two", "kind = \"shell-gate\"\nrun = []\naccept_exit = [0]", true), field: "step.two.run", msg: "is empty" },
+        ValidationCase { name: "gate with empty accept_exit", extra: step_text("two", "kind = \"shell-gate\"\nrun = [\"true\"]\naccept_exit = []", true), field: "step.two.accept_exit", msg: "is empty" },
+        ValidationCase { name: "accept_exit on shell", extra: step_text("two", "accept_exit = [0]\nrun = [\"true\"]", false), field: "step.two.accept_exit", msg: "a shell step has no accept_exit" },
+        ValidationCase { name: "human without ask", extra: step_text("two", "kind = \"human\"", true), field: "step.two.ask", msg: "a human step needs ask" },
+        ValidationCase { name: "human with outputs", extra: step_text("two", "kind = \"human\"\nask = \"?\"\noutputs = { x = { description = \"The x.\", schema = { type = \"string\" } } }", true), field: "step.two.outputs", msg: "a human step has no outputs" },
+        ValidationCase { name: "agent without a name", extra: step_text("two", "kind = \"agent\"\nbrief = \"briefs/code.md\"\nagent = {}", true), field: "step.two.agent.name", msg: "is required; an agent is { name = \"<agent>\" }" },
+        ValidationCase { name: "agent with a model and no name", extra: step_text("two", "kind = \"agent\"\nbrief = \"briefs/code.md\"\nagent = { model = \"o3\" }", true), field: "step.two.agent.model", msg: "model is no longer a field; spec 1.0.0 removed inline agents (LRP-0031); name a named agent, as the migration guide to 1.0.0 says" },
+        ValidationCase { name: "agent without brief", extra: "${step_text("two", "kind = \"agent\"\nagent = { name = \"a\" }", true)}${AGENT_A}", field: "step.two.brief", msg: "needs brief" },
+        ValidationCase { name: "brief missing", extra: "${step_text("two", "kind = \"agent\"\nbrief = \"briefs/nope.md\"\nagent = { name = \"a\" }", true)}${AGENT_A}", field: "step.two.brief", msg: "no such file", ours: "No such file" },
+        ValidationCase { name: "brief with bad reference", extra: "${step_text("two", "kind = \"agent\"\nbrief = \"briefs/fix.md\"\nagent = { name = \"a\" }", true)}${AGENT_A}", field: "step.two.brief", msg: "each is only valid" },
+        ValidationCase { name: "gate without accept", extra: "${step_text("two", "kind = \"agent-gate\"\nbrief = \"briefs/code.md\"\nagent = { name = \"a\" }", true)}${AGENT_A}", field: "step.two.accept", msg: "needs accept" },
+        ValidationCase { name: "gate declares verdict", extra: "${step_text("two", "kind = \"agent-gate\"\naccept = \"ok\"\nbrief = \"briefs/code.md\"\nagent = { name = \"a\" }\noutputs = { verdict = { description = \"The verdict.\", schema = { type = \"string\" } } }", true)}${AGENT_A}", field: "step.two.outputs.verdict", msg: "the gate's own output" },
+        ValidationCase { name: "accept on agent", extra: "${step_text("two", "kind = \"agent\"\naccept = \"ok\"\nbrief = \"briefs/code.md\"\nagent = { name = \"a\" }", true)}${AGENT_A}", field: "step.two.accept", msg: "an agent step has no accept" },
+        ValidationCase { name: "failover unknown", extra: step_text("two", "failover = \"nobody\"\nrun = [\"true\"]", false), field: "step.two.failover", msg: "not a failover" },
+        ValidationCase { name: "failover agent on shell", extra: step_text("two", "failover = \"agent\"\nrun = [\"true\"]", false), field: "step.two.failover", msg: "only an agent or agent-gate step" },
+        ValidationCase { name: "bad provider", find: "provider = \"typesafe\"", put: "provider = \"nope\"", field: "decision-models.triage.llm[0].provider", msg: "\"nope\" is not a provider" },
+        ValidationCase { name: "bad question type", find: "type = \"choice\"", put: "type = \"maybe\"", field: "step.pick.questions.q.type", msg: "not a question type" },
+        ValidationCase { name: "choice without criteria", find: "[step.pick.questions.q.criteria]\nyes = \"y\"\nno = \"n\"", put: "", field: "step.pick.questions.q.criteria", msg: "a choice needs criteria" },
+        ValidationCase { name: "criteria on score", find: "type = \"choice\"", put: "type = \"score\"", field: "step.pick.questions.q.criteria", msg: "only a choice has criteria" },
+        ValidationCase { name: "decision-model with outputs", find: "state = \"s\"", put: "state = \"s\"\noutputs = { x = { description = \"The x.\", schema = { type = \"string\" } } }", field: "step.pick.outputs", msg: "has no outputs" },
+        ValidationCase { name: "human describes answer", extra: step_text("two", "kind = \"human\"\nask = \"?\"\noutputs = { answer = { description = \"The answer.\", schema = { type = \"string\" } } }", true), field: "step.two.outputs", msg: "a human step has no outputs" },
+        ValidationCase { name: "gate describes verdict", extra: "${step_text("two", "kind = \"agent-gate\"\naccept = \"ok\"\nbrief = \"briefs/code.md\"\nagent = { name = \"a\" }\noutputs = { verdict = { description = \"The verdict.\", schema = { type = \"boolean\" } } }", true)}${AGENT_A}", field: "step.two.outputs.verdict", msg: "the gate's own output" },
+        ValidationCase { name: "question with description", find: "type = \"choice\"", put: "type = \"choice\"\ndescription = \"The question.\"", field: "step.pick.questions.q.description", msg: "unknown field" },
+        ValidationCase { name: "limit without max_parallel", extra: "[limits.shell]\n", field: "limits.shell.max_parallel", msg: "is required" },
+        ValidationCase { name: "limit below 1", extra: "[limits.agent.x]\nmax_parallel = 0\n", field: "limits.agent.x.max_parallel", msg: "0 is below 1" },
+        ValidationCase { name: "limit bad provider", extra: "[limits.decision-model.nope]\nmax_parallel = 1\n", field: "limits.decision-model.nope", msg: "not a provider" },
+        ValidationCase { name: "run without looprail", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nneeds = [\"one\"]\n", field: "step.run.looprail", msg: "a looprail step needs looprail" },
+        ValidationCase { name: "run needs unknown", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\nneeds = [\"nope\"]\n", field: "step.run.needs[0]", msg: "no step is named \"nope\"" },
+        ValidationCase { name: "run for_each not a list", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\nneeds = [\"one\"]\nfor_each = \"{{ steps.one.outputs.word }}\"\n", field: "step.run.for_each", msg: "is not an array" },
+        ValidationCase { name: "override adds a step", extra: "${"[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\n[[step.run.override]]\nmatch = { a = \"b\" }\nagent = { name = \"a\" }\n[step.run.override.step.extra]\nkind = \"shell\"\n"}${AGENT_A}", field: "step.run.override.step", msg: "cannot add, remove or reorder a step" },
+        ValidationCase { name: "override reorders", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\n[[step.run.override]]\nmatch = { a = \"b\" }\nneeds = [\"x\"]\n", field: "step.run.override.needs", msg: "cannot add, remove or reorder a step" },
+        ValidationCase { name: "override without agent", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\n[[step.run.override]]\nmatch = { a = \"b\" }\n", field: "step.run.override[0].agent", msg: "is required" },
+        ValidationCase { name: "override without match", extra: "${"[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\n[[step.run.override]]\nagent = { name = \"a\" }\n"}${AGENT_A}", field: "step.run.override[0].match", msg: "is required" },
+        ValidationCase { name: "a top-level run", find: "[metadata]", put: "run = \"w.toml\"\n\n[metadata]", field: "run", msg: "unknown field" },
+        ValidationCase { name: "looprail step with when", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\nwhen = \"{{ inputs.n == 1 }}\"\n", field: "step.run.when", msg: "a looprail step has no when" },
+        ValidationCase { name: "looprail step with outputs", extra: "[[step.run]]\nkind = \"looprail\"\ndescription = \"Runs run.\"\nlooprail = \"w.toml\"\n[step.run.outputs]\nx = { description = \"The x.\", schema = { type = \"string\" } }\n", field: "step.run.outputs", msg: "a looprail step has no outputs" },
+        ValidationCase { name: "step name with brace", extra: step_text("\"a{b\"", "run = [\"true\"]", false), field: "step.\"a{b\"", msg: "must not be empty" },
+        ValidationCase { name: "max_loops not whole", extra: step_text("two", "needs = [\"one\"]\non_fail = \"one\"\nmax_loops = 2.5\nrun = [\"true\"]", false), field: "step.two.max_loops", msg: "line 46: 2.5 is not a whole number" },
+        ValidationCase { name: "accept_exit not whole", extra: step_text("two", "kind = \"shell-gate\"\nrun = [\"true\"]\naccept_exit = [0, 1.5]", true), field: "step.two.accept_exit", msg: "1.5 is not a whole number" },
+        ValidationCase { name: "max_parallel not whole", extra: "[limits.shell]\nmax_parallel = 2.5\n", field: "limits.shell.max_parallel", msg: "2.5 is not a whole number" },
+        ValidationCase { name: "minLength not whole", extra: step_text("two", "run = [\"true\"]\noutputs = { x = { description = \"The x.\", schema = { type = \"string\", minLength = 0.5 } } }", false), field: "step.two.outputs.x.schema.minLength", msg: "minLength must be a whole number of 0 or more" },
+        ValidationCase { name: "toml type error", find: "run = [\"true\"]", put: "run = \"true\"", field: "step.one.run", msg: "is a string, but must be a list" },
+    ]
+}
+
+/// Go's TestValidation: each case fails to load with an error at its field
+/// whose message holds its text, and that error names its rule.
+test "every rule fails a file that breaks it" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-validation")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let cases = validation_cases()
+        assert cases.len() == 108
+        let wrong: Vec<str> = []
+        for c in cases {
+            if c.find != "" && !BASE_TOML.contains(c.find) {
+                wrong.push("${c.name}: base has no ${c.find}")
+                continue
+            }
+            let text = if c.find != "" { replace_once(BASE_TOML, c.find, c.put) } else { BASE_TOML.clone() }
+            let got = parse_at("$text\n${c.extra}", dir, false)
+            let .Err(e) = got else { wrong.push("${c.name}: the file loaded"); continue }
+            let want = if c.ours != "" { c.ours.clone() } else { c.msg.clone() }
+            let hit = for fe in e.items {
+                if fe.field == c.field && fe.msg.contains(want) {
+                    break fe.rule.clone()
+                }
+            } else {
+                "-"
+            }
+            if hit == "-" {
+                wrong.push("${c.name}: no error names ${c.field} with $want:\n${e.text()}")
+            } else if hit == "" {
+                wrong.push("${c.name}: the error at ${c.field} names no rule")
+            }
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}
+
+/// Go's TestBaseLoads: base loads, and so does base with a for_each over a
+/// list, a for_each over a for_each step, a when that reads each, a step
+/// whose name holds a space, and a human step that names it.
+test "the base file loads" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-base")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let _ = parse_at(BASE_TOML, dir, false)?
+        let extra = std.text.join([
+            step_text("loop", "needs = [\"pick\"]\nfor_each = \"{{ steps.one.outputs.list }}\"\nrun = [\"true\"]", false),
+            step_text("after", "needs = [\"loop\"]\nfor_each = \"{{ steps.loop.outputs }}\"\nwhen = \"{{ each.x == 1 && !(steps.pick.outputs.q == 'yes') }}\"\nrun = [\"echo {{ each.x }} {{ steps.one.outputs.word }}\"]", false),
+            step_text("\"needs work\"", "needs = [\"after\"]\nrun = [\"echo {{ steps.after.loops }}\"]\non_fail = \"one\"", false),
+            step_text("last", "needs = [\"needs work\"]\nkind = \"human\"\nask = \"{{ steps.\\\"needs work\\\".status }}\"", true),
+        ], "")
+        let f = parse_at("$BASE_TOML$extra", dir, false)?
+        let after = step_named(f, "after")
+        assert after.for_each_ref.is_some() && after.when_expr.is_some()
+    }
+}
+
+/// Go's TestChoiceThroughEach: a for_each over a step's list knows the enum
+/// of its items' fields, so a when that compares one with a value it lacks
+/// fails.
+test "a choice compared through each is one of its values" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-each")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        assert CHANGE_TOML.contains("each.disposition == 'backlog'")
+        let text = replace_once(CHANGE_TOML, "each.disposition == 'backlog'", "each.disposition == 'later'")
+        let got = errors_text(parse_at(text, dir, false))
+        std.test.assert_msg(got.contains("step.backlog.when: \"later\" is not one of the values of each.disposition"), got)
+    }
+}
+
+/// The input values of pairs, a name and its value each.
+priv fn input_values(pairs: Vec<(str, looprail.spec.schema.Value)>) -> Map<str, looprail.spec.schema.Value> {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    for p in pairs {
+        out.insert(p.0.clone(), p.1.clone())
+    }
+    out
+}
+
+/// Go's TestCheckInputs: check_inputs reads a JSON number as its schema's
+/// type, gives each error in the order of the inputs and then the unknown
+/// ones, marks a missing input, and derive renders the derived inputs.
+test "check inputs checks each input against its schema" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-inputs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let f = parse_at(CHANGE_TOML, dir, false)?
+        let (vals, errs) = f.check_inputs(input_values([("issue", .Number("1234")), ("label", .Str("bug")), ("slug", .Str("canvas"))]))
+        assert errs.is_empty()
+        assert vals.get_view("issue") is .Some(n) && n.to_owned() is .Int(1234)
+        let long = "x".repeat(41)
+        let (_, errs) = f.check_inputs(input_values([("issue", .Number("0")), ("label", .Str("nope")), ("slug", .Str(long.clone())), ("extra", .Int(1))]))
+        let got: Vec<str> = []
+        for e in errs {
+            got.push(e.text())
+        }
+        let want: Vec<str> = [
+            "issue: 0 is below minimum 1",
+            "label: \"nope\" is not one of \"bug\", \"chore\", \"enhancement\", \"new-feature\", \"other\"",
+            "slug: \"$long\" is 41 characters, above maxLength 40",
+            "extra: is not an input of this looprail",
+        ]
+        std.test.assert_msg(got == want, std.text.join(got, "\n"))
+        let (_, errs) = f.check_inputs(input_values([("issue", .Float(1.5)), ("label", .Str("bug"))]))
+        assert errs.len() == 2 && errs[0].field == "issue" && errs[1].missing && errs[1].field == "slug"
+        let all = f.derive(input_values([("issue", .Int(7)), ("label", .Str("bug")), ("slug", .Str("s"))]))?
+        assert all.get_view("branch") is .Some(b) && b.to_owned() is .Str("bug/7/s")
+        assert all.get_view("worktree") is .Some(w) && w.to_owned() is .Str("../demo-7")
+    }
+}
+
+/// A schema of fields, each a keyword and its value.
+priv fn schema_of(fields: Vec<(str, looprail.spec.schema.Value)>) -> Map<str, looprail.spec.schema.Value> {
+    input_values(fields)
+}
+
+/// Go's TestListItems: a list's items are checked against items, an
+/// object's fields against properties, and each error names its item.
+test "a list's items are checked against its items" {
+    let title = schema_of([("type", .Str("string"))])
+    let n = schema_of([("type", .Str("integer"))])
+    let props = schema_of([("title", .Object(title)), ("n", .Object(n))])
+    let item = schema_of([("type", .Str("object")), ("required", .List([.Str("title"), .Str("n")])), ("properties", .Object(props))])
+    let d = schema_decl(schema_of([("type", .Str("array")), ("items", .Object(item))]))
+    assert d.schema.is_some()
+    let s = d.schema.clone() ?? empty_schema()
+    let got = s.check(.List([.Object(schema_of([("title", .Str("a")), ("n", .Float(1.0)), ("extra", .Bool(true))]))]))?
+    let first = if got is .List(items) && !items.is_empty() { items[0].clone() } else { looprail.spec.schema.Value.Null }
+    assert first is .Object(fields) && fields.get_view("n") is .Some(x) && x.to_owned() is .Int(1)
+    let cases: Vec<(looprail.spec.schema.Value, str)> = [
+        (.List([.Str("a")]), "[0]: \"a\" is not an object"),
+        (.List([.Object(schema_of([("title", .Str("a"))]))]), "[0]: has no n"),
+        (.List([.Object(schema_of([("title", .Int(1)), ("n", .Int(1))]))]), "[0].title: 1 is not a string"),
+    ]
+    for c in cases {
+        let r = try s.check(c.0)
+        let text = match r {
+            .Ok(_) => "the value passed",
+            .Err(e) => e.text(),
+        }
+        std.test.assert_eq(c.1, text, c.1)
+    }
+}
+
+/// Go's TestEachFields: each knows the fields of the items a for_each takes,
+/// from a list's items or through a for_each step, and checks what reads
+/// them.
+test "each knows the fields of its items" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-each")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = briefs_dir(tmp)?
+        let list = "schema = { type = \"array\" } }\nword"
+        assert BASE_TOML.contains(list)
+        let items = replace_once(BASE_TOML, list, "schema = { type = \"array\", items = { type = \"object\", required = [\"x\", \"tag\"], properties = { x = { type = \"integer\" }, tag = { type = \"string\", enum = [\"a\", \"b\"] } } } } }\nword")
+        let over = "needs = [\"one\"]\nfor_each = \"{{ steps.one.outputs.list }}\"\n"
+        let looped = step_text("two", "${over}run = [\"echo {{ each.x }} {{ each.tag }}\"]\n[step.two.outputs]\ndone = { description = \"The done.\", schema = { type = \"boolean\" } }", false)
+        let word = "schema = { type = \"string\" } }"
+        let array = "schema = { type = \"array\" } }"
+        assert BASE_TOML.contains(word) && BASE_TOML.contains(array)
+        let cases: Vec<(str, str, str)> = [
+            ("declared fields", "$items$looped", ""),
+            ("undeclared field", "$items${step_text("two", "${over}run = [\"echo {{ each.y }}\"]", false)}", "step.two.run[0]: {{ each.y }}: the items have no field \"y\" (they have tag, x)"),
+            ("a field has no fields", "$items${step_text("two", "${over}run = [\"echo {{ each.x.y }}\"]", false)}", "each.x is a number, which has no fields"),
+            ("a field's values", "$items${step_text("two", "${over}when = \"{{ each.tag == 'c' }}\"\nrun = [\"true\"]", false)}", "\"c\" is not one of the values of each.tag"),
+            ("through a for_each step", "$items$looped${step_text("three", "needs = [\"two\"]\nfor_each = \"{{ steps.two.outputs }}\"\nwhen = \"{{ each.done && each.x == 1 }}\"\nrun = [\"echo {{ each.tag }}\"]", false)}", ""),
+            ("undeclared through a for_each step", "$items$looped${step_text("three", "needs = [\"two\"]\nfor_each = \"{{ steps.two.outputs }}\"\nrun = [\"echo {{ each.dnoe }}\"]", false)}", "the items have no field \"dnoe\" (they have done, tag, x)"),
+            ("open without items", "$BASE_TOML${step_text("two", "${over}run = [\"echo {{ each.anything }}\"]", false)}", ""),
+            ("items on a string", replace_once(BASE_TOML, word, "schema = { type = \"string\", items = { type = \"integer\" } } }"), "step.one.outputs.word.schema.items: items applies to an array, and this schema's type is string"),
+            ("bad item type", replace_once(BASE_TOML, array, "schema = { type = \"array\", items = { type = \"object\", properties = { x = { type = \"map\" } } } } }"), "step.one.outputs.list.schema.items.properties.x.type: \"map\" is not a JSON Schema type"),
+        ]
+        let wrong: Vec<str> = []
+        for c in cases {
+            let got = errors_text(parse_at(c.1, dir, false))
+            if c.2 == "" && got != "" {
+                wrong.push("${c.0}: $got")
+            }
+            if c.2 != "" && !got.contains(c.2) {
+                wrong.push("${c.0}: got $got, want ${c.2}")
+            }
+        }
+        let report = std.text.join(wrong, "\n")
+        std.test.assert_msg(report == "", report)
+    }
+}
+
+/// Go's TestAppendChecksTheListItLeaves: append checks the whole schema of
+/// the list it leaves, maxItems among it, and only a list takes append.
+test "append checks the list it leaves" {
+    let arr = schema_decl(schema_of([("type", .Str("array")), ("maxItems", .Int(2)), ("items", .Object(schema_of([("type", .Str("string"))])))]))
+    let text = schema_decl(schema_of([("type", .Str("string"))]))
+    let f = File { state: [StateValue { name: "labels", decl: arr }, StateValue { name: "note", decl: text }] }
+    let got = f.change_state(.List([.Str("a")]), STATE_APPEND, "labels", .List([.Str("b")]))?
+    std.test.assert_eq("append within maxItems", value_text(got), "[\"a\", \"b\"]")
+    let past = try f.change_state(.List([.Str("a"), .Str("b")]), STATE_APPEND, "labels", .List([.Str("c")]))
+    assert past is .Err(e) && e.text == "state labels is an array: has 3 items, above maxItems 2"
+    let other = try f.change_state(.Str(""), STATE_APPEND, "note", .List([.Str("c")]))
+    assert other is .Err(e) && e.text == "state note is a string, and only a list takes append"
+}

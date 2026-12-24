@@ -1,0 +1,242 @@
+namespace looprail.spec
+
+// The tests that hold the loader's time in line with the size of a file and
+// its answers to large and hostile files: a shape whose time grew with the
+// square of its size before takes a size here that would pass a test's
+// time limit then, and every hostile file loads or fails with an error.
+
+/// The head of each file of these tests.
+priv const SCALE_TOP: str = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n"
+
+/// A deterministic stream of numbers, a linear congruential generator, so
+/// a test draws the same graph on every run.
+@derive(Copy)
+priv struct Draw {
+    state: u64 = 88172645463325252
+}
+
+/// The next number of d below n.
+@overflow(wrap)
+priv fn Draw.below(mut d: Draw, n: u64) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    (d.state >> 33) % n
+}
+
+/// Validator.upstream_of and upstream_count, which ask the graph, answer as
+/// Go's upstream, which holds every step upstream of each step, does: on
+/// drawn graphs of needs in any order of the file, each pair of steps is
+/// compared with the closure worked out the plain way.
+test "upstream answers as the whole closure of the needs does" {
+    let draw = Draw {}
+    for round in 0..20u64 {
+        let n: u64 = 5 + draw.below(60)
+        // The place of each step in an order of the graph: a step needs only
+        // steps placed before it, so the graph holds no cycle.
+        let place: Vec<u64> = []
+        for i in 0..n {
+            place.push(i)
+        }
+        for i in 0..n {
+            let j = i + draw.below(n - i)
+            let t = place[i]
+            place[i] = place[j]
+            place[j] = t
+        }
+        let f = File {}
+        let needs_of: Vec<Vec<u64>> = []
+        for i in 0..n {
+            let needs: Vec<str> = []
+            let at: Vec<u64> = []
+            let tries = draw.below(4)
+            for _ in 0..tries {
+                let j = draw.below(n)
+                if place[j] < place[i] && !at.contains(j) {
+                    at.push(j)
+                    needs.push("s$j")
+                }
+            }
+            needs_of.push(at)
+            f.steps.push(Step { name: "s$i", field: "step.s$i", needs })
+        }
+        // The closure, built in the order of the places.
+        let by_place: Vec<u64> = []
+        for _ in 0..n {
+            by_place.push(0)
+        }
+        for i in 0..n {
+            by_place[place[i]] = i
+        }
+        let closure: Vec<Set<u64>> = []
+        for _ in 0..n {
+            closure.push(Set.new())
+        }
+        for p in 0..n {
+            let i = by_place[p]
+            let up: Set<u64> = Set.new()
+            for j in needs_of[i] {
+                let _ = up.insert(j)
+                for k in closure[j].items_view() {
+                    let _ = up.insert(k)
+                }
+            }
+            closure[i] = up
+        }
+        let v = Validator { options: Options.standard() }
+        assert !v.upstream_of(0, 1) && v.upstream_count(0) == 0
+        v.names(mut f)
+        std.test.assert_msg(v.graph(mut f), "round $round: the drawn graph does not hold")
+        let wrong: Vec<str> = []
+        for a in 0..n {
+            if v.upstream_count(a) != closure[a].len() {
+                wrong.push("round $round: s$a needs ${closure[a].len()} steps, upstream_count says ${v.upstream_count(a)}")
+            }
+            for b in 0..n {
+                if v.upstream_of(a, b) != closure[a].contains(b) {
+                    wrong.push("round $round: s$a needs s$b is ${closure[a].contains(b)}, upstream_of says ${v.upstream_of(a, b)}")
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    }
+}
+
+/// kind_fields, a match, gives what kind_fields_table, which a test holds
+/// to Go's KindFields, gives for each kind, and nothing for another name.
+test "kind fields answer as the table of kinds" {
+    for e in kind_fields_table() {
+        std.test.assert_msg(kind_fields(e.0) == .Some(e.1.clone()), "kind_fields(${e.0})")
+    }
+    assert kind_fields("shel").is_none() && !is_kind("")
+}
+
+/// The allocations validate makes for the file text, which decodes: a count
+/// that is the same on every run, where a time is not.
+priv fn validate_allocs(text: str) -> u64 needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let options = Options.standard()
+    let decoded = try decode(std.bytes.of_str(text), false, options)
+    let .Ok(d) = decoded else { return 0 }
+    let f = File { dir: "." }
+    let (_, ok) = f.read_metadata(d.metadata, d.doc.value, options)
+    let errs: Vec<FieldError> = []
+    f.build(d.doc.value, mut errs)
+    if !ok || !errs.is_empty() {
+        return 0
+    }
+    let before = std.perf.heap_allocs()
+    let found = validate(mut f, options)
+    let after = std.perf.heap_allocs()
+    if !found.is_empty() {
+        return 0
+    }
+    after - before
+}
+
+/// Whether validate's allocations for large, a file four times the size of
+/// small, are at most six times those for small: four times for a check in
+/// line with the size, sixteen for one that grows with its square.
+priv fn grows_in_line(small_text: str, large_text: str) -> bool needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let small = validate_allocs(small_text)
+    let large = validate_allocs(large_text)
+    let _ = dbg("validate's allocations: $small, then $large")
+    small > 0 && large <= 6 * small
+}
+
+/// A chain of n gates, each needing the one before, sending its rejection
+/// back to the first and naming the status of the one before.
+priv fn gate_chain(n: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    text.push_str(SCALE_TOP)
+    text.push_str("\n[[step.s0]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\n")
+    for i in 1..n {
+        text.push_str("\n[[step.s$i]]\nkind = \"shell-gate\"\ndescription = \"G.\"\nneeds = [\"s${i - 1}\"]\n")
+        text.push_str("run = [\"echo {{ steps.s${i - 1}.status }}\"]\naccept_exit = [0]\non_fail = \"s0\"\nmax_loops = 2\n")
+    }
+    text.to_str() ?? ""
+}
+
+/// One step with n outputs, each written as a table of its own.
+priv fn many_outputs(n: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    text.push_str(SCALE_TOP)
+    text.push_str("\n[[step.a]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\n")
+    for i in 0..n {
+        text.push_str("\n[step.a.outputs.o$i]\ndescription = \"O.\"\nschema = { type = \"string\" }\n")
+    }
+    text.to_str() ?? ""
+}
+
+/// A chain of gates that each need the one before, send their rejection
+/// back to the first and name the status of the one before is checked with
+/// work in line with its length, and a chain of 20,000 loads. Go's upstream,
+/// which holds every step upstream of each step, grows with the square of
+/// the chain's length, and so did the port's until it asked the graph.
+@timeout(secs: 300)
+test "a long chain of needs is checked in time in line with its length" {
+    provide { std.sys.Host, GoCheck } {
+        std.test.assert_msg(grows_in_line(gate_chain(1000), gate_chain(4000)), "validate's allocations for 4,000 gates are more than six times those for 1,000")
+        let f = parse_at(gate_chain(20000), ".", false)
+        std.test.assert_msg(f.is_ok(), errors_text(f))
+    }
+}
+
+/// One step with many outputs is checked with work in line with their
+/// number: the check of each output reads its step in place, where it
+/// copied the step with all its outputs.
+@timeout(secs: 300)
+test "a step with many outputs is checked in time in line with their number" {
+    provide { std.sys.Host, GoCheck } {
+        std.test.assert_msg(grows_in_line(many_outputs(1000), many_outputs(4000)), "validate's allocations for 4,000 outputs are more than six times those for 1,000")
+        let loaded = parse_at(many_outputs(4000), ".", false)
+        let .Ok(f) = loaded else { std.test.fail_msg(errors_text(loaded)); return }
+        assert (f.steps[0].outputs ?? Map.new<str, Declaration>()).len() == 4000
+    }
+}
+
+/// Hostile files load or fail with an error, and never trap: a run of 5 MB,
+/// 100,000 steps, values, tables and dotted keys nested past the vendored
+/// toml's limit of 64 and far past it, JSON nested past 128 and far past
+/// it, and a when nested 100,000 deep.
+@timeout(secs: 300)
+test "hostile files load or fail with an error" {
+    provide { std.sys.Host, GoCheck } {
+        let shell = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\n"
+        let big = std.bytes.Bytes.new()
+        big.push_str("$SCALE_TOP\n[[step.a]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"echo ")
+        for _ in 0..500000u64 {
+            big.push_str("xxxxxxxxxx")
+        }
+        big.push_str("\"]\n")
+        let loaded = parse_at(big.to_str() ?? "", ".", false)
+        std.test.assert_msg(loaded.is_ok(), errors_text(loaded))
+        let many = std.bytes.Bytes.new()
+        many.push_str(SCALE_TOP)
+        for i in 0..100000u64 {
+            many.push_str("\n[[step.s$i]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\n")
+        }
+        let loaded = parse_at(many.to_str() ?? "", ".", false)
+        std.test.assert_msg(loaded.is_ok(), errors_text(loaded))
+        let x = "\n[inputs.static.x]\ndescription = \"X.\"\nschema = {}\ndefault = "
+        let deep: Vec<u64> = [65, 100000]
+        for d in deep {
+            let cases: Vec<(str, str)> = [
+                ("an inline table", "$SCALE_TOP$shell$x${"{a=".repeat(d)}1${"}".repeat(d)}\n"),
+                ("an array", "$SCALE_TOP$shell$x${"[".repeat(d)}1${"]".repeat(d)}\n"),
+                ("a dotted key", "$SCALE_TOP${shell}z${".z".repeat(d - 1)} = 1\n"),
+                ("a table header", "$SCALE_TOP$shell\n[z${".z".repeat(d - 1)}]\nk = 1\n"),
+            ]
+            for c in cases {
+                let errs = errors_of(parse_at(c.1, ".", false))
+                std.test.assert_msg(errs.len() == 1 && errs[0].rule == "toml-syntax", "${c.0} $d deep: ${Errors { items: errs.clone() }.text()}")
+            }
+        }
+        let json: Vec<u64> = [129, 100000]
+        for d in json {
+            let text = "{\"metadata\": {\"spec_version\": \"1.2.8\", \"name\": \"x\"}, \"step\": {\"a\": {\"kind\": \"shell\", \"description\": \"S.\", \"run\": [\"true\"]}}, \"x\": ${"{\"a\":".repeat(d)}1${"}".repeat(d)}}"
+            let errs = errors_of(parse_at(text, ".", true))
+            std.test.assert_msg(errs.len() == 1 && errs[0].rule == "json-object", "JSON $d deep: ${Errors { items: errs.clone() }.text()}")
+        }
+        let when = "$SCALE_TOP\n[inputs.static]\nx = { description = \"X.\", schema = { type = \"boolean\" }, default = true }\n$shell"
+        let loaded = parse_at("${when}when = \"{{ ${"(".repeat(100000)}inputs.x${")".repeat(100000)} }}\"\n", ".", false)
+        std.test.assert_msg(loaded.is_ok(), errors_text(loaded))
+    }
+}

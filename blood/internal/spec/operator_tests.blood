@@ -54,8 +54,8 @@ test "status_every sets how often the operator posts" {
     }
 }
 
-/// Go's TestStatusEveryNeedsSpec112. The check of a field's spec is batch
-/// B8's.
+/// Go's TestStatusEveryNeedsSpec112, through the check of a field's spec in
+/// sincecheck.blood.
 test "status_every needs spec 1.1.2" {
     provide { std.sys.Host, GoCheck } {
         let without = parse_at(versioned_text("1.1.1", "$SHELL_S$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), ".", false)
@@ -90,7 +90,7 @@ test "the operator's fields load, its brief with them" {
     }
 }
 
-/// Go's TestOperatorRules. The rules of an agent are batch B5's.
+/// Go's TestOperatorRules. agents_tests.blood holds the rules of an agent.
 test "operator rules" {
     provide { std.sys.Host, GoCheck } {
         let agent = "agent = { name = \"watcher\" }\n"
@@ -129,7 +129,7 @@ test "operator rules" {
 }
 
 /// Go's TestANamedAgentTheOperatorNamesIsUsed. That an agent nothing names
-/// fails is batch B5's check.
+/// fails is a check of agents.blood.
 test "a named agent the operator names is used" {
     provide { std.sys.Host, GoCheck } {
         let used = parse_at("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n", ".", false)

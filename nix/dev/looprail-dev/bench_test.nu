@@ -176,6 +176,16 @@ def "test go test -bench lines become results with medians" [] {
   assert equal $rs.0.runs 3
 }
 
+def "test the report of blood bench becomes results named as Go names them" [] {
+  let text = '{"ok":true,"benchmarks":[{"name":"looprail.spec.bench_parse","stats":{"samples":15,"median_ns_per_iter":11596201.0,"allocs_per_iter":176943.0,"heap_bytes_per_iter":53576164.0}},{"name":"looprail.spec.tmpl.bench_parse_when","stats":{"samples":3,"median_ns_per_iter":10.5,"allocs_per_iter":2.4,"heap_bytes_per_iter":96.0}}]}'
+  let rs = blood-micro-results $text
+  assert equal ($rs | get bench) ["spec/Parse" "spec/tmpl/ParseWhen"]
+  assert equal ($rs | get impl | uniq) [blood]
+  assert equal $rs.0.metrics { allocs_op: 176943, bytes_op: 53576164, ns_op: 11596201.0 }
+  assert equal $rs.1.metrics.allocs_op 2
+  assert equal $rs.0.runs 15
+}
+
 def "test a new baseline keeps what a result lacks and leaves other binaries alone" [] {
   let about = { commit: abc, cpus: 4, kernel: k, hyperfine: h }
   let b = updated-baseline $baseline [(result-of fast go { instructions: null, rss: 120 })] $about
@@ -283,6 +293,7 @@ def main [] {
     { name: "an exception accepts a gap up to its max_ratio, with its reason", run: { test an exception accepts a gap up to its max_ratio, with its reason } }
     { name: "the allowlist names real benchmarks and gives every exception a reason", run: { test the allowlist names real benchmarks and gives every exception a reason } }
     { name: "go test -bench lines become results with medians", run: { test go test -bench lines become results with medians } }
+    { name: "the report of blood bench becomes results named as Go names them", run: { test the report of blood bench becomes results named as Go names them } }
     { name: "a new baseline keeps what a result lacks and leaves other binaries alone", run: { test a new baseline keeps what a result lacks and leaves other binaries alone } }
     { name: "the committed micro-benchmark fixtures are what gen.py writes", run: { test the committed micro-benchmark fixtures are what gen.py writes } }
   ]

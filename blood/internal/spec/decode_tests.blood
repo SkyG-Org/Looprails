@@ -293,7 +293,7 @@ priv fn to_json(text: str, unwrap: bool) -> str fails { looprail.spec.tomldoc.Sy
 }
 
 /// Whether two declarations say the same: their description, default and
-/// written schema. The schema itself is a later batch's.
+/// written schema. declaration.blood's tests hold the schema each reads.
 priv fn decls_alike(a: Declaration, b: Declaration) -> bool {
     let da = if a.default is .Some(v) { show(v) } else { "" }
     let db = if b.default is .Some(v) { show(v) } else { "" }
@@ -556,7 +556,8 @@ test "a load does not see an earlier load's changes" {
 /// each file once, so a second load through it does not see the file change,
 /// while a new Files does. Blood's Files stores no reading function a test
 /// could count reads with. Loading the looprails a file runs through the same
-/// Files is batch B8's Files.load_runs, whose test holds the second half.
+/// Files is Files.load_runs, whose test in runs_tests.blood holds the second
+/// half.
 test "files read a file once" {
     provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-files")?

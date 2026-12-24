@@ -173,10 +173,7 @@ priv fn session_env_equal(a: Option<Map<str, str>>, b: Option<Map<str, str>>) ->
 
 /// Tells whether step a needs step b, directly or through others.
 priv fn Validator.agent_needs(v: Validator, a: str, b: str) -> bool {
-    match v.upstream.get_view(a) {
-        .Some(up) => up.contains(b),
-        .None => false,
-    }
+    v.needs_step(a, b)
 }
 
 /// Adds lifetime-cwd-env for two steps that share the session of an item or
@@ -184,10 +181,11 @@ priv fn Validator.agent_needs(v: Validator, a: str, b: str) -> bool {
 fn Validator.sessions(mut v: Validator, mut f: File) {
     let shared: Vec<u64> = []
     for i in 0..f.steps.len() {
-        let s = f.steps[i].clone()
-        if !is_agent(s) {
+        // Guarded before the step is copied, as most steps run no agent.
+        if !is_agent(f.steps[i]) {
             continue
         }
+        let s = f.steps[i].clone()
         let .Some(agent) = s.agent else { continue }
         if agent.name == "" {
             continue

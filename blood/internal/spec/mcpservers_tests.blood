@@ -100,7 +100,7 @@ test "a step that names a server takes its variables" {
 
 /// The hook of mcpservers.blood that the check of an mcp step's request
 /// calls, step_server, on its own: the rules of TestMCPServerRules'
-/// mcp-step-server cases, as batch B4's check of the request calls it.
+/// mcp-step-server cases, as the check of the request calls it.
 test "an mcp step names a server of the file and sends it nothing of its own" {
     provide { std.sys.Host, GoCheck } {
         let text = "$MS_TOP$MS_STEP$MS_AUTH\n[[step.other]]\nkind = \"mcp\"\ndescription = \"O.\"\nserver = \"tracker\"\ntool = \"t\"\n"

@@ -116,11 +116,7 @@ fn decode(data: [u8], json: bool, options: Options) -> Decoded fails { Errors } 
     }
     let scripts = script_steps(doc.value)
     let unknown = doc.unknown { k => known(index, scripts, k) }
-    let keys: Vec<Vec<str>> = []
-    for k in doc.keys {
-        keys.push(k.path.clone())
-    }
-    let fields = field_uses(keys)
+    let fields = field_uses(index, doc.keys)
     let metadata = has_key(doc.value, "metadata")
     Decoded { doc, metadata, unknown, scripts, fields }
 }
@@ -453,54 +449,22 @@ fn script_steps(top: toml.Value) -> Set<str> {
     out
 }
 
-/// Where a walk of a key's path goes after a field: the key is known, it
-/// is not, or the walk goes on in a table at a part of the path.
-enum Peel {
-    Known,
-    Unknown,
-    Into { table: str, at: u64 },
-}
-
-/// The walk of k after the field fd, from part from: past each list, which
-/// a path does not index, and each map key, to the table of its value.
-fn peel(fd: FieldDef, k: [str], from: u64) -> Peel {
-    let shape = fd.shape.clone()
-    let j = from
-    loop {
-        if shape is .List(of) {
-            let next = of.get().clone()
-            shape = next
-            continue
-        }
-        if shape is .Map(of) {
-            if j + 1 == k.len() {
-                return .Known
-            }
-            j += 1
-            let next = of.get().clone()
-            shape = next
-            continue
-        }
-        if shape is .Table {
-            return .Into { table: fd.table.clone(), at: j }
-        }
-        return .Unknown
-    }
-}
-
 /// Whether the decoder takes the key k as Go's marks it decoded: each part a
 /// field of its table, or a key of a map, down to the key. A key under a
 /// value of any type is not, nor one under a script step's input, which
-/// holds any value. A key under a value that decodes itself is.
+/// holds any value. A key under a value that decodes itself is. Past a
+/// field, the walk passes each list, which a path does not index, and each
+/// map key, to the table of its value, as the field's facts count them.
 fn known(index: FieldIndex, scripts: Set<str>, k: [str]) -> bool {
     let table = "file"
     let i: u64 = 0
     while i < k.len() {
-        let .Some(fd) = index.field(table, k[i]) else { return false }
+        let .Some(at) = index.find(table, k[i]) else { return false }
         if i + 1 == k.len() {
             return true
         }
-        if table == "step" && fd.key == "input" {
+        let facts = index.facts_at(at)
+        if table == "step" && k[i] == "input" {
             if i == 0 || scripts.contains(k[i - 1]) {
                 return false
             }
@@ -508,17 +472,22 @@ fn known(index: FieldIndex, scripts: Set<str>, k: [str]) -> bool {
             i += 1
             continue
         }
-        if fd.unmarshaler || decodes_itself(table, fd) {
+        // decodes_itself, from the facts.
+        if facts.unmarshaler || (table == "file" && k[i] == "mcp-servers") {
             return true
         }
-        match peel(fd, k, i + 1) {
-            .Known => return true,
-            .Unknown => return false,
-            .Into { table: t, at } => {
-                table = t.clone()
-                i = at
+        let j = i + 1
+        for _ in 0..facts.maps {
+            if j + 1 == k.len() {
+                return true
             }
+            j += 1
         }
+        if !facts.table {
+            return false
+        }
+        table = index.table_at(at)
+        i = j
     }
     true
 }
@@ -556,7 +525,10 @@ fn decl_field(key: [str]) -> u64 {
 /// once for the keys under a key already reported.
 fn undecoded(keys: [looprail.spec.tomldoc.Key], scripts: Set<str>) -> Vec<FieldError> {
     let errs: Vec<FieldError> = []
-    let reported: Vec<str> = []
+    // The names reported so far. A name is under one when that one is the
+    // whole name or the part of it before one of its dots, so each name is
+    // looked up at its dots, not compared with every name before it.
+    let reported: Set<str> = Set.new()
     for key in keys {
         let k = key.path.clone()
         let n = k.len()
@@ -626,20 +598,30 @@ fn undecoded(keys: [looprail.spec.tomldoc.Key], scripts: Set<str>) -> Vec<FieldE
             args = [.Text(k[1].clone()), .Text(join_or(config_keys()))]
         }
         let name = looprail.spec.tomldoc.dotted(k)
-        let seen = for r in reported {
-            if name == r || name.starts_with("$r.") {
-                break true
-            }
-        } else {
-            false
-        }
-        if seen {
+        if reported_under(reported, name) {
             continue
         }
-        reported.push(name.clone())
+        let _ = reported.insert(name.clone())
         errs.push(at(name, rule, args))
     }
     errs
+}
+
+/// Whether name is one of reported, or starts with one of them and a dot.
+fn reported_under(reported: Set<str>, name: str) -> bool {
+    if reported.contains(name) {
+        return true
+    }
+    let b: [u8] = name
+    for i in 0..b.len() {
+        if b[i] == '.' {
+            let head: view str = name[..i]
+            if reported.contains(head.to_owned()) {
+                return true
+            }
+        }
+    }
+    false
 }
 
 /// The field of the spec version, which its errors name.

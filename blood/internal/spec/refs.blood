@@ -278,10 +278,7 @@ fn Validator.step_ref(v: Validator, f: File, sc: Scope, p: [str]) -> Option<Decl
         let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
         fail RULE_NO_SUCH_STEP.err(args)
     }
-    let reached = match v.upstream.get_view(f.steps[sc.step].name) {
-        .Some(up) => up.contains(f.steps[target].name),
-        .None => false,
-    }
+    let reached = v.upstream_of(sc.step, target)
     if !reached {
         let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
         fail RULE_UNREACHABLE.err(args)
