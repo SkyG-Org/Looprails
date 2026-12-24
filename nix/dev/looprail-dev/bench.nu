@@ -117,13 +117,17 @@ export def extra-bins [value] {
   (parse-args $args).bins
 }
 
-# Builds the checkout's looprail into OUT with the release's flags, unstamped.
+# Builds the checkout's looprail into OUT with the release's flags, unstamped:
+# with no VCS stamp either, as Nix builds the release, so the checkout's
+# binary and the merge-base's, built from an archive of it below the scratch
+# folder, hold the same build information, and a repository that happens to
+# hold the scratch folder does not fail the build.
 export def build-go [top: path, out: path] {
   cd ($top | path join looprail)
   let gen = ^go generate ./... | complete
   if $gen.exit_code != 0 { error make --unspanned { msg: $"go generate: ($gen.stderr)" } }
   let built = with-env { CGO_ENABLED: "0" } {
-    ^go build -trimpath "-ldflags=-s -w" -o $out (go-packages $top binary) | complete
+    ^go build -trimpath -buildvcs=false "-ldflags=-s -w" -o $out (go-packages $top binary) | complete
   }
   if $built.exit_code != 0 { error make --unspanned { msg: $"go build: ($built.stderr)" } }
   $out
@@ -156,13 +160,41 @@ export def bench-env [home: path, tmp: path] {
   }
 }
 
-# Runs CMD in ENV, with no CI and none of the caller's LOOPRAIL_ variables,
-# such as those of the looprail run a check runs in, reading STDIN, or
-# nothing: a command never reads the caller's own stdin, which may stay open.
-def --wrapped clean-run [vars: record, --stdin: path = "/dev/null", cmd: string, ...args: string] {
-  let drop = $env | columns | where {|k| $k == CI or ($k | str starts-with LOOPRAIL_) }
-  hide-env --ignore-errors ...$drop
-  with-env $vars { open --raw $stdin | ^$cmd ...$args | complete }
+# The caller's variables a benchmark keeps: the PATH it finds sh and the
+# tools on. Every other one is dropped, such as CI, the LOOPRAIL_ variables
+# of the looprail run a check runs in, and the rest of a Nix shell's.
+#
+# looprail hands its environment to each step it runs, and its instruction
+# count grows with it: run-chain's more than doubles, from 0.65 G to 1.49 G,
+# in the 85 kB environment of `nix develop`. Another shell, terminal or
+# machine then moves the count, which the merge-base build, run beside it,
+# would follow, but a recorded profile would not.
+export const kept_vars = [PATH]
+
+# The environment a benchmark's command gets: VARS, and what kept_vars
+# keeps of CALLER, the caller's environment, as NAME=value words for env -i.
+export def bench-vars [vars: record, caller: record] {
+  let kept = $kept_vars | where {|k| $k in $caller } | each {|k|
+    let v = $caller | get $k
+    $"($k)=(if ($v | describe) =~ '^list' { $v | str join (char esep) } else { $v })"
+  }
+  $kept ++ ($vars | transpose k v | each {|e| $"($e.k)=($e.v)" })
+}
+
+# The words that run ARGV in VARS and what kept_vars keeps alone, after
+# PIN, what pin-prefix gives. The pin goes first, so its Python sets nothing
+# in the command's environment: Python adds LC_CTYPE=C.UTF-8 to its own
+# under the C locale, and Nix's wrapper PYTHONNOUSERSITE, and a step's sh
+# under LC_CTYPE=C.UTF-8 doubled run-chain's count.
+export def clean-words [vars: record, caller: record, argv: list<string>, pin: list<string> = []] {
+  [...$pin env -i ...(bench-vars $vars $caller) ...$argv]
+}
+
+# Runs ARGV as clean-words says, reading STDIN, or nothing: a command never
+# reads the caller's own stdin, which may stay open.
+def clean-argv [vars: record, argv: list<string>, --stdin: path = "/dev/null", --pin: list<string> = []] {
+  let words = clean-words $vars $env $argv $pin
+  open --raw $stdin | ^($words | first) ...($words | skip 1) | complete
 }
 
 # The median of XS, rounded for counts, or null when any is null or XS is empty.
@@ -170,6 +202,26 @@ export def median-of [xs: list] {
   if ($xs | is-empty) or ($xs | any {|x| $x == null }) { return null }
   $xs | math median
 }
+
+# The Q quantile of XS, 0 its least and 1 its greatest: the run at the
+# place Q gives among them sorted, or the one just above it, never one
+# between two. null when any is null or XS is empty.
+export def quantile-of [xs: list, q: float] {
+  if ($xs | is-empty) or ($xs | any {|x| $x == null }) { return null }
+  let s = $xs | sort
+  $s | get ((($s | length) - 1) * $q | math ceil | into int)
+}
+
+# Which of its runs a benchmark's instruction count and peak RSS are: their
+# tenth percentile, the second lowest of ten runs, the third of twenty.
+# Both rise with what delays a run. Another process that stretches a
+# garbage collection's marking sends the program's writes through the write
+# barrier for longer, and lets the heap grow further before it ends. The
+# low runs are those the machine disturbed least. The lowest alone is not
+# used: on every CPU, `version` now and then runs a third fewer
+# instructions, when it exits before a collection's workers start.
+export const low_metrics = [instructions rss]
+export const low_quantile = 0.1
 
 def tail-of [text: string] {
   let t = $text | str trim
@@ -227,22 +279,32 @@ def result [b: record, bin: record, status: string, values: record, error: strin
   }
 }
 
-# The metrics of hyperfine's JSON export of one command: medians, and null
-# instructions when the kernel gave hyperfine no counter.
-export def hyperfine-metrics [export: record] {
+# The runs of hyperfine's JSON export of one command, each {instructions,
+# rss, wall, cpu}, with null instructions when the kernel gave hyperfine no
+# counter.
+export def hyperfine-samples [export: record] {
   let s = $export.results.0
-  let summary = $s.summary? | default {}
-  let pick = {|key| $summary | get --optional $key | get --optional median }
-  let instructions = do $pick instructions
-  let runs = $s.measurements? | default ($s.exit_codes? | default []) | length
-  {
-    metrics: {
+  $s.measurements? | default [] | each {|m|
+    let pick = {|key| $m | get --optional $key | get --optional value }
+    let instructions = do $pick instructions
+    {
       instructions: (if $instructions == null { null } else { $instructions | math round | into int })
       rss: (do $pick memory_peak_resident | default 0 | math round | into int)
-      wall: (do $pick time_wall_clock | default ($s.median? | default 0))
-      cpu: (do $pick time_cpu | default (($s.user? | default 0) + ($s.system? | default 0)))
+      wall: (do $pick time_wall_clock | default 0)
+      cpu: (do $pick time_cpu | default 0)
     }
-    runs: (if $runs == 0 { $s.times? | default [] | length } else { $runs })
+  }
+}
+
+# The metrics of a benchmark's SAMPLES, its measured runs of one binary:
+# the low_quantile of the low_metrics and the medians of the rest. KEYS are
+# the metrics to give.
+export def summarise [samples: list, keys: list<string>] {
+  $keys | reduce --fold {} {|k, acc|
+    let xs = $samples | get --optional $k | default []
+    let v = if $k in $low_metrics { quantile-of $xs $low_quantile } else { median-of $xs }
+    let v = if $v == null { null } else if $k in [instructions rss out_bytes] { $v | math round | into int } else { $v }
+    $acc | insert $k $v
   }
 }
 
@@ -251,10 +313,12 @@ def measure-size [b: record, bin: record] {
   result $b $bin measured { metrics: { size: (ls --long $bin.path | get 0.size | into int) }, runs: 1 }
 }
 
-# A folder of its own for B and BIN below WORK, with its HOME, temp and run
-# folders, all removed before each run.
-def bench-place [work: path, b: record, bin: record] {
-  let base = $work | path join $"($b.name)-($bin.impl)"
+# A folder of its own for B and the binary at INDEX of those measured below
+# WORK, with its HOME, temp and run folders, all removed before each run.
+# It is named by the index, not the binary, so every binary's folders are as
+# long, and so are the paths it reads and writes.
+def bench-place [work: path, b: record, index: int] {
+  let base = $work | path join $"($b.name)-($index)"
   {
     base: $base, home: ($base | path join home), tmp: ($base | path join tmp), dir: ($base | path join run), cwd: ($base | path join cwd)
     forms: (path-forms [$base $work])
@@ -272,8 +336,44 @@ def reset-command [p: record] {
   [sh -c $script sh $p.home $p.tmp $p.dir] | each {|w| sh-quote $w } | str join " "
 }
 
-def measure-command [b: record, bin: record, work: path, fixtures: path, runs: int, warmup: int] {
-  let p = bench-place $work $b $bin
+# The highest CPU of LIST, a CPU list as /proc/<pid>/status gives
+# Cpus_allowed_list, such as 0-3,8-11; null when it names none.
+export def last-cpu [list: string] {
+  let cpus = $list | str trim | split row "," | where {|r| $r != "" } | each {|r| $r | split row "-" | last | into int }
+  if ($cpus | is-empty) { null } else { $cpus | math max }
+}
+
+# The CPU every benchmark runs on, all it starts with it: LOOPRAIL_BENCH_CPU,
+# a CPU's number, or all to leave them on every CPU; by default the last CPU
+# this process may run on. null leaves them unpinned.
+#
+# On one CPU a Go binary's runtime neither spins on a lock whose holder
+# another CPU runs nor runs its collector and scheduler threads beside the
+# program, which is what made the instruction counts follow the machine's
+# load. docs/contributing/benchmarks.md gives the evidence.
+export def bench-cpu [] {
+  let set = $env.LOOPRAIL_BENCH_CPU? | default "" | str trim
+  if $set == "all" { return null }
+  if $set != "" {
+    return (try { $set | into int } catch { error make --unspanned { msg: $"LOOPRAIL_BENCH_CPU is ($set): give a CPU's number, or all" } })
+  }
+  let allowed = try { open --raw /proc/self/status | lines | where {|l| $l starts-with "Cpus_allowed_list:" } | first | split row ":" | last } catch { "" }
+  last-cpu $allowed
+}
+
+# The words that run a command on CPU, through drive.py pin; none when CPU
+# is null.
+export def pin-prefix [top: path, cpu] {
+  if $cpu == null { return [] }
+  [(python-tool python3) -I (file-in $top drive.py) pin ($cpu | into string)]
+}
+
+# How a command benchmark B runs the binary BIN, the INDEX-th measured: its
+# folders, environment and command, and the bytes of a first run, which
+# hyperfine does not see; or the error that run ended in. PIN is what
+# pin-prefix gives, which every run goes through.
+def command-setup [b: record, bin: record, index: int, work: path, fixtures: path, pin: list<string>] {
+  let p = bench-place $work $b $index
   mkdir $p.base
   reset $p
   let cwd = if $b.cwd == null { $p.cwd } else { $fixtures | path join $b.cwd }
@@ -281,80 +381,121 @@ def measure-command [b: record, bin: record, work: path, fixtures: path, runs: i
   let vars = bench-env $p.home $p.tmp
   let stdin = if $b.stdin == null { null } else { $fixtures | path join $b.stdin }
   cd $cwd
-  let probe = clean-run $vars --stdin ($stdin | default /dev/null) $bin.path ...$args
+  let probe = clean-argv $vars --stdin ($stdin | default /dev/null) --pin $pin [$bin.path ...$args]
   if $probe.exit_code != 0 {
-    return (result $b $bin failed {} $"exit status ($probe.exit_code): (tail-of $probe.stderr)")
+    return { error: $"exit status ($probe.exit_code): (tail-of $probe.stderr)" }
   }
   let out_bytes = counted-bytes $probe.stdout $p.forms
-  let run_bytes = dir-bytes $p.dir $p.forms
-  let export = $p.base | path join hyperfine.json
-  let command = [$bin.path ...$args] | each {|w| sh-quote $w } | str join " "
-  let input = if $stdin == null { [] } else { [--input $stdin] }
-  let timed = (clean-run $vars hyperfine -N --style none --runs ($runs | into string) --warmup ($warmup | into string)
-    --prepare (reset-command $p) ...$input --export-json $export $command)
-  if $timed.exit_code != 0 {
-    return (result $b $bin failed {} $"hyperfine: (tail-of ($timed.stdout + $timed.stderr))")
-  }
-  let m = hyperfine-metrics (open $export)
   let has_dir = $b.args | any {|a| $a =~ '\{dir\}' }
-  let extra_metrics = if $has_dir { { out_bytes: $out_bytes, run_bytes: $run_bytes } } else { { out_bytes: $out_bytes } }
-  result $b $bin measured { metrics: ($m.metrics | merge $extra_metrics), runs: $m.runs }
+  let bytes = if $has_dir { { out_bytes: $out_bytes, run_bytes: (dir-bytes $p.dir $p.forms) } } else { { out_bytes: $out_bytes } }
+  {
+    error: "", p: $p, cwd: $cwd, vars: $vars, bytes: $bytes, pin: $pin
+    command: ([$bin.path ...$args] | each {|w| sh-quote $w } | str join " ")
+    input: (if $stdin == null { [] } else { [--input $stdin] })
+  }
+}
+
+# One run of the command S sets up, through hyperfine: {error, sample}.
+def command-sample [s: record] {
+  cd $s.cwd
+  let export = $s.p.base | path join hyperfine.json
+  let timed = (clean-argv $s.vars --pin $s.pin [hyperfine -N --style none --runs 1 --warmup 0
+    --prepare (reset-command $s.p) ...$s.input --export-json $export $s.command])
+  if $timed.exit_code != 0 {
+    return { error: $"hyperfine: (tail-of ($timed.stdout + $timed.stderr))" }
+  }
+  { error: "", sample: (hyperfine-samples (open $export) | first) }
 }
 
 # The latencies a driver reports beside the common metrics.
 const driver_common = [exit instructions rss wall out_bytes]
 
-def measure-driver [top: path, b: record, bin: record, work: path, fixtures: path, runs: int, warmup: int] {
-  let p = bench-place $work $b $bin
+def driver-setup [top: path, b: record, bin: record, index: int, work: path, fixtures: path, pin: list<string>] {
+  let p = bench-place $work $b $index
   mkdir $p.base
-  let script = file-in $top drive.py
-  let py = python-tool python3
-  mut samples = []
-  for i in 0..<($runs + $warmup) {
-    reset $p
-    cd $p.cwd
-    let args = fill $b.args $fixtures $p.dir
-    let capture = $p.base | path join captured
-    let r = clean-run (bench-env $p.home $p.tmp) $py -I $script $b.measure $capture $bin.path ...$args
-    if $r.exit_code != 0 {
-      return (result $b $bin failed {} (tail-of ($r.stderr + $r.stdout)))
-    }
-    if $i >= $warmup {
-      $samples ++= [($r.stdout | from json | upsert out_bytes (counted-bytes (open --raw $capture) $p.forms))]
-    }
-  }
-  let samples = $samples
-  let take = {|k| median-of ($samples | get --optional $k | default []) }
-  let instructions = do $take instructions
-  let extra = $samples.0 | columns | where {|k| $k not-in $driver_common } | each {|k| { $k: (do $take $k) } } | reduce --fold {} {|it, acc| $acc | merge $it }
-  let metrics = {
-    instructions: (if $instructions == null { null } else { $instructions | math round | into int })
-    rss: (do $take rss | math round | into int)
-    wall: (do $take wall)
-    out_bytes: (do $take out_bytes | math round | into int)
-  }
-  result $b $bin measured { metrics: $metrics, extra: $extra, runs: ($samples | length) }
+  let drive = [(python-tool python3) -I (file-in $top drive.py) $b.measure]
+  { error: "", p: $p, bin: $bin.path, drive: $drive, pin: $pin, args: (fill $b.args $fixtures $p.dir) }
 }
 
-# Measures each of BENCHES for each of BINS, the binaries in turn on each
-# benchmark, with the fixtures gen.py writes into WORK. RUNS and WARMUP,
-# when given, replace each benchmark's own.
-export def measure [top: path, benches: list, bins: list, work: path, --runs: int, --warmup: int] {
+# One session of the driver S sets up: {error, sample}.
+def driver-sample [s: record] {
+  reset $s.p
+  cd $s.p.cwd
+  let capture = $s.p.base | path join captured
+  let r = clean-argv (bench-env $s.p.home $s.p.tmp) --pin $s.pin [...$s.drive $capture $s.bin ...$s.args]
+  if $r.exit_code != 0 { return { error: (tail-of ($r.stderr + $r.stdout)) } }
+  { error: "", sample: ($r.stdout | from json | upsert out_bytes (counted-bytes (open --raw $capture) $s.p.forms)) }
+}
+
+# The order the binaries 0..<N take in round I: forwards, then backwards, so
+# that over two rounds each binary runs as often first as last, and none
+# meets a change in the machine's load more than the others do.
+export def round-order [n: int, i: int] {
+  let order = 0..<$n | each {|k| $k }
+  if ($i mod 2) == 0 { $order } else { $order | reverse }
+}
+
+# Measures B for each of BINS, alternating them: in each of WARMUP + RUNS
+# rounds every binary runs once, in round-order, so a binary and the one it
+# is gated against see the same machine. A binary whose run fails is not
+# run again, and its result says why. Each run is on CPU, unless it is null.
+def measure-bench [top: path, b: record, bins: list, work: path, fixtures: path, runs: int, warmup: int, cpu] {
+  let command = $b.measure == command
+  let pin = pin-prefix $top $cpu
+  let setups = $bins | enumerate | each {|e|
+    print --stderr $"bench ($b.name) \(($e.item.impl)\): ($b.description)"
+    if $command { command-setup $b $e.item $e.index $work $fixtures $pin } else { driver-setup $top $b $e.item $e.index $work $fixtures $pin }
+  }
+  let n = $bins | length
+  mut errors = $setups | get error
+  mut samples = $bins | each { [] }
+  for i in 0..<($warmup + $runs) {
+    for k in (round-order $n $i) {
+      if ($errors | get $k) != "" { continue }
+      let s = $setups | get $k
+      let got = if $command { command-sample $s } else { driver-sample $s }
+      if $got.error != "" {
+        $errors = ($errors | update $k $got.error)
+      } else if $i >= $warmup {
+        $samples = ($samples | update $k (($samples | get $k) ++ [$got.sample]))
+      }
+    }
+  }
+  let errors = $errors
+  let samples = $samples
+  $bins | enumerate | each {|e|
+    let k = $e.index
+    let err = $errors | get $k
+    if $err != "" { return (result $b $e.item failed {} $err) }
+    let got = $samples | get $k
+    if $command {
+      let metrics = summarise $got [instructions rss wall cpu] | merge ($setups | get $k | get bytes)
+      result $b $e.item measured { metrics: $metrics, runs: ($got | length) }
+    } else {
+      let extra_keys = $got.0 | columns | where {|c| $c not-in $driver_common }
+      let extra = $extra_keys | reduce --fold {} {|c, acc| $acc | insert $c (median-of ($got | get $c)) }
+      result $b $e.item measured { metrics: (summarise $got [instructions rss wall out_bytes]), extra: $extra, runs: ($got | length) }
+    }
+  }
+}
+
+# Measures each of BENCHES for each of BINS, the binaries alternating run by
+# run on each benchmark, with the fixtures gen.py writes into WORK, each run
+# on CPU, as bench-cpu gives it. RUNS and WARMUP, when given, replace each
+# benchmark's own.
+export def measure [top: path, benches: list, bins: list, work: path, --runs: int, --warmup: int, --cpu: int] {
   let fixtures = $work | path join fixtures
   rm --recursive --force $fixtures
   let py = python-tool python3
   let gen = ^$py -I (file-in $top gen.py) fixtures $fixtures | complete
   if $gen.exit_code != 0 { error make --unspanned { msg: $"gen.py: ($gen.stderr)" } }
   $benches | each {|b|
-    $bins | each {|bin|
-      let r = $runs | default $b.runs
-      let w = $warmup | default $b.warmup
-      print --stderr $"bench ($b.name) \(($bin.impl)\): ($b.description)"
-      match $b.measure {
-        size => (measure-size $b $bin)
-        command => (measure-command $b $bin $work $fixtures $r $w)
-        _ => (measure-driver $top $b $bin $work $fixtures $r $w)
-      }
+    let r = $runs | default $b.runs
+    let w = $warmup | default $b.warmup
+    if $b.measure == size {
+      $bins | each {|bin| measure-size $b $bin }
+    } else {
+      measure-bench $top $b $bins $work $fixtures $r $w $cpu
     }
   } | flatten
 }
@@ -586,8 +727,10 @@ export def report [results: list, findings: list, baseline: record, about: recor
     [$"Load average ($about.load) is above half of the ($about.cpus) CPUs: wall and CPU times are unreliable here. The gates use instruction counts, peak RSS and bytes, which load barely moves."]
   } else { [] }
   let lines = $findings | each {|f| $"- **($f.level)** ($f.text)" }
+  let stat = if $section == micro { "" } else { " Instructions and peak RSS are the tenth percentile of the runs, the other metrics their medians." }
+  let pinned = if ($about.cpu? | default null) == null { "" } else { $", each run on CPU ($about.cpu) alone" }
   [
-    $"Measured on ($about.cpus) CPUs, load ($about.load), perf_event_paranoid ($about.paranoid), ($about.hyperfine), commit ($about.commit). The deltas are against ($bench_dir)/baseline.json(if ($about.against? | default '' | is-not-empty) { $', and those of the machine metrics against ($about.against)' } else { '' })."
+    $"Measured on ($about.cpus) CPUs($pinned), load ($about.load), perf_event_paranoid ($about.paranoid), ($about.hyperfine), commit ($about.commit).($stat) The deltas are against ($bench_dir)/baseline.json(if ($about.against? | default '' | is-not-empty) { $', and those of the machine metrics against ($about.against)' } else { '' })."
     ...$load
     ""
     $head
@@ -661,6 +804,16 @@ export def machine-mode [top: path, baseline: record, profile: string] {
   }
 }
 
+# TOLERANCES as the gate applies them under PROFILE, the name machine-mode
+# gives: a recorded profile was not measured beside the binary, so the load
+# of another hour moves the machine metrics against it, and [profile]'s
+# tolerances replace [default]'s for them; the merge-base build, measured
+# run by run beside the binary, keeps [default]'s.
+export def mode-tolerances [tolerances: record, profile: string] {
+  if $profile in [base none] { return $tolerances }
+  $tolerances | upsert default (($tolerances.default? | default {}) | merge ($tolerances.profile? | default {}))
+}
+
 # The Go binary of the checkout's merge-base with origin/main, built once
 # per commit into the scratch folder, from that commit's own files.
 export def base-bin [top: path] {
@@ -721,14 +874,16 @@ export def bench-run [top: path, words: list<string>, bins: list, --runs: int, -
   mkdir $work
   let mode = machine-mode ($git | default $top) $inputs.baseline (profile-name)
   let extra = if $mode.bin == null { [] } else { [{ impl: $base_impl, path: $mode.bin }] }
-  let measured = measure $top $chosen ($bins ++ $extra) $work --runs=$runs --warmup=$warmup
+  let cpu = bench-cpu
+  let measured = measure $top $chosen ($bins ++ $extra) $work --runs=$runs --warmup=$warmup --cpu=$cpu
   let results = $measured | where impl != $base_impl
   let values = if $mode.bin == null { $mode.values } else { base-values ($measured | where impl == $base_impl) }
   let machine_metrics = $inputs.tolerances.machine_metrics? | default []
   let effective = effective-baseline $inputs.baseline $values $machine_metrics
-  let about = machine | merge { profile: $mode.name, against: $mode.against }
+  let about = machine | merge { profile: $mode.name, against: $mode.against, cpu: $cpu }
   let why = counter-diagnosis $about.paranoid (counter-probe $top)
-  let findings = (gate $results $effective $inputs.tolerances $inputs.allowlist --require-counters=(require-counters) --why $why
+  let tolerances = mode-tolerances $inputs.tolerances $mode.name
+  let findings = (gate $results $effective $tolerances $inputs.allowlist --require-counters=(require-counters) --why $why
     --machine (if $mode.name == none { [] } else { $machine_metrics }) --against $mode.against --hint $mode.hint)
   let skipped = if $mode.name == none {
     [{ level: note, bench: "", impl: "", metric: "", text: $"($machine_metrics | str join ', ') are not gated: LOOPRAIL_BENCH_PROFILE is none." }]
@@ -736,7 +891,7 @@ export def bench-run [top: path, words: list<string>, bins: list, --runs: int, -
   let findings = $skipped ++ ($findings | where {|f| not ($mode.name == none and $f.metric in $machine_metrics and $f.text =~ 'no baseline') })
   let lines = report $results $findings $effective $about
   print --stderr ($lines | str join "\n")
-  let run = { results: $results, findings: $findings, machine: $about }
+  let run = { results: $results, base: ($measured | where impl == $base_impl), findings: $findings, machine: $about }
   if $out != null { write-out $out $run $lines }
   $run | merge { lines: $lines }
 }
@@ -1046,24 +1201,40 @@ export def --wrapped "main bench baseline" [
 # Measure each benchmark REPEAT times and print how much each metric moves.
 #
 # For each benchmark, binary and metric it prints the min, median and max
-# of the REPEAT medians and their spread, (max - min) / median, from which
-# tolerances.toml's margins are set. Takes the words and --bin flags `bench` takes.
+# of the REPEAT values the gate would take, and their spread, (max - min) /
+# median, from which tolerances.toml's margins are set. With --base it
+# measures the merge-base build too, alternating with the others as a bench
+# check does, and adds each metric's ratio to it, which is what the gate
+# holds in base mode: an unchanged tree's ratios show the gate's own noise.
+# Takes the words and --bin flags `bench` takes.
 export def --wrapped "main bench noise" [
   --repeat: int = 10 # how many times to measure each benchmark
   --runs: int # measured runs of each benchmark, in place of its own
+  --base # measure the merge-base build beside them, and report the ratios to it
   --json # print the table as JSON
   ...args: string # benchmarks or groups, and --bin <impl>=<path>
 ] {
   let parsed = parse-args $args
   let top = root
   let bins = common-bins $top $parsed.bins
+  let bins = if $base { $bins ++ [{ impl: $base_impl, path: (base-bin $top) }] } else { $bins }
   let chosen = select-benches (benches $top) $parsed.words
   let work = scratch-dir $top | path join bench
+  let cpu = bench-cpu
   let rounds = 1..$repeat | each {|i|
     print --stderr $"noise: round ($i) of ($repeat)"
-    measure $top $chosen $bins $work --runs=$runs
+    let measured = measure $top $chosen $bins $work --runs=$runs --cpu=$cpu | where status == measured
+    let ratios = if not $base { [] } else {
+      $measured | where impl != $base_impl | each {|r|
+        let o = $measured | where impl == $base_impl and bench == $r.bench | get --optional 0
+        if $o == null { return null }
+        let m = $r.metrics | transpose k v | where {|e| $e.v != null and ($o.metrics | get --optional $e.k) not-in [null 0] } | reduce --fold {} {|e, acc| $acc | insert $"($e.k)/base" ($e.v / ($o.metrics | get $e.k)) }
+        $r | update metrics $m | update impl $"($r.impl)/($base_impl)"
+      } | compact
+    }
+    $measured ++ $ratios
   } | flatten
-  let table = $rounds | where status == measured | group-by {|r| $"($r.bench) ($r.impl)" } | transpose key rs | each {|g|
+  let table = $rounds | group-by {|r| $"($r.bench) ($r.impl)" } | transpose key rs | each {|g|
     $g.rs.0.metrics | columns | each {|m|
       let vs = $g.rs | get metrics | get $m | compact
       if ($vs | is-empty) { return null }
@@ -1076,5 +1247,6 @@ export def --wrapped "main bench noise" [
     } | compact
   } | flatten
   if $json { return ($table | to json) }
-  $table | each {|r| $r | update spread { pct $r.spread } | update min { show $r.metric $r.min } | update median { show $r.metric $r.median } | update max { show $r.metric $r.max } } | table --expand
+  let shown = {|metric, v| if ($metric | str ends-with "/base") { $v | math round --precision 4 | into string } else { show $metric $v } }
+  $table | each {|r| $r | update spread { pct $r.spread } | update min { do $shown $r.metric $r.min } | update median { do $shown $r.metric $r.median } | update max { do $shown $r.metric $r.max } } | table --expand
 }

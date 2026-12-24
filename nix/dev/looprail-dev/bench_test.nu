@@ -60,24 +60,69 @@ def "test every group has its check in the registry, and every bench check a gro
   }
 }
 
-def "test the medians of hyperfine are read, and missing counters are null" [] {
-  let export = {
-    results: [{
-      command: x, median: 0.5, user: 0.1, system: 0.2, measurements: [{} {} {}]
-      summary: {
-        instructions: { median: 24662355.0 }
-        memory_peak_resident: { median: 22953984.0 }
-        time_wall_clock: { median: 0.006 }
-        time_cpu: { median: 0.009 }
-      }
-    }]
+def "test each run of hyperfine is read, and missing counters are null" [] {
+  let run = {
+    time_wall_clock: { value: 0.006, unit: second }
+    time_cpu: { value: 0.009, unit: second }
+    memory_peak_resident: { value: 22953984.0, unit: byte }
+    instructions: { value: 24662355 }
+    exit_code: 0
   }
-  let m = hyperfine-metrics $export
-  assert equal $m.metrics.instructions 24662355
-  assert equal $m.metrics.rss 22953984
-  assert equal $m.runs 3
-  let bare = hyperfine-metrics ($export | update results.0.summary { reject instructions })
-  assert equal $bare.metrics.instructions null
+  let export = { results: [{ command: x, measurements: [$run] }] }
+  assert equal (hyperfine-samples $export) [{ instructions: 24662355, rss: 22953984, wall: 0.006, cpu: 0.009 }]
+  let bare = hyperfine-samples ($export | update results.0.measurements.0 { reject instructions })
+  assert equal $bare.0.instructions null
+}
+
+def "test instructions and peak RSS are the tenth percentile of the runs, the rest their medians" [] {
+  assert equal (quantile-of [5 1 4 2 3] 0.25) 2
+  assert equal (quantile-of [5 1 4 2 3] 0.1) 2
+  assert equal (quantile-of [30 10 20] 0.0) 10
+  assert equal (quantile-of [1 null] 0.1) null
+  # Runs a slow machine pushed up, and one that skipped work, move neither.
+  let runs = [100 101 102 103 104 105 106 160 170 60] | each {|i| { instructions: $i, rss: ($i * 10), wall: ($i / 100) } }
+  assert equal (summarise $runs [instructions rss wall]) { instructions: 100, rss: 1000, wall: 1.035 }
+  assert equal (summarise [{ instructions: null, rss: 5 }] [instructions rss]) { instructions: null, rss: 5 }
+}
+
+def "test a recorded profile is held to the profile tolerances, the merge-base to the default ones" [] {
+  let t = $tolerances | insert profile { instructions: 0.08 }
+  assert equal (mode-tolerances $t base) $t
+  assert equal (mode-tolerances $t none) $t
+  let ci = mode-tolerances $t ci
+  assert equal $ci.default { instructions: 0.08, rss: 0.15 }
+  assert equal (tolerance $ci default slow instructions) 0.20 "a bench's own tolerance still wins"
+  assert equal (fails (gate [(result-of fast go { instructions: 1070, rss: 100 })] $baseline $ci {})) []
+  assert equal (fails (gate [(result-of fast go { instructions: 1070, rss: 100 })] $baseline (mode-tolerances $t base) {}) | length) 1
+}
+
+def "test a benchmark keeps PATH of the caller environment and nothing else" [] {
+  let caller = { PATH: [/a /b], CI: "1", LOOPRAIL_CURRENT_RUN_DIR: /r, TERM: xterm, BIG: (1..1000 | each { "x" } | str join) }
+  assert equal (bench-vars { HOME: /h, TERM: dumb } $caller) ["PATH=/a:/b" "HOME=/h" "TERM=dumb"]
+  assert equal (bench-vars { HOME: /h } { PATH: "/a:/b" }) ["PATH=/a:/b" "HOME=/h"]
+  assert equal (bench-vars { HOME: /h } {}) ["HOME=/h"]
+  let words = clean-words { HOME: /h } { PATH: [/a], LANG: C.UTF-8 } [/bin/looprail version] [py -I drive.py pin "3"]
+  assert equal $words [py -I drive.py pin "3" env -i PATH=/a HOME=/h /bin/looprail version] "the pin's Python comes before env -i, and sets nothing the command sees"
+}
+
+def "test the runs go on the last CPU allowed, or the one LOOPRAIL_BENCH_CPU names" [] {
+  assert equal (last-cpu "0-31") 31
+  assert equal (last-cpu "0-3,8-11\n") 11
+  assert equal (last-cpu "5") 5
+  assert equal (last-cpu "") null
+  assert equal (with-env { LOOPRAIL_BENCH_CPU: "3" } { bench-cpu }) 3
+  assert equal (with-env { LOOPRAIL_BENCH_CPU: "all" } { bench-cpu }) null
+  assert str contains (error-of { with-env { LOOPRAIL_BENCH_CPU: "fast" } { bench-cpu } }) "give a CPU's number, or all"
+  assert ((with-env { LOOPRAIL_BENCH_CPU: "" } { bench-cpu }) != null) "by default the runs are pinned"
+}
+
+def "test the binaries alternate, each as often first as last" [] {
+  assert equal (round-order 2 0) [0 1]
+  assert equal (round-order 2 1) [1 0]
+  assert equal (round-order 3 1) [2 1 0]
+  let rounds = 0..3 | each {|i| round-order 2 $i }
+  assert equal ($rounds | each { first }) [0 1 0 1]
+  assert equal (round-order 1 1) [0]
 }
 
 def "test a value past its tolerance fails, naming metric, baseline, value and tolerance" [] {
@@ -283,7 +328,12 @@ def main [] {
     { name: "--bin pairs and words come apart, in order", run: { test --bin pairs and words come apart, in order } }
     { name: "a word names a benchmark, a group or all", run: { test a word names a benchmark, a group or all } }
     { name: "every group has its check in the registry, and every bench check a group", run: { test every group has its check in the registry, and every bench check a group } }
-    { name: "the medians of hyperfine are read, and missing counters are null", run: { test the medians of hyperfine are read, and missing counters are null } }
+    { name: "each run of hyperfine is read, and missing counters are null", run: { test each run of hyperfine is read, and missing counters are null } }
+    { name: "instructions and peak RSS are the tenth percentile of the runs, the rest their medians", run: { test instructions and peak RSS are the tenth percentile of the runs, the rest their medians } }
+    { name: "a benchmark keeps PATH of the caller environment and nothing else", run: { test a benchmark keeps PATH of the caller environment and nothing else } }
+    { name: "the runs go on the last CPU allowed, or the one LOOPRAIL_BENCH_CPU names", run: { test the runs go on the last CPU allowed, or the one LOOPRAIL_BENCH_CPU names } }
+    { name: "the binaries alternate, each as often first as last", run: { test the binaries alternate, each as often first as last } }
+    { name: "a recorded profile is held to the profile tolerances, the merge-base to the default ones", run: { test a recorded profile is held to the profile tolerances, the merge-base to the default ones } }
     { name: "a value past its tolerance fails, naming metric, baseline, value and tolerance", run: { test a value past its tolerance fails, naming metric, baseline, value and tolerance } }
     { name: "wall time is reported and never gated", run: { test wall time is reported and never gated } }
     { name: "no perf counters is a visible skip, and a failure when counters are required", run: { test no perf counters is a visible skip, and a failure when counters are required } }

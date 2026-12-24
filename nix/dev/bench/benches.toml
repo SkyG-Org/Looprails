@@ -45,7 +45,7 @@ group = "validate"
 measure = "command"
 description = "validate of 2000 chained steps, each templated with an output (400 KB)"
 args = ["validate", "{fixtures}/big.toml"]
-runs = 10
+runs = 20
 warmup = 1
 
 [bench.validate-tree]
@@ -63,7 +63,7 @@ measure = "command"
 description = "render --raw of the same 22 looprails"
 args = ["render", "--raw", "."]
 cwd = "tree"
-runs = 10
+runs = 40
 warmup = 2
 
 [bench.list-project]
@@ -71,7 +71,7 @@ group = "validate"
 measure = "command"
 description = "list --json of a project of 24 looprails"
 args = ["list", "--json", "--project", "{fixtures}/project"]
-runs = 10
+runs = 30
 warmup = 2
 
 [bench.run-chain]
@@ -79,7 +79,7 @@ group = "run"
 measure = "command"
 description = "run --std of 50 chained shell steps"
 args = ["run", "--std", "--dir", "{dir}", "{fixtures}/chain.toml"]
-runs = 5
+runs = 10
 warmup = 1
 
 [bench.run-fan]
@@ -103,7 +103,7 @@ group = "std"
 measure = "std"
 description = "--std round trips: 20 chained questions, each answered"
 args = ["{dir}", "{fixtures}/asks.toml"]
-runs = 10
+runs = 20
 warmup = 1
 
 [bench.mcp-tools]
@@ -119,5 +119,5 @@ group = "web"
 measure = "web"
 description = "run --web: the page's first byte, its bytes, then 10 warm GETs"
 args = ["{dir}", "{fixtures}/asks.toml"]
-runs = 10
+runs = 20
 warmup = 1

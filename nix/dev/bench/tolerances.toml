@@ -10,23 +10,49 @@
 # the checkout's own. The others are the same on every machine.
 machine_metrics = ["instructions", "rss", "wall", "cpu"]
 
-# Each is about twice the largest spread of ten medians measured on a
-# loaded 32-CPU machine: instructions 2.9%, rss 4.2%, out_bytes and
-# run_bytes 0.3%, size none.
+# The gate holds each benchmark's instruction count and peak RSS, their
+# tenth percentiles, to the merge-base build's, measured in turns with it on
+# one CPU: docs/contributing/benchmarks.md gives the method and the noise
+# behind each value. In 30 runs of an unchanged tree, at loads from 5 to the
+# equivalent of 100, the largest ratio was 2.0% for instructions outside the
+# four benchmarks below, and 3.7% for rss outside spec. 4% still fails a 5%
+# regression.
 [default]
-instructions = 0.06
+instructions = 0.04
 rss = 0.10
 size = 0.01
 out_bytes = 0.01
 run_bytes = 0.01
 
+# Against a recorded profile, measured in another hour on another load, the
+# machine metrics keep the old margins: nothing alternates with them.
+[profile]
+instructions = 0.06
+
 # A benchmark's own tolerances, under [bench.<name>.default] or
 # [bench.<name>.cross], win over the tables above and below.
 #
-# validate-big takes 3.07 G or 3.51 G instructions a run, as the garbage
-# collector runs once more or not, so its median moves by 14%.
+# Three benchmarks are timing-dependent on one CPU too: their garbage
+# collections mark for as long as other processes stretch them, and the
+# program's writes go through the write barrier all that time. An
+# unchanged tree's ratio reached 4.6% for validate-big and render-tree and
+# 4.1% for list-project in those runs, and 7.6% for render-tree when it took
+# its tenth percentile of 20 runs rather than 40.
 [bench.validate-big.default]
-instructions = 0.20
+instructions = 0.10
+
+[bench.list-project.default]
+instructions = 0.08
+
+[bench.render-tree.default]
+instructions = 0.10
+
+# spec's peak RSS is 60 MB or 48 MB a run, as a collection ends after its
+# heap grew or before: on a quiet machine it is always 60 MB, under load
+# often 48 MB, so two binaries' tenth percentiles can land in different
+# modes, up to 25% apart.
+[bench.spec.default]
+rss = 0.30
 
 # A run's --std stream holds a limits event each time the slots in use
 # change, and how many it sends depends on how the items' ends interleave,

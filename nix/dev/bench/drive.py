@@ -4,6 +4,7 @@
     python3 -I drive.py mcp OUT BIN PROJECT        initialize, then 20 tools/list
     python3 -I drive.py web OUT BIN DIR LOOPRAIL   a --web run's page, then SIGINT
     python3 -I drive.py counters                   whether the kernel gives a counter
+    python3 -I drive.py pin CPU CMD [ARG...]       CMD on CPU alone, and all it starts
 
 It reads nothing of the binary but what its protocol says, so it drives any
 implementation. The object holds the counted instructions of the binary and
@@ -137,6 +138,17 @@ def lines_of(stream: IO[str] | None) -> IO[str]:
 SESSIONS: list["Session"] = []
 
 
+# What Python, not the harness, puts in its own environment: LC_CTYPE under
+# the C locale (PEP 538), and PYTHONNOUSERSITE from Nix's wrapper. The binary
+# gets the environment the harness gave, as a command benchmark does: a
+# step's sh under LC_CTYPE=C.UTF-8 runs twice the instructions.
+PYTHON_ADDS = ("LC_CTYPE", "PYTHONNOUSERSITE")
+
+
+def child_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in PYTHON_ADDS}
+
+
 class Session:
     """The binary as a child process, counted from its exec to its exit."""
 
@@ -152,6 +164,7 @@ class Session:
             text=True,
             bufsize=1,
             start_new_session=new_group,
+            env=child_env(),
         )
         self.out_bytes = 0
         self.captured: list[bytes] = []
@@ -322,6 +335,17 @@ def drive_web(bin_path: str, run_dir: str, looprail: str) -> dict[str, object]:
     }
 
 
+def pin(cpu: str, argv: list[str]) -> int:
+    """Execs argv on the one CPU cpu, which everything it starts inherits.
+
+    On one CPU a Go binary runs with GOMAXPROCS 1, and its runtime neither
+    spins on a lock whose holder another CPU runs nor runs collector and
+    scheduler threads beside the program, so its instruction count no longer
+    follows how busy the machine's other CPUs are."""
+    os.sched_setaffinity(0, {int(cpu)})
+    os.execvp(argv[0], argv)
+
+
 def main(argv: list[str]) -> int:
     modes: dict[str, tuple[int, Callable[..., dict[str, object]]]] = {
         "std": (3, drive_std),
@@ -330,6 +354,8 @@ def main(argv: list[str]) -> int:
     }
     if argv == ["counters"]:
         return counters()
+    if len(argv) >= 3 and argv[0] == "pin":
+        return pin(argv[1], argv[2:])
     if not argv or argv[0] not in modes or len(argv) - 2 != modes[argv[0]][0]:
         print(__doc__, file=sys.stderr)
         return 2
