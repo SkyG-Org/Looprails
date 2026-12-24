@@ -33,6 +33,7 @@ func (v *validator) refs(s *Step) {
 	if s.ForEach != "" {
 		v.forEach(s, &sc)
 	}
+	v.eachOrder(s, sc)
 	if s.When != "" {
 		e, err := tmpl.ParseWhen(s.When)
 		if err != nil {

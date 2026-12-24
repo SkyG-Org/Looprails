@@ -505,7 +505,7 @@ func (r *renderer) kindHeader(k string) string {
 		optional = "none of its own"
 	}
 	var common []string
-	for _, f := range slices.Concat([]string{"needs", "for_each", "state_update"}, spec.CommonFields) {
+	for _, f := range slices.Concat([]string{"needs", "for_each", "each_key", "each_needs", "state_update"}, spec.CommonFields) {
 		if !slices.Contains(spec.KindDenies[k], f) {
 			common = append(common, f)
 		}

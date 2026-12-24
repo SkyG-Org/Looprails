@@ -180,3 +180,40 @@ run = ["T={{ each.twice }}; N={{ each.n }}; test \"$T\" -eq $((N * 2))"]
 		}
 	}
 }
+
+func TestALooprailStepRunsOrderedItemsWhoseChildTakesNeitherKeyNorNeeds(t *testing.T) {
+	child := `[metadata]
+spec_version = "1.0.0"
+name = "child"
+[inputs.static]
+n = { description = "The number.", schema = { type = "integer" } }
+[[step.check]]
+kind = "shell"
+description = "Checks n."
+run = ["test {{ inputs.n }} -gt 0"]
+`
+	code, steps := runOutputs(t, child, `[metadata]
+spec_version = "`+spec.Version+`"
+name = "parent"
+[[step.list]]
+kind = "shell"
+description = "Lists the numbers."
+run = ["printf '{\"items\":[{\"name\":\"a\",\"after\":[],\"n\":1},{\"name\":\"b\",\"after\":[\"a\"],\"n\":4}]}' > \"$LOOPRAIL_OUTPUTS\""]
+[step.list.outputs]
+items = { description = "The numbers.", schema = { type = "array" } }
+[[step.each]]
+kind = "looprail"
+description = "Runs the child on each number once those it comes after have passed."
+looprail = "child.toml"
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+each_key = "{{ each.name }}"
+each_needs = "{{ each.after }}"
+`)
+	if code != 0 {
+		t.Fatalf("exit %d, steps %+v", code, steps)
+	}
+	if items := steps["each"].Items; len(items) != 2 || items[0].Status != engine.Passed || items[1].Status != engine.Passed {
+		t.Errorf("items %+v, want both passed", items)
+	}
+}

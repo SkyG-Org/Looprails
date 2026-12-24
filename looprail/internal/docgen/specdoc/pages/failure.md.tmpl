@@ -44,12 +44,12 @@ A `shell`, `shell-gate`, `script`, `script-gate`, `api` or `wait` step may cap h
 
 ### The actions
 
-- **`retry`** runs the step again in the same loop, with the answer's text as feedback.
+- **`retry`** runs the step again in the same loop, with the answer's text as feedback. A step with `each_key` and `each_needs` runs only its failed items and those that did not run: the items that passed keep their outputs.
   - An agent or agent-gate step is prompted again with the error, the summary if there is one (the failure's, or the step's `summary` output) and `A person reviewed the failure and says: <feedback>`.
   - After a limited failure, retry runs the last limited row again; if it is limited again, remaining rows are walked, then failover.
   - Any other step runs again as it is, after a [fix](#fixing-a-step-that-is-not-an-agent) if there is feedback.
   - A second failure asks again, with the new error.
-- **`skip`** passes the step, keeping its outputs, entries and error. A gate's `accepted` stays false. Only an explicit `skip` does this.
+- **`skip`** passes the step, keeping its outputs, entries and error. A gate's `accepted` stays false. Only an explicit `skip` does this. A step with `each_key` and `each_needs` is marked `skipped` instead: its items that did not run stay so, and a step that needs it runs. See [Needs between items](#needs-between-items).
 - **`stop`**, as an action or plain text, ends the run with exit 1.
 - **`feedback`** prompts the live session with the error and `A person reviewed the failure and says: <text>`, then runs the gate again. Costs a retry.
 - **`ask`** prompts the live session with the error and the question, or asks why it failed when the text is empty. The person is asked again with the answer in `failure.reply`. Costs no retry and may be repeated.

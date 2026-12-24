@@ -49,23 +49,8 @@ A template is text with references in `{{ }}`. Each `{{ }}` holds one reference,
 
 {% examples "when" %}
 
-## for_each
+A step that runs once per item of a list, with `{{ each }}` as the item, is set out in [for_each](#for_each).
 
-`for_each` is one reference to a list: an `array` output, or another for_each step's `steps.<name>.outputs`.
+{% rulesOf "templates" "references" "when" %}
 
-- **Running.** Once per item, all at the same time, each taking its own slot of the [limits](#limits), in item order.
-- **The item.** `{{ each }}`, with `{{ each.<field> }}` for one field.
-- **Entries.** The step's `steps.<name>.outputs` is the list of its entries: each item's fields plus the outputs the step set for it.
-- **Non-objects.** An item that is not an object becomes the entry `{"item": <value>}`.
-
-`each.<field>` is checked at load when the items' shape is known.
-
-- **The shape** is the `properties` of the `items` of an `array` output. For a for_each step's entries, it is the source's item fields plus the step's own outputs.
-- **Known shape.** A field it does not name fails, naming the fields it has. `when` checks against the field's type.
-- **Unknown shape,** when a list on the way has no `items` with `properties`. A named field is still typed, and any other field is accepted at load. An item without the field has no value at run time.
-
-{% examples "for_each" %}
-
-{% rulesOf "templates" "references" "when" "for-each" %}
-
-{% lrps 18 19 20 %}
+{% lrps 18 19 %}

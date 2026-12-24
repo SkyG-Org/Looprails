@@ -851,3 +851,14 @@ func TestAScriptGateRecordsWhetherItAccepted(t *testing.T) {
 		}
 	}
 }
+
+// A for_each step whose items name the items they need counts the items
+// that did not run as pending.
+func TestFormatCountsTheItemsThatDidNotRun(t *testing.T) {
+	items := []engine.ItemState{{Index: 0, Status: engine.Failed}, {Index: 1, Status: engine.Passed}, {Index: 2, Status: engine.Pending}, {Index: 3, Status: engine.Pending}, {Index: 4, Status: engine.Pending}}
+	var b bytes.Buffer
+	Format(&b, State{Looprail: "w", Steps: []engine.StepState{{Name: "work", Kind: "shell", Status: engine.Failed, Loops: 1, Error: "item 0 (101): exit status 1", Items: items}}})
+	if want := "    items: 3 pending, 1 passed, 1 failed\n"; !strings.Contains(b.String(), want) {
+		t.Errorf("no %q in:\n%s", want, b.String())
+	}
+}

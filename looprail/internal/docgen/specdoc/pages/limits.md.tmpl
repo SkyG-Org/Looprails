@@ -10,6 +10,8 @@ A limit caps how many steps run at once. Each step that takes a slot counts agai
 
 An unset key has no cap. A wait step takes no slot and counts against no limit, whatever its condition, and no idle limit applies to it: only its `timeout`, or a cap on the whole run when it has one, ends a long wait. See [`wait` steps](#wait-steps).
 
+Each for_each item takes a slot of its own. A step's items take them in item order as the step starts, unless `each_key` and `each_needs` order them: an item then takes its slot when it starts, once the items it needs have passed, so one that waits holds none. See [Needs between items](#needs-between-items).
+
 ## Named agents and slots
 
 - A step that names an agent counts against the harness of the agent's pinned `llm` row, or its first row.

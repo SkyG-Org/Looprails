@@ -1,8 +1,12 @@
 package spec
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -154,4 +158,71 @@ func refStrings(s *Step) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// eachOrderTop is a file whose step plan lists items, each with an id and
+// the ids it needs.
+const eachOrderTop = `[metadata]
+spec_version = "%s"
+name = "order"
+
+[[step.plan]]
+kind = "shell"
+description = "Plans the items."
+run = ["true"]
+[step.plan.outputs]
+loose = { description = "Items of no declared shape.", schema = { type = "array" } }
+names = { description = "Names.", schema = { type = "array", items = { type = "string" } } }
+items = { description = "The items.", schema = { type = "array", items = { type = "object", required = ["id", "needs"], properties = { id = { type = "integer" }, needs = { type = "array", items = { type = "integer" } }, flag = { type = "boolean" }, after = { type = "array", items = { type = "string" } }, label = { type = "string" } } } } }
+`
+
+func TestEachKeyAndEachNeedsLoad(t *testing.T) {
+	const (
+		shellStep = "\n[[step.work]]\nkind = \"shell\"\ndescription = \"Works.\"\nneeds = [\"plan\"]\nrun = [\"true\"]\n"
+		items     = "for_each = \"{{ steps.plan.outputs.items }}\"\n"
+		pair      = "each_key = \"{{ each.id }}\"\neach_needs = \"{{ each.needs }}\"\n"
+	)
+	for _, c := range []struct {
+		name, version, step, err string
+	}{
+		{name: "shell", step: shellStep + items + pair},
+		{name: "agent", step: "\n[[step.work]]\nkind = \"agent\"\ndescription = \"Works.\"\nneeds = [\"plan\"]\nagent = { name = \"coder\" }\nbrief_text = \"Do {{ each.id }}.\"\n" + items + pair +
+			"\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n"},
+		{name: "looprail", step: "\n[[step.work]]\nkind = \"looprail\"\ndescription = \"Works.\"\nneeds = [\"plan\"]\nlooprail = \"child.toml\"\n" + items + pair},
+		{name: "an older spec", version: "1.3.0", step: shellStep + items + pair, err: "step.work.each_key: needs spec_version 1.3.1"},
+		{name: "a key alone", step: shellStep + items + "each_key = \"{{ each.id }}\"\n", err: "step.work.each_key: is set without each_needs; set both or neither"},
+		{name: "no for_each", step: shellStep + pair, err: "step.work.each_key: only a step with for_each may set it"},
+		{name: "text around the key", step: shellStep + items + "each_key = \"item-{{ each.id }}\"\neach_needs = \"{{ each.needs }}\"\n", err: "step.work.each_key: must be one reference, {{ each }} or {{ each.<field> }}"},
+		{name: "needs of the whole item", step: shellStep + items + "each_key = \"{{ each.id }}\"\neach_needs = \"{{ each }}\"\n", err: "step.work.each_needs: must be one reference, {{ each.<field> }}"},
+		{name: "a boolean key", step: shellStep + items + "each_key = \"{{ each.flag }}\"\neach_needs = \"{{ each.needs }}\"\n", err: "step.work.each_key: {{ each.flag }} is a boolean; a key is a string or an integer"},
+		{name: "string needs of an integer key", step: shellStep + items + "each_key = \"{{ each.id }}\"\neach_needs = \"{{ each.after }}\"\n", err: "step.work.each_needs: {{ each.after }} is a list of strings; the needs are a list of integers"},
+		{name: "needs that are no list", step: shellStep + items + "each_key = \"{{ each.label }}\"\neach_needs = \"{{ each.label }}\"\n", err: "step.work.each_needs: {{ each.label }} is a string; the needs are a list of strings"},
+		{name: "no such field", step: shellStep + items + "each_key = \"{{ each.name }}\"\neach_needs = \"{{ each.needs }}\"\n", err: `step.work.each_key: {{ each.name }}: the items have no field "name"`},
+		{name: "items of no declared shape", step: shellStep + "for_each = \"{{ steps.plan.outputs.loose }}\"\n" + pair},
+		{name: "a list of strings", step: shellStep + "for_each = \"{{ steps.plan.outputs.names }}\"\neach_key = \"{{ each }}\"\neach_needs = \"{{ each.after }}\"\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			version := c.version
+			if version == "" {
+				version = Version
+			}
+			dir := t.TempDir()
+			child := "[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs.\"\nrun = [\"true\"]\n"
+			if err := os.WriteFile(filepath.Join(dir, "child.toml"), []byte(child), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f, err := Parse([]byte(fmt.Sprintf(eachOrderTop, version)+c.step), Source{Path: filepath.Join(dir, "x.toml"), Dir: dir})
+			if err == nil {
+				err = f.LoadRuns(dir)
+			}
+			switch {
+			case c.err == "" && err != nil:
+				t.Fatalf("it failed to load: %v", err)
+			case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
+				t.Fatalf("it loaded with %v, want %q", err, c.err)
+			case c.err == "" && !f.Step("work").OrdersItems():
+				t.Errorf("the step does not order its items")
+			}
+		})
+	}
 }
