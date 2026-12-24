@@ -56,14 +56,15 @@ export def blood-test-count [top: path, dir: string] {
 
 # The text of PARITY.md for TOP: one row per Go package, with the Blood
 # package at the same path under blood/ and their test counts, then the
-# totals and any Blood package with no Go package of its path.
+# totals and any Blood package with no Go package of its path, the
+# vendored ones under vendor/ left out: they are not ports.
 export def parity-text [top: path] {
   let go = go-test-counts $top
   let rows = $go | each {|g|
     let blood = blood-test-count $top $g.package
     { package: $g.package, go: $g.go, blood: $blood }
   }
-  let extra = blood-packages $top | where {|p| $p not-in $go.package } | each {|p|
+  let extra = blood-packages $top | where {|p| $p not-in $go.package and not ($p | str starts-with "vendor/") } | each {|p|
     { package: $p, go: null, blood: (blood-test-count $top $p) }
   }
   let all = $rows ++ $extra
@@ -76,7 +77,7 @@ export def parity-text [top: path] {
     "How many tests each Go package under `looprail/` has, beside the Blood package at the same path under `blood/`. `looprail-dev blood parity` writes this page: run it again after porting a package or adding tests, and never edit it by hand."
     ""
     "- A Go count is the `func Test…`, `func Fuzz…`, `func Benchmark…` and `func Example…` of the package's `_test.go` files, without `TestMain`."
-    "- A Blood count is the `test \"…\"` blocks of the `.blood` files directly in its folder, 0 for a package not ported yet. `-` is a Blood package with no Go package at its path."
+    "- A Blood count is the `test \"…\"` blocks of the `.blood` files directly in its folder, 0 for a package not ported yet. `-` is a Blood package with no Go package at its path. A package vendored under `blood/vendor/` is left out."
     ""
     "| Go package | Go tests | Blood tests |"
     "| ---------- | -------: | ----------: |"

@@ -1,0 +1,264 @@
+namespace looprail.spec.schema
+
+/// One problem as problems_text writes it.
+priv fn problem_line(rule: str, path: str, message: str) -> str {
+    "$rule | $path | $message\n"
+}
+
+priv const REF_WHY: str = "a schema is self-contained, and nothing is fetched or resolved"
+priv const CONTENT_WHY: str = "they would check nothing"
+priv const DEFAULT_WHY: str = "an input's or a state entry's `default` stands beside `schema`, and nothing fills in a default inside a value"
+
+// The table of LRP-0031's "The schemas looprail reads": an allowed keyword
+// loads, a banned one fails with its why, and any other key fails.
+test "keyword table" {
+    let allowed = v(r#"{
+        "type": "string", "enum": ["a"], "const": "a", "multipleOf": 2, "minimum": 1, "maximum": 2,
+        "exclusiveMinimum": 1, "exclusiveMaximum": 2, "minLength": 1, "maxLength": 2,
+        "pattern": "^a", "minItems": 1, "maxItems": 2, "uniqueItems": true, "minContains": 1,
+        "maxContains": 2, "minProperties": 1, "maxProperties": 2, "required": ["a"],
+        "dependentRequired": {"a": ["b"]},
+        "properties": {"a": {"type": "string"}}, "patternProperties": {"^a": {"type": "string"}},
+        "additionalProperties": {"type": "string"}, "propertyNames": {"type": "string"},
+        "items": {"type": "string"}, "prefixItems": [{"type": "string"}], "contains": {"type": "string"},
+        "allOf": [{"type": "string"}], "anyOf": [{"type": "string"}], "oneOf": [{"type": "string"}],
+        "not": {"type": "string"}, "if": {"type": "string"}, "then": {"type": "string"}, "else": {"type": "string"},
+        "dependentSchemas": {"a": {"type": "string"}},
+        "unevaluatedItems": {"type": "string"}, "unevaluatedProperties": {"type": "string"},
+        "$comment": "c", "title": "t", "examples": ["a"], "deprecated": true, "readOnly": true, "writeOnly": true,
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+    }"#)
+    let .Object(keywords) = allowed else {
+        assert false
+        return
+    }
+    for key in sorted_keys(keywords) {
+        let .Some(kv) = keywords.get_view(key) else { continue }
+        // type = "string" would exclude the keywords of other types, so each is tried alone.
+        assert same(key, problems_text(parse(one(key, kv)).1), "")
+        assert same("nested $key", problems_text(parse(one("properties", one("x", one(key, kv)))).1), "")
+    }
+    // description is an annotation below the top.
+    assert same("nested description", problems_text(problems_of(r#"{"properties": {"x": {"description": "d"}}}"#)), "")
+
+    let banned_keys: Vec<str> = [
+        "$$ref", "$$defs", "definitions", "$$id", "$$anchor", "$$dynamicRef", "$$dynamicAnchor", "$$vocabulary",
+        "default", "description", "format", "contentEncoding", "contentMediaType", "contentSchema",
+    ]
+    let banned_whys: Vec<str> = [
+        REF_WHY, REF_WHY, REF_WHY, REF_WHY, REF_WHY, REF_WHY, REF_WHY, REF_WHY,
+        DEFAULT_WHY, "it stands beside `schema`", CONTENT_WHY, CONTENT_WHY, CONTENT_WHY, CONTENT_WHY,
+    ]
+    for i in 0..banned_keys.len() {
+        let key = banned_keys[i]
+        let want = problem_line(RULE_BANNED_KEYWORD, key, "\"$key\" is not allowed in a looprail schema; ${banned_whys[i]}")
+        assert same(key, problems_text(parse(one(key, .Str("x"))).1), want)
+    }
+    // default is banned anywhere, but a property may be named default.
+    assert same("nested default", problems_text(problems_of(r#"{"items": {"default": 1}}"#)),
+        problem_line(RULE_BANNED_KEYWORD, "items.default", "\"default\" is not allowed in a looprail schema; $DEFAULT_WHY"))
+    assert same("property names", problems_text(problems_of(r#"{"properties": {"default": {"type": "string"}, "format": {"type": "string"}, "$ref": {"type": "string"}}}"#)), "")
+
+    let unknown: Vec<str> = ["minLenght", "dependencies", "additionalItems", "$$recursiveRef", "x-note"]
+    for key in unknown {
+        assert same(key, problems_text(parse(one(key, .Str("x"))).1), problem_line(RULE_UNKNOWN_KEYWORD, key, "\"$key\" is not a JSON Schema keyword"))
+    }
+}
+
+priv struct RuleCase {
+    name: str
+    schema: str
+    want: str
+}
+
+priv const TABLE_TEXT: str = "must be a table holding a JSON Schema, such as { type = \"string\" }"
+priv const NULL_TEXT: str = "a value is never null; leave the property out of required instead"
+priv const DRAFT_TAIL: str = " is not a draft looprail reads; leave $$schema out, or set it to \"https://json-schema.org/draft/2020-12/schema\""
+
+test "rules" {
+    let cases: Vec<RuleCase> = [
+        RuleCase { name: "top is a string", schema: r#""x""#, want: problem_line(RULE_TABLE, "", TABLE_TEXT) },
+        RuleCase { name: "top is a boolean", schema: "true", want: problem_line(RULE_TABLE, "", TABLE_TEXT) },
+        RuleCase { name: "top is null", schema: "null", want: problem_line(RULE_TABLE, "", TABLE_TEXT) },
+        RuleCase { name: "items is a string", schema: r#"{"items": "x"}"#, want: problem_line(RULE_TABLE, "items", TABLE_TEXT) },
+        RuleCase { name: "nested property is a number", schema: r#"{"items": {"properties": {"a": 1}}}"#, want: problem_line(RULE_TABLE, "items.properties.a", TABLE_TEXT) },
+        RuleCase { name: "allOf item is a list", schema: r#"{"allOf": [{}, []]}"#, want: problem_line(RULE_TABLE, "allOf[1]", TABLE_TEXT) },
+
+        RuleCase { name: "draft", schema: r#"{"$schema": "http://json-schema.org/draft-07/schema#"}"#,
+            want: problem_line(RULE_DRAFT, "$$schema", "\"http://json-schema.org/draft-07/schema#\"$DRAFT_TAIL") },
+        RuleCase { name: "draft nested", schema: r#"{"items": {"$schema": "x"}}"#,
+            want: problem_line(RULE_DRAFT, "items.$$schema", "\"x\"$DRAFT_TAIL") },
+
+        RuleCase { name: "type int", schema: r#"{"type": "int"}"#, want: problem_line(RULE_TYPE, "type", "\"int\" is not a JSON Schema type; use integer") },
+        RuleCase { name: "type float", schema: r#"{"type": "float"}"#, want: problem_line(RULE_TYPE, "type", "\"float\" is not a JSON Schema type; use number") },
+        RuleCase { name: "type bool", schema: r#"{"type": "bool"}"#, want: problem_line(RULE_TYPE, "type", "\"bool\" is not a JSON Schema type; use boolean") },
+        RuleCase { name: "type list", schema: r#"{"type": "list"}"#, want: problem_line(RULE_TYPE, "type", "\"list\" is not a JSON Schema type; use array") },
+        RuleCase { name: "type enum", schema: r#"{"type": "enum"}"#, want: problem_line(RULE_TYPE, "type", "\"enum\" is not a JSON Schema type; use enum = [...] in place of type") },
+        RuleCase { name: "type other", schema: r#"{"type": "text"}"#,
+            want: problem_line(RULE_TYPE, "type", "\"text\" is not a JSON Schema type; use one of string, integer, number, boolean, array or object") },
+        RuleCase { name: "type in a list, nested", schema: r#"{"items": {"type": ["string", "int"]}}"#,
+            want: problem_line(RULE_TYPE, "items.type", "\"int\" is not a JSON Schema type; use integer") },
+
+        RuleCase { name: "type null", schema: r#"{"type": "null"}"#, want: problem_line(RULE_NULL, "type", NULL_TEXT) },
+        RuleCase { name: "type list with null", schema: r#"{"type": ["string", "null"]}"#, want: problem_line(RULE_NULL, "type", NULL_TEXT) },
+        RuleCase { name: "enum with null", schema: r#"{"properties": {"a": {"enum": ["x", null]}}}"#, want: problem_line(RULE_NULL, "properties.a.enum", NULL_TEXT) },
+        RuleCase { name: "const holding null", schema: r#"{"const": {"a": [null]}}"#, want: problem_line(RULE_NULL, "const", NULL_TEXT) },
+
+        RuleCase { name: "minLength negative", schema: r#"{"minLength": -1}"#, want: problem_line(RULE_KEYWORD_VALUE, "minLength", "minLength must be a whole number of 0 or more") },
+        RuleCase { name: "maxItems fraction", schema: r#"{"items": {"maxItems": 1.5}}"#, want: problem_line(RULE_KEYWORD_VALUE, "items.maxItems", "maxItems must be a whole number of 0 or more") },
+        RuleCase { name: "minContains string", schema: r#"{"minContains": "1"}"#, want: problem_line(RULE_KEYWORD_VALUE, "minContains", "minContains must be a whole number of 0 or more") },
+        RuleCase { name: "required string", schema: r#"{"required": "x"}"#, want: problem_line(RULE_KEYWORD_VALUE, "required", "required must be a list of different strings") },
+        RuleCase { name: "required repeats", schema: r#"{"required": ["x", "x"]}"#, want: problem_line(RULE_KEYWORD_VALUE, "required", "required must be a list of different strings") },
+        RuleCase { name: "dependentRequired", schema: r#"{"dependentRequired": {"a": "b"}}"#,
+            want: problem_line(RULE_KEYWORD_VALUE, "dependentRequired", "dependentRequired must be a table of lists of different strings") },
+        RuleCase { name: "multipleOf zero", schema: r#"{"multipleOf": 0}"#, want: problem_line(RULE_KEYWORD_VALUE, "multipleOf", "multipleOf must be a number above 0") },
+        RuleCase { name: "minimum string", schema: r#"{"minimum": "1"}"#, want: problem_line(RULE_KEYWORD_VALUE, "minimum", "minimum must be a number") },
+        RuleCase { name: "uniqueItems string", schema: r#"{"uniqueItems": "yes"}"#, want: problem_line(RULE_KEYWORD_VALUE, "uniqueItems", "uniqueItems must be true or false") },
+        RuleCase { name: "title number", schema: r#"{"title": 1}"#, want: problem_line(RULE_KEYWORD_VALUE, "title", "title must be a string") },
+        RuleCase { name: "examples table", schema: r#"{"examples": {}}"#, want: problem_line(RULE_KEYWORD_VALUE, "examples", "examples must be a list") },
+        RuleCase { name: "enum table", schema: r#"{"enum": {}}"#, want: problem_line(RULE_KEYWORD_VALUE, "enum", "enum must be a list") },
+        RuleCase { name: "type number", schema: r#"{"type": 1}"#, want: problem_line(RULE_KEYWORD_VALUE, "type", "type must be a type name or a list of different type names") },
+        RuleCase { name: "type repeats", schema: r#"{"type": ["string", "string"]}"#, want: problem_line(RULE_KEYWORD_VALUE, "type", "type must be a type name or a list of different type names") },
+        RuleCase { name: "properties list", schema: r#"{"properties": []}"#, want: problem_line(RULE_KEYWORD_VALUE, "properties", "properties must be a table of schemas") },
+        RuleCase { name: "anyOf empty", schema: r#"{"items": {"anyOf": []}}"#, want: problem_line(RULE_KEYWORD_VALUE, "items.anyOf", "anyOf must be a list of at least one schema") },
+        RuleCase { name: "pattern number", schema: r#"{"pattern": 1}"#, want: problem_line(RULE_KEYWORD_VALUE, "pattern", "pattern must be a string") },
+
+        RuleCase { name: "minLength with integer", schema: r#"{"type": "integer", "minLength": 1}"#,
+            want: problem_line(RULE_KEYWORD_TYPE, "minLength", "minLength applies to a string, and this schema's type is integer") },
+        RuleCase { name: "items with object", schema: r#"{"type": "object", "items": {}}"#,
+            want: problem_line(RULE_KEYWORD_TYPE, "items", "items applies to an array, and this schema's type is object") },
+        RuleCase { name: "minimum with string, nested", schema: r#"{"items": {"properties": {"a": {"type": "string", "minimum": 1}}}}"#,
+            want: problem_line(RULE_KEYWORD_TYPE, "items.properties.a.minimum", "minimum applies to a number, and this schema's type is string") },
+        RuleCase { name: "required with array", schema: r#"{"type": "array", "required": ["a"]}"#,
+            want: problem_line(RULE_KEYWORD_TYPE, "required", "required applies to an object, and this schema's type is array") },
+        RuleCase { name: "type list excludes", schema: r#"{"type": ["integer", "boolean"], "pattern": "a"}"#,
+            want: problem_line(RULE_KEYWORD_TYPE, "pattern", "pattern applies to a string, and this schema's type is integer or boolean") },
+
+        RuleCase { name: "minimum above maximum", schema: r#"{"minimum": 5, "maximum": 2}"#, want: problem_line(RULE_BOUND_ORDER, "minimum", "minimum 5 exceeds maximum 2") },
+        RuleCase { name: "minimum above maximum, floats", schema: r#"{"minimum": 2.5, "maximum": 2}"#, want: problem_line(RULE_BOUND_ORDER, "minimum", "minimum 2.5 exceeds maximum 2") },
+        RuleCase { name: "minLength above maxLength", schema: r#"{"items": {"minLength": 3, "maxLength": 2.0}}"#,
+            want: problem_line(RULE_BOUND_ORDER, "items.minLength", "minLength 3 exceeds maxLength 2") },
+        RuleCase { name: "minItems above maxItems", schema: r#"{"minItems": 3, "maxItems": 1}"#, want: problem_line(RULE_BOUND_ORDER, "minItems", "minItems 3 exceeds maxItems 1") },
+        RuleCase { name: "minContains above maxContains", schema: r#"{"minContains": 3, "maxContains": 1}"#,
+            want: problem_line(RULE_BOUND_ORDER, "minContains", "minContains 3 exceeds maxContains 1") },
+        RuleCase { name: "minProperties above maxProperties", schema: r#"{"properties": {"a": {"minProperties": 3, "maxProperties": 1}}}"#,
+            want: problem_line(RULE_BOUND_ORDER, "properties.a.minProperties", "minProperties 3 exceeds maxProperties 1") },
+        RuleCase { name: "bounds equal", schema: r#"{"minimum": 2, "maximum": 2.0, "minLength": 0, "maxLength": 0}"#, want: "" },
+        RuleCase { name: "a bad bound is not ordered", schema: r#"{"minLength": -1, "maxLength": -2}"#,
+            want: "${problem_line(RULE_KEYWORD_VALUE, "maxLength", "maxLength must be a whole number of 0 or more")}${problem_line(RULE_KEYWORD_VALUE, "minLength", "minLength must be a whole number of 0 or more")}" },
+
+        RuleCase { name: "enum empty", schema: r#"{"enum": []}"#, want: problem_line(RULE_ENUM_VALUES, "enum", "an enum needs at least one value") },
+        RuleCase { name: "enum empty, nested", schema: r#"{"items": {"properties": {"a": {"enum": []}}}}"#,
+            want: problem_line(RULE_ENUM_VALUES, "items.properties.a.enum", "an enum needs at least one value") },
+
+        // Blood's regex reads these patterns, not Go's RE2, so the reasons
+        // are Blood's. Go's are "invalid or unsupported Perl syntax",
+        // "invalid escape sequence" and "missing closing )", with the same
+        // part of the pattern ("Where Blood differs from Go" in
+        // docs/contributing/blood-porting.md).
+        RuleCase { name: "pattern look-ahead", schema: r#"{"pattern": "^(?=a)"}"#,
+            want: problem_line(RULE_PATTERN, "pattern", "\"^(?=a)\" is not a regular expression looprail reads: `(?=...)` is refused; only `(?!X)` with one symbol: `(?=`") },
+        RuleCase { name: "pattern back-reference", schema: r#"{"items": {"pattern": "(a)\\1"}}"#,
+            want: problem_line(RULE_PATTERN, "items.pattern", "\"(a)\\\\1\" is not a regular expression looprail reads: an unknown escape: `\\1`") },
+        RuleCase { name: "patternProperties key", schema: r#"{"patternProperties": {"(": {}}}"#,
+            want: problem_line(RULE_PATTERN, "patternProperties.(", "\"(\" is not a regular expression looprail reads: a group needs `)`: `(`") },
+
+        RuleCase { name: "problems come in the order of the keywords", schema: r#"{"type": "int", "items": {"minLength": -1, "type": "bool"}, "enum": []}"#,
+            want: "${problem_line(RULE_ENUM_VALUES, "enum", "an enum needs at least one value")}${problem_line(RULE_KEYWORD_VALUE, "items.minLength", "minLength must be a whole number of 0 or more")}${problem_line(RULE_TYPE, "items.type", "\"bool\" is not a JSON Schema type; use boolean")}${problem_line(RULE_TYPE, "type", "\"int\" is not a JSON Schema type; use integer")}" },
+    ]
+    for c in cases {
+        assert same(c.name, problems_text(problems_of(c.schema)), c.want)
+    }
+}
+
+priv struct CleanCase {
+    name: str
+    schema: str
+}
+
+test "loads clean" {
+    let cases: Vec<CleanCase> = [
+        CleanCase { name: "empty", schema: "{}" },
+        CleanCase { name: "boolean under a keyword", schema: r#"{"type": "object", "additionalProperties": false}"# },
+        CleanCase { name: "true under a keyword", schema: r#"{"items": true}"# },
+        CleanCase { name: "booleans in lists and tables", schema: r#"{"allOf": [true, false], "properties": {"a": true}}"# },
+        CleanCase { name: "the draft", schema: r#"{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "string"}"# },
+        CleanCase { name: "whole floats", schema: r#"{"minLength": 1.0, "maxItems": 3.0}"# },
+        CleanCase { name: "a property named like a banned keyword", schema: r#"{"properties": {"default": {}, "description": {}}}"# },
+        CleanCase { name: "an enum of text holding no schema", schema: r#"{"enum": [{"$ref": "x"}]}"# },
+    ]
+    for c in cases {
+        assert same(c.name, problems_text(problems_of(c.schema)), "")
+    }
+}
+
+/// Each number of a value as a Float, as Go's json.Unmarshal into an any
+/// gives every number.
+priv fn floats(value: Value) -> Value {
+    match value {
+        .Number(text) => .Float(std.num.parse_f64(text) ?? 0.0),
+        .List(items) => {
+            let out: Vec<Value> = []
+            for e in items {
+                out.push(floats(e))
+            }
+            .List(out)
+        }
+        .Object(fields) => {
+            let out = Map.new<str, Value>()
+            for k in sorted_keys(fields) {
+                if fields.get_view(k) is .Some(e) {
+                    out.insert(k.clone(), floats(e))
+                }
+            }
+            .Object(out)
+        }
+        _ => value.clone(),
+    }
+}
+
+// The schema tables of LRP-0031's examples, in TOML and in JSON.
+test "lrp examples" {
+    let tomls: Vec<str> = [
+        r#"schema = { type = "integer", minimum = 1 }"#,
+        r#"schema = { type = "string", enum = ["fast", "full"] }"#,
+        r#"schema = { type = "array", items = { type = "object", required = ["title", "line"], properties = { title = { type = "string", minLength = 1 }, line = { type = "integer", minimum = 1 } } } }"#,
+        r#"schema = { type = "array", items = { type = "string", pattern = "^[a-z-]+$" }, maxItems = 3, uniqueItems = true }"#,
+        "[schema]\ntype = \"array\"\n[[schema.allOf]]\ntype = \"array\"\n[[schema.allOf]]\nminItems = 1\n",
+    ]
+    for src in tomls {
+        assert same(src, problems_text(parse(toml_schema(src)).1), "")
+    }
+    let src = r#"{"schema": {"type": "array", "items": {"type": "object", "required": ["title", "line"],
+    "properties": {"title": {"type": "string", "minLength": 1}, "line": {"type": "integer", "minimum": 1}}}}}"#
+    let doc = floats(decoded(src))
+    let .Object(m) = doc else {
+        assert false
+        return
+    }
+    let .Some(schema) = m.get_view("schema") else {
+        assert false
+        return
+    }
+    // JSON gives a float for every number; a whole one counts as whole.
+    assert same("json", problems_text(parse(schema).1), "")
+}
+
+test "parse keeps the table" {
+    let input = v(r#"{"type": "string", "minLength": 1}"#)
+    let (s, ps) = parse(input)
+    assert ps.len() == 0
+    let .Some(sch) = s else {
+        assert false
+        return
+    }
+    assert deep_equal(.Object(sch.table().to_owned()), input)
+    let (b, bps) = parse(.Bool(true))
+    assert b.is_none()
+    assert bps.len() == 1
+}
+
+test "problem error" {
+    assert same("top", Problem { rule: RULE_NULL, path: "", message: "m" }.text(), "m")
+    assert same("nested", Problem { rule: RULE_NULL, path: "a.b", message: "m" }.text(), "a.b: m")
+}

@@ -1,0 +1,255 @@
+namespace looprail.packfs
+
+/// The folder of this package's sources: blood/internal/packfs from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/packfs/packfs.blood") ?? false { "internal/packfs" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if rest.starts_with("looprail.packfs.pack.") || !rest.starts_with("looprail.packfs.") && !rest.starts_with("looprail.packfs ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// The checks of testing/fstest.TestFS for the file and directory operations
+/// this FS implements. Compare whole reads with reads in pieces.
+priv fn check_tree(fs: std.sync.Mutex<FS>, name: str, mut paths: Vec<str>) needs { std.test.Asserts } fails { Failed } {
+    let dir = open_file(fs, name)?
+    assert dir.stat().dir
+    let entries = dir.read_dir(-1)?
+    assert entries == read_dir(fs, name)?
+    assert dir.read_dir(-1)?.is_empty()
+    assert (try dir.read_dir(1)).is_err()
+    dir.close()
+    dir.close()
+    let all = open_file(fs, name)?
+    assert all.read_dir(0)? == entries
+    let parts = open_file(fs, name)?
+    let previous = ""
+    for e in entries {
+        assert previous < e.name
+        previous = e.name.clone()
+        let part = parts.read_dir(1)?
+        assert part.len() == 1 && part[0] == e
+        let path = if name == "." { e.name.clone() } else { "$name/${e.name}" }
+        let file = open_file(fs, path)?
+        assert file.stat() == e.info()
+        for bad in ["/$path", "$path/", "./$path", "$path/.", "$path/../${e.name}", path.replace("/", "//"), path.replace("/", "/./"), path.replace("/", "/../")] {
+            if bad != path {
+                assert (try open_file(fs, bad)).is_err()
+                assert (try read_file(fs, bad)).is_err()
+            }
+        }
+        if e.dir {
+            check_tree(fs, path, mut paths)?
+        } else {
+            let data = read_file(fs, path)?
+            assert e.size == data.len()
+            let one: [u8; 1] = [0]
+            for b in data {
+                assert file.read(mut one)? == 1
+                assert one[0] == b
+            }
+            assert (try file.read(mut one)).is_err()
+            file.close()
+            file.close()
+            let again = open_file(fs, path)?
+            let buf: [u8; 64] = [0; 64]
+            let n = again.read(mut buf)?
+            assert std.bytes.eq(buf[0..n], data)
+            data.clear()
+            assert std.bytes.eq(buf[0..n], read_file(fs, path)?)
+            paths.push(path)
+        }
+    }
+    assert (try parts.read_dir(1)).is_err()
+}
+
+priv fn walk_files(fs: std.sync.Mutex<FS>, name: str) -> u64 fails { Failed } {
+    let count: u64 = 0
+    for e in read_dir(fs, name)? {
+        count += if e.dir { walk_files(fs, "$name/${e.name}")? } else { 1u64 }
+    }
+    count
+}
+
+test "over serves the pack beside the base" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("assets/gen/deep")?
+        std.sys.Fs.make_dir_all("assets/css")?
+        std.sys.write_text("assets/gen/a.js", "a")?
+        std.sys.write_text("assets/gen/deep/b.js", "bb")?
+        std.sys.write_text("assets/gen/skip.map", "no")?
+        std.sys.write_text("assets/gen/deep/c.js", "ccc")?
+        std.sys.write_text("assets/css/packed.css", "p")?
+        let roots: Vec<str> = ["assets"]
+        let data = pack(".", roots) { name => name != "assets/gen/skip.map" }?
+        let again = pack(".", roots) { name => name != "assets/gen/skip.map" }?
+        assert data == again
+        let base: Map<str, Vec<u8>> = Map.new()
+        base.insert("assets/page.tmpl", std.bytes.of_str("page"))
+        base.insert("assets/css/a.css", std.bytes.of_str("css"))
+        base.insert("assets/vendor/x.js", std.bytes.of_str("x"))
+        let fs = over(move base, move data)
+        defer close(move fs)
+        let paths: Vec<str> = []
+        check_tree(fs, ".", mut paths)?
+        assert paths == ["assets/css/a.css", "assets/css/packed.css", "assets/gen/a.js", "assets/gen/deep/b.js", "assets/gen/deep/c.js", "assets/page.tmpl", "assets/vendor/x.js"]
+        assert (try open_file(fs, "assets/gen/skip.map")).is_err()
+        assert std.bytes.eq(read_file(fs, "assets/gen/deep/c.js")?, "ccc")
+        assert walk_files(fs, "assets")? == 7
+    }
+}
+
+test "a broken pack fails only its own reads" {
+    let base: Map<str, Vec<u8>> = Map.new()
+    base.insert("page.tmpl", std.bytes.of_str("page"))
+    let fs = over(move base, std.bytes.of_str("not gzip"))
+    defer close(move fs)
+    assert std.bytes.eq(read_file(fs, "page.tmpl")?, "page")
+    let .Err(e) = try read_file(fs, "gen/a.js") else { assert false; return }
+    assert e.text == "read gen/a.js: unexpected EOF"
+}
+
+test "fresh compares only the named roots with the checkout" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        let .Some(root) = checkout() else { assert false; return }
+        let roots: Vec<str> = ["packfs.go"]
+        let data = pack(std.path.join(root, "internal/packfs"), roots) { _ => true }?
+        fresh("internal/packfs", data, roots) { _ => true }?
+        let .Err(e) = try fresh("internal/packfs", data, roots) { _ => false } else { assert false; return }
+        assert e.text == "$NOT_PACKED: the files of internal/packfs changed since the last build"
+    }
+}
+
+/// The bytes of records/nested/b.bin: every byte once, so its record has a
+/// length of two bytes and data that is no UTF-8.
+priv fn every_byte() -> Vec<u8> {
+    let binary: Vec<u8> = []
+    for i in 0..256 { binary.push(i.to_u8()) }
+    binary
+}
+
+/// Blood's pack of the folder testdata/go.pack holds.
+priv fn records_pack() -> Vec<u8> fails { Failed, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("records/nested")?
+        std.sys.write_text("records/a.txt", "first\n")?
+        std.sys.Fs.write("records/nested/b.bin", every_byte())?
+        let roots: Vec<str> = ["records"]
+        pack(".", roots) { _ => true }?
+    }
+}
+
+/// The Go command internal/packfs/pack wrote testdata/go.pack with
+/// arguments "go.pack records" in a folder holding the two files of
+/// records_pack. Only the records are compared: Go and Blood compress them
+/// differently.
+test "Go and Blood packs have the same records in the same order" {
+    provide { std.sys.Host } {
+        let fixture = std.sys.Fs.read(std.path.join(source_dir(), "testdata/go.pack"))?
+        let data = records_pack()?
+        let go = unpack(fixture)?
+        let blood = unpack(data)?
+        assert go.len() == 2
+        assert go.get("records/a.txt")? == std.bytes.of_str("first\n")
+        assert go.get("records/nested/b.bin")? == every_byte()
+        assert go == blood
+        assert std.compress.gzip.decompress(fixture, 1024)? == std.compress.gzip.decompress(data, 1024)?
+    }
+}
+
+/// Blood's own pack is held to the bytes it had when this test was written,
+/// so no run, build or machine packs the same files differently.
+test "the same files give the same pack on every run" {
+    let data = records_pack()?
+    std.test.expect("${data.len()} bytes, crc32 ${std.hash.crc32(data)}", "323 bytes, crc32 411193843")
+}
+
+/// Each text is what Go's unpack gives the same bytes: testdata/go.pack cut
+/// after n bytes, with the byte at n inverted, or with bytes after it. Go
+/// ignores a reserved flag of the header, and reads a second member.
+test "a pack cut short or corrupt fails as Go's reader does" {
+    provide { std.sys.Host } {
+        let fixture = std.sys.Fs.read(std.path.join(source_dir(), "testdata/go.pack"))?
+        let cut: Vec<(u64, str)> = [
+            (0, "EOF"),
+            (5, "unexpected EOF"),
+            (20, "unexpected EOF"),
+            (33, "packfs: records/a.txt: unexpected EOF"),
+            (40, "unexpected EOF"),
+            (320, "unexpected EOF"),
+            (324, "unexpected EOF"),
+        ]
+        for (n, want) in cut {
+            let .Err(e) = try unpack(fixture.view_of()[0..n]) else { assert false; return }
+            std.test.assert_msg(e.text == want, "cut at $n: ${e.text}")
+        }
+        let inverted: Vec<(u64, str)> = [
+            (2, "gzip: invalid header"),
+            (3, "unexpected EOF"),
+            (10, "flate: corrupt input before offset 1"),
+            (16, "packfs: \"\\x8decords/a.txt\" is no path of a file"),
+            (23, "packfs: \"records\\xd0a.txt\" is no path of a file"),
+            (30, "gzip: invalid checksum"),
+            (315, "flate: corrupt input before offset 308"),
+        ]
+        for (n, want) in inverted {
+            let d: Vec<u8> = []
+            d.push_bytes(fixture.view_of())
+            d[n] = d[n] ^ 255
+            let .Err(e) = try unpack(d) else { assert false; return }
+            std.test.assert_msg(e.text == want, "inverted at $n: ${e.text}")
+        }
+        let after: Vec<(str, str)> = [
+            ("\u{0}", "unexpected EOF"),
+            ("\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}", "gzip: invalid header"),
+            ("x", "unexpected EOF"),
+        ]
+        for (tail, want) in after {
+            let d: Vec<u8> = []
+            d.push_bytes(fixture.view_of())
+            d.push_bytes(std.bytes.of_str(tail).view_of())
+            let .Err(e) = try unpack(d) else { assert false; return }
+            std.test.assert_msg(e.text == want, "${tail.len()} bytes after: ${e.text}")
+        }
+        let flags: Vec<u8> = []
+        flags.push_bytes(fixture.view_of())
+        flags[3] = 0x20
+        assert unpack(flags)?.len() == 2
+        let twice: Vec<u8> = []
+        twice.push_bytes(fixture.view_of())
+        twice.push_bytes(fixture.view_of())
+        assert unpack(twice)?.len() == 2
+    }
+}

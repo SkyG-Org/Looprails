@@ -1,0 +1,114 @@
+namespace looprail.bgtask
+
+// All durations are signed nanoseconds, as in Go's time.Duration.
+const SECOND: i64 = 1_000_000_000
+const MINUTE: i64 = 60 * SECOND
+const HOUR: i64 = 60 * MINUTE
+/// How long a wait may go without an update.
+pub const DEFAULT_IDLE_LIMIT: i64 = HOUR
+/// How long a finished task's autonomous turn may take to start. The
+/// adapter publishes the task's end before the turn its notification
+/// starts, so nothing is live for a moment in between.
+pub const DEFAULT_GRACE: i64 = 15 * SECOND
+/// How long an autonomous turn that is not announced as a task
+/// (claude-agent-acp before 0.99) may go without sending anything before it
+/// is taken to have ended.
+pub const DEFAULT_QUIET: i64 = MINUTE
+
+/// The form of a duration parse_limit reads: a number and a unit, or
+/// several, as 1h30m. It is stricter than Go's time.ParseDuration, which
+/// also takes .5h or a sign, so a looprail's schema can say the same.
+pub const LIMIT_PATTERN: str = r#"^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"#
+const MAX_NS: u64 = 9_223_372_036_854_775_807
+
+/// The failure of parse_limit, with Go's text.
+pub struct InvalidLimit { pub message: str }
+
+priv fn digit(s: str, i: u64) -> bool {
+    i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9'
+}
+
+priv fn unit_ns(unit: str) -> u64 {
+    match unit {
+        "ns" => 1,
+        "us" | "µs" => 1000,
+        "ms" => 1_000_000,
+        "s" => SECOND.to_u64(),
+        "m" => MINUTE.to_u64(),
+        "h" => HOUR.to_u64(),
+        _ => 0,
+    }
+}
+
+// Parse the pattern and accumulate each component separately. Go keeps
+// fractional digits up to the first overflow and scales them as float64.
+priv fn duration(s: str) -> Option<i64> {
+    let i: u64 = 0
+    let total: u64 = 0
+    while i < s.len() {
+        if !digit(s, i) { return .None }
+        let whole: u64 = 0
+        while digit(s, i) {
+            let n = (s.byte(i) - '0').to_u64()
+            if whole > (MAX_NS - n) / 10 { return .None }
+            whole = whole * 10 + n
+            i += 1
+        }
+        let fraction: u64 = 0
+        let scale: f64 = 1.0
+        if i < s.len() && s.byte(i) == '.' {
+            i += 1
+            if !digit(s, i) { return .None }
+            let overflow = false
+            while digit(s, i) {
+                let n = (s.byte(i) - '0').to_u64()
+                if fraction > (MAX_NS + 1 - n) / 10 { overflow = true }
+                if !overflow {
+                    fraction = fraction * 10 + n
+                    scale *= 10.0
+                }
+                i += 1
+            }
+        }
+        let start = i
+        while i < s.len() && !digit(s, i) { i += 1 }
+        let unit = unit_ns(s[start..i])
+        if unit == 0 || whole > (MAX_NS - total) / unit { return .None }
+        total += whole * unit
+        total += (fraction.to_f64() * (unit.to_f64() / scale)).to_u64()
+        if total > MAX_NS { return .None }
+    }
+    if total == 0 { .None } else { .Some(total.to_i64()) }
+}
+
+/// Reads a positive duration or unlimited, which is zero.
+pub fn parse_limit(s: str) -> i64 fails { InvalidLimit } {
+    if s == "unlimited" { return 0 }
+    if duration(s) is .Some(d) { return d }
+    fail InvalidLimit { message: "${quote(s)} is not a duration such as 30m or 2h, or unlimited" }
+}
+
+priv fn decimal(n: i64, unit: i64, suffix: str) -> str {
+    let whole = n / unit
+    if n % unit == 0 { return "$whole$suffix" }
+    let digits = "${unit + n % unit}"
+    let end = digits.len()
+    while digits.byte(end - 1) == '0' { end -= 1 }
+    "$whole.${digits[1..end]}$suffix"
+}
+
+/// Writes whole hours and minutes compactly, other limits as Go's
+/// time.Duration.String writes them.
+pub fn format_limit(d: i64) -> str {
+    if d <= 0 { return "unlimited" }
+    if d % HOUR == 0 { return "${d / HOUR}h" }
+    if d % MINUTE == 0 { return "${d / MINUTE}m" }
+    if d < 1000 { return "${d}ns" }
+    if d < 1_000_000 { return decimal(d, 1000, "µs") }
+    if d < SECOND { return decimal(d, 1_000_000, "ms") }
+    let out = ""
+    if d >= HOUR { out.push("${d / HOUR}h") }
+    if d >= MINUTE { out.push("${d % HOUR / MINUTE}m") }
+    out.push(decimal(d % MINUTE, SECOND, "s"))
+    out
+}

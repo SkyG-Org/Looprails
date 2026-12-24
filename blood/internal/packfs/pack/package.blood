@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.packfs.pack"
+    entry: "looprail.packfs.pack.main"
+}

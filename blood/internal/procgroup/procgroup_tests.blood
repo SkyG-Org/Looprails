@@ -1,0 +1,206 @@
+namespace looprail.procgroup
+
+/// Starts a sh in g that leaves a sleep running in the background and
+/// exits, and answers the sleep's pid, which the test kills when it ends.
+priv fn started(g: std.sync.Mutex<Group>) -> i32 needs { std.r#test.Asserts, std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, looprail.procgroup.libc.Libc } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    let pid = try { sleep_in(g, dir.join("pid")?)? } catch {
+        Failed { message } => {
+            std.r#test.fail_msg(message)
+            0
+        },
+        std.sys.IoError { kind, path } => {
+            std.r#test.fail_msg("$path: ${kind.message()}")
+            0
+        },
+        std.Malformed { .. } | std.Overflow { .. } => {
+            std.r#test.fail_msg("the pid file holds no pid")
+            0
+        },
+        std.os.Errno { code } => {
+            std.r#test.fail_msg("getpgid: ${std.os.Errno { code }.message()}")
+            0
+        },
+    }
+    dir.close()?
+    pid
+}
+
+/// The pid of a sleep a sh in g leaves running, which writes it to
+/// pid_file.
+priv fn sleep_in(g: std.sync.Mutex<Group>, pid_file: str) -> i32 needs { std.r#test.Asserts, std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, looprail.procgroup.libc.Libc } fails { Failed, std.sys.IoError, std.Malformed, std.Overflow, std.os.Errno } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "sleep 300 >/dev/null 2>&1 & echo $$! > $pid_file")
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let m = join(g, cmd, .Null)?
+    let exit = m.wait()?
+    assert exit is .Code { code: 0 }
+    let text = std.sys.Fs.read_text(pid_file)?
+    let pid = std.num.parse_i64(text.trim())?.to_i32()
+    let pgid = looprail.procgroup.libc.Libc.getpgid(pid)?
+    if pgid != id(g) {
+        std.r#test.fail_msg("the sleep is in group $pgid, not the guard's ${id(g)}")
+    }
+    pid
+}
+
+/// Kills the process pid, a sleep started left running, when a test ends.
+/// The 0 of a started that failed is no process: a kill of 0 would end the
+/// test's own group.
+priv fn kill_pid(pid: i32) needs { std.sys.ProcSys } {
+    if pid > 0 {
+        let _ = signal(pid, std.sys.SIGKILL)
+    }
+}
+
+/// Closes the write end of g's guard with no line, which is what looprail's
+/// death does.
+priv fn drop_pipe(g: std.sync.Mutex<Group>) needs { std.os.Libc } {
+    let w = g.with { mut s =>
+        let w = s.w
+        s.w = -1
+        w
+    }
+    close_raw(w)
+}
+
+test "the group dies when looprail dies" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let g = new()?
+        defer close(move g)
+        let pid = started(g)?
+        defer kill_pid(pid)
+        drop_pipe(g)
+        looprail.waitfor.wait_for("the guard to kill the sleep") { => looprail.waitfor.gone(pid) }
+    }
+}
+
+test "release leaves the group be" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let g = new()?
+        defer close(move g)
+        let pid = started(g)?
+        defer kill_pid(pid)
+        release(g)
+        if looprail.waitfor.gone(pid) {
+            std.r#test.fail_msg("release killed the group")
+        }
+        let killed = try kill(g)
+        if killed.is_err() || looprail.waitfor.gone(pid) {
+            std.r#test.fail_msg("kill after release signalled the group")
+        }
+    }
+}
+
+test "kill kills the group" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let g = new()?
+        defer close(move g)
+        let pid = started(g)?
+        defer kill_pid(pid)
+        kill(g)?
+        looprail.waitfor.wait_for("the sleep to die") { => looprail.waitfor.gone(pid) }
+    }
+}
+
+test "term reaches the group but not its guard" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let g = new()?
+        defer close(move g)
+        let pid = started(g)?
+        defer kill_pid(pid)
+        term(g)?
+        looprail.waitfor.wait_for("the sleep to die of SIGTERM") { => looprail.waitfor.gone(pid) }
+        // The guard still stands: looprail's death still kills the group.
+        let other = started(g)?
+        defer kill_pid(other)
+        drop_pipe(g)
+        looprail.waitfor.wait_for("the guard to kill the group") { => looprail.waitfor.gone(other) }
+    }
+}
+
+test "term after release leaves the group be" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let g = new()?
+        defer close(move g)
+        let pid = started(g)?
+        defer kill_pid(pid)
+        release(g)
+        let termed = try term(g)
+        if termed.is_err() || looprail.waitfor.gone(pid) {
+            std.r#test.fail_msg("term after release signalled the group")
+        }
+    }
+}
+
+/// join gives a command that inherits the environment and runs in a folder
+/// that folder as its PWD, as Go's exec.Cmd does.
+test "join sets PWD to the command's folder" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, looprail.procgroup.libc.Libc } {
+        let g = new()?
+        defer close(move g)
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let out = dir.join("pwd")?
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "printf %s \"$$PWD\" > pwd")
+        cmd.cwd = dir.path()
+        cmd.stdout = .Null
+        cmd.stderr = .Null
+        let m = try join(g, cmd, .Null)
+        match move m {
+            .Ok(m) => {
+                let exit = try m.wait()
+                assert exit is .Ok(.Code { code: 0 })
+            },
+            .Err(e) => std.r#test.fail_msg(e.text()),
+        }
+        std.r#test.assert_eq("PWD", std.sys.Fs.read_text(out)?, std.path.normalize(dir.path()))
+    }
+}
+
+/// The folder of this package's sources: blood/internal/procgroup from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/procgroup/procgroup.blood") ?? false { "internal/procgroup" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or
+/// "": its C binding counts as another, which only the tests use. A
+/// workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let own = rest.starts_with("looprail.procgroup.") || rest.starts_with("looprail.procgroup ")
+        if !own || rest.starts_with("looprail.procgroup.libc") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

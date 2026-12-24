@@ -1,0 +1,779 @@
+namespace looprail.spec.schema
+
+/// The first rule a value breaks, worded as LRP-0031's "Rules and their
+/// messages" words it.
+pub struct ValueError {
+    /// The place inside the value, as [2].title, and empty at its top.
+    pub at: str
+    pub message: str
+}
+
+/// The failure as Go's ValueError.Error says it: the place, then the message.
+pub fn ValueError.text(e: ValueError) -> str {
+    if e.at == "" {
+        return e.message.clone()
+    }
+    "${e.at}: ${e.message}"
+}
+
+/// Checks a value against the schema. It returns the value to hand on: a copy
+/// in which a number with no fraction is a whole number, inside arrays and
+/// objects too. It fails with the first rule the value breaks. A value
+/// decoded with its numbers as written needs no preparation.
+pub fn Schema.check(s: Schema, v: Value) -> Value fails { ValueError } {
+    let n = normalize(v)
+    let run = Run { patterns: Map.new<str, Option<regex.Matcher>>() }
+    if s.boolean is .Some(b) {
+        if !b {
+            fail ValueError { at: "", message: "${json_text(n)} is not allowed" }
+        }
+        return n
+    }
+    let _ = eval_table(mut run, s.table, n, "")?
+    n
+}
+
+/// Copies a value into the forms the checker reads: a JSON number as an Int
+/// when it is whole as written and fits 64 bits, a float with no fraction
+/// that fits 64 bits as an Int, and any other number as a Float.
+fn normalize(v: Value) -> Value {
+    rebuild(v, true)
+}
+
+/// 2^63, the first float an i64 cannot hold.
+const TWO_63: f64 = 9223372036854775808.0
+
+/// The whole number a float holds when it has no fraction and fits an i64,
+/// and the float otherwise.
+fn whole_or_float(f: f64) -> Value {
+    if f == std.f64.trunc(f) && f >= 0.0 - TWO_63 && f < TWO_63 {
+        return .Int(f.to_i64())
+    }
+    .Float(f)
+}
+
+/// The noun of each type, as the messages name it.
+fn type_noun(t: str) -> str {
+    if t == "string" {
+        "a string"
+    } else if t == "integer" {
+        "a whole number"
+    } else if t == "number" {
+        "a number"
+    } else if t == "boolean" {
+        "true or false"
+    } else if t == "array" {
+        "an array"
+    } else if t == "object" {
+        "an object"
+    } else {
+        t.clone()
+    }
+}
+
+/// Names the types of a type keyword as a message does: `a string`, `a whole
+/// number`, `a number`, `true or false`, `an array` or `an object`, several
+/// joined with `or`.
+pub fn type_name_of(types: Vec<str>) -> str {
+    let names: Vec<str> = []
+    for t in types {
+        names.push(type_noun(t))
+    }
+    std.text.join(names, " or ")
+}
+
+fn has_type(name: str, v: Value) -> bool {
+    if name == "string" {
+        v is .Str(_)
+    } else if name == "boolean" {
+        v is .Bool(_)
+    } else if name == "array" {
+        v is .List(_)
+    } else if name == "object" {
+        v is .Object(_)
+    } else if name == "number" {
+        v is .Int(_) | .Float(_)
+    } else if name == "integer" {
+        match v {
+            .Int(_) => true,
+            .Float(f) => f == std.f64.trunc(f) && !std.f64.is_infinite(f),
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// What a check carries down the value: the patterns it has compiled, by
+/// their text, None for one that does not compile.
+struct Run {
+    patterns: Map<str, Option<regex.Matcher>>
+}
+
+/// Whether the pattern re matches s, false for a pattern that does not
+/// compile, which Parse has reported already. Each pattern is compiled once
+/// in a check.
+fn pattern_matches(mut run: Run, re: str, s: str) -> bool {
+    if !run.patterns_compile(re) {
+        return false
+    }
+    if run.patterns.get_view(re) is .Some(c) {
+        if c is .Some(m) {
+            return regex.is_match(m, s)
+        }
+    }
+    false
+}
+
+/// What a schema evaluated of a value: the properties and the items its
+/// keywords applied to, which unevaluatedProperties and unevaluatedItems
+/// leave out.
+struct Evaluated {
+    props: Set<str>
+    items: Set<u64>
+}
+
+fn evaluated() -> Evaluated {
+    Evaluated { props: Set.new<str>(), items: Set.new<u64>() }
+}
+
+fn merge(mut e: Evaluated, o: Evaluated) {
+    for name in o.props.items_view() {
+        let _ = e.props.insert(name.clone())
+    }
+    for i in o.items.items_view() {
+        let _ = e.items.insert(i)
+    }
+}
+
+fn index_path(path: str, i: u64) -> str {
+    "${path}[${i}]"
+}
+
+/// Evaluates a table or a boolean schema. Any other value checks nothing.
+fn eval_schema(mut run: Run, sch: Value, v: Value, path: str) -> Evaluated fails { ValueError } {
+    match sch {
+        .Bool(b) => {
+            if !b {
+                fail ValueError { at: path.clone(), message: "${json_text(v)} is not allowed" }
+            }
+            evaluated()
+        }
+        .Object(t) => eval_table(mut run, t, v, path)?,
+        _ => evaluated(),
+    }
+}
+
+fn eval_table(mut run: Run, t: Map<str, Value>, v: Value, path: str) -> Evaluated fails { ValueError } {
+    let ev = evaluated()
+    assertions(mut run, t, v, path)?
+    apply_items(mut run, t, v, path, mut ev)?
+    apply_contains(mut run, t, v, path, mut ev)?
+    apply_properties(mut run, t, v, path, mut ev)?
+    apply_dependent_schemas(mut run, t, v, path, mut ev)?
+    apply_combinators(mut run, t, v, path, mut ev)?
+    apply_unevaluated_items(mut run, t, v, path, mut ev)?
+    apply_unevaluated_properties(mut run, t, v, path, mut ev)?
+    ev
+}
+
+/// Checks the keywords that hold no schema.
+fn assertions(mut run: Run, t: Map<str, Value>, v: Value, path: str) fails { ValueError } {
+    if t.get_view("type") is .Some(tv) {
+        let names = type_names(tv)
+        let found = false
+        for n in names {
+            found = found || has_type(n, v)
+        }
+        if !found {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is not ${type_name_of(names)}" }
+        }
+    }
+    if t.get_view("enum") is .Some(ev) {
+        if ev is .List(list) {
+            let found = false
+            for e in list {
+                found = found || equal(normalize(e), v)
+            }
+            if !found {
+                let texts: Vec<str> = []
+                for e in list {
+                    texts.push(json_text(normalize(e)))
+                }
+                fail ValueError { at: path.clone(), message: "${json_text(v)} is not one of ${std.text.join(texts, ", ")}" }
+            }
+        }
+    }
+    if t.get_view("const") is .Some(cv) {
+        let c = normalize(cv)
+        if !equal(c, v) {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is not ${json_text(c)}" }
+        }
+    }
+    match v {
+        .Int(_) | .Float(_) => number_keywords(t, v, path)?,
+        .Str(s) => string_keywords(mut run, t, s, path)?,
+        .List(a) => array_keywords(t, a, path)?,
+        .Object(o) => object_keywords(t, o, path)?,
+        _ => {}
+    }
+}
+
+fn number_keywords(t: Map<str, Value>, v: Value, path: str) fails { ValueError } {
+    if t.get_view("minimum") is .Some(b) {
+        if num_cmp(v, b) < 0 {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is below minimum ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("maximum") is .Some(b) {
+        if num_cmp(v, b) > 0 {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is above maximum ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("exclusiveMinimum") is .Some(b) {
+        if num_cmp(v, b) <= 0 {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is not above ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("exclusiveMaximum") is .Some(b) {
+        if num_cmp(v, b) >= 0 {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is not below ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("multipleOf") is .Some(b) {
+        let m = normalize(b)
+        if !multiple(v, m) {
+            fail ValueError { at: path.clone(), message: "${json_text(v)} is not a multiple of ${json_text(m)}" }
+        }
+    }
+}
+
+fn string_keywords(mut run: Run, t: Map<str, Value>, s: str, path: str) fails { ValueError } {
+    let n = std.text.char_count(s)
+    let count = Value.Int(n.to_i64())
+    if t.get_view("minLength") is .Some(b) {
+        if num_cmp(count, b) < 0 {
+            fail ValueError { at: path.clone(), message: "${json_text(.Str(s.clone()))} is $n characters, below minLength ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("maxLength") is .Some(b) {
+        if num_cmp(count, b) > 0 {
+            fail ValueError { at: path.clone(), message: "${json_text(.Str(s.clone()))} is $n characters, above maxLength ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("pattern") is .Some(pv) {
+        if pv is .Str(lent) {
+            let re: str = lent.clone()
+            if run.patterns_compile(re) && !pattern_matches(mut run, re, s) {
+                fail ValueError { at: path.clone(), message: "${json_text(.Str(s.clone()))} does not match pattern ${quote(re)}" }
+            }
+        }
+    }
+}
+
+/// Whether the pattern re compiles, compiling it once in a check.
+fn Run.patterns_compile(mut run: Run, re: str) -> bool {
+    if !run.patterns.contains(re) {
+        let compiled: Option<regex.Matcher> = try regex.Matcher.compile(re, pattern_options())
+        run.patterns.insert(re.clone(), compiled)
+    }
+    if run.patterns.get_view(re) is .Some(c) {
+        return c.is_some()
+    }
+    false
+}
+
+fn array_keywords(t: Map<str, Value>, a: Vec<Value>, path: str) fails { ValueError } {
+    let n = a.len().to_i64()
+    let count = Value.Int(n)
+    if t.get_view("minItems") is .Some(b) {
+        if num_cmp(count, b) < 0 {
+            fail ValueError { at: path.clone(), message: "has $n items, below minItems ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("maxItems") is .Some(b) {
+        if num_cmp(count, b) > 0 {
+            fail ValueError { at: path.clone(), message: "has $n items, above maxItems ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("uniqueItems") is .Some(u) {
+        if u is .Bool(true) {
+            if first_equal(a) is .Some(pair) {
+                fail ValueError { at: path.clone(), message: "items ${pair.0} and ${pair.1} are equal" }
+            }
+        }
+    }
+}
+
+/// The first item equal to an earlier one, and the first item it is equal
+/// to. It compares only the items of one fingerprint, so a list of distinct
+/// items takes one pass.
+fn first_equal(a: Vec<Value>) -> Option<(u64, u64)> {
+    let seen = Map.new<str, Vec<u64>>()
+    for j in 0..a.len() {
+        let fp = fingerprint(a[j])
+        if seen.get_view(fp) is .Some(earlier) {
+            for at in 0..earlier.len() {
+                let i = earlier[at]
+                if equal(a[i], a[j]) {
+                    return .Some((i, j))
+                }
+            }
+        }
+        let list: Vec<u64> = seen.get(fp) ?? []
+        list.push(j)
+        seen.insert(fp, list)
+    }
+    .None
+}
+
+/// The same for two values equal says are equal. A number is its float64, as
+/// equal compares an Int with a Float, so 2 and 2.0 share one; two that only
+/// share a fingerprint, as two big Ints of one float64 do, equal tells apart.
+fn fingerprint(v: Value) -> str {
+    let out = ""
+    let _ = write_tree(mut out, v, Style.Fingerprint)
+    out
+}
+
+fn push_fingerprint_number(mut out: str, f: f64) {
+    out.push("#")
+    out.push(format_g(if f == 0.0 { 0.0 } else { f }))
+}
+
+fn has(o: Map<str, Value>, name: str) -> bool {
+    o.contains(name)
+}
+
+/// The string a list item names, "" for any other item, as Go's s, _ :=
+/// name.(string) has it.
+fn name_of(v: Value) -> str {
+    if v is .Str(s) {
+        return s.clone()
+    }
+    ""
+}
+
+fn object_keywords(t: Map<str, Value>, o: Map<str, Value>, path: str) fails { ValueError } {
+    if t.get_view("required") is .Some(rv) {
+        if rv is .List(names) {
+            for name in names {
+                let s = name_of(name)
+                if !has(o, s) {
+                    fail ValueError { at: path.clone(), message: "has no $s" }
+                }
+            }
+        }
+    }
+    let n = o.len().to_i64()
+    let count = Value.Int(n)
+    if t.get_view("minProperties") is .Some(b) {
+        if num_cmp(count, b) < 0 {
+            fail ValueError { at: path.clone(), message: "has $n properties, below minProperties ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("maxProperties") is .Some(b) {
+        if num_cmp(count, b) > 0 {
+            fail ValueError { at: path.clone(), message: "has $n properties, above maxProperties ${json_text(normalize(b))}" }
+        }
+    }
+    if t.get_view("dependentRequired") is .Some(dv) {
+        if dv is .Object(deps) {
+            for name in sorted_keys(deps) {
+                if !has(o, name) {
+                    continue
+                }
+                if deps.get_view(name) is .Some(nv) {
+                    if nv is .List(needs) {
+                        for need in needs {
+                            let s = name_of(need)
+                            if !has(o, s) {
+                                fail ValueError { at: path.clone(), message: "has no $s" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn apply_items(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    let .List(a) = v else { return }
+    let prefix_len: u64 = 0
+    if t.get_view("prefixItems") is .Some(pv) {
+        if pv is .List(prefix) {
+            prefix_len = prefix.len()
+            let i: u64 = 0
+            while i < prefix.len() && i < a.len() {
+                let _ = eval_schema(mut run, prefix[i], a[i], index_path(path, i))?
+                let _ = ev.items.insert(i)
+                i += 1
+            }
+        }
+    }
+    if t.get_view("items") is .Some(items) {
+        let i = prefix_len
+        while i < a.len() {
+            let _ = eval_schema(mut run, items, a[i], index_path(path, i))?
+            let _ = ev.items.insert(i)
+            i += 1
+        }
+    }
+}
+
+/// The i64 Go's int64(n) gives for a float on amd64: the most negative i64
+/// for one out of its range.
+fn go_int64(n: f64) -> i64 {
+    if n >= 0.0 - TWO_63 && n < TWO_63 {
+        return n.to_i64()
+    }
+    -9223372036854775807 - 1
+}
+
+fn apply_contains(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    let .List(a) = v else { return }
+    let .Some(contains) = t.get_view("contains") else { return }
+    let count: i64 = 0
+    for i in 0..a.len() {
+        let r = try eval_schema(mut run, contains, a[i], index_path(path, i))
+        if r.is_ok() {
+            count += 1
+            let _ = ev.items.insert(i)
+        }
+    }
+    let lower: i64 = 1
+    if t.get_view("minContains") is .Some(b) {
+        if number(b) is .Some(n) {
+            lower = go_int64(n)
+        }
+    }
+    if count == 0 && lower > 0 {
+        fail ValueError { at: path.clone(), message: "has no item that matches contains" }
+    }
+    if count < lower {
+        fail ValueError { at: path.clone(), message: "has $count items that match contains, below minContains $lower" }
+    }
+    if t.get_view("maxContains") is .Some(b) {
+        if num_cmp(.Int(count), b) > 0 {
+            fail ValueError { at: path.clone(), message: "has $count items that match contains, above maxContains ${json_text(normalize(b))}" }
+        }
+    }
+}
+
+fn apply_properties(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    let .Object(o) = v else { return }
+    let names = sorted_keys(o)
+    if t.get_view("properties") is .Some(pv) {
+        if pv is .Object(props) {
+            for name in sorted_keys(props) {
+                let .Some(e) = o.get_view(name) else { continue }
+                let .Some(sch) = props.get_view(name) else { continue }
+                let _ = eval_schema(mut run, sch, e, join(path, name))?
+                let _ = ev.props.insert(name.clone())
+            }
+        }
+    }
+    if t.get_view("patternProperties") is .Some(ppv) {
+        if ppv is .Object(patterns) {
+            for re in sorted_keys(patterns) {
+                if !run.patterns_compile(re) {
+                    continue
+                }
+                let .Some(sch) = patterns.get_view(re) else { continue }
+                for name in names {
+                    if !pattern_matches(mut run, re, name) {
+                        continue
+                    }
+                    let .Some(e) = o.get_view(name) else { continue }
+                    let _ = eval_schema(mut run, sch, e, join(path, name))?
+                    let _ = ev.props.insert(name.clone())
+                }
+            }
+        }
+    }
+    if t.get_view("additionalProperties") is .Some(extra) {
+        for name in names {
+            if ev.props.contains(name) {
+                continue
+            }
+            let .Some(e) = o.get_view(name) else { continue }
+            apply_to_property(mut run, extra, e, path, name)?
+            let _ = ev.props.insert(name.clone())
+        }
+    }
+    if t.get_view("propertyNames") is .Some(pn) {
+        for name in names {
+            let _ = eval_schema(mut run, pn, .Str(name.clone()), path)?
+        }
+    }
+}
+
+/// Checks a property against the schema of additionalProperties or
+/// unevaluatedProperties, where false says the property is not allowed.
+fn apply_to_property(mut run: Run, sch: Value, v: Value, path: str, name: str) fails { ValueError } {
+    if sch is .Bool(false) {
+        fail ValueError { at: path.clone(), message: "has $name, which the schema does not allow" }
+    }
+    let _ = eval_schema(mut run, sch, v, join(path, name))?
+}
+
+fn apply_dependent_schemas(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    let .Object(o) = v else { return }
+    let .Some(dv) = t.get_view("dependentSchemas") else { return }
+    let .Object(deps) = dv else { return }
+    for name in sorted_keys(deps) {
+        if !has(o, name) {
+            continue
+        }
+        let .Some(sch) = deps.get_view(name) else { continue }
+        let sub = eval_schema(mut run, sch, v, path)?
+        merge(mut ev, sub)
+    }
+}
+
+fn apply_combinators(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    if t.get_view("allOf") is .Some(lv) {
+        if lv is .List(list) {
+            for sch in list {
+                let sub = eval_schema(mut run, sch, v, path)?
+                merge(mut ev, sub)
+            }
+        }
+    }
+    if t.get_view("anyOf") is .Some(lv) {
+        if lv is .List(list) {
+            let passed = false
+            for sch in list {
+                let r = try eval_schema(mut run, sch, v, path)
+                if r is .Ok(sub) {
+                    passed = true
+                    merge(mut ev, sub)
+                }
+            }
+            if !passed {
+                fail ValueError { at: path.clone(), message: "matches none of anyOf" }
+            }
+        }
+    }
+    if t.get_view("oneOf") is .Some(lv) {
+        if lv is .List(list) {
+            let matched: Vec<Evaluated> = []
+            for sch in list {
+                let r = try eval_schema(mut run, sch, v, path)
+                if r is .Ok(sub) {
+                    matched.push(sub.clone())
+                }
+            }
+            if matched.len() == 0 {
+                fail ValueError { at: path.clone(), message: "matches none of oneOf" }
+            }
+            if matched.len() > 1 {
+                fail ValueError { at: path.clone(), message: "matches more than one of oneOf" }
+            }
+            merge(mut ev, matched[0])
+        }
+    }
+    if t.get_view("not") is .Some(sch) {
+        let r = try eval_schema(mut run, sch, v, path)
+        if r.is_ok() {
+            fail ValueError { at: path.clone(), message: "matches not" }
+        }
+    }
+    if t.get_view("if") is .Some(cond) {
+        let branch = "else"
+        let r = try eval_schema(mut run, cond, v, path)
+        if r is .Ok(sub) {
+            branch = "then"
+            merge(mut ev, sub)
+        }
+        if t.get_view(branch) is .Some(sch) {
+            let sub = eval_schema(mut run, sch, v, path)?
+            merge(mut ev, sub)
+        }
+    }
+}
+
+fn apply_unevaluated_items(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    let .List(a) = v else { return }
+    let .Some(sch) = t.get_view("unevaluatedItems") else { return }
+    for i in 0..a.len() {
+        if ev.items.contains(i) {
+            continue
+        }
+        if sch is .Bool(false) {
+            fail ValueError { at: path.clone(), message: "has item $i, which the schema does not allow" }
+        }
+        let _ = eval_schema(mut run, sch, a[i], index_path(path, i))?
+        let _ = ev.items.insert(i)
+    }
+}
+
+fn apply_unevaluated_properties(mut run: Run, t: Map<str, Value>, v: Value, path: str, mut ev: Evaluated) fails { ValueError } {
+    let .Object(o) = v else { return }
+    let .Some(sch) = t.get_view("unevaluatedProperties") else { return }
+    for name in sorted_keys(o) {
+        if ev.props.contains(name) {
+            continue
+        }
+        let .Some(e) = o.get_view(name) else { continue }
+        apply_to_property(mut run, sch, e, path, name)?
+        let _ = ev.props.insert(name.clone())
+    }
+}
+
+/// Compares two normalized values as JSON does: 2 and 2.0 are one number.
+fn equal(a: Value, b: Value) -> bool {
+    match a {
+        .List(x) => {
+            let .List(y) = b else { return false }
+            if x.len() != y.len() {
+                return false
+            }
+            for i in 0..x.len() {
+                if !equal(x[i], y[i]) {
+                    return false
+                }
+            }
+            true
+        }
+        .Object(x) => {
+            let .Object(y) = b else { return false }
+            if x.len() != y.len() {
+                return false
+            }
+            for k in x.keys_view() {
+                let .Some(e) = x.get_view(k) else { return false }
+                let .Some(o) = y.get_view(k) else { return false }
+                if !equal(e, o) {
+                    return false
+                }
+            }
+            true
+        }
+        .Int(_) | .Float(_) => {
+            if b is .Int(_) | .Float(_) {
+                return num_cmp(a, b) == 0
+            }
+            false
+        }
+        .Null => b is .Null,
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Str(x) => if b is .Str(y) { x == y } else { false },
+        .Number(x) => if b is .Number(y) { x == y } else { false },
+    }
+}
+
+/// Orders two numbers, whole ones exactly. Any other value is 0, and a NaN
+/// is neither below nor above any number.
+fn num_cmp(a: Value, b: Value) -> i64 {
+    if a is .Int(ai) {
+        if b is .Int(bi) {
+            return cmp_int(ai, bi)
+        }
+    }
+    let af = float_of(a)
+    let bf = float_of(b)
+    if af < bf {
+        -1
+    } else if af > bf {
+        1
+    } else {
+        0
+    }
+}
+
+/// A number as an exact decimal: digits times ten to exp. Zero has no digits.
+@derive(Copy)
+struct Rat {
+    digits: u64
+    exp: i64
+}
+
+/// The exact decimal of an Int, or of a Float as its shortest digits read it,
+/// so that 0.3 is three tenths. None for any other value and for a NaN or an
+/// infinity, as Go's big.Rat SetString of them fails.
+fn rat_of(v: Value) -> Option<Rat> {
+    match v {
+        .Int(n) => {
+            let u = if n < 0 { (0 - (n + 1)).to_u64() + 1 } else { n.to_u64() }
+            .Some(Rat { digits: u, exp: 0 })
+        }
+        .Float(f) => {
+            if !std.f64.is_finite(f) {
+                return .None
+            }
+            let d = decimal_of(f)
+            if d.digits.is_empty() {
+                return .Some(Rat { digits: 0, exp: 0 })
+            }
+            let digits = std.num.parse_u64(d.digits) ?? 0
+            .Some(Rat { digits, exp: d.dp - d.digits.len().to_i64() })
+        }
+        _ => .None,
+    }
+}
+
+fn add_mod(a: u64, b: u64, m: u64) -> u64 {
+    if a >= m - b { a - (m - b) } else { a + b }
+}
+
+fn mul_mod(a: u64, b: u64, m: u64) -> u64 {
+    let r: u64 = 0
+    let x = a % m
+    let y = b
+    while y > 0 {
+        if y & 1 == 1 {
+            r = add_mod(r, x, m)
+        }
+        x = add_mod(x, x, m)
+        y = y >> 1
+    }
+    r
+}
+
+/// Reports that v is a whole multiple of m, read as decimal numbers so that
+/// 0.3 is a multiple of 0.1.
+fn multiple(v: Value, m: Value) -> bool {
+    if v is .Int(vi) {
+        if m is .Int(mi) {
+            if mi == 0 {
+                return false
+            }
+            if mi == -1 {
+                return true
+            }
+            return vi % mi == 0
+        }
+    }
+    let .Some(vr) = rat_of(v) else { return false }
+    let .Some(mr) = rat_of(m) else { return false }
+    if mr.digits == 0 {
+        return false
+    }
+    if vr.digits == 0 {
+        return true
+    }
+    let k = vr.exp - mr.exp
+    if k >= 0 {
+        // mr.digits divides vr.digits * 10^k.
+        let p: u64 = 1 % mr.digits
+        let i: i64 = 0
+        while i < k {
+            p = mul_mod(p, 10, mr.digits)
+            i += 1
+        }
+        return mul_mod(vr.digits % mr.digits, p, mr.digits) == 0
+    }
+    // mr.digits * 10^-k divides vr.digits.
+    let n = mr.digits
+    let i: i64 = 0
+    while i < 0 - k {
+        if n > vr.digits / 10 {
+            return false
+        }
+        n = n * 10
+        i += 1
+    }
+    vr.digits % n == 0
+}

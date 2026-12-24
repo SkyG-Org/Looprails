@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.procgroup.libc"
+    ffi: Ffi { symbols: ["getpgid"] }
+}

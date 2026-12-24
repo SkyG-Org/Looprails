@@ -1,0 +1,333 @@
+namespace looprail.bgtask
+
+/// The folder of this package's sources: blood/bgtask from the workspace's
+/// folder, where looprail-dev runs blood, or the package's own. A test runs
+/// in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("bgtask/bgtask.blood") ?? false { "bgtask" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+/// A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.text.") && !rest.starts_with("looprail.bgtask.") && !rest.starts_with("looprail.bgtask ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only looprail.text" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+test "client meta declares asyncTasks and keeps the rest" {
+    let input = std.json.Value.parse(r#"{"goose":{"customNotifications":true}}"#)?
+    let out = client_meta(input)
+    assert input.get_view("jetbrains").is_none()
+    assert out.get("goose")? == input.get("goose")?
+    let b = out.encode()
+    assert advertised(std.json.Value.parse(b)?)
+    assert b.contains("\"version\":1")
+    assert !b.contains("backgroundSubagents")
+    let prior = std.json.Value.parse(r#"{"jetbrains":{"other":true,"air":{"version":0,"capabilities":["x","asyncTasks"]}}}"#)?
+    let merged = client_meta(prior)
+    assert merged.get("jetbrains")?.get("other")?.as_bool() == .Some(true)
+    assert merged.get("jetbrains")?.get("air")?.get("capabilities")?.len() == 2
+    // The bytes Go's json.Marshal writes for ClientMeta's map.
+    assert b == r#"{"goose":{"customNotifications":true},"jetbrains":{"air":{"capabilities":["asyncTasks"],"version":1}}}"#
+    let unsorted = std.json.Value.parse(r#"{"z":{"b":1,"a":[{"d":1,"c":2}]},"jetbrains":{"zz":0,"air":{"x":1,"x":2,"capabilities":["x","asyncTasks"]},"aa":0}}"#)?
+    assert client_meta(unsorted).encode() == r#"{"jetbrains":{"aa":0,"air":{"capabilities":["x","asyncTasks"],"version":1,"x":2},"zz":0},"z":{"a":[{"c":2,"d":1}],"b":1}}"#
+}
+
+test "advertised JSON" {
+    assert advertised_json(r#"{"jetbrains":{"air":{"version":1,"capabilities":["sessionFailure","asyncTasks"]}}}"#)
+    assert !advertised_json(r#"{"steering":{"supported":true}}"#)
+    assert !advertised_json("")
+    assert !advertised_json(r#"{"jetbrains":{"air":{"capabilities":["asyncTasks"]}},"x":1e999}"#)
+}
+
+test "parse ignores other kinds" {
+    for s in [r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}"#, r#"{"sessionUpdate":"async_task_spawned"}"#, "not json"] {
+        assert parse(s).is_none()
+    }
+}
+
+priv fn clock(quiet: i64) -> Options {
+    Options { clock: .Some(1_000_000_000_000), grace: 10 * SECOND, quiet }
+}
+
+priv fn send(tr: std.sync.Mutex<Tracker>, json: str) -> bool needs { std.sys.Clock } fails { std.NotFound } {
+    let .Some(u) = parse(json) else { fail std.NotFound {} }
+    apply(tr, u)
+}
+
+test "background task then autonomous turn" {
+    provide { std.sys.Host } {
+        let tr = new(clock(DEFAULT_QUIET))
+        defer close(move tr)
+        assert !busy(tr)
+        let _ = send(tr, r#"{"sessionUpdate":"async_task_spawned","asyncTaskId":"b1","name":"Bash","taskType":"shell","description":"looprail-dev test affected","toolCallId":"tc1"}"#)?
+        assert busy(tr)
+        assert waiting(tr) == "1 background task: looprail-dev test affected"
+        let _ = send(tr, r#"{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed","summary":"ok"}"#)?
+        assert busy(tr)
+        assert waiting(tr) == "the agent to carry on after its background task"
+        assert send(tr, r#"{"sessionUpdate":"async_task_spawned","asyncTaskId":"autonomous-turn-1","name":"Claude is working","taskType":"turn"}"#)?
+        advance(tr, MINUTE)
+        assert busy(tr)
+        let _ = send(tr, r#"{"sessionUpdate":"async_task_state_update","asyncTaskId":"autonomous-turn-1","state":"completed"}"#)?
+        assert !busy(tr)
+        assert tasks(tr).len() == 2 && seen(tr)
+        assert std.json.encode(tasks(tr)[0]).contains(r#""type":"shell""#)
+        assert tasks(tr)[0].tool_call_id == "tc1" && tasks(tr)[0].summary == "ok"
+    }
+}
+
+priv fn spawn_task(tr: std.sync.Mutex<Tracker>, id: str, description: str) needs { std.sys.Clock } {
+    let _ = apply(tr, Update { kind: KIND_SPAWNED, id: id.clone(), description: description.clone() })
+}
+
+priv fn turn(tr: std.sync.Mutex<Tracker>, id: str) -> bool needs { std.sys.Clock } {
+    apply(tr, Update { kind: KIND_SPAWNED, id: id.clone(), r#type: TURN_TYPE })
+}
+
+priv fn finish(tr: std.sync.Mutex<Tracker>, id: str, state: str) needs { std.sys.Clock } {
+    let _ = apply(tr, Update { kind: KIND_STATE, id: id.clone(), state: state.clone() })
+}
+
+priv fn monitor(tr: std.sync.Mutex<Tracker>, id: str) needs { std.sys.Clock } {
+    let _ = apply(tr, Update { kind: KIND_SPAWNED, id: id.clone(), r#type: "monitor", name: "Monitor" })
+}
+
+test "grace runs out" {
+    provide { std.sys.Host } {
+        let tr = new(clock(DEFAULT_QUIET))
+        defer close(move tr)
+        monitor(tr, "m")
+        finish(tr, "m", "stopped")
+        assert busy(tr)
+        advance(tr, 11 * SECOND)
+        assert !busy(tr)
+    }
+}
+
+test "updates after the prompt extend the wait" {
+    provide { std.sys.Host } {
+        let tr = new(clock(20 * SECOND))
+        defer close(move tr)
+        spawn_task(tr, "b", "")
+        finish(tr, "b", "completed")
+        advance(tr, 5 * SECOND)
+        working(tr)
+        for _ in 0..4 {
+            advance(tr, 15 * SECOND)
+            working(tr)
+        }
+        assert busy(tr)
+        advance(tr, 21 * SECOND)
+        assert !busy(tr)
+        working(tr)
+        assert !busy(tr)
+    }
+}
+
+test "updates during the prompt extend nothing" {
+    provide { std.sys.Host } {
+        let tr = new(clock(MINUTE))
+        defer close(move tr)
+        prompt_started(tr)
+        assert prompting(tr)
+        spawn_task(tr, "b", "")
+        finish(tr, "b", "completed")
+        for _ in 0..3 {
+            advance(tr, 4 * SECOND)
+            working(tr)
+        }
+        prompt_ended(tr)
+        assert !busy(tr)
+    }
+}
+
+test "prompt started drops the awaited turn" {
+    provide { std.sys.Host } {
+        let tr = new(Options {})
+        defer close(move tr)
+        spawn_task(tr, "b", "")
+        finish(tr, "b", "failed")
+        prompt_started(tr)
+        assert !busy(tr)
+    }
+}
+
+test "wait returns when the turn ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tr = new(Options { grace: HOUR })
+        defer close(move tr)
+        spawn_task(tr, "b", "sleep 1")
+        let ok = scope {
+            let done = fork {
+                (try wait_timeout(tr, HOUR, std.time.seconds(10))).is_ok()
+            }
+            finish(tr, "b", "completed")
+            let _ = turn(tr, "turn")
+            finish(tr, "turn", "completed")
+            std.tasks.Task.join_ok(move done)
+        }
+        assert ok
+    }
+}
+
+test "wait fails when idle" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tr = new(Options {})
+        defer close(move tr)
+        spawn_task(tr, "b", "looprail-dev test affected")
+        monitor(tr, "c")
+        let result = scope {
+            let done = fork { try wait(tr, 30_000_000) }
+            std.tasks.Task.join_ok(move done)
+        }
+        assert result.is_err()
+        if result is .Err(e) {
+            assert e.error() == "waited 30ms with no update for 2 background tasks: looprail-dev test affected, Monitor"
+            assert e is .Idle(_)
+            if e is .Idle(idle) { assert idle.live.len() == 2 }
+        }
+    }
+}
+
+test "forget ends the wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tr = new(clock(DEFAULT_QUIET))
+        defer close(move tr)
+        spawn_task(tr, "b", "sleep 600")
+        monitor(tr, "m")
+        finish(tr, "m", "completed")
+        forget(tr, ["b", "m", "unknown"])
+        assert !busy(tr) && live(tr).is_empty()
+        let settled = scope {
+            let done = fork { (try wait(tr, SECOND)).is_ok() }
+            std.tasks.Task.join_ok(move done)
+        }
+        assert settled
+        let all_tasks = tasks(tr)
+        assert all_tasks.len() == 2 && all_tasks[0].state == "stopped" && all_tasks[1].state == "completed"
+    }
+}
+
+test "abandon drops the turns of the stop" {
+    provide { std.sys.Host } {
+        let tr = new(Options {})
+        defer close(move tr)
+        spawn_task(tr, "b", "sleep 600")
+        prompt_ended(tr)
+        abandon(tr, ["b"])
+        finish(tr, "b", "stopped")
+        assert !turn(tr, "turn-1")
+        let d = dropped(tr)
+        assert d.len() == 1 && d[0].id == "turn-1" && d[0].turn()
+        assert dropped(tr).is_empty()
+        prompt_started(tr)
+        let _ = turn(tr, "turn-2")
+        assert !busy(tr) && live(tr).is_empty()
+        assert dropped(tr).is_empty()
+        prompt_ended(tr)
+        let _ = turn(tr, "turn-3")
+        let running = live(tr)
+        assert running.len() == 1 && running[0].id == "turn-3"
+    }
+}
+
+priv fn deadline(tr: std.sync.Mutex<Tracker>, limit: i64, ms: i64) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+    let result = try wait_timeout(tr, limit, std.time.millis(ms))
+    if result is .Err(e) {
+        return e is .DeadlineExceeded && e.error() == "context deadline exceeded"
+    }
+    false
+}
+
+test "wait unlimited ends only with the context" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tr = new(Options {})
+        defer close(move tr)
+        spawn_task(tr, "b", "")
+        assert deadline(tr, 0, 50)
+    }
+}
+
+test "touch keeps a wait alive" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tr = new(Options { clock: .Some(1_000_000_000_000) })
+        defer close(move tr)
+        spawn_task(tr, "b", "")
+        advance(tr, 50 * MINUTE)
+        touch(tr)
+        advance(tr, 50 * MINUTE)
+        assert deadline(tr, HOUR, 20)
+        advance(tr, 11 * MINUTE)
+        assert (try wait(tr, HOUR)).is_err()
+    }
+}
+
+test "limits" {
+    let cases: Vec<(str, i64)> = [("30m", 30 * MINUTE), ("2h", 2 * HOUR), ("unlimited", 0), ("90s", 90 * SECOND),
+        ("1h0m1.5s", HOUR + SECOND + 500_000_000), ("1.25µs", 1250), ("9223372036854775807ns", 9223372036854775807)]
+    for c in cases {
+        let got = parse_limit(c.0)?
+        assert got == c.1
+        assert parse_limit(format_limit(got))? == got
+    }
+    for bad in ["", "soon", "-1h", "0s", " 30m", ".5h", "1.h", "9223372036854775808ns"] {
+        let result = try parse_limit(bad)
+        assert result.is_err()
+        if result is .Err(e) {
+            assert e.message == "\"$bad\" is not a duration such as 30m or 2h, or unlimited"
+        }
+    }
+    assert format_limit(30 * MINUTE) == "30m" && format_limit(HOUR) == "1h" && format_limit(0) == "unlimited"
+}
+
+test "no quiet window for announced turns or bookkeeping" {
+    provide { std.sys.Host } {
+        let tr = new(clock(MINUTE))
+        defer close(move tr)
+        finish(tr, "b", "completed")
+        advance(tr, 5 * SECOND)
+        touch(tr)
+        advance(tr, 6 * SECOND)
+        assert !busy(tr)
+        let _ = turn(tr, "autonomous-turn-1")
+        finish(tr, "autonomous-turn-1", "completed")
+        finish(tr, "c", "completed")
+        advance(tr, 5 * SECOND)
+        working(tr)
+        advance(tr, 6 * SECOND)
+        assert !busy(tr)
+    }
+}
+
+test "a label is the first line cut" {
+    let long = Task { id: "t1", description: "\n  \n${std.text.repeat("é", 100)}\nsecond" }
+    assert long.label() == "${std.text.repeat("é", 79)}…"
+}

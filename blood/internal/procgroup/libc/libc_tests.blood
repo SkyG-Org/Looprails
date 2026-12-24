@@ -1,0 +1,14 @@
+namespace looprail.procgroup.libc
+
+/// A test runs in a group of its own or in its parent's, and a process with
+/// no id fails with ESRCH.
+test "getpgid answers this process's group and fails for no process" {
+    provide { std.sys.Host, Libc } {
+        let me = std.sys.Process.pid().to_i64().to_i32()
+        let group = Libc.getpgid(me)?
+        assert group > 0
+        assert Libc.getpgid(0)? == group
+        let none = try Libc.getpgid(2147483647)
+        assert none is .Err(e) && e.code == std.os.ESRCH
+    }
+}

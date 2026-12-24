@@ -1,0 +1,526 @@
+namespace looprail.spec.schema
+
+// The ids of the rules a schema can break. The messages are those of
+// LRP-0031's "Rules and their messages".
+pub const RULE_TABLE: str = "schema-table"
+pub const RULE_DRAFT: str = "schema-draft"
+pub const RULE_UNKNOWN_KEYWORD: str = "schema-unknown-keyword"
+pub const RULE_BANNED_KEYWORD: str = "schema-banned-keyword"
+pub const RULE_TYPE: str = "schema-type"
+pub const RULE_NULL: str = "schema-null"
+pub const RULE_KEYWORD_VALUE: str = "schema-keyword-value"
+pub const RULE_KEYWORD_TYPE: str = "schema-keyword-type"
+pub const RULE_PATTERN: str = "schema-pattern"
+pub const RULE_BOUND_ORDER: str = "bound-order"
+pub const RULE_ENUM_VALUES: str = "enum-values"
+
+/// The one draft of JSON Schema looprail reads.
+pub const DRAFT: str = "https://json-schema.org/draft/2020-12/schema"
+
+/// One thing wrong with a schema.
+pub struct Problem {
+    /// The id of the rule it breaks.
+    pub rule: str
+    /// The keyword inside the schema, as items.properties.title.minLength,
+    /// and empty for the top of the schema.
+    pub path: str
+    pub message: str
+}
+
+/// The problem as Go's Problem.Error says it: the path, then the message.
+pub fn Problem.text(p: Problem) -> str {
+    if p.path == "" {
+        return p.message.clone()
+    }
+    "${p.path}: ${p.message}"
+}
+
+const TABLE_MSG: str = "must be a table holding a JSON Schema, such as { type = \"string\" }"
+
+const WHY_REF: str = "a schema is self-contained, and nothing is fetched or resolved"
+const WHY_DEFAULT: str = "an input's or a state entry's `default` stands beside `schema`, and nothing fills in a default inside a value"
+const WHY_DESC: str = "it stands beside `schema`"
+const WHY_CONTENT: str = "they would check nothing"
+
+/// The why of a keyword the LRP's table refuses, or "" for any other.
+fn banned(k: str) -> str {
+    if k == "$$ref" || k == "$$defs" || k == "definitions" || k == "$$id" || k == "$$anchor" || k == "$$dynamicRef" || k == "$$dynamicAnchor" || k == "$$vocabulary" {
+        WHY_REF
+    } else if k == "default" {
+        WHY_DEFAULT
+    } else if k == "format" || k == "contentEncoding" || k == "contentMediaType" || k == "contentSchema" {
+        WHY_CONTENT
+    } else {
+        ""
+    }
+}
+
+/// Keywords that hold a whole number of 0 or more.
+fn is_length(k: str) -> bool {
+    k == "minLength" || k == "maxLength" || k == "minItems" || k == "maxItems" || k == "minContains" || k == "maxContains" || k == "minProperties" || k == "maxProperties"
+}
+
+/// Keywords that hold any number.
+fn is_number_keyword(k: str) -> bool {
+    k == "minimum" || k == "maximum" || k == "exclusiveMinimum" || k == "exclusiveMaximum"
+}
+
+/// Keywords that hold true or false.
+fn is_flag(k: str) -> bool {
+    k == "uniqueItems" || k == "deprecated" || k == "readOnly" || k == "writeOnly"
+}
+
+/// Keywords that hold a string.
+fn is_str_keyword(k: str) -> bool {
+    k == "$$comment" || k == "title" || k == "description"
+}
+
+/// Keywords that hold one schema.
+fn is_subschema(k: str) -> bool {
+    k == "additionalProperties" || k == "propertyNames" || k == "items" || k == "contains" || k == "not" || k == "if" || k == "then" || k == "else" || k == "unevaluatedItems" || k == "unevaluatedProperties"
+}
+
+/// Keywords that hold a list of schemas.
+fn is_schema_list(k: str) -> bool {
+    k == "prefixItems" || k == "allOf" || k == "anyOf" || k == "oneOf"
+}
+
+/// Keywords that hold a table of schemas.
+fn is_schema_table(k: str) -> bool {
+    k == "properties" || k == "patternProperties" || k == "dependentSchemas"
+}
+
+/// The kind of value a keyword checks, by the type it needs, or Unknown for a
+/// keyword that checks any value.
+fn applies_to(k: str) -> Kind {
+    if k == "multipleOf" || k == "minimum" || k == "maximum" || k == "exclusiveMinimum" || k == "exclusiveMaximum" {
+        Kind.Number
+    } else if k == "minLength" || k == "maxLength" || k == "pattern" {
+        Kind.String
+    } else if k == "minItems" || k == "maxItems" || k == "uniqueItems" || k == "minContains" || k == "maxContains" || k == "items" || k == "prefixItems" || k == "contains" || k == "unevaluatedItems" {
+        Kind.Array
+    } else if k == "minProperties" || k == "maxProperties" || k == "required" || k == "dependentRequired" || k == "properties" || k == "patternProperties" || k == "additionalProperties" || k == "propertyNames" || k == "dependentSchemas" || k == "unevaluatedProperties" {
+        Kind.Object
+    } else {
+        Kind.Unknown
+    }
+}
+
+fn kind_article(k: Kind) -> str {
+    match k {
+        .String => "a string",
+        .Number => "a number",
+        .Array => "an array",
+        .Object => "an object",
+        _ => "",
+    }
+}
+
+/// The upper bound paired with a lower bound, or "" for a keyword that is no
+/// lower bound.
+fn upper_of(k: str) -> str {
+    if k == "minimum" {
+        "maximum"
+    } else if k == "minLength" {
+        "maxLength"
+    } else if k == "minItems" {
+        "maxItems"
+    } else if k == "minContains" {
+        "maxContains"
+    } else if k == "minProperties" {
+        "maxProperties"
+    } else {
+        ""
+    }
+}
+
+const WANT_LENGTH: str = "a whole number of 0 or more"
+const WANT_TYPE: str = "a type name or a list of different type names"
+
+struct Walker {
+    problems: Vec<Problem>
+}
+
+fn add(mut w: Walker, rule: str, path: str, message: str) {
+    w.problems.push(Problem { rule: rule.clone(), path: path.clone(), message: message.clone() })
+}
+
+fn join(path: str, key: str) -> str {
+    if path == "" {
+        return key.clone()
+    }
+    "${path}.${key}"
+}
+
+/// Walks a value that must hold a schema. The top must be a table; a boolean
+/// may stand anywhere below.
+fn walk_schema(mut w: Walker, v: Value, path: str, top: bool) {
+    match v {
+        .Object(t) => walk_table(mut w, t, path, top),
+        .Bool(_) => {
+            if top {
+                add(mut w, RULE_TABLE, path, TABLE_MSG)
+            }
+        }
+        _ => add(mut w, RULE_TABLE, path, TABLE_MSG),
+    }
+}
+
+/// Walks the keywords of a schema, in the order of their names.
+fn walk_table(mut w: Walker, t: Map<str, Value>, path: str, top: bool) {
+    let types: Option<Vec<str>> = if t.get_view("type") is .Some(tv) { valid_types(tv) } else { .None }
+    for k in sorted_keys(t) {
+        let .Some(v) = t.get_view(k) else { continue }
+        let kp = join(path, k)
+        let why = banned(k)
+        if why != "" {
+            add(mut w, RULE_BANNED_KEYWORD, kp, "${quote(k)} is not allowed in a looprail schema; $why")
+            continue
+        }
+        if k == "description" && top {
+            add(mut w, RULE_BANNED_KEYWORD, kp, "${quote(k)} is not allowed in a looprail schema; $WHY_DESC")
+            continue
+        }
+        if !known(k) {
+            add(mut w, RULE_UNKNOWN_KEYWORD, kp, "${quote(k)} is not a JSON Schema keyword")
+            continue
+        }
+        let need = applies_to(k)
+        if types is .Some(names) {
+            if need != Kind.Unknown && names.len() > 0 && !kinds_of(names).contains(need) {
+                add(mut w, RULE_KEYWORD_TYPE, kp, "$k applies to ${kind_article(need)}, and this schema's type is ${std.text.join(names, " or ")}")
+            }
+        }
+        walk_keyword(mut w, t, k, v, kp)
+    }
+}
+
+fn known(k: str) -> bool {
+    if k == "$$schema" || k == "type" || k == "enum" || k == "const" || k == "multipleOf" || k == "pattern" || k == "required" || k == "dependentRequired" || k == "examples" {
+        return true
+    }
+    is_length(k) || is_number_keyword(k) || is_flag(k) || is_str_keyword(k) || is_subschema(k) || is_schema_list(k) || is_schema_table(k)
+}
+
+/// Checks the value of one keyword, and walks the schemas it holds.
+fn walk_keyword(mut w: Walker, t: Map<str, Value>, k: str, v: Value, kp: str) {
+    if k == "$$schema" {
+        if v is .Str(s) {
+            if s != DRAFT {
+                add(mut w, RULE_DRAFT, kp, "${quote(s)} is not a draft looprail reads; leave $$schema out, or set it to ${quote(DRAFT)}")
+            }
+        } else {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be a string")
+        }
+    } else if k == "type" {
+        type_keyword(mut w, v, kp)
+    } else if k == "enum" {
+        if v is .List(items) {
+            if items.is_empty() {
+                add(mut w, RULE_ENUM_VALUES, kp, "an enum needs at least one value")
+            } else if has_null(v) {
+                add(mut w, RULE_NULL, kp, NULL_MSG)
+            }
+        } else {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "enum must be a list")
+        }
+    } else if k == "const" {
+        if has_null(v) {
+            add(mut w, RULE_NULL, kp, NULL_MSG)
+        }
+    } else if k == "multipleOf" {
+        let ok = if number(v) is .Some(n) { n > 0.0 } else { false }
+        if !ok {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "multipleOf must be a number above 0")
+        }
+    } else if k == "pattern" {
+        check_pattern(mut w, v, kp)
+    } else if k == "required" {
+        if !string_set(v) {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "required must be a list of different strings")
+        }
+    } else if k == "dependentRequired" {
+        let ok = false
+        if v is .Object(m) {
+            ok = true
+            for name in m.keys_view() {
+                ok = ok && (if m.get_view(name) is .Some(e) { string_set(e) } else { false })
+            }
+        }
+        if !ok {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "dependentRequired must be a table of lists of different strings")
+        }
+    } else if k == "examples" {
+        if !(v is .List(_)) {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "examples must be a list")
+        }
+    } else if is_length(k) {
+        if !length_ok(v) {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be $WANT_LENGTH")
+            return
+        }
+        bound_order(mut w, t, k, v, kp)
+    } else if is_number_keyword(k) {
+        if number(v).is_none() {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be a number")
+            return
+        }
+        bound_order(mut w, t, k, v, kp)
+    } else if is_flag(k) {
+        if !(v is .Bool(_)) {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be true or false")
+        }
+    } else if is_str_keyword(k) {
+        if !(v is .Str(_)) {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be a string")
+        }
+    } else if is_subschema(k) {
+        walk_schema(mut w, v, kp, false)
+    } else if is_schema_list(k) {
+        let .List(items) = v else {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be a list of at least one schema")
+            return
+        }
+        if items.is_empty() {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be a list of at least one schema")
+            return
+        }
+        for i in 0..items.len() {
+            walk_schema(mut w, items[i], "${kp}[${i}]", false)
+        }
+    } else if is_schema_table(k) {
+        let .Object(m) = v else {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "$k must be a table of schemas")
+            return
+        }
+        for name in sorted_keys(m) {
+            let np = join(kp, name)
+            if k == "patternProperties" {
+                check_pattern(mut w, .Str(name.clone()), np)
+            }
+            if m.get_view(name) is .Some(e) {
+                walk_schema(mut w, e, np, false)
+            }
+        }
+    }
+}
+
+const NULL_MSG: str = "a value is never null; leave the property out of required instead"
+
+/// Checks a `type`: a type name, or a list of different ones.
+fn type_keyword(mut w: Walker, v: Value, kp: str) {
+    let names: Vec<Value> = if v is .List(items) { items.clone() } else { [v.clone()] }
+    if names.is_empty() {
+        add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
+        return
+    }
+    let seen: Vec<str> = []
+    for n in names {
+        let .Str(name) = n else {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
+            return
+        }
+        if seen.contains(name) {
+            add(mut w, RULE_KEYWORD_VALUE, kp, "type must be $WANT_TYPE")
+            return
+        }
+        seen.push(name.clone())
+    }
+    for name in seen {
+        if name == "null" {
+            add(mut w, RULE_NULL, kp, NULL_MSG)
+        } else if type_kind(name) == Kind.Unknown {
+            add(mut w, RULE_TYPE, kp, "${quote(name)} is not a JSON Schema type; use ${type_hint(name)}")
+        }
+    }
+}
+
+fn type_hint(name: str) -> str {
+    if name == "int" {
+        "integer"
+    } else if name == "float" {
+        "number"
+    } else if name == "bool" {
+        "boolean"
+    } else if name == "list" {
+        "array"
+    } else if name == "enum" {
+        "enum = [...] in place of type"
+    } else {
+        "one of string, integer, number, boolean, array or object"
+    }
+}
+
+/// Reads a `type` that is a list of known type names, so that the keywords it
+/// excludes can be named. A bad `type` has its own problem.
+fn valid_types(v: Value) -> Option<Vec<str>> {
+    let ok = match v {
+        .Str(_) => true,
+        .List(items) => {
+            let all = true
+            for e in items {
+                all = all && e is .Str(_)
+            }
+            all
+        }
+        _ => false,
+    }
+    if !ok {
+        return .None
+    }
+    let names = type_names(v)
+    for n in names {
+        if type_kind(n) == Kind.Unknown {
+            return .None
+        }
+    }
+    .Some(names)
+}
+
+/// Checks that a string is a regular expression Blood's regex reads.
+fn check_pattern(mut w: Walker, v: Value, kp: str) {
+    let .Str(re) = v else {
+        add(mut w, RULE_KEYWORD_VALUE, kp, "pattern must be a string")
+        return
+    }
+    let compiled = try regex.Matcher.compile(re, pattern_options())
+    if compiled is .Err(e) {
+        add(mut w, RULE_PATTERN, kp, "${quote(re)} is not a regular expression looprail reads: ${why(e, re)}")
+    }
+}
+
+/// How a pattern is compiled: the budget of a pattern read at run time.
+fn pattern_options() -> regex.CompileOptions {
+    regex.CompileOptions { budget: regex.BudgetMode.Runtime }
+}
+
+/// What a refusal says, with the part of the pattern it names, as Go's says
+/// its code and expression.
+fn why(e: regex.Refused, re: str) -> str {
+    if e.from < e.to && e.to <= re.len() && re.is_char_boundary(e.from) && re.is_char_boundary(e.to) {
+        return "${e.why}: `${re[e.from..e.to].clone()}`"
+    }
+    e.why.clone()
+}
+
+/// Reports k, when it is the lower bound of a pair whose upper bound is set
+/// and is not below it.
+fn bound_order(mut w: Walker, t: Map<str, Value>, k: str, v: Value, kp: str) {
+    let upper_key = upper_of(k)
+    if upper_key == "" {
+        return
+    }
+    let .Some(upper) = t.get_view(upper_key) else { return }
+    if !valid_bound(upper_key, upper) {
+        return
+    }
+    if compare(v, upper) > 0 {
+        add(mut w, RULE_BOUND_ORDER, kp, "$k ${format(v)} exceeds $upper_key ${format(upper)}")
+    }
+}
+
+fn valid_bound(k: str, v: Value) -> bool {
+    if is_length(k) {
+        return length_ok(v)
+    }
+    number(v).is_some()
+}
+
+fn compare(a: Value, b: Value) -> i64 {
+    if a is .Int(ai) {
+        if b is .Int(bi) {
+            return cmp_int(ai, bi)
+        }
+    }
+    let af = float_of(a)
+    let bf = float_of(b)
+    if af < bf {
+        -1
+    } else if af > bf {
+        1
+    } else {
+        0
+    }
+}
+
+fn cmp_int(a: i64, b: i64) -> i64 {
+    if a < b {
+        -1
+    } else if a > b {
+        1
+    } else {
+        0
+    }
+}
+
+fn format(v: Value) -> str {
+    if v is .Int(i) {
+        return "$i"
+    }
+    format_g(float_of(v))
+}
+
+/// A number's value as a float, NaN and the infinities too, and 0 for any
+/// other value: the float Go's number gives, whether or not it is ok.
+fn float_of(v: Value) -> f64 {
+    match v {
+        .Int(n) => n.to_f64(),
+        .Float(f) => f,
+        _ => 0.0,
+    }
+}
+
+/// A number's value as a float. None for any other value, and for a float
+/// that is NaN or infinite.
+fn number(v: Value) -> Option<f64> {
+    match v {
+        .Int(n) => .Some(n.to_f64()),
+        .Float(f) => if std.f64.is_finite(f) { .Some(f) } else { .None },
+        _ => .None,
+    }
+}
+
+/// Reports a whole number of 0 or more: 2.0 is whole, as 2020-12 says.
+fn length_ok(v: Value) -> bool {
+    let .Some(n) = number(v) else { return false }
+    n >= 0.0 && n == std.f64.trunc(n)
+}
+
+/// Reports a list of different strings.
+fn string_set(v: Value) -> bool {
+    let .List(items) = v else { return false }
+    let seen: Vec<str> = []
+    for e in items {
+        let .Str(s) = e else { return false }
+        if seen.contains(s) {
+            return false
+        }
+        seen.push(s.clone())
+    }
+    true
+}
+
+fn has_null(v: Value) -> bool {
+    match v {
+        .Null => true,
+        .List(items) => {
+            for e in items {
+                if has_null(e) {
+                    return true
+                }
+            }
+            false
+        }
+        .Object(fields) => {
+            for k in fields.keys_view() {
+                if fields.get_view(k) is .Some(e) {
+                    if has_null(e) {
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}

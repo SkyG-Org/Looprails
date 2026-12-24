@@ -1,0 +1,385 @@
+/// Package packfs packs the files under folders into one gzip stream, which
+/// go generate writes and a binary carries in place of the files: text files
+/// compress far better together than one by one. over serves a pack back
+/// beside the files a package carries as they are, decoding it on first use,
+/// so a command that reads none of it never pays for it. fresh holds a pack
+/// to its files. It takes no test mode and looks for no test binary, as
+/// Blood can tell none: it always checks, only tests call it, and the code
+/// that loads a pack never does.
+///
+/// Blood packs with its own level-9 gzip, which gives the same bytes for the
+/// same files on every run, but not Go's bytes. What a pack holds is its
+/// records once decompressed, so only those are compared between Go and
+/// Blood. It imports nothing of looprail.
+namespace looprail.packfs
+
+/// What a person runs when a pack is missing or older than its files.
+pub const NOT_PACKED: str = "the packed files are not built: run \"go generate ./...\" in looprail/ (or looprail-dev gen)"
+
+/// Why a pack could not be made, read or held to its files, as Go's error
+/// says it.
+pub struct Failed { pub text: str }
+
+/// Whether name is a path of a file in a pack, as fs.ValidPath has it.
+priv fn valid(name: str) -> bool {
+    if name == "." { return true }
+    for part in name.split("/") {
+        if part == "" || part == "." || part == ".." { return false }
+    }
+    !name.is_empty()
+}
+
+/// Appends data to out as one record: its length as a uvarint, then data.
+priv fn record(mut out: std.bytes.Bytes, data: [u8]) {
+    let n = data.len()
+    while n >= 128 {
+        out.push_byte((n % 128 + 128).to_u8())
+        n = n >> 7
+    }
+    out.push_byte(n.to_u8())
+    out.push_bytes(data)
+}
+
+/// Go's binary.ReadUvarint over the decoded bytes raw from at. Past their
+/// end, the reader meets why, the stream's failure, or its clean end when
+/// why is "": .None before a first byte, and "unexpected EOF" inside one.
+priv fn uvarint(raw: [u8], mut at: u64, why: str) -> Option<u64> fails { Failed } {
+    let n: u64 = 0
+    for i in 0..10 {
+        if at == raw.len() {
+            if why != "" { fail Failed { text: why.clone() } }
+            if i == 0 { return .None }
+            fail Failed { text: "unexpected EOF" }
+        }
+        let b = raw[at]
+        at += 1
+        if b < 128 {
+            if i == 9 && b > 1 { break }
+            return .Some(n | b.to_u64() << (7 * i))
+        }
+        n |= (b % 128).to_u64() << (7 * i)
+    }
+    fail Failed { text: "binary: varint overflows a 64-bit integer" }
+}
+
+/// One record of Pack: a length and that many bytes, or .None at the clean
+/// end of the stream. A record cut short is "unexpected EOF", whatever cut it,
+/// as io.ReadFull has it.
+priv fn record_at(raw: [u8], mut at: u64, why: str) -> Option<Vec<u8>> fails { Failed } {
+    let .Some(n) = uvarint(raw, mut at, why)? else { return .None }
+    if n > raw.len() - at { fail Failed { text: "unexpected EOF" } }
+    let b: Vec<u8> = []
+    b.push_bytes(raw[at..at + n])
+    at += n
+    .Some(b)
+}
+
+/// The text Go's gzip reader fails with where Blood's decoder fails with e.
+priv fn gzip_text(e: std.compress.gzip.Error, data: [u8]) -> str {
+    match e {
+        .BadMagic => "gzip: invalid header",
+        .ChecksumMismatch => "gzip: invalid checksum",
+        .Corrupt => "flate: corrupt input before offset ${corrupt_offset(data)}",
+        .Truncated => "unexpected EOF",
+        .OutputTooLarge => "unexpected EOF",
+    }
+}
+
+/// The length of data's gzip header, read as Go's gzip reader reads it, or
+/// the text it fails with.
+priv fn header(data: [u8]) -> u64 fails { Failed } {
+    if data.len() == 0 { fail Failed { text: "EOF" } }
+    if data.len() < 10 { fail Failed { text: "unexpected EOF" } }
+    if data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 { fail Failed { text: "gzip: invalid header" } }
+    let flags = data[3]
+    let at: u64 = 10
+    if flags & 4 != 0 {
+        if data.len() - at < 2 { fail Failed { text: "unexpected EOF" } }
+        let n = data[at].to_u64() | data[at + 1].to_u64() << 8
+        at += 2
+        if n > data.len() - at { fail Failed { text: "unexpected EOF" } }
+        at += n
+    }
+    for bit in [8u8, 16u8] {
+        if flags & bit != 0 {
+            let i: u64 = 0
+            loop {
+                if i >= 512 { fail Failed { text: "gzip: invalid header" } }
+                if at == data.len() { fail Failed { text: "unexpected EOF" } }
+                at += 1
+                i += 1
+                if data[at - 1] == 0 { break }
+            }
+        }
+    }
+    if flags & 2 != 0 {
+        if data.len() - at < 2 { fail Failed { text: "unexpected EOF" } }
+        let crc = std.hash.crc32(data[0..at]).to_u64() % 65536
+        if crc != (data[at].to_u64() | data[at + 1].to_u64() << 8) { fail Failed { text: "gzip: invalid header" } }
+        at += 2
+    }
+    at
+}
+
+/// What data decodes to before it fails, and why it failed, or "" when it
+/// ends cleanly. Go reads the header, so Blood's decoder reads the body
+/// after a plain header of 10 bytes: it would refuse the flags Go ignores. A
+/// stream that fails is decoded again step by step, so the records before
+/// the failure read as Go's reader reads them.
+priv fn inflate(data: [u8], mut raw: Vec<u8>) -> str fails { Failed } {
+    let at = header(data)?
+    if at == 10 && data[3] == 0 { return inflate_plain(data, mut raw) }
+    let plain: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+    plain.push_bytes(data[at..])
+    inflate_plain(plain, mut raw)
+}
+
+priv fn inflate_plain(data: [u8], mut raw: Vec<u8>) -> str {
+    let whole = try std.compress.gzip.decompress(data, std.u64.MAX)
+    if whole is .Ok(all) {
+        raw.push_bytes(all.view_of())
+        return padding(data, raw)
+    }
+    let d = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let pushed = try d.push_bounded(data, 0, mut raw)
+    let e = if pushed is .Err(e) { e } else {
+        let finished = try d.finish(mut raw)
+        // Only a clean stream decodes whole, so the decoder fails too.
+        let .Err(e) = finished else { return "unexpected EOF" }
+        e
+    }
+    if e is .BadMagic { return after(data, d.members()) }
+    gzip_text(e, data)
+}
+
+/// The little-endian u32 of data at at.
+priv fn le32(data: [u8], at: u64) -> u64 {
+    data[at].to_u64() | data[at + 1].to_u64() << 8 | data[at + 2].to_u64() << 16 | data[at + 3].to_u64() << 24
+}
+
+/// Blood's decoder takes zero bytes after the last member, as gzip(1) does.
+/// Go reads them as the header of one more member, and fails. A stream of
+/// one member ends in the checksum and the size of raw, so only another
+/// stream is searched for where its members end.
+priv fn padding(data: [u8], raw: [u8]) -> str {
+    let n = data.len()
+    if n >= 18 && le32(data, n - 4) == raw.len() % 0x100000000 && le32(data, n - 8) == std.hash.crc32(raw).to_u64() {
+        return ""
+    }
+    after(data, members(data))
+}
+
+/// Whether d decodes data to its clean end, into out.
+priv fn decoded(mut d: std.compress.gzip.Decoder, data: [u8], mut out: Vec<u8>) -> bool {
+    if (try d.push_bounded(data, 0, mut out)).is_err() { return false }
+    (try d.finish(mut out)).is_ok()
+}
+
+/// The members a decoder finds whole in data.
+priv fn members(data: [u8]) -> u64 {
+    let d = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let out: Vec<u8> = []
+    let _ = decoded(mut d, data, mut out)
+    d.members()
+}
+
+/// What Go's reader fails with after the first count members of data, where
+/// it reads the header of the next one: "" when data ends there.
+priv fn after(data: [u8], count: u64) -> str {
+    let lo: u64 = 10
+    let hi = data.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if members(data[0..mid]) >= count { hi = mid } else { lo = mid + 1 }
+    }
+    if lo == data.len() { return "" }
+    let next = try header(data[lo..])
+    match next {
+        .Err(e) => e.text,
+        .Ok(_) => "gzip: invalid header",
+    }
+}
+
+/// The files of a pack, by path, read record by record as Go reads them: a
+/// failure of the stream shows where the records meet it.
+priv fn unpack(data: [u8]) -> Map<str, Vec<u8>> fails { Failed } {
+    let raw: Vec<u8> = []
+    let why = inflate(data, mut raw)?
+    let files: Map<str, Vec<u8>> = Map.new()
+    let at: u64 = 0
+    loop {
+        let .Some(key) = record_at(raw, mut at, why)? else { return files }
+        let value = try { record_at(raw, mut at, why)? } catch {
+            Failed { .. } => fail Failed { text: "packfs: ${std.text.from_utf8_lossy(key)}: unexpected EOF" },
+        }
+        let .Some(b) = value else { fail Failed { text: "packfs: ${std.text.from_utf8_lossy(key)}: unexpected EOF" } }
+        let .Ok(name) = try std.text.from_utf8_slice(key) else {
+            fail Failed { text: "packfs: ${quote_bytes(key)} is no path of a file" }
+        }
+        if !valid(name) { fail Failed { text: "packfs: ${quote(name)} is no path of a file" } }
+        files.insert(name, b)
+    }
+    files
+}
+
+/// Go's offset of a corrupt deflate stream: the bytes it read after the
+/// header of 10 bytes, up to the first that cannot go on. A shorter prefix
+/// reads as cut short, so the first prefix that reads as corrupt ends there.
+priv fn corrupt_offset(data: [u8]) -> u64 {
+    let lo: u64 = 10
+    let hi = data.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let result = try std.compress.gzip.decompress(data[0..mid], std.u64.MAX)
+        if result is .Err(.Corrupt) { hi = mid } else { lo = mid + 1 }
+    }
+    lo - 10
+}
+
+/// data as Go's %q writes a []byte: each byte that starts no character of
+/// UTF-8 as \xHH, the characters as quote writes them.
+priv fn quote_bytes(data: [u8]) -> str {
+    let out = "\""
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < data.len() {
+        let step = try std.bytes.utf8_step(data, at)
+        if step is .Ok(n) {
+            at += n
+        } else {
+            let q = quote(std.text.from_utf8_slice(data[from..at]) ?? "")
+            out.push(q[1..q.len() - 1])
+            out.push("\\x")
+            std.text.push_hex_u64(mut out, data[at].to_u64(), 2)
+            at += 1
+            from = at
+        }
+    }
+    let q = quote(std.text.from_utf8_slice(data[from..at]) ?? "")
+    out.push(q[1..q.len() - 1])
+    out.push("\"")
+    out
+}
+
+/// The files under each root of dir, each by its path from dir, as one gzip
+/// stream: a name and its bytes for each file, in the order fs.WalkDir
+/// walks them. The same files always give the same bytes. keep picks the
+/// files it packs: { _ => true } packs them all. dir is a folder on disk, or
+/// of std.sys.MemFs.
+pub fn pack(dir: str, roots: [str], keep: str -> bool) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    let out = std.bytes.Bytes.new()
+    for root in roots {
+        if !valid(root) { fail Failed { text: "stat $root: invalid argument" } }
+        // fs.WalkDir follows a root that is a link, and no link under it.
+        let st = try { std.sys.Fs.stat(std.path.join(dir, root))? } catch {
+            std.sys.IoError { kind, .. } => fail Failed { text: "stat $root: ${reason(kind)}" },
+        }
+        walk(dir, root, st.kind is .Dir, mut out, keep)?
+    }
+    std.compress.gzip.compress_level(out.view_of(), 9)
+}
+
+/// Why kind failed, as Go's error for its errno says it: the C library's
+/// text, in lower case at its start.
+priv fn reason(kind: std.sys.IoKind) -> str {
+    let text = kind.message()
+    if text.is_empty() || !std.text.is_ascii_upper(text.byte(0)) { return text }
+    let out: str = ""
+    std.text.push_scalar(mut out, text.byte(0).to_u32() + 32)
+    out.push(text[1..])
+    out
+}
+
+priv fn walk(dir: str, name: str, is_dir: bool, mut out: std.bytes.Bytes, keep: str -> bool) needs { std.sys.Fs } fails { Failed } {
+    let path = std.path.join(dir, name)
+    if is_dir {
+        let entries = try { std.sys.Fs.list(path)? } catch {
+            std.sys.IoError { kind, .. } => fail Failed { text: "open $name: ${reason(kind)}" },
+        }
+        entries.sort_by { a, b => a.name.cmp(b.name) }
+        for entry in entries {
+            let next = if name == "." { entry.name.clone() } else { "$name/${entry.name}" }
+            walk(dir, next, entry.kind is .Dir, mut out, keep)?
+        }
+    } else if keep(name) {
+        // os.ReadFile fails to open, or to read a folder.
+        let b = try { std.sys.Fs.read(path)? } catch {
+            std.sys.IoError { kind, .. } => {
+                let op = if kind is .IsDir { "read" } else { "open" }
+                fail Failed { text: "$op $name: ${reason(kind)}" }
+            },
+        }
+        record(mut out, name)
+        record(mut out, b)
+    }
+}
+
+/// The folder of the go.mod that holds dir.
+pub fn module_root(dir: str) -> str needs { std.sys.Fs, std.sys.FsSys } fails { Failed } {
+    let here = if std.path.is_abs(dir) { dir.clone() } else {
+        let cwd = try { std.sys.cwd()? } catch {
+            std.sys.IoError { kind, .. } => fail Failed { text: "getwd: ${reason(kind)}" },
+        }
+        std.path.join(cwd, dir)
+    }
+    let start = std.path.normalize(here)
+    let d = start.clone()
+    loop {
+        if (try std.sys.Fs.stat(std.path.join(d, "go.mod"))).is_ok() { return d }
+        let .Ok(parent) = try std.path.parent(d) else { break }
+        d = parent
+    }
+    fail Failed { text: "no go.mod holds $start" }
+}
+
+/// The root of the Go module beside this workspace, looprail/, found from
+/// the folder the test runs in: Blood cannot tell the path a source was
+/// compiled at, as Go's runtime.Caller does. It is not found outside a
+/// checkout.
+pub fn checkout() -> Option<str> needs { std.sys.Fs, std.sys.FsSys } {
+    let .Ok(here) = try std.sys.cwd() else { return .None }
+    let d = here.clone()
+    loop {
+        if std.sys.Fs.exists(std.path.join(d, "blood/workspace.blood")) ?? false {
+            return (try module_root(std.path.join(d, "looprail"))).ok()
+        }
+        let .Ok(parent) = try std.path.parent(d) else { break }
+        d = parent
+    }
+    (try module_root(here)).ok()
+}
+
+/// Says why packed, the pack of the package in the folder pkg, does not hold
+/// the files under roots as they are now. pkg is from the root of the Go
+/// module, and the roots from pkg; keep picks the files, as for pack. Only
+/// tests call it, and it always checks, finding the module with checkout.
+///
+/// The roots are the files a person writes. The rest of the pack, the
+/// scripts tsc compiles, are held to their sources elsewhere: a go generate
+/// that runs beside the test rewrites them in place, so reading them here
+/// could find one half written.
+pub fn fresh(pkg: str, packed: [u8], roots: [str], keep: str -> bool) needs { std.sys.Fs, std.sys.FsSys } fails { Failed } {
+    let .Some(root) = checkout() else { return }
+    try {
+        let now = pack(std.path.join(root, pkg), roots, keep)?
+        let want = unpack(now)?
+        let got = unpack(packed)?
+        let count: u64 = 0
+        for name in got.keys_view() {
+            for r in roots {
+                if name == r || name.starts_with("$r/") {
+                    if got.lookup(name) != want.lookup(name) { fail changed(pkg) }
+                    count += 1
+                    break
+                }
+            }
+        }
+        if count != want.len() { fail changed(pkg) }
+    } catch {
+        Failed { text } => fail Failed { text: "$NOT_PACKED: $text" },
+    }
+}
+
+priv fn changed(pkg: str) -> Failed {
+    Failed { text: "the files of $pkg changed since the last build" }
+}

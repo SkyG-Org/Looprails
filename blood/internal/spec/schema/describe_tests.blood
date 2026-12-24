@@ -1,0 +1,54 @@
+namespace looprail.spec.schema
+
+priv struct DescribeCase {
+    name: str
+    schema: str
+    want: str
+}
+
+test "type name" {
+    let cases: Vec<DescribeCase> = [
+        DescribeCase { name: "string", schema: r#"{"type": "string"}"#, want: "a string" },
+        DescribeCase { name: "integer", schema: r#"{"type": "integer"}"#, want: "a whole number" },
+        DescribeCase { name: "number", schema: r#"{"type": "number"}"#, want: "a number" },
+        DescribeCase { name: "boolean", schema: r#"{"type": "boolean"}"#, want: "true or false" },
+        DescribeCase { name: "array", schema: r#"{"type": "array"}"#, want: "an array" },
+        DescribeCase { name: "object", schema: r#"{"type": "object"}"#, want: "an object" },
+        DescribeCase { name: "a list", schema: r#"{"type": ["string", "array"]}"#, want: "a string or an array" },
+        DescribeCase { name: "three", schema: r#"{"type": ["string", "integer", "boolean"]}"#, want: "a string or a whole number or true or false" },
+        DescribeCase { name: "an enum", schema: r#"{"enum": ["a"]}"#, want: "a value" },
+        DescribeCase { name: "no type", schema: "{}", want: "a value" },
+    ]
+    for c in cases {
+        assert same(c.name, parsed(c.schema).type_name(), c.want)
+    }
+    assert same("types", type_name_of(["integer", "number"]), "a whole number or a number")
+}
+
+test "describe" {
+    let cases: Vec<DescribeCase> = [
+        DescribeCase { name: "string", schema: r#"{"type": "string"}"#, want: "string" },
+        DescribeCase { name: "integer", schema: r#"{"type": "integer"}"#, want: "integer" },
+        DescribeCase { name: "number", schema: r#"{"type": "number"}"#, want: "number" },
+        DescribeCase { name: "boolean", schema: r#"{"type": "boolean"}"#, want: "boolean" },
+        DescribeCase { name: "array", schema: r#"{"type": "array"}"#, want: "array" },
+        DescribeCase { name: "object", schema: r#"{"type": "object"}"#, want: "object" },
+        DescribeCase { name: "integer with a minimum", schema: r#"{"type": "integer", "minimum": 1}"#, want: "integer, minimum 1" },
+        DescribeCase { name: "number with bounds", schema: r#"{"type": "number", "exclusiveMinimum": 0, "maximum": 1.5, "multipleOf": 0.5}"#, want: "number, above 0, maximum 1.5, multiple of 0.5" },
+        DescribeCase { name: "a whole float bound", schema: r#"{"type": "integer", "minimum": 1.0}"#, want: "integer, minimum 1" },
+        DescribeCase { name: "string with lengths", schema: r#"{"type": "string", "minLength": 1, "maxLength": 8}"#, want: "string, minLength 1, maxLength 8" },
+        DescribeCase { name: "string with a pattern", schema: r#"{"type": "string", "pattern": "^[a-z]+$"}"#, want: "string, pattern ^[a-z]+$" },
+        DescribeCase { name: "array of strings", schema: r#"{"type": "array", "items": {"type": "string"}, "maxItems": 3, "uniqueItems": true}"#, want: "array of string, maxItems 3, unique items" },
+        DescribeCase { name: "object with required", schema: r#"{"type": "object", "required": ["title", "line"]}"#, want: "object, required title, line" },
+        DescribeCase { name: "a list of types", schema: r#"{"type": ["string", "integer"]}"#, want: "string or integer" },
+        DescribeCase { name: "enum of strings", schema: r#"{"type": "string", "enum": ["fast", "full"]}"#, want: "one of fast, full" },
+        DescribeCase { name: "enum of numbers", schema: r#"{"enum": [1, 2.5]}"#, want: "one of 1, 2.5" },
+        DescribeCase { name: "const string", schema: r#"{"const": "fast"}"#, want: "exactly fast" },
+        DescribeCase { name: "const number", schema: r#"{"type": "integer", "const": 3}"#, want: "exactly 3" },
+        DescribeCase { name: "no type", schema: "{}", want: "any value" },
+        DescribeCase { name: "no type with a bound", schema: r#"{"minLength": 2}"#, want: "any value, minLength 2" },
+    ]
+    for c in cases {
+        assert same(c.name, parsed(c.schema).describe(), c.want)
+    }
+}

@@ -1,0 +1,308 @@
+/// Reads the JSON Schema of a declaration (LRP-0031): it parses a schema
+/// table, applies the load rules of the LRP to it, and answers what the
+/// loader's reference checks and the front ends ask of a schema: of an input,
+/// an output or a state entry. The guide's Types section,
+/// https://looprails.io/guide/#format-types, says what an author writes.
+///
+/// It imports nothing of internal/spec, which imports it. It registers no
+/// rule: the rules of internal/spec/rules.go name the ids this package
+/// reports, and take their messages from here.
+///
+/// A pattern, in `pattern` and in the names of `patternProperties`, is read by
+/// Blood's regex, not Go's RE2: what it accepts, what it matches and what its
+/// refusal says are Blood's ("Where Blood differs from Go" in
+/// docs/contributing/blood-porting.md).
+namespace looprail.spec.schema
+
+/// A value as TOML or JSON decoding gives it, which Go holds in an `any`.
+/// Number is a JSON number as written, Go's json.Number, which Parse does not
+/// read as a number: Numbers and Check turn it into an Int or a Float.
+pub enum Value {
+    Null,
+    Bool { value: bool },
+    Int { value: i64 },
+    Float { value: f64 },
+    Number { text: str },
+    Str { value: str },
+    List { items: Vec<Value> },
+    Object { fields: Map<str, Value> },
+}
+
+/// A Go uint or uint64: a whole number when it fits an i64, else a float.
+pub fn Value.from_u64(u: u64) -> Value {
+    if u <= 9223372036854775807u64 { .Int(u.to_i64()) } else { .Float(u.to_f64()) }
+}
+
+/// A Go float32, which Check reads as the float64 it holds.
+pub fn Value.from_f32(f: f32) -> Value {
+    .Float(f.to_f64())
+}
+
+/// An object of no fields.
+pub fn Value.object() -> Value {
+    .Object(Map.new<str, Value>())
+}
+
+/// The names of an object's fields, sorted, as Go's slices.Sorted(maps.Keys(m)).
+pub fn sorted_keys(m: Map<str, Value>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for k in m.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    keys
+}
+
+/// A JSON Schema as written: a table, or a boolean where a keyword holds a
+/// schema. The table is kept as the file gave it, since the --std protocol
+/// and an agent's prompt show it.
+pub struct Schema {
+    table: Map<str, Value>
+    /// The value of a boolean schema, which has no table.
+    boolean: Option<bool>
+}
+
+/// What a reference compares a value's schema by. An integer and a number
+/// are both a number.
+@derive(Copy, Eq)
+pub enum Kind {
+    Unknown,
+    String,
+    Number,
+    Boolean,
+    Array,
+    Object,
+}
+
+/// The kind as Go's Kind string has it: "" for Unknown.
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .Unknown => "",
+        .String => "string",
+        .Number => "number",
+        .Boolean => "boolean",
+        .Array => "array",
+        .Object => "object",
+    }
+}
+
+/// A name a schema's `properties` holds, with its schema.
+pub struct Property {
+    pub name: str
+    pub schema: Schema
+}
+
+/// Takes the value TOML or JSON decoding gives for `schema` and returns the
+/// schema with every problem the load rules find, in a stable order. The
+/// schema is None when the top is not a table. A schema with problems must
+/// not be used.
+pub fn parse(v: Value) -> (Option<Schema>, Vec<Problem>) {
+    let w = Walker { problems: [] }
+    walk_schema(mut w, v, "", true)
+    let problems = std.mem.take(mut w.problems)
+    if v is .Object(t) {
+        return (.Some(Schema { table: t.clone(), boolean: .None }), problems)
+    }
+    (.None, problems)
+}
+
+/// Copies a decoded value, such as a schema table an event carries, with each
+/// JSON number in the form Parse reads: an Int when it is whole as written,
+/// else a Float. 3.0 and 1e2 are Float.
+pub fn numbers(v: Value) -> Value {
+    rebuild(v, false)
+}
+
+/// The float a JSON number's text holds, ±Inf when it is out of range, as Go's
+/// json.Number.Float64 gives it with its error dropped.
+fn parse_float(text: str) -> f64 {
+    std.num.parse_f64(text) ?? 0.0
+}
+
+/// A Schema of a table or a boolean.
+fn wrap(v: Value) -> Option<Schema> {
+    match v {
+        .Object(t) => .Some(Schema { table: t.clone(), boolean: .None }),
+        .Bool(b) => .Some(Schema { table: Map.new<str, Value>(), boolean: .Some(b) }),
+        _ => .None,
+    }
+}
+
+/// The schema as written, empty for a boolean schema.
+pub fn Schema.table(s: Schema) -> view Map<str, Value> {
+    s.table
+}
+
+/// Reports a boolean schema, and which one.
+pub fn Schema.is_bool(s: Schema) -> Option<bool> {
+    s.boolean
+}
+
+/// The `type` a table holds, as a list of its names.
+fn types_in(t: Map<str, Value>) -> Vec<str> {
+    if t.get_view("type") is .Some(v) {
+        return type_names(v)
+    }
+    []
+}
+
+/// The `type` of the schema as a list, in the order written, or empty when it
+/// has none.
+pub fn Schema.types(s: Schema) -> Vec<str> {
+    types_in(s.table)
+}
+
+fn type_names(v: Value) -> Vec<str> {
+    match v {
+        .Str(t) => [t.clone()],
+        .List(items) => {
+            let out: Vec<str> = []
+            for e in items {
+                let .Str(name) = e else { return [] }
+                out.push(name.clone())
+            }
+            out
+        }
+        _ => [],
+    }
+}
+
+/// The top-level type of the schema: its `type` when that is one type, the
+/// type every `enum` and `const` value shares otherwise, or Kind.Unknown.
+pub fn Schema.kind(s: Schema) -> Kind {
+    let kinds = kinds_of(s.types())
+    if kinds.len() == 1 {
+        return kinds[0]
+    }
+    let shared = Kind.Unknown
+    for v in value_sets(s.table) {
+        let k = value_kind(v)
+        if k == Kind.Unknown || shared != Kind.Unknown && k != shared {
+            return Kind.Unknown
+        }
+        shared = k
+    }
+    shared
+}
+
+/// The distinct kinds of type names.
+fn kinds_of(types: Vec<str>) -> Vec<Kind> {
+    let out: Vec<Kind> = []
+    for t in types {
+        let k = type_kind(t)
+        if k != Kind.Unknown && !out.contains(k) {
+            out.push(k)
+        }
+    }
+    out
+}
+
+fn type_kind(t: str) -> Kind {
+    if t == "string" {
+        Kind.String
+    } else if t == "integer" || t == "number" {
+        Kind.Number
+    } else if t == "boolean" {
+        Kind.Boolean
+    } else if t == "array" {
+        Kind.Array
+    } else if t == "object" {
+        Kind.Object
+    } else {
+        Kind.Unknown
+    }
+}
+
+fn value_kind(v: Value) -> Kind {
+    match v {
+        .Str(_) => Kind.String,
+        .Int(_) | .Float(_) => Kind.Number,
+        .Bool(_) => Kind.Boolean,
+        .List(_) => Kind.Array,
+        .Object(_) => Kind.Object,
+        _ => Kind.Unknown,
+    }
+}
+
+/// The `enum` values and the `const` value.
+fn value_sets(t: Map<str, Value>) -> Vec<Value> {
+    let out: Vec<Value> = []
+    if t.get_view("enum") is .Some(e) {
+        if e is .List(items) {
+            for x in items {
+                out.push(x.clone())
+            }
+        }
+    }
+    if t.get_view("const") is .Some(c) {
+        out.push(c.to_owned())
+    }
+    out
+}
+
+/// The values the schema limits its value to: its `enum`, or its `const` as
+/// one value. None when it has neither.
+pub fn Schema.values(s: Schema) -> Option<Vec<Value>> {
+    if s.table.get_view("enum") is .Some(e) {
+        if e is .List(items) {
+            return .Some(items.clone())
+        }
+    }
+    if s.table.get_view("const") is .Some(c) {
+        return .Some([c.to_owned()])
+    }
+    .None
+}
+
+/// The schema of the `items` keyword, or None.
+pub fn Schema.items(s: Schema) -> Option<Schema> {
+    let .Some(v) = s.table.get_view("items") else { return .None }
+    wrap(v)
+}
+
+/// The names and schemas of `properties`, sorted by name.
+pub fn Schema.properties(s: Schema) -> Vec<Property> {
+    let out: Vec<Property> = []
+    let .Some(pv) = s.table.get_view("properties") else { return out }
+    let .Object(props) = pv else { return out }
+    for name in sorted_keys(props) {
+        let .Some(e) = props.get_view(name) else { continue }
+        if wrap(e) is .Some(p) {
+            out.push(Property { name: name.clone(), schema: p })
+        }
+    }
+    out
+}
+
+/// The value of the schema's `type` that holds nothing: "", false, 0, 0.0,
+/// [] or {}. None unless the schema has exactly one type, as `type` names it:
+/// a list of integer and number is two.
+pub fn Schema.empty(s: Schema) -> Option<Value> {
+    let types = s.types()
+    types.sort()
+    let distinct: Vec<str> = []
+    for t in types {
+        if distinct.is_empty() || distinct[distinct.len() - 1] != t {
+            distinct.push(t.clone())
+        }
+    }
+    if distinct.len() != 1 {
+        return .None
+    }
+    let t = distinct[0]
+    if t == "string" {
+        .Some(.Str(""))
+    } else if t == "boolean" {
+        .Some(.Bool(false))
+    } else if t == "integer" {
+        .Some(.Int(0))
+    } else if t == "number" {
+        .Some(.Float(0.0))
+    } else if t == "array" {
+        .Some(.List([]))
+    } else if t == "object" {
+        .Some(Value.object())
+    } else {
+        .None
+    }
+}

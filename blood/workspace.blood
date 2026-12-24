@@ -1,4 +1,4 @@
 Workspace {
-    members: ["cmd/*", "internal/**"]
+    members: ["bgtask", "cmd/*", "internal/**", "sitegen/*", "vendor/*"]
     toolchain: "0.0.20"
 }

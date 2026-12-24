@@ -1,0 +1,340 @@
+/// Package highlight colours code for the site at build time: HTML returns the
+/// code escaped, its tokens in spans the site's CSS colours.
+///
+///	tk-h  a TOML table header, or a shell command's name
+///	tk-k  a key, or a shell flag
+///	tk-s  a string
+///	tk-t  a {{ }} template inside a string, or a shell variable
+///	tk-n  a number
+///	tk-b  true, false or null
+///	tk-c  a comment
+namespace looprail.sitegen.highlight
+
+/// The language selected by a file extension.
+pub fn lang(name: str) -> str {
+    if name.ends_with(".toml") { return "toml" }
+    if name.ends_with(".json") { return "json" }
+    if name.ends_with(".sh") { return "shell" }
+    ""
+}
+
+priv fn esc(s: str) -> str {
+    let out = ""
+    let last: u64 = 0
+    for i in 0..s.len() {
+        let entity = match s.byte(i) {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&#34;",
+            39 => "&#39;",
+            _ => "",
+        }
+        if !entity.is_empty() {
+            out.push(s[last..i])
+            out.push(entity)
+            last = i + 1
+        }
+    }
+    out.push(s[last..])
+    out
+}
+
+priv fn span(kind: str, s: str) -> str {
+    "<span class=\"tk-$kind\">${esc(s)}</span>"
+}
+
+priv fn string_token(s: str) -> str {
+    let out = "<span class=\"tk-s\">"
+    let at: u64 = 0
+    while (try s.find_from("{{", at)) is .Ok(start) {
+        let .Ok(end) = try s.find_from("}}", start + 2) else { break }
+        out.push(esc(s[at..start]))
+        at = end + 2
+        out.push(span("t", s[start..at]))
+    }
+    out.push(esc(s[at..]))
+    out.push("</span>")
+    out
+}
+
+// The Go expressions use ASCII word boundaries and white space. Zero is
+// outside all their character classes, so it also stands for end of line.
+priv fn byte(s: str, i: u64) -> u8 {
+    if i < s.len() { s.byte(i) } else { 0 }
+}
+
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn word(b: u8) -> bool { letter(b) || digit(b) || b == '_' }
+priv fn space(b: u8) -> bool { b == ' ' || b == 9 || b == 12 || b == 13 }
+
+priv fn spaces(s: str, start: u64) -> u64 {
+    let i = start
+    while space(byte(s, i)) { i += 1 }
+    i
+}
+
+priv fn digits(s: str, start: u64) -> u64 {
+    let i = start
+    while digit(byte(s, i)) { i += 1 }
+    i
+}
+
+// A longer decimal or exponent can fail the final word boundary while
+// its integer part still matches.
+priv fn number(s: str, start: u64, json: bool, shell: bool) -> u64 {
+    let i = start
+    if json && byte(s, i) == '-' { i += 1 }
+    if !digit(byte(s, i)) || (i > 0 && word(s.byte(i - 1))) { return start }
+    i = digits(s, i)
+    let end = if word(byte(s, i)) { start } else { i }
+    if shell { return end }
+    if byte(s, i) == '.' && digit(byte(s, i + 1)) {
+        i = digits(s, i + 1)
+        if !word(byte(s, i)) { end = i }
+    }
+    if json && (byte(s, i) == 'e' || byte(s, i) == 'E') {
+        i += 1
+        if byte(s, i) == '+' || byte(s, i) == '-' { i += 1 }
+        let exp = digits(s, i)
+        if exp > i && !word(byte(s, exp)) { end = exp }
+    }
+    end
+}
+
+priv fn quoted(s: str, start: u64) -> u64 {
+    let q = s.byte(start)
+    let i = start + 1
+    while i < s.len() {
+        if s.byte(i) == q { return i + 1 }
+        if q == '"' && s.byte(i) == '\\' { i += 1 }
+        i += 1
+    }
+    start
+}
+
+priv fn key_end(s: str, start: u64, dotted: bool) -> u64 {
+    let b = byte(s, start)
+    if !letter(b) && b != '_' { return start }
+    let i = start + 1
+    while word(byte(s, i)) || byte(s, i) == '-' || (dotted && byte(s, i) == '.') {
+        i += 1
+    }
+    if byte(s, spaces(s, i)) == '=' { i } else { start }
+}
+
+priv fn header(s: str, start: u64) -> Option<str> {
+    if byte(s, start) != '[' { return .None }
+    let .Ok(end) = try s.find_from("]", start + 1) else { return .None }
+    if end == start + 1 { return .None }
+    let first = if end > start + 2 && byte(s, start + 1) == '[' { start + 2 } else { start + 1 }
+    let after = if byte(s, end + 1) == ']' { end + 2 } else { end + 1 }
+    let i = spaces(s, after)
+    if i < s.len() && s.byte(i) != '#' { return .None }
+    let out = s[..first].clone()
+    out.push(span("h", s[first..end]))
+    out.push(s[end..i])
+    if i < s.len() { out.push(span("c", s[i..])) }
+    .Some(out)
+}
+
+priv fn variable(s: str, start: u64) -> u64 {
+    let b = byte(s, start + 1)
+    if b == '{' {
+        if (try s.find_from("}", start + 2)) is .Ok(end) { return end + 1 }
+    }
+    if letter(b) || b == '_' {
+        let i = start + 2
+        while word(byte(s, i)) { i += 1 }
+        return i
+    }
+    if digit(b) || b == '@' || b == '#' || b == '?' || b == '*' || b == '!' || b == '$' || b == '-' {
+        return start + 2
+    }
+    start
+}
+
+priv fn shell_word(b: u8) -> bool {
+    !space(b) && b != '"' && b != 39 && b != '$' && b != '|' && b != '&' && b != ';' && b != '(' && b != ')'
+}
+
+priv fn spaced(kind: str, s: str) -> str {
+    if s.byte(0) == ' ' || s.byte(0) == 9 {
+        return "${s[..1]}${span(kind, s[1..])}"
+    }
+    span(kind, s)
+}
+
+priv fn shell_token(mut out: str, s: str, i: u64, mut command: bool) -> u64 {
+    let b = s.byte(i)
+    let next = byte(s, i + 1)
+    if b == '$' {
+        let end = variable(s, i)
+        if end > i {
+            out.push(span("t", s[i..end]))
+            command = false
+            return end
+        }
+    }
+    let pair = (b == '|' && next == '|') || (b == '&' && next == '&') || (b == '$' && next == '(')
+    if pair || b == '|' || b == ';' || b == '(' || b == ')' {
+        command = true
+        let end = if pair { i + 2 } else { i + 1 }
+        out.push(esc(s[i..end]))
+        return end
+    }
+    let flag = if space(b) { i + 1 } else { i }
+    if (i == 0 || space(b)) && byte(s, flag) == '-' {
+        let first = if byte(s, flag + 1) == '-' { flag + 2 } else { flag + 1 }
+        if letter(byte(s, first)) || digit(byte(s, first)) {
+            let end = first + 1
+            while word(byte(s, end)) || byte(s, end) == '-' { end += 1 }
+            out.push(spaced("k", s[i..end]))
+            command = false
+            return end
+        }
+    }
+    let end = number(s, i, false, true)
+    if end > i && !command {
+        out.push(span("n", s[i..end]))
+        return end
+    }
+    if end == i {
+        while end < s.len() && shell_word(s.byte(end)) { end += 1 }
+    }
+    if end == i {
+        out.push(esc(s[i..i + 1]))
+        return i + 1
+    }
+    let token: view str = s[i..end]
+    if command && (!token.contains("=") || token.starts_with("=")) {
+        out.push(span("h", token))
+        command = false
+    } else {
+        out.push(esc(token))
+    }
+    end
+}
+
+priv fn tokens(mut out: str, s: str, json: bool, shell: bool, mut open: str) {
+    let command = true
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if json && b == '/' && byte(s, i + 1) == '/' {
+            out.push(span("c", s[i..]))
+            return
+        }
+        if !json && ((i == 0 && b == '#') || (space(b) && byte(s, i + 1) == '#')) {
+            out.push(spaced("c", s[i..]))
+            return
+        }
+        if b == '"' || (!json && b == 39) {
+            if !json && !shell && byte(s, i + 1) == b && byte(s, i + 2) == b {
+                let delim: view str = s[i..i + 3]
+                if (try s.find_from(delim, i + 3)) is .Ok(end) {
+                    out.push(string_token(s[i..end + 3]))
+                    i = end + 3
+                    continue
+                }
+                open = delim.to_owned()
+                out.push(string_token(s[i..]))
+                return
+            }
+            let end = quoted(s, i)
+            if end > i {
+                let colon = spaces(s, end)
+                if json && byte(s, colon) == ':' {
+                    out.push(span("k", s[i..end]))
+                    out.push(s[end..colon + 1])
+                    i = colon + 1
+                } else {
+                    out.push(string_token(s[i..end]))
+                    i = end
+                }
+                command = false
+                continue
+            }
+        }
+        if shell {
+            i = shell_token(mut out, s, i, mut command)
+            continue
+        }
+        let end = number(s, i, json, false)
+        if end > i {
+            out.push(span("n", s[i..end]))
+            i = end
+            continue
+        }
+        if i == 0 || !word(s.byte(i - 1)) {
+            for literal in ["true", "false", "null"] {
+                if (json || literal != "null") && s[i..].starts_with(literal) && !word(byte(s, i + literal.len())) {
+                    end = i + literal.len()
+                    break
+                }
+            }
+            if end > i {
+                out.push(span("b", s[i..end]))
+                i = end
+                continue
+            }
+        }
+        if !json {
+            let key = key_end(s, i, false)
+            if key > i {
+                out.push(span("k", s[i..key]))
+                i = spaces(s, key) + 1
+                out.push(s[key..i])
+                continue
+            }
+        }
+        end = i + std.text.decode_char(s, i).len
+        out.push(esc(s[i..end]))
+        i = end
+    }
+}
+
+priv fn line(s: str, json: bool, shell: bool, mut open: str) -> str {
+    let out = ""
+    let first = spaces(s, 0)
+    let start: u64 = 0
+    if shell {
+        if s[first..].starts_with("$ ") {
+            start = first + 2
+            out.push(s[..start])
+        }
+    } else if !json {
+        if !open.is_empty() {
+            let .Ok(end) = try s.find(open) else { return string_token(s) }
+            start = end + open.len()
+            out.push(string_token(s[..start]))
+            open = ""
+        } else {
+            if header(s, first) is .Some(h) { return h }
+            let key = key_end(s, first, true)
+            if key > first {
+                out.push(s[..first])
+                out.push(span("k", s[first..key]))
+                start = spaces(s, key) + 1
+                out.push(s[key..start])
+            }
+        }
+    }
+    tokens(mut out, s[start..], json, shell, mut open)
+    out
+}
+
+/// Escapes code and wraps the tokens of a known language in spans.
+pub fn html(language: str, code: str) -> str {
+    let name = std.text.lower(language)
+    let shell = name == "sh" || name == "shell" || name == "bash" || name == "zsh" || name == "console"
+    let json = name == "json" || name == "jsonc"
+    if !json && !shell && name != "toml" { return esc(code) }
+    let open = ""
+    let parts: Vec<str> = []
+    for s in code.split("\n") {
+        parts.push(line(s, json, shell, mut open))
+    }
+    std.text.join(parts, "\n")
+}

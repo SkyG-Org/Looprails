@@ -1,0 +1,238 @@
+namespace looprail.procpty
+
+/// Reads p until it is done, for at most five seconds, and says whether it
+/// got there.
+priv fn ended(mut p: Proc) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys } {
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    while !p.done() && std.sys.Clock.now() < deadline {
+        let _ = p.read(std.time.millis(50))
+    }
+    p.done()
+}
+
+/// Reads what p printed and says whether a line of its tail is line.
+priv fn shows(mut p: Proc, line: str) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys } {
+    let _ = p.read(std.time.millis(20))
+    p.tail(10).contains(line)
+}
+
+/// A command in the terminal shows its lines stripped of escapes, the line
+/// it asks on before it ends, and what is typed into it as *** even where
+/// the terminal echoes it.
+test "a terminal sign-in" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, pty.PtySys } {
+        let script = r#"printf '\033[1mSign in\033[0m at \033]8;;https://example.test/a\033\\here\033]8;;\033\\\n'; printf 'progress 1\rprogress 2\n'; printf 'Code: '; read code; echo "took $code""#
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let p = start(["sh", "-c", script], .Some(std.sys.inherited_env()), dir.path())?
+        defer p.kill()
+        looprail.waitfor.wait_for("the prompt") { => shows(mut p, "Code: ") }
+        let got = p.tail(10)
+        if got.len() < 2 || got[0] != "Sign in at here" || got[1] != "progress 2" {
+            std.r#test.fail_msg("lines ${std.text.join(got, " | ")}")
+        }
+        let links = p.links()
+        if links.len() != 1 || links[0] != "https://example.test/a" {
+            std.r#test.fail_msg("links ${std.text.join(links, " | ")}")
+        }
+        p.write_line("S3CRET\n")?
+        if !ended(mut p) {
+            std.r#test.fail_msg("the command did not end")
+        }
+        if p.err() is .Some(e) {
+            std.r#test.fail_msg(e.text())
+        }
+        let tail = std.text.join(p.tail(10), "\n")
+        if tail.contains("S3CRET") || !tail.contains("took ***") {
+            std.r#test.fail_msg("tail $tail")
+        }
+    }
+}
+
+test "strip drops the escapes" {
+    assert strip("\u{1b}[31mred\u{1b}[0m \u{1b}(Bplain") == "red plain"
+}
+
+/// A short line typed, such as the 1 of a menu, is hidden only where it
+/// stands as a word, and only from the line it was typed on: the menu
+/// printed before it stays whole.
+test "a short answer hides only its own word" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, pty.PtySys } {
+        let script = r#"echo 'Pick 1 of 10 at https://example.test/1'; printf 'Pick: '; read x; echo "picked $x of 10 v1.2""#
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let p = start(["sh", "-c", script], .Some(std.sys.inherited_env()), dir.path())?
+        defer p.kill()
+        looprail.waitfor.wait_for("the prompt") { => shows(mut p, "Pick: ") }
+        p.write_line("1")?
+        if !ended(mut p) {
+            std.r#test.fail_msg("the command did not end")
+        }
+        let want: Vec<str> = ["Pick 1 of 10 at https://example.test/1", "Pick: ***", "picked *** of 10 v1.2"]
+        let got = p.tail(10)
+        if got != want {
+            std.r#test.fail_msg("lines ${std.text.join(got, " | ")}, want ${std.text.join(want, " | ")}")
+        }
+    }
+}
+
+test "hide hides a typed line" {
+    let cases: Vec<(str, str, str)> = [
+        ("1 10 v1.2 x1 (1)", "1", "*** 10 v1.2 x1 (***)"),
+        ("code=S3CRETx", "S3CRET", "code=***x"),
+        ("no match", "abc", "no match"),
+        ("é1é ·1·", "1", "é1é ·***·"),
+    ]
+    for c in cases {
+        std.r#test.assert_eq("hide(${c.0}, ${c.1})", hide(c.0, c.1), c.2)
+    }
+}
+
+/// What start fails with for argv, or "" when it starts, which it then
+/// kills.
+priv fn start_error(argv: [str]) -> str needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Env } {
+    let started = try start(argv, .None, "")
+    match move started {
+        .Ok(p) => {
+            p.kill()
+            ""
+        },
+        .Err(e) => e.text(),
+    }
+}
+
+/// What err says once the command script ends.
+priv fn end_error(script: str) -> str needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Env } {
+    let started = try start(["sh", "-c", script.clone()], .None, "")
+    match move started {
+        .Ok(p) => {
+            let text = if p.err() is .Some(e) { e.text() } else { "" }
+            p.kill()
+            text
+        },
+        .Err(e) => "start: ${e.text()}",
+    }
+}
+
+/// start fails, and err says how the command ended, with the texts Go's
+/// os/exec gives, which no Go test of procpty holds.
+test "start and err fail with go's texts" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, pty.PtySys } {
+        let none: Vec<str> = []
+        std.r#test.assert_eq("no argv", start_error(none), "no command to run")
+        std.r#test.assert_eq("an empty name", start_error([""]), "exec: no command")
+        std.r#test.assert_eq("a name not in PATH", start_error(["no-such-program-xyz"]), "exec: \"no-such-program-xyz\": executable file not found in $$PATH")
+        std.r#test.assert_eq("a missing path", start_error(["/no/such"]), "fork/exec /no/such: no such file or directory")
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let plain = dir.join("plain")?
+        std.sys.write_text(plain, "echo hi\n")?
+        std.r#test.assert_eq("a file that is no program", start_error([plain.clone()]), "fork/exec $plain: permission denied")
+        std.r#test.assert_eq("an exit of 3", end_error("exit 3"), "exit status 3")
+        std.r#test.assert_eq("an exit of 0", end_error("exit 0"), "")
+        std.r#test.assert_eq("a SIGTERM", end_error("kill -TERM $$$$"), "signal: terminated")
+        let core = exited(.Signaled(11), true)
+        std.r#test.assert_eq("a core dump", if core is .Some(e) { e.text() } else { "" }, "signal: segmentation fault (core dumped)")
+    }
+}
+
+/// A name start finds in PATH stays the command's argv[0], as Go's
+/// exec.Command keeps it: only the program run is the whole path.
+test "argv[0] stays as it is given" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, pty.PtySys } {
+        let script = r#"tr '\000' '\n' < /proc/$$/cmdline | head -n 1"#
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let p = start(["sh", "-c", script], .Some(std.sys.inherited_env()), dir.path())?
+        defer p.kill()
+        if !ended(mut p) {
+            std.r#test.fail_msg("the command did not end")
+        }
+        if p.err() is .Some(e) {
+            std.r#test.fail_msg(e.text())
+        }
+        let want: Vec<str> = ["sh"]
+        let got = p.tail(10)
+        if got != want {
+            std.r#test.fail_msg("argv[0] ${std.text.join(got, " | ")}, want sh")
+        }
+    }
+}
+
+/// The text of the definition of name, a priv fn or a priv const, in src,
+/// from its line to its end, or "" when src holds none.
+priv fn definition(src: str, name: str) -> str {
+    let head = if (try src.find("priv fn $name(")) is .Ok(i) { i } else if (try src.find("priv const $name:")) is .Ok(i) { i } else { return "" }
+    let rest: str = src[head..].clone()
+    if rest.starts_with("priv const ") {
+        let end = rest.find("\n") ?? rest.len()
+        return rest[..end].clone()
+    }
+    let end = rest.find("\n}\n") ?? rest.len()
+    rest[..end].clone()
+}
+
+/// The folder of a package's sources, as source_dir finds this one's.
+priv fn package_dir(name: str) -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/$name") ?? false { "internal/$name" } else { "../$name" }
+}
+
+/// exec.blood copies how Go's os/exec finds a program and builds an
+/// environment from looprail.procgroup, as procpty may use no package of
+/// looprail: the two copies stay the same.
+test "its exec rules are procgroup's" {
+    provide { std.sys.Host } {
+        let ours = std.sys.Fs.read_text(std.path.join(package_dir("procpty"), "exec.blood"))?
+        let theirs = std.sys.Fs.read_text(std.path.join(package_dir("procgroup"), "procgroup.blood"))?
+        let names: Vec<str> = [
+            "NOT_FOUND", "DOT", "look_path", "executable", "exec_error", "quote", "environ", "abs", "getwd",
+            "dedup", "has_nul", "reason", "reason_of",
+        ]
+        for n in names {
+            let a = definition(ours, n)
+            assert !a.is_empty()
+            std.r#test.assert_eq(n, a, definition(theirs, n))
+        }
+    }
+}
+
+/// The folder of this package's sources: blood/internal/procpty from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own. A
+/// test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/procpty/procpty.blood") ?? false { "internal/procpty" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or
+/// "". A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.procpty.") && !rest.starts_with("looprail.procpty ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

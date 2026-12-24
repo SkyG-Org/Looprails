@@ -28,17 +28,21 @@ def put [dir: path, path: string, text: string] {
 
 def "test the packages are the folders that hold a package.blood, sorted, stores left out" [] {
   let dir = repo
-  put $dir blood/workspace.blood "Workspace { members: [\"cmd/*\", \"internal/**\"] }\n"
+  put $dir blood/workspace.blood "Workspace { members: [\"bgtask\", \"cmd/*\", \"internal/**\", \"sitegen/*\"] }\n"
   put $dir blood/internal/text/package.blood "Package { name: \"looprail.text\" }\n"
   put $dir blood/internal/front/model/package.blood "Package { name: \"looprail.front.model\" }\n"
   put $dir blood/cmd/looprail/package.blood "Package {\n    name: \"looprail\"\n    entry: \"looprail.main\"\n}\n"
+  put $dir blood/bgtask/package.blood "Package { name: \"looprail.bgtask\" }\n"
+  put $dir blood/sitegen/highlight/package.blood "Package { name: \"looprail.sitegen.highlight\" }\n"
   put $dir blood/.blood/pkgs/x/package.blood "Package { name: \"x\" }\n"
   put $dir blood/internal/text/.blood/y/package.blood "Package { name: \"y\" }\n"
-  assert equal (blood-packages $dir) ["cmd/looprail" "internal/front/model" "internal/text"]
+  assert equal (blood-packages $dir) ["bgtask" "cmd/looprail" "internal/front/model" "internal/text" "sitegen/highlight"] "a package outside cmd/ and internal/ is one too"
   assert equal (blood-binaries $dir) [{ package: "cmd/looprail", entry: "looprail.main" }]
   put $dir blood/internal/text/text_tests.blood "namespace looprail.text\n\ntest \"one\" {\n    assert true\n}\n"
   put $dir blood/cmd/looprail/main_tests.blood "namespace looprail\n\n    test \"two\" {\n    assert true\n}\n"
-  assert equal (do { cd $dir; main blood packages } | from json) ["cmd/looprail" "internal/text"] "a package with no test has no job, as blood test fails on it"
+  put $dir blood/bgtask/bgtask_tests.blood "namespace looprail.bgtask\n\ntest \"three\" {\n    assert true\n}\n"
+  put $dir blood/sitegen/highlight/highlight_tests.blood "namespace looprail.sitegen.highlight\n\ntest \"four\" {\n    assert true\n}\n"
+  assert equal (do { cd $dir; main blood packages } | from json) ["bgtask" "cmd/looprail" "internal/text" "sitegen/highlight"] "a package with no test has no job, as blood test fails on it"
   rm --recursive --force $dir
 }
 
@@ -47,6 +51,23 @@ def "test the packages of the checkout include the binary and the text library" 
   assert ("cmd/looprail" in $packages)
   assert ("internal/text" in $packages)
   assert ({ package: "cmd/looprail", entry: "looprail.main" } in (blood-binaries $top))
+}
+
+# The packages the member globs of ROOT's blood/workspace.blood take in,
+# relative to blood/ and sorted, stores left out.
+def blood-members [root: path] {
+  let dir = $root | path join blood | path expand
+  let members = open --raw ($dir | path join workspace.blood) | parse --regex 'members:\s*\[(?<m>[^\]]*)\]' | get m.0
+    | parse --regex '"(?<g>[^"]+)"' | get g
+  $members | each {|m| glob ($dir | path join $m package.blood) --exclude ["**/.blood/**"] } | flatten
+  | each {|f| $f | path dirname | path relative-to $dir } | uniq | sort
+}
+
+def "test every package of the checkout is a member of its workspace" [] {
+  let packages = blood-packages $top
+  assert ("bgtask" in $packages) "a package outside cmd/ and internal/ is listed"
+  assert ("sitegen/highlight" in $packages)
+  assert equal (blood-members $top) $packages "blood/workspace.blood has a member glob for each folder that holds a package.blood"
 }
 
 def "test the workspace pins the toolchain the dev shell provides" [] {
@@ -135,13 +156,18 @@ def "test the parity page counts the tests of each Go package beside its Blood p
   put $dir blood/internal/a/package.blood "Package { name: \"looprail.a\" }\n"
   put $dir blood/internal/a/a_tests.blood "namespace looprail.a\n\ntest \"one\" {\n    assert true\n}\n\ntest \"two\" {\n    assert true\n}\n"
   put $dir blood/internal/extra/package.blood "Package { name: \"looprail.extra\" }\n"
+  put $dir looprail/bgtask/bgtask.go "package bgtask\n"
+  put $dir looprail/bgtask/bgtask_test.go "package bgtask\n\nfunc TestD(t *testing.T) {}\n"
+  put $dir blood/bgtask/package.blood "Package { name: \"looprail.bgtask\" }\n"
+  put $dir blood/bgtask/bgtask_tests.blood "namespace looprail.bgtask\n\ntest \"d\" {\n    assert true\n}\n"
   let text = parity-text $dir
+  assert str contains $text "| `bgtask` | 1 | 1 |"
   assert str contains $text "| `cmd/c` | 1 | 0 |"
   assert str contains $text "| `internal/a` | 4 | 2 |"
   assert str contains $text "| `internal/b` | 0 | 0 |"
   assert str contains $text "| `internal/extra` | - | 0 |"
   assert not ($text | str contains "testdata")
-  assert str contains $text "| **Total**, 2 of 4 packages ported | 5 | 2 |"
+  assert str contains $text "| **Total**, 3 of 5 packages ported | 6 | 3 |"
   do { cd $dir; main blood parity }
   assert equal (open --raw ($dir | path join $parity_file)) $text
   do { cd $dir; main blood parity --check }
@@ -155,6 +181,7 @@ def main [] {
   let tests = [
     { name: "the packages are the folders that hold a package.blood, sorted, stores left out", run: { test the packages are the folders that hold a package.blood, sorted, stores left out } }
     { name: "the packages of the checkout include the binary and the text library", run: { test the packages of the checkout include the binary and the text library } }
+    { name: "every package of the checkout is a member of its workspace", run: { test every package of the checkout is a member of its workspace } }
     { name: "the workspace pins the toolchain the dev shell provides", run: { test the workspace pins the toolchain the dev shell provides } }
     { name: "blood keeps its state in the scratch folder, offline, one store per folder", run: { test blood keeps its state in the scratch folder, offline, one store per folder } }
     { name: "the JSON report of blood gives one result per test, refused and silent failures included", run: { test the JSON report of blood gives one result per test, refused and silent failures included } }

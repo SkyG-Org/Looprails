@@ -1,0 +1,228 @@
+/// Package bgtask follows the background work an ACP agent reports with the
+/// AIR asyncTasks extension, which claude-agent-acp speaks: background Bash
+/// and Monitor tasks, and the autonomous turns that their notifications start
+/// after the prompt has ended. looprail, and any other program that drives an
+/// ACP agent, uses it to tell whether a turn is still live when session/prompt
+/// returns. It sits outside internal/ because another repo imports it.
+///
+/// Background subagents are not in it: the client never declares the AIR
+/// backgroundSubagents capability, so a subagent keeps holding the prompt.
+namespace looprail.bgtask
+
+/// The AIR capability that turns the task updates on.
+pub const CAPABILITY: str = "asyncTasks"
+/// Stops one task without cancelling the prompt.
+pub const STOP_METHOD: str = "_session/async_task/stop"
+/// The sessionUpdate kind of a task that started.
+pub const KIND_SPAWNED: str = "async_task_spawned"
+/// The sessionUpdate kind of a task's progress.
+pub const KIND_PROGRESS: str = "async_task_progress"
+/// The sessionUpdate kind of a task's change of state.
+pub const KIND_STATE: str = "async_task_state_update"
+/// The taskType of the task that stands for an autonomous turn.
+pub const TURN_TYPE: str = "turn"
+
+priv fn field(meta: std.json.Value, name: str) -> std.json.Value {
+    meta.get(name) ?? std.json.Value.Null
+}
+
+priv fn has_tasks(caps: std.json.Value) -> bool {
+    if !caps.is_array() { return false }
+    for i in 0..caps.len() {
+        if (try caps.at(i)) is .Ok(v) {
+            if v.as_str() == .Some(CAPABILITY) { return true }
+        }
+    }
+    false
+}
+
+/// Copies the members not replaced by client_meta.
+priv fn keep(v: std.json.Value, except: str, also: str) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..v.len() {
+            let key = keys.get(i)
+            if key != except && key != also { out.push(key, values.get(i)) }
+        }
+    }
+    out
+}
+
+/// meta as Go's map[string]any holds it and encoding/json writes it: one
+/// member per key, the last one written, with the keys sorted at every level.
+priv fn as_go_map(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let order: Vec<u64> = []
+            for i in 0..keys.len() { order.push(i) }
+            order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+                if keys.get(a) != keys.get(b) { keys.get(a).cmp(keys.get(b)) } else { a.cmp(b) }
+            }
+            let out = std.json.object()
+            for j in 0..order.len() {
+                let i = order[j]
+                let last = j + 1 == order.len() || keys.get(order[j + 1]) != keys.get(i)
+                if last { out.push(keys.get(i), as_go_map(values.get(i))) }
+            }
+            std.json.ObjectBuilder.finish(move out)
+        }
+        .List { items } => {
+            let list = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { list.push(as_go_map(items.get(i))) }
+            std.json.Value.List(move list)
+        }
+        _ => v.clone(),
+    }
+}
+
+/// Declares asyncTasks on a copy of the client's capabilities _meta. Its
+/// members come in the order Go's json.Marshal writes ClientMeta's map.
+pub fn client_meta(meta: std.json.Value) -> std.json.Value {
+    let m = as_go_map(meta)
+    let jb = field(m, "jetbrains")
+    let air = field(jb, "air")
+    let caps = field(air, "capabilities")
+    let list = std.buf.new<std.json.Value>()
+    if caps is .List { items } { list = items.clone() }
+    if !has_tasks(caps) { list.push(std.json.Value.Str(CAPABILITY)) }
+
+    let a = keep(air, "version", "capabilities")
+    a.push("version", std.json.Value.from_i64(1))
+    a.push("capabilities", std.json.Value.List(move list))
+    let j = keep(jb, "air", "air")
+    j.push("air", std.json.ObjectBuilder.finish(move a))
+    let out = keep(m, "jetbrains", "jetbrains")
+    out.push("jetbrains", std.json.ObjectBuilder.finish(move j))
+    as_go_map(std.json.ObjectBuilder.finish(move out))
+}
+
+/// Whether the agent advertised asyncTasks at initialization.
+pub fn advertised(meta: std.json.Value) -> bool {
+    has_tasks(field(field(field(meta, "jetbrains"), "air"), "capabilities"))
+}
+
+// Match encoding/json's nesting limit without recursing through unknown
+// fields. A typed decoder or json.Value would stop after 128 containers.
+const JSON_DEPTH: u64 = 10_000
+
+// Unmarshal into map[string]any rejects a number outside float64 range,
+// even in a field unrelated to the capability.
+priv fn finite_numbers(bytes: [u8]) -> bool {
+    let i: u64 = 0
+    loop {
+        let start = i
+        match std.json.lex(bytes, mut i) {
+            .End => return true,
+            .Other => return false,
+            .Number => {
+                if (try std.json.decode_bytes<f64>(bytes[start..i])).is_err() { return false }
+            }
+            _ => (),
+        }
+    }
+}
+
+/// advertised for the raw initialize result's _meta: false when it is not
+/// JSON that Go's json.Unmarshal reads into a map.
+pub fn advertised_json(meta: str) -> bool {
+    let .Ok(doc) = try std.json.Doc.parse_with(meta, std.json.ParseOptions { max_depth: JSON_DEPTH }) else { return false }
+    let .Some(jb) = doc.root().get("jetbrains") else { return false }
+    let .Some(air) = jb.get("air") else { return false }
+    let .Some(caps) = air.get("capabilities") else { return false }
+    let it = caps.elems()
+    while it.next(caps) is .Some(v) {
+        if v.as_str() == .Some(CAPABILITY) { return finite_numbers(doc.raw()) }
+    }
+    false
+}
+
+/// Whether a sessionUpdate kind belongs to the task lifecycle.
+pub fn is_kind(kind: str) -> bool {
+    kind == KIND_SPAWNED || kind == KIND_PROGRESS || kind == KIND_STATE
+}
+
+/// One task lifecycle update. Empty fields were not sent.
+@derive(std.Json)
+pub struct Update {
+    pub kind: str
+    pub id: str
+    @std.Json(omit_empty) pub name: str = ""
+    @std.Json(omit_empty) pub r#type: str = ""
+    @std.Json(omit_empty) pub description: str = ""
+    @std.Json(omit_empty) pub state: str = ""
+    @std.Json(omit_empty) pub summary: str = ""
+    @std.Json(omit_empty) pub tool_call_id: str = ""
+}
+
+/// Reads a session/update notification. Go matches field names without
+/// regard to case and leaves a string alone for JSON null.
+pub fn parse(raw: str) -> Option<Update> {
+    let .Ok(doc) = try std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: JSON_DEPTH }) else { return .None }
+    let root = doc.root()
+    let fields = root.fields()
+    let u = Update { kind: "", id: "" }
+    while fields.next(root) is .Some(f) {
+        let key = std.text.ascii_lower_str(f.key_str()).replace("ſ", "s").replace("K", "k")
+        let val = f.value
+        if val.is_null() { continue }
+        match key {
+            "sessionupdate" => u.kind = val.as_str() ?? return .None,
+            "asynctaskid" => u.id = val.as_str() ?? return .None,
+            "name" => u.name = val.as_str() ?? return .None,
+            "tasktype" => u.r#type = val.as_str() ?? return .None,
+            "description" => u.description = val.as_str() ?? return .None,
+            "state" => u.state = val.as_str() ?? return .None,
+            "summary" => u.summary = val.as_str() ?? return .None,
+            "toolcallid" => u.tool_call_id = val.as_str() ?? return .None,
+            _ => (),
+        }
+    }
+    if is_kind(u.kind) && !u.id.is_empty() { .Some(u) } else { .None }
+}
+
+/// One task as the tracker last heard of it.
+@derive(std.Json)
+pub struct Task {
+    pub id: str
+    @std.Json(omit_empty) pub name: str = ""
+    @std.Json(omit_empty) pub r#type: str = ""
+    @std.Json(omit_empty) pub description: str = ""
+    pub state: str = ""
+    @std.Json(omit_empty) pub summary: str = ""
+    @std.Json(omit_empty) pub tool_call_id: str = ""
+}
+
+/// Whether the task stands for an autonomous turn.
+pub fn Task.turn(t: Task) -> bool { t.r#type == TURN_TYPE }
+
+/// Whether the task has ended.
+pub fn Task.terminal(t: Task) -> bool {
+    t.state == "completed" || t.state == "failed" || t.state == "stopped"
+}
+
+/// How a person is told of the task: the first line of its description,
+/// name or id that is not blank, cut to 80 characters.
+pub fn Task.label(t: Task) -> str {
+    if t.turn() { return "the agent's own turn" }
+    for s in [t.description.clone(), t.name.clone(), t.id.clone()] {
+        let first = looprail.text.first_line(s)
+        if !first.is_empty() { return looprail.text.clip_hard(first, 80) }
+    }
+    t.id.clone()
+}
+
+/// What a wait waits for, in the order tasks started.
+pub fn describe(live: Vec<Task>, awaited: bool) -> str {
+    let labels: Vec<str> = []
+    let turn = false
+    for task in live {
+        if task.turn() { turn = true } else { labels.push(task.label()) }
+    }
+    if labels.is_empty() {
+        if turn { return "the agent, which carries on after its background task" }
+        if awaited { return "the agent to carry on after its background task" }
+        return ""
+    }
+    let noun = if labels.len() == 1 { "background task" } else { "background tasks" }
+    "${labels.len()} $noun: ${std.text.join(labels, ", ")}"
+}

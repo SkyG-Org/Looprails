@@ -1,0 +1,134 @@
+diff -ru a/regex/match.blood b/regex/match.blood
+--- a/regex/match.blood
++++ b/regex/match.blood
+@@ -494,7 +494,7 @@
+         stride: count, next: std.buf.new<u16>(), accepts: std.buf.new<u64>(), inv: std.buf.new<u64>(),
+         alphabet: pat_alphabet_mode(pieces, parsed.raw_ill), anchored: parsed.anchored, fwd: match_no_dfa(), un: match_no_dfa(),
+         fast: direct, skip: SkipKind.None, lead: LeadSkip.None,
+-        inner: InnerSkip.None, teddy: Option.None, teddy_full: false, prefilter,
++        inner: InnerSkip.None, teddy: Option.None, teddy_full: false, prefilter: prefilter.clone(),
+         wide, word_mask, word_start: 1, prog, use_pike: !direct, wrap_word,
+         ill_prev_word: word_uni, word_uni,
+     }
+diff -ru a/regex/pcre/prefilter/extract.blood b/regex/pcre/prefilter/extract.blood
+--- a/regex/pcre/prefilter/extract.blood
++++ b/regex/pcre/prefilter/extract.blood
+@@ -350,7 +350,7 @@
+ }
+ 
+ priv fn pcre_pos_masks_intersect(a: PcrePosMasks, b: PcrePosMasks) -> PcrePosMasks {
+-    let out: PcrePosMasks = a
++    let out: PcrePosMasks = a.clone()
+     if b.len > out.len { out.len = b.len }
+     let n: u64 = out.len.to_u64()
+     for i in 0..n {
+diff -ru a/regex/pcre/prefilter.blood b/regex/pcre/prefilter.blood
+--- a/regex/pcre/prefilter.blood
++++ b/regex/pcre/prefilter.blood
+@@ -83,7 +83,6 @@
+ }
+ 
+ /// Up to 4 fixed-offset ASCII `ByteMask`s starting at match-execution offset `pos + 0..3`.
+-@derive(Copy)
+ priv struct PcrePosMasks {
+     priv len: u8,
+     priv m0: ByteMask,
+diff -ru a/regex/pcre/scan.blood b/regex/pcre/scan.blood
+--- a/regex/pcre/scan.blood
++++ b/regex/pcre/scan.blood
+@@ -149,8 +149,8 @@
+             let is_neg: bool = cls_neg[depth - 1]
+             let is_first: bool = cls_first[depth - 1]
+             if c == ']' && !is_first {
+-                let _ = try cls_neg.pop()
+-                let _ = try cls_first.pop()
++                cls_neg.truncate(depth - 1)
++                cls_first.truncate(depth - 1)
+                 cls_prev = Option.None
+                 i += 1
+                 continue
+@@ -542,7 +542,7 @@
+                 return (true, saw_nested)
+             }
+             if b == ']' && !first {
+-                let _ = try cls_first.pop()
++                cls_first.truncate(depth - 1)
+                 i += 1
+                 continue
+             }
+diff -ru a/regex/prefilter/extract.blood b/regex/prefilter/extract.blood
+--- a/regex/prefilter/extract.blood
++++ b/regex/prefilter/extract.blood
+@@ -490,7 +490,6 @@
+     },
+ }
+ 
+-@derive(Copy)
+ priv struct PrefilterPlan {
+     priv pf: Prefilter,
+     priv inner: InnerSkip,
+diff -ru a/regex/prefilter.blood b/regex/prefilter.blood
+--- a/regex/prefilter.blood
++++ b/regex/prefilter.blood
+@@ -50,7 +50,6 @@
+ /// One ASCII byte required inside every match. When `fold` is true, `b` is lowercase `'a'..'z'`
+ /// and `(x | 32u8) == b` matches exactly `{b, b - 32u8}` across all 256 byte values. `prev` and
+ /// `next` over-approximate the adjacent bytes when `min_before > 0` and `min_after > 0`.
+-@derive(Copy)
+ pub struct ReqByte {
+     pub b: u8,
+     pub fold: bool,
+@@ -61,7 +60,6 @@
+ }
+ 
+ /// A sound required-byte prefilter for an unanchored or anchored line search.
+-@derive(Copy)
+ pub enum Prefilter {
+     None,
+     /// One required byte, plus an optional second required byte guaranteed to sit at least
+@@ -109,7 +107,6 @@
+ }
+ 
+ /// One exact or ASCII-folded required byte recorded during the left-to-right AST walk.
+-@derive(Copy)
+ priv struct ReqEntry {
+     priv b: u8,
+     priv fold: bool,
+diff -ru a/regex/teddy/extract.blood b/regex/teddy/extract.blood
+--- a/regex/teddy/extract.blood
++++ b/regex/teddy/extract.blood
+@@ -165,12 +165,10 @@
+                 }
+                 let cls_bytes: [u8; 6] = [0u8; 6]
+                 let cls_n: u64 = 0u64
+-                let cls_ok: bool = true
+-                for ri in 0..s.ranges.len() {
++                let cls_ok: bool = for ri in 0..s.ranges.len() {
+                     let rg: Chars = s.ranges.get(ri)
+                     if rg.hi > 128u64 || rg.hi - rg.lo > 6u64 - cls_n {
+-                        cls_ok = false
+-                        break
++                        break false
+                     }
+                     let c: u64 = rg.lo
+                     while c < rg.hi {
+@@ -178,7 +176,7 @@
+                         cls_n = cls_n + 1u64
+                         c = c + 1u64
+                     }
+-                }
++                } else { true }
+                 if cls_ok && cls_n >= 2u64 {
+                     let cur_n: u64 = acc.lits.len()
+                     let open_cnt: u64 = 0u64
+diff -ru a/regex/teddy.blood b/regex/teddy.blood
+--- a/regex/teddy.blood
++++ b/regex/teddy.blood
+@@ -34,7 +34,6 @@
+ /// - 8-bucket Slim (`2..=8` literals): bank A (`lo0a..hi2a`, `c0..c2`, `two_byte`, `has_c2`).
+ /// - 16-bucket dual-bank Fat (`9..=64` literals): bank A (`0..7`) + bank B (`8..15`) across
+ ///   columns `c0..c3` (`lo0a..hi3b`, `two_byte`, `has_c2`, `inline_c2`, `has_c3`).
+-@derive(Copy)
+ priv struct TeddyTables {
+     priv c0: u64,
+     priv c1: u64,

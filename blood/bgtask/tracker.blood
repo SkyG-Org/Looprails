@@ -1,0 +1,320 @@
+namespace looprail.bgtask
+
+/// How a tracker is set up, as Go's options set it: grace is how long a
+/// finished task's autonomous turn is awaited, quiet how long an unannounced
+/// autonomous turn may be silent, and clock a manual clock that advance moves,
+/// in place of Go's WithClock, or .None for std.sys.Clock.
+@derive(Copy)
+pub struct Options {
+    pub grace: i64 = DEFAULT_GRACE
+    pub quiet: i64 = DEFAULT_QUIET
+    pub clock: Option<u64> = .None
+}
+
+/// A session's tasks, which say whether its turn is still live, behind the
+/// mutex new returns. Each generation of change is shared with every waiter
+/// that saw that snapshot.
+pub linear struct Tracker {
+    priv options: Options
+    priv tasks: Map<str, Task>
+    priv expect: u64 = 0
+    priv prompting: bool = false
+    priv announces: bool = false
+    priv dropping: bool = false
+    priv dropped: Vec<Task>
+    priv last: u64
+    priv change: std.sync.Shared<std.sync.WaitFlag>
+}
+
+priv fn now(o: Options) -> u64 needs { std.sys.Clock } {
+    o.clock ?? std.sys.Clock.now()
+}
+
+/// An empty tracker. Release it with close.
+pub fn new(options: Options) -> std.sync.Mutex<Tracker> needs { std.sys.Clock } {
+    std.sync.Mutex.new(Tracker {
+        options, tasks: Map.new(), dropped: [], last: now(options),
+        change: std.sync.Shared.new(std.sync.WaitFlag.new()),
+    })
+}
+
+/// Advances the manual clock supplied in Options. Like the Go test clock,
+/// changing it sends no session update and leaves real-time clocks alone.
+pub fn advance(tracker: std.sync.Mutex<Tracker>, d: i64) {
+    tracker.with { mut t =>
+        if t.options.clock is .Some(at) {
+            let next = if d >= 0 {
+                at.saturating_add(d.to_u64())
+            } else {
+                at.saturating_sub((-(d + 1)).to_u64() + 1)
+            }
+            t.options.clock = .Some(next)
+        }
+    }
+}
+
+priv fn release(move change: std.sync.Shared<std.sync.WaitFlag>) {
+    std.sync.Shared.release_with(move change) { move flag => std.sync.WaitFlag.close(move flag) }
+}
+
+/// Releases a tracker that nothing waits on any more.
+pub fn close(move tracker: std.sync.Mutex<Tracker>) {
+    let Tracker { change, .. } = std.sync.Mutex.into_inner(move tracker)
+    release(move change)
+}
+
+priv fn signal(mut t: Tracker) {
+    let previous = std.mem.replace(mut t.change, std.sync.Shared.new(std.sync.WaitFlag.new()))
+    previous.with { flag => flag.notify_all() }
+    release(move previous)
+}
+
+priv fn until(at: u64, duration: i64) -> u64 {
+    if duration <= 0 { 0 } else { at.saturating_add(duration.to_u64()) }
+}
+
+priv fn update(mut task: Task, u: Update) {
+    if !u.name.is_empty() { task.name = u.name.clone() }
+    if !u.r#type.is_empty() { task.r#type = u.r#type.clone() }
+    if !u.description.is_empty() { task.description = u.description.clone() }
+    if !u.state.is_empty() { task.state = u.state.clone() }
+    if !u.summary.is_empty() { task.summary = u.summary.clone() }
+    if !u.tool_call_id.is_empty() { task.tool_call_id = u.tool_call_id.clone() }
+    if task.state == "pending" || task.state == "paused" { task.state = "running" }
+}
+
+/// Records a task update. It reports whether the update started an
+/// autonomous turn, whose messages follow.
+pub fn apply(tracker: std.sync.Mutex<Tracker>, u: Update) -> bool needs { std.sys.Clock } {
+    tracker.with { mut t =>
+        t.last = now(t.options)
+        let task = t.tasks.lookup(u.id) ?? Task { id: u.id.clone(), state: "running" }
+        let was = task.terminal()
+        update(mut task, u)
+        let started = false
+        if u.kind == KIND_SPAWNED && task.turn() {
+            if t.dropping {
+                task.state = "stopped"
+                if !t.prompting { t.dropped.push(task.clone()) }
+            } else {
+                t.announces = true
+                t.expect = 0
+                started = true
+            }
+        } else if !was && task.terminal() && !task.turn() {
+            t.expect = until(t.last, t.options.grace)
+        }
+        t.tasks.insert(u.id.clone(), move task)
+        signal(mut t)
+        started
+    }
+}
+
+priv fn activity(tracker: std.sync.Mutex<Tracker>, model: bool) needs { std.sys.Clock } {
+    tracker.with { mut t =>
+        t.last = now(t.options)
+        if model && !t.prompting && !t.announces && t.last < t.expect {
+            t.expect = std.num.max(t.expect, until(t.last, t.options.quiet))
+        }
+        signal(mut t)
+    }
+}
+
+/// Records that the session sent something, which resets the idle time.
+pub fn touch(tracker: std.sync.Mutex<Tracker>) needs { std.sys.Clock } {
+    activity(tracker, false)
+}
+
+/// touch for what the model itself sends: a message, a thought or a tool
+/// call. When the prompt has ended and a finished task's autonomous turn is
+/// awaited, an agent that does not announce its turns as tasks holds the
+/// turn live until it has been quiet a while. Nothing is extended during a
+/// prompt, nor once the agent has announced a turn.
+pub fn working(tracker: std.sync.Mutex<Tracker>) needs { std.sys.Clock } {
+    activity(tracker, true)
+}
+
+/// Records that a prompt went out: the agent reads any task notification
+/// in that prompt's turn, so no autonomous turn is awaited.
+pub fn prompt_started(tracker: std.sync.Mutex<Tracker>) needs { std.sys.Clock } {
+    tracker.with { mut t =>
+        t.expect = 0
+        t.prompting = true
+        t.last = now(t.options)
+        signal(mut t)
+    }
+}
+
+/// Records that the prompt's response came: what the agent sends from now
+/// on belongs to an autonomous turn.
+pub fn prompt_ended(tracker: std.sync.Mutex<Tracker>) {
+    tracker.with { mut t =>
+        t.prompting = false
+        t.dropping = false
+        signal(mut t)
+    }
+}
+
+/// Whether a prompt is open.
+pub fn prompting(tracker: std.sync.Mutex<Tracker>) -> bool {
+    tracker.with { t => t.prompting }
+}
+
+priv fn stop(tracker: std.sync.Mutex<Tracker>, ids: Vec<str>, dropping: bool) {
+    tracker.with { mut t =>
+        for id in ids {
+            if t.tasks.lookup(id) is .Some(task) {
+                if !task.terminal() {
+                    task.state = "stopped"
+                    t.tasks.insert(id.clone(), move task)
+                }
+            }
+        }
+        t.expect = 0
+        if dropping { t.dropping = true }
+        signal(mut t)
+    }
+}
+
+/// Marks the tasks as stopped without awaiting a turn for them: a
+/// cancelled turn's tasks no longer hold the session's later turns.
+pub fn forget(tracker: std.sync.Mutex<Tracker>, ids: Vec<str>) {
+    stop(tracker, ids, false)
+}
+
+/// forget for the tasks a turn that has its answer gives up on, before they
+/// are asked to stop: until the next prompt ends, an autonomous turn the
+/// agent starts is taken as stopped too. Call it after the prompt ended.
+pub fn abandon(tracker: std.sync.Mutex<Tracker>, ids: Vec<str>) {
+    stop(tracker, ids, true)
+}
+
+/// The autonomous turns apply took as stopped since the last call, after
+/// abandon and outside a prompt, which the agent still runs.
+pub fn dropped(tracker: std.sync.Mutex<Tracker>) -> Vec<Task> {
+    tracker.with { mut t => std.mem.replace(mut t.dropped, []) }
+}
+
+/// Whether the agent has sent any task update in the session, which shows
+/// it speaks the extension.
+pub fn seen(tracker: std.sync.Mutex<Tracker>) -> bool {
+    tracker.with { t => t.tasks.len() != 0 }
+}
+
+priv fn snapshot(t: Tracker, all_tasks: bool) -> Vec<Task> {
+    let out: Vec<Task> = []
+    t.tasks.for_each { _, task =>
+        if all_tasks || !task.terminal() { out.push(task.clone()) }
+    }
+    out
+}
+
+/// Every task heard of, in the order they started.
+pub fn tasks(tracker: std.sync.Mutex<Tracker>) -> Vec<Task> {
+    tracker.with { t => snapshot(t, true) }
+}
+
+/// The tasks that have not ended, in the order they started.
+pub fn live(tracker: std.sync.Mutex<Tracker>) -> Vec<Task> {
+    tracker.with { t => snapshot(t, false) }
+}
+
+/// Whether the turn is still live: a task or an autonomous turn runs, or a
+/// task just ended and the turn its notification starts is awaited.
+pub fn busy(tracker: std.sync.Mutex<Tracker>) -> bool needs { std.sys.Clock } {
+    tracker.with { t => !snapshot(t, false).is_empty() || now(t.options) < t.expect }
+}
+
+/// What a live turn waits for, as describe says it, or "" when nothing is
+/// live.
+pub fn waiting(tracker: std.sync.Mutex<Tracker>) -> str needs { std.sys.Clock } {
+    tracker.with { t => describe(snapshot(t, false), now(t.options) < t.expect) }
+}
+
+/// Ends a wait that went its limit without an update.
+pub struct IdleError {
+    pub limit: i64
+    pub r#for: str
+    pub live: Vec<Task>
+}
+
+/// The error's text, as Go's IdleError.Error writes it.
+pub fn IdleError.error(e: IdleError) -> str {
+    "waited ${format_limit(e.limit)} with no update for ${e.r#for}"
+}
+
+/// The failure of a wait, including the errors of its enclosing context.
+pub enum WaitError {
+    Idle { error: IdleError },
+    Cancelled,
+    DeadlineExceeded,
+}
+
+/// The error's text, as Go's Wait returns it.
+pub fn WaitError.error(e: WaitError) -> str {
+    match e {
+        .Idle(idle) => idle.error(),
+        .Cancelled => "context canceled",
+        .DeadlineExceeded => "context deadline exceeded",
+    }
+}
+
+priv linear enum Step {
+    Done,
+    Idle { error: IdleError },
+    Sleep { change: std.sync.Shared<std.sync.WaitFlag>, wake: Option<u64> },
+}
+
+// Choose the earlier of the turn and idle deadlines under the same lock
+// that gives us a reference to the current change flag.
+priv fn step(t: Tracker, limit: i64) -> Step needs { std.sys.Clock } {
+    let at = now(t.options)
+    let awaited = at < t.expect
+    let running = snapshot(t, false)
+    if !awaited && running.is_empty() { return .Done }
+    let wake: Option<u64> = .None
+    if awaited { wake = .Some(t.expect - at) }
+    if limit > 0 {
+        let deadline = until(t.last, limit)
+        if at >= deadline {
+            let reason = describe(running, awaited)
+            return .Idle(IdleError { limit, r#for: reason, live: move running })
+        }
+        let left = deadline - at
+        wake = .Some(std.num.min(left, wake ?? left))
+    }
+    .Sleep { change: t.change.share(), wake }
+}
+
+/// Blocks while the turn is live. It returns once nothing is live, and fails
+/// with Idle when limit passes with no update (never when limit is 0, which
+/// is unlimited), or Cancelled when the calling scope is cancelled.
+pub fn wait(tracker: std.sync.Mutex<Tracker>, limit: i64) needs { std.sys.Clock, std.tasks.Tasks } fails { WaitError } {
+    loop {
+        let next = tracker.with { t => step(t, limit) }
+        match move next {
+            .Done => return,
+            .Idle(error) => fail WaitError.Idle(move error),
+            .Sleep { change, wake } => {
+                let notified = change.with { flag => flag.wait_cancel(wake) }
+                release(move change)
+                // A timeout and cancellation both return false. A zero
+                // sleep checks cancellation without delaying the retry.
+                if !notified && (try std.tasks.sleep(std.time.nanos(0))).is_err() {
+                    fail WaitError.Cancelled
+                }
+            }
+        }
+    }
+}
+
+/// wait with a deadline of real time, whatever the tracker's clock: it fails
+/// with DeadlineExceeded once timeout passes, as a Go context's deadline.
+pub fn wait_timeout(tracker: std.sync.Mutex<Tracker>, limit: i64, timeout: std.time.Duration) needs { std.sys.Clock, std.tasks.Tasks } fails { WaitError } {
+    try {
+        with_timeout(timeout) { wait(tracker, limit)? }
+    } catch {
+        std.tasks.Timeout {} => fail WaitError.DeadlineExceeded,
+        _ => ?,
+    }
+}
