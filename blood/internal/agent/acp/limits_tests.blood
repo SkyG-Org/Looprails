@@ -1,0 +1,79 @@
+namespace looprail.agent.acp
+
+// What no line of a harness may do: crash looprail by its depth, or grow
+// its buffer without bound by its length.
+
+/// text repeated n times.
+fn repeated(text: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(text)
+    }
+    out
+}
+
+/// A session/update line whose tool call's raw input is k lists, one in
+/// the other: it nests 3 + k levels.
+fn deep_line(k: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"rawInput\":${repeated("[", k)}${repeated("]", k)}}}}"
+}
+
+@timeout(secs: 300)
+test "a deep line is refused without a crash" {
+    // jsonrpc reads up to std.json.MAX_DEPTH levels, and refuses a deeper
+    // line, however deep, as one that does not parse.
+    let ok = parse(deep_line(std.json.MAX_DEPTH - 3))
+    assert ok is .Some(.Notification { .. })
+    for k in [std.json.MAX_DEPTH, 10000u64, 200000u64] {
+        assert parse(deep_line(k)).is_none()
+        assert session_update("{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"rawInput\":${repeated("{\"a\":", k)}1${repeated("}", k)}}}").is_none()
+    }
+    let lists = "${repeated("[", 100)}${repeated("]", 100)}"
+    assert go_json(std.json.Value.parse(lists) ?? std.json.Value.Null) == lists
+}
+
+/// What recv gives of a line of n bytes and a newline, sent through a pipe
+/// by another task: Line with its length, or Closed with too_long.
+fn received(n: u64) -> str needs { std.os.Libc, std.sys.ProcSys, std.sys.Clock, std.tasks.Tasks } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let _ = (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+    let w = pair.write
+    let t = Transport.pipe(pair.read, -1)
+    let line = repeated("x", n)
+    line.push("\n{}\n")
+    let got = scope {
+        let task = fork {
+            let _ = (try std.os.write_raw_all(w, std.bytes.of_str(line).view_of())).is_ok()
+            std.os.close_quiet(std.os.from_raw(w))
+        }
+        let r = t.recv(std.sys.Clock.now() + 60_000_000_000)
+        let out = match r {
+            .Line { line } => "line ${line.len()}",
+            .Closed => "closed ${t.too_long()}",
+            .Timeout => "timeout",
+            .Cancelled => "cancelled",
+        }
+        // The rest drains, so the writer ends: the transport reads no more
+        // once the line was too long.
+        while t.recv(std.sys.Clock.now() + 60_000_000_000) is .Line { .. } {}
+        let chunk = std.bytes.Bytes.zeroed(65536)
+        let more = true
+        while more {
+            let got = try std.os.Libc.read(pair.read, mut chunk.slice_mut(0, 65536))
+            more = got is .Ok(k) && k > 0
+        }
+        task.join_ok()
+        out
+    }
+    t.close()
+    got
+}
+
+@timeout(secs: 300)
+test "a line past what jsonrpc reads ends the connection" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        assert received(MAX_LINE - 1) == "line ${MAX_LINE - 1}"
+        assert received(MAX_LINE) == "closed true"
+        assert received(10) == "line 10"
+    }
+}

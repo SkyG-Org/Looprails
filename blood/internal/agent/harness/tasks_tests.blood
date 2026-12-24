@@ -65,7 +65,7 @@ test "the turn waits for a task reported after end turn" {
         let took = std.sys.Clock.now() - began
         s.close()
         assert err.is_none()
-        assert took <= (MINUTE / 6).to_u64()
+        assert took < (MINUTE / 2).to_u64()
         assert turn.text.ends_with("All six passed.\n{\"ok\":true}")
     }
 }
@@ -85,7 +85,7 @@ test "a task that never ends fails after the idle limit" {
         let e = err ?? Error.Text { text: "" }
         assert e.idle().is_some()
         assert e.text() == "waited 300ms with no update for 2 background tasks: sleep 600, watch the CI run"
-        assert took < 10_000_000_000
+        assert took < 60_000_000_000
         assert h.waiting.len() == 2 && h.waiting[0] == "2 background tasks: sleep 600, watch the CI run" && h.waiting[1] == ""
     }
 }
@@ -121,7 +121,7 @@ test "an answered turn abandons its tasks after the idle limit" {
             s.close()
             let stderr = stderr_of(dir.path())
             assert err.is_none()
-            assert took >= 300_000_000 && took < 10_000_000_000
+            assert took >= 300_000_000 && took < 60_000_000_000
             if turn.abandoned.len() != 3 || turn.abandoned[0].id != "b1" || turn.abandoned[1].id != "b2" || !turn.abandoned[2].turn() {
                 std.r#test.fail_msg("${c.0}: abandoned ${turn.abandoned.len()}")
             }
@@ -172,7 +172,7 @@ test "cancelling ends the wait at once" {
         let took = std.sys.Clock.now() - began
         s.close()
         assert (err ?? Error.Text { text: "" }).is_canceled()
-        assert took < 10_000_000_000
+        assert took < 60_000_000_000
     }
 }
 

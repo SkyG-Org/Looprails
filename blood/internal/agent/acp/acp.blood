@@ -114,340 +114,178 @@ pub fn object1(key: str, move value: std.json.Value) -> std.json.Value {
     std.json.Value.Object { keys: keys.items, values: values.items }
 }
 
-/// One JSON-RPC message a peer read. id, params and result are raw JSON, as
-/// the line holds them; params and result are .None when the message has
-/// none. A $/cancel_request with no id is a Notification of that method.
+/// One JSON-RPC message a peer read. id, params and result are raw JSON:
+/// an id as jsonrpc encodes it, params and result as the line holds them,
+/// .None when the message has none. A $/cancel_request with no id is a
+/// Notification of that method.
 pub enum Message {
     Request { id: str, method: str, params: Option<str> },
     Notification { method: str, params: Option<str> },
     Response { id: str, result: Option<str>, error: Option<RpcError> },
 }
 
-/// The members of a message's object that Go's anyMessage reads, each raw
-/// JSON as last given.
-priv struct Envelope {
-    jsonrpc: Option<str> = .None
-    id: Option<str> = .None
-    method: Option<str> = .None
-    params: Option<str> = .None
-    result: Option<str> = .None
-    error: Option<str> = .None
-}
-
-/// Whether key names field as Go's encoding/json matches a struct field:
-/// without regard to ASCII case.
-priv fn key_is(key: str, field: str) -> bool {
-    key.len() == field.len() && std.text.lower(key) == field
-}
-
-/// The members of the object on line, or .None for a line that holds no
-/// JSON object: Go's json.Unmarshal fails on it, or, for null, decodes
-/// nothing.
-priv fn envelope(line: str) -> Option<Envelope> {
-    let n = line.len()
-    let at = std.json.skip_ws(line, 0)
-    if at >= n || line.byte(at) != '{' {
-        return .None
-    }
-    at += 1
-    let env = Envelope {}
-    at = std.json.skip_ws(line, at)
-    if at < n && line.byte(at) == '}' {
-        at += 1
-    } else {
-        loop {
-            at = std.json.skip_ws(line, at)
-            if at >= n || line.byte(at) != '"' {
-                return .None
+/// The message on one line, as the vendored jsonrpc reads it, or .None for
+/// a line it refuses, which the session logs and skips. An id of null is
+/// no id, as the SDK takes it.
+///
+/// One input jsonrpc refuses is read anyway, as there is no choice: a
+/// string with a lone UTF-16 surrogate escape. A harness written in
+/// JavaScript sends one when a title or a text it cuts splits a pair,
+/// since JSON.stringify escapes the half it keeps. Dropped, a permission
+/// request of that call is never answered, and the turn waits for ever.
+/// Such a line is read with each lone surrogate as U+FFFD.
+pub fn parse(line: str) -> Option<Message> {
+    let got = try jsonrpc.parse_message(line)
+    match move got {
+        .Ok(m) => .Some(message_of(m)),
+        .Err(_) => {
+            let scrubbed = scrub_surrogates(line)?
+            let again = try jsonrpc.parse_message(scrubbed)
+            match move again {
+                .Ok(m) => .Some(message_of(m)),
+                .Err(_) => .None,
             }
-            let raw_key = try std.json.raw_value_at(line, mut at, 1)
-            let key = match move raw_key {
-                .Ok(k) => {
-                    let decoded = try std.json.Value.parse(k)
-                    match move decoded {
-                        .Ok(v) => v.as_str() ?? "",
-                        .Err(_) => return .None,
-                    }
-                },
-                .Err(_) => return .None,
-            }
-            at = std.json.skip_ws(line, at)
-            if at >= n || line.byte(at) != ':' {
-                return .None
-            }
-            at += 1
-            let raw = try std.json.raw_value_at(line, mut at, 1)
-            let value = match move raw {
-                .Ok(v) => v,
-                .Err(_) => return .None,
-            }
-            if key_is(key, "jsonrpc") {
-                env.jsonrpc = .Some(value)
-            } else if key_is(key, "id") {
-                env.id = .Some(value)
-            } else if key_is(key, "method") {
-                env.method = .Some(value)
-            } else if key_is(key, "params") {
-                env.params = .Some(value)
-            } else if key_is(key, "result") {
-                env.result = .Some(value)
-            } else if key_is(key, "error") {
-                env.error = .Some(value)
-            }
-            at = std.json.skip_ws(line, at)
-            if at >= n {
-                return .None
-            }
-            if line.byte(at) == ',' {
-                at += 1
-                continue
-            }
-            if line.byte(at) != '}' {
-                return .None
-            }
-            at += 1
-            break
-        }
-    }
-    if std.json.skip_ws(line, at) != n {
-        return .None
-    }
-    .Some(env)
-}
-
-/// A raw string or null member as Go decodes it into a string field: ""
-/// for none or null, .None for a value of another type.
-priv fn string_field(raw: Option<str>) -> Option<str> {
-    let r = match raw {
-        .Some(x) => x,
-        .None => return .Some(""),
-    }
-    if r == "null" {
-        return .Some("")
-    }
-    let v = try std.json.Value.parse(r)
-    match move v {
-        .Ok(x) => x.as_str(),
-        .Err(_) => .None,
+        },
     }
 }
 
-/// The error member as Go decodes it into a *RequestError: .Some(.None) for
-/// none or null, .None for one that does not decode.
-priv fn error_field(raw: Option<str>) -> Option<Option<RpcError>> {
-    let r = match raw {
-        .Some(x) => x,
-        .None => return .Some(.None),
-    }
-    let parsed = try std.json.Value.parse(r)
+/// The id of a request on a line parse refuses, as JSON text, so the
+/// session can answer it Invalid Request: a harness waits for the answer
+/// to each request, and a turn would wait with it. .None for a line that is
+/// no JSON object std.json reads, or holds no method and integer or string
+/// id.
+pub fn refused_request_id(line: str) -> Option<str> {
+    let parsed = try std.json.Value.parse(line)
     let v = match move parsed {
         .Ok(x) => x,
         .Err(_) => return .None,
     }
-    if v.is_null() {
-        return .Some(.None)
-    }
     if !v.is_object() {
         return .None
     }
-    let e = RpcError { code: 0, message: "" }
-    if v is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let k = keys[i].clone()
-            let x = values[i].clone()
-            if key_is(k, "code") {
-                if !x.is_null() {
-                    match x.as_i64() {
-                        .Some(c) => e.code = c,
-                        .None => return .None,
-                    }
-                }
-            } else if key_is(k, "message") {
-                if !x.is_null() {
-                    match x.as_str() {
-                        .Some(m) => e.message = m,
-                        .None => return .None,
-                    }
-                }
-            } else if key_is(k, "data") {
-                e.data = if x.is_null() { .None } else { .Some(x) }
-            }
-        }
+    let method = v.get_view("method")?
+    if !method.is_str() {
+        return .None
     }
-    .Some(.Some(e))
-}
-
-/// The message on one line, as Go's SDK reads it into its anyMessage, or
-/// .None for a line it logs and skips: one that is no JSON object, whose
-/// jsonrpc or method is no string, or whose error does not decode, and one
-/// with neither an id nor a method. Like Go's, it takes any jsonrpc, params
-/// of any type, a lone surrogate as U+FFFD, the last of a repeated member,
-/// and a member's name in any case. An id of null is no id.
-pub fn parse(line: str) -> Option<Message> {
-    let env = envelope(line)?
-    let _ = string_field(env.jsonrpc)?
-    let method = string_field(env.method)?
-    let error = error_field(env.error)?
-    let id: Option<str> = match env.id {
-        .Some(raw) => if raw == "null" { .None } else { .Some(raw) },
+    let id = v.get_view("id")?
+    if id.is_str() {
+        return .Some(go_quote(id.as_str() ?? ""))
+    }
+    match id.as_i64() {
+        .Some(n) => .Some("$n"),
         .None => .None,
     }
-    if id is .Some(i) && method.is_empty() {
-        return .Some(.Response { id: i.clone(), result: env.result.clone(), error: error.clone() })
+}
+
+/// Go's JSON-RPC Invalid Request error.
+pub fn invalid_request() -> RpcError {
+    RpcError { code: jsonrpc.ERR_INVALID_REQUEST.to_i64(), message: "Invalid Request" }
+}
+
+/// id as JSON text.
+priv fn id_text(id: jsonrpc.Id) -> str {
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_id_into(id, mut out)
+    bytes_text(move out)
+}
+
+/// jsonrpc's message as the session reads it.
+priv fn message_of(move m: jsonrpc.Message) -> Message {
+    match move m {
+        .Request { request } => {
+            if request.id == jsonrpc.Id.Null {
+                return .Notification { method: request.method.clone(), params: request.params.clone() }
+            }
+            .Request { id: id_text(request.id), method: request.method.clone(), params: request.params.clone() }
+        },
+        .Notification { notification } => .Notification { method: notification.method.clone(), params: notification.params.clone() },
+        .Response { response } => {
+            let id = id_text(response.id)
+            match response.outcome {
+                .Result { raw } => .Response { id, result: .Some(raw.clone()), error: .None },
+                .Error { error } => {
+                    let data: Option<std.json.Value> = match error.data {
+                        .Some(d) => if d.trim() == "null" { .None } else { (try std.json.Value.parse(d)).ok() },
+                        .None => .None,
+                    }
+                    .Response { id, result: .None, error: .Some(RpcError { code: error.code.to_i64(), message: error.message.clone(), data }) }
+                },
+            }
+        },
     }
-    if method.is_empty() {
+}
+
+/// The value of four hex digits of line at at, or .None.
+priv fn hex4_at(line: str, at: u64) -> Option<u32> {
+    if at + 4 > line.len() {
         return .None
     }
-    match id {
-        .Some(i) => .Some(.Request { id: i, method, params: env.params }),
-        .None => .Some(.Notification { method, params: env.params }),
+    let v: u32 = 0
+    for i in at..at + 4 {
+        let b = line.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { return .None }
+        v = v * 16 + d
     }
+    .Some(v)
 }
 
-/// The key Go's SDK matches a JSON-RPC id by, from its raw JSON: a number
-/// in its shortest exact decimal form, so 1.0, 1e0 and 10e-1 are all 1, a
-/// string as Go quotes it, null as null, and anything else as it is.
-pub fn id_key(raw: str) -> str {
-    let r = raw.trim()
-    if r.is_empty() {
-        return r
-    }
-    let b = r.byte(0)
-    if b == '"' {
-        let v = try std.json.Value.parse(r)
-        return match move v {
-            .Ok(x) => match x.as_str() {
-                .Some(s) => go_quote(s),
-                .None => r,
-            },
-            .Err(_) => r,
-        }
-    }
-    if b == '-' || (b >= '0' && b <= '9') {
-        return number_key(r) ?? r
-    }
-    r
-}
-
-/// The id raw names as an integer, as id_key canonicalizes it: .None for
-/// any other id.
-pub fn id_int(raw: str) -> Option<i64> {
-    let key = id_key(raw)
-    let n: Option<i64> = try std.num.parse_i64(key)
-    n
-}
-
-/// A JSON number in Go's canonical id form, or .None when it is not one.
-priv fn number_key(r: str) -> Option<str> {
-    let n = r.len()
+/// line with each escape of a lone UTF-16 surrogate written �, or
+/// .None when it has none.
+pub fn scrub_surrogates(line: str) -> Option<str> {
+    let n = line.len()
+    let out = ""
+    let from: u64 = 0
+    let changed = false
     let i: u64 = 0
-    let negative = false
-    if r.byte(0) == '-' {
-        negative = true
-        i = 1
-    }
-    if i >= n {
-        return .None
-    }
-    let int_start = i
-    if r.byte(i) == '0' {
-        i += 1
-        if i < n && r.byte(i) >= '0' && r.byte(i) <= '9' {
-            return .None
-        }
-    } else if r.byte(i) >= '1' && r.byte(i) <= '9' {
-        while i < n && r.byte(i) >= '0' && r.byte(i) <= '9' {
+    while i < n {
+        if line.byte(i) != '\\' {
             i += 1
+            continue
         }
-    } else {
+        if i + 1 >= n || line.byte(i + 1) != 'u' {
+            i += 2
+            continue
+        }
+        let c = hex4_at(line, i + 2) ?? 0
+        if c < 0xD800 || c > 0xDFFF {
+            i += 6
+            continue
+        }
+        let paired = c <= 0xDBFF && i + 7 < n && line.byte(i + 6) == '\\' && line.byte(i + 7) == 'u' && (hex4_at(line, i + 8) is .Some(d) && d >= 0xDC00 && d <= 0xDFFF)
+        if paired {
+            i += 12
+            continue
+        }
+        out.push(line[from..i])
+        out.push("\\ufffd")
+        changed = true
+        i += 6
+        from = i
+    }
+    if !changed {
         return .None
     }
-    let digits = r[int_start..i].clone()
-    let frac: u64 = 0
-    if i < n && r.byte(i) == '.' {
-        i += 1
-        let s = i
-        while i < n && r.byte(i) >= '0' && r.byte(i) <= '9' {
-            i += 1
-        }
-        if s == i {
-            return .None
-        }
-        digits.push(r[s..i])
-        frac = i - s
-    }
-    let exp: i64 = 0
-    if i < n && (r.byte(i) == 'e' || r.byte(i) == 'E') {
-        i += 1
-        let sign: i64 = 1
-        if i < n && (r.byte(i) == '+' || r.byte(i) == '-') {
-            if r.byte(i) == '-' {
-                sign = -1
-            }
-            i += 1
-        }
-        let s = i
-        while i < n && r.byte(i) >= '0' && r.byte(i) <= '9' {
-            if exp > 4096 {
-                return .None
-            }
-            exp = exp * 10 + (r.byte(i) - '0').to_i64()
-            i += 1
-        }
-        if s == i || exp > 4096 {
-            return .None
-        }
-        exp = exp * sign
-    }
-    if i != n {
-        return .None
-    }
-    // The digits without their leading and trailing zeros, and the power
-    // of ten they are multiplied by.
-    let a: u64 = 0
-    while a < digits.len() && digits.byte(a) == '0' {
-        a += 1
-    }
-    let z = digits.len()
-    let exp10 = exp - frac.to_i64()
-    while z > a && digits.byte(z - 1) == '0' {
-        z -= 1
-        exp10 += 1
-    }
-    if z == a {
-        return .Some("0")
-    }
-    let d = digits[a..z].clone()
-    if d.len() > 4096 {
-        return .None
-    }
-    let out = if negative { "-" } else { "" }
-    if exp10 >= 0 {
-        if exp10 > 4096 - d.len().to_i64() {
-            return .None
-        }
-        out.push(d)
-        for _ in 0..exp10.to_u64() {
-            out.push("0")
-        }
-        return .Some(out)
-    }
-    let scale = (0 - exp10).to_u64()
-    if scale > 4096 {
-        return .None
-    }
-    if d.len() > scale {
-        out.push(d[0..d.len() - scale])
-        out.push(".")
-        out.push(d[d.len() - scale..])
-        return .Some(out)
-    }
-    out.push("0.")
-    for _ in 0..scale - d.len() {
-        out.push("0")
-    }
-    out.push(d)
+    out.push(line[std.num.min(from, n)..n])
     .Some(out)
+}
+
+/// The key a response's or a cancel's id is matched by: the id as jsonrpc
+/// encodes it, or raw as it is when jsonrpc reads no id in it.
+pub fn id_key(raw: str) -> str {
+    let id = try jsonrpc.parse_id(raw.trim())
+    match move id {
+        .Ok(x) => id_text(x),
+        .Err(_) => raw.trim(),
+    }
+}
+
+/// The integer id raw names: .None for any other id.
+pub fn id_int(raw: str) -> Option<i64> {
+    let id = try jsonrpc.parse_id(raw.trim())
+    match move id {
+        .Ok(jsonrpc.Id.Int { value }) => .Some(value),
+        _ => .None,
+    }
 }
 
 /// The line of a request with id, method and params, raw JSON, with no
@@ -534,6 +372,50 @@ pub linear struct Transport {
     priv events: Vec<(u64, SimEvent)> = []
     priv sent: Vec<str> = []
     priv cancelled: bool = false
+    /// Where buf's first line not yet taken starts: a line taken moves it
+    /// on, and buf drops what lies before it only once that is much, so
+    /// taking each line costs its own length, not the rest's.
+    priv head: u64 = 0
+    /// How far from head buf holds no newline, so a long line is searched
+    /// once.
+    priv scanned: u64 = 0
+    /// Set once the peer sent a line past MAX_LINE: nothing more is read.
+    priv too_long: bool = false
+}
+
+/// The longest line read, its newline included: jsonrpc refuses a longer
+/// one, so the transport ends the connection rather than hold more of it,
+/// which an endless line would grow without bound.
+pub const MAX_LINE: u64 = jsonrpc.DEFAULT_MAX_PAYLOAD_BYTES
+
+/// Whether the peer sent a line past MAX_LINE, which ended the connection.
+pub fn Transport.too_long(t: Transport) -> bool {
+    t.too_long
+}
+
+/// Ends the connection once buf holds MAX_LINE bytes and no newline: it
+/// reads no more.
+priv fn check_long(mut t: Transport) {
+    let n = t.buf.len()
+    if t.too_long || n <= t.head {
+        return
+    }
+    let limit = t.head + std.num.min(n - t.head, MAX_LINE)
+    let from = std.num.max(t.scanned, t.head)
+    if from < limit {
+        let at = std.bytes.find_byte(t.buf.view_of(), from, limit, '\n')
+        if at < limit {
+            return
+        }
+        t.scanned = limit
+    }
+    if limit - t.head == MAX_LINE {
+        t.too_long = true
+        t.eof = true
+        t.buf = []
+        t.head = 0
+        t.scanned = 0
+    }
 }
 
 /// What a simulated peer does at a time on the virtual clock.
@@ -593,7 +475,7 @@ pub fn Transport.close_write(mut t: Transport) needs { std.os.Libc } {
 
 /// Whether the peer has closed its end and every line it sent was read.
 pub fn Transport.closed(t: Transport) -> bool {
-    t.eof && t.buf.is_empty()
+    t.eof && t.head >= t.buf.len()
 }
 
 /// Closes both ends.
@@ -619,18 +501,30 @@ priv const READ_CHUNK: u64 = 65536
 /// rest once the peer closed. Blank lines are skipped, as Go's SDK does.
 priv fn take_line(mut p: Transport) -> Option<str> {
     loop {
+        check_long(mut p)
         let n = p.buf.len()
-        if n == 0 {
+        if p.head > 0 && (p.head >= n || (p.head > 65536 && p.head * 2 > n)) {
+            // What lies before head is dropped once it is much: each byte
+            // is copied once more at most.
+            let rest: Vec<u8> = p.buf.view_of()[p.head..n].to_vec()
+            p.buf = rest
+            p.scanned = if p.scanned > p.head { p.scanned - p.head } else { 0 }
+            p.head = 0
+        }
+        let n2 = p.buf.len()
+        if n2 == p.head {
             return .None
         }
-        let at = std.bytes.find_byte(p.buf.view_of(), 0, n, '\n')
-        if at == n && !p.eof {
+        let at = std.bytes.find_byte(p.buf.view_of(), std.num.max(p.scanned, p.head), n2, '\n')
+        if at == n2 && !p.eof {
+            p.scanned = n2
             return .None
         }
-        let end = if at < n { at + 1 } else { n }
-        let line = std.text.from_utf8_lossy(p.buf.view_of()[0..at])
-        let rest: Vec<u8> = p.buf.view_of()[end..n].to_vec()
-        p.buf = rest
+        let start = p.head
+        let end = if at < n2 { at + 1 } else { n2 }
+        let line = std.text.from_utf8_lossy(p.buf.view_of()[start..at])
+        p.head = end
+        p.scanned = end
         if !line.trim().is_empty() {
             return .Some(line)
         }
@@ -778,6 +672,7 @@ priv fn read_some(mut t: Transport) needs { std.os.Libc } {
                 for i in 0..n.to_u64() {
                     t.buf.push(chunk.byte(i))
                 }
+                check_long(mut t)
             }
         },
         .Err(e) => {

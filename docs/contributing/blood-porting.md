@@ -34,6 +34,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `stamp` writes the same `ts_gen.go` as Go, and a `scripts.pack` of the same records in other bytes. It takes its folder from `std.sys.cwd`, the real path, where Go's `os.Getwd` keeps `$PWD` when it names the same folder.
 - `internal/front/tui` is a rewrite on Blood's `tui`, by the owner's decision of 2026-12-24, not a port of bubbletea and lipgloss. It keeps what a person can do and see, not Go's bytes: [The terminal UI on pkg/tui](blood-tui.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
+- `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
 ### System One
 
@@ -93,8 +94,8 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - A value `get_view` gives is a `view T`: `.to_owned()` copies it, and `.clone()` keeps the view. A value bound by `x is .V(y)` is a plain `T`: `.clone()` copies it, and `.to_owned()` is refused.
 - A `try` of a call that names two failures, such as `std.num.parse_i64`, is refused: write `let n: Option<i64> = try f()`.
 - `$name` in a string interpolates, in a key such as `"$ref"` too: write `$$` for a `$`. A raw string, `r#"…"#`, interpolates nothing.
-- A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/acp`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`.
-- A `priv` item is private to its file, not its package: a `fn` with neither `pub` nor `priv` is reachable from the package's other files, and is public API.
+- A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/acp`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`. A Go callback that does I/O becomes an event the caller is handed, as `harness.Session.next` hands each.
+- A `priv` item is private to its file, not its package: a `fn` with neither `pub` nor `priv` is reachable from the package's other files, and is public API. A `priv` method is refused from another file with `no method`.
 - Matching a field of an enum through a `mut` borrow gives a read-only binding: an enum whose variants must change in place is better a struct with a mode field.
 - A `match` arm that destructures a tuple holding a linear value is refused as `linear_copy`. Return the linear value alone, and other results through a `mut` parameter.
 - A closure passed to a helper that runs it beside a `fork` is refused once it needs `std.sys.Signals`, which `std.sys.Host` holds. Write the `scope` inline in the test.

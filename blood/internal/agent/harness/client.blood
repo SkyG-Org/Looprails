@@ -72,15 +72,22 @@ pub struct Turn {
     pub abandoned: Vec<looprail.bgtask.Task> = []
 }
 
-/// What a caller hears of a session as it runs, and decides for it: Go's
-/// Spec has a func field for each. Blood stores no closure and its traits
-/// are pure, so a caller passes a value of its own type that implements
-/// Hooks to each call that reads the harness, and each method has a
-/// default that does what Go's nil func does. A hook that would do I/O,
-/// such as asking a person, answers from what the caller already holds.
+/// What a caller decides for a session, and what the one-call calls tell
+/// it: Go's Spec has a func field for each. Blood stores no closure and its
+/// traits are pure, so a caller passes a value of its own type that
+/// implements Hooks to each call that reads the harness, and each method
+/// has a default that does what Go's nil func does.
+///
+/// The decisions, instead, redact and is_final, are pure in every Go
+/// caller, and the session asks them as it reads. The rest stand for Go's
+/// hooks that hear and do I/O: next hands each as an Event, for the caller
+/// to act on before it reads on, and prompt, start, authenticate and
+/// hear_between pass each Event to its on_ method here, and a Permission
+/// to override, which only a Spec with override set asks.
 pub trait Hooks {
-    /// Whether a ReadOnly session may make a call it would refuse. Refuse
-    /// refuses it, as Go's nil Override does.
+    /// Whether a ReadOnly session may make a call it would refuse, asked
+    /// only when Spec.override is set, as Go's Override is only when it is
+    /// not nil.
     fn override(mut h: Self, call: RefusedCall) -> Allowance { .Refuse }
     /// What a ReadOnly session may use instead of a call it is refused,
     /// added to the refusal's why. "" adds nothing.
@@ -111,7 +118,8 @@ pub trait Hooks {
     /// where Go's Final is nil, which takes every message as final.
     fn is_final(h: Self, text: str) -> Option<bool> { .None }
     /// Whether the call that runs is to be cancelled now, as a Go hook
-    /// that calls the context's cancel: asked after each message heard.
+    /// that calls the context's cancel: asked after each event is passed
+    /// on.
     fn cancel(h: Self) -> bool { false }
 }
 
@@ -180,6 +188,9 @@ pub struct Client {
     /// Set for a harness that gives its model the message of an error
     /// answering a permission request, as claude-agent-acp does.
     pub explains: bool = false
+    /// Set when Spec.override is: a call a ReadOnly session would refuse is
+    /// put to the caller, as Go's non-nil Override asks a person.
+    pub asks: bool = false
     /// The file each call a gate was refused, and each compaction, is
     /// logged to, "" for none.
     pub log: str = ""
@@ -225,6 +236,9 @@ pub struct Client {
     /// The autonomous turns the tracker dropped, whose stops are yet to
     /// start.
     pub dropped: Vec<looprail.bgtask.Task> = []
+    /// What the session heard and is yet to hand its caller, in the order
+    /// Go's hooks hear it.
+    pub events: Vec<Event> = []
 }
 
 /// Appends text to the file at path.
@@ -351,11 +365,13 @@ pub fn go_q(s: str) -> str {
 
 /// What a permission request is answered: the result, raw JSON, or an
 /// error; or, for a request whose call is yet to be announced, the time
-/// to give up waiting for the announcement.
+/// to give up waiting for the announcement; or, for a call a ReadOnly
+/// session would refuse and Client.asks puts to the caller, that call.
 pub enum Permission {
     Answer { result: str },
     Error { error: looprail.agent.acp.RpcError },
     Wait { until: u64 },
+    Ask { call: RefusedCall },
 }
 
 /// The time a permission request that names no kind waits for the call's
@@ -365,11 +381,19 @@ pub const ANNOUNCE_WAIT: u64 = 2_000_000_000
 /// Answers a permission request at now, as Go's RequestPermission does.
 /// since is when the request came. A request that names no kind and whose
 /// call is not announced yet waits up to ANNOUNCE_WAIT: Wait says until
-/// when, and the caller asks again once a call is announced or then.
-pub fn Client.request_permission<H: Hooks>(mut c: Client, mut h: H, tc: looprail.agent.acp.ToolCallUpdate, options: Vec<PermissionOption>, since: u64, now: u64) -> Permission needs { std.os.Libc } {
+/// when, and the caller asks again once a call is announced or then. A
+/// call it would refuse is Ask when Client.asks is set and decided is
+/// .None; the caller asks again with what the person decided, which Go's
+/// Override answers, and with asked, the call Ask gave. The call is then
+/// the one the person was asked, taken as refused, as Go decided both
+/// before it asked: what the harness announced since changes neither.
+pub fn Client.request_permission<H: Hooks>(mut c: Client, h: H, tc: looprail.agent.acp.ToolCallUpdate, options: Vec<PermissionOption>, since: u64, now: u64, decided: Option<Allowance> = .None, asked: RefusedCall = RefusedCall {}) -> Permission needs { std.os.Libc } {
     let refused = false
     let call = RefusedCall {}
-    if c.read_only {
+    if c.read_only && decided.is_some() {
+        refused = true
+        call = asked.clone()
+    } else if c.read_only {
         let known = c.shapes.lookup(tc.id)
         let kinded = tc.kind is .Some(k) && !k.is_empty()
         if known.is_none() && !kinded && now < since + ANNOUNCE_WAIT {
@@ -380,8 +404,14 @@ pub fn Client.request_permission<H: Hooks>(mut c: Client, mut h: H, tc: looprail
         refused = !c.may(s)
         call = refused_call(s, title_of(tc))
     }
-    if refused && c.person_allows(mut h, call) {
-        refused = false
+    if refused && c.asks {
+        let a = match decided {
+            .Some(x) => x,
+            .None => return .Ask { call },
+        }
+        if c.person_allows(a, call) {
+            refused = false
+        }
     }
     let why = "the harness offered no option that allows it"
     if refused {
@@ -448,10 +478,10 @@ pub fn Client.permit(mut c: Client, id: str) {
     let _ = c.permitted.insert(id.clone())
 }
 
-/// Asks the person, through the hooks, whether the gate may make a call it
-/// would refuse.
-pub fn Client.person_allows<H: Hooks>(mut c: Client, mut h: H, call: RefusedCall) -> bool needs { std.os.Libc } {
-    let a = h.override(call)
+/// Whether what a person decided of a call the gate would refuse allows
+/// it, as Go's personAllows takes its Override's answer: AllowKind allows
+/// the kind for the rest of the session.
+pub fn Client.person_allows(mut c: Client, a: Allowance, call: RefusedCall) -> bool needs { std.os.Libc } {
     if a == .Refuse {
         return false
     }
@@ -483,37 +513,52 @@ pub fn terminal(s: str) -> bool {
     s == looprail.agent.acp.STATUS_COMPLETED || s == looprail.agent.acp.STATUS_FAILED
 }
 
-/// Hears one session update, as Go's SessionUpdate does, telling the
-/// hooks. It touches the tracker, through work, which the caller passes on.
-pub fn Client.session_update<H: Hooks>(mut c: Client, mut h: H, u: looprail.agent.acp.SessionUpdate) needs { std.os.Libc } {
+/// Hears one session update, as Go's SessionUpdate does, and queues what
+/// Go's hooks hear of it, in their order. It touches the tracker, through
+/// work, which the caller passes on.
+pub fn Client.hear<H: Hooks>(mut c: Client, h: H, u: looprail.agent.acp.SessionUpdate) needs { std.os.Libc } {
     if c.replaying {
         return
     }
     let heard = c.update(h, u)
     if heard.context {
-        h.on_context(heard.used, heard.size)
+        c.events.push(.Context { used: heard.used, size: heard.size })
     }
     for cp in heard.compactions {
-        c.compacted(mut h, cp)
+        c.compaction(cp)
     }
     let te = c.tool_event(u)
     if te.counts() {
-        h.on_change(te.change)
+        c.events.push(.Change { change: te.change.clone() })
     }
     if !te.tool.state.is_empty() {
-        h.on_tool(te.tool)
+        c.events.push(.Tool { event: te.tool.clone() })
     }
     for f in te.files {
-        h.on_file(f)
+        c.events.push(.File { event: f.clone() })
     }
     if u is .Chunk { kind, block } {
         if block.text is .Some(t) {
             if kind == "agent_thought_chunk" {
-                h.on_thought(t)
+                c.events.push(.Thought { text: t.clone() })
             } else if kind == "agent_message_chunk" {
-                h.on_message(t)
+                c.events.push(.Message { text: t.clone() })
             }
         }
+    }
+}
+
+/// Hears one session update as hear does, and tells the hooks at once.
+pub fn Client.session_update<H: Hooks>(mut c: Client, mut h: H, u: looprail.agent.acp.SessionUpdate) needs { std.os.Libc } {
+    c.hear(h, u)
+    c.tell(mut h)
+}
+
+/// Passes each queued event to its hook, and drops it.
+pub fn Client.tell<H: Hooks>(mut c: Client, mut h: H) {
+    let events = std.mem.replace(mut c.events, [])
+    for e in events {
+        tell_hooks(mut h, e)
     }
 }
 
@@ -528,12 +573,18 @@ pub fn model_work(u: looprail.agent.acp.SessionUpdate) -> bool {
 }
 
 /// Passes on a compaction the harness reported: to the log and to the
-/// hooks. The log is append-only, so an update is a figures line of its own
-/// after the end it updates.
-pub fn Client.compacted<H: Hooks>(c: Client, mut h: H, cp: Compaction) needs { std.os.Libc } {
+/// caller. The log is append-only, so an update is a figures line of its
+/// own after the end it updates.
+pub fn Client.compaction(mut c: Client, cp: Compaction) needs { std.os.Libc } {
     let line = if cp.update { cp.figures_line() } else { cp.line() }
     c.logf("looprail: $line\n")
-    h.on_compaction(cp)
+    c.events.push(.Compaction { compaction: cp.clone() })
+}
+
+/// Passes on a compaction as compaction does, and tells the hooks at once.
+pub fn Client.compacted<H: Hooks>(mut c: Client, mut h: H, cp: Compaction) needs { std.os.Libc } {
+    c.compaction(cp)
+    c.tell(mut h)
 }
 
 /// Records a session update, and returns what session_update passes on.

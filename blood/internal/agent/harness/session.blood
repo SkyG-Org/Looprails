@@ -5,14 +5,16 @@
 /// refusal for want of a sign-in apart from other errors.
 ///
 /// Go's session reads the harness in goroutines of its own, between calls
-/// too. Blood has no task that outlives the function that starts it, so a
-/// Session is read by the call that runs: start, prompt, authenticate,
-/// logout and check_session each read and answer what the harness sends
-/// until their answer comes, in the order it came, and what the harness
-/// sends between calls is read, and heard, by the next. Go's func fields of
-/// Spec are a Hooks value each such call takes, and Go's context is a Ctx,
-/// a deadline and a descriptor that cancels. Spec.Stderr is a file the
-/// harness's stderr and looprail's log lines are appended to.
+/// too, and its hooks do I/O as they hear. Blood has no task that outlives
+/// the function that starts it, and its traits are pure, so a Session is
+/// read by the call that runs, which answers what the harness sends in the
+/// order it came. A turn is begin_prompt, then next until it gives Done:
+/// each event Go's hooks hear comes as it is heard, for the caller to act
+/// on, and decide answers a permission the caller is asked. prompt is one
+/// call that runs the same turn and tells a Hooks value each event. poll
+/// reads and answers what the harness sends between calls. Go's context is
+/// a Ctx, a deadline and a descriptor that cancels. Spec.Stderr is a file
+/// the harness's stderr and looprail's log lines are appended to.
 ///
 /// It uses no package of looprail but bgtask, procgroup and the local acp,
 /// as Go's imports bgtask, procgroup and acp-go-sdk.
@@ -75,6 +77,11 @@ pub struct Spec {
     /// Starts the harness to sign it in: initialize tells it the client
     /// runs terminal sign-ins, and no session is opened.
     pub auth_only: bool = false
+    /// Puts each call a read_only session would refuse to the caller, as
+    /// Go's Override set asks a person: next gives it as a Permission
+    /// event, and prompt asks Hooks.override. Unset refuses it, as Go's nil
+    /// Override does.
+    pub override: bool = false
     /// The file every line the harness writes to stdout is appended to, for
     /// the contract tests to name what a harness sent.
     priv wire: str = ""
@@ -171,6 +178,12 @@ priv struct Parked {
     /// it waits no more for the announcement, as Go's ends with its
     /// context.
     cancelled: bool = false
+    /// The ask of the Permission event it was put to the caller with, 0
+    /// for none, the call as the caller was asked it, and what the caller
+    /// decided.
+    ask: u64 = 0
+    asked: RefusedCall = RefusedCall {}
+    decided: Option<Allowance> = .None
 }
 
 /// A started harness with one open session.
@@ -199,6 +212,11 @@ pub linear struct Session {
     priv stops: Vec<Stop> = []
     priv closed: bool = false
     priv cancelled: bool = false
+    /// The turn next runs, and what a wait run alone ended with.
+    priv step: Option<TurnState> = .None
+    priv wait_result: Option<WaitEnd> = .None
+    /// Counts the Permission events, which each have the next ask.
+    priv asks: u64 = 0
     /// The name and version the harness gave in initialize.
     pub agent: str = ""
     pub version: str = ""
@@ -238,18 +256,18 @@ pub fn Session.group_id(s: Session) -> i32 {
     s.pgid
 }
 
-priv fn grace_of(spec: Spec) -> i64 {
+fn grace_of(spec: Spec) -> i64 {
     if spec.grace > 0 { spec.grace } else { looprail.bgtask.DEFAULT_GRACE }
 }
 
-priv fn quiet_of(spec: Spec) -> i64 {
+fn quiet_of(spec: Spec) -> i64 {
     if spec.quiet > 0 { spec.quiet } else { looprail.bgtask.DEFAULT_QUIET }
 }
 
 priv fn new_client(spec: Spec) -> Client {
     Client {
         read_only: spec.read_only, commands: spec.commands, server_tools: spec.server_tools.clone(), servers: server_names(spec.mcp_servers),
-        reports: spec.reports.clone(), explains: is_claude("", spec.command), log: spec.stderr.clone(),
+        reports: spec.reports.clone(), explains: is_claude("", spec.command), log: spec.stderr.clone(), asks: spec.override,
     }
 }
 
@@ -869,7 +887,7 @@ fn Session.cause(s: Session) -> Error {
 
 /// The error Go's SDK fails a request whose context ended with, as toReqErr
 /// makes it of the cause.
-priv fn request_error_of(cause: Error) -> looprail.agent.acp.RpcError {
+fn request_error_of(cause: Error) -> looprail.agent.acp.RpcError {
     if cause is .Rpc { error } {
         return error.clone()
     }
@@ -881,39 +899,50 @@ priv fn request_error_of(cause: Error) -> looprail.agent.acp.RpcError {
 
 fn Session.await_response<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, what: str, method: str, id: i64) -> Result<str, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     loop {
-        for i in 0..s.responses.len() {
-            if s.responses[i].0 == id {
-                let (_, result, error) = s.responses.remove(i) ?? (0i64, Option.None, Option.None)
-                if error is .Some(e) {
-                    if s.closed || s.exited() {
-                        return s.gone(what)
-                    }
-                    return .Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: e } })
-                }
-                return .Ok(result ?? "null")
-            }
+        if s.response_look(ctx, what, method, id) is .Some(r) {
+            s.flush(mut h)
+            return r
         }
-        if s.done(ctx) {
-            if s.closed {
-                return s.gone(what)
-            }
-            // The SDK cancels the request, and a prompt's turn.
-            let line = looprail.agent.acp.notification_line("$/cancel_request", "{\"requestId\":$id}")
-            if s.t.write_line(line, false, CANCEL_PATIENCE) == .Done && method == "session/prompt" {
-                let _ = s.t.write_line(looprail.agent.acp.notification_line("session/cancel", "{\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"), false, CANCEL_PATIENCE)
-            }
-            return .Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: request_error_of(s.cause()) } })
-        }
-        if s.closed || s.exited() {
-            return s.gone(what)
-        }
-        let _ = s.pump(mut h, ctx.deadline)
+        let _ = s.pump(h, ctx.deadline)
+        s.flush(mut h)
     }
+}
+
+/// The answer of request id, once it came or the call ended: .None while
+/// it is still to come. A call whose ctx or turn ended cancels the
+/// request, as the SDK does, and a prompt's turn.
+fn Session.response_look(mut s: Session, ctx: Ctx, what: str, method: str, id: i64) -> Option<Result<str, Error>> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    for i in 0..s.responses.len() {
+        if s.responses[i].0 == id {
+            let (_, result, error) = s.responses.remove(i) ?? (0i64, Option.None, Option.None)
+            if error is .Some(e) {
+                if s.closed || s.exited() {
+                    return .Some(s.gone(what))
+                }
+                return .Some(.Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: e } }))
+            }
+            return .Some(.Ok(result ?? "null"))
+        }
+    }
+    if s.done(ctx) {
+        if s.closed {
+            return .Some(s.gone(what))
+        }
+        let line = looprail.agent.acp.notification_line("$/cancel_request", "{\"requestId\":$id}")
+        if s.t.write_line(line, false, CANCEL_PATIENCE) == .Done && method == "session/prompt" {
+            let _ = s.t.write_line(looprail.agent.acp.notification_line("session/cancel", "{\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"), false, CANCEL_PATIENCE)
+        }
+        return .Some(.Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: request_error_of(s.cause()) } }))
+    }
+    if s.closed || s.exited() {
+        return .Some(s.gone(what))
+    }
+    .None
 }
 
 /// What one read of the harness gave.
 @derive(Copy, std.Eq)
-priv enum Got {
+enum Got {
     Line,
     Timeout,
     Closed,
@@ -924,11 +953,7 @@ priv enum Got {
 /// response is kept for the call that waits on it, a request answered and a
 /// notification heard. It also answers the permission requests whose wait
 /// for an announcement ended, and moves the stops of tasks along.
-fn Session.pump<H: Hooks>(mut s: Session, mut h: H, deadline: u64) -> Got needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    if h.cancel() {
-        s.cancelled = true
-        return .Cancelled
-    }
+fn Session.pump<H: Hooks>(mut s: Session, h: H, deadline: u64) -> Got needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let now = s.t.now()
     let until = deadline
     for p in s.parked {
@@ -949,11 +974,14 @@ fn Session.pump<H: Hooks>(mut s: Session, mut h: H, deadline: u64) -> Got needs 
             if !s.spec.wire.is_empty() {
                 append_to(s.spec.wire, "$line\n")
             }
-            s.dispatch(mut h, line)
+            s.dispatch(h, line)
             Got.Line
         },
         .Timeout => Got.Timeout,
         .Closed => {
+            if !s.closed && s.t.too_long() {
+                s.client.logf("looprail: the harness sent a line longer than ${looprail.agent.acp.MAX_LINE} bytes, so the connection is closed\n")
+            }
             s.closed = true
             Got.Closed
         },
@@ -962,19 +990,21 @@ fn Session.pump<H: Hooks>(mut s: Session, mut h: H, deadline: u64) -> Got needs 
             Got.Cancelled
         },
     }
-    s.serve_parked(mut h)
-    s.advance_stops(mut h)
-    if h.cancel() {
-        s.cancelled = true
-    }
+    s.serve_parked(h)
+    s.advance_stops()
     out
 }
 
-fn Session.dispatch<H: Hooks>(mut s: Session, mut h: H, line: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+fn Session.dispatch<H: Hooks>(mut s: Session, h: H, line: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let msg = match looprail.agent.acp.parse(line) {
         .Some(m) => m,
         .None => {
             s.client.logf("looprail: failed to parse incoming message: $line\n")
+            // A request jsonrpc refuses is still answered, so the harness
+            // does not wait for it, and the turn with it.
+            if looprail.agent.acp.refused_request_id(line) is .Some(id) {
+                s.reply(id, .Err(looprail.agent.acp.invalid_request()))
+            }
             return
         },
     }
@@ -985,8 +1015,8 @@ fn Session.dispatch<H: Hooks>(mut s: Session, mut h: H, line: str) needs { std.s
                 s.responses.push((n, result.clone(), error.clone()))
             }
         },
-        .Request { id, method, params } => s.request(mut h, id, method, params ?? "null"),
-        .Notification { method, params } => s.notification(mut h, method, params ?? "null"),
+        .Request { id, method, params } => s.request(h, id, method, params ?? "null"),
+        .Notification { method, params } => s.notification(h, method, params ?? "null"),
     }
 }
 
@@ -998,7 +1028,7 @@ fn Session.reply(mut s: Session, id: str, answer: Result<str, looprail.agent.acp
     let _ = s.t.send(line)
 }
 
-fn Session.request<H: Hooks>(mut s: Session, mut h: H, id: str, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+fn Session.request<H: Hooks>(mut s: Session, h: H, id: str, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let p = parse_value(params)
     if method == "session/request_permission" || method == "fs/read_text_file" || method == "fs/write_text_file" {
         // Go's SDK decodes the params and validates them before its client
@@ -1018,7 +1048,7 @@ fn Session.request<H: Hooks>(mut s: Session, mut h: H, id: str, method: str, par
             },
         }
         s.parked.push(Parked { id: id.clone(), call, options: options_of(p), since: s.t.now() })
-        s.serve_parked(mut h)
+        s.serve_parked(h)
         return
     }
     if method == "fs/read_text_file" {
@@ -1042,7 +1072,7 @@ fn Session.request<H: Hooks>(mut s: Session, mut h: H, id: str, method: str, par
         return
     }
     if method == GROK_NOTIFICATION {
-        s.extension(mut h, method, params)
+        s.extension(method, params)
         s.reply(id, .Ok("null"))
         return
     }
@@ -1105,7 +1135,7 @@ pub fn invalid_params_of(method: str, p: std.json.Value) -> str {
     ""
 }
 
-priv fn opt_int(v: std.json.Value, key: str) -> Option<i64> {
+fn opt_int(v: std.json.Value, key: str) -> Option<i64> {
     match member(v, key) {
         .Some(n) => n.as_i64(),
         .None => .None,
@@ -1138,14 +1168,36 @@ priv fn options_of(p: std.json.Value) -> Vec<PermissionOption> {
     out
 }
 
-/// Answers the permission requests that can be answered now.
-fn Session.serve_parked<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+/// Answers the permission requests that can be answered now, and puts
+/// to the caller each call a person is to decide.
+fn Session.serve_parked<H: Hooks>(mut s: Session, h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let i: u64 = 0
     while i < s.parked.len() {
         let p = s.parked[i].clone()
+        if p.ask > 0 && p.decided.is_none() && !p.cancelled {
+            i += 1
+            continue
+        }
+        // A request the harness cancelled while a person decides is
+        // refused, as Go's Override fails with its context.
+        let decided: Option<Allowance> = if p.ask == 0 { .None } else { .Some(p.decided ?? .Refuse) }
         let now = if p.cancelled { p.since + ANNOUNCE_WAIT } else { s.t.now() }
-        match s.client.request_permission(mut h, p.call, p.options, p.since, now) {
+        match s.client.request_permission(h, p.call, p.options, p.since, now, decided, p.asked) {
             .Wait { .. } => i += 1,
+            .Ask { call } => {
+                s.asks += 1
+                s.parked[i].ask = s.asks
+                s.parked[i].asked = call.clone()
+                s.parked[i].decided = .None
+                if p.cancelled {
+                    // Cancelled before the caller was asked: it is refused
+                    // at once, as Go's Override fails with its context.
+                    s.parked[i].decided = .Some(.Refuse)
+                    continue
+                }
+                s.client.events.push(.Permission { ask: s.asks, call: call.clone() })
+                i += 1
+            },
             .Answer { result } => {
                 let _ = (try s.parked.remove(i)).is_ok()
                 s.reply(p.id, .Ok(result))
@@ -1158,16 +1210,16 @@ fn Session.serve_parked<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Host
     }
 }
 
-fn Session.notification<H: Hooks>(mut s: Session, mut h: H, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+fn Session.notification<H: Hooks>(mut s: Session, h: H, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     if method == "session/update" {
         match looprail.agent.acp.session_update(params) {
-            .Some((_, .Other { raw, .. })) => s.task_update(mut h, raw),
+            .Some((_, .Other { raw, .. })) => s.task_update(raw),
             .Some((_, u)) => {
                 if s.client.replaying {
                     return
                 }
                 s.touch(model_work(u))
-                s.client.session_update(mut h, u)
+                s.client.hear(h, u)
             },
             .None => s.client.logf("looprail: failed to handle notification session/update\n"),
         }
@@ -1185,18 +1237,18 @@ fn Session.notification<H: Hooks>(mut s: Session, mut h: H, method: str, params:
                 s.parked[i].cancelled = true
             }
         }
-        s.serve_parked(mut h)
+        s.serve_parked(h)
         return
     }
     if method.starts_with("_") {
-        s.extension(mut h, method, params)
+        s.extension(method, params)
         return
     }
     s.client.logf("looprail: failed to handle notification $method\n")
 }
 
 /// Hears grok's notifications, which carry its compactions.
-fn Session.extension<H: Hooks>(mut s: Session, mut h: H, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+fn Session.extension(mut s: Session, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     if method != GROK_NOTIFICATION {
         return
     }
@@ -1204,13 +1256,13 @@ fn Session.extension<H: Hooks>(mut s: Session, mut h: H, method: str, params: st
     if grok_compaction(params) is .Some(cp) {
         s.client.grok_compacting = cp.status == COMPACTION_STARTED
         s.client.covered = true
-        s.client.compacted(mut h, cp)
+        s.client.compaction(cp)
     }
 }
 
 /// Hears a session update of a kind the SDK does not know: a background
 /// task update goes to the tracker, any other is ignored.
-fn Session.task_update<H: Hooks>(mut s: Session, mut h: H, raw: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+fn Session.task_update(mut s: Session, raw: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     if s.client.replaying {
         return
     }
@@ -1236,16 +1288,17 @@ fn Session.task_update<H: Hooks>(mut s: Session, mut h: H, raw: str) needs { std
     if !dropped.is_empty() {
         s.stop_dropped(dropped)
     }
-    h.on_task(u)
+    s.client.events.push(.Task { update: u.clone() })
     s.client.applied = true
     s.client.applies += 1
-    s.report_waiting(mut h)
+    s.report_waiting()
 }
 
 /// Feeds the session a task update as the harness sends it, raw JSON, as
 /// Go's tests call HandleExtensionMethod.
 pub fn Session.hear<H: Hooks>(mut s: Session, mut h: H, update: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    s.task_update(mut h, update)
+    s.task_update(update)
+    s.flush(mut h)
 }
 
 /// Applies a task update to the tracker directly, as Go's tests do.
@@ -1277,9 +1330,8 @@ pub fn Session.answered(mut s: Session, tool: str, args: str, msg: str) needs { 
     s.client.answered(tool, args, msg)
 }
 
-/// Tells the hooks what the turn waits for, when a wait is on and it
-/// changed.
-fn Session.report_waiting<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Clock } {
+/// Queues what the turn waits for, when a wait is on and it changed.
+fn Session.report_waiting(mut s: Session) needs { std.sys.Clock } {
     if !s.client.waiting {
         return
     }
@@ -1287,19 +1339,19 @@ fn Session.report_waiting<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Cl
     let now = looprail.bgtask.waiting(s.tasks)
     if now != s.client.waiting_for {
         s.client.waiting_for = now.clone()
-        h.on_waiting(now)
+        s.client.events.push(.Waiting { text: now })
     }
 }
 
-fn Session.set_waiting<H: Hooks>(mut s: Session, mut h: H, on: bool) needs { std.sys.Clock } {
+fn Session.set_waiting(mut s: Session, on: bool) needs { std.sys.Clock } {
     s.client.waiting = on
     if on {
-        s.report_waiting(mut h)
+        s.report_waiting()
         return
     }
     let was = std.mem.replace(mut s.client.waiting_for, "")
     if !was.is_empty() {
-        h.on_waiting("")
+        s.client.events.push(.Waiting { text: "" })
     }
 }
 
@@ -1316,82 +1368,36 @@ fn Session.set_waiting<H: Hooks>(mut s: Session, mut h: H, on: bool) needs { std
 /// failing call REPEAT_LIMIT times in a row ends it with a Repeat error. A
 /// usage limit is a Limited error, also when the turn ends with end_turn and
 /// its last line is a limit notice.
+///
+/// It is begin_prompt, then next until Done, telling the hooks each event
+/// as it comes, and asking Hooks.cancel after each.
 pub fn Session.prompt<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, text: str) -> (Turn, Option<Error>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    s.cancelled = false
     // What the harness sent since the last call belongs to the time
     // between the turns, not to this one.
-    s.drain(mut h)
-    s.client.begin(s.id)
-    s.prompt_started(mut h, ctx)
-    let params = "{\"prompt\":[{\"text\":${looprail.agent.acp.go_quote(text)},\"type\":\"text\"}],\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"
-    let got = s.call(mut h, ctx, "session/prompt", "session/prompt", params)
-    looprail.bgtask.prompt_ended(s.tasks)
-    let resp = match got {
-        .Ok(r) => parse_value(r),
-        .Err(_) => std.json.Value.Null,
+    let before = s.begin_prompt(ctx, h, text)
+    for e in before {
+        s.deliver(mut h, e)
     }
-    let stop = member_str(.Some(resp.clone()), "stopReason")
-    let err: Option<Error> = match got {
-        .Ok(_) => .None,
-        .Err(e) => .Some(e),
+    if h.cancel() {
+        s.cancel_turn(.None)
     }
-    let abandoned: Option<(Vec<looprail.bgtask.Task>, str)> = .None
-    if err.is_none() && stop == looprail.agent.acp.STOP_END_TURN && !s.done(ctx) && !is_limit_text(s.client.text.text()) {
-        match s.wait_tasks(mut h, ctx) {
-            .Ok(a) => abandoned = a,
-            .Err(e) => err = .Some(e),
+    loop {
+        let e = s.next(h)
+        if e is .Done { turn, err } {
+            return (turn.clone(), err.clone())
+        }
+        s.deliver(mut h, e)
+        if h.cancel() {
+            s.cancel_turn(.None)
         }
     }
-    let ctx_ended = s.done(ctx)
-    let cause: Option<Error> = if ctx_ended { .Some(s.cause()) } else { .None }
-    let turn = s.client.end()
-    if abandoned is .Some((tasks, last)) {
-        turn.abandoned = tasks.clone()
-        turn.text = last.clone()
-    }
-    if member(resp, "usage") is .Some(u) && u.is_object() {
-        turn.usage = Usage {
-            input_tokens: opt_int(u, "inputTokens") ?? 0, output_tokens: opt_int(u, "outputTokens") ?? 0, total_tokens: opt_int(u, "totalTokens") ?? 0,
-            cached_read: opt_int(u, "cachedReadTokens") ?? 0, cached_write: opt_int(u, "cachedWriteTokens") ?? 0, thought: opt_int(u, "thoughtTokens") ?? 0,
-            context_used: turn.usage.context_used,
-        }
-    }
-    turn.usage.lower_bound = true
-    turn.stop = stop.clone()
-    // A cancelled turn's usage is never reported: the SDK drops the response
-    // once the context ends, and the harnesses answer session/cancel with no
-    // usage or with zeros.
-    let cut_off = ctx_ended || stop == looprail.agent.acp.STOP_CANCELLED
-    if cut_off && turn.usage.input_tokens == 0 && turn.usage.output_tokens == 0 {
-        turn.usage.unknown = true
-    }
-    if cause is .Some(c) && !c.is_canceled() {
-        return (turn, .Some(c.clone()))
-    }
-    if err is .Some(e) {
-        if is_limit_error(e) {
-            return (turn, .Some(.Limited { msg: e.text() }))
-        }
-        return (turn, .Some(auth_required(e.clone())))
-    }
-    if turn.stop == looprail.agent.acp.STOP_REFUSAL {
-        return (turn, .Some(.Text { text: "the harness refused the prompt" }))
-    }
-    if is_limit_text(turn.text) {
-        let msg = "${turn.stop}: ${last_line(turn.text)}"
-        return (turn, .Some(.Limited { msg }))
-    }
-    if turn.stop == looprail.agent.acp.STOP_END_TURN {
-        return (turn, .None)
-    }
-    let reason = "the turn ended with ${turn.stop}, not end_turn"
-    (turn, .Some(.Text { text: reason }))
 }
 
-/// Reads what the harness already sent, without waiting.
+/// Reads what the harness already sent, without waiting, telling the hooks.
 fn Session.drain<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     loop {
-        let got = s.pump(mut h, 0)
+        let got = s.pump(h, 0)
+        s.flush(mut h)
         if got != .Line {
             break
         }
@@ -1406,12 +1412,13 @@ fn Session.kill_group(mut s: Session) needs { std.sys.ProcSys } {
 }
 
 /// Reads and hears what the harness sends between calls, until ctx ends or
-/// the hooks cancel: Go's session hears it on its own, as it comes.
+/// the hooks cancel, as poll does, telling the hooks: Go's session hears it
+/// on its own, as it comes.
 pub fn Session.hear_between<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    s.cancelled = false
-    s.t.set_cancel(ctx.cancel)
-    while !s.done(ctx) && !s.closed {
-        let _ = s.pump(mut h, ctx.deadline)
+    while !h.cancel() {
+        match s.poll(ctx, h) {
+            .Some(e) => s.deliver(mut h, e),
+            .None => break,
+        }
     }
-    s.t.set_cancel(-1)
 }

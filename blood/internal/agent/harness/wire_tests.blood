@@ -1,19 +1,19 @@
 namespace looprail.agent.harness
 
-// What a harness may send that Go's SDK reads though it is no strict
-// JSON-RPC 2.0, and what Go's SDK refuses before its client sees it.
+// What a harness may send that the vendored jsonrpc refuses and the session
+// reads anyway, and what Go's SDK refuses before its client sees it.
 
-/// A gate's session hears a permission request, and the announcement and
-/// prompt response around it, on lines with no "jsonrpc" member and a lone
-/// surrogate in a title, as Go's SDK reads them: it answers the request,
-/// and refuses the call.
-test "a gate answers a permission request on a line that is no strict JSON-RPC" {
+/// A gate's session hears a permission request, and the announcement
+/// before it, though a lone surrogate in the title makes jsonrpc refuse
+/// both lines, as a JavaScript harness sends them: it answers the request,
+/// and refuses the call, where a dropped request would hang the turn.
+test "a gate answers a permission request whose title holds a lone surrogate" {
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
         let s = sim_session(Spec { read_only: true }, looprail.agent.acp.Transport.sim())
         let h = Rec {}
-        s.at(1, .Line { line: r#"{"method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"rm \ud83d","kind":"execute","status":"pending"}}}"# })
-        s.at(2, .Line { line: r#"{"jsonrpc":"1.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"rm \ud83d"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"# })
-        s.at(3, .Line { line: r#"{"id":1,"result":{"stopReason":"end_turn"}}"# })
+        s.at(1, .Line { line: r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"rm \ud83d","kind":"execute","status":"pending"}}}"# })
+        s.at(2, .Line { line: r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"rm \ud83d"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"# })
+        s.at(3, .Line { line: r#"{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}"# })
         let (turn, err) = s.prompt(background(), mut h, "go")
         let sent = s.sent()
         s.close()
@@ -123,5 +123,32 @@ test "a write follows a symlink and keeps the file's mode" {
         assert st.kind is .Symlink
         let mode = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target))?.mode
         assert mode % 512 == 493
+    }
+}
+
+/// No line can crash the session or leave a request unanswered while
+/// std.json can read its id: a request jsonrpc refuses is answered Invalid
+/// Request, and a line too deep to read at all is logged and skipped, so
+/// the turn ends.
+test "a line jsonrpc refuses neither crashes nor hangs the turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let deep = ""
+        for _ in 0u64..200000u64 {
+            deep.push("[")
+        }
+        for _ in 0u64..200000u64 {
+            deep.push("]")
+        }
+        let s = sim_session(Spec {}, looprail.agent.acp.Transport.sim())
+        let h = Rec {}
+        s.at(1, .Line { line: r#"{"jsonrpc":"1.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1"}}"# })
+        s.at(2, .Line { line: "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"fs/read_text_file\",\"params\":$deep}" })
+        s.at(3, .Line { line: "not json" })
+        s.at(4, .Line { line: r#"{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}"# })
+        let (_, err) = s.prompt(background(), mut h, "go")
+        let sent = s.sent()
+        s.close()
+        assert err.is_none()
+        assert sent.contains(r#"{"jsonrpc":"2.0","id":"p1","error":{"code":-32600,"message":"Invalid Request"}}"#)
     }
 }

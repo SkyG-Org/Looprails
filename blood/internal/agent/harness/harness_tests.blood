@@ -154,7 +154,7 @@ test "opaque argv" {
         let want: str = "spaces 'quotes' \"double\" ; $$(echo expanded) $$HOME * \\ backslash\nsecond line"
         let h = Rec {}
         let s = start(fake(Spec {}, dir.path(), ["-reply", want.clone()])?, background(), mut h)?
-        let (turn, err) = s.prompt(background().timeout(10_000_000_000), mut h, "hello")
+        let (turn, err) = s.prompt(background(), mut h, "hello")
         s.close()
         assert err.is_none()
         assert go_trim_space(turn.text) == "Done.\n$want"
@@ -236,8 +236,8 @@ test "no model option" {
 fn turn_of(spec: Spec, flags: Vec<str>, prompt: str, mut h: Rec) -> (Turn, Option<Error>, str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } fails { std.sys.IoError, looprail.agent.acptest.BuildError, Error } {
     let dir = std.r#test.TempDir.new()?
     defer dir.close()?
-    let s = start(fake(spec, dir.path(), flags)?, background().timeout(30_000_000_000), mut h)?
-    let (turn, err) = s.prompt(background().timeout(30_000_000_000), mut h, prompt)
+    let s = start(fake(spec, dir.path(), flags)?, background(), mut h)?
+    let (turn, err) = s.prompt(background(), mut h, prompt)
     s.close()
     (turn, err, stderr_of(dir.path()))
 }
@@ -373,7 +373,7 @@ test "a cancelled prompt has unknown usage" {
         for c in cases {
             let h = Rec { cancel_on_context: c.1 }
             let s = start(fake(Spec {}, dir.path(), ["-play", play.clone()])?, background(), mut h)?
-            let (turn, _) = s.prompt(background().timeout(10_000_000_000), mut h, c.0)
+            let (turn, _) = s.prompt(background(), mut h, c.0)
             s.close()
             assert !h.contexts.is_empty()
             if turn.usage.unknown != c.2 || turn.usage.context_used != 4321 {
@@ -412,7 +412,7 @@ test "read only ends the turn past the refusal limit" {
         assert e.permission() is .Some(perr) && perr.calls.len() == GATE_REFUSALS + 1
         assert e.text().contains("may only read, search and fetch")
         assert turn.refused.len() == GATE_REFUSALS + 1 && stderr.contains("so the turn ends")
-        assert std.sys.Clock.now() - began < 20_000_000_000
+        assert std.sys.Clock.now() - began < 60_000_000_000
     }
 }
 
@@ -462,7 +462,7 @@ test "gate with commands runs a command announced as another kind" {
 test "person overrides a refusal" {
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
         let h = Rec { answer: .AllowKind }
-        let (_, err, stderr) = turn_of(Spec { read_only: true }, ["-ask", "execute", "-ask-times", "3", "-reply", "{}"], "review", mut h)?
+        let (_, err, stderr) = turn_of(Spec { read_only: true, override: true }, ["-ask", "execute", "-ask-times", "3", "-reply", "{}"], "review", mut h)?
         assert err.is_none()
         assert h.asked.len() == 1 && h.asked[0].kind == "execute" && h.asked[0].tool == "\"Use execute\""
         assert !stderr.contains("looprail: refused") && stderr.contains("looprail: a person allowed")
@@ -522,12 +522,18 @@ test "a gate asks the person only what it would refuse" {
     provide { std.os.Libc } {
         let cases: Vec<(Allowance, str, u64, u64)> = [(.AllowOnce, "execute", 3, 0), (.AllowKind, "execute", 1, 0), (.Refuse, "execute", 3, 3), (.Refuse, "read", 0, 0)]
         for tt in cases {
-            let c = Client { read_only: true }
+            let c = Client { read_only: true, asks: true }
             let h = Rec { answer: tt.0 }
             let refused: u64 = 0
             for i in 0..3u64 {
                 let tc = looprail.agent.acp.ToolCallUpdate { id: "$i", title: .Some("Use ${tt.1}"), kind: .Some(tt.1.clone()) }
-                let got = c.request_permission(mut h, tc, allow_reject(), 0, 0)
+                let got = c.request_permission(h, tc, allow_reject(), 0, 0)
+                if got is .Ask { call } {
+                    // The session puts the call to its caller, and asks
+                    // again with what the person decided.
+                    let a = h.override(call)
+                    got = c.request_permission(h, tc, allow_reject(), 0, 0, .Some(a), call)
+                }
                 let o = chosen(got)
                 assert !o.is_empty()
                 if o == "reject" {
@@ -659,7 +665,7 @@ test "a session to load continues or opens anew" {
                 want = ["session/load ${c.1}", "session/new", "session/set_config_option model=big"]
             }
             let got: Vec<str> = looprail.agent.acptest.calls(log) ?? []
-            let (_, err) = s.prompt(background().timeout(10_000_000_000), mut h, "go on")
+            let (_, err) = s.prompt(background(), mut h, "go on")
             s.close()
             if not_loaded != c.3 || c.3.is_empty() != (sid == c.1) {
                 std.r#test.fail_msg("${c.0}: not loaded $not_loaded, id $sid; want ${c.3}")

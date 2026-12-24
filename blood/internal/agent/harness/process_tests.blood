@@ -15,30 +15,51 @@ fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
     got ?? ""
 }
 
-/// A harness that, between session/new and the prompt, writes far more
-/// than a pipe holds and reads nothing until it has, cannot stall
-/// looprail's write of a prompt longer than a pipe holds either: looprail
-/// reads it while it writes, as Go's SDK does in a goroutine of its own.
-@timeout(secs: 120)
+/// A harness that writes far more than a pipe holds and reads nothing
+/// until it has cannot stall looprail's write of a prompt longer than a
+/// pipe holds: looprail reads it while it writes, as Go's SDK does in a
+/// goroutine of its own. The flood starts either before the prompt's write
+/// begins, once session/new is answered, with a mark the test waits for, or
+/// during it, once the harness read the prompt's first byte. Every line the
+/// write reads meanwhile waits in the transport's buffer, so taking each
+/// must cost its own length: when it copied the rest of the buffer, a slow
+/// runner missed the old 60-second deadline. The turn has no deadline but
+/// the test's own.
+@timeout(secs: 300)
 test "a harness that floods between calls cannot stall the next" {
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
         let chunk = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}}}"#
-        let script = SH_OPEN.clone()
-        // The flood starts once the prompt is being written: a second after
-        // session/new, when the prompt's drain has found nothing.
-        script.push("sleep 1\ni=0\nwhile [ $$i -lt 4000 ]; do printf '%s\\n' '$chunk'; i=$$((i+1)); done\n")
-        script.push("read -r l\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}'\ncat >/dev/null\n")
-        let h = Rec {}
-        let s = start(Spec { command: ["sh", "-c", script] }, background(), mut h)?
-        let prompt = ""
-        for _ in 0u64..32768u64 {
-            prompt.push("0123456789abcdef")
+        for before in [true, false] {
+            let dir = std.r#test.TempDir.new()?
+            defer dir.close()?
+            let mark = dir.join("flooding")?
+            let flood = "printf '%s\\n' '$chunk'\ntouch ${go_q(mark)}\ni=1\nwhile [ $$i -lt 4000 ]; do printf '%s\\n' '$chunk'; i=$$((i+1)); done\n"
+            let script = SH_OPEN.clone()
+            if !before {
+                // One byte of the prompt is read, so its write has begun.
+                script.push("dd bs=1 count=1 2>/dev/null >/dev/null\n")
+            }
+            script.push(flood)
+            script.push("read -r l\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}'\ncat >/dev/null\n")
+            let h = Rec {}
+            let s = start(Spec { command: ["sh", "-c", script] }, background(), mut h)?
+            // The first chunk is out, and the harness blocks on the rest,
+            // before the prompt is written.
+            let marked = !before || looprail.waitfor.until { => std.sys.Fs.exists(mark) ?? false }
+            let prompt = ""
+            for _ in 0u64..32768u64 {
+                prompt.push("0123456789abcdef")
+            }
+            let (_, err) = s.prompt(background(), mut h, prompt)
+            s.close()
+            if err is .Some(e) {
+                std.r#test.fail_msg("flood before the write $before: the prompt failed: ${e.text()}")
+            }
+            // Every chunk was read, each heard once.
+            if !marked || h.thoughts.len() != 4000 * 103 {
+                std.r#test.fail_msg("flood before the write $before: marked $marked, heard ${h.thoughts.len()}")
+            }
         }
-        let (_, err) = s.prompt(background().timeout(60_000_000_000), mut h, prompt)
-        s.close()
-        assert err.is_none()
-        // Every chunk was read, each heard once.
-        assert h.thoughts.len() == 4000 * 103
     }
 }
 

@@ -42,6 +42,13 @@ priv fn Session.start_stop(mut s: Session, task: looprail.bgtask.Task, may_cance
     s.stops.push(st)
 }
 
+/// Starts the stop of a task a turn abandons, which may cancel the agent's
+/// own turn: no prompt is open, as abandon runs after session/prompt
+/// returned.
+fn Session.stop_abandoned(mut s: Session, task: looprail.bgtask.Task, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    s.start_stop(task, true, false, deadline)
+}
+
 /// Whether the response with id n answers a stop, which it then moves on.
 fn Session.stop_answered(mut s: Session, n: i64, result: Option<str>, error: Option<looprail.agent.acp.RpcError>) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
     for i in 0..s.stops.len() {
@@ -99,7 +106,7 @@ fn Session.stop_failed(mut s: Session, i: u64, err: str) needs { std.os.Libc, st
 }
 
 /// Moves along the stops whose deadline passed, or whose turn ended.
-fn Session.advance_stops<H: Hooks>(mut s: Session, mut h: H) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+fn Session.advance_stops(mut s: Session) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
     let now = s.t.now()
     for i in 0..s.stops.len() {
         if s.stops[i].done {
@@ -123,7 +130,6 @@ fn Session.advance_stops<H: Hooks>(mut s: Session, mut h: H) needs { std.os.Libc
             }
         }
     }
-    let _ = h
 }
 
 /// Whether a stop of these is still going.
@@ -148,12 +154,24 @@ pub fn Session.stop_dropped(mut s: Session, turns: Vec<looprail.bgtask.Task>) ne
     }
 }
 
-/// Waits for the stops stop_dropped started so far, until ctx ends.
+/// Waits for the stops stop_dropped started so far, until ctx ends,
+/// telling the hooks what it hears meanwhile.
 pub fn Session.wait_dropped<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    while s.stopping(true) && !s.done(ctx) && !s.closed {
-        let _ = s.pump(mut h, ctx.deadline)
+    while s.dropped_look(ctx) is .Some(until) {
+        let _ = s.pump(h, until)
+        s.flush(mut h)
+    }
+}
+
+/// By when to read on while a stop stop_dropped started is still going and
+/// ctx has not ended; .None once the wait is over, the stops done
+/// forgotten.
+fn Session.dropped_look(mut s: Session, ctx: Ctx) -> Option<u64> needs { std.sys.Clock } {
+    if s.stopping(true) && !s.done(ctx) && !s.closed {
+        return .Some(ctx.deadline)
     }
     s.forget_stops()
+    .None
 }
 
 /// Forgets the stops that are done.
@@ -173,14 +191,20 @@ pub fn Session.stops_left(s: Session) -> u64 {
     s.stops.len()
 }
 
-/// Opens a prompt for the tracker, then waits for the stops of dropped
-/// turns started before it: once it is open, no new stop cancels a turn,
-/// and the session/cancel of an earlier one goes out, and is waited for,
+/// Opens a prompt for the tracker: once it is open, no new stop cancels a
+/// turn. The turn then waits for the stops of dropped turns started before
+/// it, so the session/cancel of an earlier one goes out, and is waited for,
 /// before session/prompt does.
-pub fn Session.prompt_started<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+fn Session.prompt_opened(mut s: Session) needs { std.sys.Clock } {
     s.sync()
     looprail.bgtask.prompt_started(s.tasks)
     s.tracker_last = s.t.now()
+}
+
+/// Opens a prompt for the tracker, then waits for the stops of dropped
+/// turns started before it, as a turn's first phase does.
+pub fn Session.prompt_started<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.prompt_opened()
     s.wait_dropped(mut h, ctx)
 }
 
@@ -188,89 +212,12 @@ pub fn Session.prompt_started<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) need
 /// and its last message when it did.
 pub type Abandonment = (Vec<looprail.bgtask.Task>, str) where true
 
-/// Gives up on the live tasks of a turn that has its answer: it forgets
-/// them all, so no later turn waits for them, stopped or not, then asks the
-/// harness to stop each, all at once and within one STOP_WAIT. The agent's
-/// own turn is stopped too, with session/cancel when the harness does not
-/// stop it as a task. The log names each task, and whether it stopped. It
-/// returns once the stops of autonomous turns dropped meanwhile are done,
-/// all within the one STOP_WAIT.
-pub fn Session.abandon<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, live: Vec<looprail.bgtask.Task>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    let ids: Vec<str> = []
-    for task in live {
-        ids.push(task.id.clone())
-    }
-    s.sync()
-    looprail.bgtask.abandon(s.tasks, ids)
-    let deadline = std.num.min(ctx.deadline, s.t.now() + STOP_WAIT)
-    let stop_ctx = Ctx { deadline, cancel: ctx.cancel }
-    let first = s.stops.len()
-    for task in live {
-        // No prompt is open: abandon runs after session/prompt returned.
-        s.start_stop(task, true, false, deadline)
-    }
-    while s.stopping(false) && !s.closed {
-        let _ = s.pump(mut h, deadline)
-    }
-    for i in 0..live.len() {
-        let task = live[i]
-        let name = if task.turn() { task.label() } else { "background task ${go_q(task.label())}" }
-        let note = s.stops[first + i].note.clone()
-        s.client.logf("looprail: abandoned $name: $note\n")
-    }
-    s.wait_dropped(mut h, stop_ctx)
-}
-
-/// Keeps the session's turn going after session/prompt returned while a
-/// background task or an autonomous turn is live, so their updates and the
-/// autonomous turns' messages are heard. When the last message is not
-/// final, it waits for a task that is yet to be reported until a deadline:
-/// the grace from the wait's start, or from the last time something was
-/// live. A wait that goes the idle limit with no update is an Idle error,
-/// unless the last message is final: the turn has its answer, so the tasks
-/// still live, the agent's own turn among them, are stopped and returned,
-/// with that answer.
-pub fn Session.wait_tasks<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    s.set_waiting(mut h, true)
-    let out = s.wait_loop(mut h, ctx)
-    s.set_waiting(mut h, false)
-    out
-}
-
-fn Session.wait_loop<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    let deadline = s.t.now() + grace_of(s.spec).to_u64()
-    loop {
-        // A task reported between this look and the wait's own is waited
-        // for with the deadline left as it was.
-        s.sync()
-        let busy = looprail.bgtask.busy(s.tasks)
-        match s.wait_idle(mut h, ctx) {
-            .Ok(()) => (),
-            .Err(e) => {
-                if e.idle() is .Some(idle) {
-                    let text = s.client.text.text()
-                    if h.is_final(text) == .Some(true) {
-                        s.abandon(mut h, ctx, idle.live)
-                        return .Ok(.Some((idle.live.clone(), text)))
-                    }
-                }
-                return .Err(e)
-            },
-        }
-        if busy {
-            deadline = s.t.now() + grace_of(s.spec).to_u64()
-        }
-        s.report_waiting(mut h)
-        let fin = h.is_final(s.client.text.text())
-        if fin != .Some(false) || !s.background_tasks() {
-            return .Ok(.None)
-        }
-        match s.settle(mut h, ctx, deadline) {
-            .Ok(true) => (),
-            .Ok(false) => return .Ok(.None),
-            .Err(e) => return .Err(e.clone()),
-        }
-    }
+/// What one look of a wait says: read on by until, or the wait is over,
+/// with yes or with error.
+enum Look {
+    Pending { until: u64 },
+    Ready { yes: bool },
+    Failed { error: Error },
 }
 
 /// Why a wait for background tasks ended with the harness gone.
@@ -291,59 +238,73 @@ fn Session.wait_ended(s: Session) -> Error {
     .Wrap { prefix: "waiting for background tasks", inner: cause }
 }
 
-/// Waits while the turn is live, as bgtask's Wait does, reading the
-/// harness meanwhile: it returns once nothing is live, and fails with Idle
-/// when the idle limit passes with no update, never when it is 0.
-fn Session.wait_idle<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<(), Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+/// One look of the wait while the turn is live, as bgtask's Wait does: it
+/// is over once nothing is live, and fails with Idle when the idle limit
+/// passes with no update, never when it is 0.
+fn Session.idle_look(mut s: Session, ctx: Ctx) -> Look needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let limit = s.spec.idle_limit
-    loop {
-        s.sync()
-        if !looprail.bgtask.busy(s.tasks) {
-            return .Ok(())
-        }
-        let now = s.t.now()
-        if limit > 0 && now >= s.tracker_last + limit.to_u64() {
-            let live = looprail.bgtask.live(s.tasks)
-            return .Err(.Idle { error: looprail.bgtask.IdleError { limit, r#for: looprail.bgtask.waiting(s.tasks), live } })
-        }
-        if s.done(ctx) {
-            return .Err(s.wait_ended())
-        }
-        if s.closed || s.exited() {
-            return .Err(s.wait_gone())
-        }
-        let until = if limit > 0 { std.num.min(ctx.deadline, s.tracker_last + limit.to_u64()) } else { ctx.deadline }
-        // The tracker's own deadline for a task's turn passes with no
-        // message: look again at least each grace.
-        until = std.num.min(until, now + std.num.min(grace_of(s.spec), quiet_of(s.spec)).to_u64())
-        let _ = s.pump(mut h, until)
+    s.sync()
+    if !looprail.bgtask.busy(s.tasks) {
+        return .Ready { yes: true }
     }
+    let now = s.t.now()
+    if limit > 0 && now >= s.tracker_last + limit.to_u64() {
+        let live = looprail.bgtask.live(s.tasks)
+        return .Failed { error: .Idle { error: looprail.bgtask.IdleError { limit, r#for: looprail.bgtask.waiting(s.tasks), live } } }
+    }
+    if s.done(ctx) {
+        return .Failed { error: s.wait_ended() }
+    }
+    if s.closed || s.exited() {
+        return .Failed { error: s.wait_gone() }
+    }
+    let until = if limit > 0 { std.num.min(ctx.deadline, s.tracker_last + limit.to_u64()) } else { ctx.deadline }
+    // The tracker's own deadline for a task's turn passes with no
+    // message: look again at least each grace.
+    .Pending { until: std.num.min(until, now + std.num.min(grace_of(s.spec), quiet_of(s.spec)).to_u64()) }
+}
+
+/// Whether a task is live as a settle begins, which keeps the turn going.
+fn Session.settle_first(mut s: Session) -> bool needs { std.sys.Clock } {
+    s.sync()
+    looprail.bgtask.busy(s.tasks)
+}
+
+/// One look of a settle by deadline: any task update applied counts, also
+/// one whose task has already ended, and at the deadline, a task that is
+/// live counts though no update woke the wait.
+fn Session.settle_look(mut s: Session, ctx: Ctx, deadline: u64) -> Look needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.client.applied {
+        s.client.applied = false
+        return .Ready { yes: true }
+    }
+    if s.t.now() >= deadline {
+        s.sync()
+        return .Ready { yes: looprail.bgtask.busy(s.tasks) }
+    }
+    if s.done(ctx) {
+        return .Failed { error: s.wait_ended() }
+    }
+    if s.closed {
+        return .Failed { error: s.wait_gone() }
+    }
+    .Pending { until: std.num.min(deadline, ctx.deadline) }
 }
 
 /// Waits until deadline for a background task to be reported, and says
-/// whether one was. Any task update applied counts, also one whose task has
-/// already ended. At the deadline, a task that is live counts though no
-/// update woke the wait.
+/// whether one was, as settle_look says, telling the hooks what it hears.
 pub fn Session.settle<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, deadline: u64) -> Result<bool, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-    s.sync()
-    if looprail.bgtask.busy(s.tasks) {
+    if s.settle_first() {
         return .Ok(true)
     }
     loop {
-        if s.client.applied {
-            s.client.applied = false
-            return .Ok(true)
+        match s.settle_look(ctx, deadline) {
+            .Pending { until } => {
+                let _ = s.pump(h, until)
+                s.flush(mut h)
+            },
+            .Ready { yes } => return .Ok(yes),
+            .Failed { error } => return .Err(error.clone()),
         }
-        if s.t.now() >= deadline {
-            s.sync()
-            return .Ok(looprail.bgtask.busy(s.tasks))
-        }
-        if s.done(ctx) {
-            return .Err(s.wait_ended())
-        }
-        if s.closed {
-            return .Err(s.wait_gone())
-        }
-        let _ = s.pump(mut h, std.num.min(deadline, ctx.deadline))
     }
 }

@@ -48,6 +48,8 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 - `blood lint` lints every member, and reads `blood-lint.json` only at the workspace's root, so no rule can be allowed for one package. `blood/vendor/regex-lint.patch` holds the changes that clear `regex`'s findings, none of which changes what it does.
 - `blood/vendor/tui-lint.patch` likewise holds the changes that clear the findings of `terminal` and `fuzzy`: five large structs lose `Copy`, one loop reserves before it grows, and one discarded `try` becomes a `truncate`.
 - `toml`, `jsonrpc`, `tui`, `ansi`, `ui.tokens` and `ui.doc` have no finding and no change.
+- `toml` and `jsonrpc` have no finding and no change.
+- On 2026-12-24 `blood/vendor/jsonrpc` was compared byte for byte with `pkg/jsonrpc` of the `bloodSrc` store path, whose hash is `srcHash`. Its five sources and `README.md` are the same bytes. It lacks `client_batch_tests.blood` and `jsonrpc_tests.blood`, adds the source's root `LICENSE`, and its `package.blood` drops `batches` and ends with a newline.
 - `looprail-dev blood parity` lists each as a Blood package with no Go one, and counts it as ported in the total.
 
 To update one, after a toolchain bump:

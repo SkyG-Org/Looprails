@@ -325,7 +325,7 @@ fn replay(mut c: Client, steps: Vec<Step>) -> (Turn, Vec<u64>) needs { std.os.Li
             .Some(t) => t,
             .None => looprail.agent.acp.ToolCallUpdate { id: "bad" },
         }
-        let allowed = chosen(c.request_permission(mut h, tc, allow_reject(), 0, 0)) == "allow"
+        let allowed = chosen(c.request_permission(h, tc, allow_reject(), 0, 0)) == "allow"
         if allowed != st.allowed {
             wrong.push(i)
         }
@@ -441,7 +441,7 @@ test "a refused command says what to use instead" {
             g.begin("s")
             let h = Rec { instead_mark: true }
             let tc = looprail.agent.acp.ToolCallUpdate { id: "b", title: .Some("git log -3"), kind: .Some("execute"), raw_input: .Some(parse_value(r#"{"command":"git log -3"}"#)) }
-            let got = g.request_permission(mut h, tc, allow_reject(), 0, 0)
+            let got = g.request_permission(h, tc, allow_reject(), 0, 0)
             if explains {
                 assert got is .Error { error } && error.message.contains("$INSTEAD_MARK for git log -3")
             } else {
@@ -481,12 +481,12 @@ test "permission shape waits for the announcement" {
         c.begin("s")
         let h = Rec {}
         let tc = looprail.agent.acp.ToolCallUpdate { id: "r", title: .Some("Read /etc/notes.md") }
-        let first = c.request_permission(mut h, tc, allow_reject(), 0, 0)
+        let first = c.request_permission(h, tc, allow_reject(), 0, 0)
         assert first is .Wait { until } && until == ANNOUNCE_WAIT
         c.session_update(mut h, upd(r#"{"sessionUpdate":"tool_call","toolCallId":"r","title":"Read /etc/notes.md","kind":"read","_meta":{"claudeCode":{"toolName":"Read"}}}"#))
         let shape = c.shapes.lookup("r") ?? CallShape {}
         assert shape.kind == "read" && shape.name == "Read"
-        assert chosen(c.request_permission(mut h, tc, allow_reject(), 0, 1)) == "allow"
+        assert chosen(c.request_permission(h, tc, allow_reject(), 0, 1)) == "allow"
     }
 }
 

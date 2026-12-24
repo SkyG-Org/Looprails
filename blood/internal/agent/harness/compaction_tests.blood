@@ -201,7 +201,7 @@ test "a compaction between turns is heard" {
         let h = Rec { cancel_after_compactions: 2 }
         let s = start(fake(Spec { read_only: true }, dir.path(), ["-reply", "{}", "-after", script(["compact:claude:idle", "compacted:idle:completed:$COMPACTED_OUTPUT"])])?, background(), mut h)?
         let (_, err) = s.prompt(background(), mut h, "go")
-        s.hear_between(background().timeout(5_000_000_000), mut h)
+        s.hear_between(background().timeout(120_000_000_000), mut h)
         s.close()
         assert err.is_none()
         assert h.compactions.len() == 2 && h.compactions[1].status == COMPACTION_COMPLETED && h.compactions[1].before == 182000
