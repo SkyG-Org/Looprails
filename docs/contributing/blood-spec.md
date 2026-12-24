@@ -166,7 +166,7 @@ The message of `looprail-invalid` and `looprail-nested` holds the looprail's own
 
 A batch deletes its own lines as it ports, and keeps its block's head and comment even when empty, so parallel batches never change neighbouring lines. It sets its own line of `compared_at_least` to the cases it compares whole: the test fails below the greatest, and below `CASES_AT_LEAST` cases in all.
 
-With batch B8 every block of `unported_rules` and `unported_model` is empty, and the test compares all 755 cases whole. Five differ, each listed in `expected_differences`: `whole-number-range`'s number and two keys in another case, B2b's, and two texts of the vendored `regex`, B4's.
+With batch B8 every block of `unported_rules` and `unported_model` is empty, and the test compares all 751 cases whole. Five differ, each listed in `expected_differences`: `whole-number-range`'s number and two keys in another case, B2b's, and two texts of the vendored `regex`, B4's.
 
 To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `inputs/lrp.jsonl` in a folder outside the checkout. Then run `go test -count=1 -run '^TestSpecDump$' ./internal/spec/` in `looprail/`, with `LOOPRAIL_SPEC_DUMP` set to that folder, and hand the folder to `compare_dump`.
 

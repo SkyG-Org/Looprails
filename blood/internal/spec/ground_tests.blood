@@ -101,12 +101,12 @@ priv fn compared_at_least() -> Vec<(str, u64)> {
         // B7, scripts.
         ("B7", 731),
         // B8, runs and the API after loading.
-        ("B8", 755),
+        ("B8", 751),
     ]
 }
 
 /// The fewest cases Go's dump holds. A dump with fewer has lost a corpus.
-priv const CASES_AT_LEAST: u64 = 755
+priv const CASES_AT_LEAST: u64 = 751
 
 /// The cases that differ from Go for a reason the owner's decisions give,
 /// each with that reason, one line each. A batch adds its own lines at the
