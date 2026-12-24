@@ -484,6 +484,18 @@ func TestOrderedItemsRun(t *testing.T) {
 			if want := map[int64]int{101: 2, 102: 1, 103: 1, 104: 1, 105: 1}; !reflect.DeepEqual(o.calls, want) {
 				t.Errorf("the items ran %v, want %v", o.calls, want)
 			}
+			// The retry runs 101 first: 103, 104 and 105 need it.
+			retried := -1
+			for i, l := range o.log {
+				if l == "end 101" {
+					retried = i
+				}
+			}
+			for _, id := range []int64{103, 104, 105} {
+				if s := o.at(fmt.Sprint("start ", id)); s < retried {
+					t.Errorf("%d started before the retry of 101 ended: %v", id, o.log)
+				}
+			}
 			s := o.step("work")
 			if done := s.Entries[1].(map[string]any)["done"]; s.Status != Passed || done != "102" {
 				t.Errorf("work %s, 102's entry done %v, want passed with 102's outputs kept", s.Status, done)
