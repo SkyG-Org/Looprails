@@ -139,6 +139,8 @@ Run them inside `nix develop`. Each runs `blood` in `blood/`.
 - The verdict cache skips a pure test whose code has not changed. `BLOOD_NO_VERDICT_CACHE=1` turns it off, as `blood-tsan`, `--count` and the `blood-test` check do.
 - In `test blood`, `--run` is `blood test -k`, `--verbose` its `--show-output` and `--count N` runs it N times.
 - CI runs `looprail-dev check all`, which holds the four Blood checks, and one `blood tsan <package>` job per package. Its `blood tests (--tsan)` job passes when each passed.
+- A throwaway Go program outside the checkout may import `internal/` packages when its module path starts with `github.com/SkyG-Org/Looprail/looprail/`, with a `replace` of the looprail module to a checkout. That checkout needs `go generate`'s files, such as `lrp/pack_gen.go`, or `lrp` does not build.
+- Its Blood side is a scratch workspace outside the checkout, holding copies of the packages it reaches and a binary that reads the same cases, as [Porting a Go package to Blood](blood-porting.md#tests) says of symbolic links.
 
 ## Where blood keeps its state
 

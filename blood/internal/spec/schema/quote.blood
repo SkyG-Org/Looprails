@@ -2,7 +2,8 @@ namespace looprail.spec.schema
 
 // Go's strconv.IsPrint tables, copied from strconv/isprint.go of go1.27.5,
 // which is_print reads. They and quote are internal/feature's, copied since
-// this package uses no other package of looprail. IS_PRINT_16 and
+// this package uses no other package of looprail. internal/front/confirm
+// quotes a limit's text with quote, as Go's does with %q. IS_PRINT_16 and
 // IS_PRINT_32 are pairs of the first and last characters of each printable
 // range, and IS_NOT_PRINT_16 and IS_NOT_PRINT_32 the characters inside them
 // that are not printable, each of IS_NOT_PRINT_32 less 0x10000.
@@ -181,7 +182,7 @@ priv fn is_print(c: u32) -> bool {
 /// s in double quotes as Go's %q writes it: a quote and a backslash
 /// escaped, a printable character as it is, and any other as \a, \b, \f, \n,
 /// \r, \t, \v, \xHH, \uHHHH or \UHHHHHHHH.
-priv fn quote(s: str) -> str {
+pub fn quote(s: str) -> str {
     let out = "\""
     for c in s.chars() {
         if c == '"' || c == '\\' {

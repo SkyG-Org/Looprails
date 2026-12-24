@@ -39,7 +39,7 @@ Go's `go:embed` puts files into the binary. Blood 0.0.20 has no such form, so `l
 
 ## Before a package is ported
 
-Only `lrp` is ported. Each other package of the table holds only `package.blood`, the generated `embed_gen.blood` and `embed_tests.blood`, the test that holds it fresh. `looprail-dev blood parity` does not count such a package as ported.
+`lrp`, `internal/install/pi` and `internal/front/icons` are ported, and `internal/front/render` in part. Each other package of the table holds only `package.blood`, the generated `embed_gen.blood` and `embed_tests.blood`, the test that holds it fresh. `looprail-dev blood parity` does not count such a package as ported.
 
 A port of one of them:
 

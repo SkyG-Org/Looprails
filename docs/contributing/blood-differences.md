@@ -30,6 +30,14 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - `install/pi` holds the extension in `embed_gen.blood`, which `looprail-dev gen` writes, as `docs/contributing/blood-embed.md` says. `embedded_names` and `embedded` stand for Go's `fs.FS`, and `files` gives each file with its text.
 - `install/pi`'s test of a large log's tail holds `logTail` to reading one `LOG_READ`, where Go's times it. Its test of the log time compares it with the newest file's time, where Go's compares it with the clock.
 - `internal/front/render` builds its HTML on `http.HtmlBuf`, not `html/template`. Go writes `"` as `&#34;` and `+` as `&#43;`, and Blood writes `&quot;` and `+`. Go percent-encodes an address and writes `#ZgotmplZ` for a refused scheme, and Blood leaves the encoding to the browser and the refused `href` out.
+- `internal/front/icons`' `svg` gives the generated const as an `Option<str>`, where Go's `SVG` gives the file's bytes or nil.
+- `internal/front/confirm`'s `Draft` holds a copy of the confirm event, where Go's points at it. A field with no entry in `Text` reads as Go's zero value, and a reset or a set adds the entry, as Go's map assignment does.
+- `confirm.value_text` writes an array or an object as `std.json` does: its members in the order the event holds them, where Go sorts them, and HTML characters as they are. An error that quotes such a text quotes Blood's.
+- That text differs from Go's only in its bytes, so a person's unedited text reads back as the same value. It reaches the run as a string only when the event's value breaks its own schema or holds a null, which no run sends.
+- A reply's input values are `std.json`'s: an object's members come sorted, as `spec/schema`'s check gives them, and a float is written as `std.json` writes one. Each is held to Go's by value and by whole number or float, as the run reads them.
+- An input whose `pattern` Blood's regex refuses, such as `^\Q.\E$`, fails the confirmation with `its schema cannot be checked:` and the load problem, which quotes the pattern. Go reads the pattern and checks the text. An empty field still takes its default, as Go's does.
+- An input whose value holds a number past a float's range, such as `1e999`, fails the confirmation with `holds a number too large to send`. Go's check takes it, and its reply then fails to encode, where `std.json` would write null.
+- `internal/front/follow` is not ported yet: its one function wraps `front/attach`'s `Attach`, which is not ported.
 
 ### System One
 

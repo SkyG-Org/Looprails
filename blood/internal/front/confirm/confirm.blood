@@ -1,0 +1,570 @@
+/// The confirmation a person gives before a new run starts, as the web page
+/// and the terminal UI show it alike: the resolved inputs, the models of each
+/// agent and the limits of the confirm event, what a person edited, what is
+/// wrong with it, and the reply that starts the run. It reads the confirm
+/// event and writes the confirm reply, and imports nothing under run/: it
+/// uses looprail.protocol.events and looprail.spec.schema alone, as Go's
+/// package imports them.
+///
+/// Where Go holds a pointer to the event, a Draft holds its own copy. A
+/// field of Text that has no entry reads as Go's zero value: "" for a text,
+/// and 0 for a model row. An input's value, and the value a reply gives it,
+/// is std.json's, written by std.json: an object keeps the order of its
+/// members, and a number the text it has. Where Go lets a value by, a reply
+/// refuses an input whose schema holds a pattern Blood's regex refuses, and
+/// a value with a number past a float's range, which JSON cannot carry.
+namespace looprail.front.confirm
+
+/// The model choice that has an agent try its models in order, where a row
+/// pins the agent to that one model.
+pub const FAILOVER: i64 = 0 - 1
+
+/// What a reply says of an input whose value holds a number past the range
+/// of a float, such as 1e999, which JSON cannot carry.
+pub const TOO_LARGE: str = "holds a number too large to send"
+
+/// What is wrong with one field: an input's name, or models.<agent>,
+/// limits.<key> or kinds.<kind>, as the run's bad input errors name them.
+@derive(std.Eq)
+pub struct Error {
+    /// The field, as input_field, model_field, limit_field or kind_field
+    /// name it.
+    pub field: str
+    /// What is wrong with it.
+    pub msg: str
+}
+
+/// The text a person typed, or picked, for each field.
+@derive(std.Eq)
+pub struct Text {
+    /// Each input's text, by name.
+    pub inputs: Map<str, str>
+    /// Each agent's model, by agent: a row, or FAILOVER.
+    pub models: Map<str, i64>
+    /// Each limit's text, by key.
+    pub limits: Map<str, str>
+    /// Each kind limit's text, by kind.
+    pub kinds: Map<str, str>
+}
+
+/// A Text with no field.
+priv fn empty_text() -> Text {
+    Text { inputs: Map.new<str, str>(), models: Map.new<str, i64>(), limits: Map.new<str, str>(), kinds: Map.new<str, str>() }
+}
+
+/// A confirmation a person edits: the confirm event as the run sent it, and
+/// the text of every field now.
+pub struct Draft {
+    /// The confirm event, as the run sent it.
+    pub ev: looprail.protocol.events.Confirm
+    /// The text of every field now.
+    pub text: Text
+    /// What is wrong, by field: what check found, and what the run said of
+    /// the latest reply.
+    pub errors: Map<str, str>
+}
+
+/// The draft of ev, with every field as ev shows it.
+pub fn new(ev: looprail.protocol.events.Confirm) -> Draft {
+    let d = Draft { ev: ev.clone(), text: empty_text(), errors: Map.new<str, str>() }
+    d.text = d.initial()
+    d
+}
+
+/// The text of every field as the confirm event shows it.
+pub fn Draft.initial(d: Draft) -> Text {
+    let t = empty_text()
+    for input in d.ev.inputs {
+        t.inputs.insert(input.name.clone(), value_text(input.value))
+    }
+    for a in d.ev.agents {
+        t.models.insert(a.name.clone(), a.pinned ?? FAILOVER)
+    }
+    for l in d.ev.limits {
+        t.limits.insert(l.key.clone(), limit_text(l.max ?? 0))
+    }
+    for l in d.ev.kinds {
+        t.kinds.insert(l.key.clone(), limit_text(l.max ?? 0))
+    }
+    t
+}
+
+/// An input's value as the text a person edits: none, or null, as "", a
+/// string as it is, a number as written, and a boolean, an array or an
+/// object as std.json writes it.
+pub fn value_text(v: Option<std.json.Value>) -> str {
+    let .Some(value) = v else { return "" }
+    match value {
+        .Null => "",
+        .Str { value: s } => s.clone(),
+        .Number { value: n } => n.text.clone(),
+        _ => std.json.encode(value),
+    }
+}
+
+/// The schema of an input as its event shows it. An input with no schema,
+/// or one that does not load, takes any value.
+pub fn field_schema(table: Map<str, std.json.Value>) -> looprail.spec.schema.Schema {
+    let (s, _) = loaded(table)
+    s
+}
+
+/// The schema of an input as field_schema gives it, and what is wrong with
+/// a `pattern` in it that Blood's regex refuses, or "". Go's RE2 reads some
+/// such patterns, so a run Go loaded can send one: a reply refuses the input
+/// rather than let any text by unchecked.
+priv fn loaded(table: Map<str, std.json.Value>) -> (looprail.spec.schema.Schema, str) {
+    let (s, problems) = looprail.spec.schema.parse(looprail.spec.schema.numbers(.Object(schema_table(table))))
+    for p in problems {
+        if p.rule == looprail.spec.schema.RULE_PATTERN {
+            return (any_schema(), "its schema cannot be checked: ${p.text()}")
+        }
+    }
+    if problems.is_empty() {
+        if s is .Some(schema) {
+            return (schema.clone(), "")
+        }
+    }
+    (any_schema(), "")
+}
+
+/// The schema of an empty table, which takes any value.
+priv fn any_schema() -> looprail.spec.schema.Schema {
+    let (s, _) = looprail.spec.schema.parse(looprail.spec.schema.Value.object())
+    s ?? any_schema_fallback()
+}
+
+/// parse gives a schema for any table, so this is never reached: it parses
+/// true for the type checker's sake, which gives none.
+priv fn any_schema_fallback() -> looprail.spec.schema.Schema {
+    let (s, _) = looprail.spec.schema.parse(.Bool(true))
+    let .Some(schema) = s else { return any_schema() }
+    schema
+}
+
+/// A cap as the text a person edits: empty for none.
+pub fn limit_text(max: i64) -> str {
+    if max <= 0 {
+        return ""
+    }
+    "$max"
+}
+
+/// The field of an input, as Error.field names it.
+pub fn input_field(name: str) -> str {
+    name.clone()
+}
+
+/// The field of an agent's models, as Error.field names it.
+pub fn model_field(agent: str) -> str {
+    "${looprail.protocol.events.CONFIRM_MODELS}$agent"
+}
+
+/// The field of a limit, as Error.field names it.
+pub fn limit_field(key: str) -> str {
+    "${looprail.protocol.events.CONFIRM_LIMITS}$key"
+}
+
+/// The field of a kind limit, as Error.field names it.
+pub fn kind_field(key: str) -> str {
+    "${looprail.protocol.events.CONFIRM_KINDS}$key"
+}
+
+/// field less prefix, which it starts with.
+priv fn after(field: str, prefix: str) -> str {
+    field[prefix.len()..].clone()
+}
+
+/// Whether the field now holds other than the confirm event showed.
+pub fn Draft.edited(d: Draft, field: str) -> bool {
+    let init = d.initial()
+    if field.starts_with(looprail.protocol.events.CONFIRM_MODELS) {
+        let a = after(field, looprail.protocol.events.CONFIRM_MODELS)
+        return (d.text.models.lookup(a) ?? 0) != (init.models.lookup(a) ?? 0)
+    }
+    if field.starts_with(looprail.protocol.events.CONFIRM_LIMITS) {
+        let k = after(field, looprail.protocol.events.CONFIRM_LIMITS)
+        return trim_space(d.text.limits.lookup(k) ?? "") != (init.limits.lookup(k) ?? "")
+    }
+    if field.starts_with(looprail.protocol.events.CONFIRM_KINDS) {
+        let k = after(field, looprail.protocol.events.CONFIRM_KINDS)
+        return trim_space(d.text.kinds.lookup(k) ?? "") != (init.kinds.lookup(k) ?? "")
+    }
+    (d.text.inputs.lookup(field) ?? "") != (init.inputs.lookup(field) ?? "")
+}
+
+/// Every field of the draft, in the order the confirmation shows them: the
+/// inputs, the models, the limits and then the kind limits.
+pub fn Draft.fields(d: Draft) -> Vec<str> {
+    let out: Vec<str> = []
+    for input in d.ev.inputs {
+        out.push(input_field(input.name))
+    }
+    for a in d.ev.agents {
+        out.push(model_field(a.name))
+    }
+    for l in d.ev.limits {
+        out.push(limit_field(l.key))
+    }
+    for l in d.ev.kinds {
+        out.push(kind_field(l.key))
+    }
+    out
+}
+
+/// A part of the confirmation, as the screens group the fields.
+@derive(Copy, Eq)
+pub enum Section {
+    /// The inputs.
+    Inputs,
+    /// The agents' models.
+    Models,
+    /// The limits and the kind limits.
+    Limits,
+}
+
+/// The section's name, as Go's Section string is: inputs, models or limits.
+pub fn Section.text(s: Section) -> str {
+    match s {
+        .Inputs => "inputs",
+        .Models => "models",
+        .Limits => "limits",
+    }
+}
+
+/// The section a field belongs to.
+pub fn section_of(field: str) -> Section {
+    if field.starts_with(looprail.protocol.events.CONFIRM_MODELS) {
+        return .Models
+    }
+    if field.starts_with(looprail.protocol.events.CONFIRM_LIMITS) || field.starts_with(looprail.protocol.events.CONFIRM_KINDS) {
+        return .Limits
+    }
+    .Inputs
+}
+
+/// Puts the field back to what the confirm event showed.
+pub fn Draft.reset(mut d: Draft, field: str) {
+    let init = d.initial()
+    if field.starts_with(looprail.protocol.events.CONFIRM_MODELS) {
+        let a = after(field, looprail.protocol.events.CONFIRM_MODELS)
+        d.text.models.insert(a.clone(), init.models.lookup(a) ?? 0)
+    } else if field.starts_with(looprail.protocol.events.CONFIRM_LIMITS) {
+        let k = after(field, looprail.protocol.events.CONFIRM_LIMITS)
+        d.text.limits.insert(k.clone(), init.limits.lookup(k) ?? "")
+    } else if field.starts_with(looprail.protocol.events.CONFIRM_KINDS) {
+        let k = after(field, looprail.protocol.events.CONFIRM_KINDS)
+        d.text.kinds.insert(k.clone(), init.kinds.lookup(k) ?? "")
+    } else {
+        d.text.inputs.insert(field.clone(), init.inputs.lookup(field) ?? "")
+    }
+    let _ = d.errors.remove(field)
+}
+
+/// Puts every field of the section back.
+pub fn Draft.reset_section(mut d: Draft, s: Section) {
+    for f in d.fields() {
+        if section_of(f) == s {
+            d.reset(f)
+        }
+    }
+}
+
+/// How many fields of the section a person changed.
+pub fn Draft.edited_in(d: Draft, s: Section) -> i64 {
+    let n: i64 = 0
+    for f in d.fields() {
+        if section_of(f) == s && d.edited(f) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Sets the text of an input, a limit or a kind limit, by its field. A
+/// field of models changes nothing but its error: set_model sets one.
+pub fn Draft.set(mut d: Draft, field: str, text: str) {
+    if field.starts_with(looprail.protocol.events.CONFIRM_LIMITS) {
+        d.text.limits.insert(after(field, looprail.protocol.events.CONFIRM_LIMITS), text.clone())
+    } else if field.starts_with(looprail.protocol.events.CONFIRM_KINDS) {
+        d.text.kinds.insert(after(field, looprail.protocol.events.CONFIRM_KINDS), text.clone())
+    } else if !field.starts_with(looprail.protocol.events.CONFIRM_MODELS) {
+        d.text.inputs.insert(field.clone(), text.clone())
+    }
+    let _ = d.errors.remove(field)
+}
+
+/// Has the agent use its models in order, with FAILOVER, or only the model
+/// row.
+pub fn Draft.set_model(mut d: Draft, agent: str, row: i64) {
+    d.text.models.insert(agent.clone(), row)
+    let _ = d.errors.remove(model_field(agent))
+}
+
+/// Keeps errs in errors, one message per field, the last of a field's.
+priv fn Draft.keep(mut d: Draft, errs: Vec<Error>) {
+    d.errors = Map.new<str, str>()
+    for e in errs {
+        d.errors.insert(e.field.clone(), e.msg.clone())
+    }
+}
+
+/// What is wrong with each field, in the order the confirmation shows them,
+/// which it keeps in errors. A draft with none can be sent.
+pub fn Draft.check(mut d: Draft) -> Vec<Error> {
+    let (_, errs) = d.choose()
+    d.keep(errs)
+    errs
+}
+
+/// The reply that starts the run with what the draft holds, and every error
+/// when it holds something wrong, which it keeps in errors.
+pub fn Draft.choice(mut d: Draft) -> (looprail.protocol.events.ConfirmChoice, Vec<Error>) {
+    let (ch, errs) = d.choose()
+    d.keep(errs)
+    (ch, errs)
+}
+
+priv fn Draft.choose(d: Draft) -> (looprail.protocol.events.ConfirmChoice, Vec<Error>) {
+    let errs: Vec<Error> = []
+    let ch = looprail.protocol.events.ConfirmChoice { start: true }
+    for input in d.ev.inputs {
+        let typed = d.text.inputs.lookup(input.name) ?? ""
+        let text = trim_space(typed)
+        let default = input.default.clone() ?? .Null
+        if text == "" && !default.is_null() {
+            ch.inputs.insert(input.name.clone(), default)
+            continue
+        }
+        if text == "" {
+            errs.push(Error { field: input.name.clone(), msg: "is required" })
+            continue
+        }
+        let (sch, refused) = loaded(input.schema)
+        if refused != "" {
+            errs.push(Error { field: input.name.clone(), msg: refused })
+            continue
+        }
+        // A string is as typed, spaces and all.
+        if sch.types() == ["string"] {
+            text = typed
+        }
+        let read = try sch.from_text(text)
+        match read {
+            .Ok(v) => {
+                // std.json writes a number past f64's range as null, where
+                // Go's reply fails to encode: the input is refused instead.
+                if has_infinite(v) {
+                    errs.push(Error { field: input.name.clone(), msg: TOO_LARGE })
+                } else {
+                    ch.inputs.insert(input.name.clone(), to_json(v))
+                }
+            }
+            .Err(e) => errs.push(Error { field: input.name.clone(), msg: e.text() }),
+        }
+    }
+    for a in d.ev.agents {
+        let row = d.text.models.lookup(a.name) ?? 0
+        let count = (a.models ?? []).len().to_i64()
+        if count < 2 {
+            continue
+        }
+        if row == FAILOVER {
+            ch.models.insert(a.name.clone(), .None)
+        } else if row < 0 || row >= count {
+            errs.push(Error { field: model_field(a.name), msg: "pick one of the agent's models" })
+        } else {
+            ch.models.insert(a.name.clone(), .Some(row))
+        }
+    }
+    check_limits(d.ev.limits, d.text.limits, looprail.protocol.events.CONFIRM_LIMITS, mut ch.limits, mut errs)
+    check_limits(d.ev.kinds, d.text.kinds, looprail.protocol.events.CONFIRM_KINDS, mut ch.kinds, mut errs)
+    (ch, errs)
+}
+
+/// Reads the text of each limit shown, whose fields start with prefix, into
+/// into, and adds what is wrong to errs.
+priv fn check_limits(shown: Vec<looprail.protocol.events.ConfirmLimit>, text: Map<str, str>, prefix: str, mut into: Map<str, i64>, mut errs: Vec<Error>) {
+    for l in shown {
+        let t = trim_space(text.lookup(l.key) ?? "")
+        if t == "" {
+            if (l.max ?? 0) > 0 {
+                errs.push(Error { field: "$prefix${l.key}", msg: "needs a whole number of at least 1" })
+            }
+            continue
+        }
+        // Digits only, as the page reads them: Go's Atoi alone takes a sign.
+        let n: Option<i64> = if digits(t) { try std.num.parse_i64(t) } else { .None }
+        let .Some(cap) = n else {
+            errs.push(Error { field: "$prefix${l.key}", msg: "${looprail.spec.schema.quote(t)} is not a whole number of at least 1" })
+            continue
+        }
+        if cap < 1 {
+            errs.push(Error { field: "$prefix${l.key}", msg: "${looprail.spec.schema.quote(t)} is not a whole number of at least 1" })
+            continue
+        }
+        into.insert(l.key.clone(), cap)
+    }
+}
+
+/// Whether s is one or more of 0-9 and nothing else: a limit's text as
+/// live-confirm.ts's limitProblem reads it, with no sign.
+priv fn digits(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}
+
+/// Keeps what the run said was wrong with the latest reply, one message per
+/// field, and drops what it said before.
+pub fn Draft.apply(mut d: Draft, errs: Vec<looprail.protocol.events.Error>) {
+    d.errors = Map.new<str, str>()
+    for e in errs {
+        if e.field != "" {
+            let old = d.errors.lookup(e.field) ?? ""
+            let msg = if old != "" { "$old ${e.message}" } else { e.message.clone() }
+            d.errors.insert(e.field.clone(), msg)
+        }
+    }
+}
+
+/// The first field in error, in the order the confirmation shows them, or
+/// "".
+pub fn Draft.first(d: Draft) -> str {
+    for f in d.fields() {
+        if (d.errors.lookup(f) ?? "") != "" {
+            return f.clone()
+        }
+    }
+    ""
+}
+
+/// The name of the model the agent's draft picks, or FAILOVER's words.
+pub fn Draft.model_name(d: Draft, a: looprail.protocol.events.ConfirmAgent) -> str {
+    let row = d.text.models.lookup(a.name) ?? 0
+    let models = a.models ?? []
+    if row >= 0 && row < models.len().to_i64() {
+        return models[row.to_u64()].clone()
+    }
+    "Failover"
+}
+
+/// One field as the summary shows it: its label and what it holds.
+@derive(std.Eq)
+pub struct Line {
+    /// The field, as Error.field names it.
+    pub field: str
+    /// The field's label.
+    pub label: str
+    /// What the field holds.
+    pub value: str
+    /// A note beside it: where it comes from.
+    pub note: str
+    /// Whether a person changed it.
+    pub edited: bool = false
+    /// What is wrong with it, or "".
+    pub error: str = ""
+}
+
+/// l, with whether its field is edited and its error.
+priv fn Draft.marked(d: Draft, l: Line) -> Line {
+    let out = l.clone()
+    out.edited = d.edited(l.field)
+    out.error = d.errors.lookup(l.field) ?? ""
+    out
+}
+
+/// The lines of a section's summary, one per field.
+pub fn Draft.lines(d: Draft, s: Section) -> Vec<Line> {
+    let out: Vec<Line> = []
+    match s {
+        .Inputs => {
+            for input in d.ev.inputs {
+                let v = d.text.inputs.lookup(input.name) ?? ""
+                let note = if input.source == looprail.protocol.events.SOURCE_REQUIRED { "required" } else { input.source.clone() }
+                if v == "" {
+                    v = "—"
+                }
+                out.push(d.marked(Line { field: input_field(input.name), label: input.name.clone(), value: v, note }))
+            }
+        }
+        .Models => {
+            for a in d.ev.agents {
+                let models = a.models ?? []
+                let v = "Failover: ${std.text.join(models, ", then ")}"
+                let note = ""
+                if models.len() < 2 {
+                    // Go indexes the first model here too, and panics on none.
+                    v = models[0].clone()
+                    note = "one model"
+                }
+                let row = d.text.models.lookup(a.name) ?? 0
+                if models.len() > 1 && row >= 0 && row < models.len().to_i64() {
+                    v = "Pin ${models[row.to_u64()]}"
+                }
+                out.push(d.marked(Line { field: model_field(a.name), label: a.name.clone(), value: v, note }))
+            }
+        }
+        .Limits => {
+            for l in d.ev.limits {
+                let v = trim_space(d.text.limits.lookup(l.key) ?? "")
+                if v == "" {
+                    v = "no cap"
+                }
+                out.push(d.marked(Line { field: limit_field(l.key), label: l.key.clone(), value: v, note: "this run, ${source_text(l.source)}" }))
+            }
+            for l in d.ev.kinds {
+                let v = trim_space(d.text.kinds.lookup(l.key) ?? "")
+                if v == "" {
+                    v = "no cap"
+                }
+                out.push(d.marked(Line { field: kind_field(l.key), label: "${l.key} (all runs)", value: v, note: "your home, ${source_text(l.source)}" }))
+            }
+        }
+    }
+    out
+}
+
+/// Where a limit's cap comes from, as the confirmation shows it.
+pub fn source_text(source: str) -> str {
+    if source == looprail.protocol.events.LIMIT_FILE {
+        return "from the looprail"
+    }
+    if source == looprail.protocol.events.LIMIT_NESTED {
+        return "from a looprail it runs"
+    }
+    if source == looprail.protocol.events.LIMIT_FLAG {
+        return "from the command line"
+    }
+    if source == looprail.protocol.events.LIMIT_DEFAULT {
+        return "built in"
+    }
+    "not capped"
+}
+
+/// Whether two drafts hold the same text, as Go's maps.Equal compares each
+/// of its maps: the same keys with the same values, in any order.
+pub fn same(a: Text, b: Text) -> bool {
+    same_map(a.inputs, b.inputs) && same_map(a.models, b.models) && same_map(a.limits, b.limits) && same_map(a.kinds, b.kinds)
+}
+
+priv fn same_map<V: Eq>(a: Map<str, V>, b: Map<str, V>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for k in a.keys_view() {
+        let .Some(x) = a.get_view(k) else { return false }
+        let .Some(y) = b.get_view(k) else { return false }
+        if x != y {
+            return false
+        }
+    }
+    true
+}

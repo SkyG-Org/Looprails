@@ -1,0 +1,33 @@
+/// The run's status icons: the bot's cap and eye in another outline and
+/// colour while the run goes or waits for a person, and once it passed,
+/// failed, was cancelled or was interrupted. The live page shows them in its
+/// tab, and the desktop notifier on a notification.
+///
+/// Blood 0.0.20 embeds no file, so the six SVG files are the consts of
+/// embed_gen.blood, which looprail-dev gen writes from the Go package's
+/// folder. It uses looprail.protocol.events alone, as Go's package imports
+/// it, for the names of a run's ends.
+namespace looprail.front.icons
+
+/// The icon of a run that goes.
+pub const RUNNING: str = "running"
+/// The icon of a run that waits for a person.
+pub const WAITING: str = "waiting"
+/// The icon of a run that passed.
+pub const PASSED: str = looprail.protocol.events.END_PASSED
+/// The icon of a run that failed.
+pub const FAILED: str = looprail.protocol.events.END_FAILED
+/// The icon of a run that was cancelled.
+pub const CANCELLED: str = looprail.protocol.events.END_CANCELLED
+/// The icon of a run that was interrupted.
+pub const INTERRUPTED: str = looprail.protocol.events.END_INTERRUPTED
+
+/// The icons' names, in Go's order.
+pub fn names() -> Vec<str> {
+    [RUNNING, WAITING, PASSED, FAILED, CANCELLED, INTERRUPTED]
+}
+
+/// The SVG of the icon name, or None for no such icon, where Go's gives nil.
+pub fn svg(name: str) -> Option<str> {
+    embedded("$name.svg")
+}

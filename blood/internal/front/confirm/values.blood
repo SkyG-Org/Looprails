@@ -1,0 +1,230 @@
+namespace looprail.front.confirm
+
+// The confirm event holds its values as std.json's, and spec/schema reads
+// and checks its own. These carry a value from one to the other: an input's
+// schema table into spec/schema, and the value it reads from a person's text
+// back into the reply. And Go's strings.TrimSpace, which says when a field
+// is blank: Blood's str.trim trims ASCII white space alone.
+
+/// A schema table of the event as spec/schema reads it, each number as
+/// written, as Go's decoder with UseNumber gives it.
+fn schema_table(table: Map<str, std.json.Value>) -> Map<str, looprail.spec.schema.Value> {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    for k in table.keys_view() {
+        let .Some(v) = table.get_view(k) else { continue }
+        out.insert(k.clone(), from_json(v.to_owned()))
+    }
+    out
+}
+
+/// A std.json value as spec/schema's, each number as written. It recurses:
+/// a value of the event nests at most std.json.MAX_DEPTH, 128, levels, as
+/// the decoder of the event refuses any deeper.
+priv fn from_json(v: std.json.Value) -> looprail.spec.schema.Value {
+    match v {
+        .Null => .Null,
+        .Bool { value } => .Bool(value),
+        .Number { value } => .Number(value.text.clone()),
+        .Str { value } => .Str(value.clone()),
+        .List { items } => {
+            let out: Vec<looprail.spec.schema.Value> = []
+            for i in 0..items.len() {
+                out.push(from_json(items[i]))
+            }
+            .List(out)
+        }
+        .Object { keys, values } => {
+            // The last of a repeated key wins, as Go's map has it.
+            let out = Map.new<str, looprail.spec.schema.Value>()
+            for i in 0..keys.len() {
+                out.insert(keys[i].clone(), from_json(values[i]))
+            }
+            .Object(out)
+        }
+    }
+}
+
+/// A leaf of spec/schema as std.json's: a whole number and a float as
+/// std.json writes them, and a number as written kept as it is.
+priv fn json_leaf(v: looprail.spec.schema.Value) -> std.json.Value {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool { value: b },
+        .Int(i) => std.json.Value.from_i64(i),
+        .Float(f) => std.json.Value.from_f64(f),
+        .Number(text) => .Number { value: std.json.Number { text: text.clone() } },
+        .Str(s) => .Str { value: s.clone() },
+        _ => .Null,
+    }
+}
+
+priv fn is_container(v: looprail.spec.schema.Value) -> bool {
+    v is .List(_) | .Object(_)
+}
+
+/// The containers to_json is inside, innermost last: the children each has
+/// left, reversed, an object's keys left beside them, whether it is an
+/// object, the members it has built, and the key it takes in the container
+/// around it.
+priv struct Building {
+    todo: Vec<Vec<looprail.spec.schema.Value>>
+    names: Vec<Vec<str>>
+    object: Vec<bool>
+    keys: Vec<Vec<str>>
+    values: Vec<Vec<std.json.Value>>
+    key: Vec<str>
+}
+
+priv fn open(mut b: Building, move v: looprail.spec.schema.Value, key: str) {
+    let object = v is .Object(_)
+    let todo: Vec<looprail.spec.schema.Value> = []
+    let names: Vec<str> = []
+    match move v {
+        .List(items) => {
+            todo = items
+        }
+        .Object(fields) => {
+            let m = fields
+            for k in m.keys_view() {
+                names.push(k.clone())
+            }
+            for k in names {
+                todo.push(m.remove(k) ?? .Null)
+            }
+        }
+        _ => {}
+    }
+    todo.reverse()
+    names.reverse()
+    b.todo.push(todo)
+    b.names.push(names)
+    b.object.push(object)
+    b.keys.push([])
+    b.values.push([])
+    b.key.push(key.clone())
+}
+
+priv fn add(mut b: Building, move v: std.json.Value, key: str) {
+    let n = b.object.len()
+    b.keys[n - 1].push(key.clone())
+    b.values[n - 1].push(v)
+}
+
+/// Closes the innermost container, and gives it with the key it takes.
+priv fn close(mut b: Building) -> (std.json.Value, str) {
+    let _ = b.todo.pop() ?? []
+    let _ = b.names.pop() ?? []
+    let object = b.object.pop() ?? false
+    let keys = b.keys.pop() ?? []
+    let values = b.values.pop() ?? []
+    let key = b.key.pop() ?? ""
+    values.reverse()
+    keys.reverse()
+    let items = std.buf.new<std.json.Value>()
+    while !values.is_empty() {
+        items.push(values.pop() ?? .Null)
+    }
+    if !object {
+        return (std.json.Value.List(move items), key)
+    }
+    let names = std.buf.new<str>()
+    while !keys.is_empty() {
+        names.push(keys.pop() ?? "")
+    }
+    (.Object { keys: names, values: items }, key)
+}
+
+/// A value spec/schema read as std.json's, its members in the order it
+/// holds them. It walks with stacks of its own, as a value read from text
+/// may nest 10000 levels.
+fn to_json(v: looprail.spec.schema.Value) -> std.json.Value {
+    let root = v.clone()
+    if !is_container(root) {
+        return json_leaf(root)
+    }
+    let b = Building { todo: [], names: [], object: [], keys: [], values: [], key: [] }
+    open(mut b, move root, "")
+    loop {
+        let n = b.todo.len()
+        if b.todo[n - 1].is_empty() {
+            let (done, key) = close(mut b)
+            if b.todo.is_empty() {
+                return done
+            }
+            add(mut b, move done, key)
+            continue
+        }
+        let child = b.todo[n - 1].pop() ?? .Null
+        let key = if b.object[n - 1] { b.names[n - 1].pop() ?? "" } else { "" }
+        if is_container(child) {
+            open(mut b, move child, key)
+        } else {
+            add(mut b, json_leaf(child), key)
+        }
+    }
+}
+
+/// Whether c is white space as Go's unicode.IsSpace has it.
+priv fn is_space(c: u32) -> bool {
+    match c {
+        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
+        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => c >= 0x2000 && c <= 0x200A,
+    }
+}
+
+/// s without the white space is_space finds at either end, as Go's
+/// strings.TrimSpace.
+fn trim_space(s: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !is_space(d.c) {
+            break
+        }
+        start += d.len
+    }
+    let end = s.len()
+    while end > start {
+        let back = s.floor_char_boundary(end - 1)
+        if !is_space(std.text.decode_char(s, back).c) {
+            break
+        }
+        end = back
+    }
+    s[start..end].clone()
+}
+
+/// Whether v holds a float that is not finite, as a number such as 1e999
+/// reads. It walks with a stack of its own, as to_json does.
+priv fn has_infinite(v: looprail.spec.schema.Value) -> bool {
+    let todo: Vec<looprail.spec.schema.Value> = [v.clone()]
+    while !todo.is_empty() {
+        let x = todo.pop() ?? .Null
+        match move x {
+            .Float(f) => {
+                if !std.f64.is_finite(f) {
+                    return true
+                }
+            }
+            .List(items) => {
+                let rest = items
+                while !rest.is_empty() {
+                    todo.push(rest.pop() ?? .Null)
+                }
+            }
+            .Object(fields) => {
+                let m = fields
+                let names: Vec<str> = []
+                for k in m.keys_view() {
+                    names.push(k.clone())
+                }
+                for k in names {
+                    todo.push(m.remove(k) ?? .Null)
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}

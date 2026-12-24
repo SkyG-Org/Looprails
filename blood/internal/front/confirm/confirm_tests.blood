@@ -1,0 +1,419 @@
+namespace looprail.front.confirm
+
+/// The folder of this package's sources, from the workspace's folder, where
+/// looprail-dev runs blood, or the package's own.
+priv fn confirm_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/confirm/confirm.blood") ?? false { "internal/front/confirm" } else { "." }
+}
+
+/// The folder of the Go package, beside confirm_dir.
+priv fn go_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/confirm/confirm.blood") ?? false { "../looprail/internal/front/confirm" } else { "../../../../looprail/internal/front/confirm" }
+}
+
+/// The confirm event a line holds, or an empty one when it holds none.
+priv fn decoded(line: str) -> looprail.protocol.events.Confirm {
+    let read = try looprail.protocol.events.decode(line)
+    if read is .Ok(l) {
+        if l.value is .Confirm(c) {
+            return c.clone()
+        }
+    }
+    looprail.protocol.events.Confirm {}
+}
+
+priv fn event() -> looprail.protocol.events.Confirm {
+    decoded(r#"{"event":"confirm","file":"wf.toml","inputs":[{"name":"task","schema":{"type":"string"},"value":"fix","source":"given"},{"name":"count","default":2,"schema":{"type":"integer","minimum":1},"value":2,"source":"default"},{"name":"mode","schema":{"enum":["fast","slow"]},"source":"required"}],"agents":[{"name":"coder","models":["claude opus","codex gpt-5"]},{"name":"reviewer","models":["claude sonnet"]}],"limits":[{"key":"shell","max":4,"source":"file"},{"key":"agent.x","source":"none"}],"kinds":[{"key":"agent","max":30,"source":"default"}]}"#)
+}
+
+/// Whether two JSON values are the same as Go's json.Unmarshal into an any
+/// and reflect.DeepEqual have them: a number by its float, and an object by
+/// its members in any order, the last of a repeated key.
+priv fn same_json(a: std.json.Value, b: std.json.Value) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool { value: x } => b is .Bool { value: y } && x == y,
+        .Str { value: x } => b is .Str { value: y } && x == y,
+        .Number { value: x } => {
+            let .Number { value: y } = b else { return false }
+            let fx: Option<f64> = try std.num.parse_f64(x.text)
+            let fy: Option<f64> = try std.num.parse_f64(y.text)
+            fx.is_some() && fx == fy
+        }
+        .List { items: x } => {
+            let .List { items: y } = b else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() {
+                if !same_json(x[i], y[i]) { return false }
+            }
+            true
+        }
+        .Object { .. } => {
+            let .Object { .. } = b else { return false }
+            let ma = members(a)
+            let mb = members(b)
+            if ma.len() != mb.len() { return false }
+            for k in ma.keys_view() {
+                let .Some(x) = ma.get_view(k) else { return false }
+                let .Some(y) = mb.get_view(k) else { return false }
+                if !same_json(x.to_owned(), y.to_owned()) { return false }
+            }
+            true
+        }
+    }
+}
+
+priv fn members(v: std.json.Value) -> Map<str, std.json.Value> {
+    let out = Map.new<str, std.json.Value>()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].clone()) }
+    }
+    out
+}
+
+priv fn same_json_text(a: str, b: str) -> bool {
+    let x: Option<std.json.Value> = try std.json.Value.parse(a)
+    let y: Option<std.json.Value> = try std.json.Value.parse(b)
+    let .Some(va) = x else { return false }
+    let .Some(vb) = y else { return false }
+    same_json(va, vb)
+}
+
+test "a draft starts as the event shows it" {
+    let d = new(event())
+    assert (d.text.inputs.lookup("task") ?? "?") == "fix"
+    assert (d.text.inputs.lookup("count") ?? "?") == "2"
+    assert (d.text.inputs.lookup("mode") ?? "?") == ""
+    assert (d.text.models.lookup("coder") ?? 0) == FAILOVER
+    assert (d.text.limits.lookup("shell") ?? "?") == "4"
+    assert (d.text.limits.lookup("agent.x") ?? "?") == ""
+    assert (d.text.kinds.lookup("agent") ?? "?") == "30"
+    assert d.fields() == ["task", "count", "mode", "models.coder", "models.reviewer", "limits.shell", "limits.agent.x", "kinds.agent"]
+    for f in d.fields() {
+        assert !d.edited(f)
+    }
+}
+
+test "a complete draft makes the reply that starts the run as shown" {
+    let d = new(event())
+    d.set("mode", "slow")
+    let (ch, errs) = d.choice()
+    assert errs.is_empty()
+    let reply = std.json.encode(looprail.protocol.events.ConfirmReply { confirm: .Some(ch) })
+    let want = r#"{"confirm":{"start":true,"inputs":{"count":2,"mode":"slow","task":"fix"},"models":{"coder":null},"limits":{"shell":4},"kinds":{"agent":30}}}"#
+    assert same_json_text(reply, want)
+    // The inputs are in the order the event shows them, as std.json writes a Map.
+    std.test.expect(reply, r#"{"confirm":{"start":true,"inputs":{"task":"fix","count":2,"mode":"slow"},"models":{"coder":null},"limits":{"shell":4},"kinds":{"agent":30}}}"#)
+}
+
+test "edits are marked counted and reset" {
+    let d = new(event())
+    d.set("count", "5")
+    d.set("limits.shell", "2")
+    d.set_model("coder", 1)
+    for f in ["count", "limits.shell", "models.coder"] {
+        assert d.edited(f)
+    }
+    assert d.edited_in(.Inputs) == 1
+    assert d.edited_in(.Models) == 1
+    assert d.edited_in(.Limits) == 1
+    let (ch, _) = d.choice()
+    assert std.json.encode(ch.inputs.lookup("count") ?? .Null) == "5"
+    assert (ch.models.lookup("coder") ?? .None) == .Some(1)
+    assert (ch.limits.lookup("shell") ?? 0) == 2
+    d.reset("count")
+    d.reset_section(.Models)
+    assert !d.edited("count")
+    assert !d.edited("models.coder")
+    assert d.edited("limits.shell")
+    d.reset_section(.Limits)
+    assert d.edited_in(.Limits) == 0
+}
+
+test "what is wrong is named by field and blocks the reply" {
+    let d = new(event())
+    d.set("task", "x")
+    d.set("count", "many")
+    d.set("limits.shell", "0")
+    d.set("limits.agent.x", "  ")
+    d.set("kinds.agent", "-3")
+    d.set_model("coder", 9)
+    let errs = d.check()
+    let got = Map.new<str, str>()
+    for e in errs {
+        got.insert(e.field.clone(), e.msg.clone())
+    }
+    for field in ["count", "mode", "limits.shell", "kinds.agent", "models.coder"] {
+        assert (got.lookup(field) ?? "") != ""
+    }
+    assert (got.lookup("limits.agent.x") ?? "") == ""
+    assert (got.lookup("task") ?? "") == ""
+    assert (got.lookup("mode") ?? "") == "is required"
+    assert d.first() == "count"
+    d.set("count", "3")
+    assert (d.errors.lookup("count") ?? "") == ""
+}
+
+test "the run's errors replace those before" {
+    let d = new(event())
+    d.apply([
+        looprail.protocol.events.Error { field: "task", message: "too short" },
+        looprail.protocol.events.Error { field: "task", message: "and odd" },
+        looprail.protocol.events.Error { field: "", message: "general" },
+    ])
+    assert (d.errors.lookup("task") ?? "") == "too short and odd"
+    assert d.errors.len() == 1
+    d.apply([looprail.protocol.events.Error { field: "limits.shell", message: "no" }])
+    assert !d.errors.contains("task")
+    assert d.first() == "limits.shell"
+}
+
+test "the summary lines say models by name and limits by scope" {
+    let d = new(event())
+    d.set_model("coder", 1)
+    let all: Vec<str> = []
+    for s in [Section.Inputs, Section.Models, Section.Limits] {
+        for l in d.lines(s) {
+            all.push("${l.label}=${l.value}|${l.note}")
+        }
+    }
+    let text = std.text.join(all, "\n")
+    for want in ["coder=Pin codex gpt-5|", "reviewer=claude sonnet|one model", "count=2|default", "mode=—|required", "shell=4|this run, from the looprail", "agent.x=no cap|this run, not capped", "agent (all runs)=30|your home, built in"] {
+        assert text.contains(want)
+    }
+    assert !text.contains("coder=Pin 1")
+    assert d.model_name(d.ev.agents[0]) == "codex gpt-5"
+}
+
+priv fn schema_event() -> looprail.protocol.events.Confirm {
+    decoded(r#"{"event":"confirm","file":"wf.toml","inputs":[{"name":"tags","schema":{"type":"array","items":{"type":"string"}},"value":["a","b"],"source":"given"},{"name":"opts","schema":{"type":"object"},"value":{"deep":true},"source":"given"},{"name":"flag","schema":{"type":"boolean"},"value":false,"source":"given"}]}"#)
+}
+
+test "an array and an object are shown and entered as JSON" {
+    let d = new(schema_event())
+    assert (d.text.inputs.lookup("tags") ?? "") == r#"["a","b"]"#
+    assert (d.text.inputs.lookup("opts") ?? "") == r#"{"deep":true}"#
+    assert (d.text.inputs.lookup("flag") ?? "") == "false"
+    d.set("tags", r#"["x","y","z"]"#)
+    let (ch, errs) = d.choice()
+    assert errs.is_empty()
+    assert std.json.encode(ch.inputs.lookup("tags") ?? .Null) == r#"["x","y","z"]"#
+    d.set("tags", r#"["x", 2]"#)
+    d.set("flag", "1")
+    let _ = d.check()
+    assert (d.errors.lookup("tags") ?? "") == "[1]: 2 is not a string"
+    assert (d.errors.lookup("flag") ?? "") == "1 is not true or false"
+}
+
+/// A case of testdata/limits.json, which the page's live-confirm.test.js
+/// runs through limitProblem too.
+@derive(std.Json)
+priv struct LimitCase {
+    text: str = ""
+    capped: bool = false
+    error: str = ""
+}
+
+test "a limit's text is checked by the shared cases" {
+    provide { std.sys.Host } {
+        let cases = std.json.decode<Vec<LimitCase>>(std.sys.Fs.read_text("${go_dir()}/testdata/limits.json")?)?
+        assert cases.len() > 0
+        for c in cases {
+            let max: Option<i64> = if c.capped { .Some(4) } else { .None }
+            let ev = looprail.protocol.events.Confirm {
+                limits: [looprail.protocol.events.ConfirmLimit { key: "shell", max }],
+                kinds: [looprail.protocol.events.ConfirmLimit { key: "agent", max }],
+            }
+            let d = new(ev)
+            d.set(limit_field("shell"), c.text)
+            d.set(kind_field("agent"), c.text)
+            let _ = d.check()
+            for f in [limit_field("shell"), kind_field("agent")] {
+                assert (d.errors.lookup(f) ?? "") == c.error
+            }
+        }
+    }
+}
+
+test "a schema number written as a fraction or an exponent is read" {
+    let d = new(decoded(r#"{"event":"confirm","inputs":[{"name":"n","schema":{"type":"number","minimum":3.0,"maximum":1e2},"value":5,"source":"given"}]}"#))
+    assert d.ev.inputs.len() == 1
+    for (text, want) in [("5", ""), ("100", ""), ("2", "2 is below minimum 3"), ("150", "150 is above maximum 100")] {
+        d.set("n", text)
+        let _ = d.check()
+        assert (d.errors.lookup("n") ?? "") == want
+    }
+}
+
+/// A case of ts/common/schema.cases.json, which kit.test.js runs through
+/// the page's kit.schema too: what an input's text is read as, the JSON the
+/// page writes of its value, or the run's error. A case the page leaves
+/// "unchecked" has a pattern only Go reads, so the page lets the text by
+/// where the run refuses it.
+@derive(std.Json)
+priv struct SchemaCase {
+    name: str = ""
+    schema: std.json.Value = .Null
+    text: str = ""
+    json: Option<str> = .None
+    error: str = ""
+    page: str = ""
+}
+
+test "an input's text is read by the shared schema cases" {
+    provide { std.sys.Host } {
+        let cases = std.json.decode<Vec<SchemaCase>>(std.sys.Fs.read_text("${go_dir()}/../ts/common/schema.cases.json")?)?
+        assert cases.len() > 0
+        let refused: u64 = 0
+        for c in cases {
+            // A case holds one of json and error.
+            assert c.json.is_none() != (c.error == "")
+            let line = "{\"event\":\"confirm\",\"inputs\":[{\"name\":\"v\",\"schema\":${std.json.encode(c.schema)},\"source\":\"required\"}]}"
+            let d = new(decoded(line))
+            assert d.ev.inputs.len() == 1
+            d.set("v", c.text)
+            let (ch, errs) = d.choice()
+            // Blood's regex refuses \Q, which Go's RE2 reads, so the schema
+            // cannot check the text and the reply refuses it, naming the
+            // pattern: blood-regex.md lists the pattern.
+            let (_, problems) = looprail.spec.schema.parse(looprail.spec.schema.numbers(.Object(schema_table(d.ev.inputs[0].schema))))
+            if !problems.is_empty() {
+                assert blood_refuses().contains(c.name)
+                let msg = d.errors.lookup("v") ?? ""
+                assert errs.len() == 1
+                assert msg.starts_with("its schema cannot be checked: pattern: \"")
+                assert msg.contains("is not a regular expression looprail reads")
+                assert !ch.inputs.contains("v")
+                refused += 1
+                continue
+            }
+            if c.error != "" {
+                assert (d.errors.lookup("v") ?? "") == c.error
+                continue
+            }
+            assert errs.is_empty()
+            // The page writes a number as typed and the run reads it as a
+            // float, so the two are held to the same value, not the same text.
+            assert same_json_text(std.json.encode(ch.inputs.lookup("v") ?? .Null), c.json ?? "")
+        }
+        assert refused == blood_refuses().len()
+    }
+}
+
+/// The cases whose pattern Blood's regex refuses and Go's reads.
+priv fn blood_refuses() -> Vec<str> {
+    ["a pattern only Go reads: a quoted run"]
+}
+
+test "the text of two drafts is the same in any order" {
+    let a = new(event()).text
+    let b = new(event()).text
+    assert same(a, b)
+    // A field a reset writes back, which the event does not show, is a key
+    // Go's maps.Equal sees.
+    let d = new(event())
+    d.reset("unknown")
+    assert !same(a, d.text)
+    let reordered = Text { inputs: Map.new<str, str>(), models: a.models.clone(), limits: a.limits.clone(), kinds: a.kinds.clone() }
+    for k in ["mode", "count", "task"] {
+        reordered.inputs.insert(k.clone(), a.inputs.lookup(k) ?? "")
+    }
+    assert same(a, reordered)
+    d.set("task", "other")
+    assert !same(a, d.text)
+}
+
+/// The first name line uses of a looprail package this one may not use, or
+/// "": Go's package imports protocol/events and spec/schema alone.
+priv fn confirm_other(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let ok = false
+        for p in ["looprail.front.confirm", "looprail.protocol.events", "looprail.spec.schema"] {
+            if rest.starts_with("$p.") || rest.starts_with("$p ") {
+                ok = true
+            }
+        }
+        if !ok {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    assert confirm_other("looprail.spec.schema.parse(t)") == ""
+    assert confirm_other("looprail.spec.Input") != ""
+    provide { std.sys.Host } {
+        let dir = confirm_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert confirm_other(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+test "an input nested 10000 deep is read into the reply" {
+    let d = new(decoded(r#"{"event":"confirm","inputs":[{"name":"v","schema":{"type":"array"},"source":"required"}]}"#))
+    let text = ""
+    for _ in 0..10000 { text.push("[") }
+    text.push("1")
+    for _ in 0..10000 { text.push("]") }
+    d.set("v", text)
+    let (ch, errs) = d.choice()
+    assert errs.is_empty()
+    assert (ch.inputs.lookup("v") ?? .Null) is .List { .. }
+}
+
+test "a pattern Blood's regex refuses refuses the input, naming the pattern" {
+    let d = new(decoded(r#"{"event":"confirm","inputs":[{"name":"v","schema":{"type":"string","pattern":"^\\Q.\\E$"},"source":"required"},{"name":"w","schema":{"type":"string","pattern":"^\\Q.\\E$"},"default":"kept","source":"default"}]}"#))
+    assert d.ev.inputs.len() == 2
+    d.set("v", ".")
+    let (ch, errs) = d.choice()
+    assert errs.len() == 1
+    assert errs[0].field == "v"
+    assert errs[0].msg.starts_with(r#"its schema cannot be checked: pattern: "^\\Q.\\E$" is not a regular expression looprail reads"#)
+    assert (d.errors.lookup("v") ?? "") == errs[0].msg
+    assert !ch.inputs.contains("v")
+    // An empty field takes its default unchecked, as Go's does.
+    std.test.expect(std.json.encode(ch.inputs.lookup("w") ?? .Null), r#""kept""#)
+    // A schema that loads, and one that does not for another reason, are
+    // read as before.
+    let e = new(decoded(r#"{"event":"confirm","inputs":[{"name":"v","schema":{"type":"string","pattern":"^a+$"},"source":"required"},{"name":"u","schema":{"bogus":1},"source":"required"}]}"#))
+    e.set("v", "aa")
+    e.set("u", "[1]")
+    let (ok, none) = e.choice()
+    assert none.is_empty()
+    std.test.expect(std.json.encode(ok.inputs.lookup("v") ?? .Null), r#""aa""#)
+    std.test.expect(std.json.encode(ok.inputs.lookup("u") ?? .Null), "[1]")
+}
+
+test "a number past a float's range refuses the input" {
+    let d = new(decoded(r#"{"event":"confirm","inputs":[{"name":"n","schema":{"type":"number"},"source":"required"},{"name":"a","schema":{"type":"array"},"source":"required"},{"name":"s","schema":{"type":"string"},"source":"required"}]}"#))
+    d.set("n", "-1e999")
+    d.set("a", "[1, {\"x\": [1e400]}]")
+    d.set("s", "1e999")
+    let (ch, errs) = d.choice()
+    assert errs == [Error { field: "n", msg: TOO_LARGE }, Error { field: "a", msg: TOO_LARGE }]
+    assert !ch.inputs.contains("n")
+    assert !ch.inputs.contains("a")
+    // A string holds the text as typed.
+    std.test.expect(std.json.encode(ch.inputs.lookup("s") ?? .Null), r#""1e999""#)
+    d.set("n", "1.7976931348623157e308")
+    d.set("a", "[1e308]")
+    let (fine, none) = d.choice()
+    assert none.is_empty()
+    assert fine.inputs.contains("n")
+    assert fine.inputs.contains("a")
+}
