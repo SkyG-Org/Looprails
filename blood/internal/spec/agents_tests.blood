@@ -25,7 +25,7 @@ pub struct LoadedAgents {
 /// deep with the part of LoadRuns this batch's helpers make: each looprail
 /// parsed with the names the file passes it, checked with child_agents and
 /// child_decision_models, then the file's unused agents and decision models.
-pub fn load_agents(text: str, files: [(str, str)]) -> LoadedAgents needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+pub fn load_agents(text: str, files: [(str, str)]) -> LoadedAgents needs { std.sys.Env, std.sys.Fs, looprail.scriptworker.Check } fails { std.sys.IoError } {
     let tmp = std.r#test.TempDir.with_prefix("spec-agents")?
     defer std.r#test.TempDir.close_quiet(move tmp)
     std.sys.write_text(tmp.join("b.md")?, "Do it.\n")?
@@ -110,7 +110,7 @@ priv fn agents_child() -> str {
 /// Go's TestNamedAgentRules: each case loads, or breaks the rule it names
 /// and no other.
 test "named agent rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let none: Vec<(str, str)> = []
         let item = agents_box("\"item\"", CLAUDE_ROW)
         let step = "\"step\""
@@ -191,7 +191,7 @@ test "acp providers are the recipes" {
 /// Go's TestRemovedAgentsAndProvidersFailInTheLRPsWords: the words of a
 /// removal are contract, as LRP-0031 gives each.
 test "removed agents and providers fail in the LRP's words" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let agent_gone = " is no longer a field; spec 1.0.0 removed inline agents (LRP-0031); name a named agent, as the migration guide to 1.0.0 says"
         let llm_gone = " is no longer a field; spec 1.0.0 runs ACP harnesses only (LRP-0031), and a harness takes none"
         let override = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.c]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"c.toml\"\nfor_each = \"{{ steps.p.outputs.items }}\"\nneeds = [\"p\"]\n\n[[step.c.override]]\nmatch = { hard = true }\nagent = { model = \"opus\" }\n\n[[step.p]]\nkind = \"shell\"\ndescription = \"Plans.\"\nrun = [\"true\"]\n\n[step.p.outputs]\nitems = { description = \"Items.\", schema = { type = \"array\" } }\n"
@@ -231,7 +231,7 @@ test "removed agents and providers fail in the LRP's words" {
 /// TestNamedAgentRules and TestRemovedAgentsAndProvidersFailInTheLRPsWords,
 /// and the names it records.
 test "the agent of a step names a named agent and nothing else" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let none: Vec<(str, str)> = []
         let got = load_agents("${agents_uses()}${agents_box("\"step\"", CLAUDE_ROW)}", none)?
         let .Some(f) = got.file else { std.test.fail_msg(agents_errors_text(got.errs)); return }

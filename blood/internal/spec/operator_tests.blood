@@ -27,7 +27,7 @@ priv fn op_status(value: str) -> str {
 
 /// Go's TestAFileWithoutAnOperatorHasNone.
 test "a file without an operator has none" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let f = parse(std.bytes.of_str(OP_TOP), Source { dir: "." })?
         assert f.operator.is_none() && !f.operator_enabled()
     }
@@ -35,7 +35,7 @@ test "a file without an operator has none" {
 
 /// Go's TestOperatorDefaults.
 test "an operator takes its defaults" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let f = parse(std.bytes.of_str("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), Source { dir: "." })?
         let .Some(o) = f.operator else { std.test.fail_msg("no operator"); return }
         std.test.assert_msg(f.operator_enabled(), "an [operator] table without enabled is off")
@@ -47,7 +47,7 @@ test "an operator takes its defaults" {
 
 /// Go's TestOperatorStatusEvery.
 test "status_every sets how often the operator posts" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let cases: Vec<(str, i64, bool)> = [("5m", 5 * MINUTES, true), ("1h30m", 90 * MINUTES, true), ("off", 0, false)]
         for c in cases {
             let f = parse(std.bytes.of_str(versioned_text("1.1.2", "$SHELL_S${op_status(c.0)}")), Source { dir: "." })?
@@ -61,7 +61,7 @@ test "status_every sets how often the operator posts" {
 /// Go's TestStatusEveryNeedsSpec112. The check of a field's spec is batch
 /// B8's.
 test "status_every needs spec 1.1.2" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let without = parse_at(versioned_text("1.1.1", "$SHELL_S$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n"), ".", false)
         std.test.assert_msg(without.is_ok(), "1.1.1 without status_every: ${errors_text(without)}")
         if batch_ported("B8") {
@@ -79,7 +79,7 @@ test "status_every needs spec 1.1.2" {
 
 /// Go's TestOperatorFields.
 test "the operator's fields load, its brief with them" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-operator")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path().clone()
@@ -98,7 +98,7 @@ test "the operator's fields load, its brief with them" {
 
 /// Go's TestOperatorRules. The rules of an agent are batch B5's.
 test "operator rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let agent = "agent = { name = \"watcher\" }\n"
         let cases: Vec<(str, str, str, str, str)> = [
             ("no agent", "stuck_after = \"30m\"\n", "operator.agent", "operator-agent-required", "B3"),
@@ -140,7 +140,7 @@ test "operator rules" {
 /// Go's TestANamedAgentTheOperatorNamesIsUsed. That an agent nothing names
 /// fails is batch B5's check.
 test "a named agent the operator names is used" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let used = parse_at("$OP_TOP$WATCHER\n[operator]\nagent = { name = \"watcher\" }\n", ".", false)
         std.test.assert_msg(used.is_ok(), errors_text(used))
         if batch_ported("B5") {
@@ -153,7 +153,7 @@ test "a named agent the operator names is used" {
 /// A brief that is no regular file, a folder or a FIFO, breaks brief-read at
 /// once, where Go's os.ReadFile waits on a FIFO for a writer.
 test "a brief that is no regular file breaks brief-read" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-brief")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path().clone()

@@ -13,7 +13,7 @@ priv const SECONDS: i64 = 1_000_000_000
 
 /// Go's TestAStepWithoutAttemptFieldsRunsOnceWithNoLimit.
 test "a step without attempt fields runs once with no limit" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let f = parse(std.bytes.of_str("$ATTEMPTS_TOP$SHELL_S"), Source { dir: "." })?
         let s = step_named(f, "s")
         assert s.time_limit() == 0 && s.attempts() == 1 && s.retry_pause() == 0
@@ -22,7 +22,7 @@ test "a step without attempt fields runs once with no limit" {
 
 /// Go's TestAttemptFieldsReadTheSameFromTOMLAndJSON.
 test "attempt fields read the same from TOML and JSON" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "$ATTEMPTS_TOP${SHELL_S}timeout = \"1m30s\"\nretries = 4\nretry_delay = \"250ms\"\n\n[[step.call]]\nkind = \"api\"\ndescription = \"Calls.\"\nurl = \"https://example.com\"\ntimeout = \"20s\"\nretries = 100\n"
         let from_toml = parse(std.bytes.of_str(text), Source { dir: "." })?
         let from_json = parse(std.bytes.of_str(json_form(text)?), Source { dir: ".", json: true })?
@@ -37,7 +37,7 @@ test "attempt fields read the same from TOML and JSON" {
 
 /// Go's TestAttemptFieldsOnlyLoadOnTheirKinds.
 test "attempt fields only load on their kinds" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let human = "\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"Ok?\"\n"
         let cases: Vec<(str, str, str)> = [
             ("timeout on a human step", "${human}timeout = \"1m\"\n", "step.h.timeout: a human step has no timeout"),

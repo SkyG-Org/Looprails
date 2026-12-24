@@ -23,7 +23,7 @@ priv fn ms_server(body: str) -> str {
 /// Go's TestMCPServerRules: each case loads, or breaks the rule it names and
 /// no other, at the field with a message that holds the text given.
 test "mcp server rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let none: Vec<(str, str)> = []
         let head = "$MS_TOP$MS_STEP"
         let other = MS_STEP.replace("\"tracker\"", "\"other\"")
@@ -97,7 +97,7 @@ test "mcp server rules" {
 /// server it names, whose variables it takes, and a server with auth that a
 /// step names is one auth_servers lists.
 test "a step that names a server takes its variables" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "$MS_TOP${MS_STEP}arguments = { q = \"{{ env.Q }}\" }\n${ms_server("url = \"{{ env.U }}\"\nheaders = { X = \"{{ env.H }}\" }\nauth = { type = \"oauth\", client = { id = \"{{ env.ID }}\", secret = \"{{ env.S }}\" } }")}"
         let f = parse(std.bytes.of_str(text), Source {})?
         let .Some(i) = f.step_index("find") else { std.test.fail_msg("no step find"); return }
@@ -117,7 +117,7 @@ test "a step that names a server takes its variables" {
 /// calls, step_server, on its own: the rules of TestMCPServerRules'
 /// mcp-step-server cases, before batch B4's checks call it.
 test "an mcp step names a server of the file and sends it nothing of its own" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "$MS_TOP$MS_STEP$MS_AUTH\n[[step.other]]\nkind = \"mcp\"\ndescription = \"O.\"\nserver = \"tracker\"\ntool = \"t\"\n"
         let f = parse(std.bytes.of_str(text), Source {})?
         let .Some(i) = f.step_index("find") else { std.test.fail_msg("no step find"); return }

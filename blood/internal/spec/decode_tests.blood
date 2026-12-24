@@ -9,7 +9,7 @@ namespace looprail.spec
 /// Whether the batch of the spec's port has landed, so a test runs the
 /// assertions that need what it fills. A batch adds itself here.
 fn batch_ported(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3", "B5"].to_vec().contains(batch)
+    ["B1", "B2a", "B2b", "B3", "B5", "B7"].to_vec().contains(batch)
 }
 
 /// changeTOML of Go's looprail_test.go, as it is written there.
@@ -242,7 +242,7 @@ priv const SHELL_STEP: str = "\n[[step.s]]\nkind = \"shell\"\ndescription = \"Ru
 
 /// The errors parsing text from a source with no path gives, none when it
 /// loads.
-priv fn parse_errors(text: str, json: bool) -> Vec<FieldError> needs { std.sys.Fs } {
+priv fn parse_errors(text: str, json: bool) -> Vec<FieldError> needs { std.sys.Fs, looprail.scriptworker.Check } {
     let r = try parse(std.bytes.of_str(text), Source { dir: ".", json })
     match r {
         .Ok(_) => [],
@@ -251,7 +251,7 @@ priv fn parse_errors(text: str, json: bool) -> Vec<FieldError> needs { std.sys.F
 }
 
 /// The text of the errors parsing text gives, as Go's err.Error() writes it.
-priv fn error_text(text: str, json: bool) -> str needs { std.sys.Fs } {
+priv fn error_text(text: str, json: bool) -> str needs { std.sys.Fs, looprail.scriptworker.Check } {
     Errors { items: parse_errors(text, json) }.text()
 }
 
@@ -330,7 +330,7 @@ priv fn decl_maps_alike(a: Option<Map<str, Declaration>>, b: Option<Map<str, Dec
 /// Go's TestDecoderErrorsNameNoGoTypes: the decoder's errors say what was
 /// found and what the field takes, and name no Go type.
 test "decoder errors name no Go types" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let shell = r#"[[step.a]]
 kind = "shell"
 description = "Runs a."
@@ -357,7 +357,7 @@ run = ["true"]
 /// Go's TestMetadataLoads: a file's name, description and spec version, in
 /// TOML and in JSON.
 test "metadata loads" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let toml_text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"hello\"\ndescription = \"Says hello.\"\n${META_STEP}"
         let json_text = r#"{"metadata": {"spec_version": "1.0.0", "name": "hello", "description": "Says hello."}, "step": {"a": {"kind": "shell", "description": "Runs a.", "run": ["true"]}}}"#
         for c in [(toml_text, false), (json_text, true)] {
@@ -371,7 +371,7 @@ test "metadata loads" {
 /// of a spec this looprail cannot read reports that alone, over a wrong
 /// value elsewhere.
 test "metadata rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let newer = next_minor()
         let patch = next_patch()
         let wrong_run = META_STEP.replace(r#"run = ["true"]"#, r#"run = "true""#)
@@ -427,7 +427,7 @@ priv fn has_error(errs: [FieldError], field: str, rule: str) -> bool {
 
 /// Go's TestMetadataRulesJSON: the rules of [metadata] hold for a JSON file.
 test "metadata rules in JSON" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let step = r#""step": {"a": {"kind": "shell", "description": "Runs a.", "run": ["true"]}}"#
         let newer = next_minor()
         let cases: Vec<(str, str, str, str)> = [
@@ -460,7 +460,7 @@ test "config and metadata keys are those of their tables" {
 /// Go's TestJSONMatchesTOML: a looprail in JSON loads as it does in TOML,
 /// and a JSON file's type errors, unknown fields and nulls name their field.
 test "JSON matches TOML" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let from_toml = parse(std.bytes.of_str(CHANGE_TOML), Source { dir: "." })?
         let data = to_json(CHANGE_TOML, true)?
         let from_json = parse(std.bytes.of_str(data), Source { dir: ".", json: true })?
@@ -490,7 +490,7 @@ test "JSON matches TOML" {
 /// Go's TestJSONStepAsTOMLDecodesIt: a JSON step may be a list holding one
 /// object, as a TOML file's tree has it, and nothing else but an object.
 test "a JSON step as TOML decodes it" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let data = to_json(CHANGE_TOML, false)?
         let f = parse(std.bytes.of_str(data), Source { dir: ".", json: true })?
         assert f.step_index("code").is_some()
@@ -506,7 +506,7 @@ test "a JSON step as TOML decodes it" {
 /// message shows the value as the vendored toml's JSON writer writes it, so
 /// 1e300 where Go writes 1e+300.
 test "whole floats" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let shell = r#""kind":"shell","description":"Runs a.","run":["true"]"#
         let head = r#"{"metadata":{"spec_version":"1.0.0","name":"x"},"inputs":{"static":{"s":{"description":"A string.","schema":{"type":"string","minLength":1.0,"maxLength":3.0}}}},"step":{"a":{"#
         let f = parse(std.bytes.of_str("$head$shell,\"on_fail\":\"a\",\"max_loops\":2.0}},\"limits\":{\"shell\":{\"max_parallel\":4.0}}}"), Source { json: true })?
@@ -549,7 +549,7 @@ test "whole floats" {
 /// Go's TestALoadDoesNotSeeAnEarlierLoadsChanges: each load builds a File of
 /// its own, which a change to an earlier load's does not reach.
 test "a load does not see an earlier load's changes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = std.bytes.of_str("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${SHELL_STEP}")
         let first = parse(text, Source { path: "x.toml" })?
         first.steps[0].description = "changed"
@@ -566,7 +566,7 @@ test "a load does not see an earlier load's changes" {
 /// could count reads with. Loading the looprails a file runs through the same
 /// Files is batch B8's Files.load_runs, whose test holds the second half.
 test "files read a file once" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-files")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let path = tmp.join("shared.toml")?
@@ -643,7 +643,7 @@ test "key places are the same on every walk" {
 /// any type and has no unknown keys, as Go's toml.Unmarshaler: its own check
 /// says what is wrong with it.
 test "a value that decodes itself has no unknown keys" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let head = "[metadata]\nspec_version = \"$VERSION\"\nname = \"x\"\n"
         let mcp = "\n[[step.m]]\nkind = \"mcp\"\ndescription = \"Calls.\"\nserver = \"s\"\ntool = \"t\"\n"
         let wait = "\n[[step.w]]\nkind = \"wait\"\ndescription = \"Waits.\"\n"
@@ -669,7 +669,7 @@ test "a value that decodes itself has no unknown keys" {
 /// once, in document order, with the field as far as the rule names it: the
 /// answers Go's loader gives for these files.
 test "the keys no field takes break the rule of their place" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let cases: Vec<(str, Vec<str>)> = [
             ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"human\"\ndescription = \"D.\"\nask = \"?\"\ninput = { kind = \"form\", bogus = 1, attachments = [{ path = \"p\", lable = \"l\" }] }\n", ["human-input step.a.input.bogus: \"bogus\" is not a field of input; use kind, options, schema, default or attachments", "human-attachments step.a.input.attachments.lable: \"lable\" is not a field of an attachment; use path or label"]),
             ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"human\"\ndescription = \"D.\"\nask = \"?\"\n[step.a.input]\nkind = \"form\"\n[[step.a.input.attachments]]\npath = \"p\"\nx = 1\n", ["human-attachments step.a.input.attachments.x: \"x\" is not a field of an attachment; use path or label"]),

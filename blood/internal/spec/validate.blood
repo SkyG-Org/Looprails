@@ -44,7 +44,7 @@ pub fn Validator.add0(mut v: Validator, field: str, r: RuleDef) {
 /// found; a file whose graph does not hold stops after the graph. Each area's
 /// checks are hooks of its own file, which its batch fills. It reads the
 /// briefs and the script files the steps name.
-pub fn validate(mut f: File, options: Options) -> Vec<FieldError> needs { std.sys.Fs } {
+pub fn validate(mut f: File, options: Options) -> Vec<FieldError> needs { std.sys.Fs, looprail.scriptworker.Check } {
     let v = Validator { options: options.clone() }
     v.since(f)
     if trim_space(f.name) == "" {

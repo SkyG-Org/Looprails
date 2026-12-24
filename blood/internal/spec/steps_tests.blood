@@ -32,7 +32,7 @@ fn write_test_dir(dir: str, files: [(str, str)]) needs { std.sys.Fs } fails { st
 
 /// What parsing text as test.toml in dir gives, as Go's parse(t, text) does
 /// in a folder of test_briefs.
-fn parse_at(text: str, dir: str, json: bool) -> Result<File, Errors> needs { std.sys.Fs } {
+fn parse_at(text: str, dir: str, json: bool) -> Result<File, Errors> needs { std.sys.Fs, looprail.scriptworker.Check } {
     try parse(std.bytes.of_str(text), Source { path: "test.toml", dir: dir.clone(), json })
 }
 
@@ -144,7 +144,7 @@ fn step_text(name: str, body: str, own: bool) -> str {
 /// Go's TestEmptyListsJSON: an empty run or accept_exit of a JSON file
 /// breaks its rule.
 test "empty lists in JSON break their rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let cases: Vec<(str, str, str)> = [
             ("shell with empty run", r#"{"kind":"shell","description":"Runs a.","run":[]}"#, "step.a.run: is empty"),
             ("gate with empty run", r#"{"kind":"shell-gate","description":"Runs a.","run":[],"accept_exit":[0]}"#, "step.a.run: is empty"),
@@ -173,7 +173,7 @@ priv fn ahead_gate(loops: str) -> str {
 /// to a step downstream of it needs max_loops, in TOML and JSON, and is
 /// marked ahead; an on_fail upstream is not.
 test "an ahead gate needs max_loops" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-ahead")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path().clone()
@@ -196,7 +196,7 @@ test "an ahead gate needs max_loops" {
 /// The graph reports a cycle at the step it meets twice, with the path that
 /// leads back to it, in Go's words, and stops the checks after it.
 test "a cycle of needs is reported with its path" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${step_text("a", "needs = [\"c\"]\nrun = [\"true\"]", false)}${step_text("b", "needs = [\"a\"]\nrun = [\"true\"]", false)}${step_text("c", "needs = [\"b\"]\nrun = [\"true\"]", false)}"
         let errs = errors_of(parse_at(text, "", false))
         assert errs.len() == 1
@@ -209,7 +209,7 @@ test "a cycle of needs is reported with its path" {
 /// order: what its kind has, its fields, its attempts, its env, then its
 /// outputs. The text is the one Go's loader gives for the same file.
 test "a step's errors come in Go's order" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \" \"\nrun = [\"true\"]\nenv = { PATH = \"x\", \"1A\" = \"y\" }\nfailover = \"nope\"\nmax_loops = 0\nmax_retries = -1\nidle_limit = \"bad\"\ntimeout = \"bad\"\nretries = 101\nretry_delay = \"bad\"\n\n[step.s.outputs]\no = { description = \"\", default = 1, schema = { type = \"string\" } }\n"
         let want = std.text.join([
             "step.s.description: is required",
@@ -236,7 +236,7 @@ test "a step's errors come in Go's order" {
 /// file is decoded, stops the file before them. The texts are the ones Go's
 /// loader gives for the same files.
 test "the checks of a file come in Go's order" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n\n[inputs.static]\na = { description = \"A.\", schema = { type = \"string\" }, default = \"x\" }\n\n[inputs.derived]\na = \"{{ inputs.b }}\"\n\n[operator]\nstuck_after = \"0s\"\nstatus_every = \"soon\"\n\n[operator.budget]\nmax_turn_seconds = 0\nmax_tokens_per_investigation = -1\n\n[config.tmpdirs.PWD]\non_full = \"stop\"\n\n[config.tmpdirs.\"1A\"]\nmax_size = \"15\"\non_full = \"evict\"\n\n[[step.s]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\nneeds = [\"s\", \"ghost\", \"t\", \"t\"]\n\n[[step.t]]\nkind = \"shell-gate\"\ndescription = \"T.\"\nrun = []\naccept_exit = []\n"
         let want = std.text.join([
             "inputs.derived.a: a static input and a derived input share the name \"a\"",
@@ -271,7 +271,7 @@ test "the checks of a file come in Go's order" {
 /// cycle through all of them is reported with its whole path: the graph is
 /// walked with a stack of its own, not Blood's.
 test "a deep graph of needs is walked without recursion" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let n: u64 = 5000
         let chain = "[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n"
         let cycle = chain.clone()

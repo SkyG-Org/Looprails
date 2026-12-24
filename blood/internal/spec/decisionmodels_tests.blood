@@ -62,7 +62,7 @@ priv fn many_criteria(n: u64) -> str {
 /// Go's TestDecisionModelRules: each case loads, or breaks the rule it names
 /// and no other, at the field with a message that holds the text given.
 test "decision model rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let choice = "type = \"choice\"\ncriteria = { bug = \"A bug.\" }"
         let old = DM_TOP.replace("1.1.0", "1.0.0")
         let none: Vec<(str, str)> = []
@@ -156,7 +156,7 @@ test "decision model rules" {
 /// them. Its own error comes nested in the looprail-invalid of the step that
 /// runs it.
 test "decision model shares name with inherited agent" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let parent_agent = "$DM_TOP$DM_RUN\n[agents.triage]\nlifetime = \"step\"\n\n[[agents.triage.llm]]\nprovider = \"claude\"\n"
         let child_agent = "[metadata]\nspec_version = \"1.0.0\"\nname = \"c\"\n$DM_AGENT"
         let cases: Vec<(str, str, str)> = [
@@ -183,7 +183,7 @@ test "decision model shares name with inherited agent" {
 /// Go's TestDecisionModelLookup: a decision model is found by its name, in
 /// the file and in a looprail it runs, which has none of its own.
 test "decision model lookup" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let got = load_agents("$DM_TOP${dm_file()}$DM_RUN", [("c.toml", dm_child())])?
         let .Some(f) = got.file else { std.test.fail_msg(agents_errors_text(got.errs)); return }
         let .Some(m) = f.decision_model("triage") else { std.test.fail_msg("no decision model triage"); return }
@@ -210,7 +210,7 @@ test "decision model lookup" {
 /// Go's TestDecisionLLMBackend: each row's requests go to its preset, or its
 /// provider of the file, with the row's endpoint in place of the URL.
 test "decision llm backend" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "$DM_TOP${dm_uses()}$DM_YES_NO$DM_LOCAL_ROW$DM_LOCAL${DM_ROW}endpoint = \"https://example.com/v1/systemone\"\n\n[[decision-models.triage.llm]]\nprovider = \"google\"\nmodel = \"gemini-decision-1\"\n"
         let none: Vec<(str, str)> = []
         let got = load_agents(text, none)?
@@ -233,7 +233,7 @@ test "decision llm backend" {
 /// Go's TestQuestionOutputs: what each kind of question sets, and the
 /// schema of each.
 test "question outputs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let text = "$DM_TOP${dm_uses()}$DM_ROW${dm_question("ok", "type = \"yes-no\"")}${dm_question("kind", "type = \"choice\"\ncriteria = { bug = \"A bug.\", docs = \"Docs.\" }")}${dm_question("pick", "type = \"choice\"\nprobabilities = true\ncriteria = { a = \"An a.\" }")}${dm_question("risk", "type = \"score\"\nlevels = [\"low\", \"mid\", \"high\"]")}${dm_question("size", "type = \"score\"\nprobabilities = true\nlevels = [\"s\", \"l\"]")}"
         let none: Vec<(str, str)> = []
         let got = load_agents(text, none)?
@@ -285,7 +285,7 @@ test "question outputs" {
 /// TestDecisionModelRules' cases 2 and 12, through B3's check of each step
 /// when the file fails to load, and on their own when it loads.
 test "a decision-model step names a decision model whose providers take its questions" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         // A step that keeps triage used when d names another.
         let user = "\n[[step.u]]\nkind = \"decision-model\"\ndescription = \"U.\"\nstate = \"s\"\ndecision-model = { name = \"triage\" }\n\n[step.u.questions.ok]\ntype = \"yes-no\"\n"
         // text, the errors the two hooks give as Go's Errors.Error() writes them.

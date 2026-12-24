@@ -7,12 +7,14 @@ priv fn source_dir() -> str needs { std.sys.Fs } {
 }
 
 /// The looprail packages Go's internal/spec imports, and this package itself.
+/// looprail.scriptworker stands for Go's internal/jq and internal/scripting,
+/// which stay on Go behind it.
 priv fn allowed(rest: str) -> bool {
     for p in [
         "looprail.spec ", "looprail.spec.rules.", "looprail.spec.schema.", "looprail.spec.tmpl.",
         "looprail.agent.harness.", "looprail.askhuman.", "looprail.memo.", "looprail.systemone.",
         "looprail.lrp.", "looprail.bgtask.", "looprail.jq.", "looprail.scripting.",
-        "looprail.spec.tomldoc.",
+        "looprail.spec.tomldoc.", "looprail.scriptworker.",
     ] {
         if rest.starts_with(p) {
             return true
@@ -101,7 +103,7 @@ test "trim space trims as Go's TrimSpace" {
     for c in cases {
         std.test.assert_eq("trim_space", trim_space(c.0), c.1)
     }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let f = File { name: "\u{a0}", steps: [shell_step("a")] }
         let errs = validate(mut f, Options.standard())
         assert errs.len() == 1 && errs[0].rule == "name-required"
@@ -205,7 +207,7 @@ priv fn shell_step(name: str) -> Step {
 /// The pipeline runs in Go's order: an empty file breaks name-required and
 /// then no-steps.
 test "validate checks the name and the steps first" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let f = File {}
         let errs = validate(mut f, Options.standard())
         assert errs == [

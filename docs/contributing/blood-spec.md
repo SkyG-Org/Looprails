@@ -20,7 +20,7 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 
 - Each stub holds its area's types, ported whole from Go, and its hooks: one function per Go validator method that another area or the pipeline calls, with an empty body.
 - A helper or table one area's Go file holds and another's reads, such as `bad_name`, `env_name`, `value_type`, `parse_duration` or `kind_denies`, is in its owner's file too: ported when it is a few lines, a stub otherwise. `Files.load_runs` goes with `File.load_runs_in` in `runs.blood`, so B2b calls nothing of B8's.
-- A hook that reads a file, as `read_brief`, `refs`, `operator`, `script`, `step` and `validate` do, says `needs { std.sys.Fs }`. Its stub calls `std.sys.Fs.exists` until it is filled, since `blood lint` refuses a `needs` that nothing reaches. B7's checks of a builtin runtime, through a Go worker, may need `std.sys.Process` on the same chain.
+- A hook that reads a file, as `read_brief`, `refs`, `operator`, `script`, `step` and `validate` do, says `needs { std.sys.Fs }`. Its stub calls `std.sys.Fs.exists` until it is filled, since `blood lint` refuses a `needs` that nothing reaches. B7's checks of a builtin runtime need `looprail.scriptworker.Check` on the same chain.
 - `validate` in `validate.blood` calls the hooks in Go's fixed order. A hook's signature is a contract between batches: a batch that changes one updates every call.
 - Blood's `str.trim` trims ASCII white space alone. A check of a blank field trims with `trim_space`, which trims what Go's `strings.TrimSpace` does.
 - A hook that fails, such as `Validator.resolve`, fails on an empty reference until its batch fills it, since `blood lint` refuses a `fails` that is never raised.
@@ -42,7 +42,7 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 | A template is `nil` for an empty text, and a consumer tests `URLT != nil` | A template of no segments. Test the text it was parsed from, such as `step.url` |
 | `parseWith` reads the package variables | `validate` takes `Options`, and `parse_with` hands it the ones a test swaps |
 
-`to_schema` turns a `toml.Value` into `spec/schema`'s `Value`, a date into its text, and `to_tmpl` turns that into `spec/tmpl`'s. Each walks with stacks of its own. Every Go type switch that meets a list of tables, `[]map[string]any`, treats it as a `[]any`, so `toml.Value`, which has one kind of list, loses nothing they tell apart.
+`to_schema` turns a `toml.Value` into `spec/schema`'s `Value`, a date into its text, and `to_tmpl` turns that into `spec/tmpl`'s. Each walks with stacks of its own. Every Go type switch that meets a list of tables, `[]map[string]any`, treats it as a `[]any`, so `toml.Value`, which has one kind of list, loses nothing they tell apart. Go's `runtimeCommand` alone does not, as "Scripts" below says.
 
 ## Where Blood differs from Go
 
@@ -104,6 +104,19 @@ Batch B3's files differ from Go's as follows. Only the bounded read of a brief c
 
 B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `brief-read` and `briefs` wait for B4's `refs`, which reads each step's brief, and `description-required` for B4's `state`. `steps.*.out` waits for B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. The paths of templates wait for B4. A batch that fills one deletes its line from B3's block.
 
+### Scripts
+
+A builtin runtime's check, Go's `checkStarlark` and `checkJQ`, is the service `looprail.scriptworker.Check`, as [The script worker](blood-scriptworker.md) defines it. Every load needs it, from `Validator.step` through `validate`, `parse_in`, `parse`, `parse_with`, `load`, `Files.load` and `Files.load_with`. A root provides `looprail.scriptworker.ViaWorker`, and the spec starts no process. Batch B7's files differ from Go's as follows:
+
+- A `[[runtimes.<name>.command]]` array of tables, or a JSON command that is a list of objects, says `entry 0 is not a string`. BurntSushi decodes those as `[]map[string]any`, which Go's `runtimeCommand` calls no list. An inline list of tables says the same on both sides. An author sees this, so the owner decides it.
+- A script file's text is read as UTF-8, each byte that is none becoming U+FFFD. Go keeps the bytes.
+- A script file is read only when it is a regular file of at most 64 MiB, as a brief is. A FIFO or a larger file breaks `script-source`, where Go waits on a FIFO for a writer and reads any size. An author sees this, so the owner decides it.
+- `script-source` says why a file cannot be read as `std.sys` does, as `file-read` does. Like Go, it says `read` for a folder and `open` otherwise.
+- `runtimes-unused` gathers the runtimes the steps name once, where Go scans the steps for each runtime.
+- `File.scripts_read`, `File.use_scripts` and `File.continued_scripts` recurse once per looprail in a chain of looprails that run each other, as Go's do. Go bounds that chain by nothing but the files, so batch B8's `load_runs` must bound it or walk it with a stack.
+
+Each test that loads a file provides `GoCheck` of `script_tests.blood`, which answers with Go's answers to the texts the tests check, and fails on any other. `ground_tests.blood` provides `DumpCheck`, which answers each case's builtin scripts with the problems of Go's `script-source` errors for it. The test then compares every rule, field, message and order, but not the name a check is given, which `GoCheck` holds. `script-input` waits for B4's `Validator.refs`, which calls `Validator.script_refs`.
+
 ## The differential test
 
 `ground_tests.blood` runs Go's specdump, as "The spec's ground truth" in [Porting a Go package to Blood](blood-porting.md) says, and loads every case with this package. Three lists hold what is not ported yet, each entry on a line of its own in its batch's block:
@@ -123,6 +136,9 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - The test that the package uses only the looprail packages Go's imports finds `looprail.` in a field read too, such as `s.looprail.clone()`: write `"${s.looprail}"`.
 - A tuple literal of a loop's binding passed as an argument, as in `f([("c.toml", c.2)])`, can be refused with `BorrowedWrite`: bind a typed `Vec` first.
 - `unsupported closure: a closure is second-class` at a call of a function means a local of the same name, such as `let load = …`, hides the function: rename the local.
+- A `priv` item is seen by every file of its package, its tests too. Two batches that each add a helper of the same name collide, so name a helper after its area, such as `script_msg`.
+- A package whose `package.blood` declares no `ffi` cannot `provide { std.os.Libc }`, so the spec's tests cannot start the real script worker. They answer `Check` with Go's answers.
+- `LenderKilled` at a `Map.insert` of `x.to_owned()`, where `x` is a view `get_view` gave, means the key moved while the view lived: take the value with `get_cloned`.
 - `unbound_name: std.buf` means `buf<T>`, the type of `std.json.Value`'s keys and items, is a prelude name: write `buf<str>`.
 - `convention_mismatch: takes argument 2 by move` on `m.insert(KEY, v)` counts the map as argument 1: a `const` key, or one a `for` over `keys_view` gives, needs `.clone()`.
 - `x.field ?? fallback` on a local's `Option` field is a view of the local, which `view_escapes` refuses to return: write `x.field.clone() ?? fallback`.

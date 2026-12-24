@@ -35,7 +35,7 @@ test "a size is a number and a unit" {
 
 /// Go's TestTmpdirRules.
 test "tmpdir rules" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let head = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n\n[config.tmpdirs]\n"
         let cases: Vec<(str, str, str, str)> = [
             ("empty entry", "TMPDIR = {}\n", "", ""),
@@ -79,7 +79,7 @@ test "tmpdir defaults" {
 /// Go's TestConfig: [config] sets enable_nix, in TOML and JSON, and breaks
 /// its rules on a value of the wrong type and a key it does not have.
 test "config sets enable_nix and holds its keys" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let file = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
         let cases: Vec<(str, str, bool)> = [
             ("no table", "", false),

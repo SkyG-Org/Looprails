@@ -269,7 +269,7 @@ fn Validator.description(mut v: Validator, field: str, desc: str) {
 /// Checks step i by its kind: what its kind needs and may set, and each of
 /// its fields, with the checks of the other areas in Go's order. It reads a
 /// script step's file, through Validator.script.
-fn Validator.step(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
+fn Validator.step(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs, looprail.scriptworker.Check } {
     let s = f.steps[i].clone()
     v.description(s.field, s.description)
     let .Some(fields) = kind_fields(s.kind) else {

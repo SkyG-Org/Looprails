@@ -151,13 +151,8 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
         ]),
         // B7, scripts.
         ("B7", [
-            "looprail-invalid",
-            "runtimes-name",
-            "runtimes-table",
-            "runtimes-unused",
+            // B4's Validator.refs calls Validator.script_refs.
             "script-input",
-            "script-runtime",
-            "script-source",
         ]),
         // B8, runs and the API after loading.
         ("B8", [
@@ -227,11 +222,6 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
         ]),
         // B7, scripts.
         ("B7", [
-            "scripts",
-            "runtimes.*.command",
-            "steps.*.external_runtime",
-            "steps.*.script_text",
-            "steps.*.script_path",
         ]),
         // B8, runs and the API after loading.
         ("B8", [
@@ -255,11 +245,11 @@ priv fn compared_at_least() -> Vec<(str, u64)> {
         // B4, references and the state.
         ("B4", 0),
         // B5, agents, decision models and MCP servers.
-        ("B5", 470),
+        ("B5", 485),
         // B6, human and wait steps.
         ("B6", 0),
         // B7, scripts.
-        ("B7", 0),
+        ("B7", 485),
         // B8, runs and the API after loading.
         ("B8", 0),
     ]
@@ -353,12 +343,22 @@ priv fn unported_paths() -> Vec<Vec<str>> {
 priv struct Marks {
     case_dir: str = ""
     repo: bool = false
+    /// The real paths of the case's folder and of the repo's root, which a
+    /// resolved path, such as a script file's, starts with.
+    case_real: str = ""
+    repo_real: str = ""
 }
 
 /// s with the case's folder and the repo's root marked, as Go's dump marks
 /// them. A repo case is loaded from .., the repo's root from blood/.
 priv fn Marks.of(m: Marks, s: str) -> str {
     let out = if m.case_dir.is_empty() { s.clone() } else { s.replace(m.case_dir, "<case>") }
+    if !m.case_real.is_empty() {
+        out = out.replace(m.case_real, "<case>")
+    }
+    if !m.repo_real.is_empty() {
+        out = out.replace(m.repo_real, "<repo>")
+    }
     if m.repo {
         if out == ".." {
             return "<repo>"
@@ -630,6 +630,7 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.put("decision_model", dm)
     o.put("description", js(m.of(s.description)))
     o.put("env", jtext_map(s.env, m))
+    o.put("external_runtime", jopt_runtime(f.external_runtime(s), m))
     o.put("failover", js(m.of(s.failover)))
     o.put("field", js(m.of(s.field)))
     o.put("for_each", js(m.of(s.for_each)))
@@ -710,6 +711,8 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.put("script", js(m.of(s.script)))
     o.put("script_file", js(m.of(s.script_file)))
     o.put("script_input", jvalue(s.script_input))
+    o.put("script_path", js(m.of(s.script_path)))
+    o.put("script_text", js(m.of(s.script_text)))
     o.put("server", js(m.of(s.server)))
     o.put("state", js(m.of(s.state)))
     let su = match s.state_update {
@@ -731,6 +734,22 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.put("url", js(m.of(s.url)))
     o.put("when", js(m.of(s.when)))
     o.done()
+}
+
+/// A [runtimes.<name>] as Go's dump writes it.
+priv fn jruntime(r: Runtime, m: Marks) -> str {
+    let x = Obj {}
+    x.put("command", jstrs(r.command, m))
+    x.put("name", js(m.of(r.name)))
+    x.put("raw_command", jvalue(r.raw_command))
+    x.done()
+}
+
+priv fn jopt_runtime(r: Option<Runtime>, m: Marks) -> str {
+    match r {
+        .Some(x) => jruntime(x, m),
+        .None => "null",
+    }
 }
 
 /// The model of a loaded file, in the form and names of Go's dump, but for
@@ -869,13 +888,11 @@ priv fn file_json(f: File, m: Marks) -> str {
     let runtimes = Obj {}
     for k in f.runtimes.keys_view() {
         if f.runtimes.get_view(k) is .Some(r) {
-            let x = Obj {}
-            x.put("name", js(m.of(r.name)))
-            x.put("raw_command", jvalue(r.raw_command.clone()))
-            runtimes.put(m.of(k), x.done())
+            runtimes.put(m.of(k), jruntime(r.to_owned(), m))
         }
     }
     o.put("runtimes", runtimes.done())
+    o.put("scripts", jtext_map(.Some(f.scripts_read()), m))
     o.put("spec_version", js(m.of(f.spec_version)))
     let state: Vec<str> = []
     for s in f.state {
@@ -902,12 +919,24 @@ priv fn errors_json(errs: [FieldError], m: Marks) -> str {
         let o = Obj {}
         o.put("field", js(m.of(e.field)))
         o.put("looprail", js(m.of(e.looprail)))
-        o.put("msg", js(m.of(e.msg)))
+        o.put("msg", js(system_marked(m.of(e.msg))))
         o.put("nested", errors_json(e.nested, m))
         o.put("rule", js(e.rule))
         out.push(o.done())
     }
     jlist(out)
+}
+
+/// s with each text std.sys gives for a missing file, a path through a file,
+/// a folder and a refusal written <the system's error>, as Go's dump writes
+/// its system's texts of them.
+priv fn system_marked(s: str) -> str {
+    let out = s.clone()
+    let kinds: Vec<std.sys.IoKind> = [.NotFound, .NotDir, .IsDir, .Denied]
+    for k in kinds {
+        out = out.replace(k.message(), "<the system's error>")
+    }
+    out
 }
 
 /// The text of the member key of the JSON object v, or "".
@@ -1121,10 +1150,11 @@ priv fn ported_errors(answer: std.json.Value, unported: Set<str>, keep: Vec<str>
 }
 
 /// Loads one case as its input says and writes the answer in the form of
-/// Go's dump. A parse case is written into its own folder under root.
-priv fn answer(input: std.json.Value, root: str, i: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Go's dump. A parse case is written into its own folder under root. A
+/// builtin runtime's check answers as Go answered go, the case's answer in
+/// Go, as dump_check_answers says.
+priv fn answer(input: std.json.Value, root: str, i: u64, go: std.json.Value) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let how = member_text(input, "load")
-    let rel = member_text(input, "path")
     let dir = std.path.join(root, "case-$i")
     std.sys.Fs.make_dir_all(dir)?
     if input.get_view("files") is .Some(files) {
@@ -1136,23 +1166,97 @@ priv fn answer(input: std.json.Value, root: str, i: u64) -> str needs { std.sys.
             }
         }
     }
-    let marks = Marks { case_dir: dir.clone() }
-    let read = if how == "parse" {
-        let path = std.path.join(dir, rel)
-        let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
-        let text = member_text(input, "text")
-        try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: go_dir(path), json })
-    } else if how == "missing" {
-        try load(std.path.join(dir, rel))
+    let marks = if how == "parse" || how == "missing" {
+        Marks { case_dir: dir.clone(), case_real: resolved(dir) }
     } else {
-        marks = Marks { repo: true }
-        let files = Files.new()
-        try files.load("../$rel")
+        Marks { repo: true, repo_real: resolved("..") }
+    }
+    let answers = if how == "parse" { dump_check_answers(input, dir, go) } else { Map.new<str, Vec<str>>() }
+    let read: Result<File, Errors> = .Err(Errors {})
+    provide { looprail.scriptworker.Check = DumpCheck(answers) } {
+        read = load_case(input, dir)
     }
     match read {
         .Ok(f) => "{\"model\":${file_json(f, marks)}}",
         .Err(e) => "{\"errors\":${errors_json(e.items, marks)}}",
     }
+}
+
+/// Loads one case as its input says, from its folder dir.
+priv fn load_case(input: std.json.Value, dir: str) -> Result<File, Errors> needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let how = member_text(input, "load")
+    let rel = member_text(input, "path")
+    if how == "parse" {
+        let path = std.path.join(dir, rel)
+        let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
+        let text = member_text(input, "text")
+        return try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: go_dir(path), json })
+    }
+    if how == "missing" {
+        return try load(std.path.join(dir, rel))
+    }
+    let files = Files.new()
+    try files.load("../$rel")
+}
+
+/// The key of a builtin runtime's check of text in dump_check_answers.
+priv fn dump_check_key(runtime: str, text: str) -> str {
+    "$runtime\n$text"
+}
+
+/// looprail.scriptworker.Check, answered as Go's checkStarlark and checkJQ
+/// answered the case, as dump_check_answers gives them: no problem for a
+/// text Go found none in.
+priv layer DumpCheck(answers: view Map<str, Vec<str>>): looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        answers.get_cloned(dump_check_key(runtime, text)) ?? []
+    }
+}
+
+/// What Go's builtin runtimes found in the scripts of a parse case, by
+/// dump_check_key: the texts of the case's script steps, as decoding and
+/// building the case gives them and from the case's folder dir, each with the
+/// problems of the script-source errors of go, Go's answer, at its script or
+/// file. The problems come from the jq and Starlark that stay on Go, so the
+/// test holds which text Blood checks and what it makes of each problem.
+priv fn dump_check_answers(input: std.json.Value, dir: str, go: std.json.Value) -> Map<str, Vec<str>> needs { std.sys.Fs } {
+    let out: Map<str, Vec<str>> = Map.new()
+    let .Some(errs) = go.get_view("errors") else { return out }
+    let path = std.path.join(dir, member_text(input, "path"))
+    let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
+    let options = Options.standard()
+    let decoded = try decode(std.bytes.of_str(member_text(input, "text")), json, options)
+    let .Ok(d) = decoded else { return out }
+    let f = File { dir: go_dir(path) }
+    let built: Vec<FieldError> = []
+    f.build(d.doc.value, mut built)
+    for s in f.steps {
+        if !s.runs_script() || !builtin_runtime(s.runtime) {
+            continue
+        }
+        let (field, text) = if s.script_file != "" {
+            let at = if s.script_file.starts_with("/") { s.script_file.clone() } else { go_join(f.dir, s.script_file) }
+            let read = try std.sys.Fs.read(at)
+            let text = if read is .Ok(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
+            ("${s.field}.file", text)
+        } else {
+            ("${s.field}.script", s.script.clone())
+        }
+        let prefix = "the ${s.runtime} runtime rejects the script: "
+        let problems: Vec<str> = []
+        for k in 0..errs.len() {
+            let .Some(e) = errs.at_view(k) else { continue }
+            let msg = member_text(e, "msg")
+            if member_text(e, "rule") == RULE_SCRIPT_SOURCE.id && member_text(e, "field") == field && msg.starts_with(prefix) {
+                let tail: view str = msg[prefix.len()..]
+                problems.push(tail.to_owned())
+            }
+        }
+        if !problems.is_empty() {
+            out.insert(dump_check_key(s.runtime, text), problems)
+        }
+    }
+    out
 }
 
 /// What comparing the cases of a dump found.
@@ -1217,7 +1321,7 @@ priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { 
         } else {
             false
         }
-        let text = answer(input.to_owned(), root, t.seen)?
+        let text = answer(input.to_owned(), root, t.seen, goes[0])?
         t.seen += 1
         let read = try std.json.Value.parse(text)
         let .Ok(ours) = read else {

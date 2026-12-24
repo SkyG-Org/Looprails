@@ -45,7 +45,7 @@ pub fn Files.with_options(options: Options) -> Files {
 }
 
 /// Loads the file at path, as load does, reading it through fs.
-pub fn Files.load(mut fs: Files, path: str) -> File needs { std.sys.Fs } fails { Errors } {
+pub fn Files.load(mut fs: Files, path: str) -> File needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
     fs.load_with(path, InheritedNames {})?
 }
 
@@ -64,7 +64,7 @@ pub fn Files.read_file(mut fs: Files, path: str) -> Vec<u8> needs { std.sys.Fs }
 /// Loads the file at path for a looprail that passes it inherited, Go's
 /// Files.loadWith. A file whose name ends in .json, in any case, is JSON, and
 /// any other TOML; its briefs are found from its folder.
-pub fn Files.load_with(mut fs: Files, path: str, inherited: InheritedNames) -> File needs { std.sys.Fs } fails { Errors } {
+pub fn Files.load_with(mut fs: Files, path: str, inherited: InheritedNames) -> File needs { std.sys.Fs, looprail.scriptworker.Check } fails { Errors } {
     let read = try fs.read_file(path)
     let data = match read {
         .Ok(d) => d,

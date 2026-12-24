@@ -1,8 +1,26 @@
 namespace looprail.spec
 
-// Batch B7 fills this file: Go's script.go, script and script-gate steps and
-// [runtimes] (LRP-0047). jq and Starlark stay on Go, behind a worker, which
-// a builtin runtime's check calls.
+// Go's script.go: script and script-gate steps and [runtimes] (LRP-0047).
+//
+// jq and Starlark stay on Go by the owner's decision, behind the worker
+// looprail.scriptworker serves. Go's builtinRuntimes maps each builtin
+// runtime to the function that checks a script's text. Blood stores no
+// closure and its traits are pure, so the check is the service
+// looprail.scriptworker.Check, which the hooks that check a script need: a
+// root provides looprail.scriptworker.ViaWorker, and a test a layer of its
+// own. The spec starts no process itself.
+//
+// - Go keeps the check of a script file it defers for a run that continues
+//   in continuedCheck. Blood keeps the name of the runtime in
+//   Step.continued_check, and File.continued_scripts asks Check with it.
+// - Go's ExternalRuntime is a pointer the check of a step sets.
+//   File.external_runtime finds the same runtime by the step's name.
+// - The text of a script file is read as UTF-8, each byte that is none
+//   becoming U+FFFD, since a str holds UTF-8 alone. Go keeps the bytes.
+// - A script file is read only when it is a regular file of at most 64 MiB,
+//   as a brief is, so a FIFO fails where Go waits for a writer.
+// - unused_runtimes gathers the runtimes the steps name once, where Go scans
+//   the steps for each runtime.
 
 /// The builtin runtime that runs a Starlark script inside looprail: the
 /// script defines def main(input): and returns the step's result.
@@ -12,7 +30,9 @@ pub const RUNTIME_STARLARK: str = "starlark"
 /// takes the step's input and emits one value, the step's result.
 pub const RUNTIME_JQ: str = "jq"
 
-/// The names of the builtin runtimes, sorted, Go's BuiltinRuntimes.
+/// The names of the builtin runtimes, sorted, Go's BuiltinRuntimes. A
+/// builtin runtime is added here, its check in looprail.scriptworker.check
+/// and its runner in package kinds. Their names are reserved.
 pub fn builtin_runtimes() -> Vec<str> {
     [RUNTIME_JQ, RUNTIME_STARLARK]
 }
@@ -23,23 +43,330 @@ pub fn builtin_runtime(name: str) -> bool {
     builtin_runtimes().contains(name)
 }
 
-/// Checks [runtimes]. Batch B7 fills it.
+/// The text of a script rule's message alone, as the rules whose format is
+/// %s take it.
+priv fn script_msg(text: str) -> Vec<looprail.spec.rules.Arg> {
+    [.Text(text.clone())]
+}
+
+/// Checks the [runtimes.<name>] tables of the file, in the order of their
+/// names: each name, and each command, which it keeps as a list of strings
+/// in Runtime.command.
 fn Validator.runtimes(mut v: Validator, mut f: File) {
+    for name in sorted_keys(f.runtimes) {
+        let field = "runtimes.${looprail.spec.tmpl.quote_name(name)}"
+        if bad_name(name) {
+            v.add(field, RULE_RUNTIMES_NAME, script_msg("a runtime's name must not be empty or hold \", { or }"))
+        } else if builtin_runtime(name) {
+            v.add(field, RULE_RUNTIMES_NAME, script_msg("${go_quote(name)} is the name of a builtin runtime"))
+        }
+        let .Some(r) = f.runtimes.get_cloned(name) else { continue }
+        match runtime_command(r.raw_command) {
+            .Err(problem) => v.add("$field.command", RULE_RUNTIMES_TABLE, script_msg(problem)),
+            .Ok(command) => {
+                let kept = r.clone()
+                kept.command = command
+                f.runtimes.insert(name.clone(), kept)
+            }
+        }
+    }
 }
 
-/// Checks step i's script, its file and its runtime. It reads a script file.
-/// Batch B7 fills it.
-fn Validator.script(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
-    // Reaches the file system as the batch's body will, which blood lint
-    // asks of a needs.
-    let _ = std.sys.Fs.exists(f.dir) ?? false
+/// A runtime's command as a list of strings whose first is not blank, or
+/// what is wrong with it, Go's runtimeCommand.
+fn runtime_command(raw: Option<toml.Value>) -> Result<Vec<str>, str> {
+    let .Some(value) = raw else {
+        return .Err("is required; give the command and its arguments, such as [\"python3\", \"-I\"]")
+    }
+    let .Array { items } = value else {
+        return .Err("must be a list of strings, the command and its arguments")
+    }
+    if items.is_empty() {
+        return .Err("is empty; give the command and its arguments")
+    }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let .Str { v } = items[i] else {
+            return .Err("entry $i is not a string")
+        }
+        out.push(v.clone())
+    }
+    if trim_space(out[0]) == "" {
+        return .Err("its first entry, the command, is blank")
+    }
+    .Ok(out)
 }
 
-/// Adds runtimes-unused for each runtime no step names. Batch B7 fills it.
+/// Checks step i, a script or script-gate step: its source, which it reads
+/// when it is a file, and its runtime. A builtin runtime checks the text
+/// through looprail.scriptworker.Check.
+fn Validator.script(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let field = f.steps[i].field.clone()
+    let script = f.steps[i].script.clone()
+    let file = f.steps[i].script_file.clone()
+    if script == "" && file == "" {
+        v.add(field, RULE_SCRIPT_SOURCE, script_msg("needs script, the script's text, or file, the path of a file that holds it"))
+    } else if script != "" && file != "" {
+        v.add("$field.file", RULE_SCRIPT_SOURCE, script_msg("${article(f.steps[i].kind)} step sets script or file, not both"))
+    } else if file != "" {
+        v.read_script(mut f, i)
+    } else if trim_space(script) == "" {
+        v.add("$field.script", RULE_SCRIPT_SOURCE, script_msg("is blank"))
+    } else {
+        f.steps[i].script_text = script
+    }
+    let runtime = f.steps[i].runtime.clone()
+    if runtime == "" {
+        return
+    }
+    if builtin_runtime(runtime) {
+        v.builtin_script(mut f, i)
+        return
+    }
+    if f.runtimes.contains(runtime) {
+        return
+    }
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(runtime), .Text(builtin_runtimes_text())]
+    v.add("$field.runtime", RULE_SCRIPT_RUNTIME, args)
+}
+
+/// The most bytes a script file may hold, 64 MiB, as a brief.
+priv const MAX_SCRIPT_BYTES: u64 = 67_108_864
+
+/// Reads the script file step i names, from the file's folder as Go's
+/// filepath.Join finds it, into its script_text and f.scripts by its
+/// resolved path. Only a regular file of at most MAX_SCRIPT_BYTES is read,
+/// so a FIFO fails where Go's os.ReadFile waits for a writer, as a brief
+/// does. A file loaded to continue a run keeps why it could not be read,
+/// for File.continued_scripts.
+fn Validator.read_script(mut v: Validator, mut f: File, i: u64) needs { std.sys.Fs } {
+    let file = f.steps[i].script_file.clone()
+    let path = if file.starts_with("/") { file } else { go_join(f.dir, file) }
+    f.steps[i].script_path = resolved(path)
+    let read = try std.sys.Fs.read_regular_bounded(path, MAX_SCRIPT_BYTES)
+    match read {
+        .Ok(b) => {
+            let bytes = std.bytes.Bytes.into_vec(move b)
+            let text = std.text.from_utf8_lossy(bytes)
+            f.steps[i].script_text = text.clone()
+            f.scripts.insert(f.steps[i].script_path.clone(), text)
+        }
+        .Err(e) => {
+            // Go's os.ReadFile opens a folder, and fails as it reads it.
+            let op = if e.kind is .IsDir { "read" } else { "open" }
+            let why = io_text(op, path, e)
+            if f.inherited.continuing {
+                // The run's saved text may stand for it: see
+                // File.continued_scripts.
+                f.steps[i].unread_script = why
+            } else {
+                v.add("${f.steps[i].field}.file", RULE_SCRIPT_SOURCE, script_msg(why))
+            }
+        }
+    }
+}
+
+/// Has the builtin runtime of step i check its text, and fails the step with
+/// script-source at its script or file for each problem the runtime finds
+/// (LRP-0047). When the file loads to continue a run, a script file's text
+/// is checked only by File.continued_scripts, once the run's saved text,
+/// which a changed file never replaces, stands for it.
+fn Validator.builtin_script(mut v: Validator, mut f: File, i: u64) needs { looprail.scriptworker.Check } {
+    if f.steps[i].script_file != "" && f.inherited.continuing {
+        f.steps[i].continued_check = f.steps[i].runtime.clone()
+        return
+    }
+    for e in move f.steps[i].builtin_problems(f.steps[i].runtime) {
+        v.errs.push(e)
+    }
+}
+
+/// Has the builtin runtime check the step's text, and gives each problem it
+/// finds as script-source at the step's script or file.
+fn Step.builtin_problems(s: Step, runtime: str) -> Vec<FieldError> needs { looprail.scriptworker.Check } {
+    let out: Vec<FieldError> = []
+    if s.script_text == "" {
+        return out
+    }
+    let (field, name) = if s.script_file != "" { ("${s.field}.file", s.script_file.clone()) } else { ("${s.field}.script", "script") }
+    for problem in looprail.scriptworker.Check.check(runtime, name, s.script_text) {
+        out.push(at(field, RULE_SCRIPT_SOURCE, script_msg("the $runtime runtime rejects the script: $problem")))
+    }
+    out
+}
+
+/// What script-runtime says looprail provides.
+priv fn builtin_runtimes_text() -> str {
+    let names = builtin_runtimes()
+    if names.is_empty() {
+        return "looprail provides none"
+    }
+    "looprail provides ${join_or(names)}"
+}
+
+/// Adds runtimes-unused for each runtime no script or script-gate step of
+/// the file names. A runtime is the file's own, so a looprail it runs never
+/// names it. The names the steps use are gathered once, where Go scans the
+/// steps for each runtime.
 fn Validator.unused_runtimes(mut v: Validator, mut f: File) {
+    let used: Set<str> = Set.new()
+    for s in f.steps {
+        if s.runs_script() {
+            used.insert(s.runtime.clone())
+        }
+    }
+    for name in sorted_keys(f.runtimes) {
+        if !used.contains(name) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(name.clone())]
+            v.add("runtimes.${looprail.spec.tmpl.quote_name(name)}", RULE_RUNTIMES_UNUSED, args)
+        }
+    }
 }
 
-/// Checks the references a script step's input holds at field. Batch B7
-/// fills it.
+/// Checks the templates in every string of a script or script-gate step's
+/// input at field, which may reference neither env nor what the step cannot
+/// see, and adds each to the templates of the step sc names. A table's keys
+/// are walked in order of their names, as Go's sortedKeys gives them. The
+/// walk keeps its own stack, as an input may nest deep, and moves each value
+/// out of the one that holds it, so it takes time in line with the input.
 fn Validator.script_refs(mut v: Validator, mut f: File, sc: Scope, field: str, value: toml.Value) {
+    let todo: Vec<(str, toml.Value)> = [(field.clone(), value.clone())]
+    while !todo.is_empty() {
+        let (at_field, item) = todo.pop() ?? ("", toml.Value.Bool { v: false })
+        match move item {
+            .Str { v: text } => v.script_template(mut f, sc, at_field, text),
+            .Table { entries } => {
+                entries.sort_by { (a: toml.Entry, b: toml.Entry) -> std.Ordering => a.key.cmp(b.key) }
+                while !entries.is_empty() {
+                    let e = entries.pop() ?? toml.Entry { key: "", value: toml.Value.Bool { v: false } }
+                    todo.push(("$at_field.${looprail.spec.tmpl.quote_name(e.key)}", move e.value))
+                }
+            }
+            .Array { items } => {
+                while !items.is_empty() {
+                    let n = items.len() - 1
+                    let x = items.pop() ?? toml.Value.Bool { v: false }
+                    todo.push(("$at_field[$n]", move x))
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Parses one string of a script step's input at field and checks its
+/// references, for script_refs.
+fn Validator.script_template(mut v: Validator, mut f: File, sc: Scope, field: str, text: str) {
+    let parsed = try looprail.spec.tmpl.parse(text)
+    let t = match parsed {
+        .Ok(t) => t,
+        .Err(err) => {
+            v.errs.push(at_err(field, "", err))
+            return
+        }
+    }
+    for r in t.refs() {
+        if r.parts[0] == ENV_NAMESPACE {
+            v.add(field, RULE_SCRIPT_INPUT, script_msg("{{ ${r.text()} }}: ${article(f.steps[sc.step].kind)} step's input may not reference env"))
+            continue
+        }
+        let resolved_ref = try v.resolve(f, sc, r)
+        if resolved_ref is .Err(err) {
+            v.add(field, RULE_SCRIPT_INPUT, script_msg("{{ ${r.text()} }}: ${err.text()}"))
+        }
+    }
+    f.steps[sc.step].templates.push(t)
+}
+
+/// The step's input as written, {} when it sets none.
+pub fn Step.script_input_value(s: Step) -> toml.Value {
+    match s.script_input {
+        .Some(v) => v.clone(),
+        .None => toml.Value.Table { entries: [] },
+    }
+}
+
+/// The [runtimes.<name>] a script or script-gate step runs its script with,
+/// Go's ExternalRuntime: .None for a step on a builtin runtime, or of
+/// another kind.
+pub fn File.external_runtime(f: File, s: Step) -> Option<Runtime> {
+    if !s.runs_script() || builtin_runtime(s.runtime) {
+        return .None
+    }
+    f.runtimes.get_cloned(s.runtime)
+}
+
+/// The text of every script file the file and the looprails it runs read,
+/// by its resolved path, Go's Scripts.
+pub fn File.scripts_read(f: File) -> Map<str, str> {
+    let out = f.scripts.clone()
+    for s in f.steps {
+        if s.child is .Some(c) {
+            let inner = c.view().scripts_read()
+            for k in inner.keys_view() {
+                if inner.get_view(k) is .Some(text) {
+                    out.insert(k.clone(), text.to_owned())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Has every script step that reads a file run the text saved holds for its
+/// path, as a run first loaded it, in place of the text the file holds now,
+/// through the looprails the file runs too (LRP-0047). A path saved does not
+/// hold keeps its text.
+pub fn File.use_scripts(mut f: File, saved: Map<str, str>) {
+    for i in 0..f.steps.len() {
+        if f.steps[i].child.is_some() {
+            let taken = std.mem.take(mut f.steps[i].child)
+            if move taken is .Some(b) {
+                let child = std.Box.take(mut b)
+                child.use_scripts(saved)
+                f.steps[i].child = .Some(std.Box.new(move child))
+            }
+        }
+        let path = f.steps[i].script_path.clone()
+        if path == "" {
+            continue
+        }
+        if saved.get_cloned(path) is .Some(text) {
+            f.steps[i].script_text = text.clone()
+            f.steps[i].unread_script = ""
+            f.scripts.insert(path, text)
+        }
+    }
+}
+
+/// Finishes the checks of the script files of a file loaded to continue a
+/// run (Source.continuing), once use_scripts has given them the run's saved
+/// text, through the looprails the file runs too. It fails, with
+/// script-source, for each script file that could not be read and that no
+/// saved text stands for, and each problem a builtin runtime finds in the
+/// text a script file's step now runs.
+pub fn File.continued_scripts(f: File) needs { looprail.scriptworker.Check } fails { Errors } {
+    let errs: Vec<FieldError> = []
+    for s in f.steps {
+        if s.child is .Some(c) {
+            let checked = try c.view().continued_scripts()
+            if checked is .Err(cerrs) {
+                let args: Vec<looprail.spec.rules.Arg> = [.Text("${s.looprail}"), .Error(cerrs.text())]
+                let fe = at("${s.field}.looprail", RULE_RUN_INVALID, args)
+                fe.looprail = "${s.looprail}"
+                fe.nested = cerrs.items.clone()
+                errs.push(fe)
+            }
+        }
+        if s.unread_script != "" {
+            errs.push(at("${s.field}.file", RULE_SCRIPT_SOURCE, script_msg(s.unread_script)))
+        } else if s.continued_check != "" {
+            for e in move s.builtin_problems(s.continued_check) {
+                errs.push(e)
+            }
+        }
+    }
+    if !errs.is_empty() {
+        fail Errors { items: errs }
+    }
 }

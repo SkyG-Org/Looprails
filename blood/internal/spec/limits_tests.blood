@@ -38,7 +38,7 @@ priv fn same_limits(a: Map<str, i64>, b: Map<str, i64>) -> bool {
 /// its own, its children's and the caller's, and each step and named agent
 /// has the limit key it counts against.
 test "limits parse, resolve and key what counts against them" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let cases: Vec<(str, str, i64, str)> = [
             ("shell=4", "shell", 4, ""),
             ("agent.claude-agent-acp=3", "agent.claude-agent-acp", 3, ""),
@@ -119,7 +119,7 @@ priv fn coder_file(row: str, extra: str) -> str {
 /// limit itself. That a harness's command may not be empty is batch B5's
 /// check.
 test "an llm row resolves its harness and limit key" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, GoCheck } {
         let tmp = std.r#test.TempDir.with_prefix("spec-llm-row")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path().clone()
