@@ -3,7 +3,7 @@ namespace looprail.protocol.events
 /// The migrate event: the offer to update a looprail of an older spec
 /// major, and every file the run would load, to the spec this looprail
 /// reads, before anything runs.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Migrate {
     /// Always migrate.
     pub event: str = ""
@@ -88,7 +88,7 @@ pub struct MigratePlace {
 }
 
 /// The migrate reply: a person's answer to a migrate event.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct MigrateReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

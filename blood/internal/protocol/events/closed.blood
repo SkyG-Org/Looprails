@@ -1,7 +1,7 @@
 namespace looprail.protocol.events
 
 /// The closed event: a question no longer waits.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Closed {
     /// Always closed.
     pub event: str = ""

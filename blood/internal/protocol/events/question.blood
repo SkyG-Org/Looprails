@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The question event: a human step, a failover or a step's agent asks a
 /// person.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Question {
     /// Always question.
     pub event: str = ""

@@ -1,0 +1,177 @@
+namespace looprail.protocol.events
+
+// The protocol's listing, Go's Protocol in events.go: each line with its
+// fields, each field's path found by walking the line's type. Go walks the
+// type by reflection; Blood walks the schema TypeSchema derives for it,
+// which holds the same JSON paths.
+
+/// The --std protocol as the code speaks it: every event and then every
+/// reply, each with its fields. It fails when a field of a line's type has
+/// no description.
+pub fn protocol() -> Vec<Message> fails { ProtocolError } {
+    protocol_of(sorted())?
+}
+
+/// protocol for the entries of a sorted table.
+pub fn protocol_of(entries: Vec<Entry>) -> Vec<Message> fails { ProtocolError } {
+    let out: Vec<Message> = []
+    for e in entries { out.push(e.message()?) }
+    out
+}
+
+/// The line e as the protocol lists it: its fields are the JSON keys its
+/// full value writes, when it has one, else every field of its type, and
+/// on a reply the fields of ReplyMeta too, sorted by path.
+pub fn Entry.message(e: Entry) -> Message fails { ProtocolError } {
+    let keys: Vec<str> = if e.full is .Some(f) { json_keys(encode(f)) } else { field_paths(type_schema_of(e.example))? }
+    let docs = e.docs()
+    if e.direction == DIR_REPLY {
+        for k in reply_docs().keys_view() {
+            if !keys.contains(k) { keys.push(k.clone()) }
+        }
+    }
+    keys.sort()
+    let fields: Vec<MessageField> = []
+    let missing: Vec<str> = []
+    for k in keys {
+        let d = docs.lookup(k) ?? doc("", "")
+        if d.what == "" { missing.push(k.clone()) }
+        fields.push(MessageField { name: k.clone(), r#type: d.r#type.clone(), description: d.what.clone() })
+    }
+    if !missing.is_empty() {
+        fail ProtocolError { message: "--std ${e.direction} ${e.name} has no description for ${std.text.join(missing, ", ")}" }
+    }
+    Message { name: e.name.clone(), direction: e.direction.clone(), summary: e.summary.clone(), details: e.details.clone(), example: e.example_json(), fields: .Some(fields) }
+}
+
+/// The JSON path of every field of the type whose TypeSchema is
+/// type_schema, and of the structs it holds, as Go's walk names them: a
+/// dotted path is a field of a nested object (fields.name). A list's or a
+/// map's structs are walked under the field's own path, and a list of lists
+/// is not walked into.
+pub fn field_paths(type_schema: str) -> Vec<str> fails { ProtocolError } {
+    let nodes = schema_nodes(type_schema)?
+    let out: Vec<str> = []
+    let todo: Vec<(str, u64)> = [("", 0)]
+    while (try todo.pop()) is .Ok(job) {
+        let (prefix, at) = job
+        let n = nodes[at].clone()
+        for j in 0..n.names.len() {
+            let path = if prefix == "" { n.names[j].clone() } else { "$prefix.${n.names[j]}" }
+            if !out.contains(path) { out.push(path.clone()) }
+            let c = n.props[j]
+            if nodes[c].items is .Some(i) {
+                c = i
+            } else if nodes[c].values is .Some(v) {
+                c = v
+            }
+            if !nodes[c].names.is_empty() { todo.push((path, c)) }
+        }
+    }
+    out
+}
+
+/// The path of every member of the object text holds, and of the objects
+/// it holds, as Go's jsonKeys names them: a list's objects are not walked.
+priv fn json_keys(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let todo: Vec<(str, std.json.Value)> = [("", std.json.Value.parse(text) ?? .Null)]
+    while (try todo.pop()) is .Ok(job) {
+        let (prefix, v) = job
+        let .Object { keys, values } = v else { continue }
+        for i in 0..keys.len() {
+            let path = if prefix == "" { keys[i].clone() } else { "$prefix.${keys[i]}" }
+            if !out.contains(path) { out.push(path.clone()) }
+            if values[i] is .Object { .. } { todo.push((path, values[i].clone())) }
+        }
+    }
+    out
+}
+
+/// The JSON text indented by two spaces, each object's members sorted by
+/// name, as Go's pretty writes it after decoding into maps; the text as it
+/// is when it is no JSON. A name an object repeats keeps its last value, as
+/// a Go map does.
+pub fn pretty(text: str) -> str {
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(v) = parsed else { return text.clone() }
+    let sorted = sorted_text(v)
+    std.json.format_pretty(sorted) ?? text.clone()
+}
+
+/// One value of a flattened JSON value: a scalar's text, or a list's or an
+/// object's children by place, which come after it.
+priv struct Flat {
+    scalar: str = ""
+    list: bool = false
+    object: bool = false
+    keys: Vec<str> = []
+    kids: Vec<u64> = []
+}
+
+/// v as compact JSON text with each object's members sorted by name.
+priv fn sorted_text(v: std.json.Value) -> str {
+    let flat: Vec<Flat> = [Flat {}]
+    let todo: Vec<(u64, std.json.Value)> = [(0, v.clone())]
+    while (try todo.pop()) is .Ok(job) {
+        let (at, x) = job
+        let f = Flat {}
+        match x {
+            .List { items } => {
+                f.list = true
+                for i in 0..items.len() {
+                    f.kids.push(flat.len())
+                    todo.push((flat.len(), items[i].clone()))
+                    flat.push(Flat {})
+                }
+            }
+            .Object { keys, values } => {
+                f.object = true
+                for i in 0..keys.len() {
+                    let k = keys[i].clone()
+                    let slot = flat.len()
+                    let found = false
+                    for j in 0..f.keys.len() {
+                        if f.keys[j] == k {
+                            f.kids[j] = slot
+                            found = true
+                        }
+                    }
+                    if !found {
+                        f.keys.push(k)
+                        f.kids.push(slot)
+                    }
+                    todo.push((slot, values[i].clone()))
+                    flat.push(Flat {})
+                }
+            }
+            _ => f.scalar = std.json.encode(x),
+        }
+        flat[at] = f
+    }
+    let texts: Vec<str> = []
+    for _ in 0..flat.len() { texts.push("") }
+    let i = flat.len()
+    while i > 0 {
+        i -= 1
+        let f = flat[i].clone()
+        if f.list {
+            let parts: Vec<str> = []
+            for k in f.kids { parts.push(texts[k].clone()) }
+            texts[i] = "[${std.text.join(parts, ",")}]"
+        } else if f.object {
+            let order: Vec<(str, u64)> = []
+            for j in 0..f.keys.len() { order.push((f.keys[j].clone(), f.kids[j])) }
+            order.sort_by(|a, b| a.0.cmp(b.0))
+            let parts: Vec<str> = []
+            for m in order {
+                let (k, at) = m
+                parts.push("${std.json.encode(k)}:${texts[at]}")
+            }
+            texts[i] = "{${std.text.join(parts, ",")}}"
+        } else {
+            texts[i] = f.scalar.clone()
+        }
+    }
+    texts[0].clone()
+}

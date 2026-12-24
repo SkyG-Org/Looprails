@@ -5,7 +5,7 @@ namespace looprail.protocol.events
 /// stopped working while a step called it, with where each stands and the
 /// link to open. A form of the agent harnesses a file's agents run on holds
 /// harnesses instead, and intake.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Authorize {
     /// Always authorize.
     pub event: str = ""
@@ -142,7 +142,7 @@ pub fn authorize_actions() -> Vec<str> {
 pub const ERR_AUTHORIZE_DECLINED: str = "cancelled at the sign-in, before any step ran"
 
 /// The authorize reply: a person's answer to the authorize event.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct AuthorizeReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

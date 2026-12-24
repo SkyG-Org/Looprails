@@ -3,7 +3,7 @@ namespace looprail.protocol.events
 /// The error event: a reply, or an input the command line gave, is wrong, a
 /// reply arrived that nothing is waiting for, or the run cannot start on a
 /// looprail of an older spec major.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Error {
     /// Always error.
     pub event: str = ""

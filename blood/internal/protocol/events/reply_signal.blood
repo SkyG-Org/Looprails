@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The signal reply: a signal to a step of kind wait that waits on
 /// until.signal (LRP-0044), which releases it or fails it.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct SignalReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The operator reply: ask the run's operator a question, have it reflect
 /// on the run, or stop one of its turns.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct OperatorReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

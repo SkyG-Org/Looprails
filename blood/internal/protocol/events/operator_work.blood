@@ -3,7 +3,7 @@ namespace looprail.protocol.events
 /// The operator_work event: the turns the run's operator takes now, and the
 /// turns that wait for it. Current is the oldest of running, for a reader
 /// that shows one turn.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct OperatorWork {
     /// Always operator_work.
     pub event: str = ""

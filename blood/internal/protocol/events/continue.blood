@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The continue reply: whether to continue from a checkpoint, as the
 /// question it names asks.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct ContinueReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

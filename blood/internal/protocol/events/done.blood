@@ -1,7 +1,7 @@
 namespace looprail.protocol.events
 
 /// The done event, the last line of a run.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Done {
     /// Always done.
     pub event: str = ""

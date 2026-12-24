@@ -39,23 +39,9 @@ priv fn one_sentence(s: str) -> bool {
     !body.contains("?") && !body.contains("!") && !body.contains(". ")
 }
 
-/// The entry as a message whose fields are each of its docs, or, for an
-/// entry with a full value, the docs of the members that value writes, as
-/// Go's Protocol lists them.
-priv fn message_of(e: Entry) -> Message {
-    let fields: Vec<MessageField> = []
-    let docs = e.docs()
-    let listed: Option<Vec<str>> = if e.full is .Some(f) { .Some(json_paths(encode(f))) } else { .None }
-    docs.for_each(|k, d| {
-        let shown = if listed is .Some(paths) { paths.contains(k) || reply_docs().contains(k) } else { true }
-        if shown { fields.push(MessageField { name: k.clone(), r#type: d.r#type.clone(), description: d.what.clone() }) }
-    })
-    Message { name: e.name.clone(), direction: e.direction.clone(), summary: e.summary.clone(), details: e.details.clone(), example: e.example_json(), fields: .Some(fields) }
-}
-
 test "every text is within its budget" {
-    for e in sorted() {
-        assert over_budget(message_of(e)).is_empty()
+    for m in protocol()? {
+        assert over_budget(m).is_empty()
     }
 }
 

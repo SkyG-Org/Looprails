@@ -4,7 +4,7 @@ namespace looprail.protocol.events
 /// also carries the update's parts: its headline, detail, worries, estimate
 /// and confidence; a report event the progress report the operator wrote,
 /// as report.post validated it.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Operator {
     /// Always operator.
     pub event: str = ""

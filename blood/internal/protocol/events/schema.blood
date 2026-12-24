@@ -1,0 +1,349 @@
+namespace looprail.protocol.events
+
+// The --std protocol as one JSON Schema, draft 2020-12, as Go's schema.go
+// writes it. Each line's definition starts from its type's TypeSchema, which
+// type_schema.blood derives at compile time where Go reflects the type, and
+// gets its descriptions here, from the line's docs.
+//
+// A schema is held as a list of SchemaNode, each node's children after it,
+// and written back as JSON text from the last node to the first, so no walk
+// recurses. The text keeps the member order jsonschema-go writes, and the
+// definitions sorted by name, as Go's map of them marshals.
+//
+// Go's JSONSchema undoes the escapes json.Marshal writes for <, > and &.
+// std.json writes those characters as they are, so there is nothing to undo.
+
+/// Where looprail-gen writes json_schema, from the module root, looprail/.
+pub const SCHEMA_FILE: str = "looprail-std.schema.json"
+
+/// The definition that matches any event.
+pub const EVENT_DEF: str = "event"
+/// The definition that matches any reply.
+pub const REPLY_DEF: str = "reply"
+
+/// The name of a line's definition, such as step_event or answer_reply.
+pub fn def_name(direction: str, name: str) -> str {
+    "${name}_$direction"
+}
+
+/// Why the protocol's listing or its schema cannot be made, with Go's
+/// error text.
+@derive(std.Eq)
+pub struct ProtocolError {
+    /// Go's error text.
+    pub message: str
+}
+
+/// One schema in a list of them: its own keywords, and its children by
+/// their place in the list, which comes after its own.
+@derive(std.Eq)
+pub struct SchemaNode {
+    /// Its type names, such as string or null and array; none for any value.
+    pub types: Vec<str> = []
+    /// Its format, such as date-time, or "".
+    pub format: str = ""
+    /// Its description, or "".
+    pub description: str = ""
+    /// The one string it allows, or None.
+    pub constant: Option<str> = .None
+    /// Its properties' names, in order, and each one's node.
+    pub names: Vec<str> = []
+    /// The node of each of names.
+    pub props: Vec<u64> = []
+    /// The properties it requires.
+    pub required: Vec<str> = []
+    /// The node of an array's items.
+    pub items: Option<u64> = .None
+    /// The node of an object's additional properties, a map's values.
+    pub values: Option<u64> = .None
+}
+
+/// The node of the property name of node, or None.
+pub fn SchemaNode.property(node: SchemaNode, name: str) -> Option<u64> {
+    for i in 0..node.names.len() {
+        if node.names[i] == name { return .Some(node.props[i]) }
+    }
+    .None
+}
+
+/// The schema text holds, as a list of nodes, the top one first. A
+/// keyword the schemas of types never hold is left out.
+pub fn schema_nodes(text: str) -> Vec<SchemaNode> fails { ProtocolError } {
+    let top = try std.json.Value.parse(text)
+    let .Ok(v) = top else { fail ProtocolError { message: "a type's schema is not JSON: $text" } }
+    let nodes: Vec<SchemaNode> = [SchemaNode {}]
+    let todo: Vec<(u64, std.json.Value)> = [(0, v)]
+    while (try todo.pop()) is .Ok(next) {
+        let (at, value) = next
+        let .Object { keys, values } = value else { continue }
+        let node = SchemaNode {}
+        for i in 0..keys.len() {
+            let k = keys[i].clone()
+            let x = values[i].clone()
+            if k == "type" {
+                if x is .Str(s) { node.types.push(s.clone()) }
+                if x is .List(items) {
+                    for j in 0..items.len() {
+                        if items[j] is .Str(s) { node.types.push(s.clone()) }
+                    }
+                }
+            } else if k == "format" {
+                if x is .Str(s) { node.format = s.clone() }
+            } else if k == "description" {
+                if x is .Str(s) { node.description = s.clone() }
+            } else if k == "required" {
+                if x is .List(items) {
+                    for j in 0..items.len() {
+                        if items[j] is .Str(s) { node.required.push(s.clone()) }
+                    }
+                }
+            } else if k == "items" {
+                node.items = .Some(nodes.len())
+                todo.push((nodes.len(), x))
+                nodes.push(SchemaNode {})
+            } else if k == "additionalProperties" {
+                node.values = .Some(nodes.len())
+                todo.push((nodes.len(), x))
+                nodes.push(SchemaNode {})
+            } else if k == "properties" {
+                if x is .Object { keys: names, values: props } {
+                    for j in 0..names.len() {
+                        node.names.push(names[j].clone())
+                        node.props.push(nodes.len())
+                        todo.push((nodes.len(), props[j].clone()))
+                        nodes.push(SchemaNode {})
+                    }
+                }
+            }
+        }
+        nodes[at] = node
+    }
+    nodes
+}
+
+/// The nodes as JSON text, the first one's, with the members in the order
+/// jsonschema-go writes them. A node with no keyword is true, as
+/// jsonschema-go writes an empty schema.
+pub fn schema_text(nodes: Vec<SchemaNode>) -> str {
+    let texts: Vec<str> = []
+    for _ in 0..nodes.len() { texts.push("") }
+    let i = nodes.len()
+    while i > 0 {
+        i -= 1
+        let n = nodes[i].clone()
+        let parts: Vec<str> = []
+        if n.types.len() == 1 {
+            parts.push("\"type\":${std.json.encode(n.types[0])}")
+        } else if n.types.len() > 1 {
+            let names: Vec<str> = []
+            for t in n.types { names.push(std.json.encode(t)) }
+            parts.push("\"type\":[${std.text.join(names, ",")}]")
+        }
+        if n.items is .Some(at) { parts.push("\"items\":${texts[at]}") }
+        if !n.names.is_empty() {
+            let props: Vec<str> = []
+            for j in 0..n.names.len() { props.push("${std.json.encode(n.names[j])}:${texts[n.props[j]]}") }
+            parts.push("\"properties\":{${std.text.join(props, ",")}}")
+        }
+        if n.description != "" { parts.push("\"description\":${std.json.encode(n.description)}") }
+        if n.constant is .Some(c) { parts.push("\"const\":${std.json.encode(c)}") }
+        if !n.required.is_empty() {
+            let names: Vec<str> = []
+            for r in n.required { names.push(std.json.encode(r)) }
+            parts.push("\"required\":[${std.text.join(names, ",")}]")
+        }
+        if n.values is .Some(at) { parts.push("\"additionalProperties\":${texts[at]}") }
+        if n.format != "" { parts.push("\"format\":${std.json.encode(n.format)}") }
+        texts[i] = if parts.is_empty() { "true" } else { "{${std.text.join(parts, ",")}}" }
+    }
+    if texts.is_empty() { return "true" }
+    texts[0].clone()
+}
+
+/// The schema of a line of the type v holds, as its TypeSchema derives it.
+pub fn type_schema_of(v: LineValue) -> str {
+    match v {
+        .Design(_) => TypeSchema.type_schema(Option<Design>.None),
+        .Run(_) => TypeSchema.type_schema(Option<Run>.None),
+        .Migrate(_) => TypeSchema.type_schema(Option<Migrate>.None),
+        .Migrated(_) => TypeSchema.type_schema(Option<Migrated>.None),
+        .Confirm(_) => TypeSchema.type_schema(Option<Confirm>.None),
+        .Inputs(_) => TypeSchema.type_schema(Option<Inputs>.None),
+        .Error(_) => TypeSchema.type_schema(Option<Error>.None),
+        .Checkpoint(_) => TypeSchema.type_schema(Option<Checkpoint>.None),
+        .Proceed(_) => TypeSchema.type_schema(Option<Proceed>.None),
+        .Authorize(_) => TypeSchema.type_schema(Option<Authorize>.None),
+        .Step(_) => TypeSchema.type_schema(Option<Step>.None),
+        .State(_) => TypeSchema.type_schema(Option<State>.None),
+        .Question(_) => TypeSchema.type_schema(Option<Question>.None),
+        .Closed(_) => TypeSchema.type_schema(Option<Closed>.None),
+        .Signal(_) => TypeSchema.type_schema(Option<Signal>.None),
+        .Operator(_) => TypeSchema.type_schema(Option<Operator>.None),
+        .OperatorWork(_) => TypeSchema.type_schema(Option<OperatorWork>.None),
+        .OperatorTurn(_) => TypeSchema.type_schema(Option<OperatorTurn>.None),
+        .Limits(_) => TypeSchema.type_schema(Option<Limits>.None),
+        .Done(_) => TypeSchema.type_schema(Option<Done>.None),
+        .MigrateReply(_) => TypeSchema.type_schema(Option<MigrateReply>.None),
+        .ConfirmReply(_) => TypeSchema.type_schema(Option<ConfirmReply>.None),
+        .InputsReply(_) => TypeSchema.type_schema(Option<InputsReply>.None),
+        .ContinueReply(_) => TypeSchema.type_schema(Option<ContinueReply>.None),
+        .AuthorizeReply(_) => TypeSchema.type_schema(Option<AuthorizeReply>.None),
+        .AnswerReply(_) => TypeSchema.type_schema(Option<AnswerReply>.None),
+        .ControlReply(_) => TypeSchema.type_schema(Option<ControlReply>.None),
+        .OperatorReply(_) => TypeSchema.type_schema(Option<OperatorReply>.None),
+        .TitleReply(_) => TypeSchema.type_schema(Option<TitleReply>.None),
+        .SignalReply(_) => TypeSchema.type_schema(Option<SignalReply>.None),
+    }
+}
+
+/// The definition of the line e: its type's schema, described by e's
+/// summary and each field by its doc. It fails when a field has no doc, a
+/// doc names no field, or the line's key is no field always set.
+pub fn Entry.schema(e: Entry) -> Vec<SchemaNode> fails { ProtocolError } {
+    let nodes = schema_nodes(type_schema_of(e.example))?
+    nodes[0].description = e.summary.clone()
+    let docs = e.docs()
+    let used: Vec<str> = []
+    let missing: Vec<str> = []
+    describe(mut nodes, docs, mut used, mut missing)
+    let unknown: Vec<str> = []
+    for k in docs.keys_view() {
+        if !used.contains(k) { unknown.push(k.clone()) }
+    }
+    if !missing.is_empty() {
+        missing.sort()
+        fail ProtocolError { message: "--std ${e.direction} ${e.name} has no description for ${std.text.join(missing, ", ")}" }
+    }
+    if !unknown.is_empty() {
+        unknown.sort()
+        fail ProtocolError { message: "--std ${e.direction} ${e.name} describes ${std.text.join(unknown, ", ")}, which its type has no field for" }
+    }
+    let key = if e.direction == DIR_REPLY { e.key.clone() } else { "event" }
+    let at = nodes[0].property(key)
+    let .Some(p) = at else { fail no_key(e, key) }
+    if !nodes[0].required.contains(key) { fail no_key(e, key) }
+    if e.direction == DIR_EVENT {
+        nodes[p].constant = .Some(e.name.clone())
+    } else {
+        // A reply's key is never null: the run takes any other value of it
+        // as bad input.
+        let types: Vec<str> = []
+        for t in nodes[p].types {
+            if t != "null" { types.push(t.clone()) }
+        }
+        nodes[p].types = types
+    }
+    nodes
+}
+
+priv fn no_key(e: Entry, key: str) -> ProtocolError {
+    ProtocolError { message: "--std ${e.direction} ${e.name}: its type has no field $key that is always set" }
+}
+
+/// Sets each property's description from docs, its fields' docs keyed by
+/// JSON path, such as fields.name, and collects the paths it used and the
+/// ones no doc names. A path goes into an array's items and a map's values
+/// without a name of its own, unless its docs name the map's key, as
+/// outputs.<name> does.
+priv fn describe(mut nodes: Vec<SchemaNode>, docs: Map<str, Doc>, mut used: Vec<str>, mut missing: Vec<str>) {
+    // Each job is a path and a node: a node of its own, which a doc
+    // describes, or one whose children are walked under the path.
+    let todo: Vec<(str, u64, bool)> = [("", 0, false)]
+    while (try todo.pop()) is .Ok(job) {
+        let (path, at, own) = job
+        if own {
+            if docs.get_view(path) is .Some(d) {
+                nodes[at].description = d.what.clone()
+                if !used.contains(path) { used.push(path.clone()) }
+            } else {
+                missing.push(path.clone())
+            }
+        }
+        let n = nodes[at].clone()
+        if n.items is .Some(i) {
+            todo.push((path, i, false))
+        } else if !n.names.is_empty() {
+            for j in 0..n.names.len() {
+                let name = if path == "" { n.names[j].clone() } else { "$path.${n.names[j]}" }
+                todo.push((name, n.props[j], true))
+            }
+        } else if n.values is .Some(v) {
+            let key = key_doc(docs, path)
+            if key != "" { todo.push((key, v, true)) } else { todo.push((path, v, false)) }
+        }
+    }
+}
+
+/// The doc path that names a key of the map at path, such as
+/// outputs.<name>, or "" when none does.
+priv fn key_doc(docs: Map<str, Doc>, path: str) -> str {
+    let prefix = "$path.<"
+    for k in docs.keys_view() {
+        if k.starts_with(prefix) && !k[prefix.len()..].contains(".") { return k.clone() }
+    }
+    ""
+}
+
+/// The protocol's schema as compact JSON text, for the entries of a sorted
+/// table: a definition per line, named by def_name, and EVENT_DEF and
+/// REPLY_DEF, sorted by name.
+pub fn schema_text_of(entries: Vec<Entry>) -> str fails { ProtocolError } {
+    let defs = Map.new<str, str>()
+    let events: Vec<str> = []
+    let replies: Vec<str> = []
+    for e in entries {
+        let text = schema_text(e.schema()?)
+        let name = def_name(e.direction, e.name)
+        defs.insert(name.clone(), text)
+        let r = "{\"$$ref\":${std.json.encode("#/$$defs/$name")}}"
+        if e.direction == DIR_EVENT { events.push(r) } else { replies.push(r) }
+    }
+    defs.insert(EVENT_DEF.clone(), "{\"description\":${std.json.encode(EVENT_DESCRIPTION)},\"oneOf\":[${std.text.join(events, ",")}]}")
+    defs.insert(REPLY_DEF.clone(), "{\"description\":${std.json.encode(REPLY_DESCRIPTION)},\"anyOf\":[${std.text.join(replies, ",")}]}")
+    let names: Vec<str> = []
+    for k in defs.keys_view() { names.push(k.clone()) }
+    names.sort()
+    let parts: Vec<str> = []
+    for n in names { parts.push("${std.json.encode(n)}:${defs.lookup(n) ?? "true"}") }
+    let top: Vec<str> = [
+        "\"$$schema\":${std.json.encode("https://json-schema.org/draft/2020-12/schema")}",
+        "\"$$comment\":${std.json.encode(SCHEMA_COMMENT)}",
+        "\"$$defs\":{${std.text.join(parts, ",")}}",
+        "\"title\":${std.json.encode("looprail --std protocol")}",
+        "\"description\":${std.json.encode(SCHEMA_DESCRIPTION)}",
+        "\"anyOf\":[{\"$$ref\":\"#/$$defs/$EVENT_DEF\"},{\"$$ref\":\"#/$$defs/$REPLY_DEF\"}]",
+    ]
+    "{${std.text.join(top, ",")}}"
+}
+
+priv const SCHEMA_COMMENT: str = "Generated by go run ./cmd/looprail-gen from internal/protocol/events. Do not edit."
+priv const SCHEMA_DESCRIPTION: str = "One line of looprail run --std: an event looprail writes to stdout, or a reply it reads from stdin."
+priv const EVENT_DESCRIPTION: str = "A line looprail writes to stdout: one of the events, named by its event field. A client ignores an event it does not know."
+priv const REPLY_DESCRIPTION: str = "A line a client writes to stdin: a reply, named by the one key of the replies it holds."
+
+/// The --std protocol as one JSON Schema, draft 2020-12: its $defs hold a
+/// definition per event and per reply, named by def_name and derived from
+/// the line's type, each field's description its doc; and EVENT_DEF, one of
+/// the events, and REPLY_DEF, any of the replies. Every object leaves
+/// additional properties open, since a client ignores fields it does not
+/// know. It fails when a field has no doc, or a doc no field.
+pub fn schema() -> std.json.Value fails { ProtocolError } {
+    schema_of(sorted())?
+}
+
+/// schema for the entries of a sorted table.
+pub fn schema_of(entries: Vec<Entry>) -> std.json.Value fails { ProtocolError } {
+    let text = schema_text_of(entries)?
+    let v = try std.json.Value.parse(text)
+    let .Ok(value) = v else { fail ProtocolError { message: "the schema is not JSON" } }
+    value
+}
+
+/// The schema as json_schema writes it to SCHEMA_FILE and looprail spec
+/// --std prints it: indented by two spaces, with a newline at its end.
+pub fn json_schema() -> str fails { ProtocolError } {
+    let text = schema_text_of(sorted())?
+    let pretty = try std.json.format_pretty(text)
+    let .Ok(out) = pretty else { fail ProtocolError { message: "the schema is not JSON" } }
+    "$out\n"
+}

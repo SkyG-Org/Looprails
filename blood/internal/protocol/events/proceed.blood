@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The proceed event: it asks whether to continue from a checkpoint
 /// although the looprail, a brief or the inputs changed since it was saved.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Proceed {
     /// Always proceed.
     pub event: str = ""

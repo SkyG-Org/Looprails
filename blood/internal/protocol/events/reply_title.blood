@@ -1,7 +1,7 @@
 namespace looprail.protocol.events
 
 /// The title reply: a person's title for the run.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct TitleReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

@@ -59,8 +59,9 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - A time is its RFC 3339 text, unchecked and written back as read, where Go refuses one it cannot parse and writes `.000000000Z` as `Z`. Go's zero time is `ZERO_TIME`.
 - A decode refuses `null` for a string, number, boolean, list or map field that is no `Option`, which Go leaves as it was. It refuses a repeated member and matches names by case, where Go keeps the last and folds case. Its errors are std.json's. No client of the repo sends such a reply. Only `optools`' progress test writes one such event, a design with `"limits":null`, which Go never writes.
 - A line nests at most 128 levels, its own object counted, where Go reads 10,000. A deeper one fails as not a JSON object.
-- A new line's type is a new `LineValue` variant and a branch of `decode_as`: Blood has no reflection to decode a type an entry holds.
-- `table` builds the table on each call, since Blood has no package variable or init. The walk of each type's fields, `Protocol` and the JSON Schema are left for the second batch.
+- A new line's type is a new `LineValue` variant and a branch of `decode_like` and `type_schema_of`: Blood has no reflection to decode a type an entry holds.
+- `table` builds the table on each call, since Blood has no package variable or init. Each line's type derives `TypeSchema` at compile time, where Go reflects it: [The --std protocol's schema](blood-protocol.md) says how, and what differs.
+- [The --std protocol's schema in Blood](blood-protocol.md) says how the JSON Schema and `protocol` are derived, and where they differ.
 - `new_scanner` reads a line of exactly `MAX_LINE_BYTES`, where Go's `bufio.Scanner` takes at most one byte less, and two less before `\r\n`.
 
 ### Regular expressions

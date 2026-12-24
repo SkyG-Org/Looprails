@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The signal event: the run took a signal reply, or kept it for a step
 /// that was waiting when the run stopped.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Signal {
     /// Always signal.
     pub event: str = ""

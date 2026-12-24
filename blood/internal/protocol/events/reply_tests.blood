@@ -3,11 +3,11 @@ namespace looprail.protocol.events
 // Every reply lists id and from beside its own fields, and a reply decodes
 // with its id and from.
 test "every reply documents its id and from" {
-    for e in sorted() {
-        let docs = e.docs()
-        let has = docs.contains("id") && docs.contains("from") && docs.contains("from.pid") && docs.contains("from.mode")
-        if e.direction == DIR_REPLY { assert has }
-        if e.direction == DIR_EVENT { assert !docs.contains("from") }
+    for m in protocol()? {
+        let names = field_names(m)
+        let has = names.contains("id") && names.contains("from") && names.contains("from.pid") && names.contains("from.mode")
+        if m.direction == DIR_REPLY { assert has }
+        if m.direction == DIR_EVENT { assert !names.contains("from") }
     }
     let line = decode("{\"control\":\"kill\",\"id\":\"r7\",\"from\":{\"pid\":42,\"mode\":\"web\"}}")?
     assert line.value == .ControlReply(ControlReply { id: "r7", from: .Some(From { pid: 42, mode: "web" }), control: CONTROL_KILL })
@@ -16,19 +16,32 @@ test "every reply documents its id and from" {
     assert a.id == "r8"
 }
 
+/// The names of the fields the protocol lists for m.
+priv fn field_names(m: Message) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in m.fields ?? [] { out.push(f.name.clone()) }
+    out
+}
+
+/// The names of the fields the protocol lists for the event name.
+priv fn event_fields(msgs: Vec<Message>, name: str) -> Vec<str> {
+    for m in msgs {
+        if m.direction == DIR_EVENT && m.name == name { return field_names(m) }
+    }
+    []
+}
+
 // operator_work lists a turn's fields but those of how it ended, which
 // only operator_turn carries.
 test "operator work lists no end" {
-    let work = entry_of(DIR_EVENT, "operator_work") ?? sorted()[0].clone()
-    let .Some(full) = work.full else { assert false; return }
-    let fields = json_paths(encode(full))
+    let msgs = protocol()?
+    let work = event_fields(msgs, "operator_work")
     for k in ["current.dir", "current.reply", "current.started", "queue"] {
-        assert fields.contains(k)
+        assert work.contains(k)
     }
-    assert !fields.contains("current.outcome")
-    let turn = entry_of(DIR_EVENT, "operator_turn") ?? sorted()[0].clone()
-    let docs = turn.docs()
+    assert !work.contains("current.outcome")
+    let turn = event_fields(msgs, "operator_turn")
     for k in ["turn.dir", "turn.reply", "turn.outcome", "turn.ended"] {
-        assert docs.contains(k)
+        assert turn.contains(k)
     }
 }

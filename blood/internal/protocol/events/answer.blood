@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The answer reply: it answers a question, with an action, text, values or
 /// files.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct AnswerReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

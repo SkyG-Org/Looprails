@@ -1,7 +1,7 @@
 namespace looprail.protocol.events
 
 /// The inputs event: the static inputs still to ask for.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Inputs {
     /// Always inputs.
     pub event: str = ""

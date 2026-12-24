@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The migrated event: what an update of the files of an older spec major
 /// wrote.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Migrated {
     /// Always migrated.
     pub event: str = ""

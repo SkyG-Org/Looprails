@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The operator_turn event: a turn of the run's operator ended, or left the
 /// queue without starting.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct OperatorTurn {
     /// Always operator_turn.
     pub event: str = ""

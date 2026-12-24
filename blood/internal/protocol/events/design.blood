@@ -3,7 +3,7 @@ namespace looprail.protocol.events
 /// The design event: the looprail a run runs, its steps and how they
 /// connect, those of the looprails its looprail steps run included, and its
 /// agents and limits. It names a brief by its path and never holds its text.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Design {
     /// Always design.
     pub event: str = ""

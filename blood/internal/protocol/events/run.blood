@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The run event: the run's own state, as a whole, each time a part of it
 /// changes.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Run {
     /// Always run.
     pub event: str = ""

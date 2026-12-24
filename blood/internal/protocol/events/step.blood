@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The step event: one change of a step's state, or of one of its items
 /// when item is set.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Step {
     /// Always step.
     pub event: str = ""

@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The inputs reply: values for the inputs an inputs event asked for, or,
 /// with cancel, the end of the run before any step.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct InputsReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

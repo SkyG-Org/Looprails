@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The confirm event: everything a run is about to start with, resolved,
 /// for a person to confirm or change.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Confirm {
     /// Always confirm.
     pub event: str = ""
@@ -92,7 +92,7 @@ pub const ERR_DECLINED: str = "cancelled at the confirmation, before any step ra
 pub const ERR_INPUTS_DECLINED: str = "cancelled at its inputs, before any step ran"
 
 /// The confirm reply: a person's choice on a confirm event.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct ConfirmReply {
     /// The sender's name for the reply, as ReplyMeta's id.
     @std.Json(omit_empty) pub id: str = ""

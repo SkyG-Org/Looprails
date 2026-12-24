@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The checkpoint event: it asks whether to continue a run the folder
 /// already started.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Checkpoint {
     /// Always checkpoint.
     pub event: str = ""

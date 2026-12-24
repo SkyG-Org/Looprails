@@ -2,7 +2,7 @@ namespace looprail.protocol.events
 
 /// The limits event: how many units hold or wait for a slot of each limit
 /// key.
-@derive(std.Json, std.Eq)
+@derive(std.Json, TypeSchema, std.Eq)
 pub struct Limits {
     /// Always limits.
     pub event: str = ""
