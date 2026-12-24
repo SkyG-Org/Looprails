@@ -1,0 +1,4 @@
+{
+  "metadata": {"spec_version": "1.3.0", "name": "End"},
+  "step": {"done": {"kind": "shell", "description": "Ends.", "run": ["true"]}}
+}

@@ -146,7 +146,7 @@ func (v *validator) template(sc scope, field, text string) tmpl.Template {
 	for _, r := range t.Refs() {
 		v.ref(sc, field, r)
 	}
-	sc.step.templates = append(sc.step.templates, t)
+	sc.step.templates = append(sc.step.templates, fieldTemplate{field: field, t: t})
 	return t
 }
 
@@ -520,8 +520,34 @@ func (s *Step) Refs() []tmpl.Ref {
 		out = append(out, *s.ForEachRef)
 	}
 	out = append(out, exprRefs(s.WhenExpr)...)
-	for _, t := range s.templates {
-		out = append(out, t.Refs()...)
+	for _, ft := range s.templates {
+		out = append(out, ft.t.Refs()...)
+	}
+	return out
+}
+
+// FieldRef is a reference of a step and the field it is written in, after
+// the step's own name: run[0], headers.Accept or when.
+type FieldRef struct {
+	Field string
+	Ref   tmpl.Ref
+}
+
+// FieldRefs lists the references Refs lists, each with its field, in the
+// order the validator parsed them.
+func (s *Step) FieldRefs() []FieldRef {
+	var out []FieldRef
+	if s.ForEachRef != nil {
+		out = append(out, FieldRef{Field: "for_each", Ref: *s.ForEachRef})
+	}
+	for _, r := range exprRefs(s.WhenExpr) {
+		out = append(out, FieldRef{Field: "when", Ref: r})
+	}
+	for _, ft := range s.templates {
+		field := strings.TrimPrefix(ft.field, s.Field+".")
+		for _, r := range ft.t.Refs() {
+			out = append(out, FieldRef{Field: field, Ref: r})
+		}
 	}
 	return out
 }

@@ -1,0 +1,120 @@
+[metadata]
+spec_version = "1.3.0"
+name = "A"
+description = "Lists, then runs B for each item."
+
+[inputs.static.n]
+description = "How many."
+schema = { type = "integer", minimum = 1 }
+
+[inputs.derived]
+label = "run {{ inputs.n }}"
+
+[state.seen]
+description = "What was seen."
+schema = { type = "array", items = { type = "string" } }
+default = []
+
+[state.last]
+description = "The last item."
+schema = { type = "string" }
+default = ""
+
+[limits.shell]
+max_parallel = 4
+
+[config]
+enable_nix = true
+
+[config.tmpdirs.SCRATCH]
+max_size = "1GB"
+
+# Lists the items; its text names inputs.x outside a template.
+[[step.list]]
+kind = "shell"
+description = "Lists."
+run = [
+  "seq {{ inputs.n }} > $LOOPRAIL_OUTPUTS # inputs.x is no reference",
+  "cat \"$LOOPRAIL_STATE\" > /dev/null",
+]
+
+[step.list.outputs.items]
+description = "The items."
+schema = {
+  type = "array",
+  maxItems = 8,
+  items = {
+    type = "object",
+    required = ["n"],
+    properties = { n = { type = "integer" } }
+  }
+}
+
+[step.list.outputs.first]
+description = "The first item."
+schema = { type = "string" }
+
+[step.list.state_update]
+set = { last = "{{ outputs.first }}" }
+
+[[step.list.state_update.append]]
+seen = "{{ outputs.first }}"
+
+[[step.each]]
+kind = "looprail"
+description = "Runs B for each item."
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+looprail = "b.toml"
+
+[[step.short]]
+kind = "shell"
+description = "Runs on a short last item."
+needs = ["each"]
+when = "{{ state.last == 'a' }}"
+run = ["echo {{ state.last }}"]
+
+[[step.long]]
+kind = "shell-gate"
+description = "Runs on a long last item."
+needs = ["each"]
+when = "{{ state.last == 'b' }}"
+run = ["test -n {{ inputs.label }}"]
+accept_exit = [0]
+on_fail = "list"
+max_loops = 2
+
+[[step.script]]
+kind = "script"
+description = "Runs a script file."
+needs = ["short", "long"]
+runtime = "starlark"
+file = "tally.star"
+
+[[step.wait]]
+kind = "wait"
+description = "Waits for the tally."
+needs = ["script"]
+timeout = "10m"
+until = { command = ["test -s tally.txt"] }
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+needs = ["wait"]
+brief_text = "Code it."
+agent = { name = "coder" }
+
+[outputs.last]
+description = "The last item."
+from = "{{ state.last }}"
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "claude"
+model = "opus"
+
+[operator]
+agent = { name = "coder" }

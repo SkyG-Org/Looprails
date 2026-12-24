@@ -24,6 +24,11 @@ const EnvNamePattern = `^[A-Za-z_][A-Za-z0-9_]*$`
 
 var envName = regexp.MustCompile(EnvNamePattern)
 
+// IsEnvName tells whether name matches EnvNamePattern.
+func IsEnvName(name string) bool {
+	return envName.MatchString(name)
+}
+
 // EnvReserved reports whether a step's env may not set the variable.
 func EnvReserved(name string) bool {
 	return strings.HasPrefix(name, ReservedEnvPrefix) || slices.Contains(ReservedEnv, name)

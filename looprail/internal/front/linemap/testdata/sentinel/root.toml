@@ -1,0 +1,132 @@
+# Every place of the file that may hold a secret holds a sentinel: a value
+# starting with zqx must not reach the page, one starting with zqy must.
+[metadata]
+spec_version = "1.3.0"
+name = "Sentinel"
+description = "Every place a secret can sit."
+
+[inputs.static.accept]
+description = "The Accept header."
+schema = { type = "string" }
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "claude"
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+brief = "brief.md"
+agent = { name = "coder" }
+
+[step.code.env]
+SUB_PLAIN = "zqxAgentSubPlain41"
+SUB_MIXED = "Bearer zqxAgentSubMixed42 {{ env.X }}"
+SUB_MULTI = """
+zqxAgentSubMulti43
+second line"""
+
+[[step.check]]
+kind = "agent-gate"
+description = "Checks."
+needs = ["code"]
+accept = "ok"
+brief_text = "Check it."
+agent = { name = "coder" }
+env.DOTTED_PLAIN = "zqxGateDotted44"
+env.DOTTED_MIXED = "zqxGateDottedMixed45 {{ env.X }}"
+
+[[step.tool]]
+kind = "mcp"
+description = "Runs a local tool."
+needs = ["check"]
+command = ["tool-server", "--stdio"]
+tool = "search"
+env = {
+  INLINE_PLAIN = "zqxMcpInline46",
+  INLINE_MIXED = "zqxMcpInlineMixed47 {{ env.X }}",
+  INLINE_MULTI = '''
+zqxMcpInlineMulti48'''
+}
+
+[[step.remote]]
+kind = "mcp"
+description = "Asks a remote tool."
+needs = ["tool"]
+url = "https://mcp.example.com/mcp"
+tool = "search"
+headers = {
+  X-Plain = "zqxMcpHeader49",
+  X-Mixed = "Bearer zqxMcpHeaderMixed50 {{ env.MCP_TOKEN }}"
+}
+
+[[step.notify]]
+kind = "api"
+description = "Posts a note."
+needs = ["remote"]
+url = "https://hooks.example.com/{{ env.HOOK_PATH }}"
+method = "POST"
+body = { note = "zqyBodyShown51" }
+
+[step.notify.headers]
+Authorization = "Bearer zqxApiHeaderMixed52 {{ env.HOOK_TOKEN }}"
+X-Plain = "zqxApiHeader53"
+X-Only = "{{ env.HOOK_TOKEN }}"
+Accept = "{{ inputs.accept }}"
+X-Multi = """zqxApiHeaderMulti54"""
+
+[[step.served]]
+kind = "mcp"
+description = "Uses the tracker."
+needs = ["notify"]
+server = "tracker"
+tool = "issues"
+
+[[step.boarded]]
+kind = "mcp"
+description = "Uses the board."
+needs = ["served"]
+server = "board"
+tool = "cards"
+
+[[step.poll]]
+kind = "wait"
+description = "Waits for the hook."
+needs = ["boarded"]
+
+[step.poll.until.api]
+url = "https://hooks.example.com/status"
+wait_status = [404]
+fail_status = []
+body = "zqyWaitBodyShown55"
+headers.X-Plain = "zqxWaitHeader56"
+headers.X-Mixed = "Bearer zqxWaitHeaderMixed57 {{ env.WAIT_TOKEN }}"
+
+[[step.nested]]
+kind = "looprail"
+description = "Runs the child."
+needs = ["poll"]
+looprail = "child.toml"
+
+[mcp-servers.tracker]
+url = "https://tracker.example.com/mcp"
+headers = {
+  X-Plain = "zqxServerHeader58",
+  X-Mixed = "Bearer zqxServerHeaderMixed59 {{ env.SERVER_TOKEN }}"
+}
+
+[mcp-servers.tracker.auth]
+type = "oauth"
+client = { id = "client-id", secret = "zqxClientSecret60" }
+
+[mcp-servers.board]
+url = "https://board.example.com/mcp"
+auth = {
+  type = "oauth",
+  client = {
+    id = "{{ env.BOARD_ID }}",
+    secret = "zqxClientSecretMixed61 {{ env.BOARD_SECRET }}"
+  }
+}

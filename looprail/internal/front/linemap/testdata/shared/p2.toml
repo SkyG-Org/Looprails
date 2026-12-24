@@ -1,0 +1,23 @@
+[metadata]
+spec_version = "1.3.0"
+name = "Parent 2"
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "codex"
+
+[[decision-models.triage.llm]]
+provider = "local"
+model = "jev-latest"
+
+[decision-providers.local]
+format = "system-one"
+endpoint = "http://localhost:8080/v1/systemone"
+auth_env = "P2_KEY"
+
+[[step.run]]
+kind = "looprail"
+description = "Runs the shared looprail."
+looprail = "shared.toml"

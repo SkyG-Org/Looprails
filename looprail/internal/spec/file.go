@@ -504,7 +504,14 @@ type Step struct {
 	// looprail's environment with {{ env.<NAME> }}.
 	EnvRefs []string `toml:"-"`
 
-	templates []tmpl.Template
+	templates []fieldTemplate
+}
+
+// fieldTemplate is a template of a step and the field it was parsed from,
+// as errors name it: step.code.run[0].
+type fieldTemplate struct {
+	field string
+	t     tmpl.Template
 }
 
 type Override struct {
@@ -581,7 +588,9 @@ type File struct {
 	Path     string
 	Dir      string
 	Hash     string
-	briefs   map[string]string
+	// Data is the file's text as it loaded.
+	Data   []byte
+	briefs map[string]string
 	// scripts holds the text of each script file the steps read, by its
 	// resolved path.
 	scripts map[string]string
@@ -776,6 +785,7 @@ func parseWith(data []byte, src Source, inherited inheritedNames) (*File, error)
 		Path:           src.Path,
 		Dir:            src.Dir,
 		Hash:           hex.EncodeToString(sum[:]),
+		Data:           data,
 		briefs:         map[string]string{},
 		scripts:        map[string]string{},
 		Harnesses:      raw.Harnesses,

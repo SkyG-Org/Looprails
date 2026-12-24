@@ -12,17 +12,23 @@
 //
 // The <body> of every page it writes carries data-render="linemap", which
 // the old render's never does.
+//
+// The page is drawn from one JSON value, the definition document, which Go
+// builds from the loaded file and every looprail it runs, so the page
+// parses no TOML. Every environment value and secret the file writes is
+// masked here, as Hidden, so that none is anywhere in the written page.
 package linemap
 
 import (
 	"bytes"
+	"encoding/json"
 	"html"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
-// Entry is one looprail file of a folder: the file it loaded, or the errors
-// it did not load with.
+// Entry is one looprail file of a folder: the file it loaded, with the
+// looprails its looprail steps run, or the errors it did not load with.
 type Entry struct {
 	Path   string
 	File   *spec.File
@@ -48,4 +54,40 @@ func page(title string) []byte {
 	b.WriteString(html.EscapeString(title))
 	b.WriteString("</title>\n</head>\n<body data-render=\"linemap\">\n<p>looprail render: the new page is not built yet.</p>\n</body>\n</html>\n")
 	return b.Bytes()
+}
+
+// Document is the definition document of f, whose looprail steps must
+// already be loaded, as JSON. Its <, > and & are escaped, so no </script
+// or <!-- in it can end the block it is written into.
+func Document(f *spec.File) ([]byte, error) {
+	return json.Marshal(build(f))
+}
+
+// FolderDocument is the definition document of the files of the folder at
+// path, as Document writes it. A looprail step's path is relative to base.
+func FolderDocument(path, base string, entries []Entry) ([]byte, error) {
+	return json.Marshal(buildFolder(path, base, entries))
+}
+
+func build(f *spec.File) *Definition {
+	d := newDefinition()
+	b := newBuilder(".", d.Files)
+	d.Root = b.file(f, nil)
+	b.finish()
+	return d
+}
+
+func buildFolder(path, base string, entries []Entry) *Definition {
+	d := newDefinition()
+	b := newBuilder(base, d.Files)
+	d.Folder = &FolderDef{Path: path, Entries: []EntryDef{}}
+	for _, e := range entries {
+		en := EntryDef{Path: e.Path, Errors: e.Errors}
+		if e.File != nil {
+			en.Key = b.file(e.File, nil)
+		}
+		d.Folder.Entries = append(d.Folder.Entries, en)
+	}
+	b.finish()
+	return d
 }

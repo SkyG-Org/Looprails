@@ -328,5 +328,5 @@ var waitAPINeeds = map[string]string{
 func (v *validator) waitAPIRefs(sc scope, s *Step, a *WaitAPI) {
 	from := len(s.templates)
 	a.URLT, a.HeadersT = v.requestTemplates(sc, s.Field+".until.api", a.URL, a.Headers, a.Body)
-	s.EnvRefs = envRefs(s.templates[from:])
+	s.EnvRefs = envRefs(parsedOf(s.templates[from:]))
 }

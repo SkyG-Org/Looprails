@@ -160,6 +160,35 @@ func refStrings(s *Step) []string {
 	return slices.Compact(out)
 }
 
+func TestStepFieldRefs(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"refs.toml":  refsLooprail,
+		"child.toml": refsChild,
+		"review.md":  "Review {{ steps.gate.accepted }}.\n",
+		"child.md":   "Work.\n",
+	})
+	f, err := loadWithRuns(t, dir, "refs.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, fr := range f.Step("call").FieldRefs() {
+		got = append(got, fr.Field+" "+fr.Ref.String())
+	}
+	want := []string{
+		"for_each steps.list.outputs.items",
+		"when inputs.deep",
+		"when steps.list.status",
+		"url inputs.tag",
+		"headers.Authorization env.API_TOKEN",
+		"body.n[0] each.name",
+		"body.token steps.list.outputs.token",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("call's field refs:\n%v\nwant\n%v", got, want)
+	}
+}
+
 // eachOrderTop is a file whose step plan lists items, each with an id and
 // the ids it needs.
 const eachOrderTop = `[metadata]

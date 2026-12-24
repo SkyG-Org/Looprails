@@ -1,0 +1,31 @@
+[metadata]
+spec_version = "1.3.0"
+name = "Sentinel child"
+
+[[step.fix]]
+kind = "agent"
+description = "Fixes."
+brief_text = "Fix it."
+agent = { name = "coder" }
+
+[step.fix.env]
+CHILD_PLAIN = "zqxChildEnv63"
+CHILD_MULTI = '''
+zqxChildEnvMulti64
+'''
+
+[[step.ping]]
+kind = "api"
+description = "Pings."
+needs = ["fix"]
+url = "https://ping.example.com"
+headers = {
+  X-Plain = "zqxChildHeader65",
+  X-Mixed = "Bearer zqxChildHeaderMixed66 {{ env.PING_TOKEN }}"
+}
+
+[[step.leaf]]
+kind = "looprail"
+description = "Runs the leaf."
+needs = ["ping"]
+looprail = "leaf.json"
