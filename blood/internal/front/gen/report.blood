@@ -1,0 +1,754 @@
+/// The progress report of a run's Gen view, as site/mds/progress-reports.md
+/// and site/mds/simple-page.md describe it: the JSON a run's operator posts
+/// with report.post, of version 3, and the one validation of it, against
+/// the run as front/model and front/progress read it, which the operator's
+/// tool and the web page share. A report says what matters, one sentence
+/// of what the run does now, at most one picture of one of six shapes
+/// (focus.blood), which live agent step the page shows and in what words
+/// (agent.blood), notes on what asks a person, and earlier pictures to keep
+/// one click away. It resolves a report's references to the steps, items,
+/// rounds and requests of the run, fills its live tokens (tokens.blood),
+/// reads what an agent step's log says (agent.blood), and builds the
+/// outline of the run that run.outline answers with.
+///
+/// The report holds words, a choice of picture and where to look only:
+/// every state, count, clock and round is the run's, which the operator
+/// writes as a token and the page fills as it draws. Nothing here holds a
+/// word of any one looprail: every name comes from the run's design and
+/// events.
+///
+/// It uses looprail.front.model, looprail.front.progress,
+/// looprail.protocol.events and looprail.spec, as Go's package imports
+/// them, and nothing under run/.
+///
+/// Where Go differs, and what a caller does instead:
+/// - Go's Options.Logs and Values.Logs are functions from a step's name in
+///   the events to its *Activity. Here each is a Map from that name to the
+///   Activity, None for no logs at all, which the caller fills with the
+///   logs of the live agent steps before it checks or fills.
+/// - Go's NotDrawn takes a function of a step's key: not_drawn takes what
+///   it gives for each leaf of the tree, in order.
+/// - Go's Finder resolves against a *progress.Snapshot and may draw a frame
+///   of a looprail step that has not run. Here a Finder holds a view of the
+///   snapshot and grows a copy of its tree only when it draws such a frame.
+///   Target's methods take the Finder, whose tree their indices name.
+/// - A nil *Activity acts as an empty Activity {} in each of its methods,
+///   so they take an Activity.
+/// - A time.Time is a std.time.Timestamp, an Option where Go's may be zero,
+///   and a time.Duration an i64 of nanoseconds. A report's times stay the
+///   RFC 3339 text its JSON holds.
+/// - A nil pointer of Go is an Option, and a nil slice an empty Vec.
+///   Report.json() writes Go's members with std.json, Report.cleared not
+///   among them, and parse reads them back.
+namespace looprail.front.gen
+
+/// The version of the report's format that report.post takes. parse reads
+/// the reports of versions 1 and 2 of a recorded run too.
+pub const VERSION: i64 = 3
+
+/// The most bytes a report holds.
+pub const MAX_BYTES: u64 = 16 << 10
+/// The most characters of now.
+pub const MAX_NOW: u64 = 140
+/// The most characters of matters.
+pub const MAX_MATTERS: u64 = 140
+/// The most characters of because.
+pub const MAX_BECAUSE: u64 = 200
+/// The most characters of a focus's why.
+pub const MAX_WHY: u64 = 100
+/// The most characters of a label.
+pub const MAX_LABEL: u64 = 60
+/// The most characters of a fork's branch.
+pub const MAX_BRANCH: u64 = 90
+/// The most characters of the agent's as.
+pub const MAX_AS: u64 = 24
+/// The most characters of the agent's doing.
+pub const MAX_DOING: u64 = 140
+/// The most characters of the agent's next.
+pub const MAX_NEXT: u64 = 160
+/// The most characters of a pin's because.
+pub const MAX_PIN_BECAUSE: u64 = 140
+/// The most characters of a note's crux and why.
+pub const MAX_CRUX: u64 = 140
+/// The most parts of an agent's plan.
+pub const MAX_PARTS: u64 = 8
+/// The most characters of a part's name.
+pub const MAX_PART_NAME: u64 = 40
+/// The most pictures more names.
+pub const MAX_MORE: u64 = 2
+/// The most places of a scene.
+pub const MAX_PLACES: u64 = 7
+/// The most characters of a place's label.
+pub const MAX_PLACE_LABEL: u64 = 40
+/// The most characters of a noun.
+pub const MAX_NOUN: u64 = 20
+/// The fewest places of a flow and stops of items.
+pub const MIN_STOPS: u64 = 2
+/// The most places of a flow and stops of items.
+pub const MAX_STOPS: u64 = 5
+/// How many lanes a scene draws; it folds the rest by state.
+pub const MAX_LANES: u64 = 6
+/// How many pieces a lane draws; it folds the rest by state.
+pub const MAX_PIECES: u64 = 12
+/// How many earlier sentences of now a report keeps.
+pub const MOST_EARLIER: u64 = 6
+
+/// The least agent.quiet_ok.
+pub const MIN_QUIET_OK: i64 = looprail.front.model.MINUTE
+/// The most agent.quiet_ok.
+pub const MAX_QUIET_OK: i64 = 15 * looprail.front.model.MINUTE
+/// The default of gen.quiet_ok_minutes.
+pub const DEFAULT_QUIET_OK: i64 = 5 * looprail.front.model.MINUTE
+
+/// The prefix of a note on a live agent step quiet past its quiet_ok.
+pub const REF_STALL: str = "stall:"
+/// The prefix of a note on a step that failed.
+pub const REF_FAULT: str = "fault:"
+
+/// Go's zero time.Time as its JSON writes it.
+pub const ZERO_TIME: str = "0001-01-01T00:00:00Z"
+
+/// The top-level keys of a report, in Go's order.
+fn report_keys() -> Vec<str> {
+    ["v", "matters", "now", "because", "focus", "agent", "attention", "more"]
+}
+
+/// The keys of the scene format, version 2, which a report of this version
+/// leaves out.
+fn old_keys() -> Vec<str> {
+    ["title", "why", "scene", "marks"]
+}
+
+/// The step kinds whose icon a place of a scene may carry.
+pub fn icons() -> Vec<str> {
+    ["shell", "agent", "shell-gate", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "script", "script-gate"]
+}
+
+/// How sure a lean is.
+pub fn sures() -> Vec<str> {
+    ["low", "some", "high"]
+}
+
+/// A progress report: what the operator wrote, with what report.post kept
+/// of the reports before it, and when.
+///
+/// matters, focus, and the agent's ref, as and quiet_ok carry over from the
+/// report before when a report leaves them out (carry). posted and notes
+/// are the tool's: when it took the report, and how many of the operator's
+/// notes there were as it did. drawn is when the picture it holds was first
+/// posted. said is now with its tokens filled as it was posted, and earlier
+/// the said of the reports before it, at most MOST_EARLIER, oldest first.
+/// shelf are the earlier pictures more names. cleared says the report asked
+/// for no picture, so carry keeps none of the last; json() never writes it.
+@derive(std.Eq)
+pub struct Report {
+    /// The version, VERSION once checked.
+    pub v: i64 = 0
+    /// What a person cares about in the run.
+    pub matters: str = ""
+    /// One sentence of what the run does now.
+    pub now: str = ""
+    /// Why, in one sentence.
+    pub because: str = ""
+    /// The picture.
+    pub focus: Option<Focus> = .None
+    /// The live agent step the page shows.
+    pub agent: Option<Agent> = .None
+    /// The notes on what asks a person.
+    pub attention: Vec<Note> = []
+    /// The earlier pictures to keep one click away, as shape:ref.
+    pub more: Vec<str> = []
+    /// When report.post took it, as RFC 3339 text, "" for none.
+    pub posted: str = ""
+    /// How many of the operator's notes there were as it was taken.
+    pub notes: i64 = 0
+    /// When the picture it holds was first posted, "" for none.
+    pub drawn: str = ""
+    /// now with its tokens filled as it was posted.
+    pub said: str = ""
+    /// The said of the reports before it, oldest first.
+    pub earlier: Vec<Said> = []
+    /// The earlier pictures more names.
+    pub shelf: Vec<Focus> = []
+    /// Says the report asked for no picture.
+    pub cleared: bool = false
+}
+
+/// What the page said of the run at a time: a report's now, its tokens
+/// filled.
+@derive(std.Eq)
+pub struct Said {
+    /// The sentence.
+    pub now: str = ""
+    /// When, as RFC 3339 text.
+    pub at: str = ZERO_TIME
+}
+
+/// The operator's note on a row of what asks a person: ref is
+/// request:<id>, stall:<step> or fault:<step>, crux the matter in one line,
+/// and for a request lean the id of the option the operator leans to, with
+/// how sure it is and why.
+@derive(std.Eq)
+pub struct Note {
+    /// The row.
+    pub ref: str = ""
+    /// The matter in one line.
+    pub crux: str = ""
+    /// The option the operator leans to.
+    pub lean: str = ""
+    /// How sure the lean is.
+    pub sure: str = ""
+    /// Why.
+    pub why: str = ""
+}
+
+/// Whether r changes the picture of last.
+pub fn Report.redraws(r: Report, last: Report) -> bool {
+    focus_json(r.focus) != focus_json(last.focus)
+}
+
+/// Whether r says what last says, whenever each was posted.
+pub fn Report.same(r: Report, last: Report) -> bool {
+    report_said(r) == report_said(last)
+}
+
+/// The JSON of r with what the tool sets left out, as Go's Same compares.
+fn report_said(r: Report) -> str {
+    let x = r.clone()
+    x.posted = ""
+    x.notes = 0
+    x.drawn = ""
+    x.said = ""
+    x.earlier = []
+    x.shelf = []
+    x.json()
+}
+
+/// Fills what r leaves out with what last says, which stays until a later
+/// report changes it: what matters, the picture, and the agent step's ref,
+/// name and quiet_ok. A report that names another agent step keeps none of
+/// the last one's, and one that cleared its picture keeps no picture.
+/// Nothing else carries over.
+pub fn Report.carry(mut r: Report, last: Option<Report>) {
+    let .Some(l) = last else { return }
+    if r.matters == "" {
+        r.matters = l.matters.clone()
+    }
+    if r.focus.is_none() && !r.cleared && l.focus.is_some() {
+        r.focus = l.focus.clone()
+    }
+    let .Some(la) = l.agent else { return }
+    if la.ref == "" {
+        return
+    }
+    let .Some(a) = r.agent.clone() else {
+        r.agent = .Some(Agent { ref: la.ref.clone(), r#as: la.r#as.clone(), quiet_ok: la.quiet_ok.clone() })
+        return
+    }
+    if a.ref == "" || a.ref == la.ref {
+        let mine = a.clone()
+        mine.ref = la.ref.clone()
+        if mine.r#as == "" {
+            mine.r#as = la.r#as.clone()
+        }
+        if mine.quiet_ok == "" {
+            mine.quiet_ok = la.quiet_ok.clone()
+        }
+        r.agent = .Some(mine)
+    }
+}
+
+/// The operator's note on the row ref, None for none.
+pub fn Report.note_on(r: Report, ref: str) -> Option<Note> {
+    for n in r.attention {
+        if n.ref == ref {
+            return .Some(n.clone())
+        }
+    }
+    .None
+}
+
+/// The agent step the report names, empty for none.
+pub fn Report.agent_ref(r: Report) -> str {
+    if r.agent is .Some(a) { a.ref.clone() } else { "" }
+}
+
+/// Whether the page draws the step named key in the events beside what
+/// asks a person: it is in the picture, or it is agent, the key of the live
+/// agent step the agent card shows as agent_of picks it; empty for none.
+pub fn Report.draws(r: Report, key: str, agent: str) -> bool {
+    if r.focus is .Some(f) {
+        if f.shows(key) {
+            return true
+        }
+    }
+    agent != "" && within(key, agent)
+}
+
+/// The live steps of the run the page draws nowhere under the report, as
+/// not_drawn counts them: neither in its picture nor the agent step the
+/// agent card shows.
+pub fn Report.off_picture(r: Report, snap: looprail.front.progress.Snapshot) -> Vec<looprail.front.progress.Leaf> {
+    let agent = ""
+    if agent_of(snap, r.agent_ref()) is .Some(l) {
+        agent = snap.tree.nodes[l.node].key.clone()
+    }
+    let drawn: Vec<bool> = []
+    for l in snap.tree.leaves {
+        drawn.push(r.draws(snap.tree.nodes[l.node].key, agent))
+    }
+    not_drawn(snap, drawn)
+}
+
+/// The live steps of snap the page draws nowhere, which its chip row
+/// counts: each step that runs no looprail, running or waiting, that drawn,
+/// one for each leaf of snap's tree in order, says neither the picture nor
+/// the agent card shows. A step that asks a person or failed is always in
+/// what asks a person, so it is never one of them.
+pub fn not_drawn(snap: looprail.front.progress.Snapshot, drawn: Vec<bool>) -> Vec<looprail.front.progress.Leaf> {
+    let out: Vec<looprail.front.progress.Leaf> = []
+    for i in 0..snap.tree.leaves.len() {
+        let n = snap.tree.nodes[snap.tree.leaves[i].node]
+        if n.st != looprail.front.progress.RUNNING && n.st != looprail.front.progress.WAITING || n.d.kind == looprail.spec.KIND_LOOPRAIL {
+            continue
+        }
+        if i < drawn.len() && drawn[i] {
+            continue
+        }
+        out.push(snap.tree.leaves[i].clone())
+    }
+    out
+}
+
+/// A report as validated: what is kept, and what was dropped or is warned
+/// of, one line each, for the operator to fix. refusals are what
+/// report.post refuses while Options.refuse is set; it then saves nothing.
+pub struct Result {
+    /// What is kept.
+    pub report: Report = Report {}
+    /// What was dropped.
+    pub drops: Vec<str> = []
+    /// What is warned of.
+    pub warnings: Vec<str> = []
+    /// What is refused.
+    pub refusals: Vec<str> = []
+}
+
+/// How check treats a report beyond the rules of its format.
+pub struct Options {
+    /// Refuses what breaks a rule, as report.post does on a turn's first and
+    /// second try. Unset, a text is cut at the last sentence end inside its
+    /// limit, and what breaks a rule is dropped.
+    pub refuse: bool = false
+    /// The report the operator posted last on this run, None for none: a
+    /// report that says the same is warned of.
+    pub last: Option<Report> = .None
+    /// The pictures of the earlier reports of this run, oldest first, which
+    /// more may name.
+    pub pictures: Vec<Focus> = []
+    /// When the report is checked; None for the snapshot's time.
+    pub now: Option<std.time.Timestamp> = .None
+    /// What the log of each step says, by its name in the events; None for
+    /// no logs at all. Go's is a function.
+    pub logs: Option<Map<str, Activity>> = .None
+    /// How long a live agent step may stay quiet when no report says, 0 for
+    /// DEFAULT_QUIET_OK: gen.quiet_ok_minutes.
+    pub quiet_ok: i64 = 0
+}
+
+/// What parse and check fail with.
+pub struct ReportError {
+    /// What is wrong, in Go's words.
+    pub text: str
+}
+
+/// A report that report.post validated, as an operator event carries it. A
+/// report of version 2 draws its title as now, its why as because, its
+/// scene as a picture of the shape scene, and a do mark on a request as a
+/// note on it; one of version 1 its title and why. What follows "the
+/// report: " in a failure is ours: Go's is encoding/json's.
+pub fn parse(raw: str) -> Report fails { ReportError } {
+    let .Some(top) = struct_fields(.Some(raw.clone()), ["v=int"]) else { fail ReportError { text: "the report: it is no JSON object" } }
+    let (v, ok) = int_of_or_absent(member(top, "v"))
+    if !ok {
+        fail ReportError { text: "the report: v is no integer" }
+    }
+    if v == VERSION {
+        let .Some(r) = read_report(raw) else { fail ReportError { text: "the report: a field holds a value of another type" } }
+        return r
+    }
+    if v == 1 || v == 2 {
+        let .Some(r) = read_old(raw, v) else { fail ReportError { text: "the report: a field holds a value of another type" } }
+        return r
+    }
+    fail ReportError { text: "the report is of version $v, not $VERSION" }
+}
+
+/// The fields of raw for names, None when Go's decoder fails on it as a
+/// struct; null gives none.
+fn struct_fields(raw: Option<str>, names: Vec<str>) -> Option<Map<str, str>> {
+    match fields_of(raw, names) {
+        .Bad => .None,
+        .Null => .Some(Map.new<str, str>()),
+        .Of { values } => .Some(values),
+    }
+}
+
+/// raw read into a Go string, an absent member leaving it empty.
+fn str_of_or_absent(raw: Option<str>) -> (str, bool) {
+    if raw.is_none() { ("", true) } else { str_of(raw) }
+}
+
+/// raw read into a Go int, an absent member leaving it 0.
+fn int_of_or_absent(raw: Option<str>) -> (i64, bool) {
+    if raw.is_none() { (0, true) } else { int_of(raw) }
+}
+
+/// raw read into a Go bool, an absent member leaving it false.
+fn bool_of_or_absent(raw: Option<str>) -> (bool, bool) {
+    if raw.is_none() { (false, true) } else { bool_of(raw) }
+}
+
+/// raw read into a Go uint64, an absent member leaving it 0.
+fn u64_of_or_absent(raw: Option<str>) -> (u64, bool) {
+    if raw.is_none() { (0, true) } else { u64_of(raw) }
+}
+
+/// raw read into a Go []string, an absent member or null leaving it empty.
+fn strs_of_or_absent(raw: Option<str>) -> (Vec<str>, bool) {
+    if raw.is_none() {
+        return ([], true)
+    }
+    let (list, ok) = strs_of(raw)
+    (list ?? [], ok)
+}
+
+/// The items of the list raw, an absent member or null giving none.
+fn items_of_or_absent(raw: Option<str>) -> (Vec<str>, bool) {
+    if raw.is_none() {
+        return ([], true)
+    }
+    let (list, ok) = items_of(raw)
+    (list ?? [], ok)
+}
+
+/// raw read into a Go time.Time, kept as its text: "" when absent or null,
+/// None when it is no RFC 3339 text std reads.
+fn time_of_or_absent(raw: Option<str>) -> Option<str> {
+    if raw.is_none() || raw == .Some("null") {
+        return .Some("")
+    }
+    let (s, ok) = str_of(raw)
+    if !ok {
+        return .None
+    }
+    time_text(raw ?? "", "")
+}
+
+/// Checks the report raw against the run: it keeps what is valid, drops
+/// the rest, refuses or cuts what breaks a rule, and warns, as Result says.
+/// It fails only on what leaves no report: no JSON object, more than
+/// MAX_BYTES, or another version. What the report leaves out it does not
+/// carry over: carry does.
+pub fn check(raw: str, snap: looprail.front.progress.Snapshot, opts: Options) -> Result fails { ReportError } {
+    if raw.len() > MAX_BYTES {
+        fail ReportError { text: "the report is ${raw.len()} bytes, over the limit of $MAX_BYTES: write less" }
+    }
+    let .Some(top) = first_object(raw) else {
+        fail ReportError { text: "the report is a JSON object: {\"v\": 3, \"now\": \"...\", \"focus\": {...}, \"agent\": {...}}" }
+    }
+    let (v, ok) = int_of(member(top, "v"))
+    if !ok || v != VERSION {
+        fail ReportError { text: "v is $VERSION, the version of the format" }
+    }
+    let now = opts.now ?? snap.now
+    let c = new_checker(snap, opts, now)
+    let keys: Vec<str> = []
+    for k in top.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    for k in keys {
+        if old_keys().contains(k) {
+            c.warn("${looprail.gostd.quote(k)} is a key of the scene format of version 2, which this version leaves out: say it in now, because or a focus of the shape scene")
+        } else if !report_keys().contains(k) {
+            c.drop("the field ${looprail.gostd.quote(k)} of the report: a report has ${std.text.join(report_keys(), ", ")}")
+        }
+    }
+    let r = Report { v: VERSION }
+    r.now = c.say(member(top, "now"), "now", MAX_NOW)
+    if r.now == "" {
+        c.wrong("now: every report says in one sentence what the run does now, at most $MAX_NOW characters")
+        if opts.last is .Some(l) {
+            r.now = l.now.clone()
+        }
+    }
+    r.matters = c.say(member(top, "matters"), "matters", MAX_MATTERS)
+    let last_matters = if opts.last is .Some(l) { l.matters.clone() } else { "" }
+    if r.matters == "" && last_matters == "" {
+        c.warn("the report has no matters: your first report says what a person cares about in this run, at most $MAX_MATTERS characters")
+    }
+    r.because = c.say(member(top, "because"), "because", MAX_BECAUSE)
+    let n = c.sentences(r.because).len()
+    if n > 1 {
+        c.warn("because has $n sentences: keep one, only what the page does not show")
+    }
+    let (focus, cleared) = c.focus(member(top, "focus"))
+    r.focus = focus
+    r.cleared = cleared
+    r.agent = c.agent(member(top, "agent"), opts.last)
+    r.attention = c.attention(member(top, "attention"), r.agent, opts.last)
+    r.more = c.more(member(top, "more"), mut r, opts.pictures)
+    if opts.last is .Some(l) {
+        if r.same(l) {
+            c.warn("it says what your last report said: when it is still true, post nothing and end the turn with the one word unchanged")
+        }
+    }
+    Result { report: r, drops: c.drops.clone(), warnings: c.warnings.clone(), refusals: c.refusals.clone() }
+}
+
+/// The members of the first JSON value of raw, as Go's json.Decoder reads
+/// a map from it, None when it is no object or more follows it: Go's More
+/// says more follows unless what is next is the end, ] or }.
+fn first_object(raw: str) -> Option<Map<str, str>> {
+    let bytes = std.bytes.of_str(raw)
+    let framer = std.json.Framer.with_options(std.json.FramerOptions { max_depth: JSON_DEPTH })
+    let fed = framer.feed_eof(bytes, true)
+    let .Value { span, consumed } = fed else { return .None }
+    let .Chunk { from, to } = span else { return .None }
+    if to > bytes.len() || from > to || consumed > bytes.len() {
+        return .None
+    }
+    let rest = std.json.skip_ws(bytes, to)
+    if rest < bytes.len() && bytes[rest] != ']' && bytes[rest] != '}' {
+        return .None
+    }
+    let .Ok(value) = try std.text.from_utf8_slice(bytes[from..to]) else { return .None }
+    members(.Some(value))
+}
+
+/// The regular expressions check matches with, compiled once a check, on
+/// the vendored regex.
+struct Patterns {
+    web: Option<regex.Matcher>
+    sentence_end: Option<regex.Matcher>
+    label_path: Option<regex.Matcher>
+    states: Option<regex.Matcher>
+    clocks: Option<regex.Matcher>
+    glossed: Option<regex.Matcher>
+    digit: Option<regex.Matcher>
+    spelled: Option<regex.Matcher>
+}
+
+// Go's patterns are RE2's, whose \b is a boundary of the ASCII word
+// characters [0-9A-Za-z_], and whose \d and \s are ASCII too. The vendored
+// regex reads \b, \d and \s as Unicode's, so each pattern spells Go's out:
+// \d as [0-9], \s as [\t\n\f\r ], and \b as (?-u:\b), the vendored
+// regex's ASCII boundary, which is Go's. Under (?i) both fold s to ſ and k
+// to the Kelvin sign, which neither counts as a word character.
+
+/// Go's (?i)([a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bjavascript:|\bdata:), which
+/// finds a web address or a script's.
+const WEB_ADDRESS: str = r#"(?i)(?:[a-z][a-z0-9+.-]*://|(?-u:\b)www\.|(?-u:\b)javascript:|(?-u:\b)data:)"#
+/// Go's sentence end, [.!?]+(\s+|$).
+const SENTENCE_END: str = r#"[.!?]+(?:[\t\n\f\r ]+|$)"#
+/// Go's path into an item's own value, ^\$(\.[A-Za-z0-9_-]+|\[\d+\])*$.
+const LABEL_PATH: str = r#"^\$(?:\.[A-Za-z0-9_-]+|\[[0-9]+\])*$"#
+/// Go's (?i)\b(\d+\s*(/|of)\s*\d+|\d+\s+(steps?|items?|rounds?)|\d+\s*%|passed|failed|failing|running|finished|succeeded|completed?|pending|in progress)\b,
+/// the words that state a count or a status.
+const STATES: str = r#"(?i)(?-u:\b)(?:[0-9]+[\t\n\f\r ]*(?:/|of)[\t\n\f\r ]*[0-9]+|[0-9]+[\t\n\f\r ]+(?:steps?|items?|rounds?)|[0-9]+[\t\n\f\r ]*%|passed|failed|failing|running|finished|succeeded|completed?|pending|in progress)(?-u:\b)"#
+/// Go's (?i)\b(\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hrs?|hours?|days?)|\d{1,2}:\d{2}|round\s+\d+)\b,
+/// the words that state a time or a round.
+const CLOCKS: str = r#"(?i)(?-u:\b)(?:[0-9]+[\t\n\f\r ]*(?:s|sec|secs|seconds?|m|min|mins|minutes?|h|hrs?|hours?|days?)|[0-9]{1,2}:[0-9]{2}|round[\t\n\f\r ]+[0-9]+)(?-u:\b)"#
+/// Go's \{[a-z]+:[^}]*\}|#\d+\b|`[^`]*`, the parts of a text a digit may
+/// stand in: a token, an id as #123, and text in backticks.
+const GLOSSED: str = r#"\{[a-z]+:[^}]*\}|#[0-9]+(?-u:\b)|`[^`]*`"#
+/// Go's word with a digit in it, \S*\d\S*.
+const DIGIT: str = r#"[^\t\n\f\r ]*[0-9][^\t\n\f\r ]*"#
+/// Go's (?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twice|thrice|first|second|third|fourth|fifth|last round)\b,
+/// the words that count or order in letters.
+const SPELLED: str = r#"(?i)(?-u:\b)(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twice|thrice|first|second|third|fourth|fifth|last round)(?-u:\b)"#
+
+/// The vendored regex's matcher of pattern, one of this package's own,
+/// which compiles.
+fn matcher_of(pattern: str) -> Option<regex.Matcher> {
+    let compiled = try regex.Matcher.compile(pattern, regex.CompileOptions {})
+    compiled.ok()
+}
+
+/// Compiles each pattern.
+fn Patterns.compile() -> Patterns {
+    Patterns {
+        web: matcher_of(WEB_ADDRESS),
+        sentence_end: matcher_of(SENTENCE_END),
+        label_path: matcher_of(LABEL_PATH),
+        states: matcher_of(STATES),
+        clocks: matcher_of(CLOCKS),
+        glossed: matcher_of(GLOSSED),
+        digit: matcher_of(DIGIT),
+        spelled: matcher_of(SPELLED),
+    }
+}
+
+/// The span of the first match of m in s from at, leftmost first as Go's
+/// FindStringIndex finds it.
+fn match_span(m: Option<regex.Matcher>, s: str, at: u64) -> Option<(u64, u64)> {
+    let .Some(re) = m else { return .None }
+    let .Some(c) = re.captures_at(s, at) else { return .None }
+    c.group(0)
+}
+
+/// The first match of m in s, as Go's FindString finds it, "" for none.
+fn first_match(m: Option<regex.Matcher>, s: str) -> str {
+    let .Some((from, to)) = match_span(m, s, 0) else { return "" }
+    s[from..to].clone()
+}
+
+/// What checks one report: the run's shape and finder, the time, the
+/// options, and what it dropped, warned of and refused.
+struct Checker {
+    snap: view looprail.front.progress.Snapshot
+    shape: Shape
+    find: Finder
+    now: std.time.Timestamp
+    opts: Options
+    refuse: bool
+    patterns: Patterns
+    drops: Vec<str> = []
+    warnings: Vec<str> = []
+    refusals: Vec<str> = []
+}
+
+/// A checker of a report against snap at now.
+fn new_checker(snap: looprail.front.progress.Snapshot, opts: Options, now: std.time.Timestamp) -> Checker from { snap } {
+    Checker { shape: shape_of(snap.run), refuse: opts.refuse, snap, find: new_finder(), now, opts: opts.clone(), patterns: Patterns.compile() }
+}
+
+/// Notes a drop.
+fn Checker.drop(mut c: Checker, text: str) {
+    c.drops.push(text.clone())
+}
+
+/// Notes a warning.
+fn Checker.warn(mut c: Checker, text: str) {
+    c.warnings.push(text.clone())
+}
+
+/// Notes what breaks a rule: refused while the checker refuses, and else
+/// dropped.
+fn Checker.wrong(mut c: Checker, text: str) {
+    if c.refuse {
+        c.refusals.push(text.clone())
+        return
+    }
+    c.drop(text)
+}
+
+/// The string field at, and false when it is absent, empty or no string.
+/// Over most characters it is refused while the checker refuses, and else
+/// cut at the last sentence end inside the limit.
+fn Checker.text(mut c: Checker, raw: Option<str>, at: str, most: u64) -> (str, bool) {
+    if raw.is_none() || raw == .Some("null") {
+        return ("", false)
+    }
+    let (got, ok) = str_of(raw)
+    if !ok {
+        c.wrong("$at: it is a string")
+        return ("", false)
+    }
+    let s = looprail.gostd.trim_space(got)
+    let n = std.text.char_count(s)
+    if n > most {
+        if c.refuse {
+            c.wrong("$at: $n characters, ${n - most} over its limit of $most")
+            return (s, true)
+        }
+        s = cut(s, most)
+        c.warn("$at: $n characters, over its limit of $most, so it was cut to ${looprail.gostd.quote(s)}")
+    }
+    let some = s != ""
+    (s, some)
+}
+
+/// s cut to at most most characters: at the last sentence end inside the
+/// limit, else at the last space, with an ellipsis.
+pub fn cut(s: str, most: u64) -> str {
+    if std.text.char_count(s) <= most {
+        return s.clone()
+    }
+    let inside = chars_prefix(s, most)
+    let end: u64 = 0
+    let i: u64 = 0
+    while i < inside.len() {
+        let d = std.text.decode_char(inside, i)
+        let next = i + d.len
+        if d.c == '.' || d.c == '!' || d.c == '?' {
+            if next == inside.len() || inside.byte(next) == ' ' || inside.byte(next) == '\n' {
+                end = next
+            }
+        }
+        i = next
+    }
+    if end > 0 {
+        return looprail.gostd.trim_space(inside[..end].clone())
+    }
+    let shorter = if most > 0 { chars_prefix(s, most - 1) } else { "" }
+    if looprail.gostd.last_index_any(shorter, " \n") is .Some(at) {
+        if at > 0 {
+            shorter = shorter[..at].clone()
+        }
+    }
+    "${looprail.gostd.trim_right(looprail.gostd.trim_space(shorter), ",;:-")}…"
+}
+
+/// The first n characters of s.
+fn chars_prefix(s: str, n: u64) -> str {
+    let i: u64 = 0
+    let k: u64 = 0
+    while k < n && i < s.len() {
+        i += std.text.decode_char(s, i).len
+        k += 1
+    }
+    s[..i].clone()
+}
+
+/// Whether s holds a web address or a script's.
+fn Checker.address(c: Checker, s: str) -> bool {
+    match_span(c.patterns.web, s, 0).is_some()
+}
+
+/// The one reference at, trimmed.
+fn Checker.ref(mut c: Checker, raw: Option<str>, at: str) -> str {
+    if raw.is_none() || raw == .Some("null") {
+        return ""
+    }
+    let (s, ok) = str_of(raw)
+    if !ok {
+        c.wrong("$at: it is a string")
+        return ""
+    }
+    looprail.gostd.trim_space(s)
+}
+
+/// The sentences of s.
+fn Checker.sentences(c: Checker, s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = looprail.gostd.trim_space(s)
+    while rest != "" {
+        let .Some((_, to)) = match_span(c.patterns.sentence_end, rest, 0) else {
+            out.push(rest.clone())
+            break
+        }
+        out.push(looprail.gostd.trim_space(rest[..to].clone()))
+        rest = looprail.gostd.trim_space(rest[to..].clone())
+    }
+    out
+}
+
+/// The design key of the step name of the looprail whose design key is key.
+fn join_key(key: str, name: str) -> str {
+    if key == "" {
+        return name.clone()
+    }
+    std.text.join([key.clone(), name.clone()], "/")
+}

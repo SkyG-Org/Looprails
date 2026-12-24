@@ -119,6 +119,50 @@ test "trim_right gives Go's strings.TrimRight" {
     assert trim_right("", "x") == ""
 }
 
+test "trim_right gives Go's strings.TrimRight on each case" {
+    provide { std.sys.Host } {
+        let lines = cases("trim_right")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<JoinCase>(line)?
+            std.test.assert_msg(trim_right(c.a, c.b) == c.out, line)
+        }
+    }
+}
+
+test "trim gives Go's strings.Trim" {
+    provide { std.sys.Host } {
+        let lines = cases("trim")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<JoinCase>(line)?
+            std.test.assert_msg(trim(c.a, c.b) == c.out, line)
+        }
+        assert trim(" .a b!? ", " .!?:;") == "a b"
+    }
+}
+
+/// A case of last_index_any: Go's index, -1 for none.
+@derive(std.Json)
+priv struct IndexCase {
+    a: str = ""
+    b: str = ""
+    out: i64 = 0
+}
+
+test "last_index_any gives Go's strings.LastIndexAny" {
+    provide { std.sys.Host } {
+        let lines = cases("last_index_any")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<IndexCase>(line)?
+            let got: i64 = if last_index_any(c.a, c.b) is .Some(i) { i.to_i64() } else { 0 - 1 }
+            std.test.assert_msg(got == c.out, line)
+        }
+        assert last_index_any("a b\nc", " \n") == .Some(3)
+    }
+}
+
 test "is_control gives Go's unicode.IsControl" {
     for c in [0x00u32, 0x09, 0x0A, 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9B, 0x9F] {
         assert is_control(c)

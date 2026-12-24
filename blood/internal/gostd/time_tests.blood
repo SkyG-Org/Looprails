@@ -31,3 +31,25 @@ test "duration_round rounds as Go's Duration.Round" {
         assert duration_round(c.0, c.1) == c.2
     }
 }
+
+/// A case of parse_duration: ok is false where Go's fails.
+@derive(std.Json)
+priv struct DurationCase {
+    @std.Json(rename: "in") input: str = ""
+    ok: bool = false
+    out: i64 = 0
+}
+
+test "parse_duration reads as Go's time.ParseDuration" {
+    provide { std.sys.Host } {
+        let lines = cases("parse_duration")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<DurationCase>(line)?
+            let got = parse_duration(c.input)
+            let want: Option<i64> = if c.ok { .Some(c.out) } else { .None }
+            std.test.assert_msg(got == want, line)
+        }
+        assert parse_duration("4m30s") == .Some(270_000_000_000)
+    }
+}

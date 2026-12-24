@@ -1,0 +1,356 @@
+namespace looprail.front.gen
+
+/// How long a part of the run has run, or took.
+pub const TOKEN_CLOCK: str = "clock"
+/// How many of its parts finished, of how many.
+pub const TOKEN_COUNT: str = "count"
+/// The round a step is on.
+pub const TOKEN_ROUND: str = "round"
+/// How many rounds a gate has left.
+pub const TOKEN_LEFT: str = "left"
+/// How many tool calls an agent step made.
+pub const TOKEN_TOOLS: str = "tools"
+/// How many files an agent step edited.
+pub const TOKEN_FILES: str = "files"
+/// How long a request waited.
+pub const TOKEN_WAITED: str = "waited"
+/// How long an agent step wrote nothing.
+pub const TOKEN_SILENCE: str = "silence"
+
+/// The kinds of token, each written {kind:REF}; count takes
+/// {count:REF:running} too, and waited a request's id for its REF.
+pub fn tokens() -> Vec<str> {
+    [TOKEN_CLOCK, TOKEN_COUNT, TOKEN_ROUND, TOKEN_LEFT, TOKEN_TOOLS, TOKEN_FILES, TOKEN_WAITED, TOKEN_SILENCE]
+}
+
+/// One live token of the operator's text.
+@derive(std.Eq)
+pub struct Token {
+    /// The token as written.
+    pub raw: str = ""
+    /// Its kind.
+    pub kind: str = ""
+    /// The part of the run it is of.
+    pub ref: str = ""
+    /// What follows the last colon of its REF, as running.
+    pub filter: str = ""
+}
+
+/// The spans of the tokens of s, in order, as Go's \{([a-z]+):([^}]*)\}
+/// finds them, with the span of each one's kind and REF. Matched by hand,
+/// as the page fills tokens on each draw.
+fn token_spans(s: str) -> Vec<(u64, u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64, u64)> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '{' {
+            i += 1
+            continue
+        }
+        let k = i + 1
+        while k < s.len() && s.byte(k) >= 'a' && s.byte(k) <= 'z' {
+            k += 1
+        }
+        if k == i + 1 || k >= s.len() || s.byte(k) != ':' {
+            i += 1
+            continue
+        }
+        let e = k + 1
+        while e < s.len() && s.byte(e) != '}' {
+            e += 1
+        }
+        if e >= s.len() {
+            // No } follows, so no later token can close either.
+            break
+        }
+        out.push((i, e + 1, k, e))
+        i = e + 1
+    }
+    out
+}
+
+/// The tokens of s, in order.
+fn tokens_in(s: str) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for (from, to, colon, close) in token_spans(s) {
+        out.push(token_at(s, from, to, colon, close))
+    }
+    out
+}
+
+/// The token of s at from..to, its kind before colon and its REF up to
+/// close.
+fn token_at(s: str, from: u64, to: u64, colon: u64, close: u64) -> Token {
+    let t = Token { raw: s[from..to].clone(), kind: s[from + 1..colon].clone(), ref: looprail.gostd.trim_space(s[colon + 1..close].clone()) }
+    if !t.ref.starts_with(REF_REQUEST) {
+        let found = try t.ref.rfind(":")
+        if found is .Ok(i) {
+            t.filter = t.ref[i + 1..].clone()
+            t.ref = t.ref[..i].clone()
+        }
+    }
+    t
+}
+
+/// Whether s is one token and nothing else.
+pub fn one_token(s: str) -> bool {
+    let ts = tokens_in(s)
+    ts.len() == 1 && ts[0].raw == looprail.gostd.trim_space(s)
+}
+
+/// What is wrong with t, empty when nothing is.
+fn Checker.token_wrong(c: Checker, t: Token) -> str {
+    if !tokens().contains(t.kind) {
+        return "is none of the tokens: {clock:REF}, {count:REF}, {count:REF:running}, {round:REF}, {left:REF}, {tools:REF}, {files:REF}, {waited:REQUEST}, {silence:REF}"
+    }
+    if t.filter != "" && (t.kind != TOKEN_COUNT || t.filter != "running") {
+        return "takes no :${t.filter}"
+    }
+    if t.kind == TOKEN_WAITED {
+        let id = if t.ref.starts_with(REF_REQUEST) { t.ref[REF_REQUEST.len()..].clone() } else { t.ref.clone() }
+        if c.snap.run.request(id).is_none() {
+            return "names no open request of this run: write its id, as run.outline lists it"
+        }
+        return ""
+    }
+    let .Some(d) = c.shape.design(t.ref) else { return "names no step of this run: copy a ref from run.outline" }
+    if t.kind == TOKEN_LEFT && d.on_fail == "" {
+        return "names no step that sends the run back"
+    }
+    if (t.kind == TOKEN_TOOLS || t.kind == TOKEN_FILES || t.kind == TOKEN_SILENCE) && !c.agent_step(t.ref) {
+        return "names no agent step"
+    }
+    ""
+}
+
+/// One part of a text of the report as the page draws it: the operator's
+/// own words, or a token's value, which since, when set, says is a clock
+/// that counts on from then.
+@derive(std.Eq)
+pub struct Part {
+    /// Its text.
+    pub text: str = ""
+    /// Says it is a token's value.
+    pub token: bool = false
+    /// When a clock it is counts on from.
+    pub since: Option<std.time.Timestamp> = .None
+}
+
+/// The text of parts as one string.
+pub fn plain(parts: Vec<Part>) -> str {
+    let out = ""
+    for p in parts {
+        out.push(p.text)
+    }
+    out
+}
+
+/// What fills the tokens of a report: the run read at a time, its logs,
+/// and when its requests opened. Go's holds the run beside its finder, and
+/// a function for the logs.
+pub struct Values {
+    /// The run read at a time.
+    pub snap: view looprail.front.progress.Snapshot
+    /// What resolves the tokens' references in it.
+    pub find: Finder = Finder {}
+    /// When it is read.
+    pub now: std.time.Timestamp
+    /// What the log of each step says, by its name in the events; None for
+    /// no logs at all.
+    pub logs: Option<Map<str, Activity>> = .None
+    /// Whether the run's waits are known: Go's Waits is not nil. They are
+    /// the snapshot's.
+    pub waits: bool = true
+}
+
+/// s with each token filled.
+pub fn Values.fill(mut v: Values, s: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let from: u64 = 0
+    for (start, to, colon, close) in token_spans(s) {
+        if start > from {
+            out.push(Part { text: s[from..start].clone() })
+        }
+        out.push(v.value(token_at(s, start, to, colon, close)))
+        from = to
+    }
+    if from < s.len() {
+        out.push(Part { text: s[from..].clone() })
+    }
+    out
+}
+
+/// The log of the step named key, None for none: Go's nil *Activity.
+fn Values.log_of(v: Values, key: str) -> Option<Activity> {
+    let .Some(logs) = v.logs else { return .None }
+    logs.get_cloned(key)
+}
+
+/// What the token t stands for now.
+pub fn Values.value(mut v: Values, t: Token) -> Part {
+    let p = Part { token: true }
+    if t.kind == TOKEN_WAITED {
+        let id = if t.ref.starts_with(REF_REQUEST) { t.ref[REF_REQUEST.len()..].clone() } else { t.ref.clone() }
+        let snap = v.snap
+        let .Some(r) = snap.run.request(id) else {
+            p.text = "answered"
+            return p
+        }
+        if !v.waits {
+            p.text = "open"
+            return p
+        }
+        if snap.waits.open_since(id, r.step) is .Some(from) {
+            p.text = words(since_ns(v.now, from))
+            p.since = .Some(from)
+            return p
+        }
+        p.text = "open"
+        return p
+    }
+    let (ts, _) = v.find.find(v.snap, t.ref)
+    if t.kind == TOKEN_CLOCK {
+        let from: Option<std.time.Timestamp> = .None
+        let to: Option<std.time.Timestamp> = .None
+        let running = false
+        for x in ts {
+            let (start, end) = x.span(v.find, v.snap)
+            if start.is_some() && (from.is_none() || before(start, from)) {
+                from = start
+            }
+            if live(x.state(v.find, v.snap)) {
+                running = true
+            } else if end.is_some() && before(to, end) {
+                to = end
+            }
+        }
+        if from is .Some(f) {
+            if running {
+                p.text = words(since_ns(v.now, f))
+                p.since = from
+            } else {
+                p.text = words(stamp_ns(to).saturating_sub(f.ns))
+            }
+        } else {
+            p.text = "not started"
+        }
+        return p
+    }
+    if t.kind == TOKEN_COUNT {
+        let tree = v.find.tree(v.snap)
+        if t.filter == "running" {
+            let n: i64 = 0
+            for x in ts {
+                let items = tree.nodes[x.node].items
+                if items.len() > 1 && x.index < 0 {
+                    for it in items {
+                        if looprail.front.progress.live(tree.items[it].st) {
+                            n += 1
+                        }
+                    }
+                    continue
+                }
+                for l in tree.leaves {
+                    if looprail.front.progress.live(tree.nodes[l.node].st) && x.holds(l) {
+                        n += 1
+                    }
+                }
+            }
+            p.text = "$n"
+            return p
+        }
+        let done: i64 = 0
+        let of: i64 = 0
+        for x in ts {
+            let (d, o) = x.count(v.find, v.snap)
+            done += d
+            of += o
+        }
+        p.text = "$done of $of"
+        return p
+    }
+    if t.kind == TOKEN_ROUND {
+        let n: i64 = 1
+        for x in ts {
+            n = std.num.max(n, x.rounds(v.find, v.snap))
+        }
+        p.text = "$n"
+        return p
+    }
+    if t.kind == TOKEN_LEFT {
+        let left: i64 = 0
+        let known = false
+        for x in ts {
+            let most = v.find.tree(v.snap).nodes[x.node].max
+            if most > 0 {
+                left = std.num.max(left, most - std.num.max(x.rounds(v.find, v.snap), 1))
+                known = true
+            }
+        }
+        p.text = if known { "${std.num.max(left, 0)}" } else { "some" }
+        return p
+    }
+    if t.kind == TOKEN_TOOLS || t.kind == TOKEN_FILES || t.kind == TOKEN_SILENCE {
+        let found = v.find.live(v.snap, ts)
+        let tree = v.find.tree(v.snap)
+        let node: Option<u64> = if found is .Some(i) { .Some(tree.leaves[i].node) } else { .None }
+        let logged: Option<Activity> = if node is .Some(n) { v.log_of(tree.nodes[n].key) } else { .None }
+        let a = logged.clone() ?? Activity {}
+        if t.kind == TOKEN_TOOLS {
+            let n: i64 = 0
+            if node is .Some(x) {
+                if tree.step(v.snap.run, tree.nodes[x]) is .Some(s) {
+                    n = s.tools
+                }
+            }
+            if logged.is_some() {
+                n = std.num.max(n, a.calls)
+            }
+            p.text = "$n"
+            return p
+        }
+        if t.kind == TOKEN_FILES {
+            p.text = "${a.files.len()}"
+            return p
+        }
+        let .Some(x) = node else {
+            p.text = "none"
+            return p
+        }
+        let started = tree.started(v.snap.run, x)
+        p.text = words(a.quiet(v.now, started))
+        p.since = if a.last.is_some() { a.last } else { started }
+        return p
+    }
+    p
+}
+
+/// A duration in words: 45 s, 7 min 05 s, 12 min, 1 h 05 min.
+pub fn words(d: i64) -> str {
+    let s = std.num.max(round_seconds(d), 0)
+    if s < 60 {
+        return "$s s"
+    }
+    if s < 600 {
+        if s % 60 == 0 {
+            return "${s / 60} min"
+        }
+        return "${s / 60} min ${two(s % 60)} s"
+    }
+    if s < 3600 {
+        return "${(s + 30) / 60} min"
+    }
+    "${s / 3600} h ${two(s / 60 % 60)} min"
+}
+
+/// The seconds of d as Go's int64((d+time.Second/2)/time.Second) counts
+/// them: the half second added wraps as Go's does.
+@overflow(wrap)
+fn round_seconds(d: i64) -> i64 {
+    (d + looprail.front.model.SECOND / 2) / looprail.front.model.SECOND
+}
+
+/// n in two digits at least, as Go's %02d.
+fn two(n: i64) -> str {
+    if n < 10 && n >= 0 { "0$n" } else { "$n" }
+}

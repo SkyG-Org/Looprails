@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -140,6 +141,61 @@ func main() {
 	})
 	unescapes(dir, rand.New(rand.NewSource(*seed+2)), *n, raw)
 	more(dir, rand.New(rand.NewSource(*seed+1)), *n, texts, raw, pairs)
+	cutsets(dir, rand.New(rand.NewSource(*seed+3)), *n, texts)
+	durations(dir, rand.New(rand.NewSource(*seed+4)), *n)
+}
+
+// Sets of characters strings.Trim, TrimRight and LastIndexAny take.
+var cutsetPieces = []string{"", " ", "\n", " \n", ",;:-", " .!?:;", "é", "日本", "a", "ab", "😀", "\t\r"}
+
+// cutsets writes the tables of strings.Trim, TrimRight and LastIndexAny,
+// from a source of their own, so the tables before stay as they were: each
+// text against a set of characters, joined by a NUL.
+func cutsets(dir string, r *rand.Rand, n int, texts []string) {
+	var ins []string
+	for _, set := range cutsetPieces {
+		for _, s := range []string{"", " a ", "a,;", ",a,", "\n a \n", "éaé", "日x本", ".!?x:;", "x😀"} {
+			ins = append(ins, s+"\x00"+set)
+		}
+	}
+	for i := 0; i < n; i++ {
+		ins = append(ins, texts[r.Intn(len(texts))]+compose(r, textPieces, r.Intn(4), true)+"\x00"+cutsetPieces[r.Intn(len(cutsetPieces))])
+	}
+	write(dir, "trim", ins, func(s string) map[string]any {
+		a, set, _ := strings.Cut(s, "\x00")
+		return map[string]any{"a": a, "b": set, "out": strings.Trim(a, set)}
+	})
+	write(dir, "trim_right", ins, func(s string) map[string]any {
+		a, set, _ := strings.Cut(s, "\x00")
+		return map[string]any{"a": a, "b": set, "out": strings.TrimRight(a, set)}
+	})
+	write(dir, "last_index_any", ins, func(s string) map[string]any {
+		a, set, _ := strings.Cut(s, "\x00")
+		return map[string]any{"a": a, "b": set, "out": strings.LastIndexAny(a, set)}
+	})
+}
+
+// Pieces of the texts time.ParseDuration reads.
+var durationPieces = []string{"0", "1", "5", "12", "007", "9223372036854775807", "9223372036854775808", "18446744073709551616", ".", ".5", "5.", "1.5",
+	"0.333333333333333333333", "1.0000000000000000000001", "ns", "us", "µs", "μs", "ms", "s", "m", "h", "x", " ", "+", "-", "e3", "2562047", "2562048"}
+
+var durationEdges = []string{"", "0", "-0", "+0", "1", "ms", ".5s", "5.s", "1e3s", "3µs", "3μs", "2us", "100ns", "9223372036854775807ns",
+	"9223372036854775808ns", "-9223372036854775808ns", "-9223372036854775809ns", "2562047h", "2562048h", "-2562047h", "1.0000000000000000000001s",
+	"0.333333333333333333333h", "1h2m3s4ms5us6ns", "5 m", "-5m", "+5m", "1.m", ".", "-", "+", "1x", "1h-1m", "5m", "4m30s", "1.5h", "15m", "30m", "20s",
+	"9223372036.854775807s", "9223372036.854775808s", "153722867m280s", "106751d", "0.9999999999999999999h", "00000000000000000000001s"}
+
+// durations writes the table of time.ParseDuration, from a source of its
+// own: edge cases, then texts of durationPieces. ok is false where Go
+// fails.
+func durations(dir string, r *rand.Rand, n int) {
+	ins := append([]string{}, durationEdges...)
+	for i := 0; i < n; i++ {
+		ins = append(ins, compose(r, durationPieces, 1+r.Intn(6), false))
+	}
+	write(dir, "parse_duration", ins, func(s string) map[string]any {
+		d, err := time.ParseDuration(s)
+		return map[string]any{"in": s, "ok": err == nil, "out": int64(d)}
+	})
 }
 
 // Pieces of the texts url.PathUnescape reads: escapes whole, cut and

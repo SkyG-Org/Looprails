@@ -1,0 +1,175 @@
+namespace looprail.front.gen
+
+// A sentence of now is a whole report, warned that it says nothing of what
+// matters.
+test "now alone is a report" {
+    let res = check_with(r#"{"v": 3, "now": "Parts go through one at a time"}"#, Options { refuse: true })
+    assert res.report.now == "Parts go through one at a time" && res.report.focus.is_none() && res.drops.len() + res.refusals.len() == 0
+    assert res.warnings.len() == 1 && res.warnings[0].contains("no matters")
+    let none = check_with(r#"{"v": 3, "matters": "Whether the parts hold."}"#, Options { refuse: true })
+    std.test.assert_msg(refusals_of(none).contains("now: every report"), "no now: ${refusals_of(none)}")
+}
+
+// A text over its limit is refused, then cut on the last try; a key of the
+// scene format is warned of, and an unknown key dropped.
+test "over a limit is refused then cut" {
+    let long = std.text.repeat("Parts wait on one answer. ", 8)
+    let raw = "{\"v\": 3, \"now\": \"$long\"}"
+    let refused = check_with(raw, Options { refuse: true })
+    assert refusals_of(refused).contains("now: ") && refusals_of(refused).contains("over its limit of 140")
+    let cut_res = check_with(raw, Options {})
+    std.test.assert_msg(cut_res.report.now.len() <= MAX_NOW && cut_res.report.now.ends_with(".") && cut_res.refusals.is_empty(), "cut to ${cut_res.report.now}")
+    let res = check_with(r#"{"v": 3, "now": "Waiting", "title": "Old", "lens": "x"}"#, Options { refuse: true })
+    assert std.text.join(res.warnings, "\n").contains("\"title\" is a key of the scene format") && std.text.join(res.drops, "\n").contains("\"lens\"")
+}
+
+// The operator never types a state, count, clock or round: a digit outside
+// a token, an id or backticks is refused; a count spelled out is warned
+// of; a token is refused unless it is one of tokens() on a part of the run.
+test "the operator types no number" {
+    let wrong: Vec<str> = []
+    for now in ["Part 2 of 5 is done", "Waited 10 minutes", "Review round 3", "On round-3", "Pass -3 failed", "Draft.2 is out", "Scaled x10", "The LRP-0046 draft waits", "Fixing #12b"] {
+        let res = check_with("{\"v\": 3, \"now\": \"$now\"}", Options { refuse: true })
+        if !refusals_of(res).contains("types a number") {
+            wrong.push("$now: refusals ${refusals_of(res)}")
+        }
+        let last = check_with("{\"v\": 3, \"now\": \"$now\"}", Options {})
+        if last.report.now != "" || last.drops.is_empty() {
+            wrong.push("$now on the last try: now ${last.report.now}")
+        }
+    }
+    for now in ["Part {count:work} is done after {clock:work}", "Fixing #123 in `v2.go`", "The `LRP-0046` draft waits", "Waiting on {waited:q1}"] {
+        let res = check_with("{\"v\": 3, \"now\": \"$now\"}", Options { refuse: true })
+        if !res.refusals.is_empty() || res.report.now != now {
+            wrong.push("$now: refusals ${refusals_of(res)}")
+        }
+    }
+    let spelled = check_with(r#"{"v": 3, "now": "Three of five parts are done"}"#, Options { refuse: true })
+    if !spelled.refusals.is_empty() || !std.text.join(spelled.warnings, "\n").contains("spells out a count") {
+        wrong.push("a spelled count: ${refusals_of(spelled)}")
+    }
+    let cases: Vec<(str, str)> = [
+        ("{speed:work}", "none of the tokens"),
+        ("{clock:nowhere}", "names no step"),
+        ("{left:work/do}", "sends the run back"),
+        ("{tools:prepare}", "names no agent step"),
+        ("{waited:q9}", "no open request"),
+        ("{count:work:finished}", "takes no :finished"),
+        ("{count:work:running}", ""),
+        ("{left:gate}", ""),
+        ("{silence:work/do}", ""),
+        ("{round:work[0]/do}", ""),
+        ("{waited:request:q1}", ""),
+        ("{files:work/do}", ""),
+        ("{tools:work[0]/do}", ""),
+        ("{clock:work[0]/verify}", ""),
+    ]
+    for (tok, want) in cases {
+        let res = check_with("{\"v\": 3, \"now\": \"Now $tok\"}", Options { refuse: true })
+        if !refused_as(res, want) {
+            wrong.push("$tok: refusals ${refusals_of(res)}, want $want")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+// A note on a row of what asks a person needs that row open now, and a
+// lean an option of its request with sure and why.
+test "a note needs an open row" {
+    let cases: Vec<(str, str)> = [
+        (r#"{"ref": "request:q1", "crux": "Which way the parts go"}"#, ""),
+        (r#"{"ref": "request:q1", "lean": "left", "sure": "some", "why": "Short is enough here."}"#, ""),
+        (r#"{"ref": "request:q9", "crux": "Gone"}"#, "no open request"),
+        (r#"{"ref": "request:q1", "lean": "up", "sure": "some", "why": "Up."}"#, r#""up" is no option of request:q1, whose options are left, right"#),
+        (r#"{"ref": "request:q1", "lean": "left"}"#, "a lean needs sure"),
+        (r#"{"ref": "request:q1", "lean": "left", "sure": "very", "why": "Yes."}"#, "a lean needs sure"),
+        (r#"{"ref": "fault:prepare", "crux": "It broke"}"#, "no step that failed"),
+        (r#"{"ref": "stall:work/do", "crux": "Stuck"}"#, "is no live agent step"),
+        (r#"{"ref": "gate", "crux": "Watch it"}"#, "none of request"),
+    ]
+    let wrong: Vec<str> = []
+    for (note, want) in cases {
+        let res = check_with("{\"v\": 3, \"now\": \"Waiting\", \"attention\": [$note]}", Options { refuse: true })
+        if !refused_as(res, want) {
+            wrong.push("$note: refusals ${refusals_of(res)}, want $want")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+}
+
+// A live agent step quiet past its quiet_ok is a row a note may name; one
+// that wrote within it is not.
+test "a stall note needs a quiet step" {
+    let a = Activity {}
+    a.add(1, Sign { seq: 4, at: .Some(at_after(10 * looprail.front.model.SECOND)), kind: SIGN_CALL, block: "4", tool: "Bash" })
+    let logs = Map.new<str, Activity>()
+    let names = nested_run()
+    for s in names.steps {
+        logs.insert(s.name.clone(), a.clone())
+    }
+    let raw = r#"{"v": 3, "now": "Waiting", "agent": {"ref": "edition/langs/parts/write", "quiet_ok": "3m"}, "attention": [{"ref": "stall:edition/langs/parts/write", "crux": "It may wait on input"}]}"#
+    let quiet = check_run(raw, nested_run(), 5 * looprail.front.model.MINUTE, Options { refuse: true, logs: .Some(logs.clone()) })
+    std.test.assert_msg(quiet.refusals.is_empty() && quiet.report.attention.len() == 1, "quiet past its quiet_ok: ${refusals_of(quiet)}")
+    let within_ok = check_run(raw, nested_run(), 2 * looprail.front.model.MINUTE, Options { refuse: true, logs: .Some(logs) })
+    std.test.assert_msg(refusals_of(within_ok).contains("not quiet past its quiet_ok of 3 min"), "within its quiet_ok: ${refusals_of(within_ok)}")
+    let no_logs = check_run(raw, nested_run(), 5 * looprail.front.model.MINUTE, Options { refuse: true })
+    std.test.assert_msg(refusals_of(no_logs).contains("no live agent step"), "with no logs: ${refusals_of(no_logs)}")
+}
+
+// What a report leaves out of matters, focus and the agent's ref, as and
+// quiet_ok carries over from the last; nothing else does, and an agent of
+// another step keeps none of the last one's.
+test "what carries over" {
+    let last = Report { v: VERSION, matters: "Whether the parts hold.", now: "Old", because: "Old because.", focus: .Some(Focus { shape: SHAPE_FACT, ref: "work", value: "{clock:work}", label: "working" }),
+        agent: .Some(Agent { ref: "work/do", r#as: "the maker", quiet_ok: "4m", doing: "Making." }), attention: [Note { ref: "request:q1", crux: "x" }] }
+    let r = Report { v: VERSION, now: "New" }
+    r.carry(.Some(last.clone()))
+    let focus_ref = if r.focus is .Some(f) { f.ref.clone() } else { "" }
+    let .Some(ag) = r.agent else {
+        assert false
+        return
+    }
+    assert r.matters == last.matters && focus_ref == "work" && ag.r#as == "the maker" && ag.quiet_ok == "4m" && ag.doing == "" && r.because == "" && r.attention.is_empty()
+    let other = Report { v: VERSION, now: "New", agent: .Some(Agent { ref: "gate" }) }
+    other.carry(.Some(last.clone()))
+    let .Some(oa) = other.agent else {
+        assert false
+        return
+    }
+    assert oa.r#as == "" && oa.quiet_ok == ""
+    let cleared = Report { v: VERSION, now: "New", cleared: true }
+    cleared.carry(.Some(last))
+    assert cleared.focus.is_none()
+}
+
+// A report that says what the last said is warned of.
+test "the same report is warned of" {
+    let raw = r#"{"v": 3, "now": "Parts wait", "matters": "Whether they hold."}"#
+    let first = check_with(raw, Options { refuse: true })
+    let last = first.report.clone()
+    last.posted = TEST_AT
+    let res = check_with(raw, Options { refuse: true, last: .Some(last) })
+    std.test.assert_msg(std.text.join(res.warnings, "\n").contains("unchanged"), "warnings ${std.text.join(res.warnings, "; ")}")
+}
+
+// more names earlier pictures of this run, at most two, kept in the shelf.
+test "more names earlier pictures" {
+    let pics: Vec<Focus> = [Focus { shape: SHAPE_ITEMS, of: "work", noun: "part" }, Focus { shape: SHAPE_FORK, ref: "gate", pass: "On.", r#fail: "Back." }]
+    let res = check_with(r#"{"v": 3, "now": "Waiting", "more": ["items:work"]}"#, Options { refuse: true, pictures: pics.clone() })
+    assert res.refusals.is_empty() && res.report.shelf.len() == 1 && res.report.shelf[0].of == "work"
+    let unknown = check_with(r#"{"v": 3, "now": "Waiting", "more": ["loop:gate"]}"#, Options { refuse: true, pictures: pics.clone() })
+    assert refusals_of(unknown).contains("no picture of an earlier report")
+    let three = check_with(r#"{"v": 3, "now": "Waiting", "more": ["items:work", "fork:gate", "items:work"]}"#, Options { refuse: true, pictures: pics })
+    assert refusals_of(three).contains("3 pictures, over the limit of 2")
+}
+
+test "cut is Go's Cut" {
+    let cases: Vec<(str, u64, str)> = [
+        ("One. Two three four.", 12, "One."),
+        ("one two three four", 12, "one two…"),
+        ("short", 10, "short"),
+    ]
+    for (s, most, want) in cases {
+        std.test.assert_msg(cut(s, most) == want, "cut($s, $most) = ${cut(s, most)}, want $want")
+    }
+}

@@ -1,0 +1,166 @@
+namespace looprail.front.gen
+
+// The runs the tests read, as the events Go's tests apply, written as the
+// JSON lines a run's events hold.
+
+/// When testRun's and the scenes' steps started.
+const TEST_AT: str = "2026-12-06T10:00:00Z"
+
+/// TEST_AT as a time.
+fn test_at() -> std.time.Timestamp {
+    looprail.front.model.time_of(TEST_AT) ?? std.time.Timestamp { ns: 0 }
+}
+
+/// TEST_AT and d later.
+fn at_after(d: i64) -> std.time.Timestamp {
+    std.time.Timestamp { ns: test_at().ns + d }
+}
+
+/// A run with the events lines applied, each as events.jsonl holds it.
+fn run_of(lines: Vec<str>) -> looprail.front.model.Run {
+    let entries = looprail.protocol.events.sorted()
+    let m = looprail.front.model.new()
+    for l in lines {
+        let decoded = try looprail.protocol.events.decode_with(entries, l)
+        if decoded is .Ok(line) {
+            let _ = m.apply_line(line)
+        }
+    }
+    m
+}
+
+/// The design of testRun: a shell step, a looprail step per item with an
+/// agent step and a shell step of its own, a gate that sends the run back,
+/// and state.
+const TEST_DESIGN: str = r#"{"event":"design","looprail":"demo","description":"Does the work.","path":"","state":[{"name":"seen","description":"What it saw."}],"steps":[{"step":"prepare","kind":"shell","description":"Gets ready."},{"step":"work","kind":"looprail","needs":["prepare"],"for_each":"{{ inputs.parts }}","runs":{"looprail":"one-part","description":"Works on a part.","path":""}},{"step":"work/do","kind":"agent","description":"Does it."},{"step":"work/verify","kind":"shell","needs":["work/do"]},{"step":"gate","kind":"shell-gate","needs":["work"],"on_fail":"prepare"}]}"#
+
+/// An invented run with a shell step, a looprail step per item with an
+/// agent step and a shell step of its own, a gate that sends the run back,
+/// state, inputs and an open request with two choices.
+fn test_run() -> looprail.front.model.Run {
+    run_of([
+        TEST_DESIGN,
+        r#"{"event":"run","state":"running","operator":true,"inputs":{"":{"parts":"a,b"}}}"#,
+        r#"{"event":"step","step":"prepare","status":"passed","loops":1,"started_at":"2026-12-06T10:00:00Z","finished_at":"2026-12-06T10:00:00Z"}"#,
+        r#"{"event":"step","step":"work","status":"running","loops":1,"started_at":"2026-12-06T10:00:00Z"}"#,
+        r#"{"event":"step","step":"work","item":0,"status":"running","loops":1,"started_at":"2026-12-06T10:00:00Z"}"#,
+        r#"{"event":"step","step":"work[0]/do","loop_path":"work@1[0]/do","status":"running","loops":1,"started_at":"2026-12-06T10:00:00Z"}"#,
+        r#"{"event":"question","id":"q1","step":"work[0]/do","ask":"Which way? Left is short.","choices":["left","right"]}"#,
+    ])
+}
+
+/// The run of design after lines, with its run event first.
+fn run_from(design: str, lines: Vec<str>) -> looprail.front.model.Run {
+    let all: Vec<str> = [design.clone(), r#"{"event":"run","state":"running","operator":true}"#]
+    for l in lines {
+        all.push(l.clone())
+    }
+    run_of(all)
+}
+
+/// A step event of key, its loop path, with item when it is 0 or more,
+/// started at TEST_AT, and finished then unless it runs.
+fn step_ev(key: str, path: str, status: str, item: i64) -> str {
+    let out = "{\"event\":\"step\",\"step\":${json_string(key)}"
+    if path != "" {
+        out.push(",\"loop_path\":${json_string(path)}")
+    }
+    if item >= 0 {
+        out.push(",\"item\":$item")
+    }
+    out.push(",\"status\":${json_string(status)},\"loops\":1,\"started_at\":\"$TEST_AT\"")
+    if status != "running" {
+        out.push(",\"finished_at\":\"$TEST_AT\"")
+    }
+    out.push("}")
+    out
+}
+
+/// An invented looprail of three steps, the second running.
+fn flat_run() -> looprail.front.model.Run {
+    run_from(r#"{"event":"design","looprail":"three","path":"","steps":[{"step":"fetch","kind":"shell"},{"step":"sort","kind":"agent","needs":["fetch"]},{"step":"send","kind":"shell","needs":["sort"]}]}"#, [step_ev("fetch", "", "passed", -1), step_ev("sort", "", "running", -1)])
+}
+
+/// An invented looprail with one loop and no for_each: a writer, a critic
+/// that sends the draft back, and a last step.
+fn loop_run() -> looprail.front.model.Run {
+    run_from(r#"{"event":"design","looprail":"essay","path":"","steps":[{"step":"outline","kind":"agent"},{"step":"write","kind":"agent","needs":["outline"]},{"step":"critic","kind":"agent-gate","needs":["write"],"on_fail":"write","max_loops":3},{"step":"publish","kind":"shell","needs":["critic"]}]}"#, [step_ev("outline", "", "passed", -1), step_ev("write", "", "running", -1)])
+}
+
+/// An invented looprail with a for_each inside a for_each inside a nested
+/// looprail: an edition, its languages, and the parts of each.
+const NESTED_DESIGN: str = r#"{"event":"design","looprail":"handbook","path":"","steps":[{"step":"plan","kind":"agent"},{"step":"edition","kind":"looprail","needs":["plan"],"runs":{"looprail":"edition","path":""}},{"step":"edition/collect","kind":"shell"},{"step":"edition/langs","kind":"looprail","needs":["edition/collect"],"for_each":"{{ inputs.langs }}","runs":{"looprail":"one-language","path":""}},{"step":"edition/langs/parts","kind":"looprail","for_each":"{{ inputs.parts }}","runs":{"looprail":"one-part","path":""}},{"step":"edition/langs/parts/write","kind":"agent","description":"Writes the part."},{"step":"edition/langs/parts/check","kind":"agent-gate","needs":["edition/langs/parts/write"],"on_fail":"edition/langs/parts/write"},{"step":"edition/langs/parts/set","kind":"shell","needs":["edition/langs/parts/check"]},{"step":"edition/langs/bind","kind":"shell","needs":["edition/langs/parts"]},{"step":"publish","kind":"shell","needs":["edition"]}]}"#
+
+/// NESTED_DESIGN's run with its first phase ended: two languages of two
+/// parts each, every part writing.
+fn nested_run() -> looprail.front.model.Run {
+    let evs: Vec<str> = [step_ev("plan", "", "passed", -1), step_ev("edition", "", "running", -1), step_ev("edition/collect", "edition@1/collect", "passed", -1), step_ev("edition/langs", "edition@1/langs", "running", -1)]
+    for l in 0..2i64 {
+        evs.push(step_ev("edition/langs", "edition@1/langs", "running", l))
+        evs.push(step_ev("edition/langs[$l]/parts", "edition@1/langs@1[$l]/parts", "running", -1))
+        for p in 0..2i64 {
+            evs.push(step_ev("edition/langs[$l]/parts", "edition@1/langs@1[$l]/parts", "running", p))
+            evs.push(step_ev("edition/langs[$l]/parts[$p]/write", "edition@1/langs@1[$l]/parts@1[$p]/write", "running", -1))
+        }
+    }
+    run_from(NESTED_DESIGN, evs)
+}
+
+/// The report raw checked against testRun read a minute in.
+fn check_with(raw: str, opts: Options) -> Result {
+    let run = test_run()
+    let now = at_after(looprail.front.model.MINUTE)
+    let w = looprail.front.progress.new_waits(now)
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    let res = try check(raw, snap, opts)
+    match res {
+        .Ok(r) => r,
+        .Err(e) => Result { refusals: ["check failed: ${e.text}"] },
+    }
+}
+
+/// The report raw checked against run read d after TEST_AT.
+fn check_run(raw: str, run: looprail.front.model.Run, d: i64, opts: Options) -> Result {
+    let now = at_after(d)
+    let w = looprail.front.progress.new_waits(now)
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    let res = try check(raw, snap, opts)
+    match res {
+        .Ok(r) => r,
+        .Err(e) => Result { refusals: ["check failed: ${e.text}"] },
+    }
+}
+
+/// The refusals, one a line.
+fn refusals_of(res: Result) -> str {
+    std.text.join(res.refusals, "\n")
+}
+
+/// Whether a refusal holds want, or none is when want is empty: the check
+/// Go's tables make of each case.
+fn refused_as(res: Result, want: str) -> bool {
+    let got = refusals_of(res)
+    if want == "" {
+        return got == ""
+    }
+    got.contains(want)
+}
+
+/// The text of a JSON string, as Go's json.Marshal writes it.
+fn json_string(s: str) -> str {
+    let out = ""
+    looprail.gostd.push_json_string(mut out, s)
+    out
+}
+
+/// A list of strings as JSON.
+fn write_strs(mut out: str, list: Vec<str>) {
+    out.push("[")
+    for i in 0..list.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(json_string(list[i]))
+    }
+    out.push("]")
+}

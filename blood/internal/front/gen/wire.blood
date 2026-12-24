@@ -1,0 +1,280 @@
+namespace looprail.front.gen
+
+// A report and an outline as JSON, written by std.json from wire structs
+// of Go's members, in Go's order: a member Go's omitempty leaves out when
+// it is empty is omit_empty, an Option where it is an integer or a bool,
+// which omit_empty keeps. Report.cleared has no member, as Go's json:"-"
+// writes none. The reader below is ours: report.post takes what an agent
+// wrote, and Go's decoder folds the case of a struct's member names, takes
+// the last of a name, and fails on any member of a typed field whose value
+// is of another kind, which std.json's typed decoder does not.
+
+/// A report's members.
+@derive(std.Json)
+struct ReportWire {
+    v: i64 = 0
+    @std.Json(omit_empty) matters: str = ""
+    now: str = ""
+    @std.Json(omit_empty) because: str = ""
+    @std.Json(omit_empty) focus: Option<FocusWire> = .None
+    @std.Json(omit_empty) agent: Option<AgentWire> = .None
+    @std.Json(omit_empty) attention: Vec<NoteWire> = []
+    @std.Json(omit_empty) more: Vec<str> = []
+    @std.Json(omit_empty) posted: str = ""
+    @std.Json(omit_empty) notes: Option<i64> = .None
+    @std.Json(omit_empty) drawn: str = ""
+    @std.Json(omit_empty) said: str = ""
+    @std.Json(omit_empty) earlier: Vec<SaidWire> = []
+    @std.Json(omit_empty) shelf: Vec<FocusWire> = []
+}
+
+/// A said's members.
+@derive(std.Json)
+struct SaidWire {
+    now: str = ""
+    at: str = ""
+}
+
+/// A note's members.
+@derive(std.Json)
+struct NoteWire {
+    ref: str = ""
+    @std.Json(omit_empty) crux: str = ""
+    @std.Json(omit_empty) lean: str = ""
+    @std.Json(omit_empty) sure: str = ""
+    @std.Json(omit_empty) why: str = ""
+}
+
+/// A focus's members.
+@derive(std.Json)
+struct FocusWire {
+    shape: str = ""
+    @std.Json(omit_empty) why: str = ""
+    @std.Json(omit_empty) ref: str = ""
+    @std.Json(omit_empty) value: str = ""
+    @std.Json(omit_empty) label: str = ""
+    @std.Json(omit_empty) of: str = ""
+    @std.Json(omit_empty) noun: str = ""
+    @std.Json(omit_empty) each: Vec<PlaceWire> = []
+    @std.Json(omit_empty) work: str = ""
+    @std.Json(omit_empty) judge: str = ""
+    @std.Json(omit_empty) pass: str = ""
+    @std.Json(rename: "fail", omit_empty) r#fail: str = ""
+    @std.Json(omit_empty) frame: str = ""
+    @std.Json(omit_empty) lanes: Option<GroupWire> = .None
+    @std.Json(omit_empty) pieces: Option<GroupWire> = .None
+    @std.Json(omit_empty) places: Vec<PlaceWire> = []
+}
+
+/// A group's members.
+@derive(std.Json)
+struct GroupWire {
+    of: str = ""
+    @std.Json(omit_empty) noun: str = ""
+    @std.Json(omit_empty) label: str = ""
+}
+
+/// A place's members. Empty refs are Go's nil, written null.
+@derive(std.Json)
+struct PlaceWire {
+    label: str = ""
+    @std.Json(omit_empty) icon: str = ""
+    refs: Option<Vec<str>> = .None
+    @std.Json(omit_empty) show: Option<ShowWire> = .None
+}
+
+/// A show's members.
+@derive(std.Json)
+struct ShowWire {
+    @std.Json(omit_empty) last: Option<bool> = .None
+    @std.Json(omit_empty) round: Option<bool> = .None
+    @std.Json(omit_empty) value: str = ""
+    @std.Json(omit_empty) label: str = ""
+}
+
+/// An agent's members.
+@derive(std.Json)
+struct AgentWire {
+    @std.Json(omit_empty) ref: str = ""
+    @std.Json(rename: "as", omit_empty) r#as: str = ""
+    @std.Json(omit_empty) doing: str = ""
+    @std.Json(omit_empty) next: str = ""
+    @std.Json(omit_empty) pin: Option<PinWire> = .None
+    @std.Json(omit_empty) quiet_ok: str = ""
+    @std.Json(omit_empty) plan: Vec<str> = []
+    @std.Json(omit_empty) at: Option<i64> = .None
+}
+
+/// A pin's members.
+@derive(std.Json)
+struct PinWire {
+    ref: str = ""
+    seq: u64 = 0
+    @std.Json(omit_empty) because: str = ""
+}
+
+/// n, None for 0, which omitempty leaves out.
+fn non_zero(n: i64) -> Option<i64> {
+    if n == 0 { .None } else { .Some(n) }
+}
+
+/// b, None for false, which omitempty leaves out.
+fn if_true(b: bool) -> Option<bool> {
+    if b { .Some(true) } else { .None }
+}
+
+/// The report as JSON.
+pub fn Report.json(r: Report) -> str {
+    let w = ReportWire { v: r.v, matters: r.matters.clone(), now: r.now.clone(), because: r.because.clone(), more: r.more.clone(), posted: r.posted.clone(), notes: non_zero(r.notes), drawn: r.drawn.clone(), said: r.said.clone() }
+    if r.focus is .Some(f) {
+        w.focus = .Some(focus_wire(f))
+    }
+    if r.agent is .Some(a) {
+        w.agent = .Some(agent_wire(a))
+    }
+    for n in r.attention {
+        w.attention.push(NoteWire { ref: n.ref.clone(), crux: n.crux.clone(), lean: n.lean.clone(), sure: n.sure.clone(), why: n.why.clone() })
+    }
+    for e in r.earlier {
+        w.earlier.push(SaidWire { now: e.now.clone(), at: e.at.clone() })
+    }
+    for f in r.shelf {
+        w.shelf.push(focus_wire(f))
+    }
+    std.json.encode(w)
+}
+
+/// The JSON of a focus, null for none.
+fn focus_json(f: Option<Focus>) -> str {
+    let w: Option<FocusWire> = if f is .Some(x) { .Some(focus_wire(x)) } else { .None }
+    std.json.encode(w)
+}
+
+/// The members of a focus.
+fn focus_wire(f: Focus) -> FocusWire {
+    FocusWire {
+        shape: f.shape.clone(), why: f.why.clone(), ref: f.ref.clone(), value: f.value.clone(), label: f.label.clone(), of: f.of.clone(), noun: f.noun.clone(),
+        each: places_wire(f.each), work: f.work.clone(), judge: f.judge.clone(), pass: f.pass.clone(), r#fail: f.r#fail.clone(), frame: f.frame.clone(),
+        lanes: group_wire(f.lanes), pieces: group_wire(f.pieces), places: places_wire(f.places),
+    }
+}
+
+/// The members of a group, None for none.
+fn group_wire(g: Option<Group>) -> Option<GroupWire> {
+    let .Some(x) = g else { return .None }
+    .Some(GroupWire { of: x.of.clone(), noun: x.noun.clone(), label: x.label.clone() })
+}
+
+/// The members of each place.
+fn places_wire(places: Vec<Place>) -> Vec<PlaceWire> {
+    let out: Vec<PlaceWire> = []
+    for p in places {
+        let w = PlaceWire { label: p.label.clone(), icon: p.icon.clone() }
+        if !p.refs.is_empty() {
+            w.refs = .Some(p.refs.clone())
+        }
+        if p.show is .Some(sh) {
+            w.show = .Some(ShowWire { last: if_true(sh.last), round: if_true(sh.round), value: sh.value.clone(), label: sh.label.clone() })
+        }
+        out.push(w)
+    }
+    out
+}
+
+/// The members of an agent.
+fn agent_wire(a: Agent) -> AgentWire {
+    let w = AgentWire { ref: a.ref.clone(), r#as: a.r#as.clone(), doing: a.doing.clone(), next: a.next.clone(), quiet_ok: a.quiet_ok.clone(), plan: a.parts.clone(), at: non_zero(a.at) }
+    if a.pin is .Some(p) {
+        w.pin = .Some(PinWire { ref: p.ref.clone(), seq: p.seq, because: p.because.clone() })
+    }
+    w
+}
+
+/// An outline's members.
+@derive(std.Json)
+struct OutlineWire {
+    looprail: str = ""
+    @std.Json(omit_empty) description: str = ""
+    state: str = ""
+    steps: Vec<OutlineStepWire> = []
+    @std.Json(omit_empty) inputs: Vec<str> = []
+    @std.Json(omit_empty) outputs: Vec<str> = []
+    @std.Json(omit_empty) state_keys: Vec<str> = []
+    @std.Json(omit_empty) requests: Vec<OutlineAskWire> = []
+    refs: str = ""
+}
+
+/// An outline step's members.
+@derive(std.Json)
+struct OutlineStepWire {
+    ref: str = ""
+    kind: str = ""
+    status: str = ""
+    @std.Json(omit_empty) description: str = ""
+    @std.Json(omit_empty) round: Option<i64> = .None
+    @std.Json(omit_empty) sent_back: Option<i64> = .None
+    @std.Json(omit_empty) sends_back_to: str = ""
+    @std.Json(omit_empty) items: Option<OutlineItemsWire> = .None
+    @std.Json(omit_empty) looprail: str = ""
+    @std.Json(omit_empty) looprail_description: str = ""
+    @std.Json(omit_empty) steps: Vec<OutlineStepWire> = []
+    @std.Json(omit_empty) folded: str = ""
+}
+
+/// The members of an outline step's items.
+@derive(std.Json)
+struct OutlineItemsWire {
+    count: i64 = 0
+    passed: i64 = 0
+    known: bool = false
+    @std.Json(omit_empty) list: Vec<OutlineItemWire> = []
+    @std.Json(omit_empty) unlisted: Option<i64> = .None
+}
+
+/// An outline item's members.
+@derive(std.Json)
+struct OutlineItemWire {
+    ref: str = ""
+    label: str = ""
+    status: str = ""
+    @std.Json(omit_empty) steps: Vec<OutlineStepWire> = []
+}
+
+/// An outline request's members.
+@derive(std.Json)
+struct OutlineAskWire {
+    ref: str = ""
+    @std.Json(omit_empty) step: str = ""
+    ask: str = ""
+    @std.Json(omit_empty) options: Vec<str> = []
+}
+
+/// The outline as JSON.
+pub fn Outline.json(o: Outline) -> str {
+    let w = OutlineWire { looprail: "${o.looprail}", description: o.description.clone(), state: o.state.clone(), steps: steps_wire(o.steps), inputs: o.inputs.clone(), outputs: o.outputs.clone(), state_keys: o.state_keys.clone(), refs: o.refs.clone() }
+    for r in o.requests {
+        w.requests.push(OutlineAskWire { ref: r.ref.clone(), step: r.step.clone(), ask: r.ask.clone(), options: r.options.clone() })
+    }
+    std.json.encode(w)
+}
+
+/// The members of each step, and of the steps under it, as deep as the
+/// looprails a run runs nest.
+fn steps_wire(steps: Vec<OutlineStep>) -> Vec<OutlineStepWire> {
+    let out: Vec<OutlineStepWire> = []
+    for s in steps {
+        let w = OutlineStepWire {
+            ref: s.ref.clone(), kind: s.kind.clone(), status: s.status.clone(), description: s.description.clone(), round: non_zero(s.round), sent_back: non_zero(s.sent_back),
+            sends_back_to: s.sends_back_to.clone(), looprail: "${s.looprail}", looprail_description: s.looprail_description.clone(), steps: steps_wire(s.steps), folded: s.folded.clone(),
+        }
+        if s.items is .Some(its) {
+            let iw = OutlineItemsWire { count: its.count, passed: its.passed, known: its.known, unlisted: non_zero(its.unlisted) }
+            for it in its.list {
+                iw.list.push(OutlineItemWire { ref: it.ref.clone(), label: it.label.clone(), status: it.status.clone(), steps: steps_wire(it.steps) })
+            }
+            w.items = .Some(iw)
+        }
+        out.push(w)
+    }
+    out
+}

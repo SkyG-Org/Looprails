@@ -1,0 +1,334 @@
+namespace looprail.front.gen
+
+/// A run as run.outline answers with it: the words a report takes its nouns
+/// from, the looprail's, each step's and each nested looprail's names and
+/// descriptions, and the references a report copies. json() writes it as
+/// Go's json.Marshal does.
+@derive(std.Eq)
+pub struct Outline {
+    /// The looprail's name.
+    pub looprail: str = ""
+    /// Its description.
+    pub description: str = ""
+    /// The run's state.
+    pub state: str = ""
+    /// The steps of the run.
+    pub steps: Vec<OutlineStep> = []
+    /// The names of the run's inputs, sorted.
+    pub inputs: Vec<str> = []
+    /// The names of its outputs, sorted.
+    pub outputs: Vec<str> = []
+    /// The keys of its state.
+    pub state_keys: Vec<str> = []
+    /// Its open requests.
+    pub requests: Vec<OutlineAsk> = []
+    /// How to write a reference.
+    pub refs: str = ""
+}
+
+/// One step of the outline.
+@derive(std.Eq)
+pub struct OutlineStep {
+    /// Its reference.
+    pub ref: str = ""
+    /// Its kind.
+    pub kind: str = ""
+    /// Its state.
+    pub status: str = ""
+    /// Its description, on its first instance only.
+    pub description: str = ""
+    /// The loop the step is on, when past the first.
+    pub round: i64 = 0
+    /// How many times the step sent the run back.
+    pub sent_back: i64 = 0
+    /// The step it sends the run back to.
+    pub sends_back_to: str = ""
+    /// A for_each step's items.
+    pub items: Option<OutlineItems> = .None
+    /// The looprail a looprail step runs.
+    pub looprail: str = ""
+    /// That looprail's description.
+    pub looprail_description: str = ""
+    /// Its steps, unless folded says they were folded.
+    pub steps: Vec<OutlineStep> = []
+    /// Why its steps are not listed.
+    pub folded: str = ""
+}
+
+/// The items of a for_each step: their counts, and each listed with its
+/// reference and label, those that passed folded unless asked for.
+@derive(std.Eq)
+pub struct OutlineItems {
+    /// How many there are.
+    pub count: i64 = 0
+    /// How many passed.
+    pub passed: i64 = 0
+    /// Whether the list is known.
+    pub known: bool = false
+    /// The items listed.
+    pub list: Vec<OutlineItem> = []
+    /// How many are not listed.
+    pub unlisted: i64 = 0
+}
+
+/// One item of a for_each step.
+@derive(std.Eq)
+pub struct OutlineItem {
+    /// Its reference.
+    pub ref: str = ""
+    /// Its label.
+    pub label: str = ""
+    /// Its state.
+    pub status: str = ""
+    /// Its steps, while it runs, asks or failed, or when asked for.
+    pub steps: Vec<OutlineStep> = []
+}
+
+/// One open request of the run, with the ids of its options, which a
+/// note's lean names.
+@derive(std.Eq)
+pub struct OutlineAsk {
+    /// request:<id>.
+    pub ref: str = ""
+    /// The step it is of.
+    pub step: str = ""
+    /// What it asks.
+    pub ask: str = ""
+    /// The ids of its options and its choices.
+    pub options: Vec<str> = []
+}
+
+/// What Outline.refs says.
+const REFS_HELP: str = "Copy each ref exactly: a step as listed, outer/inner for a step of a looprail step's run, step[2] for an item, step@2 for a round, request:<id>, input:<name>, output:<name> for the run's own output or output:<step>/<name> for one step's while the run goes, state:<key>."
+
+/// How many items of a for_each step the outline lists when not asked for
+/// them all: the asking, failed and running ones first.
+const MOST_LISTED: u64 = 12
+
+/// The outline of the run snap reads: a looprail step that passed or has
+/// not started is folded to one line, and an item lists its steps only
+/// while it runs, asks or failed, unless open names their ref or all is
+/// set. A step's description is given once, on its first instance.
+pub fn outline_of(snap: looprail.front.progress.Snapshot, open: Vec<str>, all: bool) -> Outline {
+    let run = snap.run
+    let o = Outline { state: run.state.clone(), refs: REFS_HELP }
+    if run.design is .Some(d) {
+        o.looprail = "${d.looprail}"
+        o.description = d.description.clone()
+        for st in d.state {
+            o.state_keys.push(st.name.clone())
+        }
+    }
+    if run.inputs.get_view("") is .Some(values) {
+        if values is .Some(m) {
+            for k in m.keys_view() {
+                o.inputs.push(k.clone())
+            }
+        }
+    }
+    o.inputs.sort()
+    for k in run.outputs.keys_view() {
+        o.outputs.push(k.clone())
+    }
+    o.outputs.sort()
+    for r in run.requests {
+        let ask = OutlineAsk { ref: "$REF_REQUEST${r.id}", step: r.step.clone(), ask: r.ask.clone() }
+        for op in r.options {
+            ask.options.push(op.id.clone())
+        }
+        for ch in r.choices {
+            ask.options.push(ch.clone())
+        }
+        o.requests.push(ask)
+    }
+    let w = Outliner { tree: snap.tree.clone(), open: open.clone(), all }
+    o.steps = w.walk(snap.run, snap.root)
+    o
+}
+
+/// What builds an outline: the tree, which grows with the frames drawn
+/// from the design, what to open, and which design steps' descriptions it
+/// gave.
+struct Outliner {
+    tree: looprail.front.progress.Tree
+    open: Vec<str>
+    all: bool
+    described: std.Set<str> = std.Set.new<str>()
+}
+
+/// Whether the outline opens the step or item of ref.
+fn Outliner.opened(w: Outliner, ref: str) -> bool {
+    w.all || w.open.contains(ref)
+}
+
+/// A step of the outline as it is built: the step, and the slots of its
+/// steps and of each listed item's steps, which come after it.
+struct Slot {
+    step: OutlineStep
+    steps: Vec<u64> = []
+    item_steps: Vec<Vec<u64>> = []
+}
+
+@derive(Copy)
+/// A frame to outline, from its step at pos, into the slot of its owner
+/// and, for an item's frame, which item: Go's frame recurses.
+struct Visit {
+    frame: u64
+    pos: u64
+    owner: Option<u64>
+    item: Option<u64>
+}
+
+/// The steps of the frame root, each with the frames under it, in the order
+/// Go visits them: a step, then its items' frames, then its own frame.
+fn Outliner.walk(mut w: Outliner, run: looprail.front.model.Run, root: u64) -> Vec<OutlineStep> {
+    let slots: Vec<Slot> = []
+    let top: Vec<u64> = []
+    let todo: Vec<Visit> = [Visit { frame: root, pos: 0, owner: .None, item: .None }]
+    while !todo.is_empty() {
+        let v = todo.pop() ?? Visit { frame: 0, pos: 0, owner: .None, item: .None }
+        if v.pos >= w.tree.frames[v.frame].nodes.len() {
+            continue
+        }
+        todo.push(Visit { frame: v.frame, pos: v.pos + 1, owner: v.owner, item: v.item })
+        let n = w.tree.frames[v.frame].nodes[v.pos]
+        let at = slots.len()
+        let (slot, under) = w.step(run, n)
+        slots.push(slot)
+        if v.owner is .Some(o) {
+            if v.item is .Some(i) {
+                slots[o].item_steps[i].push(at)
+            } else {
+                slots[o].steps.push(at)
+            }
+        } else {
+            top.push(at)
+        }
+        let j = under.len()
+        while j > 0 {
+            j -= 1
+            todo.push(Visit { frame: under[j].0, pos: 0, owner: .Some(at), item: under[j].1 })
+        }
+    }
+    let i = slots.len()
+    while i > 0 {
+        i -= 1
+        let kids = slots[i].steps.clone()
+        for k in kids {
+            let s = std.mem.replace(mut slots[k].step, OutlineStep {})
+            slots[i].step.steps.push(s)
+        }
+        let lists = slots[i].item_steps.clone()
+        for li in 0..lists.len() {
+            for k in lists[li] {
+                let s = std.mem.replace(mut slots[k].step, OutlineStep {})
+                if slots[i].step.items is .Some(its) {
+                    let updated = its.clone()
+                    updated.list[li].steps.push(s)
+                    slots[i].step.items = .Some(updated)
+                }
+            }
+        }
+    }
+    let out: Vec<OutlineStep> = []
+    for k in top {
+        out.push(std.mem.replace(mut slots[k].step, OutlineStep {}))
+    }
+    out
+}
+
+/// The outline of the node n, and the frames under it to outline, in
+/// order, each with the item it is of, None for the node's own steps.
+fn Outliner.step(mut w: Outliner, run: looprail.front.model.Run, n: u64) -> (Slot, Vec<(u64, Option<u64>)>) {
+    let node = w.tree.nodes[n].clone()
+    let s = OutlineStep { ref: node.key.clone(), kind: node.d.kind.clone(), status: node.st.clone() }
+    if !w.described.contains(node.d.step) {
+        s.description = node.d.description.clone()
+        let _ = w.described.insert(node.d.step.clone())
+    }
+    if w.tree.step(run, node) is .Some(st) {
+        if st.loops > 1 {
+            s.round = st.loops
+        }
+    }
+    if sends_back(node) {
+        s.sends_back_to = node.d.on_fail.clone()
+        s.sent_back = node.rej
+    }
+    if node.d.runs is .Some(r) {
+        s.looprail = "${r.looprail}"
+        s.looprail_description = r.description.clone()
+    }
+    let under: Vec<(u64, Option<u64>)> = []
+    let slot_items: Vec<Vec<u64>> = []
+    if node.d.for_each != "" {
+        let (its, frames) = w.items(n)
+        for _ in its.list {
+            slot_items.push([])
+        }
+        s.items = .Some(its)
+        for f in frames {
+            under.push(f)
+        }
+    }
+    if node.d.kind != looprail.spec.KIND_LOOPRAIL || node.items.len() > 1 {
+        return (Slot { step: s, item_steps: slot_items }, under)
+    }
+    let f = node.frame ?? w.tree.design_frame(run, node.d.step, node.key, "${node.r#loop}@1")
+    if (done_state(node.st) || node.st == looprail.front.progress.PENDING) && !w.opened(node.key) {
+        s.folded = "${w.tree.frames[f].nodes.len()} steps, folded: ask for ${node.key} in open to see them"
+        return (Slot { step: s, item_steps: slot_items }, under)
+    }
+    under.push((f, .None))
+    (Slot { step: s, item_steps: slot_items }, under)
+}
+
+/// The items of the node n, and the frames of the items listed that the
+/// outline opens, each with where it is in the list.
+fn Outliner.items(w: Outliner, n: u64) -> (OutlineItems, Vec<(u64, Option<u64>)>) {
+    let node = w.tree.nodes[n].clone()
+    let its = OutlineItems { count: node.items.len().to_i64(), passed: w.tree.items_passed(node.items), known: !node.hatch }
+    let list_all = w.opened(node.key) || node.items.len() <= MOST_LISTED
+    let ranked = node.items.clone()
+    if !list_all {
+        let keyed: Vec<(i64, u64)> = []
+        for it in node.items {
+            keyed.push((item_rank(w.tree.items[it].st), it))
+        }
+        stable_by_first(mut keyed)
+        let chosen: Vec<(i64, u64)> = []
+        for i in 0..MOST_LISTED {
+            chosen.push((w.tree.items[keyed[i].1].index, keyed[i].1))
+        }
+        chosen.sort_by { (a: (i64, u64), b: (i64, u64)) -> std.Ordering => a.0.cmp(b.0) }
+        ranked = []
+        for (_, it) in chosen {
+            ranked.push(it)
+        }
+        its.unlisted = node.items.len().to_i64() - MOST_LISTED.to_i64()
+    }
+    let frames: Vec<(u64, Option<u64>)> = []
+    for it in ranked {
+        let item = w.tree.items[it]
+        let ref = "${node.key}[${item.index}]"
+        if item.frame is .Some(fr) {
+            if node.items.len() > 1 && (looprail.front.progress.live(item.st) || w.opened(ref)) {
+                frames.push((fr, .Some(its.list.len())))
+            }
+        }
+        its.list.push(OutlineItem { ref, label: item.label.clone(), status: item.st.clone() })
+    }
+    (its, frames)
+}
+
+/// How items order as a long list shows the first of them: asking and
+/// failed first, then running, then the rest.
+pub fn item_rank(st: str) -> i64 {
+    if st == looprail.front.progress.ASKING || st == looprail.front.progress.FAILED {
+        return 0
+    }
+    if st == looprail.front.progress.RUNNING || st == looprail.front.progress.WAITING {
+        return 1
+    }
+    2
+}

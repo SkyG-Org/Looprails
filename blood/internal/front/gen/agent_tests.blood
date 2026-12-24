@@ -1,0 +1,144 @@
+namespace looprail.front.gen
+
+/// s seconds after TEST_AT.
+fn secs(s: i64) -> Option<std.time.Timestamp> {
+    .Some(at_after(s * looprail.front.model.SECOND))
+}
+
+/// An invented agent step's log: a thought in two pieces, a message, an
+/// open call, and an edit.
+fn agent_log() -> Activity {
+    let a = Activity {}
+    let signs: Vec<Sign> = [
+        Sign { seq: 10, at: secs(5), kind: SIGN_THOUGHT, block: "10", text: "Reading the parser " },
+        Sign { seq: 11, at: secs(6), kind: SIGN_THOUGHT, block: "10", text: "first." },
+        Sign { seq: 13, at: secs(20), kind: SIGN_MESSAGE, block: "13", text: "{\"not\": \"a line\"}" },
+        Sign { seq: 14, at: secs(25), kind: SIGN_MESSAGE, block: "14", text: "I will split the step in two." },
+        Sign { seq: 15, at: secs(26), kind: SIGN_FILE, path: "x.go", edited: true },
+        Sign { seq: 16, at: secs(27), kind: SIGN_CALL, block: "16", tool: "Bash" },
+    ]
+    for s in signs {
+        a.add(1, s)
+    }
+    a
+}
+
+/// MINUTE times m.
+fn mins(m: i64) -> i64 {
+    m * looprail.front.model.MINUTE
+}
+
+// A step's log is read whole: a thought in pieces is one quote, a pin of
+// any of its records finds it, a JSON blob is no quote, the open call is
+// known, and the pulse turns amber past its typical gap, at least 90 s.
+test "the log of an agent step" {
+    let a = agent_log()
+    assert a.quotes.len() == 3 && a.quotes[0].text == "Reading the parser first." && a.notes == 3 && a.calls == 1 && a.files.len() == 1
+    let q = a.find(11)
+    assert q.is_some()
+    if q is .Some(x) {
+        assert x.seq() == 10
+    }
+    assert a.find(15).is_none()
+    let n = a.newest()
+    assert n.is_some()
+    if n is .Some(x) {
+        assert x.seq() == 14
+    }
+    let c = a.open_call()
+    assert c.is_some()
+    if c is .Some(x) {
+        assert x.tool == "Bash"
+    }
+    let start: Option<std.time.Timestamp> = .Some(test_at())
+    let two = at_after(mins(2))
+    let ten = at_after(mins(10))
+    assert a.quiet(two, start) == 93 * looprail.front.model.SECOND
+    assert a.amber(start) == MIN_QUIET
+    // Silent counts only inside a call with no result, or before any record.
+    assert a.silent(two, start) == 93 * looprail.front.model.SECOND
+    assert Activity {}.silent(two, start) == mins(2)
+    a.add(1, Sign { seq: 17, at: secs(30), kind: SIGN_RESULT, block: "16" })
+    assert a.silent(ten, start) == 0 && a.open_call().is_none()
+    // Two calls side by side: the result of the first leaves the second
+    // open, so the step stays silent from its newest record.
+    a.add(1, Sign { seq: 18, at: secs(31), kind: SIGN_CALL, block: "18", tool: "Read" })
+    a.add(1, Sign { seq: 19, at: secs(32), kind: SIGN_CALL, block: "19", tool: "Bash" })
+    a.add(1, Sign { seq: 20, at: secs(33), kind: SIGN_RESULT, block: "18" })
+    assert a.silent(ten, start) == mins(10) - 33 * looprail.front.model.SECOND
+    let open = a.open_call()
+    assert open.is_some()
+    if open is .Some(x) {
+        assert x.tool == "Bash"
+    }
+    a.add(1, Sign { seq: 21, at: secs(34), kind: SIGN_RESULT, block: "19" })
+    assert a.silent(ten, start) == 0
+    a.add(2, Sign { seq: 40, at: secs(300), kind: SIGN_THOUGHT, block: "40", text: "Again." })
+    assert a.quotes.len() == 1 && a.before == 29 * looprail.front.model.SECOND && a.r#loop == 2
+    let quotes: Vec<(str, bool)> = [("Reading.", true), ("`go test` passes", true), ("{\"a\":1}", false), ("[1, 2]", false), ("and then", false)]
+    for (s, want) in quotes {
+        std.test.assert_msg(quotable(s) == want, "quotable($s) is not $want")
+    }
+}
+
+// The agent part names an agent step, its name, its quiet_ok from 1 to 15
+// minutes, its plan with the part it is on, and a pin of a thought or a
+// message of that step.
+test "the agent part" {
+    let logs = Map.new<str, Activity>()
+    logs.insert("work[0]/do", agent_log())
+    let ok = r#"{"v": 3, "now": "Making the change", "agent": {"ref": "work/do", "as": "the maker", "doing": "Splitting the step.", "next": "Then {round:work/do} checks.",
+		"quiet_ok": "4m", "plan": ["read", "write", "test"], "at": 1, "pin": {"seq": 11, "because": "Its plan."}}}"#
+    let res = check_with(ok, Options { refuse: true, logs: .Some(logs.clone()) })
+    let .Some(ag) = res.report.agent else {
+        std.test.assert_msg(false, "no agent kept: ${refusals_of(res)}")
+        return
+    }
+    let pinned = if ag.pin is .Some(p) { p.ref == "work/do" } else { false }
+    std.test.assert_msg(res.refusals.len() + res.drops.len() == 0 && ag.r#as == "the maker" && ag.quiet_for() == mins(4) && ag.at == 1 && pinned, "kept ${ag.r#as}, refusals ${refusals_of(res)}, drops ${std.text.join(res.drops, "; ")}")
+    let cases: Vec<(str, str)> = [
+        (r#"{"ref": "prepare"}"#, "prepare is no agent step"),
+        (r#"{"ref": "work/do", "as": "the maker of all the parts"}"#, "agent.as: 26 characters"),
+        (r#"{"ref": "work/do", "quiet_ok": "30m"}"#, "no time from 1m to 15m"),
+        (r#"{"ref": "work/do", "quiet_ok": "20s"}"#, "no time from 1m to 15m"),
+        (r#"{"ref": "work/do", "plan": ["one"]}"#, "agent.plan"),
+        (r#"{"ref": "work/do", "plan": ["a", "b"], "at": 2}"#, "agent.at"),
+        (r#"{"ref": "work/do", "pin": {"seq": 15, "because": "x"}}"#, "15 is no thought or message"),
+        (r#"{"ref": "work/do", "pin": {"seq": 11}}"#, "say why this line is the news"),
+    ]
+    let wrong: Vec<str> = []
+    for (agent, want) in cases {
+        let got = check_with("{\"v\": 3, \"now\": \"Making\", \"agent\": $agent}", Options { refuse: true, logs: .Some(logs.clone()) })
+        if !refusals_of(got).contains(want) {
+            wrong.push("$agent: refusals ${refusals_of(got)}, want $want")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    // The pin names the last report's agent step when this one names none.
+    let last = Report { agent: .Some(Agent { ref: "work/do" }) }
+    let carried = check_with(r#"{"v": 3, "now": "Making", "agent": {"pin": {"seq": 14, "because": "Its plan."}}}"#, Options { refuse: true, logs: .Some(logs), last: .Some(last) })
+    std.test.assert_msg(carried.refusals.is_empty(), "a pin of the carried agent step: ${refusals_of(carried)}")
+}
+
+// The agent card shows the live agent step the report names, else the
+// longest running.
+test "the agent card's step" {
+    let run = nested_run()
+    let now = at_after(mins(1))
+    let w = looprail.front.progress.new_waits(now)
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    let by_rule = agent_of(snap, "")
+    assert by_rule.is_some()
+    if by_rule is .Some(l) {
+        assert snap.tree.nodes[l.node].key == "edition/langs[0]/parts[0]/write"
+    }
+    let named = agent_of(snap, "edition/langs[1]/parts[1]/write")
+    assert named.is_some()
+    if named is .Some(l) {
+        assert snap.tree.nodes[l.node].key == "edition/langs[1]/parts[1]/write"
+    }
+    let idle = run_from(NESTED_DESIGN, [])
+    let w2 = looprail.front.progress.new_waits(now)
+    let snap2 = looprail.front.progress.new(idle, w2, now, looprail.front.progress.Options {})
+    assert agent_of(snap2, "").is_none()
+}

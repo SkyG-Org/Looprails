@@ -36,3 +36,125 @@ priv fn less_than_half(x: i64, y: i64) -> bool {
     let ux = x.to_u64()
     ux + ux < y.to_u64()
 }
+
+/// The duration s, as Go's time.ParseDuration reads it, None where Go's
+/// fails: a signed sequence of decimal numbers, each with an optional
+/// fraction and a unit, ns, us, µs, μs, ms, s, m or h, or 0 alone. std
+/// reads no duration of Go's form.
+pub fn parse_duration(text: str) -> Option<i64> {
+    let s = text.clone()
+    let neg = false
+    if s != "" && (s.byte(0) == '-' || s.byte(0) == '+') {
+        neg = s.byte(0) == '-'
+        s = s[1..].clone()
+    }
+    if s == "0" {
+        return .Some(0)
+    }
+    if s == "" {
+        return .None
+    }
+    let limit: u64 = 1u64 << 63
+    let d: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if !(c == '.' || std.text.is_ascii_digit(c)) {
+            return .None
+        }
+        let start = i
+        let v: u64 = 0
+        while i < s.len() && std.text.is_ascii_digit(s.byte(i)) {
+            if v > limit / 10 {
+                return .None
+            }
+            v = v * 10 + (s.byte(i) - '0').to_u64()
+            if v > limit {
+                return .None
+            }
+            i += 1
+        }
+        let pre = i != start
+        let f: u64 = 0
+        let scale: f64 = 1.0
+        let post = false
+        if i < s.len() && s.byte(i) == '.' {
+            i += 1
+            let fstart = i
+            let overflow = false
+            while i < s.len() && std.text.is_ascii_digit(s.byte(i)) {
+                if !overflow {
+                    if f > (limit - 1) / 10 {
+                        overflow = true
+                    } else {
+                        let y = f * 10 + (s.byte(i) - '0').to_u64()
+                        if y > limit {
+                            overflow = true
+                        } else {
+                            f = y
+                            scale = scale * 10.0
+                        }
+                    }
+                }
+                i += 1
+            }
+            post = i != fstart
+        }
+        if !pre && !post {
+            return .None
+        }
+        let ustart = i
+        while i < s.len() && !(s.byte(i) == '.' || std.text.is_ascii_digit(s.byte(i))) {
+            i += 1
+        }
+        if i == ustart {
+            return .None
+        }
+        let .Some(unit) = duration_unit(s[ustart..i].clone()) else { return .None }
+        if v > limit / unit {
+            return .None
+        }
+        v = v * unit
+        if f > 0 {
+            v = v + (f.to_f64() * (unit.to_f64() / scale)).to_u64()
+            if v > limit {
+                return .None
+            }
+        }
+        d = wrapping_add(d, v)
+        if d > limit {
+            return .None
+        }
+    }
+    if neg {
+        if d == limit {
+            return .Some(std.i64.MIN)
+        }
+        return .Some(0 - d.to_i64())
+    }
+    if d > limit - 1 {
+        return .None
+    }
+    .Some(d.to_i64())
+}
+
+/// The nanoseconds of a unit of Go's durations, None for none.
+priv fn duration_unit(u: str) -> Option<u64> {
+    match u {
+        "ns" => .Some(1),
+        "us" => .Some(1_000),
+        "µs" => .Some(1_000),
+        "μs" => .Some(1_000),
+        "ms" => .Some(1_000_000),
+        "s" => .Some(1_000_000_000),
+        "m" => .Some(60_000_000_000),
+        "h" => .Some(3_600_000_000_000),
+        _ => .None,
+    }
+}
+
+/// a plus b, wrapping as Go's uint64 does.
+@overflow(wrap)
+priv fn wrapping_add(a: u64, b: u64) -> u64 {
+    a + b
+}

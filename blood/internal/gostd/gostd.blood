@@ -47,17 +47,49 @@ pub fn trim_right(s: str, cutset: str) -> str {
     let end = s.len()
     while end > 0 {
         let at = s.floor_char_boundary(end - 1)
-        let c = std.text.decode_char(s, at).c
-        let cut = false
-        for x in cutset.chars() {
-            cut = cut || x == c
-        }
-        if !cut {
+        if !in_cutset(std.text.decode_char(s, at).c, cutset) {
             break
         }
         end = at
     }
     s[..end].clone()
+}
+
+/// s without the characters of cutset at either end, as Go's strings.Trim.
+pub fn trim(s: str, cutset: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !in_cutset(d.c, cutset) {
+            break
+        }
+        start += d.len
+    }
+    trim_right(s[start..].clone(), cutset)
+}
+
+/// The byte index of the last character of s that is one of chars, as Go's
+/// strings.LastIndexAny, None where Go's gives -1.
+pub fn last_index_any(s: str, chars: str) -> Option<u64> {
+    let end = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        if in_cutset(std.text.decode_char(s, at).c, chars) {
+            return .Some(at)
+        }
+        end = at
+    }
+    .None
+}
+
+/// Whether c is one of the characters of set.
+priv fn in_cutset(c: u32, set: str) -> bool {
+    for x in set.chars() {
+        if x == c {
+            return true
+        }
+    }
+    false
 }
 
 /// Whether c is a control character, as Go's unicode.IsControl: C0, DEL

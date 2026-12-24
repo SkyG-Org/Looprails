@@ -234,8 +234,9 @@ fn Lists.of(l: Lists, key: str) -> [u64] from { l } {
     l.lists[0].view_of()
 }
 
-/// The looprail step a design step's name is in, and its own name.
-fn split_last(key: str) -> (str, str) {
+/// The looprail step a design step's name is in, and its own name: what
+/// comes before its last /, "" for none, and what comes after.
+pub fn split_last(key: str) -> (str, str) {
     let found = try key.rfind("/")
     match found {
         .Ok(i) => (key[..i].clone(), key[i + 1..].clone()),

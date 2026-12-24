@@ -1,0 +1,187 @@
+namespace looprail.front.gen
+
+/// A scene of testRun: each part a piece, through one place that leaves
+/// the check out.
+const PARTS_SCENE: str = r#"{"shape": "scene", "why": "Each part moves on its own.", "frame": "work", "pieces": {"of": "work", "noun": "part"}, "places": [{"label": "Making the change", "icon": "agent", "refs": ["work/do"], "show": {"last": true}}]}"#
+
+// A focus of the shape scene is kept as written: its frame, lanes, pieces
+// and places, each place's label, icon, steps and live fact.
+test "a scene is kept as written" {
+    let res = check_with("{\"v\": 3, \"now\": \"Parts wait on one answer\", \"focus\": $PARTS_SCENE}", Options { refuse: true })
+    let .Some(f) = res.report.focus else {
+        std.test.assert_msg(false, "no scene: ${refusals_of(res)}")
+        return
+    }
+    let .Some(s) = f.scene() else {
+        assert false
+        return
+    }
+    let pieces_ok = if s.pieces is .Some(p) { p.of == "work" && p.noun == "part" } else { false }
+    let show_ok = s.places.len() == 1 && (if s.places[0].show is .Some(sh) { sh.last } else { false })
+    std.test.assert_msg(res.drops.len() + res.refusals.len() == 0 && s.frame == "work" && pieces_ok && s.places.len() == 1 && s.places[0].icon == "agent" && show_ok, "drops ${std.text.join(res.drops, "; ")}, refusals ${refusals_of(res)}")
+    let raw = r#"{"v": 3, "now": "Languages move part by part", "focus": {"shape": "scene", "why": "Lanes of parts.", "frame": "edition/langs", "lanes": {"of": "edition/langs", "label": "$.code"},
+		"pieces": {"of": "edition/langs[0]/parts", "noun": "part"}, "places": [{"label": "Drafting and review", "icon": "agent-gate", "refs": ["edition/langs/parts/write", "edition/langs/parts/check"]},
+		{"label": "Typesetting", "refs": ["edition/langs/parts/set"], "show": {"round": true}}]}}"#
+    let nested = check_run(raw, nested_run(), looprail.front.model.MINUTE, Options { refuse: true })
+    let .Some(nf) = nested.report.focus else {
+        std.test.assert_msg(false, "nested: no scene: ${refusals_of(nested)}")
+        return
+    }
+    let .Some(ns) = nf.scene() else {
+        assert false
+        return
+    }
+    let lanes_ok = if ns.lanes is .Some(l) { l.label == "$$.code" } else { false }
+    let npieces = if ns.pieces is .Some(p) { p.of == "edition/langs/parts" } else { false }
+    std.test.assert_msg(nested.drops.len() + nested.refusals.len() == 0 && lanes_ok && npieces && ns.places.len() == 2, "nested: drops ${std.text.join(nested.drops, "; ")}, refusals ${refusals_of(nested)}")
+}
+
+/// A place of label and refs as JSON.
+fn place_json(label: str, refs: Vec<str>) -> str {
+    let out = "{\"label\":${json_string(label)},\"refs\":"
+    write_strs(mut out, refs)
+    out.push("}")
+    out
+}
+
+/// A scene of the fields rest.
+fn scene_json(rest: str) -> str {
+    "{\"shape\": \"scene\", \"why\": \"Stages.\", $rest}"
+}
+
+// What breaks a rule of a scene is refused on the first and second try,
+// and dropped, cut or kept in its first place on the third, as a scene of
+// version 2 was.
+test "a scene that breaks a rule is refused then dropped" {
+    let eight: Vec<str> = []
+    let refs: Vec<str> = ["plan", "edition", "edition/collect", "edition/langs", "edition/langs/bind", "edition/langs/parts/write", "edition/langs/parts/set", "publish"]
+    let letters = "ABCDEFGH"
+    for i in 0..refs.len() {
+        eight.push(place_json("Stage ${letters[i..i + 1]}", [refs[i].clone()]))
+    }
+    let cases: Vec<(str, str, str)> = [
+        ("the steps one to one", scene_json("\"frame\": \"work\", \"pieces\": {\"of\": \"work\"}, \"places\": [${place_json("Making", ["work/do"])},${place_json("Proving", ["work/verify"])}]"), "one to one"),
+        ("a step's name", scene_json("\"places\": [${place_json("Verify", ["work/verify"])}]"), "the name or the description of its step work/verify"),
+        ("a step's description", scene_json("\"places\": [${place_json("Does it.", ["work/do"])}]"), "the name or the description of its step work/do"),
+        ("a frame not in the run", scene_json("\"frame\": \"nowhere\", \"places\": [${place_json("Making", ["work/do"])}]"), "focus.frame: nowhere is no looprail step"),
+        ("pieces of no for_each", scene_json("\"pieces\": {\"of\": \"prepare\"}, \"places\": [${place_json("Making", ["prepare"])}]"), "prepare is no step with for_each"),
+        ("lanes with no pieces", scene_json("\"lanes\": {\"of\": \"work\"}, \"places\": [${place_json("Making", ["work/do"])}]"), "lanes need pieces"),
+        ("a ref not in the run", scene_json("\"places\": [${place_json("Making", ["work/do", "work/nowhere"])}]"), "work/nowhere is no step of this run"),
+        ("a ref outside the pieces", scene_json("\"frame\": \"work\", \"pieces\": {\"of\": \"work\"}, \"places\": [${place_json("Making", ["work/do", "gate"])}]"), "gate is not a step a piece moves through"),
+        ("a ref in two places", scene_json("\"places\": [${place_json("Making", ["work/do"])},${place_json("Again", ["work/do", "work/verify"])}]"), "work/do is in places[0] already"),
+        ("a status", scene_json("\"places\": [${place_json("Checks passed", ["work/verify"])}]"), "a count or a status"),
+        ("a time in a fact's label", scene_json(r#""places": [{"label": "Making", "refs": ["work/do"], "show": {"value": "state:seen", "label": "seen 5 min ago"}}]"#), "a time or a round"),
+    ]
+    let wrong: Vec<str> = []
+    for (name, scene, refusal) in cases {
+        let raw = "{\"v\": 3, \"now\": \"Parts wait\", \"focus\": $scene}"
+        let res = check_with(raw, Options { refuse: true })
+        if !refusals_of(res).contains(refusal) {
+            wrong.push("$name: refusals ${refusals_of(res)}, want $refusal")
+        }
+        let last = check_with(raw, Options {})
+        if !last.refusals.is_empty() || last.drops.is_empty() {
+            wrong.push("$name, the last try: refusals ${refusals_of(last)}, drops ${std.text.join(last.drops, "; ")}")
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+    let twice = check_with("{\"v\": 3, \"now\": \"Parts wait\", \"focus\": ${scene_json("\"places\": [${place_json("Making", ["work/do"])},${place_json("Again", ["work/do", "work/verify"])}]")}}", Options {})
+    let kept = if twice.report.focus is .Some(f) { f.places.len() == 2 && f.places[0].refs == ["work/do"] && f.places[1].refs == ["work/verify"] } else { false }
+    std.test.assert_msg(kept, "a ref in two places is kept in the first")
+    let raw = "{\"v\": 3, \"now\": \"Parts wait\", \"focus\": ${scene_json("\"places\": [${std.text.join(eight, ",")}]")}}"
+    let over = check_run(raw, nested_run(), looprail.front.model.MINUTE, Options { refuse: true })
+    std.test.assert_msg(refusals_of(over).contains("8 places, 1 over the limit of 7"), "8 places: refusals ${refusals_of(over)}")
+    let cut_last = check_run(raw, nested_run(), looprail.front.model.MINUTE, Options {})
+    let seven = if cut_last.report.focus is .Some(f) { f.places.len() == MAX_PLACES } else { false }
+    std.test.assert_msg(seven, "8 places on the last try keep $MAX_PLACES")
+}
+
+// What a report draws: the steps of its picture, at any depth, and its
+// agent step; the rest of the live steps are off its picture.
+test "what is off the picture" {
+    let run = nested_run()
+    let now = at_after(looprail.front.model.MINUTE)
+    let w = looprail.front.progress.new_waits(now)
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    let s = Focus { shape: SHAPE_SCENE, frame: "edition/langs[0]", pieces: .Some(Group { of: "edition/langs/parts" }), places: [Place { label: "Drafting", refs: ["edition/langs/parts/write"] }] }
+    let r = Report { focus: .Some(s) }
+    let cases: Vec<(str, bool)> = [
+        ("edition/langs[0]/parts[1]/write", true),
+        ("edition/langs[1]/parts[1]/write", false),
+        ("edition/langs[0]/parts[1]/set", false),
+        ("plan", false),
+    ]
+    for (key, want) in cases {
+        std.test.assert_msg(r.draws(key, "") == want, "draws($key) is not $want")
+    }
+    assert r.off_picture(snap).len() == 2
+    // With no picture the agent card draws one of the four writing parts:
+    // the one the report names, else the longest running, never off.
+    for ref in ["", "edition/langs[1]/parts[1]/write"] {
+        let named = Report { agent: .Some(Agent { ref: ref.clone() }) }
+        let shown = agent_of(snap, ref)
+        let shown_key = if shown is .Some(l) { snap.tree.nodes[l.node].key.clone() } else { "" }
+        let off = named.off_picture(snap)
+        let off_shown = false
+        for l in off {
+            if snap.tree.nodes[l.node].key == shown_key {
+                off_shown = true
+            }
+        }
+        std.test.assert_msg(off.len() == 3 && !off_shown && (ref == "" || shown_key == ref), "agent $ref: the card shows $shown_key, off the picture ${off.len()}")
+    }
+    let items = Report { focus: .Some(Focus { shape: SHAPE_ITEMS, of: "edition/langs" }), agent: .Some(Agent { ref: "plan" }) }
+    assert items.off_picture(snap).is_empty() && items.draws("plan", "plan") && !items.draws("plan", "")
+}
+
+// No identifier, string or check of the scene, the page, the operator's
+// report tools or its brief names a concept of one particular looprail:
+// this package's sources, and those of the other files Go's test reads
+// that are ported.
+test "nothing names a looprail's own concept" {
+    provide { std.sys.Host } {
+        let deny = matcher_of(r#"(?i)\b(waves?|tickets?|sprints?|epics?)\b"#)
+        assert deny.is_some()
+        let dir = if std.sys.Fs.exists("internal/front/gen/report.blood") ?? false { "internal/front/gen" } else { "." }
+        let root = if dir == "." { "../../.." } else { "." }
+        let files: Vec<str> = []
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") {
+                files.push(std.path.join(dir, entry.name))
+            }
+        }
+        let gen_files = files.len()
+        for other in ["internal/front/web/simple/gen.blood", "internal/run/operator/optools/reporttool.blood", "internal/run/operator/oprun/report.blood", "internal/run/operator/oprun/brief.md", "internal/protocol/events/operator.blood"] {
+            let path = std.path.join(root, other)
+            if std.sys.Fs.exists(path) ?? false {
+                files.push(path)
+            }
+        }
+        std.test.assert_msg(gen_files >= 10 && files.len() > gen_files, "found only ${std.text.join(files, ", ")}")
+        let named: Vec<str> = []
+        for f in files {
+            let text = std.sys.Fs.read_text(f)?
+            let lines = text.lines()
+            for i in 0..lines.len() {
+                let m = first_match(deny, lines[i])
+                if m != "" {
+                    named.push("$f:${i + 1} names $m")
+                }
+            }
+        }
+        std.test.assert_msg(named.is_empty(), std.text.join(named, "\n"))
+    }
+}
+
+// Go's (?i) folds s to ſ and k to the Kelvin sign, which its ASCII \b
+// counts as no word character: a label that states a time with ſ is
+// refused as Go refuses it, one where \b finds no boundary is kept, and a
+// scheme that starts with the Kelvin sign is a web address.
+test "ſ and the Kelvin sign match as Go's patterns match them" {
+    let raw = scene_json("\"places\": [{\"label\": \"Took 12 ſs\", \"refs\": [\"work/do\"]}, {\"label\": \"a ſix\", \"refs\": [\"work/do\"]}]")
+    let res = check_with("{\"v\": 3, \"now\": \"Parts wait on one answer\", \"focus\": $raw}", Options { refuse: true })
+    let want = ["focus.places[0].label: \"Took 12 ſs\" says \"12 ſ\", a time or a round: the page draws each live"]
+    std.test.assert_msg(res.refusals == want, refusals_of(res))
+    let web = check_with("{\"v\": 3, \"now\": \"See \u{212a}x://h\"}", Options { refuse: true })
+    std.test.assert_msg(web.drops == ["now: it holds a web address, which a report never shows"], std.text.join(web.drops, "; "))
+}

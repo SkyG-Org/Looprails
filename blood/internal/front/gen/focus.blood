@@ -1,0 +1,379 @@
+namespace looprail.front.gen
+
+/// A fact: one live value with its label, on one step.
+pub const SHAPE_FACT: str = "fact"
+/// A flow: 2 to 5 places a run moves through.
+pub const SHAPE_FLOW: str = "flow"
+/// The items of a for_each step, each through 2 to 5 stops.
+pub const SHAPE_ITEMS: str = "items"
+/// The rounds of a gate's loop.
+pub const SHAPE_LOOP: str = "loop"
+/// A gate and what follows it either way.
+pub const SHAPE_FORK: str = "fork"
+/// A scene, as version 2 of the format drew one.
+pub const SHAPE_SCENE: str = "scene"
+/// The shape a report gives focus to clear the picture of the last: the
+/// page then draws none.
+pub const SHAPE_NONE: str = "none"
+
+/// The shapes of a picture, in Go's order of the map's keys sorted.
+pub fn shape_names() -> Vec<str> {
+    [SHAPE_FACT, SHAPE_FLOW, SHAPE_FORK, SHAPE_ITEMS, SHAPE_LOOP, SHAPE_SCENE]
+}
+
+/// The fields each shape needs beside shape and why, None for no shape:
+/// Go's Shapes.
+pub fn shape_needs(shape: str) -> Option<Vec<str>> {
+    match shape {
+        "fact" => .Some(["ref", "value", "label"]),
+        "flow" => .Some(["places"]),
+        "items" => .Some(["of", "noun", "each"]),
+        "loop" => .Some(["ref", "work", "judge", "noun"]),
+        "fork" => .Some(["ref", "pass", "fail"]),
+        "scene" => .Some(["places"]),
+        _ => .None,
+    }
+}
+
+/// The fields a shape may hold beside those it needs.
+fn shape_optional(shape: str) -> Vec<str> {
+    if shape == SHAPE_SCENE { ["frame", "lanes", "pieces"] } else { [] }
+}
+
+/// The one picture a report asks the page for, of one of the shapes, with
+/// why: a fact, one live value with its label, on the step ref; a flow, 2
+/// to 5 places a run moves through; items, the items of the for_each step
+/// of, each through 2 to 5 stops (each); a loop, the rounds of the gate
+/// ref's loop, work the step it sends back to and judge the step that
+/// judges; a fork, the gate ref and what follows it either way; or a scene,
+/// as version 2 of the format drew one: frame, lanes, pieces and places.
+@derive(std.Eq)
+pub struct Focus {
+    /// One of the shapes.
+    pub shape: str = ""
+    /// Why the picture says more than the sentence.
+    pub why: str = ""
+    /// The step of a fact, a loop or a fork.
+    pub ref: str = ""
+    /// A fact's one token.
+    pub value: str = ""
+    /// A fact's label.
+    pub label: str = ""
+    /// The for_each step of items.
+    pub of: str = ""
+    /// What one item or round is.
+    pub noun: str = ""
+    /// The stops of items.
+    pub each: Vec<Place> = []
+    /// The step a loop sends back to.
+    pub work: str = ""
+    /// The step that judges a loop.
+    pub judge: str = ""
+    /// What follows a fork that passes.
+    pub pass: str = ""
+    /// What follows a fork that fails.
+    pub r#fail: str = ""
+    /// A scene's frame.
+    pub frame: str = ""
+    /// A scene's lanes.
+    pub lanes: Option<Group> = .None
+    /// A scene's pieces.
+    pub pieces: Option<Group> = .None
+    /// A flow's or a scene's places.
+    pub places: Vec<Place> = []
+}
+
+/// The focus as a scene, None for another shape.
+pub fn Focus.scene(f: Focus) -> Option<Scene> {
+    if f.shape != SHAPE_SCENE {
+        return .None
+    }
+    .Some(Scene { frame: f.frame.clone(), lanes: f.lanes.clone(), pieces: f.pieces.clone(), places: f.places.clone() })
+}
+
+/// The focus as more names it: shape:ref.
+pub fn Focus.name(f: Focus) -> str {
+    "${f.shape}:${f.key()}"
+}
+
+/// The step the picture is of: its ref, the for_each step of items, a
+/// flow's first step, and a scene's frame.
+pub fn Focus.key(f: Focus) -> str {
+    if f.shape == SHAPE_ITEMS {
+        return f.of.clone()
+    }
+    if f.shape == SHAPE_FLOW {
+        if f.places.len() > 0 && f.places[0].refs.len() > 0 {
+            return f.places[0].refs[0].clone()
+        }
+    }
+    if f.shape == SHAPE_SCENE {
+        return f.frame.clone()
+    }
+    f.ref.clone()
+}
+
+/// The steps the picture draws.
+pub fn Focus.refs(f: Focus) -> Vec<str> {
+    if f.shape == SHAPE_FLOW {
+        let out: Vec<str> = []
+        for p in f.places {
+            for r in p.refs {
+                out.push(r.clone())
+            }
+        }
+        return out
+    }
+    if f.shape == SHAPE_ITEMS {
+        return [f.of.clone()]
+    }
+    if f.shape == SHAPE_LOOP {
+        return [f.ref.clone(), f.work.clone(), f.judge.clone()]
+    }
+    if f.shape == SHAPE_SCENE {
+        return []
+    }
+    [f.ref.clone()]
+}
+
+/// Whether the picture draws the step named key in the events.
+pub fn Focus.shows(f: Focus, key: str) -> bool {
+    if f.scene() is .Some(s) {
+        return s.shows(key)
+    }
+    for r in f.refs() {
+        if r != "" && within(key, before_at(r)) {
+            return true
+        }
+    }
+    false
+}
+
+/// r before its first @, as Go's strings.SplitN(r, "@", 2)[0].
+fn before_at(r: str) -> str {
+    let found = try r.find("@")
+    match found {
+        .Ok(i) => r[..i].clone(),
+        .Err(_) => r.clone(),
+    }
+}
+
+/// The keys of m, sorted, as Go's slices.Sorted(maps.Keys(m)).
+fn sorted_keys(m: Map<str, str>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for k in m.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    keys
+}
+
+/// Checks the report's one picture, and says whether the report cleared
+/// the last one's: a focus of the shape none, which holds nothing else.
+fn Checker.focus(mut c: Checker, raw: Option<str>) -> (Option<Focus>, bool) {
+    let .Some(m) = members(raw) else { return (c.picture(raw), false) }
+    let (shape, ok) = str_of(member(m, "shape"))
+    if !ok || looprail.gostd.trim_space(shape) != SHAPE_NONE {
+        return (c.picture(raw), false)
+    }
+    for k in sorted_keys(m) {
+        if k != "shape" && k != "why" {
+            c.drop("focus.$k: a focus of the shape none clears the picture and holds nothing else")
+        }
+    }
+    (.None, true)
+}
+
+/// Checks the report's one picture of one of the shapes.
+fn Checker.picture(mut c: Checker, raw: Option<str>) -> Option<Focus> {
+    if raw.is_none() || raw == .Some("null") {
+        return .None
+    }
+    let .Some(m) = members(raw) else {
+        c.wrong("focus: one picture, an object with shape, why and the fields of its shape; for more than one, keep the others in more")
+        return .None
+    }
+    let f = Focus { shape: c.ref(member(m, "shape"), "focus.shape") }
+    let .Some(need) = shape_needs(f.shape) else {
+        c.wrong("focus.shape: ${looprail.gostd.quote(f.shape)} is none of fact, flow, items, loop, fork or scene, nor none to clear the picture")
+        return .None
+    }
+    let optional = shape_optional(f.shape)
+    for k in sorted_keys(m) {
+        if k != "shape" && k != "why" && !need.contains(k) && !optional.contains(k) {
+            let all: Vec<str> = ["shape", "why"]
+            for x in need {
+                all.push(x.clone())
+            }
+            for x in optional {
+                all.push(x.clone())
+            }
+            c.drop("focus.$k: a ${f.shape} has ${std.text.join(all, ", ")}")
+        }
+    }
+    let missing = false
+    for k in need {
+        let v = member(m, k)
+        if v.is_none() || v == .Some("null") {
+            c.wrong("focus.$k: a ${f.shape} needs ${std.text.join(need, ", ")}")
+            missing = true
+        }
+    }
+    if missing {
+        return .None
+    }
+    f.why = c.say(member(m, "why"), "focus.why", MAX_WHY)
+    if f.why == "" {
+        c.warn("focus has no why: say in a few words why this picture says more than the sentence")
+    }
+    let good = true
+    if f.shape == SHAPE_FACT {
+        f.ref = c.focus_step(m, "ref", "", mut good)
+        f.value = c.say(member(m, "value"), "focus.value", MAX_LABEL)
+        if !one_token(f.value) {
+            c.wrong("focus.value: ${looprail.gostd.quote(f.value)} is not one token: a fact's value is one live token, as {clock:REF}, never a typed value")
+            good = false
+        }
+        f.label = c.focus_words(m, "label", MAX_LABEL, mut good)
+    } else if f.shape == SHAPE_FLOW {
+        let (places, kept) = c.stops(member(m, "places"), "focus.places", "")
+        f.places = places
+        good = good && kept
+    } else if f.shape == SHAPE_ITEMS {
+        f.of = c.focus_step(m, "of", "foreach", mut good)
+        f.noun = c.focus_words(m, "noun", MAX_NOUN, mut good)
+        if f.of != "" {
+            let (each, kept) = c.stops(member(m, "each"), "focus.each", design_key(f.of))
+            f.each = each
+            good = good && kept
+        }
+    } else if f.shape == SHAPE_LOOP {
+        f.ref = c.focus_step(m, "ref", "gate", mut good)
+        f.work = c.focus_step(m, "work", "", mut good)
+        f.judge = c.focus_step(m, "judge", "", mut good)
+        f.noun = c.focus_words(m, "noun", MAX_NOUN, mut good)
+    } else if f.shape == SHAPE_FORK {
+        f.ref = c.focus_step(m, "ref", "gate", mut good)
+        f.pass = c.focus_words(m, "pass", MAX_BRANCH, mut good)
+        f.r#fail = c.focus_words(m, "fail", MAX_BRANCH, mut good)
+    } else if f.shape == SHAPE_SCENE {
+        let .Some(s) = c.scene(m) else { return .None }
+        f.frame = s.frame
+        f.lanes = s.lanes
+        f.pieces = s.pieces
+        f.places = s.places
+    }
+    if !good {
+        return .None
+    }
+    .Some(f)
+}
+
+/// The step at the field k of a picture, and what a step there needs to be:
+/// "gate", "foreach" or "" for any; "" with good unset when it breaks that.
+fn Checker.focus_step(mut c: Checker, m: Map<str, str>, k: str, what: str, mut good: bool) -> str {
+    let ref = c.ref(member(m, k), "focus.$k")
+    if c.shape.design(ref).is_none() || ref.contains("@") {
+        c.wrong("focus.$k: $ref is no step of this run; copy a ref from run.outline")
+        good = false
+        return ""
+    }
+    if what != "" {
+        let why = c.kind_wrong(ref, what)
+        if why != "" {
+            c.wrong("focus.$k: $ref $why")
+            good = false
+        }
+    }
+    ref
+}
+
+/// The words at the field k of a picture, good unset when there are none.
+fn Checker.focus_words(mut c: Checker, m: Map<str, str>, k: str, most: u64, mut good: bool) -> str {
+    let s = c.say(member(m, k), "focus.$k", most)
+    if s == "" {
+        good = false
+    }
+    s
+}
+
+/// How the step ref is not of the kind what names: a gate that sends the
+/// run back, or a step with for_each; empty when it is.
+fn Checker.kind_wrong(c: Checker, ref: str, what: str) -> str {
+    let d = c.shape.design(ref) ?? looprail.protocol.events.DesignStep {}
+    if what == "gate" && (d.on_fail == "" || d.kind == looprail.spec.KIND_LOOPRAIL) {
+        return "is no gate that sends the run back"
+    }
+    if what == "foreach" && d.for_each == "" {
+        return "is no step with for_each"
+    }
+    ""
+}
+
+/// Checks the places of a flow, or the stops of items under the for_each
+/// step under: 2 to 5, each a label and the steps it holds. It says false
+/// when none are kept, as Go's nil.
+fn Checker.stops(mut c: Checker, raw: Option<str>, at: str, under: str) -> (Vec<Place>, bool) {
+    let (items, ok) = items_of(raw)
+    let entries: Vec<(Option<str>, Vec<str>)> = []
+    let good = ok
+    if ok {
+        for x in items ?? [] {
+            let .Some(f) = struct_fields(.Some(x.clone()), ["label", "refs=strs"]) else {
+                good = false
+                break
+            }
+            let (refs, refs_ok) = strs_of_or_absent(member(f, "refs"))
+            if !refs_ok {
+                good = false
+                break
+            }
+            entries.push((member(f, "label"), refs))
+        }
+    }
+    if !good {
+        c.wrong("$at: a list of {label, refs}")
+        return ([], false)
+    }
+    if entries.len() < MIN_STOPS || entries.len() > MAX_STOPS {
+        c.wrong("$at: ${entries.len()} of them; give $MIN_STOPS to $MAX_STOPS, or a scene for more")
+        return ([], false)
+    }
+    let out: Vec<Place> = []
+    for i in 0..entries.len() {
+        let pat = "$at[$i]"
+        let pl = Place { label: c.say(entries[i].0, "$pat.label", MAX_PLACE_LABEL) }
+        if pl.label == "" {
+            c.wrong("$pat.label: each needs a label in your own words")
+            return ([], false)
+        }
+        for r0 in entries[i].1 {
+            let r = looprail.gostd.trim_space(r0)
+            let key = design_key(r)
+            if key == "" || !c.shape.has_design(key) {
+                c.wrong("$pat.refs: $r is no step of this run; copy a ref from run.outline")
+                return ([], false)
+            }
+            if under != "" && key != under && !key.starts_with("$under/") {
+                c.wrong("$pat.refs: $r is not a step of $under")
+                return ([], false)
+            }
+            pl.refs.push(r)
+        }
+        if pl.refs.is_empty() {
+            c.wrong("$pat.refs: each holds a step of the run")
+            return ([], false)
+        }
+        out.push(pl)
+    }
+    (out, true)
+}
+
+/// Whether the design has a step of the design key key, of a name: Go's
+/// designs[key].Step != "".
+fn Shape.has_design(s: Shape, key: str) -> bool {
+    if s.designs.get_view(key) is .Some(d) {
+        return d.step != ""
+    }
+    false
+}

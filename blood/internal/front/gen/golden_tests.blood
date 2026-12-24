@@ -1,0 +1,1095 @@
+namespace looprail.front.gen
+
+// The differential test: testdata/golden.jsonl holds what Go's package
+// gives for each case, which testdata/gen.go writes from Go's own package.
+// Each case is computed here and written as Go's dump writes it, member by
+// member, and compared with Go's text. LOOPRAIL_GEN_GOLDEN names another
+// dump to compare, as a larger one gen.go writes outside the checkout.
+
+/// The folder of this package's sources, from the workspace's folder, where
+/// looprail-dev runs blood, or the package's own.
+priv fn golden_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/gen/report.blood") ?? false { "internal/front/gen" } else { "." }
+}
+
+/// The folder of the Go module, which the recorded streams are in.
+priv fn golden_looprail() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/gen/report.blood") ?? false { "../looprail" } else { "../../../../looprail" }
+}
+
+/// An object written as Go's json.Marshal writes it, member by member.
+struct Obj {
+    text: str = "{"
+    first: bool = true
+}
+
+/// Adds the member k of the JSON text v.
+fn Obj.raw(mut o: Obj, k: str, v: str) {
+    if !o.first {
+        o.text.push(",")
+    }
+    o.first = false
+    o.text.push(json_string(k))
+    o.text.push(":")
+    o.text.push(v)
+}
+
+/// The object's text.
+fn Obj.done(o: Obj) -> str {
+    "${o.text}}"
+}
+
+/// A string member.
+fn Obj.s(mut o: Obj, k: str, v: str) {
+    o.raw(k, json_string(v))
+}
+
+/// An integer member.
+fn Obj.i(mut o: Obj, k: str, v: i64) {
+    o.raw(k, "$v")
+}
+
+/// A boolean member.
+fn Obj.b(mut o: Obj, k: str, v: bool) {
+    o.raw(k, if v { "true" } else { "false" })
+}
+
+/// A time member, as nanoseconds, null for none.
+fn Obj.t(mut o: Obj, k: str, v: Option<std.time.Timestamp>) {
+    o.raw(k, if v is .Some(x) { "${x.ns}" } else { "null" })
+}
+
+/// A list of strings.
+fn jstrs(list: Vec<str>) -> str {
+    let out = ""
+    write_strs(mut out, list)
+    out
+}
+
+/// A list of JSON texts.
+fn jlist(items: Vec<str>) -> str {
+    "[${std.text.join(items, ",")}]"
+}
+
+/// The chain of links as the dump writes it.
+fn chain_json(tree: looprail.front.progress.Tree, chain: Vec<looprail.front.progress.Link>) -> str {
+    let items: Vec<str> = []
+    for k in chain {
+        let o = Obj {}
+        o.s("node", tree.nodes[k.node].key)
+        o.i("item", if k.item is .Some(it) { tree.items[it].index } else { -1 })
+        items.push(o.done())
+    }
+    jlist(items)
+}
+
+/// The tree of snap as the dump writes it, in Go's order, with a stack.
+fn tree_json(snap: looprail.front.progress.Snapshot) -> str {
+    let t = snap.tree
+    let nodes: Vec<str> = []
+    let todo: Vec<(u64, u64)> = [(snap.root, 0)]
+    while !todo.is_empty() {
+        let (f, pos) = todo.pop() ?? (0, 0)
+        if pos >= t.frames[f].nodes.len() {
+            continue
+        }
+        todo.push((f, pos + 1))
+        let n = t.frames[f].nodes[pos]
+        let node = t.nodes[n]
+        let items: Vec<str> = []
+        for it in node.items {
+            let x = t.items[it]
+            let o = Obj {}
+            o.i("index", x.index)
+            o.s("label", x.label)
+            o.s("name", x.name)
+            o.s("raw", x.raw)
+            o.b("cut", x.cut)
+            o.s("st", x.st)
+            o.s("loop", x.r#loop)
+            o.b("it", x.it)
+            o.b("q", x.q.is_some())
+            o.b("w", x.w.is_some())
+            o.b("frame", x.frame.is_some())
+            items.push(o.done())
+        }
+        let o = Obj {}
+        o.s("frame", t.frames[f].prefix)
+        o.s("floop", t.frames[f].r#loop)
+        o.s("key", node.key)
+        o.s("name", node.name)
+        o.s("loop", node.r#loop)
+        o.s("st", node.st)
+        o.b("s", node.s.is_some())
+        o.b("q", node.q.is_some())
+        o.b("w", node.w.is_some())
+        o.i("rej", node.rej)
+        o.b("more", node.more)
+        o.i("max", node.max)
+        o.b("hatch", node.hatch)
+        o.s("src", node.src)
+        o.raw("items", jlist(items))
+        o.b("own", node.frame.is_some())
+        o.t("started", t.started(snap.run, n))
+        o.b("sends_back", sends_back(node))
+        nodes.push(o.done())
+        let j = node.items.len()
+        while j > 0 {
+            j -= 1
+            if t.items[node.items[j]].frame is .Some(fr) {
+                if node.frame != .Some(fr) {
+                    todo.push((fr, 0))
+                }
+            }
+        }
+        if node.frame is .Some(fr) {
+            todo.push((fr, 0))
+        }
+    }
+    let leaves: Vec<str> = []
+    for l in t.leaves {
+        let o = Obj {}
+        o.s("node", t.nodes[l.node].key)
+        o.raw("chain", chain_json(t, l.chain))
+        leaves.push(o.done())
+    }
+    let o = Obj {}
+    o.raw("nodes", jlist(nodes))
+    o.raw("leaves", jlist(leaves))
+    o.raw("open_since", open_since_json(snap))
+    o.i("passed", t.passed_count(t.frames[snap.root].nodes))
+    o.done()
+}
+
+/// When each request of the run opened, as the waits of snap say.
+fn open_since_json(snap: looprail.front.progress.Snapshot) -> str {
+    let waits: Vec<str> = []
+    for q in snap.run.requests {
+        let o = Obj {}
+        o.s("id", q.id)
+        o.t("since", snap.waits.open_since(q.id, q.step))
+        waits.push(o.done())
+    }
+    jlist(waits)
+}
+
+/// What the dump writes of the reference ref.
+fn find_json(snap: looprail.front.progress.Snapshot, mut f: Finder, ref: str) -> str {
+    let (ts, ok) = f.find(snap, ref)
+    let targets: Vec<str> = []
+    for t in ts {
+        let (start, end) = t.span(f, snap)
+        let (d, of) = t.count(f, snap)
+        let ran: Vec<str> = []
+        for n in t.ran(f, snap) {
+            ran.push(f.tree(snap).nodes[n].key.clone())
+        }
+        let o = Obj {}
+        o.s("key", t.key(f, snap))
+        o.s("state", t.state(f, snap))
+        o.t("start", start)
+        o.t("end", end)
+        o.i("done", d)
+        o.i("of", of)
+        o.s("loop", t.loop_path(f, snap))
+        o.i("rounds", t.rounds(f, snap))
+        o.raw("ran", jstrs(ran))
+        let holds: Vec<str> = []
+        for l in snap.tree.leaves {
+            holds.push(if t.holds(l) { "true" } else { "false" })
+        }
+        o.raw("holds", jlist(holds))
+        targets.push(o.done())
+    }
+    let live = if f.live(snap, ts) is .Some(i) { f.tree(snap).nodes[f.tree(snap).leaves[i].node].key.clone() } else { "" }
+    let fr = Obj {}
+    if f.frame(snap, ref) is .Some((frame, chain)) {
+        let tree = f.tree(snap)
+        fr.b("ok", true)
+        fr.s("prefix", tree.frames[frame].prefix)
+        fr.s("loop", tree.frames[frame].r#loop)
+        fr.b("design", tree.frames[frame].design)
+        fr.raw("chain", chain_json(tree, chain))
+        fr.i("nodes", tree.frames[frame].nodes.len().to_i64())
+    } else {
+        fr.b("ok", false)
+    }
+    let agent = if agent_of(snap, ref) is .Some(l) { snap.tree.nodes[l.node].key.clone() } else { "" }
+    let o = Obj {}
+    o.s("ref", ref)
+    o.b("ok", ok)
+    o.raw("targets", jlist(targets))
+    o.s("live", live)
+    o.raw("frame", fr.done())
+    o.s("agent_of", agent)
+    o.s("design_key", design_key(ref))
+    o.done()
+}
+
+/// The sign a dump writes.
+fn sign_from(n: std.json.DocNode) -> Sign {
+    let s = Sign {}
+    if n.get("seq") is .Some(x) { s.seq = x.as_u64() ?? 0 }
+    if n.get("at") is .Some(x) {
+        if x.as_i64() is .Some(v) { s.at = .Some(std.time.Timestamp { ns: v }) }
+    }
+    s.kind = node_str(n, "kind")
+    s.block = node_str(n, "block")
+    s.text = node_str(n, "text")
+    s.tool = node_str(n, "tool")
+    s.path = node_str(n, "path")
+    if n.get("edited") is .Some(x) { s.edited = x.as_bool() ?? false }
+    s
+}
+
+/// The string member k of n, "" for none.
+fn node_str(n: std.json.DocNode, k: str) -> str {
+    if n.get(k) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+/// The text of the member k of n, "" for none.
+fn node_raw(n: std.json.DocNode, k: str) -> str {
+    if n.get(k) is .Some(x) { raw_text(x) } else { "" }
+}
+
+/// The integer member k of n, 0 for none.
+fn node_int(n: std.json.DocNode, k: str) -> i64 {
+    if n.get(k) is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+}
+
+/// The boolean member k of n, false for none.
+fn node_bool(n: std.json.DocNode, k: str) -> bool {
+    if n.get(k) is .Some(x) { x.as_bool() ?? false } else { false }
+}
+
+/// The items of the list member k of n, as texts.
+fn node_items(n: std.json.DocNode, k: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = n.get(k) else { return out }
+    let it = list.elems()
+    while it.next(list) is .Some(e) {
+        out.push(raw_text(e))
+    }
+    out
+}
+
+/// What the dump writes of a list of strings of a member.
+fn node_strs(n: std.json.DocNode, k: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = n.get(k) else { return out }
+    let it = list.elems()
+    while it.next(list) is .Some(e) {
+        out.push(e.as_str() ?? "")
+    }
+    out
+}
+
+/// The tally of the comparison: the cases seen, and each difference.
+struct Tally {
+    seen: u64 = 0
+    diffs: Vec<str> = []
+}
+
+/// Notes a case, and a difference when got is not want, with the text
+/// around where they part.
+fn Tally.same(mut t: Tally, at: str, got_text: str, want_text: str) {
+    t.seen += 1
+    if got_text == want_text {
+        return
+    }
+    let got = canon_dump(got_text)
+    let want = canon_dump(want_text)
+    if got == want {
+        return
+    }
+    let i: u64 = 0
+    while i < got.len() && i < want.len() && got.byte(i) == want.byte(i) {
+        i += 1
+    }
+    t.diffs.push("$at, from byte $i:\n  blood ${around(got, i)}\n  go    ${around(want, i)}")
+}
+
+/// The members of a dump that hold a report, a picture or an outline as
+/// JSON text: std.json writes it, Go's json.Marshal in the dump, so each is
+/// compared by its members and their values, in order, not by its bytes.
+fn json_members() -> Vec<str> {
+    ["report", "carried", "parsed", "json", "pictures"]
+}
+
+/// The dump text with each JSON text json_members names written as
+/// canon_json writes it, and the rest as canon_json writes it too.
+fn canon_dump(text: str) -> str {
+    let parsed = try std.json.Doc.parse_with(text, json_options())
+    let .Ok(doc) = parsed else { return text.clone() }
+    let out = ""
+    canon_node(mut out, doc.root(), true)
+    out
+}
+
+/// The JSON text with its strings escaped as Go escapes them, members and
+/// items in order: what std.json and Go's json.Marshal write alike. A text
+/// that is no JSON is itself.
+fn canon_json(text: str) -> str {
+    let parsed = try std.json.Doc.parse_with(text, json_options())
+    let .Ok(doc) = parsed else { return text.clone() }
+    let out = ""
+    canon_node(mut out, doc.root(), false)
+    out
+}
+
+/// Writes n as canon_json does; in a dump, the strings of json_members are
+/// JSON texts, each written as canon_json writes it. A dump and the reports
+/// in it are a few levels deep.
+fn canon_node(mut out: str, n: std.json.DocNode, dump: bool) {
+    if n.is_object() {
+        out.push("{")
+        let first = true
+        let it = n.fields()
+        while it.next(n) is .Some(f) {
+            if !first {
+                out.push(",")
+            }
+            first = false
+            let key = f.key_str()
+            out.push(json_string(key))
+            out.push(":")
+            if dump && json_members().contains(key) {
+                canon_texts(mut out, f.value)
+            } else {
+                canon_node(mut out, f.value, dump)
+            }
+        }
+        out.push("}")
+        return
+    }
+    if n.is_array() {
+        out.push("[")
+        let first = true
+        let it = n.elems()
+        while it.next(n) is .Some(e) {
+            if !first {
+                out.push(",")
+            }
+            first = false
+            canon_node(mut out, e, dump)
+        }
+        out.push("]")
+        return
+    }
+    if n.as_str() is .Some(s) {
+        out.push(json_string(s))
+        return
+    }
+    out.push(raw_text(n))
+}
+
+/// Writes a JSON text, or a list of them, each as canon_json writes it.
+fn canon_texts(mut out: str, n: std.json.DocNode) {
+    if n.is_array() {
+        out.push("[")
+        let first = true
+        let it = n.elems()
+        while it.next(n) is .Some(e) {
+            if !first {
+                out.push(",")
+            }
+            first = false
+            canon_texts(mut out, e)
+        }
+        out.push("]")
+        return
+    }
+    if n.as_str() is .Some(s) {
+        out.push(json_string(canon_json(s)))
+        return
+    }
+    out.push(raw_text(n))
+}
+
+/// The text of s around the byte i.
+fn around(s: str, i: u64) -> str {
+    let from = s.floor_char_boundary(if i > 120 { i - 120 } else { 0 })
+    let to = s.floor_char_boundary(std.num.min(s.len(), i + 200))
+    s[from..to].clone()
+}
+
+/// The lines of a recorded stream.
+fn stream_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = read else { return out }
+    for l in text.lines() {
+        if looprail.gostd.trim_space(l) != "" {
+            out.push(l.clone())
+        }
+    }
+    out
+}
+
+/// genBase of gen.go: when the waits of every reading start.
+const GEN_BASE: str = "2026-11-20T00:00:00Z"
+
+/// A stream read so far: its lines, the model and the waits after the
+/// first applied of them.
+struct Replay {
+    id: i64 = -1
+    lines: Vec<str> = []
+    applied: u64 = 0
+    run: looprail.front.model.Run = looprail.front.model.new()
+    waits: looprail.front.progress.Waits = looprail.front.progress.new_waits(std.time.Timestamp { ns: 0 })
+}
+
+/// Reads the stream on to its line after, observing the waits after each,
+/// as gen.go's stream does.
+fn Replay.advance(mut r: Replay, entries: Vec<looprail.protocol.events.Entry>, after: u64) {
+    let base = looprail.front.model.time_of(GEN_BASE) ?? std.time.Timestamp { ns: 0 }
+    while r.applied < after && r.applied < r.lines.len() {
+        let decoded = try looprail.protocol.events.decode_with(entries, r.lines[r.applied])
+        if decoded is .Ok(line) {
+            if line.direction == looprail.protocol.events.DIR_EVENT {
+                let _ = r.run.apply_line(line)
+            }
+        }
+        r.applied += 1
+        let clock = std.time.Timestamp { ns: base.ns + r.applied.to_i64() * looprail.front.model.SECOND }
+        r.waits.observe(r.run, clock)
+    }
+}
+
+/// Compares each case of the dump at path, and gives the tally.
+fn golden_compare(path: str, only: str) -> Tally needs { std.sys.Fs } {
+    let t = Tally {}
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = read else {
+        t.diffs.push("no dump at $path")
+        return t
+    }
+    let entries = looprail.protocol.events.sorted()
+    let streams = Map.new<i64, Vec<str>>()
+    let r = Replay {}
+    let lines = text.lines()
+    for li in 0..lines.len() {
+        let parsed = try std.json.Doc.parse_with(lines[li], json_options())
+        let .Ok(doc) = parsed else {
+            t.diffs.push("line ${li + 1} is no JSON")
+            continue
+        }
+        let n = doc.root()
+        let kind = node_str(n, "kind")
+        if kind == "stream" {
+            let id = node_int(n, "id")
+            let file = node_str(n, "file")
+            if file != "" {
+                streams.insert(id, stream_lines(std.path.join(golden_looprail(), file)))
+            } else {
+                streams.insert(id, node_strs(n, "events"))
+            }
+            continue
+        }
+        if kind == "pure" {
+            if only == "" || only == "surface" && node_str(n, "fn") == "surface" {
+                compare_pure(mut t, n, li + 1)
+            }
+            continue
+        }
+        if kind == "activity" {
+            if only == "" {
+                compare_activity(mut t, n, li + 1)
+            }
+            continue
+        }
+        if only == "surface" {
+            continue
+        }
+        if kind != "snap" {
+            continue
+        }
+        let id = node_int(n, "stream")
+        let after = node_int(n, "after").to_u64()
+        if r.id != id || r.applied > after {
+            r = Replay { id, lines: streams.get_cloned(id) ?? [], waits: looprail.front.progress.new_waits(looprail.front.model.time_of(GEN_BASE) ?? std.time.Timestamp { ns: 0 }) }
+        }
+        r.advance(entries, after)
+        compare_snap(mut t, n, r.run, r.waits, "line ${li + 1} (stream $id after $after)", only)
+    }
+    t
+}
+
+/// Compares the reading a snap line holds.
+fn compare_snap(mut t: Tally, n: std.json.DocNode, run: looprail.front.model.Run, w: looprail.front.progress.Waits, at: str, only: str) {
+    let now = std.time.Timestamp { ns: node_int(n, "now") }
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    // A reading whose tree shows the dump nothing new leaves it out.
+    if (only == "" || only == "tree") && n.get("tree").is_some() {
+        t.same("$at tree", tree_json(snap), node_raw(n, "tree"))
+    }
+    if only == "open_since" {
+        let want = if n.get("tree") is .Some(tr) { node_raw(tr, "open_since") } else { "" }
+        t.same("$at open_since", open_since_json(snap), want)
+    }
+    if only != "" && only != "frames" {
+        return
+    }
+    let logs = Map.new<str, Activity>()
+    if n.get("logs") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            let a = Activity {}
+            if e.get("signs") is .Some(signs) {
+                let si = signs.elems()
+                while si.next(signs) is .Some(s) {
+                    a.add(1, sign_from(s))
+                }
+            }
+            logs.insert(node_str(e, "key"), a)
+        }
+    }
+    let f = new_finder()
+    if n.get("finds") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            let ref = node_str(e, "ref")
+            let drawn = if e.get("frame") is .Some(fr) { node_bool(fr, "design") } else { false }
+            if only == "" || drawn {
+                t.same("$at find ${looprail.gostd.quote(ref)}", find_json(snap, mut f, ref), raw_text(e))
+            }
+        }
+    }
+    if only != "" {
+        return
+    }
+    let live: Vec<str> = []
+    for l in live_agents(snap) {
+        live.push(snap.tree.nodes[l.node].key.clone())
+    }
+    t.same("$at live", jstrs(live), node_raw(n, "live"))
+    if n.get("outlines") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            let open = node_strs(e, "open")
+            let all = node_bool(e, "all")
+            t.same("$at outline ${jstrs(open)} $all", outline_of(snap, open, all).json(), node_str(e, "json"))
+        }
+    }
+    let v = Values { snap, now, logs: .Some(logs.clone()) }
+    if n.get("fills") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            let s = node_str(e, "text")
+            let parts: Vec<str> = []
+            for p in v.fill(s) {
+                let o = Obj {}
+                o.s("text", p.text)
+                o.b("token", p.token)
+                o.t("since", p.since)
+                parts.push(o.done())
+            }
+            let o = Obj {}
+            o.s("text", s)
+            o.raw("parts", jlist(parts))
+            o.s("plain", plain(v.fill(s)))
+            t.same("$at fill ${looprail.gostd.quote(s)}", o.done(), raw_text(e))
+        }
+    }
+    if n.get("checks") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            t.same("$at check ${node_str(e, "raw")}", check_json(snap, e, logs), raw_text(e))
+        }
+    }
+}
+
+/// What the dump writes of one check: its inputs, then what it gives.
+fn check_json(snap: looprail.front.progress.Snapshot, e: std.json.DocNode, logs: Map<str, Activity>) -> str {
+    let raw = node_str(e, "raw")
+    let last_raw = node_str(e, "last")
+    let last: Option<Report> = .None
+    if last_raw != "" {
+        let p = try parse(last_raw)
+        last = p.ok()
+    }
+    let pictures: Vec<Focus> = []
+    for p in node_strs(e, "pictures") {
+        if read_focus(.Some(p.clone())) is .Some(fx) {
+            if fx is .Some(x) {
+                pictures.push(x)
+            }
+        }
+    }
+    let opts = Options { refuse: node_bool(e, "refuse"), last: last.clone(), pictures: pictures.clone(), quiet_ok: node_int(e, "quiet_ok") }
+    if node_bool(e, "logs") {
+        opts.logs = .Some(logs.clone())
+    }
+    let now_raw = node_raw(e, "now")
+    if now_raw != "null" && now_raw != "" {
+        opts.now = .Some(std.time.Timestamp { ns: node_int(e, "now") })
+    }
+    let o = Obj {}
+    o.s("raw", raw)
+    o.b("refuse", opts.refuse)
+    o.s("last", last_raw)
+    let pics: Vec<str> = []
+    for p in pictures {
+        pics.push(focus_json(.Some(p.clone())))
+    }
+    o.raw("pictures", jstrs(pics))
+    o.b("logs", opts.logs.is_some())
+    o.t("now", opts.now)
+    o.i("quiet_ok", opts.quiet_ok)
+    let checked = try check(raw, snap, opts)
+    let res = match checked {
+        .Ok(x) => x,
+        .Err(err) => {
+            o.s("err", err.text)
+            return o.done()
+        },
+    }
+    let rep = res.report.clone()
+    let agent = if agent_of(snap, rep.agent_ref()) is .Some(l) { snap.tree.nodes[l.node].key.clone() } else { "" }
+    let draws: Vec<str> = []
+    for l in snap.tree.leaves {
+        draws.push(if rep.draws(snap.tree.nodes[l.node].key, agent) { "true" } else { "false" })
+    }
+    let off: Vec<str> = []
+    for l in rep.off_picture(snap) {
+        off.push(snap.tree.nodes[l.node].key.clone())
+    }
+    let carried = rep.clone()
+    carried.carry(last)
+    let parsed = try parse(rep.json())
+    let (parsed_json, parse_ok) = match parsed {
+        .Ok(p) => (p.json(), true),
+        .Err(_) => ("{\"v\":0,\"now\":\"\"}", false),
+    }
+    let (same, redraws) = if last is .Some(l) { (rep.same(l), rep.redraws(l)) } else { (false, false) }
+    o.s("report", rep.json())
+    o.b("cleared", rep.cleared)
+    o.raw("drops", jstrs(res.drops))
+    o.raw("warnings", jstrs(res.warnings))
+    o.raw("refusals", jstrs(res.refusals))
+    o.s("agent", agent)
+    o.raw("draws", if draws.is_empty() { "null" } else { jlist(draws) })
+    o.raw("off", jstrs(off))
+    o.s("carried", carried.json())
+    o.s("parsed", parsed_json)
+    o.b("parse_ok", parse_ok)
+    o.b("same", same)
+    o.b("redraws", redraws)
+    o.raw("picture", picture_json(snap, rep.focus))
+    let notes: Vec<str> = []
+    let refs: Vec<str> = []
+    for n in rep.attention {
+        refs.push(n.ref.clone())
+    }
+    refs.push("request:nowhere")
+    for ref in refs {
+        notes.push(if rep.note_on(ref).is_some() { "true" } else { "false" })
+    }
+    o.raw("note_on", jlist(notes))
+    o.done()
+}
+
+/// A list of booleans as JSON.
+fn jbools(list: Vec<bool>) -> str {
+    let out: Vec<str> = []
+    for b in list {
+        out.push(if b { "true" } else { "false" })
+    }
+    jlist(out)
+}
+
+/// What the dump writes of a picture's methods, null for none.
+fn picture_json(snap: looprail.front.progress.Snapshot, focus: Option<Focus>) -> str {
+    let .Some(f) = focus else { return "null" }
+    let shows: Vec<bool> = []
+    for l in snap.tree.leaves {
+        shows.push(f.shows(snap.tree.nodes[l.node].key))
+    }
+    let o = Obj {}
+    o.s("name", f.name())
+    o.s("key", f.key())
+    o.raw("refs", jstrs(f.refs()))
+    o.raw("shows", jbools(shows))
+    if f.scene() is .Some(sc) {
+        let places: Vec<str> = []
+        let inside: Vec<bool> = []
+        let sc_shows: Vec<bool> = []
+        for l in snap.tree.leaves {
+            let key = snap.tree.nodes[l.node].key.clone()
+            let k = design_key(key)
+            places.push(if sc.place_of(k) is .Some(i) { "$i" } else { "-1" })
+            inside.push(sc.in_frame(key))
+            sc_shows.push(sc.shows(key))
+        }
+        o.s("frame_key", sc.frame_key())
+        o.s("piece_key", sc.piece_key())
+        o.raw("place_of", if places.is_empty() { "null" } else { jlist(places) })
+        o.raw("in_frame", jbools(inside))
+        o.raw("scene_shows", jbools(sc_shows))
+    }
+    o.done()
+}
+
+/// Compares an activity line: each step of its log, read on.
+fn compare_activity(mut t: Tally, n: std.json.DocNode, line: u64) {
+    let signs: Vec<Sign> = []
+    if n.get("signs") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            signs.push(sign_from(e))
+        }
+    }
+    let loops: Vec<i64> = []
+    if n.get("loops") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            loops.push(e.as_i64() ?? 0)
+        }
+    }
+    let base = looprail.front.model.time_of(GEN_BASE) ?? std.time.Timestamp { ns: 0 }
+    let now = std.time.Timestamp { ns: base.ns + looprail.front.model.HOUR }
+    let a = Activity {}
+    let steps: Vec<str> = []
+    for i in 0..signs.len() {
+        a.add(loops[i], signs[i])
+        steps.push(activity_json(a, now))
+    }
+    t.same("line $line activity", jlist(steps), node_raw(n, "steps"))
+}
+
+/// What the dump writes of an activity at now.
+fn activity_json(a: Activity, now: std.time.Timestamp) -> str {
+    let quotes: Vec<str> = []
+    for q in a.quotes {
+        let seqs: Vec<str> = []
+        for s in q.seqs {
+            seqs.push("$s")
+        }
+        let o = Obj {}
+        o.raw("seqs", jlist(seqs))
+        o.t("at", q.at)
+        o.s("kind", q.kind)
+        o.s("text", q.text)
+        quotes.push(o.done())
+    }
+    let open: Vec<str> = []
+    for c in a.open {
+        let o = Obj {}
+        o.s("block", c.block)
+        o.s("tool", c.tool)
+        o.t("at", c.at)
+        open.push(o.done())
+    }
+    let edits: Vec<str> = []
+    for x in a.edits {
+        edits.push(if x is .Some(v) { "${v.ns}" } else { "null" })
+    }
+    let signs: Vec<str> = []
+    for x in a.signs {
+        signs.push(if x is .Some(v) { "${v.ns}" } else { "null" })
+    }
+    let started: Option<std.time.Timestamp> = .Some(std.time.Timestamp { ns: now.ns - 20 * looprail.front.model.MINUTE })
+    let newest = if a.newest() is .Some(q) { q.seq().to_i64() } else { -1 }
+    let finds: Vec<str> = []
+    for seq in 0..8u64 {
+        finds.push(if a.find(seq).is_some() { "true" } else { "false" })
+    }
+    let o = Obj {}
+    o.i("loop", a.r#loop)
+    o.raw("quotes", jlist(quotes))
+    o.i("calls", a.calls)
+    o.raw("open", jlist(open))
+    o.raw("files", jstrs(a.files))
+    o.raw("edits", jlist(edits))
+    o.raw("signs", jlist(signs))
+    o.t("last", a.last)
+    o.i("before", a.before)
+    o.i("notes", a.notes)
+    o.i("quiet", a.quiet(now, started))
+    o.i("quiet_zero", a.quiet(now, .None))
+    o.i("silent", a.silent(now, started))
+    o.i("amber", a.amber(started))
+    o.i("amber_zero", a.amber(.None))
+    o.i("newest", newest)
+    o.i("since", a.since(.Some(std.time.Timestamp { ns: now.ns - 10 * looprail.front.model.MINUTE })))
+    o.b("open_call", a.open_call().is_some())
+    o.raw("finds", jlist(finds))
+    o.done()
+}
+
+/// Compares a line of the functions that read no run.
+fn compare_pure(mut t: Tally, n: std.json.DocNode, line: u64) {
+    let fn_name = node_str(n, "fn")
+    let o = Obj {}
+    o.s("kind", "pure")
+    o.s("fn", fn_name)
+    if fn_name == "text" {
+        let s = node_str(n, "in")
+        let cuts: Vec<str> = []
+        for most in [1u64, 2, 5, 12, 20, 40] {
+            cuts.push(cut(s, most))
+        }
+        o.s("in", s)
+        o.raw("cut", jstrs(cuts))
+        o.b("quotable", quotable(s))
+        o.b("one_token", one_token(s))
+    } else if fn_name == "ref" {
+        let a = node_str(n, "in")
+        let refs: Vec<str> = ["", "a", "a/b", "a[1]/b", "a[1]/b@2", "a@2/b", "a[x]", "a[1][2]", "a@0", "a@01", "a[007]", "a/b/c[3]@4", ":", "a:b", "a//b", "/a", "a/",
+            "a\nb", "é[0]", "a[99999999999999999999]", "a@99999999999999999999", "[1]", "@1", "a[]", "a@", "a[1]@", "😀@2", "a b[1]", "a]1[", "a[1]x"]
+        let within_list: Vec<str> = []
+        for b in refs {
+            within_list.push(if within(a, b) { "true" } else { "false" })
+        }
+        let (step, out, ok) = if step_output(a) is .Some((x, y)) { (x, y, true) } else { ("", "", false) }
+        o.s("in", a)
+        o.s("design_key", design_key(a))
+        o.raw("within", jlist(within_list))
+        o.s("step", step)
+        o.s("output", out)
+        o.b("ok", ok)
+    } else if fn_name == "words" {
+        let cases: Vec<str> = []
+        if n.get("cases") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let d = node_int(e, "d")
+                let c = Obj {}
+                c.i("d", d)
+                c.s("words", words(d))
+                cases.push(c.done())
+            }
+        }
+        o.raw("cases", jlist(cases))
+    } else if fn_name == "states" {
+        let cases: Vec<str> = []
+        if n.get("cases") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let st = node_str(e, "st")
+                let c = Obj {}
+                c.s("st", st)
+                c.b("live", live(st))
+                c.b("done", done_state(st))
+                c.i("rank", item_rank(st))
+                cases.push(c.done())
+            }
+        }
+        let joints: Vec<str> = []
+        if n.get("joints") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let states = node_strs(e, "in")
+                let c = Obj {}
+                c.raw("in", jstrs(states))
+                c.s("joint", joint(states))
+                joints.push(c.done())
+            }
+        }
+        o.raw("cases", jlist(cases))
+        o.raw("joints", jlist(joints))
+    } else if fn_name == "quiet_for" {
+        let cases: Vec<str> = []
+        if n.get("cases") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let q = node_str(e, "in")
+                let c = Obj {}
+                c.s("in", q)
+                c.i("quiet_for", Agent { quiet_ok: q }.quiet_for())
+                cases.push(c.done())
+            }
+        }
+        o.raw("cases", jlist(cases))
+    } else if fn_name == "sign_of" {
+        let cases: Vec<str> = []
+        let at = looprail.front.model.time_of(GEN_BASE)
+        if n.get("cases") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let data = node_str(e, "data")
+                let got = sign_of(LogRecord { seq: 7, at, source: node_str(e, "source"), kind: node_str(e, "kind"), block: "b", text: node_str(e, "text"), data: if data == "" { .None } else { .Some(data.clone()) } })
+                let s = got.clone() ?? Sign {}
+                let c = Obj {}
+                c.s("source", node_str(e, "source"))
+                c.s("kind", node_str(e, "kind"))
+                c.s("text", node_str(e, "text"))
+                c.s("data", data)
+                c.b("ok", got.is_some())
+                c.s("tool", s.tool)
+                c.s("path", s.path)
+                c.b("edited", s.edited)
+                cases.push(c.done())
+            }
+        }
+        o.raw("cases", jlist(cases))
+    } else if fn_name == "parse" {
+        let cases: Vec<str> = []
+        if n.get("cases") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let raw = node_str(e, "raw")
+                let p = try parse(raw)
+                let (ok, rep) = match p {
+                    .Ok(x) => (true, x.json()),
+                    .Err(_) => (false, "{\"v\":0,\"now\":\"\"}"),
+                }
+                let c = Obj {}
+                c.s("raw", raw)
+                c.b("ok", ok)
+                c.s("report", rep)
+                cases.push(c.done())
+            }
+        }
+        o.raw("cases", jlist(cases))
+    } else if fn_name == "match" {
+        let cases: Vec<str> = []
+        let pats = Patterns.compile()
+        if n.get("cases") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(e) {
+                let s = node_str(e, "in")
+                let c = Obj {}
+                c.s("in", s)
+                let p = parse_step(s)
+                c.b("ok", p.is_some())
+                let sp = p ?? StepPath {}
+                let segs: Vec<str> = []
+                for g in sp.segs {
+                    let x = Obj {}
+                    x.s("name", g.name)
+                    x.i("item", g.item)
+                    segs.push(x.done())
+                }
+                c.raw("segs", jlist(segs))
+                c.i("round", sp.round)
+                let toks: Vec<str> = []
+                for tok in tokens_in(s) {
+                    let x = Obj {}
+                    x.s("raw", tok.raw)
+                    x.s("kind", tok.kind)
+                    x.s("ref", tok.ref)
+                    x.s("filter", tok.filter)
+                    toks.push(x.done())
+                }
+                c.raw("tokens", jlist(toks))
+                c.b("one_token", one_token(s))
+                c.b("quotable", quotable(s))
+                c.s("design_key", design_key(s))
+                let (step, out, sok) = if step_output(s) is .Some((x, y)) { (x, y, true) } else { ("", "", false) }
+                c.s("step", step)
+                c.s("output", out)
+                c.b("sok", sok)
+                c.s("fields", std.text.join(looprail.gostd.fields(s), " "))
+                c.s("trim", looprail.gostd.trim_space(s))
+                let cuts: Vec<str> = []
+                for most in [1u64, 3, 8] {
+                    cuts.push(cut(s, most))
+                }
+                c.raw("cut", jstrs(cuts))
+                c.b("label_path", match_span(pats.label_path, s, 0).is_some())
+                cases.push(c.done())
+            }
+        }
+        o.raw("cases", jlist(cases))
+    } else if fn_name == "surface" {
+        surface_pure(mut o, n)
+    } else {
+        return
+    }
+    t.same("line $line pure $fn_name", o.done(), raw_text(n))
+}
+
+// What Go's package gives for each case of testdata/golden.jsonl, which
+// testdata/gen.go writes: the recorded streams of the repo read every so
+// many events, made up runs over the repo's looprails, the tests' runs and
+// random designs, read after each event or two, the functions that read no
+// run, and the logs of agent steps. Each case is equal to Go's, member by
+// member, but for those parity_differences lists.
+@timeout(secs: 900)
+test "every case gives Go's answers" {
+    provide { std.sys.Host } {
+        let path = std.path.join(golden_dir(), "testdata/golden.jsonl")
+        if std.sys.Env.var("LOOPRAIL_GEN_GOLDEN") is .Some(other) {
+            path = other
+        }
+        let t = golden_compare(path, "")
+        if std.sys.Env.var("LOOPRAIL_GEN_DIFFS") is .Some(out) {
+            std.sys.write_text(out, "${t.seen} cases, ${t.diffs.len()} differ\n${std.text.join(t.diffs, "\n")}")?
+        }
+        std.test.assert_msg(t.diffs.is_empty(), "${t.diffs.len()} of ${t.seen} cases differ:\n${std.text.join(t.diffs, "\n")}")
+        std.test.assert_msg(t.seen >= GOLDEN_AT_LEAST, "the dump holds ${t.seen} cases, fewer than $GOLDEN_AT_LEAST")
+    }
+}
+
+/// The fewest cases the dump holds: one with fewer has lost a corpus.
+const GOLDEN_AT_LEAST: u64 = 300
+
+/// What the dump writes of front/progress's live, gate and recorded.
+fn surface_pure(mut o: Obj, n: std.json.DocNode) {
+    let lives: Vec<str> = []
+    for e in node_items(n, "live") {
+        let parsed = try std.json.Doc.parse_with(e, json_options())
+        let .Ok(doc) = parsed else { continue }
+        let st = node_str(doc.root(), "st")
+        let c = Obj {}
+        c.s("st", st)
+        c.b("live", looprail.front.progress.live(st))
+        lives.push(c.done())
+    }
+    let gates: Vec<str> = []
+    for e in node_items(n, "gate") {
+        let parsed = try std.json.Doc.parse_with(e, json_options())
+        let .Ok(doc) = parsed else { continue }
+        let root = doc.root()
+        let kind = node_str(root, "kind")
+        let accepted: Option<bool> = if root.get("accepted") is .Some(a) { a.as_bool() } else { .None }
+        let c = Obj {}
+        c.s("kind", kind)
+        c.raw("accepted", if accepted is .Some(b) { if b { "true" } else { "false" } } else { "null" })
+        c.b("gate", looprail.front.progress.gate(kind, looprail.front.model.Step { name: "", accepted }))
+        gates.push(c.done())
+    }
+    let recs: Vec<str> = []
+    for e in node_items(n, "recorded") {
+        let parsed = try std.json.Doc.parse_with(e, json_options())
+        let .Ok(doc) = parsed else { continue }
+        let root = doc.root()
+        let spans: Vec<looprail.front.progress.Span> = []
+        let sj: Vec<str> = []
+        for x in node_items(root, "spans") {
+            let px = try std.json.Doc.parse_with(x, json_options())
+            let .Ok(sd) = px else { continue }
+            let sr = sd.root()
+            let to_raw = node_raw(sr, "to")
+            let to: Option<std.time.Timestamp> = if to_raw == "null" { .None } else { .Some(std.time.Timestamp { ns: node_int(sr, "to") }) }
+            let sp = looprail.front.progress.Span { id: node_str(sr, "id"), step: node_str(sr, "step"), from: std.time.Timestamp { ns: node_int(sr, "from") }, to, wait: node_bool(sr, "wait") }
+            let c = Obj {}
+            c.s("id", sp.id)
+            c.s("step", sp.step)
+            c.i("from", sp.from.ns)
+            c.t("to", sp.to)
+            c.b("wait", sp.wait)
+            sj.push(c.done())
+            spans.push(sp)
+        }
+        let w = looprail.front.progress.recorded(spans, [], .None)
+        let opens: Vec<str> = []
+        for id in ["q0", "q1", "q2"] {
+            for step in ["a", "b", ""] {
+                let c = Obj {}
+                c.s("id", id)
+                c.s("step", step)
+                c.t("since", w.open_since(id, step))
+                opens.push(c.done())
+            }
+        }
+        let c = Obj {}
+        c.raw("spans", jlist(sj))
+        c.raw("opens", jlist(opens))
+        recs.push(c.done())
+    }
+    o.raw("live", jlist(lives))
+    o.raw("gate", jlist(gates))
+    o.raw("recorded", jlist(recs))
+}

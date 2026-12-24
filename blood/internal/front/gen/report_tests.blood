@@ -1,0 +1,104 @@
+namespace looprail.front.gen
+
+// What leaves no report fails: no JSON object, more than 16 KB, another
+// version.
+test "what leaves no report fails" {
+    let big = "{\"v\": 3, \"now\": \"${std.text.repeat("y", MAX_BYTES)}\"}"
+    let failed: Vec<str> = []
+    for raw in ["[]", "{\"v\": 2, \"title\": \"x\"}", big, "not json"] {
+        let run = test_run()
+        let now = at_after(looprail.front.model.MINUTE)
+        let w = looprail.front.progress.new_waits(now)
+        let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+        let res = try check(raw, snap, Options {})
+        if res.is_ok() {
+            failed.push(raw[..std.num.min(raw.len(), 40)].clone())
+        }
+    }
+    std.test.assert_msg(failed.is_empty(), "these pass: ${std.text.join(failed, " | ")}")
+}
+
+// A report of version 1 draws its title and why; one of version 2 its
+// title as now, its why as because, its scene as a picture of the shape
+// scene, and a do mark on a request as a note on it.
+test "older reports still parse" {
+    let v1 = try parse(r#"{"v":1,"title":"Working","why":"Because.","lens":"flow","marks":[{"ref":"prepare","tag":"watch"}],"body":[{"el":"text","md":"x"}]}"#)
+    assert v1.is_ok()
+    if v1 is .Ok(r) {
+        assert r.v == VERSION && r.now == "Working" && r.because == "Because." && r.focus.is_none() && r.attention.is_empty()
+    }
+    let v2 = try parse(r#"{"v":2,"title":"Parts wait","why":"One answer sets the way.","scene":{"frame":"work","pieces":{"of":"work","noun":"part"},"places":[{"label":"Making","refs":["work/do"]}]},
+		"marks":[{"ref":"request:q1","tag":"do","why":"pick a way"},{"ref":"gate","tag":"risk","why":"may send it back"}]}"#)
+    assert v2.is_ok()
+    if v2 is .Ok(r) {
+        assert r.now == "Parts wait" && r.because == "One answer sets the way."
+        let .Some(f) = r.focus else {
+            assert false
+            return
+        }
+        assert f.shape == SHAPE_SCENE && f.frame == "work" && f.pieces.is_some() && f.places.len() == 1
+        assert r.attention.len() == 1 && r.attention[0].ref == "request:q1" && r.attention[0].crux == "pick a way"
+    }
+    let v9 = try parse("{\"v\":9}")
+    assert v9.is_err()
+}
+
+// The outline gives the descriptions of the looprail, of each step and of
+// each nested looprail, the refs a report copies, the names of the inputs,
+// outputs and state keys, and the open requests with their options.
+test "the outline gives the run's words" {
+    let run = test_run()
+    let now = at_after(looprail.front.model.MINUTE)
+    let w = looprail.front.progress.new_waits(now)
+    let snap = looprail.front.progress.new(run, w, now, looprail.front.progress.Options {})
+    let b = outline_of(snap, [], false).json()
+    let missing: Vec<str> = []
+    for want in [r#""description":"Does the work.""#, r#""description":"Gets ready.""#, r#""looprail_description":"Works on a part.""#, r#""looprail":"one-part""#,
+        r#""ref":"work[0]""#, r#""ref":"work[0]/do""#, r#""description":"Does it.""#, r#""sends_back_to":"prepare""#, r#""inputs":["parts"]"#, r#""state_keys":["seen"]"#, r#""ref":"request:q1""#, r#""options":["left","right"]"#] {
+        if !b.contains(want) {
+            missing.push(want.clone())
+        }
+    }
+    std.test.assert_msg(missing.is_empty(), "the outline has no ${std.text.join(missing, ", ")}: $b")
+}
+
+// Reports a hostile operator could post check in time linear in their
+// size, natively and under --tsan, and fail or keep what they keep: a
+// reference of 16,000 characters, tokens that never close, a value 5,000
+// deep, and thousands of places.
+@timeout(secs: 900)
+test "hostile reports check and fail with an error" {
+    let long_ref = std.text.repeat("a[1", 5000)
+    let raws: Vec<str> = [
+        "{\"v\": 3, \"now\": \"Waiting {clock:$long_ref}\"}",
+        "{\"v\": 3, \"now\": \"${std.text.repeat("{clock:", 2200)}\"}",
+        "{\"v\": 3, \"now\": \"Deep\", \"focus\": ${std.text.repeat("[", 5000)}${std.text.repeat("]", 5000)}}",
+        "{\"v\": 3, \"now\": \"Places\", \"focus\": {\"shape\": \"scene\", \"places\": [${std.text.repeat("{\"label\": \"A\", \"refs\": [\"work/do\"]},", 300)}{}]}}",
+        "{\"v\": 3, \"now\": \"${std.text.repeat("@", 15000)}\"}",
+        "{\"v\": 3, \"now\": \"x\", \"focus\": {\"shape\": \"fact\", \"ref\": \"${std.text.repeat("x@1/", 3000)}\", \"value\": \"{clock:work}\", \"label\": \"l\"}}",
+    ]
+    let wrong: Vec<str> = []
+    for raw in raws {
+        let res = check_with(raw, Options { refuse: true })
+        if res.refusals.is_empty() && res.drops.is_empty() && res.warnings.is_empty() {
+            wrong.push(raw[..std.num.min(raw.len(), 60)].clone())
+        }
+    }
+    std.test.assert_msg(wrong.is_empty(), "kept whole: ${std.text.join(wrong, " | ")}")
+}
+
+// An outline is as deep as the looprails a run runs nest, and is written
+// whole however deep: here 3,000 looprail steps, each the one step of the
+// one before.
+test "a deep outline is written whole" {
+    let depth: u64 = 3000
+    let s = OutlineStep { ref: "leaf", kind: "agent", status: "running" }
+    for i in 0..depth {
+        s = OutlineStep { ref: "s$i", kind: "looprail", status: "running", round: 2, steps: [s] }
+    }
+    let b = Outline { looprail: "deep", state: "running", steps: [s] }.json()
+    let parsed = try std.json.Doc.parse_with(b, json_options())
+    assert parsed.is_ok()
+    assert b.starts_with(r#"{"looprail":"deep","state":"running","steps":[{"ref":"s2999","kind":"looprail","status":"running","round":2,"steps":[{"ref":"s2998""#)
+    assert b.contains(r#"{"ref":"leaf","kind":"agent","status":"running"}"#)
+}

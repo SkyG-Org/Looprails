@@ -1,0 +1,246 @@
+namespace looprail.front.gen
+
+/// The operator's text at, on one line, checked by the rules every text of
+/// a report follows: at most most characters, no web address, no digit
+/// outside a token, an id or backticks, and each token one of tokens() on a
+/// part of the run. It warns of a count spelled out. Empty when absent or
+/// dropped.
+fn Checker.say(mut c: Checker, raw: Option<str>, at: str, most: u64) -> str {
+    let (got, ok) = c.text(raw, at, most)
+    if !ok {
+        return ""
+    }
+    let s = std.text.join(looprail.gostd.fields(got), " ")
+    if c.address(s) {
+        c.drop("$at: it holds a web address, which a report never shows")
+        return ""
+    }
+    let bare = c.unglossed(s)
+    let m = first_match(c.patterns.digit, bare)
+    if m != "" {
+        c.wrong("$at: ${looprail.gostd.quote(s)} types a number (${looprail.gostd.quote(m)}): the page computes every state, count, clock and round, so write a token such as {clock:REF} or {count:REF}, or leave it out")
+        if c.refuse {
+            return s
+        }
+        return ""
+    }
+    let sp = first_match(c.patterns.spelled, bare)
+    if sp != "" {
+        c.warn("$at spells out a count or an order (${looprail.gostd.quote(sp)}): the page counts, so write a token or leave it out")
+    }
+    for t in tokens_in(s) {
+        let why = c.token_wrong(t)
+        if why != "" {
+            c.wrong("$at: the token ${t.raw} $why")
+            if !c.refuse {
+                return ""
+            }
+        }
+    }
+    s
+}
+
+/// s with each part a digit may stand in, Go's glossed, made a space, as
+/// Go's ReplaceAllString makes it.
+fn Checker.unglossed(c: Checker, s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let .Some(re) = c.patterns.glossed else { return s.clone() }
+    while at <= s.len() {
+        let .Some(m) = re.captures_at(s, at) else { break }
+        let .Some((from, to)) = m.group(0) else { break }
+        out.push(s[at..from])
+        out.push(" ")
+        if to == from {
+            break
+        }
+        at = to
+    }
+    if at <= s.len() {
+        out.push(s[at..])
+    }
+    out
+}
+
+/// Checks the notes on the rows of what asks a person.
+fn Checker.attention(mut c: Checker, raw: Option<str>, ag: Option<Agent>, last: Option<Report>) -> Vec<Note> {
+    if raw.is_none() || raw == .Some("null") {
+        return []
+    }
+    let (items, ok) = items_of(raw)
+    let list: Vec<Map<str, str>> = []
+    let good = ok
+    for x in items ?? [] {
+        if x == "null" {
+            list.push(Map.new<str, str>())
+            continue
+        }
+        let .Some(m) = members(.Some(x.clone())) else {
+            good = false
+            break
+        }
+        list.push(m)
+    }
+    if !good {
+        c.wrong("attention: a list of {\"ref\": \"request:<id>\", \"crux\": \"...\", \"lean\": \"<option id>\", \"sure\": \"low|some|high\", \"why\": \"...\"}")
+        return []
+    }
+    let out: Vec<Note> = []
+    for i in 0..list.len() {
+        let m = list[i]
+        let at = "attention[$i]"
+        let n = Note { ref: c.ref(member(m, "ref"), "$at.ref") }
+        let why = c.open(n.ref, ag, last)
+        if why != "" {
+            c.wrong("$at: $why")
+            continue
+        }
+        n.crux = c.say(member(m, "crux"), "$at.crux", MAX_CRUX)
+        n.why = c.say(member(m, "why"), "$at.why", MAX_CRUX)
+        let (lean, _) = str_of(member(m, "lean"))
+        let (sure, _) = str_of(member(m, "sure"))
+        if lean != "" {
+            let id = if n.ref.starts_with(REF_REQUEST) { n.ref[REF_REQUEST.len()..].clone() } else { n.ref.clone() }
+            let opts = c.options(id)
+            if !n.ref.starts_with(REF_REQUEST) {
+                c.wrong("$at.lean: only a request has options to lean to")
+            } else if !opts.contains(lean) {
+                c.wrong("$at.lean: ${looprail.gostd.quote(lean)} is no option of ${n.ref}, whose options are ${std.text.join(opts, ", ")}")
+            } else if !sures().contains(sure) || n.why == "" {
+                c.wrong("$at: a lean needs sure, one of ${std.text.join(sures(), ", ")}, and why")
+            } else {
+                n.lean = lean
+                n.sure = sure
+            }
+        }
+        if n.crux == "" && n.lean == "" {
+            c.drop("$at: a note needs a crux, or a lean")
+            continue
+        }
+        out.push(n)
+    }
+    out
+}
+
+/// Why ref is no row of what asks a person now, empty when it is one: an
+/// open request, a live agent step quiet past its quiet_ok, or a step that
+/// failed.
+fn Checker.open(mut c: Checker, ref: str, ag: Option<Agent>, last: Option<Report>) -> str {
+    if ref.starts_with(REF_REQUEST) {
+        if c.snap.run.request(ref[REF_REQUEST.len()..].clone()).is_none() {
+            return "$ref is no open request of this run: run.outline lists the open ones"
+        }
+        return ""
+    }
+    if ref.starts_with(REF_STALL) {
+        let step = ref[REF_STALL.len()..].clone()
+        let ok = if c.opts.quiet_ok != 0 { c.opts.quiet_ok } else { DEFAULT_QUIET_OK }
+        let q = quiet_of(ag, last, step)
+        if q > 0 {
+            ok = q
+        }
+        let (ts, _) = c.find.find(c.snap, step)
+        let .Some(li) = c.find.live(c.snap, ts) else { return "$ref is no live agent step" }
+        let tree = c.find.tree(c.snap)
+        let n = tree.leaves[li].node
+        let .Some(logs) = c.opts.logs else { return "$ref is no live agent step" }
+        if tree.nodes[n].st != looprail.front.progress.RUNNING {
+            return "$ref is no live agent step"
+        }
+        let started = tree.started(c.snap.run, n)
+        let quiet: Option<i64> = if logs.get_view(tree.nodes[n].key) is .Some(a) { .Some(a.silent(c.now, started)) } else { .None }
+        if quiet.is_none() || (quiet ?? 0) < ok {
+            return "$ref is not quiet past its quiet_ok of ${words(ok)} now"
+        }
+        return ""
+    }
+    if ref.starts_with(REF_FAULT) {
+        let (ts, _) = c.find.find(c.snap, ref[REF_FAULT.len()..].clone())
+        for t in ts {
+            let st = t.state(c.find, c.snap)
+            if st == looprail.front.progress.FAILED || st == looprail.front.progress.STOPPED {
+                return ""
+            }
+        }
+        return "$ref is no step that failed"
+    }
+    "${looprail.gostd.quote(ref)} is none of request:<id>, stall:<step> or fault:<step>"
+}
+
+/// The ids of the options of the open request id.
+fn Checker.options(c: Checker, id: str) -> Vec<str> {
+    let .Some(r) = c.snap.run.request(id) else { return [] }
+    let out: Vec<str> = []
+    for o in r.options {
+        out.push(o.id.clone())
+    }
+    for ch in r.choices {
+        out.push(ch.clone())
+    }
+    out
+}
+
+/// The quiet_ok the report's agent, else the last report's, gives the
+/// step, 0 for none.
+fn quiet_of(ag: Option<Agent>, last: Option<Report>, step: str) -> i64 {
+    if ag is .Some(a) {
+        if a.quiet_ok != "" && (a.ref == "" || within(step, a.ref) || within(a.ref, step)) {
+            return a.quiet_for()
+        }
+    }
+    if last is .Some(l) {
+        if l.agent is .Some(la) {
+            if la.quiet_ok != "" && (within(step, la.ref) || within(la.ref, step)) {
+                return la.quiet_for()
+            }
+        }
+    }
+    0
+}
+
+/// Checks the earlier pictures to keep one click away: each as shape:ref,
+/// the picture of an earlier report of this run, kept in the report's
+/// shelf.
+fn Checker.more(mut c: Checker, raw: Option<str>, mut r: Report, pictures: Vec<Focus>) -> Vec<str> {
+    if raw.is_none() || raw == .Some("null") {
+        return []
+    }
+    let (got, ok) = strs_of(raw)
+    if !ok {
+        c.wrong("more: a list of \"shape:ref\", as \"items:<step>\"")
+        return []
+    }
+    let list = got ?? []
+    if list.len() > MAX_MORE {
+        c.wrong("more: ${list.len()} pictures, over the limit of $MAX_MORE")
+        list = list.slice(0, MAX_MORE)
+    }
+    let out: Vec<str> = []
+    for i in 0..list.len() {
+        let m = looprail.gostd.trim_space(list[i])
+        let found: Option<u64> = .None
+        let j = pictures.len()
+        while j > 0 {
+            j -= 1
+            if pictures[j].name() == m {
+                found = .Some(j)
+                break
+            }
+        }
+        let .Some(at) = found else {
+            let names: Vec<str> = []
+            for p in pictures {
+                let name = p.name()
+                if !names.contains(name) {
+                    names.push(name)
+                }
+            }
+            let those = if names.is_empty() { "none" } else { std.text.join(names, ", ") }
+            c.wrong("more[$i]: ${looprail.gostd.quote(m)} is no picture of an earlier report of this run; those are $those")
+            continue
+        }
+        out.push(m)
+        r.shelf.push(pictures[at].clone())
+    }
+    out
+}
