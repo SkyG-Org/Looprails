@@ -43,13 +43,15 @@ func oldPage(t *testing.T, target string, folder bool) []byte {
 
 // TestRenderSwitchesOnTheNewRenderFlag renders a file and a folder with
 // features.enable_new_render off, on, and turned each way by its variable
-// over the file.
+// over the file. On, the page is the line map's, with its one definition
+// block.
 func TestRenderSwitchesOnTheNewRenderFlag(t *testing.T) {
 	home := t.TempDir()
 	if code, out, errOut := runConfig(t, home, nil, "config", "get", "features.enable_new_render"); code != 0 || out != "false\n" {
 		t.Errorf("the flag's default: exit %d, %q, %q", code, out, errOut)
 	}
 	const marker = `<body data-render="linemap">`
+	const block = `<script type="application/json" id="looprail-definition">`
 	for _, target := range []struct {
 		path   string
 		folder bool
@@ -77,6 +79,8 @@ func TestRenderSwitchesOnTheNewRenderFlag(t *testing.T) {
 			switch {
 			case c.on && !strings.Contains(page, marker):
 				t.Errorf("%s, file %q, %v: the flag is on, and the page lacks %s:\n%s", target.path, c.file, c.vars, marker, page)
+			case c.on && strings.Count(page, block) != 1:
+				t.Errorf("%s, file %q, %v: the flag is on, and the page has %d definition blocks", target.path, c.file, c.vars, strings.Count(page, block))
 			case !c.on && !bytes.Equal([]byte(page), old):
 				t.Errorf("%s, file %q, %v: the flag is off, and the page is not the old render's", target.path, c.file, c.vars)
 			case !c.on && strings.Contains(page, "data-render"):

@@ -34,7 +34,8 @@ The Line view shows how the steps run. The Setup view shows their configuration.
 The feature flag [`features.enable_new_render`](configuration.md#feature-flags), off by default, switches the page `looprail render` writes, for a file and for a folder. On, it writes the new page, the looprail's definition as a line map, with the looprails it runs to dive into. Off, it writes the page this guide describes.
 
 - Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
-- The new page is still being built: for now it only says so. It changes nothing on the live pages of `run --web` and `runs status --web`.
+- The new page is still being built. For now it draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, which are still empty, the Theme button, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
+- It changes nothing on the live pages of `run --web` and `runs status --web`.
 
 ## The live pages
 

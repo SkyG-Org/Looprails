@@ -115,6 +115,7 @@ acp = [
 shell = [{ run = "^TestShell", packages = ["./internal/run/kinds"] }]
 web = [
   { packages = ["./internal/front/render"] },
+  { packages = ["./internal/front/linemap"] },
   { packages = ["./internal/front/progress"] },
   { packages = ["./internal/front/web/simple"] },
   {
@@ -130,7 +131,10 @@ structure-vocabulary = [
 # Repo files that a package's tests read, besides the package that owns them,
 # for looprail-dev test affected. A key ending in / covers everything below it.
 [read_by_tests]
-".agents/looprails/" = ["looprail/internal/run/kinds"]
+".agents/looprails/" = [
+  "looprail/internal/front/linemap",
+  "looprail/internal/run/kinds"
+]
 "looprail/internal/front/render/testdata/live-prelude.js" = [
   "looprail/internal/cli",
   "looprail/internal/front/parity",
@@ -140,10 +144,12 @@ structure-vocabulary = [
   "looprail/internal/front/parity"
 ]
 "looprail/internal/front/render/assets/" = [
+  "looprail/internal/front/linemap",
   "looprail/internal/front/parity",
   "looprail/sitegen/sitetest"
 ]
 "looprail/internal/front/ts/" = [
+  "looprail/internal/front/linemap",
   "looprail/internal/front/parity",
   "looprail/internal/front/render",
   "looprail/internal/front/web/simple"
@@ -169,6 +175,7 @@ structure-vocabulary = [
 "docs/" = ["looprail/sitegen", "looprail/sitegen/guide"]
 "docs/examples/" = [
   "looprail/internal/docgen/python",
+  "looprail/internal/front/linemap",
   "looprail/internal/docgen/specdoc",
   "looprail/sitegen",
   "looprail/sitegen/guide",

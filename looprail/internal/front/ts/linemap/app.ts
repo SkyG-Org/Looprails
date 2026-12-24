@@ -1,0 +1,151 @@
+// The page: the place it shows (address.ts), the redraw of the shell from
+// the definition document, and the reader's moves between its three pages.
+// Only one page is in the document's flow; the two others are hidden. A
+// move to another page is one entry of the browser's history, and comes
+// up at its top with no animation; Back, Forward and a reload come back to
+// what the address names. Nothing is stored but the theme, which the
+// Theme dialog keeps itself.
+namespace looprail.linemap.app {
+  type Place = looprail.linemap.address.Place;
+  type Page = looprail.linemap.address.Page;
+  type FileDef = looprail.linemap.data.FileDef;
+  const address = looprail.linemap.address;
+  const data = looprail.linemap.data;
+
+  // narrow is the one breakpoint of the page's chrome: under it the menu
+  // wraps under the title and the description is clipped to two lines.
+  export const narrow = '(max-width: 899px)';
+
+  // zones are the regions a redraw keeps the focus in, and marks the
+  // attributes it finds the control that had it by, inside the same one.
+  const zones = ['.lm-head', '#lm-trail', '#lm-page-map', '#lm-page-state', '#lm-page-setup', '.lm-foot'];
+  const marks = ['data-page', 'data-key', 'data-nest', 'data-layer', 'data-at', 'data-view', 'data-card', 'data-state', 'data-block'];
+
+  let place: Place;
+
+  // current is the place the page shows.
+  export function current(): Place {
+    return place;
+  }
+
+  // shown is the file the three pages draw: the one at the end of the
+  // dive, and null on a folder's page with no file that loaded.
+  export function shown(): FileDef | null {
+    return data.at(data.doc(), place.file, place.at);
+  }
+
+  const say = (id: string, text: string): HTMLElement | null => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+    return el;
+  };
+
+  // H1, H2, H5, Z1: the header names the looprail the page starts from,
+  // however deep the reader dived; the tab's title and the footer name the
+  // one shown.
+  function head(): void {
+    const d = data.doc();
+    const root = d.files[place.file];
+    const f = shown();
+    const none = d.folder ? d.folder.path : '';
+    document.title = (f ? f.name : none) + ': ' + address.pages[place.page] + ' - looprail';
+    say('lm-name', root ? root.name : none);
+    const path = say('lm-path', root ? root.path : '');
+    if (path) path.hidden = !root;
+    const lead = say('lm-lead', root?.description || '');
+    if (lead) {
+      lead.hidden = !root?.description;
+      lead.title = root?.description || '';
+    }
+    say('lm-foot-file', f ? f.path : none);
+    say('lm-version', d.version);
+  }
+
+  // H3: the menu marks the page shown, and the page regions show it alone.
+  function pages(): void {
+    for (const el of document.querySelectorAll<HTMLElement>('[data-page-of]')) el.hidden = el.dataset.pageOf !== place.page;
+    for (const el of document.querySelectorAll('.lm-menu a[data-page]')) {
+      if (el.getAttribute('data-page') === place.page) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    }
+  }
+
+  // render draws the page from place, and keeps the keyboard focus on the
+  // same control: it finds it again by its data- attributes, inside the
+  // same region. Unless keep is set, it writes the address in place of the
+  // current one.
+  export function render(keep?: boolean): void {
+    const had = document.activeElement;
+    let again = '';
+    let zone: Element | null = null;
+    if (had instanceof Element && had !== document.body) {
+      again = marks
+        .filter((n) => had.hasAttribute(n))
+        .map((n) => '[' + n + '="' + CSS.escape(had.getAttribute(n) || '') + '"]')
+        .join('');
+      zone = zones.map((z) => had.closest(z)).find((z) => z) || null;
+    }
+    head();
+    pages();
+    if (again && zone && !zone.contains(document.activeElement)) zone.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
+    if (!keep) write(false);
+  }
+
+  // write puts place in the address: as a new entry of the history when
+  // push is set, else in place of the current one.
+  function write(push: boolean): void {
+    const hash = address.write(place, data.doc());
+    if (hash === location.hash) return;
+    if (push) history.pushState(null, '', hash);
+    else history.replaceState(null, '', hash);
+  }
+
+  // settle brings what the address points at into view: the top of the
+  // page when top is set, at once.
+  export function settle(top: boolean): void {
+    if (top) window.scrollTo(0, 0);
+  }
+
+  // setPage shows page, from its top, as a new entry of the history.
+  export function setPage(page: Page): void {
+    place.page = page;
+    place.card = false;
+    if (page !== 'state') place.state = null;
+    if (page !== 'setup') place.block = null;
+    render(true);
+    write(true);
+    settle(true);
+  }
+
+  // arrive shows the place the address names, after Back, Forward or an
+  // address typed in, from the top when it is another page or looprail.
+  function arrive(): void {
+    const was = place.page + '|' + place.file + '|' + place.at.join('/');
+    place = address.read(location.hash, data.doc());
+    render();
+    settle(was !== place.page + '|' + place.file + '|' + place.at.join('/'));
+  }
+
+  function start(): void {
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    place = address.read(location.hash, data.doc());
+    render();
+    settle(true);
+    document.addEventListener('click', (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const to = e.target instanceof Element ? e.target.closest<HTMLElement>('.lm-head a[data-page]') : null;
+      const page = to?.dataset.page;
+      if (page === 'map' || page === 'state' || page === 'setup') {
+        e.preventDefault();
+        setPage(page);
+      }
+    });
+    window.addEventListener('popstate', arrive);
+    window.addEventListener('hashchange', arrive);
+  }
+
+  if (typeof document !== 'undefined' && document.getElementById('looprail-definition')) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+  }
+}

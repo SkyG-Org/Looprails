@@ -10,10 +10,13 @@ const vm = require('node:vm');
 
 // built is where go generate writes a page's compiled TypeScript, as the
 // page's tsconfig.json says: its outDir, with each script at its path under
-// the tsconfig's rootDir. A name under simple/ is the Simple page's, and
-// every other the Expert page's, which compiles the shared common/ too.
+// the tsconfig's rootDir. A name under simple/ is the Simple page's, one
+// under linemap/ the line map page's, and every other the Expert page's,
+// which compiles the shared common/ too.
+const pages = ['simple', 'linemap'];
+
 function built(name) {
-  const page = path.join(__dirname, name.startsWith('simple/') ? 'simple' : 'expert');
+  const page = path.join(__dirname, pages.find((p) => name.startsWith(p + '/')) || 'expert');
   const { compilerOptions: o } = JSON.parse(fs.readFileSync(path.join(page, 'tsconfig.json'), 'utf8'));
   const rel = path.relative(path.join(page, o.rootDir), path.join(__dirname, name));
   return path.join(page, o.outDir, rel + '.js');
