@@ -1,0 +1,744 @@
+namespace looprail.run.logs
+
+/// The texts of recs.
+priv fn texts(recs: Vec<Record>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in recs {
+        out.push(r.text.clone())
+    }
+    out
+}
+
+/// The numbers from up to to, as text.
+priv fn numbers(from: u64, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..to {
+        out.push("$i")
+    }
+    out
+}
+
+/// The numbers from up to to, as text, highest first.
+priv fn numbers_down(from: u64, to: u64) -> Vec<str> {
+    let out = numbers(from, to)
+    out.reverse()
+    out
+}
+
+/// Writes records from up to to as one session of dir, alternating between
+/// the run and the step code, in files split every three lines.
+priv fn write_session(dir: str, from: u64, to: u64) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options { lines: 3, bytes: 1 << 20 })?
+    defer release(move log)
+    let r = run(log, Hide {})
+    let code = step(log, "code", 0, .None, Hide {})
+    for i in from..to {
+        if i % 2 == 1 {
+            code.write(log, Entry { source: SOURCE_AGENT, kind: KIND_CALL, text: "$i" })
+        } else {
+            r.write(log, Entry { source: SOURCE_LOOPRAIL, kind: KIND_CALL, text: "$i" })
+        }
+    }
+    close(log)?
+}
+
+/// Writes records 0 to 9 into split files in session 1 and 10 to 13 in
+/// session 2, alternating between the run and a step, and says whether they
+/// took six files or more.
+priv fn two_sessions(dir: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    write_session(dir, 0, 10)?
+    write_session(dir, 10, 14)?
+    files_of(dir)?.len() >= 6
+}
+
+/// Every page of search for f, limit records at a time, walking older.
+priv fn pages_of(dir: str, f: Filter, limit: i64, o: ReadOptions) -> Vec<Vec<Record>> needs { std.sys.Fs } fails { Error } {
+    let pages: Vec<Vec<Record>> = []
+    let before = ""
+    for _ in 0..100 {
+        let p = search(dir, Query { filter: f.clone(), before: before.clone(), limit }, o)?
+        if p.records.len() > 0 {
+            pages.push(p.records.clone())
+        }
+        if p.before == "" {
+            return pages
+        }
+        before = p.before.clone()
+    }
+    fail .Io { text: "search never ends" }
+}
+
+/// The records of pages, in order.
+priv fn concat(pages: Vec<Vec<Record>>) -> Vec<Record> {
+    let out: Vec<Record> = []
+    for p in pages {
+        for r in p {
+            out.push(r.clone())
+        }
+    }
+    out
+}
+
+test "tail reads across splits and sessions" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert two_sessions(dir)?
+        assert texts(tail(dir, 100, ReadOptions {})?) == numbers(0, 14)
+        assert texts(tail(dir, 3, ReadOptions {})?) == numbers(11, 14)
+        let want: Vec<str> = ["8", "10", "12"]
+        assert texts(tail(dir, 3, ReadOptions { producer: RUN_PRODUCER })?) == want
+        let whole: Vec<str> = ["0", "2", "4", "6", "8", "10", "12"]
+        assert texts(all(dir, ReadOptions { producer: RUN_PRODUCER })?) == whole
+    }
+}
+
+test "search pages newest first" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert two_sessions(dir)?
+        let pages = pages_of(dir, Filter {}, 4, ReadOptions {})?
+        assert pages.len() == 4 && pages[0].len() == 4 && pages[3].len() == 2
+        assert texts(concat(pages)) == numbers_down(0, 14)
+        let queries = [
+            Query { before: "nonsense!" },
+            Query { after: "nonsense!" },
+            Query { around: "bm9uc2Vuc2U" },
+            Query { before: id(pages[0][0]), after: id(pages[0][1]) },
+        ]
+        for q in queries {
+            let got = try search(dir, q, ReadOptions {})
+            let bad = match got {
+                .Err(.Cursor { text }) => text.starts_with(ERR_CURSOR),
+                _ => false,
+            }
+            assert bad
+        }
+    }
+}
+
+/// The run folder of TestSearchFilters: a run, its step code, and a
+/// nested run's probe.
+priv fn filtered_folder(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options {})?
+    defer release(move log)
+    let r = run(log, Hide {})
+    let code = step(log, "code", 0, .None, Hide {})
+    r.write(log, Entry { source: SOURCE_LOOPRAIL, kind: KIND_STEP, step: "code", text: "running" })
+    code.write(log, Entry { source: SOURCE_SHELL, kind: KIND_CALL, text: "go test ./..." })
+    code.write(log, Entry { source: SOURCE_SHELL, kind: KIND_RESULT, text: "exit 1" })
+    code.thought(log, "Tests FAILED here")
+    code.close(log)
+    r.write(log, Entry { source: SOURCE_LOOPRAIL, kind: KIND_STEP, step: "code", text: "failed" })
+    r.write(log, Entry { source: SOURCE_HUMAN, kind: KIND_ANSWER, text: "retry" })
+    close(log)?
+    let nested = open(std.path.join(dir, "steps/probes/0/items/2/run"), false, Options {})?
+    defer release(move nested)
+    step(nested, "probe", 1, .Some(2), Hide {}).write(nested, Entry { source: SOURCE_SHELL, kind: KIND_OUTPUT, text: "probe 2" })
+    close(nested)?
+}
+
+/// A filter case of TestSearchFilters: the filter and the texts it finds.
+priv struct FilterCase {
+    f: Filter
+    want: Vec<str>
+}
+
+test "search filters" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        filtered_folder(dir)?
+        let cases = [
+            FilterCase { f: Filter { text: "failed" }, want: ["failed", "Tests FAILED here"] },
+            FilterCase { f: Filter { source: one_of([SOURCE_SHELL]) }, want: ["probe 2", "exit 1", "go test ./..."] },
+            FilterCase { f: Filter { kind: one_of([KIND_STEP]) }, want: ["failed", "running"] },
+            FilterCase { f: Filter { step: "code", source: one_of([SOURCE_LOOPRAIL]) }, want: ["failed", "running"] },
+            FilterCase { f: Filter { step: "cod" }, want: [] },
+            FilterCase { f: Filter { step: "code", kind: one_of([KIND_THOUGHT]), text: "tests" }, want: ["Tests FAILED here"] },
+            FilterCase { f: Filter { source: one_of([SOURCE_HUMAN, SOURCE_AGENT]) }, want: ["retry", "Tests FAILED here"] },
+            FilterCase { f: Filter { source: OneOf { values: [SOURCE_LOOPRAIL, SOURCE_SHELL], not: true } }, want: ["retry", "Tests FAILED here"] },
+            FilterCase { f: Filter { kind: OneOf { values: [KIND_STEP], not: true } }, want: ["probe 2", "retry", "Tests FAILED here", "exit 1", "go test ./..."] },
+            FilterCase { f: Filter { kind: OneOf { values: [KIND_STEP, KIND_CALL, KIND_RESULT], not: true }, source: one_of([SOURCE_SHELL]) }, want: ["probe 2"] },
+            FilterCase { f: Filter { r#loop: .Some(1) }, want: ["probe 2"] },
+            FilterCase { f: Filter { item: .Some(2) }, want: ["probe 2"] },
+            FilterCase { f: Filter { item: .Some(0) }, want: [] },
+        ]
+        for c in cases {
+            assert texts(concat(pages_of(dir, c.f, 1, ReadOptions {})?)) == c.want
+        }
+    }
+}
+
+test "filter matches nested steps" {
+    let f = Filter { step: "checks" }
+    let cases = [("checks", true), ("checks[1]/probe", true), ("checks/probe", true), ("checksum", false), ("", false)]
+    for (name, want) in cases {
+        assert f.matches(Record { step: name.clone() }) == want
+    }
+}
+
+/// Writes into the run folder at sub under dir a record of each of steps,
+/// "" for the run itself, whose text is sub.
+priv fn write_nested(dir: str, sub: str, steps: Vec<str>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(std.path.join(dir, sub), false, Options {})?
+    defer release(move log)
+    for s in steps {
+        if s == "" {
+            run(log, Hide {}).write(log, Entry { source: SOURCE_LOOPRAIL, kind: KIND_STEP, text: sub.clone() })
+        } else {
+            step(log, s, 0, .None, Hide {}).write(log, Entry { source: SOURCE_AGENT, kind: KIND_MESSAGE, text: sub.clone() })
+        }
+    }
+    close(log)?
+}
+
+/// The steps of recs.
+priv fn steps_of(recs: Vec<Record>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in recs {
+        out.push(r.step.clone())
+    }
+    out
+}
+
+test "readers prefix nested run folders" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_nested(dir, "", ["code"])?
+        write_nested(dir, "steps/checks/0/items/1/run", ["probe"])?
+        write_nested(dir, "steps/checks/0/items/1/run/steps/deep/2/run", [""])?
+        write_nested(dir, "steps/sub%2Fflow/0/run", ["", "inner"])?
+        std.sys.Fs.make_dir_all(std.path.join(dir, "steps/plain/0"))?
+
+        let got = steps_of(tail(dir, 100, ReadOptions {})?)
+        got.sort()
+        let want: Vec<str> = ["checks[1]/deep", "checks[1]/probe", "code", "sub/flow", "sub/flow/inner"]
+        assert got == want
+        let flat = tail(dir, 100, ReadOptions { flat: true })?
+        assert flat.len() == 1 && flat[0].step == "code"
+        let runs = tail(dir, 100, ReadOptions { producer: RUN_PRODUCER })?
+        assert runs.len() == 2 && runs[0].step == "checks[1]/deep" && runs[1].step == "sub/flow"
+        assert pages_of(dir, Filter { step: "checks[1]" }, 1, ReadOptions {})?.len() == 2
+    }
+}
+
+/// Writes one loop of the looprail step w of TestReadersTellALooprailStepsLoopsApart.
+priv fn write_loop(dir: str, l: u64) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(std.path.join(dir, "steps/w/$l/items/0/run"), false, Options {})?
+    defer release(move log)
+    step(log, "x", 1, .None, Hide {}).write(log, Entry { source: SOURCE_AGENT, kind: KIND_MESSAGE, text: "loop $l" })
+    run(log, Hide {}).write(log, Entry { source: SOURCE_LOOPRAIL, kind: KIND_STEP, text: "run $l" })
+    close(log)?
+}
+
+// The loops of a looprail step each have their run folder: the readers
+// give their records one step, and tell them apart by their loop paths,
+// which a filter picks one loop by.
+test "readers tell a looprail step's loops apart" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        for l in 1..=3 {
+            write_loop(dir, l)?
+        }
+        let got: Vec<str> = []
+        for r in tail(dir, 100, ReadOptions {})? {
+            got.push("${r.step} ${r.loop_path} ${r.text}")
+        }
+        got.sort()
+        let want: Vec<str> = ["w[0] w@1[0] run 1", "w[0] w@2[0] run 2", "w[0] w@3[0] run 3", "w[0]/x w@1[0]/x loop 1", "w[0]/x w@2[0]/x loop 2", "w[0]/x w@3[0]/x loop 3"]
+        assert got == want
+        let second = pages_of(dir, Filter { step: "w@2[0]/x" }, 10, ReadOptions {})?
+        let loop2: Vec<str> = ["loop 2"]
+        assert second.len() == 1 && texts(second[0]) == loop2
+        let every = pages_of(dir, Filter { step: "w[0]/x" }, 10, ReadOptions {})?
+        assert every.len() == 1 && every[0].len() == 3
+        for f in files_of(dir)? {
+            for line in lines_of(f)? {
+                assert !line.contains("loop_path")
+            }
+        }
+    }
+}
+
+test "readers skip bad lines and missing logs" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert tail(dir, 10, ReadOptions {})?.is_empty()
+        let p = search(std.path.join(dir, "missing"), Query { limit: 10 }, ReadOptions {})?
+        assert p.records.is_empty() && p.before == ""
+        write_text_record(dir, "good")?
+        append_text(files_of(dir)?[0], "garbage\nnull\n[1]\n\n")?
+        let good: Vec<str> = ["good"]
+        assert texts(tail(dir, 10, ReadOptions {})?) == good
+    }
+}
+
+/// Writes a run record of text into the next session of dir.
+priv fn write_text_record(dir: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options {})?
+    defer release(move log)
+    run(log, Hide {}).write(log, Entry { text: text.clone() })
+    close(log)?
+}
+
+/// Takes what out holds into seen and says whether seen holds n records.
+priv fn drain(out: std.sync.Channel<Record>, mut seen: Vec<Record>, n: u64) -> bool {
+    while out.try_recv() is .Ok(r) {
+        seen.push(r)
+    }
+    seen.len() == n
+}
+
+/// Waits until seen holds n records from out, for a minute at most, and
+/// says whether it did.
+priv fn await_records(out: std.sync.Channel<Record>, mut seen: Vec<Record>, n: u64) -> bool needs { std.sys.Clock } {
+    looprail.waitfor.until { => drain(out, mut seen, n) }
+}
+
+/// The follow of the Go tests: a look every 5 ms.
+priv fn quick(o: ReadOptions) -> ReadOptions {
+    ReadOptions { poll_ns: 5_000_000, ..o.clone() }
+}
+
+/// Writes 7 to 11 into the run of a second session of dir, and 12 into the
+/// step inner of the nested run folder steps/sub/0/run.
+priv fn second_session(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options { lines: 3, bytes: 1 << 20 })?
+    defer release(move log)
+    let r = run(log, Hide {})
+    for i in 7..12 {
+        r.write(log, Entry { text: "$i" })
+    }
+    let nested = open(std.path.join(dir, "steps/sub/0/run"), false, Options {})?
+    defer release(move nested)
+    step(nested, "inner", 0, .None, Hide {}).write(nested, Entry { text: "12" })
+    close(nested)?
+    close(log)?
+}
+
+/// What the other task of TestFollowReadsAcrossSplitsAndSessions does while
+/// follow runs: writes 0 to 6, waits for them, starts a second session and
+/// a nested run, waits for all 13, then stops follow. It gives whether every
+/// wait ended, and the records follow sent.
+priv fn across_writes(log: std.sync.Mutex<Log>, dir: str, out: std.sync.Channel<Record>, stop: std.tasks.CancelSource) -> (bool, Vec<Record>) needs { std.sys.Fs, std.sys.Clock } {
+    let seen: Vec<Record> = []
+    let w = step(log, "code", 0, .None, Hide {})
+    for i in 0..7 {
+        w.write(log, Entry { text: "$i" })
+    }
+    let first = await_records(out, mut seen, 7)
+    let closed = try close(log)
+    let more = try second_session(dir)
+    let every = closed.is_ok() && more.is_ok() && await_records(out, mut seen, 13)
+    stop.cancel()
+    (first && every, seen)
+}
+
+// Blood cannot move a Following into a task of its own, so follow runs on
+// the test's task and the writes and the reads of the channel on another.
+test "follow reads across splits and sessions" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let log = open(dir, false, Options { lines: 3, bytes: 1 << 20 })?
+        defer release(move log)
+        run(log, Hide {}).write(log, Entry { text: "before" })
+        let f = follow(dir, quick(ReadOptions {}))?
+        let out = std.sync.Channel.new<Record>(64)
+        let stop = std.tasks.CancelSource.new()
+        let (ok, seen) = scope {
+            let t = fork { across_writes(log, dir, out, stop) }
+            Following.run(move f, out, stop.token())
+            std.tasks.Task.join_ok(move t)
+        }
+        stop.close()
+        std.sync.Channel.release(move out)
+        assert ok
+        assert texts(seen.slice(0, 12)) == numbers(0, 12)
+        assert seen[12].step == "sub/inner"
+    }
+}
+
+/// Writes the records of TestFollowNarrowsToOneProducer after follow looks.
+priv fn narrowed_writes(log: std.sync.Mutex<Log>, dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    step(log, "code", 0, .None, Hide {}).write(log, Entry { text: "step" })
+    run(log, Hide {}).write(log, Entry { text: "run" })
+    let nested = open(std.path.join(dir, "steps/sub/0/run"), false, Options {})?
+    defer release(move nested)
+    run(nested, Hide {}).write(nested, Entry { text: "nested" })
+    close(nested)?
+    run(log, Hide {}).write(log, Entry { text: "last" })
+}
+
+/// What the other task of TestFollowNarrowsToOneProducer does while follow
+/// runs: writes, waits for the run's two records, then stops follow.
+priv fn narrowed_task(log: std.sync.Mutex<Log>, dir: str, out: std.sync.Channel<Record>, stop: std.tasks.CancelSource) -> (bool, Vec<Record>) needs { std.sys.Fs, std.sys.Clock } {
+    let seen: Vec<Record> = []
+    let wrote = try narrowed_writes(log, dir)
+    let ok = wrote.is_ok() && await_records(out, mut seen, 2)
+    stop.cancel()
+    (ok, seen)
+}
+
+test "follow narrows to one producer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let log = open(dir, false, Options {})?
+        defer release(move log)
+        let f = follow(dir, quick(ReadOptions { producer: RUN_PRODUCER, flat: true }))?
+        let out = std.sync.Channel.new<Record>(64)
+        let stop = std.tasks.CancelSource.new()
+        let (ok, seen) = scope {
+            let t = fork { narrowed_task(log, dir, out, stop) }
+            Following.run(move f, out, stop.token())
+            std.tasks.Task.join_ok(move t)
+        }
+        stop.close()
+        std.sync.Channel.release(move out)
+        close(log)?
+        assert ok
+        assert std.text.join(texts(seen), ",") == "run,last"
+    }
+}
+
+/// Writes 14 to 17 into the step code of a new session of dir, and returns
+/// what a read of f gives then, and after 18 is written and the files split.
+priv fn new_session_reads(dir: str, mut f: Follower) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options { lines: 3, bytes: 1 << 20 })?
+    defer release(move log)
+    let w = step(log, "code", 0, .None, Hide {})
+    for i in 14..18 {
+        w.write(log, Entry { text: "$i" })
+    }
+    let first = texts(f.read()?)
+    w.write(log, Entry { text: "18" })
+    close(log)?
+    (first, texts(f.read()?))
+}
+
+test "follower reads from the start each record once" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let f = new_follower(dir, ReadOptions {})
+        assert f.read()?.is_empty()
+        assert two_sessions(dir)?
+        assert texts(f.read()?) == numbers(0, 14)
+        let (in_session, after_split) = new_session_reads(dir, mut f)?
+        assert in_session == numbers(14, 18)
+        let last: Vec<str> = ["18"]
+        assert after_split == last
+        assert f.read()?.is_empty()
+    }
+}
+
+/// The texts of found.
+priv fn found_texts(found: Vec<Found>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in found {
+        out.push(e.rec.text.clone())
+    }
+    out
+}
+
+/// Writes 1 to the run of dir, lets t note where the files end, then writes
+/// 2 and 3 to the run and 4 to the step code.
+priv fn two_producers(dir: str, mut t: Tracker) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options {})?
+    defer release(move log)
+    let r = run(log, Hide {})
+    let code = step(log, "code", 1, .None, Hide {})
+    r.write(log, Entry { text: "1" })
+    let _ = t.scan(true)?
+    r.write(log, Entry { text: "2" })
+    r.write(log, Entry { text: "3" })
+    code.write(log, Entry { text: "4" })
+    close(log)?
+}
+
+// A scan reads each producer's files at a different instant, so it can
+// miss a record one producer wrote after its file was read, yet see a
+// later one of another producer. The follower holds the later one back
+// until the earlier turns up, or until a scan that began after both were
+// written.
+test "the follower hands over two producers' records in seq order" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let t = new_tracker(dir, ReadOptions {})
+        two_producers(dir, mut t)?
+
+        // The scan reads the run's file once 2 is in it, but before 3 is.
+        let run_file = std.path.join(dir, "logs/0001/$RUN_PRODUCER/${file_name(1)}")
+        let whole = std.sys.Fs.read_text(run_file)?
+        let cut_at: u64 = 0
+        for k in 0..whole.len() - 1 {
+            if whole.byte(k) == '\n' {
+                cut_at = k + 1
+            }
+        }
+        std.sys.write_text(run_file, whole[0..cut_at].clone())?
+        let two: Vec<str> = ["2"]
+        assert found_texts(t.poll()?) == two
+        std.sys.write_text(run_file, whole)?
+        let rest: Vec<str> = ["3", "4"]
+        assert found_texts(t.poll()?) == rest
+        assert t.poll()?.is_empty()
+    }
+}
+
+/// Writes step to the step code of dir, then run to the run.
+priv fn step_then_run(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options {})?
+    defer release(move log)
+    step(log, "code", 1, .None, Hide {}).write(log, Entry { text: "step" })
+    run(log, Hide {}).write(log, Entry { text: "run" })
+    close(log)?
+}
+
+// A record whose seq follows no record read, as when a filter leaves the
+// others out, waits for one scan more, and one read still hands it over.
+test "the follower hands over a record after a gap" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        step_then_run(dir)?
+        let t = new_tracker(dir, ReadOptions { producer: RUN_PRODUCER })
+        assert t.poll()?.is_empty()
+        let second = t.poll()?
+        assert second.len() == 1 && second[0].rec.text == "run"
+        let f = new_follower(dir, ReadOptions { producer: RUN_PRODUCER })
+        let one: Vec<str> = ["run"]
+        assert texts(f.read()?) == one
+    }
+}
+
+test "search walks both ways with no gap or repeat" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert two_sessions(dir)?
+        let o = ReadOptions {}
+        for f in [Filter {}, Filter { source: one_of([SOURCE_AGENT]) }] {
+            let every = concat(pages_of(dir, f, 0, o)?)
+            assert texts(concat(pages_of(dir, f, 3, o)?)) == texts(every)
+            let first = search(dir, Query { filter: f.clone(), limit: 3 }, o)?
+            assert first.after == "" && first.before == id(first.records[2])
+            let oldest = every[every.len() - 1].clone()
+            let walked: Vec<Record> = [oldest.clone()]
+            let after = id(oldest)
+            let ended = false
+            for _ in 0..100 {
+                let p = search(dir, Query { filter: f.clone(), after: after.clone(), limit: 3 }, o)?
+                let older = search(dir, Query { filter: f.clone(), before: p.before.clone(), limit: 1 }, o)?
+                assert older.records.len() == 1 && id(older.records[0]) == id(walked[0])
+                let next = p.records.clone()
+                for r in move walked {
+                    next.push(r)
+                }
+                walked = next
+                if p.after == "" {
+                    ended = true
+                    break
+                }
+                assert p.after == id(p.records[0])
+                after = p.after.clone()
+            }
+            assert ended
+            assert texts(walked) == texts(every)
+        }
+    }
+}
+
+/// A case of TestSearchAroundARecord.
+priv struct AroundCase {
+    f: Filter
+    around: u64
+    limit: i64
+    want: Vec<str>
+    older: bool
+    newer: bool
+}
+
+test "search around a record" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert two_sessions(dir)?
+        let every = concat(pages_of(dir, Filter {}, 0, ReadOptions {})?)
+        let cases = [
+            AroundCase { f: Filter {}, around: 7, limit: 5, want: ["9", "8", "7", "6", "5"], older: true, newer: true },
+            AroundCase { f: Filter {}, around: 7, limit: 1, want: ["7"], older: true, newer: true },
+            AroundCase { f: Filter { source: one_of([SOURCE_LOOPRAIL]) }, around: 7, limit: 4, want: ["10", "8", "6", "4"], older: true, newer: true },
+            AroundCase { f: Filter {}, around: 12, limit: 6, want: ["13", "12", "11", "10", "9", "8"], older: true, newer: false },
+            AroundCase { f: Filter {}, around: 1, limit: 6, want: ["5", "4", "3", "2", "1", "0"], older: false, newer: true },
+            AroundCase { f: Filter {}, around: 7, limit: 100, want: numbers_down(0, 14), older: false, newer: false },
+        ]
+        for c in cases {
+            let at = every[every.len() - 1 - c.around].clone()
+            let p = search(dir, Query { filter: c.f.clone(), around: id(at), limit: c.limit }, ReadOptions {})?
+            assert texts(p.records) == c.want
+            assert (p.before != "") == c.older
+            if c.older {
+                assert p.before == id(p.records[p.records.len() - 1])
+            }
+            assert (p.after != "") == c.newer
+            if c.newer {
+                assert p.after == id(p.records[0])
+            }
+        }
+    }
+}
+
+test "search counts every match up to the cap" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert two_sessions(dir)?
+        let newest_page = search(dir, Query { limit: 1 }, ReadOptions {})?
+        let agent = Filter { source: one_of([SOURCE_AGENT]) }
+        let p = search(dir, Query { filter: agent, before: id(newest_page.records[0]), limit: 2, count: true }, ReadOptions {})?
+        assert p.count == 7 && !p.capped && p.records.len() == 2
+        let at_cap = search(dir, Query { limit: 2, count: true }, ReadOptions { count_cap: 14 })?
+        assert at_cap.count == 14 && !at_cap.capped
+        let past = search(dir, Query { limit: 2, count: true }, ReadOptions { count_cap: 5 })?
+        let newest_two: Vec<str> = ["13", "12"]
+        assert past.count == 5 && past.capped && texts(past.records) == newest_two
+        let none = search(dir, Query { limit: 2 }, ReadOptions {})?
+        assert none.count == 0 && !none.capped
+    }
+}
+
+/// Writes n messages of step into the run folder at sub under dir.
+priv fn write_messages(dir: str, sub: str, name: str, n: u64) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(std.path.join(dir, sub), false, Options {})?
+    defer release(move log)
+    let w = step(log, name, 0, .None, Hide {})
+    for i in 0..n {
+        w.write(log, Entry { source: SOURCE_AGENT, kind: KIND_MESSAGE, text: "$sub $name $i" })
+    }
+    close(log)?
+}
+
+test "search finds nested records again around their id" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_messages(dir, "", "code", 3)?
+        write_messages(dir, "steps/outer/0/items/1/run", "mid", 2)?
+        write_messages(dir, "steps/outer/0/items/1/run/steps/inner/0/items/2/run", "probe", 3)?
+        write_messages(dir, "steps/sub/0/run", "inner", 1)?
+        write_messages(dir, "steps/sub/1/run", "inner", 1)?
+        write_messages(dir, "", "code", 2)?
+
+        let every = concat(pages_of(dir, Filter {}, 0, ReadOptions {})?)
+        assert every.len() == 12
+        let ids: Set<str> = Set.new()
+        let deep: Vec<Record> = []
+        let loops: Vec<Record> = []
+        for r in every {
+            assert ids.insert(id(r))
+            if r.step == "outer[1]/inner[2]/probe" {
+                deep.push(r.clone())
+            } else if r.step == "sub/inner" {
+                loops.push(r.clone())
+            }
+            let p = search(dir, Query { around: id(r), limit: 3 }, ReadOptions {})?
+            let found = for o in p.records {
+                if id(o) == id(r) {
+                    break true
+                }
+            } else {
+                false
+            }
+            assert found
+        }
+        assert deep.len() == 3
+        assert loops.len() == 2 && loops[0].seq == loops[1].seq && id(loops[0]) != id(loops[1])
+        let p = search(dir, Query { around: id(deep[1]), limit: 3 }, ReadOptions {})?
+        assert texts(p.records) == texts(deep)
+    }
+}
+
+/// Writes a message of text by the step code into the next session of dir.
+priv fn session_message(dir: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let log = open(dir, false, Options {})?
+    defer release(move log)
+    let w = step(log, "code", 1, .None, Hide {})
+    w.write(log, Entry { source: SOURCE_AGENT, kind: KIND_MESSAGE, text: text.clone() })
+    w.close(log)
+    close(log)?
+}
+
+test "only session reads one session of a producer" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        session_message(dir, "first session")?
+        session_message(dir, "second session")?
+        let cases: Vec<(i64, str)> = [(1, "first session"), (2, "second session")]
+        for (n, want) in cases {
+            let recs = tail(dir, 10, ReadOptions { session: n, producer: "code~1" })?
+            let one: Vec<str> = [want.clone()]
+            assert texts(recs) == one
+        }
+    }
+}
+
+// Not in Go: Go writes data nested deeper than the 128 levels std.json
+// reads, so the readers keep such a line, and skip one whose data is cut.
+test "readers keep a record whose data is nested deeper than std.json reads" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let folder = std.path.join(dir, "logs/0001/looprail")
+        std.sys.Fs.make_dir_all(folder)?
+        let deep = ""
+        for _ in 0..300 {
+            deep.push("{\"k\":[")
+        }
+        deep.push("\"x\"")
+        for _ in 0..300 {
+            deep.push("]}")
+        }
+        let cut = deep[0..deep.len() - 1].clone()
+        let text = ""
+        let k: u64 = 0
+        for d in [deep.clone(), cut, deep.clone()] {
+            k += 1
+            text.push("{\"v\":1,\"seq\":$k,\"at\":\"2026-01-01T00:00:0${k}Z\",\"session\":1,\"source\":\"looprail\",\"kind\":\"state\",\"step\":\"\",\"loop\":0,\"item\":null,\"block\":\"\",\"text\":\"t$k\",\"data\":$d}\n")
+        }
+        std.sys.write_text(std.path.join(folder, "000001.jsonl"), text)?
+        let recs = all(dir, ReadOptions {})?
+        assert recs.len() == 2 && recs[0].text == "t1" && recs[1].text == "t3" && recs[0].data == deep
+        let o = open(dir, false, Options {})?
+        defer release(move o)
+        run(o, Hide {}).write(o, Entry { text: "after", data: deep.clone() })
+        close(o)?
+        let again = tail(dir, 1, ReadOptions {})?
+        assert again[0].seq == 4 && again[0].data == deep
+    }
+}
