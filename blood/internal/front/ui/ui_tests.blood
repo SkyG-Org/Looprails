@@ -535,3 +535,13 @@ test "sixteen colours finds the codes a palette drawing must not hold" {
     let a = Out { color: true }
     assert sixteen_colours(a.paint(.Success, "x")) != ""
 }
+
+// A COLUMNS past 10,000 is cut to 10,000 columns, so no sum or product of
+// the width reaches past an i64.
+test "a huge COLUMNS is cut to 10,000 columns" {
+    provide { std.sys.Host, std.os.Libc } {
+        assert new(.None, env(["COLUMNS=9223372036854775807"])).width == 10_000
+        assert new(.None, env(["COLUMNS=10001"])).width == 10_000
+        assert new(.None, env(["COLUMNS=10000"])).width == 10_000
+    }
+}

@@ -51,7 +51,7 @@ const NOTICE_EVERY_NS: i64 = DAY_NS
 /// Whether the entry is young enough that the check does not ask again.
 fn CacheEntry.fresh(e: CacheEntry, now: i64) -> bool {
     let .Some(checked) = e.checked else { return false }
-    let age = now - checked
+    let age = now.saturating_sub(checked)
     if age < 0 { return false }
     if e.asking { return age < ASKING_FOR_NS }
     if e.ok { return age < OK_FOR_NS }

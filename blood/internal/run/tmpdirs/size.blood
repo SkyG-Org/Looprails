@@ -6,7 +6,8 @@ struct File {
     rel: str
     /// The bytes it counts for.
     size: i64
-    /// When it last changed, in nanoseconds since 1970.
+    /// When it last changed, in nanoseconds since 1970, saturating at the
+    /// bounds of an i64.
     changed: i64
 }
 
@@ -43,7 +44,7 @@ fn measure(dir: str, locked: bool, watch: (str, bool) -> ()) -> (i64, Vec<File>)
         if blocks > 0 { size = std.num.min(size, blocks * 512) }
         let m = std.sys.stat_mtime(st)
         total += size
-        files.push(File { rel, size, changed: m.sec * 1_000_000_000 + m.nsec })
+        files.push(File { rel, size, changed: m.sec.saturating_mul(1_000_000_000).saturating_add(m.nsec) })
     }
     watch(dir, locked)
     (total, files)

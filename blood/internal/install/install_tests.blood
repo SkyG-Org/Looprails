@@ -108,3 +108,21 @@ test "read_file is bounded" {
     }
 }
 
+
+// A notice dated before 1678 puts now past the reach of an i64 of
+// nanoseconds. Go's time.Sub saturates there, so the notice is due, and
+// marking another drops it.
+test "a notice shown before 1678 is due and dropped, not a crash" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.Fs.make_dir_all(state_dir(home))?
+        std.sys.write_text(notice_path(home), "{\"old\": \"1680-01-01T00:00:00Z\"}\n")?
+        let now = std.time.Timestamp { ns: 1796292000_000000000 }
+        assert notice_due(home, "old", now)
+        assert mark_notice(home, "new", now)
+        let kept = read_notices(home)
+        assert kept.len() == 1 && kept[0].0 == "new"
+    }
+}

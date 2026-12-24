@@ -33,6 +33,7 @@ By the owner's decision of 2026-12-24, these packages take Blood's libraries as 
 - Every escape `ansi` knows is skipped whole, such as an OSC title, where Go counts all but CSI as text. A CSI broken by a character that is not ASCII ends before it, so `\e[é` leaves `é`.
 - `light_background` asks on each call, where Go asks once a process, and asks only on Linux. It reads its process group from `/proc/self/stat`, as Blood binds no `getpgrp`. Where termenv panics, on a colour index outside the 256 or a read of no byte, Blood takes no answer.
 - Go's `Role.Lipgloss` and `Profile.Lipgloss` served only lipgloss, in `front/tui`'s palette, markdown and requests. Blood has neither: `front/tui` is being rewritten on `pkg/tui`.
+- A `COLUMNS` past 10,000 counts as 10,000, where Go takes any number, so no sum or product of the width passes an `i64`, which traps in Blood.
 - `termquery` stopped bubbletea's query at start. Blood has no package init, and `terminal`'s `Host` asks only when a screen opens it, so the port keeps only `assumed_dark`.
 
 ## How it was measured

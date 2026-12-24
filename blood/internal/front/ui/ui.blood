@@ -40,10 +40,11 @@
 /// An Out is live, and may move the cursor, when its writer is a terminal
 /// whose TERM is not dumb. Colour is apart from it: NO_COLOR, CLICOLOR=0 and
 /// FORCE_COLOR=0 leave a terminal live, and FORCE_COLOR makes no other
-/// writer live. Its width is the terminal's columns, else COLUMNS, else 80,
-/// and its rows the terminal's rows, else 0. A test builds an Out by hand:
-/// Out { terminal: true, color: true, live: true, width: 80, rows: 24 },
-/// which writes into its written buffer and whose default profile is Ansi.
+/// writer live. Its width is the terminal's columns, else COLUMNS, at most
+/// 10,000, else 80, and its rows the terminal's rows, else 0. A test builds
+/// an Out by hand: Out { terminal: true, color: true, live: true, width: 80,
+/// rows: 24 }, which writes into its written buffer and whose default
+/// profile is Ansi.
 ///
 /// Plain output has the same lines as coloured output, without a colour
 /// escape and with ASCII symbols, which can be wider: a check's marker fills
@@ -289,14 +290,18 @@ pub fn new(fd: Option<i32>, env: Environ) -> Out needs { std.os.Libc, std.sys.Tt
     o
 }
 
+/// The most columns a COLUMNS sets: a larger one counts as this many.
+priv const MAX_COLUMNS: i64 = 10_000
+
 /// The Out for fd as decide draws it, its width and height the terminal's.
+/// A COLUMNS past MAX_COLUMNS is cut to it.
 priv fn new_out(fd: Option<i32>, env: Environ) -> Out needs { std.os.Libc, std.sys.Tty } {
     let terminal = looprail.feature.terminal(fd)
     let d = decide(terminal, env)
     let o = d.on(fd)
     o.terminal = terminal
     if atoi(looprail.gostd.trim_space(env.get("COLUMNS"))) is .Some(n) && n >= 20 {
-        o.width = n
+        o.width = std.num.min(n, MAX_COLUMNS)
     }
     if terminal && fd is .Some(raw) {
         let f = std.os.from_raw(raw)

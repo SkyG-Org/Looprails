@@ -544,11 +544,11 @@ priv fn dtcg_parse_unit_or_pct(s: str, path: str, detail: str) -> f64 fails { Dt
 
 priv fn dtcg_parse_oklch_hue(s: str, path: str) -> f64 fails { DtcgError } {
     let n: u64 = s.len()
-    let deg: f64 = if n > 4 && std.text.eq_ignore_ascii_case(s[n - 4..n], "turn") {
+    let deg: f64 = if n > 4 && s.is_char_boundary(n - 4) && std.text.eq_ignore_ascii_case(s[n - 4..n], "turn") {
         dtcg_parse_finite_f64(s[0..n - 4], path, "invalid oklch hue")? * 360.0
-    } else if n > 3 && std.text.eq_ignore_ascii_case(s[n - 3..n], "deg") {
+    } else if n > 3 && s.is_char_boundary(n - 3) && std.text.eq_ignore_ascii_case(s[n - 3..n], "deg") {
         dtcg_parse_finite_f64(s[0..n - 3], path, "invalid oklch hue")?
-    } else if n > 3 && std.text.eq_ignore_ascii_case(s[n - 3..n], "rad") {
+    } else if n > 3 && s.is_char_boundary(n - 3) && std.text.eq_ignore_ascii_case(s[n - 3..n], "rad") {
         dtcg_parse_finite_f64(s[0..n - 3], path, "invalid oklch hue")? * (180.0 / std.f64.PI)
     } else {
         dtcg_parse_finite_f64(s, path, "invalid oklch hue")?
@@ -713,6 +713,7 @@ priv fn dtcg_parse_color(v: std.json.Value, path: str) -> u32 fails { DtcgError 
             if trimmed.starts_with("#") {
                 dtcg_parse_hex_color(trimmed, path)?
             } else if trimmed.len() >= 7
+                && trimmed.is_char_boundary(6)
                 && std.text.eq_ignore_ascii_case(trimmed[0..6], "oklch(")
                 && trimmed.ends_with(")")
             {

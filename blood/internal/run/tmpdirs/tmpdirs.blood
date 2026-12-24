@@ -379,7 +379,8 @@ fn sweep(b: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock } {
         if std.sys.stat_mode(st) & S_IFMT != S_IFDIR { continue }
         let m = std.sys.stat_mtime(st)
         // now - mtime < a minute, as Go's time.Since; a time to come is young.
-        if m.sec * 1_000_000_000 + m.nsec > now - STALE_AFTER_NS { continue }
+        // Both saturate, as a time past 2262 is beyond an i64 of nanoseconds.
+        if m.sec.saturating_mul(1_000_000_000).saturating_add(m.nsec) > now.saturating_sub(STALE_AFTER_NS) { continue }
         let opened = try std.os.Libc.open(looprail.gostd.join(dir, LOCK_NAME), std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)
         match opened {
             .Err(e) => {

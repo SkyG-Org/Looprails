@@ -64,6 +64,20 @@ test "a record reads and keeps as Go keeps it" {
     }
 }
 
+// A record checked before 1678 puts now past the reach of an i64 of
+// nanoseconds. Go's time.Since saturates there, so the check is stale.
+test "a record checked before 1678 is not fresh, not a crash" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let store = store_in(tmp.path())
+        std.sys.Fs.make_dir_all(store.dir)?
+        std.sys.write_text(store.file("old"), "{\"state\":\"signed-in\",\"checked\":\"1680-01-01T00:00:00Z\"}")?
+        let .Some(r) = store.load("old")? else { assert false; return }
+        assert r.checked_at().is_some() && !r.fresh(std.time.wall_ns())
+    }
+}
+
 test "note, refused and opened keep what each check found" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.new()?

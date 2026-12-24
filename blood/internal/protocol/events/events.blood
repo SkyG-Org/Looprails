@@ -142,10 +142,10 @@ fn some_flag(b: bool) -> Option<bool> {
     if b { .Some(true) } else { .None }
 }
 
-/// The sum of t and o.
+/// The sum of t and o, each count at most the largest i64.
 pub fn Tokens.add(t: Tokens, o: Tokens) -> Tokens {
     let unknown = (t.unknown ?? false) || (o.unknown ?? false)
-    Tokens { r#in: t.r#in + o.r#in, out: t.out + o.out, context: some_count(count(t.context) + count(o.context)), unknown: some_flag(unknown) }
+    Tokens { r#in: t.r#in.saturating_add(o.r#in), out: t.out.saturating_add(o.out), context: some_count(count(t.context).saturating_add(count(o.context))), unknown: some_flag(unknown) }
 }
 
 /// The tokens as a table shows them: "120.4k in / 6.1k out", with

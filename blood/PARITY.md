@@ -13,7 +13,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `cmd/looprail-gen` | 2 | 0 |
 | `cmd/looprail-scriptworker` | 19 | 0 |
 | `internal/agent/acptest` | 0 | 4 |
-| `internal/agent/harness` | 109 | 143 |
+| `internal/agent/harness` | 109 | 144 |
 | `internal/anchor` | 1 | 2 |
 | `internal/askhuman` | 13 | 19 |
 | `internal/browser` | 0 | 2 |
@@ -40,15 +40,15 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/front/termquery` | 0 | 2 |
 | `internal/front/ts/stamp` | 0 | 3 |
 | `internal/front/ts/tsbuild` | 2 | 6 |
-| `internal/front/tui` | 175 | 53 |
-| `internal/front/ui` | 16 | 20 |
+| `internal/front/tui` | 175 | 54 |
+| `internal/front/ui` | 16 | 21 |
 | `internal/front/web` | 90 | 0 |
 | `internal/front/web/simple` | 91 | 1 |
 | `internal/fsx` | 7 | 11 |
 | `internal/gittest` | 0 | 4 |
-| `internal/harnessauth` | 4 | 14 |
+| `internal/harnessauth` | 4 | 15 |
 | `internal/httpx` | 0 | 2 |
-| `internal/install` | 20 | 30 |
+| `internal/install` | 20 | 31 |
 | `internal/install/pi` | 10 | 12 |
 | `internal/jq` | 5 | 0 |
 | `internal/mcpauth` | 15 | 28 |
@@ -60,7 +60,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/packfs/pack` | 0 | 6 |
 | `internal/procgroup` | 5 | 7 |
 | `internal/procpty` | 4 | 8 |
-| `internal/protocol/events` | 31 | 43 |
+| `internal/protocol/events` | 31 | 44 |
 | `internal/ptytest` | 0 | 6 |
 | `internal/redact` | 3 | 7 |
 | `internal/redact/redacttest` | 0 | 2 |
@@ -73,7 +73,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/run/operator/optools` | 60 | 0 |
 | `internal/run/rundir` | 62 | 38 |
 | `internal/run/supervisor` | 30 | 0 |
-| `internal/run/tmpdirs` | 17 | 21 |
+| `internal/run/tmpdirs` | 17 | 23 |
 | `internal/runner` | 37 | 0 |
 | `internal/scripting` | 35 | 0 |
 | `internal/scripting/internal/convert` | 9 | 0 |
@@ -89,7 +89,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/telemetry` | 26 | 43 |
 | `internal/telemetry/telemetrytest` | 0 | 4 |
 | `internal/text` | 7 | 8 |
-| `internal/update` | 12 | 15 |
+| `internal/update` | 12 | 17 |
 | `internal/userconfig` | 36 | 41 |
 | `internal/waitfor` | 1 | 2 |
 | `lrinfo` | 23 | 27 |
@@ -102,7 +102,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `sitegen/sitetest` | 35 | 0 |
 | `internal/agent/acp` | - | 11 |
 | `internal/agent/acptest/fake` | - | 1 |
-| `internal/agent/mcp` | - | 40 |
+| `internal/agent/mcp` | - | 41 |
 | `internal/agent/rpc` | - | 8 |
 | `internal/front/tui/probe` | - | 2 |
 | `internal/front/ui/probe` | - | 1 |
@@ -114,4 +114,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/run/rundir/holdrun` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 11 |
-| **Total**, 82 of 106 packages ported | 3073 | 1797 |
+| **Total**, 82 of 106 packages ported | 3073 | 1808 |

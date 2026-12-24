@@ -697,3 +697,11 @@ test "a harness that is not signed in" {
         assert (later ?? Error.Text { text: "" }).is_auth_required()
     }
 }
+
+// Counts a harness reports can sum past an i64: the sum stays at the
+// largest, where Go's wraps, and never crashes.
+test "usage past an i64 adds up to the largest" {
+    let max: i64 = 9223372036854775807
+    let big = Usage { input_tokens: max, output_tokens: max, total_tokens: max, cached_read: max, cached_write: max, thought: max, context_used: 7 }
+    assert big.add(big) == big
+}

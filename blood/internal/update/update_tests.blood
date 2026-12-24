@@ -607,3 +607,34 @@ test "it uses only feature, fsx and userconfig of looprail" {
         assert seen > 0
     }
 }
+
+// A date before 1678 in a file of the home folder puts now past the reach
+// of an i64 of nanoseconds. Go's time.Sub saturates there, so the entry is
+// old.
+test "a cache entry checked before 1678 is old, not a crash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = cache_dir(tmp.path())
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(cache_path(dir), r#"{"checked":"1680-01-01T00:00:00Z","ok":true,"latest":"2026.12.3"}"#)?
+        let e = read_cache(dir)
+        assert e.checked.is_some() && !e.fresh(DEC_3_10AM)
+    }
+}
+
+// The same date in notice: Go's time.Sub saturates, so the notice is due.
+test "a notice shown before 1678 is due, not a crash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let dir = cache_dir(home)
+        assert write_cache(dir, CacheEntry { checked: .Some(DEC_3_10AM), ok: true, latest: "2026.12.3" })
+        std.sys.write_text(shown_path(dir), "1680-01-01T00:00:00Z\n")?
+        // notice reads only the cache: it asks no one.
+        let c = test_client(home, OLD_BUILD, "http://127.0.0.1:1/")
+        c.now_ns = .Some(DEC_3_10AM)
+        assert !c.notice(true).is_empty()
+    }
+}

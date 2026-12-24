@@ -47,11 +47,13 @@ pub struct Usage {
     pub unknown: bool = false
 }
 
-/// The usage of two turns of one session together.
+/// The usage of two turns of one session together, each count at most the
+/// largest i64.
 pub fn Usage.add(u: Usage, v: Usage) -> Usage {
     Usage {
-        input_tokens: u.input_tokens + v.input_tokens, output_tokens: u.output_tokens + v.output_tokens, total_tokens: u.total_tokens + v.total_tokens,
-        cached_read: u.cached_read + v.cached_read, cached_write: u.cached_write + v.cached_write, thought: u.thought + v.thought,
+        input_tokens: u.input_tokens.saturating_add(v.input_tokens), output_tokens: u.output_tokens.saturating_add(v.output_tokens),
+        total_tokens: u.total_tokens.saturating_add(v.total_tokens), cached_read: u.cached_read.saturating_add(v.cached_read),
+        cached_write: u.cached_write.saturating_add(v.cached_write), thought: u.thought.saturating_add(v.thought),
         context_used: v.context_used, lower_bound: u.lower_bound || v.lower_bound, unknown: u.unknown || v.unknown,
     }
 }

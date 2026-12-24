@@ -704,6 +704,15 @@ test "a line that drips past stall_ns breaks a stream, and a pause between lines
     assert !drips_on(mut run, line.view_of(), 311, 10)
 }
 
+// A server's retry field asks for any delay: one past what backoff_ms
+// reaches waits as long as it, never longer, and never crashes.
+test "a retry past the longest backoff waits the longest backoff" {
+    assert wait_of(1500) == std.time.millis(1500)
+    for ms in [10_000_000_000_000u64, 9_223_372_036_854_775_808u64, 18_446_744_073_709_551_615u64, 30_001u64] {
+        assert wait_of(ms) == std.time.millis(30_000)
+    }
+}
+
 test "the link's pure parts read a request as go-sdk does" {
     assert backoff_ms(1000, 0) == 0 && backoff_ms(1000, 1) == 1000 && backoff_ms(1000, 2) == 1500 && backoff_ms(1000, 3) == 2250 && backoff_ms(1000, 40) == 30_000
     assert session_id_ok("1868a90c-abc") && !session_id_ok("a b") && !session_id_ok("é") && !session_id_ok(std.text.repeat("a", MAX_SESSION_ID + 1))

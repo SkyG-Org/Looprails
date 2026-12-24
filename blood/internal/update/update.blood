@@ -322,7 +322,8 @@ pub fn Client.notice(c: Client, terminal: bool) -> str needs { std.sys.Fs, std.s
     let .Some(dir) = c.dir() else { return "" }
     let now = c.now()
     if read_shown(dir) is .Some(shown) {
-        if now - shown >= 0 && now - shown < NOTICE_EVERY_NS { return "" }
+        let age = now.saturating_sub(shown)
+        if age >= 0 && age < NOTICE_EVERY_NS { return "" }
     }
     if !write_shown(dir, now) { return "" }
     "looprail: ${s.text()}\n"

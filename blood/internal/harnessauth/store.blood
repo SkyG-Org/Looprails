@@ -80,7 +80,7 @@ pub fn Record.checked_at(r: Record) -> Option<i64> {
 pub fn Record.fresh(r: Record, now_ns: i64) -> bool {
     if r.state != STATE_SIGNED_IN && r.state != STATE_UNCONFIRMED { return false }
     let .Some(at) = r.checked_at() else { return false }
-    now_ns - at < FRESH_FOR
+    now_ns.saturating_sub(at) < FRESH_FOR
 }
 
 /// fresh of an optional record: none is not fresh.

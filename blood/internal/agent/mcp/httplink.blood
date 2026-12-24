@@ -882,8 +882,14 @@ priv fn StreamClock.tick(mut c: StreamClock) -> u64 needs { std.sys.Clock } {
 /// Waits ms before a resume, on clock: a stepped clock waits not at all.
 priv fn pause(clock: LinkClock, ms: u64) needs { std.sys.Clock } {
     if clock is .Real && ms > 0 {
-        std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
+        std.sys.Clock.sleep(wait_of(ms))
     }
+}
+
+/// The wait of ms, at most MAX_BACKOFF_MS: a server's retry field may ask
+/// for any delay.
+priv fn wait_of(ms: u64) -> std.time.Duration {
+    std.time.millis(std.num.min(ms, MAX_BACKOFF_MS).to_i64())
 }
 
 /// How one pass over a stream ended.
@@ -978,8 +984,11 @@ priv fn one_pass(opts: HttpOptions, shared: std.sync.Mutex<Shared>, out: std.syn
     }
 }
 
+/// The longest delay before a resume: go-sdk's, 30 seconds.
+priv const MAX_BACKOFF_MS: u64 = 30_000
+
 /// go-sdk's delay before attempt of a resume: the first delay, half again
-/// at each attempt after, at most 30 seconds.
+/// at each attempt after, at most MAX_BACKOFF_MS.
 priv fn backoff_ms(first_ms: u64, attempt: u64) -> u64 {
     if attempt == 0 {
         return 0
@@ -987,11 +996,11 @@ priv fn backoff_ms(first_ms: u64, attempt: u64) -> u64 {
     let d = first_ms
     for _i in 1..attempt {
         d = d + d / 2
-        if d >= 30_000 {
-            return 30_000
+        if d >= MAX_BACKOFF_MS {
+            return MAX_BACKOFF_MS
         }
     }
-    std.num.min(d, 30_000)
+    std.num.min(d, MAX_BACKOFF_MS)
 }
 
 /// What a GET of the stream gave: its answer, or why none came.

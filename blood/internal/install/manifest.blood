@@ -170,7 +170,7 @@ fn read_notices(home: str) -> Vec<(str, std.time.Timestamp)> needs { std.sys.Fs 
 pub fn notice_due(home: str, key: str, now: std.time.Timestamp) -> bool needs { std.sys.Fs } {
     for n in read_notices(home) {
         if n.0 == key {
-            let since = now.ns - n.1.ns
+            let since = now.ns.saturating_sub(n.1.ns)
             return since < 0 || since >= NOTICE_EVERY_NS
         }
     }
@@ -183,7 +183,7 @@ pub fn notice_due(home: str, key: str, now: std.time.Timestamp) -> bool needs { 
 pub fn mark_notice(home: str, key: str, now: std.time.Timestamp) -> bool needs { std.sys.Fs, std.sys.Random } {
     let keep: Vec<(str, std.time.Timestamp)> = []
     for n in read_notices(home) {
-        let since = now.ns - n.1.ns
+        let since = now.ns.saturating_sub(n.1.ns)
         if since < NOTICE_EVERY_NS && since >= 0 && n.0 != key {
             keep.push(n.clone())
         }

@@ -186,6 +186,35 @@ test "evict removes the least recently changed" {
     }
 }
 
+/// Sets the times of path to sec seconds since 1970.
+priv fn set_time(path: str, sec: i64) -> bool needs { std.os.Libc } {
+    let t = std.os.Timespec { sec, nsec: 0 }
+    (try std.os.utimens(path, std.os.FileTimes { access: t, modified: t }, 0)).is_ok()
+}
+
+/// 2300-01-01T00:00:00Z, past the reach of an i64 of nanoseconds.
+priv const YEAR_2300: i64 = 10_413_792_000
+
+test "a file dated after 2262 is the newest, not a crash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
+            let s = open(Set.none(), decl1("GOCACHE", looprail.spec.Tmpdir { max_size: "150B" }))?
+            let dir = s.env().get("GOCACHE")?
+            let old = looprail.gostd.join(dir, "old")
+            let future = looprail.gostd.join(dir, "future")
+            assert write(old, 100, 3600_000_000_000)
+            assert write(future, 100, 0) && set_time(future, YEAR_2300)
+            s.check()?
+            // Go's ModTime orders it last, so the file of an hour ago goes.
+            assert !exists(old)
+            assert exists(future)
+            s.close()?
+        }
+    }
+}
+
 test "evict reaches into read-only folders" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.new()?
@@ -475,6 +504,22 @@ test "the sweep removes the folders of a killed run" {
             // link.
             assert !exists(root)
             assert !exists(l)
+        }
+    }
+}
+
+test "the sweep keeps a folder dated after 2262, not a crash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
+            let b = base()?
+            let future = looprail.gostd.join(b, "rfuture")
+            std.sys.Fs.make_dir_all(future)?
+            assert set_time(future, YEAR_2300)
+            sweep(b)
+            // As Go's time.Since, a time to come is young: it stays.
+            assert exists(future)
         }
     }
 }

@@ -140,6 +140,14 @@ test "the tokens and the changes read as a table shows them" {
     assert changes_text(.Some(Changes { added: 12, removed: 3, files_edited: .Some(1), files_read: 1 })) == "+12 -3, 1 file edited, 1 file read"
 }
 
+// Counts an agent or an API reports can sum past an i64: the sum stays at
+// the largest, where Go's wraps, and never crashes.
+test "tokens past an i64 add up to the largest" {
+    let max: i64 = 9223372036854775807
+    let big = Tokens { r#in: max, out: max, context: .Some(max) }
+    assert big.add(big) == Tokens { r#in: max, out: max, context: .Some(max) }
+}
+
 // Every example decodes back to its line's type and name.
 test "decode reads every example" {
     let msgs = protocol()?
