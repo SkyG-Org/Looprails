@@ -233,7 +233,7 @@ It gets every tool below. [Progress reports](progress-reports.md#its-tools) deta
 
 | Tool | Kind | Returns |
 | ---- | ---- | ------- |
-| `run.status`, `run.events`, `run.question`, `run.capacity`, `run.inputs`, `run.outputs`, `run.file`, `run.brief`, `run.outline` | read | The run's state and steps, also as a tree, its events, the open question, slots in use, inputs as recorded, a step's outputs, the file as loaded, a step's brief. |
+| `run.status`, `run.events`, `run.question`, `run.capacity`, `run.inputs`, `run.outputs`, `run.file`, `run.brief`, `run.outline` | read | The run's state and steps, also as a tree, its events, the open question, slots in use, inputs as recorded, a step's outputs, the file as loaded, a step's brief file. An inline `brief_text` is read from `run.file`, or from the step's `prompt.md`. |
 | `run.progress`, `run.timing`, `run.eta`, `step.activity`, `run.limits` | read | Step n of m, items, loops, send-backs. How long finished work took, waits for a person apart. Time left to the run and its step, as on the page, or why unknown. What a running step does now. Each limit's use and cap. Each step a provider refused, for a limit with its reset or a 4xx or 5xx API error. |
 | `log.read`, `log.search`, `log.summary`, `log.fix` | read | Log lines by range (at most 500 a call), each with its `seq`, which a progress report's pin names; matching lines; the failure summary; a fix step's log. |
 | `fs.glob` | read | Files that match a glob, with `**` for any folders, newest first. |
