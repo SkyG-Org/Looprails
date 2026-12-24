@@ -193,6 +193,30 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 - `blood lint` sees no `assert` inside a helper, and calls the test `assertless_test`. Have the helper return a `bool`, and `assert` it in the test.
 - An apostrophe in the name of a nushell test of looprail-dev breaks its runner.
 
+## The spec's ground truth
+
+`internal/spec` is ported in batches, and each batch is held to what Go gives for the same files, case by case. One command writes Go's answers into a folder outside the checkout, in about ten seconds:
+
+```sh
+cd looprail && go run ./internal/spec/testdata/specdump "$TMPDIR/specdump"
+```
+
+It runs `TestSpecDumpInputs` of `internal/docgen/specdoc`, then `TestSpecDump` of `internal/spec`, which a plain test run skips. The dumps come to about 11 MB and change with any rule or text of the loader, so they are made on demand and never committed.
+
+| File | Holds |
+| ---- | ----- |
+| `cases.jsonl` | One line per case: its `id`, its `corpus`, its `input`, and the `errors` or the `model` that loading it gives |
+| `toml.jsonl` | One line per text: for JSON the TOML that `fromJSON` writes, then the keys `md.Keys()` lists with their types and the keys `md.Undecoded()` lists, or the decoder's error with its text and line |
+| `fields.json` | Each table of the raw file, each TOML key with its shape, `removed` flag and `since`, and `Places`, `SinceTable` and the key lists beside them |
+
+- The corpora are the spec's examples, each TOML block of each LRP, `TestValidation`'s cases, read from its source, the files the spec's tests declare at package level, and a few probes. The repo's looprails join them: `.agents/looprails`, `docs/examples`, the page's and the demo's test data, the migrations' test data and the bench fixture.
+- `input.load` says how to load a case. `parse` parses `text` at `path` in an empty folder that holds `files`, then loads the looprails it runs from that folder. `missing` loads `path` there, and `repo` loads the repo's file in place, its looprails named from `base`.
+- An error has `field`, `rule`, `msg`, `looprail` and `nested`, in Go's order. A model is keyed by each exported field's name in snake case, its lists in Go's order, and an unset pointer is `null`.
+- `<case>` stands for the case's folder and `<repo>` for the repo's root. A system's error reads `<the system's error>`, and one of `encoding/json` reads `<the JSON decoder's error>`.
+- Each case is loaded 100 times, or `LOOPRAIL_SPEC_DUMP_TRIES` times. A case whose answers differ has `unstable`, a `cause` and its sorted `variants`, and is compared by membership. Every other line is the same on every run.
+
+A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdump <folder>` from `blood/`, with an absolute folder in its `TMPDIR`, as `internal/spec/rules` runs a Go helper, and reads the files. For each case its rules reach, it loads `input` as `load` says, writes its answer in the same form and compares the two. The tests of `tomldoc` read `toml.jsonl`, and those of the field table `fields.json`.
+
 ## When the compiler misleads
 
 | It says | The cause |
