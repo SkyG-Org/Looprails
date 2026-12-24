@@ -223,6 +223,8 @@ A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdu
 | ------- | --------- |
 | `[lower] rejected emit: cannot link native test` | The link failed. Run `blood build`, which gives the reason |
 | `[lower] rejected emit: link exit 1` with `undefined symbol` of a vendored package | The member names no `Dep` with `allow_ffi: true` for it, as [Vendored packages](blood.md#vendored-packages) says |
+| `native link failed` with `undefined symbol: looprail_reap` in `blood build` of a binary | A member with `c_sources` of its own, such as `internal/browser`, is linked only into a binary whose package names it in a `Dep` with `.Path` and `allow_ffi: true` |
+| `undefined symbol: __memcpy_chk` or `__isoc23_strtol` in a `-musl` build | nixpkgs' wrapped clang compiled the C sources against glibc. Use the unwrapped one, as [The Nix build](blood.md#the-nix-build) says |
 | `unsupported construct: provide` | A layer the `provide` block names does not exist |
 | `invalid_const_expression: const bake visit limit` | A `const` over about 128 KiB. Split it at 64 KiB |
 | `use_after_move … moved at expr N … at expr N` | An `errdefer` and the normal path both move the value |

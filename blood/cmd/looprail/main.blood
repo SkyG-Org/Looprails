@@ -2,13 +2,14 @@
 /// looprail/cmd/looprail. It has only `version` so far.
 namespace looprail
 
-/// What `looprail version` prints. No build stamps a version into it yet, so
-/// it is dev, the version of a plain `go build`.
-pub const VERSION: str = "dev"
+/// The spec version this looprail reads, Go's `spec.Version`. It moves to
+/// `looprail.spec` once that package is ported; a test holds it to Go's.
+pub const SPEC_VERSION: str = "1.2.8"
 
-/// The line `looprail version` prints.
+/// The line `looprail version` prints, the same as Go's: the build's version
+/// and the spec version.
 pub fn version_line() -> str {
-    "$VERSION (blood)\n"
+    "$VERSION (spec $SPEC_VERSION)\n"
 }
 
 /// What looprail prints for ARGS, and its exit status.

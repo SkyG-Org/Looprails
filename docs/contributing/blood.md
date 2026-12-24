@@ -111,8 +111,20 @@ Run them inside `nix develop`. Each runs `blood` in `blood/`.
 - `BLOOD_OFFLINE=1` keeps it off the network.
 - A `blood` run by hand writes `blood/.blood/` and `$HOME/.cache/blood`, as `go` writes its own caches under `$HOME`.
 
+## The Nix build
+
+`nix build .#looprail-blood` builds `looprail.main` with `nix/packages/looprail-blood.nix`, beside the Go package, which stays the shipped one. It reaches no network: the packages from outside the workspace are members under `vendor/`, and the standard library is the sealed `std-store` of `blood.nix`. Its output is the same bytes on every build.
+
+- It writes `cmd/looprail/version_gen.blood` first, with the `-dev` version of `nix/packages/version.nix`, so `looprail version` prints what the Go package's does, such as `2026.12.24-dev+51589ea (spec 1.2.8)`. The tracked file says `dev`, as a plain `go build` does.
+- On Linux it is one static executable, linked against musl, as `--target <arch>-unknown-linux-musl` with `BLOOD_MUSL_SYSROOT` links it. A plain `blood build` links the build machine's glibc dynamically, through a Nix store path, and runs nowhere else.
+- nixpkgs' wrapped clang compiles the C sources against glibc's headers, with fortify calls musl lacks. So `BLOOD_CC` is a script that runs the unwrapped clang with musl's headers, compiler-rt in place of libgcc, and lld.
+- `.#packages.aarch64-linux.looprail-blood` builds the arm64 one natively, or under QEMU on an amd64 host whose Nix lists `aarch64-linux` in `extra-platforms`.
+- On macOS it links `libSystem` dynamically, as Go does: Apple ships no static C library. No one has built it there yet.
+- It checks the stamped version, that the Linux binary is static, and the Go package's size budget of 31,000,000 bytes.
+- A binary whose package reaches a member with C sources of its own, such as `internal/browser`, names that member in a `Dep` with `allow_ffi: true`, or its link fails with `undefined symbol`.
+
 ## What is not covered yet
 
-- The checks and CI run on linux amd64 only. The aarch64 Linux and macOS archives are packaged, and nothing builds or runs them.
+- The checks and CI run on linux amd64 only. The aarch64 Linux and macOS archives are packaged, and no check builds or runs them.
 - `looprail-dev test affected`, and so the pre-push hook's tests, run Go's alone. The push tier's `blood-test` check runs the Blood tests.
-- No build stamps a version into the Blood binary: `looprail version` prints `dev (blood)`.
+- `looprail-dev check blood-build` builds the dynamic, unstamped binary. Only `nix build .#looprail-blood` stamps and links it statically, and no check runs that yet.

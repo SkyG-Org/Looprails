@@ -1,0 +1,8 @@
+namespace looprail
+
+/// The version this build reports, which `looprail version` prints, as Go's
+/// `-X main.version` stamps it. The tracked file says dev, the version of a
+/// plain `blood build`, as a plain `go build` says. nix/packages/looprail-blood.nix
+/// writes this file again before it builds, with the YYYY.M.D-dev+<rev> of
+/// nix/packages/version.nix.
+pub const VERSION: str = "dev"

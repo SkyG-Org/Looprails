@@ -8,7 +8,7 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | Go package | Go tests | Blood tests |
 | ---------- | -------: | ----------: |
 | `bgtask` | 17 | 18 |
-| `cmd/looprail` | 4 | 2 |
+| `cmd/looprail` | 4 | 3 |
 | `cmd/looprail-gen` | 2 | 0 |
 | `internal/agent/acptest` | 0 | 4 |
 | `internal/agent/harness` | 109 | 130 |
@@ -101,4 +101,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/agent/acp` | - | 11 |
 | `internal/agent/acptest/fake` | - | 1 |
 | `internal/procgroup/libc` | - | 1 |
-| **Total**, 32 of 94 packages ported | 3054 | 389 |
+| **Total**, 32 of 94 packages ported | 3054 | 390 |

@@ -2,7 +2,7 @@ namespace looprail
 
 test "version prints one version line" {
     let (out, err, code) = respond(["version"])
-    assert out == "dev (blood)\n"
+    assert out == "dev (spec 1.2.8)\n"
     assert err == ""
     assert code == 0
 }
@@ -14,4 +14,13 @@ test "anything else prints the usage and exits 2" {
     assert code == 2
     let (_, _, bare) = respond([])
     assert bare == 2
+}
+
+/// Go's spec version is the const of looprail/internal/spec/version.go,
+/// which this test reads in place.
+test "the spec version is Go's" {
+    provide { std.sys.Host } {
+        let src = std.sys.Fs.read_text("../looprail/internal/spec/version.go")?
+        assert src.contains("const Version = \"$SPEC_VERSION\"\n")
+    }
 }
