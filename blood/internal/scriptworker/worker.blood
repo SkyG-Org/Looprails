@@ -1,0 +1,978 @@
+/// Runs jq filters and Starlark scripts for looprail on their Go
+/// interpreters, which stay in Go by the owner's decision: it talks to the
+/// Go program looprail-scriptworker, which wraps Go's internal/jq and
+/// internal/scripting and changes nothing of what they do. Its ops are
+/// those packages' calls that the rest of looprail makes: jq_compile and
+/// jq_run, starlark_validate, starlark_compile and starlark_run, and check,
+/// the load-time check of a builtin runtime's script, which the Check
+/// service offers the spec loader. docs/contributing/blood-scriptworker.md
+/// defines the protocol.
+///
+/// A worker is the std.sync.Mutex<Worker> that new makes and every op
+/// takes, as Blood refuses to share a struct that holds a lock, so tasks
+/// call it at once. new starts nothing: start starts the program, through
+/// looprail.procgroup, so it dies with looprail, when a task first needs
+/// it, and again once it died, hung or wrote what this client cannot read.
+/// Blood refuses a fork that starts a process through procgroup, so the
+/// ops never start it themselves and fail Stopped while it does not run:
+/// the task that forks the callers calls start before. check starts it
+/// itself. One process serves every call. Blood has no task that
+/// outlives its caller, so the calls read the program's output in turn:
+/// the one that reads hands each answer to the call it is for.
+///
+/// Go's context is a Ctx, a deadline and a descriptor that cancels it.
+/// A cancel reaches the program as a cancel line, and a deadline goes with
+/// the request, so a run ends as it does in Go. A program that has not
+/// answered grace_ns after either is killed, and the call fails Hung.
+/// Go's WithPrints is the on_print callback of starlark_run. Blood's
+/// traits are pure, so the spec loader's check is a service, Check, and
+/// ViaWorker its layer. It uses no other package of looprail but
+/// looprail.procgroup.
+namespace looprail.scriptworker
+
+/// The version of the protocol this client speaks, which the program's
+/// first line must name.
+pub const PROTOCOL: u64 = 1
+
+/// What a Ctx's deadline is when it has none.
+pub const NO_DEADLINE: u64 = 18446744073709551615
+
+/// What a call reads by: a deadline on the monotonic clock, and a
+/// descriptor that cancels it once readable, as Go's context.
+@derive(Copy)
+pub struct Ctx {
+    pub deadline: u64 = NO_DEADLINE
+    pub cancel: i32 = -1
+}
+
+/// A Ctx that never ends.
+pub fn background() -> Ctx {
+    Ctx {}
+}
+
+/// ctx with a deadline d nanoseconds from now, or ctx's own when sooner.
+pub fn Ctx.timeout(ctx: Ctx, d: u64) -> Ctx needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let at = if d > NO_DEADLINE - now { NO_DEADLINE } else { now + d }
+    Ctx { deadline: std.num.min(ctx.deadline, at), cancel: ctx.cancel }
+}
+
+/// What cancels a Ctx, as Go's cancel func: a pipe, which cancel makes
+/// readable. Another task may cancel while a call runs.
+pub linear struct Canceller {
+    priv r: i32
+    priv w: i32
+}
+
+/// A new canceller.
+pub fn Canceller.new() -> Canceller needs { std.sys.ProcSys } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let _ = (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+    Canceller { r: pair.read, w: pair.write }
+}
+
+/// ctx, cancelled by c too.
+pub fn Canceller.ctx(c: Canceller, ctx: Ctx) -> Ctx {
+    Ctx { deadline: ctx.deadline, cancel: c.r }
+}
+
+/// Cancels every Ctx of c.
+pub fn Canceller.cancel(c: Canceller) needs { std.os.Libc } {
+    cancel_raw(c.w)
+}
+
+/// The descriptor whose write cancels c, for a task that cancels from
+/// elsewhere: a fork takes a plain value, not the canceller.
+pub fn Canceller.raw(c: Canceller) -> i32 {
+    c.w
+}
+
+/// Cancels the canceller whose raw descriptor is w.
+pub fn cancel_raw(w: i32) needs { std.os.Libc } {
+    if w >= 0 {
+        let _ = (try std.os.write_raw_all(w, std.bytes.of_str("x").view_of())).is_ok()
+    }
+}
+
+/// Frees c.
+pub fn Canceller.close(move c: Canceller) needs { std.os.Libc } {
+    let Canceller { r, w } = move c
+    close_raw(r)
+    close_raw(w)
+}
+
+/// Why a call got no answer from the program.
+@derive(Copy, std.Eq)
+pub enum FailureKind {
+    /// The program did not start, or its first line was no hello this
+    /// client speaks.
+    Start,
+    /// The program exited before it answered.
+    Died,
+    /// The program did not answer within the grace after the call's
+    /// cancel or deadline, and was killed.
+    Hung,
+    /// The program could not serve the request: its code says why.
+    Refused,
+    /// The program's hello named another build than its Locator wants,
+    /// also after the Locator refreshed it.
+    Stale,
+    /// The program wrote a line this client cannot read, and was killed.
+    Protocol,
+    /// The worker was closed.
+    Closed,
+    /// The program does not run: it has not started yet, or it died. start
+    /// starts it, outside a fork.
+    Stopped,
+}
+
+/// How a call failed. A filter or script that fails is no Failure: its
+/// op gives the package's error.
+pub struct Failure {
+    pub kind: FailureKind
+    /// The program's failure code, for Refused, such as bad-request.
+    pub code: str = ""
+    pub message: str
+}
+
+/// The failure's text.
+pub fn Failure.text(f: Failure) -> str {
+    f.message.clone()
+}
+
+/// How the worker runs the program.
+pub struct Options {
+    /// Where the program is: a start asks it, and only a start.
+    pub locate: Locator = .FromEnv
+    /// A file the program's stderr is appended to; "" drops it.
+    pub stderr: str = ""
+    /// How long a call whose cancel or deadline came waits for its answer,
+    /// and how long a write to the program may make no progress, before the
+    /// program counts as hung.
+    pub grace_ns: u64 = 5_000_000_000
+    /// How long a start waits for the program's hello, and check for its
+    /// answer before the grace begins.
+    pub start_ns: u64 = 10_000_000_000
+}
+
+/// scripting's defaults and bounds, and what jq refuses, as the program's
+/// hello gives them.
+pub struct Hello {
+    pub protocol: u64
+    /// The program's build, which Located.build must match.
+    pub build: str
+    /// jq.Refused.
+    pub jq_refused: Vec<str>
+    /// scripting.Surface().
+    pub starlark_surface: Vec<str>
+    pub timeout_ns: i64
+    pub max_steps: u64
+    pub max_output_bytes: i64
+    pub max_print_bytes: i64
+    pub max_source_bytes: i64
+    pub max_depth: i64
+}
+
+/// One call in flight: what came for it so far.
+priv struct Call {
+    prints: Vec<str> = []
+    answer: Option<jsonrpc.Outcome> = .None
+    lost: Option<Failure> = .None
+}
+
+/// The program and the calls in flight. Only the ops change it, each
+/// under the worker's lock.
+pub linear struct Worker {
+    priv options: Options
+    priv group: Option<looprail.procgroup.Group> = .None
+    priv member: Option<looprail.procgroup.Member> = .None
+    priv pid: i32 = -1
+    priv alive: bool = false
+    priv rfd: i32 = -1
+    priv wfd: i32 = -1
+    priv buf: Vec<u8> = []
+    /// How many bytes at the start of buf hold no newline, so a read
+    /// searches only what came after them.
+    priv clean: u64 = 0
+    /// Whether a call is reading the program's output now.
+    priv reading: bool = false
+    priv next_id: u64 = 1
+    priv calls: Map<u64, Call>
+    priv starts: u64 = 0
+    priv hello: Option<Hello> = .None
+    priv closed: bool = false
+    /// Why the program was killed, for the calls it fails.
+    priv why: Option<Failure> = .None
+}
+
+/// A worker that runs the program as options say, from its first call on.
+/// close frees it.
+pub fn new(options: Options) -> std.sync.Mutex<Worker> {
+    std.sync.Mutex.new(Worker { options: options.clone(), calls: Map.new() })
+}
+
+/// How many times the worker started the program.
+pub fn starts(w: std.sync.Mutex<Worker>) -> u64 {
+    w.with { s => s.starts }
+}
+
+/// The pid of the program while it runs, or -1.
+pub fn pid(w: std.sync.Mutex<Worker>) -> i32 {
+    w.with { s => if s.alive { s.pid } else { -1 } }
+}
+
+/// Ends the program and frees w. The program reads the end of its input,
+/// cancels what still runs and exits; it is killed when it has not within
+/// the grace.
+pub fn close(move w: std.sync.Mutex<Worker>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let s = std.sync.Mutex.into_inner(move w)
+    s.closed = true
+    close_raw(s.wfd)
+    s.wfd = -1
+    let member = std.mem.replace(mut s.member, .None)
+    match move member {
+        .Some(m) => {
+            let deadline = std.sys.Clock.now() + s.options.grace_ns
+            let exited = false
+            while !exited && std.sys.Clock.now() < deadline {
+                let seen = try m.try_wait()
+                exited = match seen {
+                    .Ok(e) => e.is_some(),
+                    .Err(_) => true,
+                }
+                if !exited {
+                    std.sys.Clock.sleep(std.time.millis(5))
+                }
+            }
+            if !exited {
+                let _ = signal(s.pid, std.sys.SIGKILL)
+            }
+            close_raw(s.rfd)
+            s.rfd = -1
+            let _ = (try m.wait()).is_ok()
+        },
+        .None => (),
+    }
+    close_raw(s.rfd)
+    let group = std.mem.replace(mut s.group, .None)
+    if group is .Some(g) {
+        looprail.procgroup.close(std.sync.Mutex.new(g))
+    }
+    let Worker { member: rest, .. } = move s
+    match move rest {
+        .Some(m) => {
+            let _ = (try m.wait()).is_ok()
+        },
+        .None => (),
+    }
+}
+
+/// What a call reads by: whether it began, and its id.
+priv enum Began {
+    Sent { id: u64 },
+    Failed { failure: Failure },
+}
+
+/// Registers a call and sends its request, a JSON-RPC request of method
+/// with params, when the program runs. With a
+/// deadline, the request carries the time left as deadline_ns.
+priv fn begin(mut s: Worker, ctx: Ctx, method: str, params: Params) -> Began needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process } {
+    if s.closed {
+        return .Failed { failure: Failure { kind: .Closed, message: "scriptworker: the worker is closed" } }
+    }
+    if !s.alive {
+        let why = match s.why {
+            .Some(f) => " (${f.message})",
+            .None => "",
+        }
+        return .Failed { failure: Failure { kind: .Stopped, message: "scriptworker: the worker does not run$why: start starts it" } }
+    }
+    let id = s.next_id
+    s.next_id += 1
+    let p = params.clone()
+    if ctx.deadline != NO_DEADLINE {
+        let now = std.sys.Clock.now()
+        let left = if ctx.deadline > now { ctx.deadline - now } else { 0 }
+        p.deadline_ns = .Some("$left")
+    }
+    let out = std.bytes.Bytes.new()
+    let encoded = try jsonrpc.encode_request_raw_into(jsonrpc.Id.Int { value: id.to_i64() }, method, .Some(std.json.encode(p)), mut out)
+    if encoded is .Err(e) {
+        return .Failed { failure: Failure { kind: .Protocol, message: "scriptworker: encoding the request: ${e.message}" } }
+    }
+    out.push_byte('\n')
+    if !write_all(s.wfd, out.view_of(), s.options.grace_ns) {
+        let f = Failure { kind: .Died, message: "scriptworker: the worker took no request: it exited or stopped reading" }
+        retire(mut s, f)
+        return .Failed { failure: f }
+    }
+    s.calls.insert(id, Call {})
+    .Sent { id }
+}
+
+/// Starts the program unless it runs: on the first call that needs it, and
+/// again once it died. It waits for a program that died to be reaped. Blood
+/// refuses a fork that starts a process through looprail.procgroup, so the
+/// ops never start the program themselves: the task that forks the callers
+/// calls start first, and again after a call failed Died, Hung or Protocol.
+/// check, which no fork calls, starts it itself.
+pub fn start(w: std.sync.Mutex<Worker>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Failure } {
+    loop {
+        let got: Option<Option<Failure>> = w.with { mut s => started(mut s) }
+        match got {
+            .Some(.Some(f)) => fail f,
+            .Some(.None) => return,
+            .None => nap(-1, 2),
+        }
+    }
+}
+
+/// start's turn: .None while a program that died is still being reaped,
+/// else whether the program runs now, or why not.
+priv fn started(mut s: Worker) -> Option<Option<Failure>> needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if s.closed {
+        return .Some(.Some(Failure { kind: .Closed, message: "scriptworker: the worker is closed" }))
+    }
+    if s.alive {
+        return .Some(.None)
+    }
+    if s.member.is_some() {
+        return .None
+    }
+    .Some(launched(mut s))
+}
+
+/// Starts the program its Locator gives and reads its hello, or says why it
+/// could not. A hello of another build than the Locator wants has it
+/// refresh its copy, once.
+priv fn launched(mut s: Worker) -> Option<Failure> needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let refresh = false
+    loop {
+        let located = locate(s.options.locate, refresh)
+        if launch(mut s, located.command) is .Some(f) {
+            return .Some(f)
+        }
+        let got = match s.hello {
+            .Some(h) => h.build.clone(),
+            .None => "",
+        }
+        if located.build.is_empty() || got == located.build {
+            return .None
+        }
+        let program = if located.command.is_empty() { "" } else { located.command[0].clone() }
+        let f = Failure { kind: .Stale, message: "scriptworker: $program is build $got, and looprail wants ${located.build}" }
+        retire(mut s, f)
+        if refresh {
+            return .Some(f)
+        }
+        refresh = true
+    }
+}
+
+/// Starts argv and reads its hello, or says why it could not.
+priv fn launch(mut s: Worker, argv: Vec<str>) -> Option<Failure> needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let program = if argv.is_empty() { "" } else { argv[0].clone() }
+    if s.group.is_none() {
+        let made = try looprail.procgroup.new()
+        match made {
+            .Ok(g) => s.group = .Some(std.sync.Mutex.into_inner(move g)),
+            .Err(e) => return .Some(Failure { kind: .Start, message: "scriptworker: starting $program: ${e.text()}" }),
+        }
+    }
+    let .Some(group) = s.group else {
+        return .Some(Failure { kind: .Start, message: "scriptworker: starting $program: no process group" })
+    }
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.stderr = if s.options.stderr.is_empty() { .Null } else { .File { path: s.options.stderr.clone(), append: true } }
+    let gm = std.sync.Mutex.new(group)
+    let joined = try looprail.procgroup.join(gm, cmd, .Pipe)
+    s.group = .Some(std.sync.Mutex.into_inner(move gm))
+    let m = match move joined {
+        .Ok(m) => m,
+        .Err(e) => return .Some(Failure { kind: .Start, message: "scriptworker: starting $program: ${e.text()}" }),
+    }
+    let w = match move m.take_stdin() {
+        .Some(fd) => std.os.into_raw(move fd),
+        .None => -1,
+    }
+    let r = match move m.take_stdout() {
+        .Some(fd) => std.os.into_raw(move fd),
+        .None => -1,
+    }
+    s.pid = m.pid()
+    s.rfd = r
+    s.wfd = w
+    s.buf = []
+    s.clean = 0
+    s.why = .None
+    let old = std.mem.replace(mut s.member, .Some(m))
+    reap(move old)
+    s.alive = true
+    s.starts += 1
+    let read = first_line(r, mut s.buf, std.sys.Clock.now() + s.options.start_ns)
+    let problem = match read {
+        .Ok(line) => hello_problem(mut s, line),
+        .Err(why) => "it wrote no hello: $why",
+    }
+    if problem.is_empty() {
+        return .None
+    }
+    let f = Failure { kind: .Start, message: "scriptworker: starting $program: $problem" }
+    retire(mut s, f)
+    .Some(f)
+}
+
+/// Waits for an exited or killed member and reaps it.
+priv fn reap(move m: Option<looprail.procgroup.Member>) needs { std.sys.ProcSys, std.os.Libc } {
+    match move m {
+        .Some(old) => {
+            let _ = (try old.wait()).is_ok()
+        },
+        .None => (),
+    }
+}
+
+/// What is wrong with the hello line, a JSON-RPC notification, or "",
+/// keeping it in s.
+priv fn hello_problem(mut s: Worker, line: str) -> str {
+    let got = try jsonrpc.parse_message(line)
+    let raw = match got {
+        .Ok(m) => match m {
+            .Notification { notification } => if notification.method == "hello" { notification.params ?? "" } else { "" },
+            _ => "",
+        },
+        .Err(_) => "",
+    }
+    if raw.is_empty() {
+        return "its first line is no hello: ${clip(line)}"
+    }
+    let parsed = try parse(raw)
+    let .Ok(h) = parsed else {
+        return "its first line is no hello: ${clip(line)}"
+    }
+    let protocol = u64_of(member(h, "protocol"))
+    let build = text_of(member(h, "build"))
+    if protocol != PROTOCOL {
+        return "the worker speaks protocol $protocol, and looprail $PROTOCOL"
+    }
+    let l = member(h, "limits")
+    s.hello = .Some(Hello {
+        protocol,
+        build,
+        jq_refused: texts_of(member(h, "jq_refused")),
+        starlark_surface: texts_of(member(h, "starlark_surface")),
+        timeout_ns: i64_of(member(l, "timeout_ns")),
+        max_steps: u64_of(member(l, "max_steps")),
+        max_output_bytes: i64_of(member(l, "max_output_bytes")),
+        max_print_bytes: i64_of(member(l, "max_print_bytes")),
+        max_source_bytes: i64_of(member(l, "max_source_bytes")),
+        max_depth: i64_of(member(l, "max_depth")),
+    })
+    ""
+}
+
+/// Kills the program and fails every call in flight with f. The call that
+/// reads, if one does, reaps it once its output ends; otherwise this does.
+priv fn retire(mut s: Worker, f: Failure) needs { std.sys.ProcSys, std.os.Libc } {
+    if !s.alive {
+        return
+    }
+    s.alive = false
+    s.why = .Some(f.clone())
+    fail_calls(mut s, f)
+    let _ = signal(s.pid, std.sys.SIGKILL)
+    close_raw(s.wfd)
+    s.wfd = -1
+    if !s.reading {
+        cleanup(mut s)
+    }
+}
+
+/// Closes the ends of a program that is no longer alive and reaps it.
+priv fn cleanup(mut s: Worker) needs { std.sys.ProcSys, std.os.Libc } {
+    close_raw(s.rfd)
+    close_raw(s.wfd)
+    s.rfd = -1
+    s.wfd = -1
+    s.buf = []
+    s.clean = 0
+    s.pid = -1
+    let old = std.mem.replace(mut s.member, .None)
+    reap(move old)
+}
+
+/// Gives every call in flight f.
+priv fn fail_calls(mut s: Worker, f: Failure) {
+    let ids: Vec<u64> = []
+    for id in s.calls.keys_view() {
+        ids.push(id)
+    }
+    for id in ids {
+        if s.calls.remove(id) is .Some(c) {
+            s.calls.insert(id, Call { prints: c.prints, answer: c.answer, lost: .Some(f.clone()) })
+        }
+    }
+}
+
+/// What one turn of a call found.
+priv enum Step {
+    /// Its answer, and the lines printed before it.
+    Answer { value: jsonrpc.Outcome, prints: Vec<str> },
+    /// It lost the program, and the lines printed before.
+    Lost { failure: Failure, prints: Vec<str> },
+    /// No answer yet. With read, the call reads the program's output this
+    /// turn, from rfd.
+    Pending { prints: Vec<str>, read: bool, rfd: i32 },
+}
+
+/// What came for call id, and whether it reads this turn.
+priv fn turn(mut s: Worker, id: u64) -> Step {
+    let .Some(c) = s.calls.remove(id) else {
+        return .Lost { failure: Failure { kind: .Protocol, message: "scriptworker: the call is not in flight" }, prints: [] }
+    }
+    if c.answer is .Some(value) {
+        return .Answer { value, prints: c.prints }
+    }
+    if c.lost is .Some(failure) {
+        return .Lost { failure, prints: c.prints }
+    }
+    s.calls.insert(id, Call {})
+    if !s.reading && s.rfd >= 0 {
+        s.reading = true
+        return .Pending { prints: c.prints, read: true, rfd: s.rfd }
+    }
+    .Pending { prints: c.prints, read: false, rfd: -1 }
+}
+
+/// What a read of the program's output gave.
+priv enum Chunk {
+    Data { bytes: Vec<u8> },
+    Eof,
+    Nothing,
+}
+
+/// How much one read takes.
+priv const READ_CHUNK: u64 = 65536
+
+/// How long one turn waits, in milliseconds, before the call looks at its
+/// context again.
+priv const TURN_MS: i32 = 20
+
+/// Reads what came on rfd within ms milliseconds, waking early when
+/// cancel becomes readable.
+priv fn read_turn(rfd: i32, cancel: i32, ms: i32) -> Chunk needs { std.os.Libc } {
+    let fds = std.os.poll_batch(rfd, std.os.POLLIN)
+    let nfds: u64 = 1
+    if cancel >= 0 {
+        fds.items[1] = std.os.PollFd { fd: cancel, events: std.os.POLLIN, revents: 0 }
+        nfds = 2
+    }
+    let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(nfds), ms)
+    let ready = match got {
+        .Ok(n) => n > 0 && fds.items[0].revents != 0i16,
+        .Err(_) => false,
+    }
+    if !ready {
+        return .Nothing
+    }
+    let chunk = std.bytes.Bytes.zeroed(READ_CHUNK)
+    let read = try std.os.Libc.read(rfd, mut chunk.slice_mut(0, READ_CHUNK))
+    match read {
+        .Ok(n) => {
+            if n <= 0 {
+                return .Eof
+            }
+            let out: Vec<u8> = chunk.view_of()[0..n.to_u64()].to_vec()
+            .Data { bytes: out }
+        },
+        .Err(e) => if e.code == std.os.EINTR || e.code == std.os.EAGAIN { .Nothing } else { .Eof },
+    }
+}
+
+/// Takes what a read gave into s, as the call that read it, and hands each
+/// whole line to the call it is for. A program retired while this call
+/// read is cleaned up here, whatever the read gave, as retire left it to
+/// the reader: else start would wait for its reaping forever.
+priv fn absorb(mut s: Worker, move chunk: Chunk) needs { std.sys.ProcSys, std.os.Libc } {
+    s.reading = false
+    match move chunk {
+        .Nothing => (),
+        .Eof => ended(mut s),
+        .Data { bytes } => {
+            if s.alive {
+                for b in bytes {
+                    s.buf.push(b)
+                }
+                dispatch(mut s)
+            }
+        },
+    }
+    if !s.alive && !s.reading {
+        cleanup(mut s)
+    }
+}
+
+/// The program's output ended: it exited, or was killed. Every call in
+/// flight fails, with the exit when nothing killed it.
+priv fn ended(mut s: Worker) needs { std.sys.ProcSys, std.os.Libc } {
+    if !s.alive {
+        cleanup(mut s)
+        return
+    }
+    s.alive = false
+    close_raw(s.rfd)
+    close_raw(s.wfd)
+    s.rfd = -1
+    s.wfd = -1
+    s.buf = []
+    s.clean = 0
+    s.pid = -1
+    let old = std.mem.replace(mut s.member, .None)
+    let exit = match move old {
+        .Some(m) => {
+            let waited = try m.wait()
+            match waited {
+                .Ok(e) => exit_text(e),
+                .Err(e) => e.text(),
+            }
+        },
+        .None => "gone",
+    }
+    let f = Failure { kind: .Died, message: "scriptworker: the worker exited ($exit) before it answered" }
+    s.why = .Some(f.clone())
+    fail_calls(mut s, f)
+}
+
+/// The text of an exit, as Go's ProcessState says it.
+priv fn exit_text(e: std.sys.Exit) -> str {
+    match e {
+        .Code { code } => "exit status $code",
+        .Signal { number } => "signal ${signal_name(number)}",
+        .Unknown => "unknown",
+    }
+}
+
+/// The name Go gives a signal on Linux, for the ones a worker meets.
+priv fn signal_name(n: u8) -> str {
+    match n {
+        9 => "killed",
+        15 => "terminated",
+        6 => "aborted",
+        11 => "segmentation fault",
+        2 => "interrupt",
+        1 => "hangup",
+        _ => "$n",
+    }
+}
+
+/// Hands each whole line of s.buf to its call. The search starts after
+/// s.clean, the bytes it searched before, so a long line costs one pass.
+priv fn dispatch(mut s: Worker) needs { std.sys.ProcSys, std.os.Libc } {
+    loop {
+        let n = s.buf.len()
+        let at = std.bytes.find_byte(s.buf.view_of(), std.num.min(s.clean, n), n, '\n')
+        if at == n {
+            s.clean = n
+            return
+        }
+        s.clean = 0
+        let line = std.text.from_utf8_lossy(s.buf.view_of()[0..at])
+        let rest: Vec<u8> = s.buf.view_of()[at + 1..n].to_vec()
+        s.buf = rest
+        if !line.trim().is_empty() {
+            route(mut s, line)
+            if !s.alive {
+                return
+            }
+        }
+    }
+}
+
+/// Hands one line, a JSON-RPC message, to the call it is for: a print
+/// notification or a response. A line for no call in flight is dropped;
+/// one that does not read, or a response with no id, kills the program, as
+/// this client cannot tell whose it is.
+priv fn route(mut s: Worker, line: str) needs { std.sys.ProcSys, std.os.Libc } {
+    let got = try jsonrpc.parse_message(line)
+    let ok = match got {
+        .Ok(m) => match m {
+            .Response { response } => match response.id {
+                .Int { value } => {
+                    if value >= 0 {
+                        answered(mut s, value.to_u64(), response.outcome)
+                    }
+                    value >= 0
+                },
+                _ => false,
+            },
+            .Notification { notification } => {
+                if notification.method == "print" {
+                    printed(mut s, notification.params ?? "")
+                }
+                true
+            },
+            .Request { .. } => false,
+        },
+        .Err(_) => false,
+    }
+    if !ok {
+        retire(mut s, Failure { kind: .Protocol, message: "scriptworker: the worker wrote a line this client cannot read: ${clip(line)}" })
+    }
+}
+
+/// Hands the line a print notification's params hold to its call.
+priv fn printed(mut s: Worker, params: str) {
+    let parsed = try parse(params)
+    let .Ok(v) = parsed else {
+        return
+    }
+    let id = u64_of(member(v, "id"))
+    let .Some(c) = s.calls.remove(id) else {
+        return
+    }
+    c.prints.push(text_of(member(v, "line")))
+    s.calls.insert(id, c)
+}
+
+/// Hands call id its response.
+priv fn answered(mut s: Worker, id: u64, outcome: jsonrpc.Outcome) {
+    let .Some(c) = s.calls.remove(id) else {
+        return
+    }
+    s.calls.insert(id, Call { prints: c.prints, answer: .Some(outcome.clone()), lost: c.lost })
+}
+
+/// Sends the cancel of call id, when the program still runs.
+priv fn send_cancel(mut s: Worker, id: u64) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if !s.alive {
+        return
+    }
+    let out = std.bytes.Bytes.new()
+    let encoded = try jsonrpc.encode_notification_raw_into("cancel", .Some(std.json.encode(Params { id: .Some(id) })), mut out)
+    out.push_byte('\n')
+    if encoded.is_err() || !write_all(s.wfd, out.view_of(), s.options.grace_ns) {
+        retire(mut s, Failure { kind: .Died, message: "scriptworker: the worker took no cancel: it exited or stopped reading" })
+    }
+}
+
+/// Kills a program that did not answer in time.
+priv fn hung(mut s: Worker, id: u64) needs { std.sys.ProcSys, std.os.Libc } {
+    if s.calls.contains(id) && s.alive {
+        let g = s.options.grace_ns
+        let grace = if g % 1_000_000_000 == 0 { "${g / 1_000_000_000}s" } else { "${g / 1_000_000}ms" }
+        retire(mut s, Failure { kind: .Hung, message: "scriptworker: the worker did not answer within $grace of the call's cancel or deadline, and was killed" })
+    }
+}
+
+/// Drops call id, which has its answer or lost the program.
+priv fn finish(mut s: Worker, id: u64) {
+    let _ = s.calls.remove(id)
+}
+
+/// Sends a request of method with params, and waits for its
+/// answer, handing on_print each line printed before it, until ctx ends
+/// and the grace after it passes. It answers the result.
+fn call(w: std.sync.Mutex<Worker>, ctx: Ctx, method: str, params: Params, on_print: str -> ()) -> std.json.Value
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    let began = w.with { mut s => begin(mut s, ctx, method, params) }
+    let id = match began {
+        .Sent { id: sent } => sent,
+        .Failed { failure } => fail failure,
+    }
+    let grace = w.with { s => s.options.grace_ns }
+    let overdue = if ctx.deadline > NO_DEADLINE - grace { NO_DEADLINE } else { ctx.deadline + grace }
+    let cancelled = false
+    loop {
+        let step = w.with { mut s => turn(mut s, id) }
+        match step {
+            .Answer { value, prints } => {
+                for p in prints {
+                    on_print(p)
+                }
+                w.with { mut s => finish(mut s, id) }
+                return outcome(value)?
+            },
+            .Lost { failure, prints } => {
+                for p in prints {
+                    on_print(p)
+                }
+                w.with { mut s => finish(mut s, id) }
+                fail failure
+            },
+            .Pending { prints, read, rfd } => {
+                for p in prints {
+                    on_print(p)
+                }
+                if read {
+                    let cancel = if cancelled { -1 } else { ctx.cancel }
+                    let chunk = read_turn(rfd, cancel, TURN_MS)
+                    w.with { mut s => absorb(mut s, move chunk) }
+                } else {
+                    nap(if cancelled { -1 } else { ctx.cancel }, 2)
+                }
+            },
+        }
+        let now = std.sys.Clock.now()
+        if !cancelled && ctx.cancel >= 0 && readable(ctx.cancel) {
+            cancelled = true
+            w.with { mut s => send_cancel(mut s, id) }
+            let at = if now > NO_DEADLINE - grace { NO_DEADLINE } else { now + grace }
+            overdue = std.num.min(overdue, at)
+        }
+        if now >= overdue {
+            w.with { mut s => hung(mut s, id) }
+        }
+        continue
+    }
+}
+
+/// The result of a response, or the failure its error says.
+priv fn outcome(o: jsonrpc.Outcome) -> std.json.Value fails { Failure } {
+    match o {
+        .Result { raw } => {
+            let parsed = try parse(raw)
+            match parsed {
+                .Ok(v) => v,
+                .Err(_) => fail Failure { kind: .Protocol, message: "scriptworker: the worker wrote a result this client cannot read: ${clip(raw)}" },
+            }
+        },
+        .Error { error } => {
+            let data = try parse(error.data ?? "null")
+            let word = match data {
+                .Ok(v) => text_of(member(v, "code")),
+                .Err(_) => "",
+            }
+            fail Failure { kind: .Refused, code: word.clone(), message: "scriptworker: the worker refused the request: $word: ${error.message}" }
+        },
+    }
+}
+
+/// Waits ms milliseconds, or until cancel is readable.
+priv fn nap(cancel: i32, ms: i32) needs { std.os.Libc } {
+    let fds = std.os.poll_batch(if cancel >= 0 { cancel } else { -1 }, std.os.POLLIN)
+    let _ = (try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms)).is_ok()
+}
+
+/// Whether raw is readable now.
+priv fn readable(raw: i32) -> bool needs { std.os.Libc } {
+    let fds = std.os.poll_batch(raw, std.os.POLLIN)
+    let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 0)
+    match got {
+        .Ok(n) => n > 0 && fds.items[0].revents != 0i16,
+        .Err(_) => false,
+    }
+}
+
+/// Reads raw into buf until a whole line came, by deadline, and takes it
+/// out of buf, or says why none came.
+priv fn first_line(raw: i32, mut buf: Vec<u8>, deadline: u64) -> Result<str, str> needs { std.os.Libc, std.sys.Clock } {
+    let from: u64 = 0
+    loop {
+        let n = buf.len()
+        let at = std.bytes.find_byte(buf.view_of(), from, n, '\n')
+        from = n
+        if at < n {
+            let line = std.text.from_utf8_lossy(buf.view_of()[0..at])
+            let rest: Vec<u8> = buf.view_of()[at + 1..n].to_vec()
+            buf = rest
+            return .Ok(line)
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            return .Err("none came in time")
+        }
+        let ms = std.num.min(std.os.remaining_ms(deadline, now), 1000i32)
+        match read_turn(raw, -1, ms) {
+            .Data { bytes } => {
+                for b in bytes {
+                    buf.push(b)
+                }
+            },
+            .Eof => return .Err("it exited"),
+            .Nothing => (),
+        }
+    }
+}
+
+/// The most one write takes: a pipe that polls writable has room for
+/// PIPE_BUF bytes at least, so a write of no more never blocks.
+priv const WRITE_CHUNK: u64 = 4096
+
+/// Writes bytes to raw, and says whether all went: it gives up once raw
+/// took nothing for patience nanoseconds, or failed. A program that is
+/// gone has closed the pipe: the write fails, and must not end looprail
+/// with SIGPIPE.
+priv fn write_all(raw: i32, bytes: [u8], patience: u64) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if raw < 0 {
+        return false
+    }
+    let quiet = try std.sys.ignore_sigpipe_scoped()
+    let ok = write_some(raw, bytes, patience)
+    match move quiet {
+        .Ok(q) => q.restore(),
+        .Err(_) => (),
+    }
+    ok
+}
+
+priv fn write_some(raw: i32, bytes: [u8], patience: u64) -> bool needs { std.os.Libc, std.sys.Clock } {
+    let at: u64 = 0
+    let total = bytes.len()
+    let stalled_since = std.sys.Clock.now()
+    while at < total {
+        let fds = std.os.poll_batch(raw, std.os.POLLOUT)
+        let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 100i32)
+        let ready = match got {
+            .Ok(n) => n > 0,
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    return false
+                }
+                false
+            },
+        }
+        if !ready {
+            if std.sys.Clock.now() - stalled_since > patience {
+                return false
+            }
+            continue
+        }
+        if fds.items[0].revents & (std.os.POLLERR | std.os.POLLHUP) != 0i16 {
+            return false
+        }
+        let end = std.num.min(at + WRITE_CHUNK, total)
+        let w = try std.os.Libc.write(raw, bytes[at..end])
+        match w {
+            .Ok(n) => {
+                if n <= 0 {
+                    return false
+                }
+                at += n.to_u64()
+                stalled_since = std.sys.Clock.now()
+            },
+            .Err(e) => {
+                if e.code != std.os.EINTR && e.code != std.os.EAGAIN {
+                    return false
+                }
+            },
+        }
+    }
+    true
+}
+
+/// Sends sig to pid, unless it is no process, and answers the errno or 0.
+priv fn signal(pid: i32, sig: i32) -> i32 needs { std.sys.ProcSys } {
+    if pid <= 0 {
+        return 0
+    }
+    let sent = try std.sys.ProcSys.send_signal(pid, sig)
+    if sent is .Err(e) { e.code } else { 0 }
+}
+
+priv fn close_raw(raw: i32) needs { std.os.Libc } {
+    if raw >= 0 {
+        std.os.close_quiet(std.os.from_raw(raw))
+    }
+}

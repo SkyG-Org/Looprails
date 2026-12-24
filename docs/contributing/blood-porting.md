@@ -14,7 +14,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 
 ## What stays in Go
 
-- jq filters and Starlark scripts stay on their Go interpreters, behind a worker process. Port the code that calls `internal/jq` and `internal/scripting` to talk to the worker, and never port an interpreter.
+- jq filters and Starlark scripts stay on their Go interpreters, behind a worker process. Port the code that calls `internal/jq` and `internal/scripting` to call `looprail.scriptworker`, and never port an interpreter. [The script worker](blood-scriptworker.md) defines its protocol.
 - A change to the looprail file format still needs an LRP first, as `AGENTS.md` says. A port changes no behaviour an author can observe.
 
 ## Where Blood differs from Go
@@ -33,6 +33,8 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `tsbuild.fresh` finds the module only from the folder the test runs in, so run outside the checkout it checks nothing. Go's also finds it from the path its source was compiled at, so its test still fails on stale scripts from a folder outside the checkout. Blood's test holds `fresh_in` to checking nothing there instead.
 - `stamp` writes the same `ts_gen.go` as Go, and a `scripts.pack` of the same records in other bytes. It takes its folder from `std.sys.cwd`, the real path, where Go's `os.Getwd` keeps `$PWD` when it names the same folder.
 - `internal/front/tui` is a rewrite on Blood's `tui`, by the owner's decision of 2026-12-24, not a port of bubbletea and lipgloss. It keeps what a person can do and see, not Go's bytes: [The terminal UI on pkg/tui](blood-tui.md) lists each difference.
+- `scriptworker` gives every text of the worker as a `str`, each part that is no UTF-8 as U+FFFD, such as a printed line cut inside a character, where Go keeps the bytes. Its ops never start the worker, as Blood refuses a fork that starts a process through `procgroup`: they fail `Stopped`, and the task that forks them calls `start`. The spec loader's check is the `Check` service, as Blood's traits are pure.
+- `scriptworker`'s calls can fail on their own, where Go's cannot: a worker that dies fails every call in flight `Died`, and each later one `Stopped` until `start`. A call not answered within the grace after its cancel or deadline kills the worker, failing every call in flight `Hung`, where Go waits. `check` gives such a failure as the one problem, after `start_ns` and the grace at most.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
@@ -142,7 +144,9 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - A Go type that serves a peer in goroutines, as acp-go-sdk does, becomes one loop that reads the peer's lines with `std.os.Libc.poll`, as `internal/agent/acp`'s `Transport` does. It handles each message in order, and tracks its own deadlines.
 - `std.sys.IoChild.read_stdout_within` fails `TimedOut` when nothing came in time: catch that kind and read again.
 - A blocking write to a peer that writes back can deadlock: the peer stops reading once its own output fills the pipe. Read while you write, as `internal/agent/acp`'s `Transport.send` does with `poll`.
-- A test can build a binary of the workspace with `blood build` and run it, as `acptest.command` does. Serialize the builds with a lock file, as several tests run at once.
+- A test can build a binary of the workspace with `blood build` and run it, as `acptest.command` does. Serialize the builds with a lock file, as several tests run at once. `scriptworker`'s tests build the Go worker with `go build` into `TMPDIR` the same way. Under looprail-dev's `HOME` the first build downloads Go's modules.
+- A fork may not reach `procgroup.new` or `join`: `worker_violation` names an `extern service` not declared `shareable`. Start a process before forking, as `scriptworker.start` is.
+- A layer whose state is a `view`, or that needs `std.sys.Env`, cannot implement a `shareable service`, and a fork cannot reach a layer of a plain service that holds state. Pass a provider as an enum value in an options struct instead, as `scriptworker.Locator` is.
 - `std.sys.Stat.mode` is the whole `st_mode`, file type bits too. `IoKind.message` and `Errno.message` are the C library's texts, and Go's are the same in lower case at their start.
 
 ## Formats

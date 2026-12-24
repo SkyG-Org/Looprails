@@ -1,0 +1,362 @@
+namespace looprail.scriptworker
+
+/// The builtin runtime that runs a Starlark script, as spec.RuntimeStarlark.
+pub const RUNTIME_STARLARK: str = "starlark"
+
+/// The builtin runtime that runs a jq filter, as spec.RuntimeJQ.
+pub const RUNTIME_JQ: str = "jq"
+
+/// scripting.DefaultTimeout, in nanoseconds.
+pub const DEFAULT_TIMEOUT_NS: i64 = 2_000_000_000
+
+/// scripting.DefaultMaxSteps.
+pub const DEFAULT_MAX_STEPS: u64 = 10_000_000
+
+/// scripting.DefaultMaxOutputBytes.
+pub const DEFAULT_MAX_OUTPUT_BYTES: i64 = 1_048_576
+
+/// scripting.DefaultMaxPrintBytes.
+pub const DEFAULT_MAX_PRINT_BYTES: i64 = 65_536
+
+/// scripting.MaxSourceBytes.
+pub const MAX_SOURCE_BYTES: i64 = 262_144
+
+/// scripting.MaxDepth.
+pub const MAX_DEPTH: i64 = 64
+
+/// The names an error of kind limit carries in limit, as scripting's.
+pub const LIMIT_TIMEOUT: str = "timeout"
+pub const LIMIT_STEPS: str = "steps"
+pub const LIMIT_OUTPUT: str = "output"
+pub const LIMIT_PRINTS: str = "prints"
+
+/// The program's hello: scripting's defaults and what jq refuses.
+pub fn hello(w: std.sync.Mutex<Worker>, ctx: Ctx) -> Hello
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    ping(w, ctx)?
+    let h: Option<Hello> = w.with { s => s.hello.clone() }
+    let .Some(out) = h else {
+        fail Failure { kind: .Start, message: "scriptworker: the worker gave no hello" }
+    }
+    out
+}
+
+/// Asks the program whether it serves.
+pub fn ping(w: std.sync.Mutex<Worker>, ctx: Ctx)
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    let _ = call(w, ctx, "ping", Params {}) { _line => () }?
+}
+
+/// A jq filter that does not compile or a run that fails, as Go's error
+/// is: text is its Error(), which every caller of internal/jq shows.
+pub struct JqError {
+    /// compile for a *jq.Error, count for a *jq.CountError, cancelled or
+    /// deadline for a run its context ended, and error for any other.
+    pub kind: str
+    pub text: str
+    /// The line and column of a *jq.Error, 0 when it has no place.
+    pub line: i64 = 0
+    pub column: i64 = 0
+    /// The message of a *jq.Error.
+    pub message: str = ""
+    /// The count of a *jq.CountError.
+    pub n: i64 = 0
+}
+
+/// The JqError an error member holds.
+priv fn jq_error_of(v: std.json.Value) -> JqError {
+    JqError {
+        kind: text_of(member(v, "kind")),
+        text: text_of(member(v, "text")),
+        line: i64_of(member(v, "line")),
+        column: i64_of(member(v, "column")),
+        message: text_of(member(v, "message")),
+        n: i64_of(member(v, "n")),
+    }
+}
+
+/// jq.Compile: why filter does not compile, or .None when it does.
+pub fn jq_compile(w: std.sync.Mutex<Worker>, ctx: Ctx, filter: str) -> Option<JqError>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    let r = call(w, ctx, "jq.compile", Params { filter: .Some(filter.clone()) }) { _line => () }?
+    let e = member(r, "error")
+    if e is .Null { .None } else { .Some(jq_error_of(e)) }
+}
+
+/// jq.Compile, then Filter.Run on input, one JSON document, until it
+/// ends or ctx does: the one value the filter emits, as JSON, or its error.
+pub fn jq_run(w: std.sync.Mutex<Worker>, ctx: Ctx, filter: str, input: str) -> Result<str, JqError>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    let r = call(w, ctx, "jq.run", Params { filter: .Some(filter.clone()), input: .Some(input.clone()) }) { _line => () }?
+    let e = member(r, "error")
+    if e is .Null { .Ok(text_of(member(r, "value"))) } else { .Err(jq_error_of(e)) }
+}
+
+/// A scripting.Position: 1-based, and a line of 0 means not from source.
+pub struct Position {
+    pub file: str = ""
+    pub line: i64 = 0
+    pub col: i64 = 0
+}
+
+/// Go's Position.String.
+pub fn Position.text(p: Position) -> str {
+    if p.line == 0 {
+        return ""
+    }
+    if p.col == 0 { "${p.file}:${p.line}" } else { "${p.file}:${p.line}:${p.col}" }
+}
+
+/// One level of a runtime call stack, outermost first.
+pub struct Frame {
+    pub func: str
+    pub pos: Position
+}
+
+/// One validation finding.
+pub struct Diagnostic {
+    pub pos: Position
+    pub code: str
+    pub msg: str
+}
+
+/// A *scripting.Error, each field as Go holds it, beside its texts.
+pub struct StarError {
+    /// validation, runtime, limit, cancelled or data.
+    pub kind: str
+    pub script: str = ""
+    pub msg: str = ""
+    pub pos: Position = Position {}
+    pub frames: Vec<Frame> = []
+    pub diagnostics: Vec<Diagnostic> = []
+    pub limit: str = ""
+    pub path: str = ""
+    /// The text of the error it wraps, Go's Err.
+    pub cause: Option<str> = .None
+    /// canceled or deadline when Err holds context.Canceled or
+    /// context.DeadlineExceeded, and "" otherwise.
+    pub cause_is: str = ""
+    /// Error() and Backtrace().
+    pub text: str
+    pub backtrace: str = ""
+}
+
+priv fn position_of(v: std.json.Value) -> Position {
+    Position { file: text_of(member(v, "file")), line: i64_of(member(v, "line")), col: i64_of(member(v, "col")) }
+}
+
+/// The StarError an error member holds.
+priv fn star_error_of(v: std.json.Value) -> StarError {
+    let frames: Vec<Frame> = []
+    let fs = member(v, "frames")
+    if fs is .List { items } {
+        for i in 0..items.len() {
+            frames.push(Frame { func: text_of(member(items[i], "func")), pos: position_of(member(items[i], "pos")) })
+        }
+    }
+    let diagnostics: Vec<Diagnostic> = []
+    let ds = member(v, "diagnostics")
+    if ds is .List { items } {
+        for i in 0..items.len() {
+            let d = items[i].clone()
+            diagnostics.push(Diagnostic { pos: position_of(member(d, "pos")), code: text_of(member(d, "code")), msg: text_of(member(d, "msg")) })
+        }
+    }
+    let cause = member(v, "cause")
+    StarError {
+        kind: text_of(member(v, "kind")),
+        script: text_of(member(v, "script")),
+        msg: text_of(member(v, "msg")),
+        pos: position_of(member(v, "pos")),
+        frames,
+        diagnostics,
+        limit: text_of(member(v, "limit")),
+        path: text_of(member(v, "path")),
+        cause: if cause is .Null { .None } else { .Some(text_of(cause)) },
+        cause_is: text_of(member(v, "cause_is")),
+        text: text_of(member(v, "text")),
+        backtrace: text_of(member(v, "backtrace")),
+    }
+}
+
+/// scripting.Validate: why the script does not validate, or .None.
+pub fn starlark_validate(w: std.sync.Mutex<Worker>, ctx: Ctx, name: str, source: str) -> Option<StarError>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    checked(w, ctx, "starlark.validate", name, source)?
+}
+
+/// scripting.Compile: why the script does not compile, or .None.
+pub fn starlark_compile(w: std.sync.Mutex<Worker>, ctx: Ctx, name: str, source: str) -> Option<StarError>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    checked(w, ctx, "starlark.compile", name, source)?
+}
+
+priv fn checked(w: std.sync.Mutex<Worker>, ctx: Ctx, op: str, name: str, source: str) -> Option<StarError>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    let r = call(w, ctx, op, Params { name: .Some(name.clone()), source: .Some(source.clone()) }) { _line => () }?
+    let e = member(r, "error")
+    if e is .Null { .None } else { .Some(star_error_of(e)) }
+}
+
+/// The limits of one Starlark run: each one set is passed to its
+/// scripting.With option, where 0 or less removes it, and one left .None
+/// keeps its default.
+@derive(Copy)
+pub struct Limits {
+    pub timeout_ns: Option<i64> = .None
+    pub max_steps: Option<u64> = .None
+    pub max_output_bytes: Option<i64> = .None
+    pub max_print_bytes: Option<i64> = .None
+}
+
+/// One Starlark run: the script's name and text, the JSON document main
+/// takes, its limits, and whether on_print sees each line it prints, as
+/// Go's WithPrints.
+pub struct Run {
+    pub name: str
+    pub source: str
+    pub input: str
+    pub limits: Limits = Limits {}
+    pub prints: bool = false
+}
+
+/// A run that passed: value is Result.JSON(), typed Result.Value with its
+/// Go types, and prints and steps Result's.
+pub struct Ran {
+    pub value: str
+    pub typed: Value
+    pub prints: Vec<str>
+    pub steps: u64
+}
+
+/// Which call of a run failed.
+@derive(Copy, std.Eq)
+pub enum Stage {
+    /// scripting.Compile.
+    Compile,
+    /// Script.RunJSON.
+    Run,
+}
+
+/// A run that failed, and where.
+pub struct RunFailed {
+    pub error: StarError
+    pub stage: Stage
+}
+
+/// scripting.Compile, then Script.RunJSON on run's input until it ends or
+/// ctx does. With run.prints, on_print gets each line the script prints
+/// within its print limit, as it prints it, also for a run that fails.
+pub fn starlark_run(w: std.sync.Mutex<Worker>, ctx: Ctx, run: Run, on_print: str -> ()) -> Result<Ran, RunFailed>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    let l = run.limits
+    let limits = WireLimits {}
+    if l.timeout_ns is .Some(n) {
+        limits.timeout_ns = .Some("$n")
+    }
+    if l.max_steps is .Some(n) {
+        limits.max_steps = .Some("$n")
+    }
+    if l.max_output_bytes is .Some(n) {
+        limits.max_output_bytes = .Some("$n")
+    }
+    if l.max_print_bytes is .Some(n) {
+        limits.max_print_bytes = .Some("$n")
+    }
+    let params = Params {
+        name: .Some(run.name.clone()),
+        source: .Some(run.source.clone()),
+        input: .Some(run.input.clone()),
+        limits: .Some(limits),
+        prints: if run.prints { .Some(true) } else { .None },
+    }
+    let r = call(w, ctx, "starlark.run", params) { line => on_print(line) }?
+    let e = member(r, "error")
+    if !(e is .Null) {
+        let stage = if text_of(member(r, "stage")) == "compile" { Stage.Compile } else { Stage.Run }
+        return .Err(RunFailed { error: star_error_of(e), stage })
+    }
+    .Ok(Ran {
+        value: text_of(member(r, "value")),
+        typed: typed_text_of(text_of(member(r, "typed"))),
+        prints: texts_of(member(r, "prints")),
+        steps: u64_of(member(r, "steps")),
+    })
+}
+
+/// What a builtin runtime finds wrong with a script step's text when the
+/// file loads, each problem one line, as Go's spec checks it: Starlark's
+/// diagnostics, each `line L, column C: msg` or msg alone on line 0, and
+/// jq's compile error. A runtime that is not builtin finds nothing. When
+/// the worker cannot answer, its failure is the one problem. It starts
+/// the program when it does not run, so no fork may call it. A worker
+/// that has not answered within Options.start_ns and the grace after it
+/// is killed, and the failure is the problem.
+pub fn check(w: std.sync.Mutex<Worker>, runtime: str, name: str, text: str) -> Vec<str>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let out: Result<Vec<str>, Failure> = try problems(w, runtime, name, text)
+    match out {
+        .Ok(lines) => lines,
+        .Err(f) => [f.text()],
+    }
+}
+
+priv fn problems(w: std.sync.Mutex<Worker>, runtime: str, name: str, text: str) -> Vec<str>
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process }
+    fails { Failure } {
+    if runtime != RUNTIME_JQ && runtime != RUNTIME_STARLARK {
+        return []
+    }
+    start(w)?
+    // Go's check cannot stall, so a worker that does not answer within
+    // start_ns, and the grace after it, is hung: the load fails, not waits.
+    let ctx = background().timeout(w.with { s => s.options.start_ns })
+    if runtime == RUNTIME_JQ {
+        return match jq_compile(w, ctx, text)? {
+            .Some(e) => [e.text],
+            .None => [],
+        }
+    }
+    if runtime != RUNTIME_STARLARK {
+        return []
+    }
+    let .Some(e) = starlark_validate(w, ctx, name, text)? else {
+        return []
+    }
+    if e.diagnostics.is_empty() {
+        return [e.text]
+    }
+    let out: Vec<str> = []
+    for d in e.diagnostics {
+        if d.pos.line != 0 {
+            out.push("line ${d.pos.line}, column ${d.pos.col}: ${d.msg}")
+        } else {
+            out.push(d.msg.clone())
+        }
+    }
+    out
+}
+
+/// The check the spec loader takes for each builtin runtime, as Go's
+/// builtinRuntimes map holds a check for each: it says what is wrong with
+/// a script step's text, each problem one line. Blood's traits are pure, so
+/// it is a service, and ViaWorker the layer that asks the worker.
+pub service Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str>
+}
+
+/// Check, answered by the worker w.
+pub layer ViaWorker(w: view std.sync.Mutex<Worker>): Check
+    needs { std.sys.ProcSys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        looprail.scriptworker.check(w, runtime, name, text)
+    }
+}

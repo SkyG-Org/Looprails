@@ -1,0 +1,178 @@
+namespace looprail.scriptworker
+
+/// How deep an answer may nest: a typed value takes three levels for each
+/// of scripting.MaxDepth's, and the answer's frame a few more.
+priv const MAX_ANSWER_DEPTH: u64 = 1000
+
+/// line as a JSON value.
+priv fn parse(line: str) -> std.json.Value fails { std.json.Bad } {
+    std.json.Doc.parse_with(line, std.json.ParseOptions { max_depth: MAX_ANSWER_DEPTH })?.to_value()
+}
+
+/// The member key of v, or Null when v is no object or has none. A
+/// repeated member gives its last, as Go's decoder does.
+priv fn member(v: std.json.Value, key: str) -> std.json.Value {
+    if v is .Object { keys, values } {
+        let i = keys.len()
+        while i > 0 {
+            i -= 1
+            if keys[i] == key {
+                return values[i].clone()
+            }
+        }
+    }
+    .Null
+}
+
+/// The text v holds: a string, or the bytes of {"b64": ...}, each part
+/// that is no UTF-8 as U+FFFD, as Blood's str holds only UTF-8.
+priv fn text_of(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => value.clone(),
+        .Object { .. } => {
+            let b = member(v, "b64")
+            if b is .Str { value } {
+                let raw: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(value).view_of(), std.enc.Base64.Standard)
+                if raw is .Some(bytes) {
+                    return std.text.from_utf8_lossy(bytes.view_of())
+                }
+            }
+            ""
+        },
+        _ => "",
+    }
+}
+
+/// The texts of a list.
+priv fn texts_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List { items } {
+        for i in 0..items.len() {
+            out.push(text_of(items[i]))
+        }
+    }
+    out
+}
+
+/// The digits of an integer, a decimal string or a JSON number.
+priv fn digits_of(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => value.clone(),
+        .Number { value } => value.text.clone(),
+        _ => "",
+    }
+}
+
+priv fn u64_of(v: std.json.Value) -> u64 {
+    let n: Option<u64> = try std.num.parse_u64(digits_of(v))
+    n ?? 0
+}
+
+priv fn i64_of(v: std.json.Value) -> i64 {
+    let n: Option<i64> = try std.num.parse_i64(digits_of(v))
+    n ?? 0
+}
+
+/// The params of a request or of the cancel notification: each member
+/// set is sent, and a method takes the ones it knows.
+@derive(std.Json)
+priv struct Params {
+    /// The id of the request a cancel cancels.
+    @std.Json(omit_empty) id: Option<u64> = .None
+    @std.Json(omit_empty) filter: Option<str> = .None
+    @std.Json(omit_empty) input: Option<str> = .None
+    @std.Json(omit_empty) name: Option<str> = .None
+    @std.Json(omit_empty) source: Option<str> = .None
+    /// The nanoseconds left of the call's deadline, as a decimal.
+    @std.Json(omit_empty) deadline_ns: Option<str> = .None
+    @std.Json(omit_empty) limits: Option<WireLimits> = .None
+    @std.Json(omit_empty) prints: Option<bool> = .None
+}
+
+/// A run's limits, each a decimal.
+@derive(std.Json)
+priv struct WireLimits {
+    @std.Json(omit_empty) timeout_ns: Option<str> = .None
+    @std.Json(omit_empty) max_steps: Option<str> = .None
+    @std.Json(omit_empty) max_output_bytes: Option<str> = .None
+    @std.Json(omit_empty) max_print_bytes: Option<str> = .None
+}
+
+/// The start of line, for a message.
+priv fn clip(line: str) -> str {
+    if line.len() <= 200 {
+        return line.clone()
+    }
+    let end = line.floor_char_boundary(200)
+    "${line[0..end].clone()}…"
+}
+
+/// A Starlark result's value with the Go type of each part, as the
+/// worker's typed gives it: what Go's Result.Value tells apart and JSON
+/// does not, such as 1 from 1.0.
+pub enum Value {
+    Null,
+    Bool { value: bool },
+    /// An int64 or a *big.Int, by its decimal digits.
+    Int { digits: str },
+    /// A float64.
+    Float { value: f64 },
+    Str { value: str },
+    List { items: Vec<Value> },
+    /// A map, its keys sorted, keys[i] naming values[i].
+    Map { keys: Vec<str>, values: Vec<Value> },
+}
+
+/// The Value the text typed holds, parsed.
+priv fn typed_text_of(raw: str) -> Value {
+    let parsed = try parse(raw)
+    match parsed {
+        .Ok(v) => typed_of(v),
+        .Err(_) => .Null,
+    }
+}
+
+/// The Value typed holds. It nests at most scripting.MaxDepth levels, so
+/// reading it recurses.
+priv fn typed_of(v: std.json.Value) -> Value {
+    match v {
+        .Null => .Null,
+        .Bool { value } => .Bool { value },
+        .Str { value } => .Str { value: value.clone() },
+        .List { items } => {
+            let out: Vec<Value> = []
+            for i in 0..items.len() {
+                out.push(typed_of(items[i]))
+            }
+            .List { items: out }
+        },
+        .Object { .. } => {
+            let i = member(v, "int")
+            if i is .Str { value } {
+                return .Int { digits: value.clone() }
+            }
+            let f = member(v, "float")
+            if f is .Str { value } {
+                let x: Option<f64> = try std.num.parse_f64(value)
+                return .Float { value: x ?? 0.0 }
+            }
+            let m = member(v, "map")
+            if m is .List { items } {
+                let keys: Vec<str> = []
+                let values: Vec<Value> = []
+                for k in 0..items.len() {
+                    let pair = items[k].clone()
+                    if pair is .List { items: kv } {
+                        if kv.len() == 2 {
+                            keys.push(text_of(kv[0]))
+                            values.push(typed_of(kv[1]))
+                        }
+                    }
+                }
+                return .Map { keys, values }
+            }
+            .Str { value: text_of(v) }
+        },
+        .Number { value } => .Int { digits: value.text.clone() },
+    }
+}

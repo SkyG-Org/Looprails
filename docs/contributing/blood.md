@@ -15,6 +15,7 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/internal/agent/acp/` | The ACP wire types and connection that Go's harness takes from acp-go-sdk, which has no Blood port |
 | `blood/internal/agent/acptest/fake/` | The binary of `acptest`'s fake agent, which its tests build |
 | `blood/internal/front/tui/` | The run's screen, rewritten on the vendored `tui`, as [The terminal UI on pkg/tui](blood-tui.md) says |
+| `blood/internal/scriptworker/` | The client of the Go program `looprail/cmd/looprail-scriptworker`, which runs jq and Starlark: [The script worker](blood-scriptworker.md). It has no Go package of its own |
 | `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
 | `blood/PARITY.md` | Each Go package's test count beside its Blood package's, which `looprail-dev blood parity` writes |
 
@@ -43,6 +44,9 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | `fuzzy` | `tui`: the matcher of its command filter | `pkg/fuzzy` of Blood v0.0.20, commit `aca318dd3399` |
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, `terminal` and `ui.tokens`, whose tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too. `terminal` leaves out its `AGENTS.md`, which is for Blood's own tree. `tui` keeps its `README.md` and `INTERFACE.md` as `.txt` files, since their long lines break the docs rules.
+| `jsonrpc` | `internal/agent/acp`, the ACP connection of `internal/agent/harness` and `acptest`, and `internal/scriptworker`'s protocol | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
+
+- A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.
 - Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree. A `Dep` on another vendored package gets a `.Path` source, as `tui`'s on `terminal` does.
 - `blood lint` lints every member, and reads `blood-lint.json` only at the workspace's root, so no rule can be allowed for one package. `blood/vendor/regex-lint.patch` holds the changes that clear `regex`'s findings, none of which changes what it does.

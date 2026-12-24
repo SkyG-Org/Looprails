@@ -1,0 +1,64 @@
+namespace looprail.scriptworker
+
+/// The variable that names the worker's program, as a test or a packager
+/// sets it.
+pub const ENV: str = "LOOPRAIL_SCRIPTWORKER"
+
+/// The worker's program's name.
+pub const PROGRAM: str = "looprail-scriptworker"
+
+/// Where the worker's program is, and which build it must be.
+pub struct Located {
+    /// The program and its arguments.
+    pub command: Vec<str>
+    /// The build the program's hello must name, or "" for any.
+    pub build: str = ""
+}
+
+/// The one seam that says where the worker's program is. A start asks it
+/// only when a call needs the program, so a command that runs no script
+/// never does. Blood stores no closure, so the provider is a value of this
+/// enum, which locate runs: a way to carry the program inside looprail is a
+/// variant more.
+pub enum Locator {
+    /// find, accepting any build.
+    FromEnv,
+    /// This program, as a test gives the one it built.
+    Fixed { located: Located },
+}
+
+/// What l gives. With refresh, the copy it gave before named another
+/// build than the one wanted: a provider that extracts the program
+/// replaces its copy, and one that cannot gives the same again.
+pub fn locate(l: Locator, _refresh: bool) -> Located needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    match l {
+        .FromEnv => Located { command: [find()] },
+        .Fixed { located } => located.clone(),
+    }
+}
+
+/// The worker's program: ENV when it is set, else PROGRAM beside the
+/// running looprail, else PROGRAM, which a start looks up in PATH.
+pub fn find() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let own: Option<str> = try std.os.self_path()
+    find_in(std.sys.Env.var(ENV), own)
+}
+
+/// find, for the value of ENV and the path of the running program.
+pub fn find_in(env: Option<str>, own: Option<str>) -> str needs { std.sys.Fs } {
+    if env is .Some(path) {
+        if !path.is_empty() {
+            return path.clone()
+        }
+    }
+    if own is .Some(p) {
+        let dir: Option<str> = try std.path.parent(p)
+        if dir is .Some(d) {
+            let beside = std.path.join(d, PROGRAM)
+            if std.sys.Fs.exists(beside) ?? false {
+                return beside
+            }
+        }
+    }
+    PROGRAM
+}
