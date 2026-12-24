@@ -445,12 +445,42 @@ func (r *renderer) schemaColumn(id string) string {
 
 func kindLink(k string) string { return fmt.Sprintf("[`%s`](#%s)", k, anchor.Slug(kindTitle(k))) }
 
+// needsList names the fields a kind needs, and the ones of which it needs
+// exactly one.
+func needsList(k string, fields []string) string {
+	either := spec.KindOneOf[k]
+	if len(either) == 0 {
+		return codeList(fields, "and")
+	}
+	quoted := make([]string, len(fields))
+	for i, f := range fields {
+		quoted[i] = "`" + f + "`"
+	}
+	sep := " and"
+	if len(quoted) > 1 {
+		sep = ", and"
+	}
+	return strings.Join(quoted, ", ") + sep + " one of " + codeList(either, "or")
+}
+
+// optionalFields are the fields a kind may set but does not need, leaving
+// out the ones of which it needs exactly one.
+func optionalFields(k string) []string {
+	var out []string
+	for _, f := range spec.KindOptional[k] {
+		if !slices.Contains(spec.KindOneOf[k], f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func (r *renderer) kinds() string {
 	var b strings.Builder
 	b.WriteString("| Kind | Fields it needs | Its optional fields | May declare outputs | Fails over to an agent | What it does |\n|---|---|---|---|---|---|\n")
 	for _, k := range spec.Kinds {
 		fields := spec.KindFields[k]
-		optional := codeList(spec.KindOptional[k], "and")
+		optional := codeList(optionalFields(k), "and")
 		if optional == "" {
 			optional = "none"
 		}
@@ -461,7 +491,7 @@ func (r *renderer) kinds() string {
 		if slices.Contains(fields, "agent") {
 			agent = "yes"
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", kindLink(k), codeList(fields, "and"), optional, outs, agent, cell(firstSentence(kindDescs[k])))
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", kindLink(k), needsList(k, fields), optional, outs, agent, cell(firstSentence(kindDescs[k])))
 	}
 	return b.String()
 }
@@ -470,7 +500,7 @@ func (r *renderer) kinds() string {
 func (r *renderer) kindHeader(k string) string {
 	var b strings.Builder
 	b.WriteString(kindDescs[k] + "\n\n")
-	optional := codeList(spec.KindOptional[k], "and")
+	optional := codeList(optionalFields(k), "and")
 	if optional == "" {
 		optional = "none of its own"
 	}
@@ -492,7 +522,7 @@ func (r *renderer) kindHeader(k string) string {
 	if slices.Contains(spec.KindFields[k], "agent") {
 		agent = "yes, with `failover = \"agent\"`"
 	}
-	fmt.Fprintf(&b, "- **Needs:** %s.\n", codeList(append([]string{"kind", "description"}, spec.KindFields[k]...), "and"))
+	fmt.Fprintf(&b, "- **Needs:** %s.\n", needsList(k, append([]string{"kind", "description"}, spec.KindFields[k]...)))
 	fmt.Fprintf(&b, "- **May set:** %s, and of the fields every kind shares, %s.\n", optional, codeList(common, "and"))
 	fmt.Fprintf(&b, "- **May not set:** %s, nor any field of another kind.\n", denied)
 	fmt.Fprintf(&b, "- **Declares outputs:** %s.\n", declares)

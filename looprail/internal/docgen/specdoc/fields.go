@@ -409,7 +409,13 @@ var fields = map[string]field{
 		Rules: []string{"A name is letters, digits and `_`, not starting with a digit.", "Names looprail uses itself fail at load: " + reservedEnvText() + ".", "A value holds no NUL character."},
 	},
 	"step.brief": {
-		Desc: "The path of the brief, relative to the looprail file. It is read at load, its references are checked, and its text, rendered as plain text, is the prompt. Its hash is part of the checkpoint: see [Briefs](#briefs).",
+		Desc: "The path of the brief, relative to the looprail file. It is read at load, its references are checked, and its text, rendered as plain text, is the prompt. Its hash is part of the checkpoint: see [Briefs](#briefs). A step sets `brief` or `brief_text`, not both.",
+	},
+	"step.brief_text": {
+		Desc:   "The brief's text, written in the looprail file itself: a template whose references are checked at load as a brief file's are, and whose text, rendered as plain text, is the prompt. It may not be blank. It reads no file: a change to it is a change to the looprail file. A step sets `brief` or `brief_text`, not both. See [Briefs](#briefs).",
+		Cell:   "The brief's text, written in the file. A step sets `brief` or `brief_text`, not both. See [Briefs](#briefs).",
+		Schema: map[string]any{"pattern": `\S`},
+		Rules:  []string{"Must not be blank."},
 	},
 	"step.accept": {
 		Desc: "The verdict that passes the gate. The agent's JSON holds `verdict`, and any other value rejects the gate.",

@@ -333,7 +333,9 @@
 {{- with .Brief }}
 <section class="sec brief">
 <h3>Brief</h3>
-<p class="path">{{ .Path }}</p>
+{{- with .Path }}
+<p class="path">{{ . }}</p>
+{{- end }}
 {{- if .Text }}
 <pre class="brieftext">{{ .Text }}</pre>
 {{- else }}

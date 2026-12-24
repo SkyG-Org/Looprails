@@ -889,6 +889,24 @@
             ]
           },
           "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "brief"
+                ]
+              },
+              {
+                "required": [
+                  "brief_text"
+                ]
+              }
+            ],
+            "not": {
+              "required": [
+                "brief",
+                "brief_text"
+              ]
+            },
             "properties": {
               "accept": {
                 "const": ""
@@ -947,8 +965,7 @@
               }
             },
             "required": [
-              "agent",
-              "brief"
+              "agent"
             ]
           }
         },
@@ -978,6 +995,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "decision-model": false,
@@ -1041,6 +1059,24 @@
             ]
           },
           "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "brief"
+                ]
+              },
+              {
+                "required": [
+                  "brief_text"
+                ]
+              }
+            ],
+            "not": {
+              "required": [
+                "brief",
+                "brief_text"
+              ]
+            },
             "properties": {
               "accept": {
                 "minLength": 1
@@ -1100,7 +1136,6 @@
             },
             "required": [
               "agent",
-              "brief",
               "accept"
             ]
           }
@@ -1130,6 +1165,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "decision-model": false,
@@ -1208,6 +1244,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "env": false,
@@ -1294,6 +1331,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "command": false,
               "decision-model": false,
               "env": false,
@@ -1380,6 +1418,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "decision-model": false,
@@ -1453,6 +1492,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "decision-model": false,
               "failover": {
@@ -1529,6 +1569,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "cwd": {
@@ -1622,6 +1663,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "decision-model": false,
@@ -1699,6 +1741,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "decision-model": false,
@@ -1770,6 +1813,7 @@
               "brief": {
                 "const": ""
               },
+              "brief_text": false,
               "choices": false,
               "command": false,
               "decision-model": false,
@@ -1869,7 +1913,12 @@
           "description": "What the step sends. A string is a template, rendered as plain text and sent as written. Any other value, most often a table, is sent as JSON, with `Content-Type: application/json` unless `headers` sets one. Either may reference `env`. See [api steps](#api-steps)."
         },
         "brief": {
-          "description": "The path of the brief, relative to the looprail file. It is read at load, its references are checked, and its text, rendered as plain text, is the prompt. Its hash is part of the checkpoint: see [Briefs](#briefs).",
+          "description": "The path of the brief, relative to the looprail file. It is read at load, its references are checked, and its text, rendered as plain text, is the prompt. Its hash is part of the checkpoint: see [Briefs](#briefs). A step sets `brief` or `brief_text`, not both.",
+          "type": "string"
+        },
+        "brief_text": {
+          "description": "The brief's text, written in the looprail file itself: a template whose references are checked at load as a brief file's are, and whose text, rendered as plain text, is the prompt. It may not be blank. It reads no file: a change to it is a change to the looprail file. A step sets `brief` or `brief_text`, not both. See [Briefs](#briefs).",
+          "pattern": "\\S",
           "type": "string"
         },
         "choices": {

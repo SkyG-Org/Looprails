@@ -169,6 +169,7 @@ var (
 	ruleOnFailAhead = rules.New(rules.Loops, "on-fail-ahead", "`on_fail` names a step downstream of a step that is not a gate, or of a gate with `for_each`.", "%q is downstream of this step; only a gate without for_each may send its rejection ahead")
 	ruleAheadLoops  = rules.New(rules.Loops, "ahead-max-loops", "A gate sends its rejection ahead without `max_loops`.", "must be set, because on_fail sends this gate's rejection ahead to %q")
 	ruleBrief       = rules.New(rules.Briefs, "brief-read", "A brief cannot be read.", "%v")
+	ruleBriefSource = rules.New(rules.Briefs, "brief-source", "An agent or agent-gate step sets neither or both of `brief` and `brief_text`, sets an empty `brief`, or sets a blank `brief_text`.", "%s")
 
 	ruleScriptSource   = rules.New(rules.Scripts, "script-source", "A script or script-gate step sets neither or both of `script` and `file`, sets a blank `script`, names a `file` that cannot be read, or its builtin runtime rejects its script.", "%s")
 	ruleScriptRuntime  = rules.New(rules.Scripts, "script-runtime", "A script or script-gate step's `runtime` names neither a `[runtimes.<name>]` of the file nor a builtin runtime looprail provides.", "%q is neither a [runtimes.<name>] of this file nor a builtin runtime; %s")

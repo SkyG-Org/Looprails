@@ -47,7 +47,15 @@ func (v *validator) refs(s *Step) {
 	s.AskT = v.template(sc, s.Field+".ask", s.Ask)
 	s.StateT = v.template(sc, s.Field+".state", s.State)
 	s.Commands = v.commands(sc, s.Field+".run", s.Run)
-	if s.Brief != "" {
+	switch {
+	case s.InlineBrief != nil:
+		// A step that sets brief too, or a blank brief_text, has failed
+		// already: see briefSource.
+		if isAgent(s) && !s.hasBrief && strings.TrimSpace(*s.InlineBrief) != "" {
+			s.BriefText = *s.InlineBrief
+			s.BriefT = v.template(sc, s.Field+".brief_text", s.BriefText)
+		}
+	case s.Brief != "":
 		if text, ok := v.readBrief(s.Field+".brief", s.Brief); ok {
 			s.BriefText = text
 			s.BriefT = v.template(sc, s.Field+".brief", text)

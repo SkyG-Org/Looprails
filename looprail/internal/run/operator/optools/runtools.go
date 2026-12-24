@@ -536,7 +536,7 @@ func (s *Server) brief(_ context.Context, in stepLinesIn) (any, error) {
 		return nil, err
 	}
 	if step.Brief == "" {
-		return nil, fmt.Errorf("step %q has no brief: only an agent step or gate has one, once it started", in.Step)
+		return nil, fmt.Errorf("step %q has no brief file: only an agent step or gate whose brief is a file has one, once it started; a brief_text is in the looprail file, and the prompt the step sent is its prompt.md", in.Step)
 	}
 	b, err := os.ReadFile(step.Brief)
 	if err != nil {

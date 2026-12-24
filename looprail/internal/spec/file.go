@@ -380,24 +380,27 @@ type Question struct {
 }
 
 type Step struct {
-	Kind          string               `toml:"kind"`
-	Description   string               `toml:"description"`
-	Needs         []string             `toml:"needs"`
-	When          string               `toml:"when"`
-	Cwd           string               `toml:"cwd"`
-	Failover      string               `toml:"failover"`
-	OnFail        string               `toml:"on_fail"`
-	MaxLoops      *Int                 `toml:"max_loops"`
-	MaxRetries    *Int                 `toml:"max_retries"`
-	ForEach       string               `toml:"for_each"`
-	Run           []string             `toml:"run"`
-	AcceptExit    []Int                `toml:"accept_exit"`
-	Timeout       string               `toml:"timeout"`
-	AutoRetries   *Int                 `toml:"retries"`
-	RetryDelay    string               `toml:"retry_delay"`
-	Agent         *Agent               `toml:"agent"`
-	Env           map[string]string    `toml:"env"`
-	Brief         string               `toml:"brief"`
+	Kind        string            `toml:"kind"`
+	Description string            `toml:"description"`
+	Needs       []string          `toml:"needs"`
+	When        string            `toml:"when"`
+	Cwd         string            `toml:"cwd"`
+	Failover    string            `toml:"failover"`
+	OnFail      string            `toml:"on_fail"`
+	MaxLoops    *Int              `toml:"max_loops"`
+	MaxRetries  *Int              `toml:"max_retries"`
+	ForEach     string            `toml:"for_each"`
+	Run         []string          `toml:"run"`
+	AcceptExit  []Int             `toml:"accept_exit"`
+	Timeout     string            `toml:"timeout"`
+	AutoRetries *Int              `toml:"retries"`
+	RetryDelay  string            `toml:"retry_delay"`
+	Agent       *Agent            `toml:"agent"`
+	Env         map[string]string `toml:"env"`
+	Brief       string            `toml:"brief"`
+	// InlineBrief is brief_text, the brief written in the file itself
+	// (LRP-0050), or nil when the step does not set it.
+	InlineBrief   *string              `toml:"brief_text"`
 	Accept        string               `toml:"accept"`
 	IdleLimit     string               `toml:"idle_limit"`
 	DecisionModel *StepDecisionModel   `toml:"decision-model"`
@@ -445,6 +448,9 @@ type Step struct {
 	ScriptPath      string   `toml:"-"`
 	ExternalRuntime *Runtime `toml:"-"`
 	hasInput        bool
+	// hasBrief says the step writes the key brief, even as "", so a step
+	// that sets brief_text too sets both.
+	hasBrief bool
 	// unreadScript is why the file a script step names could not be read,
 	// when the file loaded to continue a run, whose saved text stands for
 	// it; "" otherwise.
@@ -475,8 +481,9 @@ type Step struct {
 	AskT       tmpl.Template   `toml:"-"`
 	StateT     tmpl.Template   `toml:"-"`
 	BriefT     tmpl.Template   `toml:"-"`
-	// BriefText is the brief file's text as written, its references
-	// unresolved.
+	// BriefText is the brief's text as written, its references
+	// unresolved: the brief file's, or brief_text's. BriefT is that text
+	// parsed, whichever key it came from.
 	BriefText string                   `toml:"-"`
 	URLT      tmpl.Template            `toml:"-"`
 	HeadersT  map[string]tmpl.Template `toml:"-"`
@@ -885,11 +892,22 @@ func decodeError(err error, fromJSON bool) error {
 
 // decodeInputs decodes each step's input by its kind: a script or
 // script-gate step's as any value, and any other's as a human step's input,
-// so that one keeps the decoder's own errors and unknown keys.
+// so that one keeps the decoder's own errors and unknown keys. It also marks
+// the steps that write the key brief.
 func decodeInputs(md toml.MetaData, raw *rawFile) error {
+	briefs := map[string]bool{}
+	for _, k := range md.Keys() {
+		if len(k) == 3 && k[0] == "step" && k[2] == "brief" {
+			briefs[k[1]] = true
+		}
+	}
 	for _, name := range sortedKeys(raw.Step) {
 		for _, s := range raw.Step[name] {
-			if s == nil || reflect.ValueOf(s.RawInput).IsZero() {
+			if s == nil {
+				continue
+			}
+			s.hasBrief = briefs[name]
+			if reflect.ValueOf(s.RawInput).IsZero() {
 				continue
 			}
 			s.hasInput = true

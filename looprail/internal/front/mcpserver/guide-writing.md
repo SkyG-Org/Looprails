@@ -42,7 +42,7 @@ run = ["git tag v{{ inputs.version }}"]
 - `{{ }}` references pass inputs and outputs between steps. A shell step writes outputs to `$LOOPRAIL_OUTPUTS` and declares them under `[step.<name>.outputs]`.
 - A top-level `[state]` table keeps typed values across the whole run. Any step reads one as `{{ state.<name> }}`; a shell step changes it with `KEY=value` or `KEY+=value` lines in `$LOOPRAIL_STATE_UPDATES`, and an agent step with its `state_set` and `state_append` tools. A step of any kind, a gate or a looprail step too, puts its own outputs there when it ends with `state_update = { set = { <state> = "{{ outputs.<output> }}" } }`, or `append` to add to a list. The spec's `state` page has the detail.
 - `for_each` runs a step once per item of a list, and `on_fail` sends a failed step back to an earlier one.
-- An agent step names its harness and model in `agent` and reads its instructions from a `brief` file next to the looprail.
+- An agent step names its harness and model in `agent`, and gives its instructions in exactly one of `brief`, the path of a file next to the looprail, or `brief_text`, the text itself, which suits a prompt of a line or a paragraph. Both are templates, checked and rendered the same way.
 - `agent = { name = "<name>" }` names a named agent instead, an `[agents.<name>]` with a required `lifetime` (`step`, `item` or `run`) and `llm` list; the spec's `agents` page has its fields, and `rules/agents` its rules.
 - An `api` step sends one HTTP request, and an `mcp` step calls one tool on an MCP server. A token comes from looprail's environment as `{{ env.<NAME> }}`, which only their `url`, `headers`, `body`, `command` and `arguments` may hold, and its value is hidden from everything the run writes.
 

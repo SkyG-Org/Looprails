@@ -2,9 +2,9 @@
 lrp: 50
 title: Inline briefs
 author: Ariel Sosnovsky
-status: draft
+status: implemented
 type: change
-since:
+since: 1.3.0
 supersedes:
 migration:
 ---

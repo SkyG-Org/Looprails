@@ -666,7 +666,14 @@ class Step(_Model):
     brief: StrictStr | None = None
     """The path of the brief, relative to the looprail file. It is read at load, its references
     are checked, and its text, rendered as plain text, is the prompt. Its hash is part of the
-    checkpoint: see [Briefs](#briefs).
+    checkpoint: see [Briefs](#briefs). A step sets `brief` or `brief_text`, not both.
+    """
+
+    brief_text: StrictStr | None = None
+    """The brief's text, written in the looprail file itself: a template whose references are
+    checked at load as a brief file's are, and whose text, rendered as plain text, is the prompt. It
+    may not be blank. It reads no file: a change to it is a change to the looprail file. A step sets
+    `brief` or `brief_text`, not both. See [Briefs](#briefs).
     """
 
     choices: list[StrictStr] | None = None

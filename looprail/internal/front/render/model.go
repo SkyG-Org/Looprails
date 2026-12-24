@@ -442,7 +442,11 @@ func (b *builder) cards(f *spec.File, prefix, path string, crumbs []link, sc *sc
 			ID: b.id(prefix + slug(s.Name, "_")), Name: s.Name, Kind: s.Kind, Class: "k-" + s.Kind,
 			Description: s.Description, Crumbs: crumbs, step: s, ForEach: s.ForEach, file: f, where: path + s.Name,
 		}
-		if s.Brief != "" {
+		switch {
+		case s.InlineBrief != nil:
+			// brief_text is never blank, and has no path to show.
+			cards[i].Brief = &brief{Text: s.BriefText}
+		case s.Brief != "":
 			text := s.BriefText
 			if strings.TrimSpace(text) == "" {
 				text = ""
