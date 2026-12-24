@@ -1,0 +1,694 @@
+namespace looprail.spec
+
+// The tests of decoding and building a File, ported from Go's
+// plain_test.go, metadata_test.go, files_test.go, keywalk_test.go and the
+// decoding tests of looprail_test.go. A few assertions check what a later
+// batch fills, such as a schema or a limit: each runs once batch_ported names
+// its batch, which a batch adds itself to when it lands.
+
+/// Whether the batch of the spec's port has landed, so a test runs the
+/// assertions that need what it fills. A batch adds itself here.
+priv fn batch_ported(batch: str) -> bool {
+    ["B1", "B2a", "B2b"].to_vec().contains(batch)
+}
+
+/// changeTOML of Go's looprail_test.go, as it is written there.
+priv const CHANGE_TOML: str = r#"
+[metadata]
+spec_version = "1.0.0"
+name = "demo-change"
+description = "One change, from issue to merge."
+
+[inputs.static]
+issue = { description = "The issue.", schema = { type = "integer", minimum = 1 } }
+label = {
+  description = "The label.",
+  schema = { type = "string", enum = ["bug", "chore", "enhancement", "new-feature", "other"] }
+}
+slug = { description = "The slug.", schema = { type = "string", minLength = 1, maxLength = 40 } }
+
+[inputs.derived]
+branch = "{{ inputs.label }}/{{ inputs.issue }}/{{ inputs.slug }}"
+worktree = "../demo-{{ inputs.issue }}"
+dir = ".looprail/{{ inputs.issue }}"
+
+[limits.agent.claude-agent-acp]
+max_parallel = 1
+
+[limits.shell]
+max_parallel = 2
+
+[[decision-models.triage.llm]]
+provider = "typesafe"
+model = "jev-latest"
+
+[limits.decision-model.typesafe]
+max_parallel = 4
+
+[[step.ticket]]
+kind = "shell"
+description = "Runs ticket."
+run = [
+  "mkdir -p {{ inputs.dir }}",
+  "gh issue view {{ inputs.issue }} --comments --json number,title,body,comments > {{ inputs.dir }}/ticket.json",
+]
+
+[[step.worktree]]
+kind = "shell"
+description = "Runs worktree."
+needs = ["ticket"]
+run = [
+  "git fetch origin",
+  "git worktree add --no-track -b {{ inputs.branch }} {{ inputs.worktree }} origin/main",
+]
+
+[[step.code]]
+kind = "agent"
+description = "Runs code."
+needs = ["worktree"]
+cwd = "{{ inputs.worktree }}"
+agent = { name = "opus" }
+brief = "briefs/code.md"
+
+[step.code.outputs]
+message = { description = "The message.", schema = { type = "string", minLength = 1, maxLength = 72 } }
+
+[[step.commit]]
+kind = "shell"
+description = "Runs commit."
+needs = ["code"]
+cwd = "{{ inputs.worktree }}"
+run = [
+  "git add -A",
+  "git commit -m {{ steps.code.outputs.message }} -m 'Co-Authored-By: looprail'",
+]
+
+[[step.checks]]
+kind = "shell-gate"
+description = "Runs checks."
+needs = ["commit"]
+cwd = "{{ inputs.worktree }}"
+run = ["nix develop -c pre-commit run --hook-stage manual --from-ref origin/main --to-ref HEAD"]
+accept_exit = [0]
+on_fail = "code"
+
+[[step.review]]
+kind = "agent-gate"
+description = "Runs review."
+needs = ["checks"]
+cwd = "{{ inputs.worktree }}"
+agent = { name = "sonnet" }
+brief = "briefs/review.md"
+accept = "no blockers"
+
+[step.review.outputs]
+findings = { description = "The findings.", schema = { type = "array" } }
+
+[[step.file]]
+kind = "decision-model"
+description = "Runs file."
+decision-model = { name = "triage" }
+needs = ["review"]
+for_each = "{{ steps.review.outputs.findings }}"
+state = "{{ each.body }}"
+
+[step.file.questions.disposition]
+type = "choice"
+instructions = "What happens to this finding?"
+
+[step.file.questions.disposition.criteria]
+fix_now = "Wrong behaviour. Fix it in this change."
+backlog = "Real, but it can wait. File a GitHub issue."
+dismiss = "Not a problem, or already covered."
+
+[[step.backlog]]
+kind = "shell"
+description = "Runs backlog."
+needs = ["file"]
+for_each = "{{ steps.file.outputs }}"
+when = "{{ each.disposition == 'backlog' }}"
+run = ["gh issue create --title {{ each.title }} --body {{ each.body }} --label {{ each.labels }}"]
+
+[[step.fix]]
+kind = "agent"
+description = "Runs fix."
+needs = ["file"]
+for_each = "{{ steps.file.outputs }}"
+cwd = "{{ inputs.worktree }}"
+agent = { name = "opus" }
+brief = "briefs/fix.md"
+when = "{{ each.disposition == 'fix_now' }}"
+on_fail = "review"
+max_loops = 3
+
+[[step.unresolved]]
+kind = "human"
+description = "Runs unresolved."
+needs = ["fix"]
+when = "{{ steps.fix.loops == 3 && steps.review.accepted == false }}"
+ask = "Review still has blockers after three rounds. Continue, or stop?"
+
+[[step.pr]]
+kind = "shell"
+description = "Runs pr."
+needs = ["review"]
+run = [
+  "git -C {{ inputs.worktree }} push -u origin {{ inputs.branch }}:refs/heads/{{ inputs.branch }}",
+  "gh pr create --draft --base main --head {{ inputs.branch }} --title {{ steps.code.outputs.message }} --body-file pr.md",
+]
+
+[step.pr.outputs]
+url = { description = "The url.", schema = { type = "string" } }
+
+[[step.ci]]
+kind = "shell-gate"
+description = "Runs ci."
+needs = ["pr"]
+run = ["gh pr checks {{ steps.pr.outputs.url }} --watch"]
+accept_exit = [0]
+on_fail = "code"
+
+[[step.merge-approval]]
+kind = "human"
+description = "Runs merge approval."
+needs = ["ci"]
+ask = "CI is green and the review found no blockers. Merge {{ steps.pr.outputs.url }}?"
+
+[[step.merge]]
+kind = "shell"
+description = "Runs merge."
+needs = ["merge-approval"]
+run = ["gh pr merge {{ steps.pr.outputs.url }} --merge"]
+
+[[step.cleanup]]
+kind = "shell"
+description = "Runs cleanup."
+needs = ["merge"]
+run = [
+  "git worktree remove {{ inputs.worktree }}",
+  "git branch -d {{ inputs.branch }}",
+]
+
+[agents.opus]
+lifetime = "step"
+
+[[agents.opus.llm]]
+provider = "claude"
+model = "claude-opus-5-5"
+
+[agents.sonnet]
+lifetime = "step"
+
+[[agents.sonnet.llm]]
+provider = "claude"
+model = "claude-sonnet-5-5"
+"#
+
+/// keyWalkFile of Go's keywalk_test.go: fields at every depth, under maps, as
+/// agents and env, in a list of tables, and keys that are no field, which end
+/// a walk.
+priv const KEY_WALK_FILE: str = r#"
+spec = "1.2"
+name = "walk"
+unknown = 1
+
+[env]
+FOO = "bar"
+
+[agents.writer]
+harness = "claude"
+
+[[agents.writer.llm]]
+model = "a"
+
+[[step]]
+name = "one"
+kind = "shell"
+run = "true"
+nope.deeper = 2
+
+[step.env]
+X = "y"
+"#
+
+/// One shell step, Go's metaStep.
+priv const META_STEP: str = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
+
+/// The line of [metadata] that names the file x.
+priv const NAME_LINE: str = "name = \"x\""
+
+/// One shell step named s, Go's shellStep.
+priv const SHELL_STEP: str = "\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\nrun = [\"true\"]\n"
+
+/// The errors parsing text from a source with no path gives, none when it
+/// loads.
+priv fn parse_errors(text: str, json: bool) -> Vec<FieldError> needs { std.sys.Fs } {
+    let r = try parse(std.bytes.of_str(text), Source { dir: ".", json })
+    match r {
+        .Ok(_) => [],
+        .Err(e) => e.items.clone(),
+    }
+}
+
+/// The text of the errors parsing text gives, as Go's err.Error() writes it.
+priv fn error_text(text: str, json: bool) -> str needs { std.sys.Fs } {
+    Errors { items: parse_errors(text, json) }.text()
+}
+
+/// [metadata] with the lines given.
+priv fn meta(lines: [str]) -> str {
+    "[metadata]\n${std.text.join(lines.to_vec(), "\n")}\n"
+}
+
+/// The spec versions just above the one this looprail reads.
+priv fn next_minor() -> str {
+    let c = current()
+    "${c.major}.${c.minor + 1}.0"
+}
+
+priv fn next_patch() -> str {
+    let c = current()
+    "${c.major}.${c.minor}.${c.patch + 1}"
+}
+
+/// text as the JSON form of a looprail, as Go's toJSON writes it: each step
+/// the one table of its list when unwrap holds, else the list.
+priv fn to_json(text: str, unwrap: bool) -> str fails { looprail.spec.tomldoc.SyntaxError } {
+    let doc = looprail.spec.tomldoc.parse(std.bytes.of_str(text))?
+    let value = std.mem.replace(mut doc.value, toml.Value.Bool(false))
+    if !unwrap {
+        return toml.encode_json(value, false)
+    }
+    let entries: Vec<toml.Entry> = match move value {
+        .Table(es) => es,
+        _ => [],
+    }
+    let out: Vec<toml.Entry> = []
+    for e in move entries {
+        if e.key != "step" {
+            out.push(e)
+            continue
+        }
+        let toml.Entry { key, value: steps } = e
+        let one: Vec<toml.Entry> = []
+        for st in entries_of(steps) {
+            let items = items_of(st.value)
+            one.push(toml.Entry { key: st.key.clone(), value: items[0].clone() })
+        }
+        out.push(toml.Entry { key, value: toml.Value.Table(one) })
+    }
+    toml.encode_json(toml.Value.Table(out), false)
+}
+
+/// Whether two declarations say the same: their description, default and
+/// written schema. The schema itself is a later batch's.
+priv fn decls_alike(a: Declaration, b: Declaration) -> bool {
+    let da = if a.default is .Some(v) { show(v) } else { "" }
+    let db = if b.default is .Some(v) { show(v) } else { "" }
+    let wa = if a.written is .Some(v) { show(v) } else { "" }
+    let wb = if b.written is .Some(v) { show(v) } else { "" }
+    a.description == b.description && da == db && wa == wb
+}
+
+/// Whether two maps of declarations say the same.
+priv fn decl_maps_alike(a: Option<Map<str, Declaration>>, b: Option<Map<str, Declaration>>) -> bool {
+    let ma = a ?? Map.new<str, Declaration>()
+    let mb = b ?? Map.new<str, Declaration>()
+    if ma.len() != mb.len() {
+        return false
+    }
+    for k in ma.keys_view() {
+        let .Some(x) = ma.get_view(k) else { return false }
+        let .Some(y) = mb.get_view(k) else { return false }
+        if !decls_alike(x.to_owned(), y.to_owned()) {
+            return false
+        }
+    }
+    true
+}
+
+/// Go's TestDecoderErrorsNameNoGoTypes: the decoder's errors say what was
+/// found and what the field takes, and name no Go type.
+test "decoder errors name no Go types" {
+    provide { std.sys.Host } {
+        let shell = r#"[[step.a]]
+kind = "shell"
+description = "Runs a."
+run = ["true"]
+"#
+        let cases: Vec<(str, bool, str, str)> = [
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = 3\n$shell", false, "metadata.name: line 3: is a whole number, but must be a string", "B2b"),
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[inputs.static]\nn = { description = \"The n.\", schema = { type = \"integer\", minimum = \"low\" } }\n$shell", false, "inputs.static.n.schema.minimum: minimum must be a number", "B3"),
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[step]\na = 1\n", false, "step.a: line 5: is a whole number, but must be a list", "B2b"),
+            (r#"["x"]"#, true, "the file is not a JSON object: it is an array", "B2b"),
+            (r#"{"metadata":{"spec_version":"1.0.0","name":"x"},"inputs":[1],"step":{"a":{"kind":"shell","description":"Runs a.","run":["true"]}}}"#, true, "inputs: is an array, but must be an object", "B2b"),
+        ]
+        for c in cases {
+            if !batch_ported(c.3) {
+                continue
+            }
+            let got = error_text(c.0, c.1)
+            std.test.assert_eq(c.0, got, c.2)
+            std.test.assert_msg(!got.contains("Go ") && !got.contains("slice") && !got.contains("int64"), "$got names a Go type")
+        }
+    }
+}
+
+/// Go's TestMetadataLoads: a file's name, description and spec version, in
+/// TOML and in JSON.
+test "metadata loads" {
+    provide { std.sys.Host } {
+        let toml_text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"hello\"\ndescription = \"Says hello.\"\n${META_STEP}"
+        let json_text = r#"{"metadata": {"spec_version": "1.0.0", "name": "hello", "description": "Says hello."}, "step": {"a": {"kind": "shell", "description": "Runs a.", "run": ["true"]}}}"#
+        for c in [(toml_text, false), (json_text, true)] {
+            let f = parse(std.bytes.of_str(c.0), Source { dir: ".", json: c.1 })?
+            std.test.assert_msg(f.name == "hello" && f.description == "Says hello." && f.spec_version == "1.0.0", "json ${c.1}: ${f.name} ${f.description} ${f.spec_version}")
+        }
+    }
+}
+
+/// Go's TestMetadataRules: [metadata] breaks one rule at a time, and a file
+/// of a spec this looprail cannot read reports that alone, over a wrong
+/// value elsewhere.
+test "metadata rules" {
+    provide { std.sys.Host } {
+        let newer = next_minor()
+        let patch = next_patch()
+        let wrong_run = META_STEP.replace(r#"run = ["true"]"#, r#"run = "true""#)
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("missing spec_version", "${meta([NAME_LINE])}${META_STEP}", "metadata.spec_version", "spec-version-required", "is required; add spec_version = \"$VERSION\""),
+            ("blank spec_version", "${meta([NAME_LINE, r#"spec_version = """#])}${META_STEP}", "metadata.spec_version", "spec-version-required", "is required; add spec_version = \"$VERSION\""),
+            ("v prefix", "${meta([NAME_LINE, r#"spec_version = "v0.1""#])}${META_STEP}", "metadata.spec_version", "spec-version-format", "\"v0.1\" is not MAJOR.MINOR.PATCH, such as \"$VERSION\""),
+            ("two parts", "${meta([NAME_LINE, r#"spec_version = "1.0""#])}${META_STEP}", "metadata.spec_version", "spec-version-format", "\"1.0\" is not MAJOR.MINOR.PATCH, such as \"$VERSION\""),
+            ("pre-release", "${meta([NAME_LINE, r#"spec_version = "1.0.0-rc1""#])}${META_STEP}", "metadata.spec_version", "spec-version-format", "\"1.0.0-rc1\" is not MAJOR.MINOR.PATCH"),
+            ("newer minor", "${meta([NAME_LINE, "spec_version = \"$newer\""])}${META_STEP}", "metadata.spec_version", "spec-too-new", "this file needs spec $newer; this looprail supports up to $VERSION, so upgrade looprail"),
+            ("newer patch", "${meta([NAME_LINE, "spec_version = \"$patch\""])}${META_STEP}", "metadata.spec_version", "spec-too-new", "this file needs spec $patch; this looprail supports up to $VERSION, so upgrade looprail"),
+            ("newer major", "${meta([NAME_LINE, r#"spec_version = "2.0.0""#])}${META_STEP}", "metadata.spec_version", "spec-major", "this file is spec 2.0.0; this looprail reads 1.x, so upgrade looprail"),
+            ("older major", "${meta([NAME_LINE, r#"spec_version = "0.10.0""#])}${META_STEP}", "metadata.spec_version", "spec-major", "this file is spec 0.10.0; this looprail reads 1.x. See migration 1.0.0 (get_looprail_migration)"),
+            ("the first spec", "${meta([NAME_LINE, r#"spec_version = "0.1.0""#])}${META_STEP}", "metadata.spec_version", "spec-major", "this file is spec 0.1.0; this looprail reads 1.x. See migration 1.0.0 (get_looprail_migration)"),
+            ("too new hides the rest", meta([NAME_LINE, "spec_version = \"$newer\"", r#"owner = "me""#]), "metadata.spec_version", "spec-too-new", "this file needs spec $newer"),
+            ("missing name", "${meta([r#"spec_version = "1.0.0""#])}${META_STEP}", "metadata.name", "name-required", "is required"),
+            ("blank name", "${meta([r#"spec_version = "1.0.0""#, r#"name = " ""#])}${META_STEP}", "metadata.name", "name-required", "is required"),
+            ("unknown key", "${meta([r#"spec_version = "1.0.0""#, NAME_LINE, r#"owner = "me""#])}${META_STEP}", "metadata.owner", "metadata-unknown-key", "\"owner\" is not a metadata key; use spec_version, name or description"),
+            ("unknown table", "${meta([r#"spec_version = "1.0.0""#, NAME_LINE, "[metadata.owner]", r#"who = "me""#])}${META_STEP}", "metadata.owner", "metadata-unknown-key", "\"owner\" is not a metadata key"),
+            ("name at the top too", "name = \"x\"\n${meta([r#"spec_version = "1.0.0""#, NAME_LINE])}${META_STEP}", "name", "unknown-field", "unknown field"),
+            ("name at the top and no metadata", "name = \"x\"\ndescription = \"d\"\n${META_STEP}", "metadata", "metadata-required", "is required"),
+            ("no metadata and no name", "description = \"d\"\n${META_STEP}", "metadata", "metadata-required", "is required"),
+            ("no metadata at all", META_STEP, "metadata", "metadata-required", "is required"),
+            ("no metadata and a type error", "name = \"x\"\n$wrong_run", "metadata", "metadata-required", "is required"),
+            ("newer major and a type error", "${meta([NAME_LINE, r#"spec_version = "2.0.0""#, "owner = 1"])}$wrong_run", "metadata.spec_version", "spec-major", "this file is spec 2.0.0"),
+            ("older major and a type error", "${meta([NAME_LINE, r#"spec_version = "0.10.0""#, "owner = 1"])}$wrong_run", "metadata.spec_version", "spec-major", "this file is spec 0.10.0; this looprail reads 1.x. See migration 1.0.0"),
+            ("too new and a fraction", "${meta([NAME_LINE, "spec_version = \"$newer\""])}${META_STEP}max_loops = 2.5\n", "metadata.spec_version", "spec-too-new", "this file needs spec $newer"),
+            ("same major and a type error", "${meta([NAME_LINE, r#"spec_version = "1.0.0""#])}$wrong_run", "step.a.run", "toml-type", "is a string"),
+            ("wrong value in metadata", "${meta([NAME_LINE, "spec_version = 1"])}${META_STEP}", "metadata.spec_version", "toml-type", ""),
+            ("syntax error and no metadata", "name = \n${META_STEP}", "", "toml-syntax", ""),
+        ]
+        for c in cases {
+            let errs = parse_errors(c.1, false)
+            if errs.len() != 1 {
+                std.test.fail_msg("${c.0}: ${Errors { items: errs }.text()}")
+                continue
+            }
+            let e = errs[0]
+            std.test.assert_msg(e.field == c.2 && e.rule == c.3 && e.msg.contains(c.4), "${c.0}: ${e.field} ${e.rule} ${e.msg}")
+        }
+    }
+}
+
+/// Whether errs holds an error of the rule at the field, Go's hasError.
+priv fn has_error(errs: [FieldError], field: str, rule: str) -> bool {
+    for e in errs {
+        if e.field == field && e.rule == rule {
+            return true
+        }
+    }
+    false
+}
+
+/// Go's TestMetadataRulesJSON: the rules of [metadata] hold for a JSON file.
+test "metadata rules in JSON" {
+    provide { std.sys.Host } {
+        let step = r#""step": {"a": {"kind": "shell", "description": "Runs a.", "run": ["true"]}}"#
+        let newer = next_minor()
+        let cases: Vec<(str, str, str, str)> = [
+            ("missing spec_version", "{\"metadata\": {\"name\": \"x\"}, $step}", "metadata.spec_version", "spec-version-required"),
+            ("empty metadata", "{\"metadata\": {}, $step}", "metadata.spec_version", "spec-version-required"),
+            ("bad format", "{\"metadata\": {\"spec_version\": \"1.0\", \"name\": \"x\"}, $step}", "metadata.spec_version", "spec-version-format"),
+            ("too new", "{\"metadata\": {\"spec_version\": \"$newer\", \"name\": \"x\"}, $step}", "metadata.spec_version", "spec-too-new"),
+            ("newer major", "{\"metadata\": {\"spec_version\": \"2.0.0\", \"name\": \"x\"}, $step}", "metadata.spec_version", "spec-major"),
+            ("older major", "{\"metadata\": {\"spec_version\": \"0.10.0\", \"name\": \"x\"}, $step}", "metadata.spec_version", "spec-major"),
+            ("name at the top", "{\"name\": \"x\", $step}", "metadata", "metadata-required"),
+            ("no metadata", "{$step}", "metadata", "metadata-required"),
+            ("unknown key", "{\"metadata\": {\"spec_version\": \"1.0.0\", \"name\": \"x\", \"owner\": \"me\"}, $step}", "metadata.owner", "metadata-unknown-key"),
+            ("no metadata and a type error", r#"{"step": {"a": {"kind": "shell", "description": "Runs a.", "run": "true"}}}"#, "metadata", "metadata-required"),
+            ("newer major and a type error", r#"{"metadata": {"spec_version": "2.0.0", "name": "x"}, "step": {"a": {"kind": "shell", "description": "Runs a.", "run": "true"}}}"#, "metadata.spec_version", "spec-major"),
+            ("same major and a type error", r#"{"metadata": {"spec_version": "1.0.0", "name": "x"}, "step": {"a": {"kind": "shell", "description": "Runs a.", "run": "true"}}}"#, "step.a.run", "toml-type"),
+        ]
+        for c in cases {
+            let errs = parse_errors(c.1, true)
+            std.test.assert_msg(has_error(errs, c.2, c.3), "${c.0}: ${Errors { items: errs }.text()}, want ${c.2} from ${c.3}")
+        }
+    }
+}
+
+/// Go's TestConfigKeys: the keys of [config] and [metadata], in field order.
+test "config and metadata keys are those of their tables" {
+    assert config_keys() == ["enable_nix", "tmpdirs"]
+    assert metadata_keys() == ["spec_version", "name", "description"]
+}
+
+/// Go's TestJSONMatchesTOML: a looprail in JSON loads as it does in TOML,
+/// and a JSON file's type errors, unknown fields and nulls name their field.
+test "JSON matches TOML" {
+    provide { std.sys.Host } {
+        let from_toml = parse(std.bytes.of_str(CHANGE_TOML), Source { dir: "." })?
+        let data = to_json(CHANGE_TOML, true)?
+        let from_json = parse(std.bytes.of_str(data), Source { dir: ".", json: true })?
+        assert looks_like_json(std.bytes.of_str(data)) && !looks_like_json(std.bytes.of_str(CHANGE_TOML))
+        assert looks_like_json(std.bytes.of_str(" \u{A0}\u{3000}\n{")) && !looks_like_json(std.bytes.of_str(" ")) && !looks_like_json([0xC2u8, 0x20u8, 0x7Bu8])
+        assert !from_toml.steps.is_empty()
+        for s in from_toml.steps {
+            let .Some(i) = from_json.step_index(s.name) else { std.test.fail_msg("JSON has no step ${s.name}"); continue }
+            let j = from_json.steps[i]
+            std.test.assert_msg(s.run == j.run && s.needs == j.needs && s.kind == j.kind && decl_maps_alike(s.out, j.out), "step ${s.name} differs")
+        }
+        assert from_toml.limits == from_json.limits
+        assert from_toml.static.len() == from_json.static.len()
+        for i in 0..from_toml.static.len() {
+            assert from_toml.static[i].name == from_json.static[i].name
+            assert decls_alike(from_toml.static[i].decl, from_json.static[i].decl)
+        }
+        assert data.contains("\"max_loops\":3")
+        let bad = data.replace("\"max_loops\":3", "\"max_loops\":\"3\"")
+        assert error_text(bad, true).contains("step.fix.max_loops")
+        let bogus = r#"{"metadata":{"spec_version":"1.0.0","name":"x"},"step":{"a":{"kind":"shell","description":"Runs a.","run":["true"],"bogus":1}}}"#
+        assert error_text(bogus, true).contains("step.a.bogus: unknown field")
+        assert error_text(r#"{"metadata":{"spec_version":"1.0.0","name":null}}"#, true).contains("metadata.name: null")
+    }
+}
+
+/// Go's TestJSONStepAsTOMLDecodesIt: a JSON step may be a list holding one
+/// object, as a TOML file's tree has it, and nothing else but an object.
+test "a JSON step as TOML decodes it" {
+    provide { std.sys.Host } {
+        let data = to_json(CHANGE_TOML, false)?
+        let f = parse(std.bytes.of_str(data), Source { dir: ".", json: true })?
+        assert f.step_index("code").is_some()
+        for step in ["[]", r#"[{"kind":"shell","description":"Runs a.","run":["true"]},{"kind":"shell","description":"Runs a.","run":["true"]}]"#, r#""shell""#] {
+            let got = error_text("{\"metadata\":{\"spec_version\":\"1.0.0\",\"name\":\"x\"},\"step\":{\"a\":$step}}", true)
+            std.test.assert_msg(got.contains("step.a: must be an object, or a list holding one object"), "$step: $got")
+        }
+    }
+}
+
+/// Go's TestWholeFloats: a field that takes a whole number takes a float
+/// with no fraction, and fails on any other value with whole-number. A
+/// message shows the value as the vendored toml's JSON writer writes it, so
+/// 1e300 where Go writes 1e+300.
+test "whole floats" {
+    provide { std.sys.Host } {
+        let shell = r#""kind":"shell","description":"Runs a.","run":["true"]"#
+        let head = r#"{"metadata":{"spec_version":"1.0.0","name":"x"},"inputs":{"static":{"s":{"description":"A string.","schema":{"type":"string","minLength":1.0,"maxLength":3.0}}}},"step":{"a":{"#
+        let f = parse(std.bytes.of_str("$head$shell,\"on_fail\":\"a\",\"max_loops\":2.0}},\"limits\":{\"shell\":{\"max_parallel\":4.0}}}"), Source { json: true })?
+        let .Some(a) = f.step_index("a") else { std.test.fail_msg("no step a"); return }
+        assert f.steps[a].max_loops == .Some(2)
+        if batch_ported("B3") {
+            assert f.limits.get_view("shell") is .Some(n) && n.to_owned() == 4
+            let .Some(schema) = f.static[0].decl.schema else { std.test.fail_msg("no schema"); return }
+            assert (try schema.check(.Str(""))).is_err()
+            assert (try schema.check(.Str("abcd"))).is_err()
+            assert (try schema.check(.Str("abc"))).is_ok()
+        }
+        let g = parse(std.bytes.of_str("$head\"kind\":\"shell-gate\",\"description\":\"Runs a.\",\"run\":[\"true\"],\"accept_exit\":[0,1.0]}}}"), Source { json: true })?
+        assert g.steps[0].accept_exit == .Some([0, 1])
+        let cases: Vec<(str, str, str, str, str)> = [
+            ("max_loops", "$shell,\"on_fail\":\"a\",\"max_loops\":2.5", "", "step.a.max_loops: 2.5 is not a whole number", "B2b"),
+            ("max_loops string", "$shell,\"on_fail\":\"a\",\"max_loops\":\"2\"", "", "step.a.max_loops: \"2\" is not a whole number", "B2b"),
+            ("accept_exit", "\"kind\":\"shell-gate\",\"description\":\"Runs a.\",\"run\":[\"true\"],\"accept_exit\":[0,1.5]", "", "step.a.accept_exit: 1.5 is not a whole number", "B2b"),
+            ("max_parallel", shell.clone(), ",\"limits\":{\"shell\":{\"max_parallel\":2.5}}", "limits.shell.max_parallel: 2.5 is not a whole number", "B2b"),
+            ("output maxLength", "$shell,\"outputs\":{\"o\":{\"description\":\"O.\",\"schema\":{\"type\":\"string\",\"maxLength\":2.5}}}", "", "step.a.outputs.o.schema.maxLength: maxLength must be a whole number of 0 or more", "B3"),
+            ("huge", "$shell,\"on_fail\":\"a\",\"max_loops\":1e300", "", "step.a.max_loops: 1e300 is not a whole number", "B2b"),
+        ]
+        for c in cases {
+            if !batch_ported(c.4) {
+                continue
+            }
+            std.test.assert_eq(c.0, error_text("$head${c.1}}}${c.2}}", true), c.3)
+        }
+        for v in ["nan", "inf", "-inf"] {
+            let errs = parse_errors("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\non_fail = \"a\"\nmax_loops = $v\n", false)
+            let text = Errors { items: errs.clone() }.text()
+            std.test.assert_msg(text.contains("step.a.max_loops: ") && text.contains("is not a whole number"), "max_loops = $v: $text")
+            std.test.assert_msg(errs.len() == 1 && errs[0].rule == "whole-number", "max_loops = $v: $text")
+        }
+        let z = parse(std.bytes.of_str("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[[step.a]]\nkind = \"shell-gate\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\naccept_exit = [-0.0]\n"), Source {})?
+        assert z.steps[0].accept_exit == .Some([0])
+    }
+}
+
+/// Go's TestALoadDoesNotSeeAnEarlierLoadsChanges: each load builds a File of
+/// its own, which a change to an earlier load's does not reach.
+test "a load does not see an earlier load's changes" {
+    provide { std.sys.Host } {
+        let text = std.bytes.of_str("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n${SHELL_STEP}")
+        let first = parse(text, Source { path: "x.toml" })?
+        first.steps[0].description = "changed"
+        first.steps[0].run = .Some(["false"])
+        assert first.steps[0].description == "changed"
+        let second = parse(text, Source { path: "x.toml" })?
+        assert second.steps[0].description == "Runs s." && second.steps[0].run == .Some(["true"])
+    }
+}
+
+/// The first half of Go's TestFilesReadASharedLooprailOnce: a Files reads
+/// each file once, so a second load through it does not see the file change,
+/// while a new Files does. Blood's Files stores no reading function a test
+/// could count reads with. Loading the looprails a file runs through the same
+/// Files is batch B8's Files.load_runs, whose test holds the second half.
+test "files read a file once" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-files")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("shared.toml")?
+        std.sys.write_text(path, "[metadata]\nspec_version = \"1.0.0\"\nname = \"shared\"\n${SHELL_STEP}")?
+        let files = Files.new()
+        let a = files.load(path)?
+        std.sys.write_text(path, "[metadata]\nspec_version = \"1.0.0\"\nname = \"changed\"\n${SHELL_STEP}")?
+        let b = files.load(path)?
+        assert a.name == "shared" && b.name == "shared"
+        assert a.dir == tmp.path() && a.path == path
+        let fresh = Files.new()
+        let c = fresh.load(path)?
+        assert c.name == "changed"
+        let missing = try fresh.load(tmp.join("missing.toml")?)
+        match missing {
+            .Ok(_) => std.test.fail_msg("a missing file loaded"),
+            .Err(e) => std.test.assert_msg(e.items.len() == 1 && e.items[0].rule == "file-read" && e.items[0].msg.starts_with("open ") && std.text.lower(e.items[0].msg).ends_with("missing.toml: no such file or directory"), e.text()),
+        }
+    }
+}
+
+/// The folder of the render package's test looprails, from the folder the
+/// tests run in.
+priv fn render_looprails() -> str needs { std.sys.Fs } {
+    let base = if std.sys.Fs.exists("internal/spec/spec.blood") ?? false { "../looprail" } else { "../../../looprail" }
+    "$base/internal/front/render/testdata/looprails"
+}
+
+/// Go's TestKeyPlacesOfKeepsKeyPlaces: the walk of every key of a file finds
+/// fields, and gives the same answer each time and with the index a load
+/// builds once. Go keeps the answers in a memo, which Blood has no package
+/// variable for.
+test "key places are the same on every walk" {
+    provide { std.sys.Host } {
+        let sources: Vec<(str, str)> = [("keyWalkFile", KEY_WALK_FILE)]
+        let dir = render_looprails()
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".toml") {
+                let path = std.path.join(dir, entry.name)
+                sources.push((path.clone(), std.sys.Fs.read_text(path)?))
+            }
+        }
+        assert sources.len() > 10
+        let index = FieldIndex.new()
+        for src in sources {
+            let doc = looprail.spec.tomldoc.parse(std.bytes.of_str(src.1))?
+            let found = false
+            for k in doc.keys {
+                let want = key_places(k.path)
+                found = found || !want.is_empty()
+                for _ in 0..2 {
+                    std.test.assert_msg(key_places_in(index, k.path) == want, "${src.0}: ${std.text.join(k.path, ".")}")
+                }
+            }
+            std.test.assert_msg(found, "${src.0}: key_places found no field")
+        }
+        assert key_places(["step", "code", "agent", "model"]) == [
+            PlaceUse { field: "step", place: "step" },
+            PlaceUse { field: "step.code.agent", place: "step.agent" },
+        ]
+        assert key_places(["agents", "writer", "llm", "model"]) == [
+            PlaceUse { field: "agents", place: "agents" },
+            PlaceUse { field: "agents.writer.llm", place: "named-agent.llm" },
+            PlaceUse { field: "agents.writer.llm.model", place: "llm.model" },
+        ]
+        assert key_places(["step", "a b", "env", "X"]) == [
+            PlaceUse { field: "step", place: "step" },
+            PlaceUse { field: "step.\"a b\".env", place: "step.env" },
+        ]
+    }
+}
+
+/// A value that decodes itself, until or a server of [mcp-servers], takes
+/// any type and has no unknown keys, as Go's toml.Unmarshaler: its own check
+/// says what is wrong with it.
+test "a value that decodes itself has no unknown keys" {
+    provide { std.sys.Host } {
+        let head = "[metadata]\nspec_version = \"$VERSION\"\nname = \"x\"\n"
+        let mcp = "\n[[step.m]]\nkind = \"mcp\"\ndescription = \"Calls.\"\nserver = \"s\"\ntool = \"t\"\n"
+        let wait = "\n[[step.w]]\nkind = \"wait\"\ndescription = \"Waits.\"\n"
+        for text in [
+            "$head[mcp-servers.s]\nurl = \"https://example.com\"\nurll = \"x\"\n$mcp",
+            "$head[mcp-servers.s]\nurl = 1\n[mcp-servers.s.auth]\nkind = 2\n$mcp",
+            "$head[mcp-servers]\ns = 1\n$mcp",
+            "$head${wait}until = 1\n",
+            "$head$wait[step.w.until]\nfiel = \"x\"\napi = { bogus = { x = 1 } }\n",
+        ] {
+            for e in parse_errors(text, false) {
+                std.test.assert_msg(e.rule != "unknown-field" && e.rule != "toml-type", "$text: ${e.field}: ${e.rule}")
+            }
+        }
+        let errs = parse_errors("$head[mcp-servers.s]\nurl = \"https://example.com\"\n[mcp-servers.s.extra]\n$mcp[mcp-servers2]\nx = 1\n", false)
+        std.test.assert_msg(errs.len() == 1 && errs[0].field == "mcp-servers2" && errs[0].rule == "unknown-field", Errors { items: errs }.text())
+        let typed = parse_errors("mcp-servers = 1\n$head$mcp", false)
+        std.test.assert_msg(typed.len() == 1 && typed[0].field == "mcp-servers" && typed[0].rule == "toml-type", Errors { items: typed }.text())
+    }
+}
+
+/// The keys no field takes break the rule of the place they are in, each
+/// once, in document order, with the field as far as the rule names it: the
+/// answers Go's loader gives for these files.
+test "the keys no field takes break the rule of their place" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, Vec<str>)> = [
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"human\"\ndescription = \"D.\"\nask = \"?\"\ninput = { kind = \"form\", bogus = 1, attachments = [{ path = \"p\", lable = \"l\" }] }\n", ["human-input step.a.input.bogus: \"bogus\" is not a field of input; use kind, options, schema, default or attachments", "human-attachments step.a.input.attachments.lable: \"lable\" is not a field of an attachment; use path or label"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"human\"\ndescription = \"D.\"\nask = \"?\"\n[step.a.input]\nkind = \"form\"\n[[step.a.input.attachments]]\npath = \"p\"\nx = 1\n", ["human-attachments step.a.input.attachments.x: \"x\" is not a field of an attachment; use path or label"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\noverride = [{ match = { kind = \"x\" }, agent = { name = \"w\", bogus = 1 }, nope = 2 }]\n", ["override-step step.a.override.agent: an override can only replace an agent; it cannot add, remove or reorder a step", "override-step step.a.override.nope: an override can only replace an agent; it cannot add, remove or reorder a step"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\nstate_update = { set = { a = \"b\" }, sett = 1 }\n", ["state-update-key step.a.state_update.sett: \"sett\" is not a state_update key; use set or append"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\ndecision-model = { name = \"m\", model = \"x\" }\n", ["decision-model-only-name step.a.decision-model.model: model belongs on [[decision-models.<name>.llm]], not on a step's decision-model"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[runtimes.r]\ncommand = [\"x\"]\ncmd = 1\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n", ["runtimes-table runtimes.r.cmd: \"cmd\" is not a field of a runtime; use command"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[config]\nenable_nix = true\nfoo = 1\n[config.tmpdirs.t]\nmax_size = \"1G\"\nbar = 1\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n", ["config-unknown-key config.foo: \"foo\" is not a config key; use enable_nix or tmpdirs", "tmpdir-unknown-key config.tmpdirs.t.bar: \"bar\" is not a tmpdir key; use max_size, on_full or share"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[inputs.static.i]\ndescription = \"I.\"\nschema = { type = \"string\" }\ntype = \"string\"\nrequired = true\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n", ["decl-field-removed inputs.static.i.type: type is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says", "unknown-field inputs.static.i.required: unknown field"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[state.s]\ndescription = \"S.\"\nschema = { type = \"string\" }\ndefault = \"x\"\nitems = 1\nbogus = { a = 1 }\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n", ["decl-field-removed state.s.items: items is no longer a field; spec 1.0.0 moved it into schema (LRP-0031), as the migration guide to 1.0.0 says", "unknown-field state.s.bogus: unknown field"]),
+            ("[metadata]\nspec_version = \"1.2.8\"\nname = \"x\"\n[agents.w]\nlifetime = \"step\"\nharness = \"x\"\n[[agents.w.llm]]\nprovider = \"claude\"\nconfig = { a = { b = 1 } }\nharnes = 1\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n", ["unknown-field agents.w.harness: unknown field", "unknown-field agents.w.llm.harnes: unknown field"]),
+            ("[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[metadata.x]\ny = 1\n[[step.a]]\nkind = \"shell\"\ndescription = \"D.\"\nrun = [\"true\"]\n", ["metadata-unknown-key metadata.x: \"x\" is not a metadata key; use spec_version, name or description"]),
+        ]
+        for c in cases {
+            let got: Vec<str> = []
+            for e in parse_errors(c.0, false) {
+                got.push("${e.rule} ${e.field}: ${e.msg}")
+            }
+            std.test.assert_msg(got == c.1, "${c.0}: ${std.text.join(got, " | ")}")
+        }
+    }
+}

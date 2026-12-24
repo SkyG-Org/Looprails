@@ -1,6 +1,121 @@
 namespace looprail.spec
 
-// Batch B2b fills this file: Go's files.go, the files one command reads, read
-// once each. Files.load_runs, Go's Files.LoadRuns, goes in runs.blood with
-// File.load_runs_in, which batch B8 writes, so this file calls nothing of
-// B8's.
+// Go's files.go: the files one command reads, each read once. Files.load_runs,
+// Go's Files.LoadRuns, goes in runs.blood with File.load_runs_in, which batch
+// B8 writes, so this file calls nothing of B8's.
+//
+// Where Blood differs from Go:
+//
+// - Go's Files reads through a func field a test may swap. Blood stores no
+//   closure, so Files always reads with std.sys.Fs, and a test shows a file is
+//   read once by changing it on disk between two loads.
+// - Go keys a file by its absolute path, from filepath.Abs. Blood 0.0.20
+//   gives no working folder through std.sys.Fs, and has no chdir either, so
+//   Files keys a relative path by its clean form, std.path.normalize, which
+//   names the same file for the life of the process. A file named once
+//   relative and once absolute is read twice, where Go reads it once. Both
+//   clean by the path's text alone, so a .. after a symbolic link names the
+//   same key in both, though not the same file.
+// - A read that fails says why as std.sys's message does, where Go's
+//   *PathError writes the C library's in lower case.
+// - Go also keeps each decoded file in a package-level memo, by the hash of
+//   its text, so a file loaded again unchanged decodes once. Blood has no
+//   package variable: each load decodes its text, which gives the same File.
+// - A Files is owned and changed through mut, so it needs no mutex.
+
+/// The looprail files one command reads, by path, so a file that several
+/// looprails run is read once. A command makes one for the files it loads
+/// together, and drops it once they are loaded: a file changed after it was
+/// read is not read again through it.
+pub struct Files {
+    data: Map<str, Vec<u8>>
+    /// The tables the files load with, this looprail's own unless a test
+    /// swaps them, as Go's tests swap SinceTable and current.
+    pub options: Options
+}
+
+/// An empty Files, which loads with this looprail's own tables.
+pub fn Files.new() -> Files {
+    Files.with_options(Options.standard())
+}
+
+/// An empty Files that loads with the tables options holds.
+pub fn Files.with_options(options: Options) -> Files {
+    Files { data: Map.new<str, Vec<u8>>(), options: options.clone() }
+}
+
+/// Loads the file at path, as load does, reading it through fs.
+pub fn Files.load(mut fs: Files, path: str) -> File needs { std.sys.Fs } fails { Errors } {
+    fs.load_with(path, InheritedNames {})?
+}
+
+/// The bytes of the file at path, read once: a later call gives the bytes
+/// the first read.
+pub fn Files.read_file(mut fs: Files, path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let key = std.path.normalize(path)
+    if fs.data.get_view(key) is .Some(data) {
+        return data.to_owned()
+    }
+    let data = std.sys.Fs.read(path)?
+    fs.data.insert(key, data.clone())
+    data
+}
+
+/// Loads the file at path for a looprail that passes it inherited, Go's
+/// Files.loadWith. A file whose name ends in .json, in any case, is JSON, and
+/// any other TOML; its briefs are found from its folder.
+pub fn Files.load_with(mut fs: Files, path: str, inherited: InheritedNames) -> File needs { std.sys.Fs } fails { Errors } {
+    let read = try fs.read_file(path)
+    let data = match read {
+        .Ok(d) => d,
+        .Err(e) => {
+            let args: Vec<looprail.spec.rules.Arg> = [.Error(io_text("open", path, e))]
+            fail Errors { items: [at("", RULE_FILE_READ, args)] }
+        }
+    }
+    let json = is_json_ext(go_ext(path))
+    let source = Source { path: path.clone(), dir: go_dir(path), json }
+    let options = fs.options.clone()
+    parse_in(data, source, inherited, options)?
+}
+
+/// The text of a failed file operation: the operation, the path and why,
+/// as std.sys says it.
+pub fn io_text(op: str, path: str, e: std.sys.IoError) -> str {
+    "$op $path: ${e.kind.message()}"
+}
+
+/// Whether ext is .json in any case, as Go's strings.EqualFold folds it: the
+/// long s, U+017F, folds to s too.
+priv fn is_json_ext(ext: str) -> bool {
+    std.text.lower(ext).replace("\u{17F}", "s") == ".json"
+}
+
+/// The extension of the last element of path, from its last dot, or "",
+/// Go's filepath.Ext.
+pub fn go_ext(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        let b = path.byte(i - 1)
+        if b == '/' {
+            return ""
+        }
+        if b == '.' {
+            let tail: view str = path[i - 1..]
+            return tail.to_owned()
+        }
+        i -= 1
+    }
+    ""
+}
+
+/// All of path but its last element, cleaned by std.path.normalize, Go's
+/// filepath.Dir: "." for a path with no folder.
+pub fn go_dir(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' {
+        i -= 1
+    }
+    let head: view str = path[..i]
+    std.path.normalize(head.to_owned())
+}

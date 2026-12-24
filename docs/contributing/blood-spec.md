@@ -54,6 +54,36 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 - `check_inputs` and `check_outputs` take `spec/schema`'s `Value`. Go's `Normalize` is `spec/schema`'s `numbers`, which keeps `3.0` a float.
 - A derived `==` on a recursive enum recurses, and overflows the stack on a value nested about 5,000 deep.
 
+### Decoding a looprail
+
+`decode.blood` walks a file's tree against the field table, where Go's BurntSushi decodes into structs. All but the memo and the keys of `Files` change what an author sees, so the LRP that specifies the format must record them before the cutover:
+
+- A table field given another value, such as `env = 1`, `step = ["a"]` or a human step's `input.schema = [1]`, breaks `toml-type`. BurntSushi leaves such a map empty and says nothing, and Go names the keys of an inline table in it unknown fields. A form's `schema` left empty so makes Go's loader panic.
+- A key in an inline array of tables under a value that decodes itself, such as `until = { file = [{ x = 1 }] }`, is that value's own. Go calls it an unknown field too: BurntSushi marks only tables and `[[…]]` arrays decoded. No field there takes a list of tables, so that value's own check still fails the file, and under `body`, which holds any value, Go's error is wrong.
+- Of several values of the wrong type, the first in document order fails the file. Go names one at random, in its map order. A `toml-type` message gives the key's line even where Go's gives none, as for `[step.a]`.
+- `File.fields` of a JSON file comes in the order the file writes it. Go's comes in the order of the TOML its `fromJSON` writes, each object's keys sorted, plain values first.
+- A JSON key written twice in one object breaks `json-object`, where Go keeps the last value. `json-encode` is never raised, as no TOML text is written from JSON.
+- Go keeps each decoded text in a memo, and `Files` keys a file by its absolute path. Blood has no package variable and no working folder through `std.sys.Fs`: each load decodes again, and `Files` keys a path by `std.path.normalize`. A file named once relative and once absolute is read twice.
+- `file-read` says why as `std.sys` does, such as `No such file or directory`, where Go's `*PathError` writes the C library's text in lower case.
+
+## The differential test
+
+`ground_tests.blood` runs Go's specdump, as "The spec's ground truth" in [Porting a Go package to Blood](blood-porting.md) says, and loads every case with this package. Three lists hold what is not ported yet, each entry on a line of its own in its batch's block:
+
+- `unported_rules`: a case whose Go errors break one of them must give Go's errors of the other rules first, in Go's order. When either side breaks a rule of `decode_rules`, which stops loading before validate, it must give exactly those errors. Any other case must give Go's answer whole.
+- `unported_model`: the paths of Go's model left out of the comparison. `file_json` must write nothing at them, so a path cannot hide a ported part.
+- `expected_differences`: each case that differs by the owner's decisions, with why. One that stops differing fails the test.
+
+A batch deletes its own lines as it ports, and keeps its block's head and comment even when empty, so parallel batches never change neighbouring lines. It sets its own line of `compared_at_least` to the cases it compares whole: the test fails below the greatest, and below `CASES_AT_LEAST` cases in all.
+
+To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `inputs/lrp.jsonl` in a folder outside the checkout. Then run `go test -count=1 -run '^TestSpecDump$' ./internal/spec/` in `looprail/`, with `LOOPRAIL_SPEC_DUMP` set to that folder, and hand the folder to `compare_dump`.
+
+## Notes from the port
+
+- A failed `assert` ends the test. A test over many cases collects what differs and asserts once, with the list as its message, as the differential test does.
+- `unsupported closure: a closure is second-class` at a call of a function means a local of the same name, such as `let load = …`, hides the function: rename the local.
+- `unbound_name: std.buf` means `buf<T>`, the type of `std.json.Value`'s keys and items, is a prelude name: write `buf<str>`.
+
 ## The rules whose text is ours
 
 The texts of the 219 rules of `rules.go` are looprail's own and stay byte for byte. The messages these rules carry come from a library or the system in Go, so the differential test compares their cases on rule id, field, line and order, never on the message.

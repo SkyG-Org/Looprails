@@ -1,0 +1,1352 @@
+namespace looprail.spec
+
+// The differential test of the loader: Go's specdump writes, for each case
+// of every corpus, the errors loading it gives in Go, in order, or the model
+// it loads to. This test loads each case with this package, writes its
+// answer in the same form and compares the two, as "The spec's ground
+// truth" in docs/contributing/blood-porting.md says.
+//
+// The package is ported in batches, so the test leaves out what no batch has
+// ported yet, in lists each later batch shrinks, as "The differential test"
+// in docs/contributing/blood-spec.md says:
+//
+// - unported_rules: the rules of each batch not yet ported. A case whose Go
+//   errors break one of them must give Go's errors of the other rules first,
+//   in Go's order, and is counted apart.
+// - unported_model: the parts of Go's model a later batch fills, as dotted
+//   paths, * standing for any key or index. Go's model is compared without
+//   them, and the Blood writer below must write none of them.
+// - compared_at_least: the fewest cases compared whole, by batch.
+//
+// A case that differs for a reason the owner's decisions give is listed in
+// expected_differences, with the reason. The test fails on any other
+// difference, and on a listed case that no longer differs.
+
+/// The rules no batch has ported yet, by the batch that ports them: a case
+/// whose Go errors break any of them is compared on its other errors alone.
+/// A rule several batches raise is listed under each. Each entry is a line
+/// of its own, in its batch's block: a batch deletes its own lines as it
+/// ports their rules, and keeps its block's head and comment even when the
+/// block is empty, so that parallel batches never change neighbouring lines.
+priv fn unported_rules() -> Vec<(str, Vec<str>)> {
+    [
+        // B3, steps, the graph and [config].
+        ("B3", [
+            "accept-exit-empty",
+            "ahead-max-loops",
+            "brief-read",
+            "choice-criteria",
+            "choices",
+            "criteria-not-choice",
+            "derived-ref",
+            "derived-shares-name",
+            "description-required",
+            "failover",
+            "failover-agent",
+            "idle-limit",
+            "kind",
+            "kind-has-no",
+            "kind-needs",
+            "kind-output-declared",
+            "levels-not-score",
+            "max-loops-alone",
+            "max-loops-low",
+            "max-retries-low",
+            "needs-cycle",
+            "needs-self",
+            "needs-twice",
+            "no-such-step",
+            "on-fail-ahead",
+            "on-fail-unrelated",
+            "output-default",
+            "outputs-ref-place",
+            "override-agent-required",
+            "override-match-required",
+            "override-match-value",
+            "probabilities-yes-no",
+            "question-output-name",
+            "question-type",
+            "questions-empty",
+            "run-empty",
+            "score-levels",
+            "step-name",
+            "step-provider",
+            "verdict-declared",
+            "env-name",
+            "env-nul",
+            "env-reserved",
+            "retries-range",
+            "retry-delay",
+            "retry-delay-alone",
+            "timeout",
+            "wait-timeout",
+            "tmpdir-max-size",
+            "tmpdir-name",
+            "tmpdir-on-full",
+            "tmpdir-on-full-size",
+            "tmpdir-reserved",
+            "operator-agent-required",
+            "operator-budget-low",
+            "operator-status-every",
+            "operator-stuck-after",
+            "limit-low",
+            "limit-required",
+            "provider",
+            "default",
+            "schema-required",
+            "schema-table",
+            "schema-draft",
+            "schema-unknown-keyword",
+            "schema-banned-keyword",
+            "schema-type",
+            "schema-null",
+            "schema-keyword-value",
+            "schema-keyword-type",
+            "schema-pattern",
+            "bound-order",
+            "enum-values",
+            "template-unclosed",
+            "template-expression",
+            "when-form",
+            "expr-unexpected",
+            "expr-ends-early",
+            "expr-paren",
+            "expr-string",
+            "expr-number",
+            "expr-name",
+            "shell-nested",
+            "shell-continued",
+            "shell-comment",
+            "shell-in-quotes",
+            "shell-heredoc",
+            "shell-backslash",
+            "shell-dollar",
+        ]),
+        // B4, references and the state.
+        ("B4", [
+            "each-field-parts",
+            "each-outside",
+            "for-each-not-list",
+            "for-each-outputs",
+            "for-each-single",
+            "input-ref-form",
+            "looprail-output-from",
+            "namespace",
+            "no-such-input",
+            "no-such-item-field",
+            "no-such-output",
+            "no-such-step",
+            "output-ref-form",
+            "outputs-ref-place",
+            "step-field",
+            "step-field-parts",
+            "step-ref-form",
+            "unreachable",
+            "when-compare-types",
+            "when-enum-value",
+            "when-not-bool",
+            "when-operand",
+            "api-method",
+            "env-ref-form",
+            "env-ref-place",
+            "mcp-command",
+            "mcp-env",
+            "mcp-headers",
+            "mcp-server",
+            "kind-has-no",
+            "no-such-state",
+            "state-default-required",
+            "state-name-taken",
+            "state-ref-form",
+            "state-update-append",
+            "state-update-append-items",
+            "state-update-empty",
+            "state-update-enum",
+            "state-update-for-each",
+            "state-update-item-field",
+            "state-update-state",
+            "state-update-type",
+            "state-update-value",
+            "default",
+            "schema-required",
+            "schema-table",
+            "schema-draft",
+            "schema-unknown-keyword",
+            "schema-banned-keyword",
+            "schema-type",
+            "schema-null",
+            "schema-keyword-value",
+            "schema-keyword-type",
+            "schema-pattern",
+            "bound-order",
+            "enum-values",
+            "template-unclosed",
+            "template-expression",
+            "when-form",
+            "expr-unexpected",
+            "expr-ends-early",
+            "expr-paren",
+            "expr-string",
+            "expr-number",
+            "expr-name",
+            "shell-nested",
+            "shell-continued",
+            "shell-comment",
+            "shell-in-quotes",
+            "shell-heredoc",
+            "shell-backslash",
+            "shell-dollar",
+        ]),
+        // B5, agents, decision models and MCP servers.
+        ("B5", [
+            "agent-field-removed",
+            "agent-lifetime-on-step",
+            "agent-name-missing",
+            "agent-name-required",
+            "agents-lifetime-required",
+            "agents-llm-empty",
+            "agents-name",
+            "agents-redefine",
+            "agents-unused",
+            "command-empty-arg",
+            "command-required",
+            "harnesses-command",
+            "harnesses-name",
+            "lifetime-cwd-env",
+            "llm-claude-family",
+            "llm-config-value",
+            "llm-field-removed",
+            "llm-harness",
+            "llm-provider",
+            "llm-provider-removed",
+            "decision-endpoint",
+            "decision-model-name-missing",
+            "decision-model-name-required",
+            "decision-models-agent-name",
+            "decision-models-llm-empty",
+            "decision-models-llm-model",
+            "decision-models-llm-provider",
+            "decision-models-name",
+            "decision-models-redefine",
+            "decision-models-unused",
+            "decision-providers-auth-env",
+            "decision-providers-endpoint-required",
+            "decision-providers-format",
+            "decision-providers-name",
+            "decision-providers-unused",
+            "questions-provider-cap",
+            "mcp-servers-auth",
+            "mcp-servers-auth-header",
+            "mcp-servers-name",
+            "mcp-servers-refs",
+            "mcp-servers-table",
+            "mcp-servers-unused",
+            "mcp-step-server",
+        ]),
+        // B6, human and wait steps.
+        ("B6", [
+            "human-attachments",
+            "human-default",
+            "human-form",
+            "human-input",
+            "human-option",
+            "human-options-kind",
+            "human-options-ref",
+            "human-options-shape",
+            "wait-delete-file",
+            "wait-outputs",
+            "wait-until",
+            "wait-until-command",
+            "wait-until-file",
+            "wait-until-signal",
+            "api-method",
+            "wait-api-poll",
+            "wait-api-request",
+            "wait-api-status",
+            "wait-api-test",
+            "wait-api-test-json",
+            "wait-api-test-status",
+            "wait-api-unanswered",
+            "wait-until-api",
+        ]),
+        // B7, scripts.
+        ("B7", [
+            "looprail-invalid",
+            "runtimes-name",
+            "runtimes-table",
+            "runtimes-unused",
+            "script-input",
+            "script-runtime",
+            "script-source",
+        ]),
+        // B8, runs and the API after loading.
+        ("B8", [
+            "looprail-invalid",
+            "looprail-nested",
+            "looprail-override-no-agent",
+            "looprail-path",
+            "looprail-self",
+            "env-name",
+            "env-nul",
+            "env-reserved",
+            "idle-limit",
+            "spec-since",
+        ]),
+    ]
+}
+
+/// The parts of Go's model a later batch fills, by the batch that fills
+/// them, as dotted paths in the dump's names, * for any key or index. The
+/// comparison leaves them out of Go's model, and file_json writes none of
+/// them. A batch deletes its own lines, one path each, as it writes them in
+/// file_json, and keeps its block, as in unported_rules. The comparison
+/// fails when file_json writes a part a path names, so a path cannot hide a
+/// part that is ported.
+priv fn unported_model() -> Vec<(str, Vec<str>)> {
+    [
+        // B3, steps, the graph and [config].
+        ("B3", [
+            "briefs",
+            "limits",
+            "derived.*.t",
+            "static.*.schema",
+            "steps.*.outputs.*.schema",
+            "steps.*.ahead",
+            "steps.*.out",
+            "steps.*.brief_t",
+            "steps.*.brief_text",
+            "steps.*.commands",
+            "steps.*.cwd_t",
+            "steps.*.when_expr",
+            "steps.*.env_refs",
+            "operator.brief_text",
+        ]),
+        // B4, references and the state.
+        ("B4", [
+            "state.*.schema",
+            "outputs.*.ref",
+            "outputs.*.declaration",
+            "steps.*.refs",
+            "steps.*.updates",
+            "steps.*.for_each_ref",
+            "steps.*.ask_t",
+            "steps.*.state_t",
+            "steps.*.urlt",
+            "steps.*.headers_t",
+            "steps.*.command_t",
+        ]),
+        // B5, agents, decision models and MCP servers.
+        ("B5", [
+            "mcp_servers",
+            "decision_models.*.llm.*.custom",
+            "steps.*.decision_model.model",
+            "steps.*.mcp_server",
+        ]),
+        // B6, human and wait steps.
+        ("B6", [
+            "steps.*.until",
+            "steps.*.input.written",
+            "steps.*.input.options_ref",
+            "steps.*.input.schema_json",
+            "steps.*.input.paths_t",
+        ]),
+        // B7, scripts.
+        ("B7", [
+            "scripts",
+            "runtimes.*.command",
+            "steps.*.external_runtime",
+            "steps.*.script_text",
+            "steps.*.script_path",
+        ]),
+        // B8, runs and the API after loading.
+        ("B8", [
+            "files",
+            "deprecations",
+            "steps.*.child",
+        ]),
+    ]
+}
+
+/// The fewest cases the comparison must compare, by the batch that set it
+/// when it landed: the test fails when it compares fewer than the greatest,
+/// so a batch that skips more than it should is seen. A batch sets its own
+/// line to the count it compares, and no other.
+priv fn compared_at_least() -> Vec<(str, u64)> {
+    [
+        // B2b, decoding.
+        ("B2b", 307),
+        // B3, steps, the graph and [config].
+        ("B3", 0),
+        // B4, references and the state.
+        ("B4", 0),
+        // B5, agents, decision models and MCP servers.
+        ("B5", 0),
+        // B6, human and wait steps.
+        ("B6", 0),
+        // B7, scripts.
+        ("B7", 0),
+        // B8, runs and the API after loading.
+        ("B8", 0),
+    ]
+}
+
+/// The fewest cases Go's dump holds. A dump with fewer has lost a corpus.
+priv const CASES_AT_LEAST: u64 = 755
+
+/// The cases that differ from Go for a reason the owner's decisions give,
+/// each with that reason, one line each. A batch adds its own lines at the
+/// end of its block.
+priv fn expected_differences() -> Vec<(str, str)> {
+    [
+        // B2b, decoding.
+        ("specdoc/whole-number-range", "the value in the message is written by the vendored toml's JSON writer, 1e300, where Go's json.Marshal writes 1e+300, as blood-spec.md says"),
+        ("spec/probe/key-in-other-case.toml", "a key matches a field exactly, where Go's BurntSushi matches Kind to kind, as blood-toml.md says"),
+        ("spec/probe/key-twice-in-other-cases.toml", "a key matches a field exactly, where Go's BurntSushi matches Description to description, as blood-toml.md says"),
+        // B3, steps, the graph and [config].
+        // B4, references and the state.
+        // B5, agents, decision models and MCP servers.
+        // B6, human and wait steps.
+        // B7, scripts.
+        // B8, runs and the API after loading.
+    ]
+}
+
+/// The rules whose message comes from a library or the system in Go, so the
+/// comparison holds their field and order, never their text: the table "The
+/// rules whose text is ours" of docs/contributing/blood-spec.md.
+priv fn library_rules() -> Vec<str> {
+    ["toml-syntax", "toml-type", "json-object", "json-shape", "json-encode", "file-read", "brief-read", "looprail-path"]
+}
+
+/// The rules only loading raises before validate, which batch B2b ports:
+/// a file that breaks one stops before validate in Go and in Blood alike.
+priv fn decode_rules() -> Vec<str> {
+    [
+        "file-read", "toml-syntax", "toml-type", "whole-number", "whole-number-range",
+        "json-object", "json-shape", "json-null", "json-number", "json-step", "json-step-entry",
+        "json-encode", "metadata-required", "spec-version-required", "spec-version-format",
+        "spec-major", "spec-too-new", "unknown-field", "decl-field-removed", "override-step",
+        "state-update-key", "decision-model-only-name", "metadata-unknown-key", "tmpdir-key",
+        "config-key", "step-twice",
+    ]
+}
+
+/// The rules B2b's check of unknown keys raises before validate and a later
+/// batch's checks in validate raise too: kept in a comparison once a rule of
+/// decode_rules shows the file stopped before validate.
+priv fn shared_decode_rules() -> Vec<str> {
+    ["human-attachments", "human-input", "runtimes-table"]
+}
+
+/// Whether an answer holds an error of one of rules.
+priv fn breaks_any(answer: std.json.Value, rules: Vec<str>) -> bool {
+    let .Some(errs) = answer.get_view("errors") else { return false }
+    for i in 0..errs.len() {
+        if errs.at_view(i) is .Some(e) {
+            if rules.contains(member_text(e, "rule")) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Every rule of unported_rules, once.
+priv fn unported_rule_set() -> Set<str> {
+    let out: Set<str> = Set.new()
+    for g in unported_rules() {
+        for r in g.1 {
+            let _ = out.insert(r.clone())
+        }
+    }
+    out
+}
+
+/// Every path of unported_model, split at its dots.
+priv fn unported_paths() -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for g in unported_model() {
+        for p in g.1 {
+            out.push(p.split("."))
+        }
+    }
+    out
+}
+
+/// What the dump writes in place of the case's folder and of the repo's
+/// root.
+priv struct Marks {
+    case_dir: str = ""
+    repo: bool = false
+}
+
+/// s with the case's folder and the repo's root marked, as Go's dump marks
+/// them. A repo case is loaded from .., the repo's root from blood/.
+priv fn Marks.of(m: Marks, s: str) -> str {
+    let out = if m.case_dir.is_empty() { s.clone() } else { s.replace(m.case_dir, "<case>") }
+    if m.repo {
+        if out == ".." {
+            return "<repo>"
+        }
+        if out.starts_with("../") {
+            let tail: view str = out[3..]
+            return "<repo>/${tail}"
+        }
+    }
+    out
+}
+
+/// s as a JSON string.
+priv fn js(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    out.to_str() ?? "\"\""
+}
+
+/// A JSON object being written, its members in the order put.
+priv struct Obj {
+    text: str = "{"
+    n: u64 = 0
+}
+
+priv fn Obj.put(mut o: Obj, key: str, value: str) {
+    if o.n > 0 {
+        o.text.push(",")
+    }
+    o.text.push(js(key))
+    o.text.push(":")
+    o.text.push(value)
+    o.n += 1
+}
+
+priv fn Obj.done(o: Obj) -> str {
+    "${o.text}}"
+}
+
+/// items as a JSON list of their texts.
+priv fn jlist(items: [str]) -> str {
+    "[${std.text.join(items.to_vec(), ",")}]"
+}
+
+priv fn jstrs(items: [str], m: Marks) -> str {
+    let out: Vec<str> = []
+    for s in items {
+        out.push(js(m.of(s)))
+    }
+    jlist(out)
+}
+
+priv fn jopt_strs(items: Option<Vec<str>>, m: Marks) -> str {
+    match items {
+        .Some(list) => jstrs(list, m),
+        .None => "[]",
+    }
+}
+
+priv fn jopt_str(s: Option<str>, m: Marks) -> str {
+    match s {
+        .Some(x) => js(m.of(x)),
+        .None => "null",
+    }
+}
+
+priv fn jopt_int(n: Option<i64>) -> str {
+    match n {
+        .Some(x) => "$x",
+        .None => "null",
+    }
+}
+
+priv fn jbool(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+priv fn jopt_bool(b: Option<bool>) -> str {
+    match b {
+        .Some(x) => jbool(x),
+        .None => "null",
+    }
+}
+
+/// A value of any type, as Go's dump writes the any it decodes to.
+priv fn jvalue(v: Option<toml.Value>) -> str {
+    match v {
+        .Some(x) => toml.encode_json(x, false),
+        .None => "null",
+    }
+}
+
+priv fn jtext_map(m: Option<Map<str, str>>, marks: Marks) -> str {
+    let o = Obj {}
+    if m is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(v) {
+                o.put(marks.of(k), js(marks.of(v.to_owned())))
+            }
+        }
+    }
+    o.done()
+}
+
+priv fn jvalue_map(m: Option<Map<str, toml.Value>>, marks: Marks) -> str {
+    let o = Obj {}
+    if m is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(v) {
+                o.put(marks.of(k), toml.encode_json(v.to_owned(), false))
+            }
+        }
+    }
+    o.done()
+}
+
+priv fn jdecl(d: Declaration, name: Option<str>, m: Marks) -> str {
+    let o = Obj {}
+    if name is .Some(n) {
+        o.put("name", js(m.of(n)))
+    }
+    o.put("description", js(m.of(d.description)))
+    o.put("default", jvalue(d.default))
+    o.put("written", jvalue(d.written))
+    o.done()
+}
+
+priv fn jagent(a: Option<Agent>, m: Marks) -> str {
+    let .Some(x) = a else { return "null" }
+    let o = Obj {}
+    o.put("command", jopt_strs(x.command, m))
+    o.put("lifetime", js(m.of(x.lifetime)))
+    o.put("model", jopt_str(x.model, m))
+    o.put("name", js(m.of(x.name)))
+    o.put("provider", jopt_str(x.provider, m))
+    o.done()
+}
+
+priv fn jstep(s: Step, m: Marks) -> str {
+    let o = Obj {}
+    o.put("accept", js(m.of(s.accept)))
+    let codes: Vec<str> = []
+    for c in s.accept_exit ?? [] {
+        codes.push("$c")
+    }
+    o.put("accept_exit", jlist(codes))
+    o.put("agent", jagent(s.agent, m))
+    o.put("arguments", jvalue_map(s.arguments, m))
+    o.put("ask", js(m.of(s.ask)))
+    o.put("auto_retries", jopt_int(s.auto_retries))
+    o.put("body", jvalue(s.body))
+    o.put("brief", js(m.of(s.brief)))
+    o.put("choices", jopt_strs(s.choices, m))
+    o.put("command", jopt_strs(s.command, m))
+    o.put("cwd", js(m.of(s.cwd)))
+    let dm = match s.decision_model {
+        .Some(d) => {
+            let x = Obj {}
+            x.put("name", js(m.of(d.name)))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("decision_model", dm)
+    o.put("description", js(m.of(s.description)))
+    o.put("env", jtext_map(s.env, m))
+    o.put("failover", js(m.of(s.failover)))
+    o.put("field", js(m.of(s.field)))
+    o.put("for_each", js(m.of(s.for_each)))
+    o.put("headers", jtext_map(s.headers, m))
+    o.put("idle_limit", js(m.of(s.idle_limit)))
+    let input = match s.input {
+        .Some(h) => {
+            let x = Obj {}
+            let atts: Vec<str> = []
+            for a in h.attachments ?? [] {
+                let y = Obj {}
+                y.put("label", js(m.of(a.label)))
+                y.put("path", js(m.of(a.path)))
+                atts.push(y.done())
+            }
+            x.put("attachments", jlist(atts))
+            x.put("default", jvalue(h.default))
+            x.put("kind", js(m.of(h.kind)))
+            x.put("options", jvalue(h.options))
+            x.put("schema", jvalue_map(h.schema, m))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("input", input)
+    o.put("kind", js(m.of(s.kind)))
+    o.put("looprail", js(m.of(s.looprail)))
+    o.put("max_loops", jopt_int(s.max_loops))
+    o.put("max_retries", jopt_int(s.max_retries))
+    o.put("method", js(m.of(s.method)))
+    o.put("name", js(m.of(s.name)))
+    o.put("needs", jstrs(s.needs, m))
+    o.put("old_provider", jopt_str(s.old_provider, m))
+    o.put("on_fail", js(m.of(s.on_fail)))
+    let outs = Obj {}
+    if s.outputs is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(d) {
+                outs.put(m.of(k), jdecl(d.to_owned(), .None, m))
+            }
+        }
+    }
+    o.put("outputs", outs.done())
+    let overrides: Vec<str> = []
+    for ov in s.override ?? [] {
+        let x = Obj {}
+        x.put("agent", jagent(ov.agent, m))
+        x.put("match", jvalue_map(ov.r#match, m))
+        overrides.push(x.done())
+    }
+    o.put("override", jlist(overrides))
+    let qs = Obj {}
+    if s.questions is .Some(map) {
+        for k in map.keys_view() {
+            if map.get_view(k) is .Some(view_q) {
+                let q = view_q.to_owned()
+                let x = Obj {}
+                x.put("criteria", jtext_map(q.criteria, m))
+                x.put("instructions", js(m.of(q.instructions)))
+                x.put("levels", jopt_strs(q.levels, m))
+                x.put("probabilities", jopt_bool(q.probabilities))
+                x.put("type", js(m.of(q.type)))
+                qs.put(m.of(k), x.done())
+            }
+        }
+    }
+    o.put("questions", qs.done())
+    o.put("retry_delay", js(m.of(s.retry_delay)))
+    o.put("run", jopt_strs(s.run, m))
+    o.put("runtime", js(m.of(s.runtime)))
+    o.put("script", js(m.of(s.script)))
+    o.put("script_file", js(m.of(s.script_file)))
+    o.put("script_input", jvalue(s.script_input))
+    o.put("server", js(m.of(s.server)))
+    o.put("state", js(m.of(s.state)))
+    let su = match s.state_update {
+        .Some(u) => {
+            let x = Obj {}
+            let appends: Vec<str> = []
+            for a in u.append ?? [] {
+                appends.push(jtext_map(.Some(a.clone()), m))
+            }
+            x.put("append", jlist(appends))
+            x.put("set", jtext_map(u.set, m))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("state_update", su)
+    o.put("timeout", js(m.of(s.timeout)))
+    o.put("tool", js(m.of(s.tool)))
+    o.put("url", js(m.of(s.url)))
+    o.put("when", js(m.of(s.when)))
+    o.done()
+}
+
+/// The model of a loaded file, in the form and names of Go's dump, but for
+/// the parts unported_model lists.
+priv fn file_json(f: File, m: Marks) -> str {
+    let o = Obj {}
+    let config = Obj {}
+    config.put("enable_nix", jbool(f.config.enable_nix))
+    let tmpdirs = Obj {}
+    for k in f.config.tmpdirs.keys_view() {
+        if f.config.tmpdirs.get_view(k) is .Some(t) {
+            let x = Obj {}
+            x.put("max_size", js(m.of(t.max_size)))
+            x.put("on_full", js(m.of(t.on_full)))
+            x.put("share", jopt_bool(t.share))
+            tmpdirs.put(m.of(k), x.done())
+        }
+    }
+    config.put("tmpdirs", tmpdirs.done())
+    o.put("config", config.done())
+    let models = Obj {}
+    for k in f.decision_models.keys_view() {
+        if f.decision_models.get_view(k) is .Some(dm) {
+            let x = Obj {}
+            let rows: Vec<str> = []
+            for l in dm.llm {
+                let y = Obj {}
+                y.put("endpoint", js(m.of(l.endpoint)))
+                y.put("model", js(m.of(l.model)))
+                y.put("provider", js(m.of(l.provider)))
+                rows.push(y.done())
+            }
+            x.put("llm", jlist(rows))
+            x.put("name", js(m.of(dm.name)))
+            x.put("pin", jopt_int(dm.pin))
+            models.put(m.of(k), x.done())
+        }
+    }
+    o.put("decision_models", models.done())
+    let providers = Obj {}
+    for k in f.decision_providers.keys_view() {
+        if f.decision_providers.get_view(k) is .Some(p) {
+            let x = Obj {}
+            x.put("auth_env", js(m.of(p.auth_env)))
+            x.put("endpoint", js(m.of(p.endpoint)))
+            x.put("format", js(m.of(p.format)))
+            x.put("name", js(m.of(p.name)))
+            providers.put(m.of(k), x.done())
+        }
+    }
+    o.put("decision_providers", providers.done())
+    let derived: Vec<str> = []
+    for d in f.derived {
+        let x = Obj {}
+        x.put("name", js(m.of(d.name)))
+        x.put("value", js(m.of(d.value)))
+        derived.push(x.done())
+    }
+    o.put("derived", jlist(derived))
+    o.put("description", js(m.of(f.description)))
+    o.put("dir", js(m.of(f.dir)))
+    let fields: Vec<str> = []
+    for u in f.fields {
+        fields.push(jlist([js(m.of(u.field)), js(u.place)]))
+    }
+    o.put("fields", jlist(fields))
+    let harnesses = Obj {}
+    for k in f.harnesses.keys_view() {
+        if f.harnesses.get_view(k) is .Some(h) {
+            let x = Obj {}
+            x.put("command", jopt_strs(h.command.clone(), m))
+            harnesses.put(m.of(k), x.done())
+        }
+    }
+    o.put("harnesses", harnesses.done())
+    o.put("hash", js(f.hash))
+    o.put("name", js(m.of(f.name)))
+    let agents = Obj {}
+    for k in f.named_agents.keys_view() {
+        if f.named_agents.get_view(k) is .Some(a) {
+            let x = Obj {}
+            x.put("lifetime", js(m.of(a.lifetime)))
+            let rows: Vec<str> = []
+            for l in a.llm {
+                let y = Obj {}
+                y.put("auth_env", jopt_str(l.auth_env, m))
+                y.put("command", jopt_strs(l.command, m))
+                y.put("config", jvalue_map(l.config, m))
+                y.put("endpoint", jopt_str(l.endpoint, m))
+                y.put("model", js(m.of(l.model)))
+                y.put("provider", js(m.of(l.provider)))
+                rows.push(y.done())
+            }
+            x.put("llm", jlist(rows))
+            x.put("name", js(m.of(a.name)))
+            x.put("set", "null")
+            agents.put(m.of(k), x.done())
+        }
+    }
+    o.put("named_agents", agents.done())
+    let op = match f.operator {
+        .Some(p) => {
+            let x = Obj {}
+            x.put("agent", jagent(p.agent, m))
+            x.put("brief", js(m.of(p.brief)))
+            let budget = match p.budget {
+                .Some(b) => {
+                    let y = Obj {}
+                    y.put("max_tokens_per_investigation", jopt_int(b.max_tokens_per_investigation))
+                    y.put("max_turn_seconds", jopt_int(b.max_turn_seconds))
+                    y.done()
+                }
+                .None => "null",
+            }
+            x.put("budget", budget)
+            x.put("enabled", jopt_bool(p.enabled))
+            x.put("status_every", js(m.of(p.status_every)))
+            x.put("stuck_after", js(m.of(p.stuck_after)))
+            x.done()
+        }
+        .None => "null",
+    }
+    o.put("operator", op)
+    let outputs: Vec<str> = []
+    for out in f.outputs {
+        let x = Obj {}
+        x.put("description", js(m.of(out.description)))
+        x.put("from", js(m.of(out.from)))
+        x.put("name", js(m.of(out.name)))
+        outputs.push(x.done())
+    }
+    o.put("outputs", jlist(outputs))
+    o.put("path", js(m.of(f.path)))
+    let runtimes = Obj {}
+    for k in f.runtimes.keys_view() {
+        if f.runtimes.get_view(k) is .Some(r) {
+            let x = Obj {}
+            x.put("name", js(m.of(r.name)))
+            x.put("raw_command", jvalue(r.raw_command.clone()))
+            runtimes.put(m.of(k), x.done())
+        }
+    }
+    o.put("runtimes", runtimes.done())
+    o.put("spec_version", js(m.of(f.spec_version)))
+    let state: Vec<str> = []
+    for s in f.state {
+        state.push(jdecl(s.decl, .Some(s.name.clone()), m))
+    }
+    o.put("state", jlist(state))
+    let static: Vec<str> = []
+    for s in f.static {
+        static.push(jdecl(s.decl, .Some(s.name.clone()), m))
+    }
+    o.put("static", jlist(static))
+    let steps: Vec<str> = []
+    for s in f.steps {
+        steps.push(jstep(s, m))
+    }
+    o.put("steps", jlist(steps))
+    o.done()
+}
+
+/// The errors of a load, in the form of Go's dump.
+priv fn errors_json(errs: [FieldError], m: Marks) -> str {
+    let out: Vec<str> = []
+    for e in errs {
+        let o = Obj {}
+        o.put("field", js(m.of(e.field)))
+        o.put("looprail", js(m.of(e.looprail)))
+        o.put("msg", js(m.of(e.msg)))
+        o.put("nested", errors_json(e.nested, m))
+        o.put("rule", js(e.rule))
+        out.push(o.done())
+    }
+    jlist(out)
+}
+
+/// The text of the member key of the JSON object v, or "".
+priv fn member_text(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+/// Whether path matches one of the patterns, part for part, * matching any
+/// part.
+priv fn dropped(path: [str], patterns: [Vec<str>]) -> bool {
+    for p in patterns {
+        if p.len() != path.len() {
+            continue
+        }
+        let all = for i in 0..p.len() {
+            if p[i] != "*" && p[i] != path[i] {
+                break false
+            }
+        } else {
+            true
+        }
+        if all {
+            return true
+        }
+    }
+    false
+}
+
+/// The index of the member key of the object keys, or .None.
+priv fn find_key(keys: buf<str>, key: str) -> Option<u64> {
+    for i in 0..keys.len() {
+        if keys.get(i) == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Where the JSON value ours first differs from Go's, with what differs, or
+/// "" when they are the same: objects member for member in any order, but
+/// for the members at a path patterns names, which ours must not have, lists item for item, and
+/// numbers by their value. JSON nests at most 128 deep, so the recursion is
+/// bounded.
+priv fn differs(go: std.json.Value, ours: std.json.Value, path: [str], patterns: [Vec<str>], unordered: [Vec<str>]) -> str {
+    let at = std.text.join(path.to_vec(), ".")
+    match go {
+        .Object { keys, values } => {
+            let .Object { keys: our_keys, values: our_values } = ours else { return "$at: Go has an object" }
+            for i in 0..keys.len() {
+                let k = keys.get(i)
+                let sub = path.to_vec()
+                sub.push(k.clone())
+                if dropped(sub, patterns) {
+                    continue
+                }
+                let .Some(j) = find_key(our_keys, k) else { return "$at: no member $k" }
+                let d = differs(values.get(i), our_values.get(j), sub, patterns, unordered)
+                if d != "" {
+                    return d
+                }
+            }
+            for j in 0..our_keys.len() {
+                let k = our_keys.get(j)
+                let sub = path.to_vec()
+                sub.push(k.clone())
+                if dropped(sub, patterns) {
+                    return "$at: a member $k, which unported_model leaves out, is written: delete its path"
+                }
+                if find_key(keys, k).is_none() {
+                    return "$at: a member $k Go has not"
+                }
+            }
+            ""
+        }
+        .List { items } => {
+            let .List { items: our_items } = ours else { return "$at: Go has a list" }
+            if items.len() != our_items.len() {
+                return "$at: ${items.len()} items in Go, ${our_items.len()} here"
+            }
+            if dropped(path, unordered) {
+                let a: Vec<str> = []
+                let b: Vec<str> = []
+                for i in 0..items.len() {
+                    a.push(items.get(i).encode())
+                    b.push(our_items.get(i).encode())
+                }
+                a.sort()
+                b.sort()
+                for i in 0..a.len() {
+                    if a[i] != b[i] {
+                        return "$at: ${a[i]} in Go, ${b[i]} here, in any order"
+                    }
+                }
+                return ""
+            }
+            for i in 0..items.len() {
+                let sub = path.to_vec()
+                sub.push("$i")
+                let d = differs(items.get(i), our_items.get(i), sub, patterns, unordered)
+                if d != "" {
+                    return d
+                }
+            }
+            ""
+        }
+        .Number { .. } => {
+            if go.as_i64() is .Some(a) {
+                if ours.as_i64() is .Some(b) {
+                    return if a == b { "" } else { "$at: $a in Go, $b here" }
+                }
+            }
+            let a = go.as_f64() ?? 0.0
+            let b = ours.as_f64() ?? 1.0
+            if ours.is_number() && a == b { "" } else { "$at: ${go.encode()} in Go, ${ours.encode()} here" }
+        }
+        _ => if go.encode() == ours.encode() { "" } else { "$at: ${go.encode()} in Go, ${ours.encode()} here" },
+    }
+}
+
+/// Where the errors ours first differ from Go's, or "": the same errors in
+/// the same order, each with the same field, rule, looprail and nested
+/// errors, and the same message unless library_rules holds its rule.
+priv fn errors_differ(go: std.json.Value, ours: std.json.Value, at: str) -> str {
+    let n = go.len()
+    if !ours.is_array() || ours.len() != n {
+        return "${at}errors: ${go.encode()} in Go, ${ours.encode()} here"
+    }
+    let library = library_rules()
+    for i in 0..n {
+        let .Some(g) = go.at_view(i) else { return "" }
+        let .Some(o) = ours.at_view(i) else { return "" }
+        let rule = member_text(g, "rule")
+        for key in ["field", "rule", "looprail", "msg"] {
+            if key == "msg" && library.contains(rule) {
+                continue
+            }
+            if member_text(g, key) != member_text(o, key) {
+                return "${at}error $i: $key ${js(member_text(g, key))} in Go, ${js(member_text(o, key))} here"
+            }
+        }
+        let gn = g.get_view("nested")
+        let on = o.get_view("nested")
+        let empty = std.json.Value.parse("[]") ?? std.json.Value.Null
+        let gx = if gn is .Some(x) { x.to_owned() } else { empty.clone() }
+        let ox = if on is .Some(y) { y.to_owned() } else { empty.clone() }
+        let d = errors_differ(gx, ox, "${at}error $i: nested ")
+        if d != "" {
+            return d
+        }
+    }
+    ""
+}
+
+/// Where Blood's answer differs from one Go answer, an object with errors or
+/// a model, or "".
+priv fn answer_differs(go: std.json.Value, ours: std.json.Value, patterns: [Vec<str>], unordered: [Vec<str>]) -> str {
+    let ge = go.get_view("errors")
+    let oe = ours.get_view("errors")
+    if ge is .Some(g) {
+        return match oe {
+            .Some(o) => errors_differ(g.to_owned(), o.to_owned(), ""),
+            .None => "Go fails with ${g.encode()}, Blood loads it",
+        }
+    }
+    if oe is .Some(o) {
+        return "Go loads it, Blood fails with ${o.encode()}"
+    }
+    let gm = go.get_view("model")
+    let om = ours.get_view("model")
+    if gm is .Some(g) {
+        if om is .Some(o) {
+            let empty: Vec<str> = []
+            return differs(g.to_owned(), o.to_owned(), empty, patterns, unordered)
+        }
+    }
+    "no answer to compare"
+}
+
+/// The rules of the errors of a Go answer, nested ones too, into out.
+priv fn rules_of(errs: std.json.Value, mut out: Vec<str>) {
+    for i in 0..errs.len() {
+        if errs.at_view(i) is .Some(e) {
+            out.push(member_text(e, "rule"))
+            if e.get_view("nested") is .Some(n) {
+                rules_of(n.to_owned(), mut out)
+            }
+        }
+    }
+}
+
+/// The errors of an answer whose rule is ported or one of keep, each as its
+/// rule, field and, for a rule whose text is looprail's own, its message, in
+/// order: none for a model.
+priv fn ported_errors(answer: std.json.Value, unported: Set<str>, keep: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(errs) = answer.get_view("errors") else { return out }
+    let library = library_rules()
+    for i in 0..errs.len() {
+        let .Some(e) = errs.at_view(i) else { continue }
+        let rule = member_text(e, "rule")
+        if unported.contains(rule) && !keep.contains(rule) {
+            continue
+        }
+        let msg = if library.contains(rule) { "" } else { member_text(e, "msg") }
+        out.push("${rule} at ${js(member_text(e, "field"))} ${js(msg)}")
+    }
+    out
+}
+
+/// Loads one case as its input says and writes the answer in the form of
+/// Go's dump. A parse case is written into its own folder under root.
+priv fn answer(input: std.json.Value, root: str, i: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let how = member_text(input, "load")
+    let rel = member_text(input, "path")
+    let dir = std.path.join(root, "case-$i")
+    std.sys.Fs.make_dir_all(dir)?
+    if input.get_view("files") is .Some(files) {
+        if files is .Object { keys, values } {
+            for j in 0..keys.len() {
+                let path = std.path.join(dir, keys.get(j))
+                std.sys.Fs.make_dir_all(go_dir(path))?
+                std.sys.write_text(path, values.get(j).as_str() ?? "")?
+            }
+        }
+    }
+    let marks = Marks { case_dir: dir.clone() }
+    let read = if how == "parse" {
+        let path = std.path.join(dir, rel)
+        let json = input.get_view("json") is .Some(j) && (j.as_bool() ?? false)
+        let text = member_text(input, "text")
+        try parse(std.bytes.of_str(text), Source { path: path.clone(), dir: go_dir(path), json })
+    } else if how == "missing" {
+        try load(std.path.join(dir, rel))
+    } else {
+        marks = Marks { repo: true }
+        let files = Files.new()
+        try files.load("../$rel")
+    }
+    match read {
+        .Ok(f) => "{\"model\":${file_json(f, marks)}}",
+        .Err(e) => "{\"errors\":${errors_json(e.items, marks)}}",
+    }
+}
+
+/// What comparing the cases of a dump found.
+priv struct Tally {
+    seen: u64 = 0
+    /// The cases compared whole: Go's answer breaks no unported rule.
+    compared: u64 = 0
+    /// The cases whose Go errors break an unported rule, compared on their
+    /// errors of ported rules alone.
+    partial: u64 = 0
+    models: u64 = 0
+    differed: Vec<str> = []
+    unexpected: Vec<str> = []
+}
+
+/// Compares Blood's answer to each case of the dump in the folder out with
+/// Go's, writing the cases' files under root. A case whose Go errors break
+/// an unported rule must give Go's errors of ported rules first, in Go's
+/// order, so Blood cannot load it while Go reports an error Blood raises.
+/// Blood may give more after them, as an unported check that fails in Go
+/// stops it before later checks: a stub of [limits] stops nothing before
+/// validate. When either side breaks a rule of decode_rules, which stops
+/// loading before validate, it must give exactly Go's errors of ported
+/// rules. Any other case must give the same answer.
+priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let unported = unported_rule_set()
+    let patterns = unported_paths()
+    let expected = expected_differences()
+    let t = Tally {}
+    for line in std.sys.Fs.read_text(std.path.join(out, "cases.jsonl"))?.lines() {
+        if line.is_empty() {
+            continue
+        }
+        let parsed = try std.json.Value.parse(line)
+        let .Ok(c) = parsed else {
+            t.unexpected.push("case ${t.seen} of cases.jsonl is no JSON std.json reads")
+            t.seen += 1
+            continue
+        }
+        let id = member_text(c, "id")
+        let .Some(input) = c.get_view("input") else { t.unexpected.push("$id has no input"); continue }
+        let goes: Vec<std.json.Value> = []
+        if c.get_view("variants") is .Some(vs) {
+            for i in 0..vs.len() {
+                if vs.at_view(i) is .Some(v) {
+                    goes.push(v.to_owned())
+                }
+            }
+        } else {
+            goes.push(c.clone())
+        }
+        let rules: Vec<str> = []
+        for g in goes {
+            if g.get_view("errors") is .Some(errs) {
+                rules_of(errs.to_owned(), mut rules)
+            }
+        }
+        let gated = for r in rules {
+            if unported.contains(r) {
+                break true
+            }
+        } else {
+            false
+        }
+        let text = answer(input.to_owned(), root, t.seen)?
+        t.seen += 1
+        let read = try std.json.Value.parse(text)
+        let .Ok(ours) = read else {
+            t.unexpected.push("$id: Blood's answer is no JSON std.json reads")
+            continue
+        }
+        if gated {
+            t.partial += 1
+            let stages = decode_rules()
+            let none: Vec<str> = []
+            let why = ""
+            for g in goes {
+                // Either side stopped before validate, where only B2b's
+                // checks run, so both must give the same errors, those of
+                // decode_rules too.
+                let exact = breaks_any(g, stages) || breaks_any(ours, stages)
+                let keep = if exact { stages.clone() } else { none.clone() }
+                if exact {
+                    keep.append_move(shared_decode_rules())
+                }
+                let theirs = ported_errors(g, unported, keep)
+                let mine = ported_errors(ours, unported, keep)
+                let starts = theirs.len() <= mine.len() && mine.view_of()[0..theirs.len()].to_vec() == theirs
+                if (exact && theirs == mine) || (!exact && starts) {
+                    why = ""
+                    break
+                }
+                if why == "" {
+                    let how = if exact { "and" } else { "which do not start" }
+                    why = "the errors of ported rules are [${std.text.join(theirs, ", ")}] in Go, $how [${std.text.join(mine, ", ")}] here"
+                }
+            }
+            if why != "" {
+                t.unexpected.push("$id: $why")
+            }
+            continue
+        }
+        t.compared += 1
+        // Go lists the fields of a JSON file in the order of the TOML
+        // its fromJSON writes, keys sorted and plain values first, and
+        // Blood in the order the file writes them, as blood-spec.md says.
+        let unordered: Vec<Vec<str>> = []
+        if input.get_view("json") is .Some(j) && (j.as_bool() ?? false) {
+            unordered.push(["fields"])
+        }
+        let why = ""
+        for g in goes {
+            let d = answer_differs(g, ours, patterns, unordered)
+            if d == "" {
+                why = ""
+                break
+            }
+            if why == "" {
+                why = d
+            }
+        }
+        if goes.len() == 1 && goes[0].get_view("model").is_some() && why == "" {
+            t.models += 1
+        }
+        let listed = for e in expected {
+            if e.0 == id {
+                break true
+            }
+        } else {
+            false
+        }
+        if why != "" {
+            t.differed.push(id.clone())
+            if !listed {
+                t.unexpected.push("$id: $why")
+            }
+        } else if listed {
+            t.unexpected.push("$id is listed in expected_differences, and no longer differs")
+        }
+    }
+    for e in expected {
+        if !t.differed.contains(e.0) {
+            t.unexpected.push("${e.0} is listed in expected_differences, and was not compared whole")
+        }
+    }
+    t
+}
+
+/// The looprail folder, from the folder the tests run in.
+priv fn ground_looprail_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/spec.blood") ?? false { "../looprail" } else { "../../../looprail" }
+}
+
+/// Every case of the ground truth loads as Go loads it: the same errors in
+/// the same order, each with the same rule and field and, for a rule whose
+/// text is looprail's own, the same message; or the same model. A case whose
+/// Go errors break a rule no batch has ported yet is held to its errors of
+/// ported rules alone, and the parts of the model a later batch fills are
+/// left out, as unported_rules and unported_model list them. The counts of
+/// cases are held to their floors, so no batch compares fewer unseen.
+@timeout(secs: 900)
+test "every case of the ground truth loads as Go loads it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-ground")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let out = tmp.join("specdump")?
+        let cmd = std.sys.command("go")
+        std.sys.arg(mut cmd, "-C")
+        std.sys.arg(mut cmd, ground_looprail_dir())
+        std.sys.arg(mut cmd, "run")
+        std.sys.arg(mut cmd, "./internal/spec/testdata/specdump")
+        std.sys.arg(mut cmd, out)
+        let ran = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.Nonzero { output } => { std.test.fail_msg(output.stderr); return },
+            _ => ?,
+        }
+        let _ = ran
+        let t = compare_dump(out, tmp.join("cases")?)?
+        let floor = compared_at_least().fold(0u64) { (n: u64, b: (str, u64)) -> u64 => if b.1 > n { b.1 } else { n } }
+        let _ = dbg("ground truth: ${t.seen} cases, ${t.compared} compared whole, ${t.models} models alike, ${t.partial} on their ported rules alone, ${t.differed.len()} differ, ${expected_differences().len()} of them as expected")
+        let report = std.text.join(t.unexpected, "\n")
+        std.test.assert_msg(report == "", report)
+        std.test.assert_msg(t.seen >= CASES_AT_LEAST, "the dump holds ${t.seen} cases, fewer than ${CASES_AT_LEAST}")
+        std.test.assert_msg(t.compared >= floor, "${t.compared} cases are compared whole, fewer than the $floor of compared_at_least")
+    }
+}

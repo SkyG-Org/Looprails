@@ -1,21 +1,91 @@
 namespace looprail.spec
 
-// Batch B2b fills this file: Go's keywalk.go, keyPlaces, from since.go, and
-// fieldUses, from deprecated.go: the fields a key of the file passes through.
+// Go's keywalk.go, keyPlaces from since.go and fieldUses from deprecated.go:
+// the fields a key of the file passes through. Go's keyPlaces reads the tags
+// of the format's structs by reflection on every call, so keywalk.go keeps
+// its answers in a package-level memo. Blood has no package variable, and
+// the walk reads the field table of fields.blood, indexed once for a file in
+// a FieldIndex, so it keeps none.
 
-/// The fields a key of the file passes through, from the top level down, Go's
-/// keyPlaces. Batch B2b fills it.
+/// The field table of fields.blood, indexed by table name, so a walk of a
+/// file's keys looks each table up once.
+pub struct FieldIndex {
+    tables: Map<str, TableDef>
+}
+
+/// The index of field_tables().
+pub fn FieldIndex.new() -> FieldIndex {
+    let tables = Map.new<str, TableDef>()
+    for t in move field_tables() {
+        let name = t.name.clone()
+        tables.insert(name, t)
+    }
+    FieldIndex { tables }
+}
+
+/// The field of the table whose TOML key is key, removed ones too, or .None,
+/// as field_def finds it. The top level is the table file.
+pub fn FieldIndex.field(x: FieldIndex, table: str, key: str) -> Option<FieldDef> {
+    let .Some(t) = x.tables.get_view(table) else { return .None }
+    for fd in t.fields {
+        if fd.key == key {
+            return .Some(fd.clone())
+        }
+    }
+    .None
+}
+
+/// A key's path as errors and fields name it, Go's fieldName: each part as
+/// a reference writes it, joined with dots.
+pub fn field_name(k: [str]) -> str {
+    let parts: Vec<str> = []
+    for p in k {
+        parts.push(looprail.spec.tmpl.quote_name(p))
+    }
+    std.text.join(parts, ".")
+}
+
+/// The fields a key of the file passes through, from the top level down,
+/// Go's keyPlaces. It stops at a key that is no field, such as a variable of
+/// env, or a field the format does not have, which unknown-field reports, or
+/// a removed one, which is no place.
 fn key_places(k: [str]) -> Vec<PlaceUse> {
-    []
+    key_places_in(FieldIndex.new(), k)
+}
+
+/// key_places with the field table index already built.
+pub fn key_places_in(index: FieldIndex, k: [str]) -> Vec<PlaceUse> {
+    let out: Vec<PlaceUse> = []
+    let table = ""
+    let i: u64 = 0
+    while i < k.len() {
+        let lookup = if table == "" { "file" } else { table.clone() }
+        let .Some(fd) = index.field(lookup, k[i]) else { break }
+        if fd.removed {
+            break
+        }
+        let place = place_in(table, k[i])
+        out.push(PlaceUse { field: field_name(k.to_vec().slice(0, i + 1)), place: place.clone() })
+        if fd.shape is .Map(_) {
+            i += 1
+        }
+        table = sub_table(table, place)
+        if table == "" {
+            break
+        }
+        i += 1
+    }
+    out
 }
 
 /// Each field the keys of a file pass through, once, in the order the keys
 /// reach them, Go's fieldUses. Each key is the parts of its path.
 fn field_uses(keys: [Vec<str>]) -> Vec<PlaceUse> {
+    let index = FieldIndex.new()
     let out: Vec<PlaceUse> = []
     let seen: Set<str> = Set.new()
     for k in keys {
-        for u in key_places(k) {
+        for u in key_places_in(index, k) {
             if seen.insert(u.field.clone()) {
                 out.push(u.clone())
             }
