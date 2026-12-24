@@ -13,11 +13,11 @@ Tired of agents skipping steps, babysitting CI, or ignoring failed checks? Loopr
 
 
 <p align="center">
-  <a href="[https://www.youtube.com/shorts/9Oto489BuHA](https://www.youtube.com/watch?v=sFoy9b-Fej4)">
+  <a href="https://www.youtube.com/watch?v=sFoy9b-Fej4">
     <img src="https://i.ytimg.com/vi/sFoy9b-Fej4/hq720.jpg" alt="Watch the video: Looprails" width="400">
   </a>
   <br>
-  <a href="https://www.youtube.com/shorts/9Oto489BuHA">▶ Promotional Video Explaining this repo! </a>
+  <a href="https://www.youtube.com/watch?v=sFoy9b-Fej4">▶ Promotional Video Explaining this repo! </a>
 </p>
 
 ## Summary
