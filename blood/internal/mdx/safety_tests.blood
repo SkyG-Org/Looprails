@@ -1,0 +1,382 @@
+namespace looprail.mdx
+
+// The hostile inputs below come from looprail files and run output, which
+// an author or an agent writes. Every render of every one must hold only the
+// tags, attributes and links the page writer means to draw.
+
+/// The destinations a hostile link tries, as Markdown writes them.
+priv fn hostile_dests() -> Vec<str> {
+    [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "javascript\t:alert(1)",
+        "java\tscript:alert(1)",
+        "java&#9;script:alert(1)",
+        "java&#x09;script:alert(1)",
+        "java&Tab;script:alert(1)",
+        "&#106;avascript:alert(1)",
+        "&#x6A;avascript:alert(1)",
+        "&#X6a;avascript:alert(1)",
+        "&#0000106;avascript:alert(1)",
+        "javascript&colon;alert(1)",
+        "javascript&#58;alert(1)",
+        "jav&#x0A;ascript:alert(1)",
+        "&NewLine;javascript:alert(1)",
+        "&#0;javascript:alert(1)",
+        "\u{1}javascript:alert(1)",
+        "javascript\u{0}:alert(1)",
+        "\u{7f}javascript:alert(1)",
+        "vbscript:msgbox(1)",
+        "VBScript:msgbox(1)",
+        "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+        "DATA:text/html,<script>alert(1)</script>",
+        "data:image/svg+xml,<svg onload=alert(1)>",
+        "//evil.example/x",
+        "/\\evil.example/x",
+        "\\/evil.example/x",
+        "\\\\\\\\evil.example/x",
+        "http:\\\\evil.example",
+        "https:/\\evil.example",
+        "file:///etc/passwd",
+        "ftp://evil.example/x",
+        "blob:https://evil.example/x",
+        "x\" onmouseover=\"alert(1)",
+        "\"><script>alert(1)</script>",
+        "'><svg onload=alert(1)>",
+        "#\"><img src=x onerror=alert(1)>",
+        "https://ok.example/\"onmouseover=\"alert(1)",
+        "mailto:x@example.com\"><script>alert(1)</script>",
+        "http://x.example/<script>alert(1)</script>",
+        "%6Aavascript:alert(1)",
+        "javascript%3Aalert(1)",
+        "&#x2F;&#x2F;evil.example",
+        "&sol;&sol;evil.example",
+        "javascript:/*--></title></style></script><svg/onload=alert(1)>",
+    ]
+}
+
+/// The ways a hostile input writes a destination D, which each template
+/// holds as "D".
+priv fn hostile_templates() -> Vec<str> {
+    [
+        "[x](D)",
+        "[x](<D>)",
+        "[x](< D>)",
+        "[x](D \"t\\\"><script>alert(1)</script>\")",
+        "[x](D 'a\" onmouseover=\"x')",
+        "[x][r]\n\n[r]: D",
+        "[x][r]\n\n[r]: <D> \"t\\\" onmouseover=\\\"x\"",
+        "![x\"><script>alert(1)</script>](D \"t\\\" onerror=\\\"x\")",
+        "[![img](D)](D)",
+        "<D>",
+        "see D here",
+        "<a href=\"D\">x</a>",
+        "Look: <a href=\"D\">x</a>",
+        "<img src=\"D\" onerror=\"alert(1)\">",
+        "- [x](D)\n\n  > [y](D)",
+        "| a |\n| - |\n| [x](D) |",
+        "# [x](D)",
+    ]
+}
+
+/// Hostile inputs that write no link destination: raw HTML, comments,
+/// anchors, slots, pictures, code fences, headings and tables.
+priv fn hostile_others() -> Vec<str> {
+    [
+        "<script>alert(1)</script>",
+        "<SCRIPT>alert(1)</SCRIPT>",
+        "Look: <script>alert(1)</script>",
+        "<img src=x onerror=alert(1)>",
+        "Look: <img src=x onerror=alert(1)>",
+        "<svg onload=alert(1)>",
+        "<iframe src=\"javascript:alert(1)\"></iframe>",
+        "<style>*{background:url(javascript:alert(1))}</style>",
+        "<div onclick=\"x()\">\n<script>alert(1)</script>\n</div>",
+        "<details open ontoggle=alert(1)>",
+        "<!-- --><script>alert(1)</script>",
+        "<!--><script>alert(1)</script>-->",
+        "<!---><script>alert(1)</script>-->",
+        "Keep <!-- x --><script>alert(1)</script> it.",
+        "Keep <!--> <img src=x onerror=alert(1)> it.",
+        "<![CDATA[<script>alert(1)</script>]]>",
+        "Look: <![CDATA[<script>alert(1)</script>]]>",
+        "<?php echo 1 ?><script>alert(1)</script>",
+        "<!DOCTYPE html><script>alert(1)</script>",
+        "<a id=\"x\"></a>",
+        "Go <a id=\"x\"></a>there.",
+        "Go <a id=\"x\" onmouseover=\"alert(1)\"></a>there.",
+        "Go <a id=\"x onmouseover=alert(1)\"></a>there.",
+        "Go <a id='x'></a>there.",
+        "Go <a id=\"&quot;><script>alert(1)</script>\"></a>there.",
+        "Go <a id=\"a&#34; onclick=&#34;x\"></a>there.",
+        "Go <a id=\"x\"><script>alert(1)</script></a>there.",
+        "Go <a id=\"x\"></a></a></a>there.",
+        "Go <a id=\"x\"><a id=\"y\"></a>there.",
+        "<div data-slot=\"tools\"></div>",
+        "<div data-slot=\"tools\"></div><script>alert(1)</script>",
+        "<div data-slot=\"tools\"></div>\n<script>alert(1)</script>",
+        "<div data-slot=\"x\" onclick=\"y\"></div>",
+        "<div data-slot=\"none\"></div>",
+        "<img src=\"flow.svg\" alt=\"A &amp; B\">",
+        "<img src=\"flow.svg\" alt=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\">",
+        "<img src=\"flow.svg\" alt=\"x\" onerror=\"alert(1)\">",
+        "<img src=\"flow.svg\" alt=\"x\"><script>alert(1)</script>",
+        "<img src=\"javascript:alert(1)//flow.svg\" alt=\"x\">",
+        "<img src=\"other.svg\" alt=\"x\" onerror=\"alert(1)\">",
+        "```\"><script>alert(1)</script>\nx\n```",
+        "```js\" onmouseover=\"alert(1)\nx\n```",
+        "```toml'><svg onload=alert(1)>\nx\n```",
+        "``` a&quot;b\nx\n```",
+        "```&lt;script&gt;\nx\n```",
+        "~~~ <img src=x onerror=alert(1)>\n</code></pre><script>alert(1)</script>\n~~~",
+        "    </code></pre><script>alert(1)</script>",
+        "`</code><script>alert(1)</script>`",
+        "# \"><script>alert(1)</script>",
+        "# a\" onmouseover=\"alert(1)",
+        "## <img src=x onerror=alert(1)>",
+        "## `\"><b>` and [x](javascript:alert(1))",
+        "Title\n=====\n<script>alert(1)</script>",
+        "| a | b |\n|:-\" onmouseover=\"x|--:|\n| 1 | 2 |",
+        "| <script>alert(1)</script> |\n| --- |\n| <img src=x onerror=alert(1)> |",
+        "| a |\n| :-: |\n| `|` \\| <b> |",
+        "- [ ] <script>alert(1)</script>\n- [x] \"><b>",
+        "1. a\n\n   <script>alert(1)</script>",
+        "2\" onclick=\"x. a",
+        "> <script>alert(1)</script>\n> > <img src=x onerror=alert(1)>",
+        "*<script>*alert(1)*</script>*",
+        "**<img src=x onerror=alert(1)>**",
+        "~~<svg onload=alert(1)>~~",
+        "a\\<script>alert(1)\\</script>",
+        "&lt;script&gt;alert(1)&lt;/script&gt;",
+        "&#60;script&#62;alert(1)&#60;/script&#62;",
+        "&amp;lt;script&amp;gt;",
+        "www.evil.example/\"onmouseover=\"alert(1)",
+        "www.evil.example/<script>alert(1)</script>",
+        "https://evil.example/'onmouseover='alert(1)'",
+        "x@evil.example\"onmouseover=\"alert(1)",
+        "mailto:x@evil.example\"><b>",
+        "<x@evil.example\"onmouseover=\"y>",
+        "Text with a NUL \u{0} and <\u{0}script>alert(1)</script>",
+        "[x](https://ok.example) [y](https://ok.example \"\\\"><script>alert(1)</script>\")",
+        "line one  \n<script>alert(1)</script>",
+        "[a\n\n](javascript:alert(1))",
+        "[a](javascript:alert(1)\n)",
+        "[a](\njavascript:alert(1))",
+        "[a] (javascript:alert(1))",
+        "[a]: javascript:alert(1)\n[a]",
+        "[a]\n\n[A]: javascript:alert(1)",
+    ]
+}
+
+/// Every hostile input: each template with each destination, then the
+/// others.
+priv fn hostile_inputs() -> Vec<str> {
+    let out: Vec<str> = []
+    for t in hostile_templates() {
+        for d in hostile_dests() {
+            out.push(t.replace("D", d))
+        }
+    }
+    for o in hostile_others() { out.push(o.clone()) }
+    out
+}
+
+/// Whether the tag may carry the attribute with the value.
+priv fn attr_ok(tag: str, name: str, value: str) -> bool {
+    match name {
+        "href" => tag == "a" && href_ok(value),
+        "id" => tag == "a" || (tag.len() == 2 && tag.byte(0) == 'h' && tag.byte(1) >= '1' && tag.byte(1) <= '6'),
+        "rel" => tag == "a" && value == "noopener noreferrer",
+        "target" => tag == "a" && value == "_blank",
+        "start" => tag == "ol" && digits(value),
+        "class" => match tag {
+            "code" => value.starts_with("language-"),
+            "figure" => value == "code" || value == "diagram",
+            "div" => value == "tablewrap" || value == "tools",
+            _ => false,
+        },
+        "aria-label" => tag == "figure",
+        "style" => (tag == "th" || tag == "td") && (value == "text-align:left" || value == "text-align:right" || value == "text-align:center"),
+        "type" => tag == "input" && value == "checkbox",
+        "disabled" | "checked" => tag == "input" && value.is_empty(),
+        "aria-hidden" => tag == "svg" && value == "true",
+        "xmlns" => tag == "svg" && value == "http://www.w3.org/2000/svg",
+        _ => false,
+    }
+}
+
+/// Whether s is one or more decimal digits.
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return false }
+    }
+    true
+}
+
+/// The value of an attribute as a browser reads it, for the five
+/// references the writer makes.
+priv fn unref(s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'").replace("&#34;", "\"").replace("&quot;", "\"").replace("&amp;", "&")
+}
+
+/// Whether a browser follows the href only to the page itself, the web, a
+/// mail address or a path on this host: never a script, data or another
+/// host by a protocol-relative path.
+priv fn href_ok(raw: str) -> bool {
+    let v = lower(unref(raw))
+    for i in 0..v.len() {
+        if v.byte(i) < 0x20 || v.byte(i) == 0x7f { return false }
+    }
+    if v.starts_with("#") || v.starts_with("http://") || v.starts_with("https://") || v.starts_with("mailto:") { return true }
+    if v.starts_with(" ") { return false }
+    if v.len() >= 2 && (v.byte(0) == '/' || v.byte(0) == '\\') && (v.byte(1) == '/' || v.byte(1) == '\\') { return false }
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        if c == '/' || c == '?' || c == '#' { return true }
+        if c == ':' { return false }
+    }
+    true
+}
+
+/// Whether the tag is one the writer draws.
+priv fn tag_ok(tag: str) -> bool {
+    match tag {
+        "a" | "p" | "br" | "em" | "strong" | "del" | "code" | "pre" | "figure" | "figcaption"
+            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "li" | "blockquote" | "hr"
+            | "div" | "table" | "thead" | "tbody" | "tr" | "th" | "td" | "input" | "svg" | "rect" => true,
+        _ => false,
+    }
+}
+
+/// Whether b is a byte of a tag or attribute name.
+priv fn name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+}
+
+/// Whether the & at s[i] starts one of the references the writer makes.
+priv fn known_ref(s: str, i: u64) -> bool {
+    for r in ["&lt;", "&gt;", "&amp;", "&quot;", "&#39;", "&#34;"] {
+        if s[i..].starts_with(r) { return true }
+    }
+    false
+}
+
+/// What in html a browser would read as markup beyond what the writer
+/// draws, or "" when there is none: any tag or attribute outside the
+/// allowed set, a link a page must not follow, or a character reference the
+/// writer does not make.
+priv fn unsafe_markup(html: str) -> str {
+    let i: u64 = 0
+    let n = html.len()
+    while i < n {
+        let b = html.byte(i)
+        if b == '&' {
+            if !known_ref(html, i) { return "a reference at ${i}: ${html[i..]}" }
+            i += 1
+            continue
+        }
+        if b == '>' { return "a stray > at ${i}" }
+        if b != '<' {
+            i += 1
+            continue
+        }
+        let at = i
+        i += 1
+        if i < n && html.byte(i) == '/' { i += 1 }
+        let from = i
+        while i < n && name_byte(html.byte(i)) { i += 1 }
+        let tag = html[from..i].clone()
+        if !tag_ok(tag) { return "the tag at ${at}: ${html[at..]}" }
+        while true {
+            if i >= n { return "an open tag at ${at}" }
+            let c = html.byte(i)
+            if c == '>' {
+                i += 1
+                break
+            }
+            if c == '/' && i + 1 < n && html.byte(i + 1) == '>' && tag == "rect" {
+                i += 2
+                break
+            }
+            if c != ' ' { return "the tag at ${at}: ${html[at..]}" }
+            i += 1
+            let nfrom = i
+            while i < n && name_byte(html.byte(i)) { i += 1 }
+            let name = html[nfrom..i].clone()
+            let value: str = ""
+            if i < n && html.byte(i) == '=' {
+                if i + 1 >= n || html.byte(i + 1) != '"' { return "an unquoted value at ${at}" }
+                let vfrom = i + 2
+                let close = (try html.find_from("\"", vfrom)).ok() ?? n
+                if close == n { return "an open value at ${at}" }
+                value = html[vfrom..close].clone()
+                if value.contains("<") || value.contains(">") { return "a bracket in a value at ${at}" }
+                for k in 0..value.len() {
+                    if value.byte(k) == '&' && !known_ref(value, k) { return "a reference in a value at ${at}" }
+                }
+                i = close + 1
+            }
+            if !attr_ok(tag, name, value) { return "the attribute ${name}=\"${value}\" of ${tag} at ${at}" }
+        }
+    }
+    ""
+}
+
+/// Every HTML render of input that a hostile author or agent reaches: the
+/// site's, the relative one, --web's prose and its inline form, and
+/// sections with a link closure that keeps whatever it is given, or that
+/// hands back a hostile href of its own.
+priv fn hostile_renders(input: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(Options.new().html(input).html.clone())
+    let r = Options.new()
+    r.relative = true
+    out.push(r.html(input).html.clone())
+    out.push(prosed().html(input).html.clone())
+    out.push(prosed().inline(input))
+    let m = Options.new()
+    m.prefix = "s-"
+    m.demote = 1
+    m.slots.insert("tools", "<div class=\"tools\"></div>")
+    m.pictures.insert("flow.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")
+    let s = m.sections_with(input, { href => Href { dest: href.clone(), ok: true } }, { t => t.clone() })
+    out.push(s.intro.clone())
+    for b in s.blocks { out.push(b.html.clone()) }
+    out.push(m.inline_with(input, { href => Href { dest: href.clone(), ok: true } }, { t => t.clone() }))
+    for bad in ["javascript:alert(1)", " //evil.example", "/\\evil.example", "data:text/html,x"] {
+        out.push(m.html_with(input, { _ => Href { dest: bad.clone(), ok: true } }, { t => "${t}\"><script>" }).html.clone())
+    }
+    out
+}
+
+test "the checker finds markup the writer does not draw" {
+    for bad in [
+        "<script>", "<img src=\"x\">", "<a href=\"javascript:x\">", "<a href=\"//evil\">",
+        "<a href=\"/\\evil\">", "<a href=\" //evil\">", "<a href=\"&#106;s:x\">", "<a onclick=\"x\">",
+        "<a href=x>", "<p class=\"x\">", "<td style=\"color: red\">", "<!-- x -->", "a > b", "&#60;",
+        "<a href=\"data&#58;x\">", "<a href=\"java&#x09;script:x\">", "<a href=\"java\tscript:x\">",
+    ] {
+        assert unsafe_markup(bad) != ""
+    }
+    for good in [
+        "<p>a &amp; &lt;b&gt;</p>", "<a href=\"#x\" rel=\"noopener noreferrer\" target=\"_blank\">x</a>",
+        "<a href=\"../guide/#steps\">x</a>", "<a href=\"HTTPS://x.example\">x</a>", "<input checked=\"\" disabled=\"\" type=\"checkbox\">",
+        "<svg aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>",
+    ] {
+        assert unsafe_markup(good) == ""
+    }
+}
+
+test "no hostile input gets a tag, an attribute or a link through" {
+    let inputs = hostile_inputs()
+    assert inputs.len() >= 800
+    let failures: Vec<str> = []
+    for input in inputs {
+        for html in hostile_renders(input) {
+            let found = unsafe_markup(html)
+            if found != "" { failures.push("input ${input}\nrender ${html}\nfound ${found}") }
+        }
+    }
+    assert failures == []
+}

@@ -38,6 +38,7 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - An input whose `pattern` Blood's regex refuses, such as `^\Q.\E$`, fails the confirmation with `its schema cannot be checked:` and the load problem, which quotes the pattern. Go reads the pattern and checks the text. An empty field still takes its default, as Go's does.
 - An input whose value holds a number past a float's range, such as `1e999`, fails the confirmation with `holds a number too large to send`. Go's check takes it, and its reply then fails to encode, where `std.json` would write null.
 - `internal/front/follow` is not ported yet: its one function wraps `front/attach`'s `Attach`, which is not ported.
+- Markdown is read by Blood's `md`, and `internal/mdx` renders its events as `lrinfo.MD` does, with `anchor.slug`'s heading ids. [Blood's Markdown beside Go's](blood-markdown.md) lists what a reader sees otherwise, and the code that stays ours.
 
 ### System One
 

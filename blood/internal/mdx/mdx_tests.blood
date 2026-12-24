@@ -1,0 +1,546 @@
+namespace looprail.mdx
+
+priv struct Case {
+    input: str
+    want: str
+}
+
+priv fn case(input: str, want: str) -> Case {
+    Case { input: input.clone(), want: want.clone() }
+}
+
+/// The options of front/web/simple's prose: --web's.
+priv fn prosed() -> Options {
+    let o = Options.new()
+    o.prefix = "q-"
+    o.demote = 2
+    o.breaks = true
+    o.new_tab = true
+    o.show_html = true
+    o
+}
+
+test "an SVG image is drawn in the page" {
+    let o = Options.new()
+    o.pictures.insert("flow.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")
+    let figure = "<figure class=\"diagram\"><svg aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg><figcaption>A &amp; B</figcaption></figure>"
+    let got = o.html("Before.\n\n<img src=\"../assets/diagrams/flow.svg\" alt=\"A &amp; B\">\n\nAfter.").html
+    assert got == "<p>Before.</p>\n${figure}\n<p>After.</p>\n"
+    assert o.html("<img src=\"other.svg\" alt=\"x\">").html == ""
+    assert o.html("<img src=\"logo.jpg\" alt=\"x\">").html == ""
+}
+
+test "a code block names its language" {
+    let got = Options.new().html("```toml\na = \"<b>\"\n```\n\n```\nplain\n```\n\n    indented").html
+    assert got.contains("<figure class=\"code\" aria-label=\"TOML code\"><pre><code class=\"language-toml\">a = &#34;&lt;b&gt;&#34;</code></pre></figure>")
+    assert got.contains("<pre><code>plain</code></pre>")
+    assert got.contains("<pre><code>indented</code></pre>")
+}
+
+/// How many times needle is in s.
+priv fn count(s: str, needle: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while (try s.find_from(needle, at)) is .Ok(found) {
+        n += 1
+        at = found + 1
+    }
+    n
+}
+
+test "code_close ends what code_open starts" {
+    for lang in ["", "toml", "json", "rust"] {
+        let block = "${code_open(lang)}x${code_close(lang)}"
+        for tag in ["figure", "pre", "code"] {
+            assert count(block, "<${tag}") == count(block, "</${tag}>")
+        }
+        if !lang.is_empty() { assert count(block, "<figure") == 1 }
+        assert !block.contains("role=")
+    }
+}
+
+test "a link may hold code" {
+    let o = Options.new()
+    o.files.insert("glossary.md", File { home: "glossary", prefix: "glossary-" })
+    let got = o.inline("see [`needs` and more](glossary.md#needs), `[a](b)` and [plain](#x)")
+    assert got == "see <a href=\"#glossary-needs\"><code>needs</code> and more</a>, <code>[a](b)</code> and <a href=\"#x\">plain</a>"
+    assert o.inline("[`tidy`](examples/tidy.toml)") == "<code>tidy</code>"
+}
+
+test "only links the page can follow are kept" {
+    let o = Options.new()
+    o.prefix = "p-"
+    o.files.insert("README.md", File { home: "summary", prefix: "" })
+    o.files.insert("LRPS/README.md", File { home: "format", prefix: "format-" })
+    let cases = [
+        case("[a](#here)", "<a href=\"#p-here\">a</a>"),
+        case("[a](../README.md)", "<a href=\"#summary\">a</a>"),
+        case("[a](docs/LRPS/README.md#steps)", "<a href=\"#format-steps\">a</a>"),
+        case("[a](https://example.com/x)", "<a href=\"https://example.com/x\">a</a>"),
+        case("[a](mailto:x@example.com)", "<a href=\"mailto:x@example.com\">a</a>"),
+        case("[a](other.md)", "a"),
+        case("[a](javascript:alert(1))", "a"),
+        case("see https://example.com/y here", "see <a href=\"https://example.com/y\">https://example.com/y</a> here"),
+        case("<ftp://example.com/z>", "ftp://example.com/z"),
+        case("![a picture](../assets/logo.jpg)", "a picture"),
+    ]
+    for c in cases {
+        assert o.inline(c.input) == c.want
+    }
+}
+
+test "relative keeps a path but no other scheme" {
+    let o = Options.new()
+    o.relative = true
+    let cases = [
+        case("[a](../guide/#steps)", "<a href=\"../guide/#steps\">a</a>"),
+        case("[a](install.sh)", "<a href=\"install.sh\">a</a>"),
+        case("[a](#here)", "<a href=\"#here\">a</a>"),
+        case("[a](https://example.com/x)", "<a href=\"https://example.com/x\">a</a>"),
+        case("[a](javascript:alert(1))", "a"),
+        case("[a](//example.com/x)", "a"),
+        case("[a](/\\example.com/x)", "a"),
+        case("[a](\\\\\\\\example.com/x)", "a"),
+        case("[a](\\\\example.com/x)", "<a href=\"\\example.com/x\">a</a>"),
+        case("[a](< //example.com/x>)", "a"),
+        case("[a](a\\b)", "<a href=\"a\\b\">a</a>"),
+        case("[a](data:text/html,x)", "a"),
+        case("[a](JaVaScRiPt:alert(1))", "a"),
+        case("[a](&#106;avascript:alert(1))", "a"),
+        case("[a](java&#9;script:alert(1))", "a"),
+        case("[a](<java script:alert(1)>)", "a"),
+        case("[a](bad%zzescape)", "a"),
+        case("[a](:x)", "a"),
+    ]
+    for c in cases {
+        assert o.inline(c.input) == c.want
+    }
+}
+
+test "a link the caller keeps is still dropped when its scheme is not safe" {
+    let o = Options.new()
+    let html = o.inline_with("[a](javascript:alert(1)) [b](vbscript:x) [c](here.md)", { href => Href { dest: href.clone(), ok: true } }, { s => s.clone() })
+    assert html == "a b <a href=\"here.md\">c</a>"
+    let page = o.html_with("[a](here.md)", { _ => Href { dest: "javascript:alert(1)", ok: true } }, { s => s.clone() })
+    assert page.html == "<p>a</p>\n"
+}
+
+test "headings have slug ids and demote" {
+    let o = Options.new()
+    o.prefix = "g-"
+    o.demote = 1
+    let p = o.html("## The `run` command\n\ntext\n\n#### Deep\n\n##### Deeper\n\n### Fourth")
+    assert p.html.contains("<h3 id=\"g-the-run-command\">The <code>run</code> command</h3>")
+    assert p.html.contains("<h5 id=\"g-deep\">Deep</h5>")
+    assert p.html.contains("<h6 id=\"g-deeper\">Deeper</h6>")
+    assert p.html.contains("<h4 id=\"g-fourth\">Fourth</h4>")
+    assert p.nav == [Nav { id: "g-the-run-command", label: "The run command" }]
+}
+
+test "a heading whose slug an earlier one took gets the next free number" {
+    let p = Options.new().html("# Notes\n\n## Notes\n\n## Notes 1\n\n## Notes\n\n# 日本語\n\n# 日本語")
+    assert p.html == "<h1 id=\"notes\">Notes</h1>\n<h2 id=\"notes-1\">Notes</h2>\n<h2 id=\"notes-1-1\">Notes 1</h2>\n<h2 id=\"notes-2\">Notes</h2>\n<h1 id=\"\">日本語</h1>\n<h1 id=\"\">日本語</h1>\n"
+}
+
+test "sections split at top headings outside code" {
+    let o = Options.new()
+    o.prefix = "x-"
+    let s = o.sections("Intro.\n\n## One **bold**\n\n```\n## not a heading\n```\n\n- ## nor this\n\n## Two\n\n### Sub\n")
+    assert s.intro == "<p>Intro.</p>\n"
+    assert s.blocks.len() == 2
+    assert s.blocks[0].id == "x-one-bold"
+    assert s.blocks[0].title == "One bold"
+    assert s.blocks[1].id == "x-two"
+    assert s.blocks[0].html.contains("<pre><code>## not a heading</code></pre>")
+    assert s.blocks[0].html.contains("<li>")
+    assert s.blocks[1].sub == [Nav { id: "x-sub", label: "Sub" }]
+}
+
+test "raw HTML is drawn only where the page knows it" {
+    let o = Options.new()
+    o.prefix = "p-"
+    o.slots.insert("tools", "<div class=\"tools\"></div>")
+    let got = o.html("<!-- a comment\nover lines -->\n\n<a id=\"example-one\"></a>**One.** Run `x` <file> <b>bold</b><!-- inline -->\n\n${slot("tools")}\n\n<script>alert(1)</script>\n\n<details><summary>x</summary></details>\n").html
+    assert got.contains("<p><a id=\"p-example-one\"></a><strong>One.</strong> Run <code>x</code> &lt;file&gt; &lt;b&gt;bold&lt;/b&gt;</p>")
+    assert got.contains("<div class=\"tools\"></div>")
+    for unwanted in ["comment", "inline", "<script", "alert", "<details", "<summary"] {
+        assert !got.contains(unwanted)
+    }
+}
+
+/// The options with every switch on: breaks, new_tab and show_html.
+priv fn all_on() -> Options {
+    let o = Options.new()
+    o.breaks = true
+    o.new_tab = true
+    o.show_html = true
+    o
+}
+
+test "each switch works on its own" {
+    let on = Options.new()
+    on.breaks = true
+    let off = all_on()
+    off.breaks = false
+    assert on.html("one\ntwo").html == "<p>one<br>\ntwo</p>\n"
+    assert off.html("one\ntwo").html == "<p>one\ntwo</p>\n"
+    on = Options.new()
+    on.new_tab = true
+    off = all_on()
+    off.new_tab = false
+    assert on.html("[x](https://example.com)").html == "<p><a href=\"https://example.com\" rel=\"noopener noreferrer\" target=\"_blank\">x</a></p>\n"
+    assert off.html("[x](https://example.com)").html == "<p><a href=\"https://example.com\">x</a></p>\n"
+    on = Options.new()
+    on.show_html = true
+    off = all_on()
+    off.show_html = false
+    let raw = "<div onclick=\"x()\">\n<script>alert(1)</script>\n</div>"
+    assert on.html(raw).html == "<p>&lt;div onclick=&#34;x()&#34;&gt;<br>\n&lt;script&gt;alert(1)&lt;/script&gt;<br>\n&lt;/div&gt;</p>\n"
+    assert off.html(raw).html == ""
+}
+
+test "a table is wrapped" {
+    let got = Options.new().html("| A | B |\n| --- | --- |\n| `x` | a \\| b |\n").html
+    assert got == "<div class=\"tablewrap\"><table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>x</code></td>\n<td>a | b</td>\n</tr>\n</tbody>\n</table></div>\n"
+    let aligned = Options.new().html("| L | R | C |\n|:--|--:|:-:|\n| 1 |\n").html
+    assert aligned == "<div class=\"tablewrap\"><table>\n<thead>\n<tr>\n<th style=\"text-align:left\">L</th>\n<th style=\"text-align:right\">R</th>\n<th style=\"text-align:center\">C</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td style=\"text-align:left\">1</td>\n<td></td>\n<td></td>\n</tr>\n</tbody>\n</table></div>\n"
+    assert Options.new().html("| A |\n| - |\n").html == "<div class=\"tablewrap\"><table>\n<thead>\n<tr>\n<th>A</th>\n</tr>\n</thead>\n</table></div>\n"
+}
+
+test "CommonMark and GFM syntax" {
+    let got = Options.new().html("Some *italic*, _also_, **bold** and ~~gone~~ text, a snake_case_name and 2 * 3.\n\n> A quote\n> over two lines.\n\n---\n\n- outer\n  - inner\n  - inner two\n- outer two\n\n1. first\n2. second\n\n- [ ] to do\n- [x] done\n\n***\n\n- [ ] loose\n\n- ```\n  x\n  ```\n").html
+    for want in [
+        "<em>italic</em>", "<em>also</em>", "<strong>bold</strong>", "<del>gone</del>",
+        "a snake_case_name and 2 * 3.",
+        "<blockquote>\n<p>A quote\nover two lines.</p>\n</blockquote>",
+        "<hr>",
+        "<ul>\n<li>outer\n<ul>\n<li>inner</li>\n<li>inner two</li>\n</ul>\n</li>\n<li>outer two</li>\n</ul>",
+        "<ol>\n<li>first</li>\n<li>second</li>\n</ol>",
+        "<li><input disabled=\"\" type=\"checkbox\"> to do</li>",
+        "<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>",
+        "<ul>\n<li>\n<p><input disabled=\"\" type=\"checkbox\"> loose</p>\n</li>\n<li>\n<pre><code>x</code></pre>\n</li>\n</ul>",
+    ] {
+        assert got.contains(want)
+    }
+    assert Options.new().html("3. three\n4. four\n").html == "<ol start=\"3\">\n<li>three</li>\n<li>four</li>\n</ol>\n"
+}
+
+test "inline has no blocks" {
+    let cases = [
+        case("Starts a **run**.", "Starts a <strong>run</strong>."),
+        case("# not a heading", "# not a heading"),
+        case("- not a list", "- not a list"),
+        case("one\n\ntwo", "one\ntwo"),
+        case("`a` *b* ~~c~~ <x>", "<code>a</code> <em>b</em> <del>c</del> &lt;x&gt;"),
+        case("| not | a | table |\n|-", "| not | a | table |\n|-"),
+        case("    four spaces in", "four spaces in"),
+        case("", ""),
+    ]
+    for c in cases {
+        assert Options.new().inline(c.input) == c.want
+    }
+}
+
+test "the link closure decides where a link goes" {
+    let seen: Vec<str> = []
+    let got = Options.new().html_with("[a](here.md) and [b](gone.md).\n\n<img src=\"pic.png\" alt=\"x\">\n\n<p><img data-src=\"a.png\" src=\"b.png\"><img src=\"c.png\"></p>\n", { href =>
+        seen.push(href.clone())
+        Href { dest: "#to-${href}", ok: href != "gone.md" }
+    }, { s => s.clone() })
+    assert got.html == "<p><a href=\"#to-here.md\">a</a> and b.</p>\n"
+    assert seen == ["here.md", "gone.md", "pic.png", "b.png"]
+}
+
+test "rewrite changes prose and not code" {
+    let doc = "## old title\n\nold text `old`\n\n### old heading\n\n- *old* [old](#old)\n\n```\nold\n```\n"
+    let o = Options.new()
+    let s = o.sections_with(doc, { d => Href { dest: d.clone(), ok: true } }, { t => t.replace("old", "new") })
+    assert s.blocks.len() == 1
+    assert s.blocks[0].title == "new title"
+    assert s.blocks[0].sub == [Nav { id: "old-heading", label: "new heading" }]
+    for want in ["<p>new text <code>old</code></p>", "<h3 id=\"old-heading\">new heading</h3>", "<li><em>new</em> <a href=\"#old\">new</a></li>", "<pre><code>old</code></pre>"] {
+        assert s.blocks[0].html.contains(want)
+    }
+    let plain = o.sections(doc)
+    assert plain.blocks[0].title == "old title"
+    assert plain.blocks[0].sub[0].label == "old heading"
+    assert plain.blocks[0].html.contains("<p>old text ")
+}
+
+/// Whether a tag of html has an event handler, as onerror.
+priv fn has_handler(html: str) -> bool {
+    let at: u64 = 0
+    while (try html.find_from("<", at)) is .Ok(open) {
+        let close = (try html.find_from(">", open)).ok() ?? html.len()
+        let tag = html[open..close].clone()
+        let k: u64 = 0
+        while (try tag.find_from(" on", k)) is .Ok(on) {
+            let n = on + 3
+            while n < tag.len() && tag.byte(n) >= 'a' && tag.byte(n) <= 'z' { n += 1 }
+            if n > on + 3 && n < tag.len() && tag.byte(n) == '=' { return true }
+            k = on + 1
+        }
+        at = open + 1
+    }
+    false
+}
+
+/// s with its ASCII letters in lower case.
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() { out.push_byte(std.text.ascii_lower(s.byte(i))) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "prose lets no HTML through" {
+    for input in [
+        "<script>alert(1)</script>",
+        "Look: <script>alert(1)</script>",
+        "<img src=x onerror=\"alert(1)\">",
+        "Look: <img src=x onerror=\"alert(1)\">",
+        "[x](javascript:alert(1))",
+        "[x](data:text/html,<script>alert(1)</script>)",
+        "<a href=\"javascript:alert(1)\">x</a>",
+        "Look: <a href=\"https://evil.example\">x</a>",
+        "![x](https://evil.example/x.png)",
+        "Look: &lt;b&gt;bold&lt;/b&gt;",
+        "Look: \\<b>bold\\</b>",
+        "<javascript:alert(1)>",
+        "[x][r]\n\n[r]: javascript:alert(1)",
+    ] {
+        for got in [prosed().html(input).html, prosed().inline(input)] {
+            let low = lower(got)
+            for bad in ["<script", "<img", "href=\"javascript:", "href=\"data:", "<a href=\"https://evil"] {
+                assert !low.contains(bad)
+            }
+            assert !has_handler(low)
+        }
+        let flat = std.text.join(plain_lines(input), " ")
+        assert !flat.contains("<") && !flat.contains(">")
+    }
+    assert std.text.join(plain_lines("See ![the logo](https://example.com/x.png) here."), " ") == "See here."
+    let cases = [
+        case("Use <T> generics on Vec<String>, then `git show <short commit>`.", "Use ‹T› generics on Vec‹String›, then git show ‹short commit›."),
+        case("<name>\n\nis yours.", "‹name› is yours."),
+        case("Keep<!-- a note --> it.", "Keep it."),
+        case("Go <a id=\"x\"></a>there.", "Go there."),
+    ]
+    for c in cases {
+        assert std.text.join(plain_lines(c.input), " ") == c.want
+    }
+    assert prosed().html("<script>alert(1)</script>").html.contains("&lt;script&gt;")
+    assert count(prosed().html("See [the run](https://example.com/run) and <https://example.com>.").html, "rel=\"noopener noreferrer\" target=\"_blank\"") == 2
+    assert !prosed().html("[x](relative/path)").html.contains("<a")
+    assert prosed().html("one\ntwo").html == "<p>one<br>\ntwo</p>\n"
+}
+
+test "plain lines are one line for each block of text" {
+    let ask = "# Planned Next (Simple) triage\n\n## Ready\n\n- #876 Make `--web2` render markdown\n- #877 Keep the *clock* still\n\n| a | b |\n|---|---|\n| c | d |\n\n```\nline one\nline two\n```\n\nEach ticket\nApprove?"
+    assert plain_lines(ask) == ["Planned Next (Simple) triage", "Ready", "#876 Make --web2 render markdown", "#877 Keep the clock still", "a", "b", "c", "d", "line one", "line two", "Each ticket Approve?"]
+    assert plain_lines("") == []
+    assert plain_lines("a\u{3000}\u{a0}b") == ["a b"]
+}
+
+test "prose headings sit under the page's own" {
+    let p = prosed().html("# Planned Next (Simple) triage\n\n## Ready\n\n- #876 Make `--web2` render markdown\n- #877 Keep the *clock* still\n\nready to start.\nApprove?")
+    for want in [
+        "<h3 id=\"q-planned-next-simple-triage\">Planned Next (Simple) triage</h3>",
+        "<h4 id=\"q-ready\">Ready</h4>",
+        "<li>#876 Make <code>--web2</code> render markdown</li>",
+        "<em>clock</em>",
+        "ready to start.<br>\nApprove?",
+    ] {
+        assert p.html.contains(want)
+    }
+}
+
+test "targets are the links, the images and the raw HTML outside code" {
+    let got = targets("[a](one.md) ![b](two.png) `[c](three.md)` <img src=\"x.svg\">\n\n<div data-file=\"f.toml\"></div>\n\n```\n[d](four.md)\n```\n\n[e][r]\n\n[r]: five.md\n")
+    assert got == [
+        .Dest { dest: "one.md" },
+        .Dest { dest: "two.png" },
+        .Raw { html: "<img src=\"x.svg\">" },
+        .Raw { html: "<div data-file=\"f.toml\"></div>\n" },
+        .Dest { dest: "five.md" },
+    ]
+}
+
+test "events nest each container in a pair" {
+    let got = events("> - a\n>   1. b\n\nx *y*\n")
+    assert got == [
+        .Quote,
+        .List { ordered: false, start: 0, tight: true },
+        .Item { number: 0, task: .None },
+        .Para { tight: true }, .Text { text: "a" }, .EndPara,
+        .List { ordered: true, start: 1, tight: true },
+        .Item { number: 1, task: .None },
+        .Para { tight: true }, .Text { text: "b" }, .EndPara,
+        .EndItem, .EndList,
+        .EndItem, .EndList,
+        .EndQuote,
+        .Para { tight: false }, .Text { text: "x " }, .Open { tag: .Em }, .Text { text: "y" }, .Close { tag: .Em }, .EndPara,
+    ]
+}
+
+test "a document nested thousands deep renders without recursion" {
+    let quotes: str = ""
+    for _ in 0..5000 { quotes.push("> ") }
+    quotes.push("deep")
+    let html = Options.new().html(quotes).html
+    assert count(html, "<blockquote>") == 5000
+    assert count(html, "</blockquote>") == 5000
+    assert html.contains("<p>deep</p>")
+    let list: str = ""
+    for i in 0..2000 {
+        for _ in 0..i { list.push("  ") }
+        list.push("- x\n")
+    }
+    let lists = Options.new().html(list).html
+    assert count(lists, "<ul>") == count(lists, "</ul>")
+    assert count(lists, "<li>") == 2000
+    assert plain_lines(quotes) == ["deep"]
+    let deep: str = ""
+    for _ in 0..20000 { deep.push("*[a ") }
+    for _ in 0..20000 { deep.push("](b)* ") }
+    let flat = Options.new().inline(deep)
+    assert count(flat, "<em>") == count(flat, "</em>")
+    let same: str = ""
+    for _ in 0..20000 { same.push("# a\n") }
+    let ids = attrs(Options.new().html(same).html, "id")
+    assert ids.len() == 20000
+    assert ids[0] == "a" && ids[1] == "a-1" && ids[19999] == "a-19999"
+}
+
+/// The folder of this package's sources: blood/internal/mdx from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+/// A test runs in the folder blood was started in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/mdx/mdx.blood") ?? false { "internal/mdx" } else { "." }
+}
+
+/// The checkout's top folder, from the folder blood was started in.
+priv fn checkout() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/mdx/mdx.blood") ?? false { ".." } else { "../../.." }
+}
+
+/// The text of each ATX heading of src outside a code fence, as written.
+priv fn headings_of(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let fence: str = ""
+    for line in src.split("\n") {
+        let t = line.trim()
+        if !fence.is_empty() {
+            if t.starts_with(fence) { fence = "" }
+            continue
+        }
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = t[0..3].clone()
+            continue
+        }
+        let hashes: u64 = 0
+        while hashes < line.len() && line.byte(hashes) == '#' { hashes += 1 }
+        if hashes >= 1 && hashes <= 6 && hashes < line.len() && line.byte(hashes) == ' ' {
+            out.push(line[hashes..].trim())
+        }
+    }
+    out
+}
+
+/// The values of each attr="…" in html, in order.
+priv fn attrs(html: str, attr: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let open = " ${attr}=\""
+    let at: u64 = 0
+    while (try html.find_from(open, at)) is .Ok(found) {
+        let from = found + open.len()
+        let end = (try html.find_from("\"", from)).ok() ?? html.len()
+        out.push(html[from..end].clone())
+        at = end
+    }
+    out
+}
+
+// Every heading of every LRP, migration guide and guide of the site has the
+// id looprail.anchor.slug makes of it as written, as the links the docs and
+// the spec generator write expect, and no two headings of a page share one.
+// Every link from one of them to a heading of another goes to an id it has.
+// An in-page link goes to the page that holds them all, the Spec page or the
+// site's guide, and lrinfo's and sitegen's tests check those.
+test "every heading of the docs has its slug as id, once" {
+    provide { std.sys.Host } {
+        let root = checkout()
+        let pages: Map<str, Vec<str>> = Map.new()
+        let bodies: Vec<(str, str)> = []
+        for dir in ["looprail/lrp/proposals", "looprail/lrp/migrations", "site/mds"] {
+            for entry in std.sys.Fs.list(std.path.join(root, dir))? {
+                if !entry.name.ends_with(".md") { continue }
+                let src = std.sys.Fs.read_text(std.path.join(std.path.join(root, dir), entry.name))?
+                let o = Options.new()
+                o.relative = true
+                let html = o.html(src).html
+                let ids = attrs(html, "id")
+                let unique: Set<str> = Set.new()
+                for id in ids {
+                    if !id.is_empty() { assert unique.insert(id.clone()) }
+                }
+                for h in headings_of(src) {
+                    assert ids.contains(looprail.anchor.slug(h))
+                }
+                pages.insert("${dir}/${entry.name}", ids)
+                bodies.push(("${dir}/${entry.name}", html))
+            }
+        }
+        assert bodies.len() > 60
+        let checked: u64 = 0
+        for page in bodies {
+            let from = page.0.clone()
+            for href in attrs(page.1, "href") {
+                let hash = (try href.find("#")).ok() ?? href.len()
+                if hash == href.len() || href.starts_with("http") { continue }
+                let file = href[0..hash].clone()
+                let frag = href[hash + 1..].clone()
+                if file.is_empty() { continue }
+                let to = std.path.normalize(std.path.join(std.path.parent(from) ?? ".", file))
+                if pages.get_view(to) is .Some(ids) {
+                    assert ids.contains(frag)
+                    checked += 1
+                }
+            }
+        }
+        assert checked > 0
+    }
+}
+
+/// The first name LINE uses of a looprail package other than this one and
+/// looprail.anchor, or "". A workspace member can use another's public names
+/// with no Dep in its manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.mdx") && !rest.starts_with("looprail.anchor.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail but anchor" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}

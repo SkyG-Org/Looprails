@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.mdx"
+    deps: [Dep { name: "md", source: .Path { path: "../../vendor/md" } }]
+}
