@@ -1,0 +1,5 @@
+connected: 2025-11-25
+tools: ask,echo,expire,slow
+echo: {"content":[{"type":"text","text":"echo:hi"}]}
+slow: {"content":[{"type":"text","text":"slow done"}]}
+closed

@@ -1,0 +1,842 @@
+namespace looprail.agent.mcp
+
+// The tests run the client over the HTTP link against a fake MCP server on
+// a loopback looprail.httpd listener. The fake answers each request with
+// a reply of its script: the recorded answers of go-sdk v1.8.0's
+// streamable server, from testdata/http, or a reply a test writes. Every
+// wait is on a condition; a stream that waits for a later request looks
+// again at each tick of the server.
+
+/// One answer of the fake: the first unused reply whose when the request's
+/// key holds, its method, its Last-Event-ID and its body. Its body is
+/// written a part at a time, each once the fake has seen after requests,
+/// and a held stream stays open until the client goes; forever is a part
+/// written again and again.
+priv struct Reply {
+    when: str = ""
+    status: u16 = 200
+    headers: Vec<(str, str)> = []
+    writes: Vec<(u64, str)> = []
+    hold: bool = false
+    forever: str = ""
+}
+
+/// A request the fake saw: its method, path, the headers MCP sets, and
+/// its body.
+priv struct Seen {
+    method: str
+    path: str
+    headers: Vec<(str, str)>
+    body: str
+}
+
+/// The fake's state.
+priv struct Fake {
+    replies: Vec<Reply> = []
+    used: Vec<bool> = []
+    seen: Vec<Seen> = []
+    /// The reply and the next part of each pulled stream, by request id.
+    flights: Map<u64, (u64, u64)> = Map.new()
+}
+
+/// The request headers the fake records, as go-sdk's recorder kept them.
+priv fn kept_headers() -> Vec<str> {
+    ["Accept", "Authorization", "Content-Type", "Last-Event-Id", "Mcp-Method", "Mcp-Name", "Mcp-Protocol-Version", "Mcp-Session-Id", "X-Probe"]
+}
+
+/// The fake as pkg/http serves it: every method and path reach handle.
+priv layer FakeMcp(s: std.sync.Mutex<Fake>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 0
+        for m in [http.Method.Get, http.Method.Post, http.Method.Delete] {
+            b.add(m, "/*rest", id)?
+            id += 1
+        }
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let headers: Vec<(str, str)> = []
+        for k in kept_headers() {
+            if req.header(k) is .Some(v) {
+                headers.push((k.clone(), v.clone()))
+            }
+        }
+        let method = http.method_name(req.method())
+        let body = std.text.from_utf8_lossy(req.body_bytes())
+        let key = "$method ${req.header("Last-Event-Id") ?? ""} $body"
+        let seen = Seen { method: method.clone(), path: std.text.from_utf8_lossy(req.path()), headers, body }
+        let picked: Option<(u64, Reply, u64)> = s.with { mut f =>
+            f.seen.push(seen.clone())
+            let n = f.seen.len()
+            let found: Option<u64> = .None
+            for i in 0..f.replies.len() {
+                if found.is_none() && !f.used[i] && key.contains(f.replies[i].when) {
+                    found = .Some(i)
+                }
+            }
+            match found {
+                .Some(i) => {
+                    f.used[i] = true
+                    .Some((i, f.replies[i].clone(), n))
+                },
+                .None => .None,
+            }
+        }
+        let .Some((i, r, n)) = picked else {
+            return http.Outcome.Reply(http.Response.text(500u16, "the fake has no reply"))
+        }
+        let ready = !r.hold && r.forever.is_empty()
+        for w in r.writes {
+            if w.0 > n {
+                ready = false
+            }
+        }
+        if ready {
+            let text = std.text.join([w.1.clone() for w in r.writes], "")
+            let resp = http.Response.bytes(r.status, std.bytes.of_str(text))
+            for (k, v) in r.headers {
+                resp = resp.with_header(k, v)
+            }
+            return http.Outcome.Reply(resp)
+        }
+        let head = http.ResponseHead.new(r.status)
+        for (k, v) in r.headers {
+            head = head.with_header(k, v) ?? http.ResponseHead.new(r.status)
+        }
+        s.with { mut f => f.flights.insert(meta.request_id, (i, 0)) }
+        http.Outcome.Pull { head, flight: http.FlightId.new(i) }
+    }
+
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let (text, step): (str, u8) = s.with { mut f =>
+            let .Some((i, next)) = f.flights.lookup(meta.request_id) else { return ("", 0u8) }
+            let r = f.replies[i].clone()
+            let n = f.seen.len()
+            let at = next
+            let text = ""
+            while at < r.writes.len() && r.writes[at].0 <= n {
+                text.push(r.writes[at].1)
+                at += 1
+            }
+            f.flights.insert(meta.request_id, (i, at))
+            if !r.forever.is_empty() {
+                text.push(r.forever)
+                return (text, 1u8)
+            }
+            if at == r.writes.len() && !r.hold {
+                return (text, 0u8)
+            }
+            (text, if text.is_empty() { 2u8 } else { 1u8 })
+        }
+        out.push_str(text)
+        match step {
+            0u8 => http.PullStep.Done,
+            1u8 => http.PullStep.More,
+            _ => http.PullStep.Wait,
+        }
+    }
+}
+
+/// Serves the fake with replies on loopback while use_server runs in a
+/// fork with its URL, and gives what use_server gave and the requests the
+/// fake saw.
+priv fn with_fake(move replies: Vec<Reply>, use_server: (str) -> Vec<str>) -> (Vec<str>, Vec<Seen>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let n = replies.len()
+    let state = std.sync.Mutex.new(Fake { replies, used: [false for _i in 0..n] })
+    defer { let _ = std.sync.Mutex.into_inner(move state) }
+    let stop = std.sync.Atomic.new(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    let config = looprail.httpd.ticking(http.ServerConfig { drain_ms: 2000u64 })
+    let (bound, handle) = http.BoundServer.bind(config)?
+    let url = looprail.httpd.base_url(handle)
+    handle.release()
+    let got = serve_fake(state, stop, move bound, url, use_server)?
+    let seen = state.with { f => f.seen.clone() }
+    (got, seen)
+}
+
+/// Serves bound on this task until use_server, in a fork, returns.
+priv fn serve_fake(s: std.sync.Mutex<Fake>, stop: std.sync.Atomic<bool>, move bound: http.BoundServer, url: str, use_server: (str) -> Vec<str>) -> Vec<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { FakeMcp(s), http.SseHub.None, looprail.httpd.StopWhen(stop), http.WorkerLane.None, http.PipeLane.None } {
+        scope {
+            let task = fork {
+                let got = use_server(url)
+                stop.store(true, .Release)
+                got
+            }
+            let failure: Option<std.sys.IoError> = .None
+            try { bound.run()? } catch {
+                std.sys.IoError { kind, path } => failure = .Some(std.sys.io(kind, path)),
+                other => failure = .Some(std.sys.io(std.sys.IoKind.Invalid, "the fake's routes conflict: ${std.text.show(other)}")),
+            }
+            let got = std.tasks.Task.join_ok(move task)
+            if failure is .Some(e) { fail e }
+            got
+        }
+    }
+}
+
+/// What a test has the client do, as go-sdk's probe client does it.
+priv enum Step {
+    /// Connects; a failure ends the steps.
+    Connect,
+    /// Lists the tools, by name.
+    Tools,
+    /// Calls tool with the text hi, with a progress token when progress.
+    Call { tool: str, progress: bool },
+    /// Sets the log level to debug.
+    SetLevel,
+    /// Starts a call of tool and waits for nothing.
+    Start { tool: str },
+    /// Waits for the next of what the server sends.
+    Await,
+    /// Starts a call of tool and cancels it at once.
+    StartCancel { tool: str },
+    /// Calls method with params, printing what came under label.
+    Raw { label: str, method: str, params: str },
+}
+
+/// The params of a call of tool.
+priv fn call_params(tool: str, progress: bool) -> str {
+    let meta = if progress { "\"_meta\":{\"progressToken\":\"tok\"}," } else { "" }
+    "{$meta\"name\":${quoted(tool)},\"arguments\":{\"text\":\"hi\"}}"
+}
+
+/// Takes what came during a call, keeping progress and log notes.
+priv fn take_notes(mut c: Client, mut notes: Vec<str>) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    loop {
+        let e = c.next(c.now())
+        match e {
+            .Progress { params } => notes.push("progress: ${std.json.encode(params)}"),
+            .Log { params } => notes.push("log: ${std.json.encode(params)}"),
+            .Timeout => return,
+            .Closed { .. } => return,
+            _ => (),
+        }
+    }
+}
+
+/// Runs steps against the server at url, over a link set up as opts with
+/// url, as go-sdk's probe client does, and gives what it printed: each
+/// step's result, then closed, then the notes sorted, and the sign-in the
+/// server asked for last.
+priv fn session(url: str, opts: HttpOptions, version: str, steps: Vec<Step>) -> Vec<str>
+    needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    let o = opts.clone()
+    o.url = url.clone()
+    let made = try HttpPump.new(o)
+    let pump = match move made {
+        .Ok(p) => p,
+        .Err(e) => return ["pump: ${e.text}"],
+    }
+    let link = Link.http(mut pump)
+    scope {
+        let task = fork { pump.run() }
+        let c = Client.new(move link, ClientOptions { info: Implementation { name: "looprail", version: "1" }, version: version.clone() })
+        let printed = run_steps(mut c, steps)
+        let sign_in = c.sign_in()
+        c.close()
+        std.tasks.Task.join_ok(move task)
+        if sign_in is .Some(si) {
+            printed.push("sign-in: ${si.status} ${si.www_authenticate}")
+        }
+        printed
+    }
+}
+
+/// The deadline of each call: far past what a loaded machine needs.
+priv const CALL_NS: u64 = 120_000_000_000
+
+/// What steps print, as session says.
+priv fn run_steps(mut c: Client, steps: Vec<Step>) -> Vec<str> needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let out: Vec<str> = []
+    let notes: Vec<str> = []
+    for step in steps {
+        let deadline = c.now() + CALL_NS
+        match step {
+            .Connect => {
+                let got = try c.connect(deadline)
+                match got {
+                    .Ok(()) => {
+                        let v = match c.initialized() {
+                            .Some(r) => r.protocol_version.clone(),
+                            .None => "",
+                        }
+                        out.push("connected: $v")
+                    },
+                    .Err(e) => {
+                        out.push("connect: ${e.text}")
+                        return out
+                    },
+                }
+            },
+            .Tools => {
+                let got = try c.list_tools("", deadline)
+                match got {
+                    .Ok(r) => {
+                        let names = [t.name.clone() for t in r.tools]
+                        names.sort()
+                        out.push(if names.is_empty() { "tools: ok" } else { "tools: ${std.text.join(names, ",")}" })
+                    },
+                    .Err(e) => out.push("tools: error: ${e.text}"),
+                }
+            },
+            .Call { tool, progress } => {
+                let got = try c.call_raw("tools/call", .Some(call_params(tool, progress)), deadline)
+                match got {
+                    .Ok(raw) => out.push("$tool: $raw"),
+                    .Err(e) => out.push("$tool: error: ${e.text}"),
+                }
+            },
+            .SetLevel => {
+                let got = try c.set_logging_level("debug", deadline)
+                if got is .Err(e) {
+                    out.push("setLevel: error: ${e.text}")
+                }
+            },
+            .Start { tool } => {
+                let _ = c.start("tools/call", .Some(call_params(tool, false)))
+            },
+            .StartCancel { tool } => {
+                let id = c.start("tools/call", .Some(call_params(tool, false)))
+                c.cancel(id, "test")
+            },
+            .Raw { label, method, params } => {
+                let got = try c.call_raw(method, .Some(params.clone()), deadline)
+                match got {
+                    .Ok(raw) => out.push("$label: $raw"),
+                    .Err(e) => out.push("$label: error: ${e.text}"),
+                }
+            },
+            .Await => {
+                let e = c.next(deadline)
+                match e {
+                    .Progress { params } => notes.push("progress: ${std.json.encode(params)}"),
+                    .Log { params } => notes.push("log: ${std.json.encode(params)}"),
+                    _ => (),
+                }
+            },
+        }
+        take_notes(mut c, mut notes)
+    }
+    out.push("closed")
+    notes.sort()
+    for n in notes {
+        out.push(n.clone())
+    }
+    out
+}
+
+/// One exchange of go-sdk's client with go-sdk's server, as goprobe's
+/// recorder wrote it.
+@derive(std.Json)
+priv struct Recorded {
+    seq: i64
+    method: str
+    path: str
+    headers: std.json.Value
+    body: str
+    status: u16
+    resp_headers: std.json.Value
+    writes: Option<Vec<RecordedWrite>> = .None
+}
+
+/// One write of a recorded body, after the request of seq after came.
+@derive(std.Json)
+priv struct RecordedWrite {
+    after: u64
+    data: str
+}
+
+/// The folder of the recorded HTTP sessions.
+priv fn http_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/agent/mcp/testdata/http") ?? false { "internal/agent/mcp/testdata/http" } else { "testdata/http" }
+}
+
+/// The members of a JSON object of strings, in order.
+priv fn string_pairs(v: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if values[i] is .Str { value } {
+                out.push((keys[i].clone(), value.clone()))
+            }
+        }
+    }
+    out
+}
+
+/// The exchanges recorded for case name.
+priv fn recorded(name: str) -> Vec<Recorded> needs { std.sys.Fs } {
+    let out: Vec<Recorded> = []
+    for line in file_lines(std.path.join(http_dir(), "$name.jsonl")) {
+        let got = try std.json.decode<Recorded>(line)
+        if got is .Ok(r) {
+            out.push(r)
+        }
+    }
+    out
+}
+
+/// The fake's script that answers as the recorded server did, in order.
+priv fn replay_replies(recs: Vec<Recorded>) -> Vec<Reply> {
+    let out: Vec<Reply> = []
+    for r in recs {
+        let writes: Vec<(u64, str)> = []
+        if r.writes is .Some(ws) {
+            for w in ws {
+                writes.push((w.after, w.data.clone()))
+            }
+        }
+        out.push(Reply { status: r.status, headers: string_pairs(r.resp_headers), writes })
+    }
+    out
+}
+
+/// What differs between the requests the fake saw and those go-sdk's
+/// client sent: method, path, the headers MCP sets, compared by name in
+/// any case, and the body as a JSON value. pkg/http sends Accept: */* on a
+/// request that sets none, as the DELETE, where Go's sends no Accept.
+priv fn requests_diff(seen: Vec<Seen>, recs: Vec<Recorded>) -> Vec<str> {
+    let bad: Vec<str> = []
+    let n = std.num.max(seen.len(), recs.len())
+    for i in 0..n {
+        let got = match seen.get_view(i) {
+            .Some(s) => {
+                let hs = ["${std.text.lower(h.0)}=${h.1}" for h in s.headers if !(h.0 == "Accept" && h.1 == "*/*")]
+                hs.sort()
+                "${s.method} ${s.path} ${std.text.join(hs, " ")} ${canon(s.body)}"
+            },
+            .None => "(none)",
+        }
+        let want = match recs.get_view(i) {
+            .Some(r) => {
+                let hs = ["${std.text.lower(h.0)}=${h.1}" for h in string_pairs(r.headers)]
+                hs.sort()
+                "${r.method} ${r.path} ${std.text.join(hs, " ")} ${canon(r.body)}"
+            },
+            .None => "(none)",
+        }
+        if got != want {
+            bad.push("request ${i + 1}: got $got, want $want")
+        }
+    }
+    bad
+}
+
+/// line up to the words of a JSON reader after "failed to decode ...: ",
+/// which are std.json's in Blood and encoding/json's in Go.
+priv fn decoder_cut(line: str) -> str {
+    for phrase in ["failed to decode response: ", "failed to decode event: "] {
+        if (try line.find(phrase)) is .Ok(at) {
+            return line[..at + phrase.len()].clone()
+        }
+    }
+    line.clone()
+}
+
+/// line, a go-sdk error, without the session ids it names: the link
+/// keeps a session id out of every error, as a secret.
+priv fn without_session_ids(line: str) -> str {
+    let out = line.clone()
+    while (try out.find(" (session ID: ")) is .Ok(at) {
+        let rest: str = out[at..].clone()
+        let close = (try rest.find(")")).ok() ?? rest.len() - 1
+        out = "${out[..at]}${rest[close + 1..]}"
+    }
+    let phrase = "mismatching session IDs"
+    if (try out.find(phrase)) is .Ok(at) {
+        out = out[..at + phrase.len()].clone()
+    }
+    out
+}
+
+/// What differs between lines got and want, each JSON part as a value. A
+/// tools list prints ok in place of its names when the case says so.
+priv fn lines_diff(got: Vec<str>, want: Vec<str>) -> Vec<str> {
+    let bad: Vec<str> = []
+    let n = std.num.max(got.len(), want.len())
+    for i in 0..n {
+        let a = probe_line(decoder_cut(got.get_cloned(i) ?? "(none)"))
+        let b = probe_line(decoder_cut(without_session_ids(want.get_cloned(i) ?? "(none)")))
+        if a != b {
+            bad.push("got $a, want $b")
+        }
+    }
+    bad
+}
+
+/// The steps of goprobe's client case name, as go-sdk's client ran them.
+priv fn case_steps(name: str) -> Vec<Step> {
+    let steps: Vec<Step> = [Step.Connect]
+    if name == "sse" || name == "json" || name == "new" {
+        steps.push(Step.Tools)
+        steps.push(Step.Call { tool: "echo", progress: false })
+        steps.push(Step.SetLevel)
+        steps.push(Step.Call { tool: "slow", progress: true })
+        if name == "sse" {
+            steps.push(Step.Call { tool: "ask", progress: false })
+        }
+    } else if name == "expire" {
+        steps.push(Step.Call { tool: "expire", progress: false })
+        steps.push(Step.Call { tool: "echo", progress: false })
+        steps.push(Step.Call { tool: "echo", progress: false })
+    } else if name == "stateless" || name == "s-events" {
+        steps.push(Step.Call { tool: "echo", progress: false })
+    } else if name == "s-noanswer" || name == "s-noresume" || name == "s-busycall" {
+        steps.push(Step.Call { tool: "echo", progress: false })
+        steps.push(Step.Call { tool: "echo", progress: false })
+    } else if name == "s-mismatch" {
+        steps.push(Step.Tools)
+        steps.push(Step.Tools)
+    }
+    steps
+}
+
+/// The path goprobe's case name reaches.
+priv fn case_path(name: str) -> str {
+    match name {
+        "json" => "/json",
+        "expire" => "/expire",
+        "auth" => "/auth",
+        "forbid" => "/forbid",
+        "redirect" => "/redirect",
+        "stateless" => "/stateless",
+        "busy" => "/busy",
+        "html" => "/html",
+        "sse" => "/sse",
+        "new" => "/sse",
+        _ => "/mcp",
+    }
+}
+
+/// The sign-in line each recorded case ends with, "" for none.
+priv fn case_sign_in(name: str) -> str {
+    match name {
+        "auth" => "sign-in: 401 Bearer resource_metadata=\"http://127.0.0.1:PORT/.well-known/oauth-protected-resource\"",
+        "forbid" => "sign-in: 403 Bearer error=\"insufficient_scope\", scope=\"tools\"",
+        _ => "",
+    }
+}
+
+@timeout(secs: 600)
+test "the HTTP link speaks to a recorded go-sdk server as go-sdk's streamable client did" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let bad: Vec<str> = []
+        // The first ten are goprobe's server, the rest its scripted replies.
+        let cases = ["sse", "json", "new", "expire", "auth", "forbid", "redirect", "stateless", "busy", "html",
+            "s-events", "s-noanswer", "s-noresume", "s-rpcerror", "s-notfound", "s-mismatch", "s-badevent", "s-badjson", "s-busycall"]
+        for name in cases {
+            let recs = recorded(name)
+            if recs.is_empty() {
+                bad.push("$name: no recording")
+                continue
+            }
+            let steps = case_steps(name)
+            let path = case_path(name)
+            let opts = HttpOptions { headers: [("X-Probe", "1")] }
+            let version = if name == "new" { VERSION_2026_07_28 } else { VERSION_2025_11_25 }
+            let (printed, seen) = with_fake(replay_replies(recs)) { url => session("$url$path", opts, version, steps) }?
+            let sign_in = [l.clone() for l in printed if l.starts_with("sign-in: ")]
+            let lines = [l.clone() for l in printed if !l.starts_with("sign-in: ")]
+            for d in lines_diff(lines, file_lines(std.path.join(http_dir(), "$name.want.txt"))) {
+                bad.push("$name: $d")
+            }
+            for d in requests_diff(seen, recs) {
+                bad.push("$name: $d")
+            }
+            for r in recs {
+                for (k, v) in string_pairs(r.resp_headers) {
+                    if std.text.lower(k) == "mcp-session-id" && [l.clone() for l in printed if l.contains(v)].len() > 0 {
+                        bad.push("$name: a line names the session id")
+                    }
+                }
+            }
+            let want_sign_in = case_sign_in(name)
+            if std.text.join(sign_in, "|") != want_sign_in {
+                bad.push("$name: sign-in ${std.text.join(sign_in, "|")}, want $want_sign_in")
+            }
+        }
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty()
+    }
+}
+
+/// A reply of 202, as a server takes a notification or a response.
+priv fn accepted(when: str) -> Reply {
+    Reply { when: when.clone(), status: 202 }
+}
+
+/// A JSON reply that answers initialize, with session id sid.
+priv fn init_reply(sid: str) -> Reply {
+    Reply { when: "\"method\":\"initialize\"", headers: [("Content-Type", "application/json"), (HEADER_SESSION_ID, sid.clone())],
+        writes: [(0, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"tools\":{}},\"protocolVersion\":\"2025-11-25\",\"serverInfo\":{\"name\":\"s\",\"version\":\"1\"}}}")] }
+}
+
+/// A reply of SSE that waits for nothing.
+priv fn sse_reply(when: str, data: str) -> Reply {
+    Reply { when: when.clone(), headers: [("Content-Type", "text/event-stream")], writes: [(0, data.clone())] }
+}
+
+/// The first line a session of steps prints against replies, at
+/// 2025-11-25 with opts.
+priv fn first_line(move replies: Vec<Reply>, opts: HttpOptions, steps: Vec<Step>) -> str
+    needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (printed, _seen) = with_fake(move replies) { url => session("$url/mcp", opts, VERSION_2025_11_25, steps) }?
+    printed.get_cloned(0) ?? ""
+}
+
+@timeout(secs: 300)
+test "the link refuses plain HTTP off this machine before a byte goes" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let printed = session("http://192.0.2.1/mcp", HttpOptions {}, VERSION_2025_11_25, [Step.Connect])
+        let shown = dbg(std.text.join(printed, "\n"))
+        assert shown.starts_with("connect: calling \"initialize\": sending \"initialize\": rejected by transport: ")
+        assert shown.contains("http is not allowed")
+    }
+}
+
+@timeout(secs: 600)
+test "what a hostile server sends past the link's bounds ends the session" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let ended = "connect: calling \"initialize\": sending \"initialize\": "
+        let bad: Vec<str> = []
+        let long_line = "data: ${std.text.repeat("x", http.SSE_LINE_MAX + 10)}\n\n"
+        let long_data = "${std.text.repeat("data: ${std.text.repeat("x", 1_000_000)}\n", 5)}\n"
+        let cases: Vec<(str, Reply, str)> = [
+            ("a long session id", init_reply(std.text.repeat("a", MAX_SESSION_ID + 1)), "${ended}the server's session ID is not one"),
+            ("a session id with a space", init_reply("a b"), "${ended}the server's session ID is not one"),
+            ("an SSE line past its bound", sse_reply("", long_line), "${ended}malformed event"),
+            ("SSE data past its bound", sse_reply("", long_data), "${ended}malformed event"),
+            ("a JSON answer past its bound", Reply { headers: [("Content-Type", "application/json")], writes: [(0, std.text.repeat(" ", MAX_JSON_ANSWER + 1))] }, "${ended}failed to read body: more than $MAX_JSON_ANSWER bytes"),
+            ("a head past its bound", Reply { headers: [("Content-Type", "application/json"), ("X-Big", std.text.repeat("b", MAX_HEAD_BYTES))] }, "${ended}rejected by transport: "),
+        ]
+        for (name, reply, want) in cases {
+            let got = first_line([reply.clone()], HttpOptions {}, [Step.Connect])?
+            if !got.starts_with(want) {
+                bad.push("$name: got ${got[..std.num.min(got.len(), 300)]}")
+            }
+        }
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty()
+    }
+}
+
+@timeout(secs: 300)
+test "a stream that goes on without a line break past stall_ns is dropped, on a clock that steps" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        // The server writes a line that never ends; each read moves the
+        // stream's clock half of stall_ns, so the line has dripped past
+        // it at the fourth read after its first.
+        let replies: Vec<Reply> = [init_reply("s1"), accepted("notifications/initialized"),
+            Reply { when: "tools/call", headers: [("Content-Type", "text/event-stream")], forever: std.text.repeat("x", 1024) },
+            Reply { when: "DELETE", status: 204 }]
+        let opts = HttpOptions { clock: .Steps { step_ns: DEFAULT_STALL_NS / 2 } }
+        let (printed, seen) = with_fake(move replies) { url => session("$url/mcp", opts, VERSION_2025_11_25, [Step.Connect, Step.Call { tool: "echo", progress: false }]) }?
+        let shown = dbg(std.text.join(printed, "\n"))
+        assert shown == "connected: 2025-11-25\necho: error: calling \"tools/call\": request terminated without response\nclosed"
+        assert seen.len() == 4 && seen[3].method == "DELETE"
+    }
+}
+
+@timeout(secs: 300)
+test "the standalone GET stream carries a server's request and resumes after its last event" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let sse: Vec<(str, str)> = [("Content-Type", "text/event-stream")]
+        let replies: Vec<Reply> = [init_reply("s1"), accepted("notifications/initialized"),
+            // The first GET asks the client to ping, then ends.
+            Reply { when: "GET  ", headers: sse.clone(), writes: [(0, "id: e1\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}\n\n")] },
+            accepted("\"id\":9"),
+            // The resumed GET carries a log message and stays open.
+            Reply { when: "GET e1 ", headers: sse.clone(), writes: [(0, "id: e2\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"resumed\"}}\n\n")], hold: true },
+            Reply { when: "tools/call", headers: [("Content-Type", "application/json")], writes: [(0, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[]}}")] },
+            Reply { when: "DELETE", status: 204 }]
+        let opts = HttpOptions { standalone_sse: true, max_retries: 1, reconnect_delay_ms: 0, clock: .Steps { step_ns: 1 } }
+        let (printed, seen) = with_fake(move replies) { url => session("$url/mcp", opts, VERSION_2025_11_25, [Step.Connect, Step.Call { tool: "echo", progress: false }, Step.Await]) }?
+        let shown = dbg(std.text.join(printed, "\n"))
+        assert !shown.is_empty() && printed.len() == 4 && printed[0] == "connected: 2025-11-25" && printed[1] == "echo: {\"content\":[]}" && printed[2] == "closed"
+        assert printed[3].starts_with("log: ") && printed[3].contains("\"resumed\"")
+        let gets = [s.clone() for s in seen if s.method == "GET"]
+        assert gets.len() == 2
+        let resumed = [h.1.clone() for h in gets[1].headers if h.0 == "Last-Event-Id"]
+        assert resumed == ["e1"]
+        assert [s.clone() for s in seen if s.body.contains("\"id\":9") && s.body.contains("\"result\"")].len() == 1
+    }
+}
+
+@timeout(secs: 300)
+test "a call past HTTP_MAX_REQUESTS open fails at once, and close ends the streams held open" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let replies: Vec<Reply> = [init_reply("s1"), accepted("notifications/initialized")]
+        let steps: Vec<Step> = [Step.Connect]
+        for _i in 0..HTTP_MAX_REQUESTS {
+            replies.push(Reply { when: "tools/call", headers: [("Content-Type", "text/event-stream")], hold: true })
+            steps.push(Step.Start { tool: "hold" })
+        }
+        replies.push(Reply { when: "DELETE", status: 204 })
+        steps.push(Step.Call { tool: "echo", progress: false })
+        let (printed, seen) = with_fake(move replies) { url => session("$url/mcp", HttpOptions {}, VERSION_2025_11_25, steps) }?
+        let shown = dbg(std.text.join(printed, "\n"))
+        assert shown == "connected: 2025-11-25\necho: error: calling \"tools/call\": sending \"tools/call\": rejected by transport: more than $HTTP_MAX_REQUESTS requests open\nclosed"
+        // The held calls may reach the server or be cut off by close; the
+        // ninth never leaves.
+        let calls = [x.clone() for x in seen if x.body.contains("tools/call")]
+        assert calls.len() <= HTTP_MAX_REQUESTS && [x.clone() for x in calls if x.body.contains("echo")].is_empty()
+        assert [x.clone() for x in seen if x.method == "DELETE"].len() == 1
+    }
+}
+
+test "a line that drips past stall_ns breaks a stream, and a pause between lines does not" {
+    let run: Option<u64> = .None
+    let line = std.bytes.of_str("data: {\"a\":")
+    let ended = std.bytes.of_str("1}\n\n")
+    let empty = std.bytes.Bytes.new()
+    // A pause of ten stall_ns, then a line in two reads.
+    assert drips_on(mut run, ended.view_of(), 1, 10) && run.is_none()
+    assert drips_on(mut run, empty.view_of(), 100, 10) && run.is_none()
+    assert drips_on(mut run, line.view_of(), 200, 10) && run == .Some(200)
+    assert drips_on(mut run, ended.view_of(), 205, 10) && run.is_none()
+    // A line that drips on: the read past stall_ns ends it.
+    assert drips_on(mut run, line.view_of(), 300, 10)
+    assert drips_on(mut run, empty.view_of(), 310, 10)
+    assert !drips_on(mut run, line.view_of(), 311, 10)
+}
+
+test "the link's pure parts read a request as go-sdk does" {
+    assert backoff_ms(1000, 0) == 0 && backoff_ms(1000, 1) == 1000 && backoff_ms(1000, 2) == 1500 && backoff_ms(1000, 3) == 2250 && backoff_ms(1000, 40) == 30_000
+    assert session_id_ok("1868a90c-abc") && !session_id_ok("a b") && !session_id_ok("é") && !session_id_ok(std.text.repeat("a", MAX_SESSION_ID + 1))
+    assert one_line("{\"a\":\n1,\r\n\"b\":2}") == "{\"a\": 1,  \"b\":2}"
+    assert request_name("tools/call", .Some("{\"name\":\"echo\"}")) == .Some("echo")
+    assert request_name("resources/read", .Some("{\"uri\":\"file:///x\"}")) == .Some("file:///x")
+    assert request_name("prompts/get", .Some("{}")) == .Some("") && request_name("tools/call", .Some("{\"name\":null}")) == .Some("")
+    assert request_name("tools/call", .None).is_none() && request_name("tools/call", .Some("{\"name\":5}")).is_none() && request_name("tools/call", .Some("[]")).is_none()
+    assert request_name("tools/list", .Some("{\"name\":\"x\"}")).is_none()
+    assert meta_version(.Some("{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}")) == "2026-07-28"
+    assert meta_version(.Some("{}")) == "" && meta_version(.None) == ""
+    assert transient(503) && transient(429) && !transient(404)
+}
+
+@timeout(secs: 600)
+test "no header of a looprail file or a server splits a request, replaces its framing or shows a secret" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let bad: Vec<str> = []
+        let secret = "sekrit-token-42"
+        let refused = "connect: calling \"initialize\": sending \"initialize\": rejected by transport: "
+        let framing: Vec<(str, str)> = [("Authorization", "Bearer $secret\r\nX-Injected: 1"), ("X-Probe", "a\nb"), ("X-Probe", "a\u{0}b"),
+            ("Host", "evil.example"), ("Content-Length", "0"), ("Transfer-Encoding", "chunked"), ("Bad Name", "1")]
+        for (k, v) in framing {
+            let opts = HttpOptions { headers: [(k.clone(), v.clone()), ("Authorization", "Bearer $secret")] }
+            if k == "Authorization" {
+                opts.headers = [(k.clone(), v.clone())]
+            }
+            let (printed, seen) = with_fake([init_reply("s1"), accepted("notifications/initialized"), Reply { when: "DELETE", status: 204 }]) { url => session("$url/mcp", opts, VERSION_2025_11_25, [Step.Connect]) }?
+            let first = printed.get_cloned(0) ?? ""
+            if !first.starts_with(refused) || first.contains(secret) || !seen.is_empty() {
+                bad.push("$k: ${dbg(first)}, ${seen.len()} seen")
+            }
+        }
+        // A tool name with a line break makes an Mcp-Name pkg/http refuses:
+        // the call fails, and the session goes on.
+        let meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}"
+        let opts = HttpOptions { headers: [("Authorization", "Bearer $secret")] }
+        let (printed, seen) = with_fake([init_reply("s1"), accepted("notifications/initialized"),
+            Reply { when: "tools/call", headers: [("Content-Type", "application/json")], writes: [(0, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[]}}")] },
+            Reply { when: "DELETE", status: 204 }]) { url =>
+            session("$url/mcp", opts, VERSION_2025_11_25, [Step.Connect,
+                Step.Raw { label: "split", method: "tools/call", params: "{$meta,\"name\":\"a\\r\\nX-Injected: 1\",\"arguments\":{}}" },
+                Step.Raw { label: "plain", method: "tools/call", params: "{$meta,\"name\":\"échö\",\"arguments\":{}}" }])
+        }?
+        let shown = dbg(std.text.join(printed, "\n"))
+        if !(printed.len() == 4 && printed[1].starts_with("split: error: calling \"tools/call\": sending \"tools/call\": rejected by transport: ") && printed[2] == "plain: {\"content\":[]}") || shown.contains(secret) {
+            bad.push("Mcp-Name: $shown")
+        }
+        let names: Vec<str> = []
+        for x in seen {
+            for h in x.headers {
+                if h.0 == "Mcp-Name" {
+                    names.push(h.1.clone())
+                }
+            }
+        }
+        if names != ["échö"] {
+            bad.push("Mcp-Name sent: ${std.text.join(names, "|")}")
+        }
+        // A server that refuses, loses the session or is not there names
+        // no bearer token and no session id.
+        let ends: Vec<Vec<Reply>> = [[Reply { status: 401, headers: [("WWW-Authenticate", "Bearer realm=\"$secret\"")] }],
+            [init_reply("sid-$secret"), accepted("notifications/initialized"), Reply { when: "tools/call", status: 404 }],
+            [init_reply("sid-$secret"), accepted("notifications/initialized"), Reply { when: "tools/call", headers: [("Content-Type", "application/json"), (HEADER_SESSION_ID, "other")], writes: [(0, "{}")] }]]
+        for replies in ends {
+            let (printed, _seen) = with_fake(replies.clone()) { url => session("$url/mcp", opts, VERSION_2025_11_25, [Step.Connect, Step.Call { tool: "echo", progress: false }]) }?
+            let lines = [l.clone() for l in printed if !l.starts_with("sign-in: ")]
+            let text = dbg(std.text.join(lines, "\n"))
+            if text.contains("sekrit") {
+                bad.push("a secret in: $text")
+            }
+        }
+        let gone = session("http://127.0.0.1:1/mcp", opts, VERSION_2025_11_25, [Step.Connect])
+        if std.text.join(gone, "\n").contains(secret) || !(gone.get_cloned(0) ?? "").starts_with(refused) {
+            bad.push("no server: ${std.text.join(gone, "|")}")
+        }
+        let shown_bad = dbg(std.text.join(bad, "\n"))
+        assert shown_bad.is_empty()
+    }
+}
+
+test "a cancel waits for the head of its call, and its call's worker sends it" {
+    let s = std.sync.Mutex.new(Shared {})
+    s.with { mut v => v.heads.push(("3", "")) }
+    assert cancelled_call("notifications/cancelled", .Some("{\"requestId\":3,\"reason\":\"x\"}")) == "3"
+    assert cancelled_call("notifications/cancelled", .Some("{\"requestId\":\"a\"}")) == "\"a\""
+    assert cancelled_call("notifications/cancelled", .Some("{}")) == "" && cancelled_call("notifications/progress", .Some("{\"requestId\":3}")) == ""
+    assert hold_cancel(s, "3", "cancel-3") && !hold_cancel(s, "4", "cancel-4")
+    assert head_in(s, jsonrpc.Id.Int { value: 3 }) == "cancel-3" && head_in(s, jsonrpc.Id.Int { value: 3 }) == ""
+    assert !hold_cancel(s, "3", "late")
+    let left = std.sync.Mutex.into_inner(move s)
+    assert left.heads.is_empty()
+}
+
+@timeout(secs: 300)
+test "a call cancelled at once reaches the server before its cancel" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let replies: Vec<Reply> = [init_reply("s1"), accepted("notifications/initialized")]
+        let steps: Vec<Step> = [Step.Connect]
+        for k in 0..3 {
+            // Call k is request 3 + 2k; its stream logs once the server
+            // has seen the request after it, its cancel.
+            let log = "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"$k\"}}\n\n"
+            replies.push(Reply { when: "tools/call", headers: [("Content-Type", "text/event-stream")], writes: [(4 + 2 * k, log)], hold: true })
+            replies.push(accepted("notifications/cancelled"))
+            steps.push(Step.StartCancel { tool: "hold" })
+            steps.push(Step.Await)
+        }
+        replies.push(Reply { when: "DELETE", status: 204 })
+        let (printed, seen) = with_fake(move replies) { url => session("$url/mcp", HttpOptions {}, VERSION_2025_11_25, steps) }?
+        let shown = dbg(std.text.join(printed, "\n"))
+        assert shown.starts_with("connected: 2025-11-25\nclosed\nlog: ") && printed.len() == 5
+        let bodies = [x.body.clone() for x in seen if x.method == "POST"]
+        for k in 0..3 {
+            let id = 2 + k
+            let call = [i for i in 0..bodies.len() if bodies[i].contains("tools/call") && bodies[i].contains("\"id\":$id")]
+            let cancel = [i for i in 0..bodies.len() if bodies[i].contains("notifications/cancelled") && bodies[i].contains("\"requestId\":$id")]
+            assert call.len() == 1 && cancel.len() == 1 && call[0] < cancel[0]
+        }
+    }
+}
+
+@timeout(secs: 300)
+test "a stream of endless comments holds one worker, the others go on, and close ends it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+        let replies: Vec<Reply> = [init_reply("s1"), accepted("notifications/initialized"),
+            Reply { when: "\"hold\"", headers: [("Content-Type", "text/event-stream")], forever: ": keep\n" },
+            Reply { when: "\"echo\"", headers: [("Content-Type", "application/json")], writes: [(0, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[]}}")] },
+            Reply { when: "DELETE", status: 204 }]
+        let steps: Vec<Step> = [Step.Connect, Step.Start { tool: "hold" }, Step.Call { tool: "echo", progress: false }]
+        let (printed, seen) = with_fake(move replies) { url => session("$url/mcp", HttpOptions {}, VERSION_2025_11_25, steps) }?
+        let shown = dbg(std.text.join(printed, "\n"))
+        assert shown == "connected: 2025-11-25\necho: {\"content\":[]}\nclosed"
+        assert [x.clone() for x in seen if x.method == "DELETE"].len() == 1
+    }
+}

@@ -1,0 +1,5 @@
+connected: 2025-11-25
+echo: error: calling "tools/call": sending "tools/call": failed to reconnect (session ID: s1): connection aborted after 0 attempts
+echo: error: connection closed: calling "tools/call": client is closing: sending "tools/call": failed to reconnect (session ID: s1): connection aborted after 0 attempts
+closed
+log: {"data":"first","level":"info"}

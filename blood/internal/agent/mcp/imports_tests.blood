@@ -13,7 +13,7 @@ fn mcp_dir_other(line: str) -> str {
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
         let ok = false
-        for p in ["looprail.agent.mcp", "looprail.agent.rpc"] {
+        for p in ["looprail.agent.mcp", "looprail.agent.rpc", "looprail.httpclient"] {
             if rest.starts_with("$p.") || rest.starts_with("$p ") {
                 ok = true
             }
@@ -26,7 +26,7 @@ fn mcp_dir_other(line: str) -> str {
     ""
 }
 
-test "it uses no other package of looprail" {
+test "it uses no package of looprail but rpc and httpclient" {
     provide { std.sys.Host } {
         let dir = mcp_dir()
         let seen: u64 = 0

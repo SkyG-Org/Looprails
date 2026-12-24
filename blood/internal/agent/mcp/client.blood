@@ -110,6 +110,12 @@ pub fn Client.now(c: Client) -> u64 needs { std.sys.Clock } {
     c.link.now()
 }
 
+/// The sign-in an HTTP server asked for with the 401 or 403 that ended the
+/// session, .None when it asked for none.
+pub fn Client.sign_in(c: Client) -> Option<SignIn> {
+    c.link.sign_in()
+}
+
 /// What connect agreed with the server: its capabilities, instructions,
 /// version and name, .None before.
 pub fn Client.initialized(c: Client) -> Option<InitializeResult> {
@@ -399,7 +405,7 @@ priv fn Client.read(mut c: Client, deadline: u64) -> ClientEvent needs { std.os.
             .Timeout => return .Timeout,
             .Cancelled => return .Woken,
             .Closed => {
-                c.ended = if c.link.too_long() { "a line longer than ${looprail.agent.rpc.MAX_LINE} bytes" } else { "EOF" }
+                c.ended = c.link.closed_why()
                 return .Closed { why: c.ended.clone() }
             },
         }

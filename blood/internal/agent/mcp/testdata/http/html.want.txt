@@ -1,0 +1,1 @@
+connect: calling "initialize": sending "initialize": unsupported content type "text/html"

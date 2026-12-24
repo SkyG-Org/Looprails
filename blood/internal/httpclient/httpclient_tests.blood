@@ -327,12 +327,127 @@ test "timeouts and cancellation end a request the server holds" {
     }
 }
 
+/// text with each line that is only a comment left out: a comment may
+/// name what code must not.
+priv fn code_of(text: str) -> str {
+    let out = ""
+    for line in text.lines() {
+        if !line.trim().starts_with("//") {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// Whether the TlsRoots at at in code is one entry of a needs row, which
+/// asks for the roots and chooses none: std.sys.TlsRoots, after a needs {
+/// that no } has closed, and followed by a comma, a space or the }.
+priv fn asks_for_roots(code: str, at: u64) -> bool {
+    let prefix = "std.sys."
+    if at < prefix.len() || code[at - prefix.len()..at] != prefix {
+        return false
+    }
+    let after = at + "TlsRoots".len()
+    if after < code.len() {
+        let b = code.byte(after)
+        if b != ',' && b != ' ' && b != '}' && b != '\n' {
+            return false
+        }
+    }
+    let i = at
+    while i > 0 {
+        i -= 1
+        let b = code.byte(i)
+        if b == '}' {
+            return false
+        }
+        if b == '{' {
+            return code[..i].trim_end().ends_with("needs")
+        }
+    }
+    false
+}
+
+/// What in the source text could choose the TLS roots, replace the
+/// verifier, or reach a server past Guard: a provider or a layer of
+/// TlsRoots, a trust store of its own, pkg/tls or the TLS layer used
+/// directly, a socket dialled by hand, or a Reactor provided without
+/// Guard after it. It gives one line for each.
+priv fn tls_bypasses(text: str) -> Vec<str> {
+    let code = code_of(text)
+    let bad: Vec<str> = []
+    let at: u64 = 0
+    while (try code.find_from("TlsRoots", at)) is .Ok(found) {
+        if !asks_for_roots(code, found) {
+            bad.push("names TlsRoots other than in a needs row")
+        }
+        at = found + 1
+    }
+    for word in ["RootSource", "TrustStore", "prepare_request", "native_tls", "http.Tls", "http.tls", "std.sys.Net.connect", "std.sys.Net.socket"] {
+        if code.contains(word) {
+            bad.push("names $word")
+        }
+    }
+    // pkg/tls itself, as tls.Something; pkg/tls in a text is no use of it.
+    let t: u64 = 0
+    while (try code.find_from("tls.", t)) is .Ok(found) {
+        let before = if found == 0 { ' ' } else { code.byte(found - 1) }
+        if !std.text.is_ascii_alnum(before) && before != '_' && before != '/' {
+            bad.push("uses pkg/tls")
+        }
+        t = found + 1
+    }
+    let r: u64 = 0
+    while (try code.find_from("http.Client.Reactor(", r)) is .Ok(found) {
+        let rest: str = code[found..].clone()
+        let close = (try rest.find("}")).ok() ?? rest.len()
+        if !rest[..close].contains("Guard") {
+            bad.push("provides http.Client.Reactor without Guard after it")
+        }
+        r = found + 1
+    }
+    bad
+}
+
+test "the check of the TLS roots finds each way code could choose them or go past Guard" {
+    let fine: Vec<str> = [
+        "fn run() needs { std.sys.Net, std.sys.TlsRoots, http.HostLookup } {\n}",
+        "fn run()\n    needs { std.sys.Clock,\n        std.sys.TlsRoots }\n{\n}",
+        "/// Not std.sys.TlsRoots.Test, which a test provides.\nfn f() {}",
+        "fn f() { provide { http.Client.Reactor(reactor_config()), looprail.httpclient.Guard } { g() } }",
+        "fn f() -> str { \"see pkg/tls.\" }",
+    ]
+    for text in fine {
+        assert tls_bypasses(text).is_empty()
+    }
+    let hostile: Vec<str> = [
+        "fn f() { provide { std.sys.TlsRoots.Test } { g() } }",
+        "fn f() { provide { std.sys.TlsRoots.Empty } { g() } }",
+        "layer Mine: std.sys.TlsRoots {\n    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } { x() }\n}",
+        "layer Mine: http.Client, std.sys.TlsRoots needs { std.sys.Fs } {\n}",
+        "layer Roots = { std.sys.TlsRoots.Live }",
+        "fn f() needs { std.sys.TlsRoots.TestControl } {}",
+        "fn f() { let t = tls.TrustStore.new() }",
+        "fn f() { let p = c.prepare_request(req, .None, []) }",
+        "layer Insecure: http.Tls {\n}",
+        "fn f() { let fd = std.sys.Net.connect(addr, .None)? }",
+        "fn f() { let fd = std.sys.Net.socket(.V4, .Stream)? }",
+        "fn f() { provide { http.Client.Reactor(reactor_config()) } { g() } }",
+        "fn f() { let c = tls.connect(fd) }",
+    ]
+    for text in hostile {
+        assert !tls_bypasses(text).is_empty()
+    }
+}
+
 test "no code of looprail but a test chooses the TLS roots" {
     provide { std.sys.Host } {
         // From the workspace's folder, or from this package's own.
         let root = if std.sys.Fs.exists("internal/httpclient/httpclient.blood") ?? false { "." } else { "../.." }
         let dirs: Vec<str> = [std.path.join(root, "internal"), std.path.join(root, "cmd")]
         let seen: u64 = 0
+        let bad: Vec<str> = []
         while !dirs.is_empty() {
             let dir = dirs.pop()?
             for entry in std.sys.Fs.list(dir)? {
@@ -341,11 +456,14 @@ test "no code of looprail but a test chooses the TLS roots" {
                     dirs.push(path)
                 } else if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") {
                     seen += 1
-                    assert !std.sys.Fs.read_text(path)?.contains("TlsRoots")
+                    for why in tls_bypasses(std.sys.Fs.read_text(path)?) {
+                        bad.push("$path: $why")
+                    }
                 }
             }
         }
-        assert seen > 100
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty() && seen > 100
     }
 }
 

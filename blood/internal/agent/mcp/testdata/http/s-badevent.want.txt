@@ -1,0 +1,1 @@
+connect: calling "initialize": sending "initialize": failed to decode event: unmarshaling jsonrpc message: json: expected '"' at the beginning of a string value: not json

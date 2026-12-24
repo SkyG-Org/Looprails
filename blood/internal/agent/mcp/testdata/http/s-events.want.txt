@@ -1,0 +1,4 @@
+connected: 2025-11-25
+echo: {"content":[{"type":"text","text":"echo:hi"}]}
+closed
+log: {"data":"pretty","level":"info"}

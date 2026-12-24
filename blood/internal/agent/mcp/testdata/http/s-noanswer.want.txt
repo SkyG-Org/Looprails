@@ -1,0 +1,5 @@
+connected: 2025-11-25
+echo: error: calling "tools/call": request terminated without response
+echo: {"content":[{"type":"text","text":"echo:hi"}]}
+closed
+log: {"data":"first","level":"info"}

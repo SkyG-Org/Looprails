@@ -1,0 +1,9 @@
+connected: 2025-11-25
+tools: ask,echo,expire,slow
+echo: {"content":[{"type":"text","text":"echo:hi"}]}
+slow: {"content":[{"type":"text","text":"slow done"}]}
+ask: {"content":[{"type":"text","text":"roots: 0, ping: \u003cnil\u003e"}]}
+closed
+log: {"data":"halfway","level":"info","logger":"probe"}
+progress: {"progressToken":"tok","message":"step 1","progress":1,"total":2}
+progress: {"progressToken":"tok","message":"step 2","progress":2,"total":2}

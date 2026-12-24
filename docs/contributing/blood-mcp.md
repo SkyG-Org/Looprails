@@ -9,7 +9,7 @@ The layer carries no tool of looprail's: `front/mcpserver`, `run/kinds`' `mcp` s
 | Package | Holds |
 | ------- | ----- |
 | `looprail.agent.rpc` | The JSON-RPC connection that ACP and MCP share: `Transport` on a pair of pipes or a simulated peer, `read_message` on the vendored `jsonrpc`, and the lines `jsonrpc` writes. It came out of `internal/agent/acp`, which keeps its own Go-format lines |
-| `looprail.agent.mcp` | The MCP messages with `@derive(std.Json)`, the server side of a session, the client side, the cursors and URI templates the server reads, and the parts of streamable HTTP that need no socket |
+| `looprail.agent.mcp` | The MCP messages with `@derive(std.Json)`, the server side of a session, the client side, the cursors and URI templates the server reads, and the streamable HTTP link |
 
 ## The surface looprail uses
 
@@ -27,7 +27,7 @@ Each row is what a Go package of `looprail/` calls on go-sdk, and what stands fo
 | Tasks, UI | `tasks/get`, `list`, `cancel`, `result` and `notifications/tasks/status`, answered by `mcpserver` on the raw connection | `Task`, `TaskParams`, `ListTasksResult`, `TASKS_EXTENSION`, `UI_EXTENSION`, and `Event.Request` for the methods |
 | Raw JSON-RPC | `jsonrpc.Request`, `Response`, `ID`, `Error`, `EncodeMessage` | The vendored `jsonrpc`'s `Id`, `RpcError` and `Message`, and `rpc`'s lines |
 | Client | `NewClient`, `Connect`, `CallTool`, `Close` | `Client.new`, `connect`, `call_tool`, `close`, and the other calls a session makes: `ping`, the lists, `read_resource`, `subscribe`, `set_logging_level` |
-| Client links | `CommandTransport` over stdio; `StreamableClientTransport` with `DisableStandaloneSSE`, `MaxRetries: -1` and an OAuth handler | `Link.stdio`; the HTTP link waits for `pkg/http`, as below |
+| Client links | `CommandTransport` over stdio; `StreamableClientTransport` with `DisableStandaloneSSE`, `MaxRetries: -1` and an OAuth handler | `Link.stdio`; `HttpPump.new` with `HttpOptions`, `Link.http` and `HttpPump.run`, as below; `Client.sign_in` in place of the handler |
 | Tests | `NewInMemoryTransports` | `Transport.sim`, and pipes between two tasks |
 
 The plan for this port missed three things go-sdk v1.8.0 does and looprail's server relies on. A client of protocol 2026-07-28 sends `server/discover` and carries its version, name and capabilities in each request's `_meta`. List results carry `ttlMs` and `cacheScope`. A resource that is not found answers code -32602, not -32002.
@@ -45,13 +45,48 @@ A client is `Client.new` on a `Link`, then `connect`. Each call waits for its an
 
 ## The HTTP link
 
-`Link` is the one way to a server, so the client does not change when HTTP comes. On stdio it holds the child's pipes. The streamable HTTP link needs from `pkg/http`:
+`Link` is the one way to a server, so the client does not change for HTTP. A read of an `http.Client` body cannot end at a deadline without cancelling its request, so HTTP runs in a pump of its own task, and the link reads and writes the pump's two pipes as it does a child's.
 
-- A POST of each message with `post_headers`, and a response body read as it comes: `read_answer` says whether it is one JSON message, an SSE stream for the `SseParser` of the vendored `http`, which branch `blood` holds, or nothing.
-- `Mcp-Session-Id` kept from the first answer, `Mcp-Protocol-Version` from `Link.negotiated`, and a DELETE with the session id at `close`.
-- No GET stream, as `DisableStandaloneSSE` asks, and no retry, as `MaxRetries: -1` asks.
-- A 401 handed to the sign-in of `internal/mcpauth`, and no redirect followed, as `run/kinds` sets `httpx.NoRedirects`.
-- From 2026-07-28, the `Mcp-Method` and `Mcp-Name` headers, and the tools whose `x-mcp-header` annotations go-sdk refuses left out of `tools/list`.
+```blood
+let pump = HttpPump.new(HttpOptions { url, headers })?
+let link = Link.http(mut pump)
+scope {
+    let task = fork { pump.run() }
+    let c = Client.new(move link, opts)
+    // connect, call, ...
+    c.close()
+    std.tasks.Task.join_ok(move task)
+}
+```
+
+- The pump reads the link's lines in order and hands each to one of `HTTP_MAX_REQUESTS` workers. It waits for the head of each notification and response, and of each call before the version is agreed, as go-sdk's `Write` returns once the head is in.
+- Each worker sends through an `http.Client.Reactor` of its own under `looprail.httpclient.Guard`, so plain HTTP goes to this machine alone. No `Redirects` layer is provided, so no redirect is followed, as `run/kinds` sets `httpx.NoRedirects`.
+- A POST carries `post_headers`, then `HttpOptions.headers` in place of any of the same name, as `run/kinds`' `headerTransport` sets them. From 2026-07-28 it carries `Mcp-Method` and `Mcp-Name` too.
+- A header that `pkg/http` refuses fails its request before a byte goes, naming the header and not its value. A call fails as rejected, and the session goes on.
+- A `notifications/cancelled` waits for the head of the call it cancels, as go-sdk's `Write` returns once that head is in. The call's worker sends it, so it never reaches the server first.
+- `Mcp-Protocol-Version` is the version in a request's `_meta`, else the one `Link.negotiated` told the pump on a line of its own. `Mcp-Session-Id` is the first one an answer set: another ends the session.
+- A JSON answer, or each `message` event of an SSE answer, goes to the link as one line, so a notification or a request mid-call reaches the client as on stdio. A call's stream ends with its answer.
+- A 404 to a request with a session ends the session with go-sdk's `session not found`, and no DELETE follows. Otherwise `close` sends a DELETE with the session id.
+- A 401 or 403 ends the session, as go-sdk's does with no OAuth handler, and `Client.sign_in` gives its status and `WWW-Authenticate` header for `internal/mcpauth`.
+- 429 and 5xx, a JSON-RPC error body and a refused request fail the call alone, with go-sdk's `rejected by transport` text and code -32005.
+- `standalone_sse` opens go-sdk's GET stream below 2026-07-28. A stream that breaks after an event id is resumed with `Last-Event-ID`, `max_retries` times without progress, after go-sdk's backoff. looprail sets neither, as `DisableStandaloneSSE` and `MaxRetries: -1` ask.
+- The pump's last line, `#end` and JSON, says why the session ended. The client reads it as its `Closed` reason. No error and no reason names the session id or a header's value.
+
+Each bound on what a server controls:
+
+| Bound | Past it |
+| ----- | ------- |
+| An answer's head, `MAX_HEAD_BYTES`, 64 KiB | The request fails, as rejected |
+| The wait for the head the pump waits for, `ACK_HEAD_MS`, 30 seconds | The request fails, as rejected |
+| A session id, `MAX_SESSION_ID`, 1 KiB of visible ASCII | The session ends |
+| A JSON answer, `MAX_JSON_ANSWER`, a line of `rpc.MAX_LINE` | The session ends |
+| An SSE line, `http.SSE_LINE_MAX`, 1 MiB, and an event's data, `http.SSE_DATA_MAX`, 4 MiB | The session ends, as go-sdk's malformed event |
+| Time a line drips without its line break, `HttpOptions.stall_ns`, 5 minutes on `HttpOptions.clock`; a pause between lines is not bound | The stream is dropped as broken |
+| Requests open, `HTTP_MAX_REQUESTS`, 8 | A call fails at once, and a notification is dropped |
+| Messages waiting | None in the pump: a worker blocks on the link's pipe, so the client's `MAX_WAITING_EVENTS` bounds them |
+| Redirects | None followed: a 3xx ends the session, as go-sdk's does with `httpx.NoRedirects` |
+
+`LinkClock.Steps` moves each stream's clock a step at every read and never waits, so a test of a stall or a resume sleeps not at all.
 
 ## How it was checked against go-sdk
 
@@ -61,6 +96,14 @@ A throwaway Go program on go-sdk v1.8.0, in the port's scratch folder, served a 
 - The Blood client sent the same requests as the Go client, and printed the same results.
 - 5 recorded sessions of edge cases, 121 lines of go-sdk's answers, are in `testdata/replay`, and a test replays them against the Blood probe server. Another 41 single lines were compared in the scratch folder.
 - The client sessions are in `testdata/client`. One test replays them, and another runs the Blood client against the Blood server over pipes.
+
+For HTTP, the scratch program served go-sdk's streamable server behind a recorder, in SSE and JSON modes, stateless, with a session that expires, with 401, 403, 307, 503 and an HTML answer. It also served nine scripts of answers go-sdk's server never gives.
+
+- 19 recorded sessions are in `testdata/http`: each request go-sdk's client sent, each answer and the part of it written after each request, and what the client printed. A test replays each on a fake server on `internal/httpd`, and holds the Blood client to the same requests and the same lines.
+- A Blood binary in the scratch workspace ran the same ten cases against the live go-sdk server three times, and printed what go-sdk's client printed each time.
+- The other tests hold what go-sdk never meets: a fake server past each bound, a stalled stream, a stream of endless comments, a resumed GET stream that carries a server's request, and calls past `HTTP_MAX_REQUESTS`.
+- One test sends headers with a line break, a NUL, `Host`, `Content-Length` and `Transfer-Encoding`, and a tool name with a line break. Each request fails before it is sent, and no line shows the bearer token or the session id.
+- A review ran four more cases against a live go-sdk server with an event store: calls answered out of order, a server's request during a call, ten calls cancelled mid-stream and ten at once, and a stream cut after its first event, resumed with `Last-Event-ID`. The Blood client printed what go-sdk's did.
 
 ## Where Blood differs from go-sdk
 
@@ -82,3 +125,25 @@ None of these breaks a client of Claude Code, Codex or Cursor: none sends a batc
 - A line the client cannot read ends the session with jsonrpc's words, where go-sdk gives encoding/json's.
 - What a server sends during a call waits for the client's `next`, up to `MAX_WAITING_EVENTS`. Past that it is dropped, but for one `list_changed` of each list. go-sdk hands each to a handler as it comes.
 - A write reads what the peer sends meanwhile, up to `rpc.READ_AHEAD`, four of the longest lines. A peer that sends more and never reads then blocks the write, as it blocks go-sdk's, where go-sdk keeps all it was sent.
+
+Over HTTP:
+
+- An SSE stream is read by the vendored `SseParser`, which follows WHATWG. A line with no colon is a field with no value, where go-sdk ends the session, and one space after a colon is dropped, where go-sdk trims all of them.
+- An error that go-sdk words with the session id, such as `session not found` or `mismatching session IDs`, leaves it out: a session id lets anyone who holds it act in the session.
+- `Host`, `Content-Length` and `Transfer-Encoding` in `HttpOptions.headers` fail every request, as `pkg/http` refuses them. Go's `net/http` drops them and sends the request. A value that holds a control byte fails the request on both.
+- A reason phrase is `http.reason`'s, as `Content Too Large` for 413, where Go's says `Request Entity Too Large`. A refused request reads `pkg/http`'s cause, as `POST <url>: http is not allowed`.
+- A request that sets no `Accept`, as the DELETE, carries `pkg/http`'s `Accept: */*`.
+- Each worker pools connections of its own, where go-sdk's client shares one pool across its requests.
+- A connect is bound by 30 seconds and the DELETE by 5, as go-sdk's are by Go's dialer and `closeDeleteTimeout`. The head of an answer the pump waits for is bound by `ACK_HEAD_MS`, where go-sdk waits for as long as the caller's context lets it. A line that drips for 5 minutes without its line break is dropped, where go-sdk waits for as long as the call's context lets it.
+- A resume waits go-sdk's backoff without its jitter.
+- A stream is not ended when its call is cancelled or its deadline passes. go-sdk ends the request with the call's context; here the server ends it once it reads `notifications/cancelled`, or `close` does. A server that never ends it holds one of the `HTTP_MAX_REQUESTS` workers until `close`.
+- A notification whose POST fails ends the session or is dropped as go-sdk's does, but `connect` does not fail on it, where go-sdk's `Connect` fails on its `notifications/initialized`.
+- A 401 or 403 to `server/discover` fails that call, so the client goes on to `initialize`, as go-sdk's does. The sign-in comes from the answer that ends the session.
+- The `Mcp-Param` headers of tools whose schemas name `x-mcp-header` are not sent: the client keeps no tool list to read them from, as above.
+
+## Traps
+
+- A fork may borrow plain data and may take no linear value, `worker_violation`. A value a fork runs is plain data it borrows, as `HttpPump` is, and holds raw descriptors.
+- An `http.Client` read that a deadline or a cancel ends cancels its request in the Reactor: its socket closes. Run the reads in a task of their own, as the pump does, and wait on a pipe.
+- `if !m.with { … } {` does not parse: write `if !(m.with { … }) {`. `std.sync.Channel.send` gives a `Result` and fails nothing, so `try` on it is refused.
+- Tasks that share one `http.Client.Reactor` report a race under `--tsan`, as `systemone`'s tests found. Give each task its own: a body opened under one Reactor is read and closed under the same one.

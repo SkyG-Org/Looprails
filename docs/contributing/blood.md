@@ -60,7 +60,7 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | `terminal` | `internal/front/ui`, for colour depth, styles and the terminal's answers | `pkg/terminal` of Blood v0.0.20, commit `aca318dd3399` |
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, `terminal` and `ui.tokens`, whose tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
-| `http`, with `http.tls` in `vendor/http/tls` | `internal/httpd`, `internal/httpclient` and `systemone`: the HTTP server and client | `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, less `h3` |
+| `http`, with `http.tls` in `vendor/http/tls` | `internal/httpd`, `internal/httpclient`, `systemone` and the HTTP link of `internal/agent/mcp`: the HTTP server and client | `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, less `h3` |
 | `tls`, with `tls.io` in `vendor/tls/io` | `http`'s HTTPS client | `pkg/tls` of Blood v0.0.20, commit `aca318dd3399` |
 | `schedule` | `http`'s retries | `pkg/schedule` of Blood v0.0.20, commit `aca318dd3399` |
 | `http` | `internal/front/render`, whose pages are built on `http.HtmlBuf` | `html.blood` of `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, alone |

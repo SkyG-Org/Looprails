@@ -1,0 +1,4 @@
+connected: 2025-11-25
+echo: error: calling "tools/call": rejected by transport: sending "tools/call": Service Unavailable
+echo: {"content":[{"type":"text","text":"echo:hi"}]}
+closed
