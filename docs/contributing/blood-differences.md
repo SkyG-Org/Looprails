@@ -29,6 +29,10 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - A failure of `ptytest` quotes what was read as `std.text.push_quoted` does, not as Go's `%q`, and names an errno in the C library's words, such as `Input/output error`.
 - `install/pi` holds the extension in `embed_gen.blood`, which `looprail-dev gen` writes, as `docs/contributing/blood-embed.md` says. `embedded_names` and `embedded` stand for Go's `fs.FS`, and `files` gives each file with its text.
 - `install/pi`'s test of a large log's tail holds `logTail` to reading one `LOG_READ`, where Go's times it. Its test of the log time compares it with the newest file's time, where Go's compares it with the clock.
+- `internal/front/render` builds its HTML on `http.HtmlBuf`, not `html/template`. Go writes `"` as `&#34;` and `+` as `&#43;`, and Blood writes `&quot;` and `+`. Go percent-encodes an address and writes `#ZgotmplZ` for a refused scheme, and Blood leaves the encoding to the browser and the refused `href` out.
+- HTTPS is not implemented, so the Blood client reaches no provider. `systemone.Transport` supplies a single POST, and the production HTTPS transport goes behind it once the owner chooses one, since Blood's TLS is unaudited. `PlainHttp`, its one implementation, refuses every endpoint but `http://127.0.0.1` before it sends a byte.
+- `PlainHttp` and the fake speak HTTP/1.1 with a content length and one request per connection, with no chunked transfer, compression or connection pool. A response with no content length reads as empty.
+- `systemonetest.with_server` lends the server and client to a callback. One task reads requests in turn and keeps held calls in flight together. A stalled sender can delay another request. Go's `httptest.Server` serves each connection in its own goroutine and closes at test cleanup.
 
 ### System One
 

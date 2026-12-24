@@ -50,6 +50,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `blood lint` refuses a closure parameter that is never read: name it `_tool`. It also advises `@derive(Copy)` on a struct of copyable fields.
 - A value `get_view` gives is a `view T`: `.to_owned()` copies it, and `.clone()` keeps the view. A value bound by `x is .V(y)` is a plain `T`: `.clone()` copies it, and `.to_owned()` is refused.
 - A `try` of a call that names two failures, such as `std.num.parse_i64`, is refused: write `let n: Option<i64> = try f()`.
+- A raw string `r#"…"#` ends at the first `"#`, as in `href="#x"`: write `r##"…"##`. `str` has no `+`: interpolate, or `std.text.join`.
 - `$name` in a string interpolates, in a key such as `"$ref"` too: write `$$` for a `$`. A raw string, `r#"…"#`, interpolates nothing.
 - A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/acp`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`. A Go callback that does I/O becomes an event the caller is handed, as `harness.Session.next` hands each.
 - A `priv` item is private to its file, not its package: a `fn` with neither `pub` nor `priv` is reachable from the package's other files, and is public API. A `priv` method is refused from another file with `no method`.
@@ -149,6 +150,7 @@ Blood 0.0.20 embeds no file, as [Embedded files](blood-embed.md) says. `looprail
 | Go's `filepath.Clean`, `Join` and `Rel` | `std.path.normalize` and `relative` are not proven equal. `internal/front/ts/tsbuild`'s `path.blood` holds ports. `Rel` cleans what it builds, so `Rel("a", ".")` is `..` |
 | A template | No template engine exists. `http.HtmlBuf` builds escaped HTML |
 | Bytes in source | `b"a\x00c"` is a `[u8; 3]` literal. A `str` const of 200 KB builds, where a byte array over about 128 KiB does not. `std.enc.base64_decode_vec` reads base64 back |
+| An `html/template` page | No engine exists. Write a typed function on `http.HtmlBuf`, as `render`'s `write_selector`: markup through `raw`, each value through `attr`, `attr_url` or `text`. Never put a value in a `<script>` or `<style>` body or an `on*` attribute: use a `type="application/json"` element |
 | Go 1.27's `json.Marshal` | It runs on `encoding/json/v2`: a bad `json.Number` fails with `json: error calling MarshalJSONTo for type *json.Number: cannot parse "x" as JSON number: invalid syntax`, and `""` writes `0`. `spec/tmpl` writes Go's text |
 | Go's `strconv.ParseFloat` | `spec/tmpl`'s `parse_float` reads Go's forms, hexadecimal, underscores, `inf` and `nan` too, and fails where Go's range error does. It hands `std.num.parse_f64` only decimal digits and an exponent |
 | Go's `gzip.NewReader` | `std.compress.gzip.decompress` takes zero bytes after the last member, refuses header flags Go ignores, and keeps none of what it decoded before a failure. `internal/packfs` reads the header and the end as Go does, and decodes a broken stream again with `Decoder` |

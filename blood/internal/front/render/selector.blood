@@ -1,0 +1,112 @@
+/// Draws looprail's pages. So far this holds only the selector of a page's
+/// views, the first part of Go's internal/front/render to be ported, as the
+/// surface the rest of the port builds on.
+///
+/// Go fills selector.html.tmpl through html/template. Blood has no template
+/// engine, so view_selector is a plain function that writes the same markup
+/// on an http.HtmlBuf: the markup the template holds goes in as it stands,
+/// and each value through the HtmlBuf call for where it lands. A value in an
+/// attribute goes through attr, and an address through attr_url, which
+/// refuses a scheme other than http, https and mailto. Where Go writes
+/// href="#ZgotmplZ" for a refused address, Blood leaves the href out. Go
+/// writes " as &#34; and + as &#43;, and Blood writes " as &quot; and + as it
+/// is: both are safe in a quoted attribute. Go percent-encodes an address and
+/// Blood leaves that to the browser, which encodes the same characters.
+///
+/// Go's LiveSelector and view.Selector build a Selector from the page's
+/// model, and come with the rest of the package.
+namespace looprail.front.render
+
+/// The label of the selector on a run's two pages, the same on both.
+pub const RUN_VIEWS: str = "Views of the run"
+
+/// The one selector of a page's views, in the title row of the run's two
+/// pages and in the header of a page looprail render wrote: Gen, for a run
+/// with an operator, Simple, when there is a Simple page, then Expert, which
+/// shows the Line, Setup and, for a looprail that keeps state, State with
+/// the count of its changes. Each entry is a link to its view, which page.js
+/// and live-header.js mark current with aria-current.
+pub struct Selector {
+    /// The address of the Gen view, empty for a run with no operator and on
+    /// a page with no run.
+    pub gen: str = ""
+    /// The address of the Simple page, empty on a page that has none.
+    pub simple: str = ""
+    /// The address of the Expert page the other entries lead to, empty when
+    /// they are views of the page itself, as on a page looprail render
+    /// wrote, whose selector shows only once its script runs.
+    pub expert: str = ""
+    /// The id of the view the entries name, as #<view>~setup.
+    pub view: str = ""
+    /// What the selector's nav is named.
+    pub label: str = ""
+    /// Says the run, or the looprail, keeps state.
+    pub state: bool = false
+    /// Counts the changes the run made to its state.
+    pub changes: i64 = 0
+    /// The entry the selector marks current: gen, simple or none.
+    pub here: str = ""
+}
+
+/// The count of changes in words.
+pub fn Selector.changes_text(s: Selector) -> str {
+    if s.changes == 1 {
+        return "1 change"
+    }
+    let out = ""
+    std.text.push_i64(mut out, s.changes)
+    out.push(" changes")
+    out
+}
+
+/// Draws s, as the Simple page draws its views part.
+pub fn view_selector(s: Selector) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    write_selector(mut b, s)
+    b.finish()
+}
+
+/// Writes s on b: the markup Go's selector.html.tmpl draws.
+pub fn write_selector(mut b: http.HtmlBuf, s: Selector) {
+    b.raw("<nav")
+    let _ = b.attr("class", if s.expert.is_empty() { "pageswitch js-only" } else { "pageswitch" })
+    b.raw(" data-el=\"view-selector\"")
+    let _ = b.attr("aria-label", s.label)
+    let _ = b.attr("data-view", s.view)
+    b.raw(">")
+    if !s.gen.is_empty() {
+        b.raw("<a")
+        let _ = b.attr_url("href", s.gen)
+        b.raw(" data-to=\"gen\"")
+        if s.here == "gen" { b.raw(" aria-current=\"page\"") }
+        b.raw(" title=\"The operator's progress report on this run\">Gen</a>")
+    }
+    if !s.simple.is_empty() {
+        b.raw("<a")
+        let _ = b.attr_url("href", s.simple)
+        b.raw(" data-to=\"simple\"")
+        if s.here == "simple" { b.raw(" aria-current=\"page\"") }
+        b.raw(" title=\"The Simple page of this run\">Simple</a>")
+    }
+    b.raw("<a")
+    let _ = b.attr_url("href", "${s.expert}#${s.view}~line")
+    b.raw(" data-to=\"expert\" title=\"")
+    if s.simple.is_empty() {
+        b.raw("The Line of the looprail's steps")
+    } else {
+        b.raw("The Expert page of this run, at the Line of its steps")
+    }
+    b.raw("\">Expert</a><a")
+    let _ = b.attr_url("href", "${s.expert}#${s.view}~setup")
+    b.raw(" data-to=\"setup\" title=\"The agents, decision models and limits the looprail runs with\">Setup</a>")
+    if s.state {
+        b.raw("<a")
+        let _ = b.attr_url("href", "${s.expert}#${s.view}~state")
+        b.raw(" data-to=\"state\"")
+        let _ = b.attr("aria-label", "State, ${s.changes_text()}")
+        b.raw(" title=\"The values the run keeps across its steps, for the run and each looprail it runs\">State<span class=\"stcount\">")
+        b.i64(s.changes)
+        b.raw("</span></a>")
+    }
+    b.raw("</nav>")
+}

@@ -1,0 +1,176 @@
+namespace looprail.front.render
+
+priv struct Case {
+    name: str
+    s: Selector
+    want: Vec<str>
+    not: Vec<str>
+}
+
+/// What is wrong with what the selector of c draws: a want it lacks, a not
+/// it holds or an entry named Line, or "".
+priv fn wrong(c: Case) -> str {
+    let got = view_selector(c.s).into_str()
+    for want in c.want {
+        if !got.contains(want) {
+            return "${c.name}: no $want in $got"
+        }
+    }
+    let not = c.not.clone()
+    not.push(">Line<")
+    for n in not {
+        if got.contains(n) {
+            return "${c.name}: $n in $got"
+        }
+    }
+    ""
+}
+
+// The selector of the views draws Simple only where there is a Simple page,
+// Expert for the Line and Setup always, and State with its count only for a
+// run or a looprail that keeps state; its entries lead to the Expert page's
+// views, or to the page's own where it has no Expert page to lead to, and
+// none is named Line.
+test "the selector draws its entries" {
+    let cases: Vec<Case> = [
+        Case {
+            name: "the Simple page's, with state"
+            s: Selector { simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS, state: true, changes: 123, here: "simple" }
+            want: [
+                r#"<nav class="pageswitch" data-el="view-selector" aria-label="Views of the run" data-view="overview">"#,
+                r#"<a href="simple" data-to="simple" aria-current="page" title="The Simple page of this run">Simple</a>"#,
+                r#"<a href="expert#overview~line" data-to="expert" title="The Expert page of this run, at the Line of its steps">Expert</a>"#,
+                r#"<a href="expert#overview~setup" data-to="setup""#,
+                r#"<a href="expert#overview~state" data-to="state" aria-label="State, 123 changes""#,
+                r#">State<span class="stcount">123</span></a></nav>"#,
+            ]
+            not: ["js-only"]
+        },
+        Case {
+            name: "one change"
+            s: Selector { simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS, state: true, changes: 1 }
+            want: [r#"aria-label="State, 1 change""#]
+            not: ["aria-current"]
+        },
+        Case {
+            name: "no state"
+            s: Selector { simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS }
+            want: [r#"data-to="simple""#, r#"data-to="expert""#, r#"data-to="setup""#]
+            not: [r#"data-to="state""#, "stcount"]
+        },
+        Case {
+            name: "no Simple page"
+            s: Selector { view: "ship", label: "Views of ship", state: true }
+            want: [
+                r#"<nav class="pageswitch js-only" data-el="view-selector" aria-label="Views of ship" data-view="ship">"#,
+                r##"<a href="#ship~line" data-to="expert" title="The Line of the looprail's steps">Expert</a>"##,
+                r##"<a href="#ship~setup" data-to="setup""##,
+                r##"<a href="#ship~state" data-to="state" aria-label="State, 0 changes""##,
+            ]
+            not: [r#"data-to="simple""#, "aria-current"]
+        },
+    ]
+    for c in cases {
+        let problem = wrong(c)
+        std.test.assert_msg(problem == "", problem)
+    }
+}
+
+// Each value is escaped for where it lands: text in an attribute cannot
+// leave it, and an address with a scheme that could run script is left out,
+// where Go writes #ZgotmplZ.
+test "the selector escapes each value for where it lands" {
+    let s = Selector {
+        gen: "javascript:alert(1)"
+        simple: "https://example.com/a?b=\"c\""
+        expert: "x\" onclick=\"y"
+        view: "<v>"
+        label: "a\" b='c' & <d>"
+        state: true
+        here: "gen"
+    }
+    let got = view_selector(s).into_str()
+    assert !got.contains("javascript")
+    assert got.contains(r#"<a data-to="gen" aria-current="page" title="The operator's progress report on this run">Gen</a>"#)
+    assert got.contains(r#"<a href="https://example.com/a?b=&quot;c&quot;" data-to="simple""#)
+    assert got.contains(r#"aria-label="a&quot; b=&#39;c&#39; &amp; &lt;d&gt;""#)
+    assert got.contains(r#"data-view="&lt;v&gt;""#)
+    assert got.contains(r#"<a href="x&quot; onclick=&quot;y#&lt;v&gt;~line" data-to="expert""#)
+    assert !got.contains("onclick=\"")
+    assert !got.contains("<v>")
+}
+
+/// The folder of this package's sources, from the workspace's folder, where
+/// looprail-dev runs blood, or the package's own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/render/selector.blood") ?? false { "internal/front/render" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.front.render.") && !rest.starts_with("looprail.front.render ") && !rest.starts_with("looprail.front.render\n") && rest != "looprail.front.render" {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+// Go's render imports spec, design, icons and events, none of them ported:
+// so far the Blood package uses no other package of looprail.
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+// For values with nothing to escape, the selector writes the bytes Go's
+// selector.html.tmpl writes through html/template, recorded from Go 1.27.
+test "the selector draws the bytes of Go's template" {
+    let tail = r#"<a href="expert#overview~setup" data-to="setup" title="The agents, decision models and limits the looprail runs with">Setup</a>"#
+    let state = r#" title="The values the run keeps across its steps, for the run and each looprail it runs">State<span class="stcount">"#
+    let head = r#"<nav class="pageswitch" data-el="view-selector" aria-label="Views of the run" data-view="overview">"#
+    let simple = r#"<a href="simple" data-to="simple" title="The Simple page of this run">Simple</a>"#
+    let expert = r#"<a href="expert#overview~line" data-to="expert" title="The Expert page of this run, at the Line of its steps">Expert</a>"#
+    let cases: Vec<(Selector, str)> = [
+        (
+            Selector { simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS, state: true, changes: 123, here: "simple" },
+            std.text.join([head.clone(), r#"<a href="simple" data-to="simple" aria-current="page" title="The Simple page of this run">Simple</a>"#, expert.clone(), tail.clone(), r#"<a href="expert#overview~state" data-to="state" aria-label="State, 123 changes""#, state.clone(), "123</span></a></nav>"], ""),
+        ),
+        (
+            Selector { simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS, state: true, changes: 1 },
+            std.text.join([head.clone(), simple.clone(), expert.clone(), tail.clone(), r#"<a href="expert#overview~state" data-to="state" aria-label="State, 1 change""#, state.clone(), "1</span></a></nav>"], ""),
+        ),
+        (
+            Selector { simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS },
+            std.text.join([head.clone(), simple.clone(), expert.clone(), tail.clone(), "</nav>"], ""),
+        ),
+        (
+            Selector { view: "ship", label: "Views of ship", state: true },
+            std.text.join([r##"<nav class="pageswitch js-only" data-el="view-selector" aria-label="Views of ship" data-view="ship"><a href="#ship~line" data-to="expert" title="The Line of the looprail's steps">Expert</a><a href="#ship~setup" data-to="setup" title="The agents, decision models and limits the looprail runs with">Setup</a><a href="#ship~state" data-to="state" aria-label="State, 0 changes""##, state.clone(), "0</span></a></nav>"], ""),
+        ),
+        (
+            Selector { gen: "gen", simple: "simple", expert: "expert", view: "overview", label: RUN_VIEWS, here: "gen" },
+            std.text.join([head.clone(), r#"<a href="gen" data-to="gen" aria-current="page" title="The operator's progress report on this run">Gen</a>"#, simple.clone(), expert.clone(), tail.clone(), "</nav>"], ""),
+        ),
+    ]
+    for c in cases {
+        assert view_selector(c.0).into_str() == c.1
+    }
+}

@@ -54,6 +54,7 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | `http`, with `http.tls` in `vendor/http/tls` | `internal/httpd`, `internal/httpclient` and `systemone`: the HTTP server and client | `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, less `h3` |
 | `tls`, with `tls.io` in `vendor/tls/io` | `http`'s HTTPS client | `pkg/tls` of Blood v0.0.20, commit `aca318dd3399` |
 | `schedule` | `http`'s retries | `pkg/schedule` of Blood v0.0.20, commit `aca318dd3399` |
+| `http` | `internal/front/render`, whose pages are built on `http.HtmlBuf` | `html.blood` of `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, alone |
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.
@@ -74,6 +75,7 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 - The other 17 are `large_copy_struct`, which `blood/blood-lint.json` allows for the whole workspace. Dropping `Copy` from those structs cascades into fixed arrays of `tls`'s curve arithmetic and into every user of its `Cert`, a rewrite of unaudited cryptography.
 - `vendor/tls/io` and `vendor/http/tls` are packages of their own, so `members` names them: `vendor/*` takes one level.
 - Blood's own documentation calls `tls` and `http`'s TLS early pre-alpha and unaudited. The owner chose on 2026-12-24 to make looprail's HTTPS on them. Updating `tls` is a deliberate act: read its changes before you bump the commit above. [HTTP in Blood](blood-http.md) says what looprail adds over `http` and what it lacks beside Go's.
+- `http` holds only `html.blood`, less `Response.html`, and `html_support.blood`, which copies the four items it reads from `http.blood`. Each change is marked `looprail:`. Vendoring the whole package replaces both files.
 - `looprail-dev blood parity` lists each as a Blood package with no Go one, and counts it as ported in the total.
 
 To update one, after a toolchain bump:
