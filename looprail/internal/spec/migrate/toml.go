@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
 func decode(src []byte, isJSON bool) (map[string]any, error) {
@@ -180,7 +182,7 @@ func (p *tomlScan) key() []keySeg {
 			p.str()
 			name = string(p.src[start+1 : p.pos-1])
 		default:
-			for p.pos < len(p.src) && isBare(p.src[p.pos]) {
+			for p.pos < len(p.src) && spec.BareKeyChar(p.src[p.pos]) {
 				p.pos++
 			}
 			name = string(p.src[start:p.pos])
@@ -192,10 +194,6 @@ func (p *tomlScan) key() []keySeg {
 		}
 		p.pos++
 	}
-}
-
-func isBare(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
 func (p *tomlScan) value(n *node) (span, *list) {

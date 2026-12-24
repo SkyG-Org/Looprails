@@ -173,3 +173,10 @@ places = [
   "internal/run/engine/slots.go Usage",
 ]
 keep = "a front end's own view of the engine's usage; the review dismissed it by design"
+
+[[struct]]
+places = [
+  "internal/front/linemap/linemap.go Entry",
+  "internal/front/render/model.go Entry",
+]
+keep = "the new render may use nothing of the old render but its theming accessors (#1811), and its folder entries mirror the old one's"

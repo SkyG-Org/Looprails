@@ -1,0 +1,12 @@
+[metadata]
+spec_version = "1.3.0"
+name = "Env child"
+
+[[step.judge]]
+kind = "decision-model"
+description = "Judges with the parent's model."
+state = "the child"
+decision-model = { name = "triage" }
+
+[step.judge.questions.ok]
+type = "yes-no"

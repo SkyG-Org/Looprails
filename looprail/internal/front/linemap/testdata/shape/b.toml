@@ -1,0 +1,12 @@
+[metadata]
+spec_version = "1.3.0"
+name = "B"
+
+[inputs.static.n]
+description = "The item."
+schema = { type = "integer" }
+
+[[step.show]]
+kind = "shell"
+description = "Shows the item."
+run = ["echo {{ inputs.n }}"]

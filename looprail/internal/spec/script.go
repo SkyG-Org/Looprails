@@ -237,7 +237,7 @@ func (v *validator) scriptRefs(sc scope, field string, value any) {
 				v.add(field, ruleScriptInput, fmt.Sprintf("{{ %s }}: %v", r, err))
 			}
 		}
-		sc.step.templates = append(sc.step.templates, t)
+		sc.step.templates = append(sc.step.templates, fieldTemplate{field: field, t: t})
 	case map[string]any:
 		for _, k := range sortedKeys(value) {
 			v.scriptRefs(sc, field+"."+tmpl.QuoteName(k), value[k])

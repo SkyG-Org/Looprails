@@ -67,7 +67,7 @@ func (v *validator) requestRefs(sc scope, s *Step) {
 	if s.Arguments != nil {
 		v.valueRefs(sc, s.Field+".arguments", s.Arguments)
 	}
-	s.EnvRefs = envRefs(s.templates[from:])
+	s.EnvRefs = envRefs(parsedOf(s.templates[from:]))
 	if s.MCPServer != nil {
 		s.EnvRefs = slices.Compact(slices.Sorted(slices.Values(append(s.EnvRefs, s.MCPServer.EnvRefs...))))
 	}
@@ -101,6 +101,14 @@ func envRefs(templates []tmpl.Template) []string {
 		}
 	}
 	return sortedKeys(refs)
+}
+
+func parsedOf(templates []fieldTemplate) []tmpl.Template {
+	out := make([]tmpl.Template, len(templates))
+	for i, ft := range templates {
+		out[i] = ft.t
+	}
+	return out
 }
 
 // valueRefs checks the templates in every string of a body or arguments

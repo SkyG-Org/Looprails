@@ -1,0 +1,19 @@
+{
+  "metadata": {"spec_version": "1.3.0", "name": "Sentinel leaf"},
+  "step": {
+    "mend": {
+      "kind": "agent",
+      "description": "Mends.",
+      "brief_text": "Mend it.",
+      "agent": {"name": "coder"},
+      "env": {"LEAF_PLAIN": "zqxLeafEnv67", "LEAF_MIXED": "zqxLeafEnvMixed68 {{ env.X }}"}
+    },
+    "call": {
+      "kind": "api",
+      "description": "Calls.",
+      "needs": ["mend"],
+      "url": "https://call.example.com",
+      "headers": {"X-Plain": "zqxLeafHeader69", "X-Mixed": "Bearer zqxLeafHeaderMixed70 {{ env.CALL_TOKEN }}", "X-Only": "{{ env.CALL_TOKEN }}"}
+    }
+  }
+}

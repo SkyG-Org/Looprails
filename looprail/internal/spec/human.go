@@ -362,8 +362,8 @@ func (v *validator) humanRefs(sc scope, s *Step) {
 	if in.OptionsRef == nil {
 		return
 	}
-	s.templates = append(s.templates, in.optionsT)
 	field := s.Field + ".input.options"
+	s.templates = append(s.templates, fieldTemplate{field: field, t: in.optionsT})
 	r := *in.OptionsRef
 	d, ok := v.listRef(s, field, r, func() {
 		v.add(field, ruleHumanOptionsRef, r, "is not an array; options reference a list")
