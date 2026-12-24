@@ -13,9 +13,9 @@ priv fn word_byte(b: u8) -> bool {
 }
 
 /// The first name line uses of a looprail package this one may not use, or
-/// "": notify, spec, feature and fsx, as Go's userconfig imports, and
-/// gostd, which stands with std, as Go imports its standard library freely.
-/// spec.migrate is migrate_surface.blood until it is ported.
+/// "": notify, spec, spec.migrate, feature and fsx, as Go's userconfig
+/// imports, and gostd, which stands with std, as Go imports its standard
+/// library freely.
 priv fn userconfig_other(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
@@ -30,8 +30,8 @@ priv fn userconfig_other(line: str) -> str {
                 ok = true
             }
         }
-        // Only these of spec: its kind limits.
-        if rest.starts_with("looprail.spec.") && !rest.starts_with("looprail.spec.default_kind_limits") && !rest.starts_with("looprail.spec.kind_limit_keys") && !rest.starts_with("looprail.spec.KIND_LIMIT_") {
+        // Only these of spec: its kind limits, and its editor, spec.migrate.
+        if rest.starts_with("looprail.spec.") && !rest.starts_with("looprail.spec.migrate.") && !rest.starts_with("looprail.spec.default_kind_limits") && !rest.starts_with("looprail.spec.kind_limit_keys") && !rest.starts_with("looprail.spec.KIND_LIMIT_") {
             ok = false
         }
         if !ok {
@@ -46,6 +46,8 @@ test "it uses only the looprail packages Go's userconfig imports" {
     assert userconfig_other("looprail.text.trim_space(x)") != ""
     assert userconfig_other("looprail.spec.load(x)") != ""
     assert userconfig_other("looprail.spec.trim_space(x)") != ""
+    assert userconfig_other("looprail.spec.migrate.parse(x)") == ""
+    assert userconfig_other("looprail.spec.migrated(x)") != ""
     assert userconfig_other("looprail.gostd.trim_space(x)") == ""
     provide { std.sys.Host } {
         let dir = userconfig_dir()

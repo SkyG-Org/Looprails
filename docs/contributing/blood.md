@@ -40,8 +40,8 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 
 | Package | Used by | From |
 | ------- | ------- | ---- |
-| `regex` | `internal/spec/schema`, for `pattern` and `patternProperties`, and `internal/run/operator` | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
-| `toml` | `internal/spec/tomldoc`, `internal/run/operator`'s proposals, and the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
+| `regex` | `internal/spec/schema`, for `pattern` and `patternProperties`, `internal/run/operator`, and `internal/spec/migrate`'s check of shell steps | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
+| `toml` | `internal/spec/tomldoc`, `internal/run/operator`'s proposals, the spans `internal/spec/migrate` edits by, and the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
 | `jsonrpc` | `internal/agent/acp`, the ACP connection of `internal/agent/harness` and `acptest` | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
 | `regex` | `internal/spec/schema`, for `pattern` and `patternProperties` | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
 | `toml` | `internal/spec/tomldoc`, and the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |

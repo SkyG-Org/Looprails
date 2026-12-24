@@ -1,0 +1,187 @@
+namespace looprail.spec.migrate
+
+// Go's check.go: the check that the migration guides and the migrators
+// agree.
+
+/// The formats every fix has a before and an after file in.
+fn pair_formats() -> Vec<str> {
+    ["toml", "json"]
+}
+
+/// The most bytes a pair file may hold, 64 MiB, as a brief may.
+const MAX_PAIR_BYTES: u64 = 67_108_864
+
+/// Fails when a migration guide and its migrator differ: a guide with no
+/// migrator, or a migrator with no guide; a guide whose steps' ids and marks
+/// are not its migrator's fixes, in order; a fix with no before and after
+/// pair under pairs, as <to>/<fix id>/before.toml and after.toml and the same
+/// in JSON; or a pair its fix does not turn one into the other. pairs is
+/// this package's testdata folder. Each failure is a line of its own.
+pub fn check(pairs: str) needs { std.sys.Fs } fails { Failed } {
+    let read = try looprail.lrp.migrations()
+    let guides = match read {
+        .Ok(g) => g,
+        .Err(e) => fail failed(e.text),
+    }
+    check_with(guides, migrators(), pairs)?
+}
+
+/// check of the guides and the migrators ms, Go's check.
+pub fn check_with(guides: [looprail.lrp.Migration], ms: [Migrator], pairs: str) needs { std.sys.Fs } fails { Failed } {
+    let errs: Vec<str> = []
+    for g in guides {
+        let at = for i in 0..ms.len() {
+            if ms[i].to == g.to {
+                break i
+            }
+        } else {
+            ms.len()
+        }
+        if at == ms.len() {
+            errs.push("migrations/${g.to}.md has no migrator to ${g.to}")
+            continue
+        }
+        if ms[at].from != g.from {
+            errs.push("the migrator to ${g.to} is from ${ms[at].from}, and migrations/${g.to}.md from ${g.from}")
+        }
+        for e in check_steps(g, ms[at]) {
+            errs.push(e.clone())
+        }
+    }
+    for m in ms {
+        let guided = for g in guides {
+            if g.to == m.to {
+                break true
+            }
+        } else {
+            false
+        }
+        if !guided {
+            errs.push("the migrator to ${m.to} has no guide, migrations/${m.to}.md")
+        }
+        for f in m.fixes {
+            for format in pair_formats() {
+                if check_pair(pairs, m.to, f, format) is .Some(e) {
+                    errs.push(e)
+                }
+            }
+        }
+    }
+    if !errs.is_empty() {
+        fail failed(std.text.join(errs, "\n"))
+    }
+}
+
+/// Whether the guide g has a step of id.
+fn has_step(g: looprail.lrp.Migration, id: str) -> bool {
+    for s in g.steps {
+        if s.id == id {
+            return true
+        }
+    }
+    false
+}
+
+/// The index of m's fix of id, or m.fixes.len().
+fn fix_index(m: Migrator, id: str) -> u64 {
+    for i in 0..m.fixes.len() {
+        if m.fixes[i].id == id {
+            return i
+        }
+    }
+    m.fixes.len()
+}
+
+/// ids as Go's %v writes a []string: [a b c].
+fn go_list(ids: [str]) -> str {
+    "[${std.text.join(ids.to_vec(), " ")}]"
+}
+
+/// Compares a guide's steps with its migrator's fixes, by id, mark and
+/// order.
+fn check_steps(g: looprail.lrp.Migration, m: Migrator) -> Vec<str> {
+    let errs: Vec<str> = []
+    let guide = "migrations/${g.to}.md"
+    for s in g.steps {
+        let i = fix_index(m, s.id)
+        if i == m.fixes.len() {
+            errs.push("$guide: step ${s.id} has no fix in the migrator to ${m.to}")
+        } else if m.fixes[i].auto != s.automatic {
+            errs.push("$guide: step ${s.id} is ${mark(s.automatic)}, and its fix ${mark(m.fixes[i].auto)}")
+        }
+    }
+    for f in m.fixes {
+        if !has_step(g, f.id) {
+            errs.push("the migrator to ${m.to}: fix ${f.id} has no step in $guide")
+        }
+    }
+    let steps: Vec<str> = []
+    for s in g.steps {
+        if fix_index(m, s.id) < m.fixes.len() {
+            steps.push(s.id.clone())
+        }
+    }
+    let fixes: Vec<str> = []
+    for f in m.fixes {
+        if has_step(g, f.id) {
+            fixes.push(f.id.clone())
+        }
+    }
+    if steps != fixes {
+        errs.push("$guide lists its steps as ${go_list(steps)}, and the migrator to ${m.to} its fixes as ${go_list(fixes)}")
+    }
+    errs
+}
+
+fn mark(auto: bool) -> str {
+    if auto { "automatic" } else { "by hand" }
+}
+
+/// The text of the file rel under pairs, or why it cannot be read.
+struct PairText {
+    text: str = ""
+    error: str = ""
+}
+
+fn read_pair(pairs: str, rel: str) -> PairText needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded(looprail.gostd.join(pairs, rel), MAX_PAIR_BYTES)
+    match read {
+        .Ok(b) => PairText { text: std.text.from_utf8_lossy(b.view_of()) },
+        .Err(e) => PairText { error: looprail.spec.io_text("open", rel, e) },
+    }
+}
+
+/// Runs the fix alone on its before file: it must find a place, and give
+/// the after file, which for a fix left by hand is the before file. It says
+/// what is wrong, or None.
+fn check_pair(pairs: str, to: str, f: Fix, format: str) -> Option<str> needs { std.sys.Fs } {
+    let dir = "$to/${f.id}"
+    let b = read_pair(pairs, "$dir/before.$format")
+    if !b.error.is_empty() {
+        return .Some("fix ${f.id} of $to has no before.$format: ${b.error}")
+    }
+    let a = read_pair(pairs, "$dir/after.$format")
+    if !a.error.is_empty() {
+        return .Some("fix ${f.id} of $to has no after.$format: ${a.error}")
+    }
+    let before = b.text
+    let after = a.text
+    let parsed = try parse("$dir/before.$format", std.bytes.of_str(before))
+    let d = match parsed {
+        .Ok(d) => d,
+        .Err(e) => return .Some("fix ${f.id} of $to: ${e.text}"),
+    }
+    if f.places(d).is_empty() {
+        return .Some("fix ${f.id} of $to finds nothing in before.$format")
+    }
+    let alone: Vec<Migrator> = [Migrator { to: to.clone(), from: "", fixes: [f.clone()] }]
+    let ran = try run(mut d, alone)
+    if ran is .Err(e) {
+        return .Some(e.text)
+    }
+    let got = d.text()
+    if got != after {
+        return .Some("fix ${f.id} of $to turns before.$format into\n$got\nnot after.$format:\n$after")
+    }
+    .None
+}

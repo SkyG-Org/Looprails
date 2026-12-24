@@ -1,0 +1,88 @@
+namespace looprail.spec.migrate
+
+// Go's v1.1.0_test.go.
+
+priv const JEV_FILE: str = r##"[metadata]
+spec_version = "1.0.0"
+name = "triage"
+
+[[decision-models.triage.llm]]
+provider = "jev"
+
+[[decision-models.triage.llm]]
+provider = "jev"
+model = "jev-1.13.0"
+
+[limits.decision-model.jev]
+max_parallel = 4
+
+[[step.d]]
+kind = "decision-model"
+description = "Decides."
+decision-model = { name = "triage" }
+state = "s"
+
+[step.d.questions.ok]
+type = "yes-no"
+"##
+
+/// The plan of the file text, written at dir/name, toward this looprail's
+/// version.
+priv fn plan_text(dir: str, name: str, t: str) -> Result needs { std.sys.Fs, std.sys.Random, looprail.scriptworker.Check } fails { Failed, looprail.fsx.Failed } {
+    let path = std.path.join(dir, name)
+    write_text(path, t)?
+    plan(path, Options { to: looprail.spec.VERSION, base: dir.clone() })?
+}
+
+// A 1.0.0 file that names jev moves to 1.1.0, its last guide, with
+// typesafe, its limit key and the model it ran, and loads.
+test "a jev file moves to typesafe" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-jev")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = plan_text(tmp.path(), "triage.toml", JEV_FILE)?.files[0]
+        let hops: Vec<str> = ["1.1.0"]
+        std.test.assert_msg(f.status == Status.Rewrite && f.error == "" && f.loads.is_empty() && f.by_hand.is_empty() && f.hops == hops, f.json())
+        for want in [
+            "spec_version = \"1.1.0\"",
+            "[[decision-models.triage.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-latest\"\n",
+            "[[decision-models.triage.llm]]\nprovider = \"typesafe\"\nmodel = \"jev-1.13.0\"\n",
+            "[limits.decision-model.typesafe]\nmax_parallel = 4\n",
+        ] {
+            std.test.assert_msg(f.after.contains(want), "no ${looprail.gostd.quote(want)} in\n${f.after}")
+        }
+        std.test.assert_msg(!f.after.contains("jev\""), "jev is left in\n${f.after}")
+        let want: Vec<str> = ["spec-version", "decision-model-default", "jev-to-typesafe", "jev-to-typesafe", "jev-limit"]
+        std.test.assert_msg(fixes_of(f.changes) == want, "fixes ${std.text.join(fixes_of(f.changes), " ")}")
+    }
+}
+
+// Moving a 1.0.0 file to 1.1.0 is offered only when the move makes it load.
+test "a move within a major mends only a file it makes load" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-mends")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cases: Vec<(str, bool)> = [
+            (JEV_FILE, true),
+            (JEV_FILE.replace("name = \"triage\"\n", "name = \"triage\"\nnope = 1\n"), false),
+        ]
+        for (t, mends) in cases {
+            let r = plan_text(tmp.path(), "f.toml", t)?
+            std.test.assert_msg(!r.older_major() && r.mends() == mends, "older major ${r.older_major()}, mends ${r.mends()}, want $mends:\n$t\n${r.json()}")
+        }
+    }
+}
+
+// A 1.0.0 file with both a jev and a typesafe limit keeps both, and the
+// migrator leaves the jev one for the author.
+test "a jev limit beside a typesafe one is left by hand" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-jevboth")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let r = plan_text(tmp.path(), "triage.toml", "$JEV_FILE\n[limits.decision-model.typesafe]\nmax_parallel = 2\n")?
+        let f = r.files[0]
+        std.test.assert_msg(f.by_hand.len() == 1 && f.by_hand[0].fix == "jev-limit-both" && f.by_hand[0].key == "limits.decision-model.jev" && f.by_hand[0].note.contains("keep the cap you want"), f.json())
+        std.test.assert_msg(f.after.contains("[limits.decision-model.jev]\nmax_parallel = 4\n") && f.after.contains("[limits.decision-model.typesafe]\nmax_parallel = 2\n"), "a limit is lost in\n${f.after}")
+        assert !r.mends()
+    }
+}

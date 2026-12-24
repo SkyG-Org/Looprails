@@ -454,26 +454,3 @@ debt = "BS-02"
 [[redeclared]]
 place = "internal/front/tui/state.blood FAILED"
 debt = "BS-02"
-
-# The next three have a place in userconfig's stand-in for spec/migrate's
-# editor, migrate_surface.blood, which goes when spec/migrate lands.
-[[function]]
-places = [
-  "internal/install/formats.blood toml_error",
-  "internal/userconfig/migrate_surface.blood toml_error_text",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/spec/keywalk.blood field_name",
-  "internal/userconfig/migrate_surface.blood key_string",
-]
-debt = "BS-01"
-
-[[function]]
-places = [
-  "internal/spec/tmpl/tmpl.blood quote_name",
-  "internal/userconfig/migrate_surface.blood toml_key",
-]
-debt = "BS-01"

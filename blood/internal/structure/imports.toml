@@ -92,6 +92,11 @@ uses = ["internal/scriptworker", "internal/spec/tomldoc"]
 why = "Go's spec imports internal/jq and internal/scripting, which stay on Go behind the worker, and BurntSushi/toml"
 
 [[allow]]
+path = "internal/spec/migrate"
+uses = ["internal/scriptworker", "internal/spec/tomldoc"]
+why = "the TOML document Go takes from BurntSushi/toml, and the worker's Check effect, which a plan's load of each file through spec.parse needs"
+
+[[allow]]
 path = "internal/systemone/systemonetest"
 uses = ["internal/httpd"]
 why = "Go's systemonetest serves with net/http/httptest"

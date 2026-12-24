@@ -50,24 +50,21 @@ That is also what a person sees for a file Blood's `toml` refuses and Go reads: 
 
 ## Writing the file
 
-`migrate_surface.blood` holds the editor of Go's `spec/migrate`, `Doc`, for the TOML half and keys of tables alone. It is the one piece of custom code with no choice:
+The file is edited with `looprail.spec.migrate`'s `Doc`, the port of the editor Go's userconfig takes from `spec/migrate`. Each key is a `migrate.key` of its table and name, and each value a `migrate.Value`. Blood's `toml.edit` keeps comments too, but adds a key, a table and a line otherwise, and writes CR LF in a CR LF file, where Go writes LF. The config file is looprail's own output, which a person and the Go build read back, so its edits stay Go's.
 
-- Blood's `toml.edit` keeps comments too, but adds a key, a table and a line otherwise. It writes CR LF in a CR LF file, where Go writes LF, and escapes a string its own way.
-- The config file is looprail's own output, which a person and the Go build read back, so its bytes stay Go's.
-
-The surface's header says what to swap when `spec/migrate` is ported. `migrate_surface_tests.blood` checks its edits against the bytes Go's `migrate.Doc` wrote for the same edits, and moves with it.
+- A string a write gives is written by the vendored `toml`, as `spec/migrate` writes every value. It escapes a backspace and a form feed as `\b` and `\f`, where Go writes `\u0008` and `\u000C`. Both builds read either back as the same string.
+- `spec/migrate`'s test `the edits of a config file keep its comments and layout` checks the editor against the bytes Go's `migrate.Doc` wrote for a config file's edits.
 
 ## What is ours, and why
 
 | Code | Why |
 | ---- | --- |
-| `migrate_surface.blood` | The editor above, Go's own logic |
 | `position` | Go's own search for the line and column of a key |
 | `distance`, `nearest`, `equal_fold_ascii` | Go's own edit distance, and `strings.EqualFold` against an ASCII name: only U+017F and U+212A fold into ASCII |
 | `go_struct`, `go_bool`, `go_string` | How Go's `json.Unmarshal` fills the older files' structs, which decides whether a setting stays off |
 | `octal4` | Go's `%04o` of a mode in an error |
 
-The rest is std and the packages Go's imports: `std.num.parse_i64` for `config set`'s whole numbers, `std.text.is_whitespace`, `looprail.gostd`'s `trim_space` and `quote`, `looprail.spec`'s kind limits, `looprail.notify`, `looprail.feature` and `looprail.fsx`.
+The rest is std and the packages Go's imports: `std.num.parse_i64` for `config set`'s whole numbers, `std.text.is_whitespace`, `looprail.gostd`'s `trim_space` and `quote`, `looprail.spec`'s kind limits, `looprail.spec.migrate`'s editor, `looprail.notify`, `looprail.feature` and `looprail.fsx`.
 
 ## How it was checked
 
@@ -91,6 +88,7 @@ A second check the same day ran another Go program and Blood program on 26,000 c
 After the merge with `looprail.gostd`, the second check's runs gave the same counts again, and eight TOML 1.1 files loaded with Go's values in both builds.
 
 The merge with `looprail.telemetry` ran telemetry's switches differential through `load`, and found an older file Go reads as off and `load` read as on: `{"off":true,"off":null}`. `go_struct` now reads as Go's `json.Unmarshal` does: a `null` leaves a `bool` or `string` field as it was and sets a `*string` to nil, and a member of the wrong kind fails the decode, even when a later member of its name has the right kind. That holds for the older notify file too.
+When the copy of the editor gave way to `spec/migrate`'s, the 10,000 write cases ran again on 2026-12-24. Each of the 10,000 gave the same lines, bytes and modes as the build before the swap, and against Go the same 10,283 writes and the same differences as before.
 
 ## Traps
 

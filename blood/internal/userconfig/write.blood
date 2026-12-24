@@ -16,7 +16,7 @@ pub enum Change {
 /// Changes the text of the config file, key by key, so its comments and
 /// the order of its keys stay as they were.
 pub struct Editor {
-    doc: Doc
+    doc: looprail.spec.migrate.Doc
     schema: Schema
     touched: Vec<str> = []
 }
@@ -27,14 +27,14 @@ pub fn Editor.set(mut e: Editor, name: str, v: Value) fails { Error } {
         fail e.schema.unknown_key(name)
     }
     k.check(v)?
-    let table: Vec<str> = [k.section()]
+    let table = looprail.spec.migrate.key([k.section()])
     if !e.doc.has(table) {
         if (try e.doc.insert_table(table)) is .Err(err) {
             fail plain(err.text)
         }
     }
-    let p: Vec<str> = [k.section(), k.field()]
-    if (try e.doc.set(p, v)) is .Err(err) {
+    let p = looprail.spec.migrate.key([k.section(), k.field()])
+    if (try e.doc.set(p, doc_value(v))) is .Err(err) {
         fail plain(err.text)
     }
     e.touched.push(name.clone())
@@ -48,7 +48,7 @@ pub fn Editor.unset(mut e: Editor, name: str) fails { Error } {
         fail e.schema.unknown_key(name)
     }
     let (section, field) = cut_dot(name)
-    let p: Vec<str> = [section, field]
+    let p = looprail.spec.migrate.key([section, field])
     if !e.doc.has(p) {
         return
     }
@@ -59,10 +59,18 @@ pub fn Editor.unset(mut e: Editor, name: str) fails { Error } {
 }
 
 /// The value the file now gives name.
-pub fn Editor.get(e: Editor, name: str) -> Option<toml.Value> {
+pub fn Editor.get(e: Editor, name: str) -> Option<looprail.spec.migrate.Value> {
     let .Some(k) = e.schema.lookup(name) else { return .None }
-    let p: Vec<str> = [k.section(), k.field()]
-    e.doc.get(p)
+    e.doc.get(looprail.spec.migrate.key([k.section(), k.field()]))
+}
+
+/// v as the editor writes it.
+priv fn doc_value(v: Value) -> looprail.spec.migrate.Value {
+    match v {
+        .Bool(b) => .Bool(b),
+        .Str(s) => .Str(s.clone()),
+        .Int(n) => .Int(n),
+    }
 }
 
 /// Applies changes in order, stopping at the first that fails.
@@ -153,7 +161,7 @@ priv fn update_locked(home: str, s: Schema, changes: [Change]) needs { std.sys.F
         fail managed_error(f)
     }
     let src = if f.exists { f.src.clone() } else { std.bytes.of_str(HEADER) }
-    let parsed = try parse_doc(FILE_NAME, src)
+    let parsed = try looprail.spec.migrate.parse(FILE_NAME, src)
     let doc = match parsed {
         .Ok(d) => d,
         .Err(e) => fail Error { path: f.shown.clone(), problem: e.text },

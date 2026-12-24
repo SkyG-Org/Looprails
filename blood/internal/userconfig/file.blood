@@ -201,7 +201,7 @@ fn decode(s: Schema, shown: str, src: [u8]) -> (Map<str, Value>, Vec<str>) fails
     let values = Map.new<str, Value>()
     let warnings: Vec<str> = []
     let .Table { entries } = raw else { return (values, warnings) }
-    let file = Decoded { text: text_of(src), shown: shown.clone() }
+    let file = Decoded { text: std.text.from_utf8_lossy(src), shown: shown.clone() }
     let secs = s.sections()
     for i in sorted_entries(entries) {
         let section = entries[i].key.clone()

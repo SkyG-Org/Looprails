@@ -1,0 +1,599 @@
+namespace looprail.spec.migrate
+
+// The differential against Go's package. testdata/godump_test.go runs
+// inside Go's migrate through go test -overlay, which changes nothing under
+// looprail/, and writes Go's answers for every file of the package's
+// testdata, every block of the migration guides, the repo's looprails as
+// they are and at each older version, and generated variants of them. This
+// test holds this package to each answer: the scan, node by node, the
+// migration's bytes, changes, places left by hand and errors, each fix run
+// alone, and a sequence of generated edits.
+
+/// One change as the dump writes it.
+@derive(std.Json)
+priv struct DumpChange {
+    fix: str
+    key: str
+    line: u64
+    note: str
+}
+
+/// A run of migrators as the dump writes it: the text it left, or its
+/// SHA-256, with what it changed and its error.
+@derive(std.Json)
+priv struct DumpRun {
+    to: str = ""
+    fix: str = ""
+    text: str = ""
+    hash: str
+    changes: Vec<DumpChange> = []
+    by_hand: Vec<DumpChange> = []
+    error: str
+    diff: str = ""
+}
+
+/// One file of a plan as the dump writes it, with the SHA-256 of its after
+/// and the reason a plan to its target gives.
+@derive(std.Json)
+priv struct DumpFile {
+    path: str
+    from: str
+    status: str
+    to: str
+    hops: Option<Vec<str>> = .None
+    run_by: Option<Vec<DumpRunBy>> = .None
+    changes: Vec<DumpChange>
+    by_hand: Vec<DumpChange>
+    error: str
+    hash: str
+    diff: str
+    reason: str
+    loads: Option<Vec<str>> = .None
+    load_rules: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct DumpRunBy {
+    file: str
+    step: str
+}
+
+/// A plan as the dump writes it.
+@derive(std.Json)
+priv struct DumpPlan {
+    target: str
+    base: str
+    to: str
+    error: str
+    files: Vec<DumpFile>
+    step_paths: Map<str, str>
+    reaches: str
+    older_major: bool
+}
+
+/// What differs between the load errors Go's plan gives a file, go with
+/// the rule each breaks in rules, and those this package's gives, got.
+/// Blood's must be Go's in order, less those of a rule of a batch of the
+/// spec loader that has not landed. An error of the system has the C
+/// library's words, which Go's has in lower case. Blood's may have more of
+/// one kind alone: an output of a human or wait step of the file as
+/// migrated, after, which no step has until batch B6 gives them theirs.
+priv fn check_loads(go: [str], rules: [str], got: [str], after: Option<Doc>) -> str {
+    let j: u64 = 0
+    for i in 0..go.len() {
+        while j < got.len() && got[j] != go[i] && b6_text(after, got[j]) {
+            j += 1
+        }
+        if j < got.len() && (got[j] == go[i] || std.text.lower(got[j]) == std.text.lower(go[i])) {
+            j += 1
+            continue
+        }
+        let rule = if i < rules.len() { rules[i].clone() } else { "" }
+        if !unlanded_rules().contains(rule) {
+            return "load error ${looprail.gostd.quote(go[i])}, of rule ${looprail.gostd.quote(rule)}, is not this package's"
+        }
+    }
+    while j < got.len() && b6_text(after, got[j]) {
+        j += 1
+    }
+    if j < got.len() {
+        return "load error ${looprail.gostd.quote(got[j])} is not Go's"
+    }
+    ""
+}
+
+/// Whether the load error text reads an output of a human or wait step of
+/// d, as b6_output says. When B6 lands, delete this and its uses.
+priv fn b6_text(d: Option<Doc>, text: str) -> bool {
+    let .Some(doc) = d else { return false }
+    b6_output(doc, text)
+}
+
+/// The rules of the spec loader's batches that have not landed on this
+/// base, whose errors a plan's load check cannot give yet: B6's human and
+/// wait steps and B8's spec-since. When one lands, its rules leave this
+/// list, and this test then holds load_errors to Go's for them.
+priv fn unlanded_rules() -> Vec<str> {
+    ["human-input", "human-options-kind", "human-options-shape", "human-options-ref", "human-option", "human-form", "human-default", "human-attachments",
+        "wait-until", "wait-outputs", "wait-until-file", "wait-until-command", "wait-until-signal", "wait-delete-file", "wait-until-api", "wait-api-request",
+        "wait-api-poll", "wait-api-status", "wait-api-unanswered", "wait-api-test", "wait-api-test-status", "wait-api-test-json", "spec-since"]
+}
+
+/// What differs between Go's plan p and this package's.
+priv fn check_plan(p: DumpPlan) -> str needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let planned = try plan(p.target, Options { to: p.to.clone(), base: p.base.clone() })
+    let r = match planned {
+        .Ok(r) => r,
+        .Err(e) => {
+            if std.text.lower(e.text) != std.text.lower(p.error) {
+                return "error ${looprail.gostd.quote(e.text)}, Go's ${looprail.gostd.quote(p.error)}"
+            }
+            return ""
+        },
+    }
+    if p.error != "" {
+        return "planned where Go fails: ${p.error}"
+    }
+    if r.files.len() != p.files.len() {
+        return "${r.files.len()} files, Go's ${p.files.len()}"
+    }
+    for i in 0..r.files.len() {
+        let f = r.files[i]
+        let g = p.files[i]
+        let run_by: Vec<RunBy> = []
+        for b in g.run_by ?? [] {
+            run_by.push(RunBy { file: b.file.clone(), step: b.step.clone() })
+        }
+        let same = f.path == g.path && f.from == g.from && f.status.text() == g.status && f.to == g.to && f.hops == (g.hops ?? []) && f.run_by == run_by
+        if !same {
+            return "file $i, ${g.path}: ${f.json()}"
+        }
+        if !same_changes(g.changes, f.changes) || !same_changes(g.by_hand, f.by_hand) {
+            return "file $i, ${g.path}: the changes differ"
+        }
+        if std.text.lower(f.error) != std.text.lower(g.error) || f.reason(r.to) != g.reason && std.text.lower(f.reason(r.to)) != std.text.lower(g.reason) {
+            return "file $i, ${g.path}: error ${looprail.gostd.quote(f.error)}, Go's ${looprail.gostd.quote(g.error)}"
+        }
+        if hash_of(f.after) != g.hash || f.diff != g.diff {
+            return "file $i, ${g.path}: the text differs"
+        }
+        let after = (try parse(f.path, std.bytes.of_str(f.after))).ok()
+        let loads = check_loads(g.loads ?? [], g.load_rules ?? [], f.loads, after)
+        if loads != "" {
+            return "file $i, ${g.path}: $loads"
+        }
+    }
+    let paths = r.step_paths()
+    if paths.len() != p.step_paths.len() {
+        return "${paths.len()} step paths, Go's ${p.step_paths.len()}"
+    }
+    for k in p.step_paths.keys_view() {
+        if paths.get_cloned(k) != p.step_paths.get_cloned(k) {
+            return "the step path of $k differs"
+        }
+    }
+    if r.reaches() != p.reaches || r.older_major() != p.older_major {
+        return "reaches ${r.reaches()} and older major ${r.older_major()}, Go's ${p.reaches} and ${p.older_major}"
+    }
+    ""
+}
+
+/// One generated edit and what Go made of it.
+@derive(std.Json)
+priv struct DumpOp {
+    op: str
+    key: std.json.Value
+    value: Option<std.json.Value> = .None
+    name: str = ""
+    error: str
+    hash: str
+}
+
+@derive(std.Json)
+priv struct DumpCase {
+    id: str
+    name: str
+    src: str
+    parse_error: str
+    scan: Vec<str>
+    sections: Vec<u64>
+    migrate: Option<DumpRun> = .None
+    fixes: Vec<DumpRun>
+    ops: Vec<DumpOp>
+}
+
+/// The SHA-256 of t, in hex.
+priv fn hash_of(t: str) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(t))
+    std.enc.hex_32(h.finish())
+}
+
+/// Each node of d, depth first, with its defs, as the dump's scanLines
+/// writes it. It walks with a stack of its own.
+priv fn scan_lines(d: Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    let todo: Vec<(u64, Key)> = [(0, Key {})]
+    while !todo.is_empty() {
+        let (n, p) = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        let node = d.tree.nodes[n]
+        let line = "${p.text()}|${node.index}|${node.aot}|${d.line(p)}"
+        for df in node.defs {
+            let def = d.tree.defs[df]
+            let kind: u64 = match def.kind {
+                .Seg => 0,
+                .Header => 1,
+                .Entry => 2,
+            }
+            line.push(" [$kind ${def.seg.start},${def.seg.end} ${def.line.start},${def.line.end} ${def.val.start},${def.val.end}")
+            if def.in_list >= 0 {
+                let l = d.tree.lists[def.in_list.to_u64()]
+                line.push(" in ${l.open},${l.close} item ${def.item}")
+            }
+            if def.list >= 0 {
+                let l = d.tree.lists[def.list.to_u64()]
+                line.push(" list ${l.open},${l.close},${l.table}:")
+                for it in l.items {
+                    line.push(" ${it.start},${it.end},${it.comma}")
+                }
+            }
+            if def.sec >= 0 {
+                let s = d.tree.secs[def.sec.to_u64()]
+                line.push(" sec ${s.start},${s.content}")
+            }
+            line.push("]")
+        }
+        out.push(line)
+        let kids = node.children.clone()
+        let i = kids.len()
+        while i > 0 {
+            i -= 1
+            let c = kids[i]
+            let ck = if d.tree.nodes[c].index >= 0 { p.at(d.tree.nodes[c].index.to_u64()) } else { p.add(d.tree.nodes[c].key) }
+            todo.push((c, ck))
+        }
+    }
+    out
+}
+
+/// An error as the dump compares it: up to the reader's own words, which
+/// differ between Go's readers and Blood's.
+priv fn ours(e: str) -> str {
+    let cut = "the edit would break the file: "
+    if (try e.find(cut)) is .Ok(at) {
+        return e[0..at + cut.len()].clone()
+    }
+    e.clone()
+}
+
+priv fn same_changes(go: [DumpChange], got: [Change]) -> bool {
+    if go.len() != got.len() {
+        return false
+    }
+    for i in 0..go.len() {
+        if go[i].fix != got[i].fix || go[i].key != got[i].key || go[i].line != got[i].line || go[i].note != got[i].note {
+            return false
+        }
+    }
+    true
+}
+
+/// What differs between Go's run and running chain on the text src.
+priv fn check_run(name: str, src: str, chain: [Migrator], go: DumpRun, whole: bool) -> str {
+    let d = parse(name, std.bytes.of_str(src)) ?? Doc { name: "", json: false, src: "", tree: Tree.new(), value: .Null }
+    let ran = try run(mut d, chain)
+    let found = Changes {}
+    let err = ""
+    match ran {
+        .Ok(c) => { found = c },
+        .Err(e) => { err = e.text },
+    }
+    let changes = found.changes
+    let by_hand = found.by_hand
+    if ours(err) != ours(go.error) {
+        return "error ${looprail.gostd.quote(err)}, Go's ${looprail.gostd.quote(go.error)}"
+    }
+    if err != "" {
+        return ""
+    }
+    if whole && d.text() != go.text {
+        return "text differs:\n${unified_diff(name, go.text, d.text())}"
+    }
+    if hash_of(d.text()) != go.hash {
+        return "text differs"
+    }
+    if !same_changes(go.changes, changes) {
+        return "changes differ"
+    }
+    if !same_changes(go.by_hand, by_hand) {
+        return "places left by hand differ"
+    }
+    if whole && unified_diff(name, src, d.text()) != go.diff {
+        return "diff differs"
+    }
+    ""
+}
+
+/// The key the dump writes as a list of names and indexes.
+priv fn key_of(v: std.json.Value) -> Key {
+    let k = Key {}
+    if v is .List(items) {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            if item is .Str(s) {
+                k = k.add(s)
+            } else if item.as_u64() is .Some(n) {
+                k = k.at(n)
+            }
+        }
+    }
+    k
+}
+
+/// The value the dump writes tagged with its Go type.
+priv fn value_of(v: std.json.Value) -> Value {
+    let t = if v.get_view("t") is .Some(x) { if x is .Str(s) { s.clone() } else { "" } } else { "" }
+    let .Some(inner) = v.get_view("v") else { return .Null }
+    match t {
+        "str" => if inner is .Str(s) { .Str(s.clone()) } else { .Null },
+        "int" => .Int(inner.as_i64() ?? 0),
+        "float" => if inner is .Str(s) { .Float(std.num.parse_f64(s) ?? 0.0) } else { .Null },
+        "bool" => if inner is .Bool(b) { .Bool(b) } else { .Null },
+        "list" => {
+            let items: Vec<Value> = []
+            if inner is .List(xs) {
+                for i in 0..xs.len() {
+                    items.push(value_of(xs.get(i)))
+                }
+            }
+            list(move items)
+        },
+        "table" => {
+            let entries: Vec<KV> = []
+            if inner is .List(xs) {
+                for i in 0..xs.len() {
+                    let pair = xs.get(i)
+                    if pair is .List(kv) {
+                        let k = if kv.get(0) is .Str(s) { s.clone() } else { "" }
+                        entries.push(KV { key: k, value: value_of(kv.get(1)) })
+                    }
+                }
+            }
+            .Table(entries)
+        },
+        _ => .Null,
+    }
+}
+
+/// What differs in the generated edits of a case.
+priv fn check_ops(c: DumpCase) -> str {
+    let d = parse(c.name, std.bytes.of_str(c.src)) ?? Doc { name: "", json: false, src: "", tree: Tree.new(), value: .Null }
+    for i in 0..c.ops.len() {
+        let op = c.ops[i]
+        let k = key_of(op.key)
+        let r = match op.op {
+            "set" => try d.set(k, value_of(op.value ?? .Null)),
+            "remove" => try d.remove(k),
+            "rename" => try d.rename(k, op.name),
+            _ => try d.insert_table(k),
+        }
+        let _ = d.take_err()
+        let err = if r is .Err(e) { e.text } else { "" }
+        if op.error == "" && err.starts_with("the edit would break the file: ") && err.contains("where a key that does not add to an inline table or array goes") {
+            // Go writes a header that adds to an inline table, which
+            // BurntSushi reads and Blood's toml, as TOML, refuses.
+            return "$KNOWN_INLINE"
+        }
+        let matches = if op.error == "panic" { err != "" } else { ours(err) == ours(op.error) }
+        if !matches {
+            return "edit $i, ${op.op} ${k.text()}: error ${looprail.gostd.quote(err)}, Go's ${looprail.gostd.quote(op.error)}"
+        }
+        if hash_of(d.text()) != op.hash {
+            if d.json() && op.op == "set" && std_json_writes(value_of(op.value ?? .Null)) {
+                // std.json writes a float, such as 3.0 where Go's encoder
+                // writes 3, and U+2028 and U+2029 as they are, where Go's
+                // escapes them.
+                return KNOWN_JSON_WRITER
+            }
+            return "edit $i, ${op.op} ${k.text()}: the text differs:\n${d.text()}"
+        }
+    }
+    ""
+}
+
+/// The known difference of an edit that writes a float, or a string that
+/// holds U+2028 or U+2029, into a JSON file, which std.json writes as it
+/// does.
+priv const KNOWN_JSON_WRITER: str = "known: a float or a line separator written into JSON by std.json"
+
+/// Whether v is or holds a float, or a string that holds U+2028 or U+2029.
+priv fn std_json_writes(v: Value) -> bool {
+    match v {
+        .Float(_) => true,
+        .Str(t) => t.contains("\u{2028}") || t.contains("\u{2029}"),
+        .List { items, .. } => {
+            for e in items {
+                if std_json_writes(e) {
+                    return true
+                }
+            }
+            false
+        },
+        .Table(entries) | .Map(entries) => {
+            for e in entries {
+                if std_json_writes(e.value) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// The known difference of an edit that adds a header under an inline
+/// table, which Go writes and Blood refuses.
+priv const KNOWN_INLINE: str = "known: an edit that adds a [table] under an inline table"
+
+/// The known difference of a TOML file that starts with a byte order mark,
+/// which Go reads and Blood refuses.
+priv const KNOWN_BOM: str = "known: a TOML file that starts with a byte order mark"
+
+/// The probes the dump writes of texts Go reads and Blood refuses, each
+/// named for the difference, which docs/contributing/blood-migrate.md
+/// lists.
+priv fn refused_probes() -> Vec<str> {
+    ["probe/inline-extended", "probe/dotted-over-value", "probe/value-65-deep", "probe/json-129-deep", "probe/json-after-object"]
+}
+
+/// Why Blood refuses a text Go reads, when it is a difference
+/// docs/contributing/blood-migrate.md lists; else "".
+priv fn known_verdict(c: DumpCase) -> str {
+    if c.src.starts_with("\u{FEFF}") && c.parse_error == "" && !is_json_name(c.name) {
+        // BurntSushi skips one byte order mark at the start of a TOML
+        // file, and Blood's toml refuses it.
+        return KNOWN_BOM
+    }
+    if refused_probes().contains(c.id) {
+        return "known: ${c.id}"
+    }
+    ""
+}
+
+/// What differs between Go's answer for the case c and this package's.
+priv fn check_case(c: DumpCase) -> str {
+    let parsed = try parse(c.name, std.bytes.of_str(c.src))
+    let go_ok = c.parse_error == ""
+    let .Ok(d) = parsed else {
+        if go_ok {
+            let why = known_verdict(c)
+            return if why == "" { "refused where Go reads it" } else { why }
+        }
+        return ""
+    }
+    if !go_ok {
+        return "read where Go refuses it: ${c.parse_error}"
+    }
+    let scan = scan_lines(d)
+    if scan != c.scan {
+        let i = for j in 0..std.num.min(scan.len(), c.scan.len()) {
+            if scan[j] != c.scan[j] {
+                break j
+            }
+        } else {
+            std.num.min(scan.len(), c.scan.len())
+        }
+        let mine = if i < scan.len() { scan[i].clone() } else { "(none)" }
+        let gos = if i < c.scan.len() { c.scan[i].clone() } else { "(none)" }
+        return "the scan differs at node $i:\n  $mine\nGo's\n  $gos"
+    }
+    let sections: Vec<u64> = []
+    for s in d.tree.order {
+        sections.push(d.tree.secs[s].start)
+    }
+    if sections != c.sections {
+        return "the sections differ"
+    }
+    let chain = migrators()
+    if d.get_string(spec_version_key()) is .Some(from) {
+        if (try looprail.spec.parse_version(from)).is_ok() {
+            if (try path(from, looprail.spec.VERSION)) is .Ok(ch) {
+                chain = ch
+            }
+        }
+    }
+    if c.migrate is .Some(m) {
+        let e = check_run(c.name, c.src, chain, m, true)
+        if e != "" {
+            return "migrate: $e"
+        }
+    }
+    let fi: u64 = 0
+    for m in migrators() {
+        for f in m.fixes {
+            if fi >= c.fixes.len() {
+                return "Go ran fewer fixes"
+            }
+            let alone: Vec<Migrator> = [Migrator { to: m.to.clone(), from: "", fixes: [f.clone()] }]
+            let e = check_run(c.name, c.src, alone, c.fixes[fi], false)
+            if e != "" {
+                return "fix ${f.id} of ${m.to} alone: $e"
+            }
+            fi += 1
+        }
+    }
+    check_ops(c)
+}
+
+@timeout(secs: 1800)
+test "every text migrates and edits as Go's migrate does" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("migrate-godump")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let looprail_dir = std.sys.Fs.resolve(std.path.join(repo_dir(), "looprail"))?
+        let dump = std.sys.Fs.resolve(std.path.join(source_dir(), "testdata/godump_test.go"))?
+        let overlay = std.path.join(tmp.path(), "overlay.json")
+        let replace = std.json.encode(std.path.join(looprail_dir, "internal/spec/migrate/zz_blood_dump_test.go"))
+        std.sys.write_text(overlay, "{\"Replace\":{$replace:${std.json.encode(dump)}}}")?
+        let out = std.path.join(tmp.path(), "dump")
+        let cmd = std.sys.command("go")
+        for a in ["-C", looprail_dir.clone(), "test", "-count=1", "-overlay", overlay.clone(), "-run", "^TestBloodDump$$", "./internal/spec/migrate/", "-args", out.clone()] {
+            std.sys.arg(mut cmd, a)
+        }
+        let ran = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.Nonzero { output } => {
+                std.test.fail_msg("${output.stdout}${output.stderr}")
+                return
+            },
+            _ => ?,
+        }
+        let _ = ran
+        let errs: Vec<str> = []
+        let known: Map<str, u64> = Map.new()
+        let cases: u64 = 0
+        let compared: u64 = 0
+        for line in std.sys.Fs.read_text(std.path.join(out, "cases.jsonl"))?.lines() {
+            if line.is_empty() {
+                continue
+            }
+            let c = std.json.decode<DumpCase>(line)?
+            cases += 1
+            let e = check_case(c)
+            if e.starts_with("known: ") {
+                known.insert(e.clone(), (known.get_cloned(e) ?? 0) + 1)
+                if e == KNOWN_INLINE || e == KNOWN_JSON_WRITER {
+                    // The scan, the migration and each fix were compared
+                    // whole, and the edits up to that one.
+                    compared += 1
+                }
+            } else if e != "" {
+                errs.push("${c.id}: $e")
+            } else {
+                compared += 1
+            }
+        }
+        let plans: u64 = 0
+        let files: u64 = 0
+        for line in std.sys.Fs.read_text(std.path.join(out, "plans.jsonl"))?.lines() {
+            if line.is_empty() {
+                continue
+            }
+            let p = std.json.decode<DumpPlan>(line)?
+            plans += 1
+            files += p.files.len()
+            let e = check_plan(p)
+            if e != "" {
+                errs.push("plan of ${p.target} to ${p.to}: $e")
+            }
+        }
+        std.test.assert_msg(plans >= 24 && files >= 200, "only $plans plans of $files files")
+        std.test.assert_msg(errs.is_empty(), "${errs.len()} of $cases cases differ from Go:\n${std.text.join(errs, "\n")}")
+        std.test.assert_msg(cases >= 1300 && compared >= 1200, "only $compared of $cases cases compared whole")
+        // Each known difference must still occur, or its entry is stale.
+        std.test.assert_msg(known.contains(KNOWN_BOM) && known.contains(KNOWN_INLINE) && known.contains(KNOWN_JSON_WRITER), "known differences seen: ${known.len()}")
+        for p in refused_probes() {
+            std.test.assert_msg(known.contains("known: $p"), "$p no longer reads otherwise in Go and Blood")
+        }
+    }
+}

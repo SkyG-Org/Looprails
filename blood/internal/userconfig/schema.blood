@@ -22,8 +22,8 @@
 /// - Go's Load gives the File with its error; load fails with the Error,
 ///   which names the file as a person reads it.
 ///
-/// It edits the file with the editor of spec/migrate, which
-/// migrate_surface.blood holds until that package is ported.
+/// It edits the file with the editor of looprail.spec.migrate, as Go's
+/// edits it with migrate.Doc.
 namespace looprail.userconfig
 
 /// The TOML type of a setting.
