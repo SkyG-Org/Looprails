@@ -1,0 +1,219 @@
+namespace looprail.front.content
+
+/// How long a follow waits between two looks at the files, as run/logs'
+/// follow does.
+const FOLLOW_POLL_NS: u64 = 250_000_000
+
+/// A step run's log folder, as a step event's log names it:
+/// <run>/logs/<session>/<producer>, where <run> is the run folder or a
+/// looprail step's, relative to it.
+priv struct StepLog {
+    run: str
+    session: i64
+    producer: str
+}
+
+/// The log folder rel names, or why it names none.
+priv fn Reader.step_log(r: Reader, rel: str) -> StepLog needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let _ = inside(rel)?
+    let parts = std.path.normalize(rel).split("/")
+    let n = parts.len()
+    let session: Option<i64> = try std.num.parse_i64(parts[if n >= 2 { n - 2 } else { 0 }].clone())
+    let numbered = if session is .Some(s) { s >= 1 } else { false }
+    if n < 3 || parts[n - 3] != "logs" || !numbered {
+        fail plain("${quote(rel)} is no step's log folder, logs/<session>/<step>~<loop>")
+    }
+    r.exists(rel)?
+    let run = r.dir.clone()
+    if n > 3 {
+        run = r.path(std.text.join(parts.slice(0, n - 3), "/"))?
+    }
+    StepLog { run, session: session ?? 0, producer: parts[n - 1].clone() }
+}
+
+/// What a read of the log folder reads: its producer in its session of its
+/// run folder alone.
+priv fn StepLog.options(l: StepLog) -> looprail.run.logs.ReadOptions {
+    looprail.run.logs.ReadOptions { producer: l.producer.clone(), session: l.session, flat: true }
+}
+
+/// How many records a read of n takes: none for n of 0 or below.
+priv fn count(n: i64) -> u64 {
+    if n > 0 { n.to_u64() } else { 0 }
+}
+
+/// The last n records of the step run's log folder log, as a step event
+/// names it, oldest first: its agent's thinking, messages and tool calls,
+/// its commands and the output of those that failed. A record's step is
+/// named as its own run folder names it.
+pub fn Reader.step_records(r: Reader, log: str, n: i64) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let l = r.step_log(log)?
+    tail(l.run, n, l.options())?
+}
+
+/// The last n records of the step run's log folder log, as step_records
+/// reads them, and a Follow that hands over each record written after
+/// those. No record is in both.
+pub fn Reader.follow_step(r: Reader, log: str, n: i64) -> Follow needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let l = r.step_log(log)?
+    follow(l.run, n, l.options())?
+}
+
+/// The last n records of the whole run, oldest first, its looprail steps'
+/// included, whose steps are named as <step>[<item>]/<step>.
+pub fn Reader.run_records(r: Reader, n: i64) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs } fails { Error } {
+    tail(r.dir, n, looprail.run.logs.ReadOptions {})?
+}
+
+/// The last n records of the whole run, as run_records reads them, and a
+/// Follow that hands over each record written after those. No record is in
+/// both.
+pub fn Reader.follow_run(r: Reader, n: i64) -> Follow needs { std.sys.Fs } fails { Error } {
+    follow(r.dir, n, looprail.run.logs.ReadOptions {})?
+}
+
+/// logs.tail, its error content's.
+priv fn tail(dir: str, n: i64, o: looprail.run.logs.ReadOptions) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs } fails { Error } {
+    let got = try looprail.run.logs.tail(dir, count(n), o)
+    match move got {
+        .Ok(recs) => recs,
+        .Err(e) => fail logs_error(e),
+    }
+}
+
+/// The last records of a run folder when a follow began, and the follow of
+/// the records written after them: Go's FollowStep and FollowRun, before
+/// their goroutine starts.
+pub struct Follow {
+    priv last: Vec<looprail.run.logs.Record>
+    priv following: looprail.run.logs.Following
+    priv seen: Set<str>
+}
+
+/// The last n records of the run folder dir, as o reads them, and the
+/// follow of each written after those.
+priv fn follow(dir: str, n: i64, o: looprail.run.logs.ReadOptions) -> Follow needs { std.sys.Fs } fails { Error } {
+    // follow notes the end first, so a record written before tail reads is
+    // in both, and the follow drops it, rather than in neither.
+    let started = try looprail.run.logs.follow(dir, o)
+    let following = match move started {
+        .Ok(f) => f,
+        .Err(e) => fail logs_error(e),
+    }
+    let last = tail(dir, n, o)?
+    let seen: Set<str> = Set.new()
+    for rec in last {
+        let _ = seen.insert(looprail.run.logs.id(rec))
+    }
+    Follow { last, following, seen }
+}
+
+/// The records the follow began with, oldest first.
+pub fn Follow.last(f: Follow) -> Vec<looprail.run.logs.Record> {
+    f.last.clone()
+}
+
+/// The records written since the follow began, or since the last poll,
+/// less those it began with, as run sends them.
+pub fn Follow.poll(mut f: Follow) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs } fails { Error } {
+    let got = try f.following.poll()
+    let found = match move got {
+        .Ok(recs) => recs,
+        .Err(e) => fail logs_error(e),
+    }
+    let out: Vec<looprail.run.logs.Record> = []
+    for rec in move found {
+        if !f.seen.contains(looprail.run.logs.id(rec)) {
+            out.push(rec)
+        }
+    }
+    out
+}
+
+/// Sends into out each record written after those the follow began with,
+/// until stop is cancelled, then closes out. It looks at the files every
+/// quarter of a second, and a look that fails is tried again at the next.
+/// Go's follow does this in a goroutine of its own; here it runs on the
+/// task that made the Follow, while another task reads out.
+pub fn Follow.run(move f: Follow, out: std.sync.Channel<looprail.run.logs.Record>, stop: std.tasks.CancelToken) needs { std.sys.Fs, std.tasks.Tasks } {
+    loop {
+        if stop.is_cancelled() || stop.wait_timeout(FOLLOW_POLL_NS) {
+            break
+        }
+        let found = f.poll() ?? []
+        for rec in move found {
+            if !send(out, move rec, stop) {
+                std.sync.Channel.close(out)
+                return
+            }
+        }
+    }
+    std.sync.Channel.close(out)
+}
+
+/// The longest a send waits between two tries at a full channel.
+const SEND_WAIT_MAX_NS: u64 = 50_000_000
+
+/// Sends item into out, waiting while out is full, and says whether it
+/// did: not once stop is cancelled or out is closed. Channel.send would
+/// not wake for stop, so it tries again after a wait that doubles from a
+/// millisecond to SEND_WAIT_MAX_NS, and ends the wait at once on a cancel.
+fn send<T>(out: std.sync.Channel<T>, move item: T, stop: std.tasks.CancelToken) -> bool needs { std.tasks.Tasks } {
+    let wait: u64 = 1_000_000
+    loop {
+        match out.try_send(move item) {
+            .Ok(_) => return true,
+            .Err(.Full { item: back }) => {
+                if stop.is_cancelled() || stop.wait_timeout(wait) {
+                    return false
+                }
+                item = back
+                wait = std.num.min(wait * 2, SEND_WAIT_MAX_NS)
+            },
+            .Err(.Closed { .. }) => return false,
+        }
+    }
+}
+
+/// A page of every record of the run, its looprail steps' included, as
+/// logs.search reads it: q's filter searches them, and its cursors page
+/// through them.
+pub fn Reader.trail(r: Reader, q: looprail.run.logs.Query) -> looprail.run.logs.Page needs { std.sys.Fs } fails { Error } {
+    let got = try looprail.run.logs.search(r.dir, q, looprail.run.logs.ReadOptions {})
+    match move got {
+        .Ok(p) => p,
+        .Err(e) => fail logs_error(e),
+    }
+}
+
+/// Names rec as a trail page's cursors do: no two records of a run share
+/// one.
+pub fn record_id(rec: looprail.run.logs.Record) -> str {
+    looprail.run.logs.id(rec)
+}
+
+/// The records of the run that f picks written after the record after
+/// names, oldest first, at most limit: a follow of the newest records, a
+/// read at a time, and whether newer ones are left past limit. With no
+/// after it is the newest limit records, and none are said to be left.
+pub fn Reader.trail_newer(r: Reader, f: looprail.run.logs.Filter, after: str, limit: i64) -> (Vec<looprail.run.logs.Record>, bool) needs { std.sys.Fs } fails { Error } {
+    let page = r.trail(looprail.run.logs.Query { filter: f.clone(), after: after.clone(), limit })?
+    let recs = page.records.clone()
+    recs.reverse()
+    if after == "" {
+        return (recs, false)
+    }
+    (recs, page.after != "")
+}
+
+/// The first limit records of the run that f picks, oldest first, and the
+/// ID of the newest of them when newer ones are left, "" when none are:
+/// where the trail begins.
+pub fn Reader.trail_oldest(r: Reader, f: looprail.run.logs.Filter, limit: i64) -> (Vec<looprail.run.logs.Record>, str) needs { std.sys.Fs } fails { Error } {
+    // The ID of a zero record sorts before every record of a run.
+    let start = looprail.run.logs.id(looprail.run.logs.Record {})
+    let page = r.trail(looprail.run.logs.Query { filter: f.clone(), after: start, limit })?
+    let recs = page.records.clone()
+    recs.reverse()
+    (recs, page.after.clone())
+}

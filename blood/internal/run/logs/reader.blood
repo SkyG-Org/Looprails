@@ -75,7 +75,8 @@ priv fn decode_deep(text: str) -> Option<Record> {
     let span: Option<(u64, u64)> = .None
     loop {
         let (key_to, value_at) = member_at(b, k)?
-        let to = value_end(b, value_at)?
+        // The line is one level, so its data may hold one fewer than Go's.
+        let to = value_end(b, value_at, GO_DEPTH - 1)?
         if text[k..key_to] == "\"data\"" {
             span = .Some((value_at, to))
         }
@@ -119,12 +120,15 @@ priv fn member_at(b: [u8], k: u64) -> Option<(u64, u64)> {
     .Some((p, std.json.skip_ws(b, colon + 1)))
 }
 
+/// How deep Go's JSON decoder reads a value: deeper fails it.
+const GO_DEPTH: u64 = 10_000
+
 /// The end of the JSON value at at in b, or None when no whole value starts
-/// there. std.json refuses a value nested deeper than 128 levels, which Go
-/// writes: this walks the brackets with a stack of its own, so a value of any
-/// depth takes no call stack, and has std.json check each string, number and
-/// literal, and the keys.
-fn value_end(b: [u8], at: u64) -> Option<u64> {
+/// there, or it is nested deeper than most levels. std.json refuses a value
+/// nested deeper than 128 levels, which Go writes: this walks the brackets
+/// with a stack of its own, so a value of any depth takes no call stack, and
+/// has std.json check each string, number and literal, and the keys.
+fn value_end(b: [u8], at: u64, most: u64) -> Option<u64> {
     let open: Vec<u8> = []
     let k = at
     loop {
@@ -135,6 +139,9 @@ fn value_end(b: [u8], at: u64) -> Option<u64> {
         let c = b[k]
         if c == '[' || c == '{' {
             open.push(c)
+            if open.len() > most {
+                return .None
+            }
             k = std.json.skip_ws(b, k + 1)
             let close: u8 = if c == '[' { ']' } else { '}' }
             if k < b.len() && b[k] == close {
@@ -277,10 +284,12 @@ priv fn rel_join(a: str, b: str) -> str {
     if a == "" { b.clone() } else { "$a/$b" }
 }
 
-/// Adds the run folder at rel under parent, when it is a folder.
+/// Adds the run folder at rel under parent, when it is a folder. A link
+/// is not one, so no read leaves the run folder by it, where Go's os.Stat
+/// follows it.
 priv fn add_nested(mut out: Vec<RunFolder>, parent: RunFolder, rel: str, prefix: str, looped: str) needs { std.sys.Fs } {
     let d = std.path.join(parent.dir, rel)
-    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(d))
+    let st = try std.sys.Fs.stat_os(std.path.OsPath.from_str(d))
     if st is .Ok(info) {
         if info.kind == .Dir {
             out.push(RunFolder { dir: d, rel: rel_join(parent.rel, rel), prefix: "${parent.prefix}$prefix", looped: "${parent.looped}$looped" })
@@ -376,14 +385,8 @@ priv fn advance(mut b: Backward) -> bool needs { std.sys.Fs } fails { Error } {
             return false
         }
         b.file -= 1
-        let data = try { std.sys.Fs.read(b.s.files[b.file])? } catch {
-            e => {
-                if e.kind != .NotFound {
-                    fail io_error(e)
-                }
-                []
-            },
-        }
+        // read_from reads a missing file as empty.
+        let data = read_from(b.s.files[b.file], 0)?
         b.recs = decode_lines(data.view_of())
     }
     let .Ok(r) = try b.recs.pop() else { return false }
@@ -586,10 +589,12 @@ fn Tracker.scan(mut t: Tracker, first: bool) -> Vec<Found> needs { std.sys.Fs } 
     out
 }
 
-/// The bytes of file from offset to its end, none for a missing file.
+/// The bytes of file from offset to its end, none for a missing file. It
+/// refuses a link, so no read leaves the run folder by one, where Go's
+/// follows it, and a FIFO cannot hang it.
 priv fn read_from(file: str, offset: u64) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
     try {
-        let fd = std.sys.Fs.open(file, .Read)?
+        let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
         defer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
         if size <= offset { [] } else { read_range(fd, offset, size - offset)? }
@@ -607,7 +612,7 @@ priv fn read_from(file: str, offset: u64) -> Vec<u8> needs { std.sys.Fs } fails 
 /// record that line holds, 0 when it holds none.
 priv fn line_end(file: str) -> (u64, u64) needs { std.sys.Fs } fails { Error } {
     try {
-        let fd = std.sys.Fs.open(file, .Read)?
+        let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
         defer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
         let start = if size > 65_536 { size - 65_536 } else { 0 }

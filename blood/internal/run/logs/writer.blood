@@ -1001,7 +1001,7 @@ priv fn valid_json(text: str) -> bool {
     }
     let bytes = std.bytes.of_str(text)
     let b = bytes.view_of()
-    match value_end(b, std.json.skip_ws(b, 0)) {
+    match value_end(b, std.json.skip_ws(b, 0), GO_DEPTH) {
         .Some(end) => std.json.skip_ws(b, end) == b.len(),
         .None => false,
     }

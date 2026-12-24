@@ -1,0 +1,306 @@
+/// Package content reads what the events of a run point to and never hold:
+/// a step run's log records, the run's trail, a shell step's output.log, the
+/// operator's notes and turns, a brief, the files a step read or edited and
+/// the state a step run started with.
+/// It reads the run folder and writes nothing. A front end reads them through
+/// it, so it uses none of run/logs' writers, run/rundir or run/operator.
+/// content itself uses run/logs, run/rundir and run/operator, and
+/// protocol/events for the events that name what it reads.
+///
+/// What it hands a front end is already hidden: run/logs and run/operator
+/// hid the run's secrets when they wrote it, and content reads no file
+/// beside them.
+///
+/// Where Go needs what Blood lacks, the simpler design stands:
+///
+/// - Go's Reader locks its folder, so Move may run beside a read. A Reader
+///   here is a plain value, which move_to changes: a caller that moves a
+///   reader another task reads keeps it in a std.sync.Mutex.
+/// - Go's follows run in goroutines of their own until a context ends. A
+///   Follow and an OutputFollow here run on the task that made them, as
+///   logs.Following does, and send into a channel until a token is
+///   cancelled; poll and read take one look each.
+/// - Go's errors are ErrOutside, ErrGone, ErrNoNote and the errors of the
+///   packages below. Here each is an Error, whose kind says which, and
+///   whose text is Go's but for a quoted path, which std.text.push_quoted
+///   quotes, and the texts of the file system and of std.json, which are
+///   Blood's.
+/// - Go names logs.Record, Query, Filter and Page again as Record,
+///   TrailQuery, TrailFilter and TrailPage. Blood has no plain alias, so a
+///   front end names run/logs' types.
+/// - start_state hands over the JSON text of the state, an object, as the
+///   file holds it, where Go decodes it into a map.
+/// - An offset or a count of bytes is a u64, so none is negative.
+/// - Go follows a link in the run folder out of it, and waits on a FIFO.
+///   open_at follows no link and opens without blocking, and content
+///   refuses a FIFO or a device, so no client's path reads outside the run
+///   folder or hangs a read. Each read needs std.os.Libc for it.
+namespace looprail.front.content
+
+/// The text of the error for a path that leaves the run folder: Go's
+/// ErrOutside.
+pub const OUTSIDE: str = "the path leaves the run folder"
+
+/// The text of the error for a path an event named whose file is gone, as
+/// after a run started again with --fresh or a cleanup of the runs: Go's
+/// ErrGone.
+pub const GONE: str = "the content is no longer kept: the run folder was started afresh or cleaned up"
+
+/// The text of the error for a step, or the run, the operator wrote no note
+/// on: Go's ErrNoNote.
+pub const NO_NOTE: str = "the operator wrote no note on it"
+
+/// The text of the error for a FIFO, a device or a socket where a file
+/// should be, which Go would read or wait on.
+pub const NOT_REGULAR: str = "not a regular file"
+
+/// What an error is, for a caller that asks as Go's errors.Is does.
+@derive(Copy, std.Eq)
+pub enum ErrorKind {
+    /// Any other error.
+    Other,
+    /// A path that leaves the run folder: Go's ErrOutside.
+    Outside,
+    /// A file an event named that is gone: Go's ErrGone.
+    Gone,
+    /// No note on the step: Go's ErrNoNote.
+    NoNote,
+    /// A trail query's cursor that is no record's: logs' ErrCursor.
+    Cursor,
+}
+
+/// An error of content: its text, as Go's error says it, and what it is.
+@derive(std.Eq)
+pub struct Error {
+    /// The error's text.
+    pub text: str
+    /// What it is.
+    pub kind: ErrorKind = .Other
+}
+
+/// Whether the error is of kind k, as Go's errors.Is asks.
+pub fn Error.is(e: Error, k: ErrorKind) -> bool {
+    e.kind == k
+}
+
+/// An error that is no more than its text.
+fn plain(text: str) -> Error {
+    Error { text: text.clone() }
+}
+
+/// The error of a file operation, in std's words.
+fn io_error(e: std.sys.IoError) -> Error {
+    plain(std.text.show(e))
+}
+
+/// The error of run/logs.
+fn logs_error(e: looprail.run.logs.Error) -> Error {
+    match e {
+        .Cursor { text } => Error { text: text.clone(), kind: .Cursor },
+        .Io { text } => plain(text),
+    }
+}
+
+/// The error of run/operator.
+fn operator_error(e: looprail.run.operator.Error) -> Error {
+    plain(e.text)
+}
+
+/// s quoted, for an error that names it as Go's %q does.
+fn quote(s: str) -> str {
+    let out = ""
+    std.text.push_quoted(mut out, s)
+    out
+}
+
+/// The error for the file rel names that is not there.
+fn gone_error(rel: str) -> Error {
+    Error { text: "$rel: $GONE", kind: .Gone }
+}
+
+/// The error of reading what rel names: Gone when the file is not there.
+fn gone(rel: str, e: std.sys.IoError) -> Error {
+    if e.kind is .NotFound { gone_error(rel) } else { io_error(e) }
+}
+
+/// Reads the content of one run folder.
+pub struct Reader {
+    priv dir: str
+}
+
+/// Reads the run folder dir, made absolute against the working folder.
+pub fn open(dir: str) -> Reader needs { std.sys.Fs, std.sys.Env } {
+    Reader { dir: absolute(dir) }
+}
+
+/// The run folder the reader reads.
+pub fn Reader.dir(r: Reader) -> str {
+    r.dir.clone()
+}
+
+/// Has the reader read the run folder dir from now on: the one a runner
+/// that started in a folder of its own went on in. Go's Move.
+pub fn Reader.move_to(mut r: Reader, dir: str) needs { std.sys.Fs, std.sys.Env } {
+    r.dir = absolute(dir)
+}
+
+/// rel, a slash-separated path relative to the run folder as an event names
+/// it, in the run folder. It refuses one that leaves it.
+fn Reader.path(r: Reader, rel: str) -> str fails { Error } {
+    join(r.dir, inside(rel)?)
+}
+
+/// rel cleaned, when it names a path in the run folder: not "", not
+/// absolute and no ".." at its start, as Go's Reader.path checks it.
+fn inside(rel: str) -> str fails { Error } {
+    let clean = std.path.normalize(rel)
+    if rel == "" || clean.starts_with("/") || clean == ".." || clean.starts_with("../") {
+        fail Error { text: "${quote(rel)}: $OUTSIDE", kind: .Outside }
+    }
+    clean
+}
+
+/// Opens what rel names in the run folder, for reading, as Go's os.Open
+/// does but for links: it opens the run folder, then each name of rel in
+/// the folder before it, and follows no link on the way, so what it opens
+/// is in the run folder whatever is swapped in meanwhile. Go follows a link
+/// out. It opens without blocking, so a FIFO cannot hang it.
+fn Reader.open_at(r: Reader, rel: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let clean = inside(rel)?
+    let p = join(r.dir, clean)
+    if rel.contains("\0") {
+        fail io_error(std.sys.IoError { kind: .Invalid, path: p })
+    }
+    let names = clean.split("/")
+    let root = try std.os.DirFd.open_dir(r.dir)
+    let dir = match move root {
+        .Ok(d) => d,
+        .Err(e) => fail errno_error(rel, p, e),
+    }
+    let i: u64 = 0
+    while i + 1 < names.len() {
+        let next = try dir.open_dir_at_nofollow(names[i])
+        std.os.DirFd.close_quiet(move dir)
+        match move next {
+            .Ok(d) => dir = d,
+            .Err(e) => {
+                // A folder that is a link fails as ENOTDIR or ELOOP.
+                if e.code == std.os.ENOTDIR && is_link(join(r.dir, std.text.join(names.slice(0, i + 1), "/"))) {
+                    fail link_error(rel)
+                }
+                fail errno_error(rel, p, e)
+            },
+        }
+        i += 1
+    }
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let opened = try dir.open_at_bytes(std.bytes.of_str(names[names.len() - 1]).view_of(), flags, 0)
+    std.os.DirFd.close_quiet(move dir)
+    match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail errno_error(rel, p, e),
+    }
+}
+
+/// Opens the file rel names in the run folder, as open_at does. It refuses
+/// a FIFO, a device or a socket, which Go would wait on or read. A folder
+/// opens, as in Go, and a read of it fails.
+fn Reader.open_file(r: Reader, rel: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let fd = r.open_at(rel)?
+    let st = try std.sys.Fs.stat_fd(fd)
+    let kind = match st {
+        .Ok(s) => s.kind,
+        .Err(e) => {
+            std.sys.Fs.close_quiet(move fd)
+            fail io_error(e)
+        },
+    }
+    if kind is .File || kind is .Dir {
+        return fd
+    }
+    std.sys.Fs.close_quiet(move fd)
+    fail plain("${join(r.dir, inside(rel)?)}: $NOT_REGULAR")
+}
+
+/// Fails with Gone when nothing is at rel in the run folder, as Go's
+/// os.Stat does, and refuses a link on the way, as open_at does.
+fn Reader.exists(r: Reader, rel: str) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let fd = r.open_at(rel)?
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// The error of opening p, which rel names: Gone when it is not there, and
+/// Outside for a link, which open_at does not follow.
+priv fn errno_error(rel: str, p: str, e: std.os.Errno) -> Error {
+    if e.code == std.os.ENOENT {
+        return gone_error(rel)
+    }
+    if e.code == std.os.ELOOP {
+        return link_error(rel)
+    }
+    plain("$p: ${e.message()}")
+}
+
+/// The error for rel, which holds a link that open_at does not follow.
+priv fn link_error(rel: str) -> Error {
+    Error { text: "${quote(rel)}: $OUTSIDE: it holds a link", kind: .Outside }
+}
+
+/// Whether p is a link, which only names the error of a walk that met it.
+priv fn is_link(p: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.lstat(p)
+    if st is .Ok(info) { info.kind is .Symlink } else { false }
+}
+
+/// The folder the run started in, as the run's record names it, which its
+/// steps' relative paths are relative to. It fails with Gone while the
+/// record is not there.
+pub fn Reader.project(r: Reader) -> str needs { std.sys.Fs } fails { Error } {
+    let read = try rundir_read_project(r.dir)
+    let project = match move read {
+        .Ok(p) => p,
+        .Err(e) => fail if e.not_exist { gone_error(RUNDIR_STATE_FILE) } else { plain(e.text) },
+    }
+    if project == "" {
+        fail plain("the run's record names no project folder to read a step's files in")
+    }
+    project
+}
+
+/// path made absolute against the working folder and cleaned, as Go's
+/// filepath.Abs does; path as it is when the working folder cannot be
+/// found, as Go's Open keeps it.
+priv fn absolute(path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if path.starts_with("/") {
+        return std.path.normalize(path)
+    }
+    match getwd() {
+        .Some(wd) => join(wd, path),
+        .None => path.clone(),
+    }
+}
+
+/// The working folder, as Go's os.Getwd finds it: $PWD when it is absolute
+/// and names the same folder as ".", else the folder "." resolves to.
+priv fn getwd() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let dot = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))
+    let .Ok(here) = dot else { return .None }
+    let pwd = std.sys.Env.var("PWD") ?? ""
+    if pwd.starts_with("/") {
+        let named = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(pwd))
+        if named is .Ok(st) {
+            if st.dev == here.dev && st.inode == here.inode {
+                return .Some(pwd)
+            }
+        }
+    }
+    let resolved = try std.sys.Fs.resolve(".")
+    resolved.ok()
+}
+
+/// a and b joined and cleaned, as Go's filepath.Join joins them where b is
+/// relative, as every b here is: std.path.join lets an absolute b replace
+/// a, which Go's does not.
+fn join(a: str, b: str) -> str {
+    std.path.normalize(std.path.join(a, b))
+}

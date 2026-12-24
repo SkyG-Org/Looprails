@@ -1,0 +1,128 @@
+/// Package live is what every front end makes of a run's log records: the
+/// kind of live line a record stands for, its text as lines or as one line,
+/// and the bounds of what a view keeps of them. Each front end draws the
+/// lines in its own way. It uses run/logs and nothing else under run/, and
+/// internal/text for Go's strings.TrimSpace, which std's trim is not.
+///
+/// Where Go's Of answers a kind, a text and whether the record stands for a
+/// line, of answers an Option of a Line. Go's Tail cuts at a byte and may
+/// keep the end of a character; tail keeps no part of one, so it may keep up
+/// to three bytes fewer.
+namespace looprail.front.live
+
+/// A unit's thinking.
+pub const THOUGHT: str = "thought"
+/// A unit's message.
+pub const MESSAGE: str = "message"
+/// A command's output or error output.
+pub const LOG: str = "log"
+/// A shell command.
+pub const COMMAND: str = "command"
+/// An agent's tool call or its result.
+pub const TOOL: str = "tool"
+/// A file an agent read or edited.
+pub const FILE: str = "file"
+/// A line for what the run decided about a step: a gate's verdict, a skip,
+/// a failure or a loop going round again. No record stands for one.
+pub const DECISION: str = "decision"
+
+/// How many bytes of a line's text tail keeps.
+pub const TEXT_BOUND: u64 = 4000
+/// How many characters of a record's text summary keeps.
+pub const SUMMARY_WIDTH: u64 = 160
+
+/// The live line a record stands for: one of the kinds above, and its text.
+@derive(std.Eq)
+pub struct Line {
+    /// The line's kind.
+    pub kind: str
+    /// The line's text.
+    pub text: str
+}
+
+/// The live line a log record stands for: a unit's thinking, messages,
+/// commands, tool calls, output and files. Any other record stands for
+/// none.
+pub fn of(r: looprail.run.logs.Record) -> Option<Line> {
+    let agent = r.source == looprail.run.logs.SOURCE_AGENT
+    match r.kind {
+        "thought" => .Some(Line { kind: THOUGHT, text: r.text.clone() }),
+        "message" => .Some(Line { kind: MESSAGE, text: r.text.clone() }),
+        "call" => if agent {
+            .Some(Line { kind: TOOL, text: "call: ${r.text}" })
+        } else {
+            .Some(Line { kind: COMMAND, text: r.text.clone() })
+        },
+        "result" => if agent { .Some(Line { kind: TOOL, text: looprail.run.logs.result_text(r) }) } else { .None },
+        "output" | "stderr" => .Some(Line { kind: LOG, text: r.text.clone() }),
+        "file" => .Some(Line { kind: FILE, text: r.text.clone() }),
+        _ => .None,
+    }
+}
+
+/// The lines of a record's text, as logs.result_text gives it, less the
+/// newlines at its end.
+pub fn lines(r: looprail.run.logs.Record) -> Vec<str> {
+    let text = looprail.run.logs.result_text(r)
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == 10 {
+        end -= 1
+    }
+    text[0..end].clone().split("\n")
+}
+
+/// The part of s before its first newline.
+priv fn first_of(s: str) -> str {
+    let at = try s.find("\n")
+    match at {
+        .Ok(at) => s[0..at].clone(),
+        .Err(_) => s.clone(),
+    }
+}
+
+/// A record on one line: the first line of its text, then the first line
+/// of a failed tool call's error after ": ". A view with one line per record
+/// shows it so.
+pub fn one_line(r: looprail.run.logs.Record) -> str {
+    let text = first_of(looprail.text.trim_space(r.text))
+    let e = looprail.run.logs.result_error(r)
+    if e != "" {
+        text.push(": ")
+        text.push(looprail.text.trim_space(first_of(e)))
+    }
+    text
+}
+
+/// one_line cut to SUMMARY_WIDTH characters, with "…" after a cut one.
+pub fn summary(r: looprail.run.logs.Record) -> str {
+    let text = one_line(r)
+    if std.text.char_count(text) <= SUMMARY_WIDTH {
+        return text
+    }
+    let at: u64 = 0
+    for _i in 0..SUMMARY_WIDTH {
+        at += std.text.decode_char(text, at).len
+    }
+    "${text[0..at].clone()}…"
+}
+
+/// The last TEXT_BOUND bytes of a line's text, from the first character
+/// that starts within them.
+pub fn tail(s: str) -> str {
+    if s.len() <= TEXT_BOUND {
+        return s.clone()
+    }
+    let from = s.len() - TEXT_BOUND
+    while !s.is_char_boundary(from) {
+        from += 1
+    }
+    s[from..].clone()
+}
+
+/// The last most of lines, or all of them for a most of 0 or below.
+pub fn last<T: std.Clone>(lines: Vec<T>, most: i64) -> Vec<T> {
+    if most > 0 && lines.len() > most.to_u64() {
+        return lines.slice(lines.len() - most.to_u64(), lines.len())
+    }
+    lines.clone()
+}

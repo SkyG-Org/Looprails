@@ -259,10 +259,12 @@ fn Key.compare(k: Key, o: Key) -> std.Ordering {
     k.step.cmp(o.step)
 }
 
-/// The JSON an ID holds: Go's key, its time as RFC3339Nano in UTC.
+/// The JSON an ID holds: Go's key, its time as RFC3339Nano in UTC. A time
+/// missing or null is Go's zero time, as Go's decoder leaves it; "" is no
+/// time, which Go's refuses.
 @derive(std.Json)
 priv struct KeyJson {
-    at: str = ""
+    at: Option<str> = .None
     seq: u64 = 0
     step: str = ""
 }
@@ -278,7 +280,7 @@ priv fn at_text(ns: i64) -> str {
 /// own run folder, whose seq starts again, but at a later time.
 pub fn id(r: Record) -> str {
     let at = at_ns(r.at) ?? std.i64.MIN
-    let text = std.json.encode(KeyJson { at: at_text(at), seq: r.seq, step: r.step.clone() })
+    let text = std.json.encode(KeyJson { at: .Some(at_text(at)), seq: r.seq, step: r.step.clone() })
     std.enc.base64_str(std.bytes.of_str(text).view_of(), .UrlNoPad)
 }
 
@@ -289,6 +291,9 @@ priv fn decode_id(s: str) -> Option<Key> {
     let text = std.text.from_utf8_lossy(raw.view_of())
     let parsed: Result<KeyJson, std.json.Bad> = try std.json.decode<KeyJson>(text)
     let .Ok(k) = parsed else { return .None }
-    let at = if k.at == "" { std.i64.MIN } else { at_ns(k.at)? }
+    let at = match k.at {
+        .Some(t) => at_ns(t)?,
+        .None => std.i64.MIN,
+    }
     .Some(Key { at, seq: k.seq, step: k.step })
 }

@@ -1,0 +1,529 @@
+namespace looprail.front.content
+
+// The run folder of Go's record: an agent step code that thought and read
+// a file, a shell step test whose command wrote to its output.log, the run's
+// records of both, the operator's note on code and a turn with its lines and
+// transcript. Go's test writes the run's record through rundir and engine,
+// which are not ported yet, so state.json and the run's step records are
+// written here as rundir writes them.
+
+priv const LONG_NOTE: str = "The coder read the login fixture before it changed the test, and the test passed on the first try. Nothing in the run looked off, and the step's changes stay inside internal/check, where the brief asked for them, so the reviewer has a small diff to read and no generated file to check again before the merge goes ahead today."
+
+/// The JSON of state.json, as rundir writes the fields content reads.
+@derive(std.Json)
+priv struct StateJson {
+    looprail: str
+    project: str
+}
+
+/// Writes the project's files and dir's record, logs, output.log and
+/// operator folder into the open log of dir, and returns the writer of the
+/// step code, still open.
+priv fn record(log: std.sync.Mutex<looprail.run.logs.Log>, dir: str, project: str) -> looprail.run.logs.Writer needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, looprail.run.operator.Error } {
+    std.sys.write_text(std.path.join(project, "brief.md"), "Fix the login test.\n")?
+    std.sys.Fs.make_dir_all(std.path.join(project, "testdata"))?
+    std.sys.write_text(std.path.join(project, "testdata/login.json"), r#"{"user":"a"}"#)?
+    std.sys.write_text(std.path.join(dir, "state.json"), std.json.encode(StateJson { looprail: "demo", project: project.clone() }))?
+    let hide = looprail.run.logs.Hide {}
+    let code = looprail.run.logs.step(log, "code", 1, .None, hide)
+    code.write(log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_THOUGHT, text: "I will read the login fixture first." })
+    code.write(log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_CALL, text: "read testdata/login.json" })
+    let shell = looprail.run.logs.step(log, "test", 1, .None, hide)
+    shell.write(log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_SHELL, kind: looprail.run.logs.KIND_CALL, text: "go test ./internal/check" })
+    shell.close(log)
+    std.sys.Fs.make_dir_all(std.path.join(dir, "steps/test/1"))?
+    std.sys.write_text(std.path.join(dir, "steps/test/1/output.log"), "ok  \tinternal/check\t0.2s\n")?
+    let run = looprail.run.logs.run(log, hide)
+    for s in ["code", "test"] {
+        run.write(log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_LOOPRAIL, kind: looprail.run.logs.KIND_STEP, step: s.clone(), r#loop: 1, text: "$s passed" })
+    }
+
+    let f = looprail.run.operator.open(dir)?
+    f.append_note(looprail.run.operator.Note { step: "code", text: LONG_NOTE, issues: ["none worth a fix"] })?
+    let turn = f.new_turn(looprail.run.operator.TURN_NOTE)?
+    let lines = f.open_lines(turn.n)?
+    let wrote = try write_lines(lines)
+    lines.close()?
+    wrote?
+    let transcript = "### thought\n\nReading the code step.\n\n### tool\n\nnotes.write\n\n"
+    std.sys.write_text(std.path.join(f.turn_dir(turn.n), "transcript.md"), transcript)?
+    code
+}
+
+/// Writes the turn's three lines, the second growing the first.
+priv fn write_lines(lines: looprail.run.operator.TurnLines) needs { std.sys.Fs } fails { looprail.run.operator.Error } {
+    lines.append(looprail.run.operator.TurnLine { n: 0, kind: "thought", text: "Reading" })?
+    lines.append(looprail.run.operator.TurnLine { n: 0, kind: "thought", text: "Reading the code step." })?
+    lines.append(looprail.run.operator.TurnLine { n: 1, kind: "tool", text: "notes.write" })?
+}
+
+/// Each record as kind: text.
+priv fn texts(recs: Vec<looprail.run.logs.Record>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in recs {
+        out.push("${r.kind}: ${r.text}")
+    }
+    out
+}
+
+/// Whether r failed with an error of kind k.
+priv fn failed_as<T>(r: Result<T, Error>, k: ErrorKind) -> bool {
+    match r {
+        .Ok(_) => false,
+        .Err(e) => e.kind == k,
+    }
+}
+
+test "the reader reads what the events point to" {
+    provide { std.sys.Host, std.os.Libc } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let project = project_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let _code = record(log, dir, project)?
+        let r = open(dir)
+
+        let want: Vec<str> = ["thought: I will read the login fixture first.", "call: read testdata/login.json"]
+        assert texts(r.step_records("logs/0001/code~1", 10)?) == want
+
+        let out = std.text.from_utf8_lossy(r.output("steps/test/1/output.log")?.view_of())
+        assert out.contains("internal/check")
+
+        let page = r.trail(looprail.run.logs.Query { limit: 2 })?
+        assert page.records.len() == 2
+        assert page.before != ""
+        let hit = r.trail(looprail.run.logs.Query { filter: looprail.run.logs.Filter { text: "LOGIN FIXTURE" } })?
+        assert texts(hit.records) == want.slice(0, 1)
+
+        let note = r.note("code")?
+        let issues: Vec<str> = ["none worth a fix"]
+        assert note.text == LONG_NOTE
+        assert note.issues == issues
+        assert failed_as(try r.note(""), .NoNote)
+
+        let turn_lines = r.turn_lines("operator/turns/1")?
+        assert turn_lines.len() == 2
+        assert turn_lines[0].text == "Reading the code step."
+        assert turn_lines[1].kind == "tool"
+        assert r.transcript("operator/turns/1")?.contains("### tool\n\nnotes.write")
+
+        let brief = std.path.join(project, "brief.md")
+        let step = looprail.protocol.events.Step { step: "code", brief: brief.clone(), files: .Some(looprail.protocol.events.Files { read: ["testdata/login.json"] }) }
+        assert r.brief(step)? == std.bytes.of_str("Fix the login test.\n")
+        assert r.step_file(step, "testdata/login.json")? == std.bytes.of_str(r#"{"user":"a"}"#)
+        let login = std.path.join(project, "testdata/login.json")
+        assert (try r.step_file(step, login)).is_err()
+        let design: Option<looprail.protocol.events.Design> = .Some(looprail.protocol.events.Design { steps: .Some([looprail.protocol.events.DesignStep { step: "code", brief: brief.clone() }]) })
+        assert r.design_brief(design, brief)? == std.bytes.of_str("Fix the login test.\n")
+        assert (try r.design_brief(design, login)).is_err()
+        looprail.run.logs.close(log)?
+    }
+}
+
+/// Takes what out holds into seen, and says whether seen holds a record.
+priv fn drain(out: std.sync.Channel<looprail.run.logs.Record>, mut seen: Vec<looprail.run.logs.Record>) -> bool {
+    while out.try_recv() is .Ok(r) {
+        seen.push(r)
+    }
+    !seen.is_empty()
+}
+
+/// What the other task of a follow test does while the follow runs: writes
+/// a message of code, waits for the follow to carry a record, then stops
+/// it. It gives the records the follow sent.
+priv fn later_message(log: std.sync.Mutex<looprail.run.logs.Log>, code: looprail.run.logs.Writer, out: std.sync.Channel<looprail.run.logs.Record>, stop: std.tasks.CancelSource) -> Vec<looprail.run.logs.Record> needs { std.sys.Fs, std.sys.Clock } {
+    let seen: Vec<looprail.run.logs.Record> = []
+    code.write(log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_MESSAGE, text: "The test passes now." })
+    let _ = looprail.waitfor.until { => drain(out, mut seen) }
+    stop.cancel()
+    seen
+}
+
+// Blood cannot move a Follow into a task of its own, so the follow runs on
+// the test's task and the write and the reads of the channel on another.
+test "a follow of a step's log sees a later record" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let code = record(log, dir, project_tmp.path())?
+        let f = open(dir).follow_step("logs/0001/code~1", 1)?
+        let began: Vec<str> = ["call: read testdata/login.json"]
+        assert texts(f.last()) == began
+        let out = std.sync.Channel.new<looprail.run.logs.Record>(64)
+        let stop = std.tasks.CancelSource.new()
+        let seen = scope {
+            let t = fork { later_message(log, code, out, stop) }
+            Follow.run(move f, out, stop.token())
+            std.tasks.Task.join_ok(move t)
+        }
+        stop.close()
+        std.sync.Channel.release(move out)
+        looprail.run.logs.close(log)?
+        assert seen.len() > 0
+        assert seen[0].text == "The test passes now."
+    }
+}
+
+test "a follow of the run sees a later record of any step" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let code = record(log, dir, project_tmp.path())?
+        let r = open(dir)
+        let f = r.follow_run(2)?
+        let all = r.run_records(100)?
+        assert f.last().len() == 2
+        assert texts(f.last()) == texts(all.slice(all.len() - 2, all.len()))
+        let out = std.sync.Channel.new<looprail.run.logs.Record>(64)
+        let stop = std.tasks.CancelSource.new()
+        let seen = scope {
+            let t = fork { later_message(log, code, out, stop) }
+            Follow.run(move f, out, stop.token())
+            std.tasks.Task.join_ok(move t)
+        }
+        stop.close()
+        std.sync.Channel.release(move out)
+        looprail.run.logs.close(log)?
+        assert seen.len() > 0
+        assert seen[0].text == "The test passes now."
+        assert seen[0].step == "code"
+    }
+}
+
+test "trail_newer reads the records after one a page at a time" {
+    provide { std.sys.Host, std.os.Libc } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let code = record(log, dir, project_tmp.path())?
+        let r = open(dir)
+        let all = r.run_records(100)?
+        assert all.len() >= 3
+        let none = looprail.run.logs.Filter {}
+        let (newest, more) = r.trail_newer(none, "", 2)?
+        assert !more
+        assert texts(newest) == texts(all.slice(all.len() - 2, all.len()))
+        let (next, more_next) = r.trail_newer(none, record_id(all[0]), 1)?
+        assert more_next
+        assert texts(next) == texts(all.slice(1, 2))
+        let (first, after) = r.trail_oldest(none, 2)?
+        assert after == record_id(all[1])
+        assert texts(first) == texts(all.slice(0, 2))
+        code.write(log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_MESSAGE, text: "The test passes now." })
+        let (later, more_later) = r.trail_newer(none, record_id(all[all.len() - 1]), 10)?
+        assert !more_later
+        let message: Vec<str> = ["message: The test passes now."]
+        assert texts(later) == message
+        looprail.run.logs.close(log)?
+    }
+}
+
+/// Takes what out holds into seen, and says whether seen holds n bytes.
+priv fn drain_bytes(out: std.sync.Channel<Vec<u8>>, mut seen: Vec<u8>, n: u64) -> bool {
+    while out.try_recv() is .Ok(b) {
+        for x in b {
+            seen.push(x)
+        }
+    }
+    seen.len() >= n
+}
+
+/// What the other task of the output follow test does while the follow
+/// runs: appends PASS to the log, waits for the follow to carry it, then
+/// stops it. It gives what the follow sent.
+priv fn append_pass(log: str, out: std.sync.Channel<Vec<u8>>, stop: std.tasks.CancelSource) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } {
+    let seen: Vec<u8> = []
+    if append(log, "PASS\n") {
+        let _ = looprail.waitfor.until { => drain_bytes(out, mut seen, 5) }
+    }
+    stop.cancel()
+    seen
+}
+
+/// Appends text to the file at path, and says whether it could.
+priv fn append(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let opened = try std.sys.Fs.open(path, std.sys.OpenHow.Append)
+    let .Ok(fd) = move opened else { return false }
+    let wrote = (try std.sys.Fs.write_all(fd, std.bytes.of_str(text))).is_ok()
+    std.sys.Fs.close_quiet(move fd)
+    wrote
+}
+
+test "a follow of an output log sees what is appended" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let _code = record(log, dir, project_tmp.path())?
+        looprail.run.logs.close(log)?
+        let r = open(dir)
+        let had = r.output("steps/test/1/output.log")?
+        let f = r.follow_output("steps/test/1/output.log", had.len())?
+        let out = std.sync.Channel.new<Vec<u8>>(64)
+        let stop = std.tasks.CancelSource.new()
+        let path = std.path.join(dir, "steps/test/1/output.log")
+        let seen = scope {
+            let t = fork { append_pass(path, out, stop) }
+            OutputFollow.run(move f, out, stop.token())
+            std.tasks.Task.join_ok(move t)
+        }
+        stop.close()
+        std.sync.Channel.release(move out)
+        assert seen == std.bytes.of_str("PASS\n")
+    }
+}
+
+test "the tail of an output log is its last bytes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let _code = record(log, dir, project_tmp.path())?
+        looprail.run.logs.close(log)?
+        let r = open(dir)
+        let whole = r.output("steps/test/1/output.log")?
+        let sizes: Vec<u64> = [4, whole.len(), whole.len() + 10]
+        for n in sizes {
+            let (tail, size) = r.output_tail("steps/test/1/output.log", n)?
+            let from = if n >= whole.len() { 0 } else { whole.len() - n }
+            assert tail == whole.slice(from, whole.len())
+            assert size == whole.len()
+        }
+    }
+}
+
+test "a path outside the run folder is refused" {
+    provide { std.sys.Host, std.os.Libc } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let project = project_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let _code = record(log, dir, project)?
+        looprail.run.logs.close(log)?
+        let r = open(dir)
+        let above = "../${looprail.fsx.base_of(project)}/brief.md"
+        assert failed_as(try r.file(above), .Outside)
+        assert failed_as(try r.file(std.path.join(project, "brief.md")), .Outside)
+        assert failed_as(try r.output("steps/../../x/output.log"), .Outside)
+        assert failed_as(try r.step_records("../logs/0001/code~1", 1), .Outside)
+        assert failed_as(try r.transcript("operator/turns/../../../x"), .Outside)
+        assert failed_as(try r.step_records("../../logs/0001/code~1", 1), .Outside)
+    }
+}
+
+/// Whether r failed with Gone, saying the content is no longer kept.
+priv fn said_gone<T>(r: Result<T, Error>) -> bool {
+    match r {
+        .Ok(_) => false,
+        .Err(e) => e.kind == .Gone && e.text.contains("no longer kept"),
+    }
+}
+
+test "a pointer whose file is gone says so" {
+    provide { std.sys.Host, std.os.Libc } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let project_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move project_tmp)
+        let dir = run_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let _code = record(log, dir, project_tmp.path())?
+        looprail.run.logs.close(log)?
+        let r = open(dir)
+        std.sys.Fs.remove_tree(std.path.join(dir, "steps"))?
+        std.sys.Fs.remove_tree(std.path.join(dir, "operator"))?
+        assert said_gone(try r.output("steps/test/1/output.log"))
+        assert said_gone(try r.step_records("logs/0009/code~1", 1))
+        assert said_gone(try r.note("code"))
+        assert said_gone(try r.turn_lines("operator/turns/1"))
+    }
+}
+
+/// Whether r failed and gave none of the outside file's text, in its bytes
+/// or its error.
+priv fn kept_out(r: Result<Vec<u8>, Error>) -> bool {
+    match r {
+        .Ok(b) => !std.text.from_utf8_lossy(b.view_of()).contains(SECRET),
+        .Err(e) => !e.text.contains(SECRET),
+    }
+}
+
+/// kept_out of a text.
+priv fn kept_out_text(r: Result<str, Error>) -> bool {
+    match r {
+        .Ok(t) => !t.contains(SECRET),
+        .Err(e) => !e.text.contains(SECRET),
+    }
+}
+
+/// kept_out of bytes and a size.
+priv fn kept_out_pair(r: Result<(Vec<u8>, u64), Error>) -> bool {
+    match r {
+        .Ok(got) => !std.text.from_utf8_lossy(got.0.view_of()).contains(SECRET),
+        .Err(e) => !e.text.contains(SECRET),
+    }
+}
+
+/// Whether a follow of the output.log rel names is refused as Outside.
+priv fn follow_refused(r: Reader, rel: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let got = try r.follow_output(rel, 0)
+    match move got {
+        .Ok(f) => {
+            f.close()
+            false
+        },
+        .Err(e) => e.kind == .Outside,
+    }
+}
+
+/// Whether r failed with Outside.
+priv fn outside<T>(r: Result<T, Error>) -> bool {
+    failed_as(r, .Outside)
+}
+
+/// The text of the file outside the run folder that no read may give.
+priv const SECRET: str = "the secret outside the run folder"
+
+/// Makes a FIFO at path with mkfifo, and says whether it did.
+priv fn fifo(path: str) -> bool needs { std.sys.Process } {
+    let ran = try std.sys.run_argvs([["mkfifo", path.clone()]], 1)
+    match ran {
+        .Ok(outs) => outs.len() == 1 && outs[0].status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+}
+
+// The run folder holds links out of it at every level, a FIFO, and the
+// events' paths are mutated in every way a client could. Go follows each
+// link out; Blood refuses them all, and none of the reads hangs.
+test "no path reads outside the run folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let run_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move run_tmp)
+        let out_tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move out_tmp)
+        let dir = run_tmp.path()
+        let away = out_tmp.path()
+        let log = looprail.run.logs.open(dir, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let _code = record(log, dir, away)?
+        looprail.run.logs.close(log)?
+        std.sys.write_text(std.path.join(away, "secret.txt"), SECRET)?
+        // A run folder outside, with a log and an operator folder of its own.
+        let other = std.path.join(away, "other")
+        let other_log = looprail.run.logs.open(other, false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move other_log)
+        let w = looprail.run.logs.step(other_log, "code", 1, .None, looprail.run.logs.Hide {})
+        w.write(other_log, looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_MESSAGE, text: SECRET })
+        w.close(other_log)
+        looprail.run.logs.close(other_log)?
+        let f = looprail.run.operator.open(other)?
+        f.append_note(looprail.run.operator.Note { step: "code", text: SECRET })?
+        let _turn = f.new_turn(looprail.run.operator.TURN_NOTE)?
+
+        let secret = std.path.join(away, "secret.txt")
+        std.sys.Fs.symlink(secret, std.path.join(dir, "link.txt"))?
+        std.sys.Fs.symlink(away, std.path.join(dir, "away"))?
+        std.sys.Fs.symlink(secret, std.path.join(dir, "steps/test/1/secret.log"))?
+        std.sys.Fs.make_dir_all(std.path.join(dir, "deep/a"))?
+        std.sys.Fs.symlink(away, std.path.join(dir, "deep/a/b"))?
+        std.sys.Fs.symlink(std.path.join(other, "logs/0001/code~1"), std.path.join(dir, "logs/0001/away~1"))?
+        std.sys.Fs.symlink(std.path.join(other, "logs/0001"), std.path.join(dir, "logs/0002"))?
+        std.sys.Fs.make_dir_all(std.path.join(dir, "steps/sub/1"))?
+        std.sys.Fs.symlink(other, std.path.join(dir, "steps/sub/1/run"))?
+        std.sys.Fs.symlink(std.path.join(other, "operator/turns/1"), std.path.join(dir, "operator/turns/7"))?
+        let r = open(dir)
+
+        let paths: Vec<str> = [
+            "link.txt", "away/secret.txt", "./away/secret.txt", "away//secret.txt", "deep/a/b/secret.txt",
+            "deep/a/b/../secret.txt", "steps/test/1/secret.log", "steps/test/1/../../../away/secret.txt",
+            "../${looprail.fsx.base_of(away)}/secret.txt", "..", "../", "./..", "a/../..", "a/../../x", "//x", secret,
+            "/../$secret", "..\0/x", "away\0/secret.txt", "link.txt\0", "", ".", "steps", "logs/0001",
+        ]
+        for p in paths {
+            assert kept_out(try r.file(p))
+            assert kept_out(try r.output_from(p, 0))
+            assert kept_out_text(try r.start_state(p))
+            assert kept_out_pair(try r.output_range(p, 0, 100))
+            assert kept_out_pair(try r.output_tail(p, 100))
+        }
+        assert outside(try r.file("link.txt"))
+        assert outside(try r.file("away/secret.txt"))
+        assert outside(try r.file("deep/a/b/secret.txt"))
+        assert outside(try r.output("steps/test/1/secret.log"))
+        assert follow_refused(r, "steps/test/1/secret.log")
+
+        // A FIFO, which Go's os.ReadFile would wait on for ever.
+        assert fifo(std.path.join(dir, "steps/test/1/fifo.log"))
+        assert (try r.output("steps/test/1/fifo.log")).is_err()
+        assert (try r.output_tail("steps/test/1/fifo.log", 10)).is_err()
+        assert (try r.start_state("steps/test/1/fifo.log")).is_err()
+
+        // A log folder, a session and a turn that are links out.
+        assert outside(try r.step_records("logs/0001/away~1", 10))
+        assert outside(try r.step_records("logs/0002/code~1", 10))
+        assert outside(try r.follow_step("logs/0002/code~1", 10))
+        assert outside(try r.step_records("away/other/logs/0001/code~1", 10))
+        assert outside(try r.step_records("steps/sub/1/run/logs/0001/code~1", 10))
+        assert outside(try r.turn_lines("operator/turns/7"))
+        assert outside(try r.transcript("operator/turns/7"))
+        // The whole run's records skip a nested run folder that is a link.
+        let all = r.run_records(1000)?
+        assert all.len() > 0
+        for rec in all {
+            assert !rec.text.contains(SECRET)
+        }
+        // A log file that is a link fails the read.
+        std.sys.Fs.symlink(std.path.join(other, "logs/0001/code~1/000001.jsonl"), std.path.join(dir, "logs/0001/code~1/000002.jsonl"))?
+        assert (try r.step_records("logs/0001/code~1", 10)).is_err()
+        assert (try r.run_records(1000)).is_err()
+
+        // Sessions and turns that are no numbers, or none in range.
+        for p in ["logs/0/code~1", "logs/-1/code~1", "logs/+1/code~1", "logs/99999999999999999999/code~1", "logs/1e3/code~1", "logs/ 1/code~1", "logs/x/code~1", "logs//code~1"] {
+            let got = try r.step_records(p, 10)
+            assert got.is_err() || p == "logs/+1/code~1"
+        }
+        for p in ["operator/turns/0", "operator/turns/-1", "operator/turns/+1", "operator/turns/01", "operator/turns/99999999999999999999", "operator/turns/x", "operator/turns/1/..", "operator/turns/"] {
+            assert (try r.turn_lines(p)).is_err()
+        }
+
+        // A path far longer than the system takes.
+        let long = ""
+        for _i in 0..5_000 {
+            long.push("a/")
+        }
+        assert (try r.file(long)).is_err()
+        assert (try r.step_records("${long}logs/0001/code~1", 1)).is_err()
+    }
+}
