@@ -66,8 +66,7 @@ Each keeps Go's member names and presence rules, but for the two booleans of `Se
 | Code | Why |
 | ---- | --- |
 | `quote.blood` | Go's `%q` of a word `parse_list` refuses. A copy of `packfs`'s, with the same tables |
-| `trim_space` and `fields` | Go's `unicode.IsSpace`, which `std.text.trim` does not take beyond ASCII, for the lists and the command's stderr |
-| `base` and `ext` | Go's `filepath.Base` and `Ext`, for the run's id and the looprail's name |
+| `base` and `ext` | Go's `filepath.Base` and `Ext`, for the run's id and the looprail's name. Go's notify does not import `fsx` |
 | `go_duration` | Go's `Duration.String`, for `no answer in 2s` and `no exit in 10s, killed` |
 | `signal_name` | Go's names of the signals a command can die of |
 

@@ -89,7 +89,7 @@ test "a command that fails first is not switched off" {
         h.take_log(mut logged)
         h.close()
         let ran = std.sys.Fs.read_text(std.path.join(dir.path(), "count"))?
-        assert trim_space(ran) == "3"
+        assert looprail.text.trim_space(ran) == "3"
         if logged.len() != 1 { dbg(std.text.show(logged)) }
         assert logged.len() == 1 && logged[0].contains("exit status 3: boom")
     }
@@ -112,7 +112,7 @@ test "a command that hangs is killed with its children" {
         h.take_log(mut logged)
         h.close()
         let started: Option<str> = try std.sys.Fs.read_text(pids)
-        for word in fields(started ?? "") {
+        for word in looprail.text.fields(started ?? "") {
             let pid = std.num.parse_u64(word)?
             assert looprail.waitfor.until { => looprail.waitfor.exited(pid.to_u32()) }
         }

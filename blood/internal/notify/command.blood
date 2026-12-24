@@ -330,7 +330,7 @@ fn Tail.write(mut t: Tail, p: [u8]) {
 /// What the tail holds on one line: its words joined by spaces, without
 /// the bytes that are no text, as Go's strings.ToValidUTF8 drops them.
 fn Tail.text(t: Tail) -> str {
-    std.text.join(fields(valid_utf8(t.buf)), " ")
+    std.text.join(looprail.text.fields(valid_utf8(t.buf)), " ")
 }
 
 /// b with each run of bytes that is not UTF-8 left out.

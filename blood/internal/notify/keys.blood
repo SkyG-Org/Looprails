@@ -185,7 +185,7 @@ pub fn parse_list(list: str) -> Vec<str> fails { ListError } {
     let on: Set<str> = Set.new()
     let first = true
     for raw in list.split(",") {
-        let word = trim_space(raw)
+        let word = looprail.text.trim_space(raw)
         if word == "" {
             continue
         }

@@ -49,12 +49,11 @@ The rest is std as it is: `std.json` writes `latest.json` with Go's bytes, `std.
 
 ## When this merges onto `blood`
 
-The branch has since gained `fsx` and `text` names that replace local copies here. Swap each at the merge, and run both packages' tests.
+The branch has since gained `fsx` and `text` names that do what local copies here do. A copy stays where the shared name would add an import the Go package does not have, as each package's import test refuses it.
 
-| Local copy | Replace with |
+| Local copy | Why it stays |
 | ---------- | ------------ |
-| `tmpdirs`' `mkdir_all` | `looprail.fsx.mkdir_all`, keeping Go's `mkdir <path>: <errno>` text |
-| `tmpdirs`' `dir_of` and `base_of` | `looprail.fsx.dir_of` and `base_of`, once each gives Go's `filepath.Dir` and `Base` for the sweep's paths |
-| `update`'s `trim_space` and `is_space` | `looprail.text.trim_space` |
+| `tmpdirs`' `mkdir_all`, `dir_of` and `base_of` | Go's `tmpdirs` imports `spec` alone, not `fsx`. `fsx.dir_of` and `base_of` give the same answers on 42 edge paths, and Go's |
+| `update`'s `trim_space` | Go's `update` does not import `text`. Its `is_space` is `std.text.is_whitespace` |
 
-`tmpdirs`' `clean`, `join` and `mkdir_temp` stay: `fsx.create_temp_in` makes a file, not a folder.
+`tmpdirs`' `clean` is `std.path.normalize`. Its `join` and `mkdir_temp` stay: `std.path.join` lets an absolute second path win, and `fsx.create_temp_in` makes a file, not a folder.

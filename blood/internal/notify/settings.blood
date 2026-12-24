@@ -156,7 +156,7 @@ fn resolve_settings(f: Flags, env: Option<Vec<str>>, file: File) -> Resolved nee
         }
     }
     if lookup_in(env, ENV_NOTIFY) is .Some(v) {
-        if trim_space(v) != "" {
+        if looprail.text.trim_space(v) != "" {
             r.switch = SWITCH_ENV
             if looprail.feature.env_off(v) {
                 return r
@@ -198,16 +198,16 @@ fn resolve_settings(f: Flags, env: Option<Vec<str>>, file: File) -> Resolved nee
 /// none, then the environment, then the config file.
 priv fn resolve_command(f: Flags, env: Option<Vec<str>>, file: File) -> (str, str) needs { std.sys.Env } {
     if f.command_given {
-        if trim_space(f.command) == "" {
+        if looprail.text.trim_space(f.command) == "" {
             return ("", "")
         }
         return (f.command.clone(), SWITCH_FLAG)
     }
     let v = lookup_in(env, ENV_NOTIFY_COMMAND) ?? ""
-    if trim_space(v) != "" {
+    if looprail.text.trim_space(v) != "" {
         return (v, SWITCH_ENV_COMMAND)
     }
-    if trim_space(file.command) != "" {
+    if looprail.text.trim_space(file.command) != "" {
         return (file.command.clone(), SWITCH_CONFIG)
     }
     ("", "")

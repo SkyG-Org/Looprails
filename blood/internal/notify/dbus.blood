@@ -43,7 +43,7 @@ fn bus_address(env: Option<Vec<str>>) -> Result<str, Failed> needs { std.sys.Fs,
     if (lookup_in(env, "FLATPAK_ID") ?? "") != "" || (lookup_in(env, "SNAP") ?? "") != "" {
         return .Err(.NoBus { message: "$ERR_NO_BUS (in a sandbox)" })
     }
-    let v = trim_space(lookup_in(env, "DBUS_SESSION_BUS_ADDRESS") ?? "")
+    let v = looprail.text.trim_space(lookup_in(env, "DBUS_SESSION_BUS_ADDRESS") ?? "")
     if v != "" {
         if v.starts_with("disabled:") {
             return .Err(.NoBus { message: ERR_NO_BUS })

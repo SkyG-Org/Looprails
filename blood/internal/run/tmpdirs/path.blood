@@ -1,40 +1,16 @@
 namespace looprail.run.tmpdirs
 
-// Go's filepath.Clean, Dir, Join and IsAbs on Unix. The sweep compares the
+// Go's filepath.Dir, Base, Join and IsAbs on Unix. The sweep compares the
 // folder a short link names with the cache folder, and a link Go made must
-// compare as Go compares it, so these are ports, not std.path's own rules.
-
-/// path with each . and .. resolved and each run of slashes made one, as
-/// Go's filepath.Clean: "." for an empty path.
-fn clean(path: str) -> str {
-    if path.is_empty() { return "." }
-    let rooted = path.byte(0) == '/'
-    let parts: Vec<str> = []
-    // How many leading .. of a relative path cannot be dropped.
-    let ups: u64 = 0
-    for part in path.split("/") {
-        if part.is_empty() || part == "." { continue }
-        if part == ".." {
-            if parts.len() > ups {
-                parts.truncate(parts.len() - 1)
-            } else if !rooted {
-                parts.push("..")
-                ups += 1
-            }
-            continue
-        }
-        parts.push(part.clone())
-    }
-    let body = std.text.join(parts, "/")
-    if rooted { return "/$body" }
-    if body.is_empty() { "." } else { body }
-}
+// compare as Go compares it. std.path.normalize is Go's filepath.Clean, so
+// it cleans; std.path has no Dir or Base of Go's rules, and looprail.fsx's,
+// which are the same, would add an import Go's tmpdirs does not have.
 
 /// All of path but its last element, cleaned, as Go's filepath.Dir.
 fn dir_of(path: str) -> str {
     let slash = path.len()
     while slash > 0 && path.byte(slash - 1) != '/' { slash -= 1 }
-    clean(path[..slash].clone())
+    std.path.normalize(path[..slash].clone())
 }
 
 /// The last element of path, as Go's filepath.Base.
@@ -52,9 +28,9 @@ fn base_of(path: str) -> str {
 /// elements: an empty one is left out.
 fn join(a: str, b: str) -> str {
     if a.is_empty() && b.is_empty() { return "" }
-    if a.is_empty() { return clean(b) }
-    if b.is_empty() { return clean(a) }
-    clean("$a/$b")
+    if a.is_empty() { return std.path.normalize(b) }
+    if b.is_empty() { return std.path.normalize(a) }
+    std.path.normalize("$a/$b")
 }
 
 /// Whether path is absolute, as Go's filepath.IsAbs on Unix.

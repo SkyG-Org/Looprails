@@ -164,14 +164,9 @@ fn to_json(v: looprail.spec.schema.Value) -> std.json.Value {
     }
 }
 
-/// Whether c is white space as Go's unicode.IsSpace has it.
-priv fn is_space(c: u32) -> bool {
-    match c {
-        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
-        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
-        _ => c >= 0x2000 && c <= 0x200A,
-    }
-}
+/// Whether c is white space as Go's unicode.IsSpace has it, which is
+/// Unicode's White_Space, the set std.text.is_whitespace holds.
+priv fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
 
 /// s without the white space is_space finds at either end, as Go's
 /// strings.TrimSpace.

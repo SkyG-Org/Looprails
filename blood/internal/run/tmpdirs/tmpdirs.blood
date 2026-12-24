@@ -191,7 +191,8 @@ fn make(mut s: Set, names: [str], decl: Map<str, looprail.spec.Tmpdir>)
 /// Makes path and the folders above it that are missing, as Go's
 /// os.MkdirAll does. It walks up to the first folder that is there, then
 /// makes the rest down, with no recursion: a path can be deeper than
-/// Blood's stack.
+/// Blood's stack. It is not looprail.fsx.mkdir_all, which does the same,
+/// as Go's tmpdirs does not import fsx.
 fn mkdir_all(path: str, mode: u32) needs { std.os.Libc } fails { Error } {
     // The folders to make, the deepest first.
     let missing: Vec<str> = []
