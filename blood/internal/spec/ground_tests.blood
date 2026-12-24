@@ -11,8 +11,8 @@ namespace looprail.spec
 // in docs/contributing/blood-spec.md says:
 //
 // - unported_rules: the rules of each batch not yet ported. A case whose Go
-//   errors break one of them must give Go's errors of the other rules first,
-//   in Go's order, and is counted apart.
+//   errors, or Blood's, break one of them must give Go's errors of the other
+//   rules first, in Go's order, and is counted apart.
 // - unported_model: the parts of Go's model a later batch fills, as dotted
 //   paths, * standing for any key or index. Go's model is compared without
 //   them, and the Blood writer below must write none of them.
@@ -23,7 +23,8 @@ namespace looprail.spec
 // difference, and on a listed case that no longer differs.
 
 /// The rules no batch has ported yet, by the batch that ports them: a case
-/// whose Go errors break any of them is compared on its other errors alone.
+/// whose Go errors, or Blood's, break any of them is compared on its other
+/// errors alone.
 /// A rule several batches raise is listed under each. Each entry is a line
 /// of its own, in its batch's block: a batch deletes its own lines as it
 /// ports their rules, and keeps its block's head and comment even when the
@@ -32,96 +33,20 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
     [
         // B3, steps, the graph and [config].
         ("B3", [
-            // read_brief raises it for the operator's brief, and B4's refs
-            // for each step's, as Go's refs.go does.
-            "brief-read",
-            // B4's state checks each state entry's description with
-            // Validator.description.
-            "description-required",
         ]),
         // B4, references and the state.
         ("B4", [
-            "each-field-parts",
-            "each-outside",
-            "for-each-not-list",
-            "for-each-outputs",
-            "for-each-single",
-            "input-ref-form",
-            "looprail-output-from",
-            "namespace",
-            "no-such-input",
-            "no-such-item-field",
+            // A reference to the outputs of a human, wait or looprail step
+            // reads the outputs B6's human_outputs and WaitUntil.decode and
+            // B8's load_runs give.
             "no-such-output",
-            "no-such-step",
-            "output-ref-form",
-            "outputs-ref-place",
-            "step-field",
-            "step-field-parts",
-            "step-ref-form",
-            "unreachable",
-            "when-compare-types",
-            "when-enum-value",
-            "when-not-bool",
-            "when-operand",
-            "api-method",
-            "env-ref-form",
-            "env-ref-place",
-            "mcp-command",
-            "mcp-env",
-            "mcp-headers",
-            "mcp-server",
-            "kind-has-no",
-            "no-such-state",
-            "state-default-required",
-            "state-name-taken",
-            "state-ref-form",
-            "state-update-append",
-            "state-update-append-items",
-            "state-update-empty",
-            "state-update-enum",
-            "state-update-for-each",
-            "state-update-item-field",
-            "state-update-state",
-            "state-update-type",
-            "state-update-value",
-            "default",
-            "schema-required",
-            "schema-table",
-            "schema-draft",
-            "schema-unknown-keyword",
-            "schema-banned-keyword",
-            "schema-type",
-            "schema-null",
-            "schema-keyword-value",
-            "schema-keyword-type",
-            "schema-pattern",
-            "bound-order",
-            "enum-values",
-            "template-unclosed",
-            "template-expression",
-            "when-form",
-            "expr-unexpected",
-            "expr-ends-early",
-            "expr-paren",
-            "expr-string",
-            "expr-number",
-            "expr-name",
-            "shell-nested",
-            "shell-continued",
-            "shell-comment",
-            "shell-in-quotes",
-            "shell-heredoc",
-            "shell-backslash",
-            "shell-dollar",
         ]),
         // B5, agents, decision models and MCP servers. The rules left are
-        // raised only by hooks other batches call: step_server from B4's
-        // request, and child_agents and child_decision_models from B8's
-        // load_runs.
+        // raised only by child_agents and child_decision_models, which B8's
+        // load_runs calls.
         ("B5", [
             "agents-redefine",
             "decision-models-redefine",
-            "mcp-step-server",
         ]),
         // B6, human and wait steps.
         ("B6", [
@@ -151,8 +76,6 @@ priv fn unported_rules() -> Vec<(str, Vec<str>)> {
         ]),
         // B7, scripts.
         ("B7", [
-            // B4's Validator.refs calls Validator.script_refs.
-            "script-input",
         ]),
         // B8, runs and the API after loading.
         ("B8", [
@@ -181,33 +104,19 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
     [
         // B3, steps, the graph and [config].
         ("B3", [
-            // f.briefs holds the operator's brief, and B4's refs reads the
-            // steps' briefs into it, as Go's refs.go does.
+            // Go's Briefs adds the briefs of the looprails each step runs,
+            // which B8's load_runs loads.
             "briefs",
             // human_outputs, B6's, and B8's load_runs give what a human
             // and looprail step's out holds.
             "steps.*.out",
-            // B4's refs.go fills these, through the hooks refs and request.
-            "steps.*.brief_t",
-            "steps.*.brief_text",
-            "steps.*.commands",
-            "steps.*.cwd_t",
-            "steps.*.when_expr",
-            "steps.*.env_refs",
         ]),
         // B4, references and the state.
         ("B4", [
-            "state.*.schema",
-            "outputs.*.ref",
-            "outputs.*.declaration",
+            // B6's wait_refs adds a wait step's references to what these
+            // list, and file_json writes them once it has.
             "steps.*.refs",
-            "steps.*.updates",
-            "steps.*.for_each_ref",
-            "steps.*.ask_t",
-            "steps.*.state_t",
-            "steps.*.urlt",
-            "steps.*.headers_t",
-            "steps.*.command_t",
+            "steps.*.env_refs",
         ]),
         // B5, agents, decision models and MCP servers.
         ("B5", [
@@ -239,17 +148,17 @@ priv fn unported_model() -> Vec<(str, Vec<str>)> {
 priv fn compared_at_least() -> Vec<(str, u64)> {
     [
         // B2b, decoding.
-        ("B2b", 307),
+        ("B2b", 684),
         // B3, steps, the graph and [config].
-        ("B3", 413),
+        ("B3", 684),
         // B4, references and the state.
-        ("B4", 0),
+        ("B4", 684),
         // B5, agents, decision models and MCP servers.
-        ("B5", 485),
+        ("B5", 684),
         // B6, human and wait steps.
         ("B6", 0),
         // B7, scripts.
-        ("B7", 485),
+        ("B7", 684),
         // B8, runs and the API after loading.
         ("B8", 0),
     ]
@@ -269,6 +178,8 @@ priv fn expected_differences() -> Vec<(str, str)> {
         ("spec/probe/key-twice-in-other-cases.toml", "a key matches a field exactly, where Go's BurntSushi matches Description to description, as blood-toml.md says"),
         // B3, steps, the graph and [config].
         // B4, references and the state.
+        ("specdoc/schema-pattern", "schema-pattern's message holds the vendored regex's reason, lookbehind is refused, where Go's regexp says invalid named capture, as blood-regex-errors.md says"),
+        ("spec/validation/a bad pattern", "schema-pattern's message holds the vendored regex's reason, a group needs ), where Go's regexp says missing closing ), as blood-regex-errors.md says"),
         // B5, agents, decision models and MCP servers.
         // B6, human and wait steps.
         // B7, scripts.
@@ -733,6 +644,7 @@ priv fn jstep(s: Step, f: File, m: Marks) -> str {
     o.put("tool", js(m.of(s.tool)))
     o.put("url", js(m.of(s.url)))
     o.put("when", js(m.of(s.when)))
+    jstep_b4(s, m, mut o)
     o.done()
 }
 
@@ -750,6 +662,99 @@ priv fn jopt_runtime(r: Option<Runtime>, m: Marks) -> str {
         .Some(x) => jruntime(x, m),
         .None => "null",
     }
+}
+
+/// What batch B4 fills in a step: its references, its state updates and the
+/// templates of its prompt and its request.
+priv fn jstep_b4(s: Step, m: Marks, mut o: Obj) {
+    o.put("ask_t", jtemplate(s.ask_t, m))
+    o.put("brief_t", jtemplate(s.brief_t, m))
+    o.put("brief_text", js(m.of(s.brief_text)))
+    let run: Vec<str> = []
+    for t in s.commands {
+        run.push(jtemplate(t, m))
+    }
+    o.put("commands", jlist(run))
+    o.put("cwd_t", jtemplate(s.cwd_t, m))
+    let commands: Vec<str> = []
+    for t in s.command_t {
+        commands.push(jtemplate(t, m))
+    }
+    o.put("command_t", jlist(commands))
+    o.put("for_each_ref", match s.for_each_ref {
+        .Some(r) => js(m.of(r.text())),
+        .None => "null",
+    })
+    let headers = Obj {}
+    for k in s.headers_t.keys_view() {
+        if s.headers_t.get_view(k) is .Some(t) {
+            headers.put(m.of(k), jtemplate(t.to_owned(), m))
+        }
+    }
+    o.put("headers_t", headers.done())
+    o.put("state_t", jtemplate(s.state_t, m))
+    let updates: Vec<str> = []
+    for u in s.updates {
+        let x = Obj {}
+        x.put("field", js(m.of(u.field)))
+        x.put("op", js(u.op))
+        x.put("output", js(m.of(u.output)))
+        x.put("state", js(m.of(u.state)))
+        updates.push(x.done())
+    }
+    o.put("updates", jlist(updates))
+    o.put("urlt", jtemplate(s.url_t, m))
+    o.put("when_expr", match s.when_expr {
+        .Some(e) => jexpr(e, m),
+        .None => "null",
+    })
+}
+
+/// A when expression as Go's dump writes one: each node with its type. A
+/// node's operands come before it, so the nodes are written in order.
+priv fn jexpr(e: looprail.spec.tmpl.Expr, m: Marks) -> str {
+    let done: Vec<str> = []
+    for n in e.nodes {
+        let x = Obj {}
+        match n {
+            .Lit(value) => {
+                x.put("$$type", js("tmpl.Lit"))
+                x.put("value", match value {
+                    .Str(t) => js(m.of(t)),
+                    .Bool(b) => jbool(b),
+                    .Int(i) => "$i",
+                    .Float(f) => "$f",
+                    .Number(t) => t.clone(),
+                    _ => "null",
+                })
+            }
+            .Ref(target) => {
+                x.put("$$type", js("tmpl.RefExpr"))
+                x.put("ref", js(m.of(target.text())))
+            }
+            .Not(at) => {
+                x.put("$$type", js("tmpl.Not"))
+                x.put("x", done[at].clone())
+            }
+            .Binary { op, l, r } => {
+                x.put("$$type", js("tmpl.Binary"))
+                x.put("l", done[l].clone())
+                x.put("op", js(op))
+                x.put("r", done[r].clone())
+            }
+        }
+        done.push(x.done())
+    }
+    done[e.root].clone()
+}
+
+/// What batch B4 fills in an entry of [outputs]: what it references.
+priv fn joutput_b4(out: Output, m: Marks, mut x: Obj) {
+    x.put("ref", js(m.of(out.reference.text())))
+    x.put("declaration", match out.declaration {
+        .Some(d) => jdecl(d, .None, true, m),
+        .None => "null",
+    })
 }
 
 /// The model of a loaded file, in the form and names of Go's dump, but for
@@ -881,6 +886,7 @@ priv fn file_json(f: File, m: Marks) -> str {
         x.put("description", js(m.of(out.description)))
         x.put("from", js(m.of(out.from)))
         x.put("name", js(m.of(out.name)))
+        joutput_b4(out, m, mut x)
         outputs.push(x.done())
     }
     o.put("outputs", jlist(outputs))
@@ -896,7 +902,7 @@ priv fn file_json(f: File, m: Marks) -> str {
     o.put("spec_version", js(m.of(f.spec_version)))
     let state: Vec<str> = []
     for s in f.state {
-        state.push(jdecl(s.decl, .Some(s.name.clone()), false, m))
+        state.push(jdecl(s.decl, .Some(s.name.clone()), true, m))
     }
     o.put("state", jlist(state))
     let static: Vec<str> = []
@@ -1273,9 +1279,10 @@ priv struct Tally {
 }
 
 /// Compares Blood's answer to each case of the dump in the folder out with
-/// Go's, writing the cases' files under root. A case whose Go errors break
-/// an unported rule must give Go's errors of ported rules first, in Go's
-/// order, so Blood cannot load it while Go reports an error Blood raises.
+/// Go's, writing the cases' files under root. A case whose Go errors, or
+/// Blood's, break an unported rule must give Go's errors of ported rules
+/// first, in Go's order, so Blood cannot load it while Go reports an error
+/// Blood raises.
 /// Blood may give more after them, as an unported check that fails in Go
 /// stops it before later checks: a stub of [limits] stops nothing before
 /// validate. When either side breaks a rule of decode_rules, which stops
@@ -1327,6 +1334,19 @@ priv fn compare_dump(out: str, root: str) -> Tally needs { std.sys.Fs } fails { 
         let .Ok(ours) = read else {
             t.unexpected.push("$id: Blood's answer is no JSON std.json reads")
             continue
+        }
+        if !gated && ours.get_view("errors") is .Some(errs) {
+            // An unported rule Blood breaks, as a check that reads a stub
+            // breaks it, gates the case as one Go breaks does.
+            let mine: Vec<str> = []
+            rules_of(errs.to_owned(), mut mine)
+            gated = for r in mine {
+                if unported.contains(r) {
+                    break true
+                }
+            } else {
+                false
+            }
         }
         if gated {
             t.partial += 1

@@ -12,7 +12,7 @@ The package is ported in batches, and each file of `blood/internal/spec/` belong
 | B2a, the TOML layer | the package `spec/tomldoc` |
 | B2b, decoding | `decode.blood`, `files.blood`, `keywalk.blood`, `plain.blood` |
 | B3, steps, the graph and `[config]` | `steps.blood`, `env.blood`, `attempts.blood`, `tmpdirs.blood`, `operator.blood`, `limits.blood`, `kindlimits.blood` |
-| B4, references and the state | `refs.blood`, `request.blood`, `state.blood` |
+| B4, references and the state | `refs.blood`, `request.blood`, `state.blood` and their tests |
 | B5, agents, decision models and MCP servers | `agents.blood`, `decisionmodels.blood`, `mcpservers.blood` |
 | B6, human and wait steps | `human.blood`, `wait.blood`, `waitapi.blood` |
 | B7, scripts | `script.blood` |
@@ -102,7 +102,7 @@ Batch B3's files differ from Go's as follows. Only the bounded read of a brief c
 - A duration is an `i64` of nanoseconds, as Go's `time.Duration` is. `parse_limit` and `parse_kind_limit` fail with a `LimitError` that holds Go's text.
 - `File.agent_limit_key` gives "" and `File.decision_limit_keys` skips a row for a pin out of range, where Go would index past the list. Go's `Step.DecisionLimitKeys` reads its step's pointer: Blood's takes the `File`, which finds the model by name.
 
-B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `brief-read` and `briefs` wait for B4's `refs`, which reads each step's brief, and `description-required` for B4's `state`. `steps.*.out` waits for B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. The paths of templates wait for B4. A batch that fills one deletes its line from B3's block.
+B3's blocks of `ground_tests.blood` keep what other batches raise or fill through B3's checks. `briefs` waits for B8, since Go's `Briefs` adds the briefs of the looprails a file runs. `steps.*.out` waits for B6's `human_outputs` and `WaitUntil.decode`, and B8's `load_runs`. A batch that fills one deletes its line from B3's block.
 
 ### Scripts
 
@@ -115,13 +115,24 @@ A builtin runtime's check, Go's `checkStarlark` and `checkJQ`, is the service `l
 - `runtimes-unused` gathers the runtimes the steps name once, where Go scans the steps for each runtime.
 - `File.scripts_read`, `File.use_scripts` and `File.continued_scripts` recurse once per looprail in a chain of looprails that run each other, as Go's do. Go bounds that chain by nothing but the files, so batch B8's `load_runs` must bound it or walk it with a stack.
 
-Each test that loads a file provides `GoCheck` of `script_tests.blood`, which answers with Go's answers to the texts the tests check, and fails on any other. `ground_tests.blood` provides `DumpCheck`, which answers each case's builtin scripts with the problems of Go's `script-source` errors for it. The test then compares every rule, field, message and order, but not the name a check is given, which `GoCheck` holds. `script-input` waits for B4's `Validator.refs`, which calls `Validator.script_refs`.
+Each test that loads a file provides `GoCheck` of `script_tests.blood`, which answers with Go's answers to the texts the tests check, and fails on any other. `ground_tests.blood` provides `DumpCheck`, which answers each case's builtin scripts with the problems of Go's `script-source` errors for it. The test then compares every rule, field, message and order, but not the name a check is given, which `GoCheck` holds.
+
+### References and the state
+
+- A for_each over the entries of a for_each step whose own for_each comes back to a step it passed knows nothing of its items. Go's `itemShape` recurses there until the goroutine's stack runs out, and looprail crashes.
+- Such a loop always passes a step whose for_each names a step it does not need, so Blood fails the file with `unreachable` there, the error Go would give if it did not crash. An author sees this, so the owner decides it.
+- `render_value` fails with the error of the first value of a table that fails, in the order the file writes them. Go's map order picks one at random. A date renders as its text.
+- `File.change_state`, `apply_update`, `initial_state` and `derive` take and give `spec/schema`'s `Value`, and fail with a `StateError` that holds Go's text. A list the caller holds is its own, so an append never writes into it.
+- A value `change_state` refuses to append is shown as `spec/schema` writes JSON, where Go's `show` quotes a string as `strconv.Quote` does.
+- `item_shape` keeps the shape of each link of a chain of for_each steps in `Validator.shapes`, so it walks a chain once. Go's `itemShape` walks it again from each step, which grows with the square of its length.
+
+B4's blocks of `ground_tests.blood` keep what waits for other batches. `no-such-output` reads the outputs of human, wait and looprail steps, which B6 and B8 give. `steps.*.refs` and `steps.*.env_refs` wait for B6's `wait_refs`, which adds a wait step's references. A batch that fills one deletes its line from B4's block.
 
 ## The differential test
 
 `ground_tests.blood` runs Go's specdump, as "The spec's ground truth" in [Porting a Go package to Blood](blood-porting.md) says, and loads every case with this package. Three lists hold what is not ported yet, each entry on a line of its own in its batch's block:
 
-- `unported_rules`: a case whose Go errors break one of them must give Go's errors of the other rules first, in Go's order. When either side breaks a rule of `decode_rules`, which stops loading before validate, it must give exactly those errors. Any other case must give Go's answer whole.
+- `unported_rules`: a case whose Go errors, or Blood's, break one of them must give Go's errors of the other rules first, in Go's order. When either side breaks a rule of `decode_rules`, which stops loading before validate, it must give exactly those errors. Any other case must give Go's answer whole.
 - `unported_model`: the paths of Go's model left out of the comparison. `file_json` must write nothing at them, so a path cannot hide a ported part.
 - `expected_differences`: each case that differs by the owner's decisions, with why. One that stops differing fails the test.
 
@@ -136,7 +147,6 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - The test that the package uses only the looprail packages Go's imports finds `looprail.` in a field read too, such as `s.looprail.clone()`: write `"${s.looprail}"`.
 - A tuple literal of a loop's binding passed as an argument, as in `f([("c.toml", c.2)])`, can be refused with `BorrowedWrite`: bind a typed `Vec` first.
 - `unsupported closure: a closure is second-class` at a call of a function means a local of the same name, such as `let load = …`, hides the function: rename the local.
-- A `priv` item is seen by every file of its package, its tests too. Two batches that each add a helper of the same name collide, so name a helper after its area, such as `script_msg`.
 - A package whose `package.blood` declares no `ffi` cannot `provide { std.os.Libc }`, so the spec's tests cannot start the real script worker. They answer `Check` with Go's answers.
 - `LenderKilled` at a `Map.insert` of `x.to_owned()`, where `x` is a view `get_view` gave, means the key moved while the view lived: take the value with `get_cloned`.
 - `unbound_name: std.buf` means `buf<T>`, the type of `std.json.Value`'s keys and items, is a prelude name: write `buf<str>`.
@@ -146,6 +156,9 @@ To compare more inputs, write them as `inputs/specdoc.jsonl` and an empty `input
 - A list of tuples of float literals is `untyped_literal` until its `let` names its type, as `Vec<(str, f64)>`.
 - `blood lint` advises `for x in mut v` over an index loop that changes `v` element by element.
 - Tests that need another batch's part, such as an agent's rules, run under `batch_ported` of `decode_tests.blood`, which the other test files of the package call too.
+- `std.Vec.take` needs `std.Default` of the element. A stack of structs pops with `stack.pop() ?? fallback` instead.
+- A trait method on a generic parameter, as `r.resolve(x)` for `R: looprail.spec.tmpl.Resolver`, is refused as `dot_call` outside the trait's namespace: write `looprail.spec.tmpl.Resolver.resolve(r, x)`.
+- `b4_check` in `refs_tests.blood` runs validate's checks with the outputs B6 will give a human step, and the looprails B8 will load. `b4_landed` switches on the whole loads of B4's tests as those batches land.
 
 ## The rules whose text is ours
 

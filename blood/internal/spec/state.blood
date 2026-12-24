@@ -1,7 +1,9 @@
 namespace looprail.spec
 
-// Batch B4 fills this file: Go's state.go, the run's [state] and each step's
-// state_update.
+// Go's state.go: the run's [state], each step's state_update, and the
+// changes a run makes to its state. A value of the state is spec/schema's
+// Value, as an input's is. A list of tables is a list in the vendored toml's
+// Value, so Go's plain, which turns one into a list, has nothing to do.
 
 /// The namespace of a reference to the run's state, as in {{ state.errors }}.
 pub const STATE_NAMESPACE: str = "state"
@@ -9,6 +11,12 @@ pub const STATE_NAMESPACE: str = "state"
 /// Starts a reference to an output of the step it is written on,
 /// {{ outputs.<output> }}. Only a value of state_update may hold one.
 pub const OUTPUTS_NAMESPACE: str = "outputs"
+
+/// The two ways a step changes the state: set replaces a value, and append
+/// adds entries to a list.
+pub const STATE_SET: str = "set"
+/// The change of the state that adds entries to a list.
+pub const STATE_APPEND: str = "append"
 
 /// A step's state_update table: which of its outputs go into the run's state
 /// once it ends.
@@ -21,6 +29,7 @@ pub struct StateUpdates {
 /// entry state of the file the step is written in, with the value of the
 /// step's output output. field names it in errors, as
 /// step.checks.state_update.append[0].failures.
+@derive(Eq)
 pub struct StateUpdate {
     pub op: str = ""
     pub state: str = ""
@@ -28,19 +37,461 @@ pub struct StateUpdate {
     pub field: str = ""
 }
 
-/// Checks [state]. Batch B4 fills it.
-fn Validator.state(mut v: Validator, mut f: File) {
+/// Why a change of the state fails, as Go's error text: which entry, and
+/// which rule.
+pub struct StateError {
+    pub text: str
 }
 
-/// The declaration of the state entry the parts of a reference name. Batch B4
-/// fills it.
+/// Checks the entries of [state]: each is declared as an output is, may set
+/// a default that checks out against it, and one with no empty value must. A
+/// name may not be an input's or a step's.
+fn Validator.state(mut v: Validator, mut f: File) {
+    let inputs: Vec<str> = []
+    for x in f.static {
+        inputs.push(x.name.clone())
+    }
+    for d in f.derived {
+        inputs.push(d.name.clone())
+    }
+    for s in mut f.state {
+        let field = "$STATE_NAMESPACE.${looprail.spec.tmpl.quote_name(s.name)}"
+        v.description(field, s.decl.description)
+        if inputs.contains(s.name) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(s.name.clone()), .Text("an input")]
+            v.add(field, RULE_STATE_NAME_TAKEN, args)
+        } else if v.step_named(s.name).is_some() {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(s.name.clone()), .Text("a step")]
+            v.add(field, RULE_STATE_NAME_TAKEN, args)
+        }
+        let errs = s.decl.check(field)
+        let clean = errs.is_empty()
+        v.errs.append_move(errs)
+        if clean && s.decl.default.is_none() && !s.has_empty() {
+            v.add0("$field.default", RULE_STATE_DEFAULT_REQUIRED)
+        }
+    }
+}
+
+/// Resolves state.<name> to the entry's declaration.
 fn Validator.state_ref(v: Validator, f: File, p: [str]) -> Option<Declaration> fails { looprail.spec.rules.Error } {
-    if p.is_empty() {
-        fail looprail.spec.rules.Error.Other("an empty reference")
+    if p.len() != 2 {
+        fail RULE_STATE_FORM.err([])
+    }
+    if f.state_decl(p[1]) is .Some(d) {
+        return .Some(d)
+    }
+    let args: Vec<looprail.spec.rules.Arg> = [.Text(p[1].clone())]
+    fail RULE_NO_SUCH_STATE.err(args)
+}
+
+/// The declaration of the state entry name, .None when the file declares
+/// none of that name, Go's StateDecl.
+pub fn File.state_decl(f: File, name: str) -> Option<Declaration> {
+    for s in f.state {
+        if s.name == name {
+            return .Some(s.decl.clone())
+        }
     }
     .None
 }
 
-/// Checks step i's state_update and works out its updates. Batch B4 fills it.
+/// The value the run's state starts from: the entry's default, or the empty
+/// value of its type, Go's Initial.
+pub fn StateValue.initial(s: StateValue) -> looprail.spec.schema.Value {
+    let schema = decl_schema(s.decl)
+    if s.decl.default is .Some(d) {
+        let checked = try schema.check(to_schema(d))
+        if checked is .Ok(v) {
+            return v
+        }
+    }
+    if schema.empty() is .Some(v) {
+        return v
+    }
+    .Str("")
+}
+
+/// The state a run of the file starts from, Go's InitialState, in the order
+/// the file declares it.
+pub fn File.initial_state(f: File) -> Map<str, looprail.spec.schema.Value> {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    for s in f.state {
+        out.insert(s.name.clone(), s.initial())
+    }
+    out
+}
+
+/// Checks a change of the state entry name against its declaration and
+/// returns the value it leaves, given the value cur the entry holds now, Go's
+/// ChangeState. Set takes the new value, and append a list of the entries to
+/// add. A change that fails says which entry and which rule, and leaves cur
+/// as it was.
+pub fn File.change_state(f: File, cur: looprail.spec.schema.Value, op: str, name: str, value: looprail.spec.schema.Value) -> looprail.spec.schema.Value fails { StateError } {
+    let .Some(d) = f.state_decl(name) else { fail StateError { text: f.undeclared_state(name) } }
+    let given = looprail.spec.schema.numbers(value)
+    let schema = decl_schema(d)
+    if op == STATE_SET {
+        let checked = try schema.check(given)
+        return match checked {
+            .Ok(v) => v,
+            .Err(e) => fail StateError { text: "state $name is ${describe_type(d)}: ${e.text()}" },
+        }
+    }
+    if op == STATE_APPEND {
+        if !is_array_type(schema) {
+            fail StateError { text: "state $name is ${describe_type(d)}, and only a list takes append" }
+        }
+        let .List(entries) = given else {
+            fail StateError { text: "state $name: append takes a list of the entries to add, not ${looprail.spec.schema.json_text(given)}" }
+        }
+        let joined: Vec<looprail.spec.schema.Value> = if cur is .List(was) { was.clone() } else { [] }
+        for e in entries {
+            joined.push(e.clone())
+        }
+        let checked = try schema.check(.List(joined))
+        return match checked {
+            .Ok(v) => v,
+            .Err(e) => fail StateError { text: "state $name is ${describe_type(d)}: ${e.text()}" },
+        }
+    }
+    fail StateError { text: "${looprail.spec.schema.quote(op)} is not a change of state; use $STATE_SET or $STATE_APPEND" }
+}
+
+/// The error of a read or a change of the state entry name, which f does not
+/// declare, Go's UndeclaredState.
+pub fn File.undeclared_state(f: File, name: str) -> str {
+    "state $name is not declared; ${f.describe_state()}"
+}
+
+/// The entries of [state], as an error names them.
+fn File.describe_state(f: File) -> str {
+    if f.state.is_empty() {
+        return "the looprail declares no state"
+    }
+    let names: Vec<str> = []
+    for s in f.state {
+        names.push(s.name.clone())
+    }
+    "the looprail declares ${std.text.join(names, ", ")}"
+}
+
+/// Names a declaration's type as an error about it does: an array, a
+/// string, one of a, b.
+fn describe_type(d: Declaration) -> str {
+    type_words(decl_schema(d))
+}
+
+/// Tells whether the type of a schema is exactly array.
+fn is_array_type(s: looprail.spec.schema.Schema) -> bool {
+    let types = s.types()
+    types.len() == 1 && types[0] == "array"
+}
+
+/// What File.change_state takes to apply the update with the output's value
+/// out: out itself to set; to append, the items of a list, or a list holding
+/// out alone for any other value. Go's Value.
+pub fn StateUpdate.value(u: StateUpdate, out: looprail.spec.schema.Value) -> looprail.spec.schema.Value {
+    if u.op != STATE_APPEND || out is .List(_) {
+        return out.clone()
+    }
+    .List([out.clone()])
+}
+
+/// Checks the update with the output's value out against the state's
+/// declaration, and returns the value it leaves, given the value cur the
+/// entry holds now, Go's ApplyUpdate. An error names the update, the state
+/// and the rule.
+pub fn File.apply_update(f: File, cur: looprail.spec.schema.Value, u: StateUpdate, out: looprail.spec.schema.Value) -> looprail.spec.schema.Value fails { StateError } {
+    let changed = try f.change_state(cur, u.op, u.state, u.value(out))
+    match changed {
+        .Ok(v) => v,
+        .Err(e) => fail StateError { text: "${u.field}: ${e.text}" },
+    }
+}
+
+/// Checks step i's state_update and lists its changes in its updates, in the
+/// order they apply: set first, by state name, then each entry of append in
+/// order, by state name within it. The outputs of a looprail step whose
+/// looprail has not loaded are checked once it has.
 fn Validator.state_update(mut v: Validator, mut f: File, i: u64) {
+    f.steps[i].updates = []
+    let s = f.steps[i].clone()
+    let .Some(u) = s.state_update else { return }
+    let field = "${s.field}.state_update"
+    if kind_denies(s.kind).contains("state_update") {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(article(s.kind)), .Text("state_update")]
+        v.add(field, RULE_KIND_HAS_NO, args)
+        return
+    }
+    if u.set.is_none() && u.append.is_none() {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("needs set, append or both")]
+        v.add(field, RULE_STATE_UPDATE_EMPTY, args)
+    }
+    let set = u.set.clone() ?? Map.new<str, str>()
+    if u.set.is_some() && set.len() == 0 {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("is empty; name a state and the output it takes")]
+        v.add("$field.set", RULE_STATE_UPDATE_EMPTY, args)
+    }
+    if set.len() > 0 && s.for_each != "" {
+        v.add0("$field.set", RULE_STATE_UPDATE_FOR_EACH)
+    }
+    for name in sorted_keys(set) {
+        let update = StateUpdate { op: STATE_SET, state: name.clone(), field: "$field.set.${looprail.spec.tmpl.quote_name(name)}" }
+        v.update(mut f, i, update, set.lookup(name) ?? "")
+    }
+    let append = u.append.clone() ?? []
+    if u.append.is_some() && append.is_empty() {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text("is empty; list at least one entry")]
+        v.add("$field.append", RULE_STATE_UPDATE_EMPTY, args)
+    }
+    for j in 0..append.len() {
+        let at = "$field.append[$j]"
+        let entry = append[j]
+        if entry.len() == 0 {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text("is empty; name a state and the output it takes")]
+            v.add(at, RULE_STATE_UPDATE_EMPTY, args)
+        }
+        for name in sorted_keys(entry) {
+            let update = StateUpdate { op: STATE_APPEND, state: name.clone(), field: "$at.${looprail.spec.tmpl.quote_name(name)}" }
+            v.update(mut f, i, update, entry.lookup(name) ?? "")
+        }
+    }
+}
+
+/// Checks one change of step i's state_update, whose value is value, and
+/// adds it to the step's updates when it names a state and an output.
+fn Validator.update(mut v: Validator, mut f: File, i: u64, u: StateUpdate, value: str) {
+    let st = f.state_decl(u.state)
+    if st.is_none() {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(u.state.clone()), .Text(f.describe_state())]
+        v.add(u.field, RULE_STATE_UPDATE_STATE, args)
+    }
+    let (out, ok) = v.update_output(f, i, u.field, value)
+    if !ok {
+        return
+    }
+    let .Some(state) = st else { return }
+    let done = StateUpdate { output: out.clone(), ..u.clone() }
+    f.steps[i].updates.push(done.clone())
+    if done.op == STATE_APPEND && !is_array_type(decl_schema(state)) {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(state_name(done.state)), .Text(describe_type(state))]
+        v.add(done.field, RULE_STATE_UPDATE_APPEND, args)
+        return
+    }
+    let declared: Option<Declaration> = match f.steps[i].out {
+        .Some(outs) => outs.lookup(out),
+        .None => .None,
+    }
+    let .Some(d) = declared else { return }
+    let fitted = try fits_state(done, d, state)
+    if fitted is .Err(e) {
+        v.errs.push(at_err(done.field, "", e))
+    }
+}
+
+/// Reads a value of state_update, one {{ outputs.<output> }} reference, and
+/// gives the output it names, and whether it named one.
+fn Validator.update_output(mut v: Validator, f: File, i: u64, field: str, value: str) -> (str, bool) {
+    let parsed = try looprail.spec.tmpl.parse(value)
+    let t = match parsed {
+        .Ok(t) => t,
+        .Err(e) => {
+            v.errs.push(at_err(field, "", e))
+            return ("", false)
+        }
+    }
+    let .Some(r) = t.single() else {
+        v.add0(field, RULE_STATE_UPDATE_VALUE)
+        return ("", false)
+    }
+    if r.parts[0] != OUTPUTS_NAMESPACE || r.parts.len() != 2 {
+        v.add0(field, RULE_STATE_UPDATE_VALUE)
+        return ("", false)
+    }
+    let out = r.parts[1].clone()
+    let s = f.steps[i]
+    if s.kind == KIND_LOOPRAIL && s.child.is_none() {
+        return (out, true)
+    }
+    let has = match s.out {
+        .Some(outs) => outs.contains(out),
+        .None => false,
+    }
+    if !has {
+        let args: Vec<looprail.spec.rules.Arg> = [.Text(s.name.clone()), .Text(out.clone()), .Text(describe_outputs(s))]
+        v.errs.push(at_err(field, "{{ ${r.text()} }}: ", RULE_NO_SUCH_OUTPUT.err(args)))
+        return ("", false)
+    }
+    (out, true)
+}
+
+/// The state entry name as a message names it.
+fn state_name(name: str) -> str {
+    "state ${looprail.spec.tmpl.quote_name(name)}"
+}
+
+/// Says why the output's declaration out cannot go into the state's
+/// declaration st by the update's op.
+fn fits_state(u: StateUpdate, out: Declaration, st: Declaration) fails { looprail.spec.rules.Error } {
+    let out_name = "$OUTPUTS_NAMESPACE.${looprail.spec.tmpl.quote_name(u.output)}"
+    let st_name = state_name(u.state)
+    let out_schema = decl_schema(out)
+    let st_schema = decl_schema(st)
+    if u.op == STATE_APPEND && out_schema.kind() != looprail.spec.schema.Kind.Array {
+        let k = out_schema.kind()
+        if item_fields(st_schema).is_some() && k != looprail.spec.schema.Kind.Unknown && k != looprail.spec.schema.Kind.Object {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(out_name), .Text(describe_type(out)), .Text(st_name)]
+            fail RULE_STATE_UPDATE_APPEND_ITEMS.err(args)
+        }
+        return
+    }
+    fits(out_name, st_name, out_schema, st_schema)?
+}
+
+/// One comparison fits has yet to make: the schemas of two values and their
+/// names, or a field the state's items have that the output's lack.
+priv struct FitJob {
+    out_name: str
+    st_name: str
+    out: Option<looprail.spec.schema.Schema>
+    st: Option<looprail.spec.schema.Schema>
+    /// The field the output's items lack, when out and st are .None.
+    missing: str
+}
+
+/// Reports whether two values are the same, as Go's reflect.DeepEqual holds
+/// two values decoding gives: of one kind and equal, an object's fields in
+/// any order. It walks with a stack of its own.
+fn enum_value_equal(a: looprail.spec.schema.Value, b: looprail.spec.schema.Value) -> bool {
+    let stack: Vec<(looprail.spec.schema.Value, looprail.spec.schema.Value)> = [(a.clone(), b.clone())]
+    while !stack.is_empty() {
+        let (x, y) = stack.pop() ?? (looprail.spec.schema.Value.Null, looprail.spec.schema.Value.Null)
+        let same = match x {
+            .Null => y is .Null,
+            .Bool(p) => y is .Bool(q) && p == q,
+            .Int(p) => y is .Int(q) && p == q,
+            .Float(p) => y is .Float(q) && p == q,
+            .Number(p) => y is .Number(q) && p == q,
+            .Str(p) => y is .Str(q) && p == q,
+            .List(xs) => {
+                let .List(ys) = y else { return false }
+                if xs.len() != ys.len() {
+                    return false
+                }
+                for j in 0..xs.len() {
+                    stack.push((xs[j].clone(), ys[j].clone()))
+                }
+                true
+            }
+            .Object(xs) => {
+                let .Object(ys) = y else { return false }
+                if xs.len() != ys.len() {
+                    return false
+                }
+                for k in xs.keys_view() {
+                    let .Some(yv) = ys.lookup(k) else { return false }
+                    let xv = xs.lookup(k) ?? .Null
+                    stack.push((xv, yv))
+                }
+                true
+            }
+        }
+        if !same {
+            return false
+        }
+    }
+    true
+}
+
+/// Says why a value declared by out cannot stand where st declares one:
+/// another type, an enum value st lacks, items of another type, or a field
+/// st's items declare that out's items lack or type otherwise. A side that
+/// declares no type, or no items, is not compared. It makes the comparisons
+/// in the order Go's recursion makes them, from a stack of its own.
+fn fits(out_name: str, st_name: str, out: looprail.spec.schema.Schema, st: looprail.spec.schema.Schema) fails { looprail.spec.rules.Error } {
+    let stack: Vec<FitJob> = [FitJob { out_name: out_name.clone(), st_name: st_name.clone(), out: .Some(out.clone()), st: .Some(st.clone()), missing: "" }]
+    while !stack.is_empty() {
+        let job = stack.pop() ?? FitJob { out_name: "", st_name: "", out: .None, st: .None, missing: "" }
+        let .Some(o) = job.out else {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(job.out_name.clone()), .Text(job.missing.clone()), .Text(job.st_name.clone())]
+            fail RULE_STATE_UPDATE_ITEM_FIELD.err(args)
+        }
+        let s = job.st ?? empty_schema()
+        let out_kind = o.kind()
+        let st_kind = s.kind()
+        let svals = s.values()
+        let ovals = o.values()
+        let o_types = o.types()
+        let s_types = s.types()
+        let whole_out = o_types.len() == 1 && o_types[0] == "number"
+        let whole_st = s_types.len() == 1 && s_types[0] == "integer"
+        if out_kind == looprail.spec.schema.Kind.Unknown {
+            continue
+        }
+        if (st_kind != looprail.spec.schema.Kind.Unknown && out_kind != st_kind) || (svals.is_some() && ovals.is_none()) || (whole_out && whole_st) {
+            let args: Vec<looprail.spec.rules.Arg> = [.Text(job.out_name.clone()), .Text(type_words(o)), .Text(job.st_name.clone()), .Text(type_words(s))]
+            fail RULE_STATE_UPDATE_TYPE.err(args)
+        }
+        if svals is .Some(sv) {
+            if ovals is .Some(ov) {
+                for val in ov {
+                    let known = for x in sv {
+                        if enum_value_equal(x, val) {
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if !known {
+                        let one: Vec<looprail.spec.schema.Value> = [val.clone()]
+                        let args: Vec<looprail.spec.rules.Arg> = [.Text(job.out_name.clone()), .Text(value_texts(one)[0].clone()), .Text(job.st_name.clone()), .Text(std.text.join(value_texts(sv), ", "))]
+                        fail RULE_STATE_UPDATE_ENUM.err(args)
+                    }
+                }
+                continue
+            }
+        }
+        if out_kind != looprail.spec.schema.Kind.Array {
+            continue
+        }
+        let later: Vec<FitJob> = []
+        if o.items() is .Some(oi) {
+            if s.items() is .Some(si) {
+                later.push(FitJob { out_name: "each item of ${job.out_name}", st_name: "each item of ${job.st_name}", out: .Some(oi), st: .Some(si), missing: "" })
+            }
+        }
+        if item_fields(o) is .Some(out_items) {
+            if item_fields(s) is .Some(st_items) {
+                for name in sorted_keys(st_items) {
+                    let st_field = st_items.lookup(name) ?? Declaration {}
+                    match out_items.lookup(name) {
+                        .Some(of) => {
+                            let q = looprail.spec.tmpl.quote_name(name)
+                            later.push(FitJob {
+                                out_name: "the field $q of the items of ${job.out_name}",
+                                st_name: "the field $q of the items of ${job.st_name}",
+                                out: .Some(decl_schema(of)),
+                                st: .Some(decl_schema(st_field)),
+                                missing: "",
+                            })
+                        }
+                        .None => {
+                            later.push(FitJob { out_name: job.out_name.clone(), st_name: job.st_name.clone(), out: .None, st: .None, missing: name.clone() })
+                        }
+                    }
+                }
+            }
+        }
+        later.reverse()
+        stack.append_move(later)
+    }
+}
+
+/// Tells whether the entry can start from the empty value of its type: its
+/// schema has exactly one type, and the empty value of that type passes it.
+fn StateValue.has_empty(s: StateValue) -> bool {
+    let schema = decl_schema(s.decl)
+    let .Some(v) = schema.empty() else { return false }
+    (try schema.check(v)).is_ok()
 }

@@ -4,9 +4,8 @@ namespace looprail.spec
 // script_test.go and scriptgate_test.go.
 //
 // Batch B3's Validator.step calls Validator.script, and B4's Validator.refs
-// will call Validator.script_refs: until B4 lands, script_load runs it after
-// validate. An assertion of a rule another batch raises runs once
-// batch_ported names that batch.
+// calls Validator.script_refs. An assertion of a rule another batch raises
+// runs once batch_ported names that batch.
 //
 // A builtin runtime's check is the service looprail.scriptworker.Check.
 // GoCheck answers it with what Go's checkStarlark and checkJQ give for the
@@ -62,9 +61,7 @@ priv layer GoCheck: looprail.scriptworker.Check {
 
 /// The file text loads to from source, as parse_in loads it, but for the
 /// File it keeps when validate fails: the errors of decoding, or else those
-/// of validate, or the file. Until batch B4's Validator.refs calls
-/// Validator.script_refs, it runs script_refs after validate, where refs
-/// will.
+/// of validate, or the file.
 priv fn script_load(text: str, source: Source) -> Result<File, Vec<FieldError>> needs { std.sys.Fs, looprail.scriptworker.Check } {
     let options = Options.standard()
     let data = std.bytes.of_str(text)
@@ -86,18 +83,6 @@ priv fn script_load(text: str, source: Source) -> Result<File, Vec<FieldError>> 
         return .Err(errs)
     }
     errs = validate(mut f, options)
-    if !batch_ported("B4") {
-        // Where B4's Validator.refs will call it, after the graph.
-        let v = Validator { options: options.clone() }
-        for i in 0..f.steps.len() {
-            let input = f.steps[i].script_input.clone()
-            if f.steps[i].runs_script() && input is .Some(value) {
-                let field = "${f.steps[i].field}.input"
-                v.script_refs(mut f, Scope { step: i }, field, value)
-            }
-        }
-        errs.append_move(std.mem.take(mut v.errs))
-    }
     if errs.is_empty() { .Ok(f) } else { .Err(errs) }
 }
 
@@ -168,7 +153,8 @@ priv struct ScriptCase {
 }
 
 /// Each load rule of LRP-0047 fails a file that breaks it, at its field.
-/// The references a script's input cannot resolve are batch B4's to find.
+/// Batch B4's Validator.refs finds the references a script's input cannot
+/// resolve.
 test "each load rule of LRP-0047 fails a file that breaks it" {
     provide { std.sys.Host, GoCheck } {
         let shell_a = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n"

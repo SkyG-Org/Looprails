@@ -8,7 +8,7 @@ namespace looprail.spec
 /// Whether the batch of the spec's port has landed, so a case that needs
 /// what it fills runs. A batch adds itself here.
 priv fn servers_landed(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3", "B5"].to_vec().contains(batch)
+    ["B1", "B2a", "B2b", "B3", "B4", "B5", "B7"].to_vec().contains(batch)
 }
 
 priv const MS_TOP: str = "[metadata]\nspec_version = \"1.2.6\"\nname = \"t\"\n"
@@ -115,7 +115,7 @@ test "a step that names a server takes its variables" {
 
 /// The hook of mcpservers.blood that the check of an mcp step's request
 /// calls, step_server, on its own: the rules of TestMCPServerRules'
-/// mcp-step-server cases, before batch B4's checks call it.
+/// mcp-step-server cases, as batch B4's check of the request calls it.
 test "an mcp step names a server of the file and sends it nothing of its own" {
     provide { std.sys.Host, GoCheck } {
         let text = "$MS_TOP$MS_STEP$MS_AUTH\n[[step.other]]\nkind = \"mcp\"\ndescription = \"O.\"\nserver = \"tracker\"\ntool = \"t\"\n"

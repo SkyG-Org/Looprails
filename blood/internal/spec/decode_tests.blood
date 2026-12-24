@@ -9,7 +9,7 @@ namespace looprail.spec
 /// Whether the batch of the spec's port has landed, so a test runs the
 /// assertions that need what it fills. A batch adds itself here.
 fn batch_ported(batch: str) -> bool {
-    ["B1", "B2a", "B2b", "B3", "B5", "B7"].to_vec().contains(batch)
+    ["B1", "B2a", "B2b", "B3", "B4", "B5", "B7"].to_vec().contains(batch)
 }
 
 /// changeTOML of Go's looprail_test.go, as it is written there.
@@ -461,9 +461,13 @@ test "config and metadata keys are those of their tables" {
 /// and a JSON file's type errors, unknown fields and nulls name their field.
 test "JSON matches TOML" {
     provide { std.sys.Host, GoCheck } {
-        let from_toml = parse(std.bytes.of_str(CHANGE_TOML), Source { dir: "." })?
+        let tmp = std.r#test.TempDir.with_prefix("spec-json")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.join("case")?
+        write_test_dir(dir, [])?
+        let from_toml = parse(std.bytes.of_str(CHANGE_TOML), Source { dir: dir.clone() })?
         let data = to_json(CHANGE_TOML, true)?
-        let from_json = parse(std.bytes.of_str(data), Source { dir: ".", json: true })?
+        let from_json = parse(std.bytes.of_str(data), Source { dir: dir.clone(), json: true })?
         assert looks_like_json(std.bytes.of_str(data)) && !looks_like_json(std.bytes.of_str(CHANGE_TOML))
         assert looks_like_json(std.bytes.of_str(" \u{A0}\u{3000}\n{")) && !looks_like_json(std.bytes.of_str(" ")) && !looks_like_json([0xC2u8, 0x20u8, 0x7Bu8])
         assert !from_toml.steps.is_empty()
@@ -491,8 +495,12 @@ test "JSON matches TOML" {
 /// object, as a TOML file's tree has it, and nothing else but an object.
 test "a JSON step as TOML decodes it" {
     provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-json")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.join("case")?
+        write_test_dir(dir, [])?
         let data = to_json(CHANGE_TOML, false)?
-        let f = parse(std.bytes.of_str(data), Source { dir: ".", json: true })?
+        let f = parse(std.bytes.of_str(data), Source { dir: dir.clone(), json: true })?
         assert f.step_index("code").is_some()
         for step in ["[]", r#"[{"kind":"shell","description":"Runs a.","run":["true"]},{"kind":"shell","description":"Runs a.","run":["true"]}]"#, r#""shell""#] {
             let got = error_text("{\"metadata\":{\"spec_version\":\"1.0.0\",\"name\":\"x\"},\"step\":{\"a\":$step}}", true)

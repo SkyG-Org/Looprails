@@ -1,0 +1,372 @@
+namespace looprail.spec
+
+// The tests of batch B4, references and the state, ported from Go's
+// refs_test.go; request_tests.blood and state_tests.blood hold those of
+// request_test.go and state_test.go. The helpers below are theirs too.
+//
+// A Go test that loads a whole file may need the outputs batch B6 gives a
+// human or wait step, or the looprails a looprail step runs (B8). Each such test runs its whole-file assertions
+// once b4_landed names every batch it needs, and asserts the same of batch
+// B4's checks now through b4_check, which runs validate's checks with those
+// outputs and looprails given as the batches will give them.
+
+/// Whether the batch of the spec's port has landed, so a test of batch B4
+/// runs the assertions that need what it fills. A batch adds itself here.
+fn b4_landed(batches: [str]) -> bool {
+    let landed: Vec<str> = ["B1", "B2a", "B2b", "B3", "B4", "B5", "B7"]
+    for b in batches {
+        if !landed.contains(b) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether errs holds an error at field of the rule whose message holds msg.
+fn b4_has(errs: [FieldError], field: str, rule: str, msg: str) -> bool {
+    for e in errs {
+        if e.field == field && e.rule == rule && e.msg.contains(msg) {
+            return true
+        }
+    }
+    false
+}
+
+/// Parses text as test.toml in dir, as parse_with does, but with the outputs
+/// of extra, by step, added to those each step has once the graph's checks
+/// give them, as B6's human_outputs will give a human step its own. It
+/// returns the file and the errors.
+fn b4_check(text: str, json: bool, extra: Map<str, Map<str, Declaration>>, dir: str) -> (File, Vec<FieldError>) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    b4_check_with(text, json, extra, Map.new<str, File>(), dir)
+}
+
+/// b4_check with the looprails the looprail steps run, by step, loaded as
+/// batch B8's load_runs loads them: each such step's outputs are the
+/// [outputs] of its looprail, as Go's childRefs checks them again. The checks
+/// run in validate's order.
+fn b4_check_with(text: str, json: bool, extra: Map<str, Map<str, Declaration>>, children: Map<str, File>, dir: str) -> (File, Vec<FieldError>) needs { std.sys.Fs, looprail.scriptworker.Check } {
+    let options = Options.standard()
+    let decoded = try decode(std.bytes.of_str(text), json, options)
+    let d = match decoded {
+        .Ok(d) => d,
+        .Err(e) => return (File {}, e.items.clone()),
+    }
+    let f = File { path: "test.toml", dir: dir.clone() }
+    let (errs, ok) = f.read_metadata(d.metadata, d.doc.value, options)
+    if !ok {
+        return (f, errs)
+    }
+    for e in move undecoded(d.unknown, d.scripts) {
+        errs.push(e)
+    }
+    f.build(d.doc.value, mut errs)
+    if !errs.is_empty() {
+        return (f, errs)
+    }
+    let v = Validator { options }
+    v.since(f)
+    v.inputs(mut f)
+    v.names(mut f)
+    v.state(mut f)
+    v.named_agents(mut f)
+    v.decision_models(mut f)
+    v.operator(mut f)
+    v.tmpdirs(mut f)
+    v.mcp_servers(mut f)
+    v.runtimes(mut f)
+    for i in 0..f.steps.len() {
+        v.step(mut f, i)
+    }
+    v.unused(mut f)
+    v.unused_servers(mut f)
+    v.unused_runtimes(mut f)
+    if !v.graph(mut f) {
+        return (f, std.mem.take(mut v.errs))
+    }
+    v.sessions(mut f)
+    for i in 0..f.steps.len() {
+        v.on_fail(mut f, i)
+        let out = step_outputs(f, i)
+        if extra.get_view(f.steps[i].name) is .Some(more) {
+            for k in more.keys_view() {
+                out.insert(k.clone(), more.lookup(k) ?? Declaration {})
+            }
+        }
+        f.steps[i].out = .Some(out)
+        if children.get_view(f.steps[i].name) is .Some(child) {
+            let c = child.to_owned()
+            f.steps[i].out = .Some(c.output_decls())
+            f.steps[i].child = .Some(Box.new(c))
+        }
+    }
+    v.option_outputs(mut f)
+    for i in 0..f.steps.len() {
+        v.refs(mut f, i)
+        v.state_update(mut f, i)
+    }
+    v.file_outputs(mut f)
+    (f, std.mem.take(mut v.errs))
+}
+
+/// A folder in tmp holding the briefs Go's writeDir writes, as the tests of
+/// a whole load read them.
+fn b4_dir(tmp: std.r#test.TempDir) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = tmp.join("case")?
+    write_test_dir(dir, [])?
+    dir
+}
+
+/// No outputs beyond those the steps declare.
+fn b4_none() -> Map<str, Map<str, Declaration>> {
+    Map.new<str, Map<str, Declaration>>()
+}
+
+/// The step's references as text, sorted, each once, Go's refStrings.
+fn b4_ref_strings(s: Step) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.refs() {
+        let t = r.text()
+        if !out.contains(t) {
+            out.push(t)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// refsLooprail of Go's refs_test.go, as it is written there.
+priv const REFS_LOOPRAIL: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "refs"
+[inputs.static]
+tag = { description = "The tag.", schema = { type = "string" } }
+deep = { description = "Whether to go deep.", schema = { type = "boolean" }, default = false }
+dir = { description = "Where to work.", schema = { type = "string" }, default = "." }
+
+[[step.list]]
+kind = "shell"
+description = "Lists."
+cwd = "{{ inputs.dir }}/src"
+run = ["echo {{ inputs.tag }}"]
+[step.list.outputs]
+items = { description = "The items.", schema = { type = "array" } }
+token = { description = "A token.", schema = { type = "string" } }
+
+[[step.call]]
+kind = "api"
+description = "Calls."
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+when = "{{ inputs.deep && steps.list.status == 'passed' }}"
+method = "POST"
+url = "https://example.com/{{ inputs.tag }}"
+headers = { Authorization = "Bearer {{ env.API_TOKEN }}" }
+body = { token = "{{ steps.list.outputs.token }}", n = ["{{ each.name }}"] }
+
+[[step.tool]]
+kind = "mcp"
+description = "Calls a tool."
+needs = ["list"]
+command = ["server", "--tag={{ inputs.tag }}", "{{ env.SERVER_KEY }}"]
+tool = "look"
+arguments = { what = "{{ steps.list.outputs.token }}", deep = { on = "{{ inputs.deep }}" } }
+
+[[step.gate]]
+kind = "shell-gate"
+description = "Gates."
+needs = ["list"]
+run = ["test {{ steps.list.outputs.token }}"]
+accept_exit = [0]
+
+[[step.review]]
+kind = "agent-gate"
+description = "Reviews."
+needs = ["gate"]
+agent = { name = "claude" }
+brief = "review.md"
+accept = "pass"
+
+[[step.judge]]
+kind = "decision-model"
+description = "Judges."
+needs = ["review"]
+decision-model = { name = "triage" }
+state = "{{ steps.review.outputs.verdict }} for {{ inputs.tag }}"
+[step.judge.questions.ok]
+type = "yes-no"
+
+[[decision-models.triage.llm]]
+provider = "typesafe"
+model = "jev-latest"
+
+[[step.ask]]
+kind = "human"
+description = "Asks."
+needs = ["judge"]
+ask = "Ship {{ inputs.tag }}? {{ steps.judge.outputs.ok }}"
+
+[[step.each]]
+kind = "looprail"
+description = "Runs each."
+looprail = "child.toml"
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+[[step.each.override]]
+match = { name = "x" }
+agent = { name = "other" }
+
+[agents.claude]
+lifetime = "step"
+
+[[agents.claude.llm]]
+provider = "claude"
+
+[agents.other]
+lifetime = "step"
+
+[[agents.other.llm]]
+command = ["other-acp"]
+"#
+
+/// refsChild of Go's refs_test.go.
+priv const REFS_CHILD: str = r#"[metadata]
+spec_version = "1.0.0"
+name = "child"
+[inputs.static]
+name = { description = "The name.", schema = { type = "string" } }
+[[step.a]]
+kind = "agent"
+description = "Works."
+agent = { name = "claude" }
+brief = "child.md"
+
+[agents.claude]
+lifetime = "step"
+
+[[agents.claude.llm]]
+provider = "claude"
+"#
+
+/// The references Go's TestStepRefs wants of each step of REFS_LOOPRAIL.
+priv fn refs_wanted() -> Vec<(str, Vec<str>)> {
+    [
+        ("list", ["inputs.dir", "inputs.tag"]),
+        ("call", ["each.name", "env.API_TOKEN", "inputs.deep", "inputs.tag", "steps.list.outputs.items", "steps.list.outputs.token", "steps.list.status"]),
+        ("tool", ["env.SERVER_KEY", "inputs.deep", "inputs.tag", "steps.list.outputs.token"]),
+        ("gate", ["steps.list.outputs.token"]),
+        ("review", ["inputs.dir", "steps.gate.accepted"]),
+        ("judge", ["inputs.tag", "steps.review.outputs.verdict"]),
+        ("ask", ["inputs.tag", "steps.judge.outputs.ok"]),
+        ("each", ["steps.list.outputs.items"]),
+    ]
+}
+
+/// Go's TestStepRefs: each step lists the references of its templates, its
+/// when expression and its for_each, the request's and the brief's too.
+/// The child's step is held to its references as its own load gives them,
+/// which Go reads after LoadRuns; batch B8's test of load_runs holds that it
+/// keeps them.
+test "each step lists the references it holds" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-refs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = b4_dir(tmp)?
+        std.sys.write_text(std.path.join(dir, "refs.toml"), REFS_LOOPRAIL)?
+        std.sys.write_text(std.path.join(dir, "child.toml"), REFS_CHILD)?
+        std.sys.write_text(std.path.join(dir, "review.md"), "Review {{ steps.gate.accepted }} at {{ inputs.dir }}.\n")?
+        std.sys.write_text(std.path.join(dir, "child.md"), "Work on {{ inputs.name }}.\n")?
+        let files = Files.new()
+        let whole = files.load(std.path.join(dir, "refs.toml"))?
+        let missing: Vec<str> = []
+        for w in refs_wanted() {
+            let .Some(i) = whole.step_index(w.0) else { missing.push("no step ${w.0}"); continue }
+            let got = b4_ref_strings(whole.steps[i])
+            if got != w.1 {
+                missing.push("${w.0} refs [${std.text.join(got, ", ")}], want [${std.text.join(w.1, ", ")}]")
+            }
+        }
+        std.test.assert_msg(missing.is_empty(), std.text.join(missing, "\n"))
+        let child = files.load(std.path.join(dir, "child.toml"))?
+        std.test.assert_eq("child", std.text.join(b4_ref_strings(child.steps[0]), " "), "inputs.name")
+    }
+}
+
+/// The references a when expression holds, left to right, and its type
+/// checks, which walk the expression with a stack of their own: an
+/// expression nested thousands deep checks, where a recursion would
+/// overflow Blood's stack.
+test "a deep when expression is checked with a stack of its own" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = b4_dir(tmp)?
+        let shell = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[inputs.static]\nn = { description = \"N.\", schema = { type = \"integer\" } }\nb = { description = \"B.\", schema = { type = \"boolean\" } }\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\nwhen = "
+        let deep = ""
+        for _ in 0..3000 {
+            deep.push("!")
+        }
+        let f = parse_at("$shell\"{{ ${deep}inputs.b }}\"\n", dir, false)?
+        std.test.assert_eq("refs", std.text.join(b4_ref_strings(f.steps[0]), " "), "inputs.b")
+        assert f.steps[0].when_expr.is_some()
+        let bad = errors_text(parse_at("$shell\"{{ ${deep}inputs.n }}\"\n", dir, false))
+        std.test.assert_eq("errors", bad, "step.a.when: ! needs true or false, not a number")
+        let order = errors_text(parse_at("$shell\"{{ (inputs.n && inputs.nope) || inputs.b == 1 }}\"\n", dir, false))
+        std.test.assert_eq("order", order, "step.a.when: && needs true or false, not a number\nstep.a.when: {{ inputs.nope }}: no input is named \"nope\"\nstep.a.when: == compares a boolean with a number")
+        let h = parse_at("$shell\"{{ inputs.b == true || !(inputs.n != 2) }}\"\n", dir, false)?
+        let .Some(e) = h.steps[0].when_expr else { std.test.fail_msg("no when"); return }
+        let texts: Vec<str> = []
+        for r in expr_refs(e) {
+            texts.push(r.text())
+        }
+        std.test.assert_eq("left to right", std.text.join(texts, " "), "inputs.b inputs.n")
+    }
+}
+
+/// A chain of for_each steps, each over the entries of the one before, knows
+/// the fields of the items of the first and the outputs of each, and one
+/// that comes back to a step it passed knows nothing, where Go's recursion
+/// never ends.
+test "a chain of for_each steps knows its items' fields" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = b4_dir(tmp)?
+        let head = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n[step.a.outputs]\nitems = { description = \"I.\", schema = { type = \"array\", items = { type = \"object\", properties = { file = { type = \"string\" } } } } }\n[[step.b]]\nkind = \"shell\"\ndescription = \"B.\"\nneeds = [\"a\"]\nfor_each = \"{{ steps.a.outputs.items }}\"\nrun = [\"echo {{ each.file }}\"]\n[step.b.outputs]\nnote = { description = \"N.\", schema = { type = \"string\" } }\n[[step.c]]\nkind = \"shell\"\ndescription = \"C.\"\nneeds = [\"b\"]\nfor_each = \"{{ steps.b.outputs }}\"\n"
+        std.test.assert_eq("known fields", errors_text(parse_at("${head}run = [\"echo {{ each.file }} {{ each.note }}\"]\n", dir, false)), "")
+        std.test.assert_eq("unknown field", errors_text(parse_at("${head}run = [\"echo {{ each.line }}\"]\n", dir, false)), "step.c.run[0]: {{ each.line }}: the items have no field \"line\" (they have file, note)")
+        std.test.assert_eq("past a field", errors_text(parse_at("${head}run = [\"echo {{ each.note.x }}\"]\n", dir, false)), "step.c.run[0]: {{ each.note.x }}: each.note is a string, which has no fields")
+        let cycle = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nfor_each = \"{{ steps.a.outputs }}\"\nrun = [\"true\"]\n[[step.b]]\nkind = \"shell\"\ndescription = \"B.\"\nneeds = [\"a\"]\nfor_each = \"{{ steps.a.outputs }}\"\nrun = [\"echo {{ each.anything }}\"]\n"
+        std.test.assert_eq("cycle", errors_text(parse_at(cycle, dir, false)), "step.a.for_each: {{ steps.a.outputs }}: step \"a\" is not reachable through needs, so it may not have run")
+    }
+}
+
+/// A chain of 5,000 for_each steps, each over the entries of the one before,
+/// loads, and item_shape walks it once: the first walk, from the last step,
+/// keeps the shape of every link, and each later walk stops at the link it
+/// starts from, where Go's itemShape walks the chain again from each step.
+test "a long chain of for_each steps is walked once" {
+    provide { std.sys.Host, GoCheck } {
+        let tmp = std.r#test.TempDir.with_prefix("spec-b4")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = b4_dir(tmp)?
+        let n = 5000u64
+        let text = "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n[[step.s0]]\nkind = \"shell\"\ndescription = \"S.\"\nrun = [\"true\"]\n[step.s0.outputs]\nitems = { description = \"I.\", schema = { type = \"array\", items = { type = \"object\", properties = { file = { type = \"string\" } } } } }\n"
+        for k in 1..n {
+            let from = if k == 1 { "steps.s0.outputs.items" } else { "steps.s${k - 1}.outputs" }
+            let run = if k == 1 { "{{ each.file }}" } else { "{{ each.file }} {{ each.note }}" }
+            text.push("[[step.s$k]]\nkind = \"shell\"\ndescription = \"S.\"\nneeds = [\"s${k - 1}\"]\nfor_each = \"{{ $from }}\"\nrun = [\"echo $run\"]\n[step.s$k.outputs]\nnote = { description = \"N.\", schema = { type = \"string\" } }\n")
+        }
+        let loaded = parse_at(text, dir, false)
+        let .Ok(f) = loaded else { std.test.fail_msg(errors_text(loaded)); return }
+        let v = Validator { options: Options.standard() }
+        v.names(mut f)
+        let k = n
+        while k > 2 {
+            k -= 1
+            let .Some(r) = f.steps[k].for_each_ref else { std.test.fail_msg("s$k has no for_each"); return }
+            let (fields, closed) = v.item_shape(f, r)
+            std.test.assert_msg(closed && fields.len() == 2 && fields.contains("file") && fields.contains("note"), "s$k's items")
+            std.test.assert_eq("links kept", "${v.shapes.len()}", "${n - 2}")
+        }
+    }
+}

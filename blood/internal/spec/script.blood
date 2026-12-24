@@ -229,8 +229,9 @@ fn Validator.unused_runtimes(mut v: Validator, mut f: File) {
 /// are walked in order of their names, as Go's sortedKeys gives them. The
 /// walk keeps its own stack, as an input may nest deep, and moves each value
 /// out of the one that holds it, so it takes time in line with the input.
-fn Validator.script_refs(mut v: Validator, mut f: File, sc: Scope, field: str, value: toml.Value) {
-    let todo: Vec<(str, toml.Value)> = [(field.clone(), value.clone())]
+/// It takes the input by move: a copy of a deep one would recurse.
+fn Validator.script_refs(mut v: Validator, mut f: File, sc: Scope, field: str, move value: toml.Value) {
+    let todo: Vec<(str, toml.Value)> = [(field.clone(), move value)]
     while !todo.is_empty() {
         let (at_field, item) = todo.pop() ?? ("", toml.Value.Bool { v: false })
         match move item {
