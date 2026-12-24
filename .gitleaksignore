@@ -14,8 +14,15 @@ looprail/internal/front/web/operator_test.go:generic-api-key:198
 # A fake JWT in the fixture of the tests that check the operator's reads hide every secret.
 81165067f2b30eb74cf8410d599ce826c9f97dfc:looprail/internal/redact/redacttest/redacttest.go:jwt:21
 looprail/internal/redact/redacttest/redacttest.go:jwt:21
+8482fac93e104b4dfafe45106af5b4a6a32bab41:blood/internal/redact/redacttest/redacttest.blood:jwt:19
+blood/internal/redact/redacttest/redacttest.blood:jwt:19
 # A fake token and key in a test that checks a failed sign-in hides what the server said.
 a38d834c2007b3cb62564068024a486942701546:looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:394
 a38d834c2007b3cb62564068024a486942701546:looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:402
 looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:394
 looprail/internal/mcpauth/mcpauth_test.go:generic-api-key:402
+# Made-up values in the Blood port of the MCP sign-in tests, the ones Go's tests hold.
+b3c08b71a9fe161cac557d5c3b246ba1ce35c46d:blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:560
+blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:560
+b3c08b71a9fe161cac557d5c3b246ba1ce35c46d:blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:576
+blood/internal/mcpauth/mcpauth_tests.blood:generic-api-key:576
