@@ -2,9 +2,9 @@
 lrp: 49
 title: Needs between for_each items
 author: Ariel Sosnovsky
-status: draft
+status: implemented
 type: feature
-since:
+since: 1.3.1
 supersedes:
 migration:
 ---

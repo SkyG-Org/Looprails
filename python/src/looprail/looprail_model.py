@@ -703,6 +703,18 @@ class Step(_Model):
     what the step waits for.
     """
 
+    each_key: StrictStr | None = None
+    """One reference, `{{ each }}` or `{{ each.<field> }}`, with nothing around it: the key that
+    names each item, a string or an integer. Set with `each_needs`, and only with `for_each`. No two
+    items may have the same key. See [for_each](#for_each).
+    """
+
+    each_needs: StrictStr | None = None
+    """One reference, `{{ each.<field> }}`, with nothing around it: the keys of the items each
+    item needs, a list of the key's type. Set with `each_key`, and only with `for_each`. An item
+    starts once the items it needs have passed or been skipped. See [for_each](#for_each).
+    """
+
     env: dict[str, StrictStr] | None = None
     """Environment variables for the harness or MCP server. See [Environment](#environment)."""
 
@@ -720,8 +732,8 @@ class Step(_Model):
 
     for_each: StrictStr | None = None
     """One reference to a list: an `array` output, or another for_each step's
-    `steps.<name>.outputs`. The step runs once per item, the items at the same time, and `{{ each
-    }}` is the item. See [for_each](#for_each).
+    `steps.<name>.outputs`. The step runs once per item, the items at the same time unless
+    `each_key` and `each_needs` order them, and `{{ each }}` is the item. See [for_each](#for_each).
     """
 
     headers: dict[str, StrictStr] | None = None

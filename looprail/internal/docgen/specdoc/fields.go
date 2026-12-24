@@ -370,7 +370,13 @@ var fields = map[string]field{
 		Schema: map[string]any{"minimum": 0},
 	},
 	"step.for_each": {
-		Desc: "One reference to a list: an `array` output, or another for_each step's `steps.<name>.outputs`. The step runs once per item, the items at the same time, and `{{ each }}` is the item. See [for_each](#for_each).",
+		Desc: "One reference to a list: an `array` output, or another for_each step's `steps.<name>.outputs`. The step runs once per item, the items at the same time unless `each_key` and `each_needs` order them, and `{{ each }}` is the item. See [for_each](#for_each).",
+	},
+	"step.each_key": {
+		Desc: "One reference, `{{ each }}` or `{{ each.<field> }}`, with nothing around it: the key that names each item, a string or an integer. Set with `each_needs`, and only with `for_each`. No two items may have the same key. See [for_each](#for_each).",
+	},
+	"step.each_needs": {
+		Desc: "One reference, `{{ each.<field> }}`, with nothing around it: the keys of the items each item needs, a list of the key's type. Set with `each_key`, and only with `for_each`. An item starts once the items it needs have passed or been skipped. See [for_each](#for_each).",
 	},
 	"step.run": {
 		Desc:   "Shell commands, each run through `sh -c` in order, with stdin closed. The step stops at the first that fails. Each is a template under the [shell quoting rules](#shell-quoting).",

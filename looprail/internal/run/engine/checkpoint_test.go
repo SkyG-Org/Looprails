@@ -272,3 +272,79 @@ func TestARetryOfALooprailStepRunsEveryItemAfresh(t *testing.T) {
 		t.Errorf("w saved as %+v", s)
 	}
 }
+
+func TestAContinuedRunRunsOnlyTheOrderedItemsThatDidNotPass(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(o *orderedRun) func()
+		want  map[int64]int
+	}{{
+		name: "stopped while 103 runs",
+		want: map[int64]int{103: 1, 104: 1, 105: 1},
+		setup: func(o *orderedRun) func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			o.ctx, o.limits = ctx, map[string]int{"shell": 1}
+			o.hold(103)
+			return func() {
+				for range 3 {
+					o.next()
+				}
+				cancel()
+			}
+		},
+	}, {
+		name: "stopped after 101 failed",
+		want: map[int64]int{101: 1, 103: 1, 104: 1, 105: 1},
+		setup: func(o *orderedRun) func() {
+			o.item = failFirst
+			return nil
+		},
+	}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := orderedFile(t, spec.KindShell, "", "", false)
+			first := newOrderedRun(t, f)
+			if code := first.run(c.setup(first)); code != 1 {
+				t.Fatalf("the first run: exit %d, want it stopped", code)
+			}
+			again := newOrderedRun(t, f)
+			again.resume = &first.saved.last
+			if code := again.run(nil); code != 0 {
+				t.Fatalf("the continued run: exit %d: %+v", code, again.step("work"))
+			}
+			if !reflect.DeepEqual(again.calls, c.want) {
+				t.Errorf("the continued run ran %v, want %v", again.calls, c.want)
+			}
+		})
+	}
+}
+
+func TestARetryOfOrderedItemsAppliesTheKeptItemsAgain(t *testing.T) {
+	const update = "state_update = { append = [{ errors = \"{{ outputs.found }}\" }] }\n"
+	for _, c := range []struct {
+		kind string
+		want []any
+	}{
+		// A failed looprail step applies its updates, 102's among them, and
+		// the retry applies them again for every item.
+		{spec.KindLooprail, files("102", "101", "102", "103", "104", "105")},
+		// A failed shell step applies none.
+		{spec.KindShell, files("101", "102", "103", "104", "105")},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			o := newOrderedRun(t, orderedFile(t, c.kind, update, "", false))
+			o.answers = []string{ActionRetry}
+			o.item = func(ctx context.Context, id int64, call int) *Result {
+				if r := failFirst(ctx, id, call); r != nil {
+					return r
+				}
+				return &Result{Outputs: map[string]any{"found": files(fmt.Sprint(id))}}
+			}
+			if code := o.run(nil); code != 0 {
+				t.Fatalf("exit %d: %+v", code, o.step("work"))
+			}
+			if got := o.seen.last()["errors"]; !reflect.DeepEqual(got, c.want) {
+				t.Errorf("errors %v, want %v", got, c.want)
+			}
+		})
+	}
+}

@@ -380,16 +380,21 @@ type Question struct {
 }
 
 type Step struct {
-	Kind        string            `toml:"kind"`
-	Description string            `toml:"description"`
-	Needs       []string          `toml:"needs"`
-	When        string            `toml:"when"`
-	Cwd         string            `toml:"cwd"`
-	Failover    string            `toml:"failover"`
-	OnFail      string            `toml:"on_fail"`
-	MaxLoops    *Int              `toml:"max_loops"`
-	MaxRetries  *Int              `toml:"max_retries"`
-	ForEach     string            `toml:"for_each"`
+	Kind        string   `toml:"kind"`
+	Description string   `toml:"description"`
+	Needs       []string `toml:"needs"`
+	When        string   `toml:"when"`
+	Cwd         string   `toml:"cwd"`
+	Failover    string   `toml:"failover"`
+	OnFail      string   `toml:"on_fail"`
+	MaxLoops    *Int     `toml:"max_loops"`
+	MaxRetries  *Int     `toml:"max_retries"`
+	ForEach     string   `toml:"for_each"`
+	// EachKey and EachNeeds are each_key and each_needs (LRP-0049): the
+	// reference that names a for_each item, and the one to the keys of
+	// the items it needs.
+	EachKey     string            `toml:"each_key"`
+	EachNeeds   string            `toml:"each_needs"`
 	Run         []string          `toml:"run"`
 	AcceptExit  []Int             `toml:"accept_exit"`
 	Timeout     string            `toml:"timeout"`
@@ -477,10 +482,14 @@ type Step struct {
 	Commands   []tmpl.Template `toml:"-"`
 	WhenExpr   tmpl.Expr       `toml:"-"`
 	ForEachRef *tmpl.Ref       `toml:"-"`
-	CwdT       tmpl.Template   `toml:"-"`
-	AskT       tmpl.Template   `toml:"-"`
-	StateT     tmpl.Template   `toml:"-"`
-	BriefT     tmpl.Template   `toml:"-"`
+	// EachKeyRef and EachNeedsRef are each_key and each_needs parsed, nil
+	// for a step that sets neither.
+	EachKeyRef   *tmpl.Ref     `toml:"-"`
+	EachNeedsRef *tmpl.Ref     `toml:"-"`
+	CwdT         tmpl.Template `toml:"-"`
+	AskT         tmpl.Template `toml:"-"`
+	StateT       tmpl.Template `toml:"-"`
+	BriefT       tmpl.Template `toml:"-"`
 	// BriefText is the brief's text as written, its references
 	// unresolved: the brief file's, or brief_text's. BriefT is that text
 	// parsed, whichever key it came from.

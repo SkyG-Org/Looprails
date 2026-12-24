@@ -18,7 +18,7 @@ func (l *lastSaved) Save(cp Checkpoint) error {
 func TestAWaitStepIsSavedInFlightAsItBegins(t *testing.T) {
 	saved := &lastSaved{}
 	c := newCheckpoints(nil, saved, func(err error) { t.Fatal(err) })
-	c.begin(StepState{Name: "w", Kind: spec.KindWait, Loops: 1})
+	c.begin(StepState{Name: "w", Kind: spec.KindWait, Loops: 1}, false)
 	if saved.cp == nil || saved.cp.Steps["w"] == nil || !saved.cp.Steps["w"].Active || saved.cp.Steps["w"].Loops != 1 {
 		t.Fatalf("saved %+v", saved.cp)
 	}

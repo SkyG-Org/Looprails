@@ -287,7 +287,7 @@ func (r *run) launch(n *node, sc *scope, retry *Retry) {
 	n.st.Started, n.st.Finished, n.st.Output, n.st.Session = nil, nil, "", ""
 	resume := retry == nil && r.ck.resumes(n.step.Name, n.st.Loops)
 	if n.fixOf == nil {
-		r.ck.begin(n.st)
+		r.ck.begin(n.st, n.step.OrdersItems())
 	}
 	n.st.Items, n.st.Each = nil, nil
 	if n.step.ForEachRef != nil {
@@ -524,11 +524,15 @@ func (r *run) acquire(ctx context.Context, s *spec.Step, key string) (func(), er
 
 // each runs a for_each step: every item whose when holds runs as its own
 // unit, taking its own slot. Slots are taken in item order, so a capped key
-// runs the items in order.
+// runs the items in order. A step that sets each_key and each_needs runs
+// its items in the order eachOrdered gives instead.
 func (r *run) each(ctx context.Context, n *node, sc *scope, loop int, dir string, retry *Retry, resume bool, wait time.Duration, started func()) outcome {
 	list, err := forEachList(n.step, sc)
 	if err != nil {
 		return outcome{res: Result{Err: err}}
+	}
+	if n.step.OrdersItems() {
+		return r.eachOrdered(ctx, n, sc, list, loop, dir, retry, resume, wait, started)
 	}
 	ictx, icancel := context.WithCancel(ctx)
 	defer icancel()
@@ -564,7 +568,7 @@ func (r *run) each(ctx context.Context, n *node, sc *scope, loop int, dir string
 		}
 		if done, ok := r.ck.item(n.step.Name, loop, i); ok {
 			started()
-			results[i] = &Result{Outputs: done.Outputs, Accepted: spec.IsGate(n.step.Kind)}
+			results[i] = kept(n, done)
 			r.msgs <- msg{kind: msgItem, n: n, item: done}
 			continue
 		}
@@ -582,34 +586,61 @@ func (r *run) each(ctx context.Context, n *node, sc *scope, loop int, dir string
 			break
 		}
 		t.Session = l
-		ilog, iout := r.unitLogs(n.step, loop, &i, idir)
-		istart := r.startStateOf(idir)
+		u := r.itemUnit(n, loop, i, idir)
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			res := r.do(ictx, n, t, started, release)
 			t.Log.Close()
-			if err := r.pool.CloseItem(ItemPath(r.e.Within, n.step.Name, &i)); err != nil {
-				fmt.Fprintf(r.output, "looprail: step %s item %d: closing its sessions: %v\n", n.step.Name, i, err)
-			}
 			results[i] = &res
-			st := ItemState{Index: i, Status: Passed, Outputs: res.Outputs, Log: ilog, OutputLog: iout, StartState: istart}
 			if res.Err != nil {
 				failed(i, res.Err, res.Summary)
-				st.Status, st.Error = Failed, res.Err.Error()
-				if res.Limited || res.TimedOut {
-					st.Outcome = outcomeOf(res)
-				}
-			} else {
-				r.ck.itemDone(n.step.Name, loop, st)
 			}
-			r.msgs <- msg{kind: msgItem, n: n, item: st}
+			r.endItem(n, loop, i, res, u)
 		}(i)
 	}
 	wg.Wait()
 	out := collect(list, results, first, firstAt)
 	out.res.Summary = summary
 	return out
+}
+
+// kept is the result of an item the checkpoint holds as passed, which does
+// not run again: its outputs, accepted when the step is a gate.
+func kept(n *node, done ItemState) *Result {
+	return &Result{Outputs: done.Outputs, Accepted: spec.IsGate(n.step.Kind)}
+}
+
+// itemUnitFiles is where an item's unit writes its logs, and the state it
+// starts from.
+type itemUnitFiles struct {
+	log, output, start string
+}
+
+// itemUnit is where the unit of item i, in dir, writes its logs, and the
+// state it starts from, read before it starts.
+func (r *run) itemUnit(n *node, loop, i int, dir string) itemUnitFiles {
+	log, output := r.unitLogs(n.step, loop, &i, dir)
+	return itemUnitFiles{log: log, output: output, start: r.startStateOf(dir)}
+}
+
+// endItem records the end of the unit of item i, which wrote to u and ended
+// with res: it closes the item's sessions, keeps the item in the checkpoint
+// when it passed, and reports its status.
+func (r *run) endItem(n *node, loop, i int, res Result, u itemUnitFiles) {
+	if err := r.pool.CloseItem(ItemPath(r.e.Within, n.step.Name, &i)); err != nil {
+		fmt.Fprintf(r.output, "looprail: step %s item %d: closing its sessions: %v\n", n.step.Name, i, err)
+	}
+	st := ItemState{Index: i, Status: Passed, Outputs: res.Outputs, Log: u.log, OutputLog: u.output, StartState: u.start}
+	if res.Err != nil {
+		st.Status, st.Error = Failed, res.Err.Error()
+		if res.Limited || res.TimedOut {
+			st.Outcome = outcomeOf(res)
+		}
+	} else {
+		r.ck.itemDone(n.step.Name, loop, st)
+	}
+	r.msgs <- msg{kind: msgItem, n: n, item: st}
 }
 
 func forEachList(s *spec.Step, sc *scope) ([]any, error) {
@@ -1156,6 +1187,11 @@ func (r *run) afterFailover(n *node, res Result, note string, retry *Retry, fix 
 		return
 	}
 	n.st.Status, n.st.Failover = Passed, note
+	// A person who skips a step whose items are ordered skips it: the items
+	// that did not run stay so, as LRP-0049 says.
+	if n.step.OrdersItems() && n.step.Failover != "agent" {
+		n.st.Status = Skipped
+	}
 	// A person who continues past a failure keeps what the step left, such
 	// as a rejected gate's findings. An agent that takes over replaces it.
 	if n.step.Failover == "agent" {
@@ -1270,7 +1306,7 @@ func (r *run) emit(n *node, item *ItemState) {
 	// A step that fails because the run is stopping keeps what it finished,
 	// as a crash would.
 	if item == nil && n.fixOf == nil && n.st.Status != Running && (n.st.Status != Failed || !r.stopping) {
-		r.ck.settle(n.st)
+		r.ck.settle(n.st, n.step.OrdersItems())
 	}
 	r.notify(n, item)
 }

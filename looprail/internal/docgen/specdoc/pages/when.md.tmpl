@@ -1,0 +1,20 @@
+`when` is one `{{ }}` holding a true-or-false expression. It may hold:
+
+- references,
+- `'strings'` or `"strings"`, with no escapes, so a string cannot hold its own quote,
+- numbers, `true` and `false`,
+- `==`, `!=`, `!`, `&&`, `||` and parentheses.
+
+`||` binds loosest, then `&&`, then `!`, then `==` and `!=`. `==` and `!=` do not chain: `!a == b` is `!(a == b)`.
+
+- **Comparing.** Numbers compare by value. Values of different types are never equal.
+- **Types.** Comparing two known, different types fails at load. So does a known non-boolean with `!`, `&&` or `||`.
+- **Enums.** Comparing an enum with a string that is not one of its values fails at load. A value is an enum when its schema has `enum` or `const`: an input, an output or a state entry that has one, a `choice` question and a step's `status`.
+- **No value.** A reference with no value equals nothing: `==` is false, `!=` true.
+- **With for_each,** `when` is checked per item. Items where it is false are skipped. A step with every item skipped, or an empty list, is skipped.
+
+{% examples "when" %}
+
+{% rulesOf "when" %}
+
+{% lrps 19 %}

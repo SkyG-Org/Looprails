@@ -4,7 +4,7 @@ A template is text with references in `{{ }}`. Each `{{ }}` holds one reference,
 - a brief's text,
 - an api or mcp step's request fields: `url`, `headers`, `body`, `command` and `arguments`,
 - a derived input,
-- `when`, which holds an expression.
+- `when`, which holds an expression: see [when](#when).
 
 | Reference | Is |
 |---|---|
@@ -30,30 +30,11 @@ A template is text with references in `{{ }}`. Each `{{ }}` holds one reference,
 
 {% examples "references" %}
 
-## when
-
-`when` is one `{{ }}` holding a true-or-false expression. It may hold:
-
-- references,
-- `'strings'` or `"strings"`, with no escapes, so a string cannot hold its own quote,
-- numbers, `true` and `false`,
-- `==`, `!=`, `!`, `&&`, `||` and parentheses.
-
-`||` binds loosest, then `&&`, then `!`, then `==` and `!=`. `==` and `!=` do not chain: `!a == b` is `!(a == b)`.
-
-- **Comparing.** Numbers compare by value. Values of different types are never equal.
-- **Types.** Comparing two known, different types fails at load. So does a known non-boolean with `!`, `&&` or `||`.
-- **Enums.** Comparing an enum with a string that is not one of its values fails at load. A value is an enum when its schema has `enum` or `const`: an input, an output or a state entry that has one, a `choice` question and a step's `status`.
-- **No value.** A reference with no value equals nothing: `==` is false, `!=` true.
-- **With for_each,** `when` is checked per item. Items where it is false are skipped. A step with every item skipped, or an empty list, is skipped.
-
-{% examples "when" %}
-
 ## for_each
 
 `for_each` is one reference to a list: an `array` output, or another for_each step's `steps.<name>.outputs`.
 
-- **Running.** Once per item, all at the same time, each taking its own slot of the [limits](#limits), in item order.
+- **Running.** Once per item, all at the same time, each taking its own slot of the [limits](#limits), in item order, unless the items name the items they need, as [Needs between items](#needs-between-items) sets out.
 - **The item.** `{{ each }}`, with `{{ each.<field> }}` for one field.
 - **Entries.** The step's `steps.<name>.outputs` is the list of its entries: each item's fields plus the outputs the step set for it.
 - **Non-objects.** An item that is not an object becomes the entry `{"item": <value>}`.
@@ -64,8 +45,21 @@ A template is text with references in `{{ }}`. Each `{{ }}` holds one reference,
 - **Known shape.** A field it does not name fails, naming the fields it has. `when` checks against the field's type.
 - **Unknown shape,** when a list on the way has no `items` with `properties`. A named field is still typed, and any other field is accepted at load. An item without the field has no value at run time.
 
+### Needs between items
+
+`each_key` and `each_needs` order a step's items, as `needs` orders steps: each item names the items of the same list it needs, and starts once those have passed. `each_key` is one reference, `{{ each }}` or `{{ each.<field> }}`, whose value names the item: a string or an integer. `each_needs` is one reference, `{{ each.<field> }}`, whose value lists the keys of the items it needs.
+
+- **At load.** A step sets both fields or neither, and only with `for_each`, on any kind that takes `for_each`. Each is its one reference with nothing around it. When the items' shape is known, the key is a string or an integer, and the needs a list of the key's type. With an unknown shape, both load, as any `each.<field>` does.
+- **The list check.** The step reads its list once, then checks it before any item runs, and fails with no item run on a bad list. A key that is not a string or an integer fails as `for_each: item 1 has no key: each.id is null`. Needs that are not a list fail as `for_each: item 1 (102): each.needs is a string, not a list of keys`. Two items with one key fail as `for_each: items 0 and 3 have the same key 101`.
+- **Needs that do not resolve.** A need no item has fails as `for_each: item 0 (101) needs 999, which no item has`. An item that needs itself fails as `for_each: item 2 (103) needs itself`. Items in a cycle fail as `for_each: items 0 (101) and 1 (102) need each other in a cycle`. An error writes a key as JSON. Keys compare as `==` does in [when](#when), so `101` is not `"101"`.
+- **Starting.** An item starts once every item it needs has passed or been skipped, the rule `needs` has for steps. An item whose `when` is false is skipped as the step starts, whatever it needs, and counts as done for the items that need it. Every item is `pending` from the step's start until it starts.
+- **Slots.** An item takes its slot of the [limits](#limits) only when it starts, so one that waits holds none. Items that can start at the same moment take slots in item order. The limits cap the items as before, and a `looprail` step's items still take no slot.
+- **Outputs.** An item cannot read the outputs of the items it needs. `steps.<name>.outputs` stays in item order, whatever order the items end in. On a `looprail` step, the key and the needs reach the looprail as inputs only if it names them as inputs.
+- **A failed item** stops no other item. Every item that needs it, directly or through other items, does not run, and stays `pending`. Every other item runs to its end. The step then fails with one error that names each failed item, in item order, then the items that did not run, as `item 0 (101): exit status 1; did not run: items 2 (103), 3 (104) and 4 (105)`. The entry of an item that did not run holds the item's fields alone. A gate is rejected when every failed item was rejected.
+- **After a failure.** `on_fail` sends the run back, and the step then reads its list anew, checks it again and runs every item. A person's `retry` runs the failed items and the items that did not run, as their needs allow: the items that passed keep their outputs and do not run again. A run continued after it stopped in the step does the same, and runs again the items that were running too. A person's `skip` marks the step `skipped`, where it passes any other step. See [Failure](#failure).
+
 {% examples "for_each" %}
 
-{% rulesOf "templates" "references" "when" "for-each" %}
+{% rulesOf "templates" "references" "for-each" %}
 
-{% lrps 18 19 20 %}
+{% lrps 18 20 49 %}

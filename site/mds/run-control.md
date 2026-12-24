@@ -20,6 +20,7 @@ When a step fails and neither [`on_fail`](glossary.md#on_fail) nor `failover = "
 | `ask`      | `{"action": "ask", "text": "<question>"}`               | Ask the agent…, then the text, or A on the page. |
 | `fix`      | `{"action": "fix"}`, with `"text"` to run an edited command or brief | Only when the [operator](glossary.md#operator) proposed a fix step. [The operator](operator.md#running-a-fix) says how each front end offers it. |
 
+- On a `for_each` step whose items name the items they need, with `each_key` and `each_needs`, `retry` runs only the failed items and the items that did not run, and the items that passed keep their outputs. `skip` marks such a step `skipped`, where it passes any other step. See [Needs between items](../../docs/LRPS/references.md#needs-between-items).
 - On the page (`--web`), each open failure is a row of the failure bar at the top: its step, its error on one line, the operator's state and Open. A failure the page has not seen opens the failure modal on its own when no other modal is open, and otherwise waits in the bar for a person to open it. Answer later closes it, and the failure stays in the bar.
 - The modal shows the whole error and tabs for the output, with numbered lines and the failing ones marked, the session error, the agent's last reply and the explanation, with the log's path under them. With an operator, its column sits beside them on a desktop and above them on a phone.
 - Its decision bar stays in view at the bottom. The operator's recommended choice comes first, marked ★. Feedback… and Ask the agent… open a text box above the bar, which refuses to send nothing, and Ctrl+Enter sends it.
@@ -175,6 +176,7 @@ What a step does while a background task runs is in [`agent` steps](../../docs/L
 A run whose process died, or that a person cancelled, continues with `runs resume` or `run --continue`. A step that was running then runs again from its start, in the same loop and retry.
 
 - A shell step skips the commands that exited 0, and runs the rest again from the one that was running.
+- A `for_each` step whose items name the items they need runs again only its items that had not passed, the ones that were running, failed or had not started, as their needs allow. It does so after it failed too.
 - A `step` [lifetime](glossary.md#lifetime) agent starts a new session, with the step's prompt as it was.
 - The run folder's `sessions.json` keeps the ACP session id of each `run` and `item` agent's session as it opens. On resume, the first step of such an agent loads that session with `session/load`, so the agent keeps its conversation. It does so only when the harness advertises `loadSession`, as claude-agent-acp does.
 - The step's output and log then say `the <agent> session <id> continues from before the run stopped`.
