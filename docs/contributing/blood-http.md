@@ -32,6 +32,15 @@ An error from `pkg/http` or `Guard` names the request's method and URL, with its
 
 Everything else is `pkg/http` as it is: `BoundServer.bind` and `bind_unix`, port 0 and `ServerHandle.port`, routing, `Config`'s body limit and timeouts, `Outcome.Pull` for a chunked body, `Outcome.Sse` with `SseConfig`'s heartbeat and queue bound, `SseHub`, and `ServerHandle.shutdown`.
 
+## One Reactor for each task
+
+Every task that sends gets an `http.Client.Reactor` of its own, with `Guard` after it. `agent/mcp`'s pump workers, `systemone`'s `held_calls` and the person of `mcpauthtest.attended` each have one, and a body opened under a Reactor is read and closed under it.
+
+- Sharing one is correct. `pkg/http` documents `Client` as shareable across tasks, and the Reactor as a hub that many callers share, one leading while the rest wait.
+- A waiting task frees its `std.sync.Shared<WaitFlag>` after the leader releases it, behind std's Release decrement and Acquire fence. ThreadSanitizer's fence does nothing it can see, so `--tsan` reports a race in `free` and fails the test.
+- A closure sees the services where it is written, not where it is called. So no helper can run a body under a new Reactor: the `provide` goes inside the `fork`, around a named function.
+- A source scan cannot see a fork that a called function starts, so no test checks this rule. No code outside a test shares a Reactor.
+
 ## What `pkg/http` lacks beside Go
 
 The owner decided on 2026-12-24 that looprail adopts `pkg/http` as it is, and builds none of these unless looprail cannot work without them.

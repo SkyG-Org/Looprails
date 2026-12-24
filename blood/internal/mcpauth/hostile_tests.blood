@@ -237,7 +237,7 @@ test "a hostile authorization server gets no code, verifier or secret" {
 }
 
 fn hostile_case(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str, tt: Hostile, who: u64) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let issuer = looprail.mcpauth.mcpauthtest.issuer(srv)

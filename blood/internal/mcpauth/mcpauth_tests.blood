@@ -125,7 +125,7 @@ test "a sign-in is kept for the next run" {
 }
 
 fn kept_for_the_next_run(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)
@@ -208,7 +208,7 @@ test "a pre-registered client and its issuer" {
 }
 
 fn issuer_case(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str, tt: IssuerCase, who: u64) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let issuer = if tt.issuer == "same" { looprail.mcpauth.mcpauthtest.issuer(srv) } else { tt.issuer.clone() }
     let url = looprail.mcpauth.mcpauthtest.url(srv)
@@ -257,7 +257,7 @@ test "a pasted address signs in" {
 }
 
 fn pasted(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)
@@ -293,7 +293,7 @@ test "servers of one url and client sign in once" {
 }
 
 fn one_url(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let servers = [Server { name: "tracker", url: url.clone(), scopes: .Some(["a"]) }, Server { name: "issues", url: url.clone(), scopes: .Some(["b"]) }]
@@ -324,7 +324,7 @@ test "an expired grant renews with no question" {
 }
 
 fn renews(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)
@@ -367,7 +367,7 @@ test "the secrets hold every token and the client's secret" {
 }
 
 fn every_token(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)
@@ -415,7 +415,7 @@ test "a revoked grant asks again or fails" {
 }
 
 fn revoked(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)
@@ -455,15 +455,20 @@ test "two runs at once sign in once" {
 }
 
 fn two_at_once(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let opts = options(dir)
     let servers = [Server { name: "tracker", url: looprail.mcpauth.mcpauthtest.url(srv) }]
     looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person {})
     looprail.mcpauth.mcpauthtest.Desk.hire(2, looprail.mcpauth.mcpauthtest.Person {})
+    // Each run has an http.Client.Reactor of its own, as its person does.
     let (a, b) = scope {
-        let x = fork { one_run(1, servers, opts) }
-        let y = fork { one_run(2, servers, opts) }
+        let x = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { one_run(1, servers, opts) }
+        }
+        let y = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { one_run(2, servers, opts) }
+        }
         (std.tasks.Task.join_ok(move x), std.tasks.Task.join_ok(move y))
     }
     expect(mut f, a.is_empty() && b.is_empty(), "the runs: $a; $b")
@@ -473,7 +478,7 @@ fn two_at_once(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str)
 }
 
 fn one_run(who: u64, servers: [Server], opts: Options) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     provide { looprail.mcpauth.mcpauthtest.Mailbox(who) } {
         looprail.mcpauth.mcpauthtest.attended(who, { => open_text(servers, opts) })
     }
@@ -489,7 +494,7 @@ test "a sign-in follows no redirect" {
 }
 
 fn no_redirect(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let opts = options(dir)
     let moved = looprail.mcpauth.mcpauthtest.issuer(srv)
@@ -531,7 +536,7 @@ test "the pinned issuer holds for the server the sign-in uses" {
 }
 
 fn pinned_holds(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let opts = options(dir)
     let issuer = looprail.mcpauth.mcpauthtest.issuer(srv)
@@ -563,7 +568,7 @@ test "a failed sign-in hides what the server said" {
 }
 
 fn hides(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     looprail.mcpauth.mcpauthtest.Desk.hire(1, looprail.mcpauth.mcpauthtest.Person { cancel_on_failure: true })
@@ -617,7 +622,7 @@ fn expire_grant(store: Store, key: str) -> bool needs { std.sys.Fs, std.sys.Rand
 }
 
 fn cannot_renew(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)
@@ -661,7 +666,7 @@ test "a registration the server forgot is made again" {
 }
 
 fn forgot(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str, who: u64) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let opts = options(dir)
     let servers = [Server { name: "tracker", url: looprail.mcpauth.mcpauthtest.url(srv) }]
@@ -710,7 +715,7 @@ test "a stopped step stops waiting to renew" {
 }
 
 fn stops_waiting(srv: std.sync.Mutex<looprail.mcpauth.mcpauthtest.Fake>, dir: str) -> str
-    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, looprail.mcpauth.mcpauthtest.Desk, Context } {
     let f = ""
     let url = looprail.mcpauth.mcpauthtest.url(srv)
     let opts = options(dir)

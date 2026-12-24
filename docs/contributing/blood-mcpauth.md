@@ -117,7 +117,7 @@ The 15 tests of Go's `mcpauth_test.go` are one Blood test each, against `mcpauth
 - In each, the fake counts the codes it gave and exchanged, the secrets and verifiers it got, and the clients that registered. Only the forged state and the `iss` cases get a code. None gets an exchange, a secret or a verifier.
 - An address such a server names reaches this machine if dialled, so a check that regresses fails the test without leaving the machine.
 
-- A test runs its sign-in in the fake's fork. A person sits at the `Desk`, whose `attend` answers the forms that `Mailbox` hands it, in a fork of its own, and wakes on a semaphore each form rings.
+- A test runs its sign-in in the fake's fork. A person sits at the `Desk`, whose `attend` answers the forms that `Mailbox` hands it, in a fork with an `http.Client.Reactor` of its own, and wakes on a semaphore each form rings.
 - Go's second server, the other authorization server, is the fake's issuer `/other`. Go's redirecting server is the fake with `moved`.
 - Go's stopped step is cancelled 100 ms in. Blood's `Context` ends on its fourth look, while the step waits for the lock the test holds, and no clock is read.
 - No test has a deadline. A pin that should fail before the redirect port is taken is held to it by a person who cancels any form that shows a wait.

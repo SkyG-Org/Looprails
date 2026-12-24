@@ -146,4 +146,4 @@ Over HTTP:
 - A fork may borrow plain data and may take no linear value, `worker_violation`. A value a fork runs is plain data it borrows, as `HttpPump` is, and holds raw descriptors.
 - An `http.Client` read that a deadline or a cancel ends cancels its request in the Reactor: its socket closes. Run the reads in a task of their own, as the pump does, and wait on a pipe.
 - `if !m.with { … } {` does not parse: write `if !(m.with { … }) {`. `std.sync.Channel.send` gives a `Result` and fails nothing, so `try` on it is refused.
-- Tasks that share one `http.Client.Reactor` report a race under `--tsan`, as `systemone`'s tests found. Give each task its own: a body opened under one Reactor is read and closed under the same one.
+- Tasks that share one `http.Client.Reactor` report a race under `--tsan`. Give each task its own, as [One Reactor for each task](blood-http.md#one-reactor-for-each-task) says.

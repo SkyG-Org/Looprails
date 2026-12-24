@@ -196,11 +196,15 @@ pub layer Gone: looprail.mcpauth.Asker {
 }
 
 /// Runs work while who attends to its forms in a fork, then stops who, and
-/// gives what work gave.
-pub fn attended(who: u64, work: () -> str) -> str needs { Desk, http.Client, std.tasks.Tasks } {
+/// gives what work gave. The person's fork has an http.Client.Reactor of
+/// its own, as every task does that sends while another sends.
+pub fn attended(who: u64, work: () -> str) -> str
+    needs { Desk, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
     Desk.sit(who)
     scope {
-        let p = fork { attend(who) }
+        let p = fork {
+            provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard } { attend(who) }
+        }
         let out = work()
         Desk.stop(who)
         std.tasks.Task.join_ok(move p)
