@@ -31,6 +31,102 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-main { padding: 1rem 1.25rem; min-width: 0 }
 .lm-page { min-width: 0 }
 
+/* B1, B3: the bar over the map, which sticks under the header where the
+   header sticks, and the glance strip in it */
+.lm-bar { position: sticky; top: var(--stick, 0px); z-index: 6; display: grid; gap: .4rem; margin: 0 -1.25rem .8rem; padding: .45rem 1.25rem; background: color-mix(in srgb, var(--panel) 93%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line) }
+.lm-strip { min-width: 0; min-height: 44px; display: flex; align-items: center; gap: .4rem .8rem; padding: .1rem .7rem; border: 1px dashed var(--line); border-radius: 6px }
+.lm-strip .gl { margin: 0; padding: .25rem 0; font-size: .84rem; color: var(--muted) }
+.lm-strip .gl .sep { color: color-mix(in srgb, var(--edge) 55%, transparent) }
+
+/* The map's box: the page never scrolls sideways, a long wide map scrolls
+   inside it */
+.lm-mhost { min-width: 0 }
+.lm-mscroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding: .2rem 0 }
+.lm-map { position: relative }
+.lm-map svg.trk { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none }
+
+/* L4-L12: the tracks, the dots and the gate bar */
+.lm-map .e.main { stroke-width: 5 }
+.lm-map .e.thin { fill: none; stroke: var(--edge); stroke-width: 2 }
+.lm-map .e.fail { stroke-width: 2.6 }
+.lm-map .e.near:not(.fail) { stroke: var(--accent) }
+.lm-map .e.fail.near { stroke-width: 3.4 }
+.lm-map .jn { fill: var(--panel); stroke: var(--edge); stroke-width: 2.4 }
+.lm-map .jn.join { fill: var(--edge) }
+.lm-map .gate { fill: none; stroke: var(--k-shell-gate); stroke-width: 4; stroke-linecap: round }
+
+/* L1-L3, L9-L11, L14: the stops, each one button */
+.lm-map .st.stop { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent }
+.lm-map .st .si { position: relative; z-index: 1; display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: 42px; height: 42px; border-radius: 50%; background: var(--card); border: 2.5px solid var(--edge); transition: box-shadow .12s, transform .12s, border-color .12s }
+.lm-map .st.term .si { border-radius: 12px }
+.lm-map .st.cond .si { border-style: dashed }
+.lm-map .st.each:not(.fan) .si { box-shadow: 4px -4px 0 -2px var(--card), 4px -4px 0 0 var(--edge) }
+.lm-map button.st.stop:hover .si { border-color: var(--accent); transform: scale(1.08) }
+.lm-map .st.stop:focus-visible { outline: none }
+.lm-map .st.stop:focus-visible .si { outline: 2px solid var(--accent); outline-offset: 3px }
+.lm-map .st .nm { font: 650 12.5px/1.3 var(--mono); letter-spacing: -.02em; color: var(--fg) }
+.lm-map .st .kd { font: 650 10.5px/1.3 var(--sans); color: var(--k, var(--edge)) }
+.lm-map .end { display: block }
+.lm-map .end circle { fill: var(--card); stroke: var(--edge); stroke-width: 3 }
+.lm-map .end circle + circle { fill: var(--edge); stroke: none }
+.k-outputs { --k: var(--edge) }
+.lm-map .pill { display: inline-flex; align-items: center; gap: .25rem; padding: 0 .45rem; border: 1px solid color-mix(in srgb, var(--k, var(--edge)) 45%, transparent); border-radius: 10px; color: var(--k, var(--edge)); background: color-mix(in srgb, var(--k, var(--edge)) 8%, var(--card)); font: 650 11px/1.6 var(--sans) }
+.lm-map .pill .ic { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+
+/* The wide map: stops at their places along the line, over the tracks */
+.lm-map.hmap { margin: 0 auto }
+.lm-map.hmap .lay { position: absolute; left: 0; width: 100%; height: 0 }
+.lm-map.hmap .sw { position: absolute; width: 98px; margin-left: -49px; display: flex; flex-direction: column; align-items: center }
+.lm-map.hmap .sw.nestw { width: 184px; margin-left: -92px }
+.lm-map.hmap .sw.fanw { width: 164px; margin-left: -82px }
+.lm-map.hmap .st.stop { display: flex; flex-direction: column; align-items: center; width: 100%; text-align: center }
+.lm-map.hmap .sw.up .st.stop { flex-direction: column-reverse }
+.lm-map.hmap .st .sl-t { display: flex; flex-direction: column; align-items: center; max-width: 100%; padding: 5px 0 0 }
+.lm-map.hmap .sw.up .st .sl-t { padding: 0 0 5px }
+.lm-map.hmap .st .nm { overflow-wrap: anywhere }
+.lm-map.hmap .st.fan .si { width: 40px; border-radius: 20px }
+
+/* The narrow map: one row per stop, the whole row a button */
+.lm-map.vmap { max-width: 44rem }
+.lm-map.vmap .vw { position: relative }
+.lm-map.vmap .st.vrow { position: relative; z-index: 1; display: grid; grid-template-columns: var(--gw) minmax(0, 1fr); width: 100%; min-height: 44px; padding: .6rem 0; text-align: left }
+.lm-map.vmap .vr { display: block; line-height: 0 }
+.lm-map.vmap .vt { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 3px }
+.lm-map.vmap .vh { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem }
+.lm-map.vmap .st .nm { font-size: 15px; overflow-wrap: anywhere }
+.lm-map.vmap .vw.fanrow .st.vrow { min-height: 132px; align-items: center }
+.lm-map.vmap .st.fan .si { height: 40px; border-radius: 20px }
+
+/* G1-G5: the key to the map, folded under it */
+.lm-legend { margin-top: .8rem; padding-top: .5rem; border-top: 1px solid var(--line); font-size: .78rem; color: var(--muted) }
+.lm-legend summary { display: inline-flex; align-items: center; gap: .3rem; min-height: 40px; min-width: 40px; cursor: pointer; font: 700 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-legend summary::before { content: "▸" }
+.lm-legend details[open] summary::before { content: "▾" }
+.lm-legend summary::-webkit-details-marker { display: none }
+.lm-legend .lg { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.1rem; margin-top: .4rem }
+.lm-legend .lg > .cap { flex: none; width: 3.4rem; font: 700 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-legend .lgi { display: inline-flex; align-items: center; gap: .35rem }
+.lm-legend .lgi > span { display: inline-flex }
+.lm-legend svg.ln { width: 30px; height: 12px; overflow: visible }
+.lm-legend svg.ln.dot { width: 12px }
+.lm-legend .e.main { stroke-width: 5 }
+.lm-legend .e.thin { stroke-width: 2 }
+.lm-legend .e.skip { stroke-width: 2; stroke-dasharray: 5 6; stroke: color-mix(in srgb, var(--edge) 70%, transparent) }
+.lm-legend .e.fail { stroke-width: 2.6 }
+.lm-legend .jn { fill: var(--panel); stroke: var(--edge); stroke-width: 2.4 }
+.lm-legend .jn.join { fill: var(--edge) }
+.lm-legend .gate { fill: none; stroke: var(--k-shell-gate); stroke-width: 4; stroke-linecap: round }
+.lm-legend .lgc .si { display: inline-block; box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 2px dashed var(--edge) }
+.lm-legend .no { display: inline-block; min-width: 17px; height: 17px; box-sizing: border-box; padding: 0 3px; border-radius: 9px; text-align: center; font: 700 9.5px/17px var(--mono); color: var(--panel); background: var(--edge) }
+.lm-legend .sm { display: inline-grid; place-items: center; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; font: 700 11px/1 var(--mono); font-style: normal }
+.lm-legend .sm i { font-style: normal }
+.lm-legend .sm.w { color: var(--on-accent); background: var(--accent) }
+.lm-legend .sm.r { color: var(--accent); background: var(--card); border: 1.5px solid var(--accent) }
+.lm-legend .sm.im { color: var(--muted); background: var(--card); border: 1.5px dashed var(--muted) }
+.lm-legend .sm.o { border-radius: 5px; color: var(--edge); background: var(--card); border: 1.5px solid var(--edge) }
+.lm-legend .sm .ic { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5 }
+.lm-legend code { font-size: 1em }
+
 /* Z1: the footer */
 .lm-foot { padding: 1.2rem 1.25rem 2rem; color: var(--muted); font-size: .82rem; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent) }
 .lm-foot p { margin: 0 0 .2rem }
@@ -42,6 +138,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   .lm-menu { order: 3; flex-basis: 100% }
   .lm-lead { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
   .lm-main, .lm-trail, .lm-foot { padding-left: .9rem; padding-right: .9rem }
+  .lm-bar { margin: 0 -.9rem .7rem; padding: .4rem .9rem }
+  .lm-legend .lg > .cap { width: 100% }
 }
 
 @media (prefers-reduced-motion: reduce) {

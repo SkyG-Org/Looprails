@@ -1,0 +1,17 @@
+[metadata]
+spec_version = "1.3.0"
+name = "No input"
+description = "Takes nothing in."
+
+[[step.make]]
+kind = "shell"
+description = "Makes a word."
+run = ["echo '{\"word\": \"hi\"}' > $LOOPRAIL_OUTPUTS"]
+
+[step.make.outputs.word]
+description = "The word."
+schema = { type = "string" }
+
+[outputs.word]
+description = "The word."
+from = "{{ steps.make.outputs.word }}"

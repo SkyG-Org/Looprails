@@ -1,0 +1,9 @@
+[metadata]
+spec_version = "1.3.0"
+name = "Leaf"
+description = "Runs one step."
+
+[[step.only]]
+kind = "shell"
+description = "Says hello."
+run = ["echo hello"]

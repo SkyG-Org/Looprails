@@ -1,0 +1,79 @@
+# The line's marks: forks and joins, a step that nothing needs before the
+# last stage, a when, fans with and without a limit, a way back and a way
+# on.
+[metadata]
+spec_version = "1.3.0"
+name = "Lines"
+description = "Lists, spreads the items, checks and mends."
+
+[inputs.static.topic]
+description = "What it is about."
+schema = { type = "string" }
+
+[limits.shell]
+max_parallel = 4
+
+[[step.list]]
+kind = "shell"
+description = "Lists the items."
+run = ["echo '[]' > $LOOPRAIL_OUTPUTS"]
+
+[step.list.outputs.items]
+description = "The items."
+schema = { type = "array", items = { type = "string" } }
+
+[[step.spread]]
+kind = "shell"
+description = "Works on each item, four at a time."
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+run = ["echo {{ each }}"]
+
+[[step.ask_each]]
+kind = "human"
+description = "Asks about each item."
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+ask = "Keep {{ each }}?"
+input = { kind = "confirm" }
+
+[[step.aside]]
+kind = "shell"
+description = "Notes the list, and nothing waits for it."
+needs = ["list"]
+run = ["echo noted"]
+
+[[step.maybe]]
+kind = "shell"
+description = "Runs when the topic is long."
+needs = ["spread", "ask_each"]
+when = "{{ inputs.topic != '' }}"
+run = ["echo maybe"]
+
+[[step.check]]
+kind = "shell-gate"
+description = "Checks, and sends the run back."
+needs = ["maybe"]
+run = ["true"]
+accept_exit = [0]
+on_fail = "list"
+max_loops = 2
+
+[[step.vet]]
+kind = "shell-gate"
+description = "Vets, and sends a rejection on."
+needs = ["check"]
+run = ["true"]
+accept_exit = [0]
+on_fail = "mend"
+max_loops = 1
+
+[[step.mend]]
+kind = "shell"
+description = "Mends what vet rejected."
+needs = ["vet"]
+run = ["echo mended"]
+
+[outputs.items]
+description = "The items."
+from = "{{ steps.list.outputs.items }}"
