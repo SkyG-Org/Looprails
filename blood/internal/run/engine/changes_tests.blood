@@ -1,0 +1,43 @@
+namespace looprail.run.engine
+
+test "a tally counts files once and adds to its parent" {
+    let all = new_tallies()
+    defer close_tallies(move all)
+    let root = new_tally(all, .None)
+    let child = new_tally(all, .Some(root))
+    assert tally_total(all, root).is_none()
+    tally_add(all, root, Change { added: 3, read: ["/w/a", "/w/./a"] })
+    tally_add(all, child, Change { removed: 2, read: ["/w/a", "/w/b"] })
+    assert tally_total(all, child) == .Some(looprail.protocol.events.Changes { removed: 2, files_read: 2 })
+    assert tally_total(all, root) == .Some(looprail.protocol.events.Changes { added: 3, removed: 2, files_read: 2 })
+}
+
+test "latest keeps the larger of each count" {
+    let a = looprail.protocol.events.Changes { added: 5, removed: 1, files_read: 2 }
+    let b = looprail.protocol.events.Changes { added: 4, removed: 3, files_read: 2 }
+    assert latest(.Some(a), .Some(b)) == .Some(looprail.protocol.events.Changes { added: 5, removed: 3, files_read: 2 })
+    assert latest(.None, .Some(b)) == .Some(b)
+    assert latest(.Some(a), .None) == .Some(a)
+}
+
+test "changes read as a table shows them" {
+    let cases: Vec<(Option<looprail.protocol.events.Changes>, str)> = [
+        (.None, "-"),
+        (.Some(looprail.protocol.events.Changes { added: 1231, removed: 123, files_read: 42 }), "+1231 -123, 42 files read"),
+        (.Some(looprail.protocol.events.Changes { files_read: 1 }), "+0 -0, 1 file read"),
+    ]
+    for (c, want) in cases {
+        assert looprail.protocol.events.changes_text(c) == want
+    }
+}
+
+test "cap_list counts what it drops" {
+    let list: Vec<str> = []
+    let dropped: i64 = 0
+    for i in 0..(FILES_CAP + 3) {
+        cap_list(mut list, mut dropped, "f$i")
+    }
+    assert list.len() == FILES_CAP
+    assert dropped == 3
+    assert list[FILES_CAP - 1] == "f199"
+}

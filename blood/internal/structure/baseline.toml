@@ -225,6 +225,13 @@ debt = "BS-01"
 # Each constant of a package a vocabulary holds that declares one of its
 # values again.
 
+[[struct]]
+places = [
+  "internal/agent/harness/changes.blood Change",
+  "internal/run/engine/changes.blood Change",
+]
+debt = "#1561"
+
 [[redeclared]]
 place = "internal/front/tui/state.blood PASSED"
 debt = "BS-02"

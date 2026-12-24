@@ -1,0 +1,23 @@
+namespace looprail.run.engine
+
+/// A wait's requests are written as Go writes them, which a run folder's
+/// activity keeps, and read back from Go's form.
+test "a wait's requests read and write as Go's" {
+    let fresh = looprail.protocol.events.WaitAPI { requests: 0, unanswered: 0, max_unanswered: 3 }
+    assert std.json.encode(fresh) == "{\"requests\":0,\"unanswered\":0,\"max_unanswered\":3}"
+    let met = looprail.protocol.events.WaitAPI { requests: 4, status: .Some(503), unanswered: 1, max_unanswered: 3, next_at: .Some("2026-11-09T10:00:01Z") }
+    let text = "{\"requests\":4,\"status\":503,\"unanswered\":1,\"max_unanswered\":3,\"next_at\":\"2026-11-09T10:00:01Z\"}"
+    assert std.json.encode(met) == text
+    assert std.json.decode<looprail.protocol.events.WaitAPI>(text)? == met
+}
+
+/// A copy of a wait is its own: a change to one leaves the other, as Go's
+/// Clone gives.
+test "a copy of a wait is its own" {
+    let w = Wait { step: "w", until: looprail.spec.UNTIL_API, api: .Some(looprail.protocol.events.WaitAPI { requests: 1 }) }
+    let c = w.clone()
+    w.api = .Some(looprail.protocol.events.WaitAPI { requests: 2 })
+    assert c.api is .Some(a) && a.requests == 1
+    let shown: Vec<WaitShow> = [.Show(c.clone()), .Update(w.clone()), .End]
+    assert shown.len() == 3
+}

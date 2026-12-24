@@ -1,0 +1,44 @@
+/// Package engine runs a validated looprail. It owns which step runs next,
+/// the state transitions and the result. What a step does lives in a Runner
+/// per kind, and anything that needs a person goes through Attention.
+///
+/// It is ported in four batches. This one holds the engine's types and the
+/// parts that stand alone: a unit's hold on the run's [state] and the run's
+/// side of a change, the signals a wait step on until.signal takes, the
+/// slots that cap a limit key and a kind, the tally of changes, the one-line
+/// descriptions and summaries of a step, the files a failure's summary and a
+/// unit's start state are kept in, and a wait step's wait.
+/// docs/contributing/blood-engine.md maps each Go type to its Blood type, and
+/// says what the later batches find here.
+///
+/// Blood has no stored closure, no nil pointer and no package variable, so
+/// the design is simpler than Go's where Go keeps one:
+///
+/// - Go's wire.go gives the --std protocol's types a second name here. Blood
+///   has no plain type alias, so engine code names them where they are, as
+///   looprail.protocol.events.Tokens, Changes, Files, Option, Attachment,
+///   Proposal, CommandAsk, Failure, OperatorResponse, Recommendation,
+///   FixProposal, AccessRequest and ETA. Go's StateChange is the protocol's
+///   StateChange, whose fields are the same.
+/// - What Go shares between goroutines behind a sync.Mutex (Signals, Slots,
+///   Tally) is a linear struct behind the std.sync.Mutex its constructor
+///   returns, and free functions take that mutex, as looprail.memo does: a
+///   struct that holds a lock cannot be shared with a fork. A waiter parks on
+///   a std.sync.WaitFlag that each change replaces, as looprail.bgtask's
+///   tracker does, and a scope's cancellation stands for Go's context.
+/// - A Go func value kept in a struct becomes a value or a parameter: the
+///   run's side of a unit's change to the state is a closure the call takes,
+///   a signal kept for a stopped run is kept by a closure Send takes, a
+///   release is a lease value, and Slots.Observe is a queue the observer
+///   drains.
+/// - Values Go holds in an any are looprail.spec.schema.Value, the type the
+///   spec checks the state and the outputs in. A time is its RFC 3339 text.
+namespace looprail.run.engine
+
+/// Why something the package does failed, in looprail's words, with the
+/// error of std or of the spec it rests on.
+@derive(std.Eq)
+pub struct Error {
+    /// The error as it reads.
+    pub text: str
+}

@@ -1,0 +1,108 @@
+namespace looprail.run.engine
+
+/// How many characters a step's input and output keep on their line, before
+/// the ellipsis of a longer one.
+pub const SUMMARY_WIDTH: u64 = 100
+
+/// s on one line, cut to SUMMARY_WIDTH characters plus the ASCII "...", Go's
+/// summaryLine. The --std protocol carries this line as a step's input and
+/// output, so its ellipsis stays "..." and not text.Ellipsis.
+pub fn summary_line(s: str) -> str {
+    let line = looprail.text.one_line(s)
+    let bytes = std.bytes.of_str(line)
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        if n == SUMMARY_WIDTH {
+            let cut = line[..at].clone()
+            return "$cut..."
+        }
+        at += std.bytes.utf8_step(bytes, at) ?? 1
+        n += 1
+    }
+    line
+}
+
+/// What a step runs on and is given, from its definition: the harness and
+/// model of an agent step, the absolute path of its brief, and its input on
+/// one line, Go's describe.
+pub struct Described {
+    /// The harness and model an agent step runs on, "" for any other.
+    pub model: str = ""
+    /// The absolute path of the step's brief, "" for none.
+    pub brief: str = ""
+    /// What the step is given, on one line.
+    pub input: str = ""
+}
+
+/// Says what a step runs on and is given, from its definition, Go's
+/// describe. A brief's path is made absolute against the working folder
+/// when f's folder is relative, which needs the environment.
+pub fn describe(f: looprail.spec.File, s: looprail.spec.Step) -> Described needs { std.sys.Fs, std.sys.Env } {
+    let out = Described {}
+    if s.agent is .Some(a) && (s.kind == looprail.spec.KIND_AGENT || s.kind == looprail.spec.KIND_AGENT_GATE) {
+        out.model = f.row_model(a.name, s.env ?? Map.new())
+    }
+    if !s.brief.is_empty() {
+        let brief = s.brief.clone()
+        if !std.path.is_abs(brief) { brief = looprail.gostd.join(f.dir, brief) }
+        let full = try looprail.gostd.abs(brief)
+        if full is .Ok(p) { brief = p }
+        out.brief = brief
+    }
+    let run = s.run ?? []
+    let input = if !run.is_empty() && !s.description.is_empty() {
+        s.description.clone()
+    } else if !run.is_empty() {
+        if run.len() > 1 { "${run[0]} (+${run.len() - 1} more)" } else { run[0].clone() }
+    } else if !s.ask.is_empty() {
+        s.ask.clone()
+    } else if s.kind == looprail.spec.KIND_API {
+        let method = if s.method.is_empty() { "GET" } else { s.method.clone() }
+        "$method ${s.url}"
+    } else if s.kind == looprail.spec.KIND_MCP {
+        "tool ${s.tool}"
+    } else if s.kind == looprail.spec.KIND_WAIT {
+        "waiting for: ${s.description}"
+    } else if s.runs_script() {
+        script_input(s)
+    } else if !out.brief.is_empty() {
+        "brief ${looprail.gostd.base_of(out.brief)}"
+    } else if !s.looprail.is_empty() {
+        "runs ${s.looprail}"
+    } else {
+        ""
+    }
+    if !s.needs.is_empty() {
+        input = looprail.gostd.trim_space("$input [needs ${std.text.join(s.needs, ", ")}]")
+    }
+    out.input = summary_line(input)
+    out
+}
+
+/// A one-line view of a step's outputs, Go's summarize of a StepState: how
+/// many items a for_each step has when entries is not 0, and otherwise each
+/// output as key=value, sorted by key, the value as Go's %v writes it.
+pub fn summarize(entries: u64, outputs: Map<str, looprail.spec.schema.Value>) -> str {
+    if entries > 0 { return "$entries items" }
+    let parts: Vec<str> = []
+    for k in looprail.spec.schema.sorted_keys(outputs) {
+        let v = outputs.lookup(k) ?? .Null
+        parts.push("$k=${looprail.spec.schema.sprint(v)}")
+    }
+    summary_line(std.text.join(parts, "; "))
+}
+
+/// What a script step runs on and runs: its runtime, by name, and its file,
+/// or an inline script, Go's scriptInput.
+pub fn script_input(s: looprail.spec.Step) -> str {
+    let what = if s.script_file.is_empty() { "an inline script" } else { s.script_file.clone() }
+    "runtime ${s.runtime}: $what"
+}
+
+/// The runtime a script or script-gate step runs on, by name, "" for a step
+/// of any other kind, Go's runtimeOf.
+pub fn runtime_of(s: looprail.spec.Step) -> str {
+    if !s.runs_script() { return "" }
+    s.runtime.clone()
+}

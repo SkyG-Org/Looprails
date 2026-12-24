@@ -164,6 +164,7 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - [The --std protocol's schema in Blood](blood-protocol.md) says how the JSON Schema and `protocol` are derived, and where they differ.
 - `new_scanner` reads a line of exactly `MAX_LINE_BYTES`, where Go's `bufio.Scanner` takes at most one byte less, and two less before `\r\n`.
 - `internal/structure` asks `blood` about the workspace, where Go's reads Go's syntax and types: it groups copies by `blood show`'s hash, and works a constant's value out from its source. [The Blood structure gates](blood-structure-gates.md#where-the-gates-differ-from-gos) lists each difference.
+- `internal/run/engine` holds its shared state behind locks its constructors return, takes a closure where Go keeps one, and reads and writes Go's signal, usage, wait and start-state files. It refuses a kind slot's lock file that is a symbolic link, which Go follows. [The run engine in Blood](blood-engine.md) maps each type and lists each difference.
 
 ### Regular expressions
 

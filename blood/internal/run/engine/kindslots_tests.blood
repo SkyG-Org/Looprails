@@ -1,0 +1,152 @@
+namespace looprail.run.engine
+
+/// Kind slots in dir with the one limit given.
+priv fn kind_slots(dir: str, kind: str, limit: i64) -> KindSlots {
+    let limits = Map.new<str, i64>()
+    limits.insert(kind.clone(), limit)
+    KindSlots { dir: dir.clone(), limits, poll_ns: 5_000_000 }
+}
+
+/// A slot of kind, or a lease of none when the wait fails.
+priv fn take(k: KindSlots, kind: str) -> KindLease needs { std.os.Libc, std.tasks.Tasks } {
+    try { acquire_kind_slot(.Some(k.clone()), kind) { _m => () }? } catch {
+        Error { .. } => KindLease.none(),
+        std.tasks.Cancelled { .. } => KindLease.none(),
+    }
+}
+
+/// Waits for a slot of b's shell in a task of its own, which tells the test
+/// through waited and max that it waits, and says whether it got one.
+priv fn waits_for_shell(b: KindSlots, waited: std.sync.WaitFlag, max: std.sync.Atomic<i64>) -> bool needs { std.os.Libc, std.tasks.Tasks } {
+    try {
+        let lease = acquire_kind_slot(.Some(b.clone()), "shell") { m =>
+            max.store(m, std.sync.Ordering.SeqCst)
+            waited.notify_all()
+        }?
+        release_kind_slot(move lease)
+        true
+    } catch {
+        Error { .. } => false,
+        std.tasks.Cancelled { .. } => false,
+    }
+}
+
+/// Whether one try for a slot of b's shell takes nothing.
+priv fn tries_none(b: KindSlots) -> bool needs { std.os.Libc } {
+    let tried = try take_kind_slot(b, "shell", 1)
+    tried is .Ok(fd) && fd == -1
+}
+
+test "kind slots are shared and wait" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        // Two processes with different limits share the lower slots.
+        let a = kind_slots(tmp.path(), "shell", 2)
+        let b = kind_slots(tmp.path(), "shell", 1)
+        let first = take(a, "shell")
+        let second = take(a, "shell")
+        assert first.holds() && second.holds()
+        assert a.running("shell", 2) == 2
+        let waited = std.sync.WaitFlag.new()
+        let max = std.sync.Atomic.new(0i64)
+        let (saw_wait, saw_max, above, got) = scope {
+            let t = fork { waits_for_shell(b, waited, max) }
+            let saw_wait = waited.wait_cancel(.None)
+            let saw_max = max.load(std.sync.Ordering.SeqCst)
+            release_kind_slot(move second)
+            // Slot 1 is free, and above b's limit: b's try takes nothing.
+            let above = tries_none(b)
+            release_kind_slot(move first)
+            (saw_wait, saw_max, above, t.join_ok())
+        }
+        assert saw_wait && saw_max == 1 && above && got
+        assert a.running("shell", 2) == 0
+        std.sync.WaitFlag.close(move waited)
+    }
+}
+
+/// Whether a wait for a slot of kind fails in a scope cancelled before it
+/// begins, taking none, as Go's wait on a cancelled context does.
+priv fn cancelled_wait(k: KindSlots, kind: str) -> bool needs { std.os.Libc, std.tasks.Tasks } {
+    scope {
+        std.tasks.scope_token().cancel()
+        let lease = take(k, kind)
+        let held = lease.holds()
+        release_kind_slot(move lease)
+        !held
+    }
+}
+
+/// Whether a slot of kind is taken with no wait and holds no file.
+priv fn uncapped(k: KindSlots, kind: str) -> bool needs { std.os.Libc, std.tasks.Tasks } {
+    let waited = false
+    let lease = try { acquire_kind_slot(.Some(k.clone()), kind) { _m => waited = true }? } catch {
+        Error { .. } => KindLease.none(),
+        std.tasks.Cancelled { .. } => KindLease.none(),
+    }
+    let held = lease.holds()
+    release_kind_slot(move lease)
+    !waited && !held
+}
+
+test "kind slots cancel and uncapped" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let k = kind_slots(tmp.path(), "agent", 1)
+        let held = take(k, "agent")
+        let ok = held.holds() && cancelled_wait(k, "agent") && k.running("agent", 1) == 1
+        let free = uncapped(k, "") && uncapped(k, "mcp")
+        release_kind_slot(move held)
+        assert ok && free
+        let bad = false
+        let none = try { acquire_kind_slot(.None, "agent") { _m => () }? } catch {
+            Error { .. } => {
+                bad = true
+                KindLease.none()
+            },
+            std.tasks.Cancelled { .. } => {
+                bad = true
+                KindLease.none()
+            },
+        }
+        let held_none = none.holds()
+        release_kind_slot(move none)
+        assert !bad && !held_none
+    }
+}
+
+test "step kind limits" {
+    let cases: Vec<(str, str)> = [
+        (looprail.spec.KIND_AGENT, "agent"), (looprail.spec.KIND_AGENT_GATE, "agent"),
+        (looprail.spec.KIND_SHELL, "shell"), (looprail.spec.KIND_SHELL_GATE, "shell"),
+        (looprail.spec.KIND_MCP, "mcp"), (looprail.spec.KIND_API, "api"),
+        (looprail.spec.KIND_DECISION_MODEL, "api"), (looprail.spec.KIND_HUMAN, ""),
+        (looprail.spec.KIND_LOOPRAIL, ""), (looprail.spec.KIND_SCRIPT, "script"),
+    ]
+    for (kind, want) in cases {
+        assert looprail.spec.Step { kind: kind.clone() }.kind_limit() == want
+    }
+    let d = looprail.spec.default_kind_limits(4)
+    assert d.lookup("agent") == .Some(30) && d.lookup("shell") == .Some(40) && d.lookup("mcp") == .Some(50)
+    assert d.lookup("api") == .Some(50) && d.lookup("script") == .Some(16)
+}
+
+/// A lock file that is a symbolic link planted in the slots' folder is
+/// never followed: the try fails and the link's target is never made.
+test "a planted link is no slot" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let k = kind_slots(tmp.path(), "shell", 1)
+        std.sys.Fs.make_dir_all(looprail.gostd.join(tmp.path(), "shell"))?
+        let target = looprail.gostd.join(tmp.path(), "elsewhere")
+        let made = try std.os.symlink(target, kind_slot_path(tmp.path(), "shell", 0))
+        assert made.is_ok()
+        let tried = try take_kind_slot(k, "shell", 1)
+        assert tried is .Err(e) && e.text.starts_with("open ${kind_slot_path(tmp.path(), "shell", 0)}: ")
+        assert !(std.sys.Fs.exists(target) ?? true)
+        assert k.running("shell", 1) == 0
+    }
+}

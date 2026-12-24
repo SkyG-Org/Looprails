@@ -1,0 +1,57 @@
+namespace looprail.run.engine
+
+/// A wait step waiting on its condition (LRP-0041), Go's Wait: its step and
+/// for_each item, its description, the condition, as looprail.spec's
+/// UNTIL_FILE, UNTIL_COMMAND, UNTIL_SIGNAL or UNTIL_API, and when it began
+/// to wait, with what a person needs to tell a healthy wait from a stuck
+/// one. A wait asks nobody, and nothing answers it. A time is its RFC 3339
+/// text, and Go's clone is Blood's own: a Wait holds no pointer.
+pub struct Wait {
+    /// The step.
+    pub step: str = ""
+    /// The for_each item, .None for the step's own wait.
+    pub item: Option<i64> = .None
+    /// The step's description.
+    pub description: str = ""
+    /// The condition it waits on.
+    pub until: str = ""
+    /// When it began to wait, RFC 3339.
+    pub since: str = ""
+    /// The attempt under way, from 1.
+    pub attempt: i64 = 0
+    /// The step's retries and its first attempt.
+    pub attempts: i64 = 0
+    /// The step's timeout, as written, "" for none.
+    pub timeout: str = ""
+    /// When the attempt's timeout runs out, RFC 3339: .None with none, and
+    /// while in retry_at.
+    pub timeout_at: Option<str> = .None
+    /// Set while the step is in its retry_delay: when its next attempt
+    /// starts to wait, RFC 3339. It waits on nothing until then.
+    pub retry_at: Option<str> = .None
+    /// Whether a wait on until.signal takes a signal now: it waits, and is
+    /// in a run that signals reach.
+    pub signal: bool = false
+    /// The command of until.command that runs now, rendered, its hidden
+    /// values masked, "" between two.
+    pub command: str = ""
+    /// The requests of until.api in the attempt under way: Go's WaitAPI, the
+    /// --std protocol's WaitAPI, whose JSON is Go's, which a run folder's
+    /// activity keeps.
+    pub api: Option<looprail.protocol.events.WaitAPI> = .None
+}
+
+/// What a unit tells its Attention of a wait step's wait, in place of Go's
+/// WaitShown, whose Update and End are funcs ShowWait returns, and of
+/// WaitShower's ShowWait. Blood stores no closure, so showing a wait is these
+/// events, which a unit hands on in order: Show once, any number of Update,
+/// End once and nothing after. An Attention that shows no waits drops them,
+/// as Go's ShowWait gives funcs that do nothing for one.
+pub enum WaitShow {
+    /// The wait begins to show, as w.
+    Show { w: Wait },
+    /// The wait shows anew, as w.
+    Update { w: Wait },
+    /// The wait ends.
+    End,
+}
