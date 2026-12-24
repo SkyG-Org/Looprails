@@ -237,7 +237,7 @@ pub struct Script {
 
 /// Lists the saved scripts by name, each with its runs.
 pub fn Folder.scripts(f: Folder) -> Vec<Script> needs { std.sys.Fs } fails { Error } {
-    let dir = join(f.root, SCRIPTS_DIR)
+    let dir = looprail.gostd.join(f.root, SCRIPTS_DIR)
     let listed = try std.sys.Fs.list(dir)
     let entries = match move listed {
         .Ok(es) => es,

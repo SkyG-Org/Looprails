@@ -60,7 +60,7 @@ pub fn Field.from_text(f: Field, text: str) -> looprail.spec.schema.Value fails 
 }
 
 fn yes_no(s: str) -> Option<bool> {
-    match std.text.lower(trim(s)) {
+    match std.text.lower(looprail.gostd.trim_space(s)) {
         "yes" | "true" => .Some(true),
         "no" | "false" => .Some(false),
         _ => .None,
@@ -68,12 +68,12 @@ fn yes_no(s: str) -> Option<bool> {
 }
 
 fn split_list(text: str, t: str) -> Option<looprail.spec.schema.Value> {
-    let s = trim(text)
+    let s = looprail.gostd.trim_space(text)
     if s.starts_with("[") { return decode_json(s) }
     if t == TYPE_OBJECT { return .None }
     let out: Vec<looprail.spec.schema.Value> = []
     for part in s.replace("\n", ",").split(",") {
-        let p = trim(part)
+        let p = looprail.gostd.trim_space(part)
         if p != "" { out.push(item_of(p, t)) }
     }
     .Some(.List(out))

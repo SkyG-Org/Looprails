@@ -40,10 +40,10 @@ priv fn bad_escape(what: [u8], at: u64) -> Invalid {
     let i: u64 = 0
     while i < what.len() {
         let r = rune_at(what, i)
-        if r.c == '`' || r.c == 0xFFFD || is_space(r.c) || !is_print(r.c) { escape = true }
+        if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { escape = true }
         i += r.len
     }
-    let shown = if escape { quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
+    let shown = if escape { looprail.gostd.quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
     invalid(at, "invalid escape sequence $shown in string")
 }
 
@@ -732,7 +732,7 @@ priv fn unwritable(v: looprail.spec.schema.Value, depth: u64) -> Option<str> {
             .Number(text) => {
                 let r = Reader { text: text.clone(), at: 0, raw_numbers: true }
                 if text == "" || read_number(mut r).is_none() || r.at != text.len() {
-                    return .Some("json: error calling MarshalJSONTo for type *json.Number: cannot parse ${quote(text)} as JSON number: invalid syntax")
+                    return .Some("json: error calling MarshalJSONTo for type *json.Number: cannot parse ${looprail.gostd.quote(text)} as JSON number: invalid syntax")
                 }
             }
             _ => {}

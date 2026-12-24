@@ -157,7 +157,7 @@ test "abandon stops the tasks at once" {
         assert n == 1
         assert live.is_empty()
         let lines: Vec<str> = []
-        for line in go_trim_space(std.sys.Fs.read_text(log)?).split("\n") {
+        for line in looprail.gostd.trim_space(std.sys.Fs.read_text(log)?).split("\n") {
             let cut = try line.find(": could not stop it")
             lines.push(match cut {
                 .Ok(i) => line[0..i].clone(),

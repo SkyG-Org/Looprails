@@ -16,6 +16,11 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let tsbuild = rest.starts_with("looprail.front.ts.tsbuild.")
         if !tsbuild && !rest.starts_with("looprail.fsx.") && !rest.starts_with("looprail.packfs.") && !rest.starts_with("looprail.packfs.pack ") {
             return rest.to_owned()

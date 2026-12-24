@@ -12,9 +12,9 @@ pub struct SchemaError {
 
 /// The problem with the property and keyword that caused it.
 pub fn SchemaError.text(e: SchemaError) -> str {
-    let at = if e.property == "" { "the schema" } else { "property ${quote(e.property)}" }
+    let at = if e.property == "" { "the schema" } else { "property ${looprail.gostd.quote(e.property)}" }
     if e.keyword == "" { return "$at: ${e.message}" }
-    "$at: keyword ${quote(e.keyword)} ${e.message}"
+    "$at: keyword ${looprail.gostd.quote(e.keyword)} ${e.message}"
 }
 
 fn problem(name: str, keyword: str, message: str) -> SchemaError {
@@ -80,7 +80,7 @@ fn check_required(name: str, prefix: str, schema: Map<str, looprail.spec.schema.
     let .List(list) = schema.get("required") ?? .Null else { fail problem(name, k, why) }
     for n in list {
         let .Str(key) = n else { fail problem(name, k, why) }
-        if !props.contains(key) { fail problem(name, k, "names ${quote(key)}, which is not a property") }
+        if !props.contains(key) { fail problem(name, k, "names ${looprail.gostd.quote(key)}, which is not a property") }
     }
 }
 

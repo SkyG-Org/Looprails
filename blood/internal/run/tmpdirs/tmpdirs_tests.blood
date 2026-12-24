@@ -53,7 +53,7 @@ priv fn perm_of(path: str) -> u16 needs { std.os.Libc } {
 /// Makes a symlink in the first link folder to target, as a run's link.
 /// The test removes it.
 priv fn link(target: str) -> str needs { std.sys.Env, std.os.Libc, std.sys.Random } {
-    let path = join(link_dirs()[0], "${LINK_PREFIX}t${random_text(8)}")
+    let path = looprail.gostd.join(link_dirs()[0], "${LINK_PREFIX}t${random_text(8)}")
     let _ = (try std.os.symlink(target, path)).is_ok()
     path
 }
@@ -64,14 +64,14 @@ priv fn check_linked(env: Map<str, str>, dir: str, b: str) -> bool needs { std.s
     let .Ok(real_base) = try std.sys.Fs.resolve(b) else { return false }
     for name in env.keys_view() {
         let path = env.get(name) ?? ""
-        let l = dir_of(path)
-        if dir_of(l) != dir || !base_of(l).starts_with(LINK_PREFIX) { return false }
+        let l = looprail.gostd.dir_of(path)
+        if looprail.gostd.dir_of(l) != dir || !looprail.gostd.base_of(l).starts_with(LINK_PREFIX) { return false }
         let .Some(st) = lstat_of(l) else { return false }
         if st.0 & S_IFMT != S_IFLNK { return false }
         let .Ok(resolved) = try std.sys.Fs.resolve(path) else { return false }
         if !resolved.starts_with("$real_base/") { return false }
         // The longest socket the path leaves room for, as Chromium makes one.
-        let socket = join(path, std.text.repeat("s", SOCKET_ROOM))
+        let socket = looprail.gostd.join(path, std.text.repeat("s", SOCKET_ROOM))
         let listened = try std.sys.Unix.listen(socket, 1)
         match move listened {
             .Ok(fd) => std.sys.Fs.close_quiet(move fd),
@@ -101,7 +101,7 @@ test "the folders are distinct, empty and removed" {
             assert check_linked(env, link_dirs()[0], b)
             s.close()?
             assert sorted_names(b).is_empty()
-            assert !exists(dir_of(env.get("TMPDIR")?))
+            assert !exists(looprail.gostd.dir_of(env.get("TMPDIR")?))
         }
     }
 }
@@ -168,10 +168,10 @@ test "evict removes the least recently changed" {
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("GOCACHE", looprail.spec.Tmpdir { max_size: "250B" }))?
             let dir = s.env().get("GOCACHE")?
-            std.os.mkdir(join(dir, "sub"), 0o700)?
-            let old = join(dir, "sub/old")
-            let mid = join(dir, "mid")
-            let fresh = join(dir, "fresh")
+            std.os.mkdir(looprail.gostd.join(dir, "sub"), 0o700)?
+            let old = looprail.gostd.join(dir, "sub/old")
+            let mid = looprail.gostd.join(dir, "mid")
+            let fresh = looprail.gostd.join(dir, "fresh")
             assert write(old, 100, 3 * 3600_000_000_000)
             assert write(mid, 100, 2 * 3600_000_000_000)
             assert write(fresh, 100, 3600_000_000_000)
@@ -180,7 +180,7 @@ test "evict removes the least recently changed" {
             assert !exists(old)
             assert exists(mid)
             assert exists(fresh)
-            assert !exists(join(dir, "sub"))
+            assert !exists(looprail.gostd.join(dir, "sub"))
             s.close()?
         }
     }
@@ -193,9 +193,9 @@ test "evict reaches into read-only folders" {
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("GOMODCACHE", looprail.spec.Tmpdir { max_size: "50B" }))?
             let dir = s.env().get("GOMODCACHE")?
-            let ro = join(dir, "mod")
+            let ro = looprail.gostd.join(dir, "mod")
             std.os.mkdir(ro, 0o700)?
-            let f = join(ro, "f")
+            let f = looprail.gostd.join(ro, "f")
             assert write(f, 100, 3600_000_000_000)
             assert chmod_dir(ro, 0o500)
             s.check()?
@@ -213,9 +213,9 @@ test "an evict that cannot reach the limit does not fail" {
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("A", looprail.spec.Tmpdir { max_size: "50B" }))?
             let dir = s.env().get("A")?
-            let a = join(dir, "a")
+            let a = looprail.gostd.join(dir, "a")
             assert write(a, 100, 3600_000_000_000)
-            std.os.link_bytes(std.bytes.of_str(a), std.bytes.of_str(join(dir, "b")))?
+            std.os.link_bytes(std.bytes.of_str(a), std.bytes.of_str(looprail.gostd.join(dir, "b")))?
             // Both names are one file, counted once, and evicting one name
             // frees nothing. Evict never fails a step: only on_full = "fail"
             // does.
@@ -269,9 +269,9 @@ test "evict keeps an empty folder it did not empty" {
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("A", looprail.spec.Tmpdir { max_size: "50B" }))?
             let dir = s.env().get("A")?
-            let fresh = join(dir, "fresh/sub")
+            let fresh = looprail.gostd.join(dir, "fresh/sub")
             std.sys.Fs.make_dir_all(fresh)?
-            let old = join(dir, "old")
+            let old = looprail.gostd.join(dir, "old")
             assert write(old, 100, 3600_000_000_000)
             s.check()?
             // The old file goes and a step's new empty folder stays.
@@ -289,16 +289,16 @@ test "evict does not reach through a swapped symlink" {
         let out = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move out)
         let outside = out.path()
-        let keep = join(outside, "f")
+        let keep = looprail.gostd.join(outside, "f")
         assert write(keep, 1, 0)
         assert chmod_dir(outside, 0o500)
         defer { let _ = chmod_dir(outside, 0o700) }
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("A", looprail.spec.Tmpdir { max_size: "50B" }))?
             let dir = s.env().get("A")?
-            let sub = join(dir, "sub")
+            let sub = looprail.gostd.join(dir, "sub")
             std.os.mkdir(sub, 0o700)?
-            assert write(join(sub, "f"), 100, 3600_000_000_000)
+            assert write(looprail.gostd.join(sub, "f"), 100, 3600_000_000_000)
             // A step swaps sub for a symlink out of the folder once eviction
             // has listed sub/f, under the folder's lock, and before it
             // removes it.
@@ -328,8 +328,8 @@ test "files with no blocks count their size" {
             d.insert("SPARSE", looprail.spec.Tmpdir { max_size: "100KB", on_full: ON_FULL_FAIL })
             let s = open(Set.none(), d)?
             let env = s.env()
-            let evicted = join(env.get("ZERO_EVICT")?, "f")
-            let kept = join(env.get("ZERO_FAIL")?, "f")
+            let evicted = looprail.gostd.join(env.get("ZERO_EVICT")?, "f")
+            let kept = looprail.gostd.join(env.get("ZERO_FAIL")?, "f")
             // Go skips the test where the filesystem gives blocks to a file
             // of holes or makes no sparse files; so does this one.
             let holes = true
@@ -338,7 +338,7 @@ test "files with no blocks count their size" {
                 assert truncate(path, 1500)
                 if std.sys.stat_blocks(std.os.lstat(path)?) != 0 { holes = false }
             }
-            let sparse = join(env.get("SPARSE")?, "f")
+            let sparse = looprail.gostd.join(env.get("SPARSE")?, "f")
             assert write(sparse, 4096, 3600_000_000_000)
             assert truncate(sparse, 1_000_000)
             let st = std.os.lstat(sparse)?
@@ -379,7 +379,7 @@ test "fail names the variable, the size and the limit" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("WORKDIR", looprail.spec.Tmpdir { max_size: "1KB", on_full: ON_FULL_FAIL }))?
-            let path = join(s.env().get("WORKDIR")?, "big")
+            let path = looprail.gostd.join(s.env().get("WORKDIR")?, "big")
             assert write(path, 1500, 0)
             let checked = try s.check()
             let text = match checked {
@@ -403,22 +403,22 @@ test "the sweep removes the folders of dead runs only" {
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let b = base()?
             let live = open(Set.none(), decl1("A", looprail.spec.Tmpdir {}))?
-            let dead = join(b, "rdead")
-            let young = join(b, "ryoung")
+            let dead = looprail.gostd.join(b, "rdead")
+            let young = looprail.gostd.join(b, "ryoung")
             for dir in [dead.clone(), young.clone()] {
-                std.sys.Fs.make_dir_all(join(dir, "0"))?
-                assert write(join(dir, LOCK_NAME), 0, 0)
+                std.sys.Fs.make_dir_all(looprail.gostd.join(dir, "0"))?
+                assert write(looprail.gostd.join(dir, LOCK_NAME), 0, 0)
             }
             // A run killed between making its folder and its lock leaves one
             // with no lock; one still being made is young.
-            let unlocked = join(b, "runlocked")
-            let making = join(b, "rmaking")
-            let other = join(b, "other")
+            let unlocked = looprail.gostd.join(b, "runlocked")
+            let making = looprail.gostd.join(b, "rmaking")
+            let other = looprail.gostd.join(b, "other")
             for dir in [unlocked.clone(), making.clone(), other.clone()] { std.os.mkdir(dir, 0o700)? }
             for dir in [dead.clone(), live.root.clone(), unlocked.clone(), other.clone()] { assert set_age(dir, 3600_000_000_000) }
             let dead_link = link(dead)
-            let dangling = link(join(b, "rcrashed"))
-            let elsewhere = link(join(elsewhere_dir.path(), "rgone"))
+            let dangling = link(looprail.gostd.join(b, "rcrashed"))
+            let elsewhere = link(looprail.gostd.join(elsewhere_dir.path(), "rgone"))
             sweep(b)
             let gone_dead = !exists(dead) && !exists(dead_link)
             let gone_dangling = !exists(dangling)
@@ -429,7 +429,7 @@ test "the sweep removes the folders of dead runs only" {
             let kept_others = exists(making) && exists(other)
             // Locking the live run's lock again would block: the run still
             // holds it.
-            let opened = std.os.Libc.open(join(live.root, LOCK_NAME), std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)?
+            let opened = std.os.Libc.open(looprail.gostd.join(live.root, LOCK_NAME), std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)?
             let again = try std.os.Libc.flock(opened, LOCK_EX | LOCK_NB)
             std.os.close_quiet(std.os.from_raw(opened))
             live.close()?
@@ -466,8 +466,8 @@ test "the sweep removes the folders of a killed run" {
             let root = run.root.clone()
             let l = run.link.clone()
             // The run made a locked folder under the cache.
-            assert dir_of(root) == b
-            assert exists(join(root, LOCK_NAME))
+            assert looprail.gostd.dir_of(root) == b
+            assert exists(looprail.gostd.join(root, LOCK_NAME))
             std.os.close_quiet(std.os.from_raw(run.lock))
             assert set_age(root, 2 * STALE_AFTER_NS)
             sweep(b)
@@ -485,11 +485,11 @@ test "base is in the home's cache without XDG_CACHE_HOME" {
         defer std.r#test.TempDir.close_quiet(move home)
         let patch = std.sys.EnvPatch.new().set("HOME", home.path())?.unset("XDG_CACHE_HOME")
         provide { std.sys.Env.Overlay(patch) } {
-            assert base()? == join(home.path(), ".cache/looprails")
+            assert base()? == looprail.gostd.join(home.path(), ".cache/looprails")
         }
         let empty = std.sys.EnvPatch.new().set("HOME", home.path())?.set("XDG_CACHE_HOME", "")?
         provide { std.sys.Env.Overlay(empty) } {
-            assert base()? == join(home.path(), ".cache/looprails")
+            assert base()? == looprail.gostd.join(home.path(), ".cache/looprails")
         }
     }
 }
@@ -500,16 +500,16 @@ test "close does not follow symlinks and removes read-only folders" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let out = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move out)
-        let keep = join(out.path(), "keep")
+        let keep = looprail.gostd.join(out.path(), "keep")
         assert write(keep, 1, 0)
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("A", looprail.spec.Tmpdir {}))?
             let dir = s.env().get("A")?
-            std.os.symlink(out.path(), join(dir, "link"))?
-            let ro = join(dir, "ro")
-            std.sys.Fs.make_dir_all(join(ro, "x"))?
-            assert write(join(ro, "x/f"), 1, 0)
-            assert chmod_dir(join(ro, "x"), 0o500)
+            std.os.symlink(out.path(), looprail.gostd.join(dir, "link"))?
+            let ro = looprail.gostd.join(dir, "ro")
+            std.sys.Fs.make_dir_all(looprail.gostd.join(ro, "x"))?
+            assert write(looprail.gostd.join(ro, "x/f"), 1, 0)
+            assert chmod_dir(looprail.gostd.join(ro, "x"), 0o500)
             s.close()?
             // The folder goes, and what its symlink points to stays.
             assert !exists(dir)
@@ -551,6 +551,11 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let ok = false
         for p in ["looprail.run.tmpdirs", "looprail.spec"] {
             if rest.starts_with("$p.") || rest.starts_with("$p ") { ok = true }
@@ -587,9 +592,9 @@ test "no symlink leads the sweep or eviction outside the run's folders" {
         let out = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move out)
         let outside = out.path()
-        let victim = join(outside, "victim")
+        let victim = looprail.gostd.join(outside, "victim")
         assert write(victim, 1000, 3 * 3600_000_000_000)
-        let outside_lock = join(outside, LOCK_NAME)
+        let outside_lock = looprail.gostd.join(outside, LOCK_NAME)
         assert write(outside_lock, 0, 0)
         let run = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move run)
@@ -598,23 +603,23 @@ test "no symlink leads the sweep or eviction outside the run's folders" {
             assert (try std.sys.Fs.make_dir_all(b)).is_ok()
             // A link in place of a run's folder, and a dead run whose lock
             // and whose folder hold links out.
-            assert (try std.os.symlink(outside, join(b, "rlinked"))).is_ok()
-            let dead = join(b, "rdead")
-            assert (try std.sys.Fs.make_dir_all(join(dead, "0"))).is_ok()
-            assert (try std.os.symlink(outside_lock, join(dead, LOCK_NAME))).is_ok()
-            assert (try std.os.symlink(outside, join(dead, "0/out"))).is_ok()
+            assert (try std.os.symlink(outside, looprail.gostd.join(b, "rlinked"))).is_ok()
+            let dead = looprail.gostd.join(b, "rdead")
+            assert (try std.sys.Fs.make_dir_all(looprail.gostd.join(dead, "0"))).is_ok()
+            assert (try std.os.symlink(outside_lock, looprail.gostd.join(dead, LOCK_NAME))).is_ok()
+            assert (try std.os.symlink(outside, looprail.gostd.join(dead, "0/out"))).is_ok()
             assert set_age(dead, 3600_000_000_000)
             // Short links to the root, to the folder outside and to the
             // cache's parent.
             let to_root = link("/")
             let to_out = link(outside)
-            let to_up = link(join(b, ".."))
+            let to_up = link(looprail.gostd.join(b, ".."))
             sweep(b)
             let kept_links = exists(to_root) && exists(to_out) && exists(to_up)
             for l in [to_root, to_out, to_up] { let _ = (try std.os.unlink(l)).is_ok() }
             assert kept_links
             assert !exists(dead)
-            assert exists(join(b, "rlinked"))
+            assert exists(looprail.gostd.join(b, "rlinked"))
             assert exists(victim) && exists(outside_lock)
         }
         // The runtime folder of the sweep's links is too long for a socket,
@@ -624,10 +629,10 @@ test "no symlink leads the sweep or eviction outside the run's folders" {
             // the folder itself.
             let s = open(Set.none(), decl1("A", looprail.spec.Tmpdir { max_size: "50B" }))?
             let f = s.visible.get("A")?.path
-            assert (try std.os.symlink(outside, join(f, "out"))).is_ok()
+            assert (try std.os.symlink(outside, looprail.gostd.join(f, "out"))).is_ok()
             assert (try s.check()).is_ok()
             // The link is longer than the limit, and goes, not what it names.
-            assert exists(victim) && !exists(join(f, "out"))
+            assert exists(victim) && !exists(looprail.gostd.join(f, "out"))
             assert (try std.os.rmdir(f)).is_ok()
             assert (try std.os.symlink(outside, f)).is_ok()
             assert (try s.check()).is_ok()
@@ -664,12 +669,12 @@ test "a folder deeper than any stack is measured, evicted and removed" {
         provide { std.sys.Env.Overlay(cache_env(tmp.path())) } {
             let s = open(Set.none(), decl1("A", looprail.spec.Tmpdir { max_size: "50B" }))?
             let dir = s.visible.get("A")?.path
-            assert write(join(dir, "old"), 100, 3600_000_000_000)
+            assert write(looprail.gostd.join(dir, "old"), 100, 3600_000_000_000)
             // 10,000 folders down, made each in the one above, as a path to
             // the deepest is longer than the kernel takes.
             assert nest(dir, 10_000)
             s.check()?
-            assert !exists(join(dir, "old"))
+            assert !exists(looprail.gostd.join(dir, "old"))
             s.close()?
             assert !exists(dir)
         }

@@ -1,12 +1,10 @@
-namespace looprail.agent.harness
+namespace looprail.gostd
 
 // Go's strconv.IsPrint tables, copied from strconv/isprint.go of go1.27.5,
 // which is_print reads. IS_PRINT_16 and IS_PRINT_32 are pairs of the first
 // and last characters of each printable range, and IS_NOT_PRINT_16 and
 // IS_NOT_PRINT_32 the characters inside them that are not printable, each of
-// IS_NOT_PRINT_32 less 0x10000. blood/bgtask/quote.blood and
-// blood/internal/feature/quote.blood hold the same tables: change them
-// together until https://github.com/SkyG-Org/Looprails/issues/1786 merges them.
+// IS_NOT_PRINT_32 less 0x10000.
 
 priv const IS_PRINT_16: [u16; 412] = [
     0x0020, 0x007e, 0x00a1, 0x0377, 0x037a, 0x037f, 0x0384, 0x0556, 0x0559, 0x058a, 0x058d, 0x05c7, 0x05d0,
@@ -154,7 +152,7 @@ priv fn search_32(a: [u32], x: u32) -> u64 {
 
 /// Whether c is printable as Go's strconv.IsPrint has it: a letter, mark,
 /// number, punctuation, symbol or the ASCII space.
-priv fn is_print(c: u32) -> bool {
+pub fn is_print(c: u32) -> bool {
     if c <= 0xFF {
         return (c >= 0x20 && c <= 0x7E) || (c >= 0xA1 && c != 0xAD)
     }
@@ -179,80 +177,82 @@ priv fn is_print(c: u32) -> bool {
     j >= IS_NOT_PRINT_32.len() || IS_NOT_PRINT_32[j] != x
 }
 
-/// Appends c escaped as Go's strconv quoting escapes a character that is not
-/// printable: \a, \b, \f, \n, \r, \t, \v, \xHH, \uHHHH or \UHHHHHHHH.
-priv fn push_escaped(mut out: str, c: u32) {
-    match c {
-        0x07 => out.push("\\a"),
-        0x08 => out.push("\\b"),
-        0x0C => out.push("\\f"),
-        0x0A => out.push("\\n"),
-        0x0D => out.push("\\r"),
-        0x09 => out.push("\\t"),
-        0x0B => out.push("\\v"),
-        _ => {
-            if c < 0x20 || c == 0x7F {
-                out.push("\\x")
-                std.text.push_hex_u64(mut out, c.to_u64(), 2)
-            } else if c < 0x10000 {
-                out.push("\\u")
-                std.text.push_hex_u64(mut out, c.to_u64(), 4)
-            } else {
-                out.push("\\U")
-                std.text.push_hex_u64(mut out, c.to_u64(), 8)
-            }
-        }
-    }
-}
-
-/// The bytes s[from..to] in double quotes as Go's strconv.Quote writes
-/// them: a quote and a backslash escaped, a printable character as it is,
-/// and any other escaped. from starts a character; a character that to cuts
-/// is written as Go writes bytes that are not UTF-8, each as \xHH.
-priv fn quote_span(s: str, from: u64, to: u64) -> str {
-    let out = "\""
-    let at = from
-    while at < to {
-        let d = std.text.decode_char(s, at)
-        if at + d.len > to {
-            while at < to {
-                out.push("\\x")
-                std.text.push_hex_u64(mut out, s.byte(at).to_u64(), 2)
-                at += 1
-            }
-            break
-        }
-        let c = d.c
-        if c == '"' || c == '\\' {
-            out.push("\\")
-            std.text.push_scalar(mut out, c)
-        } else if is_print(c) {
-            std.text.push_scalar(mut out, c)
-        } else {
-            push_escaped(mut out, c)
-        }
-        at += d.len
-    }
-    out.push("\"")
-    out
-}
-
-/// s in double quotes as Go's %q and strconv.Quote write it.
-priv fn quote(s: str) -> str {
-    quote_span(s, 0, s.len())
-}
-
-/// c in single quotes as Go's strconv.QuoteRune writes it.
-priv fn quote_rune(c: u32) -> str {
-    let out = "'"
-    if c == '\'' || c == '\\' {
+/// Appends c as Go's strconv quotes it inside the quote q: q and a
+/// backslash escaped, a printable character as it is, and any other as \a,
+/// \b, \f, \n, \r, \t, \v, \xHH, \uHHHH or \UHHHHHHHH.
+priv fn push_quoted(mut out: str, c: u32, q: u32) {
+    if c == q || c == '\\' {
         out.push("\\")
         std.text.push_scalar(mut out, c)
     } else if is_print(c) {
         std.text.push_scalar(mut out, c)
     } else {
-        push_escaped(mut out, c)
+        match c {
+            0x07 => out.push("\\a"),
+            0x08 => out.push("\\b"),
+            0x0C => out.push("\\f"),
+            0x0A => out.push("\\n"),
+            0x0D => out.push("\\r"),
+            0x09 => out.push("\\t"),
+            0x0B => out.push("\\v"),
+            _ => {
+                if c < 0x20 || c == 0x7F {
+                    out.push("\\x")
+                    std.text.push_hex_u64(mut out, c.to_u64(), 2)
+                } else if c < 0x10000 {
+                    out.push("\\u")
+                    std.text.push_hex_u64(mut out, c.to_u64(), 4)
+                } else {
+                    out.push("\\U")
+                    std.text.push_hex_u64(mut out, c.to_u64(), 8)
+                }
+            }
+        }
     }
+}
+
+/// s in double quotes as Go's strconv.Quote and %q write it: a quote and a
+/// backslash escaped, a printable character as it is, and any other as \a,
+/// \b, \f, \n, \r, \t, \v, \xHH, \uHHHH or \UHHHHHHHH. std.text.push_quoted
+/// is not it: it keeps characters Go escapes.
+pub fn quote(s: str) -> str {
+    let out = "\""
+    for c in s.chars() { push_quoted(mut out, c, '"') }
+    out.push("\"")
+    out
+}
+
+/// b in double quotes as Go's strconv.Quote writes a string of its bytes,
+/// which may be no UTF-8: each byte that starts no character as \xHH, and
+/// each character as quote writes it.
+pub fn quote_bytes(b: [u8]) -> str {
+    let out = "\""
+    let at: u64 = 0
+    while at < b.len() {
+        let step = try std.bytes.utf8_step(b, at)
+        if step is .Ok(n) {
+            let lead = b[at].to_u32()
+            let c = if n == 1 { lead } else if n == 2 { lead & 0x1F } else if n == 3 { lead & 0x0F } else { lead & 0x07 }
+            for i in 1..n { c = c << 6 | (b[at + i].to_u32() & 0x3F) }
+            push_quoted(mut out, c, '"')
+            at += n
+        } else {
+            out.push("\\x")
+            std.text.push_hex_u64(mut out, b[at].to_u64(), 2)
+            at += 1
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// c in single quotes as Go's strconv.QuoteRune writes it: a single quote
+/// and a backslash escaped, the rest as quote writes it, and U+FFFD for a
+/// number that is no Unicode scalar.
+pub fn quote_rune(c: u32) -> str {
+    let r = if c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) { 0xFFFD } else { c }
+    let out = "'"
+    push_quoted(mut out, r, '\'')
     out.push("'")
     out
 }

@@ -479,7 +479,8 @@ priv fn others_named() -> Vec<str> needs { std.sys.Fs } {
                 end += 1
             }
             let name = text[found..end].clone()
-            if !name.starts_with("looprail.front.ui") {
+            // looprail.gostd stands with std, as Go imports its standard library freely.
+            if !name.starts_with("looprail.front.ui") && !name.starts_with("looprail.gostd.") {
                 out.push(name)
             }
             at = end

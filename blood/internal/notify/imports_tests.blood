@@ -21,6 +21,11 @@ priv fn notify_other(line: str) -> str {
             continue
         }
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let ok = false
         for p in ["looprail.notify", "looprail.protocol.events", "looprail.text", "looprail.feature", "looprail.front.icons"] {
             if rest.starts_with("$p.") || rest.starts_with("$p ") {

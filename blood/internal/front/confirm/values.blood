@@ -164,32 +164,6 @@ fn to_json(v: looprail.spec.schema.Value) -> std.json.Value {
     }
 }
 
-/// Whether c is white space as Go's unicode.IsSpace has it, which is
-/// Unicode's White_Space, the set std.text.is_whitespace holds.
-priv fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
-
-/// s without the white space is_space finds at either end, as Go's
-/// strings.TrimSpace.
-fn trim_space(s: str) -> str {
-    let start: u64 = 0
-    while start < s.len() {
-        let d = std.text.decode_char(s, start)
-        if !is_space(d.c) {
-            break
-        }
-        start += d.len
-    }
-    let end = s.len()
-    while end > start {
-        let back = s.floor_char_boundary(end - 1)
-        if !is_space(std.text.decode_char(s, back).c) {
-            break
-        }
-        end = back
-    }
-    s[start..end].clone()
-}
-
 /// Whether v holds a float that is not finite, as a number such as 1e999
 /// reads. It walks with a stack of its own, as to_json does.
 priv fn has_infinite(v: looprail.spec.schema.Value) -> bool {

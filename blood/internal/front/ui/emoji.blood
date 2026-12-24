@@ -167,7 +167,7 @@ priv fn emoji_for(terminal: bool, color: bool, env: Environ) -> bool {
     if !terminal {
         return false
     }
-    let forced = std.text.lower(trim_space(env.get(ENV_EMOJI)))
+    let forced = std.text.lower(looprail.gostd.trim_space(env.get(ENV_EMOJI)))
     if forced == "1" || forced == "on" || forced == "true" || forced == "yes" {
         return true
     }

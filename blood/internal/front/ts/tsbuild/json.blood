@@ -44,20 +44,11 @@ priv fn bad_escape(what: [u8]) -> Failed {
     let at: u64 = 0
     while at < what.len() {
         let r = rune_at(what, at)
-        if r.c == '`' || r.c == 0xFFFD || is_space(r.c) || !is_print(r.c) { escape = true }
+        if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { escape = true }
         at += r.len
     }
-    let shown = if escape { quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
+    let shown = if escape { looprail.gostd.quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
     Failed { text: "invalid escape sequence $shown in string" }
-}
-
-/// Whether c is white space as Go's unicode.IsSpace has it.
-priv fn is_space(c: u32) -> bool {
-    match c {
-        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
-        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
-        _ => c >= 0x2000 && c <= 0x200A,
-    }
 }
 
 priv fn is_hex(c: u8) -> bool {

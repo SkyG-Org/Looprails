@@ -741,7 +741,7 @@ test "hide keeps a secret out of data however JSON spells it" {
 // Not in Go: the producer folder of a step is named as Go's url.PathEscape
 // names it, and the readers read it back as url.PathUnescape does.
 test "a step's folder name is path escaped as Go escapes it" {
-    assert path_escape("a b/c~d$&+:=@é%") == "a%20b%2Fc~d$&+:=@%C3%A9%25"
+    assert looprail.gostd.path_escape("a b/c~d$&+:=@é%") == "a%20b%2Fc~d$&+:=@%C3%A9%25"
     assert path_unescape("a%20b%2Fc~d$&+:=@%C3%A9%25") == .Some("a b/c~d$&+:=@é%")
     assert path_unescape("a+b") == .Some("a+b")
     assert path_unescape("bad%2") == .None && path_unescape("bad%zz") == .None && path_unescape("%") == .None

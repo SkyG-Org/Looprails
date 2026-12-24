@@ -589,5 +589,5 @@ pub fn Folder.read_proposal(f: Folder, n: i64) -> Proposal needs { std.sys.Fs } 
 
 /// Lists the numbers of the proposals written so far, in order.
 pub fn Folder.proposals(f: Folder) -> Vec<i64> needs { std.sys.Fs } fails { Error } {
-    numbers(join(f.root, PROPOSALS_DIR), Numbered { suffix: ".toml" })?
+    numbers(looprail.gostd.join(f.root, PROPOSALS_DIR), Numbered { suffix: ".toml" })?
 }

@@ -27,7 +27,7 @@ pub const PACK_NAME: str = "scripts.pack"
 /// Says whether stamp packs the file name of what it packs: every file but
 /// the pack itself and a file a write left half done.
 pub fn packs(name: str) -> bool {
-    base(name) != PACK_NAME && !name.ends_with(".tmp")
+    looprail.gostd.base_of(name) != PACK_NAME && !name.ends_with(".tmp")
 }
 
 /// What of packed, the folders and files of a page's pack, lies outside
@@ -75,7 +75,7 @@ priv fn read_file(p: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
 
 /// Reads the tsconfig.json in dir.
 pub fn read(dir: str) -> Config needs { std.sys.Fs } fails { Failed } {
-    let path = join(dir, "tsconfig.json")
+    let path = looprail.gostd.join(dir, "tsconfig.json")
     let b = read_file(path)?
     let raw = try { unmarshal(b)? } catch { Failed { text } => fail Failed { text: "$path: $text" } }
     let c = Config { dir: dir.clone(), root_dir: raw.root_dir, out_dir: raw.out_dir, include: raw.include }
@@ -84,10 +84,10 @@ pub fn read(dir: str) -> Config needs { std.sys.Fs } fails { Failed } {
 }
 
 /// The folder the compiled scripts keep their paths under.
-pub fn Config.root(c: Config) -> str { join(c.dir, c.root_dir) }
+pub fn Config.root(c: Config) -> str { looprail.gostd.join(c.dir, c.root_dir) }
 
 /// The folder tsc writes the compiled scripts to.
-pub fn Config.out(c: Config) -> str { join(c.dir, c.out_dir) }
+pub fn Config.out(c: Config) -> str { looprail.gostd.join(c.dir, c.out_dir) }
 
 /// The .ts files under root that Go's filepath.WalkDir visits, in its
 /// order, which seen has not, added to files and seen. It walks with a
@@ -114,7 +114,7 @@ priv fn walk(root: str, mut seen: Set<str>, mut files: Vec<str>) needs { std.sys
         let i = entries.len()
         while i > 0 {
             i -= 1
-            stack.push((join(p, entries[i].name), entries[i].kind is .Dir))
+            stack.push((looprail.gostd.join(p, entries[i].name), entries[i].kind is .Dir))
         }
     }
 }
@@ -126,13 +126,13 @@ pub fn Config.sources(c: Config) -> Vec<str> needs { std.sys.Fs } fails { Failed
     let files: Vec<str> = []
     for glob in c.include {
         if !glob.ends_with("**/*.ts") {
-            fail Failed { text: "${join(c.dir, "tsconfig.json")}: the include ${quote(glob)} is not a folder's **/*.ts" }
+            fail Failed { text: "${looprail.gostd.join(c.dir, "tsconfig.json")}: the include ${looprail.gostd.quote(glob)} is not a folder's **/*.ts" }
         }
         let folder: str = glob[..glob.len() - 7].clone()
-        walk(join(c.dir, folder), mut seen, mut files)?
+        walk(looprail.gostd.join(c.dir, folder), mut seen, mut files)?
     }
     files.sort()
-    let out: Vec<str> = [join(c.dir, "tsconfig.json")]
+    let out: Vec<str> = [looprail.gostd.join(c.dir, "tsconfig.json")]
     for f in move files { out.push(f) }
     out
 }
@@ -178,5 +178,5 @@ pub fn fresh(sources: str, built: str) needs { std.sys.Fs, std.sys.FsSys } fails
 /// the folder it runs in.
 priv fn fresh_in(root: Option<str>, sources: str, built: str) needs { std.sys.Fs } fails { Failed } {
     let .Some(module) = root else { return }
-    stale_named(join(module, sources), sources, built)?
+    stale_named(looprail.gostd.join(module, sources), sources, built)?
 }

@@ -25,7 +25,7 @@ test "a turn's record is written hidden and read back" {
         }
         let _note = f.new_turn(TURN_NOTE)?
         assert f.turns()? == want
-        assert !std.sys.Fs.read_text(join(f.turn_dir(1), "turn.json"))?.contains("s3cret")
+        assert !std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(1), "turn.json"))?.contains("s3cret")
     }
 }
 

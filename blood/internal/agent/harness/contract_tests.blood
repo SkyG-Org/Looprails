@@ -110,7 +110,7 @@ fn contract_claude(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>
     if err is .Some(e) {
         return e.text()
     }
-    if go_trim_space(turn.text) != "{}" {
+    if looprail.gostd.trim_space(turn.text) != "{}" {
         return "last message ${turn.text}"
     }
     ""

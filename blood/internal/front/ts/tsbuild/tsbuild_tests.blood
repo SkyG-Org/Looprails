@@ -14,6 +14,11 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let ours = rest.starts_with("looprail.front.ts.tsbuild.") || rest.starts_with("looprail.front.ts.tsbuild ")
         let packfs = rest.starts_with("looprail.packfs.") && !rest.starts_with("looprail.packfs.pack.")
         if !ours && !packfs { return rest.to_owned() }
@@ -50,7 +55,7 @@ test "it uses only packfs of looprail" {
 test "a test of any package fails on stale scripts" {
     provide { std.sys.Host, std.sys.FsSys } {
         let .Some(module) = looprail.packfs.checkout() else { assert false; return }
-        let built = hash(join(module, "internal/front/ts/expert"))?
+        let built = hash(looprail.gostd.join(module, "internal/front/ts/expert"))?
         fresh("internal/front/ts/expert", built)?
         let .Err(e) = try fresh("internal/front/ts/expert", "an older hash") else { assert false; return }
         assert e.text.contains("run \"go generate ./...\" in looprail/") && e.text.contains("internal/front/ts/expert")
@@ -77,11 +82,11 @@ priv fn page(tmp: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
         ("other/d.ts", "d"),
     ]
     for f in files {
-        let p = join(join(tmp, "ts"), f.0)
-        std.sys.Fs.make_dir_all(dir_of(p))?
+        let p = looprail.gostd.join(looprail.gostd.join(tmp, "ts"), f.0)
+        std.sys.Fs.make_dir_all(looprail.gostd.dir_of(p))?
         std.sys.write_text(p, f.1)?
     }
-    join(join(tmp, "ts"), "page")
+    looprail.gostd.join(looprail.gostd.join(tmp, "ts"), "page")
 }
 
 test "the hash follows the sources a page compiles" {
@@ -90,14 +95,14 @@ test "the hash follows the sources a page compiles" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = page(tmp.path())?
         let c = read(dir)?
-        assert c.out() == join(join(dir_of(dir_of(dir)), "out"), "gen")
+        assert c.out() == looprail.gostd.join(looprail.gostd.join(looprail.gostd.dir_of(looprail.gostd.dir_of(dir)), "out"), "gen")
         let before = hash(dir)?
         stale(dir, before)?
-        std.sys.write_text(join(dir, "../other/d.ts"), "d2")?
+        std.sys.write_text(looprail.gostd.join(dir, "../other/d.ts"), "d2")?
         // A file the page does not compile leaves it fresh.
         stale(dir, before)?
         for name in ["sub/b.ts", "../common/c.ts", "tsconfig.json"] {
-            let p = join(dir, name)
+            let p = looprail.gostd.join(dir, name)
             let b = std.sys.Fs.read(p)?
             let more = b.clone()
             more.push(' ')
@@ -157,19 +162,19 @@ test "read fails as Go's json.Unmarshal does" {
             ("{\"compilerOptions\": {\"ROOTDIR\": \"r\", \"outdir\": \"o\"}}", ""),
         ]
         for c in cases {
-            let dir = join(tmp.path(), "case")
+            let dir = looprail.gostd.join(tmp.path(), "case")
             std.sys.Fs.make_dir_all(dir)?
-            std.sys.write_text(join(dir, "tsconfig.json"), c.0)?
+            std.sys.write_text(looprail.gostd.join(dir, "tsconfig.json"), c.0)?
             let got = try read(dir)
             match got {
                 .Ok(cfg) => assert c.1 == "" && cfg.root_dir == "r" && cfg.out_dir == "o",
-                .Err(e) => if e.text != "${join(dir, "tsconfig.json")}: ${c.1}" { std.test.fail_msg("${c.0}: ${e.text}") },
+                .Err(e) => if e.text != "${looprail.gostd.join(dir, "tsconfig.json")}: ${c.1}" { std.test.fail_msg("${c.0}: ${e.text}") },
             }
         }
-        std.sys.write_text(join(tmp.path(), "tsconfig.json"), "{\"compilerOptions\": {\"rootDir\": \"r\"}}")?
+        std.sys.write_text(looprail.gostd.join(tmp.path(), "tsconfig.json"), "{\"compilerOptions\": {\"rootDir\": \"r\"}}")?
         let .Err(e) = try read(tmp.path()) else { assert false; return }
-        assert e.text == "${join(tmp.path(), "tsconfig.json")} sets no rootDir or no outDir"
-        let .Err(missing) = try read(join(tmp.path(), "none")) else { assert false; return }
-        assert missing.text == "open ${join(tmp.path(), "none")}/tsconfig.json: no such file or directory"
+        assert e.text == "${looprail.gostd.join(tmp.path(), "tsconfig.json")} sets no rootDir or no outDir"
+        let .Err(missing) = try read(looprail.gostd.join(tmp.path(), "none")) else { assert false; return }
+        assert missing.text == "open ${looprail.gostd.join(tmp.path(), "none")}/tsconfig.json: no such file or directory"
     }
 }

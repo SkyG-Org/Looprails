@@ -185,7 +185,7 @@ priv fn leaf(mut out: str, v: Value, style: Style) -> str {
             } else if t.is_empty() {
                 out.push("0")
             } else if !is_json_number(t) {
-                return "json: error calling MarshalJSONTo for type *json.Number: cannot parse ${go_quote(t)} as JSON number: invalid syntax"
+                return "json: error calling MarshalJSONTo for type *json.Number: cannot parse ${looprail.gostd.quote(t)} as JSON number: invalid syntax"
             } else {
                 out.push(t)
             }

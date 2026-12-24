@@ -184,11 +184,11 @@ pub fn Draft.edited(d: Draft, field: str) -> bool {
     }
     if field.starts_with(looprail.protocol.events.CONFIRM_LIMITS) {
         let k = after(field, looprail.protocol.events.CONFIRM_LIMITS)
-        return trim_space(d.text.limits.lookup(k) ?? "") != (init.limits.lookup(k) ?? "")
+        return looprail.gostd.trim_space(d.text.limits.lookup(k) ?? "") != (init.limits.lookup(k) ?? "")
     }
     if field.starts_with(looprail.protocol.events.CONFIRM_KINDS) {
         let k = after(field, looprail.protocol.events.CONFIRM_KINDS)
-        return trim_space(d.text.kinds.lookup(k) ?? "") != (init.kinds.lookup(k) ?? "")
+        return looprail.gostd.trim_space(d.text.kinds.lookup(k) ?? "") != (init.kinds.lookup(k) ?? "")
     }
     (d.text.inputs.lookup(field) ?? "") != (init.inputs.lookup(field) ?? "")
 }
@@ -330,7 +330,7 @@ priv fn Draft.choose(d: Draft) -> (looprail.protocol.events.ConfirmChoice, Vec<E
     let ch = looprail.protocol.events.ConfirmChoice { start: true }
     for input in d.ev.inputs {
         let typed = d.text.inputs.lookup(input.name) ?? ""
-        let text = trim_space(typed)
+        let text = looprail.gostd.trim_space(typed)
         let default = input.default.clone() ?? .Null
         if text == "" && !default.is_null() {
             ch.inputs.insert(input.name.clone(), default)
@@ -386,7 +386,7 @@ priv fn Draft.choose(d: Draft) -> (looprail.protocol.events.ConfirmChoice, Vec<E
 /// into, and adds what is wrong to errs.
 priv fn check_limits(shown: Vec<looprail.protocol.events.ConfirmLimit>, text: Map<str, str>, prefix: str, mut into: Map<str, i64>, mut errs: Vec<Error>) {
     for l in shown {
-        let t = trim_space(text.lookup(l.key) ?? "")
+        let t = looprail.gostd.trim_space(text.lookup(l.key) ?? "")
         if t == "" {
             if (l.max ?? 0) > 0 {
                 errs.push(Error { field: "$prefix${l.key}", msg: "needs a whole number of at least 1" })
@@ -514,14 +514,14 @@ pub fn Draft.lines(d: Draft, s: Section) -> Vec<Line> {
         }
         .Limits => {
             for l in d.ev.limits {
-                let v = trim_space(d.text.limits.lookup(l.key) ?? "")
+                let v = looprail.gostd.trim_space(d.text.limits.lookup(l.key) ?? "")
                 if v == "" {
                     v = "no cap"
                 }
                 out.push(d.marked(Line { field: limit_field(l.key), label: l.key.clone(), value: v, note: "this run, ${source_text(l.source)}" }))
             }
             for l in d.ev.kinds {
-                let v = trim_space(d.text.kinds.lookup(l.key) ?? "")
+                let v = looprail.gostd.trim_space(d.text.kinds.lookup(l.key) ?? "")
                 if v == "" {
                     v = "no cap"
                 }

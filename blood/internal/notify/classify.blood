@@ -47,8 +47,8 @@ pub fn new_state(s: Settings, name: str, since: Option<std.time.Timestamp>) -> S
 /// without the extension.
 pub fn looprail_name(path: str) -> str {
     if path == "" || path == "-" { return "" }
-    let b = base(path)
-    let e = ext(b)
+    let b = looprail.gostd.base_of(path)
+    let e = looprail.gostd.ext(b)
     if e != "" && b.ends_with(e) { b[..b.len() - e.len()].clone() } else { b }
 }
 
@@ -97,7 +97,7 @@ priv fn fill(st: State, key: str, n: Notification) -> Notification {
     out.run_dir = st.run_dir.clone()
     out.started = st.settings.started.clone()
     if st.run_dir != "" {
-        out.run_id = base(st.run_dir)
+        out.run_id = looprail.gostd.base_of(st.run_dir)
     }
     if !st.settings.detail {
         out.detail = ""

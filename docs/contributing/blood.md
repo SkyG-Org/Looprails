@@ -18,12 +18,14 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/internal/agent/acptest/fake/` | The binary of `acptest`'s fake agent, which its tests build |
 | `blood/internal/front/tui/` | The run's screen, rewritten on the vendored `tui`, as [The terminal UI on pkg/tui](blood-tui.md) says |
 | `blood/internal/scriptworker/` | The client of the Go program `looprail/cmd/looprail-scriptworker`, which runs jq and Starlark: [The script worker](blood-scriptworker.md). It has no Go package of its own |
+| `blood/internal/gostd/` | What looprail reads of Go's standard library and std does not give: `strings.TrimSpace` and `Fields`, `strconv.Quote`, `QuoteRune` and `IsPrint`, `filepath.Dir`, `Base`, `Ext` and `Join`, and `url.PathEscape`. `testdata/gen.go` writes Go's answers. No Go package |
 | `blood/internal/mdx/` | The Markdown that `lrinfo`, `front/web/simple`, `front/tui` and `sitegen/guide` render, on the vendored `md`: [Blood's Markdown beside Go's](blood-markdown.md). It has no Go package of its own |
 | `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
 | `blood/internal/httpd/`, `blood/internal/httpclient/` | looprail's HTTP server and client over the vendored `http`, which stand in for Go's `net/http`, so they have no Go package at their path |
 | `blood/PARITY.md` | Each Go package's test count beside its Blood package's, which `looprail-dev blood parity` writes |
 
 - Blood has no imports, and a member can use another member's public names with no `Dep` in its `package.blood`. So a package's import rule is a test that reads its sources, as `internal/text`'s `it uses no other package of looprail` does.
+- `looprail.gostd` stands with std in that rule, as Go's packages import `strings`, `strconv`, `path/filepath` and `net/url` freely. Each import test lets any package use it, with the same one-line comment. Nothing goes in it that std does with Go's results.
 - Tests go in a sibling `<name>_tests.blood`, one Blood `test` per Go test: a table of cases stays one test. A test runs in the folder `blood` was started in, which looprail-dev makes `blood/`.
 - A new folder that no glob of `members` takes in needs its own: `looprail-dev check tooling` fails on a package that none does.
 - A package from outside the workspace with C sources fails to link on NixOS: vendor it as a workspace member instead. No check fetches one.

@@ -329,6 +329,11 @@ priv fn confirm_other(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let ok = false
         for p in ["looprail.front.confirm", "looprail.protocol.events", "looprail.spec.schema"] {
             if rest.starts_with("$p.") || rest.starts_with("$p ") {

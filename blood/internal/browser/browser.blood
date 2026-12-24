@@ -3,15 +3,6 @@
 /// notifier's click.
 namespace looprail.browser
 
-/// Whether c is white space, as Go's unicode.IsSpace has it.
-priv fn is_space(c: u32) -> bool {
-    match c {
-        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
-        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
-        _ => c >= 0x2000 && c <= 0x200A,
-    }
-}
-
 /// Why a page did not open, as Go's error says it.
 pub struct Failed { pub text: str }
 
@@ -29,17 +20,7 @@ priv fn reason(kind: std.sys.IoKind) -> str {
 /// The command that opens a page, without the page: $BROWSER split as
 /// strings.Fields splits it, or the desktop's opener.
 priv fn argv() -> Vec<str> needs { std.sys.Env } fails { Failed } {
-    let s = std.sys.Env.var("BROWSER") ?? ""
-    let args: Vec<str> = []
-    let word: str = ""
-    for c in s.chars() {
-        if is_space(c) {
-            if !word.is_empty() { args.push(std.mem.take(mut word)) }
-        } else {
-            std.text.push_scalar(mut word, c)
-        }
-    }
-    if !word.is_empty() { args.push(word) }
+    let args = looprail.gostd.fields(std.sys.Env.var("BROWSER") ?? "")
     if !args.is_empty() { return args }
     if std.os.target() is .MacOs { return ["open"] }
     if std.os.target() is .Windows {

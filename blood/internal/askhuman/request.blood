@@ -103,14 +103,14 @@ pub fn Error.text(e: Error) -> str {
 }
 
 fn bad_kind(kind: str) -> Error {
-    .Message("kind ${quote(kind)} is not one of ${std.text.join(kinds(), ", ")}")
+    .Message("kind ${looprail.gostd.quote(kind)} is not one of ${std.text.join(kinds(), ", ")}")
 }
 
 /// Checks a question before asking it, parsing a form once for its default.
 pub fn Request.check(r: Request) fails { Error } {
     let kind = r.effective_kind()
     if !kinds().contains(kind) { fail bad_kind(kind) }
-    if trim(r.prompt) == "" { fail .Message("the prompt is empty") }
+    if looprail.gostd.trim_space(r.prompt) == "" { fail .Message("the prompt is empty") }
     r.check_options(kind)?
     if kind == KIND_FORM {
         if r.schema.is_empty() { fail .Message("a form question needs a schema") }
@@ -120,7 +120,7 @@ pub fn Request.check(r: Request) fails { Error } {
     let form = r.form()?
     check_count(r.attachments.len())?
     for i in 0..r.attachments.len() {
-        if trim(r.attachments[i].path) == "" { fail .Message("attachment ${i + 1} has no path") }
+        if looprail.gostd.trim_space(r.attachments[i].path) == "" { fail .Message("attachment ${i + 1} has no path") }
     }
     if !(r.default is .Null) {
         if (try r.shape(form, r.default)) is .Err(e) {
@@ -138,10 +138,10 @@ fn Request.check_options(r: Request, kind: str) fails { Error } {
     if r.options.is_empty() { fail .Message("a $kind question needs options") }
     let seen = Set.new<str>()
     for i in 0..r.options.len() {
-        let id = trim(r.options[i].id)
+        let id = looprail.gostd.trim_space(r.options[i].id)
         if id == "" { fail .Message("option ${i + 1} has no id") }
-        if id != r.options[i].id { fail .Message("option id ${quote(r.options[i].id)} has spaces around it") }
-        if !seen.insert(id.clone()) { fail .Message("option id ${quote(id)} is repeated") }
+        if id != r.options[i].id { fail .Message("option id ${looprail.gostd.quote(r.options[i].id)} has spaces around it") }
+        if !seen.insert(id.clone()) { fail .Message("option id ${looprail.gostd.quote(id)} is repeated") }
     }
 }
 

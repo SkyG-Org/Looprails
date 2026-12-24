@@ -138,7 +138,7 @@ pub fn TrailStandIn.typed(mut t: TrailStandIn, ev: terminal.Event) {
     let name = plain_key(ev)
     if name == "enter" {
         t.typing = false
-        t.query = looprail.front.ui.trim_space(t.find.text())
+        t.query = looprail.gostd.trim_space(t.find.text())
         return
     }
     if name == "esc" {

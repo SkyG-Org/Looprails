@@ -34,7 +34,7 @@ pub fn resolve_attachment(path: str, work_dir: str, run_dir: str) -> Attachment 
 }
 
 fn resolve_limited(path: str, work: str, run: str, limit: u64) -> Attachment needs { std.sys.Fs } fails { Error } {
-    if trim(path) == "" { fail .Message("the attachment has no path") }
+    if looprail.gostd.trim_space(path) == "" { fail .Message("the attachment has no path") }
     let full = if path.starts_with("/") { path.clone() } else { std.path.normalize(std.path.join(work, path)) }
     let result = try eval_links(full)
     let target = match move result {
@@ -131,7 +131,7 @@ fn safe_name(name: str) -> str {
         else if c < 0x20 || c == 0x7f || c == ':' { base.push("_") }
         else { std.text.push_scalar(mut base, c) }
     }
-    let s = trim(base)
+    let s = looprail.gostd.trim_space(base)
     let at: u64 = 0
     while at < s.len() && s.byte(at) == '.' { at += 1 }
     if s.len() - at > 200 {
@@ -192,7 +192,7 @@ pub fn store_upload(run_dir: str, question_id: str, name: str, read: u64 -> Resu
 }
 
 fn store_limited(run: str, id: str, name: str, read: u64 -> Result<Vec<u8>, str>, limit: u64) -> str needs { std.sys.Fs } fails { Error } {
-    if id == "" || id != safe_name(id) { fail .Message("question id ${quote(id)} is not a safe folder name") }
+    if id == "" || id != safe_name(id) { fail .Message("question id ${looprail.gostd.quote(id)} is not a safe folder name") }
     let dir = std.path.normalize(std.path.join(run, "questions/$id"))
     make_dirs(dir)?
     let (fd, path) = create_free(dir, safe_name(name))?

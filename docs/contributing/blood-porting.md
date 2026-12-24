@@ -75,7 +75,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `std.sys.write_text` and `std.sys.Fs.write` replace the file through a rename: a symlink becomes a plain file, and the file loses its mode. Go's `os.WriteFile` writes through the link and keeps the mode: open with `O_TRUNC`, as `harness`'s `write_text_file` does.
 - `std.sys.Fs.stat` is `lstat`: a link answers `Symlink`. Go's `os.Stat` follows links, as `std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))` does.
 - `std.text.lower` and `upper` map case as Go's `strings.ToLower` and `ToUpper` do.
-- `std.text.push_quoted` is not Go's `%q`. `internal/feature` holds a port of `strconv.Quote`, with Go's `IsPrint` tables, and `internal/spec/schema` a copy, since it may use no other package of looprail.
+- `std.text.push_quoted` is not Go's `%q`. `looprail.gostd` holds the one port of `strconv.Quote`, `QuoteRune` and `IsPrint`, with Go's tables, as [The layout](blood.md#the-layout) says.
 - `blood lint` refuses `std.text.push_byte` of a byte it cannot prove ASCII: test `b < 128` in the same `if`.
 - A slice `[str]` has no `.contains`: take a `Vec<str>`. `Vec.pop` fails with `NotFound`, so `let _ = v.pop()` is refused: use `v.truncate(v.len() - 1)`.
 - A `.Some(i)` given to `break` in a `for … else` has no type to name its owner: return it from a helper function instead.
@@ -150,7 +150,7 @@ Blood 0.0.20 embeds no file, as [Embedded files](blood-embed.md) says. `looprail
 | `json.Decoder` with `UseNumber`, or `encoding/json`'s text of a value | `internal/spec/schema` holds both for its `Value`, with Go's rules: a lone surrogate reads as U+FFFD, and the writer escapes U+2028 and U+2029 and leaves HTML alone |
 | A fixed regular expression whose results must be Go's | Match it by hand, as `internal/redact` does, and compare it with Go's over random inputs. `(?i)` folds `k` to U+212A and `s` to U+017F |
 | Go's `json.Unmarshal` errors | Go 1.27 builds `encoding/json` on `encoding/json/v2`, whose texts differ from older Go's, such as ``invalid escape sequence `\x` in string`` and `cannot unmarshal number into .include.0`. `internal/front/ts/tsbuild`'s `json.blood` holds them for its one struct |
-| Go's `filepath.Clean`, `Join` and `Rel` | `std.path.normalize` is `Clean`, and `std.text.is_whitespace` is `unicode.IsSpace`, both checked against Go. `relative` is not proven equal to `Rel`. `internal/front/ts/tsbuild`'s `path.blood` holds ports. `Rel` cleans what it builds, so `Rel("a", ".")` is `..` |
+| Go's `filepath.Clean`, `Join` and `Rel` | `std.path.normalize` is `Clean`, `is_abs` is `IsAbs` and `std.text.is_whitespace` is `unicode.IsSpace`, checked against Go. `looprail.gostd` has `Join`. `relative` is not `Rel`, which `tsbuild`'s `path.blood` ports. `Rel` cleans what it builds, so `Rel("a", ".")` is `..` |
 | A template | No template engine exists. `http.HtmlBuf` builds escaped HTML |
 | Bytes in source | `b"a\x00c"` is a `[u8; 3]` literal. A `str` const of 200 KB builds, where a byte array over about 128 KiB does not. `std.enc.base64_decode_vec` reads base64 back |
 | An `html/template` page | No engine exists. Write a typed function on `http.HtmlBuf`, as `render`'s `write_selector`: markup through `raw`, each value through `attr`, `attr_url` or `text`. Never put a value in a `<script>` or `<style>` body or an `on*` attribute: use a `type="application/json"` element |

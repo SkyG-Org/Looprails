@@ -33,7 +33,7 @@ pub shareable service Transport {
 fn build_post(c: Client, body: str) -> Post fails { Failure } {
     for b in std.bytes.of_str(c.endpoint) {
         if b < 32 || b == 127 {
-            fail Failure.Other("building the request: ${hide(c, "parse ${quote(c.endpoint)}: net/url: invalid control character in URL")}")
+            fail Failure.Other("building the request: ${hide(c, "parse ${looprail.gostd.quote(c.endpoint)}: net/url: invalid control character in URL")}")
         }
     }
     let headers = Map.new<str, str>()
@@ -61,21 +61,21 @@ fn build_post(c: Client, body: str) -> Post fails { Failure } {
 pub layer HttpClient: Transport needs { http.Client, std.tasks.Tasks } {
     fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network } {
         if (try std.url.parse(request.endpoint)).is_err() {
-            fail Network { message: "Post ${quote(request.endpoint)}: invalid URL" }
+            fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: invalid URL" }
         }
         let req = http.ClientRequest.post(request.endpoint)
         for key in request.headers.keys_view() {
             let value = request.headers.lookup(key) ?? ""
             if !header_valid(key, true) {
-                fail Network { message: "Post ${quote(request.endpoint)}: net/http: invalid header field name ${quote(key)}" }
+                fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: net/http: invalid header field name ${looprail.gostd.quote(key)}" }
             }
             if !header_valid(value, false) {
                 let label = if key == "authorization" { "Authorization" } else { key.clone() }
-                fail Network { message: "Post ${quote(request.endpoint)}: net/http: invalid header field value for ${quote(label)}" }
+                fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: net/http: invalid header field value for ${looprail.gostd.quote(label)}" }
             }
             let added = try req.headers.set(key, value)
             if added.is_err() {
-                fail Network { message: "Post ${quote(request.endpoint)}: net/http: invalid header field value for ${quote(key)}" }
+                fail Network { message: "Post ${looprail.gostd.quote(request.endpoint)}: net/http: invalid header field value for ${looprail.gostd.quote(key)}" }
             }
         }
         req.body = http.ClientBody.Text { data: request.body.clone() }
@@ -86,7 +86,7 @@ pub layer HttpClient: Transport needs { http.Client, std.tasks.Tasks } {
         let result = race { exchange(req, request.limit), watch(ctx) }
         match move result {
             .Ok(r) => r,
-            .Err(message) => fail Network { message: if message.is_empty() { "context canceled" } else { "Post ${quote(request.endpoint)}: $message" } },
+            .Err(message) => fail Network { message: if message.is_empty() { "context canceled" } else { "Post ${looprail.gostd.quote(request.endpoint)}: $message" } },
         }
     }
 }

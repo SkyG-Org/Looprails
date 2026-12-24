@@ -76,7 +76,7 @@ pub struct FieldError {
 
 /// A field error with the field name quoted.
 pub fn FieldError.text(e: FieldError) -> str {
-    "field ${quote(e.field)}: ${e.message}"
+    "field ${looprail.gostd.quote(e.field)}: ${e.message}"
 }
 
 fn key_order(root: looprail.spec.schema.Value, path: Vec<str>) -> Vec<str> {

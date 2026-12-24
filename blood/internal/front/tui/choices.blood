@@ -60,7 +60,7 @@ pub fn ChoiceList.key(mut l: ChoiceList, ev: terminal.Event) -> ListMove {
         }
         if typed == "enter" {
             let value = l.input.text()
-            let text = looprail.front.ui.trim_space(value)
+            let text = looprail.gostd.trim_space(value)
             if text.is_empty() {
                 l.said = "Type something first, or Esc to go back to the choices."
                 return ListMove {}

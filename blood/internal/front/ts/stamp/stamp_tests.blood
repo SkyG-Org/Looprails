@@ -15,6 +15,11 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let ours = rest.starts_with("looprail.front.ts.stamp.") || rest.starts_with("looprail.front.ts.stamp ")
         let allowed = rest.starts_with("looprail.front.ts.tsbuild.") || rest.starts_with("looprail.fsx.")
         let packfs = rest.starts_with("looprail.packfs.") && !rest.starts_with("looprail.packfs.pack.")
@@ -58,7 +63,7 @@ priv fn module(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
         ("pkg/assets/page.tmpl", "T"),
     ]
     for f in files {
-        let p = join(root, f.0)
+        let p = looprail.gostd.join(root, f.0)
         std.sys.Fs.make_dir_all(std.path.parent(p) ?? root)?
         std.sys.write_text(p, f.1)?
     }
@@ -72,24 +77,24 @@ test "stamp prunes the scripts and writes the pack and ts_gen.go" {
     provide { std.sys.Host, std.sys.FsSys } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let root = clean(tmp.path())
+        let root = std.path.normalize(tmp.path())
         module(root)?
-        let pkg = join(root, "pkg")
+        let pkg = looprail.gostd.join(root, "pkg")
         let printed = ""
         let args: Vec<str> = ["-shared", "common", "../ts/page", "assets/page.tmpl"]
         if (try run(pkg, pkg, args, "web", mut printed)) is .Err(e) { std.test.fail_msg(e.text); return }
         assert printed == ""
-        assert std.sys.Fs.read_text(join(pkg, "ts_gen.go"))? == GO_TS_GEN
-        assert !(std.sys.Fs.exists(join(pkg, "assets/gen/page/gone.js"))?)
-        assert std.sys.Fs.exists(join(pkg, "assets/gen/page/a.js"))?
-        assert std.sys.Fs.exists(join(pkg, "assets/gen/common/c.js"))?
+        assert std.sys.Fs.read_text(looprail.gostd.join(pkg, "ts_gen.go"))? == GO_TS_GEN
+        assert !(std.sys.Fs.exists(looprail.gostd.join(pkg, "assets/gen/page/gone.js"))?)
+        assert std.sys.Fs.exists(looprail.gostd.join(pkg, "assets/gen/page/a.js"))?
+        assert std.sys.Fs.exists(looprail.gostd.join(pkg, "assets/gen/common/c.js"))?
         // Go's pack holds the same records: Blood compresses them otherwise.
-        let records = std.compress.gzip.decompress(std.sys.Fs.read(join(pkg, "assets/gen/scripts.pack"))?, 1024)?
+        let records = std.compress.gzip.decompress(std.sys.Fs.read(looprail.gostd.join(pkg, "assets/gen/scripts.pack"))?, 1024)?
         assert records == std.bytes.of_str("\u{14}assets/gen/page/a.js\u{1}A\u{10}assets/page.tmpl\u{1}T")
         // A second run changes nothing, and packs the pack itself in no pack.
         let again = ""
         if (try run(pkg, pkg, ["../ts/page"], "web", mut again)) is .Err(e) { std.test.fail_msg(e.text); return }
-        let whole = std.compress.gzip.decompress(std.sys.Fs.read(join(pkg, "assets/gen/scripts.pack"))?, 1024)?
+        let whole = std.compress.gzip.decompress(std.sys.Fs.read(looprail.gostd.join(pkg, "assets/gen/scripts.pack"))?, 1024)?
         assert whole == std.bytes.of_str("\u{16}assets/gen/common/c.js\u{1}C\u{14}assets/gen/page/a.js\u{1}A")
         let .Err(missing) = try run(pkg, pkg, ["-shared", "none", "../ts/page"], "web", mut again) else { assert false; return }
         assert missing.text == "-shared none: stat assets/gen/none: no such file or directory"

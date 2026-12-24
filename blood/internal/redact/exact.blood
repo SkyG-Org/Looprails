@@ -102,22 +102,6 @@ priv fn query_escape(v: str) -> str {
     out
 }
 
-/// v as Go's url.PathEscape writes it: every byte as %XX but the unreserved
-/// ones and $, &, +, :, = and @.
-priv fn path_escape(v: str) -> str {
-    let out: str = ""
-    for i in 0..v.len() {
-        let b = v.byte(i)
-        if b < 128 && (is_unreserved(b) || b == '$' || b == '&' || b == '+' || b == ':' || b == '=' || b == '@') {
-            std.text.push_byte(mut out, b)
-        } else {
-            out.push("%")
-            push_hex(mut out, b, UPPER_HEX)
-        }
-    }
-    out
-}
-
 /// Adds v, shown as [shown], to forms, as it is and in each form Go's JSON,
 /// a query and a path escape it to that differs from it, as Go's Exact
 /// does. Then it adds the forms Go has not: std.json's, and each of the two
@@ -130,14 +114,14 @@ priv fn add_forms(mut forms: Vec<Form>, v: str, shown: str) {
     let mark = "[$shown]"
     forms.push(Form { text: v.clone(), shown: mark.clone() })
     let go = json_escape(v, true)
-    for f in [go.clone(), query_escape(v), path_escape(v)] {
+    for f in [go.clone(), query_escape(v), looprail.gostd.path_escape(v)] {
         if f != v {
             forms.push(Form { text: f.clone(), shown: mark.clone() })
         }
     }
     let blood = json_escape(v, false)
     let seen: Set<str> = Set.new()
-    for f in [v.clone(), go.clone(), query_escape(v), path_escape(v)] {
+    for f in [v.clone(), go.clone(), query_escape(v), looprail.gostd.path_escape(v)] {
         let _ = seen.insert(f.clone())
     }
     for f in [blood.clone(), json_escape(go, true), json_escape(go, false), json_escape(blood, true), json_escape(blood, false)] {

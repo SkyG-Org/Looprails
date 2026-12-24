@@ -88,6 +88,11 @@ priv fn other_package(line: str) -> str {
     let ns = std.text.join(["looprail", ""], ".")
     while (try line.find_from(ns, at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let ok = false
         for own in ["run.logs", "protocol.events.", "bgtask.", "redact."] {
             if rest.starts_with("$ns$own") {

@@ -216,9 +216,9 @@ priv fn unpack(data: [u8]) -> Map<str, Vec<u8>> fails { Failed } {
         }
         let .Some(b) = value else { fail Failed { text: "packfs: ${std.text.from_utf8_lossy(key)}: unexpected EOF" } }
         let .Ok(name) = try std.text.from_utf8_slice(key) else {
-            fail Failed { text: "packfs: ${quote_bytes(key)} is no path of a file" }
+            fail Failed { text: "packfs: ${looprail.gostd.quote_bytes(key)} is no path of a file" }
         }
-        if !valid(name) { fail Failed { text: "packfs: ${quote(name)} is no path of a file" } }
+        if !valid(name) { fail Failed { text: "packfs: ${looprail.gostd.quote(name)} is no path of a file" } }
         files.insert(name, b)
     }
     files
@@ -236,31 +236,6 @@ priv fn corrupt_offset(data: [u8]) -> u64 {
         if result is .Err(.Corrupt) { hi = mid } else { lo = mid + 1 }
     }
     lo - 10
-}
-
-/// data as Go's %q writes a []byte: each byte that starts no character of
-/// UTF-8 as \xHH, the characters as quote writes them.
-priv fn quote_bytes(data: [u8]) -> str {
-    let out = "\""
-    let at: u64 = 0
-    let from: u64 = 0
-    while at < data.len() {
-        let step = try std.bytes.utf8_step(data, at)
-        if step is .Ok(n) {
-            at += n
-        } else {
-            let q = quote(std.text.from_utf8_slice(data[from..at]) ?? "")
-            out.push(q[1..q.len() - 1])
-            out.push("\\x")
-            std.text.push_hex_u64(mut out, data[at].to_u64(), 2)
-            at += 1
-            from = at
-        }
-    }
-    let q = quote(std.text.from_utf8_slice(data[from..at]) ?? "")
-    out.push(q[1..q.len() - 1])
-    out.push("\"")
-    out
 }
 
 /// The files under each root of dir, each by its path from dir, as one gzip

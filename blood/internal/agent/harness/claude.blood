@@ -16,7 +16,7 @@ pub const CLAUDE_TOOL_IDLE: str = "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"
 /// a whole tool call, MCP_TOOL_TIMEOUT, is almost 28 hours by default, and
 /// stays as it is.
 pub fn claude_env(command: Vec<str>, env: Option<Vec<str>>) -> Option<Vec<str>> needs { std.sys.ProcSys } {
-    if command.is_empty() || base(command[0]) != CLAUDE_COMMAND {
+    if command.is_empty() || looprail.gostd.base_of(command[0]) != CLAUDE_COMMAND {
         return env.clone()
     }
     let out = if env is .Some(e) { e.clone() } else { std.sys.inherited_env() }
@@ -51,7 +51,7 @@ pub fn claude_families() -> Vec<str> {
 /// it has no command, or its command starts claude-agent-acp.
 pub fn is_claude(provider: str, command: Vec<str>) -> bool {
     if !command.is_empty() {
-        return base(command[0]) == CLAUDE_COMMAND
+        return looprail.gostd.base_of(command[0]) == CLAUDE_COMMAND
     }
     provider == "claude"
 }

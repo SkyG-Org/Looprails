@@ -224,7 +224,7 @@ fn hide_value(hide: Hide, v: std.json.Value) -> std.json.Value {
 
 /// The path of reports.jsonl.
 pub fn Folder.reports_path(f: Folder) -> str {
-    join(f.root, REPORTS_FILE)
+    looprail.gostd.join(f.root, REPORTS_FILE)
 }
 
 /// Adds the report r, JSON, its secrets hidden, as one line to the end of

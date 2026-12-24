@@ -85,19 +85,19 @@ priv fn is_flag_name(name: str) -> bool {
 
 /// What is wrong with f as a line of the registry, added to problems.
 priv fn line_problems(f: Flag, mut problems: Vec<str>) {
-    let name = quote(f.name)
+    let name = looprail.gostd.quote(f.name)
     if !is_flag_name(f.name) {
         problems.push("flag $name: the name is not [a-z][a-z0-9_]*")
     }
-    if trim_space(f.doc) == "" {
+    if looprail.gostd.trim_space(f.doc) == "" {
         problems.push("flag $name has no doc")
     }
     if f.stage == RETIRED {
-        if trim_space(f.why) == "" {
+        if looprail.gostd.trim_space(f.why) == "" {
             problems.push("flag $name is retired, and does not say why")
         }
     } else if f.stage != PREVIEW {
-        let stage = quote(f.stage)
+        let stage = looprail.gostd.quote(f.stage)
         problems.push("flag $name has the stage $stage, not preview or retired")
     }
 }
@@ -119,7 +119,7 @@ pub fn check_flags(flags: [Flag]) fails { BadFlags } {
     for f in flags {
         line_problems(f, mut problems)
         if seen.contains(f.name) {
-            let name = quote(f.name)
+            let name = looprail.gostd.quote(f.name)
             problems.push("flag $name is registered twice")
         }
         seen.insert(f.name.clone())

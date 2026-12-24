@@ -177,6 +177,11 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         let own = rest.starts_with("looprail.procgroup.") || rest.starts_with("looprail.procgroup ")
         if !own || rest.starts_with("looprail.procgroup.libc") {
             return rest.to_owned()

@@ -107,7 +107,7 @@ priv fn render(arg: Arg, verb: str) -> str {
     }
     if verb == "q" {
         if arg is .Int(n) { return quote_rune(n) }
-        return quote(value)
+        return looprail.gostd.quote(value)
     }
     "%!$verb($kind=$value)"
 }
@@ -115,13 +115,7 @@ priv fn render(arg: Arg, verb: str) -> str {
 /// n as Go's %q writes an integer: the character in single quotes, U+FFFD
 /// for a number that is none.
 priv fn quote_rune(n: i64) -> str {
-    let c: u32 = if n < 0 || n > 0x10FFFF || n >= 0xD800 && n <= 0xDFFF { 0xFFFD } else { n.to_u64().to_u32() }
-    if c == 0x27 { return "'\\''" }
-    if c == 0x22 { return "'\"'" }
-    let one = ""
-    std.text.push_scalar(mut one, c)
-    let q = quote(one)
-    "'${q[1..q.len() - 1]}'"
+    looprail.gostd.quote_rune(if n < 0 || n > 0x10FFFF { 0xFFFD } else { n.to_u64().to_u32() })
 }
 
 /// The rule's format filled in with args, as Go's fmt.Sprintf fills it for

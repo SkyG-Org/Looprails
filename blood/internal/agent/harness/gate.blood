@@ -255,9 +255,9 @@ pub fn command_text(raw_input: Option<std.json.Value>, title: str, titled: bool)
             }
         }
     }
-    cmd = go_trim_space(cmd)
+    cmd = looprail.gostd.trim_space(cmd)
     if cmd.is_empty() && titled {
-        cmd = go_trim_space(trim_ticks(title))
+        cmd = looprail.gostd.trim_space(trim_ticks(title))
     }
     cmd
 }

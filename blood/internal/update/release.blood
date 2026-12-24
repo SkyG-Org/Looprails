@@ -49,7 +49,7 @@ fn parse_date(s: str) -> Option<Date> {
 /// -dev pre-release and a -dirty tree are no release.
 fn build_date(version: str) -> Option<Date> {
     if !looprail.feature.release(version) { return .None }
-    let v = trim_space(version)
+    let v = looprail.gostd.trim_space(version)
     let core: str = if (try v.find("+")) is .Ok(plus) { v[..plus].clone() } else { v.clone() }
     parse_date(core)
 }

@@ -73,9 +73,9 @@ fn open_in(root: std.os.DirFd, rel: str) -> std.os.DirFd needs { std.os.Libc } f
 /// Removes rel, a file or an empty folder, in root, as Go's os.Root.Remove
 /// does: it unlinks it, else removes it as a folder.
 fn remove_in(root: std.os.DirFd, rel: str) needs { std.os.Libc } fails { std.os.Errno } {
-    let parent = open_in(root, dir_of(rel))?
+    let parent = open_in(root, looprail.gostd.dir_of(rel))?
     defer std.os.DirFd.close_quiet(move parent)
-    let name = base_of(rel)
+    let name = looprail.gostd.base_of(rel)
     let first = try parent.unlink_at(name, 0)
     let .Err(e) = first else { return }
     let second = try parent.unlink_at(name, std.os.AT_REMOVEDIR)
@@ -94,7 +94,7 @@ fn remove(root: std.os.DirFd, rel: str) -> bool needs { std.os.Libc } {
         .Ok(_) => return true,
         .Err(e) => if e.code == std.os.ENOENT { return true },
     }
-    let dir = dir_of(rel)
+    let dir = looprail.gostd.dir_of(rel)
     loop {
         let opened = try open_in(root, dir)
         match move opened {
@@ -112,7 +112,7 @@ fn remove(root: std.os.DirFd, rel: str) -> bool needs { std.os.Libc } {
             .Err(_) => {},
         }
         if dir == "." { break }
-        dir = dir_of(dir)
+        dir = looprail.gostd.dir_of(dir)
     }
     let again = try remove_in(root, rel)
     match again {
@@ -161,7 +161,7 @@ fn evict(f: Folder, watch: (str, bool) -> ()) needs { std.sys.Fs, std.os.Libc } 
         if total <= f.limit { break }
         if remove(root, x.rel) {
             total -= x.size
-            let d = dir_of(x.rel)
+            let d = looprail.gostd.dir_of(x.rel)
             if !lost.contains(d) { lost.push(d) }
         }
     }
@@ -176,7 +176,7 @@ fn prune_empty(root: std.os.DirFd, dirs: [str]) needs { std.os.Libc } {
         let dir = start.clone()
         while dir != "." {
             if (try remove_in(root, dir)).is_err() { break }
-            dir = dir_of(dir)
+            dir = looprail.gostd.dir_of(dir)
         }
     }
 }

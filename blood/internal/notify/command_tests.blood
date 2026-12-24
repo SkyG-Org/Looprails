@@ -22,7 +22,7 @@ priv fn hook_events(path: str) -> Vec<HookEvent> needs { std.sys.Fs } {
 
 /// A notify command that appends each event to path, on a line of its own.
 priv fn append_command(path: str) -> str {
-    "{ cat; echo; } >> ${quote(path)}"
+    "{ cat; echo; } >> ${looprail.gostd.quote(path)}"
 }
 
 /// Runs the notify command sink of command: its task runs the command for
@@ -79,7 +79,7 @@ test "a command that fails first is not switched off" {
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let count = quote(std.path.join(dir.path(), "count"))
+        let count = looprail.gostd.quote(std.path.join(dir.path(), "count"))
         // The first run fails, and each later one works.
         let command = "cat >/dev/null; n=$$(cat $count 2>/dev/null || echo 0); echo $$((n+1)) > $count; [ \"$$n\" -gt 0 ] || { echo boom >&2; exit 3; }"
         let h = Hub.new()
@@ -100,7 +100,7 @@ test "a command that hangs is killed with its children" {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move dir)
         let pids = std.path.join(dir.path(), "pids")
-        let command = "sleep 60 & echo $$! >> ${quote(pids)}; wait"
+        let command = "sleep 60 & echo $$! >> ${looprail.gostd.quote(pids)}; wait"
         let h = Hub.new()
         // Go's test waits for both children to start, and bounds the sends
         // by a time. On a loaded machine a shell can take longer to start

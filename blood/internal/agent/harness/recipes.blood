@@ -25,7 +25,7 @@ pub struct NoHarnessError {
 
 /// The error's text, as Go's ResolveCommand gives it.
 pub fn NoHarnessError.error(e: NoHarnessError) -> str {
-    "provider ${quote(e.provider)} has no harness: use one of ${std.text.join(providers(), ", ")}, or add [harnesses.${e.provider}] with a command"
+    "provider ${looprail.gostd.quote(e.provider)} has no harness: use one of ${std.text.join(providers(), ", ")}, or add [harnesses.${e.provider}] with a command"
 }
 
 /// Works out the argv to start. An explicit command wins, then the extra

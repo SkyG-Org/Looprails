@@ -115,7 +115,7 @@ pub fn Status.hidden(s: Status, hide: Hide) -> Status {
 
 /// The path of status.jsonl.
 pub fn Folder.status_path(f: Folder) -> str {
-    join(f.root, STATUS_FILE)
+    looprail.gostd.join(f.root, STATUS_FILE)
 }
 
 /// Checks s, hides its secrets and adds it to the end of status.jsonl,

@@ -250,10 +250,10 @@ pub fn Set.check(s: Set) fails { Failed } {
     for p in s.proposals {
         let name = "${id(p.number)} (${p.file})"
         if !statuses().contains(p.status) {
-            errs.push("lrp: $name: unknown status ${quote(p.status)}; use one of ${std.text.join(statuses(), ", ")}")
+            errs.push("lrp: $name: unknown status ${looprail.gostd.quote(p.status)}; use one of ${std.text.join(statuses(), ", ")}")
         }
         if !types().contains(p.kind) {
-            errs.push("lrp: $name: unknown type ${quote(p.kind)}; use one of ${std.text.join(types(), ", ")}")
+            errs.push("lrp: $name: unknown type ${looprail.gostd.quote(p.kind)}; use one of ${std.text.join(types(), ", ")}")
         }
         if p.status == IMPLEMENTED && p.since == "" {
             errs.push("lrp: $name is implemented but has no since; set since to the spec version that implemented it")
@@ -403,11 +403,11 @@ priv fn front_matter(text: str) -> Front fails { Failed } {
     let meta: Map<str, str> = Map.new()
     for line in split(head, "\n") {
         let .Some(colon) = index_of(line, ":", 0) else {
-            fail Failed { text: "front matter line ${quote(line)} is not key: value" }
+            fail Failed { text: "front matter line ${looprail.gostd.quote(line)} is not key: value" }
         }
-        let key = trim_space(line[..colon].clone())
+        let key = looprail.gostd.trim_space(line[..colon].clone())
         if meta.contains(key) { fail Failed { text: "front matter sets $key twice" } }
-        meta.insert(key, trim_quotes(trim_space(line[colon + 1..].clone())))
+        meta.insert(key, trim_quotes(looprail.gostd.trim_space(line[colon + 1..].clone())))
     }
     let at: u64 = 0
     while at < body.len() && body.byte(at) == '\n' { at += 1 }
@@ -465,7 +465,7 @@ priv fn proposal(file: str, meta: Map<str, str>, body: str) -> (Proposal, str) {
     }
     p.number = num
     let want = "${pad4(num)}-"
-    if !base(file).starts_with(want) { return (p, "is ${id(num)}, so its name must start with $want") }
+    if !looprail.gostd.base_of(file).starts_with(want) { return (p, "is ${id(num)}, so its name must start with $want") }
     let ns = try numbers(value(meta, "supersedes"))
     match ns {
         .Ok(list) => p.supersedes = list,
@@ -483,7 +483,7 @@ priv fn migration(file: str, meta: Map<str, str>, body: str) -> (Migration, str)
         if value(meta, k) == "" { return (m, "front matter has no $k") }
     }
     let want = "${m.to}.md"
-    if base(file) != want { return (m, "goes to ${m.to}, so it must be named $want") }
+    if looprail.gostd.base_of(file) != want { return (m, "goes to ${m.to}, so it must be named $want") }
     let ns = try numbers(value(meta, "lrp"))
     match ns {
         .Ok(list) => m.lrps = list,
@@ -493,14 +493,6 @@ priv fn migration(file: str, meta: Map<str, str>, body: str) -> (Migration, str)
     m.steps = read.steps
     m.step_errs = read.errs
     (m, "")
-}
-
-/// The last element of a slash-separated path, as path.Base has it for the
-/// names a pack holds.
-priv fn base(p: str) -> str {
-    let at = p.len()
-    while at > 0 && p.byte(at - 1) != '/' { at -= 1 }
-    p[at..].clone()
 }
 
 /// The steps of a guide and what is wrong with them.
@@ -521,7 +513,7 @@ priv fn steps(body: str) -> Steps {
     let fence = false
     let last: Option<u64> = .None
     for line in split(body, "\n") {
-        let trimmed = trim_space(line)
+        let trimmed = looprail.gostd.trim_space(line)
         if trimmed.starts_with("```") { fence = !fence }
         if !fence && line.starts_with("#") {
             inside = trimmed == "## Steps"
@@ -589,7 +581,7 @@ priv fn step(n: u64, item: str) -> Read {
     let rest: str = item[skip_re_space(item, end + 1)..].clone()
     let st = Step { id: raw_id.clone(), automatic: false, text: rest.clone() }
     if !is_fix_id(raw_id) {
-        return Read { step: Step { id: "", automatic: false, text: item.clone() }, why: "step $n: ${quote(raw_id)} is not a fix id; write lowercase words and digits joined by -, such as schema-from-type" }
+        return Read { step: Step { id: "", automatic: false, text: item.clone() }, why: "step $n: ${looprail.gostd.quote(raw_id)} is not a fix id; write lowercase words and digits joined by -, such as schema-from-type" }
     }
     // ^\(([^)]*)\)(:?)\s*(.*)$
     let shut = if rest.starts_with("(") { index_of(rest, ")", 1) } else { Option<u64>.None }
@@ -600,12 +592,12 @@ priv fn step(n: u64, item: str) -> Read {
     let after = paren + 1
     let colon = after < rest.len() && rest.byte(after) == ':'
     if colon { after += 1 }
-    st.text = trim_space(rest[skip_re_space(rest, after)..].clone())
-    let word = trim_space(mark)
+    st.text = looprail.gostd.trim_space(rest[skip_re_space(rest, after)..].clone())
+    let word = looprail.gostd.trim_space(mark)
     if word == MARK_AUTOMATIC {
         st.automatic = true
     } else if word != MARK_BY_HAND {
-        return Read { step: st, why: "step $n (${raw_id}): unknown mark ${quote(mark)}; use $MARK_AUTOMATIC or $MARK_BY_HAND" }
+        return Read { step: st, why: "step $n (${raw_id}): unknown mark ${looprail.gostd.quote(mark)}; use $MARK_AUTOMATIC or $MARK_BY_HAND" }
     }
     if !colon {
         return Read { step: st, why: "step $n (${raw_id}) has no colon after its mark; write ($word): then what to change" }
@@ -627,10 +619,10 @@ priv fn is_fix_id(s: str) -> bool {
 
 /// The LRP number s names, as 1, 0001 or LRP-0001.
 priv fn number(s: str) -> i64 fails { Failed } {
-    let t = trim_space(s)
+    let t = looprail.gostd.trim_space(s)
     let digits = if t.starts_with("LRP-") { t[4..].clone() } else { t }
-    let .Some(n) = atoi(digits) else { fail Failed { text: "${quote(s)} is not an LRP number, such as 1 or 0001" } }
-    if n < 0 { fail Failed { text: "${quote(s)} is not an LRP number, such as 1 or 0001" } }
+    let .Some(n) = atoi(digits) else { fail Failed { text: "${looprail.gostd.quote(s)} is not an LRP number, such as 1 or 0001" } }
+    if n < 0 { fail Failed { text: "${looprail.gostd.quote(s)} is not an LRP number, such as 1 or 0001" } }
     n
 }
 
@@ -638,7 +630,7 @@ priv fn number(s: str) -> i64 fails { Failed } {
 priv fn numbers(s: str) -> Vec<i64> fails { Failed } {
     let out: Vec<i64> = []
     for part in split(s, ",") {
-        if trim_space(part) == "" { continue }
+        if looprail.gostd.trim_space(part) == "" { continue }
         out.push(number(part)?)
     }
     out
@@ -656,7 +648,7 @@ pub struct Version {
 /// leading zero, no leading v and no pre-release or build.
 pub fn parse_version(s: str) -> Version fails { Failed } {
     let parts = split(s, ".")
-    let bad = Failed { text: "${quote(s)} is not MAJOR.MINOR.PATCH, such as 0.1.0" }
+    let bad = Failed { text: "${looprail.gostd.quote(s)} is not MAJOR.MINOR.PATCH, such as 0.1.0" }
     if parts.len() != 3 { fail bad }
     let n: Vec<i64> = []
     for p in parts {

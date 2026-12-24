@@ -264,7 +264,7 @@ pub fn step_dir(log: std.sync.Mutex<Log>, name: str, r#loop: i64, item: Option<i
 /// The producer folder of a step run: the step's name path-escaped, its
 /// loop and its item.
 fn step_producer(name: str, r#loop: i64, item: Option<i64>) -> str {
-    let out = "${path_escape(name)}~${r#loop}"
+    let out = "${looprail.gostd.path_escape(name)}~${r#loop}"
     if item is .Some(i) {
         out.push("~$i")
     }
@@ -1209,34 +1209,6 @@ fn split_lines(buf: [u8]) -> Vec<(u64, u64)> {
         }
     }
     out.push((from, buf.len()))
-    out
-}
-
-/// Whether b is left alone by Go's url.PathEscape: A-Z, a-z, 0-9, -, _, .,
-/// ~, $, &, +, :, = and @.
-priv fn path_safe(b: u8) -> bool {
-    std.text.is_ascii_upper(b) || std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b)
-        || b == '-' || b == '_' || b == '.' || b == '~' || b == '$' || b == '&' || b == '+' || b == ':' || b == '=' || b == '@'
-}
-
-/// The hex digits Go's escapes write.
-const UPPER_HEX: str = "0123456789ABCDEF"
-
-/// s as Go's url.PathEscape writes it: every other byte as %XX. The
-/// producer folders are named so, which Go's readers read back.
-fn path_escape(s: str) -> str {
-    let out: str = ""
-    for k in 0..s.len() {
-        let b = s.byte(k)
-        if b < 128 && path_safe(b) {
-            std.text.push_byte(mut out, b)
-        } else {
-            let i = b.to_u64()
-            out.push("%")
-            out.push(UPPER_HEX[i / 16..i / 16 + 1])
-            out.push(UPPER_HEX[i % 16..i % 16 + 1])
-        }
-    }
     out
 }
 

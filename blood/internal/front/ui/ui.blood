@@ -295,7 +295,7 @@ priv fn new_out(fd: Option<i32>, env: Environ) -> Out needs { std.os.Libc, std.s
     let d = decide(terminal, env)
     let o = d.on(fd)
     o.terminal = terminal
-    if atoi(trim_space(env.get("COLUMNS"))) is .Some(n) && n >= 20 {
+    if atoi(looprail.gostd.trim_space(env.get("COLUMNS"))) is .Some(n) && n >= 20 {
         o.width = n
     }
     if terminal && fd is .Some(raw) {
@@ -330,11 +330,11 @@ priv fn color_for(terminal: bool, env: Environ) -> bool {
     if env.get("NO_COLOR") != "" {
         return false
     }
-    let force = std.text.lower(trim_space(env.get("FORCE_COLOR")))
+    let force = std.text.lower(looprail.gostd.trim_space(env.get("FORCE_COLOR")))
     if force != "" {
         return force != "0" && force != "false"
     }
-    terminal && env.get("TERM") != "dumb" && trim_space(env.get("CLICOLOR")) != "0"
+    terminal && env.get("TERM") != "dumb" && looprail.gostd.trim_space(env.get("CLICOLOR")) != "0"
 }
 
 /// The start of a CSI sequence, which a Region moves the cursor and clears
@@ -498,49 +498,6 @@ priv fn Out.message(mut o: Out, prefix: str, msg: str, lay: Lay, draw: Draw) nee
 /// How o draws, as a Decision, for an Out on another writer.
 pub fn Out.look(o: Out) -> Decision {
     Decision { color: o.color, live: o.live, emoji: o.emoji, profile: o.profile, light: o.light }
-}
-
-/// s without the white space around it, as Go's strings.TrimSpace has it:
-/// std.text.trim takes ASCII white space alone.
-fn trim_space(s: str) -> str {
-    let start = s.len()
-    let end: u64 = 0
-    let at: u64 = 0
-    while at < s.len() {
-        let d = std.text.decode_char(s, at)
-        if !std.text.is_whitespace(d.c) {
-            if start == s.len() {
-                start = at
-            }
-            end = at + d.len
-        }
-        at += d.len
-    }
-    if start == s.len() { "" } else { s[start..end].clone() }
-}
-
-/// The words of s, split at runs of white space, as Go's strings.Fields
-/// gives them: std.text.split_whitespace splits at ASCII white space alone.
-fn fields(s: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let word = s.len()
-    let at: u64 = 0
-    while at < s.len() {
-        let d = std.text.decode_char(s, at)
-        if std.text.is_whitespace(d.c) {
-            if word < at {
-                out.push(s[word..at].clone())
-            }
-            word = s.len()
-        } else if word == s.len() {
-            word = at
-        }
-        at += d.len
-    }
-    if word < s.len() {
-        out.push(s[word..].clone())
-    }
-    out
 }
 
 /// n spaces, none for n of 0 or less.

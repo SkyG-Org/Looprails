@@ -114,10 +114,10 @@ fn path_error(op: str, path: str, e: std.os.Errno) -> str { "$op $path: ${errno_
 /// $XDG_CACHE_HOME, or in ~/.cache.
 pub fn base() -> str needs { std.sys.Env } fails { Error } {
     let dir = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
-    if is_abs(dir) { return join(dir, "looprails") }
+    if std.path.is_abs(dir) { return looprail.gostd.join(dir, "looprails") }
     let home = std.sys.Env.var("HOME") ?? ""
     if home.is_empty() { fail Error { text: "$$HOME is not defined" } }
-    join(join(home, ".cache"), "looprails")
+    looprail.gostd.join(looprail.gostd.join(home, ".cache"), "looprails")
 }
 
 /// Makes the folders the declared names ask for. A name parent shares uses
@@ -160,7 +160,7 @@ fn make(mut s: Set, names: [str], decl: Map<str, looprail.spec.Tmpdir>)
     mkdir_all(b, 0o700)?
     sweep(b)
     s.root = mkdir_temp(b, "r")?
-    let lock_path = join(s.root, LOCK_NAME)
+    let lock_path = looprail.gostd.join(s.root, LOCK_NAME)
     let opened = try std.os.Libc.open(lock_path, std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC, 0o600u32)
     s.lock = match opened {
         .Ok(fd) => fd,
@@ -174,8 +174,8 @@ fn make(mut s: Set, names: [str], decl: Map<str, looprail.spec.Tmpdir>)
     }
     let i: u64 = 0
     for name in names {
-        let path = join(s.root, "$i")
-        let env = join(s.link, "$i")
+        let path = looprail.gostd.join(s.root, "$i")
+        let env = looprail.gostd.join(s.link, "$i")
         i += 1
         if env.len() + 1 + SOCKET_ROOM > MAX_SOCKET {
             fail Error { text: "$env is too long to make a Unix socket in; set XDG_RUNTIME_DIR to a shorter folder" }
@@ -203,7 +203,7 @@ fn mkdir_all(path: str, mode: u32) needs { std.os.Libc } fails { Error } {
             fail Error { text: path_error("mkdir", at, std.os.Errno { code: std.os.ENOTDIR }) }
         }
         missing.push(at.clone())
-        let parent = dir_of(at)
+        let parent = looprail.gostd.dir_of(at)
         if parent == at || parent == "/" || parent == "." { break }
         at = parent
     }
@@ -222,14 +222,14 @@ fn mkdir_all(path: str, mode: u32) needs { std.os.Libc } fails { Error } {
 fn mkdir_temp(dir: str, prefix: str) -> str needs { std.os.Libc, std.sys.Random } fails { Error } {
     let tries: u64 = 0
     loop {
-        let name = join(dir, "$prefix${random_u32()}")
+        let name = looprail.gostd.join(dir, "$prefix${random_u32()}")
         let made = try std.os.mkdir(name, 0o700)
         match made {
             .Ok(_) => return name,
             .Err(e) => {
                 tries += 1
                 if e.code != std.os.EEXIST || tries >= 10000 {
-                    fail Error { text: path_error("mkdirtemp", join(dir, "$prefix*"), e) }
+                    fail Error { text: path_error("mkdirtemp", looprail.gostd.join(dir, "$prefix*"), e) }
                 }
             },
         }
@@ -337,7 +337,7 @@ pub fn Set.close(mut s: Set) needs { std.sys.Fs, std.os.Libc } fails { Error } {
 /// absolute path to a folder the user owns, then FALLBACK_DIR.
 fn link_dirs() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
     let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
-    if !is_abs(dir) { return [FALLBACK_DIR] }
+    if !std.path.is_abs(dir) { return [FALLBACK_DIR] }
     let .Some(st) = lstat_follow(dir) else { return [FALLBACK_DIR] }
     if st.0 & S_IFMT != S_IFDIR || !is_user(st.1) { return [FALLBACK_DIR] }
     [dir, FALLBACK_DIR]
@@ -348,7 +348,7 @@ fn link_dirs() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
 fn make_link(root: str) -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random } fails { Error } {
     let dir = link_dirs()[0].clone()
     for _ in 0..LINK_TRIES {
-        let link = join(dir, "$LINK_PREFIX${random_text(6)}")
+        let link = looprail.gostd.join(dir, "$LINK_PREFIX${random_text(6)}")
         let made = try std.os.symlink(root, link)
         if made is .Err(e) {
             if e.code == std.os.EEXIST { continue }
@@ -374,13 +374,13 @@ fn own_link(link: str, target: str) -> bool needs { std.sys.Fs, std.os.Libc } {
 fn sweep(b: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let now = std.time.wall_ns()
     for name in sorted_names(b) {
-        let dir = join(b, name)
+        let dir = looprail.gostd.join(b, name)
         let .Ok(st) = try std.os.lstat_bytes(std.bytes.of_str(dir)) else { continue }
         if std.sys.stat_mode(st) & S_IFMT != S_IFDIR { continue }
         let m = std.sys.stat_mtime(st)
         // now - mtime < a minute, as Go's time.Since; a time to come is young.
         if m.sec * 1_000_000_000 + m.nsec > now - STALE_AFTER_NS { continue }
-        let opened = try std.os.Libc.open(join(dir, LOCK_NAME), std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)
+        let opened = try std.os.Libc.open(looprail.gostd.join(dir, LOCK_NAME), std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)
         match opened {
             .Err(e) => {
                 // A run killed between making its folder and its lock.
@@ -412,11 +412,11 @@ fn sweep_links(b: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     for dir in link_dirs() {
         for name in sorted_names(dir) {
             if !name.starts_with(LINK_PREFIX) { continue }
-            let link = join(dir, name)
+            let link = looprail.gostd.join(dir, name)
             let .Some(st) = lstat_of(link) else { continue }
             if st.0 & S_IFMT != S_IFLNK { continue }
             let .Ok(target) = try std.sys.Fs.read_link(link) else { continue }
-            if !is_abs(target) || dir_of(target) != b { continue }
+            if !std.path.is_abs(target) || looprail.gostd.dir_of(target) != b { continue }
             let gone = try std.os.lstat_bytes(std.bytes.of_str(target))
             let missing = match gone {
                 .Ok(_) => false,
@@ -447,7 +447,7 @@ fn remove_all(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
             },
             .Err(_) => {},
         }
-        for name in sorted_names(dir) { stack.push(join(dir, name)) }
+        for name in sorted_names(dir) { stack.push(looprail.gostd.join(dir, name)) }
     }
     let again = try std.os.remove_all(path)
     match again {

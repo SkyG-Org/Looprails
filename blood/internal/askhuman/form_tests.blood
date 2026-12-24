@@ -59,7 +59,7 @@ test "parse form refuses" {
         assert got.is_err()
         if got is .Err(e) {
             assert e.property == c.prop && e.keyword == c.keyword
-            if c.keyword != "" { assert e.text().contains(quote(c.keyword)) }
+            if c.keyword != "" { assert e.text().contains(looprail.gostd.quote(c.keyword)) }
         }
     }
 }

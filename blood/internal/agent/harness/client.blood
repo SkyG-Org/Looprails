@@ -360,7 +360,7 @@ pub fn title_of(tc: looprail.agent.acp.ToolCallUpdate) -> str {
 
 /// s quoted as Go's %q quotes it.
 pub fn go_q(s: str) -> str {
-    quote(s)
+    looprail.gostd.quote(s)
 }
 
 /// What a permission request is answered: the result, raw JSON, or an
@@ -859,7 +859,7 @@ priv fn error_text_of(tc: ToolCall) -> str {
             }
         }
     }
-    go_trim_space(std.text.join(parts, "\n"))
+    looprail.gostd.trim_space(std.text.join(parts, "\n"))
 }
 
 /// Records the end of a call as the harness shows it, and returns the

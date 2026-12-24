@@ -2,7 +2,7 @@ namespace looprail.front.ui
 
 /// Writes "looprail <command> · context", cut to the width.
 pub fn Out.title(mut o: Out, command: str, context: str) needs { std.os.Libc } {
-    let line = o.bold(trim_space("looprail $command"))
+    let line = o.bold(looprail.gostd.trim_space("looprail $command"))
     if context != "" {
         line.push(o.faint(" ${o.sym(DOT)} $context"))
     }

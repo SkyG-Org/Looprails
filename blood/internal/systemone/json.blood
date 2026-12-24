@@ -197,10 +197,10 @@ priv fn bad_escape(what: [u8]) -> Invalid {
     let at: u64 = 0
     while at < what.len() {
         let r = rune_at(what, at)
-        if r.c == '`' || r.c == 0xFFFD || is_space(r.c) || !is_print(r.c) { escape = true }
+        if r.c == '`' || r.c == 0xFFFD || std.text.is_whitespace(std.text.Char(r.c)) || !looprail.gostd.is_print(r.c) { escape = true }
         at += r.len
     }
-    let shown = if escape { quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
+    let shown = if escape { looprail.gostd.quote_bytes(what) } else { "`${std.text.from_utf8_lossy(what)}`" }
     Invalid { message: "invalid escape sequence $shown in string" }
 }
 

@@ -46,7 +46,7 @@ pub fn parse(s: str) -> Template fails { looprail.spec.rules.Error } {
 
 /// Parses a when field, which is one {{ }} block holding an expression.
 pub fn parse_when(s: str) -> Expr fails { looprail.spec.rules.Error } {
-    let inner = trim_space(s)
+    let inner = looprail.gostd.trim_space(s)
     if !inner.starts_with("{{") || !inner.ends_with("}}") || count(inner, "{{") != 1 {
         fail rule_err0("when-form")
     }
@@ -63,7 +63,7 @@ pub fn Template.single(t: Template) -> Option<Ref> {
                 return .None
             }
             found = .Some(r.clone())
-        } else if !trim_space(s.text).is_empty() {
+        } else if !looprail.gostd.trim_space(s.text).is_empty() {
             return .None
         }
     }

@@ -1,39 +1,9 @@
 namespace looprail.notify
 
-// Ports of the few rules of Go's path/filepath and time that the notifier's
-// texts read, which std has no equal of: filepath.Base and Ext, and
-// time.Duration's String. Go's strings.TrimSpace and Fields are
-// looprail.text's trim_space and fields, as Go's notify imports text.
-
-/// The last element of path, as Go's filepath.Base has it on a system whose
-/// separator is a slash: trailing slashes dropped, "." for an empty path and
-/// "/" for one of slashes alone.
-fn base(path: str) -> str {
-    if path == "" { return "." }
-    let end = path.len()
-    while end > 0 && path.byte(end - 1) == 47 {
-        end -= 1
-    }
-    if end == 0 { return "/" }
-    let start = end
-    while start > 0 && path.byte(start - 1) != 47 {
-        start -= 1
-    }
-    path[start..end].clone()
-}
-
-/// The extension of path, as Go's filepath.Ext has it: from the last dot of
-/// its last element, or "".
-fn ext(path: str) -> str {
-    let i = path.len()
-    while i > 0 && path.byte(i - 1) != 47 {
-        if path.byte(i - 1) == 46 {
-            return path[i - 1..].clone()
-        }
-        i -= 1
-    }
-    ""
-}
+// A port of Go's time.Duration.String, which the notifier's texts read and
+// std has no equal of. Go's filepath.Base and Ext are looprail.gostd's
+// base_of and ext, and strings.TrimSpace and Fields looprail.text's
+// trim_space and fields, as Go's notify imports text.
 
 /// ns as Go's time.Duration.String writes it, such as 10ms, 2s, 1m0s and
 /// 1h0m0s, for the whole units the notifier's timeouts are made of. Go

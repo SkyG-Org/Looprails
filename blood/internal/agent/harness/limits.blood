@@ -9,34 +9,9 @@ namespace looprail.agent.harness
 priv const KELVIN: u32 = 0x212A
 priv const LONG_S: u32 = 0x17F
 
-/// s without the white space at either end, as Go's strings.TrimSpace
-/// trims Unicode White_Space.
-priv fn go_trim_space(s: str) -> str {
-    let start: u64 = 0
-    while start < s.len() {
-        let d = std.text.decode_char(s, start)
-        if !is_go_space(d.c) {
-            break
-        }
-        start += d.len
-    }
-    let end = s.len()
-    while end > start {
-        let at = end - 1
-        while at > start && (s.byte(at) & 0xC0) == 0x80 {
-            at -= 1
-        }
-        if !is_go_space(std.text.decode_char(s, at).c) {
-            break
-        }
-        end = at
-    }
-    s[start..end].clone()
-}
-
 /// The last line of s once it is trimmed as Go's strings.TrimSpace trims.
 pub fn last_line(s: str) -> str {
-    let t = go_trim_space(s)
+    let t = looprail.gostd.trim_space(s)
     let at: u64 = 0
     for i in 0..t.len() {
         if t.byte(i) == '\n' {
@@ -95,7 +70,7 @@ priv fn limit_start(s: str, at: u64) -> bool {
 /// It is anchored, so an error that merely mentions a 429 or a quota is
 /// still a crash.
 pub fn is_limit_text(text: str) -> bool {
-    let line = go_trim_space(last_line(text))
+    let line = looprail.gostd.trim_space(last_line(text))
     if fold_prefix(line, 0, "internal error: ") is .Some(at) {
         if limit_start(line, at) {
             return true
@@ -134,7 +109,7 @@ priv fn status_at(s: str, at: u64) -> i64 {
 /// as in API Error: 500, once the message is trimmed as Go's
 /// strings.TrimSpace trims, or 0 when it starts with none.
 pub fn api_status_text(message: str) -> i64 {
-    let m = go_trim_space(message)
+    let m = looprail.gostd.trim_space(message)
     if fold_prefix(m, 0, "internal error: ") is .Some(at) {
         let s = status_at(m, at)
         if s != 0 {

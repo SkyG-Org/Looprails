@@ -85,7 +85,7 @@ priv fn duration(s: str) -> Option<i64> {
 pub fn parse_limit(s: str) -> i64 fails { InvalidLimit } {
     if s == "unlimited" { return 0 }
     if duration(s) is .Some(d) { return d }
-    fail InvalidLimit { message: "${quote(s)} is not a duration such as 30m or 2h, or unlimited" }
+    fail InvalidLimit { message: "${looprail.gostd.quote(s)} is not a duration such as 30m or 2h, or unlimited" }
 }
 
 priv fn decimal(n: i64, unit: i64, suffix: str) -> str {

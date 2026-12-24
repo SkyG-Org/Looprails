@@ -98,7 +98,7 @@ priv fn question_written() -> looprail.askhuman.Request {
 
 /// Puts text at rel inside the operator folder of f, making its folder.
 priv fn put(f: Folder, rel: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = join(f.root(), rel)
+    let path = looprail.gostd.join(f.root(), rel)
     std.sys.Fs.make_dir_all(looprail.fsx.dir_of(path))?
     std.sys.write_text(path, text)?
 }
@@ -158,18 +158,18 @@ test "it writes the bytes Go writes" {
         let _t2 = f.new_turn(TURN_INVESTIGATION)?
         let _t3 = f.new_turn(TURN_PROPOSAL)?
         f.write_turn(record_written())?
-        assert std.sys.Fs.read_text(join(f.turn_dir(1), TURN_FILE))? == "$GO_TURN_RECORD\n"
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(1), TURN_FILE))? == "$GO_TURN_RECORD\n"
         f.set_current("4-2", Turn { n: 2, kind: TURN_INVESTIGATION, wrap_up: .Some(true), fixes_tried: .Some(2), redraw_seconds: .Some(60), quiet_seconds: .Some(30) })?
-        assert std.sys.Fs.read_text(join(f.root(), "turns/current-4-2.json"))? == "$GO_CURRENT\n"
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.root(), "turns/current-4-2.json"))? == "$GO_CURRENT\n"
         f.append_status(status_written())?
         f.append_status(Status { time: "2026-12-06T11:30:00Z", headline: "Second", confidence: CONFIDENCE_HIGH })?
         assert std.sys.Fs.read_text(f.status_path())? == "$GO_STATUS_1\n$GO_STATUS_2\n"
         let _r = f.record_script_run("count", ScriptRun { input: r#"{"a":[1,2,{"b":"s3cret"}]}"#, result: r#""s3cret""# })?
         assert std.sys.Fs.read_text(f.script_run_path("count", 1)?)? == "$GO_SCRIPT_RUN\n"
         f.append_tool_call(1, ToolCall { at: "2026-12-06T10:00:00Z", tool: "fs_read", bytes: 10, full_bytes: 20, error: true })?
-        assert std.sys.Fs.read_text(join(f.turn_dir(1), TOOLS_FILE))? == "$GO_TOOL_CALL\n"
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(1), TOOLS_FILE))? == "$GO_TOOL_CALL\n"
         f.write_question(3, question_written())?
-        assert std.sys.Fs.read_text(join(f.turn_dir(3), QUESTION_FILE))? == "$GO_QUESTION\n"
+        assert std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(3), QUESTION_FILE))? == "$GO_QUESTION\n"
         f.append_note(Note { text: "The run started with s3cret." })?
         f.append_note(Note { step: "code", text: "Two files.", issues: ["skipped s3cret", "warn"] })?
         assert std.sys.Fs.read_text(f.notes_path())? == go_notes()

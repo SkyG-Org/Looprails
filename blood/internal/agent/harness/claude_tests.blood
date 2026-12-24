@@ -250,7 +250,7 @@ fn waits_for_background(root: str, api: std.sync.Mutex<looprail.agent.acptest.Cl
     if err is .Some(e) {
         return e.text()
     }
-    if go_trim_space(turn.text) != r#"{"ok":true}"# {
+    if looprail.gostd.trim_space(turn.text) != r#"{"ok":true}"# {
         return "last message ${turn.text}"
     }
     if !(std.sys.Fs.exists(done) ?? false) {
@@ -325,7 +325,7 @@ fn stops_own_turn(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>,
     if err is .Some(e) {
         return e.text()
     }
-    if go_trim_space(turn.text) != r#"Started. {"ok":true}"# {
+    if looprail.gostd.trim_space(turn.text) != r#"Started. {"ok":true}"# {
         return "last message ${turn.text}"
     }
     let own = false
@@ -362,7 +362,7 @@ fn commands_gone(work: str) -> str needs { std.sys.Host, std.sys.ProcSys } {
         if name == "stop-turn" && text.is_empty() {
             continue
         }
-        let pid: Option<i64> = try std.num.parse_i64(go_trim_space(text))
+        let pid: Option<i64> = try std.num.parse_i64(looprail.gostd.trim_space(text))
         let p = match pid {
             .Some(n) => n.to_i32(),
             .None => {

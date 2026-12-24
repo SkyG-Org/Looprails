@@ -82,7 +82,7 @@ impl Hooks for Rec {
 const INSTEAD_MARK: str = "use the marked tool"
 
 fn ends_with_json(text: str) -> bool {
-    go_trim_space(text).ends_with("}")
+    looprail.gostd.trim_space(text).ends_with("}")
 }
 
 /// A spec of the fake started with flags, in dir, its stderr in
@@ -157,7 +157,7 @@ test "opaque argv" {
         let (turn, err) = s.prompt(background(), mut h, "hello")
         s.close()
         assert err.is_none()
-        assert go_trim_space(turn.text) == "Done.\n$want"
+        assert looprail.gostd.trim_space(turn.text) == "Done.\n$want"
     }
 }
 
@@ -171,7 +171,7 @@ test "model applied" {
         let (turn, err) = s.prompt(background(), mut h, "hello")
         s.close()
         assert err.is_none()
-        assert go_trim_space(turn.text) == "Done.\n{\"a\":1}"
+        assert looprail.gostd.trim_space(turn.text) == "Done.\n{\"a\":1}"
         assert turn.usage.total_tokens == 115 && turn.usage.cached_read == 100 && turn.usage.lower_bound
         assert stderr_of(dir.path()).contains("fake agent: started")
     }

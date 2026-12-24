@@ -67,12 +67,7 @@ priv fn is_digit(b: u8) -> bool {
 
 /// Go's error for the character at s[at], which starts one, and where it is.
 priv fn char_error(s: str, at: u64, where_: str) -> str {
-    "invalid character ${quote_rune(std.text.decode_char(s, at).c)} $where_"
-}
-
-/// Whether c is white space as Go's unicode.IsSpace has it.
-priv fn is_go_space(c: u32) -> bool {
-    (c >= 0x09 && c <= 0x0D) || c == ' ' || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+    "invalid character ${looprail.gostd.quote_rune(std.text.decode_char(s, at).c)} $where_"
 }
 
 /// Go's error for the escape sequence s[from..to] of a string, which may
@@ -90,16 +85,16 @@ priv fn escape_error(s: str, from: u64, to: u64) -> str {
             plain = false
             break
         }
-        if d.c == '`' || d.c == 0xFFFD || is_go_space(d.c) || !is_print(d.c) {
+        if d.c == '`' || d.c == 0xFFFD || std.text.is_whitespace(d.c) || !looprail.gostd.is_print(d.c) {
             plain = false
         }
         count += 1
         at += d.len
     }
     let what = if count == 1 {
-        quote_rune(std.text.decode_char(s, from).c)
+        looprail.gostd.quote_rune(std.text.decode_char(s, from).c)
     } else if !plain {
-        quote_span(s, from, to)
+        looprail.gostd.quote_bytes(std.bytes.of_str(s).view_of()[from..to])
     } else {
         "`${s[from..to]}`"
     }

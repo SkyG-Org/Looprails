@@ -144,14 +144,14 @@ priv fn term_env(env: Environ) -> terminal.Env {
         has_zellij: env.vars.contains("ZELLIJ") || env.vars.contains("ZELLIJ_SESSION_NAME") || env.vars.contains("ZELLIJ_PANE_ID"),
         has_wt_session: env.vars.contains("WT_SESSION"),
         remote: env.vars.contains("SSH_CONNECTION") || env.vars.contains("SSH_CLIENT") || env.vars.contains("SSH_TTY") || env.vars.contains("MOSH_CONNECTION"),
-        force_truecolor: trim_space(env.get("FORCE_COLOR")) == "3",
+        force_truecolor: looprail.gostd.trim_space(env.get("FORCE_COLOR")) == "3",
     }
 }
 
 /// The background colour COLORFGBG, which env holds, names, or .None when it
 /// names none.
 priv fn color_fgbg(env: Environ) -> Option<i64> {
-    let v = trim_space(env.get("COLORFGBG"))
+    let v = looprail.gostd.trim_space(env.get("COLORFGBG"))
     let last: Option<u64> = try std.text.rfind(v, ";")
     let from = if last is .Some(at) { at + 1 } else { 0 }
     atoi(v[from..])

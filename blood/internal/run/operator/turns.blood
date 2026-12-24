@@ -131,12 +131,12 @@ const SESSION_NAME: str = "[A-Za-z0-9_-]{1,64}"
 /// current-<session>.json.
 fn Folder.current_path(f: Folder, session: str) -> str fails { Error } {
     if session.is_empty() {
-        return join(f.root, "$TURNS_DIR/$CURRENT_FILE")
+        return looprail.gostd.join(f.root, "$TURNS_DIR/$CURRENT_FILE")
     }
     if !whole_match(SESSION_NAME, session) {
         fail plain("${quote(session)} is no operator session's id")
     }
-    join(f.root, "$TURNS_DIR/current-$session.json")
+    looprail.gostd.join(f.root, "$TURNS_DIR/current-$session.json")
 }
 
 /// The file of turns/<n>/ that holds the turn's lines as they come, one
@@ -165,7 +165,7 @@ pub linear struct TurnLines {
 
 /// Opens turns/<n>/lines.jsonl for append, making it.
 pub fn Folder.open_lines(f: Folder, n: i64) -> TurnLines needs { std.sys.Fs } fails { Error } {
-    let path = join(f.turn_dir(n), LINES_FILE)
+    let path = looprail.gostd.join(f.turn_dir(n), LINES_FILE)
     let opened = try std.sys.Fs.open(path, std.sys.OpenHow.Append)
     match move opened {
         .Ok(fd) => TurnLines { fd, path },
@@ -212,13 +212,13 @@ pub struct ToolCall {
 
 /// Appends c as one line of turns/<n>/tools.jsonl, making it.
 pub fn Folder.append_tool_call(f: Folder, n: i64, c: ToolCall) needs { std.sys.Fs } fails { Error } {
-    append_file(join(f.turn_dir(n), TOOLS_FILE), std.bytes.of_str("${std.json.encode(c)}\n"))?
+    append_file(looprail.gostd.join(f.turn_dir(n), TOOLS_FILE), std.bytes.of_str("${std.json.encode(c)}\n"))?
 }
 
 /// Reads turns/<n>/lines.jsonl: each line as it was last written, in the
 /// order of n. A last line still being written is left out.
 pub fn Folder.lines(f: Folder, n: i64) -> Vec<TurnLine> needs { std.sys.Fs } fails { Error } {
-    parse_lines(read_bytes(join(f.turn_dir(n), LINES_FILE))?)
+    parse_lines(read_bytes(looprail.gostd.join(f.turn_dir(n), LINES_FILE))?)
 }
 
 /// Folds the content of a LINES_FILE into its lines, each as it was last
@@ -254,7 +254,7 @@ pub fn Folder.once(f: Folder, n: i64, what: str) -> bool needs { std.sys.Fs } fa
     if !whole_match(SESSION_NAME, what) {
         fail plain("${quote(what)} names no mark")
     }
-    let path = join(f.turn_dir(n), "$what.done")
+    let path = looprail.gostd.join(f.turn_dir(n), "$what.done")
     let opened = try std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)
     let fd = match move opened {
         .Ok(fd) => fd,
@@ -312,12 +312,12 @@ pub fn Folder.write_question(f: Folder, n: i64, q: looprail.askhuman.Request) ne
         .Ok(t) => t,
         .Err(e) => fail plain(e.text()),
     }
-    replace(join(f.turn_dir(n), QUESTION_FILE), std.bytes.of_str("$text\n"))?
+    replace(looprail.gostd.join(f.turn_dir(n), QUESTION_FILE), std.bytes.of_str("$text\n"))?
 }
 
 /// Reads the question of proposal turn n.
 pub fn Folder.read_question(f: Folder, n: i64) -> looprail.askhuman.Request needs { std.sys.Fs } fails { Error } {
-    let read = try read_text(join(f.turn_dir(n), QUESTION_FILE))
+    let read = try read_text(looprail.gostd.join(f.turn_dir(n), QUESTION_FILE))
     let text = match move read {
         .Ok(t) => t,
         .Err(e) => fail wrapped("turn $n holds no question", e),

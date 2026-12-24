@@ -241,7 +241,7 @@ pub fn open(run_dir: str) -> Folder needs { std.sys.Fs, std.sys.Env } fails { Er
         }
         .Err(e) => fail wrapped("run folder", io_failed("stat", abs, e)),
     }
-    Folder { root: join(abs, DIR) }
+    Folder { root: looprail.gostd.join(abs, DIR) }
 }
 
 /// Opens the operator folder of run_dir, the run folder of a looprail step's
@@ -265,7 +265,7 @@ pub fn Folder.path(f: Folder, rel: str) -> str fails { Error } {
     if rel.is_empty() || rel.starts_with("/") {
         fail escapes
     }
-    let p = join(f.root, rel)
+    let p = looprail.gostd.join(f.root, rel)
     if !p.starts_with("${f.root}/") {
         fail escapes
     }
@@ -274,32 +274,32 @@ pub fn Folder.path(f: Folder, rel: str) -> str fails { Error } {
 
 /// The path of notes.md.
 pub fn Folder.notes_path(f: Folder) -> str {
-    join(f.root, NOTES_FILE)
+    looprail.gostd.join(f.root, NOTES_FILE)
 }
 
 /// The path of title.txt.
 pub fn Folder.title_path(f: Folder) -> str {
-    join(f.root, TITLE_FILE)
+    looprail.gostd.join(f.root, TITLE_FILE)
 }
 
 /// The path of reflection.md.
 pub fn Folder.reflection_path(f: Folder) -> str {
-    join(f.root, REFLECTION_FILE)
+    looprail.gostd.join(f.root, REFLECTION_FILE)
 }
 
 /// The path of answers/<n>.md.
 pub fn Folder.answer_path(f: Folder, n: i64) -> str {
-    join(f.root, "$ANSWERS_DIR/$n.md")
+    looprail.gostd.join(f.root, "$ANSWERS_DIR/$n.md")
 }
 
 /// The path of proposals/<n>.toml.
 pub fn Folder.proposal_path(f: Folder, n: i64) -> str {
-    join(f.root, "$PROPOSALS_DIR/$n.toml")
+    looprail.gostd.join(f.root, "$PROPOSALS_DIR/$n.toml")
 }
 
 /// The path of turns/<n>/.
 pub fn Folder.turn_dir(f: Folder, n: i64) -> str {
-    join(f.root, "$TURNS_DIR/$n")
+    looprail.gostd.join(f.root, "$TURNS_DIR/$n")
 }
 
 /// turns/<n>/ relative to the run folder, slash-separated, as
@@ -408,7 +408,7 @@ fn allocate(dir: str, p: Numbered, claim: str -> Claimed) -> i64 needs { std.sys
         n = ns[ns.len() - 1] + 1
     }
     for _try in 0..MAX_TRIES {
-        match claim(join(dir, p.name(n))) {
+        match claim(looprail.gostd.join(dir, p.name(n))) {
             .Done => return n,
             .Taken => {}
             .Failed(e) => fail e.clone(),
@@ -500,9 +500,9 @@ fn is_dir(path: str) -> bool needs { std.sys.Fs } {
 /// filepath.Abs does.
 fn absolute(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
     if path.starts_with("/") {
-        return clean(path)
+        return std.path.normalize(path)
     }
-    clean("${getwd()?}/$path")
+    std.path.normalize("${getwd()?}/$path")
 }
 
 /// The working folder, as Go's os.Getwd finds it: $PWD when it is absolute
@@ -527,28 +527,6 @@ fn getwd() -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
         .Ok(p) => p,
         .Err(e) => fail io_failed("getwd", ".", e),
     }
-}
-
-/// path cleaned as Go's filepath.Clean does on Unix, which std.path.normalize
-/// does: no empty or "." element, each ".." taken back where it can be, and
-/// "." for nothing.
-fn clean(path: str) -> str {
-    std.path.normalize(path)
-}
-
-/// a and b joined and cleaned, as Go's filepath.Join does: "" when both are
-/// empty. std.path.join is not it, as an absolute b replaces a there.
-fn join(a: str, b: str) -> str {
-    if a.is_empty() && b.is_empty() {
-        return ""
-    }
-    if a.is_empty() {
-        return clean(b)
-    }
-    if b.is_empty() {
-        return clean(a)
-    }
-    clean("$a/$b")
 }
 
 /// s ending with a line break.

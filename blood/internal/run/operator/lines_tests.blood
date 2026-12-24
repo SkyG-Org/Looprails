@@ -19,7 +19,7 @@ test "a turn's lines are read as last written" {
         }
         l.close()?
         assert wrote
-        append_file(join(f.turn_dir(turn.n), LINES_FILE), std.bytes.of_str(r#"{"n":2,"kind":"mess"#))?
+        append_file(looprail.gostd.join(f.turn_dir(turn.n), LINES_FILE), std.bytes.of_str(r#"{"n":2,"kind":"mess"#))?
         let got = f.lines(turn.n)?
         assert got == [TurnLine { n: 0, kind: "thought", text: "Reading the log." }, TurnLine { n: 1, kind: "tool", text: "call: log_read" }]
         assert turn_rel(turn.n) == "operator/turns/1"
@@ -37,7 +37,7 @@ test "turn.json keeps no reply" {
         let f = open(tmp.path())?
         let turn = f.new_turn(TURN_ANSWER)?
         f.write_turn(TurnRecord { id: "t1", n: .Some(turn.n), kind: TURN_ANSWER, reply: "r1" })?
-        let b = std.sys.Fs.read_text(join(f.turn_dir(turn.n), TURN_FILE))?
+        let b = std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(turn.n), TURN_FILE))?
         assert !b.contains("r1")
         assert !b.contains("t1")
     }

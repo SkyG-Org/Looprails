@@ -340,7 +340,7 @@ priv const NOTICE_COMPACTED: str = "*Context compacted to fit the model's contex
 /// ^(Context nearing limit, running automatic compaction(\.\.\.|…)|Automatic compaction finished;.*|\*Context compacted to fit the model's context window\.\*)$
 /// does: .* stops at a newline, and $ is the end of the text.
 pub fn is_notice(s: str) -> bool {
-    let t = go_trim_space(s)
+    let t = looprail.gostd.trim_space(s)
     if t.is_empty() {
         return false
     }

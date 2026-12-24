@@ -12,7 +12,7 @@ pub const GROK_TOOL_CAP: i64 = 6000000000000
 /// servers go to Codex with a cap of a week, as "A tool call that waits for
 /// a person" in site/mds/agent-setup.md says.
 pub fn tool_call_cap(command: Vec<str>) -> i64 {
-    if !command.is_empty() && base(command[0]) == "grok" {
+    if !command.is_empty() && looprail.gostd.base_of(command[0]) == "grok" {
         return GROK_TOOL_CAP
     }
     0

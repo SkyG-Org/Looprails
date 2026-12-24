@@ -57,26 +57,14 @@ pub trait Resolver {
 /// plain name, else in double quotes as Go's strconv.Quote writes it.
 pub fn quote_name(name: str) -> str {
     if name.is_empty() {
-        return go_quote(name)
+        return looprail.gostd.quote(name)
     }
     for i in 0..name.len() {
         if !is_name_byte(name.byte(i)) {
-            return go_quote(name)
+            return looprail.gostd.quote(name)
         }
     }
     name.clone()
-}
-
-/// s as Go's strconv.Quote writes it. The rules' %q is Go's, so a rule in a
-/// registry of its own fills it.
-priv fn go_quote(s: str) -> str {
-    let registry = looprail.spec.rules.Registry.new()
-    let made = try looprail.spec.rules.new(mut registry, looprail.spec.rules.TEMPLATES, "quote", "Go's strconv.Quote.", "%q")
-    let args: Vec<looprail.spec.rules.Arg> = [.Text(s.clone())]
-    match made {
-        .Ok(r) => r.msg(args),
-        .Err(_) => s.clone(),
-    }
 }
 
 /// Whether b may start a name: a letter or an underscore.
@@ -88,38 +76,6 @@ priv fn is_name_start(b: u8) -> bool {
 /// A byte of a character beyond ASCII is none, as Go's isNameRune has it.
 priv fn is_name_byte(b: u8) -> bool {
     is_name_start(b) || b == '-' || b >= '0' && b <= '9'
-}
-
-/// Whether c is white space as Go's unicode.IsSpace has it.
-priv fn is_space(c: u32) -> bool {
-    match c {
-        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
-        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
-        _ => c >= 0x2000 && c <= 0x200A,
-    }
-}
-
-/// s without the white space at either end, as Go's strings.TrimSpace.
-priv fn trim_space(s: str) -> str {
-    let start: u64 = 0
-    let end: u64 = 0
-    let seen = false
-    let at: u64 = 0
-    while at < s.len() {
-        let d = std.text.decode_char(s, at)
-        if !is_space(d.c) {
-            if !seen {
-                start = at
-                seen = true
-            }
-            end = at + d.len
-        }
-        at += d.len
-    }
-    if !seen {
-        return ""
-    }
-    s[start..end].clone()
 }
 
 /// How many times sub occurs in s, without overlaps, as Go's strings.Count.

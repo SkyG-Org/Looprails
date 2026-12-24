@@ -314,16 +314,16 @@ fn read_response(c: Client, req: Request, raw: [u8]) -> Response fails { Failure
     // A refusal wins even when another question has no answer.
     for name in names(answers) {
         if answers.lookup(name) is .Some(v) && refusal(v) is .Some(reason) {
-            fail Failure.Provider(Error { kind: .Refused, status: 200, message: clean(c, "question ${quote(name)}: $reason") })
+            fail Failure.Provider(Error { kind: .Refused, status: 200, message: clean(c, "question ${looprail.gostd.quote(name)}: $reason") })
         }
     }
     for name in req.questions.keys_view() {
-        let .Some(v) = answers.lookup(name) else { fail bad_answer(c, "question ${quote(name)} has no answer") }
+        let .Some(v) = answers.lookup(name) else { fail bad_answer(c, "question ${looprail.gostd.quote(name)} has no answer") }
         let a = try { decode_answer(c.format, v)? } catch {
-            Invalid { message } => fail bad_answer(c, "the answer to ${quote(name)} is not valid: $message"),
+            Invalid { message } => fail bad_answer(c, "the answer to ${looprail.gostd.quote(name)} is not valid: $message"),
         }
         if req.questions.get_view(name) is .Some(q) && a.kind != q.kind {
-            fail bad_answer(c, "question ${quote(name)} is a ${q.kind}, answered with a ${a.kind}")
+            fail bad_answer(c, "question ${looprail.gostd.quote(name)} is a ${q.kind}, answered with a ${a.kind}")
         }
         res.answers.insert(name.clone(), a)
     }

@@ -268,19 +268,11 @@ fn trim_space(b: [u8]) -> [u8] from { b } {
     let i: u64 = 0
     while i < b.len() {
         let r = rune_at(b, i)
-        if !(r.ok && is_space(r.c)) {
+        if !(r.ok && std.text.is_whitespace(std.text.Char(r.c))) {
             start = std.num.min(i, start)
             end = i + r.len
         }
         i += r.len
     }
     if end == 0 { b[0..0] } else { b[start..end] }
-}
-
-priv fn is_space(c: u32) -> bool {
-    match c {
-        0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 | 0x85 | 0xA0 | 0x1680 => true,
-        0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
-        _ => c >= 0x2000 && c <= 0x200A,
-    }
 }

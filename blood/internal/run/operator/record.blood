@@ -85,15 +85,15 @@ pub fn Folder.write_turn(f: Folder, r: TurnRecord) needs { std.sys.Fs, std.sys.R
     w.error = f.hidden(r.error)
     w.id = ""
     w.reply = ""
-    replace(join(f.turn_dir(r.number()), TURN_FILE), std.bytes.of_str("${std.json.encode(w)}\n"))?
+    replace(looprail.gostd.join(f.turn_dir(r.number()), TURN_FILE), std.bytes.of_str("${std.json.encode(w)}\n"))?
 }
 
 /// Reads every turns/<n>/turn.json, oldest first. A turn folder with none,
 /// as one an older looprail made, is left out.
 pub fn Folder.turns(f: Folder) -> Vec<TurnRecord> needs { std.sys.Fs } fails { Error } {
     let out: Vec<TurnRecord> = []
-    for n in numbers(join(f.root, TURNS_DIR), Numbered {})? {
-        let read = try read_text(join(f.turn_dir(n), TURN_FILE))
+    for n in numbers(looprail.gostd.join(f.root, TURNS_DIR), Numbered {})? {
+        let read = try read_text(looprail.gostd.join(f.turn_dir(n), TURN_FILE))
         let text = match move read {
             .Ok(t) => t,
             .Err(e) => if e.kind is .NotExist { continue } else { fail e },
@@ -109,7 +109,7 @@ pub fn Folder.turns(f: Folder) -> Vec<TurnRecord> needs { std.sys.Fs } fails { E
 
 /// Reads turns/<n>/transcript.md.
 pub fn Folder.transcript(f: Folder, n: i64) -> str needs { std.sys.Fs } fails { Error } {
-    read_text(join(f.turn_dir(n), TRANSCRIPT_FILE))?
+    read_text(looprail.gostd.join(f.turn_dir(n), TRANSCRIPT_FILE))?
 }
 
 /// One block of a transcript: its kind and its text.

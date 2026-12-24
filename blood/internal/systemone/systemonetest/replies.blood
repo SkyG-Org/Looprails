@@ -141,7 +141,7 @@ fn decide(s: Server, call: Call) -> Reply {
     } else if broken_rule(model, questions) is .Some(r) { return r.clone() }
     if !s.opts.models.contains(model) {
         if oa { return open_ai(404, "model", "The model `$model` does not exist") }
-        if gemini { return google(404, "NOT_FOUND", "Model ${looprail.systemone.quote(model)} not found") }
+        if gemini { return google(404, "NOT_FOUND", "Model ${looprail.gostd.quote(model)} not found") }
         let msg = json("Unknown model: $model")
         return Reply { status: 400, body: "{\"detail\":{\"error_type\":\"api_usage_error\",\"message\":$msg}}" }
     }
@@ -176,7 +176,7 @@ fn open_question(n: std.json.DocNode, index: u64) -> looprail.systemone.Question
                 } else { fail open_ai(400, "$param.levels", "A level must be an object with a label") }
             }
         }
-        _ => fail open_ai(400, "$param.type", "Unknown question type ${looprail.systemone.quote(q.kind)}"),
+        _ => fail open_ai(400, "$param.type", "Unknown question type ${looprail.gostd.quote(q.kind)}"),
     }
     q
 }

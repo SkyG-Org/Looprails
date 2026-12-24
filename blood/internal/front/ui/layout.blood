@@ -80,7 +80,7 @@ pub fn wrap(text: str, cols: i64) -> Vec<str> {
             continue
         }
         let ws: Vec<Word> = []
-        for f in fields(para) {
+        for f in looprail.gostd.fields(para) {
             let w = width(f)
             ws.push(Word { segs: [Seg { text: f.clone(), cmd: false }], width: w })
         }

@@ -179,13 +179,14 @@ priv fn package_dir(name: str) -> str needs { std.sys.Fs } {
 
 /// exec.blood copies how Go's os/exec finds a program and builds an
 /// environment from looprail.procgroup, as procpty may use no package of
-/// looprail: the two copies stay the same.
+/// looprail but looprail.gostd, which quotes for both: the two copies stay
+/// the same.
 test "its exec rules are procgroup's" {
     provide { std.sys.Host } {
         let ours = std.sys.Fs.read_text(std.path.join(package_dir("procpty"), "exec.blood"))?
         let theirs = std.sys.Fs.read_text(std.path.join(package_dir("procgroup"), "procgroup.blood"))?
         let names: Vec<str> = [
-            "NOT_FOUND", "DOT", "look_path", "executable", "exec_error", "quote", "environ", "abs", "getwd",
+            "NOT_FOUND", "DOT", "look_path", "executable", "exec_error", "environ", "abs", "getwd",
             "dedup", "has_nul", "reason", "reason_of",
         ]
         for n in names {
@@ -210,6 +211,11 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
+        // looprail.gostd stands with std, as Go imports its standard library freely.
+        if rest.starts_with("looprail.gostd.") {
+            at = found + 1
+            continue
+        }
         if !rest.starts_with("looprail.procpty.") && !rest.starts_with("looprail.procpty ") {
             return rest.to_owned()
         }

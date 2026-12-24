@@ -208,7 +208,7 @@ fn claude_blocking(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>
     if !looprail.agent.acptest.sent(api).contains(looprail.agent.acptest.BLOCKING_MARKER) {
         return "the tool's answer did not reach the model"
     }
-    if go_trim_space(turn.text) != "{}" {
+    if looprail.gostd.trim_space(turn.text) != "{}" {
         return "last message ${turn.text}"
     }
     ""

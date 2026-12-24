@@ -1,67 +1,14 @@
 namespace looprail.front.ts.stamp
 
-// Go's path/filepath on a system whose separator is /, a copy of
-// tsbuild's, which keeps them private as Go's tsbuild has none of them.
-
-/// p as Go's filepath.Clean has it: the shortest path that names the same
-/// file, by lexical processing alone.
-priv fn clean(p: str) -> str {
-    if p.is_empty() { return "." }
-    let rooted = p.byte(0) == '/'
-    let n = p.len()
-    let out: Vec<u8> = []
-    let r: u64 = 0
-    let dotdot: u64 = 0
-    if rooted {
-        out.push('/')
-        r = 1
-        dotdot = 1
-    }
-    while r < n {
-        let c = p.byte(r)
-        if c == '/' {
-            r += 1
-        } else if c == '.' && (r + 1 == n || p.byte(r + 1) == '/') {
-            r += 1
-        } else if c == '.' && p.byte(r + 1) == '.' && (r + 2 == n || p.byte(r + 2) == '/') {
-            r += 2
-            if out.len() > dotdot {
-                // Go's w: the length kept, and the byte at it the one after.
-                let w = out.len() - 1
-                while w > dotdot && out[w] != '/' { w -= 1 }
-                out.truncate(w)
-            } else if !rooted {
-                if !out.is_empty() { out.push('/') }
-                out.push('.')
-                out.push('.')
-                dotdot = out.len()
-            }
-        } else {
-            if (rooted && out.len() != 1) || (!rooted && !out.is_empty()) { out.push('/') }
-            while r < n && p.byte(r) != '/' {
-                out.push(p.byte(r))
-                r += 1
-            }
-        }
-    }
-    if out.is_empty() { return "." }
-    std.text.from_utf8_lossy(out)
-}
-
-/// The elements a and b joined by / and cleaned, as Go's filepath.Join has
-/// it: an empty element is left out, and two empty ones give "".
-priv fn join(a: str, b: str) -> str {
-    if a.is_empty() && b.is_empty() { return "" }
-    if a.is_empty() { return clean(b) }
-    if b.is_empty() { return clean(a) }
-    clean("$a/$b")
-}
+// Go's filepath.Rel on a system whose separator is /, a copy of tsbuild's,
+// which keeps it private as Go's tsbuild has none of it. Clean is
+// std.path.normalize, and Join looprail.gostd's.
 
 /// A path to targ from base, as Go's filepath.Rel has it, or the error it
 /// fails with.
 priv fn rel(base_path: str, targ_path: str) -> str fails { Failed } {
-    let b = clean(base_path)
-    let t = clean(targ_path)
+    let b = std.path.normalize(base_path)
+    let t = std.path.normalize(targ_path)
     if t == b { return "." }
     if b == "." { b = "" }
     let base_slashed = !b.is_empty() && b.byte(0) == '/'
@@ -94,7 +41,7 @@ priv fn rel(base_path: str, targ_path: str) -> str fails { Failed } {
         let out = ".."
         for _ in 0..seps { out.push("/..") }
         if t0 != tl { out.push("/${t[t0..]}") }
-        return clean(out)
+        return std.path.normalize(out)
     }
     t[t0..].clone()
 }

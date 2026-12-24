@@ -118,7 +118,7 @@ fn write_cache(dir: str, e: CacheEntry) -> bool needs { std.sys.Fs, std.sys.Rand
 /// When the notice was last shown.
 fn read_shown(dir: str) -> Option<i64> needs { std.sys.Fs } {
     let .Some(text) = read_small(shown_path(dir)) else { return .None }
-    parse_time(trim_space(text))
+    parse_time(looprail.gostd.trim_space(text))
 }
 
 /// Records now as when the notice was last shown, to the second.

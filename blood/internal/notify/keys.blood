@@ -192,7 +192,7 @@ pub fn parse_list(list: str) -> Vec<str> fails { ListError } {
         let remove = word.starts_with("-")
         let name: str = if remove { word[1..].clone() } else { word.clone() }
         let .Some(named) = expand(name) else {
-            fail ListError { message: "${quote(name)} is $ERR_UNKNOWN_EVENT; the groups are needs-input, error and done, and looprail notify status lists the events" }
+            fail ListError { message: "${looprail.gostd.quote(name)} is $ERR_UNKNOWN_EVENT; the groups are needs-input, error and done, and looprail notify status lists the events" }
         }
         if first && remove {
             for d in default_events() {

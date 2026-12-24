@@ -33,30 +33,9 @@ pub fn CodexConfigError.error(e: CodexConfigError) -> str {
     "$CODEX_CONFIG is not a JSON object: ${e.message}"
 }
 
-/// The last path element of p, as Go's filepath.Base has it on Unix: the
-/// text after the last slash once trailing slashes are dropped, "." for an
-/// empty path and "/" for one of slashes alone.
-priv fn base(p: str) -> str {
-    if p.is_empty() {
-        return "."
-    }
-    let end = p.len()
-    while end > 0 && p.byte(end - 1) == '/' {
-        end -= 1
-    }
-    if end == 0 {
-        return "/"
-    }
-    let start = end
-    while start > 0 && p.byte(start - 1) != '/' {
-        start -= 1
-    }
-    p[start..end].clone()
-}
-
 /// Whether command starts codex-acp.
 pub fn is_codex(command: Vec<str>) -> bool {
-    !command.is_empty() && base(command[0]) == CODEX_COMMAND
+    !command.is_empty() && looprail.gostd.base_of(command[0]) == CODEX_COMMAND
 }
 
 /// The name of the KEY=value entry kv: the text before its first =, or kv

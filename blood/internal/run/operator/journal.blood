@@ -268,7 +268,7 @@ pub fn Folder.journal(f: Folder, n: i64) -> Journal needs { std.sys.Fs } fails {
     if !is_dir(dir) {
         fail plain("turn $n was never made")
     }
-    Journal { path: join(dir, JOURNAL_FILE), hide: f.hide.clone() }
+    Journal { path: looprail.gostd.join(dir, JOURNAL_FILE), hide: f.hide.clone() }
 }
 
 /// The journal's file.

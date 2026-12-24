@@ -96,13 +96,13 @@ fn Command.hidden(c: Command, hide: Hide) -> Command {
 
 /// The path of commands/<n>.json.
 pub fn Folder.command_path(f: Folder, n: i64) -> str {
-    join(f.root, "$COMMANDS_DIR/$n.json")
+    looprail.gostd.join(f.root, "$COMMANDS_DIR/$n.json")
 }
 
 /// The path of commands/<n>.log, the output of command n, its secrets
 /// hidden.
 pub fn Folder.command_output_path(f: Folder, n: i64) -> str {
-    join(f.root, "$COMMANDS_DIR/$n.log")
+    looprail.gostd.join(f.root, "$COMMANDS_DIR/$n.log")
 }
 
 /// Writes c, asked, to the next commands/<n>.json, numbered from 1, and

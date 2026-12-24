@@ -3,10 +3,10 @@
 /// target, named .<base>.*.tmp, so two writers to one path never share one.
 /// replace's Options set the file's mode, make its folder and fsync it, and
 /// replace_if runs a last check before the rename. Every writer that replaces
-/// a file goes through replace. mkdir_all, create_temp_in, dir_of and
-/// base_of are Go's os.MkdirAll, fsx.CreateTemp in a named folder, and
-/// filepath.Dir and Base, for other packages to share. It uses no other
-/// package of looprail.
+/// a file goes through replace. mkdir_all and create_temp_in are Go's
+/// os.MkdirAll and fsx.CreateTemp in a named folder, for other packages to
+/// share, and dir_of and base_of keep the names of looprail.gostd's
+/// filepath.Dir and Base. It uses no other package of looprail.
 namespace looprail.fsx
 
 /// What replace_if fails with when its check says no.
@@ -78,37 +78,12 @@ pub struct Options {
 }
 
 /// The folder of path, as Go's filepath.Dir has it: "." for a bare name, "/"
-/// for the root.
-pub fn dir_of(path: str) -> str {
-    let slash = path.len()
-    while slash > 0 && path.byte(slash - 1) != '/' {
-        slash -= 1
-    }
-    if slash == 0 {
-        return "."
-    }
-    std.path.normalize(path[..slash].clone())
-}
+/// for the root. It is looprail.gostd's, kept here by name.
+pub fn dir_of(path: str) -> str { looprail.gostd.dir_of(path) }
 
 /// The last element of path, as Go's filepath.Base has it: "." for "", "/"
-/// for a path of slashes alone.
-pub fn base_of(path: str) -> str {
-    if path.is_empty() {
-        return "."
-    }
-    let end = path.len()
-    while end > 0 && path.byte(end - 1) == '/' {
-        end -= 1
-    }
-    if end == 0 {
-        return "/"
-    }
-    let start = end
-    while start > 0 && path.byte(start - 1) != '/' {
-        start -= 1
-    }
-    path[start..end].clone()
-}
+/// for a path of slashes alone. It is looprail.gostd's, kept here by name.
+pub fn base_of(path: str) -> str { looprail.gostd.base_of(path) }
 
 /// Writes data to path through a temp file beside it and a rename. On any
 /// failure it leaves no temp file.

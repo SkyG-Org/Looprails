@@ -132,12 +132,12 @@ priv fn parse(args: [str], mut printed: str) -> Parsed fails { Failed } {
 /// p from the folder here, as the system opens it: "" is the folder the
 /// command runs in.
 priv fn at(here: str, p: str) -> str {
-    if here == "" || p.starts_with("/") { p.clone() } else { join(here, p) }
+    if here == "" || p.starts_with("/") { p.clone() } else { looprail.gostd.join(here, p) }
 }
 
 /// p made absolute against cwd, as Go's filepath.Abs does.
 priv fn abs(cwd: str, p: str) -> str {
-    if p.starts_with("/") { clean(p) } else { join(cwd, p) }
+    if p.starts_with("/") { std.path.normalize(p) } else { looprail.gostd.join(cwd, p) }
 }
 
 /// Why kind failed, as Go's error for its errno says it: the C library's
@@ -176,13 +176,13 @@ priv fn run(here: str, cwd: str, args: [str], pkg: str, mut printed: str) needs 
     let pack = try { looprail.packfs.pack(if here == "" { "." } else { here.clone() }, packed) { name => looprail.front.ts.tsbuild.packs(name) }? } catch {
         looprail.packfs.Failed { text } => fail Failed { text },
     }
-    let pack_path = join(out, looprail.front.ts.tsbuild.PACK_NAME)
+    let pack_path = looprail.gostd.join(out, looprail.front.ts.tsbuild.PACK_NAME)
     try { looprail.fsx.replace_changed(at(here, pack_path), pack, 0o644)? } catch {
         e => fail Failed { text: e.text() },
     }
     let module = from_module(cwd, ".")?
     let quoted: Vec<str> = []
-    for p in packed { quoted.push(quote(p)) }
+    for p in packed { quoted.push(looprail.gostd.quote(p)) }
     let src = source(Gen {
         pkg: pkg.clone(),
         built_dir: out.clone(),
@@ -232,12 +232,12 @@ priv fn source(g: Gen) -> str {
     s.push("// run_go_generate_in_looprail_first is here once go generate ./... has\n")
     s.push("// compiled the page's TypeScript into $built_dir.\nconst run_go_generate_in_looprail_first = true\n\n")
     s.push("// builtDir is where tsc wrote the page's compiled TypeScript: the outDir of\n")
-    s.push("// $dir/tsconfig.json.\nconst builtDir = ${quote(built_dir)}\n\n")
-    s.push("// builtSources is the page's tsconfig folder from the root of the module.\nconst builtSources = ${quote(sources)}\n\n")
-    s.push("// builtFrom is the hash of the sources the scripts in builtDir were\n// compiled from, as tsbuild.Hash gives it.\nconst builtFrom = ${quote(hash)}\n\n")
+    s.push("// $dir/tsconfig.json.\nconst builtDir = ${looprail.gostd.quote(built_dir)}\n\n")
+    s.push("// builtSources is the page's tsconfig folder from the root of the module.\nconst builtSources = ${looprail.gostd.quote(sources)}\n\n")
+    s.push("// builtFrom is the hash of the sources the scripts in builtDir were\n// compiled from, as tsbuild.Hash gives it.\nconst builtFrom = ${looprail.gostd.quote(hash)}\n\n")
     s.push("// builtPacked are the folders and files builtPack holds: builtDir's\n// scripts, but for the folders -shared leaves out, then the package's\n")
     s.push("// files the go:generate line names.\nvar builtPacked = []string{$packed}\n\n")
-    s.push("// builtPackage is the package's folder from the root of the module.\nconst builtPackage = ${quote(module)}\n\n")
+    s.push("// builtPackage is the package's folder from the root of the module.\nconst builtPackage = ${looprail.gostd.quote(module)}\n\n")
     s.push("// builtPack is builtPacked as one pack, which the package embeds in place\n// of them (packfs.Pack).\n//\n//go:embed $pack\nvar builtPack []byte\n")
     s
 }
@@ -257,7 +257,7 @@ priv fn packed_of(here: str, out: str, leave: Vec<str>) -> Vec<str> needs { std.
         packed.push("$out/${e.name}")
     }
     for l in leave {
-        let p = join(out, l)
+        let p = looprail.gostd.join(out, l)
         let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at(here, p)))
         if st is .Err(e) { fail Failed { text: "-shared $l: stat $p: ${reason(e.kind)}" } }
     }
@@ -293,13 +293,13 @@ priv fn prune(here: str, root: str, out: str) needs { std.sys.Fs } fails { Faile
             let i = entries.len()
             while i > 0 {
                 i -= 1
-                stack.push((join(p, entries[i].name), entries[i].kind is .Dir))
+                stack.push((looprail.gostd.join(p, entries[i].name), entries[i].kind is .Dir))
             }
             continue
         }
         if !p.ends_with(".js") { continue }
         let r = rel(out, p)?
-        let ts = join(root, "${r[..r.len() - 3]}.ts")
+        let ts = looprail.gostd.join(root, "${r[..r.len() - 3]}.ts")
         let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at(here, ts)))
         if found is .Err(e) {
             if !(e.kind is .NotFound) { fail Failed { text: "stat $ts: ${reason(e.kind)}" } }

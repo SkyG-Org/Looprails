@@ -11,7 +11,7 @@ pub struct Answer {
 }
 
 fn blank_text(v: looprail.spec.schema.Value) -> bool {
-    if v is .Str(s) { return trim(s) == "" }
+    if v is .Str(s) { return looprail.gostd.trim_space(s) == "" }
     false
 }
 
@@ -23,8 +23,8 @@ fn blank_form(values: Map<str, looprail.spec.schema.Value>) -> bool {
 }
 
 fn first_text(a: str, b: str) -> str {
-    if trim(a) != "" { return a.clone() }
-    if trim(b) != "" { return b.clone() }
+    if looprail.gostd.trim_space(a) != "" { return a.clone() }
+    if looprail.gostd.trim_space(b) != "" { return b.clone() }
     ""
 }
 
@@ -32,7 +32,7 @@ fn first_text(a: str, b: str) -> str {
 /// with only blank fields take the whole default. An empty list picks none.
 /// A field problem carries the field name.
 pub fn Request.value(r: Request, a: Answer) -> looprail.spec.schema.Value fails { Error } {
-    let empty = trim(a.action) == "" && trim(a.text) == "" && (a.values is .Null || blank_text(a.values))
+    let empty = looprail.gostd.trim_space(a.action) == "" && looprail.gostd.trim_space(a.text) == "" && (a.values is .Null || blank_text(a.values))
     if empty && r.default is .Null { fail .Message("the answer is empty") }
     let form = r.form()?
     if empty { return r.shape(form, r.default)? }
@@ -87,7 +87,7 @@ fn Request.shape(r: Request, form: Option<Form>, v: looprail.spec.schema.Value) 
             let seen = Set.new<str>()
             for x in list {
                 let id = r.selection(x, "from")?
-                if !seen.insert(id.clone()) { fail .Message("option ${quote(id)} is given twice") }
+                if !seen.insert(id.clone()) { fail .Message("option ${looprail.gostd.quote(id)} is given twice") }
                 ids.push(.Str(id))
             }
             .List(ids)
@@ -103,11 +103,11 @@ fn Request.shape(r: Request, form: Option<Form>, v: looprail.spec.schema.Value) 
 
 fn Request.selection(r: Request, v: looprail.spec.schema.Value, how: str) -> str fails { Error } {
     let .Str(s) = v else { fail .Message("${json_text(v)} is not an option id") }
-    let id = trim(s)
+    let id = looprail.gostd.trim_space(s)
     for o in r.options {
         if id == o.id { return id }
     }
-    fail .Message("${quote(id)} is not an option; answer $how ${std.text.join(r.option_ids(), ", ")}")
+    fail .Message("${looprail.gostd.quote(id)} is not an option; answer $how ${std.text.join(r.option_ids(), ", ")}")
 }
 
 /// The prompt and optional choices for a client that reads only ask and choices.

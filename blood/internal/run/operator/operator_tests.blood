@@ -63,8 +63,8 @@ test "opening needs a run folder" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        assert (try open(join(tmp.path(), "missing"))).is_err()
-        let file = join(tmp.path(), "file")
+        assert (try open(looprail.gostd.join(tmp.path(), "missing"))).is_err()
+        let file = looprail.gostd.join(tmp.path(), "file")
         std.sys.write_text(file, "")?
         let r = try open(file)
         assert (if r is .Err(e) { e.text == "run folder $file is not a folder" } else { false })
@@ -90,7 +90,7 @@ test "the layout of the folder" {
             (f.turn_dir(4), "operator/turns/4"),
         ]
         for (got, want) in cases {
-            assert got == join(run, want)
+            assert got == looprail.gostd.join(run, want)
         }
     }
 }
@@ -107,7 +107,7 @@ test "a path outside the folder is refused" {
             assert failed_as(try f.script_path(name), .Escapes)
             assert failed_as(try f.write_script(name, "def main(input): return 1"), .Escapes)
         }
-        assert f.path("scripts/a.star")? == join(f.root(), "scripts/a.star")
+        assert f.path("scripts/a.star")? == looprail.gostd.join(f.root(), "scripts/a.star")
     }
 }
 
@@ -352,10 +352,10 @@ test "numbers follow the highest" {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let f = open(tmp.path())?
-        let dir = join(f.root(), ANSWERS_DIR)
+        let dir = looprail.gostd.join(f.root(), ANSWERS_DIR)
         std.sys.Fs.make_dir_all(dir)?
         for name in ["4.md", "07.md", "x.md", "9.txt"] {
-            std.sys.write_text(join(dir, name), "")?
+            std.sys.write_text(looprail.gostd.join(dir, name), "")?
         }
         let (n, _path) = f.write_answer("a")?
         assert n == 5
@@ -569,7 +569,7 @@ test "a question is written hidden" {
         for (given, want) in cases {
             let turn = f.new_turn(TURN_PROPOSAL)?
             f.write_question(turn.n, given)?
-            assert !std.sys.Fs.read_text(join(f.turn_dir(turn.n), QUESTION_FILE))?.contains("s3cret")
+            assert !std.sys.Fs.read_text(looprail.gostd.join(f.turn_dir(turn.n), QUESTION_FILE))?.contains("s3cret")
             let got = f.read_question(turn.n)?
             assert looprail.askhuman.encode_request(got)? == looprail.askhuman.encode_request(want)?
         }

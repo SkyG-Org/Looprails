@@ -129,7 +129,7 @@ priv fn foreground(fd: i32) -> bool needs { std.os.Libc, std.sys.Fs } {
     let .Some(text) = stat else { return false }
     // pid (comm) state ppid pgrp ...: comm may hold spaces and parentheses.
     let close: Option<u64> = try std.text.rfind(text, ")")
-    let rest = fields(text[(close ?? 0) + 1..])
+    let rest = looprail.gostd.fields(text[(close ?? 0) + 1..])
     if rest.len() < 3 {
         return false
     }
