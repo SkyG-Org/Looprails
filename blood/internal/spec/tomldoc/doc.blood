@@ -67,21 +67,27 @@ pub fn Doc.position(d: Doc, path: [str]) -> Option<Pos> {
 /// The keys of the document a decoder does not know, in document order:
 /// each key whose path known refuses, unless it is that of a key already
 /// refused, as in a second table of an array, or under one. known matches
-/// a key's parts exactly, case and all.
+/// a key's parts exactly, case and all. The paths refused so far are a set,
+/// so each key looks up the paths it is under, its own included, and a
+/// document of many unknown keys takes time in proportion to its keys.
 pub fn Doc.unknown(d: Doc, known: |[str]| -> bool) -> Vec<Key> {
     let out: Vec<Key> = []
+    let refused: Set<Vec<str>> = Set.new()
     for k in d.keys.view_of() {
         if known(k.path) {
             continue
         }
-        let under = for u in out.view_of() {
-            if k.path.len() >= u.path.len() && k.path.slice(0, u.path.len()) == u.path {
-                break true
+        let prefix: Vec<str> = []
+        let under = refused.contains(prefix)
+        for part in k.path.view_of() {
+            if under {
+                break
             }
-        } else {
-            false
+            prefix.push(part.clone())
+            under = refused.contains(prefix)
         }
         if !under {
+            let _ = refused.insert(k.path.clone())
             out.push(k.clone())
         }
     }
@@ -97,19 +103,52 @@ pub fn dotted(path: [str]) -> str {
 }
 
 /// The line and column of each byte offset, from a table of where lines
-/// start.
+/// start and a count of the characters before each block of BLOCK bytes,
+/// so a column is counted from the block it is in, not from the start of
+/// its line: a long line of many keys, such as an inline table on one
+/// line, takes time in proportion to its keys.
 struct Lines {
     starts: Vec<u64>
+    /// The characters, bytes that do not continue a UTF-8 sequence, in the
+    /// first i * BLOCK bytes, for each i.
+    blocks: Vec<u64>
+}
+
+const BLOCK: u64 = 64
+
+/// Whether the byte b starts a character: it is no UTF-8 continuation byte.
+fn starts_char(b: u8) -> bool {
+    b < 0x80 || b >= 0xC0
 }
 
 fn Lines.of(s: [u8]) -> Lines {
     let starts: Vec<u64> = [0]
+    let blocks: Vec<u64> = [0]
+    let chars: u64 = 0
     for i in 0..s.len() {
         if s[i] == '\n' {
             starts.push(i + 1)
         }
+        if starts_char(s[i]) {
+            chars += 1
+        }
+        if (i + 1) % BLOCK == 0 {
+            blocks.push(chars)
+        }
     }
-    Lines { starts }
+    Lines { starts, blocks }
+}
+
+/// The characters in the first at bytes of s, at most s.len().
+fn Lines.chars_before(l: Lines, s: [u8], at: u64) -> u64 {
+    let b = at / BLOCK
+    let n = l.blocks[b]
+    for i in b * BLOCK..at {
+        if starts_char(s[i]) {
+            n += 1
+        }
+    }
+    n
 }
 
 fn Lines.pos(l: Lines, s: [u8], at: u64) -> Pos {
@@ -119,13 +158,8 @@ fn Lines.pos(l: Lines, s: [u8], at: u64) -> Pos {
         let mid = (lo + hi) / 2
         if l.starts[mid] <= at { lo = mid } else { hi = mid }
     }
-    let col: u64 = 1
     let end = if at > s.len() { s.len() } else { at }
-    for i in l.starts[lo]..end {
-        if s[i] < 0x80 || s[i] >= 0xC0 {
-            col += 1
-        }
-    }
+    let col = 1 + l.chars_before(s, end) - l.chars_before(s, l.starts[lo])
     Pos { line: lo + 1, col }
 }
 

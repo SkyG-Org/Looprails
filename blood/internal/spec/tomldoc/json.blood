@@ -58,15 +58,14 @@ fn to_toml(v: std.json.Value, path: [str], shown: str, mut keys: Vec<Key>) -> to
         }
         .Object { keys: names, values } => {
             let entries: Vec<toml.Entry> = []
+            let seen: Set<str> = Set.new()
             for i in 0..names.len() {
                 let p = path.to_vec()
                 p.push(names[i].clone())
                 let part = dotted([names[i].clone()])
                 let at = if shown.is_empty() { part } else { "$shown.$part" }
-                for e in entries.view_of() {
-                    if e.key == names[i] {
-                        fail JsonError.Duplicate { path: at }
-                    }
+                if !seen.insert(names[i].clone()) {
+                    fail JsonError.Duplicate { path: at }
                 }
                 keys.push(Key { path: p.clone(), pos: Pos { line: 0, col: 0 }, header: false })
                 entries.push(toml.Entry { key: names[i].clone(), value: to_toml(values[i], p, at, mut keys)? })

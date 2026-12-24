@@ -112,5 +112,5 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/mdx` | - | 27 |
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
-| `internal/spec/tomldoc` | - | 8 |
-| **Total**, 69 of 105 packages ported | 3073 | 1307 |
+| `internal/spec/tomldoc` | - | 11 |
+| **Total**, 69 of 105 packages ported | 3073 | 1310 |
