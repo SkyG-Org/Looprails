@@ -100,8 +100,10 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `sitegen/highlight` | 2 | 3 |
 | `sitegen/linkcheck` | 3 | 0 |
 | `sitegen/sitetest` | 35 | 0 |
-| `internal/agent/acp` | - | 13 |
+| `internal/agent/acp` | - | 11 |
 | `internal/agent/acptest/fake` | - | 1 |
+| `internal/agent/mcp` | - | 28 |
+| `internal/agent/rpc` | - | 8 |
 | `internal/front/ui/probe` | - | 1 |
 | `internal/httpclient` | - | 10 |
 | `internal/httpd` | - | 9 |
@@ -109,4 +111,4 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
 | `internal/spec/tomldoc` | - | 8 |
-| **Total**, 50 of 101 packages ported | 3073 | 704 |
+| **Total**, 52 of 103 packages ported | 3073 | 738 |

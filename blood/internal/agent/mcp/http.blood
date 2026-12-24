@@ -1,0 +1,78 @@
+/// The parts of streamable HTTP that need no socket: the headers a POST
+/// carries, and what an answer's status and type say. The link that sends
+/// them waits for the vendored pkg/http, whose SseParser splits a stream.
+namespace looprail.agent.mcp
+
+/// The header of the session a server set.
+pub const HEADER_SESSION_ID: str = "Mcp-Session-Id"
+/// The header of the protocol version the session agreed.
+pub const HEADER_PROTOCOL_VERSION: str = "Mcp-Protocol-Version"
+/// The header of the id of the last event a client read from a stream.
+pub const HEADER_LAST_EVENT_ID: str = "Last-Event-ID"
+
+/// The headers of a POST of one message, as go-sdk's streamable client
+/// sends them: version and session_id are left out while empty.
+pub fn post_headers(version: str, session_id: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")]
+    if !version.is_empty() {
+        out.push((HEADER_PROTOCOL_VERSION, version.clone()))
+    }
+    if !session_id.is_empty() {
+        out.push((HEADER_SESSION_ID, session_id.clone()))
+    }
+    out
+}
+
+/// What the answer to a POST holds.
+@derive(Copy, std.Eq)
+pub enum Answer {
+    /// One JSON-RPC message, the body.
+    Json,
+    /// An SSE stream of messages, which the vendored http's SseParser
+    /// splits.
+    Stream,
+    /// Nothing: the server took a notification or a response.
+    Accepted,
+    /// The server knows the session no more: a 404 to a request that
+    /// carried a session id.
+    SessionGone,
+    /// The server asks for a sign-in.
+    Unauthorized,
+    /// Any other status.
+    Failed { status: u16 },
+}
+
+/// What an answer of status with the Content-Type content_type holds, the
+/// type's parameters ignored, as go-sdk's streamable client reads it.
+pub fn read_answer(status: u16, content_type: str, had_session: bool) -> Answer {
+    if status == 401 {
+        return .Unauthorized
+    }
+    if status == 404 && had_session {
+        return .SessionGone
+    }
+    if status == 202 {
+        return .Accepted
+    }
+    if status < 200 || status > 299 {
+        return .Failed { status }
+    }
+    let base = media_type(content_type)
+    if base == "text/event-stream" {
+        return .Stream
+    }
+    if base == "application/json" {
+        return .Json
+    }
+    .Failed { status }
+}
+
+/// content_type without its parameters, in lower case.
+priv fn media_type(content_type: str) -> str {
+    let semi = try content_type.find(";")
+    let base = match semi {
+        .Ok(at) => content_type[..at].clone(),
+        .Err(_) => content_type.clone(),
+    }
+    std.text.lower(base.trim())
+}

@@ -10,7 +10,7 @@ const TURN_NOTE: str = r#"{"sessionUpdate":"async_task_progress","asyncTaskId":"
 const SECOND: u64 = 1_000_000_000
 
 /// The line of a session/update of the simulated session.
-fn note(update: str) -> looprail.agent.acp.SimEvent {
+fn note(update: str) -> looprail.agent.rpc.SimEvent {
     .Line { line: "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":$update}}" }
 }
 
@@ -39,7 +39,7 @@ test "settle keeps a task reported by the deadline" {
         let grace = 10 * SECOND
         let names = ["applied before the wait", "live before the wait", "applied during the wait", "live at the deadline with no signal", "nothing by the deadline", "cancelled"]
         for name in names {
-            let s = sim_session(Spec { grace: grace.to_i64() }, looprail.agent.acp.Transport.sim())
+            let s = sim_session(Spec { grace: grace.to_i64() }, looprail.agent.rpc.Transport.sim())
             let h = Rec {}
             if name == "applied before the wait" {
                 s.hear(mut h, TURN_STARTED)
@@ -113,7 +113,7 @@ test "the wait for a late task ends at its deadline" {
             ("a task live for a while", [r#"{"sessionUpdate":"async_task_spawned","asyncTaskId":"b1"}"#, r#"{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed"}"#], 8 * SECOND + 2 * grace),
         ]
         for c in cases {
-            let s = sim_session(Spec { grace: grace.to_i64() }, looprail.agent.acp.Transport.sim())
+            let s = sim_session(Spec { grace: grace.to_i64() }, looprail.agent.rpc.Transport.sim())
             let h = Rec { json_final: true }
             s.apply(spawned("autonomous-turn-1", looprail.bgtask.TURN_TYPE, ""))
             s.apply(looprail.bgtask.Update { kind: looprail.bgtask.KIND_STATE, id: "autonomous-turn-1", state: "completed" })
@@ -141,7 +141,7 @@ test "abandon stops the tasks at once" {
         let dir = std.r#test.TempDir.new()?
         defer dir.close()?
         let log = dir.join("log")?
-        let s = sim_session(Spec { stderr: log.clone() }, looprail.agent.acp.Transport.sim())
+        let s = sim_session(Spec { stderr: log.clone() }, looprail.agent.rpc.Transport.sim())
         let h = Rec {}
         for id in ["b1", "b2", "b3"] {
             s.apply(spawned(id, "", "task $id"))
@@ -178,7 +178,7 @@ test "the next prompt waits for the stop of a dropped turn" {
         let dir = std.r#test.TempDir.new()?
         defer dir.close()?
         let log = dir.join("log")?
-        let s = sim_session(Spec { stderr: log.clone() }, looprail.agent.acp.Transport.sim())
+        let s = sim_session(Spec { stderr: log.clone() }, looprail.agent.rpc.Transport.sim())
         let h = Rec {}
         s.apply(spawned("b1", "", ""))
         s.abandon(mut h, background(), s.live())

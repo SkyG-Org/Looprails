@@ -40,6 +40,7 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - An input whose value holds a number past a float's range, such as `1e999`, fails the confirmation with `holds a number too large to send`. Go's check takes it, and its reply then fails to encode, where `std.json` would write null.
 - `internal/front/follow` is not ported yet: its one function wraps `front/attach`'s `Attach`, which is not ported.
 - Markdown is read by Blood's `md`, and `internal/mdx` renders its events as `lrinfo.MD` does, with `anchor.slug`'s heading ids. [Blood's Markdown beside Go's](blood-markdown.md) lists what a reader sees otherwise, and the code that stays ours.
+- MCP is `internal/agent/mcp`, on the JSON-RPC connection `internal/agent/rpc` that ACP shares, in place of go-sdk. A session is a loop its caller runs. [The MCP layer in Blood](blood-mcp.md) lists what it covers of go-sdk and each difference.
 
 ### System One
 

@@ -12,7 +12,9 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/cmd/looprail/` | The `looprail` binary, package `looprail`, entry `looprail.main`. It has only `version` so far |
 | `blood/internal/<pkg>/` | The port of `looprail/internal/<pkg>`, package and namespace `looprail.<pkg>`, with dots for nested folders, such as `looprail.front.model` |
 | `blood/vendor/<pkg>/` | A package of Blood's own, copied in, package and namespace `<pkg>`, as [Vendored packages](#vendored-packages) says |
-| `blood/internal/agent/acp/` | The ACP wire types and connection that Go's harness takes from acp-go-sdk, which has no Blood port |
+| `blood/internal/agent/acp/` | The ACP wire types that Go's harness takes from acp-go-sdk, which has no Blood port |
+| `blood/internal/agent/rpc/` | The JSON-RPC connection that ACP and MCP share, on the vendored `jsonrpc`. It has no Go package of its own |
+| `blood/internal/agent/mcp/` | The MCP layer Go takes from go-sdk, as [The MCP layer in Blood](blood-mcp.md) says. It has no Go package of its own |
 | `blood/internal/agent/acptest/fake/` | The binary of `acptest`'s fake agent, which its tests build |
 | `blood/internal/front/tui/` | The run's screen, rewritten on the vendored `tui`, as [The terminal UI on pkg/tui](blood-tui.md) says |
 | `blood/internal/scriptworker/` | The client of the Go program `looprail/cmd/looprail-scriptworker`, which runs jq and Starlark: [The script worker](blood-scriptworker.md). It has no Go package of its own |
@@ -38,6 +40,9 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | `regex` | `internal/spec/schema`, for `pattern` and `patternProperties`, and `internal/run/operator` | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
 | `toml` | `internal/spec/tomldoc`, `internal/run/operator`'s proposals, and the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
 | `jsonrpc` | `internal/agent/acp`, the ACP connection of `internal/agent/harness` and `acptest` | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
+| `regex` | `internal/spec/schema`, for `pattern` and `patternProperties` | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
+| `toml` | `internal/spec/tomldoc`, and the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
+| `jsonrpc` | `internal/agent/rpc`, `internal/agent/acp`, `internal/agent/mcp`, the ACP connection of `internal/agent/harness` and `acptest` | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
 | `tui` | `internal/front/tui`, as [The terminal UI on pkg/tui](blood-tui.md) says | `pkg/tui` of Blood v0.0.20, commit `aca318dd3399` |
 | `terminal` | `tui`: the terminal host, raw mode, input decoding and colour detection | `pkg/terminal` of Blood v0.0.20, commit `aca318dd3399` |
 | `ansi` | `terminal`: its control sequence scanner | `pkg/ansi` of Blood v0.0.20, commit `aca318dd3399` |
@@ -57,6 +62,7 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | `tls`, with `tls.io` in `vendor/tls/io` | `http`'s HTTPS client | `pkg/tls` of Blood v0.0.20, commit `aca318dd3399` |
 | `schedule` | `http`'s retries | `pkg/schedule` of Blood v0.0.20, commit `aca318dd3399` |
 | `http` | `internal/front/render`, whose pages are built on `http.HtmlBuf` | `html.blood` of `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, alone |
+| `jsonrpc` | `internal/agent/rpc`, `internal/agent/acp`, `internal/agent/mcp`, the ACP connection of `internal/agent/harness` and `acptest`, and `internal/scriptworker`'s protocol | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.

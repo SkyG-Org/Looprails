@@ -1,0 +1,18 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"tasks":{},"extensions":{"io.modelcontextprotocol/ui":{}}},"clientInfo":{"name":"claude-code","version":"9"}}}
+{"jsonrpc":"2.0","id":5}
+{"jsonrpc":"2.0","id":null,"method":"ping"}
+{"jsonrpc":"2.0","id":8,"result":{}}
+{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{"cursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20A"}}
+{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{"cursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBHp6enoA"}}
+{"jsonrpc":"2.0","id":11,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2030-01-01"}}}
+{"jsonrpc":"2.0","id":13,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":5}}}
+{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"notify"}}
+{"jsonrpc":"2.0","id":15,"method":"logging/setLevel","params":{"level":"debug"}}
+{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"notify","_meta":{"progressToken":3}}}
+{"jsonrpc":"2.0","id":17,"method":"resources/subscribe","params":{"uri":"probe://a"}}
+{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"notify"}}
+{"jsonrpc":"2.0","id":19,"method":"resources/unsubscribe","params":{"uri":"probe://a"}}
+{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"notify"}}
+{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"grow"}}
+not json at all

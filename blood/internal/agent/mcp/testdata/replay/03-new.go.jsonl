@@ -1,0 +1,24 @@
+{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"capabilities":{"logging":{},"resources":{"listChanged":true,"subscribe":true},"tools":{"listChanged":true}},"instructions":"probe instructions"}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"method not found: \"server/discover\""}}
+{"jsonrpc":"2.0","id":3,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","nextCursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20A","tools":[{"description":"adds","inputSchema":{"type":"object","properties":{"a":{"type":"integer","description":"the first"},"b":{"type":"integer","description":"the second"}},"required":["a","b"],"additionalProperties":false},"name":"add","outputSchema":{"type":"object","properties":{"sum":{"type":"integer"}},"required":["sum"],"additionalProperties":false}},{"inputSchema":{"type":"object"},"name":"boom"}]}}
+{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"method not found: \"ping\""}}
+{"jsonrpc":"2.0","id":5,"error":{"code":-32601,"message":"method not found: \"initialize\""}}
+{"jsonrpc":"2.0","id":6,"error":{"code":-32601,"message":"method not found: \"logging/setLevel\""}}
+{"jsonrpc":"2.0","id":7,"error":{"code":-32601,"message":"method not found: \"resources/subscribe\""}}
+{"jsonrpc":"2.0","id":8,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"{\"q\":1}"}],"resultType":"complete"}}
+{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"missing or invalid _meta field \"io.modelcontextprotocol/clientCapabilities\""}}
+{"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"missing or invalid _meta field \"io.modelcontextprotocol/clientCapabilities\""}}
+{"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"invalid params: missing required 'notifications' field"}}
+{"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":12},"notifications":{}}}
+{"jsonrpc":"2.0","id":12,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"},"io.modelcontextprotocol/subscriptionId":12}}}
+{"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":13},"notifications":{"toolsListChanged":true,"resourcesListChanged":true,"resourceSubscriptions":["probe://a"]}}}
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":13},"uri":"probe://a"}}
+{"jsonrpc":"2.0","id":14,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"notified"}],"resultType":"complete"}}
+{"jsonrpc":"2.0","id":15,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[],"resultType":"complete"}}
+{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":13}}}
+{"jsonrpc":"2.0","id":16,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","contents":[{"uri":"probe://a","mimeType":"text/plain","text":"A"}],"resultType":"complete"}}
+{"jsonrpc":"2.0","id":17,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","nextCursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAO_4ABCXByb2JlOi8vYgA=","resources":[{"description":"resource a","mimeType":"text/plain","name":"res-a","uri":"probe://a"},{"description":"resource b","mimeType":"text/plain","name":"res-b","uri":"probe://b"}]}}
+{"jsonrpc":"2.0","id":13,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"},"io.modelcontextprotocol/subscriptionId":13}}}
+{"jsonrpc":"2.0","id":18,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"notified"}],"resultType":"complete"}}
+{"jsonrpc":"2.0","id":19,"error":{"code":-32601,"message":"method not found: \"server/discover\""}}
+{"jsonrpc":"2.0","id":20,"result":{"content":[{"type":"text","text":""}],"resultType":"complete"}}

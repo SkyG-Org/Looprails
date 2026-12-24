@@ -13,7 +13,7 @@ fn acp_dir_other(line: str) -> str {
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
         let ok = false
-        for p in ["looprail.agent.acp"] {
+        for p in ["looprail.agent.acp", "looprail.agent.rpc"] {
             if rest.starts_with("$p.") || rest.starts_with("$p ") {
                 ok = true
             }

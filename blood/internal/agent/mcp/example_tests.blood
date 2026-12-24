@@ -1,0 +1,154 @@
+namespace looprail.agent.mcp
+
+fn obj() -> std.json.Value {
+    std.json.Value.parse("{\"type\":\"object\"}") ?? std.json.Value.Null
+}
+
+fn val(raw: str) -> std.json.Value {
+    std.json.Value.parse(raw) ?? std.json.Value.Null
+}
+
+fn tool(name: str) -> Tool {
+    Tool { name: name.clone(), input_schema: obj() }
+}
+
+/// The arguments of params as Go's raw text: "" for none.
+fn args_text(p: CallToolParams) -> str {
+    match p.arguments {
+        .Some(v) => v.encode(),
+        .None => "",
+    }
+}
+
+/// The probe server the Go program that recorded testdata/replay ran on
+/// go-sdk: eight tools, three resources and two templates, two to a page,
+/// with subscriptions, on t.
+fn probe_server(move t: looprail.agent.rpc.Transport) -> Server {
+    let page: u64 = 2
+    let s = Server.new(move t, ServerOptions {
+        info: Implementation { name: "probe", version: "1.0.0" },
+        instructions: "probe instructions", page_size: page, subscriptions: true,
+    })
+    s.add_tool(Tool { name: "echo", description: "echoes its arguments", input_schema: obj() })
+    s.add_tool(Tool { name: "fail", title: "Fail", input_schema: obj(), annotations: .Some(ToolAnnotations { read_only_hint: true }) })
+    s.add_tool(tool("boom"))
+    s.add_tool(Tool { name: "add", description: "adds",
+        input_schema: val("{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\",\"description\":\"the first\"},\"b\":{\"type\":\"integer\",\"description\":\"the second\"}},\"required\":[\"a\",\"b\"],\"additionalProperties\":false}"),
+        output_schema: .Some(val("{\"type\":\"object\",\"properties\":{\"sum\":{\"type\":\"integer\"}},\"required\":[\"sum\"],\"additionalProperties\":false}")) })
+    s.add_tool(tool("slow"))
+    s.add_tool(tool("notify"))
+    s.add_tool(tool("grow"))
+    s.add_tool(tool("kinds"))
+    for n in ["a", "b", "c"] {
+        s.add_resource(Resource { uri: "probe://$n", name: "res-$n", description: "resource $n", mime_type: "text/plain" })
+    }
+    let _ = (try s.add_resource_template(ResourceTemplate { uri_template: "probe://item/{id}", name: "item", mime_type: "application/json" })).is_ok()
+    let _ = (try s.add_resource_template(ResourceTemplate { uri_template: "probe://deep/{+path}", name: "deep" })).is_ok()
+    s
+}
+
+/// Serves the probe server's tools and resources until the client goes,
+/// by deadline each.
+fn serve_probe(mut s: Server, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let slow: Vec<Call> = []
+    loop {
+        let e = s.next(deadline)
+        match move e {
+            .CallTool { call, params } => {
+                let name = params.name.clone()
+                if name == "echo" {
+                    s.reply_tool(call, CallToolResult.texts([args_text(params)]))
+                } else if name == "fail" {
+                    s.reply_tool(call, CallToolResult { is_error: .Some(true), content: [Content.text("it failed")] })
+                } else if name == "boom" {
+                    if args_text(params).contains("plain") {
+                        s.reply_error(call, plain_error("plain boom"))
+                    } else {
+                        s.reply_error(call, jsonrpc.RpcError { code: -32603i32, message: "wire boom", data: .Some("{\"why\":\"asked\"}") })
+                    }
+                } else if name == "add" {
+                    let a: Option<i64> = match params.arguments { .Some(v) => match v.get_view("a") { .Some(x) => x.as_i64(), .None => .None }, .None => .None }
+                    let b: Option<i64> = match params.arguments { .Some(v) => match v.get_view("b") { .Some(x) => x.as_i64(), .None => .None }, .None => .None }
+                    if a is .Some(x) && b is .Some(y) {
+                        let sum = x + y
+                        s.reply_tool(call, CallToolResult { content: [Content.text("{\"sum\":$sum}")], structured_content: .Some(val("{\"sum\":$sum}")) })
+                    } else {
+                        s.reply_tool(call, CallToolResult.error("validating \"arguments\": validating root: validating /properties/a: type: x has type \"string\", want \"integer\""))
+                    }
+                } else if name == "slow" {
+                    if call.token is .Some(t) {
+                        s.progress(ProgressParams { token: t.clone(), progress: 0.5, total: .Some(2.0), message: "half" })
+                    }
+                    slow.push(call)
+                } else if name == "notify" {
+                    s.log(.Some(call.clone()), LogParams { level: "info", logger: "probe", data: val("{\"n\":1}") })
+                    s.log(.Some(call.clone()), LogParams { level: "error", data: .Str { value: "bad" } })
+                    if call.token is .Some(t) {
+                        s.progress(ProgressParams { token: t.clone(), progress: 1.0 })
+                    }
+                    s.resource_updated("probe://a")
+                    s.reply_tool(call, CallToolResult.texts(["notified"]))
+                } else if name == "grow" {
+                    s.add_tool(tool("late"))
+                    s.reply_tool(call, CallToolResult {})
+                } else if name == "kinds" {
+                    let content: Vec<Content> = [
+                        .Text { block: TextContent { text: "t", annotations: .Some(Annotations { audience: ["user"], priority: .Some(0.5) }) } },
+                        .Image { block: MediaContent { mime_type: "image/png", data: "cG5n" } },
+                        .Audio { block: MediaContent { mime_type: "audio/wav", data: "d2F2" } },
+                        .ResourceLink { block: ResourceLink { uri: "probe://a", name: "a", mime_type: "text/plain" } },
+                        .Resource { block: EmbeddedResource { resource: .Some(ResourceContents { uri: "probe://a", mime_type: "text/plain", text: "A" }) } },
+                        .Resource { block: EmbeddedResource { resource: .Some(ResourceContents { uri: "probe://b", blob: "QkI=" }) } },
+                    ]
+                    s.reply_tool(call, CallToolResult { content, structured_content: .Some(val("{\"z\":1,\"a\":[true,null]}")), meta: .Some(val("{\"k\":\"v\"}")) })
+                } else {
+                    s.reply_tool(call, CallToolResult {})
+                }
+            },
+            .ReadResource { call, uri, template, mime_type } => {
+                if uri == "probe://b" {
+                    s.reply_resource(call, uri, mime_type, ReadResourceResult { contents: [ResourceContents { blob: "AAEC" }] })
+                } else if uri == "probe://c" {
+                    s.reply_error(call, resource_not_found(uri))
+                } else if template == "probe://item/{id}" {
+                    s.reply_resource(call, uri, mime_type, ReadResourceResult { contents: [ResourceContents { uri: uri.clone(), text: "{\"id\":true}" }] })
+                } else if !template.is_empty() {
+                    s.reply_resource(call, uri, mime_type, ReadResourceResult { contents: [ResourceContents { uri: uri.clone(), text: "deep" }] })
+                } else {
+                    s.reply_resource(call, uri, mime_type, ReadResourceResult { contents: [ResourceContents { text: std.text.upper(uri[8..]) }] })
+                }
+            },
+            .Subscribe { call, uri } => {
+                if uri == "probe://deny" {
+                    s.reply_error(call, invalid_params("no subscriptions to deny"))
+                } else {
+                    s.accept_subscribe(call, uri)
+                }
+            },
+            .Unsubscribe { call, uri } => s.accept_unsubscribe(call, uri),
+            .Listen { call, uris } => {
+                if uris.contains("probe://deny") {
+                    s.reply_error(call, invalid_params("no subscriptions to deny"))
+                } else {
+                    s.accept_listen(call)
+                }
+            },
+            .Request { call, .. } => s.reply_error(call, method_not_found(call.method)),
+            .Cancelled { id, .. } => {
+                let at = slow.find_index { c => c.id == id }
+                if at is .Some(i) {
+                    let got = try slow.remove(i)
+                    if got is .Ok(c) {
+                        s.reply_error(c, plain_error("context canceled"))
+                    }
+                }
+            },
+            .Initialized => (),
+            .Notification { .. } => (),
+            .Timeout => break,
+            .Woken => (),
+            .Closed => break,
+            .Broken { .. } => break,
+        }
+    }
+}

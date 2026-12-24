@@ -1,0 +1,138 @@
+namespace looprail.agent.rpc
+
+test "a simulated peer moves its clock to each event" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let t = Transport.sim()
+        t.at(10, .Line { line: "b" })
+        t.at(5, .Line { line: "a" })
+        assert t.send("out")
+        let first = t.recv(100)
+        assert first is .Line { line: "a" }
+        assert t.now() == 5
+        assert t.recv(7) is .Timeout
+        assert t.now() == 7
+        assert t.recv(100) is .Line { line: "b" }
+        assert t.recv(50) is .Timeout
+        assert t.now() == 50
+        assert t.sent().len() == 1
+        t.close()
+    }
+}
+
+/// text repeated n times.
+fn repeated(text: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(text)
+    }
+    out
+}
+
+/// What recv gives of a line of n bytes and a newline, sent through a pipe
+/// by another task: Line with its length, or Closed with too_long.
+fn received(n: u64) -> str needs { std.os.Libc, std.sys.ProcSys, std.sys.Clock, std.tasks.Tasks } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let _ = (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+    let w = pair.write
+    let t = Transport.pipe(pair.read, -1)
+    let line = repeated("x", n)
+    line.push("\n{}\n")
+    let got = scope {
+        let task = fork {
+            let _ = (try std.os.write_raw_all(w, std.bytes.of_str(line).view_of())).is_ok()
+            std.os.close_quiet(std.os.from_raw(w))
+        }
+        let r = t.recv(std.sys.Clock.now() + 60_000_000_000)
+        let out = match r {
+            .Line { line } => "line ${line.len()}",
+            .Closed => "closed ${t.too_long()}",
+            .Timeout => "timeout",
+            .Cancelled => "cancelled",
+        }
+        // The rest drains, so the writer ends: the transport reads no more
+        // once the line was too long.
+        while t.recv(std.sys.Clock.now() + 60_000_000_000) is .Line { .. } {}
+        let chunk = std.bytes.Bytes.zeroed(65536)
+        let more = true
+        while more {
+            let got = try std.os.Libc.read(pair.read, mut chunk.slice_mut(0, 65536))
+            more = got is .Ok(k) && k > 0
+        }
+        task.join_ok()
+        out
+    }
+    t.close()
+    got
+}
+
+@timeout(secs: 300)
+test "a line past what jsonrpc reads ends the connection" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        assert received(MAX_LINE - 1) == "line ${MAX_LINE - 1}"
+        assert received(MAX_LINE) == "closed true"
+        assert received(10) == "line 10"
+    }
+}
+
+/// How a write of a long line goes to a peer that sends lines totalling
+/// sent bytes and reads nothing until all of them went, when the transport
+/// reads ahead at most ahead bytes, with patience_ms as write_line takes
+/// it: how it ended, and whether what it read ahead stayed within ahead and
+/// one read.
+fn write_to_writer(sent: u64, ahead: u64, patience_ms: i32) -> (Sent, bool) needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let (in_r, in_w) = pipe_ends()
+    let (out_r, out_w) = pipe_ends()
+    let t = Transport.pipe(in_r, out_w)
+    t.read_ahead = ahead
+    let line = repeated("x", 1023)
+    line.push("\n")
+    let lines = std.bytes.of_str(repeated(line, sent / 1024))
+    let got = scope {
+        let task = fork {
+            let _ = (try std.os.write_raw_all(in_w, lines.view_of())).is_ok()
+            std.os.close_quiet(std.os.from_raw(in_w))
+            drain(out_r)
+            std.os.close_quiet(std.os.from_raw(out_r))
+        }
+        // The peer reads nothing while it writes, so the line, longer than
+        // a pipe holds, goes out only once the peer wrote all it has.
+        let how = t.write_line(repeated("y", 1_000_000), false, patience_ms)
+        let within = t.unread() <= ahead + 65536
+        // Taking every line lets the peer end.
+        while t.recv(std.sys.Clock.now() + 60_000_000_000) is .Line { .. } {}
+        t.close()
+        task.join_ok()
+        (how, within)
+    }
+    got
+}
+
+/// A pipe's read and write ends, raw.
+fn pipe_ends() -> (i32, i32) needs { std.sys.ProcSys } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let _ = (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+    (pair.read, pair.write)
+}
+
+/// Reads fd to its end.
+fn drain(fd: i32) needs { std.os.Libc } {
+    let chunk = std.bytes.Bytes.zeroed(65536)
+    let more = true
+    while more {
+        let got = try std.os.Libc.read(fd, mut chunk.slice_mut(0, 65536))
+        more = got is .Ok(k) && k > 0
+    }
+}
+
+@timeout(secs: 300)
+test "a write reads what the peer sends meanwhile, but no more than its read-ahead" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        // Within the read-ahead, the write takes all the peer sends, which
+        // then reads the line: it waits as long as that takes.
+        assert write_to_writer(2_000_000, 4_000_000, 0i32) == (Sent.Done, true)
+        // Past it, the write stops reading, and the peer, which waits for it
+        // to read, never takes the line: the write fails once nothing moved
+        // for the patience given, which a slow machine only makes sooner.
+        assert write_to_writer(4_000_000, 1_000_000, 200i32) == (Sent.Failed, true)
+    }
+}

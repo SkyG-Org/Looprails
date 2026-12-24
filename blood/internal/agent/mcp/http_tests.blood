@@ -1,0 +1,21 @@
+namespace looprail.agent.mcp
+
+test "a POST carries the headers of the go-sdk streamable client" {
+    assert post_headers("", "") == [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")]
+    let h = post_headers("2025-11-25", "s-1")
+    assert h.len() == 4
+    assert h[2] == (HEADER_PROTOCOL_VERSION, "2025-11-25")
+    assert h[3] == (HEADER_SESSION_ID, "s-1")
+}
+
+test "an answer to a POST holds what its status and type say" {
+    assert read_answer(200, "application/json", false) == .Json
+    assert read_answer(200, "Application/JSON; charset=utf-8", false) == .Json
+    assert read_answer(200, "text/event-stream", true) == .Stream
+    assert read_answer(202, "", true) == .Accepted
+    assert read_answer(404, "text/plain", true) == .SessionGone
+    assert read_answer(404, "text/plain", false) == .Failed { status: 404 }
+    assert read_answer(401, "", false) == .Unauthorized
+    assert read_answer(500, "application/json", false) == .Failed { status: 500 }
+    assert read_answer(200, "text/html", false) == .Failed { status: 200 }
+}

@@ -1,0 +1,37 @@
+initialize: {"capabilities":{"logging":{},"resources":{"listChanged":true,"subscribe":true},"tools":{"listChanged":true}},"instructions":"probe instructions","protocolVersion":"2026-07-28","serverInfo":{"name":"probe","version":"1.0.0"}}
+ping: null
+tools: add,boom,echo,fail,grow,kinds,notify,slow
+tools/list page: {"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","nextCursor":"In8DAQEJcGFnZVRva2VuAf-AAAEBAQdMYXN0VUlEAQwAAAAJ_4ABBGJvb20A","tools":[{"description":"adds","inputSchema":{"additionalProperties":false,"properties":{"a":{"description":"the first","type":"integer"},"b":{"description":"the second","type":"integer"}},"required":["a","b"],"type":"object"},"name":"add","outputSchema":{"additionalProperties":false,"properties":{"sum":{"type":"integer"}},"required":["sum"],"type":"object"}},{"inputSchema":{"type":"object"},"name":"boom"}]}
+call echo: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"{\"x\":1}"}],"resultType":"complete"}
+call echo: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"{}"}],"resultType":"complete"}
+call fail: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"it failed"}],"isError":true,"resultType":"complete"}
+call boom: error: calling "tools/call": wire boom
+call boom: wire: code=-32603 message="wire boom" data={"why":"asked"}
+call boom: error: calling "tools/call": plain boom
+call boom: wire: code=0 message="plain boom" data=null
+call add: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"{\"sum\":5}"}],"structuredContent":{"sum":5},"resultType":"complete"}
+call add: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"validating \"arguments\": validating root: validating /properties/a: type: x has type \"string\", want \"integer\""}],"isError":true,"resultType":"complete"}
+call kinds: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"},"k":"v"},"content":[{"type":"text","text":"t","annotations":{"audience":["user"],"priority":0.5}},{"type":"image","mimeType":"image/png","data":"cG5n"},{"type":"audio","mimeType":"audio/wav","data":"d2F2"},{"type":"resource_link","mimeType":"text/plain","uri":"probe://a","name":"a"},{"type":"resource","resource":{"uri":"probe://a","mimeType":"text/plain","text":"A"}},{"type":"resource","resource":{"uri":"probe://b","blob":"QkI="}}],"structuredContent":{"a":[true,null],"z":1},"resultType":"complete"}
+call nope: error: calling "tools/call": unknown tool "nope"
+call nope: wire: code=-32602 message="unknown tool \"nope\"" data=null
+resources: probe://a,probe://b,probe://c
+templates: {"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","resourceTemplates":[{"name":"deep","uriTemplate":"probe://deep/{+path}"},{"mimeType":"application/json","name":"item","uriTemplate":"probe://item/{id}"}]}
+read probe://a: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","contents":[{"uri":"probe://a","mimeType":"text/plain","text":"A"}],"resultType":"complete"}
+read probe://b: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","contents":[{"uri":"probe://b","mimeType":"text/plain","blob":"AAEC"}],"resultType":"complete"}
+read probe://c: error: calling "resources/read": Resource not found
+read probe://c: wire: code=-32602 message="Resource not found" data={"uri":"probe://c"}
+read probe://item/7: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","contents":[{"uri":"probe://item/7","mimeType":"application/json","text":"{\"id\":true}"}],"resultType":"complete"}
+read probe://deep/x/y: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"ttlMs":0,"cacheScope":"public","contents":[{"uri":"probe://deep/x/y","text":"deep"}],"resultType":"complete"}
+read probe://zzz: error: calling "resources/read": Resource not found
+read probe://zzz: wire: code=-32602 message="Resource not found" data={"uri":"probe://zzz"}
+subscribe: null
+subscribe deny: null
+setLevel: null
+call notify: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[{"type":"text","text":"notified"}],"resultType":"complete"}
+call grow: {"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1.0.0"}},"content":[],"resultType":"complete"}
+unsubscribe: null
+call slow: error: context canceled
+ping after cancel: null
+heard: progress {"progressToken":"tok-1","progress":1}
+heard: updated probe://a
+heard: progress {"progressToken":7,"message":"half","progress":0.5,"total":2}

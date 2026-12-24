@@ -13,25 +13,6 @@ test "a line parses as its message" {
     assert parse("not json").is_none()
 }
 
-test "a simulated peer moves its clock to each event" {
-    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
-        let t = Transport.sim()
-        t.at(10, .Line { line: "b" })
-        t.at(5, .Line { line: "a" })
-        assert t.send("out")
-        let first = t.recv(100)
-        assert first is .Line { line: "a" }
-        assert t.now() == 5
-        assert t.recv(7) is .Timeout
-        assert t.now() == 7
-        assert t.recv(100) is .Line { line: "b" }
-        assert t.recv(50) is .Timeout
-        assert t.now() == 50
-        assert t.sent().len() == 1
-        t.close()
-    }
-}
-
 test "a session update decodes as the SDK decodes it" {
     let got = session_update(r#"{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"edit","content":[{"type":"diff","path":"/f","newText":"b","oldText":"a"}],"_meta":{"claudeCode":{"toolName":"Edit"}}}}"#)
     assert got is .Some(_)

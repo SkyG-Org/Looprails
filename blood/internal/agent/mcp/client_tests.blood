@@ -1,0 +1,182 @@
+namespace looprail.agent.mcp
+
+/// A client of version on a simulated server that sends lines, one a tick
+/// from 1, and closes after them when close is set.
+fn sim_client(version: str, lines: Vec<str>, close: bool) -> Client {
+    let t = looprail.agent.rpc.Transport.sim()
+    for i in 0..lines.len() {
+        t.at(i + 1, .Line { line: lines[i].clone() })
+    }
+    if close {
+        t.at(lines.len() + 1, .Close)
+    }
+    Client.new(Link.stdio(move t), ClientOptions { info: Implementation { name: "looprail", version: "1" }, version: version.clone() })
+}
+
+/// What connect fails with, or "" when it connects.
+fn connect_error(mut c: Client) -> str needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let got = try c.connect(1000)
+    match move got {
+        .Ok(_) => "",
+        .Err(e) => e.text.clone(),
+    }
+}
+
+test "a client connects with server/discover, and with initialize where it is not found" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let c = sim_client(VERSION_2026_07_28, [r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: \"server/discover\""}}"#, r#"{"jsonrpc":"2.0","id":2,"result":{"capabilities":{},"protocolVersion":"2025-06-18","serverInfo":{"name":"s","version":"2"}}}"#], false)
+        assert connect_error(mut c) == ""
+        let init = c.initialized() ?? InitializeResult {}
+        assert init.protocol_version == "2025-06-18"
+        assert !c.new_protocol()
+        let sent = c.sent()
+        assert sent.len() == 3
+        assert canon(sent[0]) == canon(r#"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{"roots":{"listChanged":true}},"io.modelcontextprotocol/clientInfo":{"name":"looprail","version":"1"},"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#)
+        assert canon(sent[1]) == canon(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"clientInfo":{"name":"looprail","version":"1"},"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true}}}}"#)
+        assert sent[2] == r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#
+        c.close()
+        // A server that names another version of 2026-07-28 or later is
+        // asked again with it.
+        let again = sim_client(VERSION_2026_07_28, [
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"unsupported protocol version","data":{"supported":["2026-07-28"],"requested":"2026-07-28"}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":true}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"s","version":"3"}}}}"#,
+        ], false)
+        assert connect_error(mut again) == ""
+        assert again.new_protocol()
+        assert ((again.initialized() ?? InitializeResult {}).server_info ?? Implementation {}).version == "3"
+        again.close()
+    }
+}
+
+test "a client fails to connect with the words of go-sdk" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let gone = sim_client(VERSION_2025_11_25, [], true)
+        assert connect_error(mut gone) == "calling \"initialize\": EOF"
+        gone.close()
+        let gone_new = sim_client(VERSION_2026_07_28, [], true)
+        assert connect_error(mut gone_new) == "connection closed: calling \"initialize\": client is closing: EOF"
+        gone_new.close()
+        let old = sim_client(VERSION_2026_07_28, [r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"nope"}}"#, r#"{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"1.0","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}"#], false)
+        assert connect_error(mut old) == "unsupported protocol version: \"1.0\""
+        old.close()
+        let garbage = sim_client(VERSION_2025_11_25, ["garbage"], false)
+        assert connect_error(mut garbage).starts_with("calling \"initialize\": ")
+        garbage.close()
+        let silent = sim_client(VERSION_2025_11_25, [], false)
+        assert connect_error(mut silent) == "context deadline exceeded"
+        assert silent.sent()[1] == r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"reason":"context deadline exceeded","requestId":1}}"#
+        silent.close()
+    }
+}
+
+test "a client answers a ping and a roots/list of the server, and no other call" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let c = sim_client(VERSION_2025_11_25, [
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}"#,
+            r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":"r","method":"roots/list"}"#,
+            r#"{"jsonrpc":"2.0","id":"x","method":"sampling/createMessage","params":{}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":1}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"result":{}}"#,
+        ], true)
+        assert connect_error(mut c) == ""
+        let p = try c.ping(1000)
+        assert p.is_ok()
+        assert c.next(1000) is .Log { .. }
+        assert c.next(1000) is .Closed { why: "EOF" }
+        let sent = c.sent()
+        assert sent.len() == 6
+        assert sent[2] == r#"{"jsonrpc":"2.0","method":"ping","id":2}"#
+        assert sent[3] == r#"{"jsonrpc":"2.0","result":{},"id":"p"}"#
+        assert sent[4] == r#"{"jsonrpc":"2.0","result":{"roots":[]},"id":"r"}"#
+        assert sent[5] == r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"method not found: \"sampling/createMessage\""},"id":"x"}"#
+        c.close()
+    }
+}
+
+test "a call started is answered through next, and a wire error keeps its code" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let c = sim_client(VERSION_2025_11_25, [
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"t","progress":0.5}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}],"isError":true}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"unknown tool \"x\""}}"#,
+        ], true)
+        assert connect_error(mut c) == ""
+        let id = c.start("tools/call", .Some(r#"{"name":"slow"}"#))
+        let first = c.next(1000)
+        assert first is .Progress { .. }
+        let second = c.next(1000)
+        match move second {
+            .Response { id: got, result } => {
+                assert got == id
+                let raw = result.ok() ?? "{}"
+                let r = std.json.decode<CallToolResult>(raw) ?? CallToolResult {}
+                assert r.failed() && r.text_blocks() == ["a", "b"]
+            },
+            _ => assert false,
+        }
+        let failed = try c.call_tool(CallToolParams { name: "x" }, 1000)
+        match move failed {
+            .Err(e) => {
+                assert e.text == "calling \"tools/call\": unknown tool \"x\""
+                assert (e.wire ?? jsonrpc.RpcError.new(0i32, "")).code == -32602i32
+            },
+            .Ok(_) => assert false,
+        }
+        assert c.sent()[3] == r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"x","arguments":{}},"id":3}"#
+        c.close()
+    }
+}
+
+/// What a client gets from a server that answers its ping only after n log
+/// messages and two list_changed of the tools: how many logs and list
+/// changes next hands out, and whether the ping was answered.
+fn flooded(n: u64) -> (u64, u64, bool) needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let (to_server, from_client) = raw_pipe()
+    let (to_client, from_server) = raw_pipe()
+    let out = ""
+    for i in 0..n {
+        out.push("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":$i}}\n")
+    }
+    out.push("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n")
+    out.push("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
+    let lines = std.bytes.of_str(out)
+    scope {
+        let task = fork {
+            let _ = (try std.os.write_raw_all(from_server, lines.view_of())).is_ok()
+            std.os.close_quiet(std.os.from_raw(from_server))
+            let chunk = std.bytes.Bytes.zeroed(65536)
+            let more = true
+            while more {
+                let got = try std.os.Libc.read(to_server, mut chunk.slice_mut(0, 65536))
+                more = got is .Ok(k) && k > 0
+            }
+            std.os.close_quiet(std.os.from_raw(to_server))
+        }
+        let c = Client.new(Link.stdio(looprail.agent.rpc.Transport.pipe(to_client, from_client)), ClientOptions {})
+        let far = c.now() + 3_600_000_000_000
+        let pinged = (try c.ping(far)).is_ok()
+        let logs: u64 = 0
+        let changes: u64 = 0
+        loop {
+            let e = c.next(far)
+            match e {
+                .Log { .. } => logs += 1,
+                .ListChanged { .. } => changes += 1,
+                _ => break,
+            }
+        }
+        c.close()
+        task.join_ok()
+        (logs, changes, pinged)
+    }
+}
+
+@timeout(secs: 300)
+test "what a server sends during a call waits for next up to a bound, and a list_changed past it once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        assert flooded(10) == (10, 2, true)
+        assert flooded(MAX_WAITING_EVENTS + 5000) == (MAX_WAITING_EVENTS, 1, true)
+    }
+}

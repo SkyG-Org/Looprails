@@ -1,0 +1,507 @@
+/// The MCP messages looprail sends and reads, with Go's member names, value
+/// kinds and presence rules, as go-sdk v1.8.0 writes them.
+namespace looprail.agent.mcp
+
+/// The newest protocol version go-sdk v1.8.0 speaks, the stateless one: a
+/// request carries the client's version, name and capabilities in its _meta.
+pub const VERSION_2026_07_28: str = "2026-07-28"
+/// The newest version of the protocol that starts with initialize.
+pub const VERSION_2025_11_25: str = "2025-11-25"
+/// The version that brought structured content.
+pub const VERSION_2025_06_18: str = "2025-06-18"
+/// An older version the SDK still speaks.
+pub const VERSION_2025_03_26: str = "2025-03-26"
+/// The oldest version the SDK speaks.
+pub const VERSION_2024_11_05: str = "2024-11-05"
+
+/// The protocol versions the SDK speaks, newest first.
+pub fn supported_versions() -> Vec<str> {
+    [VERSION_2026_07_28, VERSION_2025_11_25, VERSION_2025_06_18, VERSION_2025_03_26, VERSION_2024_11_05]
+}
+
+/// The _meta key of a request's protocol version, from 2026-07-28.
+pub const META_PROTOCOL_VERSION: str = "io.modelcontextprotocol/protocolVersion"
+/// The _meta key of a request's client, from 2026-07-28.
+pub const META_CLIENT_INFO: str = "io.modelcontextprotocol/clientInfo"
+/// The _meta key of a request's client capabilities, from 2026-07-28.
+pub const META_CLIENT_CAPABILITIES: str = "io.modelcontextprotocol/clientCapabilities"
+/// The _meta key of the server on each result, from 2026-07-28.
+pub const META_SERVER_INFO: str = "io.modelcontextprotocol/serverInfo"
+/// The _meta key of the log level a request asks for, from 2026-07-28.
+pub const META_LOG_LEVEL: str = "io.modelcontextprotocol/logLevel"
+/// The _meta key of the subscriptions/listen call a notification belongs
+/// to.
+pub const META_SUBSCRIPTION_ID: str = "io.modelcontextprotocol/subscriptionId"
+/// The _meta key of a request's progress token.
+pub const META_PROGRESS_TOKEN: str = "progressToken"
+
+/// The Tasks extension, which a client turns on as capabilities.tasks or as
+/// this extension.
+pub const TASKS_EXTENSION: str = "io.modelcontextprotocol/tasks"
+/// The App UI extension.
+pub const UI_EXTENSION: str = "io.modelcontextprotocol/ui"
+/// The _meta key of the task a result belongs to.
+pub const META_RELATED_TASK: str = "io.modelcontextprotocol/related-task"
+
+/// JSON-RPC's invalid request code.
+pub const CODE_INVALID_REQUEST: i64 = -32600
+/// JSON-RPC's method not found code.
+pub const CODE_METHOD_NOT_FOUND: i64 = -32601
+/// JSON-RPC's invalid params code, which a resource that is not found
+/// answers too, as SEP-2164 asks.
+pub const CODE_INVALID_PARAMS: i64 = -32602
+/// JSON-RPC's internal error code.
+pub const CODE_INTERNAL_ERROR: i64 = -32603
+/// The code of a request whose protocol version the server does not speak.
+pub const CODE_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022
+/// The code of a request that needs a client capability it did not
+/// declare.
+pub const CODE_MISSING_REQUIRED_CLIENT_CAPABILITIES: i64 = -32021
+
+/// The log levels, lowest first.
+pub fn log_levels() -> Vec<str> {
+    ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
+}
+
+/// Where level stands among log_levels, or .None for no level of them.
+pub fn level_rank(level: str) -> Option<u64> {
+    let all = log_levels()
+    for i in 0..all.len() {
+        if all[i] == level {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// An icon of an implementation, a tool or a resource.
+@derive(std.Json, std.Eq)
+pub struct Icon {
+    @std.Json(rename_all: "camelCase") pub src: str = ""
+    @std.Json(omit_empty) pub mime_type: str = ""
+    @std.Json(omit_empty) pub sizes: Vec<str> = []
+    @std.Json(omit_empty) pub theme: str = ""
+}
+
+/// A client or a server: its name and version.
+@derive(std.Json, std.Eq)
+pub struct Implementation {
+    @std.Json(rename_all: "camelCase") pub name: str = ""
+    @std.Json(omit_empty) pub title: str = ""
+    @std.Json(omit_empty) pub description: str = ""
+    pub version: str = ""
+    @std.Json(omit_empty) pub website_url: str = ""
+    @std.Json(omit_empty) pub icons: Vec<Icon> = []
+}
+
+/// Whether a list sends its list_changed notification.
+@derive(Copy, std.Json, std.Eq)
+pub struct ListChanged {
+    @std.Json(rename_all: "camelCase", omit_empty) pub list_changed: Option<bool> = .None
+}
+
+/// What the resources a server offers can do.
+@derive(Copy, std.Json, std.Eq)
+pub struct ResourceCapabilities {
+    @std.Json(rename_all: "camelCase", omit_empty) pub list_changed: Option<bool> = .None
+    @std.Json(omit_empty) pub subscribe: Option<bool> = .None
+}
+
+/// What a client can do. Each capability is kept as the JSON it came in,
+/// .None for one it did not declare. tasks is the Tasks extension's, which
+/// go-sdk does not model.
+@derive(std.Json, std.Eq)
+pub struct ClientCapabilities {
+    @std.Json(omit_empty) pub experimental: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub extensions: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub roots: Option<ListChanged> = .None
+    @std.Json(omit_empty) pub sampling: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub elicitation: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub tasks: Option<std.json.Value> = .None
+}
+
+/// What a server can do. tasks is the Tasks extension's, which go-sdk does
+/// not model.
+@derive(std.Json, std.Eq)
+pub struct ServerCapabilities {
+    @std.Json(omit_empty) pub experimental: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub extensions: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub completions: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub logging: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub prompts: Option<ListChanged> = .None
+    @std.Json(omit_empty) pub resources: Option<ResourceCapabilities> = .None
+    @std.Json(omit_empty) pub tools: Option<ListChanged> = .None
+    @std.Json(omit_empty) pub tasks: Option<std.json.Value> = .None
+}
+
+/// initialize's params.
+@derive(std.Json, std.Eq)
+pub struct InitializeParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename_all: "camelCase") pub capabilities: Option<ClientCapabilities> = .None
+    pub client_info: Option<Implementation> = .None
+    pub protocol_version: str = ""
+}
+
+/// initialize's result.
+@derive(std.Json, std.Eq)
+pub struct InitializeResult {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename_all: "camelCase") pub capabilities: Option<ServerCapabilities> = .None
+    @std.Json(omit_empty) pub instructions: str = ""
+    pub protocol_version: str = ""
+    pub server_info: Option<Implementation> = .None
+}
+
+/// server/discover's result, from 2026-07-28.
+@derive(std.Json, std.Eq)
+pub struct DiscoverResult {
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "ttlMs") pub ttl_ms: i64 = 0
+    @std.Json(rename: "cacheScope") pub cache_scope: str = "public"
+    @std.Json(rename: "supportedVersions") pub supported_versions: Vec<str> = []
+    pub capabilities: Option<ServerCapabilities> = .None
+    @std.Json(omit_empty) pub instructions: str = ""
+}
+
+/// The params of a request that carries only _meta: ping,
+/// server/discover, notifications/initialized and the list_changed
+/// notifications.
+@derive(std.Json, std.Eq)
+pub struct MetaParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+}
+
+/// A list's params: where its page starts.
+@derive(std.Json, std.Eq)
+pub struct ListParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub cursor: str = ""
+}
+
+/// A tool's hints to a client.
+@derive(std.Json, std.Eq)
+pub struct ToolAnnotations {
+    @std.Json(rename_all: "camelCase", omit_empty) pub destructive_hint: Option<bool> = .None
+    pub idempotent_hint: bool = false
+    @std.Json(omit_empty) pub open_world_hint: Option<bool> = .None
+    pub read_only_hint: bool = false
+    @std.Json(omit_empty) pub title: str = ""
+}
+
+/// A tool a server offers. input_schema is a JSON Schema of an object.
+@derive(std.Json, std.Eq)
+pub struct Tool {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename_all: "camelCase", omit_empty) pub annotations: Option<ToolAnnotations> = .None
+    @std.Json(omit_empty) pub description: str = ""
+    pub input_schema: std.json.Value = std.json.Value.Null
+    pub name: str = ""
+    @std.Json(omit_empty) pub output_schema: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub title: str = ""
+    @std.Json(omit_empty) pub icons: Vec<Icon> = []
+}
+
+/// tools/list's result.
+@derive(std.Json, std.Eq)
+pub struct ListToolsResult {
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "ttlMs") pub ttl_ms: i64 = 0
+    @std.Json(rename: "cacheScope") pub cache_scope: str = "public"
+    @std.Json(rename: "nextCursor", omit_empty) pub next_cursor: str = ""
+    pub tools: Vec<Tool> = []
+}
+
+/// tools/call's params. arguments is any JSON value, .None when the call
+/// has none.
+@derive(std.Json, std.Eq)
+pub struct CallToolParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub name: str = ""
+    @std.Json(omit_empty) pub arguments: Option<std.json.Value> = .None
+}
+
+/// Who a content block is for, how much it matters, and when it changed.
+@derive(std.Json, std.Eq)
+pub struct Annotations {
+    @std.Json(rename_all: "camelCase", omit_empty) pub audience: Vec<str> = []
+    @std.Json(omit_empty) pub last_modified: str = ""
+    @std.Json(omit_empty) pub priority: Option<f64> = .None
+}
+
+/// A text block.
+@derive(std.Json, std.Eq)
+pub struct TextContent {
+    pub text: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub annotations: Option<Annotations> = .None
+}
+
+/// An image or a sound: data is its base64 text, as on the wire.
+@derive(std.Json, std.Eq)
+pub struct MediaContent {
+    @std.Json(rename_all: "camelCase") pub mime_type: str = ""
+    pub data: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub annotations: Option<Annotations> = .None
+}
+
+/// A link to a resource.
+@derive(std.Json, std.Eq)
+pub struct ResourceLink {
+    @std.Json(rename_all: "camelCase", omit_empty) pub mime_type: str = ""
+    @std.Json(omit_empty) pub uri: str = ""
+    @std.Json(omit_empty) pub name: str = ""
+    @std.Json(omit_empty) pub title: str = ""
+    @std.Json(omit_empty) pub description: str = ""
+    @std.Json(omit_empty) pub size: Option<i64> = .None
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub annotations: Option<Annotations> = .None
+    @std.Json(omit_empty) pub icons: Vec<Icon> = []
+}
+
+/// A resource's contents: text, or blob, its base64 text.
+@derive(std.Json, std.Eq)
+pub struct ResourceContents {
+    @std.Json(rename_all: "camelCase") pub uri: str = ""
+    @std.Json(omit_empty) pub mime_type: str = ""
+    @std.Json(omit_empty) pub text: str = ""
+    @std.Json(omit_empty) pub blob: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+}
+
+/// A resource inside an answer.
+@derive(std.Json, std.Eq)
+pub struct EmbeddedResource {
+    pub resource: Option<ResourceContents> = .None
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub annotations: Option<Annotations> = .None
+}
+
+/// One block of a tool's answer, by its type.
+@derive(std.Json, std.Eq)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Content {
+    Text { @std.Json(flatten) block: TextContent },
+    Image { @std.Json(flatten) block: MediaContent },
+    Audio { @std.Json(flatten) block: MediaContent },
+    ResourceLink { @std.Json(flatten) block: ResourceLink },
+    Resource { @std.Json(flatten) block: EmbeddedResource },
+}
+
+/// A text block of text.
+pub fn Content.text(text: str) -> Content {
+    Content.Text { block: TextContent { text: text.clone() } }
+}
+
+/// tools/call's result. is_error marks an answer that reports the tool's
+/// failure.
+@derive(std.Json, std.Eq)
+pub struct CallToolResult {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub content: Vec<Content> = []
+    @std.Json(rename: "structuredContent", omit_empty) pub structured_content: Option<std.json.Value> = .None
+    @std.Json(rename: "isError", omit_empty) pub is_error: Option<bool> = .None
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+}
+
+/// An answer of the text blocks texts.
+pub fn CallToolResult.texts(texts: Vec<str>) -> CallToolResult {
+    CallToolResult { content: [Content.text(t) for t in texts] }
+}
+
+/// The answer a tool's failure makes, text its one block, as go-sdk makes
+/// of the error a typed tool's handler returns.
+pub fn CallToolResult.error(text: str) -> CallToolResult {
+    CallToolResult { content: [Content.text(text)], is_error: .Some(true) }
+}
+
+/// Whether the answer reports the tool's failure.
+pub fn CallToolResult.failed(r: CallToolResult) -> bool {
+    r.is_error ?? false
+}
+
+/// The text of each text block, in order.
+pub fn CallToolResult.text_blocks(r: CallToolResult) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in r.content {
+        if c is .Text { block } {
+            out.push(block.text.clone())
+        }
+    }
+    out
+}
+
+/// A resource a server offers.
+@derive(std.Json, std.Eq)
+pub struct Resource {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename_all: "camelCase", omit_empty) pub annotations: Option<Annotations> = .None
+    @std.Json(omit_empty) pub description: str = ""
+    @std.Json(omit_empty) pub mime_type: str = ""
+    pub name: str = ""
+    @std.Json(omit_empty) pub size: Option<i64> = .None
+    @std.Json(omit_empty) pub title: str = ""
+    pub uri: str = ""
+    @std.Json(omit_empty) pub icons: Vec<Icon> = []
+}
+
+/// The resources whose URIs match a URI template.
+@derive(std.Json, std.Eq)
+pub struct ResourceTemplate {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename_all: "camelCase", omit_empty) pub annotations: Option<Annotations> = .None
+    @std.Json(omit_empty) pub description: str = ""
+    @std.Json(omit_empty) pub mime_type: str = ""
+    pub name: str = ""
+    @std.Json(omit_empty) pub title: str = ""
+    pub uri_template: str = ""
+    @std.Json(omit_empty) pub icons: Vec<Icon> = []
+}
+
+/// resources/list's result.
+@derive(std.Json, std.Eq)
+pub struct ListResourcesResult {
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "ttlMs") pub ttl_ms: i64 = 0
+    @std.Json(rename: "cacheScope") pub cache_scope: str = "public"
+    @std.Json(rename: "nextCursor", omit_empty) pub next_cursor: str = ""
+    pub resources: Vec<Resource> = []
+}
+
+/// resources/templates/list's result.
+@derive(std.Json, std.Eq)
+pub struct ListResourceTemplatesResult {
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "ttlMs") pub ttl_ms: i64 = 0
+    @std.Json(rename: "cacheScope") pub cache_scope: str = "public"
+    @std.Json(rename: "nextCursor", omit_empty) pub next_cursor: str = ""
+    @std.Json(rename: "resourceTemplates") pub resource_templates: Vec<ResourceTemplate> = []
+}
+
+/// The params of resources/read, resources/subscribe and
+/// resources/unsubscribe, and of notifications/resources/updated.
+@derive(std.Json, std.Eq)
+pub struct UriParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub uri: str = ""
+}
+
+/// resources/read's result.
+@derive(std.Json, std.Eq)
+pub struct ReadResourceResult {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "ttlMs") pub ttl_ms: i64 = 0
+    @std.Json(rename: "cacheScope") pub cache_scope: str = "public"
+    pub contents: Vec<ResourceContents> = []
+    @std.Json(rename: "resultType", omit_empty) pub result_type: str = ""
+}
+
+/// logging/setLevel's params.
+@derive(std.Json, std.Eq)
+pub struct SetLevelParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub level: str = ""
+}
+
+/// notifications/message's params: data is any JSON value.
+@derive(std.Json, std.Eq)
+pub struct LogParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub data: std.json.Value = std.json.Value.Null
+    pub level: str = ""
+    @std.Json(omit_empty) pub logger: str = ""
+}
+
+/// notifications/progress's params: token is the request's progress token,
+/// a string or an integer.
+@derive(std.Json, std.Eq)
+pub struct ProgressParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(rename: "progressToken") pub token: std.json.Value = std.json.Value.Null
+    @std.Json(omit_empty) pub message: str = ""
+    pub progress: f64 = 0.0
+    @std.Json(omit_empty) pub total: Option<f64> = .None
+}
+
+/// notifications/cancelled's params: request_id is the id of the call it
+/// cancels.
+@derive(std.Json, std.Eq)
+pub struct CancelledParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub reason: str = ""
+    @std.Json(rename: "requestId") pub request_id: std.json.Value = std.json.Value.Null
+}
+
+/// The notifications a subscriptions/listen call asks for, or a server
+/// agreed to send.
+@derive(std.Json, std.Eq)
+pub struct NotificationSubscriptions {
+    @std.Json(rename_all: "camelCase", omit_empty) pub tools_list_changed: Option<bool> = .None
+    @std.Json(omit_empty) pub prompts_list_changed: Option<bool> = .None
+    @std.Json(omit_empty) pub resources_list_changed: Option<bool> = .None
+    @std.Json(omit_empty) pub resource_subscriptions: Vec<str> = []
+}
+
+/// subscriptions/listen's params, from 2026-07-28.
+@derive(std.Json, std.Eq)
+pub struct ListenParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub notifications: Option<NotificationSubscriptions> = .None
+}
+
+/// notifications/subscriptions/acknowledged's params.
+@derive(std.Json, std.Eq)
+pub struct ListenAckParams {
+    @std.Json(rename: "_meta", omit_empty) pub meta: Option<std.json.Value> = .None
+    pub notifications: NotificationSubscriptions = NotificationSubscriptions {}
+}
+
+/// The data of an unsupported protocol version's error.
+@derive(std.Json, std.Eq)
+pub struct UnsupportedVersionData {
+    pub supported: Vec<str> = []
+    pub requested: str = ""
+}
+
+/// A run as the Tasks extension shows it, which looprail's server answers
+/// tasks/get, tasks/list and tasks/cancel with and sends in
+/// notifications/tasks/status. ttl is always null.
+@derive(std.Json, std.Eq)
+pub struct Task {
+    @std.Json(rename_all: "camelCase") pub task_id: str = ""
+    pub status: str = ""
+    @std.Json(omit_empty) pub status_message: str = ""
+    pub created_at: str = ""
+    pub last_updated_at: str = ""
+    pub ttl: Option<i64> = .None
+    pub poll_interval: i64 = 0
+    @std.Json(rename: "_meta") pub meta: std.json.Value = std.json.Value.Null
+}
+
+/// The params of tasks/get, tasks/cancel and tasks/result.
+@derive(std.Json, std.Eq)
+pub struct TaskParams {
+    @std.Json(rename: "taskId") pub task_id: str = ""
+}
+
+/// tasks/list's result.
+@derive(std.Json, std.Eq)
+pub struct ListTasksResult {
+    pub tasks: Vec<Task> = []
+}
+
+/// The task statuses.
+pub const TASK_WORKING: str = "working"
+/// A task that waits for its caller.
+pub const TASK_INPUT_REQUIRED: str = "input_required"
+/// A task that finished.
+pub const TASK_COMPLETED: str = "completed"
+/// A task that failed.
+pub const TASK_FAILED: str = "failed"
+/// A task that was cancelled.
+pub const TASK_CANCELLED: str = "cancelled"

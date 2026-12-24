@@ -189,7 +189,7 @@ priv struct Parked {
 /// A started harness with one open session.
 pub linear struct Session {
     priv spec: Spec
-    priv t: looprail.agent.acp.Transport
+    priv t: looprail.agent.rpc.Transport
     priv member: Option<looprail.procgroup.Member> = .None
     priv group: Option<std.sync.Mutex<looprail.procgroup.Group>> = .None
     priv exit: Option<std.sys.Exit> = .None
@@ -274,7 +274,7 @@ priv fn new_client(spec: Spec) -> Client {
 /// A session over a simulated peer, for a test: no process, its session id
 /// s1, the AIR capability advertised and its tracker on the peer's virtual
 /// clock, as Go's tests make one in a synctest bubble.
-pub fn sim_session(spec: Spec, move t: looprail.agent.acp.Transport) -> Session needs { std.sys.Clock } {
+pub fn sim_session(spec: Spec, move t: looprail.agent.rpc.Transport) -> Session needs { std.sys.Clock } {
     let options = looprail.bgtask.Options { grace: grace_of(spec), quiet: quiet_of(spec), clock: .Some(0) }
     Session { spec: spec.clone(), t, client: new_client(spec), tasks: looprail.bgtask.new(options), manual: true, id: "s1", async: true }
 }
@@ -290,7 +290,7 @@ pub fn Session.sent(s: Session) -> Vec<str> {
 }
 
 /// Has the simulated peer do e at the virtual time at.
-pub fn Session.at(mut s: Session, at: u64, move e: looprail.agent.acp.SimEvent) {
+pub fn Session.at(mut s: Session, at: u64, move e: looprail.agent.rpc.SimEvent) {
     s.t.at(at, e)
 }
 
@@ -395,7 +395,7 @@ pub fn start<H: Hooks>(spec: Spec, ctx: Ctx, mut h: H) -> Session needs { std.sy
     let options = looprail.bgtask.Options { grace: grace_of(spec), quiet: quiet_of(spec) }
     let s = Session {
         pid: member.pid(), pgid: looprail.procgroup.id(group),
-        spec: spec.clone(), t: looprail.agent.acp.Transport.pipe(r, w), member: .Some(member), group: .Some(group),
+        spec: spec.clone(), t: looprail.agent.rpc.Transport.pipe(r, w), member: .Some(member), group: .Some(group),
         client: new_client(spec), tasks: looprail.bgtask.new(options),
     }
     s.tracker_last = s.t.now()

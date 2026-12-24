@@ -1,0 +1,161 @@
+/// Package rpc is the JSON-RPC 2.0 connection that looprail's ACP and MCP
+/// layers share: one message a line, in both directions, over a pair of
+/// pipes, the process's own stdin and stdout, or a simulated peer for a
+/// test. It reads and writes each message with the vendored jsonrpc.
+///
+/// Go's SDKs read in goroutines of their own. Blood has no task that
+/// outlives the function that starts it, so a connection here is read by
+/// its caller: Transport.recv gives the next line, and the caller's loop
+/// handles each message in the order it came.
+///
+/// It uses no other package of looprail.
+namespace looprail.agent.rpc
+
+/// The message on one line, as the vendored jsonrpc reads it, or .None for a
+/// line it refuses.
+///
+/// One input jsonrpc refuses is read anyway, as there is no choice: a
+/// string with a lone UTF-16 surrogate escape. A peer written in JavaScript
+/// sends one when a text it cuts splits a pair, since JSON.stringify escapes
+/// the half it keeps, and Go's encoding/json reads it. Such a line is read
+/// with each lone surrogate as U+FFFD.
+pub fn read_message(line: str) -> Option<jsonrpc.Message> {
+    let got = try jsonrpc.parse_message(line)
+    match move got {
+        .Ok(m) => .Some(m),
+        .Err(_) => {
+            let scrubbed = scrub_surrogates(line)?
+            let again = try jsonrpc.parse_message(scrubbed)
+            again.ok()
+        },
+    }
+}
+
+/// Why jsonrpc refuses line, in its words, or "" when it reads it.
+pub fn refusal(line: str) -> str {
+    let got = try jsonrpc.parse_message(line)
+    match move got {
+        .Ok(_) => "",
+        .Err(e) => e.message.clone(),
+    }
+}
+
+/// The value of four hex digits of line at at, or .None.
+priv fn hex4_at(line: str, at: u64) -> Option<u32> {
+    if at + 4 > line.len() {
+        return .None
+    }
+    let v: u32 = 0
+    for i in at..at + 4 {
+        let b = line.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { return .None }
+        v = v * 16 + d
+    }
+    .Some(v)
+}
+
+/// line with each escape of a lone UTF-16 surrogate written �, or
+/// .None when it has none.
+pub fn scrub_surrogates(line: str) -> Option<str> {
+    let n = line.len()
+    let out = ""
+    let from: u64 = 0
+    let changed = false
+    let i: u64 = 0
+    while i < n {
+        if line.byte(i) != '\\' {
+            i += 1
+            continue
+        }
+        if i + 1 >= n || line.byte(i + 1) != 'u' {
+            i += 2
+            continue
+        }
+        let c = hex4_at(line, i + 2) ?? 0
+        if c < 0xD800 || c > 0xDFFF {
+            i += 6
+            continue
+        }
+        let paired = c <= 0xDBFF && i + 7 < n && line.byte(i + 6) == '\\' && line.byte(i + 7) == 'u' && (hex4_at(line, i + 8) is .Some(d) && d >= 0xDC00 && d <= 0xDFFF)
+        if paired {
+            i += 12
+            continue
+        }
+        out.push(line[from..i])
+        out.push("\\ufffd")
+        changed = true
+        i += 6
+        from = i
+    }
+    if !changed {
+        return .None
+    }
+    out.push(line[std.num.min(from, n)..n])
+    .Some(out)
+}
+
+/// id as JSON text, as jsonrpc writes it.
+pub fn id_text(id: jsonrpc.Id) -> str {
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_id_into(id, mut out)
+    bytes_text(move out)
+}
+
+/// The id raw JSON text names, or .None for one jsonrpc reads as no id.
+pub fn id_of(raw: str) -> Option<jsonrpc.Id> {
+    let got = try jsonrpc.parse_id(raw.trim())
+    got.ok()
+}
+
+/// The line of a request of method with params, raw JSON or .None for
+/// none, as jsonrpc writes it. A params that is no JSON object or list is
+/// sent as none.
+pub fn request_line(id: jsonrpc.Id, method: str, params: Option<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    let ok = try jsonrpc.encode_request_raw_into(id, method, params, mut out)
+    if ok.is_err() {
+        out.clear()
+        jsonrpc.encode_request_no_params_into(id, method, mut out)
+    }
+    bytes_text(move out)
+}
+
+/// The line of a notification of method with params, raw JSON or .None,
+/// as jsonrpc writes it. A params that is no JSON object or list is sent as
+/// none.
+pub fn notification_line(method: str, params: Option<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    let ok = try jsonrpc.encode_notification_raw_into(method, params, mut out)
+    if ok.is_err() {
+        out.clear()
+        jsonrpc.encode_notification_no_params_into(method, mut out)
+    }
+    bytes_text(move out)
+}
+
+/// The line of a response to id with result, raw JSON, as jsonrpc writes
+/// it: a result that is no JSON value is sent as null.
+pub fn result_line(id: jsonrpc.Id, result: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let ok = try jsonrpc.encode_result_raw_into(id, result, mut out)
+    if ok.is_err() {
+        out.clear()
+        jsonrpc.encode_result_null_into(id, mut out)
+    }
+    bytes_text(move out)
+}
+
+/// The line of an error response to id, as jsonrpc writes it.
+pub fn error_line(id: jsonrpc.Id, e: jsonrpc.RpcError) -> str {
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_error_into(id, e, mut out)
+    bytes_text(move out)
+}
+
+priv fn bytes_text(move b: std.bytes.Bytes) -> str {
+    let s = try std.bytes.Bytes.into_str(move b)
+    match move s {
+        .Ok(t) => t,
+        .Err(_) => "",
+    }
+}

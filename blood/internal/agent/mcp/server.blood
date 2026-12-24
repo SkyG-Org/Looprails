@@ -1,0 +1,1206 @@
+/// The server side of one MCP session: what go-sdk's Server and
+/// ServerSession answer themselves, and a call of a tool or a read of a
+/// resource handed to the caller, who answers it.
+namespace looprail.agent.mcp
+
+/// How many tools, resources or templates a page of a list holds, as
+/// go-sdk's DefaultPageSize.
+pub const DEFAULT_PAGE_SIZE: u64 = 1000
+
+/// A server's setup, as go-sdk's NewServer takes it: info is the server's
+/// name and version, capabilities what it declares beside what its tools
+/// and resources add, subscriptions whether a client may subscribe to a
+/// resource, which go-sdk's SubscribeHandler turns on, and methods the
+/// methods beyond MCP's that the caller answers, such as the Tasks
+/// extension's.
+pub struct ServerOptions {
+    pub info: Implementation = Implementation {}
+    pub instructions: str = ""
+    pub page_size: u64 = DEFAULT_PAGE_SIZE
+    pub capabilities: Option<ServerCapabilities> = .None
+    pub subscriptions: bool = false
+    pub methods: Vec<str> = []
+    pub versions: Vec<str> = supported_versions()
+}
+
+/// One call the client made that the caller answers: its id and method,
+/// the progress token and _meta its params carry, and whether it follows
+/// the 2026-07-28 protocol, with the log level it asks for.
+@derive(std.Eq)
+pub struct Call {
+    pub id: jsonrpc.Id
+    pub method: str
+    pub token: Option<std.json.Value> = .None
+    pub meta: Option<std.json.Value> = .None
+    pub new_protocol: bool = false
+    pub log_level: str = ""
+}
+
+/// What Server.next gives: a message the caller acts on, or why none came.
+pub enum Event {
+    /// A tools/call of a tool the server offers: answer it with
+    /// reply_tool or reply_error.
+    CallTool { call: Call, params: CallToolParams },
+    /// A resources/read of a resource the server offers or one of its
+    /// templates matches, template "" for a resource: answer it with
+    /// reply_resource or reply_error, such as resource_not_found.
+    ReadResource { call: Call, uri: str, template: str, mime_type: str },
+    /// A resources/subscribe: accept_subscribe or reply_error, as go-sdk's
+    /// SubscribeHandler decides.
+    Subscribe { call: Call, uri: str },
+    /// A resources/unsubscribe: accept_unsubscribe or reply_error.
+    Unsubscribe { call: Call, uri: str },
+    /// A subscriptions/listen that asks for resources: accept_listen, which
+    /// subscribes it to each of uris, or reply_error.
+    Listen { call: Call, uris: Vec<str> },
+    /// A call of one of the options' methods: reply_raw or reply_error.
+    Request { call: Call, params: Option<str> },
+    /// The client's notifications/initialized, once, after its initialize:
+    /// go-sdk's InitializedHandler.
+    Initialized,
+    /// The client cancelled the call id the caller has not answered yet.
+    /// The caller may still answer it, as go-sdk does.
+    Cancelled { id: jsonrpc.Id, reason: str },
+    /// Another notification of the client's.
+    Notification { method: str, params: Option<str> },
+    /// Nothing came by the deadline.
+    Timeout,
+    /// The transport's cancel descriptor became readable.
+    Woken,
+    /// The client closed its end.
+    Closed,
+    /// The client sent a line that is no JSON-RPC message, which ends the
+    /// session, as go-sdk's ends: why says what is wrong with it.
+    Broken { why: str },
+}
+
+/// What the session knows of its client: the params of its initialize, or
+/// those of its first request of the 2026-07-28 protocol, the version
+/// initialize agreed, whether notifications/initialized came, and the log
+/// level logging/setLevel set, "" for none.
+pub struct Session {
+    pub client: Option<InitializeParams> = .None
+    pub negotiated: str = ""
+    pub initialized: bool = false
+    pub log_level: str = ""
+}
+
+/// Whether the session follows the 2026-07-28 protocol.
+pub fn Session.new_protocol(s: Session) -> bool {
+    match s.client {
+        .Some(c) => c.protocol_version >= VERSION_2026_07_28,
+        .None => false,
+    }
+}
+
+/// A subscriptions/listen call that stays open: its id and what it agreed.
+priv struct Listen {
+    id: jsonrpc.Id
+    agreed: NotificationSubscriptions
+    call: Call
+}
+
+/// A resource template, parsed.
+priv struct Template {
+    template: ResourceTemplate
+    parts: Vec<UriPart>
+}
+
+/// One MCP session over a transport. It answers initialize, ping,
+/// server/discover, the lists, logging/setLevel and subscriptions/listen
+/// itself, as go-sdk does, and hands each tools/call, resources/read and
+/// subscription to the caller through next.
+///
+/// A change to the tools, resources or templates sends its list_changed
+/// notification before next reads on, once for all the changes since:
+/// go-sdk sends it 10 ms after the last of changes that come together.
+pub linear struct Server {
+    priv t: looprail.agent.rpc.Transport
+    priv opts: ServerOptions
+    priv tools: Vec<Tool> = []
+    priv resources: Vec<Resource> = []
+    priv templates: Vec<Template> = []
+    priv session: Session = Session {}
+    /// The resources the client subscribed to, each with the id of the
+    /// call that did, which a notification of the 2026-07-28 protocol names.
+    priv subscribed: Vec<(str, jsonrpc.Id)> = []
+    /// The subscriptions/listen calls open.
+    priv listens: Vec<Listen> = []
+    /// The subscriptions/listen calls handed to the caller, with what the
+    /// server agreed to.
+    priv waiting_listen: Vec<(jsonrpc.Id, NotificationSubscriptions)> = []
+    /// The subscriptions/listen call that gets each list's list_changed:
+    /// tools, prompts and resources. As go-sdk keeps one a session, the
+    /// last call to ask wins, and the end of any call clears all three.
+    priv changes_to: Vec<Option<jsonrpc.Id>> = [.None, .None, .None]
+    /// Whether next has been called: a change before it, as before go-sdk
+    /// connects a session, sends no notification.
+    priv started: bool = false
+    /// The calls handed to the caller and not yet answered.
+    priv pending: Vec<jsonrpc.Id> = []
+    priv tools_changed: bool = false
+    priv resources_changed: bool = false
+    priv gone: bool = false
+}
+
+/// A server on t, with opts.
+pub fn Server.new(move t: looprail.agent.rpc.Transport, opts: ServerOptions) -> Server {
+    Server { t, opts: ServerOptions { info: opts.info.clone(), instructions: opts.instructions.clone(), page_size: if opts.page_size == 0 { DEFAULT_PAGE_SIZE } else { opts.page_size }, capabilities: opts.capabilities.clone(), subscriptions: opts.subscriptions, methods: opts.methods.clone(), versions: opts.versions.clone() } }
+}
+
+/// Closes the server's transport.
+pub fn Server.close(move s: Server) needs { std.os.Libc } {
+    let Server { t, .. } = move s
+    t.close()
+}
+
+/// The lines sent to a simulated client.
+pub fn Server.sent(s: Server) -> Vec<str> {
+    s.t.sent()
+}
+
+/// Has a simulated client do e at the virtual time at.
+pub fn Server.at(mut s: Server, at: u64, move e: looprail.agent.rpc.SimEvent) {
+    s.t.at(at, e)
+}
+
+/// Makes next end with Woken once fd is readable, or never with -1.
+pub fn Server.set_wake(mut s: Server, fd: i32) {
+    s.t.set_cancel(fd)
+}
+
+/// The transport's clock.
+pub fn Server.now(s: Server) -> u64 needs { std.sys.Clock } {
+    s.t.now()
+}
+
+/// What the session knows of its client.
+pub fn Server.session(s: Server) -> Session {
+    Session { client: s.session.client.clone(), negotiated: s.session.negotiated.clone(), initialized: s.session.initialized, log_level: s.session.log_level.clone() }
+}
+
+/// Whether the client went, or a write to it failed.
+pub fn Server.gone(s: Server) -> bool {
+    s.gone
+}
+
+/// Adds tool, or replaces the one of its name.
+pub fn Server.add_tool(mut s: Server, move tool: Tool) {
+    let at = s.tools.len()
+    let i: u64 = 0
+    while i < s.tools.len() {
+        if s.tools[i].name == tool.name {
+            let old = try std.Vec.replace(mut s.tools, i, move tool)
+            let _ = old.is_ok()
+            s.tools_changed = true
+            return
+        }
+        if s.tools[i].name > tool.name && at == s.tools.len() {
+            at = i
+        }
+        i += 1
+    }
+    let _ = (try s.tools.insert(at, move tool)).is_ok()
+    s.tools_changed = true
+}
+
+/// Removes the tools of names; a name of none is no error.
+pub fn Server.remove_tools(mut s: Server, names: Vec<str>) {
+    let before = s.tools.len()
+    s.tools.retain { t => !names.contains(t.name) }
+    if s.tools.len() != before {
+        s.tools_changed = true
+    }
+}
+
+/// The tools the server offers, by name.
+pub fn Server.tools(s: Server) -> Vec<Tool> {
+    s.tools.clone()
+}
+
+/// Adds resource, or replaces the one of its URI.
+pub fn Server.add_resource(mut s: Server, move r: Resource) {
+    let at = s.resources.len()
+    let i: u64 = 0
+    while i < s.resources.len() {
+        if s.resources[i].uri == r.uri {
+            let old = try std.Vec.replace(mut s.resources, i, move r)
+            let _ = old.is_ok()
+            s.resources_changed = true
+            return
+        }
+        if s.resources[i].uri > r.uri && at == s.resources.len() {
+            at = i
+        }
+        i += 1
+    }
+    let _ = (try s.resources.insert(at, move r)).is_ok()
+    s.resources_changed = true
+}
+
+/// Removes the resources of uris.
+pub fn Server.remove_resources(mut s: Server, uris: Vec<str>) {
+    let before = s.resources.len()
+    s.resources.retain { r => !uris.contains(r.uri) }
+    if s.resources.len() != before {
+        s.resources_changed = true
+    }
+}
+
+/// A URI template the server reads no URI with: why says what is wrong.
+pub struct BadTemplate {
+    pub template: str
+    pub why: str
+}
+
+/// Adds a resource template, or replaces the one of its URI template. It
+/// fails on a template whose expressions are not each {name} or {+name}.
+pub fn Server.add_resource_template(mut s: Server, move rt: ResourceTemplate) fails { BadTemplate } {
+    let parts = parse_template(rt.uri_template)?
+    let key = rt.uri_template.clone()
+    let at = s.templates.len()
+    let i: u64 = 0
+    while i < s.templates.len() {
+        if s.templates[i].template.uri_template == key {
+            let old = try std.Vec.replace(mut s.templates, i, Template { template: rt, parts })
+            let _ = old.is_ok()
+            s.resources_changed = true
+            return
+        }
+        if s.templates[i].template.uri_template > key && at == s.templates.len() {
+            at = i
+        }
+        i += 1
+    }
+    let _ = (try s.templates.insert(at, Template { template: rt, parts })).is_ok()
+    s.resources_changed = true
+}
+
+/// Removes the resource templates of uri_templates.
+pub fn Server.remove_resource_templates(mut s: Server, uri_templates: Vec<str>) {
+    let before = s.templates.len()
+    s.templates.retain { t => !uri_templates.contains(t.template.uri_template) }
+    if s.templates.len() != before {
+        s.resources_changed = true
+    }
+}
+
+/// What the server declares it can do: the options' capabilities, or
+/// logging alone, and tools and resources once it offers some, as go-sdk's
+/// capabilities.
+pub fn Server.capabilities(s: Server) -> ServerCapabilities {
+    let caps = match s.opts.capabilities {
+        .Some(c) => c.clone(),
+        .None => ServerCapabilities { logging: .Some(empty_object()) },
+    }
+    if !s.tools.is_empty() && caps.tools.is_none() {
+        caps.tools = .Some(ListChanged { list_changed: .Some(true) })
+    }
+    if !s.resources.is_empty() || !s.templates.is_empty() {
+        if caps.resources.is_none() {
+            caps.resources = .Some(ResourceCapabilities { list_changed: .Some(true) })
+        }
+        if s.opts.subscriptions {
+            let r = caps.resources ?? ResourceCapabilities {}
+            r.subscribe = .Some(true)
+            caps.resources = .Some(r)
+        }
+    }
+    caps
+}
+
+/// An empty JSON object.
+pub fn empty_object() -> std.json.Value {
+    std.json.object().finish()
+}
+
+/// The next message of the client's that the caller acts on, by deadline
+/// on the transport's clock. The list_changed notifications of the changes
+/// made since go out first.
+pub fn Server.next(mut s: Server, deadline: u64) -> Event needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if !s.started {
+        s.started = true
+        s.tools_changed = false
+        s.resources_changed = false
+    }
+    loop {
+        s.flush_changes()
+        let got = s.t.recv(deadline)
+        match got {
+            .Line { line } => {
+                if s.handle(line) is .Some(e) {
+                    return e
+                }
+            },
+            .Timeout => return .Timeout,
+            .Cancelled => return .Woken,
+            .Closed => {
+                s.gone = true
+                if s.t.too_long() {
+                    return .Broken { why: "a line longer than ${looprail.agent.rpc.MAX_LINE} bytes" }
+                }
+                return .Closed
+            },
+        }
+    }
+}
+
+/// Sends the list_changed notifications of the changes made since the
+/// last, as go-sdk's notifySessions does: to a session of an older
+/// protocol always, and to each subscriptions/listen call that asked.
+priv fn Server.flush_changes(mut s: Server) needs { std.os.Libc, std.sys.Process } {
+    if s.tools_changed {
+        s.tools_changed = false
+        s.list_changed("notifications/tools/list_changed", 0)
+    }
+    if s.resources_changed {
+        s.resources_changed = false
+        s.list_changed("notifications/resources/list_changed", 2)
+    }
+}
+
+/// Sends the list_changed notification method, of the list which: 0 tools,
+/// 1 prompts, 2 resources.
+priv fn Server.list_changed(mut s: Server, method: str, which: u64) needs { std.os.Libc, std.sys.Process } {
+    let caps = s.opts.capabilities.clone()
+    let allowed = match caps {
+        .None => true,
+        .Some(c) => match which {
+            0 => match c.tools { .Some(t) => t.list_changed ?? false, .None => true },
+            _ => match c.resources { .Some(r) => r.list_changed ?? false, .None => true },
+        },
+    }
+    if !allowed {
+        return
+    }
+    if !s.session.new_protocol() {
+        s.send(looprail.agent.rpc.notification_line(method, .Some("{}")))
+    }
+    if s.changes_to[which] is .Some(id) {
+        let line = looprail.agent.rpc.notification_line(method, .Some(std.json.encode(MetaParams { meta: .Some(subscription_meta(id)) })))
+        s.send(line)
+    }
+}
+
+/// _meta naming the subscriptions/listen call id.
+priv fn subscription_meta(id: jsonrpc.Id) -> std.json.Value {
+    let o = std.json.object()
+    o.push(META_SUBSCRIPTION_ID, id_value(id))
+    o.finish()
+}
+
+/// id as a JSON value.
+pub fn id_value(id: jsonrpc.Id) -> std.json.Value {
+    match id {
+        .Int { value } => std.json.Value.from_i64(value),
+        .Str { value } => .Str { value: value.clone() },
+        .Null => .Null,
+    }
+}
+
+/// The id a JSON value names, as go-sdk's MakeID reads it: an integer, a
+/// string, or a number Go's json reads as a float, which it cuts to an
+/// integer.
+pub fn value_id(v: std.json.Value) -> Option<jsonrpc.Id> {
+    match v {
+        .Str { value } => .Some(.Str { value: value.clone() }),
+        .Number { .. } => {
+            if v.as_i64() is .Some(n) {
+                return .Some(.Int { value: n })
+            }
+            match v.as_f64() {
+                .Some(f) => {
+                    if f != f || f > 9.2e18 || f < -9.2e18 {
+                        return .None
+                    }
+                    .Some(.Int { value: f.to_i64() })
+                },
+                .None => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// Writes line to the client, noting a client that is gone.
+priv fn Server.send(mut s: Server, line: str) needs { std.os.Libc, std.sys.Process } {
+    if s.gone {
+        return
+    }
+    if !s.t.send(line) {
+        s.gone = true
+    }
+}
+
+/// Answers id with result, raw JSON.
+priv fn Server.result(mut s: Server, id: jsonrpc.Id, result: str) needs { std.os.Libc, std.sys.Process } {
+    s.forget(id)
+    s.send(looprail.agent.rpc.result_line(id, result))
+}
+
+/// Answers id with e. A subscriptions/listen call that fails ends as any
+/// other does.
+priv fn Server.error(mut s: Server, id: jsonrpc.Id, e: jsonrpc.RpcError) needs { std.os.Libc, std.sys.Process } {
+    let waiting = s.waiting_listen.find_index { w => w.0 == id }
+    if waiting is .Some(i) {
+        let _ = (try s.waiting_listen.remove(i)).is_ok()
+        s.changes_to = [.None, .None, .None]
+    }
+    s.forget(id)
+    s.send(looprail.agent.rpc.error_line(id, e))
+}
+
+/// Drops id from the calls the caller has not answered.
+priv fn Server.forget(mut s: Server, id: jsonrpc.Id) {
+    s.pending.retain { p => p != id }
+}
+
+/// Whether a call of id is open: handed to the caller and not answered, or
+/// a subscriptions/listen call that stays open.
+priv fn Server.in_flight(s: Server, id: jsonrpc.Id) -> bool {
+    s.pending.contains(id) || s.listens.find_index { l => l.id == id }.is_some()
+}
+
+/// result, raw JSON, as the session sends it to a call: with
+/// resultType "complete" and the server in its _meta for a call of the
+/// 2026-07-28 protocol, as go-sdk annotates one. An empty result, of ping,
+/// logging/setLevel or a subscription, goes as it is.
+priv fn Server.decorate(s: Server, call: Call, result: str) -> str {
+    if !call.new_protocol {
+        return result.clone()
+    }
+    let parsed = try std.json.Value.parse(result)
+    let v = match move parsed {
+        .Ok(x) => x,
+        .Err(_) => return result.clone(),
+    }
+    let .Object { keys, values } = v else { return result.clone() }
+    let out = std.json.object()
+    let typed = false
+    let has_meta = false
+    for i in 0..keys.len() {
+        if keys[i] == "resultType" {
+            typed = true
+        }
+        if keys[i] == "_meta" {
+            has_meta = true
+            let meta = values[i].clone()
+            out.push("_meta", with_server_info(meta, s.opts.info))
+            continue
+        }
+        out.push(keys[i], values[i].clone())
+    }
+    if !has_meta {
+        out.push("_meta", with_server_info(empty_object(), s.opts.info))
+    }
+    if !typed {
+        out.push("resultType", .Str { value: "complete" })
+    }
+    out.finish().encode()
+}
+
+/// meta with info as its serverInfo, unless it has one.
+priv fn with_server_info(meta: std.json.Value, info: Implementation) -> std.json.Value {
+    let .Object { keys, values } = meta else { return meta.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == META_SERVER_INFO {
+            return meta.clone()
+        }
+        out.push(keys[i], values[i].clone())
+    }
+    out.push(META_SERVER_INFO, (try std.json.Value.parse(std.json.encode(info))).ok() ?? std.json.Value.Null)
+    out.finish()
+}
+
+/// Answers a call of a tool with result. A result with no content gets an
+/// empty list, as go-sdk's.
+///
+/// On a session that began with the 2026-07-28 protocol, as its initialize
+/// or its first request named it, a result has resultType "complete" even
+/// when the call carries no _meta, as go-sdk's multi round-trip layer sets
+/// it from the session.
+pub fn Server.reply_tool(mut s: Server, call: Call, result: CallToolResult) needs { std.os.Libc, std.sys.Process } {
+    let typed = result.clone()
+    if !call.new_protocol && typed.result_type.is_empty() && s.session.new_protocol() {
+        typed.result_type = "complete"
+    }
+    let raw = s.decorate(call, std.json.encode(typed))
+    s.result(call.id, raw)
+}
+
+/// Answers a read of the resource uri with result, each of its contents
+/// with the read's URI and MIME type where it has none, as go-sdk fills
+/// them. Its resultType follows the session as reply_tool's does.
+pub fn Server.reply_resource(mut s: Server, call: Call, uri: str, mime_type: str, result: ReadResourceResult) needs { std.os.Libc, std.sys.Process } {
+    let filled = result.clone()
+    if !call.new_protocol && filled.result_type.is_empty() && s.session.new_protocol() {
+        filled.result_type = "complete"
+    }
+    for c in mut filled.contents {
+        if c.uri.is_empty() {
+            c.uri = uri.clone()
+        }
+        if c.mime_type.is_empty() {
+            c.mime_type = mime_type.clone()
+        }
+    }
+    let raw = s.decorate(call, std.json.encode(filled))
+    s.result(call.id, raw)
+}
+
+/// Accepts the subscription to uri of call, a resources/subscribe.
+pub fn Server.accept_subscribe(mut s: Server, call: Call, uri: str) needs { std.os.Libc, std.sys.Process } {
+    s.subscribed.retain { e => e.0 != uri }
+    s.subscribed.push((uri.clone(), call.id.clone()))
+    s.result(call.id, "{}")
+}
+
+/// Accepts the end of the subscription to uri of call, a
+/// resources/unsubscribe.
+pub fn Server.accept_unsubscribe(mut s: Server, call: Call, uri: str) needs { std.os.Libc, std.sys.Process } {
+    s.subscribed.retain { e => e.0 != uri }
+    s.result(call.id, "{}")
+}
+
+/// Accepts the subscriptions/listen call the session handed over, which
+/// subscribes it to each resource it asked for, and answers it as go-sdk
+/// does: an acknowledgement now, and the answer once the client cancels
+/// it.
+pub fn Server.accept_listen(mut s: Server, call: Call) needs { std.os.Libc, std.sys.Process } {
+    let at = s.waiting_listen.find_index { w => w.0 == call.id }
+    let .Some(i) = at else { return }
+    let got = try s.waiting_listen.remove(i)
+    let .Ok((_, agreed)) = got else { return }
+    for u in agreed.resource_subscriptions {
+        s.subscribed.retain { e => e.0 != u }
+        s.subscribed.push((u.clone(), call.id.clone()))
+    }
+    s.open_listen(call, agreed)
+}
+
+/// Answers a call of one of the options' methods with result, raw JSON.
+pub fn Server.reply_raw(mut s: Server, call: Call, result: str) needs { std.os.Libc, std.sys.Process } {
+    s.result(call.id, result)
+}
+
+/// Answers call with e.
+pub fn Server.reply_error(mut s: Server, call: Call, e: jsonrpc.RpcError) needs { std.os.Libc, std.sys.Process } {
+    s.error(call.id, e)
+}
+
+/// Leaves call unanswered, as looprail's Tasks layer leaves a call the
+/// client cancelled.
+pub fn Server.abandon(mut s: Server, call: Call) {
+    s.forget(call.id)
+}
+
+/// Sends a notification of method with params, raw JSON.
+pub fn Server.notify(mut s: Server, method: str, params: str) needs { std.os.Libc, std.sys.Process } {
+    s.send(looprail.agent.rpc.notification_line(method, .Some(params.clone())))
+}
+
+/// Sends notifications/progress with params, as go-sdk's NotifyProgress.
+pub fn Server.progress(mut s: Server, params: ProgressParams) needs { std.os.Libc, std.sys.Process } {
+    s.notify("notifications/progress", std.json.encode(params))
+}
+
+/// Sends notifications/message with params, as go-sdk's
+/// ServerSession.Log: only at or above the level the client set, with
+/// logging/setLevel or, within call of the 2026-07-28 protocol, in its
+/// _meta, and none while it has set none.
+pub fn Server.log(mut s: Server, within: Option<Call>, params: LogParams) needs { std.os.Libc, std.sys.Process } {
+    let level = match within {
+        .Some(c) => if c.new_protocol { c.log_level.clone() } else { s.session.log_level.clone() },
+        .None => s.session.log_level.clone(),
+    }
+    if level.is_empty() {
+        return
+    }
+    if compare_levels(params.level, level) < 0 {
+        return
+    }
+    s.notify("notifications/message", std.json.encode(params))
+}
+
+/// a beside b, as go-sdk's compareLevels: by their rank, a level of none
+/// below all.
+priv fn compare_levels(a: str, b: str) -> i64 {
+    let x = match level_rank(a) { .Some(n) => n.to_i64(), .None => -1 }
+    let y = match level_rank(b) { .Some(n) => n.to_i64(), .None => -1 }
+    if x < y { -1 } else if x > y { 1 } else { 0 }
+}
+
+/// Sends notifications/resources/updated of uri when the client subscribed
+/// to it: on a session of the 2026-07-28 protocol with the id of the call
+/// that subscribed in its _meta.
+pub fn Server.resource_updated(mut s: Server, uri: str) needs { std.os.Libc, std.sys.Process } {
+    let id: Option<jsonrpc.Id> = .None
+    for e in s.subscribed {
+        if e.0 == uri {
+            id = .Some(e.1.clone())
+        }
+    }
+    let .Some(sub) = id else { return }
+    let params = if s.session.new_protocol() { UriParams { meta: .Some(subscription_meta(sub)), uri: uri.clone() } } else { UriParams { uri: uri.clone() } }
+    s.notify("notifications/resources/updated", std.json.encode(params))
+}
+
+/// The error go-sdk answers a method no handler takes with.
+pub fn method_not_found(method: str) -> jsonrpc.RpcError {
+    jsonrpc.RpcError.new(jsonrpc.ERR_METHOD_NOT_FOUND, "method not found: ${quoted(method)}")
+}
+
+/// The error go-sdk answers a call whose params it cannot read with, or an
+/// invalid cursor.
+pub fn invalid_params(message: str) -> jsonrpc.RpcError {
+    jsonrpc.RpcError.new(jsonrpc.ERR_INVALID_PARAMS, message.clone())
+}
+
+/// The error a handler's plain Go error gives: code 0 and its text.
+pub fn plain_error(message: str) -> jsonrpc.RpcError {
+    jsonrpc.RpcError.new(0i32, message.clone())
+}
+
+/// The error a read of a resource that is not found answers, as go-sdk's
+/// ResourceNotFoundError.
+pub fn resource_not_found(uri: str) -> jsonrpc.RpcError {
+    let data = std.json.object()
+    data.push("uri", .Str { value: uri.clone() })
+    jsonrpc.RpcError { code: jsonrpc.ERR_INVALID_PARAMS, message: "Resource not found", data: .Some(data.finish().encode()) }
+}
+
+/// s as Go's %q writes a string of printable ASCII: in double quotes, a
+/// quote and a backslash escaped. Other characters are written as JSON
+/// writes them.
+pub fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    let got = try std.bytes.Bytes.into_str(move out)
+    got.ok() ?? "\"\""
+}
+
+/// Handles one line of the client's, and gives the event for the caller,
+/// if any.
+priv fn Server.handle(mut s: Server, line: str) -> Option<Event> needs { std.os.Libc, std.sys.Process } {
+    let msg = match looprail.agent.rpc.read_message(line) {
+        .Some(m) => m,
+        .None => match read_as_go(line) {
+            .Some(m) => m,
+            .None => {
+                s.gone = true
+                return .Some(.Broken { why: looprail.agent.rpc.refusal(line) })
+            },
+        },
+    }
+    match move msg {
+        .Request { request } => {
+            if request.id == jsonrpc.Id.Null {
+                return s.notified(request.method, request.params)
+            }
+            s.request(request.id, request.method, request.params)
+        },
+        .Notification { notification } => s.notified(notification.method, notification.params),
+        // The server sends no requests, so a response answers none.
+        .Response { .. } => .None,
+    }
+}
+
+/// A line the vendored jsonrpc refuses, as go-sdk's jsonrpc2 reads it, or
+/// .None for one it refuses too, which ends its session: a JSON object of
+/// version "2.0", whose id is null, a number, which it cuts to an
+/// integer, or a string, and whose method, if any, is a string. Its params
+/// are kept whatever they are, for the method to refuse, and one of null
+/// is kept as null. One with no method is a response, which answers
+/// nothing here.
+priv fn read_as_go(line: str) -> Option<jsonrpc.Message> {
+    let parsed = try std.json.Value.parse(line)
+    let v = parsed.ok()?
+    if !v.is_object() {
+        return .None
+    }
+    let version = v.get_view("jsonrpc")?
+    if version.as_str() != .Some("2.0") {
+        return .None
+    }
+    let id: jsonrpc.Id = match v.get_view("id") {
+        .None => .Null,
+        .Some(raw) => {
+            if raw.is_null() {
+                .Null
+            } else {
+                value_id(raw.to_owned())?
+            }
+        },
+    }
+    let .Some(method) = v.get_view("method") else {
+        return .Some(.Response { response: jsonrpc.Response { id, outcome: .Result { raw: "null" } } })
+    }
+    let name = method.as_str()?
+    let params: Option<str> = match v.get_view("params") {
+        .Some(p) => .Some(p.encode()),
+        .None => .None,
+    }
+    .Some(.Request { request: jsonrpc.Request { id, method: name, params } })
+}
+
+/// What go-sdk's validateRequestMeta reads of a call's _meta: whether it
+/// follows the 2026-07-28 protocol, the client it names, and the log level
+/// it asks for.
+priv struct Validated {
+    new_protocol: bool = false
+    client: Option<InitializeParams> = .None
+    log_level: str = ""
+    token: Option<std.json.Value> = .None
+    meta: Option<std.json.Value> = .None
+}
+
+/// The _meta of params, raw JSON, when it is an object that has one.
+priv fn meta_of(params: Option<str>) -> Option<std.json.Value> {
+    let raw = params?
+    let parsed = try std.json.Value.parse(raw)
+    let v = parsed.ok()?
+    if !v.is_object() {
+        return .None
+    }
+    let m = v.get_view("_meta")?
+    .Some(m.to_owned())
+}
+
+/// The _meta of a call, as go-sdk's validateRequestMeta checks it.
+priv fn validate_meta(params: Option<str>) -> Validated fails { jsonrpc.RpcError } {
+    let meta = meta_of(params)
+    let token: Option<std.json.Value> = match meta {
+        .Some(m) => match m.get_view(META_PROGRESS_TOKEN) { .Some(t) => if t.is_null() { .None } else { .Some(t.to_owned()) }, .None => .None },
+        .None => .None,
+    }
+    let .Some(m) = meta else { return Validated {} }
+    if !m.is_object() {
+        return Validated { token, meta: .Some(m.clone()) }
+    }
+    let version = match m.get_view(META_PROTOCOL_VERSION) {
+        .Some(v) => v.as_str() ?? "",
+        .None => "",
+    }
+    if version.is_empty() || version < VERSION_2026_07_28 {
+        return Validated { token, meta: .Some(m.clone()) }
+    }
+    let client_info: Option<Implementation> = match m.get_view(META_CLIENT_INFO) {
+        .None => .None,
+        .Some(v) => {
+            if v.is_null() {
+                .None
+            } else {
+                let got = try std.json.decode<Implementation>(v.encode())
+                match move got {
+                    .Ok(i) => .Some(i),
+                    .Err(_) => fail invalid_params("invalid _meta field ${quoted(META_CLIENT_INFO)}"),
+                }
+            }
+        },
+    }
+    let caps = match m.get_view(META_CLIENT_CAPABILITIES) {
+        .None => fail invalid_params("missing or invalid _meta field ${quoted(META_CLIENT_CAPABILITIES)}"),
+        .Some(v) => {
+            if v.is_null() {
+                fail invalid_params("missing or invalid _meta field ${quoted(META_CLIENT_CAPABILITIES)}")
+            }
+            let got = try std.json.decode<ClientCapabilities>(v.encode())
+            match move got {
+                .Ok(c) => c,
+                .Err(_) => fail invalid_params("missing or invalid _meta field ${quoted(META_CLIENT_CAPABILITIES)}"),
+            }
+        },
+    }
+    let level = match m.get_view(META_LOG_LEVEL) {
+        .Some(v) => v.as_str() ?? "",
+        .None => "",
+    }
+    Validated { new_protocol: true, client: .Some(InitializeParams { capabilities: .Some(caps), client_info, protocol_version: version }), log_level: level, token, meta: .Some(m.clone()) }
+}
+
+/// The methods whose call may come with no params.
+priv fn params_optional(method: str) -> bool {
+    method == "server/discover" || method == "ping" || method == "prompts/list" || method == "tools/list" || method == "resources/list" || method == "resources/templates/list"
+}
+
+/// The methods MCP defines that a server answers, and those that are
+/// notifications.
+priv fn known_call(method: str) -> bool {
+    params_optional(method) || method == "initialize" || method == "completion/complete" || method == "prompts/get" || method == "tools/call" || method == "resources/read" || method == "logging/setLevel" || method == "resources/subscribe" || method == "subscriptions/listen" || method == "resources/unsubscribe"
+}
+
+/// The notifications MCP defines that a client sends a server.
+priv fn known_notification(method: str) -> bool {
+    method == "notifications/cancelled" || method == "notifications/initialized" || method == "notifications/roots/list_changed" || method == "notifications/progress"
+}
+
+/// Answers or hands over the call id of method with params. A method of
+/// the options' goes to the caller as it came, as looprail's layers take
+/// theirs before go-sdk sees them.
+priv fn Server.request(mut s: Server, id: jsonrpc.Id, method: str, params: Option<str>) -> Option<Event> needs { std.os.Libc, std.sys.Process } {
+    if s.in_flight(id) {
+        // go-sdk's jsonrpc2 refuses a call whose id an open call holds, and
+        // answers nothing, so the open call keeps its answer and its cancel.
+        return .None
+    }
+    if s.opts.methods.contains(method) {
+        let v = (try validate_meta(params)).ok() ?? Validated { meta: meta_of(params) }
+        s.pending.push(id.clone())
+        let call = Call { id: id.clone(), method: method.clone(), token: v.token.clone(), meta: v.meta.clone(), new_protocol: v.new_protocol, log_level: v.log_level.clone() }
+        return .Some(.Request { call, params: params.clone() })
+    }
+    if known_notification(method) {
+        s.error(id, jsonrpc.RpcError.new(jsonrpc.ERR_INVALID_REQUEST, "invalid request: unexpected id for ${quoted(method)}"))
+        return .None
+    }
+    if !known_call(method) {
+        s.error(id, method_not_found(method))
+        return .None
+    }
+    if params.is_none() && !params_optional(method) {
+        s.error(id, jsonrpc.RpcError.new(jsonrpc.ERR_INVALID_REQUEST, "invalid request: missing required \"params\""))
+        return .None
+    }
+    if params == .Some("null") && !params_optional(method) {
+        s.error(id, jsonrpc.RpcError.new(jsonrpc.ERR_INVALID_REQUEST, "handling '${method}': invalid request: missing required \"params\""))
+        return .None
+    }
+    let checked = try validate_meta(params)
+    let v = match move checked {
+        .Ok(x) => x,
+        .Err(e) => {
+            s.error(id, e)
+            return .None
+        },
+    }
+    if v.new_protocol {
+        let asked = match v.client { .Some(c) => c.protocol_version.clone(), .None => "" }
+        if !s.opts.versions.contains(asked) {
+            let data = std.json.encode(UnsupportedVersionData { supported: s.opts.versions.clone(), requested: asked.clone() })
+            s.error(id, jsonrpc.RpcError { code: CODE_UNSUPPORTED_PROTOCOL_VERSION.to_i32(), message: "unsupported protocol version", data: .Some(data) })
+            return .None
+        }
+    }
+    let removed = method == "initialize" || method == "ping" || method == "logging/setLevel" || method == "resources/subscribe" || method == "resources/unsubscribe"
+    if removed && v.new_protocol {
+        s.error(id, method_not_found(method))
+        return .None
+    }
+    if method == "server/discover" {
+        if !v.new_protocol {
+            s.error(id, method_not_found(method))
+            return .None
+        }
+    } else if !removed {
+        if s.session.client.is_none() && !v.new_protocol {
+            s.error(id, plain_error("method ${quoted(method)} is invalid during session initialization"))
+            return .None
+        }
+    }
+    if !removed && method != "server/discover" && s.session.client.is_none() && v.new_protocol {
+        s.session.client = v.client.clone()
+    }
+    let call = Call { id: id.clone(), method: method.clone(), token: v.token.clone(), meta: v.meta.clone(), new_protocol: v.new_protocol, log_level: v.log_level.clone() }
+    s.dispatch(move call, params, v)
+}
+
+/// params decoded as T, or the error go-sdk answers when it cannot read
+/// them: params of none decode as {}.
+priv fn decode_params<T: std.Json>(method: str, params: Option<str>) -> T fails { jsonrpc.RpcError } {
+    let given = params ?? "{}"
+    let raw = if given == "null" { "{}" } else { given }
+    let got = try std.json.decode<T>(raw)
+    match move got {
+        .Ok(x) => x,
+        .Err(b) => fail invalid_params("handling '${method}': invalid params: ${b.format()}"),
+    }
+}
+
+/// Answers or hands over call, one of MCP's methods, with params.
+priv fn Server.dispatch(mut s: Server, move call: Call, params: Option<str>, v: Validated) -> Option<Event> needs { std.os.Libc, std.sys.Process } {
+    let method = call.method.clone()
+    if method == "ping" {
+        let p = try decode_params<MetaParams>(method, params)
+        if p is .Err(e) {
+            s.error(call.id, e)
+            return .None
+        }
+        s.result(call.id, "{}")
+        return .None
+    }
+    if method == "initialize" {
+        let got = try decode_params<InitializeParams>(method, params)
+        let p = match move got {
+            .Ok(x) => x,
+            .Err(e) => {
+                s.error(call.id, e)
+                return .None
+            },
+        }
+        if s.session.client.is_some() {
+            s.error(call.id, plain_error("duplicate \"initialize\" received"))
+            return .None
+        }
+        s.session.negotiated = negotiated_version(p.protocol_version, s.opts.versions)
+        s.session.client = .Some(p)
+        let res = InitializeResult { capabilities: .Some(s.capabilities()), instructions: s.opts.instructions.clone(), protocol_version: s.session.negotiated.clone(), server_info: .Some(s.opts.info.clone()) }
+        s.result(call.id, std.json.encode(res))
+        return .None
+    }
+    if method == "server/discover" {
+        let has_new = false
+        for x in s.opts.versions {
+            if x >= VERSION_2026_07_28 {
+                has_new = true
+            }
+        }
+        if has_new {
+            s.session.client = v.client.clone()
+        }
+        let res = DiscoverResult { supported_versions: s.opts.versions.clone(), capabilities: .Some(s.capabilities()), instructions: s.opts.instructions.clone() }
+        let raw = s.decorate(call, std.json.encode(res))
+        s.result(call.id, raw)
+        return .None
+    }
+    if method == "logging/setLevel" {
+        let got = try decode_params<SetLevelParams>(method, params)
+        match move got {
+            .Ok(p) => {
+                s.session.log_level = p.level.clone()
+                s.result(call.id, "{}")
+            },
+            .Err(e) => s.error(call.id, e),
+        }
+        return .None
+    }
+    if method == "tools/list" || method == "resources/list" || method == "resources/templates/list" || method == "prompts/list" {
+        let got = try decode_params<ListParams>(method, params)
+        let p = match move got {
+            .Ok(x) => x,
+            .Err(e) => {
+                s.error(call.id, e)
+                return .None
+            },
+        }
+        let raw = match list_page(s, method, p.cursor) {
+            .Some(r) => r,
+            .None => {
+                s.error(call.id, invalid_params("invalid params"))
+                return .None
+            },
+        }
+        let decorated = s.decorate(call, raw)
+        s.result(call.id, decorated)
+        return .None
+    }
+    if method == "prompts/get" {
+        let got = try decode_params<CallToolParams>(method, params)
+        match move got {
+            .Ok(p) => s.error(call.id, invalid_params("unknown prompt ${quoted(p.name)}")),
+            .Err(e) => s.error(call.id, e),
+        }
+        return .None
+    }
+    if method == "completion/complete" {
+        s.error(call.id, method_not_found(method))
+        return .None
+    }
+    if method == "tools/call" {
+        let got = try decode_params<CallToolParams>(method, params)
+        let p = match move got {
+            .Ok(x) => x,
+            .Err(e) => {
+                s.error(call.id, e)
+                return .None
+            },
+        }
+        let known = false
+        for t in s.tools {
+            if t.name == p.name {
+                known = true
+            }
+        }
+        if !known {
+            s.error(call.id, invalid_params("unknown tool ${quoted(p.name)}"))
+            return .None
+        }
+        s.pending.push(call.id.clone())
+        return .Some(.CallTool { call, params: p })
+    }
+    if method == "resources/read" {
+        let got = try decode_params<UriParams>(method, params)
+        let p = match move got {
+            .Ok(x) => x,
+            .Err(e) => {
+                s.error(call.id, e)
+                return .None
+            },
+        }
+        for r in s.resources {
+            if r.uri == p.uri {
+                s.pending.push(call.id.clone())
+                return .Some(.ReadResource { call, uri: p.uri.clone(), template: "", mime_type: r.mime_type.clone() })
+            }
+        }
+        for t in s.templates {
+            if template_matches(t.parts, p.uri) {
+                s.pending.push(call.id.clone())
+                return .Some(.ReadResource { call, uri: p.uri.clone(), template: t.template.uri_template.clone(), mime_type: t.template.mime_type.clone() })
+            }
+        }
+        s.error(call.id, resource_not_found(p.uri))
+        return .None
+    }
+    if method == "resources/subscribe" || method == "resources/unsubscribe" {
+        let got = try decode_params<UriParams>(method, params)
+        let p = match move got {
+            .Ok(x) => x,
+            .Err(e) => {
+                s.error(call.id, e)
+                return .None
+            },
+        }
+        if !s.opts.subscriptions {
+            s.error(call.id, method_not_found(method))
+            return .None
+        }
+        s.pending.push(call.id.clone())
+        if method == "resources/subscribe" {
+            return .Some(.Subscribe { call, uri: p.uri.clone() })
+        }
+        return .Some(.Unsubscribe { call, uri: p.uri.clone() })
+    }
+    // subscriptions/listen
+    let got = try decode_params<ListenParams>(method, params)
+    let p = match move got {
+        .Ok(x) => x,
+        .Err(e) => {
+            s.error(call.id, e)
+            return .None
+        },
+    }
+    let .Some(want) = p.notifications else {
+        s.error(call.id, invalid_params("invalid params: missing required 'notifications' field"))
+        return .None
+    }
+    let agreed = s.agreed(want)
+    if agreed.tools_list_changed ?? false {
+        s.changes_to.items[0] = .Some(call.id.clone())
+    }
+    if agreed.prompts_list_changed ?? false {
+        s.changes_to.items[1] = .Some(call.id.clone())
+    }
+    if agreed.resources_list_changed ?? false {
+        s.changes_to.items[2] = .Some(call.id.clone())
+    }
+    if !agreed.resource_subscriptions.is_empty() {
+        s.pending.push(call.id.clone())
+        s.waiting_listen.push((call.id.clone(), agreed.clone()))
+        return .Some(.Listen { call, uris: agreed.resource_subscriptions.clone() })
+    }
+    s.open_listen(call, agreed)
+    .None
+}
+
+/// The notifications of want the server agrees to send, as go-sdk's
+/// allowedSubscriptions: those its capabilities say it sends.
+priv fn Server.agreed(s: Server, want: NotificationSubscriptions) -> NotificationSubscriptions {
+    let caps = s.capabilities()
+    let out = NotificationSubscriptions {}
+    if (want.tools_list_changed ?? false) && (match caps.tools { .Some(t) => t.list_changed ?? false, .None => false }) {
+        out.tools_list_changed = .Some(true)
+    }
+    if (want.prompts_list_changed ?? false) && (match caps.prompts { .Some(p) => p.list_changed ?? false, .None => false }) {
+        out.prompts_list_changed = .Some(true)
+    }
+    if (want.resources_list_changed ?? false) && (match caps.resources { .Some(r) => r.list_changed ?? false, .None => false }) {
+        out.resources_list_changed = .Some(true)
+    }
+    if !want.resource_subscriptions.is_empty() && (match caps.resources { .Some(r) => r.subscribe ?? false, .None => false }) {
+        out.resource_subscriptions = want.resource_subscriptions.clone()
+    }
+    out
+}
+
+/// Acknowledges the subscriptions/listen call with agreed, and keeps it
+/// open while it agreed to anything, else answers it.
+priv fn Server.open_listen(mut s: Server, call: Call, agreed: NotificationSubscriptions) needs { std.os.Libc, std.sys.Process } {
+    let ack = ListenAckParams { meta: .Some(subscription_meta(call.id)), notifications: agreed.clone() }
+    s.notify("notifications/subscriptions/acknowledged", std.json.encode(ack))
+    let any = !agreed.resource_subscriptions.is_empty() || (agreed.tools_list_changed ?? false) || (agreed.prompts_list_changed ?? false) || (agreed.resources_list_changed ?? false)
+    if any {
+        s.forget(call.id)
+        s.listens.push(Listen { id: call.id.clone(), agreed: agreed.clone(), call: call.clone() })
+        return
+    }
+    s.end_listen(call)
+}
+
+/// Answers the subscriptions/listen call, as go-sdk does when it ends.
+priv fn Server.end_listen(mut s: Server, call: Call) needs { std.os.Libc, std.sys.Process } {
+    s.changes_to = [.None, .None, .None]
+    let res = MetaParams { meta: .Some(subscription_meta(call.id)) }
+    let raw = s.decorate(call, std.json.encode(res))
+    s.result(call.id, raw)
+}
+
+/// The version initialize agrees to: the client's, when the server speaks
+/// it and it starts with initialize, else the newest such of versions, as
+/// go-sdk's negotiatedVersion.
+pub fn negotiated_version(asked: str, versions: Vec<str>) -> str {
+    if versions.contains(asked) && asked < VERSION_2026_07_28 {
+        return asked.clone()
+    }
+    for v in versions {
+        if v < VERSION_2026_07_28 {
+            return v.clone()
+        }
+    }
+    VERSION_2025_11_25
+}
+
+/// A notification of method with params from the client.
+priv fn Server.notified(mut s: Server, method: str, params: Option<str>) -> Option<Event> needs { std.os.Libc, std.sys.Process } {
+    if method == "notifications/initialized" {
+        if s.session.client.is_none() || s.session.initialized {
+            return .None
+        }
+        s.session.initialized = true
+        return .Some(.Initialized)
+    }
+    if method == "notifications/cancelled" {
+        let got = try decode_params<CancelledParams>(method, params)
+        let p = match move got {
+            .Ok(x) => x,
+            .Err(_) => return .None,
+        }
+        let .Some(id) = value_id(p.request_id) else { return .None }
+        let at = s.listens.find_index { l => l.id == id }
+        if at is .Some(i) {
+            let got = try s.listens.remove(i)
+            if got is .Ok(l) {
+                // go-sdk unsubscribes the session from each of the call's
+                // resources, whichever call subscribed it.
+                for u in l.agreed.resource_subscriptions {
+                    s.subscribed.retain { e => e.0 != u }
+                }
+                s.end_listen(l.call)
+            }
+            return .None
+        }
+        let waiting = s.waiting_listen.find_index { w => w.0 == id }
+        if waiting is .Some(i) {
+            let _ = (try s.waiting_listen.remove(i)).is_ok()
+        }
+        if s.pending.contains(id) {
+            return .Some(.Cancelled { id, reason: p.reason.clone() })
+        }
+        return .None
+    }
+    if known_call(method) {
+        // A call sent with no id: go-sdk refuses it and answers nothing.
+        return .None
+    }
+    .Some(.Notification { method: method.clone(), params: params.clone() })
+}

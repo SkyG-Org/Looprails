@@ -1,0 +1,23 @@
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"resources":{"listChanged":true,"subscribe":true},"tools":{"listChanged":true}},"instructions":"probe instructions","protocolVersion":"2025-11-25","serverInfo":{"name":"probe","version":"1.0.0"}}}
+{"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":2},"notifications":{"toolsListChanged":true,"resourcesListChanged":true}}}
+{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"no subscriptions to deny"}}
+{"jsonrpc":"2.0","id":4,"result":{"content":[]}}
+{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}
+{"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":5},"notifications":{"toolsListChanged":true}}}
+{"jsonrpc":"2.0","id":6,"result":{"content":[]}}
+{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}
+{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":5}}}
+{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"p7","message":"half","progress":0.5,"total":2}}
+{"jsonrpc":"2.0","id":7,"error":{"code":0,"message":"context canceled"}}
+{"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":8},"notifications":{"resourceSubscriptions":["probe://a","probe://b"]}}}
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"probe://a"}}
+{"jsonrpc":"2.0","id":9,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":8,"result":{"_meta":{"io.modelcontextprotocol/subscriptionId":8}}}
+{"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":11,"result":{}}
+{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"probe://a"}}
+{"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"notified"}]}}
+{"jsonrpc":"2.0","id":5,"result":{"_meta":{"io.modelcontextprotocol/subscriptionId":5}}}
+{"jsonrpc":"2.0","id":13,"result":{"content":[]}}
+{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}
+{"jsonrpc":"2.0","id":14,"result":{}}

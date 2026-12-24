@@ -47,12 +47,13 @@ This page says how to port one package of `looprail/` to its Blood package under
 - A package with rules of its own, as `spec/tmpl`, has a `register(mut registry)` for the spec's registry. It builds each error from a rule of the same id in a registry of its own, which `rules.of` finds equal.
 - `x ?? fallback` takes a fallback of the value's own type: `stack.pop() ?? .None` is refused on a `Vec<T>`. Test `is_empty()` first.
 - An inline closure may write a local it captures, as a test's lookup records that it ran.
+- `std.Vec.take` needs a `std.Default` element: `v.remove(i)`, which fails `NotFound`, takes any.
 - `blood lint` refuses a closure parameter that is never read: name it `_tool`. It also advises `@derive(Copy)` on a struct of copyable fields.
 - A value `get_view` gives is a `view T`: `.to_owned()` copies it, and `.clone()` keeps the view. A value bound by `x is .V(y)` is a plain `T`: `.clone()` copies it, and `.to_owned()` is refused.
 - A `try` of a call that names two failures, such as `std.num.parse_i64`, is refused: write `let n: Option<i64> = try f()`.
 - A raw string `r#"…"#` ends at the first `"#`, as in `href="#x"`: write `r##"…"##`. `str` has no `+`: interpolate, or `std.text.join`.
 - `$name` in a string interpolates, in a key such as `"$ref"` too: write `$$` for a `$`. A raw string, `r#"…"#`, interpolates nothing.
-- A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/acp`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`. A Go callback that does I/O becomes an event the caller is handed, as `harness.Session.next` hands each.
+- A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/rpc`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`. A Go callback that does I/O becomes an event the caller is handed, as `harness.Session.next` hands each.
 - A `priv` item is private to its file, not its package: a `fn` with neither `pub` nor `priv` is reachable from the package's other files, and is public API. A `priv` method is refused from another file with `no method`.
 - A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/acp`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`.
 - A `Dep` on a package whose `package.blood` names `caps`, such as the vendored `terminal`'s `.Env`, grants them in the `Dep` too, `caps: [.Env]`, or `blood test` refuses the request.
@@ -109,9 +110,9 @@ This page says how to port one package of `looprail/` to its Blood package under
 - An `IoError` keeps a kind, not the errno: `Denied` stands for `EPERM` and `EACCES` both, and `TimedOut` reads as `Operation timed out` where Linux says `Connection timed out`. For Go's text, map the kind back to its errno and read `Errno.message`, as `internal/procpty` does.
 - `pkg/pty`'s child resets every signal to its default. Go's child keeps `SIGHUP` and `SIGINT` ignored when looprail started with them ignored, as under `nohup`, so a terminal's hangup ends a Blood child where it leaves a Go one.
 - `pkg/pty`'s `ExitStatus` does not say whether a signal dumped core, which Go's error does. Peek with `std.sys.ProcSys.waitid` and `WNOWAIT`, which leaves the child unreaped, before `try_wait` reaps it, as `internal/procpty` does.
-- A Go type that serves a peer in goroutines, as acp-go-sdk does, becomes one loop that reads the peer's lines with `std.os.Libc.poll`, as `internal/agent/acp`'s `Transport` does. It handles each message in order, and tracks its own deadlines.
+- A Go type that serves a peer in goroutines, as acp-go-sdk does, becomes one loop that reads the peer's lines with `std.os.Libc.poll`, as `internal/agent/rpc`'s `Transport` does. It handles each message in order, and tracks its own deadlines.
 - `std.sys.IoChild.read_stdout_within` fails `TimedOut` when nothing came in time: catch that kind and read again.
-- A blocking write to a peer that writes back can deadlock: the peer stops reading once its own output fills the pipe. Read while you write, as `internal/agent/acp`'s `Transport.send` does with `poll`.
+- A blocking write to a peer that writes back can deadlock: the peer stops reading once its own output fills the pipe. Read while you write, as `internal/agent/rpc`'s `Transport.send` does with `poll`.
 - A test can build a binary of the workspace with `blood build` and run it, as `acptest.command` does. Serialize the builds with a lock file, as several tests run at once. `scriptworker`'s tests build the Go worker with `go build` into `TMPDIR` the same way. Under looprail-dev's `HOME` the first build downloads Go's modules.
 - A fork may not reach `procgroup.new` or `join`: `worker_violation` names an `extern service` not declared `shareable`. Start a process before forking, as `scriptworker.start` is.
 - A layer whose state is a `view`, or that needs `std.sys.Env`, cannot implement a `shareable service`, and a fork cannot reach a layer of a plain service that holds state. Pass a provider as an enum value in an options struct instead, as `scriptworker.Locator` is.
@@ -138,6 +139,8 @@ Blood 0.0.20 embeds no file, as [Embedded files](blood-embed.md) says. `looprail
 | A `map[string]any` that Go encodes | `std.json.Value` keeps an object's members in the order written, duplicates included. `json.Marshal` sorts a map's keys at every level, and `json.Unmarshal` keeps the last duplicate. Rebuild each object in that form, as `as_go_map` in `bgtask` does |
 | Go's `json.Unmarshal` into a struct, with its error texts | Check the whole text first, then fill the fields in document order and stop at the first value of the wrong kind. A repeated list decodes into the elements the earlier one left. See `gojson.blood` in `internal/askhuman` |
 | Dispatch on a key before decoding | `std.json.Cursor` |
+| camelCase members of a Go struct | `@std.Json(rename_all: "camelCase")` on the first field names them all, as `internal/agent/mcp`'s `wire.blood` does |
+| A Go type switched on a `type` member, as MCP's content blocks | `@std.Json(tag: "type", rename_all: "snake_case")` on the enum, each variant a `flatten` struct, as `internal/agent/mcp`'s `Content` |
 | TOML into a typed model | `toml.json_into`, then `std.json.decode<T>`, or walk the `toml.Value` tree by hand |
 | The line of a TOML key for an error | `internal/spec/tomldoc`'s `Doc.keys` and `Doc.position`, which it maps from the lossless tree of `toml.parse_cst_bytes_with` |
 | Unknown TOML keys | `tomldoc`'s `Doc.unknown`, in document order and matched exactly. Nothing equals `MetaData.Undecoded`, and Go's matching that ignores case is not kept |
@@ -180,6 +183,7 @@ Blood 0.0.20 embeds no file, as [Embedded files](blood-embed.md) says. `looprail
 - `std.sys.TlsRoots.Test` beside `std.sys.Host` in one `provide` is `ambiguous_provider`: provide it in a nested block.
 - A test that runs a Go helper with `go run` may build `net/http` from a cold cache: give it `@timeout(secs: 900)`.
 - An apostrophe in the name of a nushell test of looprail-dev breaks its runner.
+- A test that runs a client and a server of this workspace together can join them with two pipes and a `fork`, as `internal/agent/mcp`'s `pipe_tests.blood` does. Closing the client ends the server's loop, so no deadline decides when either stops.
 - `tui.TestApp.feed_bytes` holds a lone Esc, waiting for a sequence that may follow it: a test builds the `terminal.Event.Key` for Esc instead.
 
 ## The spec's ground truth
@@ -220,5 +224,6 @@ A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdu
 | `use_after_move … moved at expr N … at expr N` | An `errdefer` and the normal path both move the value |
 | `view_escapes` on `let s: str = hay[a..b]` | The slice is a view. Add `.clone()` |
 | `unsupported_pattern` for a string constant | A string literal works in a `match` arm. To use a named string constant, compare in a guard |
+| `expected braced item body` at `fails { … }` | `needs` comes before `fails` in a signature |
 
 Stop and say so when the compiler crashes, or when a program gives a wrong result that the same code in Go does not. Never work around a miscompile silently.

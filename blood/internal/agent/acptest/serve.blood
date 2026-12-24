@@ -153,7 +153,7 @@ priv fn parse_flags(args: Vec<str>) -> Options fails { BadFlag } {
 /// session holds.
 priv linear struct Agent {
     opt: Options
-    t: looprail.agent.acp.Transport
+    t: looprail.agent.rpc.Transport
     model: str = ""
     /// The values of the -config options.
     config: Map<str, str> = Map.new()
@@ -205,7 +205,7 @@ pub fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.Pr
     if !opt.tools_stub.is_empty() || !opt.blocking_stub.is_empty() {
         return mcp_stub(opt.tools_stub, opt.blocking_stub)
     }
-    let a = Agent { opt, t: looprail.agent.acp.Transport.pipe(0, 1) }
+    let a = Agent { opt, t: looprail.agent.rpc.Transport.pipe(0, 1) }
     let models = models_of(a)
     if !models.is_empty() {
         a.model = models[0].clone()

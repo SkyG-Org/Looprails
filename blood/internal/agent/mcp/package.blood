@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.agent.mcp"
+    ffi: Ffi {}
+}

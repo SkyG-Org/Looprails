@@ -1,0 +1,425 @@
+/// The lines between this peer and the other, one JSON-RPC message a line.
+namespace looprail.agent.rpc
+
+/// What Transport.recv gives: the next line, or why there is none.
+pub enum Recv {
+    Line { line: str },
+    /// The deadline passed.
+    Timeout,
+    /// The peer closed its end: no line will come.
+    Closed,
+    /// The caller's cancel descriptor became readable.
+    Cancelled,
+}
+
+/// The lines between this peer and the other: the pipes of a child or the
+/// process's own stdin and stdout, or, for a test, a simulated peer on a
+/// virtual clock, which a recv moves to the next event or to its deadline,
+/// as Go's synctest bubble moves time once every goroutine waits. Blood's
+/// traits are pure, so the two are one struct.
+pub linear struct Transport {
+    priv simulated: bool = false
+    priv rfd: i32 = -1
+    priv wfd: i32 = -1
+    priv cancel: i32 = -1
+    priv buf: Vec<u8> = []
+    priv eof: bool = false
+    /// The virtual clock of a simulated peer.
+    priv clock: u64 = 0
+    priv events: Vec<(u64, SimEvent)> = []
+    priv sent: Vec<str> = []
+    priv cancelled: bool = false
+    /// Where buf's first line not yet taken starts: a line taken moves it
+    /// on, and buf drops what lies before it only once that is much, so
+    /// taking each line costs its own length, not the rest's.
+    priv head: u64 = 0
+    /// How far from head buf holds no newline, so a long line is searched
+    /// once.
+    priv scanned: u64 = 0
+    /// Set once the peer sent a line past MAX_LINE: nothing more is read.
+    priv too_long: bool = false
+    /// The most bytes not yet taken that a write reads ahead, READ_AHEAD but
+    /// in a test.
+    read_ahead: u64 = READ_AHEAD
+}
+
+/// The most bytes not yet taken that a write reads from the peer: past
+/// them it waits for the peer to read without reading on, so a peer that
+/// never reads cannot grow the buffer without bound by writing. Four lines
+/// of the longest leave room for what a peer that reads sends meanwhile.
+pub const READ_AHEAD: u64 = 4 * MAX_LINE
+
+/// The longest line read, its newline included: jsonrpc refuses a longer
+/// one, so the transport ends the connection rather than hold more of it,
+/// which an endless line would grow without bound.
+pub const MAX_LINE: u64 = jsonrpc.DEFAULT_MAX_PAYLOAD_BYTES
+
+/// Whether the peer sent a line past MAX_LINE, which ended the connection.
+pub fn Transport.too_long(t: Transport) -> bool {
+    t.too_long
+}
+
+/// How many bytes read from the peer are not yet taken by recv.
+pub fn Transport.unread(t: Transport) -> u64 {
+    let n = t.buf.len()
+    if n > t.head { n - t.head } else { 0 }
+}
+
+/// Ends the connection once buf holds MAX_LINE bytes and no newline: it
+/// reads no more.
+priv fn check_long(mut t: Transport) {
+    let n = t.buf.len()
+    if t.too_long || n <= t.head {
+        return
+    }
+    let limit = t.head + std.num.min(n - t.head, MAX_LINE)
+    let from = std.num.max(t.scanned, t.head)
+    if from < limit {
+        let at = std.bytes.find_byte(t.buf.view_of(), from, limit, '\n')
+        if at < limit {
+            return
+        }
+        t.scanned = limit
+    }
+    if limit - t.head == MAX_LINE {
+        t.too_long = true
+        t.eof = true
+        t.buf = []
+        t.head = 0
+        t.scanned = 0
+    }
+}
+
+/// What a simulated peer does at a time on the virtual clock.
+pub enum SimEvent {
+    /// It sends this line.
+    Line { line: str },
+    /// The caller's cancel fires.
+    Cancel,
+    /// It closes its end.
+    Close,
+}
+
+/// A transport that reads rfd and writes wfd, which it owns from now on; -1
+/// for an end it has not.
+pub fn Transport.pipe(rfd: i32, wfd: i32) -> Transport {
+    Transport { rfd, wfd }
+}
+
+/// A simulated peer whose clock starts at 0 and that sends nothing until
+/// told to with at.
+pub fn Transport.sim() -> Transport {
+    Transport { simulated: true }
+}
+
+/// Has a simulated peer do e at the virtual time at, after the events
+/// already set for that time.
+pub fn Transport.at(mut t: Transport, at: u64, move e: SimEvent) {
+    let i = t.events.len()
+    while i > 0 && t.events[i - 1].0 > at {
+        i -= 1
+    }
+    let _ = (try t.events.insert(i, (at, e))).is_ok()
+}
+
+/// The lines sent to a simulated peer.
+pub fn Transport.sent(t: Transport) -> Vec<str> {
+    t.sent.clone()
+}
+
+/// Makes each recv end with Cancelled once fd is readable, or with -1
+/// never. The transport does not own fd.
+pub fn Transport.set_cancel(mut t: Transport, fd: i32) {
+    t.cancel = fd
+}
+
+/// Closes the end the transport writes to, which tells the peer no more
+/// comes.
+pub fn Transport.close_write(mut t: Transport) needs { std.os.Libc } {
+    if t.wfd >= 0 {
+        std.os.close_quiet(std.os.from_raw(t.wfd))
+        t.wfd = -1
+    }
+    if t.simulated {
+        t.eof = true
+    }
+}
+
+/// Whether the peer has closed its end and every line it sent was read.
+pub fn Transport.closed(t: Transport) -> bool {
+    t.eof && t.head >= t.buf.len()
+}
+
+/// Closes both ends.
+pub fn Transport.close(move t: Transport) needs { std.os.Libc } {
+    let Transport { rfd, wfd, .. } = move t
+    if rfd >= 0 {
+        std.os.close_quiet(std.os.from_raw(rfd))
+    }
+    if wfd >= 0 {
+        std.os.close_quiet(std.os.from_raw(wfd))
+    }
+}
+
+/// The transport's clock, in nanoseconds from a fixed point.
+pub fn Transport.now(t: Transport) -> u64 needs { std.sys.Clock } {
+    if t.simulated { t.clock } else { std.sys.Clock.now() }
+}
+
+/// How much one read takes.
+priv const READ_CHUNK: u64 = 65536
+
+/// The first whole line of buf, without its newline, taken out of it: the
+/// rest once the peer closed. Blank lines are skipped, as Go's SDK does.
+priv fn take_line(mut p: Transport) -> Option<str> {
+    loop {
+        check_long(mut p)
+        let n = p.buf.len()
+        if p.head > 0 && (p.head >= n || (p.head > 65536 && p.head * 2 > n)) {
+            // What lies before head is dropped once it is much: each byte
+            // is copied once more at most.
+            let rest: Vec<u8> = p.buf.view_of()[p.head..n].to_vec()
+            p.buf = rest
+            p.scanned = if p.scanned > p.head { p.scanned - p.head } else { 0 }
+            p.head = 0
+        }
+        let n2 = p.buf.len()
+        if n2 == p.head {
+            return .None
+        }
+        let at = std.bytes.find_byte(p.buf.view_of(), std.num.max(p.scanned, p.head), n2, '\n')
+        if at == n2 && !p.eof {
+            p.scanned = n2
+            return .None
+        }
+        let start = p.head
+        let end = if at < n2 { at + 1 } else { n2 }
+        let line = std.text.from_utf8_lossy(p.buf.view_of()[start..at])
+        p.head = end
+        p.scanned = end
+        if !line.trim().is_empty() {
+            return .Some(line)
+        }
+    }
+}
+
+/// Whether raw is readable now, or within ms milliseconds.
+priv fn readable(raw: i32, ms: i32) -> bool needs { std.os.Libc } {
+    let fds = std.os.poll_batch(raw, std.os.POLLIN)
+    let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms)
+    match got {
+        .Ok(n) => n > 0 && fds.items[0].revents != 0i16,
+        .Err(_) => false,
+    }
+}
+
+/// How a line went out.
+@derive(Copy, std.Eq)
+pub enum Sent {
+    Done,
+    /// The cancel descriptor became readable first: the line went out in
+    /// part or not at all.
+    Cancelled,
+    /// The write failed, or the peer took nothing for the patience given.
+    Failed,
+}
+
+/// Sends one line, adding the newline, and says whether it went out. It
+/// reads what the peer sends meanwhile, so a peer that blocks writing
+/// cannot stall it, and waits as long as the peer takes nothing.
+pub fn Transport.send(mut t: Transport, line: str) -> bool needs { std.os.Libc, std.sys.Process } {
+    t.write_line(line, false, 0) == .Done
+}
+
+/// Sends one line as send does. With watch_cancel it gives up once the
+/// cancel descriptor becomes readable, and with patience_ms above 0 once
+/// the peer took nothing and sent nothing for that long.
+pub fn Transport.write_line(mut t: Transport, line: str, watch_cancel: bool, patience_ms: i32) -> Sent needs { std.os.Libc, std.sys.Process } {
+    if t.simulated {
+        if t.eof {
+            return .Failed
+        }
+        if watch_cancel && t.cancelled {
+            return .Cancelled
+        }
+        t.sent.push(line.clone())
+        return .Done
+    }
+    if t.wfd < 0 {
+        return .Failed
+    }
+    let b = std.bytes.of_str(line)
+    b.push('\n')
+    // A peer that is gone has closed the pipe: the write fails, as Go's
+    // does, and must not end looprail with SIGPIPE.
+    let quiet = try std.sys.ignore_sigpipe_scoped()
+    let wrote = write_reading(mut t, b.view_of(), watch_cancel, patience_ms)
+    match move quiet {
+        .Ok(q) => q.restore(),
+        .Err(_) => (),
+    }
+    wrote
+}
+
+/// The most one write takes: a pipe that polls writable has room for
+/// PIPE_BUF bytes at least, so a write of no more never blocks.
+priv const WRITE_CHUNK: u64 = 4096
+
+/// Writes bytes to the peer, reading what it sends meanwhile into the
+/// buffer, as Go's SDK reads in a goroutine of its own while it writes: a
+/// peer that blocks writing to looprail until looprail reads, and reads
+/// nothing meanwhile, cannot stall the write.
+priv fn write_reading(mut t: Transport, bytes: [u8], watch_cancel: bool, patience_ms: i32) -> Sent needs { std.os.Libc } {
+    let at: u64 = 0
+    let total = bytes.len()
+    while at < total {
+        let fds = std.os.poll_batch(t.wfd, std.os.POLLOUT)
+        let nfds: u64 = 1
+        let read_at: u64 = 0
+        let cancel_at: u64 = 0
+        if t.rfd >= 0 && !t.eof && t.unread() < t.read_ahead {
+            fds.items[nfds] = std.os.PollFd { fd: t.rfd, events: std.os.POLLIN, revents: 0 }
+            read_at = nfds
+            nfds += 1
+        }
+        if watch_cancel && t.cancel >= 0 {
+            fds.items[nfds] = std.os.PollFd { fd: t.cancel, events: std.os.POLLIN, revents: 0 }
+            cancel_at = nfds
+            nfds += 1
+        }
+        let wait = if patience_ms > 0 { patience_ms } else { 1000i32 }
+        let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(nfds), wait)
+        let ready = match got {
+            .Ok(n) => n,
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    return .Failed
+                }
+                continue
+            },
+        }
+        if ready <= 0 {
+            if patience_ms > 0 {
+                return .Failed
+            }
+            continue
+        }
+        if cancel_at > 0 && fds.items[cancel_at].revents != 0i16 {
+            return .Cancelled
+        }
+        if read_at > 0 && fds.items[read_at].revents != 0i16 {
+            read_some(mut t)
+        }
+        if fds.items[0].revents != 0i16 {
+            let end = std.num.min(at + WRITE_CHUNK, total)
+            let w = try std.os.Libc.write(t.wfd, bytes[at..end])
+            match w {
+                .Ok(n) => {
+                    if n <= 0 {
+                        return .Failed
+                    }
+                    at += n.to_u64()
+                },
+                .Err(e) => {
+                    if e.code != std.os.EINTR && e.code != std.os.EAGAIN {
+                        return .Failed
+                    }
+                },
+            }
+        }
+    }
+    .Done
+}
+
+/// Reads what the peer sent into the buffer, once the read end polled
+/// readable: the end of its output marks eof.
+priv fn read_some(mut t: Transport) needs { std.os.Libc } {
+    let chunk = std.bytes.Bytes.zeroed(READ_CHUNK)
+    let read = try std.os.Libc.read(t.rfd, mut chunk.slice_mut(0, READ_CHUNK))
+    match read {
+        .Ok(n) => {
+            if n <= 0 {
+                t.eof = true
+            } else {
+                for i in 0..n.to_u64() {
+                    t.buf.push(chunk.byte(i))
+                }
+                check_long(mut t)
+            }
+        },
+        .Err(e) => {
+            if e.code != std.os.EINTR && e.code != std.os.EAGAIN {
+                t.eof = true
+            }
+        },
+    }
+}
+
+/// The next line read, by deadline on the transport's clock.
+pub fn Transport.recv(mut t: Transport, deadline: u64) -> Recv needs { std.os.Libc, std.sys.Clock } {
+    if t.simulated {
+        return sim_recv(mut t, deadline)
+    }
+    loop {
+        if t.cancel >= 0 && readable(t.cancel, 0) {
+            return .Cancelled
+        }
+        if take_line(mut t) is .Some(line) {
+            return .Line { line }
+        }
+        if t.eof || t.rfd < 0 {
+            return .Closed
+        }
+        let now = std.sys.Clock.now()
+        let ms = if now >= deadline { 0i32 } else { std.num.min(std.os.remaining_ms(deadline, now), 1000i32) }
+        let fds = std.os.poll_batch(t.rfd, std.os.POLLIN)
+        let nfds: u64 = 1
+        if t.cancel >= 0 {
+            fds.items[1] = std.os.PollFd { fd: t.cancel, events: std.os.POLLIN, revents: 0 }
+            nfds = 2
+        }
+        let got = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(nfds), ms)
+        let ready = match got {
+            .Ok(n) => n,
+            .Err(_) => 0i32,
+        }
+        if ready > 0 && nfds == 2 && fds.items[1].revents != 0i16 {
+            return .Cancelled
+        }
+        if ready > 0 && fds.items[0].revents != 0i16 {
+            read_some(mut t)
+            continue
+        }
+        if std.sys.Clock.now() >= deadline {
+            return .Timeout
+        }
+    }
+}
+
+/// recv of a simulated peer.
+priv fn sim_recv(mut t: Transport, deadline: u64) -> Recv {
+    loop {
+        if t.cancelled {
+            return .Cancelled
+        }
+        if t.events.is_empty() || t.events[0].0 > deadline {
+            if t.eof {
+                return .Closed
+            }
+            if deadline > t.clock {
+                t.clock = deadline
+            }
+            return .Timeout
+        }
+        let (at, e) = t.events[0].clone()
+        t.events = t.events.slice(1, t.events.len())
+        if at > t.clock {
+            t.clock = at
+        }
+        match e {
+            .Line { line } => return .Line { line },
+            .Cancel => t.cancelled = true,
+            .Close => t.eof = true,
+        }
+    }
+}

@@ -1,0 +1,44 @@
+namespace looprail.agent.mcp
+
+/// A pipe's ends, raw: read, then write.
+fn raw_pipe() -> (i32, i32) needs { std.sys.ProcSys } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let _ = (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+    (pair.read, pair.write)
+}
+
+/// What the probe client prints against the probe server, the two talking
+/// over a pair of pipes, the server in a task of its own, at version.
+fn over_pipes(version: str) -> Vec<str> needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let (to_server, from_client) = raw_pipe()
+    let (to_client, from_server) = raw_pipe()
+    scope {
+        let task = fork {
+            let s = probe_server(looprail.agent.rpc.Transport.pipe(to_server, from_server))
+            serve_probe(mut s, std.sys.Clock.now() + 3_600_000_000_000)
+            s.close()
+        }
+        let c = Client.new(Link.stdio(looprail.agent.rpc.Transport.pipe(to_client, from_client)), ClientOptions { info: Implementation { name: "looprail", version: "1" }, version: version.clone(), tools_changed: true })
+        let printed = probe_client(mut c)
+        // Closing the client ends the server, which reads the end of its
+        // input: no deadline decides when.
+        c.close()
+        task.join_ok()
+        printed
+    }
+}
+
+@timeout(secs: 120)
+test "the client and the server of this package speak as the go-sdk client and server did" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = client_dir()
+        let bad: Vec<str> = []
+        for (name, version) in [("legacy", VERSION_2025_11_25), ("new", VERSION_2026_07_28)] {
+            for d in probe_diff(over_pipes(version), file_lines(std.path.join(dir, "$name.want.txt"))) {
+                bad.push("$name: $d")
+            }
+        }
+        let shown = dbg(std.text.join(bad, "\n"))
+        assert shown.is_empty()
+    }
+}
