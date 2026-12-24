@@ -15,7 +15,7 @@ Go has four users of goldmark: `lrinfo/markdown.go`, `front/web/simple/md.go`, `
 - `mdx.Options` holds `lrinfo.MD`'s fields. `html`, `sections` and `inline` render, and `html_with`, `sections_with` and `inline_with` take Go's `Link` and `Rewrite` as closures, since Blood stores none.
 - A link closure is called once per link. Go calls `Link` twice, entering and leaving, and its callers record only on entering.
 - `mdx.plain_lines` is `simple`'s `plainLines`, and `mdx.targets` gives what `sitegen/guide`'s `linksOf` reads before its regular expression.
-- The terminal's Markdown, batch TU3 of [The terminal UI on pkg/tui](blood-tui.md), walks `mdx.events` into `v.rich` spans. `md.to_ansi` writes escapes, which a `View` does not obey.
+- The terminal's Markdown, batch TU3 of [The terminal UI on pkg/tui](blood-tui.md), walks `mdx.events` into lines of inked spans, each drawn as a `v.rich`, as [The Markdown walker](blood-tui-markdown.md) says. `md.to_ansi` writes escapes, which a `View` does not obey.
 
 ## What stays ours, and why
 
@@ -82,6 +82,8 @@ The comparison rendered every file of `looprail/lrp/proposals`, `looprail/lrp/mi
 | A lone carriage return in a paragraph | Kept | A line break |
 | A bare URL that ends in `"` | The `"` is part of the link | The `"` is text after it |
 | The text a `rewrite` closure is given | Each of goldmark's text segments, often a part of a line | Each run of text `md` gives, so a rewrite that adds text adds it fewer times |
+| A list item whose first line is a link reference definition, such as `1. [r]: /u` with more lines after it | The item holds the lines after it | The item ends empty, and the lines after it are a paragraph outside the list, so later items can join it. A bug of `md`'s |
+| A link's address written with a character reference or a backslash escape, in the terminal | As written | Decoded, as CommonMark says |
 
 The documents of the corpus use tables, fenced code with `toml`, `json`, `sh`, `markdown` and `text`, raw HTML for pictures, slots, `data-file` lines and `<a id>` anchors, and bare links. None uses footnotes, task lists or strikethrough outside code.
 

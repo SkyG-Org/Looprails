@@ -1,0 +1,500 @@
+namespace looprail.front.tui
+
+/// The Markdown text drawn width wide, as plain text.
+priv fn drawn(text: str, width: u64, marks: bool) -> str {
+    md_text(markdown(text, width, marks))
+}
+
+/// A headless screen of cols by rows cells in the colours of a terminal
+/// that names itself xterm, sixteen of them.
+priv fn sixteen_colours(cols: u16, rows: u16) -> tui.TestApp<u8> {
+    let caps = terminal.caps_for_env("xterm", "", .None, .None, false)
+    tui.TestApp<u8> { rt: tui.Runtime.new<u8>(cols, rows, ui.tokens.Theme.Dark, caps, tui.RunConfig {}), now_ns: 0 }
+}
+
+/// Draws the Markdown text into the screen, as a pane width cells wide
+/// draws it, in the look the screen's colours call for.
+priv fn draw_markdown(mut app: tui.TestApp<u8>, text: str, width: u64) {
+    let _ = app.draw() { mut v =>
+        v.col_keyed("md", width: .Fill, height: .Fill) { mut v => markdown_view(mut v, text, width) }
+    }
+}
+
+/// The rows of the screen, trailing spaces and blank rows at its end
+/// dropped.
+priv fn screen_rows(app: tui.TestApp<u8>) -> Vec<str> {
+    let rows: Vec<str> = []
+    for l in app.text().split("\n") {
+        let n = l.len()
+        while n > 0 && l.byte(n - 1) == ' ' { n -= 1 }
+        rows.push(l[0..n].clone())
+    }
+    while !rows.is_empty() && rows[rows.len() - 1].is_empty() { rows.truncate(rows.len() - 1) }
+    rows
+}
+
+/// The text with the spaces that end each of its lines dropped.
+priv fn trimmed(s: str) -> str {
+    let lines: Vec<str> = []
+    for l in s.split("\n") {
+        let n = l.len()
+        while n > 0 && l.byte(n - 1) == ' ' { n -= 1 }
+        lines.push(l[0..n].clone())
+    }
+    std.text.join(lines, "\n")
+}
+
+test "markdown draws without its marks" {
+    let app = tui.TestApp.new<u8>(40u16, 12u16)
+    draw_markdown(mut app, "# Plan\n\nSome **bold** words, and more words than one line of twenty holds.", 20)
+    let got = std.text.join(screen_rows(app), "\n")
+    assert got.contains("bold")
+    assert !got.contains("**")
+    assert got == "  Plan\n\n  Some bold words,\n  and more words\n  than one line of\n  twenty holds."
+}
+
+test "markdown draws in each colour depth" {
+    let text = "Some **bold** words."
+    let truecolour = tui.TestApp.new<u8>(40u16, 3u16)
+    draw_markdown(mut truecolour, text, 40)
+    let sixteen = sixteen_colours(40u16, 3u16)
+    assert sixteen.rt.theme.depth == terminal.ColorDepth.C16
+    draw_markdown(mut sixteen, text, 40)
+    assert truecolour.row(0) == sixteen.row(0)
+    assert truecolour.ansi_str() != sixteen.ansi_str()
+    assert truecolour.ansi_str().contains("38;2;")
+    assert !sixteen.ansi_str().contains("38;2;")
+}
+
+test "markdown resolves escapes and references" {
+    let got = drawn("a \\*star\\_ &amp; &lt;b&gt; &#35; \\&amp; `\\* &amp;`\nnext\\\nline", 60, false)
+    assert got.trim() == "a *star_ & <b> # &amp; \\* &amp; next\n  line"
+}
+
+test "a screen with no colour keeps the marks of its Markdown" {
+    let app = tui.TestApp.new_mono<u8>(40u16, 3u16)
+    draw_markdown(mut app, "Some **bold** words.", 40)
+    assert app.row(0).contains("Some **bold** words.")
+    assert !app.ansi_str().contains("38;")
+    assert drawn("# A `b` *c* ~~d~~ [e](f)\n\n> q\n\n---", 40, true) == "  # A `b` *c* ~~d~~ e f\n\n  | q\n\n  --------"
+}
+
+test "a light terminal gets dark text" {
+    let app = tui.TestApp.new<u8>(20u16, 2u16)
+    draw_markdown(mut app, "Text", 20)
+    let dark = terminal.cell_style(app.rt.grid, 2, 0).fg
+    assert dark == app.rt.theme.text.foreground.to_term()
+    app.rt.set_mode(ui.tokens.Theme.Light)
+    draw_markdown(mut app, "Text", 20)
+    let light = terminal.cell_style(app.rt.grid, 2, 0).fg
+    assert light == app.rt.theme.text.foreground.to_term()
+    assert light != dark
+}
+
+/// A case of Go's Markdown: the text, the look, and what Go drew 33 cells
+/// wide, its escapes stripped.
+priv struct GoCase {
+    text: str
+    marks: bool
+    want: str
+}
+
+/// What Go's Markdown drew for the written cases of the differential, 33
+/// cells wide, in the plain look and the coloured one. The cases where md
+/// reads the text otherwise than goldmark are left out: an ordered list
+/// with `)`, a raw HTML comment over several lines and an empty task item.
+/// So is a line Go breaks after a hyphen, where `ui.tokens` breaks only at
+/// spaces.
+priv fn go_cases() -> Vec<GoCase> {
+    [
+        GoCase { text: "# Plan\n\nSome **bold** words, and more words than one line of twenty holds.", marks: true, want: "  # Plan\n\n  Some **bold** words, and more\n  words than one line of twenty\n  holds." },
+        GoCase { text: "a \\*star\\_ &amp; &lt;b&gt; &#35; \\&amp; `\\* &amp;`\nnext\\\nline", marks: true, want: "  a *star_ & <b> # &amp; `\\*\n  &amp;` next\n  line" },
+        GoCase { text: "Some **bold** words.", marks: true, want: "  Some **bold** words." },
+        GoCase { text: "## Heading two\n\n### Three `code` here\n\nSetext\n======\n\nPara", marks: true, want: "  ## Heading two\n\n  ### Three `code` here\n\n  # Setext\n\n  Para" },
+        GoCase { text: "*emph* and _under_ and ***both*** and ~~gone~~ and ~one~", marks: true, want: "  *emph* and *under* and\n  ***both*** and ~~gone~~ and\n  ~~one~~" },
+        GoCase { text: "A [link](http://example.com/a/very/long/path) and [same](same) and [http://x.y](http://x.y) and [](http://empty)", marks: true, want: "  A link\n  http://example.com/a/very/long/\n  path and same and http://x.y\n  and http://empty" },
+        GoCase { text: "An image ![alt text](pic.png) and ![](none.png) here.", marks: true, want: "  An image Image: alt text\n  pic.png and Image: none.png\n  here." },
+        GoCase { text: "<http://auto.link/x> and www.example.com and a@b.co and <me@mail.org> and https://bare.example/x?y=1.", marks: true, want: "  http://auto.link/x and\n  http://www.example.com and\n  a@b.co and me@mail.org and\n  https://bare.example/x?y=1." },
+        GoCase { text: "- one\n- two\n- three\n\n1. first\n2. second\n10. tenth", marks: true, want: "  • one\n  • two\n  • three\n\n  1. first\n  2. second\n  3. tenth" },
+        GoCase { text: "- loose one\n\n- loose two\n\n  with a second paragraph\n- three", marks: true, want: "  • loose one\n\n  • loose two\n\n    with a second paragraph\n\n  • three" },
+        GoCase { text: "- outer\n  - inner\n    - innermost with enough words to wrap around the edge\n- back", marks: true, want: "  • outer\n    • inner\n      • innermost with enough\n        words to wrap around the\n        edge\n  • back" },
+        GoCase { text: "> quoted text that is long enough to wrap at a narrow width\n>\n> second para\n>> nested", marks: true, want: "  | quoted text that is long\n  | enough to wrap at a narrow\n  | width\n  |\n  | second para\n  |\n  | | nested" },
+        GoCase { text: "> - list in quote\n> - two\n>\n> ```\n> code in quote\n> ```", marks: true, want: "  | • list in quote\n  | • two\n  |\n  |   code in quote" },
+        GoCase { text: "```go\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n```\n\n    indented code\n    more", marks: true, want: "    func main() {\n        fmt.Println(\"hi\")\n    }\n\n    indented code\n    more" },
+        GoCase { text: "```\nA line of code that is much longer than the width of the pane, so it is cut hard\n```", marks: true, want: "    A line of code that is much l\n    onger than the width of the p\n    ane, so it is cut hard" },
+        GoCase { text: "```\n```\n\nafter empty fence", marks: true, want: "  after empty fence" },
+        GoCase { text: "---\n\n***\n\nText", marks: true, want: "  --------\n\n  --------\n\n  Text" },
+        GoCase { text: "| a | b |\n|---|---|\n| c | d |\n| longer cell | e |", marks: true, want: "  a           | b\n  ---------------\n  c           | d\n  longer cell | e" },
+        GoCase { text: "| Name | Value | Notes |\n|:-----|------:|:-----:|\n| alpha | 1 | the first of them all |\n| beta | 22 | another |", marks: true, want: "  Name | Value | Notes\n  alpha | 1 | the first of them\n  all\n  beta | 22 | another" },
+        GoCase { text: "| x |\n|---|\n| y | extra |\n| |", marks: true, want: "  x\n  -\n  y\n" },
+        GoCase { text: "hard  \nbreak and soft\nbreak", marks: true, want: "  hard\n  break and soft break" },
+        GoCase { text: "averyveryveryveryveryverylongwordwithnospacesthatmustbehardwrappedsomewhere ok", marks: true, want: "  averyveryveryveryveryverylongwo\n  rdwithnospacesthatmustbehardwra\n  ppedsomewhere ok" },
+        GoCase { text: "日本語のテキストはとても長いのでこの行は折り返されなければなりません。そして続きます。", marks: true, want: "  日本語のテキストはとても長いの\n  でこの行は折り返されなければな\n  りません。そして続きます。" },
+        GoCase { text: "wide 😀 emoji 👍🏽 and flags 🇫🇷 and e\u{301} combining a\u{300}\u{301} marks", marks: true, want: "  wide 😀 emoji 👍🏽 and flags 🇫🇷\n  and e\u{301} combining a\u{300}\u{301} marks" },
+        GoCase { text: "tabs\there\tand\tthere", marks: true, want: "  tabs here and there" },
+        GoCase { text: "nbsp\u{a0}between\u{a0}words and\u{2003}em space", marks: true, want: "  nbsp between words and em space" },
+        GoCase { text: "  leading spaces and trailing   ", marks: true, want: "  leading spaces and trailing" },
+        GoCase { text: "", marks: true, want: "" },
+        GoCase { text: "\n\n\n", marks: true, want: "" },
+        GoCase { text: "# \n\n#", marks: true, want: "  #\n\n  #" },
+        GoCase { text: "* * *\n- \n-", marks: true, want: "  --------\n\n  •\n  •" },
+        GoCase { text: "Text with `code span` inside and ``double `tick` code`` too.", marks: true, want: "  Text with `code span` inside\n  and `double `tick` code` too." },
+        GoCase { text: "**bold with [link](http://l.ink) inside** and *emph `code`*", marks: true, want: "  **bold with link http://l.ink\n  inside** and *emph `code`*" },
+        GoCase { text: "1. a\n\n   b\n2. c", marks: true, want: "  1. a\n\n     b\n\n  2. c" },
+        GoCase { text: "- a\n> b", marks: true, want: "  • a\n\n  | b" },
+        GoCase { text: "Line one\nLine two\n\n\n\nLine three", marks: true, want: "  Line one Line two\n\n  Line three" },
+        GoCase { text: "[ref]\n\n[ref]: http://ref.example", marks: true, want: "  ref http://ref.example" },
+        GoCase { text: "\\# not heading \\- not list \\> not quote", marks: true, want: "  # not heading - not list > not\n  quote" },
+        GoCase { text: "&copy; &nbsp; &#x41; &#65; &bogus;", marks: true, want: "  © A A &bogus;" },
+        GoCase { text: "Final paragraph-with-hyphen- at the end-", marks: true, want: "  Final paragraph-with-hyphen- at\n  the end-" },
+        GoCase { text: "- a\n\n\n- b", marks: true, want: "  • a\n\n  • b" },
+        GoCase { text: "# H1 that is quite long and will need to wrap across lines at narrow widths", marks: true, want: "  # H1 that is quite long and\n  will need to wrap across lines\n  at narrow widths" },
+        GoCase { text: "> # heading in quote\n> text", marks: true, want: "  | # heading in quote\n  |\n  | text" },
+        GoCase { text: "- ```\n  code in list\n  ```\n- next", marks: true, want: "  •   code in list\n  • next" },
+        GoCase { text: "| a |\n|---|\n| `x \\| y` |", marks: true, want: "  a\n  -------\n  `x | y`" },
+        GoCase { text: "word  \n", marks: true, want: "  word" },
+        GoCase { text: "a\\\nb\\\n", marks: true, want: "  a\n  b\\" },
+        GoCase { text: "# Plan\n\nSome **bold** words, and more words than one line of twenty holds.", marks: false, want: "  Plan\n\n  Some bold words, and more words\n  than one line of twenty holds." },
+        GoCase { text: "a \\*star\\_ &amp; &lt;b&gt; &#35; \\&amp; `\\* &amp;`\nnext\\\nline", marks: false, want: "  a *star_ & <b> # &amp; \\* &amp;\n  next\n  line" },
+        GoCase { text: "Some **bold** words.", marks: false, want: "  Some bold words." },
+        GoCase { text: "## Heading two\n\n### Three `code` here\n\nSetext\n======\n\nPara", marks: false, want: "  Heading two\n\n  Three code here\n\n  Setext\n\n  Para" },
+        GoCase { text: "*emph* and _under_ and ***both*** and ~~gone~~ and ~one~", marks: false, want: "  emph and under and both and\n  gone and one" },
+        GoCase { text: "A [link](http://example.com/a/very/long/path) and [same](same) and [http://x.y](http://x.y) and [](http://empty)", marks: false, want: "  A link\n  http://example.com/a/very/long/\n  path and same same and\n  http://x.y http://x.y and\n  http://empty" },
+        GoCase { text: "An image ![alt text](pic.png) and ![](none.png) here.", marks: false, want: "  An image Image: alt text\n  pic.png and Image: none.png\n  here." },
+        GoCase { text: "<http://auto.link/x> and www.example.com and a@b.co and <me@mail.org> and https://bare.example/x?y=1.", marks: false, want: "  http://auto.link/x and\n  http://www.example.com and\n  a@b.co and me@mail.org and\n  https://bare.example/x?y=1." },
+        GoCase { text: "- one\n- two\n- three\n\n1. first\n2. second\n10. tenth", marks: false, want: "  • one\n  • two\n  • three\n\n  1. first\n  2. second\n  3. tenth" },
+        GoCase { text: "- loose one\n\n- loose two\n\n  with a second paragraph\n- three", marks: false, want: "  • loose one\n\n  • loose two\n\n    with a second paragraph\n\n  • three" },
+        GoCase { text: "- outer\n  - inner\n    - innermost with enough words to wrap around the edge\n- back", marks: false, want: "  • outer\n    • inner\n      • innermost with enough\n        words to wrap around the\n        edge\n  • back" },
+        GoCase { text: "> quoted text that is long enough to wrap at a narrow width\n>\n> second para\n>> nested", marks: false, want: "  │ quoted text that is long\n  │ enough to wrap at a narrow\n  │ width\n  │\n  │ second para\n  │\n  │ │ nested" },
+        GoCase { text: "> - list in quote\n> - two\n>\n> ```\n> code in quote\n> ```", marks: false, want: "  │ • list in quote\n  │ • two\n  │\n  │   code in quote" },
+        GoCase { text: "```go\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n```\n\n    indented code\n    more", marks: false, want: "    func main() {\n        fmt.Println(\"hi\")\n    }\n\n    indented code\n    more" },
+        GoCase { text: "```\nA line of code that is much longer than the width of the pane, so it is cut hard\n```", marks: false, want: "    A line of code that is much l\n    onger than the width of the p\n    ane, so it is cut hard" },
+        GoCase { text: "```\n```\n\nafter empty fence", marks: false, want: "  after empty fence" },
+        GoCase { text: "---\n\n***\n\nText", marks: false, want: "  ────────\n\n  ────────\n\n  Text" },
+        GoCase { text: "| a | b |\n|---|---|\n| c | d |\n| longer cell | e |", marks: false, want: "  a           │ b\n  ─────────────────\n  c           │ d\n  longer cell │ e" },
+        GoCase { text: "| Name | Value | Notes |\n|:-----|------:|:-----:|\n| alpha | 1 | the first of them all |\n| beta | 22 | another |", marks: false, want: "  Name │ Value │ Notes\n  alpha │ 1 │ the first of them\n  all\n  beta │ 22 │ another" },
+        GoCase { text: "| x |\n|---|\n| y | extra |\n| |", marks: false, want: "  x\n  ─\n  y\n" },
+        GoCase { text: "hard  \nbreak and soft\nbreak", marks: false, want: "  hard\n  break and soft break" },
+        GoCase { text: "averyveryveryveryveryverylongwordwithnospacesthatmustbehardwrappedsomewhere ok", marks: false, want: "  averyveryveryveryveryverylongwo\n  rdwithnospacesthatmustbehardwra\n  ppedsomewhere ok" },
+        GoCase { text: "日本語のテキストはとても長いのでこの行は折り返されなければなりません。そして続きます。", marks: false, want: "  日本語のテキストはとても長いの\n  でこの行は折り返されなければな\n  りません。そして続きます。" },
+        GoCase { text: "wide 😀 emoji 👍🏽 and flags 🇫🇷 and e\u{301} combining a\u{300}\u{301} marks", marks: false, want: "  wide 😀 emoji 👍🏽 and flags 🇫🇷\n  and e\u{301} combining a\u{300}\u{301} marks" },
+        GoCase { text: "tabs\there\tand\tthere", marks: false, want: "  tabs here and there" },
+        GoCase { text: "nbsp\u{a0}between\u{a0}words and\u{2003}em space", marks: false, want: "  nbsp between words and em space" },
+        GoCase { text: "  leading spaces and trailing   ", marks: false, want: "  leading spaces and trailing" },
+        GoCase { text: "", marks: false, want: "" },
+        GoCase { text: "\n\n\n", marks: false, want: "" },
+        GoCase { text: "# \n\n#", marks: false, want: "\n\n" },
+        GoCase { text: "* * *\n- \n-", marks: false, want: "  ────────\n\n  •\n  •" },
+        GoCase { text: "Text with `code span` inside and ``double `tick` code`` too.", marks: false, want: "  Text with code span inside and\n  double `tick` code too." },
+        GoCase { text: "**bold with [link](http://l.ink) inside** and *emph `code`*", marks: false, want: "  bold with link http://l.ink\n  inside and emph code" },
+        GoCase { text: "1. a\n\n   b\n2. c", marks: false, want: "  1. a\n\n     b\n\n  2. c" },
+        GoCase { text: "- a\n> b", marks: false, want: "  • a\n\n  │ b" },
+        GoCase { text: "Line one\nLine two\n\n\n\nLine three", marks: false, want: "  Line one Line two\n\n  Line three" },
+        GoCase { text: "[ref]\n\n[ref]: http://ref.example", marks: false, want: "  ref http://ref.example" },
+        GoCase { text: "\\# not heading \\- not list \\> not quote", marks: false, want: "  # not heading - not list > not\n  quote" },
+        GoCase { text: "&copy; &nbsp; &#x41; &#65; &bogus;", marks: false, want: "  © A A &bogus;" },
+        GoCase { text: "Final paragraph-with-hyphen- at the end-", marks: false, want: "  Final paragraph-with-hyphen- at\n  the end-" },
+        GoCase { text: "- a\n\n\n- b", marks: false, want: "  • a\n\n  • b" },
+        GoCase { text: "# H1 that is quite long and will need to wrap across lines at narrow widths", marks: false, want: "  H1 that is quite long and will\n  need to wrap across lines at\n  narrow widths" },
+        GoCase { text: "> # heading in quote\n> text", marks: false, want: "  │ heading in quote\n  │\n  │ text" },
+        GoCase { text: "- ```\n  code in list\n  ```\n- next", marks: false, want: "  •   code in list\n  • next" },
+        GoCase { text: "| a |\n|---|\n| `x \\| y` |", marks: false, want: "  a\n  ─────\n  x | y" },
+        GoCase { text: "word  \n", marks: false, want: "  word" },
+        GoCase { text: "a\\\nb\\\n", marks: false, want: "  a\n  b\\" },
+    ]
+}
+
+test "markdown draws each part as Go's does" {
+    let n: u64 = 0
+    for c in go_cases() {
+        let got = trimmed(drawn(c.text, 33, c.marks))
+        if got != c.want {
+            let _ = dbg(c.text.clone())
+            let _ = dbg(got.clone())
+        }
+        assert got == c.want
+        n += 1
+    }
+    assert n == 94
+}
+
+test "the walker takes the walker's widths from the pane" {
+    // Go draws no narrower than 20 cells.
+    assert markdown("a b c", 0, false) == markdown("a b c", 20, false)
+    assert drawn("aaaa bbbb cccc dddd eeee", 12, true) == "  aaaa bbbb cccc\n  dddd eeee"
+    // A word wider than the line is cut after the last cell that fits.
+    // `ui.tokens` breaks at spaces alone, not after a hyphen as Go does, so
+    // no run of hyphens reaches past the pane, as Go's x/ansi lets one.
+    assert drawn("abcdefghijklmnopqrstuvwxyz0123456789", 20, true) == "  abcdefghijklmnopqr\n  stuvwxyz0123456789"
+    assert drawn("well-known-long-hyphenated-words", 20, true) == "  well-known-long-hy\n  phenated-words"
+    assert drawn("aaaa well-known-word", 20, true) == "  aaaa\n  well-known-word"
+    for l in markdown("http://www.ex.com - ${times("a-", 40)} -- --- ---- end-", 20, true) {
+        assert looprail.front.ui.width(l.text()) <= 20
+    }
+}
+
+test "markdown wraps wide and combining characters by their cells" {
+    let lines = markdown("日本語のテキストはとても長いのでこの行は折り返されます。", 20, false)
+    assert lines.len() == 4
+    for l in lines { assert looprail.front.ui.width(l.text()) <= 20 }
+    assert lines[0].text() == "  日本語のテキストは"
+    // A letter keeps its combining marks: no line starts with a mark.
+    let marked = markdown("e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}", 20, true)
+    assert marked.len() == 2
+    assert marked[1].text() == "  e\u{301}e\u{301}"
+    let emoji = drawn("😀😀😀😀😀😀😀😀😀😀", 20, true)
+    assert emoji == "  😀😀😀😀😀😀😀😀😀\n  😀"
+}
+
+test "each part of the Markdown takes its ink" {
+    let lines = markdown("# Head\n\nText *em* **st** ~~x~~ `code` [link](http://a.b)\n\n---\n\n```\nblock\n```", 40, false)
+    let inks: Vec<MdInk> = []
+    for l in lines { for s in l.spans { if !inks.contains(s.ink) { inks.push(s.ink) } } }
+    for ink in [MdInk.Plain, MdInk.Text, MdInk.Heading, MdInk.Emph, MdInk.Strong, MdInk.Strike, MdInk.Code, MdInk.Block, MdInk.LinkText, MdInk.Link, MdInk.Rule] {
+        assert inks.contains(ink)
+    }
+    let app = tui.TestApp.new<u8>(40u16, 12u16)
+    let _ = app.draw() { mut v =>
+        v.col_keyed("md", width: .Fill, height: .Fill) { mut v => for l in lines { md_line_view(mut v, l) } }
+    }
+    let th = app.rt.theme.clone()
+    assert app.row(0) == "  Head"
+    assert app.row(1).trim().is_empty()
+    assert terminal.cell_style(app.rt.grid, 2, 0).fg == th.accent.foreground.to_term()
+    assert (terminal.cell_style(app.rt.grid, 2, 0).attr.bits & ui.tokens.ATTR_BOLD) != 0
+    let row = app.row(2)
+    let code = row.find("code") ?? 0
+    assert terminal.cell_style(app.rt.grid, code, 2).fg == th.warn.foreground.to_term()
+}
+
+/// Whether s holds a control character, an escape or a BiDi control, which
+/// no text drawn from a run may.
+priv fn hazardous(s: str) -> bool {
+    for c in s.chars() {
+        if c < 0x20 && c != 0x0A { return true }
+        if c >= 0x7F && c < 0xA0 { return true }
+        if (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) { return true }
+    }
+    false
+}
+
+/// Whether every escape of the frame's bytes starts a control sequence of
+/// the library's, a CSI, its parameters and its final byte, and the frame
+/// holds no other control: no C0 but a line end and the backspace the
+/// encoder moves the cursor left with, no DEL, no C1 and no BiDi control. A
+/// backspace of the text shows in the screen's text, which `hazardous` reads.
+priv fn only_csi(s: str) -> bool {
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == 0x1B {
+            if i + 1 >= b.len || b[i + 1] != '[' { return false }
+            let j = i + 2
+            while j < b.len && b[j] >= 0x20 && b[j] <= 0x3F { j += 1 }
+            if j >= b.len || b[j] < 0x40 || b[j] > 0x7E { return false }
+            i = j + 1
+            continue
+        }
+        if b[i] < 0x20 && b[i] != '\r' && b[i] != '\n' && b[i] != 0x08 { return false }
+        i += 1
+    }
+    for c in s.chars() {
+        if c >= 0x7F && c < 0xA0 { return false }
+        if (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) { return false }
+    }
+    true
+}
+
+/// Every C1 control, raw, and the C0 controls but a line end.
+priv fn every_control() -> str {
+    let out: str = ""
+    for c in 0x80u32..0xA0u32 { out.push(std.text.from_scalar(c)) }
+    for c in 0x00u32..0x20u32 { if c != 0x0A { out.push(std.text.from_scalar(c)) } }
+    out.push("\u{7f}\u{200e}\u{200f}\u{61c}\u{2028}\u{2029}\u{202a}\u{202b}\u{202c}\u{202d}\u{2067}\u{2068}\u{2069}")
+    out
+}
+
+test "hostile text in Markdown draws no control byte and no escape" {
+    let payloads = [
+        "\u{1b}[2J\u{1b}]0;PWNED\u{7}\u{1b}P+q\u{1b}\\\u{9b}31m\u{7}\u{8}\u{7f}\u{202e}evil\u{2066}",
+        "&#27;[2J&#x1b;]0;title&#7;&#155;1m&#8238;",
+        "\r\u{1b}[31mred\u{1b}[0m\u{1b}]8;;http://evil\u{1b}\\link\u{1b}]8;;\u{1b}\\",
+        "\u{1b}_apc\u{1b}\\\u{1b}^pm\u{1b}\\\u{1b}Xsos\u{1b}\\\u{1b}P1;2|x\u{1b}\\\u{1b}c\u{1b}7${every_control()}end",
+        "&#x9b;31m&#155;&#x1B;[2J&NewLine;&Tab;&#0;&#x7f;&#127;&#8;&#13;&#x202e;&#8297;&#x85;&#x2028;",
+        "${times("long ", 400)}\u{1b}[2J${times("x", 3000)}\u{9b}2J",
+    ]
+    let n: u64 = 0
+    let docs_n: u64 = 0
+    for p in payloads {
+        let docs = [
+            "# head $p",
+            "setext $p\n===",
+            "para $p *em $p* **st $p** ~~del $p~~ `code $p`",
+            "- item $p\n  - deeper $p\n1. number $p",
+            "> quote $p\n> > deeper $p",
+            "```info $p\ncode $p\n```",
+            "    indented $p",
+            "<div>\nhtml $p\n</div>",
+            "<!-- comment $p\nmore $p -->",
+            "inline <b title=\"$p\">x</b> <span>$p</span>",
+            "| a $p | b |\n|---|---|\n| c $p | d |",
+            "[text $p](http://x.y/$p \"title $p\") and [t](<$p>) and ![img $p](i.png \"t $p\")",
+            "[ref $p] and [ref $p][r]\n\n[r]: http://r.ef/$p \"title $p\"\n[ref $p]: <$p>",
+            "<http://auto.link/$p> <me$p@mail.org> www.example.com/$p https://bare.example/$p",
+            "- [x] task $p\n- [ ] $p",
+            "note[^1]\n\n[^1]: footnote $p",
+            "a $p  \nb $p\\\nc",
+            p.clone(),
+        ]
+        docs_n = docs.len()
+        for d in docs {
+            for marks in [true, false] {
+                for l in markdown(d, 40, marks) {
+                    for s in l.spans { assert !hazardous(s.text) }
+                }
+            }
+            for mono in [false, true] {
+                let a = if mono { tui.TestApp.new_mono<u8>(60u16, 12u16) } else { tui.TestApp.new<u8>(60u16, 12u16) }
+                draw_markdown(mut a, d, 60)
+                assert !hazardous(a.text().replace("\n", " "))
+                assert only_csi(a.ansi_str())
+                assert !a.text().contains("PWNED")
+                // A sequence written out whole goes whole; written as references,
+                // as a code span shows them, it is only text.
+                if p.contains("\u{1b}[2J") { assert !a.text().contains("[2J") }
+                n += 1
+            }
+        }
+    }
+    assert n == payloads.len() * docs_n * 2
+    assert n == 216
+}
+
+/// A generator of the fuzz's inputs: a linear congruential one, so each
+/// run draws the same.
+@overflow(wrap)
+priv fn next(mut seed: u64) -> u64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407
+    seed >> 33
+}
+
+/// Markdown made of n pieces the seed picks.
+priv fn fuzz_text(mut seed: u64, n: u64) -> str {
+    let pieces = [
+        "# ", "> ", "- ", "1. ", "  ", "\n", "\n\n", "**", "*", "_", "`", "```\n", "~~", "[", "](http://x.y)", "<http://a.b>",
+        "| a | b |\n|---|---|\n| c | d |\n", "---\n", "- [ ] ", "word", "hyphen-ated", "日本語", "e\u{301}", "😀", "\\*",
+        "&amp;", "&#27;", "<b>", "<!--", "-->", "\t", "    code\n", " ", "-", "verylongwordthatneedsbreakingsomewhere",
+        "![i](p.png)", "\\\n", "  \n", "\u{1b}[2J", "\u{9b}", "\u{0}", "\u{ff}", "\u{200d}", "👍🏽", "🇫🇷", "|",
+    ]
+    let out: str = ""
+    for _ in 0..n {
+        seed = next(mut seed)
+        out.push(pieces[seed % pieces.len()])
+    }
+    out
+}
+
+test "markdown draws any input without a trap, its prose within the pane" {
+    let seed: u64 = 1
+    for k in 0u64..600u64 {
+        let text = fuzz_text(mut seed, 1 + k % 40)
+        for marks in [true, false] {
+            let width = (k * 7) % 100
+            for l in markdown(text, width, marks) {
+                for s in l.spans { assert !hazardous(s.text) }
+            }
+        }
+    }
+    // Prose, with no block in it, keeps within the pane.
+    for k in 0u64..300u64 {
+        let width = 20 + (k * 13) % 80
+        let text = ""
+        seed = next(mut seed)
+        for i in 0..(seed % 200) {
+            let words = ["word ", "日本語 ", "e\u{301} ", "😀 ", "a-b-c ", "verylongwordthatneedsbreakingsomewhereelse ", "👍🏽 ", "x"]
+            text.push(words[(seed + i * 31) % words.len()])
+        }
+        for l in markdown(text, width, false) {
+            assert looprail.front.ui.width(l.text()) <= std.num.max(width.to_i64(), 20i64)
+        }
+    }
+}
+
+/// s n times over.
+priv fn times(s: str, n: u64) -> str {
+    let out: str = ""
+    for _ in 0..n { out.push(s) }
+    out
+}
+
+@timeout(secs: 900)
+test "a long, deep or wide input draws in time" {
+    let size: u64 = 65536
+    let inputs = [
+        times("word 日本語 é😀 hyphen-ated ", size / 40),
+        times("x", size),
+        "${times("> ", size / 2)}x",
+        "${times("- ", size / 2)}x",
+        "${times("*", size / 2)}x${times("*", size / 2)}",
+        "${times("![", size / 6)}x${times("](u)", size / 6)}",
+        "```\n${times("code line\twith tab\n", size / 20)}```",
+        "| a | b | c |\n|---|---|---|\n${times("| 1 | 22 | 333 |\n", size / 17)}",
+        times("[", size),
+        times("- a\n  ", size / 6),
+        times("e\u{301}\u{302}", size / 5),
+        // A deep nest whose paragraph runs on in lazy lines: each level
+        // would carry every line of it.
+        "${times("> ", size / 4)}x${times(" word", size / 10)}",
+        "${times("1. ", size / 6)}x${times(" word", size / 10)}",
+        "<div>${times("x", size)}</div>",
+    ]
+    for t in inputs {
+        let lines = markdown(t, 20, false)
+        assert !lines.is_empty()
+        assert lines.len() <= t.len()
+        // No nest pushes its text past the pane.
+        for l in lines { assert looprail.front.ui.width(l.text()) <= 20 }
+    }
+}
+
+test "a nest too deep or too narrow to indent keeps its text and its marks" {
+    // Past MAX_NEST, a quote draws no bar and an item no indent, its mark
+    // before its text.
+    let deep = drawn("${times("> ", 20)}${times("1. ", 3)}x", 80, true)
+    assert deep == "  ${times("| ", 16)}1. 1. 1. x"
+    // An item that would leave its text fewer than MIN_COLS cells draws flat.
+    let narrow = markdown("1. a\n   1. b\n      1. c\n         1. d\n            1. e\n               1. f\n                  1. g text here", 20, true)
+    for l in narrow { assert looprail.front.ui.width(l.text()) <= 20 }
+    let text = md_text(narrow)
+    for want in ["1. a", "1. b", "1. c", "1. g text"] { assert text.contains(want) }
+    // A flat item whose first block is no text draws its mark alone.
+    assert drawn("${times("- ", 18)}```\ncode\n```", 80, false).contains("• •\n")
+    // A tight list drawn flat keeps its items together.
+    assert drawn("${times("> ", 17)}- a\n${times("> ", 17)}- b", 80, true) == "  ${times("| ", 16)}• a\n  ${times("| ", 16)}• b"
+}
+
+test "a long line of raw HTML is cut to the pane, as a code line is" {
+    let lines = markdown("<div>\n${times("x", 50)}\n</div>", 20, true)
+    assert md_text(lines) == "  <div>\n  ${times("x", 18)}\n  ${times("x", 18)}\n  ${times("x", 14)}\n  </div>"
+}
+
+test "a pane keeps its drawn Markdown until the text, the width or the look changes" {
+    let k = md_kept()
+    assert k.keep("Some **bold** words.", 40, false)
+    assert k.lines == markdown("Some **bold** words.", 40, false)
+    assert !k.keep("Some **bold** words.", 40, false)
+    assert k.keep("Some **bold** words.", 40, true)
+    assert md_text(k.lines) == "  Some **bold** words."
+    assert k.keep("Some **bold** words.", 30, true)
+    assert k.keep("Other words.", 30, true)
+    assert md_text(k.lines) == "  Other words."
+    assert !k.keep("Other words.", 30, true)
+    // An empty text is drawn once, too.
+    let e = md_kept()
+    assert e.keep("", 20, false)
+    assert !e.keep("", 20, false)
+}
+
+test "a carriage return ends a line, as CommonMark reads it" {
+    assert drawn("one\rtwo\r\nthree\r\rfour", 40, true) == "  one two three\n\n  four"
+}

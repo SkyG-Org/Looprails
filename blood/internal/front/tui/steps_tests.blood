@@ -410,8 +410,9 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
-        // looprail.gostd stands with std, as Go imports its standard library freely.
-        if rest.starts_with("looprail.gostd.") {
+        // looprail.gostd stands with std, as Go imports its standard library freely,
+        // and looprail.mdx with goldmark, which Go's markdown.go draws with.
+        if rest.starts_with("looprail.gostd.") || rest.starts_with("looprail.mdx.") {
             at = found + 1
             continue
         }

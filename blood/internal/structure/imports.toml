@@ -82,6 +82,11 @@ why = "the binary that front/ui's terminal tests run on a pseudo-terminal"
 # The packages that use one of the above in place of a Go library.
 
 [[allow]]
+path = "internal/front/tui"
+uses = ["internal/mdx"]
+why = "Go's front/tui imports goldmark, whose Markdown Blood reads with internal/mdx"
+
+[[allow]]
 path = "internal/agent/acptest"
 uses = ["internal/agent/acp", "internal/agent/rpc"]
 why = "Go's acptest imports acp-go-sdk"

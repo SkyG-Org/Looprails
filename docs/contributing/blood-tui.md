@@ -19,7 +19,7 @@ On 2026-12-24 the owner chose to rewrite the screen on Blood's libraries rather 
 | `ansi`, `ui.tokens`, `ui.doc`, `fuzzy` | What `terminal` and `tui` are built on: the scanner, the theme and widths, the input's document, the filter's matcher |
 
 - `pkg/vt` is not vendored: nothing here emulates a terminal. A full-screen child gets the real terminal, as [Handing the terminal over](#handing-the-terminal-over) says.
-- `pkg/md` is not vendored here: the markdown batch, I6, vendors it for the TUI, the web page and `lrinfo`.
+- `pkg/md` is vendored for `internal/mdx`, which the screen's Markdown reads with.
 
 ## How the program maps
 
@@ -77,11 +77,7 @@ Go's `key()` routes in this order: Ctrl-C, the key sheet, the action list, a dia
 
 ## Markdown
 
-Go walks goldmark's tree: headings, paragraphs, lists, quotes, code, rules, tables, links, code spans, emphasis, strikethrough and task boxes. It wraps with `ansi.Wrap` and styles each word.
-
-- `pkg/md` reads the same CommonMark and GFM, and renders HTML or ANSI text. ANSI text cannot go into a `View`, which shows text and never obeys its escapes.
-- So a layer walks `md`'s events into `v.rich` spans, with `wrap: true`. Headings take the accent ink, code the warning ink, links the accent ink with the address faint, and quotes a faint bar.
-- Its tables are rows of padded cells, or `tui.kit.table_*` when they fit.
+Go walks goldmark's tree: headings, paragraphs, lists, quotes, code, rules, tables, links, code spans, emphasis, strikethrough and task boxes. It wraps with `ansi.Wrap` and styles each word. `md.to_ansi` writes escapes, which a `View` does not obey, so `markdown.blood` walks `mdx.events` into lines of spans instead, as [The Markdown walker](blood-tui-markdown.md) says.
 
 ## Colours and look
 
@@ -126,7 +122,7 @@ Each is something a person needs that `tui` cannot do, with the smallest layer t
 | 1. `tui.run` takes Tab and Enter for focus, and lends the runtime to no key handler | `run` in `loop.blood`, the custom loop `tui`'s README describes: `poll_host`, `step_bytes`, `route_event` for all but keys, `render` and `flush`. `App.dispatch` gives keys to `App.key`. Done in TU1 |
 | 2. No echo mode, for a password or a sign-in code | `hidden_input` in `hidden.blood`: a `v.input_box` of one `•` for each grapheme, the caret's column counted the same way, from the `TextInputState` that holds the text. Done in TU1 |
 | 3. No way to suspend the host for a child | `Effect.Exec` in `run`: close the host, run the child, open a new host and runtime, as above. Done in TU1 |
-| 4. No Markdown leaf, and `md` renders text with escapes | Walk `md`'s events into `v.rich` spans, as above. About 400 lines, after I6 |
+| 4. No Markdown leaf, and `md` renders text with escapes | `markdown.blood`: `mdx.events` walked into lines of inked spans, each line a `v.rich`, as [The Markdown walker](blood-tui-markdown.md) says. Done in TU3 |
 | 5. `RunConfig.tick_ms` redraws but sends no message | `App.deadline` and `App.advance`: the clock each second, the key guard's 800 ms and the notice's eight seconds. Done in TU1 |
 
 Text from a run cannot drive the terminal in any case: `tui`'s grid holds no control character. It drops only the character, though, so the rest of a sequence, such as `[2J`, would show. A pane runs a line of a run's text through `terminal.push_sanitized`, as the steps pane's `clean` does, which drops the whole sequence and makes a line end a space.
@@ -203,7 +199,7 @@ Each batch ports its Go files' tests to `TestApp`, one Blood test for each Go te
 | ----- | ------ | ----- |
 | TU1, done | The screen's loop and the layers of gaps 1, 2, 3 and 5; `actions.go` and `controls.go`, the key routing of `app.go`, and `choices.go`'s list and dialogs, as [The loop and the action table](#the-loop-and-the-action-table) says | nothing |
 | TU2 | The rest of `app.go`, `pane.go` and `palette.go`: the header, the dock's cut, `View`'s heights, the status and setup panes and the rest of the steps pane. It swaps `ShellRun` and the model's stand-ins for front/model, and builds on `App`, `run`, the driver and the table as they are | front/model, front/content, front/live, front/term and an attach surface |
-| TU3 | The Markdown walker, gap 4, which the detail, the operator, the asks and the failure draw with | TU1, I6, front/ui |
+| TU3, done | The Markdown walker, gap 4, which the detail, the operator, the asks and the failure draw with, as [The Markdown walker](blood-tui-markdown.md) says | TU1, I6, front/ui |
 | TU4 | `detail.go` and `tail.go` on `VList` | TU2, TU3, front/attach |
 | TU5 | `trail.go` and `oppane.go` | TU4, run/logs |
 | TU6 | The dock: `requests.go`, `choices.go`'s revise, `ask.go`, `confirm.go`, `migrate.go` and `failure.go`, in place of `BoxStandIn`; `failure.go` says its notice with `App.say` | TU5, askhuman, front/confirm, spec/schema |
