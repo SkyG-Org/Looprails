@@ -1,0 +1,609 @@
+namespace looprail.docgen.specdoc
+
+// Go's declmove_test.go: this file moves the 0.x declarations of an LRP's
+// examples into `schema`, by the table of the migration guide to 1.0.0. An
+// LRP's text never changes, so its examples keep the types and bounds they
+// were written with, and the tests that load them move them first.
+//
+// The parser and the renderer recurse over a value, as Go's do. They read
+// only the TOML blocks of the LRPs, a few levels deep, never a file of a
+// user's, so they keep Go's recursion.
+
+/// A value of a TOML block: its text as written, a list, or a table.
+enum MvNode {
+    Raw(str),
+    Arr(Vec<MvNode>),
+    Tbl(MvTbl),
+}
+
+/// A table, its keys and values in the order written. multi says it was
+/// written over more than one line.
+struct MvTbl {
+    keys: Vec<str> = []
+    vals: Vec<MvNode> = []
+    multi: bool = false
+}
+
+/// The value of key k of t.
+fn MvTbl.get(t: MvTbl, k: str) -> Option<MvNode> {
+    for i in 0..t.keys.len() {
+        if t.keys[i] == k {
+            return .Some(t.vals[i].clone())
+        }
+    }
+    .None
+}
+
+/// Adds key k with the value v to t.
+fn MvTbl.set(mut t: MvTbl, k: str, move v: MvNode) {
+    t.keys.push(k.clone())
+    t.vals.push(move v)
+}
+
+/// The index after the blanks, newlines and comments of s at i.
+fn mv_skip(s: str, i: u64) -> u64 {
+    let at = i
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            at += 1
+        } else if c == '#' {
+            while at < s.len() && s.byte(at) != '\n' {
+                at += 1
+            }
+        } else {
+            break
+        }
+    }
+    at
+}
+
+/// Whether c ends a bare value: one of ,}]\n#.
+fn mv_ends_value(c: u8) -> bool {
+    c == ',' || c == '}' || c == ']' || c == '\n' || c == '#'
+}
+
+/// The value of s at i, and the index after it.
+fn mv_value(s: str, i: u64) -> (MvNode, u64) {
+    let at = mv_skip(s, i)
+    if at >= s.len() {
+        return (.Raw(""), s.len())
+    }
+    let c = s.byte(at)
+    if c == '{' {
+        let t = MvTbl {}
+        let start = at
+        at += 1
+        while at < s.len() {
+            at = mv_skip(s, at)
+            if at >= s.len() {
+                break
+            }
+            if s.byte(at) == ',' {
+                at += 1
+                continue
+            }
+            if s.byte(at) == '}' {
+                at += 1
+                break
+            }
+            let (key, after_key) = mv_key(s, at)
+            at = mv_skip(s, after_key)
+            if at >= s.len() || s.byte(at) != '=' {
+                return (.Raw(""), s.len())
+            }
+            let (v, after) = mv_value(s, at + 1)
+            t.set(key, move v)
+            at = after
+        }
+        let written: str = s[start..at].clone()
+        t.multi = written.contains("\n")
+        return (.Tbl(t), at)
+    }
+    if c == '[' {
+        let elems: Vec<MvNode> = []
+        at += 1
+        while at < s.len() {
+            at = mv_skip(s, at)
+            if at >= s.len() {
+                break
+            }
+            if s.byte(at) == ',' {
+                at += 1
+                continue
+            }
+            if s.byte(at) == ']' {
+                at += 1
+                break
+            }
+            let (v, after) = mv_value(s, at)
+            elems.push(move v)
+            at = after
+        }
+        return (.Arr(elems), at)
+    }
+    if c == '"' || c == '\'' {
+        let triple = if c == '"' { "\"\"\"" } else { "'''" }
+        let rest: str = s[at..].clone()
+        if rest.starts_with(triple) {
+            let found = try s.find_from(triple, at + 3)
+            let end = match found {
+                .Ok(e) => e + 3,
+                .Err(_) => s.len(),
+            }
+            let text: str = s[at..end].clone()
+            return (.Raw(text), end)
+        }
+        let j = at + 1
+        while j < s.len() && s.byte(j) != c {
+            if c == '"' && s.byte(j) == '\\' {
+                j += 1
+            }
+            j += 1
+        }
+        let end = if j < s.len() { j + 1 } else { s.len() }
+        let text: str = s[at..end].clone()
+        return (.Raw(text), end)
+    }
+    let j = at
+    while j < s.len() && !mv_ends_value(s.byte(j)) {
+        j += 1
+    }
+    let text: str = s[at..j].clone()
+    (.Raw(looprail.gostd.trim_space(text)), j)
+}
+
+/// Whether c may be part of a bare key.
+fn mv_key_byte(c: u8) -> bool {
+    c == '_' || c == '-' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// The key of s at i, a quoted one with its quotes, and the index after it.
+fn mv_key(s: str, i: u64) -> (str, u64) {
+    let j = i
+    if j < s.len() && s.byte(j) == '"' {
+        j += 1
+        while j < s.len() && s.byte(j) != '"' {
+            if s.byte(j) == '\\' {
+                j += 1
+            }
+            j += 1
+        }
+        j += 1
+        if j > s.len() {
+            j = s.len()
+        }
+        let key: str = s[i..j].clone()
+        return (key, j)
+    }
+    while j < s.len() && mv_key_byte(s.byte(j)) {
+        j += 1
+    }
+    let key: str = s[i..j].clone()
+    (key, j)
+}
+
+/// The 1.0.0 type of a 0.x type, as written with its quotes, or "".
+fn mv_old_type(t: str) -> str {
+    match t {
+        "\"string\"" => "string",
+        "\"enum\"" => "string",
+        "\"bool\"" => "boolean",
+        "\"int\"" => "integer",
+        "\"float\"" => "number",
+        "\"list\"" => "array",
+        _ => "",
+    }
+}
+
+/// Whether t is a 0.x declaration: its type is one of the old types.
+fn mv_is_old(t: MvTbl) -> bool {
+    match t.get("type") {
+        .Some(.Raw(r)) => mv_old_type(r) != "",
+        _ => false,
+    }
+}
+
+/// The schema keyword of a 0.x bound.
+fn mv_rename(k: str) -> str {
+    match k {
+        "min_length" => "minLength",
+        "max_length" => "maxLength",
+        "min" => "minimum",
+        _ => "maximum",
+    }
+}
+
+/// The schema of the 0.x declaration t.
+fn mv_schema_of(t: MvTbl) -> MvTbl {
+    let s = MvTbl {}
+    let typ = match t.get("type") {
+        .Some(.Raw(r)) => r,
+        _ => "",
+    }
+    s.set("type", .Raw("\"${mv_old_type(typ)}\""))
+    if typ == "\"enum\"" {
+        if t.get("values") is .Some(v) {
+            s.set("enum", v)
+        }
+    }
+    for k in ["min_length", "max_length", "min", "max"] {
+        if t.get(k) is .Some(v) {
+            s.set(mv_rename(k), v)
+        }
+    }
+    if t.get("items") is .Some(.Tbl(it)) {
+        let req: Vec<MvNode> = []
+        let props = MvTbl {}
+        for i in 0..it.keys.len() {
+            let name = it.keys[i].clone()
+            req.push(.Raw(mv_quote_key(name)))
+            let ps = match it.vals[i].clone() {
+                .Tbl(f) => {
+                    let p = mv_schema_of(f)
+                    if f.get("description") is .Some(d) {
+                        p.set("description", d)
+                    }
+                    p
+                },
+                _ => MvTbl {},
+            }
+            props.set(name, .Tbl(ps))
+        }
+        let items = MvTbl {}
+        items.set("type", .Raw("\"object\""))
+        items.set("required", .Arr(req))
+        items.set("properties", .Tbl(props))
+        s.set("items", .Tbl(items))
+    }
+    s
+}
+
+/// The key k quoted, unless it is already.
+fn mv_quote_key(k: str) -> str {
+    if k.starts_with("\"") { k.clone() } else { "\"$k\"" }
+}
+
+/// The 1.0.0 declaration of the 0.x one t: its description, its schema and
+/// its default.
+fn mv_convert(t: MvTbl) -> MvTbl {
+    let out = MvTbl { multi: t.multi }
+    if t.get("description") is .Some(v) {
+        out.set("description", v)
+    }
+    out.set("schema", .Tbl(mv_schema_of(t)))
+    if t.get("default") is .Some(v) {
+        out.set("default", v)
+    }
+    out
+}
+
+/// n written on one line.
+fn mv_inline(n: MvNode) -> str {
+    match n {
+        .Raw(r) => r.clone(),
+        .Arr(elems) => {
+            let parts: Vec<str> = []
+            for e in elems {
+                parts.push(mv_inline(e))
+            }
+            "[${std.text.join(parts, ", ")}]"
+        },
+        .Tbl(t) => {
+            if t.keys.is_empty() {
+                return "{}"
+            }
+            let parts: Vec<str> = []
+            for i in 0..t.keys.len() {
+                parts.push("${t.keys[i]} = ${mv_inline(t.vals[i])}")
+            }
+            "{ ${std.text.join(parts, ", ")} }"
+        },
+    }
+}
+
+/// The width a value written on one line may reach.
+const MV_WIDTH: u64 = 110
+
+/// indent blanks.
+fn mv_pad(indent: u64) -> str {
+    let out = ""
+    for _ in 0..indent {
+        out.push(" ")
+    }
+    out
+}
+
+/// n written at indent, after used bytes of its line: on one line when it
+/// fits and was, and otherwise one entry a line.
+fn mv_render(n: MvNode, indent: u64, used: u64, force: bool) -> str {
+    let pad = mv_pad(indent)
+    let one = mv_inline(n)
+    match n {
+        .Raw(r) => r.clone(),
+        .Arr(elems) => {
+            if !one.contains("\n") && used + one.len() <= MV_WIDTH {
+                return one
+            }
+            let b = "[\n"
+            for i in 0..elems.len() {
+                b.push("$pad  ${mv_inline(elems[i])}")
+                if i + 1 < elems.len() {
+                    b.push(",")
+                }
+                b.push("\n")
+            }
+            b.push("$pad]")
+            b
+        },
+        .Tbl(t) => {
+            if !(force || t.multi) && !one.contains("\n") && used + one.len() <= MV_WIDTH {
+                return one
+            }
+            if t.keys.is_empty() {
+                return "{}"
+            }
+            let b = "{\n"
+            for i in 0..t.keys.len() {
+                let k = t.keys[i].clone()
+                b.push("$pad  $k = ${mv_render(t.vals[i], indent + 2, indent + 2 + k.len() + 3, false)}")
+                if i + 1 < t.keys.len() {
+                    b.push(",")
+                }
+                b.push("\n")
+            }
+            b.push("$pad}")
+            b
+        },
+    }
+}
+
+/// The patterns of a file's lines: a table's header, a key whose value is a
+/// table, an outputs table, and the tables a header names. A blank is one
+/// of Go's five ASCII blanks, which `\s` is in Go's regexp.
+const MV_HEADER: str = "^\\[\\[?([^\\[\\]]+)\\]\\]?[ \\t\\n\\f\\r]*(#.*)?$$"
+const MV_KEY_LINE: str = "^([ \\t\\n\\f\\r]*)((?:\"[^\"]*\"|[A-Za-z0-9_\\-]+))[ \\t\\n\\f\\r]*=[ \\t\\n\\f\\r]*\\{"
+const MV_OUT_LINE: str = "^([ \\t\\n\\f\\r]*)outputs[ \\t\\n\\f\\r]*=[ \\t\\n\\f\\r]*\\{"
+const MV_STEP_OUT: str = "^step\\.(\"[^\"]*\"|[^.\"]+)\\.outputs$$"
+const MV_STEP_OUT_N: str = "^step\\.(\"[^\"]*\"|[^.\"]+)\\.outputs\\.(\"[^\"]*\"|[^.\"]+)$$"
+const MV_IN_N: str = "^inputs\\.static\\.(\"[^\"]*\"|[^.\"]+)$$"
+const MV_ST_N: str = "^state\\.(\"[^\"]*\"|[^.\"]+)$$"
+
+/// The groups of the first match of pattern in s, or none.
+fn mv_match(pattern: str, s: str) -> Option<Vec<str>> {
+    let found = find_all(pattern, s)
+    if found.is_empty() { .None } else { .Some(found[0].groups.clone()) }
+}
+
+/// What a header names: A for a table of declarations, C for one
+/// declaration, or "".
+fn mv_header_kind(header: str) -> str {
+    let h = looprail.gostd.trim_space(header)
+    if h == "inputs.static" || h == "state" || mv_match(MV_STEP_OUT, h).is_some() {
+        return "A"
+    }
+    if mv_match(MV_IN_N, h).is_some() || mv_match(MV_ST_N, h).is_some() || mv_match(MV_STEP_OUT_N, h).is_some() {
+        return "C"
+    }
+    ""
+}
+
+/// s with the newlines and carriage returns at its end cut.
+fn mv_trim_eol(s: str) -> str {
+    let end = s.len()
+    while end > 0 && (s.byte(end - 1) == '\n' || s.byte(end - 1) == '\r') {
+        end -= 1
+    }
+    s[..end].clone()
+}
+
+/// The lines of text, each with its newline: Go's strings.SplitAfter.
+fn mv_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' {
+            let line: str = text[start..i + 1].clone()
+            out.push(line)
+            start = i + 1
+        }
+    }
+    let last: str = text[start..].clone()
+    out.push(last)
+    out
+}
+
+/// The lines from i on, joined.
+fn mv_rest(lines: Vec<str>, i: u64) -> str {
+    std.text.join(lines.slice(i, lines.len()), "")
+}
+
+/// How many newlines s holds.
+fn mv_newlines(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == '\n' {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The index of the first { of s, or 0.
+fn mv_brace(s: str) -> u64 {
+    let found = try s.find("{")
+    match found {
+        .Ok(i) => i,
+        .Err(_) => 0,
+    }
+}
+
+/// The rest of the line at end of rest, its newline too.
+fn mv_tail(rest: str, end: u64) -> str {
+    let tail: str = rest[end..].clone()
+    let found = try tail.find("\n")
+    match found {
+        .Ok(k) => tail[..k + 1].clone(),
+        .Err(_) => tail,
+    }
+}
+
+/// text with each 0.x declaration moved into schema, and how many it moved.
+fn mv_process(text: str) -> (str, u64) {
+    let lines = mv_lines(text)
+    let out = ""
+    let n: u64 = 0
+    let mode = ""
+    let i: u64 = 0
+    while i < lines.len() {
+        let l = lines[i].clone()
+        if !l.starts_with(" ") && mv_match(MV_HEADER, mv_trim_eol(l)) is .Some(m) {
+            mode = mv_header_kind(m[0])
+            out.push(l)
+            if mode == "C" {
+                let j = i + 1
+                while j < lines.len() && mv_match(MV_HEADER, mv_trim_eol(lines[j])).is_none() {
+                    j += 1
+                }
+                let body = std.text.join(lines.slice(i + 1, j), "")
+                let (nb, ok) = mv_convert_section(body)
+                if ok {
+                    n += 1
+                }
+                out.push(nb)
+                i = j
+                mode = ""
+                continue
+            }
+            i += 1
+            continue
+        }
+        if mv_match(MV_OUT_LINE, l) is .Some(m) {
+            let rest = mv_rest(lines, i)
+            let ind = m[0].clone()
+            let start = mv_brace(rest)
+            let (v, end) = mv_value(rest, start)
+            if v is .Tbl(t) {
+                let changed = false
+                let nt = MvTbl { multi: t.multi }
+                for k in 0..t.keys.len() {
+                    let key = t.keys[k].clone()
+                    match t.vals[k].clone() {
+                        .Tbl(d) => {
+                            if mv_is_old(d) {
+                                nt.set(key, .Tbl(mv_convert(d)))
+                                changed = true
+                            } else {
+                                nt.set(key, .Tbl(d))
+                            }
+                        },
+                        other => nt.set(key, other),
+                    }
+                }
+                if changed {
+                    n += 1
+                    out.push("${ind}outputs = ${mv_render(.Tbl(nt), ind.len(), ind.len() + 10, false)}")
+                    let consumed: str = rest[..end].clone()
+                    i += mv_newlines(consumed)
+                    out.push(mv_tail(rest, end))
+                    i += 1
+                    continue
+                }
+            }
+        }
+        if mode == "A" {
+            if mv_match(MV_KEY_LINE, l) is .Some(m) {
+                let rest = mv_rest(lines, i)
+                let ind = m[0].clone()
+                let key = m[1].clone()
+                let (v, end) = mv_value(rest, mv_brace(rest))
+                if v is .Tbl(d) {
+                    if mv_is_old(d) {
+                        n += 1
+                        let c = mv_convert(d)
+                        out.push("$ind$key = ${mv_render(.Tbl(c), ind.len(), ind.len() + key.len() + 3, false)}")
+                        let consumed: str = rest[..end].clone()
+                        i += mv_newlines(consumed)
+                        out.push(mv_tail(rest, end))
+                        i += 1
+                        continue
+                    }
+                }
+            }
+        }
+        out.push(l)
+        i += 1
+    }
+    (out, n)
+}
+
+/// The body of a declaration's own table moved into schema, and whether it
+/// was a 0.x declaration.
+fn mv_convert_section(body: str) -> (str, bool) {
+    let (head, trail0) = mv_split_trailer(body)
+    let cut = head.len()
+    while cut > 0 && (head.byte(cut - 1) == ' ' || head.byte(cut - 1) == '\t' || head.byte(cut - 1) == '\r' || head.byte(cut - 1) == '\n') {
+        cut -= 1
+    }
+    let trim: str = head[..cut].clone()
+    let head_tail: str = head[cut..].clone()
+    let trail = "$head_tail$trail0"
+    let t = MvTbl {}
+    let i: u64 = 0
+    while true {
+        i = mv_skip(trim, i)
+        if i >= trim.len() {
+            break
+        }
+        let (key, after_key) = mv_key(trim, i)
+        i = mv_skip(trim, after_key)
+        if i >= trim.len() || trim.byte(i) != '=' {
+            return (body.clone(), false)
+        }
+        let (v, after) = mv_value(trim, i + 1)
+        t.set(key, move v)
+        i = after
+    }
+    if !mv_is_old(t) {
+        return (body.clone(), false)
+    }
+    let c = mv_convert(t)
+    let lead_end: u64 = 0
+    while lead_end < body.len() && (body.byte(lead_end) == '\r' || body.byte(lead_end) == '\n') {
+        lead_end += 1
+    }
+    let lead: str = body[..lead_end].clone()
+    let b = lead
+    for k in 0..c.keys.len() {
+        let key = c.keys[k].clone()
+        b.push("$key = ${mv_render(c.vals[k], 0, key.len() + 3, false)}\n")
+    }
+    if trail.starts_with("\n") {
+        let rest: str = trail[1..].clone()
+        b.push(rest)
+    } else {
+        b.push(trail)
+    }
+    (b, true)
+}
+
+/// body split before its trailing blank and comment lines.
+fn mv_split_trailer(body: str) -> (str, str) {
+    let lines = mv_lines(body)
+    let j = lines.len()
+    while j > 0 {
+        let t = looprail.gostd.trim_space(lines[j - 1])
+        if t == "" || t.starts_with("#") {
+            j -= 1
+            continue
+        }
+        break
+    }
+    (std.text.join(lines.slice(0, j), ""), std.text.join(lines.slice(j, lines.len()), ""))
+}
+
+/// text, an example of an LRP, with its declarations moved into schema.
+fn with_schemas(text: str) -> str {
+    let (out, _) = mv_process(text)
+    out
+}

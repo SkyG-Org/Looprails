@@ -1,0 +1,22 @@
+namespace looprail.docgen.specdoc
+
+// EX_HUMAN_TOP is a [metadata] of the spec that brought in a human step's
+// input (LRP-0040), and EX_HUMAN a human step to add an input to.
+const EX_HUMAN_TOP: str = "\n[metadata]\nspec_version = \"1.2.1\"\nname = \"x\"\n"
+const EX_HUMAN: str = "\n[[step.h]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"Which?\"\n"
+const EX_NUMBERS: str = "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n\n[step.a.outputs]\nsizes = { description = \"The sizes.\", schema = { type = \"array\", items = { type = \"integer\" } } }\n"
+
+/// human_rule_examples break the rules of a human step's input.
+fn human_rule_examples() -> Vec<Example> {
+    [
+    Example { name: "human-input", rule: "human-input", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { options = [\"a\", \"b\"] }\n", err: "step.h.input.kind: is required", schema_rejects: true },
+    Example { name: "human-options-kind", rule: "human-options-kind", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { kind = \"text\", options = [\"a\", \"b\"] }\n", err: "step.h.input.options: a text question takes no options" },
+    Example { name: "human-options-shape", rule: "human-options-shape", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { kind = \"choice\", options = [\"stable\", { id = \"beta\" }] }\n", err: "step.h.input.options[1]: is not of the shape of the first; a list of options is all strings or all objects" },
+    Example { name: "human-options-ref", rule: "human-options-ref", toml: "${EX_HUMAN_TOP}${EX_NUMBERS}${EX_HUMAN}needs = [\"a\"]\ninput = { kind = \"multi_choice\", options = \"{{ steps.a.outputs.sizes }}\" }\n", err: "step.h.input.options: {{ steps.a.outputs.sizes }} holds items of type number; options are strings or objects" },
+    Example { name: "human-option", rule: "human-option", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { kind = \"choice\", options = [\"beta\", \"beta\"] }\n", err: r#"step.h.input.options[1]: has the id "beta", which is listed twice"# },
+    Example { name: "human-form", rule: "human-form", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { kind = \"form\", schema = { type = \"object\", properties = { answer = { type = \"string\" } } } }\n", err: "step.h.input.schema.properties.answer: answer is an output every human step sets" },
+    Example { name: "human-default", rule: "human-default", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { kind = \"choice\", options = [\"stable\", \"beta\"], default = \"beta\" }\n", err: "step.h.input.default: a choice question takes no default; set selected on its options" },
+    Example { name: "human-attachments", rule: "human-attachments", toml: "${EX_HUMAN_TOP}${EX_HUMAN}input = { kind = \"confirm\", attachments = [{ path = \" \" }] }\n", err: "step.h.input.attachments[0].path: is required, and must not be blank", schema_rejects: true },
+    ]
+}
+

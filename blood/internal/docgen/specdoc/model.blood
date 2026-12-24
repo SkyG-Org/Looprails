@@ -1,8 +1,8 @@
 /// Package specdoc generates the looprail file spec, the pages looprail spec
 /// serves, and its JSON Schema from the field table of looprail.spec, the
-/// descriptions in fields.blood and the examples in examples.blood. Every
-/// field must be described and every example must load as it says, or the
-/// generation fails. The pages' templates are in pages/, which
+/// descriptions in fields.blood and the examples of the *_examples.blood
+/// files. Every field must be described and every example must load as it
+/// says, which check.blood holds, or the generation fails. The pages' templates are in pages/, which
 /// embed_gen.blood packs, and the site's Spec page shows the pages.
 ///
 /// It puts each LRP and migration guide of looprail.lrp into the pages.

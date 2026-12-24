@@ -16,7 +16,9 @@ priv fn specdoc_name_byte(b: u8) -> bool {
 /// "": those Go's specdoc imports, anchor, agent/harness, install, spec,
 /// spec/rules, spec/schema and lrp, and gostd, which every package may use,
 /// and packfs, which reads the embedded pages. run/kinds is Go's too, and
-/// kinds_surface.blood stands for it until it is ported.
+/// kinds_surface.blood stands for it until it is ported. scriptworker's
+/// Check is the effect loading an example needs, and spec/tmpl's register
+/// adds the rules Go's spec/tmpl registers when the binary starts.
 fn specdoc_other(line: str) -> str {
     let at: u64 = 0
     let marker = "looprail."
@@ -36,13 +38,13 @@ fn specdoc_other(line: str) -> str {
             continue
         }
         let ok = false
-        for p in ["docgen.specdoc", "anchor", "agent.harness", "install", "spec", "lrp", "gostd", "packfs"] {
+        for p in ["docgen.specdoc", "anchor", "agent.harness", "install", "spec", "lrp", "gostd", "packfs", "scriptworker"] {
             if rest.starts_with("$marker$p.") || rest.starts_with("$marker$p ") {
                 ok = true
             }
         }
         for p in ["tmpl", "tomldoc", "migrate", "catalog"] {
-            if rest.starts_with("${marker}spec.$p.") {
+            if rest.starts_with("${marker}spec.$p.") && !rest.starts_with("${marker}spec.tmpl.register(") {
                 ok = false
             }
         }
@@ -59,6 +61,8 @@ test "it uses only the looprail packages Go's specdoc imports" {
     assert specdoc_other("looprail.spec.rules.GROUPS") == ""
     assert specdoc_other("looprail.agent.harness.recipes()") == ""
     assert specdoc_other("looprail.spec.tmpl.parse(s)") != ""
+    assert specdoc_other("looprail.spec.tmpl.register(mut r)") == ""
+    assert specdoc_other("needs { looprail.scriptworker.Check }") == ""
     assert specdoc_other("looprail.agent.acp.x") != ""
     assert specdoc_other("looprail.text.trim_space(s)") != ""
     assert specdoc_other("a looprail. It says") == ""

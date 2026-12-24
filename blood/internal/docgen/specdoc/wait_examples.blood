@@ -1,0 +1,230 @@
+namespace looprail.docgen.specdoc
+
+// EX_WAIT_TOP is a [metadata] of the spec that brought in wait steps
+// (LRP-0041 and LRP-0042), EX_WAIT_COMMAND_TOP one of the spec that brought
+// in until.command (LRP-0043), and EX_WAIT a wait step to add an until to.
+const EX_WAIT_TOP: str = "\n[metadata]\nspec_version = \"1.2.2\"\nname = \"x\"\n"
+const EX_WAIT_COMMAND_TOP: str = "\n[metadata]\nspec_version = \"1.2.3\"\nname = \"x\"\n"
+const EX_WAIT: str = "\n[[step.w]]\nkind = \"wait\"\ndescription = \"The result file.\"\n"
+const EX_UNTIL: str = "until = { file = \"result.json\" }\n"
+
+/// wait_examples show wait steps on until.file and until.command, and
+/// break their rules.
+fn wait_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "wait-device-queue",
+        section: "wait",
+        title: "A build waits for a scheduler outside the run to test it on a shared device. A failed test sends the run back to `build`, and the wait then removes the old result, so it waits for the next one.",
+        toml: r#"
+[metadata]
+spec_version = "1.2.2"
+name = "device"
+
+[[step.build]]
+kind = "shell"
+description = "Builds the app and queues it for the device."
+run = ["make app", "./queue-for-device.sh"]
+
+[[step.device]]
+kind = "wait"
+description = "The device test of the build"
+needs = ["build"]
+timeout = "12h"
+until = {
+  file = { path = ".looprail/device_result.json", delete_file = ["on_retry"] }
+}
+
+[[step.check]]
+kind = "shell-gate"
+description = "Passes when the device test passed."
+needs = ["device"]
+run = ["jq -e .passed .looprail/device_result.json"]
+accept_exit = [0]
+on_fail = "build"
+max_loops = 3
+"#,
+    },
+    Example {
+        name: "wait-window",
+        section: "wait",
+        title: "A deploy waits for a window, written as the path alone, with two more tries of 4 hours each, 10 minutes apart.",
+        toml: r#"
+[metadata]
+spec_version = "1.2.2"
+name = "deploy"
+
+[[step.window]]
+kind = "wait"
+description = "The deploy window to open"
+timeout = "4h"
+retries = 2
+retry_delay = "10m"
+until = { file = "/var/run/deploy-window.open" }
+
+[[step.deploy]]
+kind = "shell"
+description = "Deploys the release."
+needs = ["window"]
+run = ["./deploy.sh"]
+"#,
+    },
+    Example {
+        name: "wait-ci",
+        section: "wait",
+        title: "A wait runs a script of the project's that blocks until CI on the pull request has ended. Red CI fails the step at once and sends the run back to `code`, and so does a wait of 90 minutes. The run shows \"waiting for: CI on the pull request\", and the step holds no shell slot.",
+        toml: r#"
+[metadata]
+spec_version = "1.2.3"
+name = "ci"
+
+[[step.code]]
+kind = "shell"
+description = "Makes the change."
+run = ["sh code.sh"]
+
+[[step.push]]
+kind = "shell"
+description = "Pushes the branch and opens a pull request."
+needs = ["code"]
+run = ["sh push.sh"]
+
+[step.push.outputs]
+pr = { description = "The pull request's number.", schema = { type = "integer" } }
+
+[[step.ci]]
+kind = "wait"
+description = "CI on the pull request"
+needs = ["push"]
+timeout = "90m"
+on_fail = "code"
+max_loops = 3
+until = {
+  command = ["sh ci-wait.sh {{ steps.push.outputs.pr }}"],
+}
+"#,
+    },
+    Example { name: "wait-until-empty", rule: "wait-until", toml: "${EX_WAIT_TOP}${EX_WAIT}until = {}\n", err: "step.w.until: holds no condition; set one of file, command, signal or api", schema_rejects: true },
+    Example { name: "wait-until-unknown", rule: "wait-until", toml: "${EX_WAIT_TOP}${EX_WAIT}until = { socket = \"/tmp/s\" }\n", err: r#"step.w.until.socket: "socket" is not a condition; until holds one of file, command, signal or api"#, schema_rejects: true },
+    Example { name: "wait-timeout", rule: "wait-timeout", toml: "${EX_WAIT_TOP}${EX_WAIT}${EX_UNTIL}timeout = \"0s\"\n", err: r#"step.w.timeout: "0s" is not a duration above zero"# },
+    Example { name: "wait-retry-delay-alone", rule: "wait-timeout", toml: "${EX_WAIT_TOP}${EX_WAIT}${EX_UNTIL}retry_delay = \"1m\"\n", err: "step.w.retry_delay: there is no retry to pause before" },
+    Example { name: "wait-outputs", rule: "wait-outputs", toml: "${EX_WAIT_TOP}${EX_WAIT}${EX_UNTIL}\n[step.w.outputs]\nresult = { description = \"The result.\", schema = { type = \"string\" } }\n", err: "step.w.outputs: a wait on until.file sets no outputs, so it declares none" },
+    Example { name: "wait-until-file", rule: "wait-until-file", toml: "${EX_WAIT_TOP}${EX_WAIT}until = { file = \"\" }\n", err: "step.w.until.file: is blank", schema_rejects: true },
+    Example { name: "wait-file-path", rule: "wait-until-file", toml: "${EX_WAIT_TOP}${EX_WAIT}until = { file = { delete_file = [\"on_success\"] } }\n", err: "step.w.until.file.path: is required, and must not be blank", schema_rejects: true },
+    Example { name: "wait-delete-file", rule: "wait-delete-file", toml: "${EX_WAIT_TOP}${EX_WAIT}until = { file = { path = \"done\", delete_file = [\"on_fail\"] } }\n", err: r#"step.w.until.file.delete_file[0]: "on_fail" is not on_wait_start, on_retry or on_success"#, schema_rejects: true },
+    Example { name: "wait-until-command-empty", rule: "wait-until-command", toml: "${EX_WAIT_COMMAND_TOP}${EX_WAIT}until = { command = [] }\n", err: "step.w.until.command: is empty", schema_rejects: true },
+    Example { name: "wait-until-command-string", rule: "wait-until-command", toml: "${EX_WAIT_COMMAND_TOP}${EX_WAIT}until = { command = \"sh ci-wait.sh\" }\n", err: "step.w.until.command: is a string, not a list", schema_rejects: true },
+    Example { name: "wait-until-command-blank", rule: "wait-until-command", toml: "${EX_WAIT_COMMAND_TOP}${EX_WAIT}until = { command = [\"sh ci-wait.sh\", \" \"] }\n", err: "step.w.until.command[1]: is blank", schema_rejects: true },
+    ]
+}
+
+// EX_SIGNAL_TOP is a [metadata] of the spec that brought in until.signal
+// (LRP-0044).
+const EX_SIGNAL_TOP: str = "\n[metadata]\nspec_version = \"1.2.4\"\nname = \"x\"\n"
+
+/// signal_examples show until.signal, and break its rules.
+fn signal_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "wait-signal-queue",
+        section: "wait",
+        title: "A build waits for a scheduler outside the run, which releases it once its batch is tested on a shared device, or fails it with the reason.",
+        toml: r#"
+[metadata]
+spec_version = "1.2.4"
+name = "devqueue"
+
+[[step.devqueue]]
+kind = "wait"
+description = "Waiting for the next batch device test"
+timeout = "24h"
+until = {
+  signal = true,
+}
+"#,
+    },
+    Example { name: "wait-until-signal", rule: "wait-until-signal", toml: "${EX_SIGNAL_TOP}${EX_WAIT}until = { signal = false }\n", err: "step.w.until.signal: is false", schema_rejects: true },
+    Example { name: "wait-signal-outputs", rule: "wait-outputs", toml: "${EX_SIGNAL_TOP}${EX_WAIT}until = { signal = true }\n\n[step.w.outputs]\nresult = { description = \"The result.\", schema = { type = \"string\" } }\n", err: "step.w.outputs: a wait on until.signal sets no outputs, so it declares none" },
+    ]
+}
+
+// EX_API_TOP is a [metadata] of the spec that brought in until.api
+// (LRP-0045), and EX_API_WAIT a wait step to add one to.
+const EX_API_TOP: str = "\n[metadata]\nspec_version = \"1.2.5\"\nname = \"x\"\n"
+const EX_API_WAIT: str = "\n[[step.w]]\nkind = \"wait\"\ndescription = \"The CI build.\"\n"
+
+/// An until.api with the fields it needs and those given.
+fn ex_api(fields: str) -> str {
+    "${EX_API_TOP}${EX_API_WAIT}until = { api = { url = \"https://ci.example.com/builds/1\", wait_status = [404], fail_status = [401]$fields } }\n"
+}
+
+/// wait_api_examples show until.api, and break its rules.
+fn wait_api_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "wait-api-ci",
+        section: "wait-api",
+        title: "A build on a CI server, asked every 30 seconds with a token from looprail's environment. A `state` of `passed` passes the step and picks `log_url` from the answer, and `failed` or `cancelled` fails it at once and sends the run back to `code`. A 404 before the build exists and a 502 from the server are \"not yet\", and a 401, a 403 or a 500 fails the step.",
+        toml: r#"
+[metadata]
+spec_version = "1.2.5"
+name = "ci"
+
+[[step.code]]
+kind = "shell"
+description = "Pushes the change and starts a build."
+run = ["./push.sh"]
+
+[step.code.outputs]
+build = { description = "The build's id.", schema = { type = "string" } }
+
+[[step.ci]]
+kind = "wait"
+description = "The CI build of the change"
+needs = ["code"]
+timeout = "90m"
+on_fail = "code"
+max_loops = 3
+until = {
+  api = {
+    url = "https://ci.example.com/api/builds/{{ steps.code.outputs.build }}",
+    headers = { Authorization = "Bearer {{ env.CI_TOKEN }}" },
+    poll = "30s",
+    wait_status = [404, 429, 502, 503],
+    fail_status = [401, 403],
+    done = { status = [200], json = "state", in = ["passed"] },
+    fail = { json = "state", in = ["failed", "cancelled"] },
+  },
+}
+
+[step.ci.outputs]
+log_url = { description = "Where the build's log is.", schema = { type = "string" } }
+"#,
+    },
+    Example {
+        name: "wait-api-health",
+        section: "wait-api",
+        title: "With no `done`, a health check that answers 200 once a deploy is up: any 2xx status ends the wait.",
+        toml: cat([EX_API_TOP, EX_API_WAIT, r#"timeout = "10m"
+until = {
+  api = {
+    url = "https://app.example.com/healthz",
+    poll = "10s",
+    wait_status = [502, 503],
+    fail_status = [],
+  },
+}
+"#]),
+    },
+    Example { name: "wait-until-api", rule: "wait-until-api", toml: "${EX_API_TOP}${EX_API_WAIT}until = { api = \"https://example.com\" }\n", err: "step.w.until.api: is a string, not a table", schema_rejects: true },
+    Example { name: "wait-api-fail-status", rule: "wait-until-api", toml: "${EX_API_TOP}${EX_API_WAIT}until = { api = { url = \"https://example.com\", wait_status = [503] } }\n", err: "step.w.until.api.fail_status: is required", schema_rejects: true },
+    Example { name: "wait-api-request", rule: "wait-api-request", toml: ex_api(", method = \"FETCH\""), err: r#"step.w.until.api.method: "FETCH" is not a method"#, schema_rejects: true },
+    Example { name: "wait-api-poll", rule: "wait-api-poll", toml: ex_api(", poll = \"500ms\""), err: r#"step.w.until.api.poll: "500ms" is under 1s"# },
+    Example { name: "wait-api-status", rule: "wait-api-status", toml: "${EX_API_TOP}${EX_API_WAIT}until = { api = { url = \"https://example.com\", wait_status = [503], fail_status = [503] } }\n", err: "step.w.until.api.fail_status: names 503, which wait_status names too" },
+    Example { name: "wait-api-unanswered", rule: "wait-api-unanswered", toml: ex_api(", max_unanswered = 0"), err: "step.w.until.api.max_unanswered: is 0; it is at least 1", schema_rejects: true },
+    Example { name: "wait-api-test", rule: "wait-api-test", toml: ex_api(", done = {}"), err: "step.w.until.api.done: sets neither status nor json" },
+    Example { name: "wait-api-test-status", rule: "wait-api-test-status", toml: ex_api(", done = { status = [99] }"), err: "step.w.until.api.done.status[0]: is 99; a status code is a whole number from 100 to 599", schema_rejects: true },
+    Example { name: "wait-api-test-json", rule: "wait-api-test-json", toml: ex_api(", done = { json = \"state\" }"), err: "step.w.until.api.done.in: is required with json" },
+    ]
+}
+

@@ -262,11 +262,11 @@ priv fn example_document(e: Example) -> Option<looprail.spec.schema.Value> {
 
 // Each example that loads matches the schema, and an example that fails
 // to load matches it unless it sets schema_rejects: Go's
-// TestExamplesMatchTheSchema, on the examples of this batch.
+// TestExamplesMatchTheSchema.
 test "the examples match the schema" {
     let c = load_checker()?
     let wrong: Vec<str> = []
-    for e in section_examples() {
+    for e in examples() {
         if e.missing != "" {
             continue
         }

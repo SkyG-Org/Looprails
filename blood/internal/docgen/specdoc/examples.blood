@@ -1,9 +1,8 @@
 namespace looprail.docgen.specdoc
 
 /// An example the spec's pages show: a looprail that must load, or that
-/// must break exactly one rule. Go declares the type in check.go, which
-/// batch SD3 ports beside its loader; this file holds it since every
-/// example is one.
+/// must break exactly one rule. Go declares the type in check.go; this
+/// file holds it since every example is one, and check.blood loads it.
 pub struct Example {
     pub name: str = ""
     pub section: str = ""

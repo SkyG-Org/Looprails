@@ -1,0 +1,296 @@
+namespace looprail.docgen.specdoc
+
+// EX_SCRIPT_TOP is a [metadata] of the spec that brought in script steps
+// (LRP-0047), EX_SCRIPT_STEP a script step that runs on the runtime helper,
+// and EX_HELPER that runtime. EX_STARLARK_STEP is a script step on the builtin
+// runtime starlark, and EX_STARLARK_TEXT a script it runs. EX_JQ_STEP is a
+// script step on the builtin runtime jq.
+const EX_SCRIPT_TOP: str = "\n[metadata]\nspec_version = \"1.2.7\"\nname = \"x\"\n"
+const EX_SCRIPT_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"helper\"\n"
+const EX_HELPER: str = "\n[runtimes.helper]\ncommand = [\"python3\", \"-I\"]\n"
+const EX_SCRIPT_TEXT: str = "script = \"print(1)\"\n"
+const EX_STARLARK_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"starlark\"\n"
+const EX_STARLARK_TEXT: str = "script = \"def main(input):\\n    return 1\\n\"\n"
+const EX_JQ_STEP: str = "\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"jq\"\n"
+
+/// script_examples show script and script-gate steps and [runtimes], and
+/// break their rules.
+fn script_examples() -> Vec<Example> {
+    [
+    Example {
+        name: "script-inline",
+        section: "script",
+        title: "An external runtime, with an inline script and declared outputs. The script reads its input from standard input and prints its result.",
+        toml: r#"
+[metadata]
+name = "Triage"
+description = "Counts the open issues."
+spec_version = "1.2.7"
+
+[state.issues]
+description = "The open issues."
+schema = { type = "array", items = { type = "string" } }
+
+[state.total]
+description = "How many issues are open."
+schema = { type = "integer" }
+
+[runtimes.helper]
+command = ["python3", "-I"]
+
+[[step.count]]
+kind = "script"
+description = "Counts the open issues."
+runtime = "helper"
+input = { issues = "{{ state.issues }}" }
+script = '''
+import json, sys
+data = json.load(sys.stdin)
+print(json.dumps({"total": len(data["issues"])}))
+'''
+state_update = { set = { total = "{{ outputs.total }}" } }
+
+[step.count.outputs]
+total = {
+  description = "How many issues are open.",
+  schema = { type = "integer", minimum = 0 }
+}
+"#,
+    },
+    Example {
+        name: "script-file",
+        section: "script",
+        title: "A script read from a file when the looprail loads, once per item, two at a time.",
+        toml: r#"
+[metadata]
+name = "Checks"
+description = "Checks each file."
+spec_version = "1.2.7"
+
+[state.files]
+description = "The files to check."
+schema = { type = "array", items = { type = "string" } }
+
+[limits.script]
+max_parallel = 2
+
+[runtimes.node]
+command = ["node"]
+
+[[step.check]]
+kind = "script"
+description = "Checks one file."
+for_each = "{{ state.files }}"
+runtime = "node"
+file = "scripts/check.js"
+input = { file = "{{ each }}" }
+timeout = "30s"
+retries = 1
+"#,
+        files: [("scripts/check.js", "const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));\nconsole.log(JSON.stringify({ checked: input.file }));\n")],
+    },
+    Example {
+        name: "runtimes-shell",
+        section: "runtimes",
+        title: "A runtime that runs its script through `sh`, with arguments before the script's path.",
+        toml: cat([EX_SCRIPT_TOP, r#"
+[runtimes.sh]
+command = ["sh", "-eu"]
+
+[[step.hello]]
+kind = "script"
+description = "Says hello as JSON."
+runtime = "sh"
+script = "printf '{\"greeting\": \"hello\"}'"
+"#]),
+    },
+    Example {
+        name: "starlark-inline",
+        section: "starlark",
+        title: "A script on the builtin runtime `starlark`. `main` receives the rendered input and returns the result, whose `total` sets the state.",
+        toml: r#"
+[metadata]
+name = "Triage"
+description = "Counts the open issues."
+spec_version = "1.2.7"
+
+[state.issues]
+description = "The open issues."
+schema = { type = "array", items = { type = "string" } }
+
+[state.total]
+description = "How many issues are open."
+schema = { type = "integer" }
+
+[[step.count]]
+kind = "script"
+description = "Counts the open issues."
+runtime = "starlark"
+input = { issues = "{{ state.issues }}" }
+script = '''
+def main(input):
+    return {"total": len(input["issues"])}
+'''
+state_update = { set = { total = "{{ outputs.total }}" } }
+
+[step.count.outputs]
+total = {
+  description = "How many issues are open.",
+  schema = { type = "integer", minimum = 0 }
+}
+"#,
+    },
+    Example {
+        name: "jq-inline",
+        section: "jq",
+        title: "A filter on the builtin runtime `jq`. It takes the rendered input and emits one object, whose `titles` sets the state.",
+        toml: r#"
+[metadata]
+name = "Triage"
+description = "Lists the open issues."
+spec_version = "1.2.7"
+
+[state.issues]
+description = "The issues, each with its title and state."
+schema = { type = "array", items = { type = "object" } }
+
+[state.titles]
+description = "The titles of the open issues."
+schema = { type = "array", items = { type = "string" } }
+
+[[step.list_titles]]
+kind = "script"
+description = "Lists the titles of the open issues."
+runtime = "jq"
+input = { issues = "{{ state.issues }}" }
+script = '{ titles: [.issues[] | select(.state == "open") | .title] }'
+state_update = { set = { titles = "{{ outputs.titles }}" } }
+
+[step.list_titles.outputs]
+titles = {
+  description = "The titles of the open issues.",
+  schema = { type = "array", items = { type = "string" } }
+}
+"#,
+    },
+    Example {
+        name: "script-gate-jq",
+        section: "script-gate",
+        title: "A gate on the builtin runtime `jq` that sends the run back to `trim` while any file is over budget. Its filter emits `true` or `false`.",
+        toml: r#"
+[metadata]
+name = "Budget"
+description = "Trims the files until each is under budget."
+spec_version = "1.2.8"
+
+[[step.trim]]
+kind = "shell"
+description = "Trims the files."
+run = ["./trim.sh"]
+
+[[step.measure]]
+kind = "shell"
+description = "Measures each file."
+needs = ["trim"]
+run = ["./measure.sh"]
+
+[step.measure.outputs]
+sizes = {
+  description = "The size of each file, in bytes.",
+  schema = { type = "array", items = { type = "integer" } }
+}
+
+[[step.budget]]
+kind = "script-gate"
+description = "Passes when no file is over budget."
+needs = ["measure"]
+runtime = "jq"
+input = { sizes = "{{ steps.measure.outputs.sizes }}" }
+script = '.sizes | all(. <= 1000)'
+on_fail = "trim"
+retries = 2
+"#,
+    },
+    Example {
+        name: "script-gate-starlark",
+        section: "script-gate",
+        title: "A gate on the builtin runtime `starlark`, whose `main` returns `True` or `False`, and a step that runs only once it accepted.",
+        toml: r#"
+[metadata]
+name = "Release"
+description = "Releases once no issue blocks it."
+spec_version = "1.2.8"
+
+[state.issues]
+description = "The open issues, each with its labels."
+schema = { type = "array", items = { type = "object" } }
+
+[[step.unblocked]]
+kind = "script-gate"
+description = "Passes when no open issue is labelled blocker."
+runtime = "starlark"
+input = { issues = "{{ state.issues }}" }
+script = '''
+def main(input):
+    for issue in input["issues"]:
+        if "blocker" in issue.get("labels", []):
+            return False
+    return True
+'''
+
+[[step.release]]
+kind = "shell"
+description = "Tags the release."
+needs = ["unblocked"]
+when = "{{ steps.unblocked.accepted }}"
+run = ["git tag v1"]
+"#,
+    },
+    Example {
+        name: "script-gate-external",
+        section: "script-gate",
+        title: "A gate on an external runtime, read from a file. The command prints `true` or `false` and exits 0.",
+        toml: r#"
+[metadata]
+name = "Coverage"
+description = "Checks the coverage report."
+spec_version = "1.2.8"
+
+[state.coverage]
+description = "The coverage of each package, from 0 to 100."
+schema = { type = "object" }
+
+[runtimes.python]
+command = ["python3", "-I"]
+
+[[step.covered]]
+kind = "script-gate"
+description = "Passes when every package is at least 80% covered."
+runtime = "python"
+file = "scripts/covered.py"
+input = { coverage = "{{ state.coverage }}" }
+timeout = "30s"
+"#,
+        files: [("scripts/covered.py", "import json, sys\ndata = json.load(sys.stdin)\nprint(json.dumps(all(v >= 80 for v in data[\"coverage\"].values())))\n")],
+    },
+    Example { name: "script-source-none", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_HELPER}", err: "step.count: needs script, the script's text, or file" },
+    Example { name: "script-source-both", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}file = \"count.py\"\n${EX_HELPER}", files: [("count.py", "print(1)\n")], err: "step.count.file: a script step sets script or file, not both" },
+    Example { name: "script-source-blank", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}script = \"  \"\n${EX_HELPER}", err: "step.count.script: is blank" },
+    Example { name: "script-source-file", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}file = \"scripts/missing.py\"\n${EX_HELPER}", err: "step.count.file: open scripts/missing.py: ${SYSTEM_ERROR}" },
+    Example { name: "script-source-starlark-syntax", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_STARLARK_STEP}script = \"def main(input)\\n    return 1\\n\"\n", err: "step.count.script: the starlark runtime rejects the script: line 2, column 1: got newline, want ':'" },
+    Example { name: "script-source-starlark-main", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_STARLARK_STEP}file = \"count.star\"\n", files: [("count.star", "def count(input):\n    return 1\n")], err: "step.count.file: the starlark runtime rejects the script: script must define def main(input) at top level" },
+    Example { name: "script-source-jq-syntax", rule: "script-source", toml: "${EX_SCRIPT_TOP}${EX_JQ_STEP}script = '.issues | length)'\n", err: r#"step.count.script: the jq runtime rejects the script: line 1, column 17: unexpected token ")""# },
+    Example { name: "script-runtime", rule: "script-runtime", toml: "${EX_SCRIPT_TOP}\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"anything\"\n${EX_SCRIPT_TEXT}", err: r#"step.count.runtime: "anything" is neither a [runtimes.<name>] of this file nor a builtin runtime; looprail provides jq or starlark"# },
+    Example { name: "script-input-env", rule: "script-input", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}input = { token = \"{{ env.TOKEN }}\" }\n${EX_HELPER}", err: "step.count.input.token: {{ env.TOKEN }}: a script step's input may not reference env" },
+    Example { name: "script-input-unknown", rule: "script-input", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}input = { issues = \"{{ inputs.issues }}\" }\n${EX_HELPER}", err: r#"step.count.input.issues: {{ inputs.issues }}: no input is named "issues""# },
+    Example { name: "script-input-unneeded", rule: "script-input", toml: "${EX_SCRIPT_TOP}${EX_SHELL}\n[step.a.outputs]\nn = { description = \"A number.\", schema = { type = \"integer\" } }\n${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}input = \"{{ steps.a.outputs.n }}\"\n${EX_HELPER}", err: r#"step.count.input: {{ steps.a.outputs.n }}: step "a" is not reachable through needs"# },
+    Example { name: "runtimes-name", rule: "runtimes-name", toml: "${EX_SCRIPT_TOP}\n[[step.count]]\nkind = \"script\"\ndescription = \"Counts.\"\nruntime = \"a{\"\n${EX_SCRIPT_TEXT}\n[runtimes.\"a{\"]\ncommand = [\"python3\"]\n", err: "runtimes.\"a{\": a runtime's name must not be empty or hold", schema_rejects: true },
+    Example { name: "runtimes-name-builtin", rule: "runtimes-name", toml: "${EX_SCRIPT_TOP}${EX_STARLARK_STEP}${EX_STARLARK_TEXT}\n[runtimes.starlark]\ncommand = [\"python3\"]\n", err: r#"runtimes.starlark: "starlark" is the name of a builtin runtime"# },
+    Example { name: "runtimes-table-command", rule: "runtimes-table", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}\n[runtimes.helper]\n", err: "runtimes.helper.command: is required", schema_rejects: true },
+    Example { name: "runtimes-table-key", rule: "runtimes-table", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}${EX_HELPER}env = { A = \"1\" }\n", err: r#"runtimes.helper.env: "env" is not a field of a runtime; use command"#, schema_rejects: true },
+    Example { name: "runtimes-table-blank", rule: "runtimes-table", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}\n[runtimes.helper]\ncommand = [\" \", \"-I\"]\n", err: "runtimes.helper.command: its first entry, the command, is blank" },
+    Example { name: "runtimes-table-type", rule: "runtimes-table", toml: "${EX_SCRIPT_TOP}${EX_SCRIPT_STEP}${EX_SCRIPT_TEXT}\n[runtimes.helper]\ncommand = \"python3\"\n", err: "runtimes.helper.command: must be a list of strings", schema_rejects: true },
+    Example { name: "runtimes-unused", rule: "runtimes-unused", toml: "${EX_SCRIPT_TOP}${EX_SHELL}${EX_HELPER}", err: r#"runtimes.helper: no script or script-gate step names the runtime "helper""# },
+    ]
+}
+

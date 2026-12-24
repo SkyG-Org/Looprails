@@ -130,8 +130,8 @@ why = "the run's state, a step's outputs and a state op's value are spec/schema'
 
 [[allow]]
 path = "internal/docgen/specdoc"
-uses = ["internal/packfs"]
-why = "its embedded files are a pack that packfs reads, where Go embeds an embed.FS"
+uses = ["internal/packfs", "internal/scriptworker", "internal/spec/tmpl"]
+why = "its embedded files are a pack that packfs reads, where Go embeds an embed.FS; loading an example through spec.parse needs the worker's Check effect; and rules.All holds the rules spec/tmpl registers when Go's binary starts, which Blood, with no start, registers itself"
 
 [[allow]]
 path = "sitegen/guide"
