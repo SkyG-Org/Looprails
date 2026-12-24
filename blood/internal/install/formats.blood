@@ -181,14 +181,11 @@ fn merge_mcp_servers(old: [u8], e: Entry, defaults: Vec<(str, str)>) -> Vec<u8> 
     top.indented()
 }
 
-/// Whether c is white space as Go's regexp \s has it: [\t\n\f\r ].
-fn is_re_space(c: u8) -> bool {
-    c == ' ' || c == '\t' || c == '\n' || c == 0x0C || c == '\r'
-}
-
+/// The first index from at of b that is no white space as Go's regexp \s
+/// has it, [\t\n\f\r ], which std.text.is_ascii_space is.
 fn skip_re_space(b: [u8], at: u64) -> u64 {
     let i = at
-    while i < b.len && is_re_space(b[i]) {
+    while i < b.len && std.text.is_ascii_space(b[i]) {
         i += 1
     }
     i

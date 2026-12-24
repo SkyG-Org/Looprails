@@ -47,7 +47,8 @@ fn uses_outside(dir: str, allowed: [str]) -> (str, u64) needs { std.sys.Fs } {
 }
 
 // Go's mcpauth imports fsx, httpx, protocol/events, redact, spec and
-// spec/tmpl; httpclient stands for net/http, and text for strings.Fields.
+// spec/tmpl; httpclient stands for net/http, and looprail.gostd, which stands
+// with std, for strings.Fields.
 // mcpauthtest imports mcpauth and protocol/events; httpd and httpclient
 // stand for net/http/httptest and net/http.
 test "it uses only the looprail packages Go's mcpauth and mcpauthtest import" {
@@ -55,7 +56,7 @@ test "it uses only the looprail packages Go's mcpauth and mcpauthtest import" {
         let dir = mcpauth_dir()
         let base = "looprail"
         let own = ["$base.mcpauth", "$base.fsx", "$base.httpx", "$base.httpclient", "$base.protocol.events", "$base.redact",
-            "$base.spec", "$base.text"]
+            "$base.spec", "$base.gostd"]
         let (bad, seen) = uses_outside(dir, own)
         assert bad == ""
         assert seen >= 8

@@ -28,13 +28,9 @@ struct Bad {
     text: str
 }
 
-fn is_json_space(c: u8) -> bool {
-    c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
 fn skip_space(b: [u8], at: u64) -> u64 {
     let i = at
-    while i < b.len && is_json_space(b[i]) {
+    while i < b.len && std.json.is_ws(b[i]) {
         i += 1
     }
     i
@@ -61,10 +57,6 @@ fn bad_at(b: [u8], at: u64, what: str) -> Bad {
     Bad { text: "invalid character ${byte_text(b[at])} $what at offset $at" }
 }
 
-fn is_hex(c: u8) -> bool {
-    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
 fn is_digit(c: u8) -> bool {
     c >= '0' && c <= '9'
 }
@@ -89,7 +81,7 @@ fn scan_string(b: [u8], at: u64) -> u64 fails { Bad } {
                     if i + 2 + k >= b.len {
                         fail bad_at(b, b.len, "")
                     }
-                    if !is_hex(b[i + 2 + k]) {
+                    if !std.text.is_ascii_hexdigit(b[i + 2 + k]) {
                         fail bad_at(b, i + 2 + k, "in a \\u escape")
                     }
                     k += 1
@@ -475,7 +467,7 @@ fn compact(raw: [u8]) -> Vec<u8> {
                 continue
             }
             out.push_byte(c)
-        } else if !is_json_space(c) {
+        } else if !std.json.is_ws(c) {
             if c == '"' {
                 in_string = true
             }
@@ -511,7 +503,7 @@ fn indent(src: [u8]) -> Vec<u8> {
     let i: u64 = 0
     while i < src.len {
         let c = src[i]
-        if is_json_space(c) {
+        if std.json.is_ws(c) {
             i += 1
             continue
         }

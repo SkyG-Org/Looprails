@@ -578,7 +578,7 @@ fn Session.flow(mut s: Session, mut form: Form, k: u64, i: u64, kept: Option<Gra
         .Err(f) => fail Fault.Other { text: "failed to get authorization server metadata: ${f.text()}" },
     }
     let client = resolve_client(asm, choice)?
-    let requested = looprail.text.fields(bearer_param(challenges, "scope"))
+    let requested = looprail.gostd.fields(bearer_param(challenges, "scope"))
     if requested.is_empty() && !prm.scopes_supported.is_empty() { requested = prm.scopes_supported.clone() }
     // looprail's ScopeFilter.
     let asked = e.scopes.clone()
@@ -636,7 +636,7 @@ fn Session.grant_of(s: Session, i: u64, token_url: str, client: Resolved, asked:
     let e = s.entries[i]
     let scopes: Vec<str> = []
     for x in asked { scopes.push(x.clone()) }
-    if !tok.scope.is_empty() { scopes = looprail.text.fields(tok.scope) }
+    if !tok.scope.is_empty() { scopes = looprail.gostd.fields(tok.scope) }
     let g = Grant {
         url: e.server.url.clone(), issuer: e.issuer.clone(), token_url: token_url.clone(),
         auth_style: if client.style == AUTH_STYLE_AUTO { .None } else { .Some(client.style) }, scopes,

@@ -1,0 +1,178 @@
+namespace looprail.structure
+
+/// The vocabulary gate's problems in the workspace.
+priv fn vocab_gate() -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { GateError } {
+    let ws = this_workspace()
+    let rows = vocab_rows(VOCAB_PATH, read_file(std.path.join(ws.root, VOCAB_FILE))?)?
+    if rows.is_empty() {
+        fail GateError { message: "$VOCAB_PATH has no row" }
+    }
+    let t = trees()?
+    let excused = excuses(BASELINE_PATH, read_file(std.path.join(ws.root, BASELINE_PATH))?)?
+    vocab_problems(consts(ws)?, t.blood, t.go, rows, excused)
+}
+
+/// No package held to a vocabulary's owner declares one of its values
+/// again.
+@timeout(secs: 900)
+test "vocabulary has one owner" {
+    provide { std.sys.Host } {
+        assert clean(caught(try vocab_gate()))
+    }
+}
+
+/// The fixture workspace of Go's testdata/vocabulary, in Blood: owner owns
+/// the word "failed" and the limit 16 << 20, spelt spells the word out
+/// again, shifted writes the limit as 1 << 24, borrowed and relay take
+/// them by the owner's names, and unheld declares the word for a meaning of
+/// its own.
+priv fn vocab_files() -> Vec<(str, str)> {
+    [
+        ("owner/owner.blood", "/// Owns the word and the limit.\nnamespace fx.owner\n\n/// The owned word.\npub const FAILED: str = \"failed\"\n\n/// The owned limit.\npub const LINE_CAP: u64 = 16 << 20\n"),
+        ("borrowed/borrowed.blood", "/// Takes the owner's values by their names.\nnamespace fx.borrowed\n\n/// The owner's word.\npub const FAILED: str = fx.owner.FAILED\n\n/// The owner's word, through FAILED.\nconst FAILED_TOO: str = FAILED\n\n/// The owner's limit.\nconst LINE_CAP: u64 = fx.owner.LINE_CAP * 1\n"),
+        ("relay/relay.blood", "/// Takes the owner's word through another package.\nnamespace fx.relay\n\n/// The owner's word, through borrowed.\nconst FAILED: str = fx.borrowed.FAILED\n"),
+        ("shifted/shifted.blood", "/// Writes the owner's limit as another expression.\nnamespace fx.shifted\n\n/// The limit fx.owner.LINE_CAP declares.\nconst LINE_CAP: u64 = (1 << 24)\n"),
+        ("spelt/spelt.blood", "/// Spells the owner's word out again.\nnamespace fx.spelt\n\n/// The word fx.owner.FAILED declares.\nconst FAILED: str = \"failed\"\n"),
+        ("spelt/spelt_tests.blood", "namespace fx.spelt\n\n/// In a test file, which the gate does not read.\nconst TEST_FAILED: str = \"failed\"\n"),
+        ("unheld/unheld.blood", "/// Declares the owner's word for another meaning.\nnamespace fx.unheld\n\n/// A word of its own.\nconst FAILED: str = \"failed\"\n"),
+    ]
+}
+
+/// The members of the fixture.
+priv fn vocab_members() -> Vec<str> {
+    ["owner", "borrowed", "relay", "shifted", "spelt", "unheld"]
+}
+
+/// A string value of a row.
+priv fn word(s: str) -> std.json.Value {
+    .Str { value: s.clone() }
+}
+
+/// An integer value of a row, or another number, as TOML wrote it.
+priv fn number(text: str) -> std.json.Value {
+    .Number { value: std.json.Number { text: text.clone() } }
+}
+
+/// The problems of rows against the fixture workspace.
+priv fn fixture_problems(rows: Vec<VocabRow>, excused: Vec<Excuse>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, GateError } {
+    let ws = fixture(vocab_members(), vocab_files())?
+    vocab_problems(consts(ws)?, blood_tree(ws)?, [], rows, excused)
+}
+
+/// A held package fails on a string constant spelt out again and on an
+/// integer written as another expression, in its non-test files. One that
+/// takes the value from the owner, directly or through another package,
+/// passes, as does the same word in a package the row does not hold.
+@timeout(secs: 900)
+test "vocabulary fails a value a held package declares again" {
+    provide { std.sys.Host } {
+        let got = fixture_problems([
+            VocabRow { name: "end", owner: "owner", values: [word("failed")], held: ["spelt", "borrowed", "relay"] },
+            VocabRow { name: "cap", owner: "owner", values: [number("16777216")], held: ["shifted", "borrowed"] },
+        ], [])?
+        std.test.assert_eq("problems", got, [
+            "spelt/spelt.blood:5: const FAILED is \"failed\", a value of the vocabulary end, which owner owns. Use fx.owner.FAILED instead, or a name declared from it.",
+            "shifted/shifted.blood:5: const LINE_CAP is 16777216, a value of the vocabulary cap, which owner owns. Use fx.owner.LINE_CAP instead, or a name declared from it.",
+        ])
+    }
+}
+
+/// A constant the baseline lists passes, and an entry no constant needs,
+/// or without exactly one of debt and keep, fails.
+@timeout(secs: 900)
+test "vocabulary lets an excused constant pass" {
+    provide { std.sys.Host } {
+        let row = VocabRow { name: "end", owner: "owner", values: [word("failed")], held: ["spelt", "unheld"] }
+        std.test.assert_eq("excused", fixture_problems([row.clone()], [Excuse { place: "spelt/spelt.blood FAILED", debt: "BS-02" }, Excuse { place: "unheld/unheld.blood FAILED", keep: "a word of its own" }])?, [])
+        std.test.assert_eq("stale", fixture_problems([row], [
+            Excuse { place: "spelt/spelt.blood FAILED", debt: "BS-02", keep: "both" },
+            Excuse { place: "unheld/unheld.blood FAILED", keep: "a word of its own" },
+            Excuse { place: "spelt/spelt.blood GONE", debt: "#1561" },
+        ])?, [
+            "internal/structure/baseline.toml: the [[redeclared]] entry of spelt/spelt.blood FAILED has both debt and keep; give it one of them.",
+            "internal/structure/baseline.toml: the [[redeclared]] entry of spelt/spelt.blood GONE names no constant that redeclares a value. Delete it.",
+        ])
+    }
+}
+
+/// A row that names a package neither tree has, as its owner or a held
+/// package, fails, so a moved package does not empty it unseen, as does a
+/// row that is wrong in itself.
+@timeout(secs: 900)
+test "vocabulary fails a row naming no package" {
+    provide { std.sys.Host } {
+        let got = fixture_problems([
+            VocabRow { name: "gone-owner", owner: "moved", values: [word("failed")], held: ["spelt"] },
+            VocabRow { name: "gone-held", owner: "owner", values: [word("failed")], held: ["moved"] },
+            VocabRow { name: "both", owner: "owner", values: [word("failed"), number("1.5")], held: ["spelt"] },
+        ], [])?
+        std.test.assert_eq("problems", got, [
+            "looprail/internal/structure/vocabulary.toml: gone-owner names the owner moved, which neither tree has.",
+            "looprail/internal/structure/vocabulary.toml: gone-held holds moved, which neither tree has.",
+            "looprail/internal/structure/vocabulary.toml: both has the value 1.5, which is neither a string nor an integer.",
+        ])
+    }
+}
+
+/// A package only Go has is not held yet, and a row that is wrong in
+/// itself names what is wrong.
+test "vocabulary skips a package not ported yet and checks each row" {
+  provide { std.sys.Host } {
+    let cs = Consts { root: ".", all: [] }
+    let go = [Pkg { path: "later" }, Pkg { path: "owner" }]
+    let row = VocabRow { name: "r", owner: "owner", values: [word("x")], held: ["later"] }
+    std.test.assert_eq("not ported", vocab_problems(cs, [], go, [row], []), [])
+    let bad = [
+        VocabRow { owner: "o", values: [word("x")], held: ["h"] },
+        VocabRow { name: "r", owner: "o", values: [word("x")], held: ["h"] },
+        VocabRow { name: "r", owner: "o", values: [word("x")], held: ["h"] },
+        VocabRow { name: "s", values: [word("x")], held: ["h"] },
+        VocabRow { name: "t", owner: "o", held: ["h"] },
+        VocabRow { name: "u", owner: "o", values: [word("x")] },
+        VocabRow { name: "v", owner: "o", values: [word("x")], held: ["o"] },
+    ]
+    std.test.assert_eq("rows", vocab_problems(cs, [], [Pkg { path: "o" }, Pkg { path: "h" }], bad, []), [
+        "looprail/internal/structure/vocabulary.toml: a row has no name.",
+        "looprail/internal/structure/vocabulary.toml: two rows are named r.",
+        "looprail/internal/structure/vocabulary.toml: s has no owner.",
+        "looprail/internal/structure/vocabulary.toml: t has no values.",
+        "looprail/internal/structure/vocabulary.toml: u holds no package.",
+        "looprail/internal/structure/vocabulary.toml: v holds its owner o.",
+    ])
+  }
+}
+
+test "a constant's value is worked out as Go's types would" {
+    let shown = [
+        Shown { name: "p.A", file: "p/p.blood", text: "namespace p;\npub const A: u64 = 16_777_216u64" },
+        Shown { name: "p.B", file: "p/p.blood", text: "namespace p;\nconst B: u64 = 16 * 1024 * 1024" },
+        Shown { name: "p.C", file: "p/p.blood", text: "namespace p;\nconst C: u64 = 0x10 << 20 | 0" },
+        Shown { name: "p.D", file: "p/p.blood", text: "namespace p;\nconst D: str = \"a \\\"b\\\" $$$$c\"" },
+        Shown { name: "p.E", file: "p/p.blood", text: "namespace p;\nconst E: str = \"a $$x\"" },
+        Shown { name: "p.F", file: "p/p.blood", text: "namespace p;\nconst F: u64 = A + 1" },
+        Shown { name: "p.G", file: "p/p.blood", text: "namespace p;\nconst G: u64 = len(\"x\")" },
+        Shown { name: "p.H", file: "p/p.blood", text: "namespace p;\nconst H: str = r#\"raw \"q\"\"#" },
+        Shown { name: "p.I", file: "p/p.blood", text: "namespace p;\nconst I: u64 = 1 << 64" },
+    ]
+    let all: Vec<Const> = []
+    for s in shown {
+        if const_of(s, "p") is .Some(c) {
+            all.push(c)
+        }
+    }
+    let cs = Consts { root: ".", all }
+    let want: Vec<Constant> = [
+        .Int { value: 16777216 }, .Int { value: 16777216 }, .Int { value: 16777216 },
+        .Text { value: "a \"b\" $$c" }, .Unknown, .Int { value: 16777217 }, .Unknown,
+        .Text { value: "raw \"q\"" }, .Unknown,
+    ]
+    std.test.assert_eq("constants", cs.all.len(), want.len())
+    for i in 0..cs.all.len() {
+        let seen: Vec<str> = []
+        let w = work(cs, cs.all[i], "q", mut seen)
+        std.test.assert_msg(w.value == want[i], "${cs.all[i].name} is ${exact(w.value)}")
+        assert !w.owned
+    }
+    let seen: Vec<str> = []
+    assert work(cs, cs.all[5], "p", mut seen).owned
+}

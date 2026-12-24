@@ -145,6 +145,7 @@ This page lists what the Blood packages under `blood/` do differently from the G
 - `table` builds the table on each call, since Blood has no package variable or init. Each line's type derives `TypeSchema` at compile time, where Go reflects it: [The --std protocol's schema](blood-protocol.md) says how, and what differs.
 - [The --std protocol's schema in Blood](blood-protocol.md) says how the JSON Schema and `protocol` are derived, and where they differ.
 - `new_scanner` reads a line of exactly `MAX_LINE_BYTES`, where Go's `bufio.Scanner` takes at most one byte less, and two less before `\r\n`.
+- `internal/structure` asks `blood` about the workspace, where Go's reads Go's syntax and types: it groups copies by `blood show`'s hash, and works a constant's value out from its source. [The Blood structure gates](blood-structure-gates.md#where-the-gates-differ-from-gos) lists each difference.
 
 ### Regular expressions
 

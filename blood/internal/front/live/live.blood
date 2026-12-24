@@ -84,11 +84,11 @@ priv fn first_of(s: str) -> str {
 /// of a failed tool call's error after ": ". A view with one line per record
 /// shows it so.
 pub fn one_line(r: looprail.run.logs.Record) -> str {
-    let text = first_of(looprail.text.trim_space(r.text))
+    let text = first_of(looprail.gostd.trim_space(r.text))
     let e = looprail.run.logs.result_error(r)
     if e != "" {
         text.push(": ")
-        text.push(looprail.text.trim_space(first_of(e)))
+        text.push(looprail.gostd.trim_space(first_of(e)))
     }
     text
 }

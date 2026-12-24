@@ -22,6 +22,7 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/internal/mdx/` | The Markdown that `lrinfo`, `front/web/simple`, `front/tui` and `sitegen/guide` render, on the vendored `md`: [Blood's Markdown beside Go's](blood-markdown.md). It has no Go package of its own |
 | `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
 | `blood/internal/httpd/`, `blood/internal/httpclient/` | looprail's HTTP server and client over the vendored `http`, which stand in for Go's `net/http`, so they have no Go package at their path |
+| `blood/internal/structure/` | The structure gates, Go's `internal/structure` for the Blood tree, and the table of Go's imports that holds each package to its Go package's: [The structure rules in Blood](blood-structure.md) |
 | `blood/PARITY.md` | Each Go package's test count beside its Blood package's, which `looprail-dev blood parity` writes |
 
 - Blood has no imports, and a member can use another member's public names with no `Dep` in its `package.blood`. So a package's import rule is a test that reads its sources, as `internal/text`'s `it uses no other package of looprail` does.

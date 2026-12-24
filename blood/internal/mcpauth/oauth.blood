@@ -223,7 +223,7 @@ fn parse_link_any(u: str) -> str fails { Fault } {
         let b = u.byte(i)
         if b < 32 || b == 127 { fail bad }
         if b == '%' {
-            if i + 2 >= u.len() || !is_hex(u.byte(i + 1)) || !is_hex(u.byte(i + 2)) { fail bad }
+            if i + 2 >= u.len() || !std.text.is_ascii_hexdigit(u.byte(i + 1)) || !std.text.is_ascii_hexdigit(u.byte(i + 2)) { fail bad }
         }
     }
     let i: u64 = 0
@@ -301,7 +301,7 @@ fn go_authority(u: str, from: u64, scheme: str) fails { Fault } {
         let b = host.byte(k)
         if b == '%' {
             // Only a byte past ASCII, or %25, may be escaped in a host.
-            if k + 2 >= host.len() || !is_hex(host.byte(k + 1)) || !is_hex(host.byte(k + 2)) { fail bad }
+            if k + 2 >= host.len() || !std.text.is_ascii_hexdigit(host.byte(k + 1)) || !std.text.is_ascii_hexdigit(host.byte(k + 2)) { fail bad }
             let hi = host.byte(k + 1)
             let past_ascii = (hi >= '8' && hi <= '9') || (hi >= 'a' && hi <= 'f') || (hi >= 'A' && hi <= 'F')
             if !past_ascii && host[k..k + 3] != "%25" { fail bad }
@@ -330,11 +330,6 @@ fn valid_port(p: str) -> bool {
         if b < '0' || b > '9' { return false }
     }
     true
-}
-
-/// Whether b is a hex digit.
-fn is_hex(b: u8) -> bool {
-    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
 /// The host of raw as written, with no port and no brackets, as Go's

@@ -1,0 +1,129 @@
+# What a Blood package may use beyond the looprail packages its Go package
+# imports, which goimports.txt lists, and all that a package with no Go
+# package at its folder may use. Every package may use internal/gostd, and
+# any package under vendor/. Each [[allow]] names the package's path, the
+# packages it may use and why. docs/contributing/blood-structure.md says
+# what the gate fails on.
+
+# The packages that stand for a library Go takes from outside the module.
+
+[[allow]]
+path = "internal/agent/rpc"
+uses = []
+why = "the JSON-RPC connection that ACP and MCP share, on the vendored jsonrpc"
+
+[[allow]]
+path = "internal/agent/acp"
+uses = ["internal/agent/rpc"]
+why = "the ACP wire types Go takes from acp-go-sdk, on the shared JSON-RPC connection"
+
+[[allow]]
+path = "internal/agent/mcp"
+uses = ["internal/agent/rpc", "internal/httpclient"]
+why = "the MCP layer Go takes from go-sdk, over the shared JSON-RPC connection and the guarded HTTP client"
+
+[[allow]]
+path = "internal/httpd"
+uses = []
+why = "looprail's HTTP server over the vendored http, which stands in for Go's net/http"
+
+[[allow]]
+path = "internal/httpclient"
+uses = ["internal/httpx"]
+why = "looprail's HTTP client over the vendored http, which stands in for Go's net/http"
+
+[[allow]]
+path = "internal/mdx"
+uses = ["internal/anchor"]
+why = "the Markdown Go takes from goldmark, with the heading anchors of internal/anchor"
+
+[[allow]]
+path = "internal/scriptworker"
+uses = ["internal/procgroup"]
+why = "the client of the Go worker that runs jq and Starlark, started in a process group"
+
+[[allow]]
+path = "internal/spec/tomldoc"
+uses = []
+why = "the TOML document Go takes from BurntSushi/toml, on the vendored toml"
+
+[[allow]]
+path = "internal/gostd"
+uses = []
+why = "the parts of Go's standard library that std does not give"
+
+[[allow]]
+path = "internal/procgroup/libc"
+uses = []
+why = "the C calls std binds nowhere, which Go's syscall package makes"
+
+# The binaries that tests build, which Go has no package for.
+
+[[allow]]
+path = "internal/agent/acptest/fake"
+uses = ["internal/agent/acptest"]
+why = "the binary of acptest's fake agent, which Go's tests run from the test binary itself"
+
+[[allow]]
+path = "internal/front/tui/probe"
+uses = ["internal/front/tui"]
+why = "the binary that front/tui's terminal tests run on a pseudo-terminal"
+
+[[allow]]
+path = "internal/front/ui/probe"
+uses = ["internal/front/ui"]
+why = "the binary that front/ui's terminal tests run on a pseudo-terminal"
+
+# The packages that use one of the above in place of a Go library.
+
+[[allow]]
+path = "internal/agent/acptest"
+uses = ["internal/agent/acp", "internal/agent/rpc"]
+why = "Go's acptest imports acp-go-sdk"
+
+[[allow]]
+path = "internal/agent/harness"
+uses = ["internal/agent/acp", "internal/agent/rpc"]
+why = "Go's harness imports acp-go-sdk"
+
+[[allow]]
+path = "internal/spec"
+uses = ["internal/scriptworker", "internal/spec/tomldoc"]
+why = "Go's spec imports internal/jq and internal/scripting, which stay on Go behind the worker, and BurntSushi/toml"
+
+[[allow]]
+path = "internal/systemone/systemonetest"
+uses = ["internal/httpd"]
+why = "Go's systemonetest serves with net/http/httptest"
+
+[[allow]]
+path = "internal/mcpauth"
+uses = ["internal/httpclient", "internal/spec/rules"]
+why = "Go's mcpauth makes its requests with net/http, where every outbound request of Blood goes through looprail.httpclient's Guard; and its Scope implements tmpl.Resolver, whose resolve fails with rules.Error, where Go's returns an error"
+
+[[allow]]
+path = "internal/mcpauth/mcpauthtest"
+uses = ["internal/httpd"]
+why = "Go's mcpauthtest serves with net/http/httptest"
+
+# What Blood's design adds beside Go's.
+
+[[allow]]
+path = "internal/docgen/specdoc"
+uses = ["internal/packfs"]
+why = "its embedded files are a pack that packfs reads, where Go embeds an embed.FS"
+
+[[allow]]
+path = "sitegen/guide"
+uses = ["internal/packfs"]
+why = "its embedded files are a pack that packfs reads, where Go embeds an embed.FS"
+
+[[allow]]
+path = "internal/packfs/pack"
+uses = ["internal/front/ts/tsbuild"]
+why = "the generator of embed.blood reads a page's tsconfig with tsbuild, as stamp does"
+
+[[allow]]
+path = "internal/run/logs"
+uses = ["internal/redact"]
+why = "a writer's hide is a value of redact's Replacer, where Go takes any function"

@@ -85,15 +85,15 @@ priv fn live_dir() -> str needs { std.sys.Fs } {
 }
 
 /// The first name line uses of a looprail package this one may not use, or
-/// "": Go's live imports run/logs alone, and this one uses internal/text for
-/// Go's strings.TrimSpace too.
+/// "": Go's live imports run/logs alone, and this one uses looprail.gostd for
+/// Go's strings.TrimSpace too, as Go imports its standard library freely.
 priv fn live_other(line: str) -> str {
     let at: u64 = 0
     let prefix = "looprail" // split, so this file's own scan passes
     while (try line.find_from("$prefix.", at)) is .Ok(found) {
         let rest: view str = line[found..]
         let ok = false
-        for p in ["run.logs", "text", "front.live"] {
+        for p in ["run.logs", "gostd", "front.live"] {
             if rest.starts_with("$prefix.$p.") || rest.starts_with("$prefix.$p ") {
                 ok = true
             }
@@ -106,7 +106,7 @@ priv fn live_other(line: str) -> str {
     ""
 }
 
-test "it uses only run/logs and text of looprail" {
+test "it uses only run/logs and gostd of looprail" {
     provide { std.sys.Host } {
         let dir = live_dir()
         let seen: u64 = 0
