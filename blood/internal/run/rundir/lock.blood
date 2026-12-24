@@ -1,0 +1,243 @@
+namespace looprail.run.rundir
+
+/// The lock the looprail run that writes the record holds, from open to
+/// finish, with that process's PID in it so stop can reach it.
+pub const RUN_LOCK: str = "run.lock"
+
+/// The lock an MCP server holds while a run's child lives, so another
+/// server does not take the run for an interrupted one.
+pub const SERVER_LOCK: str = "mcp.lock"
+
+/// The file that, when a run folder holds it, keeps the run going after the
+/// process that started its runner is gone.
+pub const KEEP_FILE: str = "keep"
+
+/// The most bytes of run.lock that owner reads: a PID is a few.
+const PID_READ_CAP: u64 = 4096
+
+/// SIGINT, as Ctrl-C sends it.
+const SIGINT: i32 = 2
+
+/// SIGKILL.
+const SIGKILL: i32 = 9
+
+/// A lock file held: flock's exclusive lock on its open file, as Go's Hold
+/// takes it, so a Go and a Blood looprail see each other's. The lock goes
+/// with the file, and with the process that holds it. It is linear: close
+/// gives it back, and forget leaves it to the process's death.
+pub linear struct Lock {
+    priv fd: i32
+}
+
+/// A lock that holds nothing.
+pub fn Lock.none() -> Lock { Lock { fd: -1 } }
+
+/// Whether the lock holds a file.
+pub fn Lock.holds(l: Lock) -> bool { l.fd >= 0 }
+
+/// Closes the file, which gives the lock back.
+pub fn Lock.close(move l: Lock) needs { std.os.Libc } {
+    let Lock { fd } = move l
+    if fd >= 0 { std.os.close_quiet(std.os.from_raw(fd)) }
+}
+
+/// Lets the lock go unclosed: the file stays open, and the lock held, until
+/// the process dies, as a Go file nobody closes.
+pub fn Lock.forget(move l: Lock) {
+    let Lock { fd } = move l
+    let _ = fd
+}
+
+/// Empties the lock's file, as Go's Truncate(0) does, so it names no PID.
+pub fn Lock.empty(l: Lock) needs { std.sys.Fs } {
+    if l.fd < 0 { return }
+    let fd = std.os.from_raw(l.fd)
+    let _ = (try std.sys.Fs.truncate(fd, 0)).is_ok()
+    let _ = std.os.into_raw(move fd)
+}
+
+/// Takes the lock file name in dir, made 0644 when it is not there, and
+/// keeps it until the lock is closed or the process dies. A lock another
+/// process, or another lock of this one, holds fails it. A symbolic link in
+/// its place is refused, where Go would lock the file it names.
+pub fn hold(dir: str, name: str) -> Lock needs { std.os.Libc } fails { Error } {
+    let path = looprail.gostd.join(dir, name)
+    let opened = try std.os.Libc.open(path, std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o644u32)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail errno_error("open", path, e),
+    }
+    if (try std.os.Libc.flock(fd, std.os.LOCK_EX | std.os.LOCK_NB)).is_err() {
+        std.os.close_quiet(std.os.from_raw(fd))
+        fail err_of("another looprail process is running the run in $dir")
+    }
+    Lock { fd }
+}
+
+/// Writes this process's PID into the lock's file, in place of what it
+/// held.
+fn record_pid(lock: Lock) needs { std.sys.Fs, std.sys.FsSys } fails { Error } {
+    let pid = std.sys.FsSys.getpid()
+    let fd = std.os.from_raw(lock.fd)
+    let cut = try std.sys.Fs.truncate(fd, 0)
+    let problem: Option<Error> = .None
+    if cut is .Err(e) {
+        problem = .Some(io_error(e))
+    } else {
+        let wrote = try std.sys.Fs.write_at(fd, 0, std.bytes.of_str("$pid").view_of())
+        if wrote is .Err(e) { problem = .Some(io_error(e)) }
+    }
+    let _ = std.os.into_raw(move fd)
+    if problem is .Some(e) { fail e.clone() }
+}
+
+/// RUN_LOCK held for this process before the run's record opens, as the
+/// runner holds it from its start. open_claimed records into the claimed
+/// folder without taking the lock again, and finish leaves it held:
+/// release gives it back.
+pub linear struct Claim {
+    priv dir: str
+    priv lock: Lock
+}
+
+/// The absolute folder the claim holds.
+pub fn Claim.dir(c: Claim) -> str { c.dir.clone() }
+
+/// Takes RUN_LOCK in dir, which it makes, and records this process's PID in
+/// it.
+pub fn claim_run(dir: str) -> Claim needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.os.Libc } fails { Error } {
+    let made = try looprail.gostd.abs(dir)
+    let abs = match made {
+        .Ok(a) => a,
+        .Err(e) => fail err_of("${e.op}: ${e.kind.message()}"),
+    }
+    mkdir(abs)?
+    let lock = hold(abs, RUN_LOCK)?
+    let pid = try record_pid(lock)
+    if pid is .Err(e) {
+        lock.close()
+        fail e
+    }
+    Claim { dir: abs, lock: move lock }
+}
+
+/// Gives RUN_LOCK back, with the PID taken out of it.
+pub fn Claim.release(move c: Claim) needs { std.sys.Fs, std.os.Libc } {
+    let Claim { lock, .. } = move c
+    lock.empty()
+    lock.close()
+}
+
+/// Whether a looprail process holds RUN_LOCK in dir.
+pub fn running(dir: str) -> bool needs { std.os.Libc } {
+    held(dir, RUN_LOCK)
+}
+
+/// Writes KEEP_FILE into dir.
+pub fn keep(dir: str) needs { std.os.Libc } fails { Error } {
+    let path = looprail.gostd.join(dir, KEEP_FILE)
+    make_empty(path)?
+}
+
+/// Makes path an empty file, 0644 when it is not there. It follows no link,
+/// and O_NONBLOCK refuses a FIFO in its place, with no reader, at once,
+/// where an open for writing would wait for one.
+fn make_empty(path: str) needs { std.os.Libc } fails { Error } {
+    let flags = std.os.O_CREAT | std.os.O_WRONLY | std.os.O_TRUNC | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let opened = try std.os.Libc.open(path, flags, 0o644u32)
+    match opened {
+        .Ok(fd) => std.os.close_quiet(std.os.from_raw(fd)),
+        .Err(e) => fail errno_error("open", path, e),
+    }
+}
+
+/// Whether dir holds KEEP_FILE.
+pub fn kept(dir: str) -> bool needs { std.sys.Fs } {
+    exists(looprail.gostd.join(dir, KEEP_FILE))
+}
+
+/// Whether some process holds the lock file name in dir: one this process
+/// cannot take. As in Go, a lock nobody holds is taken and given back at
+/// once. O_NONBLOCK keeps the open of a FIFO in its place from waiting for
+/// a writer, where Go's waits.
+fn held(dir: str, name: str) -> bool needs { std.os.Libc } {
+    let path = looprail.gostd.join(dir, name)
+    let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0u32)
+    let .Ok(fd) = opened else { return false }
+    let taken = (try std.os.Libc.flock(fd, std.os.LOCK_EX | std.os.LOCK_NB)).is_ok()
+    std.os.close_quiet(std.os.from_raw(fd))
+    !taken
+}
+
+/// Whether a live process holds the run folder: the looprail run writing
+/// it, or the MCP server whose child that is.
+pub fn owned(dir: str) -> bool needs { std.os.Libc } {
+    held(dir, RUN_LOCK) || held(dir, SERVER_LOCK)
+}
+
+/// Whether the run in dir is still live: its record holds no exit code,
+/// and a process owns its folder. A run whose process died is not live,
+/// whatever its record says; looprail runs resume continues it from its
+/// checkpoint.
+pub fn live(dir: str, exit: Option<i64>) -> bool needs { std.os.Libc } {
+    exit.is_none() && owned(dir)
+}
+
+/// The pause a run shows, from the exit code and the pause in the record of
+/// the run in dir: its pause while it is live, and none once it ended or
+/// its process died. A run whose process died while paused sent no done
+/// event to clear its pause, and stays stopped until looprail runs resume
+/// continues it.
+pub fn shown_pause(dir: str, exit: Option<i64>, pause: str) -> str needs { std.os.Libc } {
+    if pause.is_empty() || !live(dir, exit) { return "" }
+    pause.clone()
+}
+
+/// Whether the record never finished and no process holds it any more, so
+/// it never will.
+pub fn dead(dir: str, st: State) -> bool needs { std.os.Libc } {
+    st.finished.is_none() && !owned(dir)
+}
+
+/// Whether the run's process died before it finished and left a checkpoint
+/// to continue from.
+pub fn interrupted(dir: str, st: State) -> bool needs { std.sys.Fs, std.os.Libc } {
+    dead(dir, st) && has_checkpoint(dir)
+}
+
+/// The PID of the looprail process running the run in dir. It fails unless
+/// that process holds RUN_LOCK, so a PID left behind is never named.
+pub fn owner(dir: str) -> i64 needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    if !held(dir, RUN_LOCK) {
+        fail err_of("no looprail process is running the run in $dir")
+    }
+    let got = try std.sys.Fs.read_regular_bounded_nofollow(looprail.gostd.join(dir, RUN_LOCK), PID_READ_CAP)
+    let bytes = match move got {
+        .Ok(b) => b,
+        .Err(e) => fail io_error(e),
+    }
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    let parsed: Option<i64> = try std.num.parse_i64(looprail.gostd.trim_space(text))
+    let pid = parsed ?? 0
+    if pid <= 0 || pid > 2147483647 {
+        fail err_of("the process running the run in $dir recorded no PID")
+    }
+    pid
+}
+
+/// Asks the process running the run in dir to stop, as Ctrl-C would, so
+/// the run keeps its checkpoint. It sends SIGINT only while that process
+/// holds RUN_LOCK, so a PID left behind is never signalled.
+pub fn stop(dir: str) needs { std.sys.Fs, std.os.Libc, std.sys.ProcSys } fails { Error } {
+    let pid = owner(dir)?
+    let sent = try std.sys.ProcSys.send_signal(pid.to_i32(), SIGINT)
+    if sent is .Err(e) { fail err_of("stopping process $pid: ${e.message()}") }
+}
+
+/// Kills the process running the run in dir with SIGKILL, only while it
+/// holds RUN_LOCK. The run's step processes outlive it.
+pub fn kill_owner(dir: str) needs { std.sys.Fs, std.os.Libc, std.sys.ProcSys } fails { Error } {
+    let pid = owner(dir)?
+    let sent = try std.sys.ProcSys.send_signal(pid.to_i32(), SIGKILL)
+    if sent is .Err(e) { fail err_of("killing process $pid: ${e.message()}") }
+}

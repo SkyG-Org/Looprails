@@ -16,9 +16,10 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/internal/agent/rpc/` | The JSON-RPC connection that ACP and MCP share, on the vendored `jsonrpc`. It has no Go package of its own |
 | `blood/internal/agent/mcp/` | The MCP layer Go takes from go-sdk, as [The MCP layer in Blood](blood-mcp.md) says. It has no Go package of its own |
 | `blood/internal/agent/acptest/fake/` | The binary of `acptest`'s fake agent, which its tests build |
+| `blood/internal/run/rundir/holdrun/` | A binary that holds a run's record until `SIGINT`, which the tests of `run/rundir` build: [The run folder in Blood](blood-rundir.md) |
 | `blood/internal/front/tui/` | The run's screen, rewritten on the vendored `tui`, as [The terminal UI on pkg/tui](blood-tui.md) says |
 | `blood/internal/scriptworker/` | The client of the Go program `looprail/cmd/looprail-scriptworker`, which runs jq and Starlark: [The script worker](blood-scriptworker.md). It has no Go package of its own |
-| `blood/internal/gostd/` | What looprail reads of Go's standard library and std does not give: `strings.TrimSpace` and `Fields`, `strconv.Quote`, `QuoteRune` and `IsPrint`, `filepath.Dir`, `Base`, `Ext` and `Join`, `url.PathEscape`, and `fmt.Sprint` of a float64. `testdata/gen.go` writes Go's answers. No Go package |
+| `blood/internal/gostd/` | What looprail reads of Go's standard library that std lacks: `strings.TrimSpace` and `Fields`, `strconv.Quote`, `QuoteRune` and `IsPrint`, `filepath.Dir`, `Base`, `Ext` and `Join`, `url.PathEscape` and `PathUnescape`, and `fmt.Sprint` of a float64. Held to Go by `testdata/gen.go`. No Go package |
 | `blood/internal/mdx/` | The Markdown that `lrinfo`, `front/web/simple`, `front/tui` and `sitegen/guide` render, on the vendored `md`: [Blood's Markdown beside Go's](blood-markdown.md). It has no Go package of its own |
 | `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
 | `blood/internal/httpd/`, `blood/internal/httpclient/` | looprail's HTTP server and client over the vendored `http`, which stand in for Go's `net/http`, so they have no Go package at their path |

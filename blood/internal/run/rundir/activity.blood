@@ -1,0 +1,329 @@
+namespace looprail.run.rundir
+
+/// A question a run asked and nobody has answered yet: its id in the run's
+/// log, the choices an answer may name, and the failure it asks about, with
+/// the operator's response once it investigated, or what a question about
+/// no step, the operator's, is about. An agent's question also holds its
+/// source, the shape of the answer it wants, the files it shows and the
+/// operator's proposal.
+///
+/// waiting_on says what the run waits on: WAITING_ON_HUMAN for a question,
+/// and WAITING_ON_WAIT for a wait step waiting on its condition (LRP-0041).
+/// A WAITING_ON_WAIT entry carries the wait step and its for_each item, the
+/// step's description, the condition it waits on and when it began to
+/// wait, and no ask or choices: nobody answers it. Its JSON is Go's.
+@derive(std.Json, std.Eq)
+pub struct Question {
+    /// Its id in the run's log.
+    pub id: str = ""
+    /// The step that asked, "" for the run's operator.
+    pub step: str = ""
+    /// The for_each item.
+    @std.Json(omit_empty) pub item: Option<i64> = .None
+    /// What it asks.
+    pub ask: str = ""
+    /// The actions an answer may name.
+    @std.Json(omit_empty) pub choices: Vec<str> = []
+    /// The failure it asks about.
+    @std.Json(omit_empty) pub failure: Option<looprail.protocol.events.Failure> = .None
+    /// What a question about no step is about.
+    @std.Json(omit_empty) pub about: str = ""
+    /// agent for a step's agent's question.
+    @std.Json(omit_empty) pub source: str = ""
+    /// The shape of the answer a typed question wants.
+    @std.Json(omit_empty) pub kind: str = ""
+    /// A choice's options.
+    @std.Json(omit_empty) pub options: Vec<looprail.protocol.events.QuestionOption> = []
+    /// A form's JSON Schema, as JSON text.
+    @std.Json(omit_empty, raw) pub schema: str = ""
+    /// The answer an empty reply takes.
+    @std.Json(omit_empty) pub default: Option<std.json.Value> = .None
+    /// The files it shows.
+    @std.Json(omit_empty) pub attachments: Vec<looprail.protocol.events.Attachment> = []
+    /// The answer the run's operator proposes.
+    @std.Json(omit_empty) pub proposal: Option<looprail.protocol.events.Proposal> = .None
+    /// What the run waits on: human or wait.
+    @std.Json(omit_empty) pub waiting_on: str = ""
+    /// For a wait: the step's description.
+    @std.Json(omit_empty) pub description: str = ""
+    /// For a wait: the condition the step waits on.
+    @std.Json(omit_empty) pub until: str = ""
+    /// For a wait: when the step began to wait.
+    @std.Json(omit_empty) pub since: Option<str> = .None
+    /// For a wait: the attempt under way, from 1.
+    @std.Json(omit_empty) pub attempt: Option<i64> = .None
+    /// For a wait: how many attempts the step may make.
+    @std.Json(omit_empty) pub attempts: Option<i64> = .None
+    /// For a wait: the step's timeout, as written.
+    @std.Json(omit_empty) pub timeout: str = ""
+    /// For a wait: when the attempt's timeout runs out.
+    @std.Json(omit_empty) pub timeout_at: Option<str> = .None
+    /// For a wait: when its next attempt starts, in a retry_delay.
+    @std.Json(omit_empty) pub retry_at: Option<str> = .None
+    /// For a wait on until.signal: Some(true) while it takes a signal.
+    @std.Json(omit_empty) pub takes_signal: Option<bool> = .None
+    /// For a wait on until.command: the command that runs.
+    @std.Json(omit_empty) pub runs: str = ""
+    /// For a wait on until.api: what its requests met.
+    @std.Json(omit_empty) pub api: Option<looprail.protocol.events.WaitAPI> = .None
+}
+
+/// What a run waits on for a person's answer, as a Question's waiting_on
+/// and the --std question event's say it.
+pub const WAITING_ON_HUMAN: str = looprail.protocol.events.WAITING_ON_HUMAN
+
+/// What a run waits on for a wait step's condition (LRP-0041).
+pub const WAITING_ON_WAIT: str = looprail.protocol.events.WAITING_ON_WAIT
+
+/// Whether q is a wait step waiting on its condition, which nobody
+/// answers, rather than a question for a person.
+pub fn Question.waits(q: Question) -> bool { q.waiting_on == WAITING_ON_WAIT }
+
+/// What the run's own log says about a run: when it last changed, Go's
+/// zero time for never, and the questions its latest session asked that
+/// are still open, oldest first.
+@derive(std.Eq)
+pub struct Activity {
+    /// When it last changed, RFC 3339.
+    pub last: str = looprail.protocol.events.ZERO_TIME
+    /// The open questions and waits, oldest first.
+    pub open: Vec<Question> = []
+    /// When the latest session's first record was written.
+    priv started: str = looprail.protocol.events.ZERO_TIME
+}
+
+/// The instant of the RFC 3339 text at, in nanoseconds, Go's zero time and
+/// a text that is no time the least.
+fn at_ns(at: str) -> i64 {
+    if at == looprail.protocol.events.ZERO_TIME { return std.i64.MIN }
+    let parsed = try std.time.parse_rfc3339(at)
+    match parsed {
+        .Ok(t) => t.ns,
+        .Err(_) => std.i64.MIN,
+    }
+}
+
+/// read_activity of the run folder dir with the open questions of the runs
+/// of its looprail steps, as child_runs finds them.
+pub fn read_nested_activity(dir: str) -> Activity needs { std.sys.Fs } fails { Error } {
+    nested_activity(dir, child_runs(dir))?
+}
+
+/// read_activity of the run folder dir with the open questions of children,
+/// the runs of its looprail steps, after the run's own. A looprail step's
+/// run records its questions in its own log, and numbers them on its own,
+/// so each of its questions takes the prefix its steps show under on its id
+/// and its step, as code[0]/1-2 and code[0]/implement, the step the run's
+/// events name. A child run that ended, or whose log has nothing since the
+/// run's latest session started, asks nothing. last is the latest change of
+/// any of them.
+pub fn nested_activity(dir: str, children: Vec<ChildRun>) -> Activity needs { std.sys.Fs } fails { Error } {
+    let a = read_activity(dir)?
+    let started = at_ns(a.started)
+    for c in children {
+        if c.state.exit.is_some() { continue }
+        let got = try read_activity(looprail.gostd.join(dir, c.rel))
+        let .Ok(ca) = got else { continue }
+        if at_ns(ca.last) < started { continue }
+        if at_ns(ca.last) > at_ns(a.last) {
+            a.last = ca.last.clone()
+        }
+        for q in ca.open {
+            let p = q.clone()
+            p.id = "${c.prefix}${q.id}"
+            p.step = "${c.prefix}${q.step}"
+            a.open.push(p)
+        }
+    }
+    a
+}
+
+/// Decodes the data of a record, a JSON object or null, into T, as Go's
+/// json.Unmarshal fills a struct: null leaves the zero T. None for data that
+/// is not a T.
+fn data_of<T: std.Json>(data: str) -> Option<T> {
+    let text = if data == "null" || data.is_empty() { "{}" } else { data.clone() }
+    let got = try std.json.decode<T>(text)
+    got.ok()
+}
+
+/// Reads the looprail producer of the run folder's logs, not those of its
+/// looprail steps: read_nested_activity reads those too. A folder without
+/// one has no activity. A question of an earlier session can no longer be
+/// answered, so it is not open, nor is one answered or closed. A revised
+/// question takes the place of the one it revises.
+pub fn read_activity(dir: str) -> Activity needs { std.sys.Fs } fails { Error } {
+    let a = Activity {}
+    let searched = try looprail.run.logs.search(dir, looprail.run.logs.Query {}, looprail.run.logs.ReadOptions { flat: true, producer: looprail.run.logs.RUN_PRODUCER })
+    let page = match move searched {
+        .Ok(p) => p,
+        .Err(e) => fail err_of(e.text()),
+    }
+    if page.records.is_empty() { return a }
+    let session = page.records[0].session
+    a.last = page.records[0].at.clone()
+    let order: Vec<str> = []
+    let open = Map.new<str, Question>()
+    let i = page.records.len()
+    let first = true
+    while i > 0 {
+        i -= 1
+        let r = page.records[i].clone()
+        if r.session != session { continue }
+        if first {
+            a.started = r.at.clone()
+            first = false
+        }
+        if r.kind == looprail.run.logs.KIND_QUESTION {
+            let .Some(d) = data_of<looprail.run.logs.QuestionData>(r.data) else { continue }
+            if !open.contains(d.id) { order.push(d.id.clone()) }
+            open.insert(d.id.clone(), question_of(dir, r, d))
+        } else if r.kind == looprail.run.logs.KIND_WAIT {
+            let .Some(d) = data_of<looprail.run.logs.WaitData>(r.data) else { continue }
+            if !open.contains(d.id) { order.push(d.id.clone()) }
+            open.insert(d.id.clone(), wait_question(r, d))
+        } else if r.kind == looprail.run.logs.KIND_ANSWER || r.kind == looprail.run.logs.KIND_CLOSED {
+            if data_of<looprail.run.logs.ClosedData>(r.data) is .Some(d) {
+                let _ = open.shift_remove(d.id)
+            }
+        }
+    }
+    for id in order {
+        if open.shift_remove(id) is .Some(q) {
+            a.open.push(q)
+        }
+    }
+    a
+}
+
+/// The question the run's log record r, with its data d, asked, which waits
+/// on a person.
+fn question_of(dir: str, r: looprail.run.logs.Record, d: looprail.run.logs.QuestionData) -> Question {
+    Question {
+        id: d.id.clone(), step: r.step.clone(), item: r.item, ask: r.text.clone(), choices: d.choices.clone(),
+        failure: failure_of(dir, d), about: d.about.clone(), source: d.source.clone(), kind: d.kind.clone(),
+        options: d.options.clone(), schema: d.schema.clone(), default: d.default.clone(), attachments: d.attachments.clone(),
+        proposal: d.proposal.clone(), waiting_on: WAITING_ON_HUMAN,
+    }
+}
+
+/// The failure a question's data holds, None for a question about none. Its
+/// log folder, relative to the run folder dir in the data, is a path again.
+fn failure_of(dir: str, d: looprail.run.logs.QuestionData) -> Option<looprail.protocol.events.Failure> {
+    let f = looprail.protocol.events.Failure {
+        error: d.failure.clone(), output: d.output.clone(), log: d.log.clone(), summary: d.summary.clone(),
+        reply: d.reply.clone(), session_error: d.session_error.clone(),
+    }
+    if !f.log.is_empty() && !f.log.starts_with("/") {
+        f.log = looprail.gostd.join(dir, f.log)
+    }
+    if !d.operator.is_empty() {
+        let got = try std.json.decode<looprail.protocol.events.OperatorResponse>(d.operator)
+        if got is .Ok(op) { f.operator = .Some(op) }
+    }
+    let zero = looprail.protocol.events.Failure {}
+    if f == zero { return .None }
+    .Some(f)
+}
+
+/// The wait the run's log record r, with its data d, shows.
+fn wait_question(r: looprail.run.logs.Record, d: looprail.run.logs.WaitData) -> Question {
+    Question {
+        id: d.id.clone(), step: r.step.clone(), item: r.item, waiting_on: WAITING_ON_WAIT, description: r.text.clone(),
+        until: d.until.clone(), since: .Some(d.since.clone()), attempt: nonzero(d.attempt), attempts: nonzero(d.attempts),
+        timeout: d.timeout.clone(), timeout_at: d.timeout_at.clone(), retry_at: d.retry_at.clone(),
+        takes_signal: if d.takes_signal ?? false { .Some(true) } else { .None }, runs: d.runs.clone(), api: d.api.clone(),
+    }
+}
+
+/// n, None for 0, as Go's omitempty leaves out 0.
+fn nonzero(n: Option<i64>) -> Option<i64> {
+    let v = n ?? 0
+    if v == 0 { .None } else { .Some(v) }
+}
+
+/// The folder under a home that holds looprail's slots. The runs are in
+/// shared_runs_dir.
+const DIR_NAME: str = ".looprail"
+
+/// project's looprail folder.
+pub fn base(project: str) -> str { looprail.gostd.join(project, DIR_NAME) }
+
+/// Where every run of one home shares the kind limits: see the engine's
+/// KindSlots.
+pub fn slots_dir(home: str) -> str { looprail.gostd.join(base(home), "slots") }
+
+/// The environment variable that replaces every project's runs folder with
+/// one folder. Unset or empty, it is DEFAULT_RUN_DIR.
+pub const RUN_DIR_ENV: str = "LOOPRAIL_RUN_DIR"
+
+/// The runs folder when RUN_DIR_ENV is unset or empty, relative to the
+/// working directory like any RUN_DIR_ENV value.
+pub const DEFAULT_RUN_DIR: str = ".tmp/agents/looprail/runs"
+
+/// The folder that holds a project's run folders. It is shared_runs_dir for
+/// every project, so the project picks none.
+pub fn runs_dir(_project: str) -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } { shared_runs_dir() }
+
+/// The absolute folder RUN_DIR_ENV names, else the config file's run.dir,
+/// resolved against the working directory, or DEFAULT_RUN_DIR when neither
+/// names one.
+pub fn shared_runs_dir() -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    shared_runs_dir_in(configured_run_dir(std.sys.Env.var(RUN_DIR_ENV) ?? "", home), "")
+}
+
+/// shared_runs_dir for a process whose folder is wd.
+fn shared_runs_dir_at(wd: str) -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    shared_runs_dir_in(configured_run_dir(std.sys.Env.var(RUN_DIR_ENV) ?? "", home), wd)
+}
+
+/// The runs folder RUN_DIR_ENV's value env names, else the one home's
+/// config file names, or "" for neither. A config file that cannot be used
+/// names none here: the commands that load settings stop on it themselves.
+pub fn configured_run_dir(env: str, home: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !env.is_empty() { return env.clone() }
+    if home.is_empty() { return "" }
+    looprail.userconfig.run_dir(home)
+}
+
+/// shared_runs_dir for the RUN_DIR_ENV value env and the working directory
+/// wd, for a caller that holds its own environment. An empty wd is this
+/// process's.
+pub fn shared_runs_dir_in(env: str, wd: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = if env.is_empty() { DEFAULT_RUN_DIR } else { env.clone() }
+    if !wd.is_empty() && !dir.starts_with("/") {
+        dir = looprail.gostd.join(wd, dir)
+    }
+    let made = try looprail.gostd.abs(dir)
+    match made {
+        .Ok(a) => a,
+        .Err(_) => std.path.normalize(dir),
+    }
+}
+
+/// The run folder that arg names: a folder holding a record, or the id of a
+/// run under the project's runs_dir, as looprail runs lists it. An id is
+/// one name, neither . nor .., of a folder that is no link, so an id a
+/// client sends never names a folder outside the runs folder.
+pub fn find(project: str, arg: str) -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { Error } {
+    if exists(looprail.gostd.join(arg, STATE_FILE)) {
+        return arg.clone()
+    }
+    let runs = runs_dir(project)
+    if is_run_id(arg) {
+        let dir = looprail.gostd.join(runs, arg)
+        let st = try std.sys.Fs.lstat(dir)
+        if st is .Ok(s) && s.kind is .Dir && exists(looprail.gostd.join(dir, STATE_FILE)) {
+            return dir
+        }
+    }
+    fail err_of("$arg is neither a run folder nor the id of a run under $runs")
+}
+
+/// Whether arg can be the id of a run: one name of a folder, not . or ..,
+/// and with no NUL.
+fn is_run_id(arg: str) -> bool {
+    !arg.is_empty() && arg != "." && arg != ".." && !arg.contains("/") && !arg.contains("\u{0}")
+}

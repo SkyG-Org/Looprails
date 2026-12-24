@@ -1,0 +1,127 @@
+namespace looprail.run.rundir
+
+/// The run folder of a looprail step of a run, inside the run's folder: its
+/// record, its path relative to the run folder, with slashes, the prefix
+/// its steps show under in the run, as code[0]/, and that prefix with the
+/// loop of each looprail step in it, as code@2[0]/, which the step events'
+/// loop_path has.
+@derive(std.Eq)
+pub struct ChildRun {
+    /// The run's record.
+    pub state: State = State {}
+    /// Its folder, relative to the run folder.
+    pub rel: str = ""
+    /// The prefix its steps show under.
+    pub prefix: str = ""
+    /// The prefix with each looprail step's loop.
+    pub looped: str = ""
+}
+
+/// The run folders of the looprail steps of the run folder dir, at any
+/// depth: for each step the run of each of its loops, oldest first, or the
+/// run of each item of each loop, each followed by its own. A folder with
+/// no record is left out. It walks with a stack of its own, in the order
+/// Go's recursion gives.
+pub fn child_runs(dir: str) -> Vec<ChildRun> needs { std.sys.Fs } {
+    let out: Vec<ChildRun> = []
+    let stack: Vec<ChildRun> = []
+    push_found(dir, ChildRun {}, mut stack)
+    while !stack.is_empty() {
+        let c = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        let got = try read(join_rel(dir, c.rel))
+        let .Ok(st) = got else { continue }
+        let found = c.clone()
+        found.state = st
+        out.push(found)
+        push_found(dir, c, mut stack)
+    }
+    out
+}
+
+/// root joined with rel, a path with slashes.
+fn join_rel(root: str, rel: str) -> str {
+    if rel.is_empty() { root.clone() } else { looprail.gostd.join(root, rel) }
+}
+
+/// Pushes the runs the looprail steps of the run at.rel runs, the last one
+/// first, so the stack hands them out in Go's order. Their prefixes go on
+/// from at's.
+priv fn push_found(root: str, at_run: ChildRun, mut stack: Vec<ChildRun>) needs { std.sys.Fs } {
+    let rel = at_run.rel.clone()
+    let prefix = at_run.prefix.clone()
+    let looped = at_run.looped.clone()
+    let found: Vec<ChildRun> = []
+    let steps_dir = looprail.gostd.join(join_rel(root, rel), STEPS_DIR)
+    for s in sorted_entries(steps_dir) {
+        let .Some(name) = looprail.gostd.path_unescape(s.name) else { continue }
+        if !(s.kind is .Dir) { continue }
+        for l in loop_folders(looprail.gostd.join(steps_dir, s.name)) {
+            let base = slash_join(slash_join(slash_join(rel, STEPS_DIR), s.name), "$l")
+            let at = "$looped$name@$l"
+            found.push(ChildRun { rel: slash_join(base, "run"), prefix: "$prefix$name/", looped: "$at/" })
+            let items = sorted_entries(looprail.gostd.join(join_rel(root, base), "items"))
+            let names: Vec<str> = []
+            for it in items {
+                names.push(it.name.clone())
+            }
+            names.sort_by { (a: str, b: str) -> std.Ordering => by_number(a, b) }
+            for it in names {
+                found.push(ChildRun {
+                    rel: slash_join(slash_join(slash_join(base, "items"), it), "run"), prefix: "$prefix$name[$it]/",
+                    looped: "$at[$it]/",
+                })
+            }
+        }
+    }
+    let i = found.len()
+    while i > 0 {
+        i -= 1
+        stack.push(found[i].clone())
+    }
+}
+
+/// a and b joined with a slash, as Go's path.Join of two names that need no
+/// cleaning: "" for a leaves b.
+fn slash_join(a: str, b: str) -> str {
+    if a.is_empty() { b.clone() } else { "$a/$b" }
+}
+
+/// The entries of dir sorted by name, as Go's os.ReadDir gives them, none
+/// when it cannot be read.
+fn sorted_entries(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let listed = try std.sys.Fs.list(dir)
+    let .Ok(entries) = listed else { return [] }
+    let out = entries.clone()
+    out.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) }
+    out
+}
+
+/// The numbers of the loop folders of a step's folder, in order: each
+/// folder whose name reads as Go's strconv.Atoi reads a number.
+fn loop_folders(dir: str) -> Vec<i64> needs { std.sys.Fs } {
+    let out: Vec<i64> = []
+    for e in sorted_entries(dir) {
+        if !(e.kind is .Dir) { continue }
+        if atoi(e.name) is .Some(n) { out.push(n) }
+    }
+    out.sort()
+    out
+}
+
+/// s as Go's strconv.Atoi reads it, None where it fails.
+fn atoi(s: str) -> Option<i64> {
+    let parsed: Option<i64> = try std.num.parse_i64(s)
+    parsed
+}
+
+/// Orders two folder names by their numbers, and any other name after them
+/// by its text.
+fn by_number(a: str, b: str) -> std.Ordering {
+    let x = atoi(a)
+    let y = atoi(b)
+    if x is .Some(m) && y is .Some(n) { return m.cmp(n) }
+    if x.is_some() { return .Less }
+    if y.is_some() { return .Greater }
+    a.cmp(b)
+}

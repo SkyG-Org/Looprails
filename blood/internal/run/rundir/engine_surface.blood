@@ -1,0 +1,176 @@
+namespace looprail.run.rundir
+
+// SURFACE of looprail.run.engine's EN2 and EN4 batches (engine.go, gate.go
+// and operator.go), which are not ported yet. The run folder's record holds
+// four of their types, as state.json and the step records write them:
+// StepState and ItemState of engine.go, StatusUpdate of operator.go, and the
+// fields of engine.go's Event that a step record holds. Their JSON is Go's,
+// member for member, in Go's order. PAUSING and PAUSED are gate.go's, and the
+// QUESTION_ kinds engine.go's.
+//
+// When EN2 lands: EN2's StepState and ItemState derive no std.Json, hold
+// spec/schema's Value and the fields Go marks json:"-", so keep these two as
+// private wire types of state.json, converting from and to EN2's, with their
+// JSON as it is here, as a run folder Go wrote is read through them. Read
+// Record.changed's each from EN2's steps, replace StepEvent with EN2's Event
+// and the QUESTION_ kinds with its own. StatusUpdate, PAUSING and PAUSED wait
+// for EN4. Then run this package's tests.
+
+/// One item of a for_each step: Go's engine.ItemState, as state.json holds
+/// it.
+@derive(std.Json, std.Eq)
+pub struct ItemState {
+    /// The item's index, from 0.
+    pub index: i64 = 0
+    /// pending, running, passed, failed or skipped.
+    pub status: str = ""
+    /// What the item wrote.
+    @std.Json(omit_empty) pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// Why the item failed.
+    @std.Json(omit_empty) pub error: str = ""
+    /// limited, rejected or timed_out.
+    @std.Json(omit_empty) pub outcome: str = ""
+}
+
+/// The engine's record of one step, Go's engine.StepState, as state.json
+/// holds it. An integer Go omits at zero is an Option, None for 0.
+@derive(std.Json, std.Eq)
+pub struct StepState {
+    /// The step's name.
+    pub name: str = ""
+    /// The step's kind.
+    pub kind: str = ""
+    /// pending, running, passed, failed or skipped.
+    pub status: str = ""
+    /// How many times the step has run.
+    pub loops: i64 = 0
+    /// Whether a gate accepted.
+    pub accepted: bool = false
+    /// What the step wrote.
+    @std.Json(omit_empty) pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// A for_each step's outputs: one per item.
+    @std.Json(omit_empty) pub entries: Vec<std.json.Value> = []
+    /// A for_each step's items.
+    @std.Json(omit_empty) pub items: Vec<ItemState> = []
+    /// Why the step failed.
+    @std.Json(omit_empty) pub error: str = ""
+    /// limited, rejected or timed_out.
+    @std.Json(omit_empty) pub outcome: str = ""
+    /// What the harness reported, a lower bound.
+    @std.Json(omit_empty) pub usage: Option<std.json.Value> = .None
+    /// How often on_fail sent this step back; None for 0.
+    @std.Json(omit_empty) pub returns: Option<i64> = .None
+    /// How a failure was handled when on_fail did not apply.
+    @std.Json(omit_empty) pub failover: str = ""
+    /// The retries a person asked for in the current loop; None for 0.
+    @std.Json(omit_empty) pub retry: Option<i64> = .None
+    /// What the latest retry's person said.
+    @std.Json(omit_empty) pub feedback: str = ""
+    /// When the step's current run started, RFC 3339.
+    @std.Json(omit_empty) pub started: Option<str> = .None
+    /// When it ended, RFC 3339.
+    @std.Json(omit_empty) pub finished: Option<str> = .None
+    /// The harness and model of an agent step.
+    @std.Json(omit_empty) pub model: str = ""
+    /// The absolute path of an agent step's brief.
+    @std.Json(omit_empty) pub brief: str = ""
+    /// One line on what the step is given.
+    @std.Json(omit_empty) pub input: str = ""
+    /// One line on what the step produced.
+    @std.Json(omit_empty) pub output: str = ""
+    /// The runtime a script step runs on.
+    @std.Json(omit_empty) pub runtime: str = ""
+    /// What the step's agents spent.
+    @std.Json(omit_empty) pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// What the step's agents changed and read.
+    @std.Json(omit_empty) pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// What the step's agents read and edited and its commands.
+    @std.Json(omit_empty) pub files: Option<looprail.protocol.events.Files> = .None
+    /// What a running agent step waits for.
+    @std.Json(omit_empty) pub waiting: str = ""
+    /// Why the step's named agent got a new session.
+    @std.Json(omit_empty) pub session: str = ""
+}
+
+/// One change of a step's state, or of one of its items when item is set:
+/// the fields of Go's engine.Event that the step record holds. A time is
+/// RFC 3339 text.
+pub struct StepEvent {
+    /// The step.
+    pub step: str = ""
+    /// The step's kind.
+    pub kind: str = ""
+    /// Its status.
+    pub status: str = ""
+    /// How many times it has run.
+    pub loops: i64 = 0
+    /// Whether a gate accepted.
+    pub accepted: bool = false
+    /// Why it failed.
+    pub error: str = ""
+    /// limited, rejected or timed_out.
+    pub outcome: str = ""
+    /// The for_each item.
+    pub item: Option<i64> = .None
+    /// When it started.
+    pub started: Option<str> = .None
+    /// When it ended.
+    pub finished: Option<str> = .None
+    /// The harness and model.
+    pub model: str = ""
+    /// The brief's path.
+    pub brief: str = ""
+    /// What it is given.
+    pub input: str = ""
+    /// What it produced.
+    pub output: str = ""
+    /// What its agents spent.
+    pub tokens: Option<looprail.protocol.events.Tokens> = .None
+    /// What its agents changed and read.
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// What the whole run's agents changed and read so far.
+    pub run: Option<looprail.protocol.events.Changes> = .None
+    /// What a running agent step waits for.
+    pub waiting: str = ""
+    /// Which retry of its loop it runs, 0 for none.
+    pub retry: i64 = 0
+    /// What the person who asked for the retry said.
+    pub feedback: str = ""
+}
+
+/// What the operator tells a person about the run, Go's
+/// engine.StatusUpdate, as state.json holds its latest.
+@derive(std.Json, std.Eq)
+pub struct StatusUpdate {
+    /// When it posted it, RFC 3339.
+    pub posted: str = looprail.protocol.events.ZERO_TIME
+    /// A one-line headline.
+    pub headline: str = ""
+    /// A detail paragraph.
+    @std.Json(omit_empty) pub detail: str = ""
+    /// What worries it.
+    @std.Json(omit_empty) pub worries: Vec<str> = []
+    /// When it expects the work to end.
+    @std.Json(omit_empty) pub eta: Option<looprail.protocol.events.ETA> = .None
+    /// high, medium or low.
+    pub confidence: str = ""
+}
+
+/// The kind of a typed question that wants text: Go's engine.QuestionText.
+pub const QUESTION_TEXT: str = "text"
+/// The kind that wants yes or no.
+pub const QUESTION_CONFIRM: str = "confirm"
+/// The kind that wants one option's id.
+pub const QUESTION_CHOICE: str = "choice"
+/// The kind that wants a list of option ids.
+pub const QUESTION_MULTI_CHOICE: str = "multi_choice"
+/// The kind that wants an object of a form's fields.
+pub const QUESTION_FORM: str = "form"
+
+/// The pause state of a run a person paused while its running steps
+/// finish: Go's engine.Pausing.
+pub const PAUSING: str = "pausing"
+
+/// The pause state of a run a person paused once nothing runs: Go's
+/// engine.Paused.
+pub const PAUSED: str = "paused"

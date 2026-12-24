@@ -1,0 +1,408 @@
+namespace looprail.run.rundir
+
+/// The title a person gave the run, in the run folder beside state.json.
+/// The operator's own is operator/title.txt; a person's wins wherever a
+/// title is shown, and locks the operator out of setting one.
+pub const TITLE_FILE: str = "title.txt"
+
+/// The run's title in force was set by its operator, as State.title_by
+/// says it.
+pub const TITLE_BY_OPERATOR: str = looprail.protocol.events.TITLE_BY_OPERATOR
+
+/// The run's title in force was set by a person.
+pub const TITLE_BY_PERSON: str = looprail.protocol.events.TITLE_BY_PERSON
+
+/// The most bytes of a title file read.
+const TITLE_READ_CAP: u64 = 1 << 20
+
+/// The text of the small file path, None when it is not there. It follows
+/// no link and waits on no FIFO.
+fn read_small(path: str, cap: u64) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    let got = try std.sys.Fs.read_regular_bounded_nofollow(path, cap)
+    match move got {
+        .Ok(b) => .Some(std.text.from_utf8_lossy(b.view_of())),
+        .Err(e) => {
+            if e.kind is .NotFound { return .None }
+            fail io_error(e)
+        },
+    }
+}
+
+/// The title a person gave the run in dir, "" when none stands.
+pub fn person_title(dir: str) -> str needs { std.sys.Fs } fails { Error } {
+    let .Some(text) = read_small(looprail.gostd.join(dir, TITLE_FILE), TITLE_READ_CAP)? else { return "" }
+    looprail.gostd.trim_space(text)
+}
+
+/// Writes the person's title, already cleaned, or removes it when title is
+/// empty.
+fn write_person_title(dir: str, title: str) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let path = looprail.gostd.join(dir, TITLE_FILE)
+    if title.is_empty() {
+        let removed = try std.sys.Fs.remove(path)
+        if removed is .Err(e) && !(e.kind is .NotFound) { fail io_error(e) }
+        return
+    }
+    let wrote = try looprail.fsx.replace(path, std.bytes.of_str("$title\n").view_of(), looprail.fsx.Options { sync: true })
+    if wrote is .Err(e) { fail fsx_error(e) }
+}
+
+/// The run's title in force and who set it.
+@derive(std.Eq)
+pub struct ShownTitle {
+    /// The title, "" for none.
+    pub title: str = ""
+    /// TITLE_BY_PERSON or TITLE_BY_OPERATOR, "" for none.
+    pub by: str = ""
+}
+
+/// The run's title in force and who set it: a person's, else the
+/// operator's, "" when neither set one. A record an older looprail wrote
+/// holds only the operator's.
+pub fn State.shown_title(s: State) -> ShownTitle {
+    if !s.title.is_empty() { return ShownTitle { title: s.title.clone(), by: s.title_by.clone() } }
+    if s.operator is .Some(op) && !op.title.is_empty() {
+        return ShownTitle { title: op.title.clone(), by: TITLE_BY_OPERATOR }
+    }
+    ShownTitle {}
+}
+
+/// Makes the title in force a person's, or with person empty the
+/// operator's last one.
+fn State.retitle(mut s: State, person: str) {
+    if !person.is_empty() {
+        s.title = person.clone()
+        s.title_by = TITLE_BY_PERSON
+        return
+    }
+    let operators = if s.operator is .Some(op) { op.title.clone() } else { "" }
+    s.title = operators.clone()
+    s.title_by = if operators.is_empty() { "" } else { TITLE_BY_OPERATOR }
+}
+
+/// Keeps the title a person gave the run, already cleaned, in the run
+/// folder and in state.json, where it wins over the operator's. An empty
+/// title clears it, and the operator's last title is in force again. It
+/// fails once the record finished.
+pub fn Record.person_title(mut r: Record, title: str) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    if r.closed { fail err_of("the run ended") }
+    write_person_title(r.dir, title)?
+    r.st.retitle(title)
+    r.write()?
+}
+
+/// person_title for a run that ended, which no runner holds: it writes the
+/// run folder's title and state.json under the run's lock, appends the
+/// run's last run event to events.jsonl again with the title in force, so
+/// every front that reads the events shows it, and returns the state it
+/// wrote. It fails while the run goes, whose runner takes the title.
+pub fn set_person_title(dir: str, title: str) -> State needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    if held(dir, RUN_LOCK) {
+        fail err_of("the run in $dir is still going: its runner takes the title")
+    }
+    let lock = hold(dir, RUN_LOCK)?
+    // A run that died left its PID, which no one may take for a live one's
+    // while this holds the lock.
+    lock.empty()
+    let done = try titled_under_lock(dir, title)
+    lock.close()
+    done?
+}
+
+/// set_person_title with RUN_LOCK held.
+priv fn titled_under_lock(dir: str, title: str) -> State needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { Error } {
+    let st = read(dir)?
+    write_person_title(dir, title)?
+    st.retitle(title)
+    write_state(dir, st)?
+    let shown = st.shown_title()
+    let add: Vec<Member> = []
+    if !shown.title.is_empty() {
+        add.push(Member { key: "title", raw: std.json.encode(shown.title) })
+        add.push(Member { key: "title_by", raw: std.json.encode(shown.by) })
+    }
+    append_run_event(dir, ["title", "title_by"], add)?
+    st
+}
+
+/// One member of a JSON object: its key and its value as JSON text.
+struct Member {
+    key: str
+    raw: str
+}
+
+/// Appends the last run event of the run's events again, with the members
+/// drop names left out and add's added after the rest, for a run no runner
+/// holds. A run folder with no events.jsonl, which a front replays from
+/// state.json, or whose events hold no run event, gets none. Go rebuilds
+/// the event as a map, its keys sorted; this keeps the event's own order.
+fn append_run_event(dir: str, drop: Vec<str>, add: Vec<Member>) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    if !exists(looprail.gostd.join(dir, EVENTS_FILE)) { return }
+    let .Some(last) = last_run_event(dir)? else { return }
+    let line = "{"
+    let first = true
+    for m in last {
+        if drop.contains(m.key) { continue }
+        if !first { line.push(",") }
+        first = false
+        line.push("${std.json.encode(m.key)}:${m.raw}")
+    }
+    for m in add {
+        if !first { line.push(",") }
+        first = false
+        line.push("${std.json.encode(m.key)}:${m.raw}")
+    }
+    line.push("}")
+    let w = open_events(dir)?
+    let wrote = try w.write(line)
+    let closed = try w.close()
+    wrote?
+    closed?
+}
+
+/// The members of the last run event of the run's events, in the order
+/// written, None when they hold none. A line that is no JSON object is
+/// skipped.
+fn last_run_event(dir: str) -> Option<Vec<Member>> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let r = read_events(dir)
+    let found: Option<Vec<Member>> = .None
+    loop {
+        let got = try r.next(|| false)
+        let next = match move got {
+            .Ok(n) => n,
+            .Err(e) => {
+                r.close()
+                fail e
+            },
+        }
+        let .Line(line) = next else { break }
+        if let_members(line) is .Some(members) {
+            let is_run = false
+            for m in members {
+                if m.key == "event" && m.raw == "\"run\"" { is_run = true }
+            }
+            if is_run { found = .Some(members) }
+        }
+    }
+    r.close()
+    found
+}
+
+/// The members of line, a JSON object, None for anything else.
+fn let_members(line: str) -> Option<Vec<Member>> {
+    let parsed = try std.json.Doc.parse_with(line, std.json.ParseOptions { max_depth: 10_000 })
+    let .Ok(doc) = parsed else { return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let out: Vec<Member> = []
+    let fields = root.fields()
+    while fields.next(root) is .Some(f) {
+        out.push(Member { key: f.key_str(), raw: std.text.from_utf8_lossy(f.value.raw_bytes()) })
+    }
+    .Some(out)
+}
+
+/// The title of a looprail step's run in its run folder dir: the one a
+/// person gave it, which wins, else the one the operator of the run above
+/// it set in its operator/title.txt, "" when neither stands.
+pub fn run_title(dir: str) -> str needs { std.sys.Fs } {
+    let person = try person_title(dir)
+    if person is .Ok(t) && !t.is_empty() { return t }
+    let got = try read_small(operator(dir).title(), TITLE_READ_CAP)
+    let .Ok(.Some(text)) = got else { return "" }
+    looprail.gostd.trim_space(text)
+}
+
+/// The run folder, inside the run folder dir, of the for_each item's run
+/// name names, as run-waves[0]/single-ticket[2]: each part a looprail step
+/// of the run before it, with [<item>] for a for_each item, in the step's
+/// current loop. The last part names an item. It fails on a step that is no
+/// looprail step, and on a run that has not started.
+pub fn nested_run(dir: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
+    if looprail.protocol.events.item_run(name).is_none() {
+        fail err_of("${looprail.gostd.quote(name)} names no for_each item's run: name it <step>[<item>], as run_status names a step of it")
+    }
+    let at = dir.clone()
+    for part in name.split("/") {
+        let base = part.clone()
+        let item: i64 = -1
+        if looprail.protocol.events.item_run(part) is .Some(split) {
+            base = split.0.clone()
+            item = split.1
+        }
+        let got = try read(at)
+        let st = match move got {
+            .Ok(s) => s,
+            .Err(e) => fail Error { message: "the record of the run of $part: ${e.message}", not_exist: e.not_exist },
+        }
+        let .Some(i) = step_index(st.steps, base) else { fail err_of("the run has no step ${looprail.gostd.quote(base)}") }
+        if st.steps[i].kind != looprail.spec.KIND_LOOPRAIL {
+            fail err_of("step ${looprail.gostd.quote(base)} is no looprail step, so it runs no run to title")
+        }
+        at = step_run_dir(at, base, st.steps[i].loops, item)
+    }
+    if !exists(looprail.gostd.join(at, STATE_FILE)) {
+        fail err_of("the run of $name has not started")
+    }
+    at
+}
+
+/// The index of the step named name, None for none.
+fn step_index(steps: Vec<StepState>, name: str) -> Option<u64> {
+    for i in 0..steps.len() {
+        if steps[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The run folder, inside the run folder dir, of the run of the item item
+/// of the for_each looprail step step in its loop loop, which keeps the
+/// run's title.
+pub fn item_run_dir(dir: str, step: str, r#loop: i64, item: i64) -> str {
+    step_run_dir(dir, step, r#loop, item)
+}
+
+/// The run folder, inside the run folder dir, of the run of the looprail
+/// step step in its loop loop: of its item item, or with item -1 of the
+/// step that has no for_each.
+fn step_run_dir(dir: str, step: str, r#loop: i64, item: i64) -> str {
+    let at = looprail.gostd.join(looprail.gostd.join(looprail.gostd.join(dir, STEPS_DIR), looprail.gostd.path_escape(step)), "${r#loop}")
+    if item >= 0 {
+        at = looprail.gostd.join(looprail.gostd.join(at, "items"), "$item")
+    }
+    looprail.gostd.join(at, "run")
+}
+
+/// Names a step of the run in a folder as the fronts show it, from the
+/// titles its item runs had when shown_names read them.
+pub struct ShownNames {
+    priv titles: Map<str, str>
+}
+
+/// The names of the steps of the run in dir as the fronts show them: the
+/// step's name in the events, as run-waves[0]/single-ticket[2]/code, with
+/// each for_each item's run of a looprail step in it named by its title
+/// once it has one, as run-waves[wave 3]/single-ticket[#1563]/code, and by
+/// its index until then. It reads the titles once, when it is called.
+pub fn shown_names(dir: str) -> ShownNames needs { std.sys.Fs } {
+    let titles = Map.new<str, str>()
+    for r in titled_runs(dir) {
+        titles.insert(r.name.clone(), r.title.clone())
+    }
+    ShownNames { titles }
+}
+
+/// The name a step shows under.
+pub fn ShownNames.name(s: ShownNames, name: str) -> str {
+    looprail.protocol.events.shown_name(name, { run => s.titles.lookup(run) ?? "" })
+}
+
+/// A for_each item's run of a looprail step: its name, as
+/// run-waves[0]/single-ticket[2], the name shown for it, as
+/// run-waves[wave 3]/single-ticket[#1563], its title, "" for none, its
+/// item's status, and its inputs, as its record holds them.
+@derive(std.Eq)
+pub struct TitledRun {
+    /// Its name.
+    pub name: str = ""
+    /// The name shown for it.
+    pub shown: str = ""
+    /// Its title.
+    pub title: str = ""
+    /// Its item's status.
+    pub status: str = ""
+    /// The run's inputs.
+    pub inputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+}
+
+/// The item_runs of the run in dir that have a title.
+pub fn titled_runs(dir: str) -> Vec<TitledRun> needs { std.sys.Fs } {
+    let out: Vec<TitledRun> = []
+    for r in item_runs(dir) {
+        if !r.title.is_empty() { out.push(r.clone()) }
+    }
+    out
+}
+
+/// What the walk of item_runs does next: give a run, or look into a run's
+/// folder.
+enum ItemWork {
+    Emit { run: TitledRun },
+    Visit { dir: str, st: State, prefix: str },
+}
+
+/// The for_each items' runs of the looprail steps of the run in dir, those
+/// nested in them included, each in its step's current loop, in the order
+/// of the steps and their items, with their titles, "" for none. It walks
+/// with a stack of its own, in the order Go's recursion gives.
+pub fn item_runs(dir: str) -> Vec<TitledRun> needs { std.sys.Fs } {
+    let out: Vec<TitledRun> = []
+    let top = try read(dir)
+    if top is .Ok(st) {
+        let stack: Vec<ItemWork> = [.Visit { dir: dir.clone(), st, prefix: "" }]
+        while !stack.is_empty() {
+            let work = stack.pop() ?? .Emit { run: TitledRun {} }
+            match work {
+                .Emit { run } => out.push(run),
+                .Visit { dir: at, st: s, prefix } => {
+                    let next = visit_item_runs(at, s, prefix)
+                    let i = next.len()
+                    while i > 0 {
+                        i -= 1
+                        stack.push(next[i].clone())
+                    }
+                },
+            }
+        }
+    }
+    let titles = Map.new<str, str>()
+    for r in out {
+        titles.insert(r.name.clone(), r.title.clone())
+    }
+    for r in mut out {
+        r.shown = looprail.protocol.events.shown_name(r.name, { run => titles.lookup(run) ?? "" })
+    }
+    out
+}
+
+/// What the walk of item_runs does in the run folder dir, whose record is
+/// st, in order.
+priv fn visit_item_runs(dir: str, st: State, prefix: str) -> Vec<ItemWork> needs { std.sys.Fs } {
+    let out: Vec<ItemWork> = []
+    for s in st.steps {
+        if s.kind != looprail.spec.KIND_LOOPRAIL || s.loops == 0 { continue }
+        let base = looprail.gostd.join(looprail.gostd.join(looprail.gostd.join(dir, STEPS_DIR), looprail.gostd.path_escape(s.name)), "${s.loops}")
+        let names: Vec<str> = []
+        for e in sorted_entries(looprail.gostd.join(base, "items")) {
+            names.push(e.name.clone())
+        }
+        if names.is_empty() {
+            let run = step_run_dir(dir, s.name, s.loops, -1)
+            let got = try read(run)
+            if got is .Ok(child) {
+                out.push(.Visit { dir: run, st: child, prefix: "$prefix${s.name}/" })
+            }
+            continue
+        }
+        names.sort_by { (a: str, b: str) -> std.Ordering => by_number(a, b) }
+        for it in names {
+            let .Some(n) = atoi(it) else { continue }
+            let run = item_run_dir(dir, s.name, s.loops, n)
+            let name = "$prefix${looprail.protocol.events.item_run_name(s.name, n)}"
+            let got = try read(run)
+            let .Ok(child) = got else { continue }
+            out.push(.Emit { run: TitledRun { name: name.clone(), title: run_title(run), status: item_status(s, n), inputs: child.inputs.clone() } })
+            out.push(.Visit { dir: run, st: child, prefix: "$name/" })
+        }
+    }
+    out
+}
+
+/// The status of item i of the for_each step s, whose run started: running
+/// when its record holds none yet.
+fn item_status(s: StepState, i: i64) -> str {
+    for it in s.items {
+        if it.index == i { return it.status.clone() }
+    }
+    looprail.spec.RUNNING
+}

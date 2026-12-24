@@ -1,0 +1,26 @@
+namespace looprail.run.rundir
+
+test "format outputs prints each value whole" {
+    let outputs = Map.new<str, std.json.Value>()
+    outputs.insert("url", .Str("https://x/1"))
+    outputs.insert("files", json_of("[\"a\",\"b\"]"))
+    outputs.insert("report", .Str("one\ntwo\n"))
+    assert format_outputs(outputs) == "Outputs:\n  files: [\"a\",\"b\"]\n  report:\n    one\n    two\n  url: https://x/1\n"
+    assert format_outputs(Map.new<str, std.json.Value>()) == ""
+}
+
+test "state records its outputs" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = looprail.gostd.join(tmp.path(), "run")
+        let rec = open(dir, State { looprail: "x" }, false)?
+        let outputs = Map.new<str, std.json.Value>()
+        outputs.insert("artifact", .Str("out/app"))
+        rec.set_outputs(outputs)
+        rec.finish(0, END_PASSED)?
+        let st = read(dir)?
+        assert st.outputs.lookup("artifact") == .Some(.Str("out/app"))
+        assert format(st).contains("  artifact: out/app")
+    }
+}

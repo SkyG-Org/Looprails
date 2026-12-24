@@ -1,0 +1,65 @@
+/// Package holdrun is a binary that holds a run's record as looprail run
+/// does, for the tests of looprail.run.rundir, which need a process of
+/// their own to stop, kill and see live. Go's tests run the test binary
+/// itself again for this, which Blood 0.0.20 cannot tell to do so.
+///
+/// It takes a mode and a run folder. hold opens a record in the folder,
+/// says "held" on its output, and holds it until SIGINT, which finishes it
+/// with exit 130, cancelled. It exits 0 once the record finished, and 1 when
+/// it could not open or finish it.
+namespace looprail.run.rundir.holdrun
+
+/// The mode that holds a record until SIGINT.
+pub const HOLD: str = "hold"
+
+/// Runs the mode the arguments name.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let .Some(dir) = run_dir(std.os.args()) else {
+            std.sys.Stdio.eprintln("usage: holdrun hold <run folder>")
+            return 2
+        }
+        hold(dir)
+    }
+}
+
+/// The run folder the arguments name after HOLD, None for any other
+/// arguments.
+fn run_dir(args: Vec<str>) -> Option<str> {
+    if args.len() != 2 || args[0] != HOLD || args[1].is_empty() { return .None }
+    .Some(args[1].clone())
+}
+
+/// Opens a record in dir and holds it until SIGINT, which finishes it.
+fn hold(dir: str) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Random, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.os.Libc } {
+    let watched = try std.sys.Signals.open([std.sys.Signal.Int])
+    let watcher = match move watched {
+        .Ok(w) => w,
+        .Err(e) => {
+            std.sys.Stdio.eprintln(std.text.show(e))
+            return 1
+        },
+    }
+    let st = looprail.run.rundir.State { looprail: "wf", started: std.time.format_rfc3339(std.sys.Clock.wall()) }
+    let opened = try looprail.run.rundir.open(dir, st, false)
+    let rec = match move opened {
+        .Ok(r) => r,
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.text())
+            let _ = (try std.sys.Signals.close(move watcher)).is_ok()
+            return 1
+        },
+    }
+    let _ = (try std.sys.Stdio.write_out(std.bytes.of_str("held\n").view_of())).is_ok()
+    loop {
+        let got = try std.sys.Signals.wait(watcher, .None)
+        if got is .Ok(.Some(_)) { break }
+    }
+    let _ = (try std.sys.Signals.close(move watcher)).is_ok()
+    let finished = try rec.finish(130, looprail.run.rundir.END_CANCELLED)
+    if finished is .Err(e) {
+        std.sys.Stdio.eprintln(e.text())
+        return 1
+    }
+    0
+}

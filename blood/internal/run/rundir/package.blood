@@ -1,0 +1,4 @@
+Package {
+    name: "looprail.run.rundir"
+    ffi: Ffi {}
+}

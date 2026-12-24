@@ -256,10 +256,10 @@ priv fn is_link(p: str) -> bool needs { std.sys.Fs } {
 /// steps' relative paths are relative to. It fails with Gone while the
 /// record is not there.
 pub fn Reader.project(r: Reader) -> str needs { std.sys.Fs } fails { Error } {
-    let read = try rundir_read_project(r.dir)
+    let read = try looprail.run.rundir.read(r.dir)
     let project = match move read {
-        .Ok(p) => p,
-        .Err(e) => fail if e.not_exist { gone_error(RUNDIR_STATE_FILE) } else { plain(e.text) },
+        .Ok(st) => st.project,
+        .Err(e) => fail if e.not_exist { gone_error(looprail.run.rundir.STATE_FILE) } else { plain(e.message) },
     }
     if project == "" {
         fail plain("the run's record names no project folder to read a step's files in")

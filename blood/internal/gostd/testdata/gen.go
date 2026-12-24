@@ -138,7 +138,37 @@ func main() {
 		a, b, _ := strings.Cut(s, "\x00")
 		return map[string]any{"a": a, "b": b, "out": filepath.Join(a, b)}
 	})
+	unescapes(dir, rand.New(rand.NewSource(*seed+2)), *n, raw)
 	more(dir, rand.New(rand.NewSource(*seed+1)), *n, texts, raw, pairs)
+}
+
+// Pieces of the texts url.PathUnescape reads: escapes whole, cut and
+// wrong, escapes of bytes that are no UTF-8, and plain text.
+var escapePieces = []string{
+	"%", "%2", "%2F", "%2f", "%25", "%20", "%zz", "%g0", "%C3%A9", "%c3%a9", "%C3", "%A9",
+	"%E2%82%AC", "%E2%82", "%ff", "%FE", "%00", "%7F", "a", "Z", "0", "+", "/", " ", "\u00e9", "~",
+}
+
+// unescapes writes the table of url.PathUnescape, from a source of its own,
+// so the tables before stay as they were: the escaped form of each raw
+// text, and texts of escapePieces. ok is false where Go fails, or answers
+// bytes that are no UTF-8.
+func unescapes(dir string, r *rand.Rand, n int, raw []string) {
+	ins := append([]string{}, escapePieces...)
+	for _, s := range raw {
+		ins = append(ins, url.PathEscape(s))
+	}
+	for i := 0; i < n; i++ {
+		ins = append(ins, compose(r, escapePieces, 1+r.Intn(8), false))
+	}
+	write(dir, "path_unescape", ins, func(s string) map[string]any {
+		out, err := url.PathUnescape(s)
+		ok := err == nil && utf8.ValidString(out)
+		if !ok {
+			out = ""
+		}
+		return map[string]any{"in": s, "ok": ok, "out": out}
+	})
 }
 
 // more writes the tables added after the first ones, from a source of its

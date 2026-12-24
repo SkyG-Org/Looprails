@@ -1,0 +1,81 @@
+namespace looprail.run.rundir
+
+/// The folder of a run folder that the run's operator writes, and the only
+/// one: its notes, the run's title, reflection, answers, fix proposals,
+/// scripts and the transcripts of its turns, as OperatorPaths names them.
+pub const OPERATOR_DIR: str = "operator"
+
+/// The files of the operator folder, as site/mds/run-folder.md lays it out.
+pub struct OperatorPaths {
+    /// The operator folder.
+    pub dir: str
+}
+
+/// The operator folder's paths in the run folder dir.
+pub fn operator(dir: str) -> OperatorPaths {
+    OperatorPaths { dir: looprail.gostd.join(dir, OPERATOR_DIR) }
+}
+
+/// The operator's notes.
+pub fn OperatorPaths.notes(p: OperatorPaths) -> str { looprail.gostd.join(p.dir, "notes.md") }
+
+/// The title the operator set.
+pub fn OperatorPaths.title(p: OperatorPaths) -> str { looprail.gostd.join(p.dir, "title.txt") }
+
+/// The operator's status updates.
+pub fn OperatorPaths.status(p: OperatorPaths) -> str { looprail.gostd.join(p.dir, "status.jsonl") }
+
+/// The operator's reflection on the run.
+pub fn OperatorPaths.reflection(p: OperatorPaths) -> str { looprail.gostd.join(p.dir, "reflection.md") }
+
+/// The operator's scripts.
+pub fn OperatorPaths.scripts(p: OperatorPaths) -> str { looprail.gostd.join(p.dir, "scripts") }
+
+/// The operator's nth answer.
+pub fn OperatorPaths.answer(p: OperatorPaths, n: i64) -> str {
+    looprail.gostd.join(looprail.gostd.join(p.dir, "answers"), "$n.md")
+}
+
+/// The operator's nth fix proposal.
+pub fn OperatorPaths.proposal(p: OperatorPaths, n: i64) -> str {
+    looprail.gostd.join(looprail.gostd.join(p.dir, "proposals"), "$n.toml")
+}
+
+/// The folder of the operator's nth turn.
+pub fn OperatorPaths.turn(p: OperatorPaths, n: i64) -> str {
+    looprail.gostd.join(looprail.gostd.join(p.dir, "turns"), "$n")
+}
+
+/// The state of a run's operator from its start until the run ends.
+pub const OPERATOR_RUNNING: str = "running"
+/// The state of a run's operator once the run ended.
+pub const OPERATOR_STOPPED: str = "stopped"
+/// The state of a run's operator once it failed.
+pub const OPERATOR_FAILED: str = "failed"
+/// The state of a run's operator once it wrote the run's reflection.
+pub const OPERATOR_REFLECTED: str = "reflected"
+
+/// How many characters of a note state.json keeps, as status shows it. The
+/// whole note is in operator/notes.md.
+pub const NOTE_LIMIT: u64 = 300
+
+/// The operator part of state.json: its state, why it failed, the run's
+/// title it set last, which State.title holds unless a person's stands, its
+/// latest note on the run and on each step, each cut to NOTE_LIMIT
+/// characters, and its latest status update, whose earlier ones are in
+/// operator/status.jsonl.
+@derive(std.Json, std.Eq)
+pub struct OperatorState {
+    /// One of the OPERATOR_ states.
+    pub state: str = ""
+    /// Why it failed.
+    @std.Json(omit_empty) pub error: str = ""
+    /// The run's title it set last.
+    @std.Json(omit_empty) pub title: str = ""
+    /// Its latest note on the run.
+    @std.Json(omit_empty) pub note: str = ""
+    /// Its latest note on each step, by step.
+    @std.Json(omit_empty) pub notes: Map<str, str> = Map.new<str, str>()
+    /// Its latest status update.
+    @std.Json(omit_empty) pub status: Option<StatusUpdate> = .None
+}

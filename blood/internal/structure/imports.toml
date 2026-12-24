@@ -65,6 +65,11 @@ uses = ["internal/agent/acptest"]
 why = "the binary of acptest's fake agent, which Go's tests run from the test binary itself"
 
 [[allow]]
+path = "internal/run/rundir/holdrun"
+uses = ["internal/run/rundir"]
+why = "the binary rundir's tests build to hold a record in a process of its own, where Go's tests run their own binary again"
+
+[[allow]]
 path = "internal/front/tui/probe"
 uses = ["internal/front/tui"]
 why = "the binary that front/tui's terminal tests run on a pseudo-terminal"
@@ -125,6 +130,11 @@ why = "Go's harnessauth delivers a pasted link with net/http, where every outbou
 path = "internal/run/engine"
 uses = ["internal/spec/schema", "internal/spec/rules"]
 why = "the run's state, a step's outputs and a state op's value are spec/schema's Value, the type spec checks them in, where Go holds them in an any; and a unit's scope is a spec/tmpl Resolver, which fails with spec/rules' Error, where Go's returns an error"
+
+[[allow]]
+path = "internal/run/rundir"
+uses = ["internal/spec/schema"]
+why = "default_dir hashes the inputs as Go's json.Marshal writes them, through spec/schema's json_text of the Value spec holds them in, so both builds find one run folder"
 
 # What Blood's design adds beside Go's.
 

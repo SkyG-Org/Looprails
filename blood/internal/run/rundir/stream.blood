@@ -1,0 +1,460 @@
+namespace looprail.run.rundir
+
+/// The first file of a run's events, the runner's stdout, one JSON object
+/// per line. An EventsWriter goes on in events-0002.jsonl and on once a
+/// file is full, and an EventsReader reads them in order.
+pub const EVENTS_FILE: str = "events.jsonl"
+
+/// A run's replies, the runner's stdin, one JSON object per line, which
+/// clients append and the runner follows: the next batch ports both.
+pub const REPLIES_FILE: str = "replies.jsonl"
+
+/// An events file is closed once it holds this many lines.
+pub const EVENTS_MAX_LINES: i64 = 100_000
+
+/// An events file is closed before a line would take it past this many
+/// bytes.
+pub const EVENTS_MAX_BYTES: i64 = 10 << 20
+
+/// The most bytes of an events file open_events reads to find where it
+/// ends.
+const EVENTS_READ_CAP: u64 = 256 << 20
+
+/// How deep Go's JSON reader reads an event.
+const EVENT_DEPTH: u64 = 10_000
+
+/// How much a reader takes from a file at once.
+const CHUNK: u64 = 64 << 10
+
+/// How long wait_next waits between two looks at the files, as Go's
+/// reader with no inotify does: 50ms.
+pub const POLL_NS: u64 = 50_000_000
+
+/// The name of the nth events file, counted from 1.
+pub fn events_name(n: i64) -> str {
+    if n == 1 { return EVENTS_FILE }
+    let digits = "$n"
+    let out = "events-"
+    for _ in digits.len()..4 { out.push("0") }
+    out.push(digits)
+    out.push(".jsonl")
+    out
+}
+
+/// Appends the events of a run, one line per write. A run has one. It is
+/// linear: close closes its file. max_lines and max_bytes are when a file
+/// is full, EVENTS_MAX_LINES and EVENTS_MAX_BYTES unless a test sets them.
+pub linear struct EventsWriter {
+    priv dir: str
+    priv fd: i32
+    priv n: i64
+    priv lines: i64
+    priv size: i64
+    /// The most lines of a file.
+    pub max_lines: i64
+    /// The most bytes of a file.
+    pub max_bytes: i64
+}
+
+/// Which events file the writer writes, counted from 1.
+pub fn EventsWriter.file_number(w: EventsWriter) -> i64 { w.n }
+
+/// How many lines the file it writes holds.
+pub fn EventsWriter.line_count(w: EventsWriter) -> i64 { w.lines }
+
+/// Opens the events file n of dir for append, made 0644, and fails with
+/// O_EXCL set when it is there already.
+priv fn open_append(dir: str, n: i64, excl: bool) -> i32 needs { std.os.Libc } fails { Error } {
+    let path = looprail.gostd.join(dir, events_name(n))
+    let flags = std.os.O_CREAT | std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CLOEXEC | std.os.o_nofollow()
+    if excl { flags = flags | std.os.O_EXCL }
+    let opened = try std.os.Libc.open(path, flags, 0o644u32)
+    match opened {
+        .Ok(fd) => fd,
+        .Err(e) => fail errno_error("open", path, e),
+    }
+}
+
+/// Opens the events of the run in dir for append, at the last file a run
+/// before left when the run continues. A line a writer that died left half
+/// written is cut off, so the next line starts a line of its own.
+pub fn open_events(dir: str) -> EventsWriter needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let n: i64 = 1
+    while exists(looprail.gostd.join(dir, events_name(n + 1))) {
+        n += 1
+    }
+    let path = looprail.gostd.join(dir, events_name(n))
+    let got = try std.sys.Fs.read_regular_bounded_nofollow(path, EVENTS_READ_CAP)
+    let held: u64 = 0
+    let lines: i64 = 0
+    match move got {
+        .Ok(b) => {
+            let bytes = b.view_of()
+            held = bytes.len()
+            let i: u64 = 0
+            let whole: u64 = 0
+            while i < bytes.len() {
+                if bytes[i] == '\n' {
+                    lines += 1
+                    whole = i + 1
+                }
+                i += 1
+            }
+            if whole < held {
+                let fd = open_append(dir, n, false)?
+                let f = std.os.from_raw(fd)
+                let cut = try std.sys.Fs.truncate(f, whole)
+                std.os.close_quiet(move f)
+                if cut is .Err(e) { fail io_error(e) }
+            }
+            held = whole
+        },
+        .Err(e) => {
+            if !(e.kind is .NotFound) { fail io_error(e) }
+        },
+    }
+    let fd = open_append(dir, n, false)?
+    EventsWriter { dir: dir.clone(), fd, n, lines, size: held.to_i64(), max_lines: EVENTS_MAX_LINES, max_bytes: EVENTS_MAX_BYTES }
+}
+
+/// The first 80 characters of line, quoted as Go's %.80q quotes them.
+fn quote80(line: str) -> str {
+    let end: u64 = 0
+    let count: u64 = 0
+    while end < line.len() && count < 80 {
+        end += std.bytes.utf8_step(std.bytes.of_str(line).view_of(), end) ?? 1
+        count += 1
+    }
+    looprail.gostd.quote(line[0..end].clone())
+}
+
+/// Whether line is one JSON value, nested at most as deep as Go reads.
+fn is_json(line: str) -> bool {
+    (try std.json.Doc.parse_with(line, std.json.ParseOptions { max_depth: EVENT_DEPTH })).is_ok()
+}
+
+/// Appends line, one JSON value, as one line. It first goes on to the next
+/// file when this one is full.
+pub fn EventsWriter.write(mut w: EventsWriter, line: str) needs { std.os.Libc } fails { Error } {
+    let text = if line.ends_with("\n") { line[0..line.len() - 1].clone() } else { line.clone() }
+    if text.contains("\n") || !is_json(text) {
+        fail err_of("an event is one JSON value on one line: ${quote80(text)}")
+    }
+    if w.fd < 0 { fail err_of("the events file is closed") }
+    if w.lines > 0 && (w.lines >= w.max_lines || w.size + text.len().to_i64() + 1 > w.max_bytes) {
+        std.os.close_quiet(std.os.from_raw(w.fd))
+        w.fd = -1
+        w.n += 1
+        w.fd = open_append(w.dir, w.n, true)?
+        w.lines = 0
+        w.size = 0
+    }
+    let f = std.os.from_raw(w.fd)
+    let wrote = try std.os.write_all(f, std.bytes.of_str("$text\n").view_of())
+    let _ = std.os.into_raw(move f)
+    w.lines += 1
+    w.size += text.len().to_i64() + 1
+    if wrote is .Err(e) { fail errno_error("write", looprail.gostd.join(w.dir, events_name(w.n)), e) }
+}
+
+/// Closes the events file.
+pub fn EventsWriter.close(move w: EventsWriter) needs { std.os.Libc } fails { Error } {
+    let EventsWriter { fd, .. } = move w
+    if fd < 0 { return }
+    let closed = try std.os.close(std.os.from_raw(fd))
+    if closed is .Err(e) { fail err_of("close: ${e.message()}") }
+}
+
+/// In the folder a runner started in, names the run folder it went on in,
+/// so a reader goes on there.
+pub const MOVED_FILE: str = "moved.json"
+
+/// What MOVED_FILE holds: the run folder, and how many of its event lines a
+/// reader of the first folder has read already, as the lines of the
+/// sessions before and the first folder's own.
+@derive(std.Json, std.Eq)
+pub struct Moved {
+    /// The run folder.
+    pub dir: str = ""
+    /// The lines a reader of the first folder has read already.
+    pub skip: i64 = 0
+}
+
+/// Goes on writing in the run folder dir: it appends the lines written so
+/// far to dir's events, writes MOVED_FILE into the folder it wrote them in,
+/// and writes every later line to dir. No line reaches the first folder
+/// after MOVED_FILE does.
+pub fn EventsWriter.move_to(mut w: EventsWriter, dir: str) needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.os.Libc } fails { Error } {
+    if w.fd < 0 { fail err_of("the events file is closed") }
+    let before = event_lines(dir)?
+    let next = open_events(dir)?
+    let copied = try copy_lines(w.dir, w.n, mut next)
+    let count = match copied {
+        .Ok(c) => c,
+        .Err(e) => {
+            let _ = (try next.close()).is_ok()
+            fail e
+        },
+    }
+    let made = try looprail.gostd.abs(dir)
+    let abs = match made {
+        .Ok(a) => a,
+        .Err(e) => {
+            let _ = (try next.close()).is_ok()
+            fail err_of("${e.op}: ${e.kind.message()}")
+        },
+    }
+    let text = std.json.encode(Moved { dir: abs, skip: before + count })
+    let wrote = try looprail.fsx.replace(looprail.gostd.join(w.dir, MOVED_FILE), std.bytes.of_str(text).view_of(), looprail.fsx.Options { mode: 0o644u32 })
+    if wrote is .Err(e) {
+        let _ = (try next.close()).is_ok()
+        fail fsx_error(e)
+    }
+    std.os.close_quiet(std.os.from_raw(w.fd))
+    let EventsWriter { dir: ndir, fd, n, lines, size, .. } = move next
+    w.dir = ndir
+    w.fd = fd
+    w.n = n
+    w.lines = lines
+    w.size = size
+}
+
+/// Writes each line of the events files 1 to n of dir to next, and says how
+/// many.
+priv fn copy_lines(dir: str, n: i64, mut next: EventsWriter) -> i64 needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let copied: i64 = 0
+    for k in 1..n + 1 {
+        let got = try std.sys.Fs.read_regular_bounded_nofollow(looprail.gostd.join(dir, events_name(k)), EVENTS_READ_CAP)
+        let bytes = match move got {
+            .Ok(b) => b,
+            .Err(e) => {
+                if e.kind is .NotFound { continue }
+                fail io_error(e)
+            },
+        }
+        let text = std.text.from_utf8_lossy(bytes.view_of())
+        let start: u64 = 0
+        while start < text.len() {
+            let end = text.find_from("\n", start) ?? text.len()
+            let stop = if end < text.len() { end + 1 } else { end }
+            next.write(text[start..stop].clone())?
+            copied += 1
+            start = stop
+        }
+    }
+    copied
+}
+
+/// Whether a runner runs the run in dir, so it takes its replies from
+/// REPLIES_FILE: the folder has its events, and a process holds RUN_LOCK.
+pub fn runner_runs(dir: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    exists(looprail.gostd.join(dir, EVENTS_FILE)) && running(dir)
+}
+
+/// Why another process can ask nothing of the run in dir, which runs but
+/// writes no EVENTS_FILE, so no runner takes replies for it: an older
+/// looprail runs it in the process that started it. done says what was
+/// asked, such as "answered", which has to be done there.
+pub fn started_here(dir: str, done: str) -> Error {
+    err_of("the run in $dir is run by an older looprail, which takes nothing from another process: it has to be $done where it was started")
+}
+
+/// Counts the event lines of the run in dir.
+fn event_lines(dir: str) -> i64 needs { std.sys.Fs } fails { Error } {
+    let total: i64 = 0
+    let n: i64 = 1
+    loop {
+        let got = try std.sys.Fs.read_regular_bounded_nofollow(looprail.gostd.join(dir, events_name(n)), EVENTS_READ_CAP)
+        match move got {
+            .Ok(b) => {
+                let bytes = b.view_of()
+                for i in 0..bytes.len() {
+                    if bytes[i] == '\n' { total += 1 }
+                }
+            },
+            .Err(e) => {
+                if e.kind is .NotFound { return total }
+                fail io_error(e)
+            },
+        }
+        n += 1
+    }
+    total
+}
+
+/// The run folder the runner that started in dir went on in, None when it
+/// went on in none.
+pub fn read_moved(dir: str) -> Option<Moved> needs { std.sys.Fs } fails { Error } {
+    let .Some(text) = read_small(looprail.gostd.join(dir, MOVED_FILE), SIGNAL_READ_CAP)? else { return .None }
+    let decoded = try std.json.decode<Moved>(text)
+    let .Ok(m) = decoded else { fail err_of("$MOVED_FILE in $dir names no run folder") }
+    if m.dir.is_empty() { fail err_of("$MOVED_FILE in $dir names no run folder") }
+    .Some(m)
+}
+
+/// What an EventsReader's next look found.
+@derive(std.Eq)
+pub enum Next {
+    /// The next event line, without its newline.
+    Line { text: str },
+    /// Every line written so far is read, and the runner may write more.
+    Idle,
+    /// The runner is gone and every line is read.
+    End,
+}
+
+/// Reads the events of a run from its first line, then follows them while
+/// the runner lives. It is linear: close closes the file it reads.
+pub linear struct EventsReader {
+    priv dir: str
+    priv n: i64
+    priv fd: i32
+    priv pending: Vec<u8>
+    priv start: u64
+    priv scan: u64
+    priv off: u64
+    priv sealed: bool
+    priv last: bool
+    priv ended: bool
+}
+
+/// Reads the events of the run in dir.
+pub fn read_events(dir: str) -> EventsReader {
+    EventsReader { dir: dir.clone(), n: 1, fd: -1, pending: [], start: 0, scan: 0, off: 0, sealed: false, last: false, ended: false }
+}
+
+/// Looks at the files once: the next event line, Idle when every line
+/// written so far is read and alive says a runner still writes them, or End
+/// once the runner is gone and every line is read. A line the runner left
+/// half written is never given.
+pub fn EventsReader.next(mut r: EventsReader, alive: () -> bool) -> Next needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    loop {
+        if r.ended { return .End }
+        if r.read_line()? is .Some(line) { return .Line { text: line } }
+        if r.sealed {
+            r.drop_file()
+            r.sealed = false
+            r.n += 1
+        } else if exists(looprail.gostd.join(r.dir, events_name(r.n + 1))) {
+            r.sealed = true
+        } else if r.last {
+            r.ended = true
+        } else if !alive() {
+            // What the runner wrote before it went is read once more.
+            r.last = true
+        } else {
+            return .Idle
+        }
+    }
+    .End
+}
+
+/// The next event line, waiting for one while alive says a runner writes
+/// them, looking every POLL_NS, None once the runner is gone and every line
+/// is read. A cancelled scope ends the wait.
+pub fn EventsReader.wait_next(mut r: EventsReader, alive: () -> bool) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } fails { Error, std.tasks.Cancelled } {
+    loop {
+        let next = r.next(alive)?
+        match next {
+            .Line { text } => return .Some(text),
+            .End => return .None,
+            .Idle => std.tasks.sleep(std.time.nanos(POLL_NS))?,
+        }
+    }
+    .None
+}
+
+/// Stops reading.
+pub fn EventsReader.close(move r: EventsReader) needs { std.os.Libc } {
+    let EventsReader { fd, .. } = move r
+    if fd >= 0 { std.os.close_quiet(std.os.from_raw(fd)) }
+}
+
+/// Closes the file being read, and drops what it held.
+priv fn EventsReader.drop_file(mut r: EventsReader) needs { std.os.Libc } {
+    if r.fd >= 0 { std.os.close_quiet(std.os.from_raw(r.fd)) }
+    r.fd = -1
+    r.pending.clear()
+    r.start = 0
+    r.scan = 0
+    r.off = 0
+}
+
+/// Drops the line not yet ended that r holds when the file no longer holds
+/// its bytes where they were read: a writer that continued the run cut it
+/// off, and wrote on from where it began. r then reads on from there, so it
+/// never joins the bytes cut off to a later line. Go's reader joins them.
+priv fn EventsReader.drop_cut_tail(mut r: EventsReader) needs { std.os.Libc } fails { Error } {
+    let held = r.pending.len() - r.start
+    if held == 0 { return }
+    let at = r.off - held
+    let now: Vec<u8> = []
+    let got = try now.read_at(r.fd, at, held)
+    if got is .Err(e) { fail errno_error("read", looprail.gostd.join(r.dir, events_name(r.n)), e) }
+    if now.view_of() == r.pending[r.start..] { return }
+    r.pending.clear()
+    r.start = 0
+    r.scan = 0
+    r.off = at
+}
+
+/// The next whole line of the file being read, without its newline, None
+/// at the end of what it holds now. A file not there yet holds nothing.
+priv fn EventsReader.read_line(mut r: EventsReader) -> Option<str> needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    if r.fd < 0 {
+        let path = looprail.gostd.join(r.dir, events_name(r.n))
+        let opened = try std.os.Libc.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0u32)
+        let fd = match opened {
+            .Ok(fd) => fd,
+            .Err(e) => {
+                if e.name() == "ENOENT" { return .None }
+                fail errno_error("open", path, e)
+            },
+        }
+        let f = std.os.from_raw(fd)
+        let st = try std.sys.Fs.stat_fd(f)
+        let raw = std.os.into_raw(move f)
+        let regular = match st {
+            .Ok(s) => s.kind is .File,
+            .Err(_) => false,
+        }
+        if !regular {
+            std.os.close_quiet(std.os.from_raw(raw))
+            fail err_of("$path: not a regular file")
+        }
+        r.fd = raw
+    }
+    loop {
+        let i = std.num.max(r.scan, r.start)
+        while i < r.pending.len() {
+            if r.pending[i] == '\n' {
+                let line = std.text.from_utf8_lossy(r.pending[r.start..i])
+                r.start = i + 1
+                r.scan = r.start
+                if r.start == r.pending.len() {
+                    r.pending.clear()
+                    r.start = 0
+                    r.scan = 0
+                } else if r.start > CHUNK {
+                    r.pending = r.pending.slice(r.start, r.pending.len())
+                    r.start = 0
+                    r.scan = 0
+                }
+                return .Some(line)
+            }
+            i += 1
+        }
+        r.scan = i
+        r.drop_cut_tail()?
+        let got = try r.pending.read_at(r.fd, r.off, CHUNK)
+        match got {
+            .Ok(n) => {
+                if n == 0 { return .None }
+                r.off += n
+            },
+            .Err(e) => fail errno_error("read", looprail.gostd.join(r.dir, events_name(r.n)), e),
+        }
+    }
+    .None
+}

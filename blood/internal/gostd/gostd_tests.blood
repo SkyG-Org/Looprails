@@ -161,6 +161,28 @@ test "path_escape gives Go's url.PathEscape" {
     }
 }
 
+/// One case of url.PathUnescape: whether Go reads in to UTF-8, and what.
+@derive(std.Json)
+priv struct UnescapeCase {
+    @std.Json(rename: "in") input: str = ""
+    ok: bool = false
+    out: str = ""
+}
+
+test "path_unescape gives Go's url.PathUnescape" {
+    provide { std.sys.Host } {
+        let lines = cases("path_unescape")?
+        assert lines.len() >= 150
+        for line in lines {
+            let c = std.json.decode<UnescapeCase>(line)?
+            let want: Option<str> = if c.ok { .Some(c.out) } else { .None }
+            assert path_unescape(c.input) == want
+        }
+        assert path_unescape("a%20b%2Fc~d$&+:=@%C3%A9%25") == .Some("a b/c~d$&+:=@é%")
+        assert path_unescape("bad%2").is_none() && path_unescape("%ff").is_none()
+    }
+}
+
 test "dir_of gives Go's filepath.Dir" {
     provide { std.sys.Host } {
         check_text("dir_of") { s => dir_of(s) }?

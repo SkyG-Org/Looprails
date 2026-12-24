@@ -5,7 +5,7 @@
 /// shortest 'g' and 'f', utf8.DecodeRune, encoding/json's text of a string
 /// and of a float64, path/filepath's Dir, Base, Ext, Join, Rel and Abs on
 /// Unix, os.Getwd, os/exec's LookPath, environment and error texts, and
-/// url.PathEscape. It has no Go package of its own: it stands with std, so
+/// url.PathEscape and PathUnescape. It has no Go package of its own: it stands with std, so
 /// any package may use it, whatever its Go package imports.
 ///
 /// Nothing goes in it that std can do. std.text.is_whitespace is Go's
@@ -200,6 +200,16 @@ pub fn path_escape(s: str) -> str {
         }
     }
     out
+}
+
+/// s with each %XX read back, as Go's url.PathUnescape reads it, or None
+/// where Go fails, at a % without two hex digits after it, and where the
+/// bytes it gives make no UTF-8, which a str cannot hold.
+pub fn path_unescape(s: str) -> Option<str> {
+    let got = try std.enc.percent_decode_bytes(std.bytes.of_str(s).view_of())
+    let .Ok(raw) = got else { return .None }
+    let text = try std.text.from_utf8(raw.clone())
+    text.ok()
 }
 
 /// Whether s and the ASCII name are equal as Go's strings.EqualFold finds

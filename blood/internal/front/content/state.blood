@@ -1,5 +1,8 @@
 namespace looprail.front.content
 
+/// How deep Go's JSON decoder reads.
+const JSON_DEPTH: u64 = 10_000
+
 /// The state a run of a step, or of an item, saw at its start, from the
 /// start-state.json a step event's start_state names: the JSON text of an
 /// object, as the file holds it, and {} for a file that holds null. Go

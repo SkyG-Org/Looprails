@@ -1,0 +1,5 @@
+Package {
+    name: "looprail.run.rundir.holdrun"
+    entry: "looprail.run.rundir.holdrun.main"
+    ffi: Ffi {}
+}

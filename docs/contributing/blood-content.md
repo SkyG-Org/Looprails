@@ -33,7 +33,7 @@ Go's `content` follows each link out, so it reads any file a link in the run fol
 - `start_state` takes a number past a float's range, such as `1e999`, which Go's decoder refuses. Neither build writes one.
 - Go names `logs.Record`, `Query`, `Filter` and `Page` again as `Record`, `TrailQuery`, `TrailFilter` and `TrailPage`. Blood has no plain alias, so a front end names `run/logs`' types, and `record_id` is Go's `RecordID`.
 - An offset or a count of bytes is a `u64`, so none is negative. Go's `OutputRange` and `OutputTail` panic on a negative count.
-- `project` reads `state.json` through `rundir_surface.blood` until `run/rundir` is ported. It takes the last member named `project` in any case, as Go's decoder does, and checks no other member.
+- `project` reads `state.json` through `run/rundir`'s `read`, which reads the whole record as [The run folder in Blood](blood-rundir.md) says, where Go's decoder matches `project` in any case.
 - `live.of` answers an `Option` of a `Line`, where Go's `Of` answers a kind, a text and whether the record stands for a line.
 - `live.tail` keeps no part of a character it would cut, so it may keep up to three bytes fewer than `TEXT_BOUND`. Go's `Tail` cuts at a byte and may keep the end of one.
 - `live` uses `internal/text` for Go's `strings.TrimSpace`, which `std`'s `trim` is not, though Go's `live` imports no `internal/text`.
@@ -44,7 +44,6 @@ Go's `content` follows each link out, so it reads any file a link in the run fol
 - `join` is `std.path.normalize` of `std.path.join`, as every path it joins is relative: an absolute one would replace the first. A session and a turn number are read with `std.num.parse_i64`, which reads as Go's `strconv.Atoi` does.
 - `open_at` is the walk above: `std` has no open that stays beneath a folder.
 - `Follow.run` loops over `logs.Following.poll`, as `logs.Following.run` does, to drop the records the follow began with. `send` waits on a full channel with `try_send`, as `Channel.send` wakes on no cancel. It waits on the token between tries, from 1 ms doubling to 50 ms, so a slow reader costs no CPU and a cancel ends the wait at once.
-- `rundir_read_project` is the surface above, to swap for `looprail.run.rundir.read` when that package lands.
 
 ## How parity was checked
 

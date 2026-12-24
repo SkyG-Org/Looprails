@@ -1,0 +1,23 @@
+namespace looprail.run.rundir
+
+// The checkpoint's file. Its record, Go's Checkpoint, embeds the engine's,
+// which is not ported yet, so reading, writing and matching it come with the
+// next batch, as docs/contributing/blood-rundir.md says.
+
+/// The run's checkpoint in its run folder: what a run finished, and what it
+/// ran.
+pub const CHECKPOINT_FILE: str = "checkpoint.json"
+
+/// Whether a run folder holds a checkpoint.
+pub fn has_checkpoint(dir: str) -> bool needs { std.sys.Fs } {
+    exists(looprail.gostd.join(dir, CHECKPOINT_FILE))
+}
+
+/// Removes the checkpoint of a run that passed, so running it again asks
+/// nothing. A folder with none is no failure.
+pub fn remove_checkpoint(dir: str) needs { std.sys.Fs } fails { Error } {
+    let removed = try std.sys.Fs.remove(looprail.gostd.join(dir, CHECKPOINT_FILE))
+    if removed is .Err(e) && !(e.kind is .NotFound) {
+        fail io_error(e)
+    }
+}

@@ -1,0 +1,11 @@
+namespace looprail.run.rundir.holdrun
+
+// The tests of looprail.run.rundir run this binary to hold, stop and kill a
+// record in a process of its own; this holds its arguments.
+test "holdrun takes hold and one run folder" {
+    assert run_dir(["hold", "/runs/wf-1"]) == .Some("/runs/wf-1")
+    let refused: Vec<Vec<str>> = [[], ["hold"], ["hold", ""], ["keep", "/runs/wf-1"], ["hold", "/runs/wf-1", "more"]]
+    for args in refused {
+        assert run_dir(args).is_none()
+    }
+}
