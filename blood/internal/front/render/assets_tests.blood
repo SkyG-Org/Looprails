@@ -1,0 +1,417 @@
+namespace looprail.front.render
+
+// Go's design_test.go, icons_test.go, root_test.go, version_test.go,
+// vendor_test.go, theme_test.go and json_test.go's style test: the page's
+// assets.
+
+// The live scripts load live.js, then live-answer.js, which the scripts
+// that answer a request read as they load, then the rest by name: a new
+// script whose name sorts before live-answer.js still loads after it.
+test "the live scripts load in their order" {
+    let got = live_names(["page.js", "live-zone.js", "live-answer.js", "live-alert.js", "live.js", "kit.js"], live_head())
+    assert got == ["live.js", "live-answer.js", "live-alert.js", "live-zone.js"]
+    assert live_names(["live-modal.css", "live.css", "live-ask.css"], ["live.css"]) == ["live.css", "live-ask.css", "live-modal.css"]
+}
+
+// The Simple page carries its live scripts in the live page's order.
+test "the simple page carries its live scripts in the live order" {
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    let names: Vec<str> = []
+    for k in script_paths(fs).keys_view() {
+        names.push(k.clone())
+    }
+    let order = live_names(names, live_head())
+    let at: u64 = 0
+    for name in simple_scripts() {
+        let found: Option<u64> = .None
+        for i in at..order.len() {
+            if found.is_none() && order[i] == name {
+                found = .Some(i)
+            }
+        }
+        std.test.assert_msg(found.is_some(), "simple_scripts has $name out of the live order")
+        at = (found ?? 0) + 1
+    }
+}
+
+test "every kind has an icon" {
+    for kind in looprail.spec.kinds() {
+        std.test.assert_msg(PAGE_HTML_TMPL.contains("<symbol id=\"${icon_id(kind)}\""), "the page has no icon for the kind $kind")
+    }
+}
+
+/// A global a page's script defines beside the root, looprail: one it sets
+/// on window, globalThis or self, or one it declares at the top of a
+/// script, which the browser also puts on window. The root itself,
+/// looprail and its namespaces, is no match.
+const OWN_GLOBAL: str = r#"(?m)\b(?:window|globalThis|self)\s*(?:\.\s*|\[\s*['"])[Ll]ooprail[\w$]|\b[Ll]ooprailKit\b|^(?:var|let|const|function|class)\s+[Ll]ooprail[\w$]+"#
+
+/// The scripts a page carries in its own text, not data such as its step
+/// data, whose script tag has a type, as Go's (?s)<script>(.*?)</script>
+/// finds them.
+fn inline_scripts(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while (try page.find_from("<script>", at)) is .Ok(i) {
+        let start = i + 8
+        let found = try page.find_from("</script>", start)
+        let .Ok(end) = found else { break }
+        out.push(page[start..end].clone())
+        at = end + 9
+    }
+    out
+}
+
+/// The text the matcher m finds first in s, or "".
+fn found_text(m: regex.Matcher, s: str) -> str {
+    match regex.find(m, s) {
+        .Some(span) => s[span.lo..span.hi].clone(),
+        .None => "",
+    }
+}
+
+// The pages looprail render writes, with and without state, and the live
+// page define no global of the page's own but the root, looprail: every
+// script puts what it shares in a namespace under it.
+test "pages define no global but the root" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let m = regex.Matcher.compile(OWN_GLOBAL, regex.CompileOptions {})?
+            let pages: Vec<(str, str)> = [("file", file_page()?), ("folder", folder_page()?), ("state", fixture_page("state.toml")?), ("live", live_page())]
+            for p in pages {
+                let (name, page) = p
+                let scripts = inline_scripts(page)
+                std.test.assert_msg(!scripts.is_empty(), "the $name page carries no script")
+                for s in scripts {
+                    let found = found_text(m, s)
+                    std.test.assert_msg(found == "", "a script of the $name page defines a global of its own: $found")
+                }
+                assert page.contains("var looprail;")
+            }
+            let js = page_assets().js
+            for own in ["window.looprailMine = {};", "window['looprailMine'] = 1;", "globalThis.LooprailKit = kit;", "var looprailMine = 1;", "function looprailMine() {}"] {
+                std.test.assert_msg(regex.is_match(m, "$js\n$own\n"), "the check passes a script that runs $own")
+            }
+        }
+    }
+}
+
+test "the version badge" {
+    for is_live in [false, true] {
+        let page = execute(Doc { live: is_live, version: DEV_VERSION }).into_str()
+        assert page.contains("looprail $DEV_VERSION</div>")
+    }
+    let page = execute(Doc { version: "2026.12.24" }).into_str()
+    assert page.contains("looprail 2026.12.24</div>")
+}
+
+test "only the live page links an update" {
+    let url = "https://github.com/SkyG-Org/LoopRail/releases/tag/looprail-2026.12.3"
+    let page = live(DEV_VERSION, url).into_str()
+    assert page.contains("looprail $DEV_VERSION · <a class=\"build-update\" href=\"$url\" target=\"_blank\" rel=\"noopener\">update available</a></div>")
+    assert !live(DEV_VERSION, "").into_str().contains("update available")
+}
+
+/// The sha256 assets/vendor/README.md records for name, or "".
+fn recorded_sum(readme: str, name: str) -> str {
+    let head = "| `$name` |"
+    for line in readme.lines() {
+        if line.starts_with(head) && line.ends_with("` |") {
+            let body: view str = line[..line.len() - 3]
+            let at = body.rfind("`") ?? 0
+            let sum: view str = body[at + 1..]
+            if sum.len() == 64 {
+                return sum.to_owned()
+            }
+        }
+    }
+    ""
+}
+
+// Each vendored script the binary embeds is the release its README
+// records: the same sha256, so a copy that drifted or was edited fails.
+test "vendored scripts match their recorded sum" {
+    provide { std.sys.Host } {
+        let readme = go_file("assets/vendor/README.md")?
+        let js = page_assets().js
+        for name in vendor_scripts() {
+            let want = recorded_sum(readme, name)
+            std.test.assert_msg(want != "", "assets/vendor/README.md records no sha256 for $name")
+            let b = asset("assets/vendor/$name")
+            let sum = std.crypto.sha256(std.bytes.of_str(b).view_of())
+            let got = std.text.to_hex(sum.to_vec())
+            std.test.assert_msg(got == want, "$name has sha256 $got, and the README records $want")
+            assert js.contains(b)
+        }
+    }
+}
+
+// json.css sets its colours as plain values, never with light-dark(),
+// which Safari before 17.5 does not know and leaves unset.
+test "the json style needs no light-dark" {
+    let css = json_style()
+    let at: u64 = 0
+    let found = false
+    while (try css.find_from("light-dark(", at)) is .Ok(i) {
+        at = i + 1
+        if i + 11 < css.len() && css.byte(i + 11) != ')' {
+            found = true
+        }
+    }
+    assert !found && css.contains("{")
+}
+
+/// One block of theme.css that sets colours, by its selector: each token's
+/// value in the light and the dark mode.
+struct ThemeBlock {
+    selector: str
+    light: Map<str, str>
+    dark: Map<str, str>
+}
+
+/// theme.css's :root block, the style autumn, and each block of another
+/// style or of a colour-vision correction, in order, as Go's
+/// (?s)\n(:root(?:\[data-(?:palette|vision)="[a-z-]+"\])?) \{\n(.*?)\n\}
+/// finds them.
+fn theme_blocks() -> Vec<ThemeBlock> {
+    let css = asset("assets/css/theme.css")
+    let out: Vec<ThemeBlock> = []
+    let at: u64 = 0
+    while (try css.find_from("\n:root", at)) is .Ok(i) {
+        at = i + 1
+        let j = i + 6
+        if css[j..].starts_with("[data-") {
+            let rest: view str = css[j + 6..]
+            let attr: u64 = if rest.starts_with("palette=\"") { 8 } else if rest.starts_with("vision=\"") { 7 } else { 0 }
+            if attr == 0 {
+                continue
+            }
+            let v = j + 6 + attr + 1
+            let k = v
+            while k < css.len() && (css.byte(k) == '-' || css.byte(k) >= 'a' && css.byte(k) <= 'z') {
+                k += 1
+            }
+            if k == v || !css[k..].starts_with("\"]") {
+                continue
+            }
+            j = k + 2
+        }
+        if !css[j..].starts_with(" {\n") {
+            continue
+        }
+        let start = j + 3
+        let found = try css.find_from("\n}", start)
+        let .Ok(end) = found else { break }
+        let b = ThemeBlock { selector: css[i + 1..j].clone(), light: Map.new(), dark: Map.new() }
+        let decls = css[start..end].clone()
+        for decl in decls.split(";") {
+            let d = looprail.gostd.trim_space(decl)
+            let colon = try d.find(":")
+            let .Ok(c) = colon else { continue }
+            let name = d[..c].clone()
+            if !name.starts_with("--") {
+                continue
+            }
+            let value = looprail.gostd.trim_space(d[c + 1..])
+            if value.starts_with("light-dark(") && value.ends_with(")") {
+                let inner: view str = value[11..value.len() - 1]
+                let comma = inner.rfind(", ") ?? 0
+                b.light.insert(name.clone(), inner[..comma].clone())
+                b.dark.insert(name, inner[comma + 2..].clone())
+            } else {
+                b.light.insert(name.clone(), value.clone())
+                b.dark.insert(name, value)
+            }
+        }
+        out.push(b)
+        at = end + 2
+    }
+    out
+}
+
+/// The names the live page's sheets give autumn, which each other style
+/// sets in theme.css.
+fn live_tokens() -> Vec<str> {
+    ["--st-pending", "--st-running", "--st-asking", "--st-passed", "--st-failed", "--st-skipped", "--st-waiting", "--sat", "--on-sat", "--end-passed", "--end-cancelled", "--on-end", "--track-done"]
+}
+
+/// The kinds, as their --k-* and --f-* name them.
+fn theme_kinds() -> Vec<str> {
+    ["shell", "shell-gate", "agent", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "inputs", "script", "script-gate"]
+}
+
+// Each style sets every colour autumn has, and the state, end and track
+// colours of the live page; each correction sets the kinds' colours and
+// the three state colours, and aliases the rest to them.
+test "each style sets every colour" {
+    let blocks = theme_blocks()
+    assert blocks.len() == 1 + 10 + 3 && blocks[0].selector == ":root"
+    let want: Vec<str> = []
+    for k in blocks[0].light.keys_view() {
+        if k != "--mono" && k != "--sans" {
+            want.push(k.clone())
+        }
+    }
+    for t in live_tokens() {
+        want.push(t.clone())
+    }
+    want.sort()
+    for i in 1..11 {
+        assert blocks[i].selector.starts_with(":root[data-palette=")
+        let got: Vec<str> = []
+        for k in blocks[i].light.keys_view() {
+            got.push(k.clone())
+        }
+        got.sort()
+        std.test.assert_msg(got == want, "${blocks[i].selector} sets other colours")
+    }
+    for i in 11..blocks.len() {
+        let b = blocks[i]
+        assert b.selector.starts_with(":root[data-vision=")
+        for k in theme_kinds() {
+            std.test.assert_msg(b.light.contains("--k-$k") && b.light.contains("--f-$k"), "${b.selector} sets no colour of $k")
+        }
+        for (name, alias) in [("--fail", "var(--st-failed)"), ("--end-passed", "var(--st-running)"), ("--st-waiting", "var(--k-wait)"), ("--f-knob", "var(--f-shell)"), ("--sat", "var(--st-asking)")] {
+            std.test.assert_msg((b.light.lookup(name) ?? "") == alias, "${b.selector} sets $name otherwise")
+        }
+    }
+}
+
+// A colour twin sets each of its colours to its kind's, in every block: a
+// script-gate is drawn in a script step's colours, in a gate's shape.
+test "colour twins take their kinds' colours" {
+    for b in theme_blocks() {
+        for p in ["--k-", "--f-"] {
+            for mode in [b.light.clone(), b.dark.clone()] {
+                std.test.assert_msg(mode.lookup("${p}script-gate") == mode.lookup("${p}script"), "${b.selector} sets ${p}script-gate otherwise")
+            }
+        }
+    }
+}
+
+/// The sRGB colour #rrggbb, each channel 0 to 1, or None.
+fn hex_colour(hex: str) -> Option<(f64, f64, f64)> {
+    if hex.len() != 7 || hex.byte(0) != '#' {
+        return .None
+    }
+    let c: Vec<f64> = []
+    for i in 0..3 {
+        let digits = std.text.from_hex(hex[1 + 2 * i..3 + 2 * i].clone()) ?? []
+        if digits.len() != 1 {
+            return .None
+        }
+        c.push(digits[0].to_f64() / 255.0)
+    }
+    .Some((c[0], c[1], c[2]))
+}
+
+/// An sRGB channel without its gamma.
+fn linear(c: f64) -> f64 {
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+/// The WCAG contrast ratio of a and b.
+fn contrast(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    let x = 0.2126 * linear(a.0) + 0.7152 * linear(a.1) + 0.0722 * linear(a.2)
+    let y = 0.2126 * linear(b.0) + 0.7152 * linear(b.1) + 0.0722 * linear(b.2)
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+/// How a colour vision sees linear sRGB: Machado, Oliveira and Fernandes
+/// 2009, at severity 1, by its name.
+fn vision_matrix(name: str) -> Option<Vec<f64>> {
+    if name == "protanopia" {
+        return .Some([0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998])
+    }
+    if name == "deuteranopia" {
+        return .Some([0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881])
+    }
+    if name == "tritanopia" {
+        return .Some([1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.3039])
+    }
+    .None
+}
+
+/// c in OKLab, as the vision m sees it.
+fn oklab(m: Vec<f64>, c: (f64, f64, f64)) -> (f64, f64, f64) {
+    let lin: Vec<f64> = [linear(c.0), linear(c.1), linear(c.2)]
+    let seen: Vec<f64> = []
+    for i in 0..3 {
+        let v = m[3 * i] * lin[0] + m[3 * i + 1] * lin[1] + m[3 * i + 2] * lin[2]
+        seen.push(std.f64.min(1.0, std.f64.max(0.0, v)))
+    }
+    let (r, g, b) = (seen[0], seen[1], seen[2])
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let mm = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    (0.2104542553 * l + 0.7936177850 * mm - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * mm + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * mm - 0.8086757660 * s)
+}
+
+/// How far apart a and b are in OKLab, times 100, as the vision m sees
+/// them.
+fn oklab_distance(m: Vec<f64>, a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    let x = oklab(m, a)
+    let y = oklab(m, b)
+    100.0 * std.f64.sqrt((x.0 - y.0) * (x.0 - y.0) + (x.1 - y.1) * (x.1 - y.1) + (x.2 - y.2) * (x.2 - y.2))
+}
+
+/// The colour of name under the correction v over the style s, in mode.
+fn over(v: ThemeBlock, s: ThemeBlock, name: str, dark: bool) -> str {
+    let own = if dark { v.dark.lookup(name) } else { v.light.lookup(name) }
+    if own is .Some(c) {
+        return c
+    }
+    (if dark { s.dark.lookup(name) } else { s.light.lookup(name) }) ?? ""
+}
+
+// Every style, in light and in dark, keeps the body text at 4.5:1 or more
+// on the page, a panel and a card. With each colour-vision correction on,
+// over every style in both modes, the closest pair of the kinds' fills, as
+// that vision sees them (Machado 2009, severity 1), is at least 10 apart in
+// OKLab (ΔE×100), and the closest pair of their text colours at least 7.
+test "the styles read and the corrections keep the kinds apart" {
+    let blocks = theme_blocks()
+    assert blocks.len() == 14
+    for i in 0..11 {
+        for dark in [false, true] {
+            let tokens = if dark { blocks[i].dark } else { blocks[i].light }
+            let .Some(fg) = hex_colour(tokens.lookup("--fg") ?? "") else { assert false; continue }
+            for ground in ["--bg", "--panel", "--card"] {
+                let .Some(bg) = hex_colour(tokens.lookup(ground) ?? "") else { assert false; continue }
+                std.test.assert_msg(contrast(fg, bg) >= 4.5, "${blocks[i].selector}: the text reads too low on $ground")
+            }
+        }
+    }
+    let own: Vec<str> = []
+    for k in theme_kinds() {
+        if k != "script-gate" {
+            own.push(k.clone())
+        }
+    }
+    for vi in 11..14 {
+        let v = blocks[vi]
+        let name = v.selector[":root[data-vision=\"".len()..v.selector.len() - 2].clone()
+        let .Some(m) = vision_matrix(name) else { assert false; continue }
+        for si in 0..11 {
+            for dark in [false, true] {
+                let gaps: Vec<(str, f64)> = [("--f-", 10.0), ("--k-", 7.0)]
+                for (prefix, least) in gaps {
+                    let best = 1e300
+                    for i in 0..own.len() {
+                        for j in i + 1..own.len() {
+                            let a = hex_colour(over(v, blocks[si], "$prefix${own[i]}", dark))
+                            let b = hex_colour(over(v, blocks[si], "$prefix${own[j]}", dark))
+                            if a is .Some(x) && b is .Some(y) {
+                                best = std.f64.min(best, oklab_distance(m, x, y))
+                            } else {
+                                assert false
+                            }
+                        }
+                    }
+                    std.test.assert_msg(best >= least, "${v.selector} over ${blocks[si].selector}: the $prefix colours of two kinds are too close")
+                }
+            }
+        }
+    }
+}

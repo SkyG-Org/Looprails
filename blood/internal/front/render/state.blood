@@ -1,0 +1,78 @@
+namespace looprail.front.render
+
+// Go's state.go: the part of a looprail's design event that the scripts
+// drawing [state] read, as the live page gets it from the run.
+
+/// The state the looprail declares, and for each step, as the design names
+/// it, the entries it references, whether it reads the state's file, the
+/// outputs it takes and, on a looprail step, the state of the looprail it
+/// runs and the outputs that looprail hands back from it.
+@derive(std.Json)
+pub struct StateData {
+    pub looprail: str = ""
+    pub path: str = ""
+    @std.Json(omit_empty) pub state: Vec<looprail.protocol.events.DesignState> = []
+    pub steps: Vec<StateStep> = []
+}
+
+/// One step of StateData, its fields those of the design's.
+@derive(std.Json)
+pub struct StateStep {
+    pub step: str = ""
+    @std.Json(omit_empty) pub state: Vec<str> = []
+    @std.Json(omit_empty) pub state_file: Option<bool> = .None
+    @std.Json(omit_empty) pub takes: Vec<looprail.protocol.events.DesignTake> = []
+    @std.Json(omit_empty) pub runs: Option<looprail.protocol.events.DesignRuns> = .None
+}
+
+/// The state data of f from its design event, base what its looprail
+/// steps' paths are relative to, or None when neither f nor a looprail it
+/// runs declares state.
+pub fn state_of(f: looprail.spec.File, base: str) -> Option<StateData> needs { std.sys.Fs, std.sys.Env } {
+    let d = looprail.front.design.of(f, base)
+    let out = StateData { looprail: d.looprail.clone(), path: d.path.clone(), state: d.state.clone() }
+    let any = !d.state.is_empty()
+    for s in d.steps ?? [] {
+        out.steps.push(StateStep { step: s.step.clone(), state: s.state.clone(), state_file: s.state_file, takes: s.takes.clone(), runs: s.runs.clone() })
+        if s.runs is .Some(r) {
+            if !r.state.is_empty() {
+                any = true
+            }
+        }
+    }
+    if !any {
+        return .None
+    }
+    .Some(out)
+}
+
+/// The state data as the page carries it, in a script element: JSON with
+/// every <, > and & escaped, and U+2028 and U+2029, as Go's json.Marshal
+/// escapes them, so it holds no </script and no line end a script reads.
+pub fn StateData.state_json(s: StateData) -> str {
+    script_json(std.json.encode(s))
+}
+
+/// JSON text made safe inside a script element, as Go's json.Marshal
+/// writes it: <, > and & as <, > and &, and U+2028 and
+/// U+2029 as   and  . Each can stand only inside a string of
+/// JSON, where the escape reads back as the same character.
+pub fn script_json(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c == '<' {
+            out.push("\\u003c")
+        } else if c == '>' {
+            out.push("\\u003e")
+        } else if c == '&' {
+            out.push("\\u0026")
+        } else if c == 0x2028 {
+            out.push("\\u2028")
+        } else if c == 0x2029 {
+            out.push("\\u2029")
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}

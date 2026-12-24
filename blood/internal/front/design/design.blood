@@ -367,8 +367,8 @@ priv fn design_agents(files: Vec<Defines>) -> Vec<looprail.protocol.events.Desig
 
 /// Whether two named agents' llm rows are the same, field by field, as Go's
 /// reflect.DeepEqual compares them: an unset command or config differs from
-/// an empty one.
-priv fn same_llm(a: Vec<looprail.spec.LLM>, b: Vec<looprail.spec.LLM>) -> bool {
+/// an empty one. The page's Setup view groups agents by it too.
+pub fn same_llm(a: Vec<looprail.spec.LLM>, b: Vec<looprail.spec.LLM>) -> bool {
     if a.len() != b.len() {
         return false
     }

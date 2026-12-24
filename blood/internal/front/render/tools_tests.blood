@@ -1,0 +1,516 @@
+namespace looprail.front.render
+
+// Go's nodetest_test.go, waitend_test.go, tslint_test.go and the type
+// checks of page_test.go: the page's TypeScript, held to node, tsc and
+// biome, which nix develop provides, as Go's tests run them. Where Go
+// skips such a test when the tool is missing outside CI, these fail: every
+// run of them is in the dev shell.
+
+/// The folder of the pages' TypeScript and its lint config, from blood/.
+const FRONT: str = "../looprail/internal/front"
+
+/// What a program said, and whether it exited 0.
+struct Ran {
+    ok: bool
+    out: str
+}
+
+/// Runs program with args in cwd, and answers what it wrote to its
+/// standard output and its standard error.
+fn run_tool(program: str, args: [str], cwd: str) -> Ran needs { std.sys.Host } {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.cwd = cwd.clone()
+    let ran = try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        child.close_stdin()
+        child.close()?
+    } catch {
+        std.sys.IoError { kind, .. } => return Ran { ok: false, out: "$program: ${kind.message()}" },
+    }
+    Ran { ok: ran.status is .Code { code: 0 }, out: "${ran.stdout}${ran.stderr}" }
+}
+
+/// The files under root whose names end with suffix, sorted.
+fn files_under(root: str, suffix: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.fs_ops.walk_dir(root)? {
+        if !e.is_dir && e.path.ends_with(suffix) {
+            out.push(e.path.clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+// The page modules that decide with no page under them run under node
+// --test, by their compiled scripts: every *.test.js under ../ts/, beside
+// the module each tests.
+@timeout(secs: 600)
+test "the page modules in node" {
+    provide { std.sys.Host } {
+        let tests = files_under("$FRONT/ts", ".test.js")?
+        assert !tests.is_empty()
+        let args: Vec<str> = ["--test"]
+        for t in tests {
+            args.push(t.clone())
+        }
+        let ran = run_tool("node", args, ".")
+        std.test.assert_msg(ran.ok, "node --test: ${ran.out}")
+    }
+}
+
+// The Expert page's waitEnd, in ts/expert/core/live.ts, says how a wait
+// step ended in the words of front/model's wait_end, which the TUI, the
+// Simple page and MCP say it with, for each way a wait ends.
+@timeout(secs: 300)
+test "the expert page says how a wait ended as the model does" {
+    provide { std.sys.Host } {
+        let ends: Vec<(str, str, str)> = [
+            (looprail.spec.PASSED, "", ""),
+            (looprail.spec.FAILED, looprail.spec.OUTCOME_TIMED_OUT, "timed out after 90m"),
+            (looprail.spec.FAILED, "", "until.api: answered 401\nmore"),
+            (looprail.spec.FAILED, "", ""),
+            (looprail.spec.FAILED, "limited", "a limit"),
+            (looprail.spec.RUNNING, "", ""),
+        ]
+        let rows: Vec<str> = []
+        let want: Vec<str> = []
+        for e in ends {
+            rows.push("[${json_quote(e.0)},${json_quote(e.1)},${json_quote(e.2)}]")
+            want.push(json_quote(looprail.front.model.wait_end(e.0, e.1, e.2)))
+        }
+        let load = std.sys.Fs.resolve("$FRONT/ts/load.js")?
+        let script = "const { waitEnd } = require(process.argv[1]).load('common/format', 'expert/core/live').live;\nconsole.log(JSON.stringify(JSON.parse(process.argv[2]).map((e) => waitEnd('wait', e[0], e[1] || undefined, e[2] || undefined))));"
+        let ran = run_tool("node", ["-e", script, load, "[${std.text.join(rows, ",")}]"], ".")
+        std.test.assert_msg(ran.ok, "node: ${ran.out}")
+        let got = looprail.gostd.trim_space(ran.out)
+        let expected = "[${std.text.join(want, ",")}]"
+        std.test.assert_msg(got == expected, "the Expert page says $got, the model $expected")
+    }
+}
+
+/// The files that declare what a test script may call: what the Expert
+/// page's TypeScript declares, emitted by tsc into dir, the hand-written
+/// declarations under ../ts/, and testdata/test-globals.d.ts.
+fn declarations(dir: str) -> (Vec<str>, str) needs { std.sys.Host } {
+    let ran = run_tool("tsc", ["-p", "$FRONT/ts/expert", "--declaration", "--emitDeclarationOnly", "--outDir", dir.clone()], ".")
+    if !ran.ok {
+        return ([], "tsc on the page's TypeScript: ${ran.out}")
+    }
+    let out: Vec<str> = []
+    for root in [dir.clone(), "$FRONT/ts/common", "$FRONT/ts/expert"] {
+        for f in files_under(root, ".d.ts") ?? [] {
+            out.push(f.clone())
+        }
+    }
+    out.push("$GO_RENDER/testdata/test-globals.d.ts")
+    (out, "")
+}
+
+/// Runs tsc on files as one program of browser scripts. Strict mode stays
+/// off: the test scripts are plain JavaScript, so an implicit any is not
+/// an error, but a wrong property, call or argument is.
+fn type_check(files: [str]) -> Ran needs { std.sys.Host } {
+    let args: Vec<str> = ["--allowJs", "--checkJs", "--strict", "false", "--noEmit", "--noResolve", "--skipLibCheck", "--target", "es2020", "--lib", "es2020,dom,dom.iterable", "--types", ""]
+    for f in files {
+        args.push(f.clone())
+    }
+    run_tool("tsc", args, ".")
+}
+
+// The scripts the page's browser tests put on it type-check with --checkJs
+// against the declarations of the page's own TypeScript, each as the
+// browser loads it: with the live prelude for a live one, but never with
+// another test's script. site.js is the site's, which the site checks.
+@timeout(secs: 900)
+test "the page scripts type-check" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("render-tsc")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let (decls, why) = declarations(tmp.path())
+        std.test.assert_msg(why == "" && decls.len() > 1, why)
+        let seen: u64 = 0
+        for test_file in files_under("$GO_RENDER/testdata", ".js")? {
+            let name = looprail.gostd.base_of(test_file)
+            if looprail.gostd.dir_of(test_file) != "$GO_RENDER/testdata" || name == "site.js" || name == "live-prelude.js" {
+                continue
+            }
+            seen += 1
+            let files = decls.clone()
+            if name.starts_with("live-") {
+                files.push("$GO_RENDER/testdata/live-prelude.js")
+            }
+            files.push(test_file.clone())
+            let ran = type_check(files)
+            std.test.assert_msg(ran.ok, "tsc on $name: ${ran.out}")
+        }
+        assert seen > 10
+    }
+}
+
+// The type check fails a script that calls what the root does not have,
+// which a check for syntax alone passes: a namespace it does not hold, and
+// what looprail.kit, looprail.live and the views live returns do not.
+@timeout(secs: 600)
+test "the page scripts type check catches an unknown call" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("render-tsc")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let (decls, why) = declarations(tmp.join("decls")?)
+        std.test.assert_msg(why == "" && decls.len() > 1, why)
+        for call in ["looprail.nope();", "looprail.kit.nope();", "looprail.live.nope();", "looprail.live.run().nope;"] {
+            let bad = tmp.join("bad.js")?
+            std.sys.write_text(bad, "$call\n")?
+            let files = decls.clone()
+            files.push(bad)
+            let ran = type_check(files)
+            std.test.assert_msg(!ran.ok, "tsc passed a script that calls $call")
+            std.test.assert_msg(ran.out.contains("nope"), "tsc failed on $call for another reason: ${ran.out}")
+        }
+    }
+}
+
+/// Runs biome in dir, which holds a biome.json, and answers its report and
+/// the TypeScript files it linted, relative to dir.
+fn lint_scripts(dir: str) -> (Ran, Vec<str>) needs { std.sys.Host } {
+    let ran = run_tool("biome", ["lint", "--colors=off", "--verbose", "--max-diagnostics=none", "--error-on-warnings", "--no-errors-on-unmatched", "."], dir)
+    let files: Vec<str> = []
+    let listing = false
+    for raw in ran.out.split("\n") {
+        let line = looprail.gostd.trim_space(raw)
+        if line.ends_with("Files processed:") {
+            listing = true
+        } else if line == "" {
+        } else if listing && line.starts_with("- ") {
+            let name = line[2..].clone()
+            if name.ends_with(".ts") {
+                files.push(name)
+            }
+        } else if listing {
+            listing = false
+        }
+    }
+    (ran, files)
+}
+
+/// Says line, from its start past white space, begins with //, then white
+/// space, then at.
+fn comment_line(line: str, slashes: str, rest: str) -> bool {
+    let t = std.text.trim_start(line)
+    if !t.starts_with(slashes) {
+        return false
+    }
+    std.text.trim_start(t[slashes.len()..].clone()).starts_with(rest)
+}
+
+/// Says line is a reference by path, as Go's
+/// ^\s*///\s*<reference path="[^"]+"\s*/>\s*$ reads it.
+fn path_reference(line: str) -> bool {
+    let t = looprail.gostd.trim_space(line)
+    if !t.starts_with("///") {
+        return false
+    }
+    let r = std.text.trim_start(t[3..].clone())
+    let head = "<reference path=\""
+    if !r.starts_with(head) {
+        return false
+    }
+    let close = r.find_from("\"", head.len()) ?? 0
+    if close <= head.len() {
+        return false
+    }
+    looprail.gostd.trim_space(r[close + 1..].clone()) == "/>"
+}
+
+/// The problems of files, relative to dir, by the rules biome has no rule
+/// for: no // @ts-nocheck; no suppression but of an any, with its reason,
+/// since every other exception goes in biome.json; a reference names a
+/// file by path, as tsconfig sets the types and the libs; and no character
+/// of the private use area, which shows as nothing and an editor may strip.
+fn source_rules(dir: str, files: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let problems: Vec<str> = []
+    for name in files {
+        let src = std.sys.Fs.read_text(std.path.join(dir, name))?
+        for line in src.lines() {
+            if comment_line(line, "//", "@ts-nocheck") {
+                let after = std.text.trim_start(std.text.trim_start(line)[2..].clone())
+                let next = if after.len() > 11 { after.byte(11) } else { ' ' }
+                if !(std.text.is_ascii_alnum(next) || next == '_') {
+                    problems.push("$name: // @ts-nocheck turns the type check off")
+                }
+            }
+            let t = std.text.trim_start(line)
+            if t.starts_with("///") && std.text.trim_start(t[3..].clone()).starts_with("<") && !path_reference(line) {
+                problems.push("$name: ${json_quote(looprail.gostd.trim_space(line))}; a reference names a file with path=, and tsconfig sets the types and the libs")
+            }
+        }
+        // Go's biome-ignore(\S*)\s+(\S+).
+        let at: u64 = 0
+        while (try src.find_from("biome-ignore", at)) is .Ok(i) {
+            at = i + 1
+            let j = i + 12
+            let tail_start = j
+            while j < src.len() && !std.text.is_ascii_space(src.byte(j)) {
+                j += 1
+            }
+            let tail = src[tail_start..j].clone()
+            let k = j
+            while k < src.len() && std.text.is_ascii_space(src.byte(k)) {
+                k += 1
+            }
+            if k == j {
+                continue
+            }
+            let r = k
+            while r < src.len() && !std.text.is_ascii_space(src.byte(r)) {
+                r += 1
+            }
+            if r == k {
+                continue
+            }
+            if tail != "" || src[k..r] != "lint/suspicious/noExplicitAny:" {
+                problems.push("$name: ${json_quote(src[i..r].clone())} suppresses a rule in the source; only an any may be, with the reason why, and every other exception goes in biome.json")
+            }
+        }
+        for c in src.chars() {
+            if c >= 0xE000 && c <= 0xF8FF {
+                let hex = ""
+                std.text.push_hex_u64_upper(mut hex, c.to_u64(), 4)
+                problems.push("$name: a literal U+$hex, which shows as nothing and an editor may strip; write it as the escape \\u$hex")
+            }
+        }
+    }
+    problems
+}
+
+// biome lints every TypeScript file under front/ with front/biome.json,
+// and the same files hold to the rules biome cannot express.
+@timeout(secs: 600)
+test "the page scripts lint" {
+    provide { std.sys.Host } {
+        let (ran, files) = lint_scripts(FRONT)
+        std.test.assert_msg(ran.ok, "biome on the pages' TypeScript: ${ran.out}")
+        std.test.assert_msg(!files.is_empty(), "biome linted no TypeScript file: ${ran.out}")
+        let problems = source_rules(FRONT, files)?
+        std.test.assert_msg(problems.is_empty(), std.text.join(problems, "\n"))
+    }
+}
+
+/// An empty front/ with its lint config, for one case, under the repo's
+/// git-ignored .tmp/, not the temp dir: biome skips type inference under a
+/// folder named .cache, where looprail-dev's TMPDIR is, and so would pass
+/// a floating promise there.
+fn lint_scratch() -> std.r#test.TempDir needs { std.sys.Host } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("../.tmp")?
+    let base = std.sys.Fs.resolve("../.tmp")?
+    let tmp = std.r#test.TempDir.new_in(base, "tslint-")?
+    errdefer std.r#test.TempDir.close_quiet(move tmp)
+    let raw = std.text.from_utf8_lossy(std.sys.Fs.read("$FRONT/biome.json")?.view_of())
+    let config = looprail.spec.schema.decode_json(raw) ?? .Null
+    let fields = match config {
+        .Object { fields } => fields.clone(),
+        _ => Map.new<str, looprail.spec.schema.Value>(),
+    }
+    // The repo's .gitignore leaves out .tmp/, so the scratch copy reads none.
+    fields.insert("vcs", schema_of("enabled", .Bool { value: false }))
+    std.sys.write_text(tmp.join("biome.json")?, looprail.spec.schema.json_text(.Object { fields }))?
+    std.sys.Fs.make_dir_all(tmp.join("lint")?)?
+    for e in std.sys.Fs.list("$FRONT/lint")? {
+        if e.name.ends_with(".grit") {
+            std.sys.Fs.write(tmp.join("lint/${e.name}")?, std.sys.Fs.read("$FRONT/lint/${e.name}")?)?
+        }
+    }
+    tmp
+}
+
+/// One case of the lint: a file at path under front/, and what the lint
+/// says of it, "" when it passes.
+struct LintCase {
+    name: str
+    path: str
+    src: str
+    want: str
+}
+
+/// What is wrong with how the lint takes c, or "".
+fn lint_case_wrong(c: LintCase) -> str needs { std.sys.Host } {
+    let made = try lint_scratch()
+    let tmp = match made {
+        .Ok(t) => t,
+        .Err(e) => return "${c.name}: no scratch folder: ${std.text.show(e)}",
+    }
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let file = std.path.join(tmp.path(), c.path)
+    let parent = looprail.gostd.dir_of(file)
+    if !(try std.sys.Fs.make_dir_all(parent)).is_ok() || !(try std.sys.write_text(file, c.src)).is_ok() {
+        return "${c.name}: the case does not write"
+    }
+    let (ran, files) = lint_scripts(tmp.path())
+    let checked: Option<Vec<str>> = try source_rules(tmp.path(), files)
+    let problems = checked ?? ["${c.name}: the linted files do not read"]
+    let report = "${ran.out}${std.text.join(problems, "\n")}"
+    if c.want == "" {
+        if !ran.ok || !problems.is_empty() {
+            return "the lint failed ${c.path}: $report"
+        }
+        return ""
+    }
+    if ran.ok && problems.is_empty() {
+        return "the lint passed ${c.path}, want ${c.want}: $report"
+    }
+    if !report.contains(c.want) {
+        return "the lint failed ${c.path} for another reason than ${c.want}: $report"
+    }
+    ""
+}
+
+// The lint fails a file that breaks each rule it claims, and passes the
+// exceptions the config states, wherever under front/ the file lies.
+@timeout(secs: 1800)
+test "the page scripts lint catches each rule" {
+    provide { std.sys.Host } {
+        let markup = std.sys.Fs.read_text("$FRONT/ts/common/markup.ts")?
+        let unused = "const unused = 1;\n"
+        let cases: Vec<LintCase> = [
+            LintCase { name: "an any with no comment", path: "ts/common/case.ts", src: "function f(x: any): void {\n  console.log(x);\n}\nf(1);\n", want: "lint/suspicious/noExplicitAny" },
+            LintCase { name: "an any whose comment gives no reason", path: "ts/common/case.ts", src: "// biome-ignore lint/suspicious/noExplicitAny:\nfunction f(x: any): void {\n  console.log(x);\n}\nf(1);\n", want: "suppressions/parse" },
+            LintCase { name: "an any whose comment says why", path: "ts/common/case.ts", src: "// biome-ignore lint/suspicious/noExplicitAny: the test needs one\nfunction f(x: any): void {\n  console.log(x);\n}\nf(1);\n", want: "" },
+            LintCase { name: "an unused variable under ts/", path: "ts/expert/page/case.ts", src: unused.clone(), want: "lint/correctness/noUnusedVariables" },
+            LintCase { name: "an unused variable under web2/ts/", path: "web2/ts/case.ts", src: unused.clone(), want: "lint/correctness/noUnusedVariables" },
+            LintCase { name: "an unused variable in render/testdata/", path: "render/testdata/case.ts", src: unused.clone(), want: "" },
+            LintCase { name: "an unused parameter", path: "ts/common/case.ts", src: "function f(a: number, b: number): number {\n  return a;\n}\nf(1, 2);\n", want: "lint/correctness/noUnusedFunctionParameters" },
+            LintCase { name: "a floating promise", path: "ts/simple/case.ts", src: "async function p(): Promise<number> {\n  return 1;\n}\nfunction f(): void {\n  p();\n}\nf();\n", want: "lint/nursery/noFloatingPromises" },
+            LintCase { name: "a voided promise", path: "ts/simple/case.ts", src: "async function p(): Promise<number> {\n  return 1;\n}\nfunction f(): void {\n  void p();\n}\nf();\n", want: "" },
+            LintCase { name: "a @ts-ignore", path: "ts/common/case.ts", src: "// @ts-ignore\nconst n: number = 1;\nconsole.log(n);\n", want: "lint/suspicious/noTsIgnore" },
+            LintCase { name: "a @ts-nocheck", path: "ts/common/case.ts", src: "// @ts-nocheck\nconsole.log(1);\n", want: "@ts-nocheck" },
+            LintCase { name: "a namespace written with module", path: "ts/common/case.ts", src: "module looprail {\n  export const x = 1;\n}\nconsole.log(looprail.x);\n", want: "lint/suspicious/useNamespaceKeyword" },
+            LintCase { name: "a reference by types", path: "ts/common/case.ts", src: "/// <reference types=\"node\" />\nconsole.log(1);\n", want: "a reference names a file" },
+            LintCase { name: "a reference by path", path: "ts/common/case.ts", src: "/// <reference path=\"format.ts\" />\nconsole.log(1);\n", want: "" },
+            LintCase { name: "a literal private use character", path: "ts/common/case.ts", src: "const mark = '\u{E000}';\nconsole.log(mark);\n", want: "a literal U+E000" },
+            LintCase { name: "a private use character as an escape", path: "ts/common/case.ts", src: "const mark = '\\uE001';\nconsole.log(mark);\n", want: "" },
+            LintCase { name: "a suppression of another rule", path: "ts/common/case.ts", src: "// biome-ignore lint/correctness/noUnusedVariables: kept\nconst unused = 1;\n", want: "suppresses a rule in the source" },
+            LintCase { name: "innerHTML fed with a variable", path: "ts/common/case.ts", src: "function f(el: HTMLElement, s: string): void {\n  el.innerHTML = s;\n}\nf(document.body, location.hash);\n", want: "HTML sink" },
+            LintCase { name: "outerHTML added to", path: "ts/common/case.ts", src: "document.body.outerHTML += location.hash;\n", want: "HTML sink" },
+            LintCase { name: "insertAdjacentHTML fed with a template", path: "ts/common/case.ts", src: "document.body.insertAdjacentHTML('beforeend', `<b>$${location.hash}</b>`);\n", want: "HTML sink" },
+            LintCase { name: "static markup in the sinks", path: "ts/common/case.ts", src: "document.body.innerHTML = '<p>x</p>';\ndocument.body.insertAdjacentHTML('beforeend', `<br>`);\n", want: "" },
+            LintCase { name: "innerHTML by its quoted name", path: "ts/common/case.ts", src: "function f(el: HTMLElement, s: string): void {\n  el['innerHTML'] = s;\n}\nf(document.body, location.hash);\n", want: "HTML sink" },
+            LintCase { name: "outerHTML by its name in a template, added to", path: "ts/common/case.ts", src: "document.body[`outerHTML`] += location.hash;\n", want: "HTML sink" },
+            LintCase { name: "insertAdjacentHTML by its quoted name", path: "ts/common/case.ts", src: "document.body['insertAdjacentHTML']('beforeend', location.hash);\n", want: "HTML sink" },
+            LintCase { name: "insertAdjacentHTML after optional chaining", path: "ts/common/case.ts", src: "document.querySelector('p')?.insertAdjacentHTML('beforeend', location.hash);\n", want: "HTML sink" },
+            LintCase { name: "static markup by a quoted name", path: "ts/common/case.ts", src: "document.body['innerHTML'] = '<p>x</p>';\n", want: "" },
+            LintCase { name: "another key by its quoted name", path: "ts/common/case.ts", src: "document.body['textContent'] = location.hash;\n", want: "" },
+            LintCase { name: "document.write", path: "ts/common/case.ts", src: "document.write('<p>x</p>');\n", want: "document.write" },
+            LintCase { name: "document.writeln of the window", path: "ts/common/case.ts", src: "window.document.writeln(location.hash);\n", want: "document.write" },
+            LintCase { name: "document.write by its quoted name", path: "ts/common/case.ts", src: "document['write'](location.hash);\n", want: "document.write" },
+            LintCase { name: "the markup helper at its path", path: "ts/common/markup.ts", src: markup.clone(), want: "" },
+            LintCase { name: "the markup helper anywhere else", path: "ts/expert/page/markup.ts", src: markup.clone(), want: "HTML sink" },
+        ]
+        for c in cases {
+            let wrong = lint_case_wrong(c)
+            std.test.assert_msg(wrong == "", "${c.name}: $wrong")
+        }
+    }
+}
+
+/// The scripts that hand a string they built to the page through
+/// looprail.markup, ts/common/markup.ts, by their path under front/, with
+/// how many calls each makes. Each is a row of lint/README.md, which says
+/// why its HTML is safe: a new call fails until someone has read it and
+/// changed both.
+fn markup_calls() -> Map<str, u64> {
+    let m = Map.new<str, u64>()
+    m.insert("ts/common/json.ts", 2)
+    m.insert("ts/common/live-header.ts", 1)
+    m.insert("ts/common/markdown.ts", 1)
+    m.insert("ts/expert/line/live-io.ts", 3)
+    m.insert("ts/expert/line/live-rows.ts", 2)
+    m.insert("ts/expert/line/live-runs.ts", 1)
+    m.insert("ts/expert/notes/live-notes.ts", 1)
+    m.insert("ts/expert/page/chooser.ts", 1)
+    m.insert("ts/expert/page/line.ts", 6)
+    m.insert("ts/expert/state/live-design.ts", 3)
+    m.insert("ts/expert/trail/live-trail-episodes.ts", 1)
+    m.insert("ts/expert/trail/live-trail-flat.ts", 2)
+    m.insert("ts/expert/trail/live-trail.ts", 3)
+    m.insert("ts/simple/page.ts", 2)
+    m
+}
+
+/// How many times src names looprail.markup as a word, and how many of
+/// those call put or add, as Go's \blooprail\.markup\b and
+/// \blooprail\.markup\.(put|add)\( count them.
+fn markup_uses(src: str) -> (u64, u64) {
+    let uses: u64 = 0
+    let calls: u64 = 0
+    let needle = "looprail.markup"
+    let at: u64 = 0
+    while (try src.find_from(needle, at)) is .Ok(i) {
+        at = i + 1
+        let before_ok = i == 0 || !(std.text.is_ascii_alnum(src.byte(i - 1)) || src.byte(i - 1) == '_')
+        let j = i + needle.len()
+        let after_ok = j >= src.len() || !(std.text.is_ascii_alnum(src.byte(j)) || src.byte(j) == '_')
+        if !before_ok || !after_ok {
+            continue
+        }
+        uses += 1
+        if src[j..].starts_with(".put(") || src[j..].starts_with(".add(") {
+            calls += 1
+        }
+    }
+    (uses, calls)
+}
+
+// Every script that calls looprail.markup is a row of markup_calls and of
+// lint/README.md, with the number of its calls, and calls it by name, so
+// that the count sees each call.
+test "every markup call is a row of the lint readme" {
+    provide { std.sys.Host } {
+        let got = Map.new<str, u64>()
+        for p in files_under("$FRONT/ts", ".ts")? {
+            let name = p["$FRONT/".len()..].clone()
+            if name == "ts/common/markup.ts" {
+                continue
+            }
+            let (uses, calls) = markup_uses(std.sys.Fs.read_text(p)?)
+            std.test.assert_msg(uses == calls, "$name names looprail.markup $uses times but calls put or add $calls")
+            if calls > 0 {
+                got.insert(name, calls)
+            }
+        }
+        let want = markup_calls()
+        for name in got.keys_view() {
+            std.test.assert_msg(want.lookup(name) == got.lookup(name), "$name calls looprail.markup otherwise than markup_calls says")
+        }
+        for name in want.keys_view() {
+            std.test.assert_msg(got.contains(name), "markup_calls names $name, which calls looprail.markup no more")
+        }
+        let readme = std.sys.Fs.read_text("$FRONT/lint/README.md")?
+        let rows = Map.new<str, u64>()
+        for line in readme.lines() {
+            // Go's ^\| `(ts/[^`]+)` \| (\d+) \|.
+            if !line.starts_with("| `ts/") {
+                continue
+            }
+            let close = line.find_from("`", 3) ?? 0
+            if close == 0 || !line[close..].starts_with("` | ") {
+                continue
+            }
+            let n_at = close + 4
+            let n_end = n_at
+            while n_end < line.len() && std.text.is_ascii_digit(line.byte(n_end)) {
+                n_end += 1
+            }
+            if n_end == n_at || !line[n_end..].starts_with(" |") {
+                continue
+            }
+            rows.insert(line[3..close].clone(), std.num.parse_u64(line[n_at..n_end].clone()) ?? 0)
+        }
+        assert rows.len() == want.len()
+        for name in want.keys_view() {
+            std.test.assert_msg(rows.lookup(name) == want.lookup(name), "lint/README.md's row of $name differs from markup_calls")
+        }
+    }
+}

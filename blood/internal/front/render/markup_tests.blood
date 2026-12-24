@@ -1,0 +1,280 @@
+namespace looprail.front.render
+
+// Go's markup_test.go, and the browser tests of page_test.go.
+
+/// The elements that never take a close tag. An SVG element closes itself
+/// with />.
+fn void_tags() -> Vec<str> { ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"] }
+
+/// The index of the > that ends the tag opening at at, past any quoted
+/// attribute value, or None.
+fn tag_end(markup: str, at: u64) -> Option<u64> {
+    let quote: u8 = 0
+    for i in at + 1..markup.len() {
+        let c = markup.byte(i)
+        if quote != 0 {
+            if c == quote {
+                quote = 0
+            }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '>' {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Where the first tag of markup that does not match is, or "" when every
+/// open tag is closed in order. A script's or a style's text is skipped,
+/// as is a comment.
+fn unbalanced(markup: str) -> str {
+    let open: Vec<str> = []
+    let at: u64 = 0
+    while at < markup.len() {
+        let found = try markup.find_from("<", at)
+        let .Ok(lt) = found else { break }
+        at = lt
+        if markup[at..].starts_with("<!--") {
+            let ended = try markup.find_from("-->", at)
+            let .Ok(end) = ended else { return "a comment at $at is not closed" }
+            at = end + 3
+            continue
+        }
+        let .Some(end) = tag_end(markup, at) else { return "the tag at $at is not closed" }
+        let tag = markup[at + 1..end].clone()
+        let start = at
+        at = end + 1
+        let closing = tag.starts_with("/")
+        let name = std.text.lower(if closing { tag[1..].clone() } else { tag.clone() })
+        let cut: u64 = 0
+        while cut < name.len() && !std.text.is_ascii_space(name.byte(cut)) && name.byte(cut) != '/' {
+            cut += 1
+        }
+        name = name[..cut].clone()
+        if name == "" || !std.text.is_ascii_alpha(name.byte(0)) {
+            continue
+        }
+        if closing {
+            if open.is_empty() || open[open.len() - 1] != name {
+                let top = if open.is_empty() { "" } else { open[open.len() - 1].clone() }
+                return "</$name> at $start closes <$top>"
+            }
+            open.truncate(open.len() - 1)
+        } else if void_tags().contains(name) || tag.ends_with("/") {
+        } else if name == "script" || name == "style" {
+            let shut = "</$name>"
+            let ended = try markup.find_from(shut, at)
+            let .Ok(close) = ended else { return "<$name> at $start is not closed" }
+            at = close + shut.len()
+        } else {
+            open.push(name)
+        }
+    }
+    if !open.is_empty() {
+        return "these tags are never closed: ${std.text.join(open, " ")}"
+    }
+    ""
+}
+
+test "unbalanced finds a mismatch" {
+    let cases: Vec<(str, bool)> = [
+        (r##"<div><p>a<br>b</p><svg><path d="M0 0"/><use href="#x"></use></svg></div>"##, true),
+        (r#"<div title="a > b"><script>if (a < b) x('</div>');</script></div>"#, true),
+        ("<div><p>a</div></p>", false),
+        ("<div><span>a</span>", false),
+        ("<ul><li>a</ul>", false),
+    ]
+    for c in cases {
+        let got = unbalanced(c.0)
+        std.test.assert_msg((got == "") == c.1, "unbalanced(${c.0}) = $got")
+    }
+}
+
+// Every tag the folder, file and live pages open is closed, in order.
+test "the page is balanced" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            for p in [("folder", folder_page()?), ("file", file_page()?), ("live", live_page())] {
+                let b = body(p.1)
+                let cut = b.rfind("</html>")?
+                let why = unbalanced(b[..cut].clone())
+                std.test.assert_msg(why == "", "the ${p.0} page is not balanced: $why")
+            }
+        }
+    }
+}
+
+/// Each id a script looks up, as Go's getElementById\('([^']+)'\) and
+/// querySelector(?:All)?\('#([\w-]+) find them.
+fn looked_up_ids(scripts: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while (try scripts.find_from("getElementById('", at)) is .Ok(i) {
+        at = i + 1
+        let start = i + 16
+        let end = scripts.find_from("'", start) ?? scripts.len()
+        if end > start && end < scripts.len() && scripts[end..].starts_with("')") && !scripts[start..end].contains("\n") {
+            out.push(scripts[start..end].clone())
+        }
+    }
+    for head in ["querySelector('#", "querySelectorAll('#"] {
+        let from: u64 = 0
+        while (try scripts.find_from(head, from)) is .Ok(i) {
+            from = i + 1
+            let start = i + head.len()
+            let j = start
+            while j < scripts.len() && (std.text.is_ascii_alnum(scripts.byte(j)) || scripts.byte(j) == '_' || scripts.byte(j) == '-') {
+                j += 1
+            }
+            if j > start {
+                out.push(scripts[start..j].clone())
+            }
+        }
+    }
+    out
+}
+
+/// page with each <script>…</script> and <style>…</style> left out, as Go's
+/// (?s)<script>.*?</script>|<style>.*?</style> finds them.
+fn without_scripts(page: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < page.len() {
+        let s = page.find_from("<script>", at) ?? page.len()
+        let c = page.find_from("<style>", at) ?? page.len()
+        let i = std.num.min(s, c)
+        out.push(page[at..i])
+        if i >= page.len() {
+            break
+        }
+        let shut = if i == s { "</script>" } else { "</style>" }
+        let end = page.find_from(shut, i) ?? page.len()
+        at = std.num.min(page.len(), end + shut.len())
+    }
+    out
+}
+
+/// The name of each data- attribute page carries, as Go's
+/// \sdata-([a-z][a-z-]*)[\s=>] finds them, each once.
+fn data_attrs(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while (try page.find_from("data-", at)) is .Ok(i) {
+        at = i + 1
+        if i == 0 || !std.text.is_ascii_space(page.byte(i - 1)) {
+            continue
+        }
+        let start = i + 5
+        if start >= page.len() || !(page.byte(start) >= 'a' && page.byte(start) <= 'z') {
+            continue
+        }
+        let j = start
+        while j < page.len() && (page.byte(j) >= 'a' && page.byte(j) <= 'z' || page.byte(j) == '-') {
+            j += 1
+        }
+        if j < page.len() && (std.text.is_ascii_space(page.byte(j)) || page.byte(j) == '=' || page.byte(j) == '>') {
+            let name = page[start..j].clone()
+            if !out.contains(name) {
+                out.push(name)
+            }
+        }
+    }
+    out
+}
+
+/// Says code reads the data- attribute name: as dataset.<name> in camel
+/// case, in a selector, or by its name in quotes.
+fn reads_data(code: str, name: str) -> bool {
+    let parts = name.split("-")
+    let camel = parts[0].clone()
+    for i in 1..parts.len() {
+        let p = parts[i]
+        if p.len() > 0 {
+            camel.push(std.text.upper(p[..1].clone()))
+            camel.push(p[1..])
+        }
+    }
+    code.contains("dataset.$camel") || code.contains("[data-$name") || code.contains("'data-$name'")
+}
+
+// The page's hooks and its scripts agree: every id a script looks up is on
+// the template, and every data- attribute the pages carry is read by a
+// script, a style or a browser test's script.
+test "the page carries what the scripts reach" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let scripts = ""
+            let styles = ""
+            for p in all_assets() {
+                if p.ends_with(".js") {
+                    scripts.push(asset(p))
+                } else if p.ends_with(".css") {
+                    styles.push(asset(p))
+                }
+            }
+            for id in looked_up_ids(scripts) {
+                std.test.assert_msg(PAGE_HTML_TMPL.contains("id=\"$id\""), "a script looks up #$id, which the template does not have")
+            }
+            let read = "$scripts$styles"
+            let dir = std.path.join(GO_RENDER, "testdata")
+            for e in std.sys.Fs.list(dir)? {
+                if e.name.ends_with(".js") && e.name != "site.js" {
+                    read.push(std.sys.Fs.read_text(std.path.join(dir, e.name))?)
+                }
+            }
+            let seen = Set.new<str>()
+            for page in [folder_page()?, file_page()?, live_page(), setup_page(looprail.spec.Sets {})?] {
+                for name in data_attrs(without_scripts(body(page))) {
+                    if seen.contains(name) {
+                        continue
+                    }
+                    let _ = seen.insert(name.clone())
+                    // data-model names a decision model's row in Setup, as
+                    // data-agent names an agent's, for the tests alone.
+                    std.test.assert_msg(name == "model" || reads_data(read, name), "the page carries data-$name, which no script or style reads")
+                }
+            }
+            assert seen.len() > 20
+        }
+    }
+}
+
+// testdata/page.js drives the folder's and a file's page in a browser.
+// Without one, this holds the two pages it opens.
+test "the page in the browser" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            for page in [folder_page()?, file_page()?] {
+                let wrong = browser_page(page, ["page.js"])
+                std.test.assert_msg(wrong == "", wrong)
+            }
+        }
+    }
+}
+
+// The Line view draws the on_fail paths testdata/page.js does not meet, as
+// testdata/returns.js checks in a browser. Without one, this holds the
+// pages of ahead.toml and lanes.toml it opens.
+test "the line's return paths" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            for name in ["ahead.toml", "lanes.toml"] {
+                let wrong = browser_page(fixture_page(name)?, ["returns.js"])
+                std.test.assert_msg(wrong == "", wrong)
+            }
+        }
+    }
+}
+
+// The Line view of a looprail with no inputs draws its first and last
+// steps as stacked lanes, as testdata/splits.js checks in a browser.
+// Without one, this holds the page of forks.toml it opens.
+test "the line splits" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let wrong = browser_page(fixture_page("forks.toml")?, ["splits.js"])
+            std.test.assert_msg(wrong == "", wrong)
+        }
+    }
+}

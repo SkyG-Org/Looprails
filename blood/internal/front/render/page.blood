@@ -1,0 +1,955 @@
+namespace looprail.front.render
+
+// The page: what Go's page.html.tmpl writes through html/template, written
+// on an http.HtmlBuf. The markup the template holds goes in as it stands,
+// through raw, and each value through t or a, which escape it for element
+// text or a quoted attribute, or through href, which writes a link within
+// the page or an address that attr_url takes. A value Go's template writes
+// as template.HTML is markup this package built on an HtmlBuf, every value
+// in it escaped, and goes in as it stands; so do the page's own styles and
+// scripts, from its assets. Nothing a looprail or a run wrote reaches a
+// script or a style element but the state data, which script_json makes
+// safe there as Go's json.Marshal does.
+
+/// s as html/template writes it in text and attributes: a NUL as U+FFFD.
+fn nul_free(s: str) -> str {
+    if !s.contains("\u{0}") {
+        return s.clone()
+    }
+    s.replace("\u{0}", "\u{FFFD}")
+}
+
+/// Writes s as element text.
+fn t(mut b: http.HtmlBuf, s: str) {
+    b.text(nul_free(s))
+}
+
+/// Writes ` name="value"`, the value escaped.
+fn a(mut b: http.HtmlBuf, name: str, value: str) {
+    let _ = b.attr(name, nul_free(value))
+}
+
+/// Writes ` href="#id"`: a link within the page.
+fn href(mut b: http.HtmlBuf, id: str) {
+    let _ = b.attr_url("href", "#${nul_free(id)}")
+}
+
+/// Writes the icon of the class.
+fn icon(mut b: http.HtmlBuf, class: str) {
+    b.raw("<svg class=\"ic\" viewBox=\"0 0 16 16\" aria-hidden=\"true\" focusable=\"false\"><use")
+    href(mut b, icon_of_class(class))
+    b.raw("/></svg>")
+}
+
+/// Writes the Theme button, as both headers hold it.
+fn theme_button(mut b: http.HtmlBuf) {
+    b.raw("\n<button class=\"btn theme-open js-only\" id=\"theme-open\" data-el=\"theme\" type=\"button\" title=\"Theme\" aria-label=\"Theme\" aria-haspopup=\"dialog\" aria-expanded=\"false\">\n<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path class=\"half\" d=\"M12 3a9 9 0 0 1 0 18z\"/></svg>\n</button>")
+}
+
+/// Writes a fold button of the live header: slots, inputs or now.
+fn fold_button(mut b: http.HtmlBuf, which: str) {
+    if which == "slots" {
+        b.raw("<button type=\"button\" class=\"fold\" data-fold=\"slots\" aria-expanded=\"false\" title=\"Show or hide the limit slots and the tokens and the lines changed\"><span class=\"slabel\">Slots &amp; totals</span></button>")
+    } else if which == "inputs" {
+        b.raw("<button type=\"button\" class=\"fold\" data-fold=\"inputs\" aria-expanded=\"false\" title=\"Show or hide the run's inputs\"><span class=\"slabel\">Inputs</span></button>")
+    } else {
+        b.raw("<button type=\"button\" class=\"fold nowfold\" data-fold=\"now\" aria-expanded=\"false\" title=\"Show or hide the Now strip and the full progress bar\" aria-label=\"Show or hide the Now strip and the full progress bar\"></button>")
+    }
+}
+
+/// Writes links, joined by commas, each its name in code.
+fn link_list(mut b: http.HtmlBuf, links: Vec<Link>) {
+    for i in 0..links.len() {
+        if i > 0 { b.raw(", ") }
+        b.raw("<a")
+        href(mut b, links[i].id)
+        b.raw("><code>")
+        t(mut b, links[i].name)
+        b.raw("</code></a>")
+    }
+}
+
+/// Writes a list of rows, as Go's rows template does.
+fn write_rows(mut b: http.HtmlBuf, rows: Vec<Row>) {
+    b.raw("\n<dl>")
+    for r in rows {
+        b.raw("\n<dt>")
+        t(mut b, r.label)
+        b.raw("</dt>\n<dd>")
+        if r.style == STYLE_CODE {
+            b.raw("<pre>")
+            t(mut b, r.text)
+            b.raw("</pre>")
+        } else if r.style == STYLE_JSON {
+            b.raw(r.json)
+        } else if r.style == STYLE_LINKS {
+            link_list(mut b, r.links)
+        } else if r.style == STYLE_ITEMS {
+            for i in 0..r.items.len() {
+                if i > 0 { b.raw(", ") }
+                b.raw("<code>")
+                t(mut b, r.items[i])
+                b.raw("</code>")
+            }
+        } else {
+            b.raw("<code>")
+            t(mut b, r.text)
+            b.raw("</code>")
+        }
+        if r.note != "" {
+            b.raw(" <span class=\"note\">")
+            t(mut b, r.note)
+            b.raw("</span>")
+        }
+        b.raw("</dd>")
+    }
+    b.raw("\n</dl>")
+}
+
+/// Writes an input, as Go's input template does.
+fn write_input(mut b: http.HtmlBuf, i: Input) {
+    b.raw("\n<div class=\"inhead\"><code class=\"inname\">")
+    t(mut b, i.name)
+    b.raw("</code><span class=\"type\">")
+    b.raw(i.type_html)
+    b.raw("</span>")
+    if i.required {
+        b.raw("<span class=\"req\">required</span>")
+    }
+    b.raw("\n<button type=\"button\" class=\"chip js-only\"")
+    a(mut b, "data-input", i.key)
+    b.raw(" aria-pressed=\"false\" title=\"Highlight the steps that read it\">Readers</button></div>")
+    if i.description != "" {
+        b.raw("\n<p class=\"idesc\">")
+        t(mut b, i.description)
+        b.raw("</p>")
+    }
+    if i.source != "" {
+        b.raw("\n<p class=\"from\">")
+        if i.source_id != "" {
+            b.raw("Taken from <a")
+            href(mut b, i.source_id)
+            b.raw(">")
+            t(mut b, i.source)
+            b.raw("</a>.")
+        } else {
+            t(mut b, i.source)
+        }
+        b.raw("</p>")
+    }
+}
+
+/// Writes a looprail's inputs, derived inputs and limits, as Go's inputs
+/// template does.
+fn write_inputs(mut b: http.HtmlBuf, info: LooprailInfo) {
+    b.raw("\n<div class=\"inputs\">")
+    if !info.inputs.is_empty() {
+        b.raw("\n<div class=\"group\">\n<h3>Inputs</h3>\n<ul class=\"list\">")
+        for i in info.inputs {
+            b.raw("\n<li>")
+            write_input(mut b, i)
+            b.raw("</li>")
+        }
+        b.raw("\n</ul>\n</div>")
+    }
+    if !info.derived.is_empty() {
+        b.raw("\n<div class=\"group\">\n<h3>Derived inputs</h3>\n<ul class=\"list\">")
+        for i in info.derived {
+            b.raw("\n<li><div class=\"inhead\"><code class=\"inname\">")
+            t(mut b, i.name)
+            b.raw("</code><span class=\"type\">")
+            b.raw(i.type_html)
+            b.raw("</span>\n<button type=\"button\" class=\"chip js-only\"")
+            a(mut b, "data-input", i.key)
+            b.raw(" aria-pressed=\"false\" title=\"Highlight the steps that read it\">Readers</button></div>\n<p class=\"idesc\">Worked out as <code>")
+            t(mut b, i.source)
+            b.raw("</code></p></li>")
+        }
+        b.raw("\n</ul>\n</div>")
+    }
+    if !info.limits.is_empty() {
+        b.raw("\n<div class=\"group\">\n<h3>Limits</h3>\n<ul class=\"list\">")
+        for p in info.limits {
+            b.raw("\n<li><div class=\"inhead\"><code class=\"inname\">")
+            t(mut b, p.name)
+            b.raw("</code><span class=\"type\">max_parallel ")
+            t(mut b, p.value)
+            b.raw("</span></div></li>")
+        }
+        b.raw("\n</ul>\n</div>")
+    }
+    b.raw("\n</div>")
+}
+
+/// Writes a count of steps in words.
+fn steps_words(mut b: http.HtmlBuf, n: u64) {
+    b.u64(n)
+    b.raw(if n == 1 { " step" } else { " steps" })
+}
+
+/// Writes the pills of a view's kinds.
+fn kind_pills(mut b: http.HtmlBuf, kinds: Vec<KindCount>) {
+    for k in kinds {
+        b.raw(" <span")
+        a(mut b, "class", "pill ${k.class}")
+        b.raw(">")
+        icon(mut b, k.class)
+        t(mut b, k.kind)
+        b.raw(" <b>")
+        b.u64(k.n)
+        b.raw("</b></span>")
+    }
+}
+
+/// Writes a card, as Go's card template does.
+fn write_card(mut b: http.HtmlBuf, c: Card) {
+    b.raw("\n<article")
+    a(mut b, "class", "card ${c.class}")
+    a(mut b, "id", c.id)
+    b.raw(">\n<nav class=\"crumbs\" aria-label=\"Looprails this step sits in\">")
+    for i in 0..c.crumbs.len() {
+        if i > 0 {
+            b.raw("<span class=\"sep\" aria-hidden=\"true\">&rsaquo;</span>")
+        }
+        b.raw("<a")
+        href(mut b, c.crumbs[i].id)
+        b.raw(">")
+        t(mut b, c.crumbs[i].name)
+        b.raw("</a>")
+    }
+    b.raw("</nav>\n<div class=\"chead\"><h2 class=\"name\">")
+    t(mut b, c.name)
+    b.raw("</h2><span")
+    a(mut b, "class", "pill ${c.class}")
+    b.raw(">")
+    icon(mut b, c.class)
+    t(mut b, c.kind)
+    b.raw("</span>")
+    if c.for_each != "" {
+        b.raw("<span class=\"pill foreach\"")
+        a(mut b, "title", "for_each ${c.for_each}")
+        b.raw("><svg class=\"ic\" viewBox=\"0 0 16 16\" aria-hidden=\"true\" focusable=\"false\"><use href=\"#icon-foreach\"/></svg>for_each</span>")
+    }
+    b.raw("</div>")
+    if c.description != "" {
+        b.raw("\n<p class=\"desc\">")
+        t(mut b, c.description)
+        b.raw("</p>")
+    }
+    if c.params is .Some(p) {
+        b.raw("\n<div class=\"secs\">")
+        write_inputs(mut b, p)
+        b.raw("</div>\n</article>")
+        return
+    }
+    b.raw("\n<div class=\"secs\">\n<section class=\"sec\">\n<h3>Reads</h3>")
+    if !c.reads.is_empty() || !c.env.is_empty() {
+        b.raw("\n<ul class=\"refs\">")
+        for r in c.reads {
+            b.raw("\n<li><a class=\"ref\"")
+            href(mut b, r.id)
+            b.raw("><code>")
+            t(mut b, r.reference)
+            b.raw("</code></a><span class=\"type\">")
+            b.raw(r.type_html)
+            b.raw("</span>")
+            if r.description != "" {
+                b.raw("<p class=\"idesc\">")
+                t(mut b, r.description)
+                b.raw("</p>")
+            }
+            b.raw("</li>")
+        }
+        for e in c.env {
+            b.raw("\n<li><code class=\"ref\">env.")
+            t(mut b, e)
+            b.raw("</code><span class=\"type\">environment variable</span><p class=\"idesc\">Only the name is shown, because the value may be a secret.</p></li>")
+        }
+        b.raw("\n</ul>")
+    } else {
+        b.raw("\n<p class=\"empty\">Reads no input and no other step's output.</p>")
+    }
+    b.raw("\n</section>\n<section class=\"sec\">\n<h3>Writes</h3>")
+    if !c.writes.is_empty() {
+        b.raw("\n<ul class=\"refs\">")
+        for w in c.writes {
+            b.raw("\n<li><code class=\"ref\">")
+            t(mut b, w.name)
+            b.raw("</code><span class=\"type\">")
+            b.raw(w.type_html)
+            b.raw("</span>")
+            if w.description != "" {
+                b.raw("<p class=\"idesc\">")
+                t(mut b, w.description)
+                b.raw("</p>")
+            }
+            b.raw("\n<p class=\"used\">")
+            if w.used_by.is_empty() {
+                b.raw("Used by no step.")
+            } else {
+                b.raw("Used by ")
+                link_list(mut b, w.used_by)
+            }
+            b.raw("</p></li>")
+        }
+        b.raw("\n</ul>")
+    } else {
+        b.raw("\n<p class=\"empty\">Has no outputs.</p>")
+    }
+    b.raw("\n</section>")
+    if !c.flow.is_empty() {
+        b.raw("\n<section class=\"sec\">\n<h3>Flow</h3>\n")
+        write_rows(mut b, c.flow)
+        b.raw("\n</section>")
+    }
+    if c.run is .Some(r) {
+        b.raw("\n<section class=\"sec run\">\n<h3>Runs a looprail</h3>\n<div class=\"runhead\"><code class=\"inname\">")
+        t(mut b, r.looprail.name)
+        b.raw("</code>")
+        if r.looprail.path != "" {
+            b.raw("<span class=\"path\">")
+            t(mut b, r.looprail.path)
+            b.raw("</span>")
+        }
+        b.raw("<span class=\"type\">")
+        steps_words(mut b, r.steps)
+        b.raw("</span></div>")
+        if r.for_each != "" {
+            b.raw("\n<p class=\"idesc\">Once for each item of <code>")
+            t(mut b, r.for_each)
+            b.raw("</code>, all at the same time.</p>")
+        }
+        if !r.looprail.inputs.is_empty() {
+            b.raw("\n<h4>Its inputs</h4>\n<ul class=\"list\">")
+            for i in r.looprail.inputs {
+                b.raw("\n<li>")
+                write_input(mut b, i)
+                b.raw("</li>")
+            }
+            b.raw("\n</ul>")
+        } else {
+            b.raw("\n<p class=\"empty\">It takes no inputs.</p>")
+        }
+        if r.first_id != "" || r.view_id != "" {
+            b.raw("\n<p class=\"open\">")
+            if r.first_id != "" {
+                b.raw("<a class=\"btn\"")
+                href(mut b, r.first_id)
+                b.raw(">Open its first step &rarr;</a>")
+            }
+            if r.view_id != "" {
+                b.raw(" <a class=\"btn\"")
+                href(mut b, r.view_id)
+                b.raw(">Open this looprail</a>")
+            }
+            b.raw("</p>")
+        }
+        b.raw("\n</section>")
+    }
+    if c.brief is .Some(br) {
+        b.raw("\n<section class=\"sec brief\">\n<h3>Brief</h3>\n<p class=\"path\">")
+        t(mut b, br.path)
+        b.raw("</p>")
+        if br.text != "" {
+            b.raw("\n<pre class=\"brieftext\">")
+            t(mut b, br.text)
+            b.raw("</pre>")
+        } else {
+            b.raw("\n<p class=\"empty\">The brief file is empty.</p>")
+        }
+        b.raw("\n</section>")
+    }
+    if !c.config.is_empty() {
+        b.raw("\n<section class=\"sec\">\n<h3>Configuration</h3>\n")
+        write_rows(mut b, c.config)
+        b.raw("\n</section>")
+    }
+    b.raw("\n</div>\n</article>")
+}
+
+/// Writes the files that define an agent or a model.
+fn write_where(mut b: http.HtmlBuf, list: Vec<DefinedIn>) {
+    b.raw("\n<p class=\"from\">Defined in ")
+    for i in 0..list.len() {
+        if i > 0 { b.raw(" and ") }
+        if list[i].own {
+            b.raw("this looprail")
+        } else {
+            b.raw("<code>")
+            t(mut b, list[i].name)
+            b.raw("</code>")
+        }
+        if list[i].path != "" {
+            b.raw(" <span class=\"path\">")
+            t(mut b, list[i].path)
+            b.raw("</span>")
+        }
+    }
+    b.raw("</p>")
+}
+
+/// Writes the steps that use an agent or a model.
+fn write_users(mut b: http.HtmlBuf, steps: Vec<Link>) {
+    b.raw("\n<p class=\"used\">")
+    if steps.is_empty() {
+        b.raw("Used by no step.")
+    } else {
+        b.raw("Used by ")
+        link_list(mut b, steps)
+    }
+    b.raw("</p>")
+}
+
+/// Writes the Setup view, as Go's setup template does.
+fn write_setup(mut b: http.HtmlBuf, st: SetupInfo) {
+    b.raw("\n<section class=\"setup\" data-el=\"setup\" aria-label=\"How the looprail is set up to run\">\n<h2>Setup</h2>\n<p class=\"desc\">The agents and decision models the looprail and the looprails it runs use, and the limits that cap how many of its steps run at once.</p>\n<div class=\"group sagents\">\n<h3>Named agents</h3>")
+    if !st.agents.is_empty() {
+        b.raw("\n<ul class=\"list\">")
+        for ag in st.agents {
+            b.raw("\n<li class=\"sitem\"")
+            a(mut b, "data-agent", ag.name)
+            b.raw(">\n<div class=\"inhead\"><code class=\"inname\">")
+            t(mut b, ag.name)
+            b.raw("</code><span class=\"type\">lifetime ")
+            t(mut b, ag.lifetime)
+            b.raw("</span><span class=\"type\">counts against ")
+            if ag.key != "" {
+                b.raw("<code>")
+                t(mut b, ag.key)
+                b.raw("</code>")
+            } else {
+                b.raw("no limit key")
+            }
+            b.raw("</span></div>")
+            write_where(mut b, ag.where_)
+            if !ag.pins.is_empty() {
+                b.raw("\n<p class=\"from\">Pinned for this run by <code>--set @")
+                t(mut b, ag.name)
+                b.raw("</code>: ")
+                for i in 0..ag.pins.len() {
+                    if i > 0 { b.raw(", ") }
+                    b.raw("<code>")
+                    t(mut b, ag.pins[i])
+                    b.raw("</code>")
+                }
+                b.raw("</p>")
+            }
+            b.raw("\n<ol class=\"llm\">")
+            for l in ag.llm {
+                b.raw(if l.pinned { "\n<li class=\"pinned\"><h4>llm " } else { "\n<li><h4>llm " })
+                b.u64(l.index)
+                if l.pinned {
+                    b.raw(" <span class=\"note\">pinned</span>")
+                }
+                b.raw("</h4>")
+                write_rows(mut b, l.rows)
+                b.raw("</li>")
+            }
+            b.raw("\n</ol>")
+            write_users(mut b, ag.steps)
+            b.raw("\n</li>")
+        }
+        b.raw("\n</ul>")
+    } else {
+        b.raw("\n<p class=\"empty\">Defines no named agent.</p>")
+    }
+    b.raw("\n</div>\n<div class=\"group smodels\">\n<h3>Decision models</h3>")
+    if !st.models.is_empty() {
+        b.raw("\n<ul class=\"list\">")
+        for m in st.models {
+            b.raw("\n<li class=\"sitem\"")
+            a(mut b, "data-model", m.name)
+            b.raw(">\n<div class=\"inhead\"><code class=\"inname\">")
+            t(mut b, m.name)
+            b.raw("</code>")
+            if !m.keys.is_empty() {
+                b.raw("<span class=\"type\">counts against ")
+                for i in 0..m.keys.len() {
+                    if i > 0 { b.raw(", ") }
+                    b.raw("<code>")
+                    t(mut b, m.keys[i])
+                    b.raw("</code>")
+                }
+                b.raw("</span>")
+            }
+            b.raw("</div>")
+            write_where(mut b, m.where_)
+            b.raw("\n<dl>")
+            for i in 0..m.llm.len() {
+                b.raw("\n<dt>llm ")
+                b.u64(i)
+                b.raw("</dt><dd><code>")
+                t(mut b, m.llm[i].name)
+                b.raw("</code> <span class=\"note\">model</span> <code>")
+                t(mut b, m.llm[i].value)
+                b.raw("</code></dd>")
+            }
+            b.raw("\n</dl>")
+            write_users(mut b, m.steps)
+            b.raw("\n</li>")
+        }
+        b.raw("\n</ul>")
+    } else {
+        b.raw("\n<p class=\"empty\">Uses no decision model.</p>")
+    }
+    b.raw("\n</div>\n<div class=\"group slimits\">\n<h3>Limits</h3>")
+    if !st.limits.is_empty() {
+        b.raw("\n<div class=\"stable\"><table class=\"limits\">\n<thead><tr><th>Key</th><th>max_parallel</th><th>Where it comes from</th><th>Steps</th></tr></thead>\n<tbody>")
+        for r in st.limits {
+            b.raw("\n<tr")
+            a(mut b, "data-limit", r.key)
+            let max = ""
+            std.text.push_i64(mut max, r.max)
+            a(mut b, "data-max", max)
+            b.raw("><td><code>")
+            t(mut b, r.key)
+            b.raw("</code></td><td class=\"lmax\">")
+            if r.max != 0 {
+                b.i64(r.max)
+            } else {
+                b.raw("no cap")
+            }
+            b.raw("</td><td class=\"lsrc\">")
+            t(mut b, r.source)
+            if r.from is .Some(f) {
+                b.raw(" <a")
+                href(mut b, f.id)
+                b.raw("><code>")
+                t(mut b, f.name)
+                b.raw("</code></a>")
+            }
+            t(mut b, r.after)
+            b.raw("</td><td>")
+            if r.steps.is_empty() {
+                b.raw("<span class=\"note\">none</span>")
+            } else {
+                link_list(mut b, r.steps)
+            }
+            b.raw("</td></tr>")
+        }
+        b.raw("\n</tbody>\n</table></div>\n<p class=\"from\">A key with no cap lets every step that counts against it run at once.</p>")
+    } else {
+        b.raw("\n<p class=\"empty\">No step takes a limit's slot.</p>")
+    }
+    b.raw("\n</div>\n</section>")
+}
+
+/// Writes the outline of a unit's items, each looprail step's looprail
+/// nested under it, as Go's outline template does. It walks with a stack
+/// where Go recurses.
+fn write_outline(mut b: http.HtmlBuf, d: Doc, unit: u64) {
+    // Each frame is a unit and the index of its next item.
+    let stack: Vec<(u64, u64)> = [(unit, 0)]
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (u, i) = stack[top]
+        if i >= d.units[u].items.len() {
+            stack.truncate(top)
+            if !stack.is_empty() {
+                b.raw("\n</ul></details></li>")
+            }
+            continue
+        }
+        stack[top] = (u, i + 1)
+        let it = d.units[u].items[i]
+        let c = d.cards[it.card]
+        let kids: Option<u64> = match it.kids {
+            .Some(k) => if d.units[k].items.is_empty() { .None } else { .Some(k) },
+            .None => .None,
+        }
+        b.raw(if kids.is_some() { "\n<li class=\"group\"" } else { "\n<li" })
+        a(mut b, "data-id", c.id)
+        a(mut b, "data-text", c.text)
+        let reads = ""
+        for k in c.keys {
+            reads.push(k)
+            reads.push(" ")
+        }
+        a(mut b, "data-reads", reads)
+        b.raw(if kids.is_some() { ">\n<details><summary><a" } else { "><a" })
+        a(mut b, "class", "entry ${c.class}")
+        href(mut b, c.id)
+        a(mut b, "title", c.description)
+        b.raw(">")
+        icon(mut b, c.class)
+        b.raw("<span class=\"nm\">")
+        t(mut b, c.name)
+        b.raw("</span><span class=\"kd\">")
+        t(mut b, c.kind)
+        b.raw("</span></a>")
+        if kids is .Some(k) {
+            b.raw("</summary>\n<ul>")
+            stack.push((k, 0))
+        } else {
+            b.raw("</li>")
+        }
+    }
+}
+
+/// Writes the steps the Line view reads, each looprail step's looprail
+/// nested in it, as Go's steps template does. It walks with a stack where
+/// Go recurses.
+fn write_steps(mut b: http.HtmlBuf, d: Doc, unit: u64) {
+    let stack: Vec<(u64, u64)> = [(unit, 0)]
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (u, i) = stack[top]
+        if i >= d.units[u].flow.nodes.len() {
+            stack.truncate(top)
+            if !stack.is_empty() {
+                b.raw("\n</ol></li>")
+            }
+            continue
+        }
+        stack[top] = (u, i + 1)
+        let n = d.units[u].flow.nodes[i]
+        let c = d.cards[n.card]
+        b.raw("\n<li")
+        a(mut b, "data-id", c.id)
+        a(mut b, "data-name", c.name)
+        a(mut b, "data-kind", c.kind)
+        let layer = ""
+        std.text.push_i64(mut layer, n.layer)
+        a(mut b, "data-layer", layer)
+        if n.note != "" {
+            a(mut b, "data-note", n.note)
+        }
+        if !n.needs.is_empty() {
+            let needs = ""
+            for id in n.needs {
+                needs.push(id)
+                needs.push(" ")
+            }
+            a(mut b, "data-needs", needs)
+        }
+        if n.fail != "" {
+            a(mut b, "data-fail", n.fail)
+            a(mut b, "data-fail-label", n.fail_label)
+        }
+        if c.for_each != "" {
+            b.raw(" data-foreach")
+        }
+        if c.state_path != "" {
+            a(mut b, "data-path", c.state_path)
+        }
+        b.raw(">")
+        let nested: Option<u64> = match n.flow {
+            .Some(f) => if d.units[f].flow.nodes.is_empty() { .None } else { .Some(f) },
+            .None => .None,
+        }
+        if nested is .Some(f) {
+            b.raw("<ol>")
+            stack.push((f, 0))
+        } else {
+            b.raw("</li>")
+        }
+    }
+}
+
+/// The selector of the live page: with the Simple page when run --web
+/// serves it beside one, and with no State, which the Simple page's
+/// changes add once the run's design says it keeps state.
+fn Doc.live_selector(d: Doc) -> Selector {
+    let s = Selector { simple: d.simple_url.clone(), view: OVERVIEW_ID, label: RUN_VIEWS }
+    if d.simple_url != "" {
+        s.expert = "expert"
+    }
+    s
+}
+
+/// The selector of the view v, on a page looprail render wrote.
+fn View.selector(v: View) -> Selector {
+    Selector { view: v.id.clone(), label: "Views of ${v.root.name}", state: v.state.is_some() }
+}
+
+/// Writes the live page's header.
+fn write_live_header(mut b: http.HtmlBuf, d: Doc) {
+    b.raw("\n<header class=\"top blend c-slots c-inputs c-now\" data-el=\"header\"")
+    if d.simple_url != "" {
+        b.raw(" data-view=\"view\"")
+    }
+    b.raw(">\n<div class=\"toprow\">\n<div class=\"hdr-right\">")
+    if d.simple_url != "" {
+        b.raw("\n<div class=\"opwrap\" data-part=\"op\"></div>\n<div class=\"viewswrap\" data-part=\"views\">")
+        write_selector(mut b, d.live_selector())
+        b.raw("</div>")
+    } else {
+        b.raw("\n")
+        write_selector(mut b, d.live_selector())
+    }
+    theme_button(mut b)
+    b.raw("\n</div>\n</div>\n<div class=\"lrwrap\"></div>\n<div id=\"runbar\" class=\"runbar\" data-el=\"run-bar\" role=\"status\" aria-live=\"polite\"><span class=\"runstate st-pending\">connecting</span>")
+    fold_button(mut b, "slots")
+    b.raw("<span class=\"foldsum slots\"></span><span class=\"runtext\">Connecting to the run.</span><span class=\"runend\"></span></div>")
+    if d.simple_url != "" {
+        b.raw("\n<div class=\"inrow\">")
+        fold_button(mut b, "inputs")
+        b.raw("<span data-part=\"inputs\"></span></div>\n<div class=\"nowbox\" data-el=\"status-bar\">")
+        fold_button(mut b, "now")
+        b.raw("<div class=\"nowbody\"><div data-part=\"now\"></div></div></div>")
+    }
+    b.raw("\n</header>")
+}
+
+/// Writes the header of a page looprail render wrote.
+fn write_static_header(mut b: http.HtmlBuf, d: Doc) {
+    b.raw("\n<header class=\"top\" data-el=\"header\">")
+    if d.folder is .Some(f) {
+        b.raw("\n<div class=\"title\" data-view=\"index\">\n<h1><a href=\"#index\">Looprails</a><span class=\"path\">")
+        t(mut b, f.path)
+        b.raw("</span></h1>\n<p class=\"lead\">")
+        b.u64(f.loaded)
+        b.raw(" of ")
+        b.u64(f.entries.len())
+        b.raw(if f.entries.len() == 1 { " file loads.</p>\n</div>" } else { " files load.</p>\n</div>" })
+    }
+    for v in d.views {
+        b.raw("\n<div class=\"title vtitle\"")
+        a(mut b, "data-view", v.id)
+        b.raw(">\n<h1>")
+        if d.folder.is_some() {
+            b.raw("<a class=\"lrpick-open\"")
+            href(mut b, "${v.id}~line")
+            b.raw(" role=\"button\" aria-haspopup=\"dialog\" title=\"Choose a looprail\">")
+        } else {
+            b.raw("<a")
+            href(mut b, "${v.id}~line")
+            b.raw(" title=\"Show the line\">")
+        }
+        t(mut b, v.root.name)
+        b.raw("</a>")
+        if v.root.path != "" {
+            b.raw("<span class=\"path\">")
+            t(mut b, v.root.path)
+            b.raw("</span>")
+        }
+        b.raw("</h1>")
+        if v.root.description != "" {
+            b.raw("\n<p class=\"lead\"")
+            a(mut b, "title", v.root.description)
+            b.raw(">")
+            t(mut b, v.root.description)
+            b.raw("</p>")
+        }
+        b.raw("\n</div>")
+    }
+    for v in d.views {
+        b.raw("\n")
+        write_selector(mut b, v.selector())
+    }
+    theme_button(mut b)
+    b.raw("\n</header>")
+}
+
+/// Writes a folder's index of its looprails.
+fn write_index(mut b: http.HtmlBuf, d: Doc, f: FolderInfo) {
+    b.raw("\n<section class=\"index\" id=\"index\"")
+    a(mut b, "aria-label", "The looprails in ${f.path}")
+    b.raw(">\n<h2>Looprails in <code>")
+    t(mut b, f.path)
+    b.raw("</code></h2>\n<ul class=\"wflist\">")
+    for e in f.entries {
+        if e.view is .Some(vi) {
+            let v = d.views[vi]
+            b.raw("\n<li><a class=\"wf\"")
+            href(mut b, "${v.id}~line")
+            b.raw(">\n<span class=\"wfhead\"><span class=\"wfname\">")
+            t(mut b, v.root.name)
+            b.raw("</span><span class=\"path\">")
+            t(mut b, v.root.path)
+            b.raw("</span></span>")
+            if v.root.description != "" {
+                b.raw("\n<span class=\"wfdesc\">")
+                t(mut b, v.root.description)
+                b.raw("</span>")
+            }
+            b.raw("\n<span class=\"counts\"><span class=\"total\">")
+            steps_words(mut b, v.total)
+            b.raw("</span>")
+            kind_pills(mut b, v.kinds)
+            b.raw("</span>")
+            if !v.run_by.is_empty() {
+                b.raw("\n<span class=\"wfrunby\">Run by ")
+                for i in 0..v.run_by.len() {
+                    if i > 0 { b.raw(", ") }
+                    b.raw("<code>")
+                    t(mut b, v.run_by[i].looprail.name)
+                    b.raw("</code>")
+                }
+                b.raw("</span>")
+            }
+            b.raw("\n</a></li>")
+        } else {
+            b.raw("\n<li><div class=\"wf broken\">\n<span class=\"wfhead\"><span class=\"wfname\">")
+            t(mut b, e.path)
+            b.raw("</span><span class=\"bad\">Does not load</span></span>\n<pre class=\"errors\">")
+            t(mut b, e.errors)
+            b.raw("</pre>\n</div></li>")
+        }
+    }
+    b.raw("\n</ul>\n</section>")
+}
+
+/// Writes a view of a looprail: its overview, its outline and the detail
+/// beside it, its Setup, its cards, the steps the Line reads and its state
+/// data.
+fn write_view(mut b: http.HtmlBuf, d: Doc, v: View) {
+    b.raw("\n<div class=\"view\"")
+    a(mut b, "data-view", v.id)
+    a(mut b, "data-name", v.root.name)
+    b.raw(">\n<section class=\"overview\"")
+    a(mut b, "id", v.id)
+    a(mut b, "aria-label", "Overview of ${v.root.name}")
+    b.raw(">\n<h2>")
+    if d.folder.is_some() {
+        t(mut b, v.root.name)
+    } else {
+        b.raw("Overview")
+    }
+    b.raw("</h2>")
+    if v.root.description != "" {
+        b.raw("\n<p class=\"desc\">")
+        t(mut b, v.root.description)
+        b.raw("</p>")
+    }
+    if v.root.path != "" {
+        b.raw("\n<p class=\"path\">")
+        t(mut b, v.root.path)
+        b.raw("</p>")
+    }
+    b.raw("\n<p class=\"counts\"><span class=\"total\">")
+    steps_words(mut b, v.total)
+    b.raw("</span>")
+    kind_pills(mut b, v.kinds)
+    b.raw("</p>")
+    if !v.run_by.is_empty() {
+        b.raw("\n<div class=\"group runby\">\n<h3>Run by</h3>\n<ul class=\"list\">")
+        for r in v.run_by {
+            b.raw("\n<li><a")
+            href(mut b, r.looprail.id)
+            b.raw(">")
+            t(mut b, r.looprail.name)
+            b.raw("</a>, in its looprail step <a")
+            href(mut b, r.block.id)
+            b.raw("><code>")
+            t(mut b, r.block.name)
+            b.raw("</code></a></li>")
+        }
+        b.raw("\n</ul>\n</div>")
+    }
+    if v.first_id != "" {
+        b.raw("\n<p class=\"start js-only\"><a class=\"btn primary\"")
+        href(mut b, v.first_id)
+        b.raw(">Start stepping &rarr;</a></p>")
+    }
+    write_inputs(mut b, v.root)
+    b.raw("\n</section>\n<div class=\"app\">\n<nav class=\"outline js-only\" data-el=\"outline\"")
+    a(mut b, "aria-label", "Outline of the steps of ${v.root.name}")
+    b.raw(">\n<button class=\"btn panebtn js-only\" type=\"button\" data-pane=\"left\" aria-pressed=\"true\" title=\"Hide Steps\" aria-label=\"Hide Steps\"><svg class=\"paneic\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><rect x=\"2\" y=\"3\" width=\"12\" height=\"10\" rx=\"1.5\"/><path d=\"M6 3v10\"/></svg></button>\n<div class=\"filterbar\"><input type=\"search\" class=\"filter\" placeholder=\"Filter steps\" aria-label=\"Filter the steps by name, description or brief\" autocomplete=\"off\"></div>\n<ul class=\"tree\">")
+    write_outline(mut b, d, v.unit)
+    b.raw("\n</ul>\n<p class=\"empty nomatch\" hidden>No step matches.</p>\n</nav>\n<aside class=\"detail js-only\" data-el=\"detail\" aria-label=\"Selected step\">\n<div class=\"detail-tools\"><button class=\"btn detail-back\" type=\"button\">‹ Back</button><button class=\"btn\" type=\"button\" data-panel aria-expanded=\"false\">Show steps</button></div><div class=\"panel\"></div>\n<p class=\"keys\"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> or <kbd>k</kbd> <kbd>j</kbd> step through, <kbd>Esc</kbd> goes back to the list, <kbd>/</kbd> filters the steps.</p>\n</aside>\n</div>")
+    write_setup(mut b, v.setup)
+    b.raw("\n<section class=\"cards\"")
+    a(mut b, "aria-label", "Every step of ${v.root.name}")
+    b.raw(">\n<h2 class=\"cardshead\">Steps")
+    if d.folder.is_some() {
+        b.raw(" of ")
+        t(mut b, v.root.name)
+    }
+    b.raw("</h2>")
+    for c in v.cards {
+        write_card(mut b, d.cards[c])
+    }
+    b.raw("\n</section>\n<ol class=\"stepdata\" hidden>")
+    write_steps(mut b, d, v.unit)
+    b.raw("\n</ol>")
+    if v.state is .Some(st) {
+        b.raw("\n<script type=\"application/json\" class=\"statedata\">")
+        b.raw(st.state_json())
+        b.raw("</script>")
+    }
+    b.raw("\n</div>")
+}
+
+/// The static part of the page after the views: the Line view's host.
+const RAILHOST: str = "\n<section class=\"railhost\" data-el=\"line\" aria-label=\"The steps as one line\">\n<div class=\"line\">\n<div class=\"rl-scroll\">\n<div class=\"rl-head\"><div class=\"rl-hin\">\n<div class=\"rl-trail\" hidden></div>\n<p class=\"rl-sum\" hidden></p>\n<p class=\"rl-hint\">Tap a stop for details. Green stops hold more steps.</p>\n</div></div>\n<div class=\"rl-col\"><div class=\"rl-body\"><svg class=\"rl-svg\" aria-hidden=\"true\"></svg><div class=\"rl-list\"></div></div></div>\n</div>\n<div class=\"rl-ov\" hidden><div class=\"rl-scrim\"></div><div class=\"rl-sheet\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Brief\">\n<div class=\"rl-bh\"><div class=\"rl-bt\"><div class=\"t\"></div><div class=\"p\"></div></div><button class=\"rl-x\" type=\"button\" aria-label=\"Close brief\"><svg viewBox=\"0 0 18 18\"><path d=\"M3 3l12 12M15 3L3 15\"/></svg></button></div>\n<p class=\"rl-bnote\" hidden>Highlighted parts are filled in when the step runs.</p>\n<div class=\"rl-bb md\" tabindex=\"0\"></div>\n</div></div>\n</div>\n</section>"
+
+/// The chooser of a folder's page.
+const CHOOSER: str = "\n<div class=\"lrpick\" id=\"lrpick\" data-el=\"chooser\" hidden>\n<div class=\"lrpick-scrim\"></div>\n<div class=\"lrpick-sheet\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Choose a looprail\">\n<div class=\"lrpick-head\"><h2>Choose a looprail</h2><button class=\"btn lrpick-x\" type=\"button\" aria-label=\"Close\">✕</button></div>\n<input type=\"search\" class=\"lrpick-q\" placeholder=\"Search looprails\" aria-label=\"Search looprails by name, description or step\" autocomplete=\"off\">\n<div class=\"lrpick-list\"></div>\n</div>\n</div>"
+
+/// Writes the page d, with its assets, as Go's page.html.tmpl does.
+fn write_page(mut b: http.HtmlBuf, d: Doc, assets: Assets) {
+    b.raw("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+    t(mut b, d.title)
+    b.raw(" - looprail</title>\n<link rel=\"icon\" href=\"")
+    // The page's own data URL, which attr_url refuses as a scheme it does
+    // not know: Go's template takes it as a template.URL.
+    b.text(favicon())
+    b.raw("\">\n<script>")
+    b.raw(assets.theme_js)
+    b.raw("</script>\n<style>")
+    b.raw(assets.css)
+    b.raw("</style>\n<script>")
+    b.raw(assets.js)
+    b.raw("</script>")
+    if d.state && !d.live && assets.state_js != "" {
+        b.raw("\n<style>")
+        b.raw(assets.state_css)
+        b.raw("</style>\n<script>")
+        b.raw(assets.state_js)
+        b.raw("</script>")
+    }
+    if d.live {
+        b.raw("\n<style>")
+        b.raw(assets.live_css)
+        b.raw("</style>\n<script>")
+        b.raw(assets.live_js)
+        b.raw("</script>")
+    }
+    b.raw("\n</head>\n<body")
+    if d.folder.is_some() {
+        b.raw(" class=\"folder\"")
+    }
+    b.raw(">\n")
+    b.raw(sprite_of(assets.template))
+    b.raw("\n<div class=\"build-version\" data-el=\"version\">looprail ")
+    t(mut b, d.version)
+    if d.update_url != "" {
+        b.raw(" · <a class=\"build-update\"")
+        let _ = b.attr_url("href", nul_free(d.update_url))
+        b.raw(" target=\"_blank\" rel=\"noopener\">update available</a>")
+    }
+    b.raw("</div>")
+    if d.live {
+        write_live_header(mut b, d)
+    } else {
+        write_static_header(mut b, d)
+    }
+    if d.live {
+        b.raw("\n<section id=\"requests\" class=\"requests\" data-el=\"requests\" aria-label=\"What the run asks\" hidden></section>")
+    }
+    if d.folder is .Some(f) {
+        write_index(mut b, d, f)
+    }
+    for v in d.views {
+        write_view(mut b, d, v)
+    }
+    b.raw(RAILHOST)
+    if d.folder.is_some() {
+        b.raw(CHOOSER)
+    }
+    b.raw("\n<p class=\"foot\">")
+    b.raw(if d.live { "Served by looprail run --web" } else { "Rendered by looprail render" })
+    if d.folder is .Some(f) {
+        b.raw(" from the folder ")
+        t(mut b, f.path)
+    } else {
+        for v in d.views {
+            if v.root.path != "" {
+                b.raw(" from ")
+                t(mut b, v.root.path)
+            }
+        }
+    }
+    b.raw(".</p>\n</body>\n</html>\n")
+}

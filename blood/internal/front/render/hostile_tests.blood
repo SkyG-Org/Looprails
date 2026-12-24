@@ -1,0 +1,647 @@
+namespace looprail.front.render
+
+// The page holds text from looprail files and run output that authors and
+// agents wrote, and a browser opens it. These tests draw pages of files
+// whose every field a page shows is hostile, and hold the markup to what
+// the template writes: the same elements and attributes, in the same order,
+// as the page of the same files with tame text, every hostile text there
+// again as text once the browser reads it, no element or attribute of its
+// own, and nothing in a script element but the page's own scripts and the
+// state data, which holds no < and no line end a script reads.
+
+/// Text no page may let out of where it lands.
+fn hostile_texts() -> Vec<str> {
+    [
+        "\"", "'", "<b>", "a > b & c", "</script>", "</SCRIPT >", "<!--", "-->", "<script>alert(1)</script>",
+        "javascript:alert(1)", "\" onclick=\"alert(1)", "' onmouseover='x", "<img src=x onerror=alert(1)>", "]]>",
+        "<![CDATA[x]]>", "&amp;&lt;", "\u{0}nul", "\u{1}\u{1f}\u{7f}", "line\u{2028}sep\u{2029}", "tab\tcr\r\nlf", "{{ inputs.x }}", "é日本😀",
+        "<style>*{}</style>", "<svg onload=alert(1)>", "%3Cscript%3E", "__proto__", "constructor", "java\tscript:alert(1)",
+        "&#106;avascript:x", "\u{feff}\u{200b}", "a=b`c",
+    ]
+}
+
+/// The i-th hostile text, or a tame word standing for it.
+fn word(i: u64, hostile: bool) -> str {
+    let texts = hostile_texts()
+    let t = texts[i % texts.len()].clone()
+    if hostile {
+        return t
+    }
+    let w = "w"
+    std.text.push_u64(mut w, i)
+    w
+}
+
+/// Long text, hostile or tame.
+fn long_text(hostile: bool) -> str {
+    let parts: Vec<str> = []
+    for i in 0..400 {
+        parts.push(word(i, hostile))
+    }
+    std.text.join(parts, " ")
+}
+
+/// A value of the file, the same in both kinds of page, since how long it
+/// is decides how the value component draws it.
+fn file_value() -> toml.Value {
+    let entries: Vec<toml.Entry> = []
+    let texts = hostile_texts()
+    for i in 0..texts.len() {
+        entries.push(toml.Entry { key: texts[i].clone(), value: toml.Value.Str(texts[(i + 1) % texts.len()].clone()) })
+    }
+    entries.push(toml.Entry { key: "api_token", value: toml.Value.Str("</script><script>alert(1)</script>") })
+    toml.Value.Table(entries)
+}
+
+/// A looprail whose every field a page shows holds hostile text, or tame
+/// text in its place, and one it runs.
+fn hostile_file(hostile: bool, depth: u64) -> looprail.spec.File {
+    let schema = looprail.spec.empty_schema()
+    let f = looprail.spec.File {
+        name: word(1, hostile), description: long_text(hostile), path: "${word(3, hostile)}.toml", dir: "/w",
+        static: [
+            looprail.spec.Input { name: word(4, hostile), decl: looprail.spec.Declaration { description: word(5, hostile), default: .Some(toml.Value.Str("<script>x</script>")), schema: .Some(schema.clone()) } },
+            // Both defaults draw inline: which comes first among a step's
+            // reads depends on the inputs' names.
+            looprail.spec.Input { name: word(6, hostile), decl: looprail.spec.Declaration { description: word(7, hostile), default: .Some(toml.Value.Str("</script><b>")), schema: .Some(schema.clone()) } },
+        ],
+        derived: [looprail.spec.Derived { name: word(8, hostile), value: word(9, hostile) }],
+        state: [looprail.spec.StateValue { name: word(10, hostile), decl: looprail.spec.Declaration { description: word(11, hostile), default: .Some(toml.Value.Str("</script><!--\u{2028}")), schema: .Some(schema.clone()) } }],
+    }
+    let outs = Map.new<str, looprail.spec.Declaration>()
+    outs.insert(word(12, hostile), looprail.spec.Declaration { description: word(13, hostile), schema: .Some(schema.clone()) })
+    let env = Map.new<str, str>()
+    env.insert(word(14, hostile), word(15, hostile))
+    let headers = Map.new<str, str>()
+    headers.insert(word(16, hostile), word(17, hostile))
+    let first = looprail.spec.Step {
+        name: word(18, hostile), kind: looprail.spec.KIND_SHELL, description: word(19, hostile),
+        run: .Some([word(20, hostile), long_text(hostile)]), out: .Some(outs), cwd: word(21, hostile), when: word(22, hostile),
+    }
+    let second = looprail.spec.Step {
+        name: word(23, hostile), kind: looprail.spec.KIND_HUMAN, description: word(24, hostile), needs: [first.name.clone()],
+        ask: word(25, hostile), choices: .Some([word(26, hostile), word(27, hostile)]), on_fail: first.name.clone(), max_loops: .Some(2),
+        brief: word(28, hostile), brief_text: long_text(hostile),
+    }
+    let third = looprail.spec.Step {
+        name: word(29, hostile), kind: looprail.spec.KIND_API, description: word(30, hostile), needs: [second.name.clone()],
+        method: word(31, hostile), url: word(32, hostile), headers: .Some(headers), body: .Some(file_value()), env: .Some(env),
+        agent: .Some(looprail.spec.Agent { name: word(33, hostile) }), for_each: word(34, hostile), failover: word(35, hostile),
+    }
+    // The Setup view: a named agent, pinned by a --set, a decision model
+    // and a limit, every name and value of them hostile.
+    let config = Map.new<str, toml.Value>()
+    config.insert(word(50, hostile), toml.Value.Str(word(51, hostile)))
+    let pins = Map.new<str, str>()
+    pins.insert(word(52, hostile), word(53, hostile))
+    f.named_agents.insert(word(33, hostile), looprail.spec.NamedAgent {
+        name: word(33, hostile), lifetime: word(46, hostile),
+        llm: [looprail.spec.LLM { provider: word(47, hostile), model: word(48, hostile), command: .Some([word(49, hostile)]), config: .Some(config) }],
+        set: .Some(looprail.spec.AgentSet { llm: .Some(0), config: .Some(pins) }),
+    })
+    f.decision_models.insert(word(54, hostile), looprail.spec.DecisionModel {
+        name: word(54, hostile), llm: [looprail.spec.DecisionLLM { provider: word(55, hostile), model: word(56, hostile) }],
+    })
+    // The limits table is sorted by key: the prefix keeps the row last in
+    // both pages.
+    f.limits.insert("zz${word(57, hostile)}", 3)
+    let fourth = looprail.spec.Step {
+        name: word(58, hostile), kind: looprail.spec.KIND_DECISION_MODEL, description: word(59, hostile), needs: [third.name.clone()],
+        decision_model: .Some(looprail.spec.StepDecisionModel { name: word(54, hostile) }),
+    }
+    f.steps = [first, second, third, fourth]
+    if depth > 0 {
+        let child = hostile_file(hostile, depth - 1)
+        f.steps.push(looprail.spec.Step {
+            name: word(36, hostile), kind: looprail.spec.KIND_LOOPRAIL, description: word(37, hostile), needs: [f.steps[3].name.clone()],
+            looprail: word(38, hostile), child: .Some(Box.new(child)),
+        })
+    }
+    f
+}
+
+/// One token of a page as a browser's tokenizer reads it: a start tag with
+/// its attributes, an end tag, text, or a comment or doctype.
+enum Token {
+    Start { name: str, attrs: Vec<(str, str)> },
+    End { name: str },
+    Text { text: str },
+    Other { text: str },
+}
+
+/// The character the entity at at of s names, and the byte after it, or
+/// None for no entity the pages write.
+fn entity_at(s: str, at: u64) -> Option<(str, u64)> {
+    let end = s.find_from(";", at) ?? s.len()
+    if end >= s.len() || end - at > 10 {
+        return .None
+    }
+    let name = s[at + 1..end].clone()
+    let named: Vec<(str, str)> = [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("rarr", "→"), ("larr", "←"), ("rsaquo", "›")]
+    for n in named {
+        if n.0 == name {
+            return .Some((n.1.clone(), end + 1))
+        }
+    }
+    if name.starts_with("#x") || name.starts_with("#X") {
+        let n = std.num.parse_u64("0x${name[2..]}") ?? 0
+        return .Some((std.text.from_scalar(n.to_u32()), end + 1))
+    }
+    if name.starts_with("#") {
+        let n = std.num.parse_u64(name[1..].clone()) ?? 0
+        return .Some((std.text.from_scalar(n.to_u32()), end + 1))
+    }
+    .None
+}
+
+/// s with its character references read, as a browser reads text and
+/// attribute values.
+fn decoded(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let found = try s.find_from("&", at)
+        let .Ok(i) = found else { break }
+        out.push(s[at..i])
+        match entity_at(s, i) {
+            .Some((c, next)) => {
+                out.push(c)
+                at = next
+            }
+            .None => {
+                out.push("&")
+                at = i + 1
+            }
+        }
+    }
+    out.push(s[at..])
+    out
+}
+
+/// Says b ends a tag's or an attribute's name.
+fn name_end(b: u8) -> bool {
+    std.text.is_ascii_space(b) || b == '/' || b == '>' || b == '='
+}
+
+/// The tokens of page, as an HTML tokenizer reads them: the text of a
+/// script or a style element up to its end tag is one text token.
+fn html_tokens(page: str) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let at: u64 = 0
+    let n = page.len()
+    while at < n {
+        let found = try page.find_from("<", at)
+        let lt = match found {
+            .Ok(i) => i,
+            .Err(_) => n,
+        }
+        if lt > at {
+            out.push(Token.Text { text: decoded(page[at..lt].clone()) })
+        }
+        if lt >= n {
+            break
+        }
+        if page[lt..].starts_with("<!--") {
+            let end = page.find_from("-->", lt + 4) ?? n
+            out.push(Token.Other { text: page[lt..std.num.min(n, end + 3)].clone() })
+            at = std.num.min(n, end + 3)
+            continue
+        }
+        if page[lt..].starts_with("<!") {
+            let end = page.find_from(">", lt) ?? n
+            out.push(Token.Other { text: page[lt..std.num.min(n, end + 1)].clone() })
+            at = std.num.min(n, end + 1)
+            continue
+        }
+        let closing = page[lt..].starts_with("</")
+        let i = if closing { lt + 2 } else { lt + 1 }
+        let start = i
+        while i < n && !name_end(page.byte(i)) {
+            i += 1
+        }
+        let name = std.text.lower(page[start..i].clone())
+        let attrs: Vec<(str, str)> = []
+        while i < n && page.byte(i) != '>' {
+            let b = page.byte(i)
+            if std.text.is_ascii_space(b) || b == '/' {
+                i += 1
+                continue
+            }
+            let a = i
+            while i < n && !name_end(page.byte(i)) {
+                i += 1
+            }
+            let attr = std.text.lower(page[a..i].clone())
+            let value = ""
+            if i < n && page.byte(i) == '=' {
+                i += 1
+                if i < n && (page.byte(i) == '"' || page.byte(i) == '\'') {
+                    let q = page.byte(i)
+                    let v = i + 1
+                    i = v
+                    while i < n && page.byte(i) != q {
+                        i += 1
+                    }
+                    value = decoded(page[v..i].clone())
+                    i += 1
+                } else {
+                    let v = i
+                    while i < n && !std.text.is_ascii_space(page.byte(i)) && page.byte(i) != '>' {
+                        i += 1
+                    }
+                    value = decoded(page[v..i].clone())
+                }
+            }
+            if attr != "" {
+                attrs.push((attr, value))
+            }
+        }
+        at = std.num.min(n, i + 1)
+        if closing {
+            out.push(Token.End { name })
+            continue
+        }
+        let raw = name == "script" || name == "style" || name == "title" || name == "textarea"
+        out.push(Token.Start { name: name.clone(), attrs })
+        if raw {
+            // Raw text runs to the first end tag of the element, in any case.
+            let lower = std.text.lower(page[at..].clone())
+            let end = lower.find("</$name") ?? lower.len()
+            let text = page[at..at + end].clone()
+            out.push(Token.Text { text: if name == "title" || name == "textarea" { decoded(text) } else { text } })
+            at = at + end
+        }
+    }
+    out
+}
+
+/// The shape of a page: each element and each of its attributes' names, in
+/// order, with no text and no value.
+fn shape(toks: Vec<Token>) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in toks {
+        match t {
+            .Start { name, attrs } => {
+                let s = "<$name"
+                for at in attrs {
+                    s.push(" ${at.0}")
+                }
+                out.push(s)
+            }
+            .End { name } => out.push("</$name"),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The elements the page's template writes.
+fn template_elements() -> Vec<str> {
+    ["html", "head", "meta", "title", "link", "script", "style", "body", "svg", "symbol", "path", "circle", "rect", "use", "div", "a", "header",
+        "nav", "button", "span", "section", "h1", "h2", "h3", "h4", "p", "ul", "ol", "li", "details", "summary", "code", "pre", "article", "aside",
+        "input", "kbd", "dl", "dt", "dd", "table", "thead", "tbody", "tr", "th", "td", "b"]
+}
+
+/// What is wrong with the tokens of a hostile page, or "": an element or an
+/// attribute the template does not write, a handler, an address that could
+/// run script, or a script element whose text is not the page's own or the
+/// state data, which must hold no <, no > and no U+2028 or U+2029.
+fn hostile_wrong(page: str, own: Vec<str>) -> str {
+    let toks = html_tokens(page)
+    let in_script = false
+    let json = false
+    let elements = template_elements()
+    for t in toks {
+        match t {
+            .Start { name, attrs } => {
+                if !elements.contains(name) {
+                    return "an element of its own: <$name>"
+                }
+                in_script = name == "script"
+                json = false
+                for at in attrs {
+                    if at.0.starts_with("on") {
+                        return "a handler: ${at.0} on <$name>"
+                    }
+                    if at.0 == "type" && at.1 == "application/json" {
+                        json = true
+                    }
+                    if (at.0 == "href" || at.0 == "src") && !address_safe(name, at.1) {
+                        return "an address that runs script: ${at.0}=${at.1}"
+                    }
+                    if at.0 == "id" && !id_safe(at.1) {
+                        return "an id that is no slug: ${at.1}"
+                    }
+                }
+            }
+            .Text { text } => {
+                if in_script {
+                    let known = own.contains(text)
+                    if json {
+                        if text.contains("<") || text.contains(">") || text.contains("\u{2028}") || text.contains("\u{2029}") {
+                            return "the state data holds what a script reads"
+                        }
+                    } else if !known {
+                        return "a script of its own: ${text.len()} bytes"
+                    }
+                }
+            }
+            .End { name } => {
+                if name == "script" {
+                    in_script = false
+                    json = false
+                }
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// Says an address of an element is one a page may hold, as a browser
+/// reads it: it strips C0 controls and spaces from both ends and drops
+/// every tab and line end before it looks for a scheme. A link within the
+/// page names a slug, and any other address is http, https or mailto, or
+/// the page's own icon, a data URL on <link>.
+fn address_safe(element: str, value: str) -> bool {
+    let v = ""
+    for c in value.chars() {
+        if c != 0x09 && c != 0x0A && c != 0x0D {
+            std.text.push_scalar(mut v, c)
+        }
+    }
+    let start: u64 = 0
+    while start < v.len() && v.byte(start) <= ' ' {
+        start += 1
+    }
+    let rest = std.text.lower(v[start..].clone())
+    if rest.starts_with("#") {
+        return id_safe(rest[1..].clone())
+    }
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            return true
+        }
+        if b == ':' {
+            let scheme = rest[..i].clone()
+            return scheme == "http" || scheme == "https" || scheme == "mailto" || element == "link" && rest.starts_with("data:image/svg+xml;base64,")
+        }
+    }
+    true
+}
+
+/// Says s is an id the page gives out: a slug of - _ . ~ and the ASCII
+/// letters and digits.
+fn id_safe(s: str) -> bool {
+    if s == "" {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = b == '-' || b == '_' || b == '.' || b == '~' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// The first id two elements of page share, or "".
+fn twice_id(page: str) -> str {
+    let seen = Set.new<str>()
+    for t in html_tokens(page) {
+        if t is .Start { attrs, .. } {
+            for at in attrs {
+                if at.0 == "id" && !seen.insert(at.1.clone()) {
+                    return at.1.clone()
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// The text of each state data element of page, as a script reads it.
+fn state_texts(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let json = false
+    for t in html_tokens(page) {
+        match t {
+            .Start { name, attrs } => {
+                json = false
+                if name == "script" {
+                    for at in attrs {
+                        if at.0 == "type" && at.1 == "application/json" {
+                            json = true
+                        }
+                    }
+                }
+            }
+            .Text { text } => {
+                if json {
+                    out.push(text.clone())
+                }
+            }
+            _ => { json = false },
+        }
+    }
+    out
+}
+
+/// The text of a page as a browser reads it, all of it, with a space
+/// between tokens.
+fn page_text(page: str) -> str {
+    let out = ""
+    for t in html_tokens(page) {
+        match t {
+            .Text { text } => {
+                out.push(text)
+                out.push(" ")
+            }
+            .Start { attrs, .. } => {
+                for at in attrs {
+                    out.push(at.1)
+                    out.push(" ")
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The scripts a page may carry: those of its assets.
+fn own_scripts() -> Vec<str> {
+    let a = page_assets()
+    [a.theme_js, a.js, a.live_js, a.state_js, a.css, a.live_css, a.state_css]
+}
+
+/// What is wrong with hostile beside tame, two pages of the same files, or
+/// "": their shapes differ, or the hostile page lets something out.
+fn pair_wrong(what: str, hostile: str, tame: str) -> str {
+    let hs = shape(html_tokens(hostile))
+    let ts = shape(html_tokens(tame))
+    if hs.len() != ts.len() {
+        return "$what: ${hs.len()} tags where the tame page has ${ts.len()}"
+    }
+    for i in 0..hs.len() {
+        if hs[i] != ts[i] {
+            return "$what: tag $i is ${hs[i]}, and the tame page's ${ts[i]}"
+        }
+    }
+    let wrong = hostile_wrong(hostile, own_scripts())
+    if wrong != "" {
+        return "$what: $wrong"
+    }
+    let twice = twice_id(hostile)
+    if twice != "" {
+        return "$what: two elements have the id $twice"
+    }
+    ""
+}
+
+// Hostile step names, titles, briefs, inputs, outputs, values and state
+// draw as text where the template puts them, in the same elements and
+// attributes as tame text does, and read back whole.
+test "hostile text stays where it lands" {
+    provide { std.sys.Host } {
+        let hostile = html(hostile_file(true, 2), DEV_VERSION).into_str()
+        let tame = html(hostile_file(false, 2), DEV_VERSION).into_str()
+        let wrong = pair_wrong("the file's page", hostile, tame)
+        std.test.assert_msg(wrong == "", wrong)
+        // Each hostile text reads back whole, a NUL as U+FFFD, as html/template
+        // writes it.
+        let text = page_text(hostile)
+        for h in hostile_texts() {
+            let want = nul_free(h)
+            std.test.assert_msg(text.contains(want), "the page does not read back ${json_quote(h)}")
+        }
+        assert text.contains(long_text(true).replace("\u{0}", "\u{FFFD}"))
+        // The state data reads back as the value the file gave, and holds
+        // no character a script element or JSON.parse would stop at.
+        assert hostile.contains("\\u003c/script\\u003e\\u003c!--\\u2028")
+        assert std.text.count(std.text.lower(hostile), "<script") == std.text.count(std.text.lower(tame), "<script")
+        let states = state_texts(hostile)
+        assert states.len() == 1
+        for c in states[0].chars() {
+            std.test.assert_msg(c >= 0x20 && c != '<' && c != '>' && c != '&' && c != 0x2028 && c != 0x2029, "the state data holds ${json_quote(std.text.from_scalar(c))}")
+        }
+        let data = std.json.decode<StateData>(states[0])?
+        assert data.looprail == word(1, true)
+        assert data.state[0].name == word(10, true)
+        let want = std.json.Value.parse(json_quote("</script><!--\u{2028}"))?
+        let .Some(got) = data.state[0].default else { std.test.fail_msg("the state data has no default"); return }
+        assert std.json.encode(got) == std.json.encode(want)
+        // The Setup view holds the agent, its pins, the model and the limit.
+        let setup = page_text(setup_section(hostile))
+        for i in [33u64, 46, 47, 48, 50, 51, 52, 53, 54, 55, 56, 57, 58] {
+            std.test.assert_msg(setup.contains(nul_free(word(i, true))), "the Setup view does not read back ${json_quote(word(i, true))}")
+        }
+    }
+}
+
+// A folder whose paths and load errors are hostile draws them as text, in
+// its index and its views, as a folder of tame files does.
+test "a hostile folder stays where it lands" {
+    provide { std.sys.Host } {
+        let pages: Vec<str> = []
+        for hostile in [true, false] {
+            let entries: Vec<Entry> = [
+                Entry { path: "${word(40, hostile)}/a.toml", file: .Some(hostile_file(hostile, 1)) },
+                Entry { path: "${word(41, hostile)}/b.toml", errors: long_text(hostile) },
+                Entry { path: "${word(42, hostile)}.toml", file: .Some(hostile_file(hostile, 0)) },
+            ]
+            pages.push(folder(word(43, hostile), word(44, hostile), entries, word(45, hostile)).into_str())
+        }
+        let wrong = pair_wrong("the folder's page", pages[0], pages[1])
+        std.test.assert_msg(wrong == "", wrong)
+        assert page_text(pages[0]).contains(long_text(true).replace("\u{0}", "\u{FFFD}"))
+    }
+}
+
+// The live page links an update only at an address of http, https or
+// mailto: a hostile one draws the link with no address, and text in it
+// stays in its attribute.
+test "a hostile update address links nowhere" {
+    let refused: Vec<str> = [
+        "javascript:alert(1)", " JAVASCRIPT:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:x", "\tjavascript:alert(1)",
+        "java\tscript:alert(1)", "java\nscript:alert(1)", "javascript\r:alert(1)", "\u{0}javascript:alert(1)", "\u{b}\u{c} javascript:x",
+        "\u{1f}vbscript:x", "JaVaScRiPt:alert(1)", "data:image/svg+xml;base64,PHN2Zz4=", "file:///etc/passwd", "ht\ttp://x", "\u{feff}javascript:x",
+    ]
+    for url in refused {
+        for page in [live(DEV_VERSION, url).into_str(), live_served(DEV_VERSION, url).into_str()] {
+            let wrong = hostile_wrong(page, own_scripts())
+            std.test.assert_msg(wrong == "", wrong)
+            std.test.assert_msg(page.contains(r#"<a class="build-update" target="_blank" rel="noopener">update available</a>"#), "the page links ${json_quote(url)}")
+        }
+    }
+    // An address with no scheme of its own is relative, and an entity in it
+    // is text: the browser reads javascript&#58; as a path, not a scheme.
+    for url in ["javascript&#58;alert(1)", "/x:y", "//example.com/x", "?a=javascript:x", "mailto:a@b", "HTTPS://x"] {
+        let page = live(DEV_VERSION, url).into_str()
+        let wrong = hostile_wrong(page, own_scripts())
+        std.test.assert_msg(wrong == "", "${json_quote(url)}: $wrong")
+        assert page.contains(r#"<a class="build-update" href=""#)
+    }
+    let page = live_served(DEV_VERSION, "https://x/\"><script>alert(1)</script>").into_str()
+    let wrong = hostile_wrong(page, own_scripts())
+    std.test.assert_msg(wrong == "", wrong)
+    assert page.contains(r#"href="https://x/&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;""#)
+}
+
+// The selector of a page's views, which the Simple page draws too, links
+// only to http, https, mailto or a relative address, and draws hostile
+// labels and views as attribute text.
+test "a hostile selector stays where it lands" {
+    for url in ["javascript:alert(1)", " data:text/html,x", "java\tscript:x", "\"><script>alert(1)</script>"] {
+        let s = Selector { gen: url.clone(), simple: url.clone(), expert: url.clone(), view: "\"><b>", label: "' onclick='x </nav>", state: true, changes: 2 }
+        let got = view_selector(s).into_str()
+        let wrong = hostile_wrong(got, [])
+        std.test.assert_msg(wrong == "", "${json_quote(url)}: $wrong")
+        assert !got.contains("<b>") && !got.contains("<script") && std.text.count(got, "</nav>") == 1
+    }
+}
+
+// The value component and the tree draw hostile keys and values as text,
+// a secret's masked, and a value's JSON in data-v as an attribute's text.
+test "hostile values stay where they land" {
+    let v = toml_tree(file_value())
+    for o in [ValueOpts { name: "<b>" }, ValueOpts { name: "api_key\"", label: "' onclick='x" }, ValueOpts {}] {
+        let got = value(v, o).into_str()
+        let wrong = hostile_wrong(got, [])
+        std.test.assert_msg(wrong == "", wrong)
+        assert !got.contains("<script") && !got.contains("<b>")
+    }
+    for o in [JSONOpts { id: "\"><b>", name: "x<y" }, JSONOpts { name: "token" }, JSONOpts { open: .Some(0), more: .Some(1) }] {
+        let got = json(v, o).into_str()
+        let wrong = hostile_wrong(got, [])
+        std.test.assert_msg(wrong == "", wrong)
+        assert !got.contains("<script") && !got.contains("<b>") && !got.contains("<!--")
+    }
+    // A secret's value sits under Reveal, behind the mask.
+    let tree = json(v, JSONOpts {}).into_str()
+    assert tree.contains(r#"<details class="jt-sec" data-jk="s/api_token"><summary><span class="jt-mask" aria-hidden="true">••••</span>"#)
+}
+
+// The checks above find what they look for: an element, a handler or a
+// script of a page's own, an address that runs script, state data that a
+// script reads, and a page whose shape is not its tame twin's.
+test "the hostile checks catch what they look for" {
+    let own = own_scripts()
+    let bad: Vec<str> = [
+        "<div onclick=\"x\">a</div>", "<img src=x>", "<p>a</p><script>alert(1)</script>", "<a href=\" javascript:alert(1)\">a</a>",
+        "<a href='data:text/html,x'>a</a>", "<script type=\"application/json\">{\"a\":\"</b>\"}</script>", "<div><iframe></iframe></div>",
+        "<div title='a' ONMOUSEOVER=x>a</div>", "<p>a</p><SCRIPT>x</SCRIPT>", "<a href=\"java&#9;script:x\">a</a>",
+        "<a href=\"&#1;javascript:x\">a</a>", "<a href=\"vbscript:x\">a</a>", "<a href=\"#a b\">a</a>", "<p id=\"a&quot;b\">a</p>",
+    ]
+    for page in bad {
+        std.test.assert_msg(hostile_wrong(page, own) != "", "the check passes $page")
+    }
+    assert hostile_wrong("<div title=\"&lt;script&gt;\">&lt;img onerror=x&gt;</div>", own) == ""
+    assert pair_wrong("a", "<p title=\"x\"><b>y</b></p>", "<p title=\"x\">y</p>") != ""
+    assert pair_wrong("a", "<p data-x=\"a\" title=\"x\">y</p>", "<p title=\"x\">y</p>") != ""
+    assert pair_wrong("a", "<p title=\"&quot;&gt;\">&lt;b&gt;</p>", "<p title=\"x\">y</p>") == ""
+    assert pair_wrong("a", "<p id=\"x\">a</p><p id=\"x\">b</p>", "<p id=\"x\">a</p><p id=\"x\">b</p>") != ""
+    assert hostile_wrong("<a href=\"javascript&amp;#58;x\">a</a><a href=\"#a~b.c\">b</a><a href=\"https://x\">c</a>", own) == ""
+}

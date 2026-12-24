@@ -1,0 +1,109 @@
+namespace looprail.front.render
+
+// Go's shared.go: the simple page of a run, front/web/simple, draws with
+// this page's palette, state colours, kind shapes, icon sprite and saved
+// theme, so the two never drift apart.
+
+/// The :root blocks of a style sheet, which hold its colours: each runs
+/// from ":root {" to the first "\n}" after it, as Go's (?s):root \{.*?\n\}
+/// finds them, left to right.
+fn root_blocks(css: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while (try css.find_from(":root {", at)) is .Ok(start) {
+        let found = try css.find_from("\n}", start + 7)
+        let .Ok(end) = found else { break }
+        out.push(css[start..end + 2].clone())
+        at = end + 2
+    }
+    out
+}
+
+/// The colours of the pages: theme.css whole, the kind shapes of
+/// shapes.css, and the state and end colours of live.css.
+pub fn tokens() -> str {
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    let parts: Vec<str> = [asset_text(fs, "assets/css/theme.css"), asset_text(fs, "assets/css/shapes.css")]
+    for b in root_blocks(asset_text(fs, "assets/css/live.css")) {
+        parts.push(b.clone())
+    }
+    std.text.join(parts, "\n")
+}
+
+/// The sprite of kind icons the pages draw a kind's icon from, by
+/// #icon-<kind>, as the page's template holds it: from <svg class="sprite"
+/// to the first </svg> after it.
+pub fn sprite() -> http.SafeHtml {
+    http.SafeHtml.raw_trusted(sprite_of(PAGE_HTML_TMPL))
+}
+
+/// The sprite in template, or "".
+fn sprite_of(template: str) -> str {
+    let found = try template.find("<svg class=\"sprite\"")
+    let .Ok(start) = found else { return "" }
+    let ended = try template.find_from("</svg>", start)
+    let .Ok(end) = ended else { return "" }
+    template[start..end + 6].clone()
+}
+
+/// The script that applies a saved theme before a page paints.
+pub fn theme_head() -> str { page_assets().theme_js }
+
+/// The run icon name, as looprail.front.icons names them, as a data URL, or
+/// "" for no such icon.
+pub fn run_icon(name: str) -> str { run_icons().lookup(name) ?? "" }
+
+/// json.css, which draws the values json and looprail.json draw, for a page
+/// that carries no other style of these.
+pub fn json_style() -> str { page_assets().json_css }
+
+/// The scripts looprail.json needs, which wire the trees json draws and
+/// draw them on a page of its own, such as the MCP app.
+pub fn json_script() -> str { page_assets().json_js }
+
+/// The sheets of the run's one header, which both pages carry: the Expert
+/// page among its page and live sheets. pageswitch.css, the selector of the
+/// views, is a page sheet, which a page looprail render wrote carries too.
+pub fn header_styles() -> Vec<str> { ["live.css", "live-control.css", "live-retitle.css", "pageswitch.css", "live-header.css"] }
+
+/// The style of the run's one header, as the Expert page draws it, for the
+/// Simple page: the run bar, the identity line and its chips, the controls,
+/// the title field, the selector of the views, the inputs and the status
+/// bar.
+pub fn header_style() -> str {
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    join_assets(fs, in_assets("css", header_styles()))
+}
+
+/// The shared module name of ../ts/common/ as this page compiled it, its
+/// path under BUILT_DIR, as common/escape.js. The Simple page carries these
+/// from here: both pages compile the same modules, and the binary carries
+/// them once. None for a name outside common/ or a module not built, where
+/// Go panics.
+pub fn shared_script(name: str) -> Option<str> {
+    if !name.starts_with("common/") {
+        return .None
+    }
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    let read = try looprail.packfs.read_file(fs, "$BUILT_DIR/$name")
+    match read {
+        .Ok(b) => .Some(std.text.from_utf8_lossy(b.view_of())),
+        .Err(_) => .None,
+    }
+}
+
+/// What the Simple page carries of the live page's scripts, after the
+/// shared modules of ../ts/common/ it carries itself: markdown-it, and the
+/// scripts that draw the Expert page's requests, failures and the offer to
+/// update the files, its controls and Stop, the Release… and Fail… of a
+/// wait on until.signal, its Outputs and its Ask Operator view, from the
+/// run's events. One copy of each serves both pages.
+pub fn simple_script() -> str { page_assets().simple_js }
+
+/// The style of what simple_script draws on the Simple page: the modal
+/// shell, the requests and their modals, the Outputs modal and the Ask
+/// Operator view.
+pub fn simple_style() -> str { page_assets().simple_css }

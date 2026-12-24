@@ -1,0 +1,372 @@
+namespace looprail.front.render
+
+// Go's setup.go: a looprail's Setup view, the named agents and decision
+// models it and the looprails it runs use, and the limits a run of it
+// counts against.
+
+/// A looprail's Setup view.
+struct SetupInfo {
+    agents: Vec<NamedAgentInfo> = []
+    models: Vec<ModelInfo> = []
+    limits: Vec<LimitRow> = []
+}
+
+/// The file that defines an agent or a decision model: the looprail itself,
+/// or one it runs.
+struct DefinedIn {
+    own: bool = false
+    name: str = ""
+    path: str = ""
+}
+
+/// A named agent, with the files that define it the same, its llm rows,
+/// its limit key, the steps that name it and what --set @<name> pins.
+struct NamedAgentInfo {
+    name: str = ""
+    lifetime: str = ""
+    where_: Vec<DefinedIn> = []
+    llm: Vec<LlmRow> = []
+    key: str = ""
+    steps: Vec<Link> = []
+    pins: Vec<str> = []
+    agent: looprail.spec.NamedAgent = looprail.spec.NamedAgent {}
+}
+
+/// One llm row of a named agent.
+struct LlmRow {
+    index: u64 = 0
+    pinned: bool = false
+    rows: Vec<Row> = []
+}
+
+/// A decision model, with the files that define it the same, its llm rows,
+/// the limits its calls count against and the steps that name it.
+struct ModelInfo {
+    name: str = ""
+    where_: Vec<DefinedIn> = []
+    llm: Vec<Pair> = []
+    /// The limits its calls count against, one per provider of its rows, as
+    /// each call counts against the row that makes it.
+    keys: Vec<str> = []
+    steps: Vec<Link> = []
+    model: looprail.spec.DecisionModel = looprail.spec.DecisionModel {}
+}
+
+/// A limit key a run uses: its max_parallel, 0 when nothing sets it, where
+/// it comes from, and the steps that count against it.
+struct LimitRow {
+    key: str = ""
+    max: i64 = 0
+    source: str = ""
+    /// The looprail step whose looprail sets the key, when it comes from
+    /// there, and the words after it.
+    from: Option<Link> = .None
+    after: str = ""
+    steps: Vec<Link> = []
+}
+
+/// The Setup view of the view's root, from the cards of it and of the
+/// looprails it runs, in the order they show.
+fn Builder.setup_of(b: Builder, unit: u64) -> SetupInfo {
+    let st = SetupInfo {}
+    let cards = b.units[unit].cards
+    b.agents_of(mut st, cards)
+    b.models_of(mut st, cards)
+    st.limits = b.limit_rows(cards)
+    st
+}
+
+/// The file of the walk that defines what file fi names name in: fi or the
+/// nearest file above it whose own table has, as Go's File.NamedAgent finds
+/// it through the names a looprail passes to the looprails it runs.
+fn Builder.defining(b: Builder, fi: u64, name: str, models: bool) -> Option<u64> {
+    let at = fi
+    while at != NO_FILE {
+        let f = b.files[at].file
+        let has = if models { f.decision_models.contains(name) } else { f.named_agents.contains(name) }
+        if has {
+            return .Some(at)
+        }
+        at = b.files[at].parent
+    }
+    .None
+}
+
+/// Where file fi is defined, for the Setup view.
+fn Builder.where_(b: Builder, fi: u64) -> DefinedIn {
+    DefinedIn { own: fi == 0, name: b.files[fi].file.name.clone(), path: b.files[fi].file.path.clone() }
+}
+
+/// Lists the named agents. A looprail it runs may define one again, the
+/// same, which shows once with both files.
+fn Builder.agents_of(b: Builder, mut st: SetupInfo, cards: Vec<u64>) {
+    // The agent each file of the walk defines under each name.
+    let by = Map.new<str, u64>()
+    for fi in 0..b.files.len() {
+        let f = b.files[fi].file
+        for name in looprail.spec.sorted_keys(f.named_agents) {
+            let .Some(a) = f.named_agents.lookup(name) else { continue }
+            let found: Option<u64> = .None
+            for i in 0..st.agents.len() {
+                let n = st.agents[i]
+                if found.is_none() && n.name == name && n.agent.lifetime == a.lifetime && looprail.front.design.same_llm(n.agent.llm, a.llm) {
+                    found = .Some(i)
+                }
+            }
+            let key = "${fi}/$name"
+            if found is .Some(i) {
+                st.agents[i].where_.push(b.where_(fi))
+                by.insert(key, i)
+                continue
+            }
+            let info = NamedAgentInfo {
+                name: name.clone(), lifetime: a.lifetime.clone(), where_: [b.where_(fi)], key: f.agent_limit_key(a), pins: pins(a.set), agent: a.clone(),
+            }
+            for j in 0..a.llm.len() {
+                let pinned = false
+                if a.set is .Some(s) {
+                    if s.llm is .Some(p) {
+                        pinned = p == j.to_i64()
+                    }
+                }
+                info.llm.push(LlmRow { index: j, pinned, rows: llm_rows(a.llm[j], f) })
+            }
+            by.insert(key, st.agents.len())
+            st.agents.push(info)
+        }
+    }
+    for c in cards {
+        let card = b.cards[c]
+        if card.file == NO_FILE {
+            continue
+        }
+        for name in agent_names(b.files[card.file].file.steps[card.step]) {
+            let .Some(fi) = b.defining(card.file, name, false) else { continue }
+            let .Some(i) = by.lookup("${fi}/$name") else { continue }
+            let at = card.at()
+            if !st.agents[i].steps.contains(at) {
+                st.agents[i].steps.push(at)
+            }
+        }
+    }
+}
+
+/// The named agents a step names: its own, and those its overrides put in
+/// place of its looprail's.
+fn agent_names(s: looprail.spec.Step) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.agent is .Some(a) {
+        if a.name != "" {
+            out.push(a.name.clone())
+        }
+    }
+    for o in s.override ?? [] {
+        if o.agent is .Some(a) {
+            if a.name != "" && !out.contains(a.name) {
+                out.push(a.name.clone())
+            }
+        }
+    }
+    out
+}
+
+/// What --set @<name> pins.
+fn pins(set: Option<looprail.spec.AgentSet>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(s) = set else { return out }
+    if s.llm is .Some(i) {
+        let t = "llm="
+        std.text.push_i64(mut t, i)
+        out.push(t)
+    }
+    if s.provider is .Some(p) {
+        out.push("provider=$p")
+    }
+    if s.command is .Some(c) {
+        out.push("command=${std.text.join(c, " ")}")
+    }
+    if s.model is .Some(m) {
+        out.push("model=$m")
+    }
+    if s.config is .Some(config) {
+        for k in looprail.spec.sorted_keys(config) {
+            out.push("config.$k=${config.lookup(k) ?? ""}")
+        }
+    }
+    out
+}
+
+/// Lists the decision models, as agents_of lists the named agents.
+fn Builder.models_of(b: Builder, mut st: SetupInfo, cards: Vec<u64>) {
+    let by = Map.new<str, u64>()
+    for fi in 0..b.files.len() {
+        let f = b.files[fi].file
+        for name in looprail.spec.sorted_keys(f.decision_models) {
+            let .Some(m) = f.decision_models.lookup(name) else { continue }
+            let found: Option<u64> = .None
+            for i in 0..st.models.len() {
+                if found.is_none() && st.models[i].name == name && st.models[i].model.llm == m.llm {
+                    found = .Some(i)
+                }
+            }
+            let key = "${fi}/$name"
+            if found is .Some(i) {
+                st.models[i].where_.push(b.where_(fi))
+                by.insert(key, i)
+                continue
+            }
+            let info = ModelInfo { name: name.clone(), where_: [b.where_(fi)], model: m.clone() }
+            for l in m.llm {
+                info.llm.push(Pair { name: l.provider.clone(), value: l.model.clone() })
+                let k = looprail.spec.decision_limit_key(l.provider)
+                if !info.keys.contains(k) {
+                    info.keys.push(k)
+                }
+            }
+            by.insert(key, st.models.len())
+            st.models.push(info)
+        }
+    }
+    for c in cards {
+        let card = b.cards[c]
+        if card.file == NO_FILE {
+            continue
+        }
+        let s = b.files[card.file].file.steps[card.step]
+        let .Some(d) = s.decision_model else { continue }
+        let .Some(fi) = b.defining(card.file, d.name, true) else { continue }
+        if by.lookup("${fi}/${d.name}") is .Some(i) {
+            st.models[i].steps.push(card.at())
+        }
+    }
+}
+
+/// The limit card c's step counts against: its named agent's harness for a
+/// step that names one.
+fn Builder.limit_key(b: Builder, c: u64) -> str {
+    let card = b.cards[c]
+    let f = b.files[card.file].file
+    let s = f.steps[card.step]
+    if s.agent is .Some(agent) {
+        if agent.name != "" {
+            if f.named_agent(agent.name) is .Some(a) {
+                return f.agent_limit_key(a)
+            }
+        }
+    }
+    s.limit_key()
+}
+
+/// The limits of file fi as Go's ResolveLimits gives them over the
+/// looprails it runs.
+fn Builder.resolved(b: Builder, fi: u64) -> Map<str, i64> {
+    looprail.spec.resolve_limits(b.files[fi].file.limits, b.child_limits(fi), Map.new<str, i64>())
+}
+
+/// The limits of each looprail file fi runs, each resolved over the
+/// looprails it runs in turn, as child_limits gives them.
+fn Builder.child_limits(b: Builder, fi: u64) -> Vec<Map<str, i64>> {
+    // A file of the walk comes after the file that runs it, so a walk from
+    // the last file up resolves each child before its parent.
+    let resolved: Vec<Map<str, i64>> = []
+    for _i in 0..b.files.len() {
+        resolved.push(Map.new<str, i64>())
+    }
+    let i = b.files.len()
+    while i > fi {
+        i -= 1
+        let below: Vec<Map<str, i64>> = []
+        for c in b.files[i].children {
+            if c is .Some(k) {
+                below.push(resolved[k].clone())
+            }
+        }
+        resolved[i] = looprail.spec.resolve_limits(b.files[i].file.limits, below, Map.new<str, i64>())
+    }
+    let out: Vec<Map<str, i64>> = []
+    for c in b.files[fi].children {
+        if c is .Some(k) {
+            out.push(resolved[k].clone())
+        }
+    }
+    out
+}
+
+/// The limits a run of the view's root uses, resolved as the run resolves
+/// them, and every key a step counts against that nothing caps.
+fn Builder.limit_rows(b: Builder, cards: Vec<u64>) -> Vec<LimitRow> {
+    let f = b.files[0].file
+    let resolved = b.resolved(0)
+    // The steps that count against each key, a list per key by its index,
+    // so adding a step costs the same however many the key has.
+    let at = Map.new<str, u64>()
+    let users: Vec<Vec<Link>> = []
+    for c in cards {
+        let card = b.cards[c]
+        if card.file == NO_FILE {
+            continue
+        }
+        let keys = b.files[card.file].file.decision_limit_keys(b.files[card.file].file.steps[card.step])
+        keys.push(b.limit_key(c))
+        for k in keys {
+            if k == "" {
+                continue
+            }
+            let i = match at.lookup(k) {
+                .Some(i) => i,
+                .None => {
+                    at.insert(k.clone(), users.len())
+                    users.push([])
+                    users.len() - 1
+                },
+            }
+            users[i].push(card.at())
+        }
+    }
+    let keys = looprail.spec.sorted_keys(resolved)
+    for k in at.keys_view() {
+        if !resolved.contains(k) {
+            keys.push(k.clone())
+        }
+    }
+    keys.sort()
+    let out: Vec<LimitRow> = []
+    for k in keys {
+        let steps: Vec<Link> = match at.lookup(k) {
+            .Some(i) => std.mem.take(mut users[i]),
+            .None => [],
+        }
+        let r = LimitRow { key: k.clone(), max: resolved.lookup(k) ?? 0, steps }
+        if r.max == 0 {
+            r.source = "nothing sets it: no cap"
+        } else if f.limits.contains(k) {
+            r.source = "from this file"
+        } else {
+            let (source, from, after) = b.from_child(cards, k, r.max)
+            r.source = source
+            r.from = from
+            r.after = after
+        }
+        out.push(r)
+    }
+    out
+}
+
+/// The looprail step of the view's root whose looprail sets key to n, the
+/// largest any sets.
+fn Builder.from_child(b: Builder, cards: Vec<u64>, key: str, n: i64) -> (str, Option<Link>, str) {
+    let f = b.files[0].file
+    for si in 0..f.steps.len() {
+        let .Some(child) = b.child_of(0, si) else { continue }
+        if (b.resolved(child).lookup(key) ?? 0) != n {
+            continue
+        }
+        for c in cards {
+            if b.cards[c].file == 0 && b.cards[c].step == si {
+                let link = Link { id: b.cards[c].id.clone(), name: f.steps[si].name.clone() }
+                return ("from the looprail step", .Some(link), ", whose looprail ${b.files[child].file.name} sets the largest")
+            }
+        }
+    }
+    ("from a looprail it runs", .None, "")
+}

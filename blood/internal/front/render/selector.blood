@@ -1,20 +1,7 @@
-/// Draws looprail's pages. So far this holds only the selector of a page's
-/// views, the first part of Go's internal/front/render to be ported, as the
-/// surface the rest of the port builds on.
-///
-/// Go fills selector.html.tmpl through html/template. Blood has no template
-/// engine, so view_selector is a plain function that writes the same markup
-/// on an http.HtmlBuf: the markup the template holds goes in as it stands,
-/// and each value through the HtmlBuf call for where it lands. A value in an
-/// attribute goes through attr, and an address through attr_url, which
-/// refuses a scheme other than http, https and mailto. Where Go writes
-/// href="#ZgotmplZ" for a refused address, Blood leaves the href out. Go
-/// writes " as &#34; and + as &#43;, and Blood writes " as &quot; and + as it
-/// is: both are safe in a quoted attribute. Go percent-encodes an address and
-/// Blood leaves that to the browser, which encodes the same characters.
-///
-/// Go's LiveSelector and view.Selector build a Selector from the page's
-/// model, and come with the rest of the package.
+// Go's selector.go: the one selector of a page's views. Go fills
+// selector.html.tmpl through html/template; write_selector writes the same
+// markup on an http.HtmlBuf, the markup the template holds as it stands and
+// each value through the HtmlBuf call for where it lands.
 namespace looprail.front.render
 
 /// The label of the selector on a run's two pages, the same on both.
@@ -67,7 +54,12 @@ pub fn view_selector(s: Selector) -> http.SafeHtml {
 }
 
 /// Writes s on b: the markup Go's selector.html.tmpl draws.
-pub fn write_selector(mut b: http.HtmlBuf, s: Selector) {
+pub fn write_selector(mut b: http.HtmlBuf, given: Selector) {
+    // html/template writes a NUL as U+FFFD.
+    let s = Selector {
+        gen: nul_free(given.gen), simple: nul_free(given.simple), expert: nul_free(given.expert), view: nul_free(given.view),
+        label: nul_free(given.label), state: given.state, changes: given.changes, here: given.here.clone(),
+    }
     b.raw("<nav")
     let _ = b.attr("class", if s.expert.is_empty() { "pageswitch js-only" } else { "pageswitch" })
     b.raw(" data-el=\"view-selector\"")

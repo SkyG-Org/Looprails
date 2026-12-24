@@ -1,0 +1,285 @@
+namespace looprail.front.render
+
+// Go's rows.go: the rows of a step's Flow and Configuration sections, and
+// of a named agent's llm rows.
+
+/// How a row's value shows.
+pub const STYLE_TEXT: str = "text"
+pub const STYLE_CODE: str = "code"
+pub const STYLE_ITEMS: str = "items"
+pub const STYLE_LINKS: str = "links"
+pub const STYLE_JSON: str = "json"
+
+/// A link to an id of the page, with the name it shows.
+@derive(Eq)
+pub struct Link {
+    pub id: str = ""
+    pub name: str = ""
+}
+
+/// One row of a list of rows: a label and a value, shown as its style says.
+pub struct Row {
+    pub label: str = ""
+    pub style: str = ""
+    pub text: str = ""
+    pub items: Vec<str> = []
+    pub links: Vec<Link> = []
+    /// A value of the file as value draws it, for STYLE_JSON: markup of
+    /// this package's own, every value in it escaped.
+    pub json: str = ""
+    pub note: str = ""
+}
+
+/// Rows as they are added.
+struct RowList {
+    rows: Vec<Row> = []
+}
+
+fn RowList.text(mut l: RowList, label: str, text: str) {
+    if text != "" {
+        l.rows.push(Row { label: label.clone(), style: STYLE_TEXT, text: text.clone() })
+    }
+}
+
+fn RowList.code(mut l: RowList, label: str, text: str) {
+    if text != "" {
+        l.rows.push(Row { label: label.clone(), style: STYLE_CODE, text: text.clone() })
+    }
+}
+
+/// Adds the value v of the file: text as code, nothing and an empty table
+/// not at all, and anything else as value draws it.
+fn RowList.json(mut l: RowList, label: str, v: Option<toml.Value>) {
+    let .Some(x) = v else { return }
+    match x {
+        .Str(s) => {
+            l.code(label, s)
+            return
+        }
+        .Table(entries) => {
+            if entries.is_empty() {
+                return
+            }
+        }
+        _ => {}
+    }
+    let markup = value(toml_tree(x), ValueOpts { name: label.clone() }).into_str()
+    l.rows.push(Row { label: label.clone(), style: STYLE_JSON, json: markup })
+}
+
+/// Adds a table of values of the file, as json adds one.
+fn RowList.json_table(mut l: RowList, label: str, m: Option<Map<str, toml.Value>>) {
+    let .Some(table) = m else { return }
+    if table.len() == 0 {
+        return
+    }
+    let entries: Vec<toml.Entry> = []
+    for k in table.keys_view() {
+        if table.get_view(k) is .Some(v) {
+            entries.push(toml.Entry { key: k.clone(), value: v.to_owned() })
+        }
+    }
+    l.json(label, .Some(toml.Value.Table(entries)))
+}
+
+fn RowList.items(mut l: RowList, label: str, items: Vec<str>) {
+    if !items.is_empty() {
+        l.rows.push(Row { label: label.clone(), style: STYLE_ITEMS, items: items.clone() })
+    }
+}
+
+/// Adds a row of links to steps, each by its id among ids, the looprail's
+/// steps by name.
+fn RowList.links(mut l: RowList, label: str, steps: Vec<str>, ids: Map<str, str>) {
+    if steps.is_empty() {
+        return
+    }
+    let links: Vec<Link> = []
+    for name in steps {
+        links.push(Link { id: ids.lookup(name) ?? "", name: name.clone() })
+    }
+    l.rows.push(Row { label: label.clone(), style: STYLE_LINKS, links })
+}
+
+/// A value of a file as Go's plainJSON reads it back.
+fn toml_tree(v: toml.Value) -> Tree {
+    tree_of(looprail.spec.to_schema(v))
+}
+
+/// A value of a file as Go's %v writes it.
+fn toml_words(v: toml.Value) -> str {
+    looprail.spec.schema.sprint(looprail.spec.to_schema(v))
+}
+
+/// The rows of a step's Flow section: what it needs, what follows it, when
+/// and what it runs for, and where a failure sends the run.
+fn flow_rows(s: looprail.spec.Step, then: Vec<str>, ids: Map<str, str>) -> Vec<Row> {
+    let l = RowList {}
+    l.links("needs", s.needs, ids)
+    l.links("then", then, ids)
+    l.text("when", s.when)
+    l.text("for_each", s.for_each)
+    l.on_fail(s, ids)
+    l.rows
+}
+
+/// The rows of a step's Configuration section.
+fn config_rows(s: looprail.spec.Step) -> Vec<Row> {
+    let l = RowList {}
+    l.text("cwd", s.cwd)
+    if s.agent is .Some(a) {
+        l.rows.push(Row { label: "agent", style: STYLE_TEXT, text: a.name.clone(), note: "a named agent" })
+    }
+    if s.env is .Some(env) {
+        if env.len() > 0 {
+            l.rows.push(Row { label: "env", style: STYLE_ITEMS, items: looprail.spec.sorted_keys(env), note: "the values are left out, because one may hold a secret" })
+        }
+    }
+    let exits: Vec<str> = []
+    for n in s.accept_exit ?? [] {
+        let t = ""
+        std.text.push_i64(mut t, n)
+        exits.push(t)
+    }
+    l.items("accept_exit", exits)
+    l.text("failover", s.failover)
+    if s.decision_model is .Some(d) {
+        l.text("decision-model", d.name)
+    }
+    let questions: Vec<str> = []
+    if s.questions is .Some(qs) {
+        for name in looprail.spec.sorted_keys(qs) {
+            if qs.get_view(name) is .Some(q) {
+                questions.push("$name: ${q.type}")
+            }
+        }
+    }
+    l.items("questions", questions)
+    l.code("state", s.state)
+    l.code("run", std.text.join(s.run ?? [], "\n"))
+    l.text("runtime", s.runtime)
+    l.code("script", s.script)
+    l.text("file", s.script_file)
+    l.code("ask", s.ask)
+    l.items("choices", s.choices ?? [])
+    l.input(s.input)
+    l.code("accept", s.accept)
+    l.text("method", s.method)
+    l.code("url", s.url)
+    let headers: Vec<str> = []
+    if s.headers is .Some(h) {
+        for name in looprail.spec.sorted_keys(h) {
+            headers.push("$name: ${h.lookup(name) ?? ""}")
+        }
+    }
+    l.items("headers", headers)
+    l.json("body", s.body)
+    l.code("command", std.text.join(s.command ?? [], " "))
+    l.text("tool", s.tool)
+    l.json_table("arguments", s.arguments)
+    l.items("override", overrides(s))
+    l.rows
+}
+
+/// Adds the fields of a human step's input (LRP-0040) as the file writes
+/// them: its kind, its options, a list or the reference to one, a form's
+/// schema, its default and the files it shows.
+fn RowList.input(mut l: RowList, input: Option<looprail.spec.HumanInput>) {
+    let .Some(i) = input else { return }
+    l.text("input.kind", i.kind)
+    l.json("input.options", i.options)
+    l.json_table("input.schema", i.schema)
+    l.json("input.default", i.default)
+    let files: Vec<str> = []
+    for a in i.attachments ?? [] {
+        let f = a.path.clone()
+        if a.label != "" {
+            f.push(" (${a.label})")
+        }
+        files.push(f)
+    }
+    l.items("input.attachments", files)
+}
+
+/// Adds where a failure of the step sends the run, and how often.
+fn RowList.on_fail(mut l: RowList, s: looprail.spec.Step, ids: Map<str, str>) {
+    if s.on_fail == "" {
+        return
+    }
+    l.links("on_fail", [s.on_fail.clone()], ids)
+    let last = l.rows.len() - 1
+    l.rows[last].note = if s.ahead { "a rejection goes on to this step, and the run then returns to the gate" } else { "a failure sends the run back to this step" }
+    let loops = Row { label: "max_loops", style: STYLE_TEXT, text: "unset", note: "the loop has no cap" }
+    if s.max_loops is .Some(n) {
+        let t = ""
+        std.text.push_i64(mut t, n)
+        loops = Row { label: "max_loops", style: STYLE_TEXT, text: t }
+    }
+    l.rows.push(loops)
+}
+
+/// Each override of a looprail step: what item it matches and the agent it
+/// puts in place.
+fn overrides(s: looprail.spec.Step) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in s.override ?? [] {
+        let what = "every item"
+        if o.r#match is .Some(m) {
+            if m.len() > 0 {
+                let parts: Vec<str> = []
+                for k in looprail.spec.sorted_keys(m) {
+                    if m.get_view(k) is .Some(v) {
+                        parts.push("$k = ${toml_words(v.to_owned())}")
+                    }
+                }
+                what = std.text.join(parts, ", ")
+            }
+        }
+        let agent = match o.agent {
+            .Some(a) => "the named agent ${a.name}",
+            .None => "",
+        }
+        out.push("$what -> $agent")
+    }
+    out
+}
+
+/// The rows of one llm row of a named agent defined in f.
+fn llm_rows(l: looprail.spec.LLM, f: looprail.spec.File) -> Vec<Row> {
+    let r = RowList {}
+    r.text("provider", l.provider)
+    r.text("model", l.model)
+    r.code("command", std.text.join(l.command ?? [], " "))
+    let config: Vec<str> = []
+    if l.config is .Some(c) {
+        for k in looprail.spec.sorted_keys(c) {
+            if c.get_view(k) is .Some(v) {
+                config.push("$k = ${toml_words(v.to_owned())}")
+            }
+        }
+    }
+    r.items("config", config)
+    if harness_of(l, f) is .Some(h) {
+        r.rows.push(h)
+    }
+    r.rows
+}
+
+/// The harness a row starts: its own command, a [harnesses.<name>] of the
+/// file, or a built-in one.
+fn harness_of(l: looprail.spec.LLM, f: looprail.spec.File) -> Option<Row> {
+    let command = l.command ?? []
+    if !command.is_empty() {
+        return .Some(Row { label: "harness", style: STYLE_TEXT, text: command[0].clone(), note: "the row's own command" })
+    }
+    if f.harnesses.get_view(l.provider) is .Some(h) {
+        let text = std.text.join(h.command.clone() ?? [], " ")
+        return .Some(Row { label: "harness", style: STYLE_TEXT, text, note: "[harnesses.${l.provider}] of ${f.name}" })
+    }
+    for r in looprail.agent.harness.recipes() {
+        if r.provider == l.provider {
+            return .Some(Row { label: "harness", style: STYLE_TEXT, text: std.text.join(r.command, " "), note: "the built-in ${l.provider} harness" })
+        }
+    }
+    .None
+}

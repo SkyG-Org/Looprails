@@ -1,0 +1,360 @@
+namespace looprail.front.render
+
+// Go's favicon_test.go, value_test.go and render_state_test.go.
+
+/// The text between the first open after at in s and the close after it.
+fn cut_between(s: str, open: str, close: str) -> Option<str> {
+    let found = try s.find(open)
+    let .Ok(i) = found else { return .None }
+    let start = i + open.len()
+    let ended = try s.find_from(close, start)
+    let .Ok(end) = ended else { return .None }
+    .Some(s[start..end].clone())
+}
+
+// favicon.svg draws the agent the way mini does, in the compiled kit.js of
+// ../ts/common/kit.ts, with the colours of theme.css.
+test "the favicon is the agent bot" {
+    let kit = asset("$BUILT_DIR/common/kit.js")
+    // Go's if \(kind === 'agent'\)\s+g = '(.+?)';\n, the first match.
+    let at = kit.find("if (kind === 'agent')")?
+    let rest: view str = kit[at + 21..]
+    let i: u64 = 0
+    while i < rest.len() && std.text.is_ascii_space(rest.byte(i)) {
+        i += 1
+    }
+    assert i > 0 && rest[i..].starts_with("g = '")
+    let glyph = rest[i + 5..rest.find_from("';\n", i + 5)?].clone()
+    let want = glyph.replace("' + f + '", "var(--f-agent)")
+    let theme = asset("assets/css/theme.css")
+    while (try want.find("var(--f-")) is .Ok(v) {
+        let end = want.find_from(")", v)?
+        let name = want[v + 4..end].clone()
+        let colour = cut_between(theme, "$name: ", ";") ?? ""
+        std.test.assert_msg(colour.starts_with("#"), "theme.css has no colour $name")
+        let next = want[..v].clone()
+        next.push(colour)
+        next.push(want[end + 1..])
+        want = next
+    }
+    std.test.assert_msg(FAVICON_SVG.contains(want), "favicon.svg does not draw the agent as kit.js does: $want")
+}
+
+test "every page has the favicon" {
+    let page = execute(Doc {}).into_str()
+    assert page.contains("<link rel=\"icon\" href=\"${favicon()}\">")
+    assert favicon().starts_with("data:image/svg+xml;base64,")
+}
+
+/// The first part of svg that reaches outside it or moves, as Go's
+/// href|<text|<animate|<set|<script|<image|@import|url\((?:[^#]|#[^c])
+/// finds it, or "".
+fn outside(svg: str) -> str {
+    for part in ["href", "<text", "<animate", "<set", "<script", "<image", "@import"] {
+        if svg.contains(part) {
+            return part.clone()
+        }
+    }
+    let at: u64 = 0
+    while (try svg.find_from("url(", at)) is .Ok(i) {
+        at = i + 1
+        let j = i + 4
+        if j >= svg.len() {
+            continue
+        }
+        if svg.byte(j) != '#' {
+            return "url("
+        }
+        if j + 1 < svg.len() && svg.byte(j + 1) != 'c' {
+            return "url(#"
+        }
+    }
+    ""
+}
+
+/// The bot's grey cap, as every run icon draws it.
+const CAP: str = r##"<path d="M1 1h30v9.2L1 6.75z" fill="#a9a7ab" clip-path="url(#c)"/>"##
+
+/// The prefix of a small SVG of the bot's view box.
+const VIEW_BOX: str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 28 28">"#
+
+// Each run icon is a small SVG of its own, with the bot's grey cap and its
+// eye, no text, no animation and nothing outside it, and the live page
+// carries them, as data URLs, and no other page does.
+test "the run icons are the bot" {
+    let a = page_assets()
+    let icons = run_icons()
+    for name in looprail.front.icons.names() {
+        let .Some(svg) = looprail.front.icons.svg(name) else { assert false; continue }
+        assert svg.len() < 500 && svg.starts_with(VIEW_BOX)
+        for part in [CAP, r##"r="4.7" fill="#fffdf7""##, r##"r="2.05" fill="#14100c""##] {
+            std.test.assert_msg(svg.contains(part), "$name.svg has not the bot's $part")
+        }
+        let found = outside(svg)
+        std.test.assert_msg(found == "", "$name.svg has $found")
+        let url = icons.lookup(name) ?? ""
+        assert url == data_url(svg) && url != favicon()
+        assert a.live_js.contains(url) && !a.js.contains(url)
+    }
+}
+
+/// The outline of a run icon, as Go's </defs>(<path d="[^"]+"
+/// fill="#[0-9a-f]+"/>) finds it, or "".
+fn outline_of(svg: str) -> str {
+    let found = try svg.find("</defs><path d=\"")
+    let .Ok(i) = found else { return "" }
+    let start = i + 7
+    let d = start + 9
+    let quote = svg.find_from("\"", d) ?? svg.len()
+    if quote == d || !svg[quote..].starts_with("\" fill=\"#") {
+        return ""
+    }
+    let h = quote + 9
+    let j = h
+    while j < svg.len() && (std.text.is_ascii_digit(svg.byte(j)) || svg.byte(j) >= 'a' && svg.byte(j) <= 'f') {
+        j += 1
+    }
+    if j == h || !svg[j..].starts_with("\"/>") {
+        return ""
+    }
+    svg[start..j + 3].clone()
+}
+
+/// Says svg has the bot's eye, open or shut, as Go's
+/// r(?:x="4.7" ry="[0-9.]+"|="4.7") fill="#fffdf7" finds it.
+fn has_eye(svg: str) -> bool {
+    if svg.contains(r##" r="4.7" fill="#fffdf7""##) {
+        return true
+    }
+    let at: u64 = 0
+    while (try svg.find_from(r#" rx="4.7" ry=""#, at)) is .Ok(i) {
+        at = i + 1
+        let j = i + 14
+        let k = j
+        while k < svg.len() && (svg.byte(k) == '.' || std.text.is_ascii_digit(svg.byte(k))) {
+            k += 1
+        }
+        if k > j && svg[k..].starts_with(r##"" fill="#fffdf7""##) {
+            return true
+        }
+    }
+    false
+}
+
+// Each frame of the two animated icons is checked as the icons are: a
+// small SVG of the bot's view box with the outline and colour of its icon,
+// so a tab frozen on any frame tells the state, the bot's grey cap and its
+// eye, no text, no animation and nothing outside it, none the still icon
+// itself, and the live page carries them, as data URLs, and no other page
+// does.
+test "the run frames tell their state" {
+    let a = page_assets()
+    let all = run_frame_svgs()
+    for name in ["running", "waiting"] {
+        let still = read_run_icon(name)
+        let body = outline_of(still)
+        std.test.assert_msg(body != "", "$name.svg has no outline")
+        let frames = all.lookup(name) ?? []
+        assert frames.len() == 8
+        for i in 0..frames.len() {
+            let svg = frames[i]
+            std.test.assert_msg(svg.len() < 600 && svg.starts_with(VIEW_BOX) && svg.ends_with("</svg>"), "$name frame $i is not a small SVG of the bot's view box")
+            assert svg.contains(body) && svg.contains(CAP)
+            assert has_eye(svg)
+            let found = outside(svg)
+            std.test.assert_msg(found == "", "$name frame $i has $found")
+            assert svg != looprail.gostd.trim_space(still)
+            let url = data_url(svg)
+            assert a.live_js.contains(url) && !a.js.contains(url)
+        }
+    }
+}
+
+// The repo's assets/favicon.svg, which a GitHub release shows beside its
+// name, is the favicon the pages use.
+test "the repo's favicon is the pages'" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("../assets/favicon.svg")? == FAVICON_SVG
+    }
+}
+
+// A bounded value that cuts a secret's key past the words that name it a
+// secret still masks its value, so the viewer never shows it.
+test "a bounded value masks a secret whose key it cuts" {
+    let key = "GOOGLE_APPLICATION_CREDENTIALS_PRIVATE_KEY"
+    let v = parse_json("{\"$key\":\"hunter2-hunter2\",\"note\":{\"$key\":{\"pem\":\"hunter2\"}}}")
+    let got = cut_value(v, 3, 40, 3)
+    let s = compact_json(got, 0)
+    std.test.assert_msg(!s.contains("hunter2"), "the cut key's value shows: $s")
+}
+
+// A value too long for the viewer whole is cut until it fits VALUE_MOST,
+// one level open; a long string is cut to VALUE_TEXT; and a chip's line is
+// at most VALUE_LINE characters.
+test "the viewer gets a bounded value" {
+    let items: Vec<str> = []
+    for i in 0..3000 {
+        let n = ""
+        std.text.push_u64(mut n, i)
+        items.push("{\"n\":$n,\"s\":\"${std.text.repeat("y", 30)}\"}")
+    }
+    let big = parse_json("[${std.text.join(items, ",")}]")
+    let h = value(big, ValueOpts { name: "big" }).into_str()
+    assert h.contains(r#"data-open="1""#) && h.len() <= 3 * VALUE_MOST
+    let got = viewed(text_tree(std.text.repeat("word ", 2000)))
+    assert std.text.char_count(got) <= VALUE_TEXT + 2
+    let line = value_line_of(text_tree(std.text.repeat("x", 300)), "", .None)
+    assert std.text.char_count(line) <= VALUE_LINE
+}
+
+/// The state data each view of page carries, by view id, as Go's
+/// (?s)<div class="view" data-view="([^"]+)".*?<script
+/// type="application/json" class="statedata">(.*?)</script> finds it: a
+/// view with none takes the next view's.
+fn page_state_data(page: str) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    let head = r#"<div class="view" data-view=""#
+    let open = r#"<script type="application/json" class="statedata">"#
+    let b = body(page)
+    let at: u64 = 0
+    while (try b.find_from(head, at)) is .Ok(i) {
+        let start = i + head.len()
+        let end = b.find_from("\"", start) ?? b.len()
+        if end == start {
+            at = i + 1
+            continue
+        }
+        let id = b[start..end].clone()
+        let found = try b.find_from(open, end)
+        let .Ok(s) = found else { break }
+        let close = b.find_from("</script>", s) ?? b.len()
+        let text = b[s + open.len()..close].clone()
+        out.insert(id, canonical(text))
+        at = close
+    }
+    out
+}
+
+/// JSON text as Go's decoder reads it, written again with each object's
+/// keys sorted, so two texts of the same value compare equal.
+fn canonical(text: str) -> str {
+    match looprail.spec.schema.decode_json(text) {
+        .Some(v) => looprail.spec.schema.json_text(v),
+        .None => "not JSON: $text",
+    }
+}
+
+/// The fields of the object v whose names are keys.
+fn keep_fields(v: looprail.spec.schema.Value, keys: [str]) -> looprail.spec.schema.Value {
+    let out = Map.new<str, looprail.spec.schema.Value>()
+    if v is .Object { fields } {
+        for k in keys {
+            if fields.get_view(k) is .Some(x) {
+                out.insert(k.clone(), x.to_owned())
+            }
+        }
+    }
+    .Object { fields: out }
+}
+
+/// The design of a fixture, its looprail steps' paths relative to base, cut
+/// to the fields the page's state data holds, as Go's designStateData.
+fn design_state_data(name: str, base: str) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let d = looprail.front.design.of(load_fixture(name)?, base)
+    let v = looprail.spec.schema.decode_json(std.json.encode(d)) ?? .Null
+    let out = keep_fields(v, ["looprail", "path", "state"])
+    let steps: Vec<looprail.spec.schema.Value> = []
+    if member(v, "steps") is .List { items } {
+        for s in items {
+            steps.push(keep_fields(s, ["step", "state", "state_file", "takes", "runs"]))
+        }
+    }
+    if out is .Object { fields } {
+        let f = fields.clone()
+        f.insert("steps", .List { items: steps })
+        return looprail.spec.schema.json_text(.Object { fields: f })
+    }
+    ""
+}
+
+// The page of a looprail that keeps state carries the state part of its
+// design event, the same as the live page gets from the run: its state,
+// what each step references, and the state and the outputs from state of
+// each looprail it runs.
+test "the page carries the state of the design" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = fixture_page("state.toml")?
+            let got = page_state_data(page)
+            let want = design_state_data("state.toml", ".")?
+            std.test.assert_msg((got.lookup(OVERVIEW_ID) ?? "") == want, "the page's state data\n got  ${got.lookup(OVERVIEW_ID) ?? ""}\n want $want")
+            let v = looprail.spec.schema.decode_json(want) ?? .Null
+            let .List { items: state } = member(v, "state") else { assert false; return }
+            assert state.len() == 5 && string_of(member(state[0], "default")) == "plan"
+            let .List { items: required } = member(member(member(state[2], "schema"), "items"), "required") else { assert false; return }
+            assert required.len() == 2
+            let a = page_assets()
+            let missing = lacking(page, [r#"data-path="ticket/checks/lint""#, r##"<a href="#overview~state" data-to="state" aria-label="State, 0 changes""##, a.state_js, a.state_css])
+            std.test.assert_msg(missing == "", "the page has no ${missing.len()} bytes it should")
+        }
+    }
+}
+
+/// The page of a folder of state.toml, the looprails it runs and ship.toml.
+fn state_folder() -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let entries: Vec<Entry> = []
+    for name in ["state.toml", "state-ticket.toml", "state-checks.toml", "ship.toml"] {
+        entries.push(Entry { path: std.path.join(FIXTURES, name), file: .Some(load_fixture(name)?) })
+    }
+    folder(FIXTURES, FIXTURES, entries, DEV_VERSION).into_str()
+}
+
+// A folder's page carries the state of each looprail that keeps state in
+// its own view, and none in a view of one that keeps none.
+test "a folder carries the state of each looprail" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let page = state_folder()?
+            let got = page_state_data(page)
+            assert got.len() == 3 && !got.contains("ship")
+            for (id, name) in [("state", "state.toml"), ("state-ticket", "state-ticket.toml"), ("state-checks", "state-checks.toml")] {
+                let want = design_state_data(name, FIXTURES)?
+                std.test.assert_msg((got.lookup(id) ?? "") == want, "$id's state data differs from its design's")
+            }
+            assert !page.contains(r##"href="#ship~state""##) && page.contains(r##"href="#state~state""##)
+        }
+    }
+}
+
+// A looprail that keeps no state, and runs none that does, draws as it did
+// before render drew state: no state data, State link, step path or state
+// script.
+test "a page with no state is as before" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let a = page_assets()
+            for p in [("file", file_page()?), ("folder", folder_page()?)] {
+                let found = holding(body(p.1), [r#"class="statedata""#, r#"data-to="state""#, "data-path="])
+                std.test.assert_msg(found == "", "the ${p.0} page has $found")
+                assert !p.1.contains(a.state_js) && !p.1.contains(a.state_css) && !p.1.contains("looprail.stateFile")
+            }
+        }
+    }
+}
+
+// The page of state.toml draws its chips, Its state buttons and State view
+// as the live page draws them, as testdata/live-state-render.js checks in a
+// browser, on both and on a folder that holds it. Without one, this holds
+// the three pages it opens.
+test "the page draws the state as the live page" {
+    provide { std.sys.Host } {
+        provide { NoScripts } {
+            let w = scenario_wrong("state.toml", ["live-state-render.js"], true)
+            std.test.assert_msg(w == "", w)
+            for page in [fixture_page("state.toml")?, state_folder()?] {
+                let wrong = browser_page(page, ["live-prelude.js", "live-state-render.js"])
+                std.test.assert_msg(wrong == "", wrong)
+            }
+        }
+    }
+}

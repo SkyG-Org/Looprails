@@ -1,0 +1,166 @@
+namespace looprail.front.render
+
+// Go's line.go: the steps and links that the Line draws, each step in its
+// layer, and the order the outline lists them in.
+
+/// What the Line draws of a looprail: its steps.
+pub struct Flow {
+    pub nodes: Vec<GNode> = []
+}
+
+/// A step the Line draws: its card, what it shows under its kind, its
+/// layer, the ids of the steps it needs, where a failure sends the run, and
+/// the unit whose Flow a looprail step's looprail draws inside it.
+pub struct GNode {
+    pub card: u64 = 0
+    pub note: str = ""
+    pub layer: i64 = 0
+    pub needs: Vec<str> = []
+    pub fail: str = ""
+    pub fail_label: str = ""
+    pub flow: Option<u64> = .None
+}
+
+/// The steps Line lays out, by name and what each needs, with its on_fail
+/// and its max_loops.
+struct LineStep {
+    name: str
+    needs: Vec<str>
+    on_fail: str
+    max_loops: Option<i64>
+}
+
+/// Lays out nodes, one per step of steps: each in its layer, with the ids
+/// of the steps it needs and the one its failure sends the run to.
+fn layout(steps: Vec<LineStep>, mut nodes: Vec<GNode>, cards: Vec<Card>) {
+    let layers = by_layer(steps)
+    let by_name = Map.new<str, u64>()
+    for i in 0..steps.len() {
+        nodes[i].layer = layers[i]
+        by_name.insert(steps[i].name.clone(), i)
+    }
+    for i in 0..steps.len() {
+        for name in steps[i].needs {
+            if by_name.lookup(name) is .Some(dep) {
+                let id = cards[nodes[dep].card].id.clone()
+                nodes[i].needs.push(id)
+            }
+        }
+        if by_name.lookup(steps[i].on_fail) is .Some(target) {
+            nodes[i].fail = cards[nodes[target].card].id.clone()
+            nodes[i].fail_label = "on_fail"
+            if steps[i].max_loops is .Some(n) {
+                let l = "on_fail x"
+                std.text.push_i64(mut l, n)
+                nodes[i].fail_label = l
+            }
+        }
+    }
+}
+
+/// Puts each step one layer after every step it needs. The loader has
+/// already refused a cycle, so the walk settles; a step met again on its own
+/// path counts as layer 0 there, as Go's does. It walks with a stack where
+/// Go recurses.
+fn by_layer(steps: Vec<LineStep>) -> Vec<i64> {
+    let by_name = Map.new<str, u64>()
+    for i in 0..steps.len() {
+        by_name.insert(steps[i].name.clone(), i)
+    }
+    let layer: Vec<i64> = []
+    let known: Vec<bool> = []
+    for _i in 0..steps.len() {
+        layer.push(0)
+        known.push(false)
+    }
+    // The steps on the path the walk is on. A step leaves it once its layer
+    // is known, so one list serves every walk, and the whole costs time in
+    // line with the steps and their needs.
+    let on_path: Vec<bool> = []
+    for _i in 0..steps.len() {
+        on_path.push(false)
+    }
+    let out: Vec<i64> = []
+    for start in 0..steps.len() {
+        if !known[start] {
+            // Each frame is a step on the path, the index of its next need,
+            // and its layer so far.
+            let stack: Vec<(u64, u64, i64)> = [(start, 0, 0)]
+            on_path[start] = true
+            while !stack.is_empty() {
+                let top = stack.len() - 1
+                let (at, next, l) = stack[top]
+                if next >= steps[at].needs.len() {
+                    layer[at] = l
+                    known[at] = true
+                    on_path[at] = false
+                    stack.truncate(top)
+                    if top > 0 {
+                        let up = stack[top - 1]
+                        stack[top - 1] = (up.0, up.1, std.num.max(up.2, l + 1))
+                    }
+                    continue
+                }
+                stack[top] = (at, next + 1, l)
+                let .Some(up) = by_name.lookup(steps[at].needs[next]) else { continue }
+                if known[up] {
+                    stack[top] = (at, next + 1, std.num.max(l, layer[up] + 1))
+                } else if on_path[up] {
+                    stack[top] = (at, next + 1, std.num.max(l, 1))
+                } else {
+                    on_path[up] = true
+                    stack.push((up, 0, 0))
+                }
+            }
+        }
+        out.push(layer[start])
+    }
+    out
+}
+
+/// The nodes in execution order, by dependency layer. Within a layer it
+/// keeps branches beside the steps they follow, with file order breaking
+/// ties.
+fn in_order(nodes: Vec<GNode>, cards: Vec<Card>) -> Vec<u64> {
+    let ordered: Vec<u64> = []
+    for i in 0..nodes.len() {
+        ordered.push(i)
+    }
+    ordered.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        if nodes[a].layer != nodes[b].layer { nodes[a].layer.cmp(nodes[b].layer) } else { a.cmp(b) }
+    }
+    let positions = Map.new<str, i64>()
+    let start: u64 = 0
+    while start < ordered.len() {
+        let end = start + 1
+        while end < ordered.len() && nodes[ordered[end]].layer == nodes[ordered[start]].layer {
+            end += 1
+        }
+        let rank: Vec<i64> = []
+        for i in start..end {
+            let n = nodes[ordered[i]]
+            let sum: i64 = 0
+            for id in n.needs {
+                sum += positions.lookup(id) ?? 0
+            }
+            rank.push(sum / std.num.max(1, n.needs.len().to_i64()))
+        }
+        let group: Vec<u64> = []
+        for i in 0..(end - start) {
+            group.push(i)
+        }
+        group.sort_by { (a: u64, b: u64) -> std.Ordering =>
+            if rank[a] != rank[b] { rank[a].cmp(rank[b]) } else { a.cmp(b) }
+        }
+        let sorted: Vec<u64> = []
+        for g in group {
+            sorted.push(ordered[start + g])
+        }
+        for i in 0..sorted.len() {
+            ordered[start + i] = sorted[i]
+            positions.insert(cards[nodes[sorted[i]].card].id.clone(), i.to_i64())
+        }
+        start = end
+    }
+    ordered
+}

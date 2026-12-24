@@ -1,0 +1,210 @@
+namespace looprail.front.render
+
+// Go's favicon.go: the page's icon, the agent bot as kit.js draws it in
+// lists and chips, and the icons and frames the live page steps its tab's
+// icon through.
+
+/// The icon of every page looprail renders, as a data URL: the run page's
+/// content policy loads images from data: only.
+pub fn favicon() -> str { data_url(FAVICON_SVG) }
+
+/// svg as a data URL.
+pub fn data_url(svg: str) -> str {
+    "data:image/svg+xml;base64,${std.enc.base64_str(std.bytes.of_str(svg).view_of(), .Standard)}"
+}
+
+/// The icons the live page shows in its tab while the run goes or waits for
+/// a person, and once it passed, failed, was cancelled or was interrupted,
+/// by name, as data URLs, in looprail.front.icons' order. An icon that has
+/// no file is "", where Go panics.
+pub fn run_icons() -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for name in looprail.front.icons.names() {
+        out.insert(name.clone(), data_url(read_run_icon(name)))
+    }
+    out
+}
+
+/// The run icon name's SVG, or "".
+pub fn read_run_icon(name: str) -> str {
+    looprail.front.icons.svg(name) ?? ""
+}
+
+/// The frames the live page steps its tab's icon through, by the icon they
+/// move: running while the run goes, the bot's pupil circling its eye, and
+/// waiting while a request is open, the bot looking out, shrinking twice and
+/// blinking. Each frame keeps its icon's outline and colour, so any one of
+/// them tells the state.
+pub fn run_frame_svgs() -> Map<str, Vec<str>> {
+    let out = Map.new<str, Vec<str>>()
+    let running = running_frames(read_run_icon(looprail.front.icons.RUNNING))
+    let waiting = waiting_frames(read_run_icon(looprail.front.icons.WAITING))
+    out.insert(looprail.front.icons.RUNNING.clone(), running)
+    out.insert(looprail.front.icons.WAITING.clone(), waiting)
+    out
+}
+
+/// What hands the live page its run icons, as looprail.icons, and their
+/// frames as data URLs, as looprail.frames, on the root the page's scripts
+/// share, before live.js reads them. Each object's keys are sorted, as Go's
+/// json.Marshal writes a map.
+pub fn run_icons_js() -> str {
+    let icons = run_icons()
+    let names: Vec<str> = []
+    for k in icons.keys_view() {
+        names.push(k.clone())
+    }
+    names.sort()
+    let all = "{"
+    for i in 0..names.len() {
+        if i > 0 { all.push(",") }
+        all.push(json_quote(names[i]))
+        all.push(":")
+        all.push(json_quote(icons.lookup(names[i]) ?? ""))
+    }
+    all.push("}")
+    let frames = run_frame_svgs()
+    let moving: Vec<str> = []
+    for k in frames.keys_view() {
+        moving.push(k.clone())
+    }
+    moving.sort()
+    let urls = "{"
+    for i in 0..moving.len() {
+        if i > 0 { urls.push(",") }
+        urls.push(json_quote(moving[i]))
+        urls.push(":[")
+        let svgs = frames.lookup(moving[i]) ?? []
+        for j in 0..svgs.len() {
+            if j > 0 { urls.push(",") }
+            urls.push(json_quote(data_url(svgs[j])))
+        }
+        urls.push("]")
+    }
+    urls.push("}")
+    "var looprail = looprail || {};\nlooprail.icons = $all;\nlooprail.frames = $urls;\n"
+}
+
+/// A circle of a run icon a pattern of Go's finds: where it starts and
+/// ends, and its centre as written.
+priv struct Circle {
+    start: u64
+    end: u64
+    cx: str
+    cy: str
+}
+
+/// Says b is a byte of Go's [0-9.].
+priv fn is_num_byte(b: u8) -> bool {
+    b == '.' || b >= '0' && b <= '9'
+}
+
+/// The first circle in svg from at whose radius and fill are r and fill,
+/// as Go's eyeOf and pupilOf find one:
+/// <circle cx="([0-9.]+)" cy="([0-9.]+)" r="R" fill="F"/>. A fixed pattern,
+/// matched by hand.
+priv fn find_circle(svg: str, r: str, fill: str, from: u64) -> Option<Circle> {
+    let head = "<circle cx=\""
+    let at = from
+    while (try svg.find_from(head, at)) is .Ok(start) {
+        at = start + 1
+        let i = start + head.len()
+        let cx_at = i
+        while i < svg.len() && is_num_byte(svg.byte(i)) {
+            i += 1
+        }
+        if i == cx_at || !svg[i..].starts_with("\" cy=\"") {
+            continue
+        }
+        let cx = svg[cx_at..i].clone()
+        i += 6
+        let cy_at = i
+        while i < svg.len() && is_num_byte(svg.byte(i)) {
+            i += 1
+        }
+        let tail = "\" r=\"$r\" fill=\"$fill\"/>"
+        if i == cy_at || !svg[i..].starts_with(tail) {
+            continue
+        }
+        let cy = svg[cy_at..i].clone()
+        return .Some(Circle { start, end: i + tail.len(), cx, cy })
+    }
+    .None
+}
+
+/// The bot's eye in a run icon.
+priv fn eye_of(svg: str) -> Option<Circle> { find_circle(svg, "4.7", "#fffdf7", 0) }
+
+/// The bot's pupil in a run icon, from at.
+priv fn pupil_of(svg: str, at: u64) -> Option<Circle> { find_circle(svg, "2.05", "#14100c", at) }
+
+/// A run icon with its pupil at dx, dy of where its eye is. An icon with no
+/// eye or no pupil stays as it is, where Go panics.
+priv fn look_at(svg: str, dx: f64, dy: f64) -> str {
+    let s = looprail.gostd.trim_space(svg)
+    let .Some(eye) = eye_of(s) else { return s }
+    let .Some(at) = pupil_of(s, 0) else { return s }
+    let ex = std.num.parse_f64(eye.cx) ?? 0.0
+    let ey = std.num.parse_f64(eye.cy) ?? 0.0
+    let out = s[..at.start].clone()
+    out.push(pupil(ex + dx, ey + dy))
+    out.push(s[at.end..])
+    out
+}
+
+/// The bot's pupil at x, y.
+priv fn pupil(x: f64, y: f64) -> str {
+    "<circle cx=\"${num(x)}\" cy=\"${num(y)}\" r=\"2.05\" fill=\"#14100c\"/>"
+}
+
+/// 8 frames of the running icon, its pupil an eighth turn further round its
+/// eye each frame, from the top, clockwise.
+pub fn running_frames(svg: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..8 {
+        let a = i.to_f64() / 8.0 * 2.0 * std.f64.PI - std.f64.PI / 2.0
+        out.push(look_at(svg, 2.3 * std.f64.cos(a), 2.3 * std.f64.sin(a)))
+    }
+    out
+}
+
+/// 8 frames of the waiting icon, its pupil in the middle of its eye, looking
+/// out: the bot shrinks in frames 1 and 3, as a knock, and its eye closes in
+/// frame 6.
+pub fn waiting_frames(svg: str) -> Vec<str> {
+    let look = look_at(svg, 0.0, 0.0)
+    let .Some(eye) = eye_of(look) else { return [look.clone(), look.clone(), look.clone(), look.clone(), look.clone(), look.clone(), look.clone(), look] }
+    let shut = "<ellipse cx=\"${eye.cx}\" cy=\"${eye.cy}\" rx=\"4.7\" ry=\"0.56\" fill=\"#fffdf7\"/>"
+    let closed = look[..eye.start].clone()
+    closed.push(shut)
+    closed.push(look[eye.end..])
+    let blink = ""
+    let at: u64 = 0
+    while pupil_of(closed, at) is .Some(p) {
+        blink.push(closed[at..p.start])
+        at = p.end
+    }
+    blink.push(closed[at..])
+    let defs = "</defs>"
+    let found = try look.find(defs)
+    let body = match found {
+        .Ok(i) => i + defs.len(),
+        .Err(_) => defs.len() - 1,
+    }
+    let knock = look[..body].clone()
+    knock.push("<g transform=\"translate(16 16) scale(.82) translate(-16 -16)\">")
+    let rest: view str = look[body..]
+    if rest.ends_with("</svg>") {
+        knock.push(rest[..rest.len() - 6])
+    } else {
+        knock.push(rest)
+    }
+    knock.push("</g></svg>")
+    [look.clone(), knock.clone(), look.clone(), knock, look.clone(), look.clone(), blink, look]
+}
+
+/// x rounded to two decimals, as Go's strconv.FormatFloat(x, 'f', -1, 64)
+/// writes it.
+fn num(x: f64) -> str {
+    looprail.gostd.format_f(std.f64.round(x * 100.0) / 100.0)
+}

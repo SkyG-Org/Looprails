@@ -1,0 +1,637 @@
+namespace looprail.front.render
+
+// Go's json.go: a value drawn on the server as looprail.json, of
+// ../ts/common/json.ts, draws it on a page, the same markup, so the pages'
+// json.css and json.js style and wire it. The value is a Tree: Go's `any`
+// as encoding/json reads it back, held flat, so that each walk keeps a
+// stack of its own where Go recurses.
+
+/// How many levels of folds start open, how many entries a fold shows, and
+/// how wide a value may be to show on one line.
+const JSON_WIDE: u64 = 80
+const JSON_OPEN: i64 = 2
+const JSON_MORE: i64 = 50
+
+/// What a hidden value shows.
+pub const MASK: str = "••••"
+
+/// How a caller draws a value, as looprail.json.Opts.
+pub struct JSONOpts {
+    /// Names the tree, so what a reader did to it holds across redraws.
+    pub id: str = ""
+    /// The name the value goes by: a secret's masks the value whole.
+    pub name: str = ""
+    /// How many levels of folds start open; None for 2.
+    pub open: Option<i64> = .None
+    /// How many entries a fold shows; None for 50.
+    pub more: Option<i64> = .None
+    /// Leaves out the tree's Copy, when its caller has one.
+    pub no_copy: bool = false
+}
+
+/// The kind of a node of a Tree.
+@derive(Copy, Eq)
+pub enum JKind { Null, Bool, Num, Str, List, Obj }
+
+/// One value of a Tree: a scalar, or a list or an object of other nodes.
+pub struct JNode {
+    pub kind: JKind = .Null
+    /// A boolean's value.
+    pub flag: bool = false
+    /// A number's value, a float64 as Go's decoder reads every number.
+    pub num: f64 = 0.0
+    /// A string's text.
+    pub text: str = ""
+    /// The nodes a list or an object holds, in order.
+    pub kids: Vec<u64> = []
+    /// An object's keys, sorted, beside kids.
+    pub keys: Vec<str> = []
+}
+
+/// A value as Go's encoding/json reads it into an `any`: maps, slices,
+/// strings, float64s, bools and nil, each object's keys sorted, as the
+/// page's script sees a value. Node 0 is the root.
+pub struct Tree {
+    pub nodes: Vec<JNode> = []
+}
+
+/// The kind of node i.
+fn Tree.kind(t: Tree, i: u64) -> JKind { t.nodes[i].kind }
+
+/// A tree of one string.
+pub fn text_tree(s: str) -> Tree {
+    Tree { nodes: [JNode { kind: .Str, text: s.clone() }] }
+}
+
+/// v as Go's plainJSON reads it back: every number a float, an object's keys
+/// sorted. A value that holds NaN or an infinity, which json.Marshal refuses,
+/// is the string fmt.Sprint writes of it, as Go's plainJSON gives.
+pub fn tree_of(v: looprail.spec.schema.Value) -> Tree {
+    let t = Tree {}
+    let finite = true
+    let stack: Vec<(looprail.spec.schema.Value, u64, u64)> = [(v.clone(), NO_PARENT, 0)]
+    while (try stack.pop()) is .Ok(item) {
+        let (val, parent, slot) = item
+        let at = t.nodes.len()
+        match move val {
+            .Null => t.nodes.push(JNode {}),
+            .Bool { value } => t.nodes.push(JNode { kind: .Bool, flag: value }),
+            .Int { value } => t.nodes.push(JNode { kind: .Num, num: value.to_f64() }),
+            .Float { value } => {
+                if !std.f64.is_finite(value) {
+                    finite = false
+                }
+                t.nodes.push(JNode { kind: .Num, num: value })
+            }
+            .Number { text } => {
+                let n = std.num.parse_f64(text) ?? 0.0
+                if !std.f64.is_finite(n) {
+                    finite = false
+                }
+                t.nodes.push(JNode { kind: .Num, num: n })
+            }
+            .Str { value } => t.nodes.push(JNode { kind: .Str, text: value }),
+            .List { items } => {
+                let kids: Vec<u64> = []
+                for _x in 0..items.len() {
+                    kids.push(0)
+                }
+                t.nodes.push(JNode { kind: .List, kids })
+                let i: u64 = 0
+                for x in move items {
+                    stack.push((x, at, i))
+                    i += 1
+                }
+            }
+            .Object { fields } => {
+                let keys = looprail.spec.schema.sorted_keys(fields)
+                let kids: Vec<u64> = []
+                for _k in keys {
+                    kids.push(0)
+                }
+                t.nodes.push(JNode { kind: .Obj, kids, keys: keys.clone() })
+                for i in 0..keys.len() {
+                    let x = fields.remove(keys[i]) ?? .Null
+                    stack.push((x, at, i))
+                }
+            }
+        }
+        if parent != NO_PARENT {
+            t.nodes[parent].kids[slot] = at
+        }
+    }
+    if !finite {
+        return text_tree(looprail.spec.schema.sprint(v))
+    }
+    t
+}
+
+/// The parent of the root in tree_of's walk.
+const NO_PARENT: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// raw as the value its JSON writes, or raw itself when it is not JSON, as
+/// Go's ParseJSON: a number past a float64's range is not JSON to Go's
+/// decoder either.
+pub fn parse_json(raw: str) -> Tree {
+    let .Some(v) = looprail.spec.schema.decode_json(raw) else { return text_tree(raw) }
+    let t = tree_of(v)
+    for n in t.nodes {
+        if n.kind == .Num && !std.f64.is_finite(n.num) {
+            return text_tree(raw)
+        }
+    }
+    t
+}
+
+/// Says a value named name holds a secret: its name holds token, secret,
+/// password or key in any case, as Go's (?i)token|secret|password|key
+/// matches it, which folds k to the Kelvin sign and s to the long s.
+pub fn json_secret(name: str) -> bool {
+    for word in ["token", "secret", "password", "key"] {
+        if holds_folded(name, word) {
+            return true
+        }
+    }
+    false
+}
+
+/// Says s holds word, an ASCII lower-case word, under Go's simple case
+/// folding.
+priv fn holds_folded(s: str, word: str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        if folded_at(s, at, word) {
+            return true
+        }
+        at += std.text.decode_char(s, at).len
+    }
+    false
+}
+
+/// Says word, folded, starts at byte at of s.
+priv fn folded_at(s: str, at: u64, word: str) -> bool {
+    let i = at
+    for w in 0..word.len() {
+        if i >= s.len() {
+            return false
+        }
+        let d = std.text.decode_char(s, i)
+        let c = d.c
+        let want: u32 = word.byte(w).to_u32()
+        let lower: u32 = 97
+        let same = c == want || (want >= lower && c + 32 == want)
+            || (want == 107 && c == 0x212A) || (want == 115 && c == 0x017F)
+        if !same {
+            return false
+        }
+        i += d.len
+    }
+    true
+}
+
+/// v drawn as markup: a string as text, a value that fits inline as one
+/// line, anything else as a tree.
+pub fn json(v: Tree, o: JSONOpts) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    write_json(mut b, v, o)
+    b.finish()
+}
+
+/// Writes v as json draws it on b.
+pub fn write_json(mut b: http.HtmlBuf, v: Tree, o: JSONOpts) {
+    let c = JsonCtx { id: o.id.clone(), open: o.open ?? JSON_OPEN, more: std.num.max(1, o.more ?? JSON_MORE) }
+    let named = o.name != ""
+    let masked = named && json_secret(o.name)
+    if v.kind(0) == .Str && !masked {
+        b.raw("<span class=\"jt jt-text\">")
+        b.text(v.nodes[0].text)
+        b.raw("</span>")
+        return
+    }
+    let facts = facts_of(v)
+    if !masked && fits(v, facts, 0, 0) {
+        b.raw("<span class=\"jt jt-line\">")
+        write_inline(mut b, v, 0)
+        b.raw("</span>")
+        return
+    }
+    let copyable = !o.no_copy && !masked
+    b.raw("<div class=\"jt jt-tree\" data-jt=\"")
+    b.text(c.id)
+    b.raw("\" data-v=\"")
+    b.text(compact_json(v, 0))
+    b.raw("\"")
+    if named {
+        b.raw(" data-name=\"")
+        b.text(o.name)
+        b.raw("\"")
+    }
+    if o.open.is_some() {
+        b.raw(" data-open=\"")
+        b.i64(c.open)
+        b.raw("\"")
+    }
+    if o.more.is_some() {
+        b.raw(" data-more=\"")
+        b.i64(c.more)
+        b.raw("\"")
+    }
+    if !copyable {
+        b.raw(" data-copy=\"0\"")
+    }
+    b.raw(">")
+    if copyable {
+        b.raw("<button type=\"button\" class=\"jt-copy\" aria-label=\"Copy the value")
+        if named {
+            b.raw(" of ")
+            b.text(o.name)
+        }
+        b.raw(" as JSON\">Copy</button>")
+    }
+    let work: Vec<Work> = []
+    if masked {
+        work.push(Work.Hidden { node: 0, name: o.name.clone(), path: "", depth: 0 })
+    } else {
+        work.push(Work.Fold { node: 0, head: "", path: "", depth: 0 })
+    }
+    run_work(mut b, v, facts, c, move work)
+    b.raw("</div>")
+}
+
+/// What a tree's walk carries down: the tree's id, and how many levels start
+/// open and how many entries a fold shows.
+priv struct JsonCtx {
+    id: str
+    open: i64
+    more: i64
+}
+
+/// What each node of a tree is, worked out once from the leaves up: the
+/// length in characters of its compact JSON, whether it holds a secret's key
+/// at any depth, and whether it folds.
+priv struct Facts {
+    width: Vec<u64>
+    secret: Vec<bool>
+}
+
+/// The facts of every node of t. A node's kids come after it, so a walk
+/// from the last node up meets each kid before its parent.
+priv fn facts_of(t: Tree) -> Facts {
+    let n = t.nodes.len()
+    let width: Vec<u64> = []
+    let secret: Vec<bool> = []
+    for _i in 0..n {
+        width.push(0)
+        secret.push(false)
+    }
+    let i = n
+    while i > 0 {
+        i -= 1
+        let node = t.nodes[i]
+        match node.kind {
+            .Null => { width[i] = 4 },
+            .Bool => { width[i] = if node.flag { 4 } else { 5 } },
+            .Num => { width[i] = json_number(node.num).len() },
+            .Str => { width[i] = std.text.char_count(json_quote(node.text)) },
+            .List => {
+                let w: u64 = 2
+                let s = false
+                for k in 0..node.kids.len() {
+                    if k > 0 { w += 1 }
+                    w += width[node.kids[k]]
+                    s = s || secret[node.kids[k]]
+                }
+                width[i] = w
+                secret[i] = s
+            }
+            .Obj => {
+                let w: u64 = 2
+                let s = false
+                for k in 0..node.kids.len() {
+                    if k > 0 { w += 1 }
+                    w += std.text.char_count(json_quote(node.keys[k])) + 1 + width[node.kids[k]]
+                    s = s || secret[node.kids[k]] || json_secret(node.keys[k])
+                }
+                width[i] = w
+                secret[i] = s
+            }
+        }
+    }
+    Facts { width, secret }
+}
+
+/// Says node i of t is a list or an object with something in it.
+priv fn folds(t: Tree, i: u64) -> bool {
+    (t.kind(i) == .List || t.kind(i) == .Obj) && !t.nodes[i].kids.is_empty()
+}
+
+/// Says node i fits on a line after n characters: it does not fold, or it
+/// holds no secret and its compact JSON fits.
+priv fn fits(t: Tree, f: Facts, i: u64, n: u64) -> bool {
+    !folds(t, i) || !f.secret[i] && f.width[i] + n <= JSON_WIDE
+}
+
+/// s as JSON.stringify writes a string.
+pub fn json_quote(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == 0x08 {
+            out.push("\\b")
+        } else if c == 0x0C {
+            out.push("\\f")
+        } else if c == 0x0A {
+            out.push("\\n")
+        } else if c == 0x0D {
+            out.push("\\r")
+        } else if c == 0x09 {
+            out.push("\\t")
+        } else if c < 0x20 {
+            out.push("\\u00")
+            std.text.push_hex_u64(mut out, c.to_u64(), 2)
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// f as JSON.stringify writes it, which is how Go's encoder writes a
+/// float64: null for NaN and the infinities.
+pub fn json_number(f: f64) -> str {
+    if !std.f64.is_finite(f) {
+        return "null"
+    }
+    looprail.gostd.format_json_float(f)
+}
+
+/// Node i of t as JSON on one line, its objects' keys sorted.
+pub fn compact_json(t: Tree, i: u64) -> str {
+    let out = ""
+    // Each entry is a node to write, or a piece of punctuation.
+    let todo: Vec<(u64, str)> = [(i, "")]
+    while (try todo.pop()) is .Ok(item) {
+        let (at, text) = item
+        if at == NO_PARENT {
+            out.push(text)
+            continue
+        }
+        let node = t.nodes[at]
+        match node.kind {
+            .Null => out.push("null"),
+            .Bool => out.push(if node.flag { "true" } else { "false" }),
+            .Num => out.push(json_number(node.num)),
+            .Str => out.push(json_quote(node.text)),
+            .List => {
+                out.push("[")
+                todo.push((NO_PARENT, "]"))
+                let k = node.kids.len()
+                while k > 0 {
+                    k -= 1
+                    todo.push((node.kids[k], ""))
+                    if k > 0 { todo.push((NO_PARENT, ",")) }
+                }
+            }
+            .Obj => {
+                out.push("{")
+                todo.push((NO_PARENT, "}"))
+                let k = node.kids.len()
+                while k > 0 {
+                    k -= 1
+                    todo.push((node.kids[k], ""))
+                    let key = json_quote(node.keys[k])
+                    key.push(":")
+                    todo.push((NO_PARENT, key))
+                    if k > 0 { todo.push((NO_PARENT, ",")) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Writes punctuation as the tree marks it.
+priv fn punct(mut b: http.HtmlBuf, s: str) {
+    b.raw("<span class=\"jt-p\">")
+    b.raw(s)
+    b.raw("</span>")
+}
+
+/// Writes node i of t on one line, as looprail.json's inline does.
+priv fn write_inline(mut b: http.HtmlBuf, t: Tree, i: u64) {
+    // Each entry is a node to write, or markup to write as it stands.
+    let todo: Vec<(u64, str)> = [(i, "")]
+    while (try todo.pop()) is .Ok(item) {
+        let (at, markup) = item
+        if at == NO_PARENT {
+            b.raw(markup)
+            continue
+        }
+        let node = t.nodes[at]
+        match node.kind {
+            .Null => b.raw("<span class=\"jt-null\">null</span>"),
+            .Bool => b.raw(if node.flag { "<span class=\"jt-bool\">true</span>" } else { "<span class=\"jt-bool\">false</span>" }),
+            .Num => {
+                b.raw("<span class=\"jt-num\">")
+                b.raw(json_number(node.num))
+                b.raw("</span>")
+            }
+            .Str => {
+                b.raw("<span class=\"jt-str\">")
+                b.text(json_quote(node.text))
+                b.raw("</span>")
+            }
+            .List => {
+                punct(mut b, "[")
+                todo.push((NO_PARENT, "<span class=\"jt-p\">]</span>"))
+                let k = node.kids.len()
+                while k > 0 {
+                    k -= 1
+                    todo.push((node.kids[k], ""))
+                    if k > 0 { todo.push((NO_PARENT, "<span class=\"jt-p\">, </span>")) }
+                }
+            }
+            .Obj => {
+                punct(mut b, "{")
+                todo.push((NO_PARENT, "<span class=\"jt-p\">}</span>"))
+                let k = node.kids.len()
+                while k > 0 {
+                    k -= 1
+                    todo.push((node.kids[k], ""))
+                    let key = "<span class=\"jt-key\">"
+                    key.push(escaped(json_quote(node.keys[k])))
+                    key.push("</span><span class=\"jt-p\">: </span>")
+                    todo.push((NO_PARENT, key))
+                    if k > 0 { todo.push((NO_PARENT, "<span class=\"jt-p\">, </span>")) }
+                }
+            }
+        }
+    }
+}
+
+/// s escaped as element text.
+fn escaped(s: str) -> str {
+    let b = http.HtmlBuf.new()
+    b.text(s)
+    b.finish().into_str()
+}
+
+/// A step of the walk that draws a tree, where Go recurses: markup to write,
+/// a node under its label, a secret's hidden value, or a fold.
+priv enum Work {
+    Raw { markup: str },
+    Node { node: u64, key: str, index: i64, path: str, depth: i64 },
+    Hidden { node: u64, name: str, path: str, depth: i64 },
+    Fold { node: u64, head: str, path: str, depth: i64 },
+}
+
+/// The label of an entry, an index or a key, and how wide it is.
+priv fn json_label(key: str, index: i64) -> (str, u64) {
+    if index >= 0 {
+        let s = ""
+        std.text.push_i64(mut s, index)
+        let w = s.len() + 2
+        return ("<span class=\"jt-idx\">$s</span><span class=\"jt-p\">: </span>", w)
+    }
+    let q = json_quote(key)
+    let w = std.text.char_count(q) + 2
+    ("<span class=\"jt-key\">${escaped(q)}</span><span class=\"jt-p\">: </span>", w)
+}
+
+/// A count in words: one item, 3 items.
+fn json_count(n: u64, one: str, many: str) -> str {
+    if n == 1 {
+        return "1 $one"
+    }
+    let s = ""
+    std.text.push_u64(mut s, n)
+    "$s $many"
+}
+
+/// A key as a JSON pointer writes it: ~ as ~0, / as ~1.
+priv fn pointer_key(k: str) -> str {
+    k.replace("~", "~0").replace("/", "~1")
+}
+
+/// Draws the work on b, each step as Go's node, hidden and fold draw it,
+/// until none is left.
+priv fn run_work(mut b: http.HtmlBuf, t: Tree, f: Facts, c: JsonCtx, move start: Vec<Work>) {
+    let todo = start
+    while (try todo.pop()) is .Ok(w) {
+        match move w {
+            .Raw { markup } => b.raw(markup),
+            .Node { node, key, index, path, depth } => {
+                let (head, width) = json_label(key, index)
+                if index < 0 && json_secret(key) {
+                    b.raw("<div class=\"jt-r\">")
+                    b.raw(head)
+                    todo.push(Work.Raw { markup: "</div>" })
+                    todo.push(Work.Hidden { node, name: key, path, depth })
+                } else if fits(t, f, node, width) {
+                    b.raw("<div class=\"jt-r\">")
+                    b.raw(head)
+                    write_inline(mut b, t, node)
+                    b.raw("</div>")
+                } else {
+                    todo.push(Work.Fold { node, head, path, depth })
+                }
+            }
+            .Hidden { node, name, path, depth } => {
+                b.raw("<details class=\"jt-sec\" data-jk=\"")
+                b.text("s$path")
+                b.raw("\"><summary><span class=\"jt-mask\" aria-hidden=\"true\">")
+                b.raw(MASK)
+                b.raw("</span><span class=\"jt-rv\">Reveal<span class=\"jt-sr\"> ")
+                b.text(name)
+                b.raw("</span></span><span class=\"jt-hd\">Hide<span class=\"jt-sr\"> ")
+                b.text(name)
+                b.raw("</span></span></summary>")
+                if t.kind(node) == .Str && depth == 0 {
+                    b.raw("<span class=\"jt-text\">")
+                    b.text(t.nodes[node].text)
+                    b.raw("</span></details>")
+                } else if fits(t, f, node, 0) {
+                    write_inline(mut b, t, node)
+                    b.raw("</details>")
+                } else {
+                    todo.push(Work.Raw { markup: "</details>" })
+                    todo.push(Work.Fold { node, head: "", path, depth })
+                }
+            }
+            .Fold { node, head, path, depth } => {
+                let n = t.nodes[node]
+                let list = n.kind == .List
+                let count = n.kids.len()
+                let (open, shut, words) = if list { ("[", "]", json_count(count, "item", "items")) } else { ("{", "}", json_count(count, "key", "keys")) }
+                b.raw("<details class=\"jt-n\" data-jk=\"")
+                b.text("f$path")
+                b.raw("\"")
+                if depth < c.open {
+                    b.raw(" open")
+                }
+                b.raw("><summary>")
+                b.raw(head)
+                punct(mut b, open)
+                b.raw("<span class=\"jt-c\">")
+                b.raw(words)
+                b.raw("</span><span class=\"jt-p jt-shut\">")
+                b.raw(shut)
+                b.raw("</span></summary><div class=\"jt-kids\">")
+                let upto = std.num.min(count, c.more.to_u64())
+                let tail = "</div><span class=\"jt-p jt-end\">$shut</span></details>"
+                if upto < count {
+                    let left = count - upto
+                    let next = std.num.min(c.more.to_u64(), left)
+                    let more = "Show "
+                    std.text.push_u64(mut more, next)
+                    more.push(" more")
+                    if left > next {
+                        more.push(" of ")
+                        std.text.push_u64(mut more, left)
+                    }
+                    let button = "<button type=\"button\" class=\"jt-more\" data-jk=\"${escaped("m$path")}\">$more</button>"
+                    button.push(tail)
+                    tail = button
+                }
+                todo.push(Work.Raw { markup: tail })
+                let i = upto
+                while i > 0 {
+                    i -= 1
+                    if list {
+                        let p = path.clone()
+                        p.push("/")
+                        std.text.push_u64(mut p, i)
+                        todo.push(Work.Node { node: n.kids[i], key: "", index: i.to_i64(), path: p, depth: depth + 1 })
+                    } else {
+                        let p = path.clone()
+                        p.push("/")
+                        p.push(pointer_key(n.keys[i]))
+                        todo.push(Work.Node { node: n.kids[i], key: n.keys[i].clone(), index: -1, path: p, depth: depth + 1 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// v with the value under every secret's key, at any depth, as MASK, as
+/// looprail.json.hide: for a value a line says in words.
+pub fn hide_json(v: Tree) -> Tree {
+    let out = Tree { nodes: v.nodes.clone() }
+    for i in 0..out.nodes.len() {
+        if out.nodes[i].kind == .Obj {
+            for k in 0..out.nodes[i].keys.len() {
+                if json_secret(out.nodes[i].keys[k]) {
+                    let at = out.nodes.len()
+                    out.nodes.push(JNode { kind: .Str, text: MASK })
+                    out.nodes[i].kids[k] = at
+                }
+            }
+        }
+    }
+    out
+}

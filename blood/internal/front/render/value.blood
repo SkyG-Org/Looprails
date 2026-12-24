@@ -1,0 +1,392 @@
+namespace looprail.front.render
+
+// Go's value.go: a value drawn on the server as looprail.json.value, of
+// ../ts/common/json.ts, draws it on a page, the one value component of the
+// Expert page, the Simple page and a page looprail render wrote. Each value
+// gets a line of at most VALUE_LINE characters, as value_line_of says it. A
+// value its line holds whole shows inline, as that line; any other is a
+// chip, a button that shows the line and opens the whole value in the value
+// viewer, which json.js draws: a string as text cut to VALUE_TEXT
+// characters, anything else as a tree of folds, and a value whose compact
+// JSON is longer than VALUE_MOST as a bounded tree with one level open. A
+// value whose name is a secret's shows the mask, and the viewer keeps it
+// under Reveal. The test of the shared cases holds the markup to
+// ../ts/common/json.cases.json, as looprail.json draws it.
+
+/// How a caller draws a value, as looprail.json.ValueOpts.
+pub struct ValueOpts {
+    /// The name the value goes by: a secret's masks it.
+    pub name: str = ""
+    /// What the viewer's heading and the chip's label call the value, name
+    /// when it is empty.
+    pub label: str = ""
+    /// The value's JSON Schema, which says an empty value is an empty list.
+    pub schema: Option<Tree> = .None
+}
+
+/// How long a value's line may be.
+pub const VALUE_LINE: u64 = 80
+/// How much of a string the viewer shows.
+pub const VALUE_TEXT: u64 = 4000
+/// How long a value's compact JSON may be to show whole as a tree in the
+/// viewer.
+pub const VALUE_MOST: u64 = 64000
+
+/// v drawn as the value component.
+pub fn value(v: Tree, o: ValueOpts) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    write_value(mut b, v, o)
+    b.finish()
+}
+
+/// Writes v as value draws it on b.
+pub fn write_value(mut b: http.HtmlBuf, v: Tree, o: ValueOpts) {
+    let line = value_line_of(v, o.name, o.schema)
+    if !value_long(line, v, o.name) {
+        b.raw("<span class=\"jv jv-line\">")
+        b.text(line)
+        b.raw("</span>")
+        return
+    }
+    let label = if o.label == "" { o.name.clone() } else { o.label.clone() }
+    b.raw("<button type=\"button\" class=\"jv jv-chip\" data-v=\"")
+    b.text(viewed(v))
+    b.raw("\"")
+    if o.name != "" {
+        b.raw(" data-name=\"")
+        b.text(o.name)
+        b.raw("\"")
+    }
+    if label != o.name {
+        b.raw(" data-label=\"")
+        b.text(label)
+        b.raw("\"")
+    }
+    if bounds(v) {
+        b.raw(" data-open=\"1\"")
+    }
+    b.raw(" aria-haspopup=\"dialog\" aria-label=\"View ")
+    if label == "" {
+        b.raw("the whole value")
+    } else {
+        b.raw("all of ")
+        b.text(label)
+    }
+    b.raw("\">")
+    b.text(line)
+    b.raw("</button>")
+}
+
+/// Says the viewer shows v as a bounded tree: it is no string, and its
+/// compact JSON is longer than VALUE_MOST.
+priv fn bounds(v: Tree) -> bool {
+    v.kind(0) != .Str && compact_json(v, 0).len() > VALUE_MOST
+}
+
+/// v as the viewer shows it, as compact JSON: a string cut to VALUE_TEXT,
+/// and a value bounds says is too long as bounded cuts it.
+fn viewed(v: Tree) -> str {
+    if v.kind(0) == .Str {
+        return json_quote(looprail.text.clip(v.nodes[0].text, VALUE_TEXT))
+    }
+    if bounds(v) {
+        return compact_json(bounded(v), 0)
+    }
+    compact_json(v, 0)
+}
+
+/// Says node i is nothing, or an empty string.
+priv fn empty_at(v: Tree, i: u64) -> bool {
+    v.kind(i) == .Null || v.kind(i) == .Str && v.nodes[i].text == ""
+}
+
+/// Says the value v, named name, whose line is line, shows as a chip: it is
+/// not empty, and its line does not hold it whole, which a secret's mask
+/// never does.
+pub fn value_long(line: str, v: Tree, name: str) -> bool {
+    if empty_at(v, 0) {
+        return false
+    }
+    json_secret(name) || !holds(line, v)
+}
+
+/// The line of the value v, named name: the mask for a secret's that is not
+/// empty, else summary of v with the value under each secret's key masked,
+/// at most VALUE_LINE characters.
+pub fn value_line_of(v: Tree, name: str, schema: Option<Tree>) -> str {
+    if json_secret(name) && !empty_at(v, 0) {
+        return MASK
+    }
+    summary(hide_json(v), VALUE_LINE, schema)
+}
+
+/// Node i as plain text, as looprail.json.text says it: a string as it is,
+/// anything else as compact JSON, its keys sorted.
+pub fn value_text_of(v: Tree, i: u64) -> str {
+    if v.kind(i) == .Str {
+        return v.nodes[i].text.clone()
+    }
+    compact_json(v, i)
+}
+
+/// How many items a list holds, in words.
+pub fn items(n: u64) -> str {
+    if n == 0 {
+        return "empty list"
+    }
+    json_count(n, "item", "items")
+}
+
+/// Says a schema says a list: its type is array, or a list of array alone.
+priv fn says_list(schema: Option<Tree>) -> bool {
+    let .Some(s) = schema else { return false }
+    if s.kind(0) != .Obj {
+        return false
+    }
+    let n = s.nodes[0]
+    for k in 0..n.keys.len() {
+        if n.keys[k] == "type" {
+            let t = s.nodes[n.kids[k]]
+            if t.kind == .Str {
+                return t.text == "array"
+            }
+            if t.kind == .List && t.kids.len() == 1 {
+                let only = s.nodes[t.kids[0]]
+                return only.kind == .Str && only.text == "array"
+            }
+        }
+    }
+    false
+}
+
+/// A value as a line says it: a list by its size, nothing or an empty
+/// string as empty, an empty list when its schema says a list, and anything
+/// else as value_text_of says it.
+pub fn words(v: Tree, schema: Option<Tree>) -> str {
+    if v.kind(0) == .List {
+        return items(v.nodes[0].kids.len())
+    }
+    if empty_at(v, 0) {
+        if says_list(schema) {
+            return "empty list"
+        }
+        return "empty"
+    }
+    value_text_of(v, 0)
+}
+
+/// A value cut to a line of about n characters: a list by its size and as
+/// many of its first items as fit, anything else as words says it, clipped.
+pub fn summary(v: Tree, n: u64, schema: Option<Tree>) -> str {
+    if v.kind(0) != .List || v.nodes[0].kids.is_empty() {
+        return looprail.text.clip(words(v, schema), n)
+    }
+    let l = v.nodes[0].kids
+    let head = items(l.len())
+    head.push(": ")
+    let hw = std.text.char_count(head)
+    let shown: Vec<str> = []
+    let used = hw
+    let room = if n > hw + 8 { n - hw } else { 8 }
+    for x in l {
+        let t = looprail.text.clip(value_text_of(v, x), room)
+        let w = std.text.char_count(t)
+        if shown.len() > 0 && used + w + 2 > n {
+            break
+        }
+        shown.push(t)
+        used += w + 2
+    }
+    let s = head
+    s.push(std.text.join(shown, ", "))
+    if shown.len() < l.len() {
+        s.push(", …")
+    }
+    s
+}
+
+/// Says the line summary drew of v shows all of it: a list with every item
+/// there and whole, or a value it did not clip. It compares the line with
+/// the whole value written out, since an item clipped at a word can sit
+/// mid-line with whole items after it.
+pub fn holds(line: str, v: Tree) -> bool {
+    if v.kind(0) == .List {
+        let l = v.nodes[0].kids
+        if l.is_empty() {
+            return true
+        }
+        let whole: Vec<str> = []
+        for x in l {
+            whole.push(value_text_of(v, x))
+        }
+        let want = items(l.len())
+        want.push(": ")
+        want.push(std.text.join(whole, ", "))
+        return line == want
+    }
+    line == value_text_of(v, 0)
+}
+
+/// One of the ways bounded cuts a value: how many entries a list or an
+/// object keeps, how long a string or a key is cut to, and how deep it goes.
+@derive(Copy)
+priv struct Cut {
+    items: u64
+    text: u64
+    depth: u64
+}
+
+/// The ways bounded cuts a value, from the least to the most.
+priv fn cuts() -> Vec<Cut> {
+    [Cut { items: 50, text: 400, depth: 8 }, Cut { items: 20, text: 200, depth: 6 }, Cut { items: 10, text: 100, depth: 5 }, Cut { items: 5, text: 60, depth: 4 }, Cut { items: 3, text: 40, depth: 3 }]
+}
+
+/// v cut until its compact JSON fits VALUE_MOST: each list and object keeps
+/// its first entries, and an entry says how many more there are; each long
+/// string and key is cut; and a list or an object deeper than the bound is
+/// said in words. It tries each cut in turn, and keeps the last.
+pub fn bounded(v: Tree) -> Tree {
+    let out = Tree {}
+    for c in cuts() {
+        out = cut_value(v, c.items, c.text, c.depth)
+        if compact_json(out, 0).len() <= VALUE_MOST {
+            break
+        }
+    }
+    out
+}
+
+/// A node of the cut tree to build: the node of v it is cut from, how deep
+/// the bound still goes, and where it goes in its parent.
+@derive(Copy)
+priv struct CutFrame {
+    from: u64
+    depth: u64
+    parent: u64
+    slot: u64
+}
+
+/// v with at most items entries in each list and object, the last of them
+/// saying how many more it leaves out, each string and key cut to chars
+/// characters, and each list or object at depth said in words. The value
+/// of a secret's key whose cut no longer names a secret is the mask, as
+/// hide_json masks it.
+pub fn cut_value(v: Tree, items: u64, chars: u64, depth: u64) -> Tree {
+    let out = Tree {}
+    let todo: Vec<CutFrame> = [CutFrame { from: 0, depth, parent: NO_PARENT, slot: 0 }]
+    while (try todo.pop()) is .Ok(f) {
+        let at = out.nodes.len()
+        let n = v.nodes[f.from]
+        match n.kind {
+            .Str => out.nodes.push(JNode { kind: .Str, text: looprail.text.clip(n.text, chars) }),
+            .List => {
+                if f.depth == 0 {
+                    out.nodes.push(JNode { kind: .Str, text: "[${json_count(n.kids.len(), "item", "items")}]" })
+                } else {
+                    let keep = n.kids.len()
+                    if keep > items {
+                        keep = items - 1
+                    }
+                    let kids: Vec<u64> = []
+                    for _i in 0..keep {
+                        kids.push(0)
+                    }
+                    if keep < n.kids.len() {
+                        kids.push(0)
+                    }
+                    out.nodes.push(JNode { kind: .List, kids })
+                    for i in 0..keep {
+                        todo.push(CutFrame { from: n.kids[i], depth: f.depth - 1, parent: at, slot: i })
+                    }
+                    if keep < n.kids.len() {
+                        let more = "… "
+                        std.text.push_u64(mut more, n.kids.len() - keep)
+                        more.push(" more not shown")
+                        let m = out.nodes.len()
+                        out.nodes.push(JNode { kind: .Str, text: more })
+                        out.nodes[at].kids[keep] = m
+                    }
+                }
+            }
+            .Obj => {
+                if f.depth == 0 {
+                    out.nodes.push(JNode { kind: .Str, text: "{${json_count(n.kids.len(), "key", "keys")}}" })
+                } else {
+                    let keep = n.keys.len()
+                    if keep > items {
+                        keep = items - 1
+                    }
+                    let left = n.keys.len() - keep
+                    // The entries in the order Go's map would hold them,
+                    // which compact_json sorts: each short key once.
+                    let names: Vec<str> = []
+                    let froms: Vec<u64> = []
+                    let masked: Vec<bool> = []
+                    for i in 0..keep {
+                        let k = n.keys[i]
+                        let short = looprail.text.clip(k, chars)
+                        if names.contains(short) {
+                            left += 1
+                            continue
+                        }
+                        names.push(short.clone())
+                        froms.push(n.kids[i])
+                        masked.push(json_secret(k) && !json_secret(short))
+                    }
+                    if left > 0 {
+                        // Go's out["…"] replaces an entry of that key.
+                        let found = false
+                        for i in 0..names.len() {
+                            if names[i] == "…" {
+                                froms[i] = NO_PARENT
+                                masked[i] = false
+                                found = true
+                            }
+                        }
+                        if !found {
+                            names.push("…")
+                            froms.push(NO_PARENT)
+                            masked.push(false)
+                        }
+                    }
+                    // Sort the entries by key, as every walk of an object
+                    // reads them.
+                    let order: Vec<u64> = []
+                    for i in 0..names.len() {
+                        order.push(i)
+                    }
+                    order.sort_by { (a: u64, b: u64) -> std.Ordering => names[a].cmp(names[b]) }
+                    let keys: Vec<str> = []
+                    let kids: Vec<u64> = []
+                    for i in order {
+                        keys.push(names[i].clone())
+                        kids.push(0)
+                    }
+                    out.nodes.push(JNode { kind: .Obj, kids, keys })
+                    for slot in 0..order.len() {
+                        let i = order[slot]
+                        if froms[i] == NO_PARENT {
+                            let more = ""
+                            std.text.push_u64(mut more, left)
+                            more.push(" more not shown")
+                            let m = out.nodes.len()
+                            out.nodes.push(JNode { kind: .Str, text: more })
+                            out.nodes[at].kids[slot] = m
+                        } else if masked[i] {
+                            let m = out.nodes.len()
+                            out.nodes.push(JNode { kind: .Str, text: MASK })
+                            out.nodes[at].kids[slot] = m
+                        } else {
+                            todo.push(CutFrame { from: froms[i], depth: f.depth - 1, parent: at, slot })
+                        }
+                    }
+                }
+            }
+            _ => out.nodes.push(n.clone()),
+        }
+        if f.parent != NO_PARENT {
+            out.nodes[f.parent].kids[f.slot] = at
+        }
+    }
+    out
+}

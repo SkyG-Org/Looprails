@@ -1,0 +1,234 @@
+namespace looprail.front.render
+
+// Go's design.go: the page's template, styles and scripts. The page's
+// TypeScript, in ../ts/expert/ and ../ts/common/, compiles to BUILT_DIR,
+// which embed_gen.blood packs with the styles and the vendored scripts as
+// built_pack(), since Blood 0.0.20 embeds no file; the templates and the
+// icon are its consts. A test holds the pack to the sources and the files,
+// as Go's loadAssets does in a test binary.
+
+/// The vendored scripts, which the page carries first: markdown.js,
+/// compiled from ../ts/common/markdown.ts, wraps markdown-it.
+pub fn vendor_scripts() -> Vec<str> { ["markdown-it.min.js"] }
+
+/// The styles the page carries, in order.
+pub fn page_styles() -> Vec<str> {
+    ["theme.css", "page.css", "shapes.css", "line.css", "chooser.css", "setup.css", "pageswitch.css", "json.css"]
+}
+
+/// The scripts the page carries, in order. The shared modules of
+/// ../ts/common/ come first, so every script can use them. Kit draws the
+/// step kinds the other scripts use and starts them, design.js holds the
+/// steps the Line view draws, and page.js comes last, so the views it
+/// routes to are ready when it routes the first time. A file whose name
+/// starts with live is a live asset instead, carried by the live page,
+/// live.css first, and live.js then live-answer.js (live_head), then the
+/// rest by name, and by no other but the ones state_styles and
+/// state_scripts name. A script is named by the base name of its compiled
+/// TypeScript.
+pub fn page_scripts() -> Vec<str> {
+    ["escape.js", "markup.js", "format.js", "kit.js", "values.js", "json.js", "content.js", "markdown.js", "theme.js", "design.js", "line-fit.js", "line.js", "chooser.js", "page.js"]
+}
+
+/// What a page looprail render wrote carries after its own styles, when a
+/// looprail it shows keeps state: the live sheets that draw a run's [state].
+pub fn state_styles() -> Vec<str> { ["live-state.css", "live-state-line.css", "live-state-view.css"] }
+
+/// The scripts beside state_styles, in the order the live page carries
+/// them, after state-file.js, which answers them for the file in place of a
+/// run.
+pub fn state_scripts() -> Vec<str> { ["state-file.js", "live-state-line.js", "live-state-view.js", "live-state.js"] }
+
+/// The live scripts the Simple page carries, in the live page's order:
+/// live.js and live-answer.js first, then the rest by name. They draw the
+/// requests, failures and the offer to update the files, with their modals,
+/// a form's list as a grid and the JSON editor among them; the run's
+/// controls and the Stop modal; Release… and Fail… of a wait on
+/// until.signal, with the modal they ask in; the Outputs modal; and the Ask
+/// Operator view, which shows the operator's trails as live-detail.js draws
+/// a feed.
+pub fn simple_scripts() -> Vec<str> {
+    ["live.js", "live-answer.js", "live-ask.js", "live-confirm.js", "live-control.js", "live-detail.js", "live-failure.js", "live-grid.js", "live-jsonedit.js",
+        "live-migrate.js", "live-opfeed.js", "live-opstatus.js", "live-opview.js", "live-outputs.js", "live-requests.js", "live-signal.js"]
+}
+
+/// The live sheets the Simple page carries beside simple_scripts.
+pub fn simple_styles() -> Vec<str> {
+    ["live-modal.css", "live-requests.css", "live-confirm.css", "live-ask.css", "live-grid.css", "live-migrate.css", "live-outputs.css", "live-operator.css", "live-signal.css"]
+}
+
+/// The head of the live scripts, in order: live.js, which the rest add to,
+/// then live-answer.js, which the scripts that answer a request read as they
+/// load. The rest follow by name.
+pub fn live_head() -> Vec<str> { ["live.js", "live-answer.js"] }
+
+/// The page's assets, read and joined.
+pub struct Assets {
+    /// The page's template, page.html.tmpl, which the page is written from
+    /// in place of Go's html/template; its sprite is the one the pages draw.
+    pub template: str = ""
+    /// The template of the selector of a page's views.
+    pub selector: str = ""
+    pub css: str = ""
+    pub js: str = ""
+    /// Runs first, in the head, to apply the saved theme before the page
+    /// paints.
+    pub theme_js: str = ""
+    pub live_css: str = ""
+    /// Starts with the run icons, as run_icons_js hands them on.
+    pub live_js: str = ""
+    /// Draw the [state] on a page looprail render wrote.
+    pub state_css: str = ""
+    pub state_js: str = ""
+    /// Draw and wire looprail.json's trees on a page of its own, as the MCP
+    /// app: json.css, and the compiled scripts it needs.
+    pub json_css: str = ""
+    pub json_js: str = ""
+    /// What the Simple page carries of the live page, to draw its modals and
+    /// its Ask Operator view.
+    pub simple_css: str = ""
+    pub simple_js: str = ""
+}
+
+/// The file at name of the page's files, the embedded ones and the pack,
+/// or "" when there is none.
+fn asset_text(fs: std.sync.Mutex<looprail.packfs.FS>, name: str) -> str {
+    if embedded(name) is .Some(text) {
+        return text
+    }
+    let read = try looprail.packfs.read_file(fs, name)
+    match read {
+        .Ok(b) => std.text.from_utf8_lossy(b.view_of()),
+        .Err(_) => "",
+    }
+}
+
+/// Says there is a file at name among the page's files.
+fn asset_exists(fs: std.sync.Mutex<looprail.packfs.FS>, name: str) -> bool {
+    if embedded(name).is_some() {
+        return true
+    }
+    (try looprail.packfs.read_file(fs, name)).is_ok()
+}
+
+/// The base name of each of the page's compiled scripts, at any depth of
+/// BUILT_DIR, with its path. Two of one base name keep the first, which a
+/// test fails on, where Go panics.
+pub fn script_paths(fs: std.sync.Mutex<looprail.packfs.FS>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    let dirs: Vec<str> = [BUILT_DIR]
+    while (try dirs.pop()) is .Ok(dir) {
+        let listed = try looprail.packfs.read_dir(fs, dir)
+        let .Ok(entries) = listed else { continue }
+        let n = entries.len()
+        while n > 0 {
+            n -= 1
+            let e = entries[n]
+            let p = "$dir/${e.name}"
+            if e.dir {
+                dirs.push(p)
+            } else if e.name.ends_with(".js") && !out.contains(e.name) {
+                out.insert(e.name.clone(), p)
+            }
+        }
+    }
+    out
+}
+
+/// The names of the files directly in dir of the pack, sorted.
+pub fn asset_names(fs: std.sync.Mutex<looprail.packfs.FS>, dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let listed = try looprail.packfs.read_dir(fs, dir)
+    if listed is .Ok(entries) {
+        for e in entries {
+            if !e.dir {
+                out.push(e.name.clone())
+            }
+        }
+    }
+    out
+}
+
+/// The live names of names: head first, in its order, then the others
+/// sorted.
+pub fn live_names(names: [str], head: [str]) -> Vec<str> {
+    let rest: Vec<str> = []
+    for name in names {
+        let in_head = for h in head {
+            if h == name { break true }
+        } else { false }
+        if is_live(name) && !in_head {
+            rest.push(name.clone())
+        }
+    }
+    rest.sort()
+    let out: Vec<str> = []
+    for h in head {
+        out.push(h.clone())
+    }
+    for r in rest {
+        out.push(r.clone())
+    }
+    out
+}
+
+/// Says name is a live asset's.
+pub fn is_live(name: str) -> bool { name.starts_with("live") }
+
+/// The files at paths, joined by new lines.
+fn join_assets(fs: std.sync.Mutex<looprail.packfs.FS>, paths: [str]) -> str {
+    let parts: Vec<str> = []
+    for p in paths {
+        parts.push(asset_text(fs, p))
+    }
+    std.text.join(parts, "\n")
+}
+
+/// The paths of names in the folder assets/dir.
+fn in_assets(dir: str, names: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names {
+        out.push("assets/$dir/$n")
+    }
+    out
+}
+
+/// The paths of the compiled scripts names, by script_paths: a script that
+/// is not built has no path, and reads as "".
+fn script_files(scripts: Map<str, str>, names: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names {
+        out.push(scripts.lookup(n) ?? "")
+    }
+    out
+}
+
+/// The page's assets, read and joined. Blood has no package variables, so
+/// each call decodes the pack: a caller that draws several pages reads them
+/// once.
+pub fn page_assets() -> Assets {
+    let fs = looprail.packfs.open(built_pack())
+    defer looprail.packfs.close(move fs)
+    let scripts = script_paths(fs)
+    let styles = asset_names(fs, "assets/css")
+    let live_scripts: Vec<str> = []
+    for k in scripts.keys_view() {
+        live_scripts.push(k.clone())
+    }
+    let theme = script_files(scripts, ["theme-head.js"])
+    Assets {
+        template: asset_text(fs, "assets/page.html.tmpl"),
+        selector: asset_text(fs, "assets/selector.html.tmpl"),
+        css: join_assets(fs, in_assets("css", page_styles())),
+        js: "${join_assets(fs, in_assets("vendor", vendor_scripts()))}\n${join_assets(fs, script_files(scripts, page_scripts()))}",
+        theme_js: asset_text(fs, theme[0]),
+        live_css: join_assets(fs, in_assets("css", live_names(styles, ["live.css"]))),
+        live_js: "${run_icons_js()}${join_assets(fs, script_files(scripts, live_names(live_scripts, live_head())))}",
+        state_css: join_assets(fs, in_assets("css", state_styles())),
+        state_js: join_assets(fs, script_files(scripts, state_scripts())),
+        json_css: asset_text(fs, "assets/css/json.css"),
+        json_js: join_assets(fs, script_files(scripts, ["escape.js", "markup.js", "values.js", "json.js"])),
+        simple_js: "${join_assets(fs, in_assets("vendor", vendor_scripts()))}\n${join_assets(fs, script_files(scripts, simple_scripts()))}",
+        simple_css: join_assets(fs, in_assets("css", simple_styles())),
+    }
+}
